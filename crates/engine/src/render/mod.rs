@@ -40,9 +40,6 @@ mod occlusion;
 mod particle_pass;
 mod post;
 mod shadow;
-// `SkyPass::nothing`, for a shader without group 1 or 2, has no user outside of it
-// at the moment.
-#[allow(dead_code)]
 mod sky;
 mod sprites;
 mod stats;
@@ -71,7 +68,7 @@ use crate::particles::ParticleSystem;
 use crate::post::PostSettings;
 use crate::{
     Atmosphere, Camera, Color, Effects, EngineError, GrassLight, GrassPlant, GrassStyle, Light,
-    LightmapData, LocalLightStats, MeshData, ModelError, ShadowQuality, Sky,
+    LightmapData, LocalLightStats, MeshData, ModelError, Night, ShadowQuality, Sky,
 };
 use capture::Capturer;
 use gpu::Gpu;
@@ -89,6 +86,7 @@ pub(crate) struct Scene {
     pub sky: Color,
     /// Instead of the plain colour.
     pub calculated_sky: Option<Sky>,
+    pub night: Option<Night>,
     pub atmosphere: Atmosphere,
     pub effects: Effects,
     pub lightmap: Option<Lightmap>,
@@ -102,6 +100,12 @@ pub(crate) struct Scene {
     pub post: PostSettings,
     pub particles: ParticleSystem,
     pub lights: LightSystem,
+}
+
+/// What the final pass does to dark tones. Only a calculated sky has a night.
+fn dark_tones(scene: &Scene) -> [f32; 3] {
+    let night = scene.night.filter(|_| scene.calculated_sky.is_some());
+    scene.post.night.when(night.map_or(0.0, |n| n.dark()))
 }
 
 /// The window and the graphics device behind it.
@@ -312,6 +316,7 @@ impl Renderer {
             &self.targets,
             (&scene.effects, &scene.atmosphere),
             scene.post.bloom,
+            dark_tones(scene),
             &self.timer,
         );
         stats.ui = PassStats::of_ui(&ui.primitives);

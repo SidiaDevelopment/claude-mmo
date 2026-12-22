@@ -564,7 +564,7 @@ impl MeshPass {
             detail: [
                 switch(effects.surface_detail != SurfaceDetail::Off),
                 switch(effects.surface_detail == SurfaceDetail::Displacement),
-                0.0,
+                scene.post.baked,
                 0.0,
             ],
             shadow: shadow.map_or([0.0; 4], |s| {
@@ -648,6 +648,7 @@ impl MeshPass {
             queue,
             encoder,
             scene.calculated_sky.as_ref(),
+            scene.night.as_ref(),
             light,
             effects.sky_light,
             scene.grass.clock,
@@ -1214,6 +1215,7 @@ mod tests {
             light: Light::default(),
             sky: Color::WHITE,
             calculated_sky: None,
+            night: None,
             atmosphere: Atmosphere::default(),
             effects: Effects::NONE,
             lightmap: None,

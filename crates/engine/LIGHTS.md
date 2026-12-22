@@ -2,8 +2,9 @@
 
 Lanterns, windows, fires, portals and spells light what is around them: models
 (with normal maps and highlights), ground, grass and particles. To see them,
-always with `--sky --sun -20,80 --bloom 0.3 --emissive 5`:
-`--night fire|wall|portal|spot|many`, or `--street --lamps --lights 11`.
+always with `--night 22,0.5 --clouds 0.2,100 --bloom 0.3 --emissive 5`:
+`--lit fire|wall|portal|spot|many`, `--street --lamps --lights 11`, or `--grass
+--lights 1`.
 
 ## Use
 
@@ -32,7 +33,7 @@ change it: `PointLight { radius: 8.0, ..PointLight::lantern(place) }`.
 
 | | Intensity | Radius | Shadows | Place it |
 |---|---|---|---|---|
-| `lantern` | 7 | 12 | yes | in the middle of the glass |
+| `lantern` | 8 | 12 | yes | in the middle of the glass |
 | `window` | 2.5 | 6 | no | 0.2 to 0.3 m in front of the glass |
 | `campfire` | 11 | 14 | yes | 0.7 m above the ground |
 | `torch` | 4 | 9 | no | in the flame |
@@ -44,9 +45,13 @@ A light does not make its source glow: the glass still needs its emissive
 strength (4 to 6), a fire its particles.
 
 **Day and night.** The game changes nothing. Daylight outshines the lights in the
-shader (`LocalLighting::daylight`): full strength at night, clear at dusk, almost
-nothing at noon. It follows the sun and sky colours of `set_light`. Set it to 0
+shader (`LocalLighting::daylight`): full strength at night, also under a full
+moon, clear at dusk, almost nothing at noon. It follows the sun and sky colours of `set_light`. Set it to 0
 for rooms under a bright sky.
+
+**Colour.** The ready flames are redder than they look on white: on green grass a
+yellow light turns olive. Grass reflects no red to speak of, so its lit part stays
+ochre at best.
 
 **Flicker** (`Flicker::FIRE`, `LANTERN`) follows from the time alone. Lights made
 with `create_light` do not flicker together.

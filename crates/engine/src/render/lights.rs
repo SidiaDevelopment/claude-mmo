@@ -311,8 +311,8 @@ impl LightBuffers {
         let header = Header {
             right: (view.right / view.half[0]).extend(0.0).to_array(),
             up: (view.up / view.half[1]).extend(0.0).to_array(),
-            // At 1, a lantern at noon is about a fifth as bright as at night.
-            slices: [FIRST, slices_per_doubling(), 4.0 * daylight, 0.0],
+            // At 1, little is left of a lantern at noon.
+            slices: [FIRST, slices_per_doubling(), 6.0 * daylight, 0.0],
             size: [CELLS[0], CELLS[1], CELLS[2], 0],
             shadows,
         };

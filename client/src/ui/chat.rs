@@ -9,10 +9,10 @@ use crate::client::whisper_to;
 use crate::social::chat::{Kind, Line, COMMANDS};
 use crate::social::{scope_label, Social};
 
-pub const WIDTH: f32 = 344.0;
-const LINES_HEIGHT: f32 = 112.0;
+pub const WIDTH: f32 = 480.0;
+const LINES_HEIGHT: f32 = 176.0;
 /// From the bottom of the window to the top of the chat.
-pub const HEIGHT: f32 = 222.0;
+pub const HEIGHT: f32 = 298.0;
 
 #[derive(Default)]
 pub struct ChatWindow {
@@ -28,13 +28,13 @@ impl ChatWindow {
 
     pub fn show(&mut self, ctx: &egui::Context, social: &Social, actions: &mut Vec<Action>) {
         egui::Area::new(egui::Id::unique("chat"))
-            .anchor(Align2::LEFT_BOTTOM, [12.0, bottom(ctx)])
+            .anchor(Align2::LEFT_BOTTOM, [theme::EDGE_GAP, bottom(ctx)])
             .show(ctx, |ui| {
                 theme::panel()
-                    .inner_margin(egui::Margin::same(7))
+                    .inner_margin(egui::Margin::same(10))
                     .show(ui, |ui| {
                         ui.set_width(WIDTH);
-                        ui.spacing_mut().item_spacing.y = 4.0;
+                        ui.spacing_mut().item_spacing.y = 6.0;
                         lines(ui, social, actions);
                         channels(ui, social, actions);
                         self.field(ui, social, actions);
@@ -55,7 +55,7 @@ impl ChatWindow {
                 .id_salt("chat")
                 .hint_text(format!("{to}: press Enter to write"))
                 .char_limit(MAX_CHAT_LEN)
-                .desired_width(WIDTH - 72.0);
+                .desired_width(WIDTH - 96.0);
             let response = ui.add(field).on_hover_text(COMMANDS);
             let enter = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             let send = ui.button("Send").clicked();
@@ -73,17 +73,18 @@ impl ChatWindow {
 /// Where the window's lower edge is: above the action bar if that needs the
 /// whole width.
 pub fn bottom(ctx: &egui::Context) -> f32 {
-    if ctx.content_rect().width() < 1150.0 {
-        -96.0
+    if ctx.content_rect().width() < 1700.0 {
+        -(super::hud::ACTION_BAR_HEIGHT + 8.0)
     } else {
-        -12.0
+        -theme::EDGE_GAP
     }
 }
 
 fn channels(ui: &mut Ui, social: &Social, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 3.0;
-        ui.spacing_mut().button_padding = egui::vec2(8.0, 3.0);
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.spacing_mut().button_padding = egui::vec2(11.0, 3.0);
+        ui.spacing_mut().interact_size.y = 26.0;
         let current = social.channel.get();
         let choices = [
             ("Global", ChatChannel::Global, true, ""),
@@ -103,7 +104,7 @@ fn channels(ui: &mut Ui, social: &Social, actions: &mut Vec<Action>) {
         ];
         for (name, channel, possible, why_not) in choices {
             let color = channel_color(&channel);
-            let text = RichText::new(name).size(12.0).color(color);
+            let text = RichText::new(name).size(theme::SMALL).color(color);
             let button = egui::Button::selectable(current == channel, text);
             let response = ui.add_enabled(possible, button);
             if response.clicked() {
@@ -116,7 +117,7 @@ fn channels(ui: &mut Ui, social: &Social, actions: &mut Vec<Action>) {
             ChatChannel::Whisper { to } => Some(to.as_str()),
             _ => social.chat.last_whisper(),
         };
-        let text = RichText::new("Whisper").size(12.0).color(WHISPER);
+        let text = RichText::new("Whisper").size(theme::SMALL).color(WHISPER);
         let button = egui::Button::selectable(whispering, text);
         let response = ui.add_enabled(last.is_some(), button);
         if let (true, Some(to)) = (response.clicked(), last) {
@@ -134,7 +135,7 @@ fn lines(ui: &mut Ui, social: &Social, actions: &mut Vec<Action>) {
         .auto_shrink([false, false])
         .stick_to_bottom(true)
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.spacing_mut().item_spacing.y = 3.0;
             if social.chat.lines().next().is_none() {
                 theme::note(ui, "Nobody has said anything yet.");
             }
@@ -158,7 +159,7 @@ fn show_line(ui: &mut Ui, social: &Social, line: &Line, actions: &mut Vec<Action
         Some(from) => format!("{prefix}{from}: {}", line.text),
         None => format!("{prefix}{}", line.text),
     };
-    let label = egui::Label::new(RichText::new(text).size(13.0).color(color)).wrap();
+    let label = egui::Label::new(RichText::new(text).size(16.5).color(color)).wrap();
     let other = line
         .from
         .as_deref()

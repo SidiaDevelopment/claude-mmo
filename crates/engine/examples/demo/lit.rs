@@ -1,7 +1,7 @@
 //! For local lights: a campfire with people and metal around it, a spell that
 //! flies along a wall, one that strikes, a portal, and many lights at once. With
 //! `--time` the picture is always the same. The light of the night comes from
-//! `--sky --sun -20,80`.
+//! `--sky --night 22,0.5`.
 
 use engine::{
     AnimatedModel, Animator, Camera, Color, Cone, Context, Detail, Emitter, LocalLight, Mat4,
@@ -17,7 +17,7 @@ use crate::Scene;
 const SPEED: f32 = 6.0;
 const FIRE: Vec3 = Vec3::new(0.0, 0.7, 0.0);
 
-pub struct Night {
+pub struct Lit {
     things: Vec<(Mesh, Mat4)>,
     figures: Vec<(AnimatedModel, Animator, Mat4)>,
     glow: Mesh,
@@ -38,7 +38,7 @@ fn part(n: u32) -> f32 {
     (n >> 12) as f32 / (1u32 << 20) as f32
 }
 
-impl Night {
+impl Lit {
     pub fn new(ctx: &Context, options: &Options) -> Result<Self, ModelError> {
         let model = |name: &str| ctx.load_model(options.assets.join(format!("models/{name}.gltf")));
         let shape = |data: MeshData| ctx.create_mesh(&data);
@@ -75,7 +75,7 @@ impl Night {
             ));
             Ok::<_, ModelError>(())
         };
-        match options.night.as_deref() {
+        match options.lit.as_deref() {
             Some("fire") => {
                 let log =
                     MeshData::cuboid(Vec3::new(0.12, 0.12, 0.9)).colored(Color::hex(0x4a3320));
@@ -146,7 +146,7 @@ impl Night {
             }
             other => {
                 let what = other.unwrap_or_default();
-                return Err(ModelError::InvalidMesh(format!("unknown night {what}")));
+                return Err(ModelError::InvalidMesh(format!("unknown place {what}")));
             }
         }
         Ok(Self {
@@ -168,7 +168,7 @@ impl Night {
         let now = self.options.time.map(f64::from);
         ctx.set_particle_time(now);
         ctx.set_light_time(now);
-        match self.options.night.as_deref() {
+        match self.options.lit.as_deref() {
             Some("fire") => {
                 let fire = ParticleStyle {
                     rate: 90.0,
@@ -241,7 +241,7 @@ impl Night {
             }
             _ => {}
         }
-        if let (Some("wall"), Some(age)) = (self.options.night.as_deref(), self.options.flash) {
+        if let (Some("wall"), Some(age)) = (self.options.lit.as_deref(), self.options.flash) {
             let place = self.spell(self.options.time.unwrap_or(0.0));
             let before = now.map(|now| now - f64::from(age));
             ctx.set_particle_time(before);
@@ -267,7 +267,7 @@ impl Night {
     }
 }
 
-impl Scene for Night {
+impl Scene for Lit {
     fn frame(&mut self, ctx: &mut Context) {
         let options = &self.options;
         let target = Vec3::new(options.target.0, options.look_at, options.target.1);
@@ -293,7 +293,7 @@ impl Scene for Night {
             }
             ctx.draw_animated(model, animator, *at, Color::WHITE);
         }
-        if self.options.night.as_deref() == Some("wall") && self.options.flash.is_none() {
+        if self.options.lit.as_deref() == Some("wall") && self.options.flash.is_none() {
             let time = self.options.time.unwrap_or(ctx.elapsed() as f32);
             let place = self.spell(time);
             ctx.draw(&self.glow, Mat4::from_translation(place), Color::WHITE);

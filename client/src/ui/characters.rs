@@ -61,9 +61,7 @@ impl CharacterScreen {
 
     pub fn show(&mut self, ctx: &egui::Context, data: &GameData) -> Option<Action> {
         let mut action = None;
-        theme::centered_dialog(ctx, "characters", |ui| {
-            ui.heading("Choose a character");
-            ui.add_space(4.0);
+        theme::centered_dialog(ctx, "characters", "Choose a character", |ui| {
             let idle = self.waiting.is_none();
             ui.add_enabled_ui(idle, |ui| {
                 self.characters(ui, data, &mut action);
@@ -74,7 +72,7 @@ impl CharacterScreen {
             if let Some(message) = &self.message {
                 theme::problem(ui, message);
             }
-            ui.separator();
+            theme::divider(ui);
             ui.horizontal(|ui| {
                 let enter = theme::main_button(ui, "Enter world", idle && self.selected.is_some());
                 if let (true, Some(id)) = (enter.clicked(), self.selected) {
@@ -104,9 +102,9 @@ impl CharacterScreen {
             let map = data.maps.get(&character.map).map(|m| m.name.as_str());
             let map = map.unwrap_or(&character.map);
             let selected = self.selected == Some(character.id);
-            let button = Button::selectable(selected, RichText::new(&character.name).size(17.0))
+            let button = Button::selectable(selected, RichText::new(&character.name).size(21.0))
                 .right_text(RichText::new(map).color(theme::MUTED))
-                .min_size(egui::vec2(ui.available_width(), 38.0));
+                .min_size(egui::vec2(ui.available_width(), 52.0));
             let response = ui.add(button);
             if response.clicked() {
                 self.selected = Some(character.id);
@@ -118,15 +116,15 @@ impl CharacterScreen {
     }
 
     fn creation(&mut self, ui: &mut egui::Ui, action: &mut Option<Action>) {
-        ui.add_space(6.0);
-        ui.label(RichText::new("New character").color(theme::MUTED));
+        ui.add_space(8.0);
+        theme::caption(ui, "New character");
         ui.horizontal(|ui| {
             let name = ui.add(
                 TextEdit::singleline(&mut self.new_name)
                     .hint_text("Name")
                     .char_limit(protocol::MAX_NAME_LEN)
-                    .desired_width(210.0)
-                    .margin(egui::Margin::symmetric(8, 6)),
+                    .desired_width(300.0)
+                    .margin(egui::Margin::symmetric(10, 8)),
             );
             let enter = name.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             if ui.button("Create").clicked() || enter {

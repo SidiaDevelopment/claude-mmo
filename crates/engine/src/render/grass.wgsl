@@ -141,10 +141,10 @@ fn grass_ambient(root: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
     if grass.form.z * globals.baked.y != 0.0 {
         let at = root.xz - grass.origin.xz;
         let uv = grass.map.xy + grass.map.zw * at.x + grass.map_z.xy * at.y;
-        return textureSampleLevel(lightmap, lightmap_sampler, uv, 0.0).rgb;
+        return textureSampleLevel(lightmap, lightmap_sampler, uv, 0.0).rgb * globals.detail.z;
     }
     if grass.form.w * globals.baked.x != 0.0 {
-        return cube_light(grass.cube_xy, grass.cube_z.xy, normal);
+        return cube_light(grass.cube_xy, grass.cube_z.xy, normal) * globals.detail.z;
     }
     return ambient_from(normal);
 }

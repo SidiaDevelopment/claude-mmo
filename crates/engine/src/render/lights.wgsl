@@ -66,11 +66,12 @@ fn lights_near(world: vec3<f32>) -> vec2<u32> {
 }
 
 // The eye gets used to daylight and hardly notices a lantern then. The exposure
-// is the same at all times, so the lamps have to get weaker instead.
+// is the same at all times, so the lamps have to get weaker instead. A full moon
+// gives about 0.3, noon more than 1.
 fn beside_daylight() -> f32 {
     let day = ambient_from(vec3<f32>(0.0, 1.0, 0.0))
         + globals.light_color.rgb * max(-globals.light_direction.y, 0.0);
-    return 1.0 / (1.0 + local.slices.z * max(sky_brightness(day) - 0.15, 0.0));
+    return 1.0 / (1.0 + local.slices.z * max(sky_brightness(day) - 0.3, 0.0));
 }
 
 struct LocalRay {

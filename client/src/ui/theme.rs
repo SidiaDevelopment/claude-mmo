@@ -1,92 +1,180 @@
-//! Colours and widgets shared by all panels.
+//! The look of the game: colours, fonts, frames and the widgets shared by all
+//! panels.
+//!
+//! Everything is laid out for a window of 2560 x 1440 pixels, one point per
+//! pixel. [`fit`] scales that to the window there is.
 
 use engine::egui::{
-    self, Align2, Button, Color32, CornerRadius, FontId, Frame, Margin, Rect, Response, RichText,
-    Sense, Shadow, Stroke, TextStyle, Ui,
+    self, pos2, vec2, Align2, Color32, CornerRadius, FontId, Frame, InnerResponse, Margin, Painter,
+    Pos2, Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind, Ui,
 };
 
 use super::{Action, Dock, BESIDE_DOCK, DOCK_TOP, DOCK_WIDTH};
 use crate::game::entities::{Entity, Kind};
 
-pub const TEXT: Color32 = Color32::from_rgb(232, 228, 218);
-pub const MUTED: Color32 = Color32::from_rgb(165, 160, 150);
-pub const GOLD: Color32 = Color32::from_rgb(255, 214, 92);
-pub const PROBLEM: Color32 = Color32::from_rgb(255, 138, 118);
-pub const GAIN: Color32 = Color32::from_rgb(150, 226, 130);
-pub const OWN_NAME: Color32 = Color32::from_rgb(170, 240, 170);
-pub const PLAYER_NAME: Color32 = Color32::from_rgb(140, 200, 255);
-pub const MONSTER_NAME: Color32 = Color32::from_rgb(255, 170, 140);
-pub const NPC_NAME: Color32 = Color32::from_rgb(255, 226, 150);
-pub const PORTAL_NAME: Color32 = Color32::from_rgb(150, 210, 255);
-pub const MANA: Color32 = Color32::from_rgb(58, 112, 200);
-pub const EXPERIENCE: Color32 = Color32::from_rgb(150, 98, 190);
-pub const RED_BUTTON: Color32 = Color32::from_rgb(140, 40, 32);
-pub const GREEN_BUTTON: Color32 = Color32::from_rgb(50, 110, 52);
-pub const HEALTH: Color32 = Color32::from_rgb(82, 178, 76);
-pub const ENEMY_HEALTH: Color32 = Color32::from_rgb(208, 62, 50);
-const PANEL: Color32 = Color32::from_rgba_premultiplied(21, 23, 27, 246);
-const BORDER: Color32 = Color32::from_rgb(92, 80, 58);
-pub const ACCENT: Color32 = Color32::from_rgb(142, 104, 44);
-/// Over the world while it cannot be used: black at 20 %.
-pub const SHADE: Color32 = Color32::from_black_alpha(51);
-/// Behind a page that fills the window. The world shines through, to see what
-/// an option does.
-pub const PAGE: Color32 = Color32::from_rgba_premultiplied(14, 15, 17, 165);
+pub use interface::skin::*;
 
-pub fn apply(ctx: &egui::Context) {
-    ctx.set_visuals(egui::Visuals::dark());
-    ctx.all_styles_mut(|style| {
-        for (kind, size) in [
-            (TextStyle::Body, 15.0),
-            (TextStyle::Button, 15.0),
-            (TextStyle::Heading, 20.0),
-            (TextStyle::Small, 12.0),
-        ] {
-            style.text_styles.insert(kind, FontId::proportional(size));
-        }
-        style.spacing.item_spacing = egui::vec2(8.0, 7.0);
-        style.spacing.button_padding = egui::vec2(12.0, 6.0);
-        // Labels in a game are not for copying.
-        style.interaction.selectable_labels = false;
-        let v = &mut style.visuals;
-        v.override_text_color = Some(TEXT);
-        v.window_fill = PANEL;
-        v.panel_fill = PANEL;
-        v.window_stroke = Stroke::new(1.0, BORDER);
-        v.window_corner_radius = CornerRadius::same(6);
-        v.window_shadow = Shadow::NONE;
-        v.selection.bg_fill = ACCENT;
-        v.widgets.inactive.weak_bg_fill = Color32::from_rgb(56, 52, 46);
-        v.widgets.hovered.weak_bg_fill = Color32::from_rgb(82, 72, 56);
-        v.widgets.active.weak_bg_fill = ACCENT;
-    });
+/// Space between a panel's frame and what is in it.
+pub const PANEL_MARGIN: i8 = 14;
+pub const MAIN_BUTTON_HEIGHT: f32 = 44.0;
+/// From the edges of the window to the frames.
+pub const EDGE_GAP: f32 = 16.0;
+
+/// The window height everything is laid out for, and the width that must fit.
+const REFERENCE: egui::Vec2 = vec2(1920.0, 1440.0);
+/// Smaller than this, text can no longer be read.
+const SMALLEST_SCALE: f32 = 0.6;
+
+/// Scales the interface to the window: as on a window 1440 pixels high, but
+/// never so wide that 1920 points no longer fit. Call once per frame.
+pub fn fit(ctx: &egui::Context) {
+    let pixels = ctx.content_rect().size() * ctx.pixels_per_point();
+    if pixels.min_elem() < 1.0 {
+        return;
+    }
+    let scale = (pixels.y / REFERENCE.y).min(pixels.x / REFERENCE.x);
+    let scale = scale.clamp(SMALLEST_SCALE, 4.0);
+    let zoom = scale / ctx.native_pixels_per_point().unwrap_or(1.0);
+    if (ctx.zoom_factor() - zoom).abs() > 0.002 {
+        ctx.set_zoom_factor(zoom);
+    }
 }
 
-pub fn panel() -> Frame {
-    Frame::new()
-        .fill(PANEL)
-        .stroke(Stroke::new(1.0, BORDER))
-        .corner_radius(CornerRadius::same(6))
-        .inner_margin(Margin::same(10))
+// ------------------------------------------------------------- painting ---
+
+// -------------------------------------------------------------- widgets ---
+
+/// See [`panel`].
+#[derive(Clone, Copy)]
+pub struct Panel {
+    margin: Margin,
+}
+
+/// The frame of a window. Used like an `egui::Frame`.
+pub fn panel() -> Panel {
+    Panel {
+        margin: Margin::same(PANEL_MARGIN),
+    }
+}
+
+impl Panel {
+    pub fn inner_margin(mut self, margin: impl Into<Margin>) -> Self {
+        self.margin = margin.into();
+        self
+    }
+
+    pub fn show<R>(self, ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
+        // The frame is behind what is in it, but its size is only known after.
+        let behind = ui.painter().add(Shape::Noop);
+        let shown = Frame::new().inner_margin(self.margin).show(ui, add);
+        let frame = Shape::Vec(panel_shapes(shown.response.rect));
+        ui.painter().set(behind, frame);
+        shown
+    }
 }
 
 /// The one thing to press on a screen.
 pub fn main_button(ui: &mut Ui, text: &str, enabled: bool) -> Response {
-    let button = Button::new(RichText::new(text).strong())
-        .fill(ACCENT)
-        .min_size(egui::vec2(120.0, 32.0));
-    ui.add_enabled(enabled, button)
+    let font = display(ui.ctx(), 19.0);
+    ui.add_enabled(enabled, |ui: &mut Ui| {
+        let words = ui
+            .painter()
+            .layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE)
+            .size();
+        let size = vec2((words.x + 52.0).max(170.0), MAIN_BUTTON_HEIGHT);
+        let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+        let painter = ui.painter();
+        let (top, bottom) = if response.is_pointer_button_down_on() {
+            ((112, 78, 30), (150, 108, 44))
+        } else if response.hovered() {
+            ((206, 156, 70), (128, 90, 36))
+        } else {
+            ((176, 130, 56), (104, 72, 28))
+        };
+        painter.rect_filled(rect, 4.0, EDGE);
+        let face = rect.shrink(1.5);
+        painter.add(gradient(
+            face,
+            Color32::from_rgb(top.0, top.1, top.2),
+            Color32::from_rgb(bottom.0, bottom.1, bottom.2),
+        ));
+        let rim = Stroke::new(1.0, Color32::from_rgb(240, 204, 128));
+        painter.rect_stroke(face, 3.0, rim, StrokeKind::Inside);
+        let inner = Stroke::new(1.0, Color32::from_black_alpha(70));
+        painter.rect_stroke(face.shrink(1.0), 2.0, inner, StrokeKind::Inside);
+        let color = Color32::from_rgb(255, 244, 214);
+        let at = rect.center();
+        shadowed(painter, at, Align2::CENTER_CENTER, text, font, color);
+        response
+    })
+}
+
+/// A small square button with a cross. True if it was clicked.
+pub fn close_button(ui: &mut Ui, hint: &str) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+    let painter = ui.painter();
+    slot(painter, rect, response.hovered(), false);
+    let color = if response.hovered() { GOLD } else { MUTED };
+    let reach = 5.5;
+    for side in [-1.0, 1.0] {
+        let arm = vec2(reach, reach * side);
+        let ends = [rect.center() - arm, rect.center() + arm];
+        painter.line_segment(ends, Stroke::new(2.0, color));
+    }
+    response.on_hover_text(hint).clicked()
+}
+
+/// A title in the display font.
+pub fn title_text(ui: &Ui, text: &str) -> RichText {
+    RichText::new(text)
+        .font(display(ui.ctx(), TITLE_SIZE))
+        .color(TITLE)
+}
+
+/// A line that fades out at both ends, with a diamond in the middle.
+pub fn divider(ui: &mut Ui) {
+    let size = vec2(ui.available_width(), 9.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    ornament(ui.painter(), rect.center(), rect.width(), 1.0);
+}
+
+/// The line of [`divider`], `width` wide around `center`.
+pub fn ornament(painter: &Painter, center: Pos2, width: f32, opacity: f32) {
+    let metal = TRIM.gamma_multiply(opacity);
+    let half = width * 0.5;
+    let gap = 9.0;
+    let line = |from: f32, to: f32| {
+        Rect::from_min_max(
+            pos2(center.x + from.min(to), center.y - 0.5),
+            pos2(center.x + from.max(to), center.y + 0.5),
+        )
+    };
+    painter.add(sideways(line(-half, -gap), Color32::TRANSPARENT, metal));
+    painter.add(sideways(line(gap, half), metal, Color32::TRANSPARENT));
+    let reach = 4.0;
+    let diamond = vec![
+        center - vec2(reach, 0.0),
+        center - vec2(0.0, reach),
+        center + vec2(reach, 0.0),
+        center + vec2(0.0, reach),
+    ];
+    let fill = TRIM_LIGHT.gamma_multiply(opacity);
+    painter.add(Shape::convex_polygon(diamond, fill, Stroke::NONE));
 }
 
 pub fn problem(ui: &mut Ui, text: &str) {
-    Frame::new()
-        .fill(Color32::from_rgb(70, 28, 24))
-        .corner_radius(CornerRadius::same(4))
-        .inner_margin(Margin::symmetric(10, 7))
+    let shown = Frame::new()
+        .fill(Color32::from_rgb(64, 24, 20))
+        .stroke(Stroke::new(1.0, Color32::from_rgb(130, 52, 42)))
+        .corner_radius(CornerRadius::same(3))
+        .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new(text).color(Color32::from_rgb(255, 205, 195)));
         });
+    let rect = shown.response.rect;
+    let strip = rect.with_max_x(rect.left() + 3.0);
+    ui.painter().rect_filled(strip, 0.0, PROBLEM);
 }
 
 /// A sheet over the whole window. It keeps the mouse from the world and from
@@ -114,7 +202,7 @@ pub fn sheet(ctx: &egui::Context, id: &str, fill: Color32, add: impl FnOnce(&mut
 pub fn centered(ui: &mut Ui, window: Rect, width: f32, add: impl FnOnce(&mut Ui)) {
     let id = centered_id(ui.layer_id().id);
     let last = ui.data(|d| d.get_temp::<Rect>(id));
-    let size = last.map_or(egui::vec2(width, 0.0), |rect| rect.size());
+    let size = last.map_or(vec2(width, 0.0), |rect| rect.size());
     let place = Rect::from_min_size(window.center() - size * 0.5, window.size());
     let drawn = ui
         .scope_builder(egui::UiBuilder::new().max_rect(place), |ui| {
@@ -137,13 +225,19 @@ pub fn centered_id(sheet: egui::Id) -> egui::Id {
     sheet.with("centered")
 }
 
-/// A panel in the middle of the window.
-pub fn centered_dialog(ctx: &egui::Context, id: &str, add: impl FnOnce(&mut Ui)) {
+/// A panel in the middle of the window, under its title.
+pub fn centered_dialog(ctx: &egui::Context, id: &str, title: &str, add: impl FnOnce(&mut Ui)) {
     egui::Area::new(egui::Id::unique(id))
-        .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .anchor(Align2::CENTER_CENTER, vec2(0.0, 30.0))
         .show(ctx, |ui| {
-            panel().inner_margin(Margin::same(22)).show(ui, |ui| {
-                ui.set_width(330.0);
+            panel().inner_margin(Margin::same(30)).show(ui, |ui| {
+                ui.set_width(460.0);
+                ui.vertical_centered(|ui| {
+                    let font = display(ui.ctx(), 30.0);
+                    ui.label(RichText::new(title).font(font).color(TITLE));
+                });
+                divider(ui);
+                ui.add_space(6.0);
                 add(ui);
             });
         });
@@ -158,28 +252,21 @@ pub fn health_color(entity: &Entity) -> Color32 {
 
 /// A wide bar with the numbers on it.
 pub fn bar_row(ui: &mut Ui, size: egui::Vec2, part: f32, text: &str, color: Color32) -> Response {
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
-    crate::view::nameplates::bar(ui.painter(), rect, part, color);
-    ui.painter().text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        text,
-        FontId::proportional((size.y - 4.0).clamp(10.0, 13.0)),
-        Color32::WHITE,
-    );
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    bar_at(ui.painter(), rect, part, text, color);
     response
 }
 
 pub fn health_row(ui: &mut Ui, width: f32, hp: u32, max_hp: u32, color: Color32) -> Response {
     let part = hp as f32 / max_hp.max(1) as f32;
     let text = format!("{hp} / {max_hp}");
-    bar_row(ui, egui::vec2(width, 18.0), part, &text, color)
+    bar_row(ui, vec2(width, 22.0), part, &text, color)
 }
 
 /// A panel at the right edge.
 pub fn dock(ctx: &egui::Context, id: &str, add: impl FnOnce(&mut Ui)) {
     egui::Area::new(egui::Id::unique(id))
-        .anchor(Align2::RIGHT_TOP, [-12.0, DOCK_TOP])
+        .anchor(Align2::RIGHT_TOP, [-EDGE_GAP, DOCK_TOP])
         .show(ctx, |ui| {
             panel().show(ui, |ui| {
                 ui.set_width(DOCK_WIDTH);
@@ -207,13 +294,17 @@ pub fn dock_title(ui: &mut Ui, title: &str, close: &str, dock: Dock, actions: &m
     }
 }
 
+/// A title with a button that closes its window; `close` says how else to.
 /// True if the button was clicked.
 pub fn title_row(ui: &mut Ui, title: &str, close: &str) -> bool {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(title).size(18.0).strong());
-        right(ui, |ui| ui.small_button(close).clicked())
-    })
-    .inner
+    let clicked = ui
+        .horizontal(|ui| {
+            ui.label(title_text(ui, title));
+            right(ui, |ui| close_button(ui, close))
+        })
+        .inner;
+    divider(ui);
+    clicked
 }
 
 /// Adds things at the right end of a row.
@@ -223,11 +314,41 @@ pub fn right<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 }
 
 pub fn note(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).size(13.0).color(MUTED));
+    ui.label(RichText::new(text).size(SMALL).color(MUTED));
 }
 
-/// "1,234 gold"
-pub fn gold(amount: u64) -> String {
+/// A word above a group of things.
+pub fn caption(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).size(SMALL).color(TRIM_LIGHT));
+}
+
+/// A coin and an amount of gold.
+pub fn gold_label(ui: &mut Ui, amount: u64, size: f32) -> Response {
+    let font = FontId::proportional(size);
+    let text = thousands(amount);
+    let words = ui.painter().layout_no_wrap(text, font, GOLD);
+    let coin_size = size * 0.92;
+    let total = vec2(
+        coin_size + 6.0 + words.size().x,
+        words.size().y.max(coin_size),
+    );
+    let (rect, response) = ui.allocate_exact_size(total, Sense::hover());
+    let painter = ui.painter();
+    coin(
+        painter,
+        rect.left_center() + vec2(coin_size * 0.5, 0.0),
+        coin_size,
+    );
+    let at = pos2(
+        rect.left() + coin_size + 6.0,
+        rect.center().y - words.size().y * 0.5,
+    );
+    painter.galley(at, words, GOLD);
+    response
+}
+
+/// "1,234"
+fn thousands(amount: u64) -> String {
     let digits = amount.to_string();
     let mut text = String::new();
     for (i, digit) in digits.chars().enumerate() {
@@ -236,7 +357,12 @@ pub fn gold(amount: u64) -> String {
         }
         text.push(digit);
     }
-    text + " gold"
+    text
+}
+
+/// "1,234 gold"
+pub fn gold(amount: u64) -> String {
+    thousands(amount) + " gold"
 }
 
 #[cfg(test)]
@@ -248,5 +374,12 @@ mod tests {
         assert_eq!(gold(0), "0 gold");
         assert_eq!(gold(999), "999 gold");
         assert_eq!(gold(1_234_567), "1,234,567 gold");
+    }
+
+    #[test]
+    fn shades_stay_colours() {
+        let color = Color32::from_rgb(200, 100, 0);
+        assert_eq!(shade(color, 2.0), Color32::from_rgb(255, 200, 0));
+        assert_eq!(shade(color, 0.5), Color32::from_rgb(100, 50, 0));
     }
 }

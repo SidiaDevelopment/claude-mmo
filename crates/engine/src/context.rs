@@ -18,8 +18,8 @@ use crate::{
     load_animated_gltf, load_gltf, AnimatedModel, AnimatedModelData, Appearance, Atmosphere, Bloom,
     Camera, Color, CpuTimes, DisplayInfo, Effects, Emitter, Grass, GrassLight, GrassPatch,
     GrassPlant, GrassStyle, GrassView, Input, Light, Lightmap, LightmapData, LocalLight,
-    LocalLightStats, LocalLighting, Mesh, MeshData, ModelError, ParticleStyle, PointLight,
-    PostTimes, Projected, Ray, RenderStats, ShadowQuality, Sky, SoundError, Wind,
+    LocalLightStats, LocalLighting, Mesh, MeshData, ModelError, Night, NightLook, ParticleStyle,
+    PointLight, PostTimes, Projected, Ray, RenderStats, ShadowQuality, Sky, SoundError, Wind,
 };
 
 /// Default for [`Context::set_shadow_radius`].
@@ -70,6 +70,7 @@ impl Context {
                 light: Light::default(),
                 sky: Color::hex(0x87b5d9),
                 calculated_sky: None,
+                night: None,
                 atmosphere: Atmosphere::default(),
                 effects: Effects::default(),
                 lightmap: None,
@@ -589,6 +590,40 @@ impl Context {
 
     pub fn sky(&self) -> Option<Sky> {
         self.scene.calculated_sky
+    }
+
+    /// Stars and the moon for the calculated sky, and where its sun is; it does
+    /// nothing without a [`set_sky`](Self::set_sky). `None`, as at the start, is
+    /// a night without them, and a sun where the [`Light`] comes from. Stays in
+    /// effect until changed. Does not change the light: see
+    /// [`Night::main_light`].
+    pub fn set_night(&mut self, night: Option<Night>) {
+        self.scene.night = night;
+    }
+
+    /// How dark tones look while there is a [`set_night`](Self::set_night): paler
+    /// and bluer, as at the start. [`NightLook::NONE`] switches it off. Stays in
+    /// effect until changed.
+    pub fn set_night_look(&mut self, look: NightLook) {
+        self.scene.post.night = look.checked();
+    }
+
+    pub fn night_look(&self) -> NightLook {
+        self.scene.post.night
+    }
+
+    /// Factor on baked light: light maps, ambient cubes and
+    /// [`GrassLight`](crate::GrassLight). 1, as at the start, is the light they
+    /// were baked with; at night about a quarter fits, see
+    /// `crates/engine/SKY.md`. Can change in every frame.
+    pub fn set_baked_brightness(&mut self, factor: f32) {
+        if factor.is_finite() {
+            self.scene.post.baked = factor.max(0.0);
+        }
+    }
+
+    pub fn baked_brightness(&self) -> f32 {
+        self.scene.post.baked
     }
 
     /// Where a world position appears in the window.

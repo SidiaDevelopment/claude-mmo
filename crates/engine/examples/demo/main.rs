@@ -9,7 +9,7 @@
 mod baked;
 mod glow;
 mod grass;
-mod night;
+mod lit;
 mod options;
 mod outdoors;
 mod sheet;
@@ -70,6 +70,8 @@ impl Demo {
         ctx.set_bloom(options.bloom);
         ctx.set_local_lighting(options.local);
         ctx.set_emissive_strength(options.emissive);
+        ctx.set_night_look(options.night_look);
+        ctx.set_baked_brightness(options.baked_light);
         let scene: Box<dyn Scene> = if options.glow {
             Box::new(glow::Glow::new(ctx, &options)?)
         } else if options.stress {
@@ -80,8 +82,8 @@ impl Demo {
             Box::new(grass::Field::new(ctx, &options)?)
         } else if options.street {
             Box::new(street::Street::new(ctx, &options)?)
-        } else if options.night.is_some() {
-            Box::new(night::Night::new(ctx, &options)?)
+        } else if options.lit.is_some() {
+            Box::new(lit::Lit::new(ctx, &options)?)
         } else if options.outdoors {
             Box::new(outdoors::Outdoors::new(ctx, &options)?)
         } else if options.surface {
@@ -142,10 +144,16 @@ impl App for Demo {
             if self.options.moving_sun {
                 direction = Quat::from_rotation_x(self.frames as f32 * 2e-4) * direction;
             }
+            let mut color = sky.sunlight(direction);
+            let night = self.options.night(self.frames);
+            if let Some(night) = night {
+                (direction, color) = night.main_light(&sky);
+            }
             ctx.set_sky(Some(sky));
+            ctx.set_night(night);
             ctx.set_light(Light {
                 direction,
-                color: sky.sunlight(direction),
+                color,
                 ..Light::default()
             });
         }

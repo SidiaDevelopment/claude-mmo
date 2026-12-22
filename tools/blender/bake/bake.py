@@ -3,6 +3,14 @@
     blender -b --factory-startup --python tools/blender/bake/bake.py -- LAYOUT_FOLDER OUTPUT_FOLDER [MAP...]
 
 --samples N    light paths per texel and pass (default 512)
+--adaptive T   stop early at texels whose noise is below T, for example 0.01
+               (default 0: every texel gets all samples)
+--probe-samples N  the same for the probes, which are few and get no noise
+               removal (default: as --samples, never adaptive)
+--density F    texels per metre, times F (default 1)
+--only WHAT    lightmap or probes: bake and write only that
+--parts DIR    also save sky light and bounced sun apart, before the noise is
+               removed (MAP.parts.npz; not read by the game)
 --models DIR   the models named in the layout (default assets/models)
 --pictures DIR also save the light map as a PNG to look at
 
@@ -49,7 +57,12 @@ SPACING = 2.0  # metres between probes, sideways
 LAYERS = (0.5, 2.0)  # heights of the probes
 
 
-def density(name, model):
+def density(name, model, scale=1.0):
+    per_metre, low, high = density_of(name, model)
+    return (per_metre, low, high) if scale == 1.0 else (per_metre * scale, max(int(low * scale), 16), int(high * scale))
+
+
+def density_of(name, model):
     if model.endswith(".gltf"):
         key = os.path.basename(model)[:-5]
         if "." in key:  # A generated mesh: MAP.ID
@@ -149,17 +162,19 @@ def fill_probes(colors, good, shape):
         colors[i] = colors[near].mean(0)
 
 
-def bake_map(layouts, name, output, models, samples=512, pictures=None):
+def bake_map(layouts, name, output, models, samples=512, pictures=None, adaptive=0.0, scale=1.0, only=None, parts=None,
+             probe_samples=None):
+    assert only in (None, "lightmap", "probes"), only
     started = time.time()
     os.makedirs(output, exist_ok=True)
     layout = world.Layout(layouts, name, models)
     sizes, metres = {}, {}
     for placed in layout.receivers():
-        per_metre, low, high = density(placed.name, placed.model)
+        per_metre, low, high = density(placed.name, placed.model, scale)
         metres[placed.name] = layout.metres(placed)
         sizes[placed.name] = int(np.clip(round(metres[placed.name] * per_metre / 4) * 4, low, high))
     width, height, places = atlas.fit(sizes)
-    scene = world.reset(samples)
+    scene = world.reset(samples, adaptive)
     receiver, materials = world.build(scene, layout, places, sizes, width, height)
     volume = layout.data["probes"]["volume"]
     counts = [int(round((volume["max"][a] - volume["min"][a]) / SPACING)) + 1 for a in (0, 2)]
@@ -172,27 +187,35 @@ def bake_map(layouts, name, output, models, samples=512, pictures=None):
     probes = world.build_probes(scene, points, materials, probe_width, probe_height)
     built = time.time()
 
-    image, covered, inside = world.bake_light(scene, receiver, materials, layout.light, width, height)
-    good = covered & (inside < HIDDEN)
-    # An object that is mostly inside others keeps what it has.
-    for key, (x, y) in places.items():
-        area = (slice(y, y + sizes[key]), slice(x, x + sizes[key]))
-        if not good[area].any():
-            good[area] = covered[area]
-    atlas.fill(image, good, places, sizes)
-    noisy = image
-    image = denoise(noisy)
-    # What the denoiser took from the neighbouring object goes again.
-    atlas.fill(image, good, places, sizes)
-    print(f"BAKE {name}: noise removed {np.abs(image - noisy)[good].mean() / noisy[good].mean():.1%}")
+    apart = {} if parts else None
+    if only != "probes":
+        image, covered, inside = world.bake_light(scene, receiver, materials, layout.light, width, height, apart)
+        good = covered & (inside < HIDDEN)
+        # An object that is mostly inside others keeps what it has.
+        for key, (x, y) in places.items():
+            area = (slice(y, y + sizes[key]), slice(x, x + sizes[key]))
+            if not good[area].any():
+                good[area] = covered[area]
+        atlas.fill(image, good, places, sizes)
+        noisy = image
+        traced = time.time()
+        image = denoise(noisy)
+        print(f"BAKE {name}: denoiser {time.time() - traced:.1f} s")
+        # What the denoiser took from the neighbouring object goes again.
+        atlas.fill(image, good, places, sizes)
+        print(f"BAKE {name}: noise removed {np.abs(image - noisy)[good].mean() / noisy[good].mean():.1%}")
     baked = time.time()
 
-    colors, _, hidden = world.bake_light(scene, probes, materials, layout.light, probe_width, probe_height)
-    colors = colors.reshape(-1, 3)[: len(points) * 6].reshape(-1, 6, 3)
-    valid = hidden.ravel()[: len(points) * 6].reshape(-1, 6).mean(1) < 0.10
-    fill_probes(colors, valid, (nx, ny, nz))
+    if only != "lightmap":
+        scene.cycles.samples, scene.cycles.use_adaptive_sampling = probe_samples or samples, False
+        colors, _, hidden = world.bake_light(scene, probes, materials, layout.light, probe_width, probe_height)
+        colors = colors.reshape(-1, 3)[: len(points) * 6].reshape(-1, 6, 3)
+        valid = hidden.ravel()[: len(points) * 6].reshape(-1, 6).mean(1) < 0.10
+        fill_probes(colors, valid, (nx, ny, nz))
 
-    write_hdr(os.path.join(output, name + ".hdr"), image)
+    if apart:
+        os.makedirs(parts, exist_ok=True)
+        np.savez(os.path.join(parts, name + ".parts.npz"), good=good, **{k: v.astype(np.float16) for k, v in apart.items()})
     source = {"layout": os.path.basename(layout.path), "layout_version": layout.data["version"],
               "layout_fnv1a64": fnv1a(layout.path), "layout_sha256": sha256([layout.path]),
               "meshes_sha256": {os.path.basename(p): sha256(f) for p, f in sorted(layout.files.items())}}
@@ -200,24 +223,27 @@ def bake_map(layouts, name, output, models, samples=512, pictures=None):
     rectangles = {key: {"model": os.path.basename(where[key].model),
                         "at": [round(float(v), 3) for v in where[key].matrix[:3, 3]], "offset": [places[key][0] / width, places[key][1] / height],
                         "scale": [sizes[key] / width, sizes[key] / height]} for key in sorted(places)}
-    with open(os.path.join(output, name + ".lightmap.json"), "w", encoding="utf-8", newline="\n") as f:
-        f.write("{\n" + ",\n".join(
-            [f'"version": {VERSION}', f'"map": {json.dumps(name)}', f'"image": {json.dumps(name + ".hdr")}',
-             f'"size": [{width}, {height}]', f'"source": {json.dumps(source, indent=1)}',
-             '"rectangles": {\n' + ",\n".join(f"{json.dumps(k)}: {json.dumps(v)}" for k, v in rectangles.items()) + "\n}"])
-            + "\n}\n")
-    rounded = np.round(colors, 4).reshape(len(points), 18)
-    with open(os.path.join(output, name + ".probes.json"), "w", encoding="utf-8", newline="\n") as f:
-        f.write("{\n" + ",\n".join(
-            [f'"version": {VERSION}', f'"map": {json.dumps(name)}',
-             f'"layout_fnv1a64": {json.dumps(source["layout_fnv1a64"])}',
-             f'"origin": {json.dumps([volume["min"][0], LAYERS[0], volume["min"][2]])}',
-             f'"spacing": {json.dumps([SPACING, LAYERS[1] - LAYERS[0], SPACING])}', f'"counts": {json.dumps([nx, ny, nz])}',
-             '"order": "index = x + counts[0] * (y + counts[1] * z)"', '"directions": ["+X", "-X", "+Y", "-Y", "+Z", "-Z"]',
-             f'"valid": "{"".join("1" if v else "0" for v in valid)}"',
-             '"colors": [\n' + ",\n".join(json.dumps([float(c) for c in row], separators=(",", ":")) for row in rounded) + "\n]"])
-            + "\n}\n")
-    if pictures:
+    if only != "probes":
+        write_hdr(os.path.join(output, name + ".hdr"), image)
+        with open(os.path.join(output, name + ".lightmap.json"), "w", encoding="utf-8", newline="\n") as f:
+            f.write("{\n" + ",\n".join(
+                [f'"version": {VERSION}', f'"map": {json.dumps(name)}', f'"image": {json.dumps(name + ".hdr")}',
+                 f'"size": [{width}, {height}]', f'"source": {json.dumps(source, indent=1)}',
+                 '"rectangles": {\n' + ",\n".join(f"{json.dumps(k)}: {json.dumps(v)}" for k, v in rectangles.items()) + "\n}"])
+                + "\n}\n")
+    if only != "lightmap":
+        rounded = np.round(colors, 4).reshape(len(points), 18)
+        with open(os.path.join(output, name + ".probes.json"), "w", encoding="utf-8", newline="\n") as f:
+            f.write("{\n" + ",\n".join(
+                [f'"version": {VERSION}', f'"map": {json.dumps(name)}',
+                 f'"layout_fnv1a64": {json.dumps(source["layout_fnv1a64"])}',
+                 f'"origin": {json.dumps([volume["min"][0], LAYERS[0], volume["min"][2]])}',
+                 f'"spacing": {json.dumps([SPACING, LAYERS[1] - LAYERS[0], SPACING])}', f'"counts": {json.dumps([nx, ny, nz])}',
+                 '"order": "index = x + counts[0] * (y + counts[1] * z)"', '"directions": ["+X", "-X", "+Y", "-Y", "+Z", "-Z"]',
+                 f'"valid": "{"".join("1" if v else "0" for v in valid)}"',
+                 '"colors": [\n' + ",\n".join(json.dumps([float(c) for c in row], separators=(",", ":")) for row in rounded) + "\n]"])
+                + "\n}\n")
+    if pictures and only != "probes":
         os.makedirs(pictures, exist_ok=True)
         write_png(os.path.join(pictures, name + "-atlas.png"), image)
     done = time.time()
@@ -227,16 +253,19 @@ def bake_map(layouts, name, output, models, samples=512, pictures=None):
     for key, values in sorted(shown.items()):
         s, d = zip(*values)
         print(f"BAKE {name} {key}: {len(values)} x, {min(s)}-{max(s)} texels, {min(d):.1f}-{max(d):.1f} per metre")
-    print(f"BAKE {name}: atlas {width} x {height}, {covered.mean():.0%} covered, {(covered & ~good).sum() / covered.sum():.1%} "
-          f"hidden; probes {nx} x {ny} x {nz}, {(~valid).sum()} inside; light {image[good].mean(0).round(3)}, "
-          f"largest {image.max():.2f}")
+    if only != "probes":
+        print(f"BAKE {name}: atlas {width} x {height}, {covered.mean():.0%} covered, {(covered & ~good).sum() / covered.sum():.1%} "
+              f"hidden; light {image[good].mean(0).round(3)}, largest {image.max():.2f}")
+    if only != "lightmap":
+        print(f"BAKE {name}: probes {nx} x {ny} x {nz}, {(~valid).sum()} inside")
     print(f"BAKE {name}: build {built - started:.0f} s, light map {baked - built:.0f} s, probes and files {done - baked:.0f} s",
           flush=True)
     return layout
 
 
 def main(arguments):
-    options = {"--samples": "512", "--models": os.path.join(ROOT, "assets", "models"), "--pictures": None}
+    options = {"--samples": "512", "--models": os.path.join(ROOT, "assets", "models"), "--pictures": None,
+               "--adaptive": "0", "--density": "1", "--only": None, "--parts": None, "--probe-samples": "0"}
     plain = []
     rest = iter(arguments)
     for a in rest:
@@ -248,7 +277,9 @@ def main(arguments):
     maps = plain[2:] or sorted(f[: -len(".layout.json")] for f in os.listdir(layouts) if f.endswith(".layout.json"))
     for name in maps:
         bake_map(layouts, name, output, os.path.abspath(options["--models"]), int(options["--samples"]),
-                 options["--pictures"] and os.path.abspath(options["--pictures"]))
+                 options["--pictures"] and os.path.abspath(options["--pictures"]), float(options["--adaptive"]),
+                 float(options["--density"]), options["--only"], options["--parts"] and os.path.abspath(options["--parts"]),
+                 int(options["--probe-samples"]))
 
 
 if __name__ == "__main__":

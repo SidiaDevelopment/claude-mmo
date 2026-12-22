@@ -13,7 +13,7 @@ use crate::Scene;
 /// Metres along one side of a patch of grass.
 const PATCH: f32 = 8.0;
 /// In the model of the lamp post.
-const FLAME: Vec3 = Vec3::new(0.58, 2.1, 0.0);
+pub const FLAME: Vec3 = Vec3::new(0.58, 2.1, 0.0);
 
 pub struct Street {
     /// With where they stand.

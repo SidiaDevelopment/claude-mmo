@@ -49,11 +49,68 @@ impl Bloom {
     }
 }
 
+/// How dark tones look at night: eyes hardly see colours then. It only does
+/// something while there is a [`Night`](crate::Night), as much as it is dark, and
+/// not to what a lamp lights. Set it with
+/// [`Context::set_night_look`](crate::Context::set_night_look).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NightLook {
+    /// How much colour dark tones lose, 0 to 1.
+    pub desaturation: f32,
+    /// How much bluer they get, 0 to 1.
+    pub blue: f32,
+    /// What counts as dark: light as bright as this gets half of it. White paper
+    /// in the sun is about 1.
+    pub below: f32,
+}
+
+impl NightLook {
+    /// Colours as by day.
+    pub const NONE: Self = Self {
+        desaturation: 0.0,
+        blue: 0.0,
+        below: 0.1,
+    };
+
+    pub(crate) fn checked(self) -> Self {
+        let number = |n: f32, most: f32| {
+            if n.is_finite() {
+                n.clamp(0.0, most)
+            } else {
+                0.0
+            }
+        };
+        Self {
+            desaturation: number(self.desaturation, 1.0),
+            blue: number(self.blue, 1.0),
+            below: number(self.below, 100.0).max(1e-3),
+        }
+    }
+
+    /// For the shader. `dark`: 0 by day, 1 at night.
+    pub(crate) fn when(&self, dark: f32) -> [f32; 3] {
+        [self.desaturation * dark, self.blue * dark, self.below]
+    }
+}
+
+impl Default for NightLook {
+    fn default() -> Self {
+        Self {
+            desaturation: 0.5,
+            blue: 0.4,
+            below: 0.1,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PostSettings {
     pub bloom: Option<Bloom>,
     /// Factor on the light of glowing surfaces.
     pub emissive: f32,
+    pub night: NightLook,
+    /// Factor on light maps and ambient cubes.
+    pub baked: f32,
 }
 
 impl Default for PostSettings {
@@ -61,6 +118,8 @@ impl Default for PostSettings {
         Self {
             bloom: None,
             emissive: 1.0,
+            night: NightLook::default(),
+            baked: 1.0,
         }
     }
 }
@@ -68,6 +127,21 @@ impl Default for PostSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_look_of_the_night_needs_a_night() {
+        let look = NightLook::default();
+        assert_eq!(look.when(0.0)[..2], [0.0, 0.0]);
+        assert_eq!(look.when(1.0)[..2], [look.desaturation, look.blue]);
+        let odd = NightLook {
+            desaturation: f32::NAN,
+            blue: 7.0,
+            below: 0.0,
+        };
+        let odd = odd.checked();
+        assert_eq!((odd.desaturation, odd.blue), (0.0, 1.0));
+        assert!(odd.below > 0.0);
+    }
 
     #[test]
     fn impossible_bloom_is_none() {

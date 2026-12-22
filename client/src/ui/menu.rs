@@ -10,6 +10,7 @@ use crate::game::Destination;
 use crate::sound::Sounds;
 use crate::view::camera::CameraOptions;
 use crate::view::grass::GrassLevel;
+use crate::view::scene_options::SceneOptions;
 
 /// What of the menu is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +61,7 @@ pub struct Display {
 pub struct Graphics {
     pub effects: Effects,
     pub grass: GrassLevel,
+    pub scene: SceneOptions,
     /// Used from the next start on.
     pub interface: GraphicsInterface,
 }
@@ -139,7 +141,9 @@ impl Section {
     fn show(self, ui: &mut Ui, settings: &mut Settings) {
         match self {
             Self::Sound => sound(ui, settings.sounds),
-            Self::Graphics => graphics(ui, settings.graphics, settings.graphics_in_use),
+            Self::Graphics => super::scene_options::scrolling(ui, |ui| {
+                graphics(ui, settings.graphics, settings.graphics_in_use);
+            }),
             Self::Camera => camera(ui, settings.camera),
             Self::Display => display(ui, settings.display),
         }
@@ -153,9 +157,9 @@ const POINTS: [(&str, Action); 5] = [
     ("Character select", Action::Leave(Destination::Characters)),
     ("Quit", Action::Leave(Destination::Desktop)),
 ];
-const POINT: egui::Vec2 = vec2(240.0, 38.0);
-const SECTIONS_WIDTH: f32 = 180.0;
-const OPTIONS_WIDTH: f32 = 420.0;
+const POINT: egui::Vec2 = vec2(330.0, 50.0);
+const SECTIONS_WIDTH: f32 = 250.0;
+const OPTIONS_WIDTH: f32 = 640.0;
 
 pub fn show(ctx: &egui::Context, page: Page, settings: &mut Settings, actions: &mut Vec<Action>) {
     match page {
@@ -167,7 +171,8 @@ pub fn show(ctx: &egui::Context, page: Page, settings: &mut Settings, actions: &
 fn main(ctx: &egui::Context, actions: &mut Vec<Action>) {
     theme::sheet(ctx, "main menu", theme::SHADE, |ui, window| {
         theme::centered(ui, window, POINT.x + 16.0, |ui| {
-            ui.heading(RichText::new("Menu").color(theme::GOLD));
+            ui.label(theme::title_text(ui, "Menu"));
+            theme::divider(ui);
             for (name, action) in POINTS {
                 if ui.add_sized(POINT, Button::new(name)).clicked() {
                     actions.push(action);
@@ -180,10 +185,11 @@ fn main(ctx: &egui::Context, actions: &mut Vec<Action>) {
 
 fn options(ctx: &egui::Context, open: Section, settings: &mut Settings, actions: &mut Vec<Action>) {
     theme::sheet(ctx, "options", theme::PAGE, |ui, window| {
-        let place = UiBuilder::new().max_rect(window.shrink2(vec2(48.0, 32.0)));
+        let place = UiBuilder::new().max_rect(window.shrink2(vec2(72.0, 48.0)));
         ui.scope_builder(place, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Options").size(28.0).color(theme::GOLD));
+                let font = theme::display(ui.ctx(), 38.0);
+                ui.label(RichText::new("Options").font(font).color(theme::TITLE));
                 let back = theme::right(ui, |ui| theme::main_button(ui, "Back (Esc)", true));
                 if back.clicked() {
                     actions.push(Action::Menu(Some(Page::Main)));
@@ -196,15 +202,15 @@ fn options(ctx: &egui::Context, open: Section, settings: &mut Settings, actions:
                     ui.set_width(SECTIONS_WIDTH);
                     for section in Section::ALL {
                         let button = Button::new(section.title()).selected(section == open);
-                        if ui.add_sized([SECTIONS_WIDTH, 34.0], button).clicked() {
+                        if ui.add_sized([SECTIONS_WIDTH, 46.0], button).clicked() {
                             actions.push(Action::Menu(Some(Page::Options(section))));
                         }
                     }
                 });
-                ui.add_space(24.0);
+                ui.add_space(36.0);
                 ui.vertical(|ui| {
                     ui.set_width(OPTIONS_WIDTH);
-                    ui.heading(open.title());
+                    ui.label(theme::title_text(ui, open.title()));
                     // The rails of the sliders must stand out from the world.
                     ui.visuals_mut().widgets.inactive.bg_fill = Color32::from_gray(110);
                     open.show(ui, settings);
@@ -217,7 +223,7 @@ fn options(ctx: &egui::Context, open: Section, settings: &mut Settings, actions:
 fn sound(ui: &mut Ui, sounds: &mut Sounds) {
     ui.checkbox(&mut sounds.muted, "Mute all sounds (M)");
     ui.add_enabled_ui(!sounds.muted, |ui| {
-        ui.spacing_mut().slider_width = 300.0;
+        ui.spacing_mut().slider_width = 440.0;
         volume(ui, "Music", &mut sounds.music);
         volume(ui, "Sound effects", &mut sounds.effects);
     });
@@ -227,9 +233,9 @@ fn display(ui: &mut Ui, options: &mut Display) {
     ui.checkbox(&mut options.show_fps, "Show the frame rate (fps)");
     ui.checkbox(&mut options.performance, "Performance window (F3)");
     ui.checkbox(&mut options.vsync, "Vertical sync");
-    ui.label(RichText::new("Frame rate limit").color(theme::MUTED));
+    theme::caption(ui, "Frame rate limit");
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().button_padding.x = 9.0;
+        ui.spacing_mut().button_padding.x = 13.0;
         for limit in FrameLimit::ALL {
             let button = Button::new(limit.to_string()).selected(limit == options.frame_limit);
             if ui.add(button).clicked() {
@@ -244,9 +250,10 @@ fn display(ui: &mut Ui, options: &mut Display) {
 }
 
 fn graphics(ui: &mut Ui, options: &mut Graphics, in_use: &GraphicsInUse) {
-    ui.label(RichText::new("Grass").color(theme::MUTED));
+    super::scene_options::show(ui, &mut options.scene);
+    theme::caption(ui, "Grass");
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().button_padding.x = 9.0;
+        ui.spacing_mut().button_padding.x = 13.0;
         for (name, level) in [
             ("Off", GrassLevel::Off),
             ("Low", GrassLevel::Low),
@@ -264,9 +271,9 @@ fn graphics(ui: &mut Ui, options: &mut Graphics, in_use: &GraphicsInUse) {
         "Blades that move in the wind: how many, and how far away they are still drawn.",
     );
     let effects = &mut options.effects;
-    ui.label(RichText::new("Ambient occlusion").color(theme::MUTED));
+    theme::caption(ui, "Ambient occlusion");
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().button_padding.x = 9.0;
+        ui.spacing_mut().button_padding.x = 13.0;
         for (name, quality) in [
             ("Off", AmbientOcclusion::Off),
             ("Low", AmbientOcclusion::Low),
@@ -282,9 +289,9 @@ fn graphics(ui: &mut Ui, options: &mut Graphics, in_use: &GraphicsInUse) {
         ui,
         "Soft shadows in corners and under objects. The costliest of these effects.",
     );
-    ui.label(RichText::new("Surface detail").color(theme::MUTED));
+    theme::caption(ui, "Surface detail");
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().button_padding.x = 9.0;
+        ui.spacing_mut().button_padding.x = 13.0;
         for (name, detail) in [
             ("Off", SurfaceDetail::Off),
             ("Normal maps", SurfaceDetail::NormalMaps),
@@ -322,9 +329,9 @@ fn graphics(ui: &mut Ui, options: &mut Graphics, in_use: &GraphicsInUse) {
         ui.checkbox(on, name);
         theme::note(ui, note);
     }
-    ui.label(RichText::new("Graphics interface").color(theme::MUTED));
+    theme::caption(ui, "Graphics interface");
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().button_padding.x = 9.0;
+        ui.spacing_mut().button_padding.x = 13.0;
         for interface in GraphicsInterface::OFFERED {
             let button = Button::new(interface_title(*interface));
             let button = button.selected(*interface == options.interface);
@@ -339,15 +346,15 @@ fn graphics(ui: &mut Ui, options: &mut Graphics, in_use: &GraphicsInUse) {
 }
 
 fn camera(ui: &mut Ui, options: &mut CameraOptions) {
-    ui.spacing_mut().slider_width = 300.0;
-    ui.label(RichText::new("Look-at height above the feet").color(theme::MUTED));
+    ui.spacing_mut().slider_width = 440.0;
+    theme::caption(ui, "Look-at height above the feet");
     ui.add(
         Slider::new(&mut options.height, CameraOptions::HEIGHT)
             .step_by(0.1)
             .fixed_decimals(1)
             .suffix(" m"),
     );
-    ui.label(RichText::new("Field of view").color(theme::MUTED));
+    theme::caption(ui, "Field of view");
     ui.add(
         Slider::new(&mut options.fov, CameraOptions::FOV)
             .step_by(1.0)
@@ -361,7 +368,7 @@ fn camera(ui: &mut Ui, options: &mut CameraOptions) {
 }
 
 fn volume(ui: &mut Ui, name: &str, volume: &mut f32) {
-    ui.label(RichText::new(name).color(theme::MUTED));
+    theme::caption(ui, name);
     let mut percent = (*volume * 100.0).round();
     ui.add(
         Slider::new(&mut percent, 0.0..=100.0)

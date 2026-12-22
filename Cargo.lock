@@ -742,6 +742,7 @@ dependencies = [
  "cpu-time",
  "engine",
  "gamedata",
+ "interface",
  "netclient",
  "png",
  "protocol",
@@ -1197,6 +1198,16 @@ dependencies = [
  "tonic",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "editor"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "engine",
+ "interface",
 ]
 
 [[package]]
@@ -2249,6 +2260,16 @@ name = "inflections"
 version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a257582fdcde896fd96463bf2d40eefea0580021c0712a0e2b028b60b47a837a"
+
+[[package]]
+name = "interface"
+version = "0.1.0"
+dependencies = [
+ "engine",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "is_terminal_polyfill"

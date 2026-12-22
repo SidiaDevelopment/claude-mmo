@@ -41,7 +41,8 @@ struct Globals {
     // 1 if there is baked light, 1 if there is a light map as well, strength of
     // the ambient occlusion where it is used, 1 if there are local lights.
     baked: vec4<f32>,
-    // 1 if materials have detail, 1 if ground is displaced.
+    // 1 if materials have detail, 1 if ground is displaced, factor on baked
+    // light.
     detail: vec4<f32>,
     // Texel size in metres, texels per side, 1 / depth range, 1 if enabled.
     shadow: vec4<f32>,

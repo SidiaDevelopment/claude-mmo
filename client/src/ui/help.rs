@@ -34,11 +34,11 @@ pub fn show(ctx: &egui::Context, logout: u8, actions: &mut Vec<Action>) {
         theme::dock_title(ui, "How to play", "Close (H)", Dock::Help, actions);
         egui::Grid::new("keys")
             .num_columns(2)
-            .spacing([12.0, 3.0])
+            .spacing([18.0, 5.0])
             .show(ui, |ui| {
                 for (key, meaning) in KEYS {
-                    ui.label(RichText::new(key).color(theme::GOLD).size(13.0));
-                    ui.label(RichText::new(meaning).size(13.0));
+                    ui.label(RichText::new(key).color(theme::GOLD).size(16.5));
+                    ui.label(RichText::new(meaning).size(16.5));
                     ui.end_row();
                 }
             });
@@ -52,7 +52,7 @@ pub fn show(ctx: &egui::Context, logout: u8, actions: &mut Vec<Action>) {
              and can be attacked."
         );
         for tip in TIPS.into_iter().chain([leaving.as_str(), &closing]) {
-            ui.label(RichText::new(tip).size(13.0).color(theme::MUTED));
+            theme::note(ui, tip);
         }
     });
 }

@@ -6,7 +6,7 @@ use engine::egui::{self, vec2, RichText};
 use super::{theme, Action};
 use crate::game::{Destination, Leaving};
 
-const WIDTH: f32 = 300.0;
+const WIDTH: f32 = 420.0;
 
 /// `stays`: seconds that a character without a client stays in the world.
 pub fn show(ctx: &egui::Context, leaving: Leaving, stays: u8, now: f64, actions: &mut Vec<Action>) {
@@ -30,14 +30,16 @@ fn title(leaving: Leaving, now: f64) -> String {
 }
 
 fn notice(ui: &mut egui::Ui, leaving: Leaving, stays: u8, now: f64, actions: &mut Vec<Action>) {
-    let title = RichText::new(title(leaving, now)).size(22.0);
+    let font = theme::display(ui.ctx(), 28.0);
+    let title = RichText::new(title(leaving, now)).font(font);
     ui.label(title.color(theme::GOLD));
+    theme::divider(ui);
     theme::note(ui, "Until then you can still be attacked.");
     if theme::main_button(ui, "Cancel (Esc)", true).clicked() {
         actions.push(Action::StayInWorld);
     }
     if leaving.to == Destination::Desktop {
-        let button = egui::Button::new("Quit now").min_size(vec2(120.0, 32.0));
+        let button = egui::Button::new("Quit now").min_size(vec2(170.0, 38.0));
         if ui.add(button).clicked() {
             actions.push(Action::QuitNow);
         }
@@ -174,7 +176,9 @@ mod tests {
             screen.ctx.egui_wants_pointer_input(),
             "the world gets nothing"
         );
-        let cancel = screen.notice().center_bottom() - vec2(0.0, 26.0);
+        // The last thing in the notice.
+        let up = f32::from(theme::PANEL_MARGIN) + theme::MAIN_BUTTON_HEIGHT * 0.5;
+        let cancel = screen.notice().center_bottom() - vec2(0.0, up);
         assert_eq!(screen.click(cancel), [Action::StayInWorld]);
 
         screen.leaving = None;

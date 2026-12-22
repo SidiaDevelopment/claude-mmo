@@ -38,6 +38,13 @@ A glowing surface does not light anything around it; put a light there
 `Effects::tone_mapping` off: bloom still works, and what is brighter than white
 is cut off. `Atmosphere::exposure` has no effect then, as before.
 
+## Colours at night
+
+While there is a `Night` (`SKY.md`), dark tones get paler and bluer, as eyes see
+them in the dark: `ctx.set_night_look(NightLook::default())` is what is set at the
+start, `NightLook::NONE` switches it off. It comes in with dusk. What a lamp lights
+is brighter than `below` and keeps its colours. Without a `Night` it does nothing.
+
 ## Cost
 
 `Context::post_times()` has the time of particles, bloom and the final pass. All
@@ -67,6 +74,7 @@ RTX 3090, other programs running, short samples, so only roughly:
 - The film curve is in `tone.wgsl`, which is compiled in front of `common.wgsl`;
   `sky.wgsl` comes after that and needs its bind group as group 3; then
   `shadow.wgsl` and `wind.wgsl` where they are needed (`SHADOWS.md`). A pipeline
-  that does not use a group before it needs `SkyPass::nothing` there.
+  that does not use a group before it needs an empty group there, not a gap; see
+  `SkyPass::nothing`.
 - The picture of the scene is only averaged in the final pass (`post.wgsl`). A
   pass in between can read `Targets::color_msaa`, or blend into it.

@@ -13,6 +13,7 @@ pub mod login;
 pub mod menu;
 pub mod performance;
 pub mod prompts;
+pub mod scene_options;
 pub mod shop;
 pub mod social;
 pub mod theme;
@@ -100,13 +101,14 @@ pub enum Dock {
 }
 
 /// Width of everything in the dock, without the frame.
-pub const DOCK_WIDTH: f32 = 296.0;
+pub const DOCK_WIDTH: f32 = 402.0;
 /// Where windows next to the dock end, from the right edge.
-pub const BESIDE_DOCK: f32 = -(DOCK_WIDTH + 22.0 + 12.0 + 8.0);
+pub const BESIDE_DOCK: f32 =
+    -(DOCK_WIDTH + 2.0 * theme::PANEL_MARGIN as f32 + theme::EDGE_GAP + 10.0);
 /// Width of the frames at the left that windows leave free.
-const LEFT_FRAMES: f32 = 180.0;
+const LEFT_FRAMES: f32 = 412.0;
 /// What a window beside the dock takes from the right edge, dock included.
-const TWO_WINDOWS: f32 = 750.0;
+const TWO_WINDOWS: f32 = 1030.0;
 
 /// Middle of what a window beside the dock leaves free, as a part of half the
 /// width: 0 is the middle, 1 the left edge.
@@ -114,8 +116,8 @@ pub fn free_middle(width: f32) -> f32 {
     ((TWO_WINDOWS - LEFT_FRAMES) / width.max(1.0)).clamp(0.0, 0.6)
 }
 
-/// Below the menu buttons.
-pub const DOCK_TOP: f32 = 58.0;
+/// Below the name of the place and the menu buttons.
+pub const DOCK_TOP: f32 = 86.0;
 
 /// All windows in the world. They stay as they are when the map changes.
 #[derive(Default)]

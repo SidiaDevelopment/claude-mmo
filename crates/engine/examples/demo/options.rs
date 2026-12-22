@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use engine::{
-    AmbientOcclusion, Bloom, Effects, LocalLighting, ShadowQuality, Sky, SurfaceDetail, Vec3,
+    AmbientOcclusion, Bloom, Effects, LocalLighting, Night, NightLook, ShadowQuality, Sky,
+    SurfaceDetail, Vec3,
 };
 
 pub const USAGE: &str = "options:
@@ -83,14 +84,23 @@ pub const USAGE: &str = "options:
   --clouds <c>,<s>     with --sky: cover from 0 to 1, and stop them at this time
   --haze <n>           with --sky: 0 is clear air, 1 a fine day, 5 milky
   --moving-sun         with --sky: the sun moves a little in every frame
-  --night <what>       instead of the scene: local lights with a fire, a wall that
+  --night <h>,<age>    with --sky: sun, moon and stars at this hour, instead of
+                       --sun; age of the moon from 0 (new) to 1, 0.5 is full
+  --latitude <deg>     with --night (default 45)
+  --night-light <n>    with --night: factor on its light (default 1)
+  --hours <n>          with --night: pass in each frame
+  --no-stars           with --night
+  --night-look <d>,<b> how much paler and bluer dark tones are at night
+                       (default 0.5,0.4)
+  --baked-light <n>    factor on baked light (default 1)
+  --lit <what>         instead of the scene: local lights with a fire, a wall that
                        spells fly along, a portal, a spot, or many; goes with
-                       --sky --sun -20,80
-  --lights <n>         with --night many: how many (default 200); with --street:
+                       --sky --night 22,0.5
+  --lights <n>         with --lit many: how many (default 200); with --street:
                        this many of the lanterns, and more behind them, have
                        light (default 0); with --glow: 1 for light of the lamp,
-                       torch and portal; 0 everywhere: none
-  --flash <s>          with --night wall: the spell struck this long ago
+                       torch and portal; with --grass: 1 for a lantern; 0 everywhere: none
+  --flash <s>          with --lit wall: the spell struck this long ago
   --light-shadows <n>  how many local lights have shadows (default 2)
   --light-updates <n>  how many of their shadow maps are drawn in a frame
                        (default 8)
@@ -132,6 +142,14 @@ pub struct Options {
     pub outdoors: bool,
     pub sky: Option<Sky>,
     pub moving_sun: bool,
+    /// Hour and age of the moon.
+    pub night: Option<(f32, f32)>,
+    pub latitude: f32,
+    pub night_light: f32,
+    pub hours: f32,
+    pub stars: bool,
+    pub night_look: NightLook,
+    pub baked_light: f32,
     pub grass: bool,
     pub plants: f32,
     pub blades: u32,
@@ -155,7 +173,7 @@ pub struct Options {
     pub chimney: (f32, f32),
     pub bloom: Option<Bloom>,
     pub emissive: f32,
-    pub night: Option<String>,
+    pub lit: Option<String>,
     pub lights: Option<u32>,
     pub flash: Option<f32>,
     pub local: LocalLighting,
@@ -197,6 +215,13 @@ impl Options {
             outdoors: false,
             sky: None,
             moving_sun: false,
+            night: None,
+            latitude: 45.0,
+            night_light: 1.0,
+            hours: 0.0,
+            stars: true,
+            night_look: NightLook::default(),
+            baked_light: 1.0,
             grass: false,
             plants: 90.0,
             blades: 3,
@@ -220,7 +245,7 @@ impl Options {
             chimney: (6.4, -13.2),
             bloom: None,
             emissive: 1.0,
-            night: None,
+            lit: None,
             lights: None,
             flash: None,
             local: LocalLighting::default(),
@@ -275,6 +300,16 @@ impl Options {
                     options.sky.get_or_insert_default().haze = number(&arg, &value()?)?;
                 }
                 "--moving-sun" => options.moving_sun = true,
+                "--night" => options.night = Some(pair(&arg, &value()?, ',')?),
+                "--latitude" => options.latitude = number(&arg, &value()?)?,
+                "--night-light" => options.night_light = number(&arg, &value()?)?,
+                "--hours" => options.hours = number(&arg, &value()?)?,
+                "--no-stars" => options.stars = false,
+                "--night-look" => {
+                    let look = &mut options.night_look;
+                    (look.desaturation, look.blue) = pair(&arg, &value()?, ',')?;
+                }
+                "--baked-light" => options.baked_light = number(&arg, &value()?)?,
                 "--surface" => options.surface = true,
                 "--sun" => options.sun = pair(&arg, &value()?, ',')?,
                 "--relief" => options.relief = pair(&arg, &value()?, ',')?,
@@ -308,7 +343,7 @@ impl Options {
                     bloom.radius = number(&arg, &value()?)?;
                 }
                 "--emissive" => options.emissive = number(&arg, &value()?)?,
-                "--night" => options.night = Some(value()?),
+                "--lit" => options.lit = Some(value()?),
                 "--lights" => options.lights = Some(number(&arg, &value()?)?),
                 "--flash" => options.flash = Some(number(&arg, &value()?)?),
                 "--light-shadows" => options.local.shadows = number(&arg, &value()?)?,
@@ -327,6 +362,18 @@ impl Options {
         let (up, level) = self.sun.0.to_radians().sin_cos();
         let (sin, cos) = self.sun.1.to_radians().sin_cos();
         -Vec3::new(sin * level, up, cos * level)
+    }
+
+    /// After this many frames.
+    pub fn night(&self, frames: u64) -> Option<Night> {
+        let (hour, age) = self.night?;
+        let hour = hour + self.hours * frames as f32;
+        Some(Night {
+            brightness: self.night_light,
+            stars: if self.stars { 1.0 } else { 0.0 },
+            time: self.time.map(f64::from),
+            ..Night::at(hour, self.latitude, age)
+        })
     }
 
     /// Nobody is watching: no window and no sound.

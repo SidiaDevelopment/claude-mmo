@@ -142,8 +142,8 @@ impl PointLight {
     pub fn lantern(position: Vec3) -> Self {
         Self {
             position,
-            color: Color::linear(1.0, 0.62, 0.28),
-            intensity: 7.0,
+            color: Color::linear(1.0, 0.50, 0.22),
+            intensity: 8.0,
             radius: 12.0,
             size: 0.3,
             shadows: true,
@@ -158,7 +158,7 @@ impl PointLight {
     pub fn window(position: Vec3, outwards: Vec3) -> Self {
         Self {
             position,
-            color: Color::linear(1.0, 0.66, 0.34),
+            color: Color::linear(1.0, 0.56, 0.28),
             intensity: 2.5,
             radius: 6.0,
             size: 0.6,
@@ -176,7 +176,7 @@ impl PointLight {
     pub fn campfire(position: Vec3) -> Self {
         Self {
             position,
-            color: Color::linear(1.0, 0.42, 0.12),
+            color: Color::linear(1.0, 0.36, 0.11),
             intensity: 11.0,
             radius: 14.0,
             size: 0.5,
@@ -192,7 +192,7 @@ impl PointLight {
     pub fn torch(position: Vec3) -> Self {
         Self {
             position,
-            color: Color::linear(1.0, 0.48, 0.16),
+            color: Color::linear(1.0, 0.40, 0.14),
             intensity: 4.0,
             radius: 9.0,
             size: 0.25,

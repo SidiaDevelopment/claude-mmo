@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use engine::egui::{self, Align2, Color32, CornerRadius, FontId, Painter, Pos2, Rect, Stroke};
+use engine::egui::{self, Align2, Color32, FontId, Painter, Pos2, Rect, Stroke};
 use engine::{Context, Ray, Vec3};
 use gamedata::Obstacle;
 use protocol::EntityId;
@@ -17,19 +17,19 @@ use crate::ui::theme;
 
 /// Plates of monsters and loot farther away than this are not drawn.
 const MONSTER_RANGE: f32 = 32.0;
-const BAR: egui::Vec2 = egui::vec2(64.0, 7.0);
+const BAR: egui::Vec2 = egui::vec2(104.0, 10.0);
 /// Space between two plates.
-const GAP: f32 = 3.0;
+const GAP: f32 = 5.0;
 /// A plate that would have to move up farther than this is left out: it would
 /// no longer be clear whose it is.
-const MAX_LIFT: f32 = 100.0;
+const MAX_LIFT: f32 = 150.0;
 /// Opacity of the target's plate while the target is behind an obstacle.
 const HIDDEN_TARGET: f32 = 0.3;
 /// Metres that a plate at its own place counts as nearer, so that two plates
 /// do not keep swapping.
 const KEEP_PLACE: f32 = 1.0;
 /// How far a number rises, in pixels.
-const RISE: f32 = 46.0;
+const RISE: f32 = 70.0;
 
 /// Remembers where plates and numbers were, so that they move smoothly.
 #[derive(Default)]
@@ -177,8 +177,11 @@ impl Nameplates {
             let age = ((now - number.start) / NUMBER_SECONDS) as f32;
             let (color, size) = number_style(number);
             let text = number.text.clone();
-            let font = FontId::proportional(size);
-            let extent = painter.layout_no_wrap(text.clone(), font, color).size();
+            // Numbers are set like titles.
+            let font = theme::display(painter.ctx(), size);
+            let extent = painter
+                .layout_no_wrap(text.clone(), font.clone(), color)
+                .size();
             let at = start - egui::vec2(0.0, RISE * age);
             // Everything it still passes on its way up.
             let end = start - egui::vec2(0.0, RISE);
@@ -190,7 +193,7 @@ impl Nameplates {
             offsets.insert(number.id, moved);
             taken.push(way.translate(moved));
             let fade = ((1.0 - age) * 2.0).clamp(0.0, 1.0);
-            label(painter, at + moved, &text, color.gamma_multiply(fade), size);
+            label(painter, at + moved, &text, color.gamma_multiply(fade), font);
         }
         self.numbers = offsets;
     }
@@ -198,12 +201,12 @@ impl Nameplates {
 
 fn number_style(number: &FloatingText) -> (Color32, f32) {
     match number.kind {
-        HitKind::Dealt => (Color32::from_rgb(255, 240, 130), 24.0),
-        HitKind::DealtSkill => (Color32::from_rgb(255, 170, 40), 34.0),
-        HitKind::Taken => (Color32::from_rgb(255, 80, 70), 26.0),
-        HitKind::Healed => (Color32::from_rgb(130, 255, 130), 26.0),
-        HitKind::Reward => (Color32::from_rgb(214, 170, 255), 19.0),
-        HitKind::Other => (Color32::from_gray(200), 17.0),
+        HitKind::Dealt => (Color32::from_rgb(255, 240, 130), 34.0),
+        HitKind::DealtSkill => (Color32::from_rgb(255, 170, 40), 48.0),
+        HitKind::Taken => (Color32::from_rgb(255, 80, 70), 36.0),
+        HitKind::Healed => (Color32::from_rgb(130, 255, 130), 36.0),
+        HitKind::Reward => (Color32::from_rgb(214, 170, 255), 26.0),
+        HitKind::Other => (Color32::from_gray(200), 23.0),
     }
 }
 
@@ -283,9 +286,9 @@ pub fn name_color(kind: &Kind) -> Color32 {
 
 fn plate_text(entity: &Entity, selected: bool) -> (String, Color32, f32) {
     let size = match (&entity.kind, selected) {
-        (Kind::Loot { .. }, _) => 13.0,
-        (Kind::Portal { .. }, _) | (_, true) => 16.0,
-        (_, false) => 14.0,
+        (Kind::Loot { .. }, _) => 17.0,
+        (Kind::Portal { .. }, _) | (_, true) => 22.0,
+        (_, false) => 19.0,
     };
     let name = match &entity.kind {
         _ if entity.dead => format!("{} (dead)", entity.name),
@@ -307,7 +310,7 @@ fn plate_rect(painter: &Painter, at: Pos2, entity: &Entity, selected: bool) -> R
         .layout_no_wrap(name, FontId::proportional(size), color)
         .size();
     let (width, bar) = if has_bar(entity) {
-        (text.x.max(BAR.x + 4.0), BAR.y + 3.0)
+        (text.x.max(BAR.x + 4.0), BAR.y + 5.0)
     } else {
         (text.x, 0.0)
     };
@@ -319,25 +322,25 @@ fn plate_rect(painter: &Painter, at: Pos2, entity: &Entity, selected: bool) -> R
 
 fn draw_plate(painter: &Painter, at: Pos2, entity: &Entity, selected: bool) {
     let (name, color, size) = plate_text(entity, selected);
+    let font = FontId::proportional(size);
     if !has_bar(entity) {
-        label(painter, at, &name, color, size);
+        label(painter, at, &name, color, font);
         return;
     }
-    let above = at - egui::vec2(0.0, BAR.y + 3.0);
-    label(painter, above, &name, color, size);
+    let above = at - egui::vec2(0.0, BAR.y + 5.0);
+    label(painter, above, &name, color, font);
     let bar = Rect::from_center_size(at - egui::vec2(0.0, BAR.y * 0.5), BAR);
     let fill = theme::health_color(entity);
     let part = entity.hp as f32 / entity.max_hp.max(1) as f32;
     self::bar(painter, bar, part, fill);
     if selected {
         let stroke = Stroke::new(1.0, Color32::WHITE);
-        painter.rect_stroke(bar.expand(1.5), 3.0, stroke, egui::StrokeKind::Outside);
+        painter.rect_stroke(bar.expand(2.5), 3.0, stroke, egui::StrokeKind::Outside);
     }
 }
 
 /// `at` is the bottom centre of the text.
-fn label(painter: &Painter, at: Pos2, text: &str, color: Color32, size: f32) {
-    let font = FontId::proportional(size);
+fn label(painter: &Painter, at: Pos2, text: &str, color: Color32, font: FontId) {
     let shadow = Color32::from_black_alpha((color.a() as f32 * 0.85) as u8);
     for offset in [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
         painter.text(
@@ -353,11 +356,7 @@ fn label(painter: &Painter, at: Pos2, text: &str, color: Color32, size: f32) {
 
 /// `part` is how much of it is filled, 0..1.
 pub fn bar(painter: &Painter, rect: Rect, part: f32, color: Color32) {
-    let round = CornerRadius::same(2);
-    painter.rect_filled(rect.expand(1.0), round, Color32::from_black_alpha(190));
-    let part = part.clamp(0.0, 1.0);
-    let filled = Rect::from_min_size(rect.min, egui::vec2(rect.width() * part, rect.height()));
-    painter.rect_filled(filled, round, color);
+    theme::bar(painter, rect, part, color);
 }
 
 #[cfg(test)]
