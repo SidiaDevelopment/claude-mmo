@@ -68,7 +68,8 @@ linear, may be above 1).
 - `caster`: only blocks and reflects light; the game lights it with probes.
   All trees (obstacle trees as trunk + crown), bushes, portals, and the rocks
   outside the playable area.
-- `ignore`: grass and flowers.
+- `ignore`: flowers. The grass (blades, and the tufts that replace them when the
+  player switches it off) is not in the file.
 
 ### Generated
 

@@ -10,11 +10,12 @@ use engine::{AmbientOcclusion, Effects, GraphicsInterface, KeyCode, SurfaceDetai
 
 use super::condition::{Condition, Number, TradeState};
 use crate::game::Destination;
-use crate::preferences::{detail_named, interface_named, occlusion_named};
-use crate::ui::menu::Section;
+use crate::preferences::{detail_named, grass_named, interface_named, occlusion_named};
+use crate::ui::menu::{Graphics, Section};
 use crate::ui::social::Tab;
 use crate::ui::Dock;
 use crate::view::camera::CameraOptions;
+use crate::view::grass::GrassLevel;
 use protocol::{ChatChannel, SocialRequest};
 
 const DEFAULT_STEP_TIMEOUT: Duration = Duration::from_secs(20);
@@ -27,19 +28,22 @@ pub enum Effect {
     SkyLight(bool),
     AmbientOcclusion(AmbientOcclusion),
     SurfaceDetail(SurfaceDetail),
+    Grass(GrassLevel),
     ToneMapping(bool),
     BakedLight(bool),
     Fog(bool),
 }
 
 impl Effect {
-    pub fn apply(self, effects: &mut Effects) {
+    pub fn apply(self, graphics: &mut Graphics) {
+        let effects = &mut graphics.effects;
         match self {
             Self::All(true) => *effects = Effects::ALL,
             Self::All(false) => *effects = Effects::NONE,
             Self::SkyLight(on) => effects.sky_light = on,
             Self::AmbientOcclusion(quality) => effects.ambient_occlusion = quality,
             Self::SurfaceDetail(detail) => effects.surface_detail = detail,
+            Self::Grass(level) => graphics.grass = level,
             Self::ToneMapping(on) => effects.tone_mapping = on,
             Self::BakedLight(on) => effects.baked_light = on,
             Self::Fog(on) => effects.fog = on,
@@ -58,6 +62,11 @@ fn effect(name: &str, value: &str) -> Result<Effect> {
         let detail = detail_named(value)
             .with_context(|| format!("expected off, normal_maps or displacement, not {value:?}"))?;
         return Ok(Effect::SurfaceDetail(detail));
+    }
+    if name == "grass" {
+        let level = grass_named(value);
+        let level = level.with_context(|| format!("{value:?} is not off, low, medium or high"))?;
+        return Ok(Effect::Grass(level));
     }
     let on = match value {
         "on" => true,
@@ -917,6 +926,7 @@ mod tests {
             ("effect fog high", "on or off"),
             ("effect ambient_occlusion on", "off, low or high"),
             ("effect surface_detail on", "off, normal_maps or"),
+            ("effect grass on", "off, low, medium or"),
             ("friend eat Bob", "cannot friend"),
             ("skill 999", "too large"),
             ("wait_until trade lost", "never"),
@@ -931,7 +941,7 @@ mod tests {
 
     #[test]
     fn effects_are_switched_one_by_one_or_all_at_once() {
-        let mut effects = Effects::ALL;
+        let mut graphics = Graphics::default();
         for (name, value) in [
             ("sky_light", "off"),
             ("ambient_occlusion", "off"),
@@ -940,17 +950,19 @@ mod tests {
             ("baked_light", "off"),
             ("fog", "off"),
         ] {
-            assert_ne!(effects, Effects::NONE);
-            effect(name, value).unwrap().apply(&mut effects);
+            assert_ne!(graphics.effects, Effects::NONE);
+            effect(name, value).unwrap().apply(&mut graphics);
         }
-        assert_eq!(effects, Effects::NONE);
-        effect("all", "on").unwrap().apply(&mut effects);
-        assert_eq!(effects, Effects::ALL);
+        assert_eq!(graphics.effects, Effects::NONE);
+        effect("all", "on").unwrap().apply(&mut graphics);
+        assert_eq!(graphics, Graphics::default());
         let low = effect("ambient_occlusion", "low").unwrap();
-        low.apply(&mut effects);
-        assert_eq!(effects.ambient_occlusion, AmbientOcclusion::Low);
+        low.apply(&mut graphics);
+        assert_eq!(graphics.effects.ambient_occlusion, AmbientOcclusion::Low);
         let flat = effect("surface_detail", "normal_maps").unwrap();
-        flat.apply(&mut effects);
-        assert_eq!(effects.surface_detail, SurfaceDetail::NormalMaps);
+        flat.apply(&mut graphics);
+        assert_eq!(graphics.effects.surface_detail, SurfaceDetail::NormalMaps);
+        effect("grass", "low").unwrap().apply(&mut graphics);
+        assert_eq!(graphics.grass, GrassLevel::Low);
     }
 }

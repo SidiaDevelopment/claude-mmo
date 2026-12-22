@@ -14,6 +14,7 @@ use serde_json::{Map, Value};
 use crate::fps::FrameLimit;
 use crate::ui::menu::{Display, Graphics};
 use crate::view::camera::CameraOptions;
+use crate::view::grass::GrassLevel;
 
 /// Saved this long after the last change, not in every frame of a drag.
 const PAUSE: f64 = 0.5;
@@ -88,6 +89,24 @@ fn detail_key(detail: SurfaceDetail) -> &'static str {
     found.map_or("displacement", |(key, _)| key)
 }
 
+/// In the file and in scripts.
+const GRASS: [(&str, GrassLevel); 4] = [
+    ("off", GrassLevel::Off),
+    ("low", GrassLevel::Low),
+    ("medium", GrassLevel::Medium),
+    ("high", GrassLevel::High),
+];
+
+pub fn grass_named(name: &str) -> Option<GrassLevel> {
+    let found = GRASS.iter().find(|(key, _)| *key == name);
+    found.map(|(_, level)| *level)
+}
+
+fn grass_key(level: GrassLevel) -> &'static str {
+    let found = GRASS.iter().find(|(_, l)| *l == level);
+    found.map_or("high", |(key, _)| key)
+}
+
 /// `None` also for what does not exist on this system.
 pub fn interface_named(name: &str) -> Option<GraphicsInterface> {
     let found = INTERFACES.iter().find(|(key, _)| *key == name);
@@ -155,6 +174,7 @@ impl Preferences {
                 baked_light: reader.flag("graphics", "baked_light", on.baked_light),
                 surface_detail: reader.detail(on.surface_detail),
             },
+            grass: reader.grass(default.graphics.grass),
             interface: reader.interface(),
         };
         Self {
@@ -201,6 +221,7 @@ impl Preferences {
                 "surface_detail",
                 detail_key(lighting.surface_detail).into(),
             ),
+            ("graphics", "grass", grass_key(self.graphics.grass).into()),
             ("graphics", "tone_mapping", lighting.tone_mapping.into()),
             ("graphics", "fog", lighting.fog.into()),
             ("graphics", "baked_light", lighting.baked_light.into()),
@@ -280,6 +301,19 @@ impl Reader<'_> {
         self.problems.push(format!(
             "{section}.{key} is not off, normal_maps or displacement"
         ));
+        default
+    }
+
+    fn grass(&mut self, default: GrassLevel) -> GrassLevel {
+        let (section, key) = ("graphics", "grass");
+        let Some(value) = self.find(section, key) else {
+            return default;
+        };
+        if let Some(level) = value.as_str().and_then(grass_named) {
+            return level;
+        }
+        self.problems
+            .push(format!("{section}.{key} is not off, low, medium or high"));
         default
     }
 
@@ -489,6 +523,7 @@ mod tests {
                     baked_light: false,
                     surface_detail: SurfaceDetail::NormalMaps,
                 },
+                grass: GrassLevel::Medium,
                 interface: GraphicsInterface::Vulkan,
             },
             camera: CameraOptions {

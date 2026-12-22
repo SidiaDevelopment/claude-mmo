@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{bail, Context as _};
-use engine::{Context, Mesh, TextureData, Vec3};
+use engine::{Context, Grass, Mesh, TextureData, Vec3};
 
+use super::grass;
 use super::surface::Surfaces;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -107,6 +108,7 @@ pub struct Props {
     meshes: Vec<Mesh>,
     pub textures: Textures,
     pub surfaces: Surfaces,
+    pub grass: Grass,
 }
 
 /// Textures of what the client builds itself.
@@ -116,39 +118,51 @@ pub struct Textures {
     pub cobble: Arc<TextureData>,
     /// Masonry; one repetition is 2 m.
     pub stone: Arc<TextureData>,
+    /// The surface of one stone; one repetition is 1.2 m.
+    pub plain_stone: Arc<TextureData>,
 }
 
 impl Textures {
-    pub const FILES: [&str; 4] = [
+    pub const FILES: [&str; 5] = [
         "ground_grass.png",
         "ground_dirt.png",
         "ground_cobble.png",
         "prop_stone_wall.png",
+        "prop_stone_plain.png",
     ];
 
     pub fn load(assets: &Path) -> anyhow::Result<Self> {
         let read = |name: &str| read_png(&assets.join("models/textures").join(name));
-        let [grass, dirt, cobble, stone] = Self::FILES;
+        let [grass, dirt, cobble, stone, plain_stone] = Self::FILES;
         Ok(Self {
             grass: read(grass)?,
             dirt: read(dirt)?,
             cobble: read(cobble)?,
             stone: read(stone)?,
+            plain_stone: read(plain_stone)?,
         })
     }
 
     /// In the order of [`Self::FILES`].
-    pub fn all(&self) -> [&Arc<TextureData>; 4] {
-        [&self.grass, &self.dirt, &self.cobble, &self.stone]
+    pub fn all(&self) -> [&Arc<TextureData>; Self::FILES.len()] {
+        [
+            &self.grass,
+            &self.dirt,
+            &self.cobble,
+            &self.stone,
+            &self.plain_stone,
+        ]
     }
 }
 
 impl Props {
     pub fn load(ctx: &Context, assets: &Path) -> anyhow::Result<Self> {
         let model = |prop: Prop| ctx.load_model(prop.path(assets));
+        let textures = Textures::load(assets)?;
         Ok(Self {
             meshes: Prop::ALL.into_iter().map(model).collect::<Result<_, _>>()?,
-            textures: Textures::load(assets)?,
+            grass: ctx.create_grass(&grass::style(&textures))?,
+            textures,
             surfaces: Surfaces::load(assets),
         })
     }
