@@ -17,6 +17,7 @@ attack
 wait 1.5
 camera_behind
 screenshot ${out}/melee-1.png
+wait_until skill_ready 1
 skill
 wait 0.3
 screenshot ${out}/melee-2.png

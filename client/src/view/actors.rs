@@ -387,15 +387,9 @@ fn draw_loot(ctx: &mut Context, models: &Models, at: Vec3, yaw: f32, yours: bool
     }
 }
 
-/// The arch faces the middle of the map; the ring on the ground is where one
-/// has to step.
-fn draw_portal(ctx: &mut Context, models: &Models, world: &World, at: Vec3, now: f64) {
-    let map = &world.map;
-    let middle = Vec3::new(map.spawn[0], 0.0, map.spawn[1]);
-    let yaw = crate::game::yaw_towards(at, middle).unwrap_or(0.0);
-    let transform = Mat4::from_translation(at) * Mat4::from_rotation_y(yaw);
-    // Not while it stands between the camera and the player, as it does right
-    // after coming through.
+/// Whether a portal is not drawn because it stands between the camera and the
+/// player, as it does right after coming through.
+pub fn portal_covers_player(ctx: &Context, models: &Models, world: &World, at: Vec3) -> bool {
     let eye = ctx.camera().position;
     let to_player = world.own_drawn + Vec3::Y - eye;
     let sight = Ray {
@@ -404,7 +398,17 @@ fn draw_portal(ctx: &mut Context, models: &Models, world: &World, at: Vec3, now:
     };
     let (lo, hi) = models.portal.bounds();
     let hit = raycast::cylinder(&sight, at, hi.x.max(-lo.x) + 0.3, hi.y + 0.5);
-    let covers = hit.is_some_and(|d| d < to_player.length());
+    hit.is_some_and(|d| d < to_player.length())
+}
+
+/// The arch faces the middle of the map; the ring on the ground is where one
+/// has to step.
+fn draw_portal(ctx: &mut Context, models: &Models, world: &World, at: Vec3, now: f64) {
+    let map = &world.map;
+    let middle = Vec3::new(map.spawn[0], 0.0, map.spawn[1]);
+    let yaw = crate::game::yaw_towards(at, middle).unwrap_or(0.0);
+    let transform = Mat4::from_translation(at) * Mat4::from_rotation_y(yaw);
+    let covers = portal_covers_player(ctx, models, world, at);
     if !covers {
         ctx.draw(&models.portal, transform, Color::WHITE);
     }

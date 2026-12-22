@@ -171,7 +171,8 @@ wait 0.45
 screenshot ${out}/26-attack-1.png
 wait 0.15
 screenshot ${out}/27-attack-2.png
-wait_until skill_ready 3
+# The portal has blocked them all.
+wait_until skill_ready 2
 skill 3
 skill 2
 wait 0.15

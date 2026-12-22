@@ -294,7 +294,7 @@ fn another_map_is_a_new_start_with_the_same_character() {
     let lines = old.log.recent(0.0, 9.0, 9).count();
     new.follow(old, 1.0);
     assert!(new.entities.is_empty() && new.target().is_none() && !new.attacking());
-    assert!(new.trade.asked.is_none() && new.skills.0[0].remaining(1.0) > 0.0);
+    assert!(new.trade.asked.is_none());
     assert_eq!(new.log.recent(1.0, 9.0, 9).count(), lines);
     assert_eq!(new.banner.as_ref().unwrap().title, new.map.name);
     assert_eq!(new.me.position(), Vec3::new(3.0, 0.0, 4.0));
@@ -304,6 +304,20 @@ fn another_map_is_a_new_start_with_the_same_character() {
     // Late news about the old map.
     new.on_moves(&moved(50, 7, 3.0), 1.1);
     assert!(new.entities.is_empty());
+}
+
+#[test]
+fn a_portal_blocks_skills_and_potions_for_their_full_time() {
+    let old = world();
+    let mut new = World::new(old.data.clone(), "Hero".into(), entered("town")).unwrap();
+    new.follow(old, 10.0);
+    for skill in &new.skills.0 {
+        let total = f64::from(skill.def.cooldown_ms) / 1000.0;
+        assert!((skill.remaining(10.0) - total).abs() < 1e-6);
+        assert_eq!(skill.remaining(10.0 + total), 0.0);
+    }
+    let total = f64::from(new.data.game.economy.potion_cooldown_ms) / 1000.0;
+    assert!((new.potion_ready - 10.0 - total).abs() < 1e-6);
 }
 
 #[test]

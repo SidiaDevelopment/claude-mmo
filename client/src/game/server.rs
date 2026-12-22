@@ -81,8 +81,7 @@ impl World {
                         self.refuse(text::item_error(what, error), now);
                     }
                     (Ok(()), Some(ItemRequest::Use { .. })) => {
-                        let wait = self.data.game.economy.potion_cooldown_ms;
-                        self.potion_ready = now + f64::from(wait) / 1000.0;
+                        self.block_potions(now);
                         let center = self.me.position();
                         self.effects.flare(Flare::Glow { center }, now);
                     }

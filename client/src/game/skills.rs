@@ -112,6 +112,14 @@ impl SkillBar {
         }
     }
 
+    /// Every skill as if it had been used just now.
+    pub fn block_all(&mut self, now: f64) {
+        for skill in &mut self.0 {
+            skill.ready_at = now + f64::from(skill.def.cooldown_ms) / 1000.0;
+            skill.asked_until = 0.0;
+        }
+    }
+
     pub fn rejected(&mut self) {
         for skill in &mut self.0 {
             skill.asked_until = 0.0;

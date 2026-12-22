@@ -174,16 +174,28 @@ impl World {
 
     /// The same character on the next map: only what the player reads goes on.
     /// Everything about the old map, its entities, an open shop or trade, is
-    /// over. Cooldowns continue; the server may even start them anew, and then
-    /// says so when a skill is tried.
+    /// over. Skills and potions are blocked for their full time: that is what
+    /// the next core does. If one core hosts both maps they may be ready
+    /// earlier, which the client cannot know.
     pub fn follow(&mut self, before: World, now: f64) {
         self.log = before.log;
-        self.skills = before.skills;
-        self.skills.rejected();
-        self.potion_ready = before.potion_ready;
+        if self.map.key == before.map.key {
+            self.skills = before.skills;
+            self.skills.rejected();
+            self.potion_ready = before.potion_ready;
+        } else {
+            self.skills.block_all(now);
+            self.block_potions(now);
+        }
         self.announce_map(now);
         self.cues = before.cues;
         self.cues.push(Cue::here(Sound::Portal));
+    }
+
+    /// All potions share one cooldown.
+    fn block_potions(&mut self, now: f64) {
+        let wait = self.data.game.economy.potion_cooldown_ms;
+        self.potion_ready = now + f64::from(wait) / 1000.0;
     }
 
     pub fn announce_map(&mut self, now: f64) {

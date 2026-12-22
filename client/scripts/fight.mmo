@@ -22,6 +22,7 @@ camera_behind
 screenshot ${out}/fight-1-target.png
 walk_to_monster 2
 attack
+wait_until skill_ready 1
 skill
 camera 30 25 7
 screenshot ${out}/fight-2-attacking.png

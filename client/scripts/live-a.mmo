@@ -34,8 +34,8 @@ wait 1
 screenshot ${out}/a-04-meadow.png
 expect party ${other}
 say party I am through
-# After a portal to another core every skill is blocked for its full time.
-wait 10
+# After a portal every skill is blocked for its full time.
+wait_until skill_ready 2
 target nearest wolf
 walk_to_monster wolf 11
 skill 3

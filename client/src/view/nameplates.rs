@@ -8,7 +8,7 @@ use engine::{Context, Ray, Vec3};
 use gamedata::Obstacle;
 use protocol::EntityId;
 
-use super::actors::Models;
+use super::actors::{portal_covers_player, Models};
 use super::raycast;
 use crate::game::effects::{FloatingText, HitKind, NUMBER_SECONDS};
 use crate::game::entities::{Entity, Kind};
@@ -116,6 +116,9 @@ impl Nameplates {
             let near = feet.distance(own_position) < MONSTER_RANGE;
             let known_from_afar = entity.is_player() || entity.is_portal() || entity.is_shop();
             if !(near || selected || known_from_afar) {
+                return None;
+            }
+            if entity.is_portal() && portal_covers_player(ctx, models, world, feet) {
                 return None;
             }
             let height = if entity.dead {
