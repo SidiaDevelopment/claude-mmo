@@ -376,9 +376,10 @@ impl World {
     pub fn on_moves(&mut self, update: &MoveUpdate, now: f64) {
         self.clock.observe(update.tick, now);
         if let Some(ack) = &update.ack {
-            if !self.dead {
-                self.me.acknowledge(&self.collision, update.tick, ack);
-            }
+            // Also while dead: the server acknowledges steps that were still on
+            // their way at the moment of death without applying them, so the
+            // acks are what puts the body back where the server has it.
+            self.me.acknowledge(&self.collision, update.tick, ack);
         }
         for m in &update.entities {
             // Unknown ids: the `Spawn` is still on its way, or it is gone.
