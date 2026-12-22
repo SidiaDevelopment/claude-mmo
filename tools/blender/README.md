@@ -25,7 +25,7 @@ models, then `humanoids\build.py` and `animals\build.py` if they exist.
 
 `check.py` loads every exported file again and checks sizes, triangles, UV sets,
 tangents, textures and their maps, and prints a table. With a folder of older
-models after `--` it also makes sure that positions, normals and UVs are the
+models after `--` it also makes sure that positions, normals and `TEXCOORD_1` are the
 same, which baked light maps rely on. `preview.py` renders pictures in light like
 the game's.
 
@@ -35,7 +35,7 @@ the game's.
 | `textures.py` | every texture |
 | `kit.py` | building pieces, shading, light map UVs, glTF export |
 | `nature.py`, `buildings.py`, `town.py` | the models |
-| `surface.py` | tangents, normal maps and roughness in the exported files; run by itself with a folder of older models it changes only colours and materials |
+| `surface.py` | tangents, normal maps and roughness in the exported files; run by itself with a folder of older models it changes only colours, materials and texture coordinates |
 | `surface_preview.py` | old and new surfaces side by side |
 | `STYLE.md` | colours and rules shared with the characters and animals |
 

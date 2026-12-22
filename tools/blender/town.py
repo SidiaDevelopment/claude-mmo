@@ -144,7 +144,7 @@ def market_stall():
 
 def lamp_post():
     m = Model("lamp_post", 65)
-    m.box("stone", 0xA39A8B, (0.46, 0.46, 0.22), bevel=0.04)
+    m.box("block", 0xA39A8B, (0.46, 0.46, 0.22), bevel=0.04)
     m.box("wood", TIMBER, (0.17, 0.17, 2.70), move(0, 0, 0.18), bevel=0.03, taper=(0.85, 0.85))
     m.box("wood", TIMBER, (0.24, 0.24, 0.10), move(0, 0, 2.86), bevel=0.02, taper=(0.4, 0.4))
     m.box("wood", TIMBER, (0.86, 0.10, 0.11), move(0.27, 0, 2.58), bevel=0.02)

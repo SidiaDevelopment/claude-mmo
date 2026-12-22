@@ -35,7 +35,8 @@ CORNER_REACH = 1.1  # metres
 
 # name: (texture, metres per repeat, tinted by vertex colours, alpha cutout)
 MATERIALS = {
-    "stone": ("prop_stone_wall", 2.0, True, False),
+    "stone": ("prop_stone_wall", 2.0, True, False),  # Masonry, for flat walls.
+    "block": ("prop_stone_plain", 1.2, True, False),  # One stone or one piece of fired clay.
     "roof": ("prop_roof_tiles", 2.0, True, False),
     "plaster": ("prop_plaster", 2.5, True, False),
     "wood": ("prop_wood", 1.3, True, False),

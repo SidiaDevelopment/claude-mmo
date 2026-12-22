@@ -45,6 +45,23 @@ Reference: `screenshots/blender/style-reference.png` (made by `preview.py`).
   weak painted light, about 15 %, from above.)
 - About 400-500 pixels per metre on props. Features smaller than 1 cm are lost.
 
+## One source for every pattern
+
+Stones, tiles, planks and blocks come EITHER from the geometry OR from the
+texture, never from both: two patterns that do not line up look broken.
+
+- Modelled one by one (well, corner stones, door surrounds, steps, chimney
+  caps, ridge tiles, the foot of the lamp post): material `block`
+  (`prop_stone_plain`), only grain, pits and lichen. Neighbours differ by the
+  tint (`vary` 0.10-0.20); joints are the bevels, dark in the vertex colours
+  (`buildings.stone`).
+- Flat walls, plinths, chimney shafts: `stone` (`prop_stone_wall`), which has
+  the joints. Do not model stones on them.
+- Roof slopes: one modelled step per row, exactly one row of `roof` on each;
+  the picture supplies the single tiles.
+- Wood, thatch, bark and rock have grain or cracks but no units, so they go on
+  modelled boards, staves and bales. Grain runs along each board.
+
 ## Relief and shine (world textures)
 
 `textures.py` makes all maps of a texture from one height pattern in metres:
@@ -53,6 +70,7 @@ Reference: `screenshots/blender/style-reference.png` (made by `preview.py`).
 | | Depth | Strength in `_n` | Roughness |
 |---|---|---|---|
 | Stone wall | 30 mm | 1.15 | 0.82-0.95 |
+| Plain stone | 12 mm, soft | 1.3 | 0.84-0.93 |
 | Roof tiles | 36 mm | 1.0 | 0.66-0.72, gaps 0.92 |
 | Thatch | 22 mm | 0.75 | 0.90 |
 | Bark | 24 mm | 1.0 | 0.86-0.92 |

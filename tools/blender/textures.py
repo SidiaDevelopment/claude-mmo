@@ -179,6 +179,24 @@ def stone_wall(n=1024):
                    mix(0.95, 0.90 - 0.08 * surface, stone), 1.15)
 
 
+def stone_plain(n=512):
+    """Neutral. The face of ONE stone: dabs, dressing marks, pits, lichen; no
+    joints. For stones that are modelled one by one."""
+    broad, mid = noise(n, 141, 2, 2.0), noise(n, 142, 7, 1.7, (1, 1.3))
+    fine = noise(n, 143, 26, 1.4)
+    chips = noise(n, 144, 9, 1.2)
+    pits = smooth(0.30, 0.20, chips)
+    t = 0.40 * broad + 0.35 * mid + 0.25 * fine
+    image = ramp(0.5 + 1.7 * (t - 0.5), 0x97918A, 0xACA69D, 0xBFB9AE, 0xD0CABE)
+    warm = smooth(0.35, 0.70, noise(n, 145, 3, 1.8))
+    image = mix(image, image * np.array([1.05, 0.98, 0.88]), warm * 0.55)
+    image = times(image, 1 - 0.14 * pits)
+    lichen = smooth(0.66, 0.74, noise(n, 146, 8, 1.4))
+    image = mix(image, np.broadcast_to(rgb(0xAEB08C), (n, n, 3)), lichen * 0.45)
+    high = 0.0050 * broad + 0.0060 * blur(mid, 2.0) + 0.0016 * blur(fine, 1.0) - 0.0035 * blur(pits, 1.5)
+    return Surface(neutral(painterly(image, 4), NEUTRAL), blur(high, 0.8), 1.2, 0.93 - 0.09 * mid, 1.3)
+
+
 def roof_tiles(n=1024, rows=6, columns=8):
     """Neutral. Rounded shingles, 6 rows of 8; the ridge is towards the top."""
     rng = np.random.default_rng(5)
@@ -448,6 +466,7 @@ ALL = {
     "ground_dirt": ground_dirt,
     "ground_cobble": ground_cobble,
     "prop_stone_wall": stone_wall,
+    "prop_stone_plain": stone_plain,
     "prop_roof_tiles": roof_tiles,
     "prop_plaster": plaster,
     "prop_wood": wood,

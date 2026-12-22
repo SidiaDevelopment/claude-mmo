@@ -29,6 +29,20 @@ SHUTTER_GREEN = 0x4F7F62
 SHUTTER_BLUE = 0x4C7391
 
 
+def stone(m, color, size, place, joints="", bevel=0.03, **options):
+    """One modelled stone, without a pattern of joints. `joints` are the axes
+    on which it has neighbours: those sides are dark, and as only the bevel of
+    them is seen, that draws the joint."""
+    inner = (m.at @ place).inverted()
+
+    def dark(p):
+        q = inner @ p
+        q = (abs(q.x), abs(q.y), abs(q.z - size[2] / 2))
+        hidden = any(q["xyz".index(a)] > size["xyz".index(a)] / 2 - bevel * 0.5 for a in joints)
+        return (0.42, 0.42, 0.38) if hidden else (1, 1, 1)
+    m.box("block", color, size, place, bevel=bevel, shade=dark, **options)
+
+
 # --- roofs -------------------------------------------------------------------
 
 class Gable:
@@ -99,7 +113,7 @@ def tiled_roof(m, roof, rows, color, segments=11, under=TIMBER, ridge_tiles=12, 
     for i in range(ridge_tiles):
         x = -roof.length + i * length
         a, b = (Vector((v, 0, roof.height(0, v) + 0.03 + h)) for v, h in ((x - 0.02, 0.02), (x + length, 0.0)))
-        m.tube([a, b], [0.165, 0.145], "roof", color, sides=7, caps=(True, True), across=1, vary=0.12, scale=2.0)
+        m.tube([a, b], [0.165, 0.145], "block", color, sides=7, caps=(True, True), across=1, vary=0.12)
 
 
 def rafters(m, roof, count, wall):
@@ -208,7 +222,7 @@ def door(m, x, width=1.15, height=2.55, sill=0.16, surround="stone", color=BOARD
             h = min(0.36, height - rise - z)
             for s in (-1, 1):
                 reach = 0.34 if (i + (s > 0)) % 2 else 0.24
-                m.box("stone", 0xB5AB99, (reach, 0.26, h - 0.015), move(s * (w + reach / 2), 0.07, z), bevel=0.03, vary=0.10)
+                stone(m, 0xB5AB99, (reach, 0.26, h - 0.015), move(s * (w + reach / 2), 0.07, z), "z", vary=0.10)
             z, i = z + h, i + 1
         stones = 7
         for i in range(stones):
@@ -216,7 +230,7 @@ def door(m, x, width=1.15, height=2.55, sill=0.16, surround="stone", color=BOARD
             top = 0.30 if i != stones // 2 else 0.38
             inner = [(t * w * 1.0, arch(t * w)) for t in (t0, t1)]
             outer = [(t * (w + 0.30), arch(t * w) + top - 0.10 * abs(t) ** 2) for t in (t0, t1)]
-            m.prism([inner[0], inner[1], outer[1], outer[0]], 0.26, "stone", 0xB5AB99, move(0, -0.06), bevel=0.02, vary=0.10)
+            m.prism([inner[0], inner[1], outer[1], outer[0]], 0.26, "block", 0xB5AB99, move(0, -0.06), bevel=0.02, vary=0.10)
     else:
         for s in (-1, 1):
             m.box("wood", TIMBER, (0.20, 0.24, height - rise + 0.12), move(s * (w + 0.10), 0.05), bevel=0.025)
@@ -224,7 +238,7 @@ def door(m, x, width=1.15, height=2.55, sill=0.16, surround="stone", color=BOARD
             a, b = (s - 0.5) * width * 0.40, (s + 0.5) * width * 0.40
             zs = [arch(v) if abs(v) < w else height - rise for v in (a, b)]
             m.beam((a, 0.05, zs[0] + 0.09), (b, 0.05, zs[1] + 0.09), 0.24, 0.20, TIMBER, up=(0, -1, 0), bevel=0.025)
-    m.box("stone", 0xAEA492, (width + 0.75, 0.72, sill), move(0, -0.14), bevel=0.035)
+    m.box("block", 0xAEA492, (width + 0.75, 0.72, sill), move(0, -0.14), bevel=0.035)
     m.at = keep
 
 
@@ -256,7 +270,7 @@ def walls(m, bottom, top, material, color, inset=0.10, bevel=0.0, vary=0.0):
 def chimney(m, x, y, base, size=(0.95, 0.95), color=STONE):
     """Ends at TOP, which is the height of the model."""
     m.box("stone", color, (*size, TOP - 0.34 - base), move(x, y, base), bevel=0.04, cells=0.8, taper=(0.90, 0.90), grain="x")
-    m.box("stone", 0xB5AB99, (size[0] + 0.16, size[1] + 0.16, 0.15), move(x, y, TOP - 0.36), bevel=0.04, grain="x")
+    m.box("block", 0xB5AB99, (size[0] + 0.16, size[1] + 0.16, 0.15), move(x, y, TOP - 0.36), bevel=0.04, grain="x")
     for s in (-1, 1):
         m.tube([(x + s * 0.21, y, TOP - 0.23), (x + s * 0.21, y, TOP)], [0.155, 0.125], "paint", 0xA5583B, sides=8,
                caps=(False, False))
@@ -356,8 +370,8 @@ def house_stone():
             z, i = 0.34, 0
             while z < eaves - 0.2:
                 a, b = (0.62, 0.40) if i % 2 else (0.40, 0.62)
-                m.box("stone", 0xBDB3A0, (a, b, min(0.40, eaves - 0.12 - z)), move(sx * (HALF_X + 0.03 - a / 2), sy * (HALF_Y + 0.03 - b / 2), z),
-                      bevel=0.035, vary=0.08, grain="x")
+                stone(m, 0xBDB3A0, (a, b, min(0.40, eaves - 0.12 - z)),
+                      move(sx * (HALF_X + 0.03 - a / 2), sy * (HALF_Y + 0.03 - b / 2), z), "z", 0.035, vary=0.10, grain="x")
                 z, i = z + 0.42, i + 1
     m.at = front()
     door(m, -1.75, surround="stone", color=0x55705F)
@@ -542,22 +556,24 @@ def well():
         for i in range(blocks):
             place = turn(z=math.degrees((i + 0.5 * (row % 2)) * step)) @ move(0, -1.10, row * 0.27)
             wide = 2 * 1.12 * math.tan(step / 2)
-            m.box("stone", 0xA39A8B, (wide * m.random.uniform(0.94, 1.0), 0.34 + m.random.uniform(-0.02, 0.03), 0.265),
-                  place, bevel=0.045, vary=0.16, grain="x")
+            stone(m, 0xADA392, (wide * m.random.uniform(0.94, 1.0), 0.34 + m.random.uniform(-0.02, 0.03), 0.265),
+                  place, "xz", 0.045, vary=0.20, grain="x")
     for i in range(blocks):
         place = turn(z=math.degrees((i + 0.25) * step)) @ move(0, -1.09, 0.80)
-        m.box("stone", 0xC0B6A3, (2 * 1.24 * math.tan(step / 2) * 0.985, 0.42, 0.13), place, bevel=0.035, vary=0.10,
+        stone(m, 0xC0B6A3, (2 * 1.24 * math.tan(step / 2) * 0.985, 0.42, 0.13), place, "x", 0.035, vary=0.12,
               taper=(0.98, 0.94), grain="x")
     # The shaft, seen from above, and the water.
     sides = 16
     ring = lambda r, z: [(r * math.cos(k * 2 * math.pi / sides), r * math.sin(k * 2 * math.pi / sides), z) for k in range(sides)]
     points = ring(0.92, 0.88) + ring(0.92, 0.30)
     faces = [(k, sides + k, sides + (k + 1) % sides, (k + 1) % sides) for k in range(sides)]
-    m.mesh(points, [f[::-1] for f in faces], "stone", 0x8A8274)
+    # Smooth, so the masonry of the picture goes around it.
+    uvs = [(3 * u / sides, z / 2.0) for k in range(sides) for u, z in ((k + 1, 0.88), (k + 1, 0.30), (k, 0.30), (k, 0.88))]
+    m.mesh(points, [f[::-1] for f in faces], "stone", 0x8A8274, uvs=uvs)
     m.mesh(ring(0.93, 0.42), [tuple(range(sides))], "paint", 0x3F86A8, corner=False,
            shade=lambda p: (0.8, 0.9, 1.0) if p.y > 0 else (1, 1, 1))
     m.mesh(ring(1.10, 0.02) + ring(1.10, 0.80), [(k, (k + 1) % sides, sides + (k + 1) % sides, sides + k) for k in range(sides)],
-           "stone", 0x5F574B)
+           "block", 0x3E382F)
     # Posts, braces, windlass.
     for s in (-1, 1):
         m.box("wood", TIMBER, (0.17, 0.19, 1.54), move(s * 1.09, 0, 0.90), bevel=0.025)

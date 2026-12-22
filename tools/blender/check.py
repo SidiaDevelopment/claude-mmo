@@ -8,7 +8,7 @@ then the texture maps. Ends with an error if something is wrong.
 
     ... check.py -- OLD_FOLDER
 
-also makes sure that positions, normals and both UV sets are still those of the
+also makes sure that positions, normals and light map UVs are still those of the
 models in OLD_FOLDER, which baked light maps rely on.
 """
 
@@ -151,24 +151,25 @@ def slots(path):
 
 
 def unchanged(name, old):
-    """The same triangles with the same corners in the same order; a material
-    may have been split into two."""
-    was, now = (surface.read(os.path.join(f, name + ".gltf"))[1] for f in (old, kit.MODELS))
-    worst = {}
-    for p in was:
-        picture = kit.MATERIALS[p.material][0]
-        parts = [q for q in now if kit.MATERIALS[q.material][0] == picture]
-        for key in ("POSITION", "NORMAL", "TEXCOORD_0", "TEXCOORD_1"):
-            a = p.arrays[key][p.indices].reshape(len(p.indices) // 3, -1)
-            b = np.concatenate([q.arrays[key][q.indices].reshape(len(q.indices) // 3, -1) for q in parts])
-            assert a.shape == b.shape, f"{name} {p.material}: {len(a)} triangles became {len(b)}"
-            if len(parts) > 1:  # Split: find each triangle by its place in the light map.
-                keys = [np.concatenate([q.arrays["TEXCOORD_1"][q.indices].reshape(-1, 6) for q in g]) for g in ([p], parts)]
-                a, b = a[np.lexsort(keys[0].T)], b[np.lexsort(keys[1].T)]
-            worst[key] = max(worst.get(key, 0.0), float(np.abs(a - b).max()))
+    """The same triangles in the same places of the light map. They may have
+    moved to other materials and got other texture coordinates."""
+    keys = ("TEXCOORD_1", "POSITION", "NORMAL", "TEXCOORD_0")
+    sorted_ = []
+    for folder in (old, kit.MODELS):
+        rows = {k: np.concatenate([p.arrays[k][p.indices].reshape(len(p.indices) // 3, -1)
+                                   for p in surface.read(os.path.join(folder, name + ".gltf"))[1]]) for k in keys}
+        order = np.lexsort(np.column_stack([rows["TEXCOORD_1"], rows["POSITION"]]).T)
+        sorted_.append({k: v[order] for k, v in rows.items()})
+    was, now = sorted_
+    if len(was["POSITION"]) != len(now["POSITION"]):
+        print(f"CHECK {name:15} {len(was['POSITION'])} triangles became {len(now['POSITION'])}  WRONG", flush=True)
+        return False
+    worst = {k: float(np.abs(was[k] - now[k]).max()) for k in keys[:3]}
+    other = int((np.abs(was["TEXCOORD_0"] - now["TEXCOORD_0"]).max(1) > 0).sum())
     same = max(worst.values()) == 0
-    print(f"CHECK {name:15} largest change since the old model: "
-          + ", ".join(f"{k} {v:g}" for k, v in worst.items()) + ("" if same else "  WRONG"), flush=True)
+    print(f"CHECK {name:15} largest change since the old model: " + ", ".join(f"{k} {v:g}" for k, v in worst.items())
+          + f"; {other} of {len(was['POSITION'])} triangles with other texture coordinates" + ("" if same else "  WRONG"),
+          flush=True)
     return same
 
 

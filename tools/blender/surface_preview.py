@@ -25,6 +25,7 @@ import preview  # noqa: E402
 # name: (metres, lies on the ground, tint)
 PANELS = {"ground_grass": (5.0, True, None), "ground_dirt": (4.0, True, None), "ground_cobble": (4.0, True, None),
           "prop_stone_wall": (2.0, False, 0xA09685), "prop_roof_tiles": (2.0, False, 0xA45A44),
+          "prop_stone_plain": (1.2, False, 0xA39A8B),
           "prop_plaster": (2.5, False, 0xE2D3B4), "prop_wood": (1.3, False, 0x8A5D36), "prop_thatch": (1.4, False, None),
           "prop_cloth": (1.6, False, None), "prop_paint": (1.0, False, 0x4F7F62), "prop_rock": (2.4, False, 0xA09685),
           "prop_bark": (1.2, False, None)}
@@ -82,6 +83,8 @@ def panels(folder, old, name):
     metres, flat, tint = PANELS[name]
     preview.reset(1000, 500, 48)
     side = 2.4
+    if not os.path.exists(os.path.join(old, "textures", name + ".png")):
+        old = kit.MODELS  # A new one: without and with its maps.
     for x, source, maps in ((-1.25, os.path.join(old, "textures"), False), (1.25, kit.TEXTURES, True)):
         panel(surface(source, name, tint, maps), x, side, metres, flat)
     path = lambda end: os.path.join(folder, f"{name}-{end}.png")

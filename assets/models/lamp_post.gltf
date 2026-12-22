@@ -51,7 +51,7 @@
    }
   },
   {
-   "name": "stone",
+   "name": "block",
    "pbrMetallicRoughness": {
     "baseColorTexture": {
      "index": 2
@@ -528,18 +528,18 @@
   },
   {
    "mimeType": "image/png",
-   "name": "prop_stone_wall",
-   "uri": "textures/prop_stone_wall.png"
+   "name": "prop_stone_plain",
+   "uri": "textures/prop_stone_plain.png"
   },
   {
    "mimeType": "image/png",
-   "name": "prop_stone_wall_n",
-   "uri": "textures/prop_stone_wall_n.png"
+   "name": "prop_stone_plain_n",
+   "uri": "textures/prop_stone_plain_n.png"
   },
   {
    "mimeType": "image/png",
-   "name": "prop_stone_wall_orm",
-   "uri": "textures/prop_stone_wall_orm.png"
+   "name": "prop_stone_plain_orm",
+   "uri": "textures/prop_stone_plain_orm.png"
   },
   {
    "mimeType": "image/png",

@@ -4,14 +4,15 @@ for roughness and metal, and tangents. `finish` runs after every export.
     blender -b --factory-startup --python tools/blender/surface.py [-- FOLDER_TO_READ]
 
 brings existing models (assets/models, or copies of them in another folder)
-up to date with the materials, tints and corner shade in the scripts WITHOUT
-moving anything: positions, normals, both UV sets and the order of the
-vertices stay, so baked light maps stay valid. It builds each model in memory
-and looks up every vertex there.
+up to date with the materials, texture coordinates, tints and corner shade in
+the scripts WITHOUT moving anything: positions, normals and TEXCOORD_1 of every
+triangle stay, so baked light maps stay valid. It builds each model in memory
+and looks up every triangle there.
 """
 
 import json
 import os
+import shutil
 import sys
 
 import numpy as np
@@ -171,47 +172,88 @@ def finish(path, target=None):
 
 # --- existing models ---------------------------------------------------------
 
+def nearest(have, want):
+    """For each row of `want` the most similar row of `have`, and how far off."""
+    found, off = np.zeros(len(want), int), np.zeros(len(want))
+    for i in range(0, len(want), 256):
+        d = np.abs(want[i : i + 256, None] - have[None]).max(2)
+        found[i : i + 256], off[i : i + 256] = d.argmin(1), d.min(1)
+    return found, off
+
+
 def update(path, model, target):
-    """Takes materials and vertex colours from `model`, which was just built."""
+    """Takes materials, texture coordinates and vertex colours from `model`,
+    which was just built."""
     import kit
     data, primitives = read(path)
-    worst, repeated = 0.0, 0
-    result = []
+    axes = lambda rows: np.array(rows, float).reshape(-1, 3, 3)[:, :, [0, 2, 1]] * [1, 1, -1]
+    point = axes([model.points[i] for t in model.triangles for i in t[0]])
+    normal = axes([n for t in model.triangles for n in t[4]])
+    uv = np.array([c for t in model.triangles for c in t[2]], float).reshape(-1, 3, 2) * [1, -1] + [0, 1]
+    color = np.array([c for t in model.triangles for c in t[3]], float).reshape(-1, 3, 3)
+    names = np.array([t[1] for t in model.triangles])
+    pictures = np.array([str(kit.MATERIALS[n][0]) for n in names])
+    # The middle and the size of a triangle tell which one it is.
+    whole = lambda p, n: np.column_stack([p.mean(1), p.min(1), p.max(1), n.mean(1) * 0.05])
+    have = whole(point, normal)
+    worst, moved, tinted, taken, parts = 0.0, 0, 0, [], {}
     for p in primitives:
-        picture = kit.MATERIALS[p.material][0]
-        source = [t for t in model.triangles if kit.MATERIALS[t[1]][0] == picture]
-        if picture is None:
-            result.append(p)
-            continue
-        axes = lambda rows: np.array(rows, float)[:, [0, 2, 1]] * [1, 1, -1]
-        point = axes([model.points[i] for t in source for i in t[0]])
-        normal = axes([n for t in source for n in t[4]])
-        uv = np.array([c for t in source for c in t[2]], float) * [1, -1] + [0, 1]
-        color = np.array([c for t in source for c in t[3]], float)
-        names = np.array([t[1] for t in source for _ in range(3)])
-        have = np.column_stack([point, uv, normal * 0.05])
-        want = np.column_stack([p.arrays["POSITION"], p.arrays["TEXCOORD_0"], p.arrays["NORMAL"] * 0.05])
-        found = np.zeros(len(want), int)
-        for i in range(0, len(want), 256):
-            d = np.abs(want[i : i + 256, None] - have[None]).max(2)
-            found[i : i + 256] = d.argmin(1)
-            worst = max(worst, d.min(1).max())
-        new = np.round(np.clip(color[found], 0, 1) * 65535).astype(np.uint16)
-        p.arrays["COLOR_0"] = np.column_stack([new, np.full(len(new), 65535, np.uint16)])
-        kinds = names[found][p.indices.reshape(-1, 3)]
-        assert (kinds == kinds[:, :1]).all(), f"{path}: a triangle of two materials"
+        t = p.indices.reshape(-1, 3)
+        p3, n3 = p.arrays["POSITION"][t].astype(float), p.arrays["NORMAL"][t].astype(float)
+        found, off = nearest(have, whole(p3, n3))
+        worst = max(worst, off.max())
+        taken.append(found)
+        # Which corner is which.
+        d = np.abs(p3[:, :, None] - point[found][:, None]).max(3)
+        corner = d.argmin(2)
+        worst = max(worst, d.min(2).max())
+        rows = found[:, None]
+        new_uv = uv[rows, corner]
+        old_uv = p.arrays["TEXCOORD_0"][t]
+        same = (pictures[found] == str(kit.MATERIALS[p.material][0])) & (np.abs(new_uv - old_uv).max((1, 2)) < 2e-3)
+        new_uv = np.where(same[:, None, None], old_uv, new_uv).astype(np.float32)
+        moved += int((~same).sum())
+        new_color = np.round(np.clip(color[rows, corner], 0, 1) * 65535).astype(np.uint16)
+        old_color = p.arrays["COLOR_0"][t][:, :, :3]
+        near = np.abs(new_color.astype(int) - old_color).max(2, keepdims=True) <= 64  # Only rounded differently.
+        new_color = np.where(near, old_color, new_color).astype(np.uint16)
+        tinted += int((~near).any((1, 2)).sum())
         p.arrays.pop("TANGENT", None)
-        for kind in sorted(set(kinds[:, 0])):
-            # All of it: untouched, not even vertices renumbered.
-            part = p if (kinds == kind).all() else p.only(kinds[:, 0] == kind, kind)
-            part.material = kind
-            result.append(part)
+        for kind in sorted(set(names[found])):
+            pick = names[found] == kind
+            # Vertices keep their order; one that now needs two texture
+            # coordinates is doubled.
+            index = t[pick].ravel()
+            key = np.column_stack([index, np.round(new_uv[pick].reshape(-1, 2) * 1e5)]).astype(np.int64)
+            _, first, back = np.unique(key, axis=0, return_index=True, return_inverse=True)
+            arrays = {k: v[index[first]] for k, v in p.arrays.items()}
+            arrays["TEXCOORD_0"] = new_uv[pick].reshape(-1, 2)[first]
+            c = new_color[pick].reshape(-1, 3)[first]
+            arrays["COLOR_0"] = np.column_stack([c, np.full(len(c), 65535, np.uint16)])
+            parts.setdefault(kind, []).append((arrays, back.ravel()))
     assert worst < 1e-3, f"{path} is not what the scripts build: {worst}"
+    taken = np.concatenate(taken)
+    assert len(taken) == len(names), f"{path}: {len(taken)} triangles, the scripts build {len(names)}"
+    twice = len(taken) - len(np.unique(taken))
+    # Where two corner shades meet in one vertex, either will do.
+    if not moved and tinted < 0.05 * len(taken) and set(parts) == {p.material for p in primitives}:
+        if os.path.abspath(path) != os.path.abspath(target):
+            for end in (".gltf", ".bin"):
+                shutil.copyfile(os.path.splitext(path)[0] + end, os.path.splitext(target)[0] + end)
+        print(f"SURFACE {model.name}: farthest match {worst:.1e}, up to date", flush=True)
+        return
+    result, repeated = [], 0
+    for kind, group in parts.items():
+        start = np.cumsum([0] + [len(a["POSITION"]) for a, _ in group])
+        result.append(Primitive({k: np.concatenate([a[k] for a, _ in group]) for k in group[0][0]},
+                                np.concatenate([i + s for (_, i), s in zip(group, start)]), kind))
     for p in result:
         if kit.MATERIALS[p.material][0] and not kit.MATERIALS[p.material][3]:
             repeated += add_tangents(p)[0]
+    vertices = [sum(len(p.arrays["POSITION"]) for p in group) for group in (primitives, result)]
     write(target, data, result)
-    print(f"SURFACE {model.name}: farthest match {worst:.1e}, {repeated} vertices doubled for mirrored textures, "
+    print(f"SURFACE {model.name}: farthest match {worst:.1e}, {twice} triangles found twice, {moved} of {len(taken)} with "
+          f"new texture coordinates, {vertices[0]} -> {vertices[1]} vertices ({repeated} for mirrored textures), "
           f"{len(primitives)} -> {len(result)} materials", flush=True)
 
 
