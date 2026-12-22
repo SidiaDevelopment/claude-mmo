@@ -5,13 +5,15 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use engine::{
-    AnimatedModel, Animator, Color, Context, Mat4, Mesh, MeshData, ModelError, PlayMode, Ray, Vec3,
+    AmbientLight, AnimatedModel, Animator, Color, Context, Mat4, Mesh, MeshData, ModelError,
+    PlayMode, Ray, Vec3,
 };
 use gamedata::{GameData, MapDef};
 use protocol::EntityId;
 
 use super::animation::{Clip, Moment, Playing};
 use super::raycast;
+use super::scenery::Scenery;
 use crate::game::effects::{Flare, CORPSE_SECONDS};
 use crate::game::entities::Kind;
 use crate::game::interpolation::lerp_angle;
@@ -23,6 +25,9 @@ const TURN_RATE: f32 = 14.0;
 const PLAYER_RING: f32 = 0.75;
 /// Joint that holds the weapon.
 const HAND: &str = "hand_r";
+/// Where bodies and portals get their ambient light, above the ground.
+const BODY_LIGHT: f32 = 1.0;
+const LOOT_LIGHT: f32 = 0.3;
 /// The server reports a blow when it lands; the picture catches up a little.
 const ATTACK_SPEED: f32 = 1.3;
 /// What bandits hold: the thing they drop.
@@ -228,6 +233,7 @@ impl Actors {
         &mut self,
         ctx: &mut Context,
         models: &Models,
+        scenery: &Scenery,
         world: &World,
         own_position: Vec3,
         now: f64,
@@ -253,20 +259,26 @@ impl Actors {
             weapon: world.inventory.weapon().map(|i| i.template.clone()),
             level: world.stats.level,
         };
-        self.character(ctx, models, world, world.you, &me, &own, now);
+        self.character(ctx, models, scenery, world, world.you, &me, &own, now);
 
         for (id, entity) in &world.entities {
             let (position, yaw) = world.drawn(entity, now);
             match &entity.kind {
-                Kind::Loot { yours, .. } => draw_loot(ctx, models, position, yaw, *yours, now),
-                Kind::Portal { .. } => draw_portal(ctx, models, world, position, now),
+                Kind::Loot { yours, .. } => {
+                    let light = scenery.light_at(position + Vec3::Y * LOOT_LIGHT);
+                    draw_loot(ctx, models, light, position, yaw, *yours, now);
+                }
+                Kind::Portal { .. } => {
+                    let light = scenery.light_at(position + Vec3::Y * BODY_LIGHT);
+                    draw_portal(ctx, models, light, world, position, now);
+                }
                 kind => {
                     let pose = Pose {
                         position,
                         yaw,
                         dead: entity.dead,
                     };
-                    self.character(ctx, models, world, *id, kind, &pose, now);
+                    self.character(ctx, models, scenery, world, *id, kind, &pose, now);
                 }
             }
         }
@@ -283,7 +295,7 @@ impl Actors {
                 key: corpse.monster.clone(),
                 elite: false,
             };
-            self.character(ctx, models, world, corpse.id, &kind, &pose, now);
+            self.character(ctx, models, scenery, world, corpse.id, &kind, &pose, now);
         }
         draw_target_ring(ctx, models, world, now);
         for (flare, start) in &world.effects.flares {
@@ -297,6 +309,7 @@ impl Actors {
         &mut self,
         ctx: &mut Context,
         models: &Models,
+        scenery: &Scenery,
         world: &World,
         id: EntityId,
         kind: &Kind,
@@ -318,9 +331,11 @@ impl Actors {
         // Never a colour for each player: the characters have one texture for
         // skin and clothes, so it would change their faces.
         let tint = flashed(figure.tint, world.effects.flash(id, now));
-        ctx.draw_animated(&figure.model, &body.animator, transform, tint);
+        let light = scenery.light_at(pose.position + Vec3::Y * BODY_LIGHT);
+        let look = tint.lit_by(light);
+        ctx.draw_animated(&figure.model, &body.animator, transform, look);
         if let (Some(weapon), Some(hand)) = (models.weapon(kind), body.animator.joint(HAND)) {
-            ctx.draw(weapon, transform * hand, Color::WHITE);
+            ctx.draw(weapon, transform * hand, Color::WHITE.lit_by(light));
         }
     }
 }
@@ -356,16 +371,28 @@ fn draw_target_ring(ctx: &mut Context, models: &Models, world: &World, now: f64)
     ring(ctx, models, position, radius, Color::hex(color).scaled(1.3));
 }
 
-fn draw_loot(ctx: &mut Context, models: &Models, at: Vec3, yaw: f32, yours: bool, now: f64) {
+fn draw_loot(
+    ctx: &mut Context,
+    models: &Models,
+    light: AmbientLight,
+    at: Vec3,
+    yaw: f32,
+    yours: bool,
+    now: f64,
+) {
     let transform = Mat4::from_translation(at) * Mat4::from_rotation_y(yaw);
     if yours {
-        ctx.draw(&models.loot, transform, Color::WHITE.scaled(1.2));
+        ctx.draw(
+            &models.loot,
+            transform,
+            Color::WHITE.scaled(1.2).lit_by(light),
+        );
         let pulse = 0.62 + 0.08 * (now * 4.0).sin() as f32;
         ring(ctx, models, at, pulse, Color::hex(0xffd84a).scaled(1.4));
     } else {
         let size = Mat4::from_scale(Vec3::splat(0.8));
         let grey = Color::linear(0.45, 0.5, 0.6);
-        ctx.draw(&models.loot, transform * size, grey);
+        ctx.draw(&models.loot, transform * size, grey.lit_by(light));
     }
 }
 
@@ -392,12 +419,19 @@ pub fn portal_transform(map: &MapDef, at: Vec3) -> Mat4 {
 
 /// The arch, and light around it; the ring on the ground is where one
 /// has to step.
-fn draw_portal(ctx: &mut Context, models: &Models, world: &World, at: Vec3, now: f64) {
+fn draw_portal(
+    ctx: &mut Context,
+    models: &Models,
+    light: AmbientLight,
+    world: &World,
+    at: Vec3,
+    now: f64,
+) {
     let map = &world.map;
     let transform = portal_transform(map, at);
     let covers = portal_covers_player(ctx, models, world, at);
     if !covers {
-        ctx.draw(&models.portal, transform, Color::WHITE);
+        ctx.draw(&models.portal, transform, Color::WHITE.lit_by(light));
     }
     let radius = map
         .portal

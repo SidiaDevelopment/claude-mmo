@@ -19,7 +19,7 @@ use serde_json::json;
 use super::actors::portal_transform;
 use super::atmosphere::Look;
 use super::layout::Layout;
-use super::plan::{Built, Object, Plan, Role};
+use super::plan::{Built, Class, Plan};
 use super::props::{Prop, Textures};
 use super::{ground, unwrap};
 
@@ -29,28 +29,6 @@ const VERSION: u32 = 1;
 const GROUND_PIXELS: u32 = 1024;
 /// Moving things reach up to this height.
 const PROBE_HEIGHT: f32 = 3.0;
-
-/// What the light computation does with a thing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "lowercase")]
-enum Class {
-    /// Gets a light map; blocks and reflects light.
-    Lightmapped,
-    /// Only blocks and reflects light.
-    Caster,
-    /// Left out.
-    Ignore,
-}
-
-fn class(object: &Object) -> Class {
-    match (object.role, object.prop) {
-        (Role::Building, _) => Class::Lightmapped,
-        (Role::Plant | Role::Dressing, Prop::Bush) => Class::Caster,
-        (Role::Dressing, _) => Class::Lightmapped,
-        (Role::Trunk | Role::Crown | Role::Forest | Role::Beyond, _) => Class::Caster,
-        (Role::Plant, _) => Class::Ignore,
-    }
-}
 
 #[derive(Serialize)]
 struct Instance {
@@ -227,7 +205,7 @@ fn dump_map(
         add(
             id,
             object.prop.name(),
-            class(object),
+            object.class(),
             object.transform,
             object.light,
         );

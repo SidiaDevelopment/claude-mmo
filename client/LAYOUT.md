@@ -9,8 +9,15 @@ mmo-client --dump-layout FOLDER
 
 No window, no graphics card, no sound, no server. Code: `src/view/dump.rs`.
 The same program writes the same bytes every time. Dump again after any change
-to `data/maps`, `src/view` or a model, and bake again: ids and positions may
-have changed.
+to `data/maps`, `src/view` or a model, and bake again (`tools/blender/bake`,
+README there): ids and positions may have changed.
+
+The game reads the result from `assets/lightmaps` (`src/view/baked.rs`). It
+compares ids, models and positions of everything `lightmapped` with the map it
+builds. If they differ, it logs a warning, draws that map without baked light,
+and the performance window (F3) says `baked light stale`. It cannot notice
+a thing that only has another size, direction or shape, or a caster that has
+moved: then old shadows stay until somebody bakes again.
 
 ## Files
 

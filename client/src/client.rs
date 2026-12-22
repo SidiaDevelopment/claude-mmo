@@ -36,6 +36,7 @@ use crate::ui::performance::{PerformanceWindow, Sources};
 use crate::ui::{self, theme, Action, Dock, Panels};
 use crate::view::actors::{Actors, Models};
 use crate::view::backdrop::Backdrop;
+use crate::view::baked::Loading;
 use crate::view::camera::{CameraOptions, OrbitCamera};
 use crate::view::nameplates::Nameplates;
 use crate::view::picking;
@@ -107,8 +108,10 @@ impl Client {
         sounds.muted = chosen.muted;
         sounds.music = chosen.music;
         sounds.effects = chosen.effects;
+        // Read while the models are loaded.
+        let baked = Loading::start(assets, data.maps.keys());
         let props = Props::load(ctx, assets).context("loading the world")?;
-        let mut sceneries = Sceneries::new(props);
+        let mut sceneries = Sceneries::new(props, baked);
         let backdrop = Backdrop::new(ctx, &mut sceneries, &data)?;
         // Now rather than when somebody walks through a portal.
         for map in data.maps.values() {
@@ -330,6 +333,9 @@ impl Client {
             let sources = Sources {
                 stats: &ctx.render_stats(),
                 display: &ctx.display_info(),
+                baked_light: self
+                    .in_game()
+                    .map(|game| (game.world.map.key.clone(), game.scenery.baked_light())),
                 corrections: self.in_game().map(|game| game.world.me.corrections()),
             };
             self.performance_window
@@ -655,7 +661,8 @@ impl InGame {
         }
 
         self.scenery.draw(ctx, position);
-        self.actors.draw(ctx, models, &self.world, position, now);
+        self.actors
+            .draw(ctx, models, &self.scenery, &self.world, position, now);
         self.nameplates.draw(ctx, models, &self.world, position);
     }
 

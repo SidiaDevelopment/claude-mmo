@@ -43,6 +43,8 @@ pub struct PerformanceWindow {
 pub struct Sources<'a> {
     pub stats: &'a RenderStats,
     pub display: &'a DisplayInfo,
+    /// The map and whether it has baked light. `None` outside the world.
+    pub baked_light: Option<(String, &'static str)>,
     /// `None` outside the world.
     pub corrections: Option<Corrections>,
 }
@@ -66,6 +68,9 @@ impl PerformanceWindow {
         self.graph(&performance.frames);
         self.costs(report);
         self.scene(sources.stats);
+        if let Some((map, state)) = &sources.baked_light {
+            self.row("light", format!("{map}: baked light {state}"));
+        }
         self.display(sources.display);
         self.network(report, sources.corrections);
     }
@@ -350,6 +355,7 @@ mod tests {
         let sources = Sources {
             stats: &RenderStats::default(),
             display: &display,
+            baked_light: Some(("town".into(), "ok")),
             corrections: None,
         };
         window.renew(&mut performance, &sources);

@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 use engine::{Mat4, Material, MeshData, ModelError, Vec2, Vec3};
 use gamedata::{MapDef, Obstacle};
+use serde::Serialize;
 
 use super::dressing::{self, Placed};
 use super::layout::{House, Layout, HOUSE_HALF};
@@ -50,6 +51,30 @@ pub struct Object {
     pub light: f32,
 }
 
+/// What the light computation does with a thing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Class {
+    /// Gets a light map; blocks and reflects light.
+    Lightmapped,
+    /// Only blocks and reflects light.
+    Caster,
+    /// Left out.
+    Ignore,
+}
+
+impl Object {
+    pub fn class(&self) -> Class {
+        match (self.role, self.prop) {
+            (Role::Building, _) => Class::Lightmapped,
+            (Role::Plant | Role::Dressing, Prop::Bush) => Class::Caster,
+            (Role::Dressing, _) => Class::Lightmapped,
+            (Role::Trunk | Role::Crown | Role::Forest | Role::Beyond, _) => Class::Caster,
+            (Role::Plant, _) => Class::Ignore,
+        }
+    }
+}
+
 /// A mesh that the client builds.
 pub struct Built {
     /// Unique on the map.
@@ -59,6 +84,15 @@ pub struct Built {
     pub at: Vec3,
     /// How many metres of surface 0..1 of the light map covers.
     pub lightmap_metres: Vec2,
+}
+
+/// Something with a place in the light map, as the bake knows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Lightmapped {
+    pub id: String,
+    /// Name of its file.
+    pub model: String,
+    pub at: Vec3,
 }
 
 pub struct Plan {
@@ -192,6 +226,23 @@ impl Plan {
             objects: objects.all,
             built,
         })
+    }
+
+    /// All that is [`Class::Lightmapped`], with the names of the dump.
+    pub fn lightmapped(&self, map: &MapDef) -> Vec<Lightmapped> {
+        let objects = self.objects.iter();
+        let objects = objects.filter(|o| o.class() == Class::Lightmapped);
+        let objects = objects.map(|o| Lightmapped {
+            id: o.id.clone(),
+            model: format!("{}.gltf", o.prop.name()),
+            at: o.transform.w_axis.truncate(),
+        });
+        let built = self.built.iter().map(|b| Lightmapped {
+            id: b.name.clone(),
+            model: format!("{}.{}.gltf", map.key, b.name),
+            at: b.at,
+        });
+        objects.chain(built).collect()
     }
 }
 

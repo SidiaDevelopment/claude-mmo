@@ -5,11 +5,12 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use engine::{Color, Context, Mat4, Mesh, ModelError, Ray, Vec3};
+use engine::{AmbientLight, Appearance, Color, Context, Mat4, Mesh, ModelError, Ray, Vec3};
 use gamedata::MapDef;
 
 use super::atmosphere::{Look, HORIZON};
-use super::plan::{Object, Plan, Role};
+use super::baked::{Baked, Loading, Problem};
+use super::plan::{Class, Object, Plan, Role, OAK_ROOTS};
 use super::props::{Prop, Props};
 use super::{forest, raycast};
 
@@ -23,9 +24,13 @@ const PATCH: f32 = 16.0;
 /// Height of the oak's lowest branches and size of its crown, as modelled.
 const OAK_BRANCHES: f32 = 2.3;
 const OAK_CROWN: (f32, f32) = (3.0, 6.5);
+/// Where trees get their ambient light: the upper probes. Higher up it hardly
+/// changes.
+const CROWN_LIGHT: f32 = 2.0;
 
 struct Crown {
     transform: Mat4,
+    look: Appearance,
     /// Its extent, to hide it while it covers the player.
     base: Vec3,
     radius: f32,
@@ -35,17 +40,18 @@ struct Crown {
 /// Plants on a square of the ground.
 struct Patch {
     middle: Vec3,
-    plants: Vec<(Prop, Vec3, Mat4, Color)>,
+    plants: Vec<(Prop, Vec3, Mat4, Appearance)>,
 }
 
 pub struct Scenery {
     look: Look,
     props: Rc<Props>,
+    baked: Result<Baked, Problem>,
     /// Ground, the wall around a town, ruins.
-    built: Vec<(Mesh, Mat4)>,
-    models: Vec<(Prop, Vec<(Mat4, Color)>)>,
+    built: Vec<(Mesh, Mat4, Appearance)>,
+    models: Vec<(Prop, Vec<(Mat4, Appearance)>)>,
     crowns: Vec<Crown>,
-    forest: Vec<Object>,
+    forest: Vec<(Object, Appearance)>,
     patches: Vec<Patch>,
 }
 
@@ -53,13 +59,15 @@ pub struct Scenery {
 /// player who comes back does not wait again.
 pub struct Sceneries {
     props: Rc<Props>,
+    baked: Loading,
     known: HashMap<String, Rc<Scenery>>,
 }
 
 impl Sceneries {
-    pub fn new(props: Props) -> Self {
+    pub fn new(props: Props, baked: Loading) -> Self {
         Self {
             props: Rc::new(props),
+            baked,
             known: HashMap::new(),
         }
     }
@@ -69,7 +77,7 @@ impl Sceneries {
             return Ok(scenery.clone());
         }
         let start = std::time::Instant::now();
-        let scenery = Rc::new(Scenery::new(ctx, &self.props, map)?);
+        let scenery = Rc::new(Scenery::new(ctx, &self.props, &mut self.baked, map)?);
         tracing::info!(map = map.key, took = ?start.elapsed(), "built the scenery");
         self.known.insert(map.key.clone(), scenery.clone());
         Ok(scenery)
@@ -77,34 +85,56 @@ impl Sceneries {
 }
 
 impl Scenery {
-    fn new(ctx: &Context, props: &Rc<Props>, map: &MapDef) -> Result<Self, ModelError> {
+    fn new(
+        ctx: &Context,
+        props: &Rc<Props>,
+        baked: &mut Loading,
+        map: &MapDef,
+    ) -> Result<Self, ModelError> {
         let plan = Plan::new(map, &props.textures, |prop| props.bounds(prop))?;
-        let mut models: HashMap<Prop, Vec<(Mat4, Color)>> = HashMap::new();
+        let baked = baked.finish(ctx, &map.key, &plan.lightmapped(map));
+        if let Err(problem) = &baked {
+            tracing::warn!(map = map.key, "no baked light: {problem}");
+        }
+        let baked_light = baked.as_ref().ok();
+        let mut models: HashMap<Prop, Vec<(Mat4, Appearance)>> = HashMap::new();
         let mut crowns = Vec::new();
         let (mut forest, mut plants) = (Vec::new(), Vec::new());
         for object in plan.objects {
+            let light = baked_light.map_or(AmbientLight::Scene, |b| light_of(b, &object));
+            let look = Color::WHITE.scaled(object.light).lit_by(light);
             match object.role {
                 Role::Crown => crowns.push(Crown {
                     transform: object.transform,
+                    look,
                     base: Vec3::new(object.at.x, OAK_BRANCHES * object.scale, object.at.y),
                     radius: OAK_CROWN.0 * object.scale,
                     height: (OAK_CROWN.1 - OAK_BRANCHES) * object.scale,
                 }),
-                Role::Forest => forest.push(object),
-                Role::Plant => plants.push(object),
+                Role::Forest => forest.push((object, look)),
+                Role::Plant => plants.push((object, look)),
                 Role::Building | Role::Trunk | Role::Dressing | Role::Beyond => {
-                    let tint = Color::WHITE.scaled(object.light);
                     let places = models.entry(object.prop).or_default();
-                    places.push((object.transform, tint));
+                    places.push((object.transform, look));
                 }
             }
         }
         let built = plan.built.iter();
-        let built = built.map(|b| Ok((ctx.create_mesh(&b.mesh)?, Mat4::from_translation(b.at))));
+        let built = built.map(|b| {
+            let light = baked_light.map_or(AmbientLight::Scene, |l| l.place(&b.name));
+            let look = Color::WHITE.lit_by(light);
+            Ok((
+                ctx.create_mesh(&b.mesh)?,
+                Mat4::from_translation(b.at),
+                look,
+            ))
+        });
+        let built = built.collect::<Result<_, ModelError>>()?;
         Ok(Self {
             look: Look::of(&map.key),
             props: props.clone(),
-            built: built.collect::<Result<_, ModelError>>()?,
+            built,
+            baked,
             models: models.into_iter().collect(),
             crowns,
             forest,
@@ -112,12 +142,29 @@ impl Scenery {
         })
     }
 
+    /// The ambient light for something that is not part of the scenery.
+    pub fn light_at(&self, place: Vec3) -> AmbientLight {
+        let baked = self.baked.as_ref();
+        baked.map_or(AmbientLight::Scene, |b| b.probes.at(place))
+    }
+
+    /// Whether this map has baked light, in a word.
+    pub fn baked_light(&self) -> &'static str {
+        match self.baked {
+            Ok(_) => "ok",
+            Err(Problem::Missing) => "none",
+            Err(Problem::Stale(_)) => "stale",
+            Err(Problem::Broken(_)) => "broken",
+        }
+    }
+
     /// `subject` is what the camera looks at and must stay visible.
     pub fn draw(&self, ctx: &mut Context, subject: Vec3) {
         // Every frame: this way the login screen gets its own back as well.
         self.look.apply(ctx);
-        for (mesh, transform) in &self.built {
-            ctx.draw(mesh, *transform, Color::WHITE);
+        ctx.set_lightmap(self.baked.as_ref().ok().map(|b| &b.lightmap));
+        for (mesh, transform, look) in &self.built {
+            ctx.draw(mesh, *transform, *look);
         }
         for (prop, places) in &self.models {
             ctx.draw_instanced(self.props.mesh(*prop), places.iter().copied());
@@ -135,7 +182,7 @@ impl Scenery {
         });
         ctx.draw_instanced(
             self.props.mesh(Prop::OakCrown),
-            crowns.map(|c| (c.transform, Color::WHITE)),
+            crowns.map(|c| (c.transform, c.look)),
         );
         self.draw_forest(ctx, &sight, distance);
         self.draw_plants(ctx, eye);
@@ -149,7 +196,7 @@ impl Scenery {
             f32::INFINITY
         };
         for kind in [Prop::Conifer, Prop::Broadleaf, Prop::Oak] {
-            let trees = self.forest.iter().filter(|tree| {
+            let trees = self.forest.iter().filter(|(tree, _)| {
                 let at = Vec3::new(tree.at.x, 0.0, tree.at.y);
                 tree.prop == kind
                     && at.distance(sight.origin) < farthest
@@ -157,7 +204,7 @@ impl Scenery {
             });
             ctx.draw_instanced(
                 self.props.mesh(kind),
-                trees.map(|t| (t.transform, Color::WHITE.scaled(t.light))),
+                trees.map(|(tree, look)| (tree.transform, *look)),
             );
         }
     }
@@ -176,25 +223,41 @@ impl Scenery {
         ] {
             let plants = near.iter().flat_map(|p| &p.plants);
             let plants = plants.filter(|(prop, ..)| *prop == kind);
-            let visible = plants.filter_map(|(_, at, transform, tint)| {
+            let visible = plants.filter_map(|(_, at, transform, look)| {
                 let distance = at.distance(eye);
                 let size = ((to - distance) / (to - from)).min(1.0);
                 (size > 0.05 && distance > PLANTS_FROM)
-                    .then(|| (*transform * Mat4::from_scale(Vec3::splat(size)), *tint))
+                    .then(|| (*transform * Mat4::from_scale(Vec3::splat(size)), *look))
             });
             ctx.draw_instanced(self.props.mesh(kind), visible);
         }
     }
 }
 
-fn patches(plants: &[Object]) -> Vec<Patch> {
+fn light_of(baked: &Baked, object: &Object) -> AmbientLight {
+    let at = object.transform.w_axis.truncate();
+    match object.role {
+        _ if object.class() == Class::Lightmapped => baked.place(&object.id),
+        // Trees take away the light from the probes that are in them.
+        Role::Trunk => {
+            let radius = OAK_ROOTS * object.scale + 0.5;
+            baked.probes.beside(at + Vec3::Y, radius)
+        }
+        Role::Crown | Role::Forest => {
+            let radius = forest::extent(object.prop).0 * object.scale + 0.5;
+            baked.probes.beside(at + Vec3::Y * CROWN_LIGHT, radius)
+        }
+        _ => baked.probes.at(at + Vec3::Y * 0.5),
+    }
+}
+
+fn patches(plants: &[(Object, Appearance)]) -> Vec<Patch> {
     let mut patches: HashMap<(i32, i32), Vec<_>> = HashMap::new();
-    for plant in plants {
+    for (plant, look) in plants {
         let square = (plant.at / PATCH).floor();
         let square = (square.x as i32, square.y as i32);
         let at = Vec3::new(plant.at.x, 0.0, plant.at.y);
-        let tint = Color::WHITE.scaled(plant.light);
-        let entry = (plant.prop, at, plant.transform, tint);
+        let entry = (plant.prop, at, plant.transform, *look);
         patches.entry(square).or_default().push(entry);
     }
     let patch = |((x, z), plants): ((i32, i32), Vec<_>)| Patch {
@@ -219,6 +282,8 @@ mod tests {
         let plan = Plan::new(map, &textures, |_| (Vec3::ZERO, Vec3::ONE)).unwrap();
         let mut plants = plan.objects;
         plants.retain(|o| o.role == Role::Plant);
+        let look = Appearance::from(Color::WHITE);
+        let plants: Vec<_> = plants.into_iter().map(|o| (o, look)).collect();
         let patches = patches(&plants);
         let count: usize = patches.iter().map(|p| p.plants.len()).sum();
         assert_eq!(count, plants.len());
