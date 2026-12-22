@@ -11,6 +11,7 @@ use super::clouds::{CloudInput, Clouds, ShadowPlace};
 use super::gpu_timer::GpuTimer;
 use super::stats::texture_bytes;
 use super::targets::{DEPTH_FORMAT, SAMPLES, SCENE_FORMAT};
+use super::water::WaterModel;
 use super::Scene;
 use crate::baked::pack;
 use crate::scattering::Air;
@@ -92,15 +93,15 @@ struct Bindings {
     noise: wgpu::TextureView,
     sky_sampler: wgpu::Sampler,
     cloud_sampler: wgpu::Sampler,
+    cloud_shadow: wgpu::TextureView,
+    /// Not of the sky, but this group is in every shader of the scene and the
+    /// other three are full; see `water.rs`.
+    water: wgpu::Buffer,
+    shore: wgpu::TextureView,
 }
 
 impl Bindings {
-    fn group(
-        &self,
-        device: &wgpu::Device,
-        cube: &wgpu::Texture,
-        cloud_shadow: &wgpu::TextureView,
-    ) -> wgpu::BindGroup {
+    fn group(&self, device: &wgpu::Device, cube: &wgpu::Texture) -> wgpu::BindGroup {
         let cube = cube.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::Cube),
             ..Default::default()
@@ -112,7 +113,9 @@ impl Bindings {
             wgpu::BindingResource::TextureView(&cube),
             wgpu::BindingResource::TextureView(&self.noise),
             wgpu::BindingResource::Sampler(&self.cloud_sampler),
-            wgpu::BindingResource::TextureView(cloud_shadow),
+            wgpu::BindingResource::TextureView(&self.cloud_shadow),
+            self.water.as_entire_binding(),
+            wgpu::BindingResource::TextureView(&self.shore),
         ];
         let mut entries = Vec::new();
         for (binding, resource) in (0..).zip(resources) {
@@ -235,8 +238,26 @@ impl SkyPass {
                     wgpu::ShaderStages::VERTEX_FRAGMENT,
                     picture_type(wgpu::TextureViewDimension::D2),
                 ),
+                entry(
+                    7,
+                    wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(size_of::<WaterModel>() as u64),
+                    },
+                ),
+                entry(
+                    8,
+                    wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    picture_type(wgpu::TextureViewDimension::D2),
+                ),
             ],
         });
+        let empty = |label, format| {
+            let texture = texture(label, [1, 1, 1], 1, format, Usage::empty());
+            texture.create_view(&Default::default())
+        };
         let bindings = Bindings {
             layout,
             model: model.clone(),
@@ -244,15 +265,14 @@ impl SkyPass {
             noise: noise.create_view(&Default::default()),
             sky_sampler,
             cloud_sampler,
+            cloud_shadow: empty("no cloud shadows", wgpu::TextureFormat::R8Unorm),
+            water: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("water waves"),
+                contents: bytemuck::bytes_of(&WaterModel::default()),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            }),
+            shore: empty("no shore", wgpu::TextureFormat::Rgba16Float),
         };
-        let no_shadow = texture(
-            "no cloud shadows",
-            [1, 1, 1],
-            1,
-            wgpu::TextureFormat::R8Unorm,
-            Usage::empty(),
-        )
-        .create_view(&Default::default());
         let no_entries = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("nothing"),
             entries: &[],
@@ -263,8 +283,8 @@ impl SkyPass {
                 layout: &no_entries,
                 entries: &[],
             }),
-            bind_group: bindings.group(device, &cube, &no_shadow),
-            cube_bind_group: bindings.group(device, &no_cube, &no_shadow),
+            bind_group: bindings.group(device, &cube),
+            cube_bind_group: bindings.group(device, &no_cube),
             draw: draw_pipeline(
                 device,
                 [globals, &no_entries, &no_entries, &bindings.layout],
@@ -297,8 +317,21 @@ impl SkyPass {
         &self.bind_group
     }
 
+    /// The waves of the water, for `water_model.wgsl`.
+    pub fn water(&self) -> &wgpu::Buffer {
+        &self.bindings.water
+    }
+
+    /// The map of the shore for it.
+    pub fn set_shore(&mut self, device: &wgpu::Device, shore: wgpu::TextureView) {
+        self.bindings.shore = shore;
+        self.bind_group = self.bindings.group(device, &self.cube);
+    }
+
     pub fn buffer_bytes(&self) -> u64 {
-        self.model.size() + self.clouds.as_ref().map_or(0, Clouds::buffer_bytes)
+        self.bindings.water.size()
+            + self.model.size()
+            + self.clouds.as_ref().map_or(0, Clouds::buffer_bytes)
     }
 
     /// Number and bytes.
@@ -387,8 +420,8 @@ impl SkyPass {
         };
         let clouds = self.clouds.get_or_insert_with(|| {
             let clouds = Clouds::new(device, encoder, globals.0, &self.bindings.layout);
-            let shadow = clouds.shadow();
-            self.bind_group = self.bindings.group(device, &self.cube, shadow);
+            self.bindings.cloud_shadow = clouds.shadow().clone();
+            self.bind_group = self.bindings.group(device, &self.cube);
             clouds
         });
         let input = CloudInput {

@@ -13,6 +13,7 @@ use super::sky::SkyPass;
 use super::stats::{distinct, PassStats, RenderStats};
 use super::targets::{Targets, DEPTH_FORMAT, SAMPLES, SCENE_FORMAT};
 use super::texture::{Surface, Textures};
+use super::water::WaterPass;
 use super::{Lightmap, Scene};
 use crate::animation::SkinVertex;
 use crate::mesh_data::Vertex;
@@ -96,6 +97,7 @@ pub(super) struct MeshPass {
     depth: Pipelines,
     sky: wgpu::RenderPipeline,
     calculated_sky: SkyPass,
+    water: WaterPass,
     globals: wgpu::Buffer,
     globals_layout: wgpu::BindGroupLayout,
     globals_bind_group: wgpu::BindGroup,
@@ -300,6 +302,7 @@ impl MeshPass {
                     include_str!("shadow.wgsl"),
                     include_str!("lights.wgsl"),
                     include_str!("wind.wgsl"),
+                    include_str!("water_model.wgsl"),
                     include_str!("mesh.wgsl"),
                     include_str!("sway.wgsl")
                 )
@@ -343,6 +346,7 @@ impl MeshPass {
             ),
             sky: sky_pipeline(device, &shader, &globals_layout),
             calculated_sky,
+            water: WaterPass::default(),
             globals_bind_group: globals_bind_group(device, &globals_layout, &globals, &palette),
             globals,
             globals_layout,
@@ -376,6 +380,7 @@ impl MeshPass {
             + self.grass.buffer_bytes()
             + self.particles.buffer_bytes()
             + self.calculated_sky.buffer_bytes()
+            + self.water.buffer_bytes()
     }
 
     /// The shadow map, the sprites, those of the ambient occlusion and of the
@@ -383,6 +388,7 @@ impl MeshPass {
     pub fn texture_count(&self) -> usize {
         2 + self.occlusion.textures().0
             + self.calculated_sky.textures().0
+            + self.water.textures().0
             + usize::from(self.local_shadows.used)
     }
 
@@ -392,6 +398,7 @@ impl MeshPass {
             + self.particles.texture_bytes()
             + self.occlusion.textures().1
             + self.calculated_sky.textures().1
+            + self.water.textures().1
     }
 
     /// Returns what it knows of the statistics. `detailed`: also what takes
@@ -669,6 +676,15 @@ impl MeshPass {
             timer,
         );
 
+        let water = self.water.prepare(
+            device,
+            queue,
+            scene,
+            targets,
+            [&self.globals_layout, &self.arriving_layout],
+            &mut self.calculated_sky,
+        );
+
         // All cascades of the frame are measured as one.
         let drawn = shadow_calls.iter().flatten().count();
         let mut times = [None, None];
@@ -767,7 +783,7 @@ impl MeshPass {
             })],
             depth_stencil_attachment: Some(depth_attachment(
                 targets.depth(),
-                if particles > 0 {
+                if particles > 0 || water {
                     wgpu::StoreOp::Store
                 } else {
                     wgpu::StoreOp::Discard
@@ -794,6 +810,11 @@ impl MeshPass {
         drop(pass);
         let sky = &self.calculated_sky;
         let groups = [&self.globals_bind_group, &self.arriving_bind_group];
+        if water {
+            let groups = [groups[0], groups[1], sky.bind_group()];
+            self.water
+                .record(encoder, targets, groups, particles > 0, timer);
+        }
         let lamps = !lights.is_empty();
         self.particles
             .record(encoder, targets, groups, sky, lamps, timer);
@@ -1178,7 +1199,7 @@ mod tests {
     use crate::render::{DrawList, Mesh};
     use crate::{
         Atmosphere, Camera, Color, Detail, Displacement, Effects, HeightMap, Layer, Light,
-        Material, MeshData, PointLight, Sway, SwayParts, TextureData,
+        Material, MeshData, PointLight, Sway, SwayParts, TextureData, Water, WaterQuality,
     };
 
     /// The offsets come from the order in the layouts.
@@ -1251,6 +1272,8 @@ mod tests {
             post: Default::default(),
             particles: Default::default(),
             lights: Default::default(),
+            water: None,
+            lids: Vec::new(),
         };
         let targets = Targets::new(&device, (64, 64));
         let timer = GpuTimer::new(&device, &queue);
@@ -1312,6 +1335,15 @@ mod tests {
 
         scene.calculated_sky = Some(Default::default());
         assert_eq!(record(&scene, false).scene, seen, "with a sky");
+
+        for quality in [WaterQuality::Low, WaterQuality::Medium, WaterQuality::High] {
+            scene.water = Some(Water {
+                quality,
+                ..Water::default()
+            });
+            scene.lids = vec![[0.0; 3]; 6];
+            assert_eq!(record(&scene, false).scene, seen, "with water");
+        }
 
         let _light = scene.lights.create(PointLight::campfire(Vec3::Y * 2.0));
         assert_eq!(record(&scene, false).scene, seen, "with a local light");

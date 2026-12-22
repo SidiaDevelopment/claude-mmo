@@ -24,6 +24,8 @@ pub(super) enum Pass {
     /// Of the sky, before the scene.
     Clouds,
     Scene,
+    /// With the copy of the scene that it needs.
+    Water,
     Particles,
     Bloom,
     Finish,
@@ -69,6 +71,8 @@ pub(super) struct GpuTimer {
     local_shadows: Duration,
     /// The part of `GpuTimes::scene` that is for clouds.
     clouds: Duration,
+    /// The part of `GpuTimes::scene` that is for water.
+    water: Duration,
 }
 
 impl GpuTimer {
@@ -110,6 +114,7 @@ impl GpuTimer {
             latest: None,
             local_shadows: Duration::ZERO,
             clouds: Duration::ZERO,
+            water: Duration::ZERO,
         }
     }
 
@@ -133,12 +138,14 @@ impl GpuTimer {
                 let times = slot.read(queries.period);
                 let local = slot.read_one(Pass::LocalShadows, queries.period);
                 let clouds = slot.read_one(Pass::Clouds, queries.period);
+                let water = slot.read_one(Pass::Water, queries.period);
                 slot.buffer.unmap();
                 slot.state.store(FREE, Ordering::Release);
                 if self.on && times.is_some() {
                     self.latest = times;
                     self.local_shadows = local;
                     self.clouds = clouds;
+                    self.water = water;
                 }
             }
         }
@@ -240,6 +247,11 @@ impl GpuTimer {
     pub fn clouds(&self) -> Duration {
         self.latest.map_or(Duration::ZERO, |_| self.clouds)
     }
+
+    /// Zero while nothing is measured.
+    pub fn water(&self) -> Duration {
+        self.latest.map_or(Duration::ZERO, |_| self.water)
+    }
 }
 
 impl Slot {
@@ -289,7 +301,7 @@ fn times(stamp: impl Fn(usize) -> u64, period: f32, passes: &[Pass]) -> (GpuTime
             Pass::Shadows | Pass::LocalShadows => &mut times.shadows,
             Pass::Depth => &mut times.depth,
             Pass::AmbientOcclusion => &mut times.ambient_occlusion,
-            Pass::Clouds | Pass::Scene => &mut times.scene,
+            Pass::Clouds | Pass::Scene | Pass::Water => &mut times.scene,
             Pass::Particles => &mut post.particles,
             Pass::Bloom => &mut post.bloom,
             Pass::Finish => &mut post.finish,

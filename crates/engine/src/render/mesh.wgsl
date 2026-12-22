@@ -309,7 +309,7 @@ fn glow_strength(in: VertexOutput) -> f32 {
 
 fn finish(in: VertexOutput, color: vec3<f32>) -> vec3<f32> {
     // Light: the final pass does the tone mapping.
-    let shown = show_cascade(color, in.world);
+    let shown = show_cascade(with_wetness(color, in.world, in.normal), in.world);
     if has_sky() {
         return with_sky_fog(shown, in.world);
     }

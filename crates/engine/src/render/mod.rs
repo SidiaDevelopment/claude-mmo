@@ -11,6 +11,8 @@
 //!    as linear light that can be brighter than white. Fog happens in the same
 //!    shader. Grass ([`grass`]) is drawn here too. A calculated sky ([`sky`])
 //!    prepares its light before that.
+//!    After it, water ([`water`]) in a pass of its own, which reads a copy of
+//!    the finished scene.
 //! 4. particles ([`particle_pass`]): blended over that, if there are any
 //! 5. bloom, exposure and tone mapping ([`post`]): the frame. The tone mapping
 //!    comes before the samples of a pixel are averaged; that keeps edges
@@ -47,6 +49,8 @@ mod stats;
 mod surface;
 mod targets;
 mod texture;
+mod water;
+mod water_pattern;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -71,7 +75,7 @@ use crate::post::PostSettings;
 use crate::{
     Atmosphere, Camera, Cloudscape, Color, Effects, EngineError, GrassLight, GrassPlant,
     GrassStyle, Light, LightmapData, LocalLightStats, MeshData, ModelError, Night, ShadowQuality,
-    Sky,
+    Sky, Water,
 };
 use capture::Capturer;
 use gpu::Gpu;
@@ -107,6 +111,9 @@ pub(crate) struct Scene {
     pub post: PostSettings,
     pub particles: ParticleSystem,
     pub lights: LightSystem,
+    pub water: Option<Water>,
+    /// Corners of triangles that hide the water behind them.
+    pub lids: Vec<[f32; 3]>,
 }
 
 /// What the final pass does to dark tones. Only a calculated sky has a night.
@@ -267,6 +274,10 @@ impl Renderer {
 
     pub fn cloud_time(&self) -> std::time::Duration {
         self.timer.clouds()
+    }
+
+    pub fn water_time(&self) -> std::time::Duration {
+        self.timer.water()
     }
 
     pub fn post_times(&self) -> PostTimes {

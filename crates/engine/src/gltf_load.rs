@@ -57,6 +57,41 @@ pub fn load_gltf(path: impl AsRef<Path>) -> Result<MeshData, ModelError> {
     Ok(mesh)
 }
 
+/// A named place in a model that has no shape: an empty node.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mark {
+    pub name: String,
+    /// In the model, with everything that the node hangs on.
+    pub transform: Mat4,
+}
+
+impl Mark {
+    pub fn position(&self) -> glam::Vec3 {
+        self.transform.w_axis.truncate()
+    }
+}
+
+/// The empty nodes of a glTF 2.0 file: where its lamps, ropes and the like belong.
+/// Every node with a name and without a mesh or camera is one, also those that only
+/// hold others together. In no particular order.
+///
+/// Needs no window or graphics device.
+pub fn load_gltf_marks(path: impl AsRef<Path>) -> Result<Vec<Mark>, ModelError> {
+    let path = path.as_ref();
+    let file = File::open(path)?;
+    let mut marks = Vec::new();
+    file.visit(|node, transform| {
+        let empty = node.mesh().is_none() && node.camera().is_none();
+        if let Some(name) = node.name().filter(|_| empty) {
+            let name = name.to_owned();
+            marks.push(Mark { name, transform });
+        }
+        Ok(())
+    })
+    .map_err(|reason| unsupported(path, reason))?;
+    Ok(marks)
+}
+
 /// Reads a glTF 2.0 file together with its skeleton and animation clips.
 ///
 /// All three interpolation modes, several skins, and meshes attached to a

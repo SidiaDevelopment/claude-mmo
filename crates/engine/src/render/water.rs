@@ -1,0 +1,1207 @@
+//! Draws the [`Water`]: a net around the camera whose vertices move with the
+//! waves, after everything solid. The shader (`water.wgsl`) reads a copy of the
+//! scene, because it cannot read what it draws into; the net is drawn as something
+//! solid, with what is seen through it already mixed in.
+//!
+//! The waves and what gets wet at the shore are in `water_model.wgsl`. Its
+//! bindings are part of the group of the sky, which every shader of the scene has:
+//! there is no fifth group, and meshes need them too.
+
+use std::sync::Arc;
+
+use bytemuck::{Pod, Zeroable};
+use glam::{Mat4, Vec2, Vec4};
+
+use super::gpu_timer::{GpuTimer, Pass};
+use super::sky::SkyPass;
+use super::stats::texture_bytes;
+use super::targets::{Targets, DEPTH_FORMAT, SAMPLES, SCENE_FORMAT};
+use super::water_pattern;
+use super::Scene;
+use crate::water::{Shore, Water, WaterQuality, Waves, WAVES};
+use crate::Camera;
+
+const DISTANCE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
+const SHORE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// Cells along one side of a block. Far away the triangles are flat slivers whose
+/// edges cost more than the waves: more of them is only for the best quality.
+fn cells(quality: WaterQuality) -> i32 {
+    match quality {
+        WaterQuality::High => 32,
+        _ => 16,
+    }
+}
+
+/// Rings around the camera, each with cells twice as large as the one inside.
+/// The last one ends after 4 or 8 kilometres.
+const RINGS: i32 = 10;
+/// Metres along a cell of the first one.
+const CELL: f32 = 0.25;
+/// The net reaches this far, whatever the camera does.
+const HORIZON: f32 = 12_000.0;
+
+/// `WaterModel` in `water_model.wgsl`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Pod, Zeroable)]
+#[repr(C)]
+pub(super) struct WaterModel {
+    place: [f32; 4],
+    shore: [f32; 4],
+    clock: [f32; 4],
+    waves: [[f32; 4]; WAVES],
+}
+
+impl WaterModel {
+    fn new(waves: &Waves, time: f64) -> Self {
+        let sea = waves.at(time);
+        let ((part, crest), angles) = (sea.clock(), sea.angles());
+        let mut numbers = waves.numbers().into_iter().zip(angles);
+        let shore = waves.shore();
+        Self {
+            place: [waves.level(), 1.0, waves.run_up(), waves.surf_height()],
+            shore: shore.map_or([0.0; 4], |s| s.place()),
+            clock: [
+                part,
+                crest as f32,
+                f32::from(u8::from(shore.is_some())),
+                0.0,
+            ],
+            waves: std::array::from_fn(|_| {
+                let ([x, y, amplitude], angle) = numbers.next().unwrap_or_default();
+                [x, y, amplitude, angle]
+            }),
+        }
+    }
+}
+
+/// `WaterSettings` in `water.wgsl`.
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+struct Settings {
+    absorption: [f32; 4],
+    deep: [f32; 4],
+    crests: [f32; 4],
+    drift: [[f32; 4]; 2],
+}
+
+impl Settings {
+    fn new(water: &Water, waves: &Waves, wind: Vec2, time: f64) -> Self {
+        let number = |value: f32, most: f32| {
+            if value.is_finite() {
+                value.clamp(0.0, most)
+            } else {
+                0.0
+            }
+        };
+        let look = &water.look;
+        let state = number(water.sea_state, 1.0);
+        let along = water.direction.unwrap_or(wind).normalize_or(Vec2::X);
+        // Metres in a second, divided by the size of the picture.
+        let moved = |turn: f32, speed: f32, size: f64| {
+            let way = Vec2::from_angle(turn).rotate(along) * speed;
+            [way.x, way.y].map(|v| (-f64::from(v) * time / size).rem_euclid(1.0) as f32)
+        };
+        let [a, b, c, foam] = [
+            moved(0.0, 0.55, 7.3),
+            moved(1.2, 0.40, 2.9),
+            moved(-0.8, 0.30, 1.13),
+            moved(0.0, 0.05, 1.9),
+        ];
+        let squeeze = waves.squeeze().max(1e-4);
+        let white = ((state - 0.15) / 0.45).clamp(0.0, 1.0);
+        let ripples = number(look.ripples, 5.0) * (0.055 + 0.075 * state);
+        let color = |c: crate::Color, last: f32| {
+            [
+                number(c.r, 50.0),
+                number(c.g, 50.0),
+                number(c.b, 50.0),
+                last,
+            ]
+        };
+        Self {
+            absorption: color(look.absorption, ripples),
+            deep: color(look.deep, number(look.foam, 3.0)),
+            crests: [1.5 * squeeze, 1.0 / (1.6 * squeeze), white * white, 0.0],
+            drift: [[a[0], a[1], b[0], b[1]], [c[0], c[1], foam[0], foam[1]]],
+        }
+    }
+}
+
+/// Of a block with this many cells along its sides.
+fn index_count(side: u32) -> u32 {
+    side * side * 6
+}
+
+/// A part of the net, `WaterInput` in the shader.
+#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
+#[repr(C)]
+struct Block {
+    ring: [f32; 4],
+    block: [f32; 4],
+}
+
+/// The blocks that are in view and may have water in them.
+fn blocks(camera: &Camera, aspect: f32, waves: &Waves, side: i32, out: &mut Vec<Block>) {
+    out.clear();
+    let far = Camera {
+        far: HORIZON,
+        ..*camera
+    };
+    let seen = far.view_projection(aspect);
+    let eye = Vec2::new(camera.position.x, camera.position.z);
+    if !eye.is_finite() {
+        return;
+    }
+    let reach = waves.reach();
+    let middle = |size: f32| (eye / (2.0 * size)).floor() * 2.0 * size;
+    for ring in 0..RINGS {
+        let size = CELL * (1 << ring) as f32;
+        let center = middle(size);
+        let hole = ring > 0;
+        let shift = if hole {
+            (middle(size * 0.5) - center) / size
+        } else {
+            Vec2::ZERO
+        };
+        for i in 0..16 {
+            let (x, z) = (i % 4 - 2, i / 4 - 2);
+            if hole && (-1..=0).contains(&x) && (-1..=0).contains(&z) {
+                continue;
+            }
+            let first = Vec2::new((x * side) as f32, (z * side) as f32);
+            let low = center + (first - 1.0) * size - reach;
+            let high = center + (first + side as f32 + 1.0) * size + reach;
+            if !shows_water(&seen, waves, low, high) {
+                continue;
+            }
+            out.push(Block {
+                ring: [center.x, center.y, size, f32::from(u8::from(hole))],
+                block: [first.x, first.y, shift.x, shift.y],
+            });
+        }
+    }
+}
+
+/// Whether there is water in a rectangle that can be on the screen. The far blocks
+/// are kilometres long and reach from the land in front of the camera to the sea
+/// behind it, so they are asked in pieces.
+fn shows_water(seen: &Mat4, waves: &Waves, low: Vec2, high: Vec2) -> bool {
+    if !in_view(seen, low, high, waves.level(), waves.reach()) {
+        return false;
+    }
+    let Some(shore) = waves.shore() else {
+        return true;
+    };
+    if !shore.has_sea(low, high, waves.run_up() + 0.1) {
+        return false;
+    }
+    let middle = (low + high) * 0.5;
+    high.x - low.x < 30.0
+        || [
+            (low, middle),
+            (middle, high),
+            (Vec2::new(low.x, middle.y), Vec2::new(middle.x, high.y)),
+            (Vec2::new(middle.x, low.y), Vec2::new(high.x, middle.y)),
+        ]
+        .into_iter()
+        .any(|(low, high)| shows_water(seen, waves, low, high))
+}
+
+/// Whether something of a box can be on the screen: not if all of its corners are
+/// beyond the same edge. Blocks are so flat that a ball around them would be
+/// in view nearly always.
+fn in_view(seen: &Mat4, low: Vec2, high: Vec2, level: f32, reach: f32) -> bool {
+    let corners: [Vec4; 8] = std::array::from_fn(|i| {
+        let x = if i & 1 == 0 { low.x } else { high.x };
+        let z = if i & 2 == 0 { low.y } else { high.y };
+        let y = if i & 4 == 0 { -reach } else { reach };
+        *seen * Vec4::new(x, level + y, z, 1.0)
+    });
+    let edges = [
+        |c: &Vec4| c.x < -c.w,
+        |c: &Vec4| c.x > c.w,
+        |c: &Vec4| c.y < -c.w,
+        |c: &Vec4| c.y > c.w,
+        |c: &Vec4| c.z < 0.0,
+    ];
+    !edges.iter().any(|beyond| corners.iter().all(beyond))
+}
+
+/// Copies of the scene, as large as the frame.
+struct Copies {
+    size: (u32, u32),
+    color: wgpu::TextureView,
+    distance: wgpu::TextureView,
+    sky: wgpu::TextureView,
+    /// To make them.
+    input: wgpu::BindGroup,
+    /// To read them.
+    group: wgpu::BindGroup,
+    bytes: u64,
+}
+
+/// Everything that exists only once there was water.
+struct Parts {
+    copy_layout: wgpu::BindGroupLayout,
+    copy: wgpu::RenderPipeline,
+    copy_sky: wgpu::RenderPipeline,
+    copy_settings: wgpu::Buffer,
+    layout: wgpu::BindGroupLayout,
+    settings: wgpu::Buffer,
+    pattern: wgpu::Texture,
+    pattern_sampler: wgpu::Sampler,
+    shader: wgpu::ShaderModule,
+    pipeline_layout: wgpu::PipelineLayout,
+    pipelines: Vec<(WaterQuality, wgpu::RenderPipeline)>,
+    indices: wgpu::Buffer,
+    instances: wgpu::Buffer,
+    /// Writes only depth: water behind it is not seen.
+    lid: wgpu::RenderPipeline,
+    lids: wgpu::Buffer,
+    copies: Option<Copies>,
+}
+
+#[derive(Default)]
+pub(super) struct WaterPass {
+    parts: Option<Parts>,
+    /// What `water_model.wgsl` reads, and the map that was uploaded for it.
+    shore: Option<(Arc<Shore>, u64)>,
+    model: WaterModel,
+    blocks: Vec<Block>,
+    quality: WaterQuality,
+    /// Corners of lids that were uploaded.
+    lids: u32,
+}
+
+/// Bind group layouts of group 0, 2 and 3.
+pub(super) type Layouts<'a> = [&'a wgpu::BindGroupLayout; 2];
+
+impl WaterPass {
+    /// Call before anything of the frame is drawn: what gets wet needs it too.
+    /// Returns whether water is in view, which is when the depth of the scene has
+    /// to be kept.
+    pub fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: &Scene,
+        targets: &Targets,
+        [globals, arriving]: Layouts,
+        sky: &mut SkyPass,
+    ) -> bool {
+        self.blocks.clear();
+        let water = scene.water.as_ref();
+        let Some(water) = water.filter(|w| w.quality != WaterQuality::Off) else {
+            self.upload_model(queue, sky, WaterModel::default());
+            return false;
+        };
+        let wind = scene.grass.wind.direction;
+        let time = water.time.unwrap_or(scene.grass.clock);
+        let time = if time.is_finite() { time } else { 0.0 };
+        let waves = water.waves(wind);
+        if let Some(shore) = waves.shore() {
+            let known = self.shore.as_ref();
+            if known.is_none_or(|(known, _)| !Arc::ptr_eq(known, shore)) {
+                let texture = upload_shore(device, queue, shore);
+                sky.set_shore(device, texture.create_view(&Default::default()));
+                self.shore = Some((shore.clone(), texture_bytes(&texture)));
+            }
+        }
+        self.upload_model(queue, sky, WaterModel::new(&waves, time));
+
+        let side = cells(water.quality);
+        blocks(
+            &scene.camera,
+            targets.aspect(),
+            &waves,
+            side,
+            &mut self.blocks,
+        );
+        if self.blocks.is_empty() {
+            return false;
+        }
+        self.quality = water.quality;
+        let parts = self
+            .parts
+            .get_or_insert_with(|| Parts::new(device, queue, [globals, arriving, sky.layout()]));
+        parts.ensure_pipeline(device, water.quality);
+        parts.ensure_size(device, targets);
+        let settings = Settings::new(water, &waves, wind, time);
+        queue.write_buffer(&parts.settings, 0, bytemuck::bytes_of(&settings));
+        let camera = [scene.camera.near, scene.camera.far, 0.0, 0.0];
+        queue.write_buffer(&parts.copy_settings, 0, bytemuck::bytes_of(&camera));
+        queue.write_buffer(&parts.instances, 0, bytemuck::cast_slice(&self.blocks));
+        self.lids = scene.lids.len() as u32;
+        let lids: &[u8] = bytemuck::cast_slice(&scene.lids);
+        if lids.len() as u64 > parts.lids.size() {
+            parts.lids = lid_buffer(device, lids.len() as u64 * 2);
+        }
+        if !lids.is_empty() {
+            queue.write_buffer(&parts.lids, 0, lids);
+        }
+        true
+    }
+
+    fn upload_model(&mut self, queue: &wgpu::Queue, sky: &SkyPass, model: WaterModel) {
+        if model != self.model {
+            queue.write_buffer(sky.water(), 0, bytemuck::bytes_of(&model));
+            self.model = model;
+        }
+    }
+
+    /// Call after the scene, if [`prepare`](Self::prepare) said so. `groups`: 0, 2
+    /// and 3. `keep_depth`: somebody reads it after this.
+    pub fn record(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        targets: &Targets,
+        [globals, arriving, sky]: [&wgpu::BindGroup; 3],
+        keep_depth: bool,
+        timer: &GpuTimer,
+    ) {
+        let Some(parts) = self.parts.as_ref().filter(|_| !self.blocks.is_empty()) else {
+            return;
+        };
+        let pipeline = parts.pipelines.iter().find(|p| p.0 == self.quality);
+        let (Some((_, pipeline)), Some(copies)) = (pipeline, &parts.copies) else {
+            return;
+        };
+        let (begin, end) = timer.span(Pass::Water);
+        // Nothing of what was there is needed, but there is no way to say so.
+        let whole = |view| {
+            Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })
+        };
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("copy for water"),
+                color_attachments: &[whole(&copies.color), whole(&copies.distance)],
+                timestamp_writes: begin,
+                ..Default::default()
+            });
+            pass.set_pipeline(&parts.copy);
+            pass.set_bind_group(0, &copies.input, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        if self.quality != WaterQuality::Low {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("sky for water"),
+                color_attachments: &[whole(&copies.sky)],
+                ..Default::default()
+            });
+            pass.set_pipeline(&parts.copy_sky);
+            pass.set_bind_group(0, &copies.input, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("water"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: targets.color_msaa(),
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: targets.depth(),
+                // Written: waves hide waves, and what is behind them.
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: if keep_depth {
+                        wgpu::StoreOp::Store
+                    } else {
+                        wgpu::StoreOp::Discard
+                    },
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: end,
+            ..Default::default()
+        });
+        pass.set_bind_group(0, globals, &[]);
+        if self.lids > 0 {
+            pass.set_pipeline(&parts.lid);
+            pass.set_vertex_buffer(0, parts.lids.slice(..));
+            pass.draw(0..self.lids, 0..1);
+        }
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(1, &copies.group, &[]);
+        pass.set_bind_group(2, arriving, &[]);
+        pass.set_bind_group(3, sky, &[]);
+        pass.set_vertex_buffer(0, parts.instances.slice(..));
+        pass.set_index_buffer(parts.indices.slice(..), wgpu::IndexFormat::Uint16);
+        let (many, all) = (index_count(32), index_count(32) + index_count(16));
+        let range = match cells(self.quality) {
+            32 => 0..many,
+            _ => many..all,
+        };
+        // Those close to the camera first: they hide others.
+        pass.draw_indexed(range, 0, 0..self.blocks.len() as u32);
+    }
+
+    pub fn buffer_bytes(&self) -> u64 {
+        let of = |p: &Parts| {
+            p.copy_settings.size()
+                + p.settings.size()
+                + p.indices.size()
+                + p.instances.size()
+                + p.lids.size()
+        };
+        self.parts.as_ref().map_or(0, of)
+    }
+
+    /// Number and bytes.
+    pub fn textures(&self) -> (usize, u64) {
+        let (mut count, mut bytes) = (0, 0);
+        if let Some((_, shore)) = &self.shore {
+            count += 1;
+            bytes += shore;
+        }
+        if let Some(parts) = &self.parts {
+            count += 1;
+            bytes += texture_bytes(&parts.pattern) * 4 / 3;
+            if let Some(copies) = &parts.copies {
+                count += 3;
+                bytes += copies.bytes;
+            }
+        }
+        (count, bytes)
+    }
+}
+
+impl Parts {
+    fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        [globals, arriving, sky]: [&wgpu::BindGroupLayout; 3],
+    ) -> Self {
+        let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty,
+            count: None,
+        };
+        let uniform = wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        };
+        let texture = |sample_type, multisampled| wgpu::BindingType::Texture {
+            sample_type,
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled,
+        };
+        let float = |filterable| wgpu::TextureSampleType::Float { filterable };
+        let copy_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("copy for water"),
+            entries: &[
+                entry(0, uniform),
+                entry(1, texture(float(false), true)),
+                entry(2, texture(wgpu::TextureSampleType::Depth, true)),
+            ],
+        });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("water"),
+            entries: &[
+                entry(0, uniform),
+                entry(1, texture(float(true), false)),
+                entry(2, texture(float(false), false)),
+                entry(3, texture(float(true), false)),
+                entry(
+                    4,
+                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                ),
+                entry(5, texture(float(true), false)),
+            ],
+        });
+        let buffer = |label, size: usize, usage| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: size as u64,
+                usage: usage | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let block = |side: u16| {
+            (0..side * side).flat_map(move |i| {
+                let first = i / side * (side + 1) + i % side;
+                let (right, down) = (first + 1, first + side + 1);
+                // Counter-clockwise from above.
+                [down, down + 1, right, down, right, first]
+            })
+        };
+        let indices: Vec<u16> = block(32).chain(block(16)).collect();
+        let index_buffer = buffer(
+            "water net",
+            size_of_val(&indices[..]),
+            wgpu::BufferUsages::INDEX,
+        );
+        queue.write_buffer(&index_buffer, 0, bytemuck::cast_slice(&indices));
+        let most = 16 * RINGS as usize * size_of::<Block>();
+        Self {
+            copy: copy_pipeline(
+                device,
+                &copy_layout,
+                "fs_copy",
+                &[SCENE_FORMAT, DISTANCE_FORMAT],
+            ),
+            copy_sky: copy_pipeline(device, &copy_layout, "fs_sky", &[SCENE_FORMAT]),
+            copy_layout,
+            copy_settings: buffer("copy for water", 16, wgpu::BufferUsages::UNIFORM),
+            settings: buffer("water", size_of::<Settings>(), wgpu::BufferUsages::UNIFORM),
+            pattern: upload_pattern(device, queue),
+            pattern_sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("water pattern"),
+                address_mode_u: wgpu::AddressMode::Repeat,
+                address_mode_v: wgpu::AddressMode::Repeat,
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                // Water is mostly seen at a flat angle.
+                anisotropy_clamp: 2,
+                ..Default::default()
+            }),
+            shader: device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("water"),
+                source: wgpu::ShaderSource::Wgsl(
+                    concat!(
+                        include_str!("tone.wgsl"),
+                        include_str!("common.wgsl"),
+                        include_str!("sky.wgsl"),
+                        include_str!("shadow.wgsl"),
+                        include_str!("lights.wgsl"),
+                        include_str!("water_model.wgsl"),
+                        include_str!("water.wgsl")
+                    )
+                    .into(),
+                ),
+            }),
+            pipeline_layout: device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("water"),
+                bind_group_layouts: &[Some(globals), Some(&layout), Some(arriving), Some(sky)],
+                immediate_size: 0,
+            }),
+            layout,
+            pipelines: Vec::new(),
+            indices: index_buffer,
+            instances: buffer("water blocks", most, wgpu::BufferUsages::VERTEX),
+            lid: lid_pipeline(device, globals),
+            lids: lid_buffer(device, 4096),
+            copies: None,
+        }
+    }
+
+    fn ensure_pipeline(&mut self, device: &wgpu::Device, quality: WaterQuality) {
+        if self.pipelines.iter().any(|p| p.0 == quality) {
+            return;
+        }
+        let steps = match quality {
+            WaterQuality::Off | WaterQuality::Low => 0.0,
+            WaterQuality::Medium => 10.0,
+            WaterQuality::High => 24.0,
+        };
+        let constants = [("STEPS", steps), ("CELLS", f64::from(cells(quality)))];
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("water"),
+            layout: Some(&self.pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &self.shader,
+                entry_point: Some("vs_water"),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: &constants,
+                    ..Default::default()
+                },
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: size_of::<Block>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4],
+                })],
+            },
+            primitive: wgpu::PrimitiveState {
+                cull_mode: Some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(water_depth()),
+            multisample: wgpu::MultisampleState {
+                count: SAMPLES,
+                ..Default::default()
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &self.shader,
+                entry_point: Some("fs_water"),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: &constants,
+                    ..Default::default()
+                },
+                targets: &[Some(SCENE_FORMAT.into())],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        self.pipelines.push((quality, pipeline));
+    }
+
+    fn ensure_size(&mut self, device: &wgpu::Device, targets: &Targets) {
+        let size = targets.size();
+        // Every other size comes with other targets.
+        if self.copies.as_ref().is_some_and(|c| c.size == size) {
+            return;
+        }
+        let texture = |label, format, part: u32| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: size.0.div_ceil(part),
+                    height: size.1.div_ceil(part),
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+        };
+        let color = texture("scene for water", SCENE_FORMAT, 1);
+        let distance = texture("distances for water", DISTANCE_FORMAT, 1);
+        let sky = texture("sky for water", SCENE_FORMAT, 8);
+        let bytes = texture_bytes(&color) + texture_bytes(&distance) + texture_bytes(&sky);
+        let sky = sky.create_view(&Default::default());
+        let color = color.create_view(&Default::default());
+        let distance = distance.create_view(&Default::default());
+        let pattern = self.pattern.create_view(&Default::default());
+        let group = |label, layout, resources: &[wgpu::BindingResource]| {
+            let entries: Vec<_> = (0..)
+                .zip(resources)
+                .map(|(binding, resource)| wgpu::BindGroupEntry {
+                    binding,
+                    resource: resource.clone(),
+                })
+                .collect();
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout,
+                entries: &entries,
+            })
+        };
+        use wgpu::BindingResource::{Sampler, TextureView};
+        self.copies = Some(Copies {
+            size,
+            input: group(
+                "copy for water",
+                &self.copy_layout,
+                &[
+                    self.copy_settings.as_entire_binding(),
+                    TextureView(targets.color_msaa()),
+                    TextureView(targets.depth()),
+                ],
+            ),
+            group: group(
+                "water",
+                &self.layout,
+                &[
+                    self.settings.as_entire_binding(),
+                    TextureView(&color),
+                    TextureView(&distance),
+                    TextureView(&pattern),
+                    Sampler(&self.pattern_sampler),
+                    TextureView(&sky),
+                ],
+            ),
+            color,
+            distance,
+            sky,
+            bytes,
+        });
+    }
+}
+
+fn lid_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("lids on boats"),
+        size,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn lid_pipeline(device: &wgpu::Device, globals: &wgpu::BindGroupLayout) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("lids on boats"),
+        source: wgpu::ShaderSource::Wgsl(
+            concat!(
+                include_str!("tone.wgsl"),
+                include_str!("common.wgsl"),
+                "@vertex fn vs_lid(@location(0) world: vec3<f32>) -> @builtin(position) vec4<f32> {
+                    return globals.view_projection * vec4<f32>(world, 1.0);
+                }
+                @fragment fn fs_lid() -> @location(0) vec4<f32> {
+                    return vec4<f32>(0.0);
+                }"
+            )
+            .into(),
+        ),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("lids on boats"),
+        bind_group_layouts: &[Some(globals)],
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("lids on boats"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_lid"),
+            compilation_options: Default::default(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: 12,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x3],
+            })],
+        },
+        primitive: Default::default(),
+        depth_stencil: Some(water_depth()),
+        multisample: wgpu::MultisampleState {
+            count: SAMPLES,
+            ..Default::default()
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_lid"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: SCENE_FORMAT,
+                blend: None,
+                write_mask: wgpu::ColorWrites::empty(),
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+/// It hides what is behind it.
+fn water_depth() -> wgpu::DepthStencilState {
+    wgpu::DepthStencilState {
+        format: DEPTH_FORMAT,
+        depth_write_enabled: Some(true),
+        depth_compare: Some(wgpu::CompareFunction::Less),
+        stencil: Default::default(),
+        bias: Default::default(),
+    }
+}
+
+fn copy_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    entry: &str,
+    formats: &[wgpu::TextureFormat],
+) -> wgpu::RenderPipeline {
+    let targets: Vec<_> = formats.iter().map(|f| Some((*f).into())).collect();
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("copy for water"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("water_copy.wgsl").into()),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("copy for water"),
+        bind_group_layouts: &[Some(layout)],
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("copy for water"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_copy"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some(entry),
+            compilation_options: Default::default(),
+            targets: &targets,
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn upload_pattern(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture {
+    let size = |level: u32| wgpu::Extent3d {
+        width: (water_pattern::SIDE as u32) >> level,
+        height: (water_pattern::SIDE as u32) >> level,
+        depth_or_array_layers: 1,
+    };
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("water pattern"),
+        size: size(0),
+        mip_level_count: water_pattern::LEVELS,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    for (level, pixels) in (0..).zip(water_pattern::pictures()) {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                mip_level: level,
+                ..texture.as_image_copy()
+            },
+            &pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(size(level).width * 4),
+                rows_per_image: None,
+            },
+            size(level),
+        );
+    }
+    texture
+}
+
+fn upload_shore(device: &wgpu::Device, queue: &wgpu::Queue, shore: &Shore) -> wgpu::Texture {
+    let (cells, (width, height)) = shore.cells();
+    let texels: Vec<[u16; 4]> = cells
+        .iter()
+        .map(|cell| {
+            let depth = cell.depth.clamp(-50.0, 100.0);
+            [depth, cell.arrival, cell.slowness.x, cell.slowness.y].map(half)
+        })
+        .collect();
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("shore"),
+        size: wgpu::Extent3d {
+            width: width as u32,
+            height: height as u32,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: SHORE_FORMAT,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        texture.as_image_copy(),
+        bytemuck::cast_slice(&texels),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(width as u32 * 8),
+            rows_per_image: None,
+        },
+        texture.size(),
+    );
+    texture
+}
+
+/// A number with 16 bits. For what is in a [`Shore`]: never larger than 60,000.
+fn half(value: f32) -> u16 {
+    let bits = value.to_bits();
+    let sign = (bits >> 16) as u16 & 0x8000;
+    let size = f32::from_bits(bits & 0x7fff_ffff).min(60_000.0);
+    if size < 6.103_515_6e-5 {
+        // So small that it has steps of 2^-24.
+        return sign | (size * 16_777_216.0).round() as u16;
+    }
+    let rounded = size.to_bits() + 0x1000;
+    sign | ((rounded >> 13) - (112 << 10)) as u16
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Vec3;
+
+    fn beach() -> Arc<Shore> {
+        let bed = |x: f32, z: f32| ((z + 3.0 * (x / 9.0).sin()) / 12.0).clamp(-8.0, 4.0);
+        Arc::new(Shore::from_heights(Vec2::new(-40.0, -110.0), 1.0, (80, 150), 0.5, bed).unwrap())
+    }
+
+    #[test]
+    fn numbers_with_half_the_bits() {
+        for (value, expected) in [
+            (0.0, 0),
+            (1.0, 0x3c00),
+            (-2.0, 0xc000),
+            (0.333_251_95, 0x3555),
+            (6.0e-8, 1),
+            (1e9, 0x7b53),
+        ] {
+            assert_eq!(half(value), expected, "{value}");
+        }
+    }
+
+    /// Every ring has to end where the hole of the next one is, or there would be
+    /// gaps.
+    #[test]
+    fn the_net_has_no_holes() {
+        let water = Water::default();
+        let waves = water.waves(Vec2::X);
+        for (step, side) in (0..60).flat_map(|step| [(step, 16), (step, 32)]) {
+            let half = side as f32;
+            let eye = Vec3::new(step as f32 * 0.73 - 9.0, 3000.0, step as f32 * -1.37);
+            let mut camera = Camera::look_at(eye, eye - Vec3::Y);
+            camera.up = Vec3::Z;
+            camera.fov_y = 2.9;
+            let mut net = Vec::new();
+            blocks(&camera, 1.0, &waves, side, &mut net);
+            let rings: Vec<_> = (0..RINGS)
+                .map(|ring| {
+                    let size = CELL * (1 << ring) as f32;
+                    *net.iter().find(|b| b.ring[2] == size).unwrap()
+                })
+                .collect();
+            for pair in rings.windows(2) {
+                let [inner, outer] = [pair[0], pair[1]];
+                for axis in 0..2 {
+                    let shift = outer.block[2 + axis];
+                    assert!(shift == 0.0 || shift == 1.0, "{shift}");
+                    for side in [-1.0, 1.0] {
+                        let end = inner.ring[axis] + side * 2.0 * half * inner.ring[2];
+                        let hole = outer.ring[axis] + (side * half + shift) * outer.ring[2];
+                        assert_eq!(end, hole);
+                        // The last vertices have turned into those of the next ring.
+                        let eye = [eye.x, eye.z][axis];
+                        assert!((end - eye).abs() / inner.ring[2] / half >= 1.8);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_what_is_in_view_and_wet_is_drawn() {
+        let water = Water {
+            shore: Some(beach()),
+            level: 0.5,
+            ..Water::default()
+        };
+        let waves = water.waves(Vec2::X);
+        let count = |target: Vec3, waves: &Waves| {
+            let eye = Vec3::new(0.0, 6.0, 30.0);
+            let mut net = Vec::new();
+            blocks(
+                &Camera::look_at(eye, eye + target),
+                1.8,
+                waves,
+                16,
+                &mut net,
+            );
+            net.len()
+        };
+        let (sea, land) = (
+            count(Vec3::new(0.0, -0.1, -1.0), &waves),
+            Vec3::new(0.0, -0.1, 1.0),
+        );
+        assert!((5..100).contains(&sea), "{sea}");
+        assert_eq!(count(land, &waves), 0);
+        assert!(count(land, &Water::default().waves(Vec2::X)) > 5, "all sea");
+        assert_eq!(count(Vec3::new(0.01, 1.0, 0.0), &waves), 0, "the sky");
+    }
+
+    /// Draws the heights and slopes of a strip with the shader and compares them
+    /// with those of the main thread. On the real graphics card, if there is one.
+    #[test]
+    fn the_shader_calculates_the_same_waves() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default()));
+        let Ok(adapter) = adapter else {
+            eprintln!("no graphics card: the shader was not compared");
+            return;
+        };
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_limits: wgpu::Limits::downlevel_defaults(),
+            ..Default::default()
+        }))
+        .unwrap();
+        for (shore, sea_state, time) in [
+            (None, 0.0, 1.0),
+            (None, 1.0, 1.8e9),
+            (Some(beach()), 0.2, 12.7),
+            (Some(beach()), 0.8, 1.8e9 + 3.3),
+        ] {
+            let water = Water {
+                level: 0.5,
+                sea_state,
+                shore,
+                ..Water::default()
+            };
+            let waves = water.waves(Vec2::new(0.4, 1.0));
+            let seen = strip(&device, &queue, &waves, time);
+            let sea = waves.at(time);
+            for (i, texel) in seen.iter().enumerate() {
+                let at = strip_place(i);
+                let expected = sea.displacement(at.x, at.y);
+                let shown = Vec3::new(texel[0], texel[1], texel[2]);
+                // The map of the shore has only 16 bits on the graphics card, and
+                // its filter 8.
+                let most = if water.shore.is_some() { 0.012 } else { 2e-3 };
+                assert!(
+                    shown.distance(expected) < most,
+                    "at {at} and {time}: {shown}, not {expected}"
+                );
+            }
+        }
+    }
+
+    const STRIP: usize = 256;
+
+    fn strip_place(i: usize) -> Vec2 {
+        Vec2::new(-20.0 + i as f32 * 0.17, 6.0 - i as f32 * 0.37)
+    }
+
+    fn strip(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        waves: &Waves,
+        time: f64,
+    ) -> Vec<[f32; 4]> {
+        let globals = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let mut sky = SkyPass::new(device, &globals);
+        if let Some(shore) = waves.shore() {
+            let texture = upload_shore(device, queue, shore);
+            sky.set_shore(device, texture.create_view(&Default::default()));
+        }
+        let model = WaterModel::new(waves, time);
+        queue.write_buffer(sky.water(), 0, bytemuck::bytes_of(&model));
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(
+                    include_str!("tone.wgsl"),
+                    include_str!("common.wgsl"),
+                    include_str!("sky.wgsl"),
+                    include_str!("water_model.wgsl"),
+                    "@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+                        return vec4<f32>(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0);
+                    }
+                    @fragment fn fs(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+                        let i = floor(at.x);
+                        let rest = vec2<f32>(-20.0 + i * 0.17, 6.0 - i * 0.37);
+                        let coast = coast_at(rest);
+                        let swell = swell_at(rest, coast.depth, 0.0);
+                        let incoming = incoming_wave(coast, rest);
+                        return vec4<f32>(swell.offset.x, swell.height + incoming.height,
+                            swell.offset.y, 1.0);
+                    }"
+                )
+                .into(),
+            ),
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[None, None, None, Some(sky.layout())],
+            immediate_size: 0,
+        });
+        let format = wgpu::TextureFormat::Rgba32Float;
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: None,
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(format.into())],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: STRIP as u32,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let size = STRIP * 16;
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: size as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let view = texture.create_view(&Default::default());
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: Default::default(),
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(3, sky.bind_group(), &[]);
+            pass.draw(0..3, 0..1);
+        }
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(size as u32),
+                    rows_per_image: None,
+                },
+            },
+            texture.size(),
+        );
+        queue.submit([encoder.finish()]);
+        buffer.map_async(wgpu::MapMode::Read, .., |result| result.unwrap());
+        device
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: None,
+            })
+            .unwrap();
+        let bytes = buffer.get_mapped_range(..).unwrap();
+        bytemuck::pod_collect_to_vec(&bytes[..])
+    }
+}
