@@ -10,10 +10,10 @@ pub mod icons;
 pub mod inventory;
 pub mod leaving;
 pub mod login;
+pub mod menu;
 pub mod prompts;
 pub mod shop;
 pub mod social;
-pub mod sound;
 pub mod theme;
 pub mod trade;
 
@@ -22,7 +22,7 @@ use protocol::{ChatChannel, EntityId, ItemRequest, SocialRequest};
 use uuid::Uuid;
 
 use crate::game::inventory::Potion;
-use crate::game::World;
+use crate::game::{Destination, World};
 use crate::net::Mode;
 use crate::social::Social;
 use crate::sound::Sounds;
@@ -39,9 +39,13 @@ pub enum Action {
     Disconnect,
     CreateCharacter(String),
     EnterWorld(Uuid),
+    /// Opens a page of the menu, or closes the menu.
+    Menu(Option<menu::Page>),
     /// Starts the countdown; the server decides when it is over.
-    LeaveWorld,
+    Leave(Destination),
     StayInWorld,
+    /// Closes the client without a countdown.
+    QuitNow,
     ToggleAttack,
     UseSkill(usize),
     /// Pick up loot, or open or close the shop.
@@ -80,9 +84,10 @@ pub enum Action {
 }
 
 impl Action {
-    /// While the character is leaving the world, it can only stay after all.
+    /// While the character is leaving the world, it can only stay after all, or
+    /// be left alone there.
     pub fn allowed_while_leaving(&self) -> bool {
-        matches!(self, Self::StayInWorld)
+        matches!(self, Self::StayInWorld | Self::QuitNow)
     }
 }
 
@@ -92,7 +97,6 @@ pub enum Dock {
     Help,
     Inventory,
     Social,
-    Sound,
 }
 
 /// Width of everything in the dock, without the frame.
@@ -122,6 +126,8 @@ pub struct Panels {
     pub trade: trade::TradeWindow,
     pub social: social::SocialWindow,
     pub chat: chat::ChatWindow,
+    /// In front of everything else.
+    pub menu: Option<menu::Page>,
 }
 
 impl Panels {
@@ -152,8 +158,24 @@ impl Panels {
         }
     }
 
-    /// Esc: closes the topmost thing. False if nothing was open.
-    pub fn close_one(&mut self, world: &mut World) -> bool {
+    /// Esc: stops leaving, else closes the topmost thing, else clears the
+    /// target, else opens the menu. A trade stays open; it has its own button.
+    pub fn escape(&mut self, world: &mut World) {
+        if world.stay() {
+            return;
+        }
+        if let Some(page) = self.menu {
+            self.menu = page.back();
+        } else if self.close_one(world) {
+        } else if world.target().is_some() {
+            world.select(None);
+        } else if world.trade.open.is_none() {
+            self.menu = Some(menu::Page::Main);
+        }
+    }
+
+    /// Closes the topmost window. False if nothing was open.
+    fn close_one(&mut self, world: &mut World) -> bool {
         if self.inventory.close_one() {
             return true;
         }
@@ -173,15 +195,52 @@ impl Panels {
         actions: &mut Vec<Action>,
     ) {
         match self.dock {
-            Some(Dock::Help) => help::show(ctx, actions),
+            Some(Dock::Help) => help::show(ctx, world.data.game.logout.seconds, actions),
             Some(Dock::Inventory) => self.inventory.show(ctx, world, actions),
             Some(Dock::Social) => self.social.show(ctx, world, social, now, actions),
-            Some(Dock::Sound) => sound::show(ctx, sounds, actions),
             None => {}
         }
         self.trade.show(ctx, world, now, actions);
         self.shop.show(ctx, world, actions);
         prompts::show(ctx, world, social, now, actions);
         self.chat.show(ctx, social, actions);
+        // A countdown may begin behind the menu: one that was asked for before
+        // the last portal.
+        if let Some(page) = self.menu.filter(|_| world.leaving.is_none()) {
+            menu::show(ctx, page, sounds, actions);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::testing::{wolf, world};
+    use menu::{Page, Section};
+
+    #[test]
+    fn escape_goes_from_the_front_to_the_menu() {
+        let mut w = world();
+        w.on_event(wolf(7, 1.0), 0.0);
+        w.select(Some(EntityId(7)));
+        let mut panels = Panels::new();
+        panels.escape(&mut w);
+        assert!(panels.dock.is_none() && w.target().is_some());
+        panels.escape(&mut w);
+        assert!(w.target().is_none() && panels.menu.is_none());
+        panels.escape(&mut w);
+        assert_eq!(panels.menu, Some(Page::Main));
+
+        panels.menu = Some(Page::Options(Section::Sound));
+        panels.dock = Some(Dock::Help);
+        panels.escape(&mut w);
+        assert_eq!(panels.menu, Some(Page::Main), "back from the options");
+        panels.escape(&mut w);
+        assert!(panels.menu.is_none() && panels.dock.is_some());
+
+        panels.dock = None;
+        w.leave(Destination::Login);
+        panels.escape(&mut w);
+        assert!(w.leaving.is_none() && panels.menu.is_none());
     }
 }

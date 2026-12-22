@@ -325,14 +325,17 @@ fn leaving_takes_time_and_can_be_stopped() {
     let mut w = world();
     let say = |w: &mut World, event, now| w.on_event(GameEvent::Logout(event), now);
     assert!(!w.stay(), "nothing to stop");
-    w.leave();
+    w.leave(Destination::Login);
     assert_eq!(w.take_requests(), [GameRequest::Logout]);
-    assert_eq!(w.leaving, Some(Leaving::Asked), "blocked at once");
-    w.leave();
+    let to = Destination::Login;
+    let asked = Leaving { to, until: None };
+    assert_eq!(w.leaving, Some(asked), "blocked at once");
+    w.leave(Destination::Login);
     assert!(w.take_requests().is_empty(), "asked already");
     say(&mut w, LogoutEvent::Started { seconds: 10 }, 5.0);
-    assert_eq!(w.leaving, Some(Leaving::Until(15.0)));
-    w.leave();
+    let until = Some(15.0);
+    assert_eq!(w.leaving, Some(Leaving { to, until }));
+    w.leave(Destination::Login);
     assert!(w.take_requests().is_empty(), "it runs already");
     assert!(w.stay());
     assert_eq!(w.take_requests(), [GameRequest::CancelLogout]);
@@ -348,12 +351,24 @@ fn leaving_takes_time_and_can_be_stopped() {
     assert!(w.leaving.is_none() && w.refused.take().unwrap().contains("interrupted"));
     say(&mut w, LogoutEvent::InCombat { seconds_left: 4 }, 8.0);
     assert!(w.leaving.is_none() && w.refused.take().unwrap().contains("(4 s)"));
-    w.leave();
+    w.leave(Destination::Login);
     assert!(w.stay() && w.leaving.is_none(), "there may be no answer");
     assert_eq!(
         w.take_requests(),
         [GameRequest::Logout, GameRequest::CancelLogout]
     );
+}
+
+#[test]
+fn a_logout_asked_for_in_a_portal_keeps_its_destination() {
+    let mut before = world();
+    before.leave(Destination::Desktop);
+    let mut w = world_on("town");
+    w.follow(before, 1.0);
+    assert!(w.leaving.is_none(), "free on the new map");
+    let started = LogoutEvent::Started { seconds: 5 };
+    w.on_event(GameEvent::Logout(started), 1.0);
+    assert_eq!(w.leaving.unwrap().to, Destination::Desktop);
 }
 
 #[test]
@@ -365,7 +380,7 @@ fn whoever_leaves_stops_walking_and_fighting() {
     w.take_requests();
     let wanted = |w: &mut World| w.step([1.0, 0.0]).last().unwrap().dir;
     assert_eq!(wanted(&mut w), [1.0, 0.0]);
-    w.leave();
+    w.leave(Destination::Login);
     assert!(!w.attacking());
     assert_eq!(
         w.take_requests(),

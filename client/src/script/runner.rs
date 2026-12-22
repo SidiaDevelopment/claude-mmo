@@ -10,14 +10,15 @@ use protocol::{ChatChannel, EntityId, ItemLocation, ItemRequest, SocialRequest};
 use uuid::Uuid;
 
 use super::condition::{is_monster, is_npc, Condition, Place};
-use super::parse::{Script, ScriptStep, Step, Who};
+use super::parse::{MenuStep, Script, ScriptStep, Step, Who};
 use super::path::{reachable, Navigator};
 use crate::client::{Client, InGame, Screen};
 use crate::game::entities::Entity;
 use crate::game::skills::Readiness;
 use crate::game::trade::ConfirmState;
-use crate::game::{ground_distance, World};
+use crate::game::{ground_distance, Destination, World};
 use crate::net::Mode;
+use crate::ui::menu::{Page, Section};
 use crate::ui::Action;
 use crate::view::picking;
 
@@ -157,6 +158,25 @@ impl Runner {
         self.finish(Err(text), ctx);
     }
 
+    /// The client closes because the script has quit the game. That is a good
+    /// end, but only of the last step.
+    pub fn client_quit(&mut self) {
+        if self.result.is_some() {
+            return;
+        }
+        self.result = Some(match self.script.steps.get(self.at.saturating_add(1)) {
+            None => {
+                println!("script: finished by quitting the game");
+                Ok(())
+            }
+            Some(next) => Err(format!(
+                "the game was quit before line {}: `{}`",
+                next.line,
+                shown(next)
+            )),
+        });
+    }
+
     fn finish(&mut self, result: Result<(), String>, ctx: &mut Context) {
         self.result = Some(result);
         ctx.exit();
@@ -216,7 +236,7 @@ impl Runner {
                     not_refused(&game(client)?.world)?;
                 } else {
                     game_mut(client)?.world.refused = None;
-                    client.perform(Action::LeaveWorld, now);
+                    client.perform(Action::Leave(Destination::Characters), now);
                 }
                 Ok(Progress::Running)
             }
@@ -224,9 +244,24 @@ impl Runner {
                 game_mut(client)?.world.refused = None;
                 let start = matches!(step, Step::StartLeaving);
                 let action = if start {
-                    Action::LeaveWorld
+                    Action::Leave(Destination::Characters)
                 } else {
                     Action::StayInWorld
+                };
+                client.perform(action, now);
+                Ok(Progress::Done)
+            }
+            Step::Menu(choice) => {
+                let world = &mut game_mut(client)?.world;
+                let quitting = world.leaving.is_some_and(|l| l.to == Destination::Desktop);
+                world.refused = None;
+                let action = match choice {
+                    MenuStep::Open => Action::Menu(Some(Page::Main)),
+                    MenuStep::Continue => Action::Menu(None),
+                    MenuStep::Options => Action::Menu(Some(Page::Options(Section::Sound))),
+                    MenuStep::Leave(to) => Action::Leave(*to),
+                    MenuStep::QuitNow if quitting => Action::QuitNow,
+                    MenuStep::QuitNow => return Err("`menu quit` comes first".into()),
                 };
                 client.perform(action, now);
                 Ok(Progress::Done)
@@ -1038,6 +1073,7 @@ fn allowed_while_leaving(step: &Step) -> bool {
     matches!(
         step,
         Step::StopLeaving
+            | Step::Menu(MenuStep::QuitNow)
             | Step::Press(KeyCode::Escape)
             | Step::Wait(_)
             | Step::WaitUntil(_)
@@ -1095,14 +1131,29 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
+    fn script(text: &str) -> Script {
+        super::super::parse::parse(text, &HashMap::new()).unwrap()
+    }
+
+    #[test]
+    fn quitting_is_a_good_end_only_of_the_last_step() {
+        let quit_at = |at| {
+            let mut runner = Runner::new(script("menu quit\nwait 9"));
+            runner.at = at;
+            runner.client_quit();
+            runner.result.unwrap()
+        };
+        assert!(quit_at(0).unwrap_err().contains("line 2: `wait 9`"));
+        // `quit_now` as the last step is done before the client closes.
+        assert!(quit_at(1).is_ok() && quit_at(2).is_ok());
+    }
+
     #[test]
     fn whoever_leaves_can_only_wait_or_stay() {
-        let allowed = |line: &str| {
-            let script = super::super::parse::parse(line, &HashMap::new()).unwrap();
-            allowed_while_leaving(&script.steps[0].step)
-        };
+        let allowed = |line: &str| allowed_while_leaving(&script(line).steps[0].step);
         for line in [
             "leave cancel",
+            "menu quit_now",
             "press esc",
             "wait 1",
             "wait_until not leaving",
@@ -1115,6 +1166,8 @@ mod tests {
             "leave",
             "leave start",
             "logout",
+            "menu logout",
+            "menu options",
             "press f",
             "attack",
             "scroll 1",

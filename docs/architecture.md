@@ -653,7 +653,7 @@ Nobody leaves the world at once.
   core as the game request `Logout`. In combat (the character hit something
   or was hit within `[logout] combat_seconds`) the answer is
   `LogoutEvent::InCombat`. Otherwise the core answers `Started { seconds }`
-  and counts down `[logout] seconds` (10). Being hit or hitting something
+  and counts down `[logout] seconds` (5). Being hit or hitting something
   cancels the countdown (`Cancelled { Combat }`), as do `CancelLogout` and a
   portal. When it runs out the core saves and releases the character and
   sends `Dropped LOGGED_OUT`; the gateway sends `LeftWorld { Requested }`.

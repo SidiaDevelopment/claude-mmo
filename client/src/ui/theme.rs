@@ -1,8 +1,8 @@
 //! Colours and widgets shared by all panels.
 
 use engine::egui::{
-    self, Align2, Button, Color32, CornerRadius, FontId, Frame, Margin, Response, RichText, Shadow,
-    Stroke, TextStyle, Ui,
+    self, Align2, Button, Color32, CornerRadius, FontId, Frame, Margin, Rect, Response, RichText,
+    Sense, Shadow, Stroke, TextStyle, Ui,
 };
 
 use super::{Action, Dock, BESIDE_DOCK, DOCK_TOP, DOCK_WIDTH};
@@ -27,6 +27,10 @@ pub const ENEMY_HEALTH: Color32 = Color32::from_rgb(208, 62, 50);
 const PANEL: Color32 = Color32::from_rgba_premultiplied(21, 23, 27, 246);
 const BORDER: Color32 = Color32::from_rgb(92, 80, 58);
 pub const ACCENT: Color32 = Color32::from_rgb(142, 104, 44);
+/// Over the world while it cannot be used: black at 20 %.
+pub const SHADE: Color32 = Color32::from_black_alpha(51);
+/// Behind a page that fills the window.
+pub const PAGE: Color32 = Color32::from_rgb(21, 23, 27);
 
 pub fn apply(ctx: &egui::Context) {
     ctx.set_visuals(egui::Visuals::dark());
@@ -81,6 +85,25 @@ pub fn problem(ui: &mut Ui, text: &str) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new(text).color(Color32::from_rgb(255, 205, 195)));
+        });
+}
+
+/// A sheet over the whole window. It keeps the mouse from the world and from
+/// everything else on the screen. `add` gets the window's rectangle.
+///
+/// What belongs in front of the sheet must be added here, not as an area of its
+/// own: a click on the sheet would bring the sheet in front of that.
+pub fn sheet(ctx: &egui::Context, id: &str, fill: Color32, add: impl FnOnce(&mut Ui, Rect)) {
+    let window = ctx.content_rect();
+    egui::Area::new(egui::Id::unique(id))
+        .order(egui::Order::Foreground)
+        .fixed_pos(window.min)
+        .movable(false)
+        .show(ctx, |ui| {
+            ctx.memory_mut(|m| m.set_modal_layer(ui.layer_id()));
+            ui.allocate_rect(window, Sense::click_and_drag());
+            ui.painter().rect_filled(window, 0.0, fill);
+            add(ui, window);
         });
 }
 

@@ -9,6 +9,7 @@ use anyhow::{bail, ensure, Context, Result};
 use engine::KeyCode;
 
 use super::condition::{Condition, Number, TradeState};
+use crate::game::Destination;
 use crate::ui::social::Tab;
 use crate::ui::Dock;
 use protocol::{ChatChannel, SocialRequest};
@@ -42,6 +43,7 @@ pub enum Step {
     /// Asks to leave, or takes it back, without waiting for the end.
     StartLeaving,
     StopLeaving,
+    Menu(MenuStep),
     Wait(Duration),
     WaitUntil(Condition),
     Expect(Condition),
@@ -140,6 +142,17 @@ pub enum Step {
     Respawn,
     Screenshot(PathBuf),
     Exit,
+}
+
+/// What to choose in the main menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuStep {
+    Open,
+    Continue,
+    Options,
+    Leave(Destination),
+    /// In the countdown of quitting.
+    QuitNow,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -249,6 +262,16 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
             Some("cancel") => Step::StopLeaving,
             Some(other) => bail!("expected start, cancel or nothing, not {other:?}"),
         },
+        "menu" => Step::Menu(match args.word("a menu point")? {
+            "open" => MenuStep::Open,
+            "continue" => MenuStep::Continue,
+            "options" => MenuStep::Options,
+            "logout" => MenuStep::Leave(Destination::Login),
+            "characters" => MenuStep::Leave(Destination::Characters),
+            "quit" => MenuStep::Leave(Destination::Desktop),
+            "quit_now" => MenuStep::QuitNow,
+            other => bail!("the menu has no {other:?}"),
+        }),
         "wait" => Step::Wait(args.seconds()?),
         "wait_until" => Step::WaitUntil(condition(args)?),
         "expect" => Step::Expect(condition(args)?),
@@ -345,7 +368,6 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
             "help" => Some(Dock::Help),
             "inventory" => Some(Dock::Inventory),
             "social" => Some(Dock::Social),
-            "sound" => Some(Dock::Sound),
             "none" => None,
             other => bail!("there is no panel {other:?}"),
         }),
@@ -778,6 +800,8 @@ mod tests {
             ("wait_until rain", "unknown condition"),
             ("hold q 1", "unknown key"),
             ("trade eat", "cannot trade"),
+            ("menu save", "the menu has no"),
+            ("panel sound", "no panel"),
             ("friend eat Bob", "cannot friend"),
             ("skill 999", "too large"),
             ("wait_until trade lost", "never"),

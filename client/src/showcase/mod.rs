@@ -32,9 +32,6 @@ use talk::Circle;
 const ME: EntityId = EntityId(1);
 pub const HERO: &str = "Mira";
 pub const PARTNER: &str = "Brenna";
-/// Shorter than in the real game: nobody wants to wait here.
-const LOGOUT_SECONDS: u8 = 2;
-const COMBAT_SECONDS: u32 = 5;
 
 pub struct FakeServer {
     data: Arc<GameData>,
@@ -175,8 +172,8 @@ impl FakeServer {
             let seconds_left = combat.div_ceil(TICK_HZ) as u8;
             self.event(GameEvent::Logout(LogoutEvent::InCombat { seconds_left }));
         } else if self.logout.is_none() {
-            self.logout = Some(self.tick + u32::from(LOGOUT_SECONDS) * TICK_HZ);
-            let seconds = LOGOUT_SECONDS;
+            let seconds = self.data.game.logout.seconds;
+            self.logout = Some(self.tick + u32::from(seconds) * TICK_HZ);
             self.event(GameEvent::Logout(LogoutEvent::Started { seconds }));
         }
     }
@@ -189,7 +186,7 @@ impl FakeServer {
 
     /// The player has hit something or was hit.
     fn in_combat(&mut self) {
-        self.combat_end = self.tick + COMBAT_SECONDS * TICK_HZ;
+        self.combat_end = self.tick + u32::from(self.data.game.logout.combat_seconds) * TICK_HZ;
         self.cancel_logout(LogoutCancel::Combat);
     }
 
@@ -493,7 +490,7 @@ mod tests {
         s.send(&ClientMsg::LeaveWorld);
         s.step();
         assert!(!left(&mut s));
-        for _ in 0..u32::from(LOGOUT_SECONDS) * TICK_HZ {
+        for _ in 0..u32::from(s.data.game.logout.seconds) * TICK_HZ {
             s.step();
         }
         assert!(left(&mut s) && !s.in_world);

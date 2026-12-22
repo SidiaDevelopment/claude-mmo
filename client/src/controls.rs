@@ -60,6 +60,11 @@ const KEYS: [KeyCode; 24] = [
     KeyCode::Enter,
 ];
 
+/// The character is leaving the world: Esc stops that.
+pub const WHILE_LEAVING: &[KeyCode] = &[KeyCode::Escape];
+/// The menu is open.
+pub const IN_MENU: &[KeyCode] = &[KeyCode::Escape, KeyCode::KeyM];
+
 /// Where the left button went down in this frame. Not simply the mouse
 /// position: a fast mouse is somewhere else by the time the frame is built,
 /// or has already left the window.
@@ -81,9 +86,14 @@ fn press_position(ctx: &Context) -> Option<Vec2> {
 impl Controls {
     /// Reads the input of this frame and takes the injected one. Also hides
     /// and holds the cursor while the camera is being turned. `typing`: a text
-    /// field had the keyboard until now. `leaving`: the character is leaving
-    /// the world, see [`Self::while_leaving`].
-    pub fn read(ctx: &mut Context, injected: &mut Injected, typing: bool, leaving: bool) -> Self {
+    /// field had the keyboard until now. `only`: something in front of
+    /// the world has the input, and just these keys work.
+    pub fn read(
+        ctx: &mut Context,
+        injected: &mut Injected,
+        typing: bool,
+        only: Option<&[KeyCode]>,
+    ) -> Self {
         let mut controls = Self {
             held: injected.held.clone(),
             pressed: std::mem::take(&mut injected.pressed),
@@ -102,7 +112,7 @@ impl Controls {
             }
         }
         // A button that was already down keeps the mouse with the world.
-        let world_has_mouse = !leaving && !ctx.ui_wants_pointer();
+        let world_has_mouse = only.is_none() && !ctx.ui_wants_pointer();
         let turning = world_has_mouse && ctx.input().mouse_held(MouseButton::Right);
         ctx.set_cursor_captured(turning);
         if turning {
@@ -114,18 +124,17 @@ impl Controls {
                 controls.click = press_position(ctx).or(controls.click);
             }
         }
-        if leaving {
-            controls.while_leaving()
-        } else {
-            controls
+        match only {
+            Some(keys) => controls.only(keys),
+            None => controls,
         }
     }
 
-    /// What is left of the input while the character is leaving the world: only
-    /// Esc, which stops that. No movement, no camera, no other key or click.
-    fn while_leaving(self) -> Self {
+    /// What is left if only these keys may be pressed: no movement, no camera,
+    /// no other key or click.
+    fn only(self, keys: &[KeyCode]) -> Self {
         let mut pressed = self.pressed;
-        pressed.retain(|key| *key == KeyCode::Escape);
+        pressed.retain(|key| keys.contains(key));
         Self {
             pressed,
             ..Self::default()
@@ -167,11 +176,11 @@ mod tests {
             scroll: 1.0,
             ..holding(&KEYS)
         };
-        let left = everything(&KEYS).while_leaving();
+        let left = everything(&KEYS).only(WHILE_LEAVING);
         assert_eq!(left.pressed, HashSet::from([KeyCode::Escape]));
         assert!(left.held.is_empty() && left.movement() == Vec2::ZERO);
         assert!(left.click.is_none() && left.orbit == Vec2::ZERO && left.scroll == 0.0);
-        let left = everything(&[KeyCode::KeyF]).while_leaving();
+        let left = everything(&[KeyCode::KeyF]).only(WHILE_LEAVING);
         assert!(left.pressed.is_empty(), "nothing is made up");
     }
 

@@ -12,11 +12,12 @@ use gamedata::GameData;
 use netclient::Event;
 use protocol::{ChatChannel, ClientMsg, EnteredWorld, EntityId, LeaveReason, ServerMsg};
 
-use crate::controls::{Controls, Injected};
+use crate::controls::{Controls, Injected, IN_MENU, WHILE_LEAVING};
 use crate::game::cues::{Cue, Sound};
 use crate::game::entities::Kind;
 use crate::game::inventory::Potion;
-use crate::game::World;
+use crate::game::log::Tone;
+use crate::game::{Destination, World};
 use crate::net::{NetEvent, Network};
 use crate::social::{Channel, Social};
 use crate::sound::Sounds;
@@ -65,6 +66,8 @@ pub struct Client {
     pub autopilot: Option<[f32; 2]>,
     /// A text field had the keyboard at the end of the last frame.
     typing: bool,
+    /// The player has quit: this frame is the last one.
+    pub quitting: bool,
     backdrop: Backdrop,
     assets: PathBuf,
 }
@@ -90,6 +93,7 @@ impl Client {
             injected: Injected::default(),
             autopilot: None,
             typing: false,
+            quitting: false,
             assets,
         })
     }
@@ -139,10 +143,14 @@ impl Client {
                 actions.extend(self.characters.show(&egui, &self.data));
             }
             Screen::InGame(game) => {
-                let leaving = game.world.leaving.is_some();
-                if leaving || !egui.text_edit_focused() {
+                let only = if game.world.leaving.is_some() {
+                    Some(WHILE_LEAVING)
+                } else {
+                    game.panels.menu.map(|_| IN_MENU)
+                };
+                if only.is_some() || !egui.text_edit_focused() {
                     // Tab selects monsters here; it must not walk through
-                    // buttons. And whoever is leaving writes nothing more.
+                    // buttons. And nobody writes behind the menu.
                     egui.memory_mut(|m| {
                         if let Some(id) = m.focused() {
                             m.surrender_focus(id);
@@ -150,16 +158,18 @@ impl Client {
                     });
                 }
                 let controls =
-                    Controls::read(ctx, &mut self.injected, self.typing && !leaving, leaving);
+                    Controls::read(ctx, &mut self.injected, self.typing && only.is_none(), only);
                 if controls.pressed(KeyCode::KeyM) {
                     self.sounds.muted = !self.sounds.muted;
+                    let state = if self.sounds.muted { "off" } else { "on" };
+                    let line = format!("Sound {state}.");
+                    game.world.log.add(Tone::Info, line, now);
                 }
                 self.social.expire(now);
                 game.frame(ctx, &self.models, &controls, &mut actions);
                 let status = Status {
                     dock: game.panels.dock,
                     ping: self.network.ping(),
-                    muted: self.sounds.muted,
                 };
                 hud::show(&egui, &game.world, &self.social, &status, now, &mut actions);
                 game.panels.draw(
@@ -190,6 +200,9 @@ impl Client {
         let safe_place = self.in_game().map(|game| game.world.map.safe);
         self.sounds.ambient(ctx, safe_place);
         self.send_requests(now);
+        if self.quitting {
+            ctx.exit();
+        }
     }
 
     pub fn perform(&mut self, action: Action, now: f64) {
@@ -210,6 +223,7 @@ impl Client {
                 self.network.disconnect();
                 self.screen = Screen::Login;
             }
+            Action::QuitNow => self.quitting = true,
             Action::CreateCharacter(name) => {
                 self.request(&ClientMsg::CreateCharacter { name }, Waiting::Create);
             }
@@ -325,11 +339,17 @@ impl Client {
             }
             ServerMsg::EnteredWorld(entered) => self.enter(ctx, *entered),
             ServerMsg::LeftWorld { reason } => {
-                let message = match &reason {
-                    LeaveReason::Requested => None,
-                    other => text::leave_reason(other).map(str::to_owned),
-                };
-                self.show_characters(message);
+                let to = self.in_game().and_then(|g| g.world.leaving).map(|l| l.to);
+                match (&reason, to) {
+                    (LeaveReason::Requested, Some(Destination::Login)) => {
+                        self.network.disconnect();
+                        self.screen = Screen::Login;
+                        self.login.logged_out();
+                    }
+                    // The last picture stays the one of the world.
+                    (LeaveReason::Requested, Some(Destination::Desktop)) => self.quitting = true,
+                    _ => self.show_characters(text::leave_reason(&reason).map(str::to_owned)),
+                }
             }
             ServerMsg::Game(event) => {
                 if let Some(game) = self.in_game_mut() {
@@ -416,7 +436,11 @@ impl InGame {
             }
             Action::UsePotion(potion) => world.use_potion(potion, now),
             Action::Respawn => world.respawn(),
-            Action::LeaveWorld => world.leave(),
+            Action::Menu(page) => self.panels.menu = page,
+            Action::Leave(to) => {
+                world.leave(to);
+                self.panels.menu = None;
+            }
             Action::StayInWorld => {
                 world.stay();
             }
@@ -439,6 +463,7 @@ impl InGame {
             // Carried out by the client.
             Action::LogIn { .. }
             | Action::Disconnect
+            | Action::QuitNow
             | Action::CreateCharacter(_)
             | Action::EnterWorld(_)
             | Action::Social(_)
@@ -509,11 +534,8 @@ impl InGame {
 
     fn keys(&mut self, controls: &Controls, now: f64, actions: &mut Vec<Action>) {
         self.movement = controls.movement();
-        if controls.pressed(KeyCode::Escape)
-            && !self.world.stay()
-            && !self.panels.close_one(&mut self.world)
-        {
-            self.world.select(None);
+        if controls.pressed(KeyCode::Escape) {
+            self.panels.escape(&mut self.world);
         }
         if controls.pressed(KeyCode::Tab) {
             self.world.select_next_monster(now);

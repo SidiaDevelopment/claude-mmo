@@ -14,6 +14,8 @@ pub struct LoginScreen {
     password: String,
     repeat: String,
     registering: bool,
+    /// The user name gets the keyboard in the next frame.
+    focus: bool,
     /// Why the last attempt failed or the last session ended.
     pub message: Option<String>,
 }
@@ -80,7 +82,8 @@ impl LoginScreen {
         };
         let first = field(ui, "User name", &mut self.username, false);
         // Ready to type when the program starts.
-        if ui.memory(|m| m.focused().is_none()) && self.username.is_empty() {
+        let empty = ui.memory(|m| m.focused().is_none()) && self.username.is_empty();
+        if std::mem::take(&mut self.focus) || empty {
             first.request_focus();
         }
         field(ui, "Password", &mut self.password, true);
@@ -124,6 +127,12 @@ impl LoginScreen {
             return None;
         };
         Some(mistake)
+    }
+
+    /// The player has logged out and may want to use another account.
+    pub fn logged_out(&mut self) {
+        self.message = None;
+        self.focus = true;
     }
 
     /// The account exists now: from here on it is a normal login.

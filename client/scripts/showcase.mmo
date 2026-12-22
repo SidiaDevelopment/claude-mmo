@@ -134,14 +134,20 @@ screenshot ${out}/20-trade-cancelled.png
 trade close
 equip chain_mail
 
-# --- Help and sound
+# --- Help and menu
 panel help
 wait 0.3
 screenshot ${out}/21-help.png
-panel sound
-wait 0.3
-screenshot ${out}/22-sound.png
 panel none
+menu open
+wait 0.3
+screenshot ${out}/22-menu.png
+menu options
+wait 0.3
+screenshot ${out}/22b-options.png
+press esc
+wait 0.1
+menu continue
 
 # --- Through the portal
 walk_to 0 -26
@@ -218,10 +224,12 @@ wait 0.5
 screenshot ${out}/34-respawned.png
 cue calm
 wait 5
-leave start
+menu open
+menu quit
 wait_until leaving
 wait 0.5
-screenshot ${out}/35-leaving.png
+screenshot ${out}/35-quitting.png
 press esc
 wait_until not leaving
-leave
+menu logout
+wait_until at_login

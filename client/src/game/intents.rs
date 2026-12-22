@@ -10,7 +10,7 @@ use super::log::Tone;
 use super::shop::{buy_price, OpenShop, MAX_QUANTITY};
 use super::skills::Readiness;
 use super::trade::Invite;
-use super::{yaw_towards, Leaving, World};
+use super::{yaw_towards, Destination, Leaving, World};
 use crate::text;
 
 impl World {
@@ -170,11 +170,12 @@ impl World {
 
     /// Asks to leave the world; the server counts down before it lets go. The
     /// character stops at once.
-    pub fn leave(&mut self) {
+    pub fn leave(&mut self, to: Destination) {
         if self.leaving.is_none() {
             self.stop_attack();
             self.requests.push(GameRequest::Logout);
-            self.leaving = Some(Leaving::Asked);
+            self.destination = to;
+            self.leaving = Some(Leaving { to, until: None });
         }
     }
 
@@ -187,7 +188,7 @@ impl World {
             return false;
         };
         self.requests.push(GameRequest::CancelLogout);
-        if leaving == Leaving::Asked {
+        if leaving.until.is_none() {
             self.leaving = None;
         }
         true

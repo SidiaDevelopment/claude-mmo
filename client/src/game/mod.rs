@@ -102,6 +102,9 @@ pub struct World {
     /// From asking to leave the world until the end of the countdown. The
     /// player can do nothing else in this time.
     pub leaving: Option<Leaving>,
+    /// Where the player last wanted to go. Outlives `leaving`: a logout asked
+    /// for on the way through a portal starts on the next map.
+    destination: Destination,
     /// A big announcement: reaching a level or a map.
     pub banner: Option<Banner>,
     /// The last thing that was refused, by the server or before asking it.
@@ -118,11 +121,19 @@ pub struct World {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Leaving {
-    /// The server has not answered yet.
-    Asked,
-    /// The countdown runs and is over at this time.
-    Until(f64),
+pub struct Leaving {
+    pub to: Destination,
+    /// When the countdown is over. `None` until the server has started it.
+    pub until: Option<f64>,
+}
+
+/// Where the player goes from the world. For the server it is all the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Destination {
+    Login,
+    Characters,
+    /// The client closes.
+    Desktop,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -173,6 +184,7 @@ impl World {
             shop: None,
             trade: Trade::default(),
             leaving: None,
+            destination: Destination::Characters,
             banner: None,
             refused: None,
             potion_ready: 0.0,
@@ -191,6 +203,7 @@ impl World {
     /// earlier, which the client cannot know.
     pub fn follow(&mut self, before: World, now: f64) {
         self.log = before.log;
+        self.destination = before.destination;
         if self.map.key == before.map.key {
             self.skills = before.skills;
             self.skills.rejected();

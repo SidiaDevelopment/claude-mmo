@@ -41,7 +41,7 @@ cargo run -p client --bin mmo-client
 | Enter | write in the chat; Enter again sends, Esc leaves the line |
 | M | sound on / off |
 | H | show / hide the help |
-| Esc | stop leaving the world, else close what is open, then clear the target |
+| Esc | stop leaving the world, else close what is open, then clear the target, then open the menu |
 | R | respawn when dead |
 
 Everything but moving also has a button. Walk into a portal to change the map.
@@ -51,14 +51,22 @@ Everything but moving also has a button. Walk into a portal to change the map.
   first. During a trade a click offers the item or takes it back.
 - **Another player**: click them; the frame at the top has Trade, Whisper,
   Party and Guild.
-- **Leave world** starts a countdown of 10 seconds, which Cancel or Esc stops.
-  From the click on, everything else is blocked: the character stands still and
-  stops attacking, and keys, mouse, camera, chat and windows do nothing. It
-  cannot start during combat, and combat or a portal ends it. If the window
-  is closed instead, the character stays in the world for 10 seconds and can
-  be attacked.
-- **Sound** has separate volumes for music (the sound of the place) and for
-  sound effects; M mutes both. They are not saved.
+- **Menu** (the button at the top right, or Esc when nothing is open and nobody
+  is selected): Continue, Options, Logout, Character select, Quit. The game
+  goes on behind it. Keys other than Esc and M, and the mouse outside the menu,
+  do nothing while it is open; an attack that is under way continues.
+- **Options** fills the window. So far it has the volumes of music (the sound
+  of the place) and of sound effects, and mute (also M). They are not saved. A
+  new group of options is a new `Section` in `ui/menu.rs`.
+- **Leaving**: Logout (to the login screen), Character select and Quit (closes
+  the client) all start the server's countdown, `[logout] seconds` in
+  `data/game.toml`. Cancel or Esc stops it. Until then everything else is
+  blocked: the character stands still and stops attacking, and keys, mouse,
+  camera, chat and windows do nothing. It cannot start during combat, and
+  combat or a portal ends it.
+- **Quit now**, in the countdown of Quit, closes the client at once, like
+  closing the window. The character then stays in the world for the same time
+  and can be attacked.
 - **Trade**: nothing changes hands until both have confirmed the same offers.
   Any change clears both confirmations, and Confirm stays off for a moment
   after the partner changed something.
@@ -76,7 +84,7 @@ mmo-client --showcase --script client/scripts/showcase.mmo
 `--showcase` needs no backend: a small pretend server inside the client
 (`showcase/`) feeds the real client code with the protocol's own messages. Its
 rules are only good enough for looking at the windows. The script opens every
-window and saves 36 pictures to `client/screenshots/showcase/`.
+window and saves 37 pictures to `client/screenshots/showcase/`.
 
 ## Where things are
 
@@ -127,11 +135,14 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 |---|---|
 | `login USER PASSWORD` | at character selection; creates the account if it does not exist |
 | `try_login USER PASSWORD` | the server has answered, whatever the answer |
-| `logout` | at once |
+| `logout` | at once; drops the connection without a countdown |
 | `character NAME` | the character is selected; creates it if there is none |
 | `enter` | in the world |
-| `leave` | back at character selection, after the countdown (10 s); fails if combat prevents or interrupts it |
-| `leave start`, `leave cancel` | at once; asks to leave, takes it back. In between only waiting, conditions, `screenshot`, `cue`, `press esc` and `exit` work; other steps fail |
+| `leave` | back at character selection, after the countdown; the same as Character select in the menu; fails if combat prevents or interrupts it |
+| `leave start`, `leave cancel` | at once; asks to leave, takes it back. In between only waiting, conditions, `screenshot`, `cue`, `press esc`, `menu quit_now` and `exit` work; other steps fail |
+| `menu open\|continue\|options` | at once |
+| `menu logout\|characters\|quit` | at once; the countdown starts. Wait for the end with `wait_until at_login` or `at_characters` |
+| `menu quit_now` | at once; only after `menu quit`. When the client quits, the script ends: well if this was its last step (after `menu quit`, a long enough `wait`), else it has failed |
 | `wait SECONDS` | the time is over |
 | `wait_until CONDITION` | the condition holds |
 | `expect CONDITION` | at once; fails if the condition does not hold |
@@ -154,7 +165,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `pickup` | walked to the nearest own drop and got the item |
 | `pickup_all` | no own drops are left in view |
 | `inventory open`, `inventory close`, `help open`, `help close` | at once |
-| `panel help\|inventory\|social\|sound\|none`, `social friends\|party\|guild` | the window or tab is open |
+| `panel help\|inventory\|social\|none`, `social friends\|party\|guild` | the window or tab is open |
 | `equip TEMPLATE`, `unequip [weapon\|head\|chest\|ring]` | the server has done it |
 | `use TEMPLATE` | the server has done it |
 | `walk_to_npc [KEY] [DISTANCE]`, `target npc`, `click npc` | there, selected |

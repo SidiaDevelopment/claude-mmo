@@ -35,7 +35,7 @@ trade_break_range = 10.0     # farther apart than this cancels the trade
 trade_invite_secs = 30
 
 [logout]
-seconds = 10                 # a logout takes this long; a character whose client is gone stays this long
+seconds = 5                  # a logout takes this long; a character whose client is gone stays this long
 combat_seconds = 5           # in combat this long after hitting or being hit; no logout can start then
 
 [party]

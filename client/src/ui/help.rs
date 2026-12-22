@@ -18,18 +18,17 @@ const KEYS: [(&str, &str); 14] = [
     ("O", "Friends, party, guild"),
     ("Enter", "Chat"),
     ("M", "Sound on / off"),
-    ("Esc", "Stop leaving, close, deselect"),
+    ("Esc", "Close, deselect, menu"),
 ];
 
-const TIPS: [&str; 5] = [
+const TIPS: [&str; 3] = [
     "Walk into a blue portal to reach the next place. Monsters live outside the town.",
     "Sell what they drop to the merchant in town and buy potions there.",
     "Click another player to trade, to form a party or to whisper.",
-    "Leave world takes 10 seconds. Until then you can only cancel it.",
-    "Close the game, and your character stays in the world for 10 seconds and can be attacked.",
 ];
 
-pub fn show(ctx: &egui::Context, actions: &mut Vec<Action>) {
+/// `logout`: seconds that leaving takes.
+pub fn show(ctx: &egui::Context, logout: u8, actions: &mut Vec<Action>) {
     theme::dock(ctx, "help", |ui| {
         theme::dock_title(ui, "How to play", "Close (H)", Dock::Help, actions);
         egui::Grid::new("keys")
@@ -43,7 +42,15 @@ pub fn show(ctx: &egui::Context, actions: &mut Vec<Action>) {
                 }
             });
         ui.separator();
-        for tip in TIPS {
+        let leaving = format!(
+            "The menu has the options and the ways out. Leaving takes {logout} seconds; until \
+             then you can only cancel it."
+        );
+        let closing = format!(
+            "Close the game at once, and your character stays in the world for {logout} seconds \
+             and can be attacked."
+        );
+        for tip in TIPS.into_iter().chain([leaving.as_str(), &closing]) {
             ui.label(RichText::new(tip).size(13.0).color(theme::MUTED));
         }
     });

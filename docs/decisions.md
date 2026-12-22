@@ -86,9 +86,10 @@ Choices that fill gaps in the brief or depart from it, with the reason.
 19. **Long checks run once, at the end of a phase**, on the user's
     instruction during phase 2, instead of after every change.
 
-20. **Leaving takes 10 seconds and is impossible in combat** (user decision
-    after the first playtest). A logout is refused in combat, takes 10
-    seconds otherwise and is cancelled by an attack. A character whose
-    client is closed or disconnected stays in the world for the full 10
-    seconds and can die. This replaces the earlier behaviour, where a
-    disconnect saved the character at once.
+20. **Leaving takes 5 seconds and is impossible in combat** (user decisions
+    after the first playtests; first 10 seconds, then 5). A logout is
+    refused in combat, takes 5 seconds otherwise and is cancelled by an
+    attack. A character whose client is closed or disconnected, or whose
+    player chose "Quit now", stays in the world for the full 5 seconds and
+    can die. This replaces the earlier behaviour, where a disconnect saved
+    the character at once.

@@ -10,6 +10,7 @@ use engine::egui::{
 };
 
 use super::chat;
+use super::menu::Page;
 use super::social::whereabouts;
 use super::{icons, leaving, theme, Action, Dock};
 use crate::client::whisper_to;
@@ -29,7 +30,6 @@ const OWN_WIDTH: f32 = 216.0;
 
 pub struct Status {
     pub dock: Option<Dock>,
-    pub muted: bool,
     /// Round trip to the server.
     pub ping: Option<Duration>,
 }
@@ -55,7 +55,8 @@ pub fn show(
         death_notice(ctx, actions);
     }
     if let Some(state) = world.leaving {
-        leaving::show(ctx, state, now, actions);
+        let stays = world.data.game.logout.seconds;
+        leaving::show(ctx, state, stays, now, actions);
     }
 }
 
@@ -240,15 +241,12 @@ fn menu(ctx: &egui::Context, world: &World, status: &Status, actions: &mut Vec<A
                         theme::note(ui, &format!("{} ms", ping.as_millis()));
                     }
                 });
-            let sound = if status.muted { "Sound off" } else { "Sound" };
-            for (label, dock) in [("Help (H)", Dock::Help), (sound, Dock::Sound)] {
-                let open = status.dock == Some(dock);
-                if ui.add(egui::Button::new(label).selected(open)).clicked() {
-                    actions.push(Action::Toggle(dock));
-                }
+            let help = egui::Button::new("Help (H)").selected(status.dock == Some(Dock::Help));
+            if ui.add(help).clicked() {
+                actions.push(Action::Toggle(Dock::Help));
             }
-            if ui.button("Leave world").clicked() {
-                actions.push(Action::LeaveWorld);
+            if ui.button("Menu").clicked() {
+                actions.push(Action::Menu(Some(Page::Main)));
             }
         });
     });

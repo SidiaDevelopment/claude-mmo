@@ -140,7 +140,10 @@ impl World {
         self.leaving = match event {
             LogoutEvent::Started { seconds } => {
                 self.stop_attack();
-                Some(Leaving::Until(now + f64::from(*seconds)))
+                Some(Leaving {
+                    to: self.destination,
+                    until: Some(now + f64::from(*seconds)),
+                })
             }
             LogoutEvent::Cancelled { .. } | LogoutEvent::InCombat { .. } => None,
         };
