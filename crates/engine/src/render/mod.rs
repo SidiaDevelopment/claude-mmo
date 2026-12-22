@@ -5,14 +5,16 @@
 //!    the shadow map ([`shadow`])
 //! 2. ambient occlusion ([`occlusion`]): the scene's depth, and from that how
 //!    much of the sky each pixel sees
-//! 3. scene ([`mesh_pass`]): lit meshes and the sky, multisampled, resolved
-//!    into the frame. Fog and tone mapping happen in the same shader, before
-//!    the samples of a pixel are averaged; that keeps edges against a bright
-//!    background smooth and leaves the UI alone. Grass ([`grass`]) is drawn here
-//!    too.
-//! 4. UI (egui): drawn on top of the frame
-//! 5. optional read-back of the frame for screenshots ([`capture`])
-//! 6. present ([`surface`]): copies the frame to the window
+//! 3. scene ([`mesh_pass`]): lit meshes and the sky, multisampled,
+//!    as linear light that can be brighter than white. Fog happens in the same
+//!    shader. Grass ([`grass`]) is drawn here too.
+//! 4. particles ([`particle_pass`]): blended over that, if there are any
+//! 5. bloom, exposure and tone mapping ([`post`]): the frame. The tone mapping
+//!    comes before the samples of a pixel are averaged; that keeps edges
+//!    against a bright background smooth.
+//! 6. UI (egui): drawn on top of the frame
+//! 7. optional read-back of the frame for screenshots ([`capture`])
+//! 8. present ([`surface`]): copies the frame to the window
 //!
 //! What to draw is collected in a [`DrawList`] ([`batch`]).
 //!
@@ -30,7 +32,10 @@ mod lightmap;
 mod mesh;
 mod mesh_pass;
 mod occlusion;
+mod particle_pass;
+mod post;
 mod shadow;
+mod sprites;
 mod stats;
 mod surface;
 mod targets;
@@ -49,9 +54,11 @@ pub(crate) use grass::GrassList;
 pub use grass::{Grass, GrassPatch};
 pub use lightmap::Lightmap;
 pub use mesh::{AnimatedModel, Mesh};
-pub use stats::{CpuTimes, GpuTimes, GpuTiming, PassStats, RenderStats};
+pub use stats::{CpuTimes, GpuTimes, GpuTiming, PassStats, PostTimes, RenderStats};
 
 use crate::animation::AnimatedModelData;
+use crate::particles::ParticleSystem;
+use crate::post::PostSettings;
 use crate::{
     Atmosphere, Camera, Color, Effects, EngineError, GrassLight, GrassPlant, GrassStyle, Light,
     LightmapData, MeshData, ModelError,
@@ -61,6 +68,7 @@ use gpu::Gpu;
 use gpu_timer::{GpuTimer, Pass};
 use mesh::Uploader;
 use mesh_pass::MeshPass;
+use post::Post;
 use surface::WindowSurface;
 use targets::Targets;
 
@@ -76,6 +84,8 @@ pub(crate) struct Scene {
     pub grass: GrassList,
     pub shadows: bool,
     pub shadow_radius: f32,
+    pub post: PostSettings,
+    pub particles: ParticleSystem,
 }
 
 /// The window and the graphics device behind it.
@@ -114,6 +124,7 @@ pub(crate) struct Renderer {
     surface: WindowSurface,
     targets: Targets,
     mesh_pass: MeshPass,
+    post: Post,
     egui: egui_wgpu::Renderer,
     capturer: Capturer,
     stats: RenderStats,
@@ -136,6 +147,7 @@ impl Renderer {
         let targets = Targets::new(&gpu.device, surface.size());
         let uploader = Uploader::new(&gpu.device, &gpu.queue);
         let mesh_pass = MeshPass::new(&gpu.device, &gpu.queue, &uploader.textures);
+        let post = Post::new(&gpu.device);
         let egui = egui_wgpu::Renderer::new(
             &gpu.device,
             targets::FRAME_FORMAT,
@@ -146,6 +158,7 @@ impl Renderer {
             surface,
             targets,
             mesh_pass,
+            post,
             egui,
             capturer: Capturer::default(),
             stats: RenderStats::default(),
@@ -218,6 +231,10 @@ impl Renderer {
         self.stats
     }
 
+    pub fn post_times(&self) -> PostTimes {
+        self.timer.post_times()
+    }
+
     /// Also measures the time on the graphics device and what else takes more
     /// than adding up.
     pub fn set_detailed_stats(&mut self, detailed: bool) {
@@ -267,6 +284,15 @@ impl Renderer {
             scene,
             &self.timer,
             self.detailed,
+        );
+        self.post.record(
+            device,
+            queue,
+            &mut encoder,
+            &self.targets,
+            (&scene.effects, &scene.atmosphere),
+            scene.post.bloom,
+            &self.timer,
         );
         stats.ui = PassStats::of_ui(&ui.primitives);
         if self.detailed {
@@ -326,14 +352,17 @@ impl Renderer {
         ui.textures.clear();
 
         stats.meshes = self.uploader.meshes.count();
-        stats.buffer_bytes = self.uploader.meshes.bytes() + self.mesh_pass.buffer_bytes();
+        stats.buffer_bytes =
+            self.uploader.meshes.bytes() + self.mesh_pass.buffer_bytes() + self.post.buffer_bytes();
         let textures = &self.uploader.textures.memory;
         stats.textures = Targets::COUNT
             + self.mesh_pass.texture_count()
+            + self.post.textures().0
             + self.ui_textures.len()
             + textures.count();
         stats.texture_bytes = self.targets.bytes()
             + self.mesh_pass.texture_bytes()
+            + self.post.textures().1
             + textures.bytes()
             + self.ui_textures.values().sum::<u64>();
         stats.gpu = self.timer.timing();

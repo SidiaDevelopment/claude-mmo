@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use engine::{AmbientOcclusion, Effects, SurfaceDetail};
+use engine::{AmbientOcclusion, Bloom, Effects, SurfaceDetail};
 
 pub const USAGE: &str = "options:
   --screenshot <path>  save a PNG after --frames frames, then exit
@@ -50,6 +50,18 @@ pub const USAGE: &str = "options:
                        it stays in place (default 0.04,0.6)
   --spacing <m>        with --surface: between its vertices (default 0.05)
   --fade <m>,<m>       with --surface: where it gets flat (default 7,10)
+  --glow               instead of the scene: lamps and particles at dusk; also
+                       takes --look-at and --sun
+  --day                with --glow: in the usual light
+  --fog <m>,<m>        with --glow: where the fog begins and ends
+  --no-particles       with --glow: only what glows
+  --particles <n>      with --glow: this many clouds instead of everything else
+  --hard               with --glow: particles do not fade in front of things
+  --chimney <x>,<z>    with --glow: where the smoke comes from (default 6.4,-13.2)
+  --bloom <part>       glow around bright things, everywhere (default: none)
+  --bloom-from <n>     how bright they have to be (default 4)
+  --bloom-radius <n>   0 to 1 (default 0.7)
+  --emissive <n>       brightness of glowing surfaces (default 1)
   --stress             instead of the scene: 5000 static and 300 animated
                        instances; prints frame times and exits
   --scale <n>          with --stress: that many times the instances";
@@ -91,6 +103,15 @@ pub struct Options {
     pub relief: (f32, f32),
     pub spacing: f32,
     pub fade: (f32, f32),
+    pub glow: bool,
+    pub day: bool,
+    pub fog: Option<(f32, f32)>,
+    pub no_particles: bool,
+    pub hard: bool,
+    pub particles: Option<u32>,
+    pub chimney: (f32, f32),
+    pub bloom: Option<Bloom>,
+    pub emissive: f32,
     pub stress: bool,
     pub scale: u32,
 }
@@ -133,6 +154,15 @@ impl Options {
             relief: (0.04, 0.6),
             spacing: 0.05,
             fade: (7.0, 10.0),
+            glow: false,
+            day: false,
+            fog: None,
+            no_particles: false,
+            hard: false,
+            particles: None,
+            chimney: (6.4, -13.2),
+            bloom: None,
+            emissive: 1.0,
             stress: false,
             scale: 1,
         };
@@ -176,6 +206,26 @@ impl Options {
                 "--relief" => options.relief = pair(&arg, &value()?, ',')?,
                 "--spacing" => options.spacing = number::<f32>(&arg, &value()?)?.clamp(0.01, 4.0),
                 "--fade" => options.fade = pair(&arg, &value()?, ',')?,
+                "--glow" => options.glow = true,
+                "--day" => options.day = true,
+                "--fog" => options.fog = Some(pair(&arg, &value()?, ',')?),
+                "--hard" => options.hard = true,
+                "--no-particles" => options.no_particles = true,
+                "--particles" => options.particles = Some(number(&arg, &value()?)?),
+                "--chimney" => options.chimney = pair(&arg, &value()?, ',')?,
+                "--bloom" => {
+                    let bloom = options.bloom.get_or_insert_default();
+                    bloom.intensity = number(&arg, &value()?)?;
+                }
+                "--bloom-from" => {
+                    let bloom = options.bloom.get_or_insert_default();
+                    bloom.threshold = number(&arg, &value()?)?;
+                }
+                "--bloom-radius" => {
+                    let bloom = options.bloom.get_or_insert_default();
+                    bloom.radius = number(&arg, &value()?)?;
+                }
+                "--emissive" => options.emissive = number(&arg, &value()?)?,
                 "--stress" => options.stress = true,
                 _ => return Err(format!("unknown option {arg}")),
             }

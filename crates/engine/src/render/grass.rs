@@ -358,7 +358,12 @@ impl GrassPass {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("grass"),
             source: wgpu::ShaderSource::Wgsl(
-                concat!(include_str!("common.wgsl"), include_str!("grass.wgsl")).into(),
+                concat!(
+                    include_str!("tone.wgsl"),
+                    include_str!("common.wgsl"),
+                    include_str!("grass.wgsl")
+                )
+                .into(),
             ),
         });
         let only_shape = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {

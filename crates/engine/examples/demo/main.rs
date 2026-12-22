@@ -7,6 +7,7 @@
 //! Escape to quit.
 
 mod baked;
+mod glow;
 mod grass;
 mod options;
 mod sheet;
@@ -19,7 +20,9 @@ use std::error::Error;
 use std::path::Path;
 use std::process::ExitCode;
 
-use engine::{run, App, AppConfig, Context, GpuTimes, GpuTiming, KeyCode, ScreenshotError};
+use engine::{
+    run, App, AppConfig, Context, GpuTimes, GpuTiming, KeyCode, PostTimes, ScreenshotError,
+};
 
 use options::{Options, USAGE};
 
@@ -39,8 +42,13 @@ struct Demo {
     /// main thread in each.
     grass: engine::PassStats,
     render_times: Vec<std::time::Duration>,
+    /// The rest of a frame, without the UI: here mostly the particles.
+    app_times: Vec<std::time::Duration>,
     /// One for each frame that was measured.
     gpu_times: Vec<GpuTimes>,
+    post_times: Vec<PostTimes>,
+    /// Alive, and in view.
+    particles: (usize, usize),
 }
 
 impl Demo {
@@ -48,7 +56,11 @@ impl Demo {
         ctx.set_shadows(options.shadows);
         ctx.set_effects(options.effects);
         ctx.set_detailed_stats(options.gpu_times);
-        let scene: Box<dyn Scene> = if options.stress {
+        ctx.set_bloom(options.bloom);
+        ctx.set_emissive_strength(options.emissive);
+        let scene: Box<dyn Scene> = if options.glow {
+            Box::new(glow::Glow::new(ctx, &options)?)
+        } else if options.stress {
             Box::new(stress::Stress::new(ctx, &options)?)
         } else if options.baked {
             Box::new(baked::Baked::new(ctx, &options)?)
@@ -71,7 +83,10 @@ impl Demo {
             screenshot: None,
             grass: Default::default(),
             render_times: Vec::new(),
+            app_times: Vec::new(),
             gpu_times: Vec::new(),
+            post_times: Vec::new(),
+            particles: (0, 0),
         })
     }
 }
@@ -86,9 +101,12 @@ impl App for Demo {
         self.seconds = ctx.elapsed();
         self.grass = ctx.render_stats().grass;
         self.render_times.push(ctx.cpu_times().render);
+        self.app_times.push(ctx.cpu_times().app);
         if let GpuTiming::Measured(times) = ctx.render_stats().gpu {
             self.gpu_times.push(times);
+            self.post_times.push(ctx.post_times());
         }
+        self.particles = (ctx.particle_count(), ctx.render_stats().particles.instances);
         self.scene.frame(ctx);
         if ctx.input().key_pressed(KeyCode::Escape) && !ctx.ui_wants_keyboard() {
             ctx.exit();
@@ -111,26 +129,32 @@ impl App for Demo {
     }
 }
 
-fn print_gpu_times(frames: &[GpuTimes]) {
+/// Not the average: other programs that use the graphics card interrupt some
+/// frames for a long time.
+fn print_times<T>(name: &str, frames: &[T], time: fn(&T) -> std::time::Duration) {
+    let mut times: Vec<_> = frames.iter().map(time).collect();
+    times.sort();
+    let at = |part: usize| times[times.len() * part / 10].as_secs_f64() * 1000.0;
+    let (fast, median, slow) = (at(1), at(5), at(9));
+    println!("{name:>18} {median:.3} ms  (10%: {fast:.3}, 90%: {slow:.3})");
+}
+
+fn print_gpu_times(frames: &[GpuTimes], post: &[PostTimes]) {
     // The first ones include creating everything.
-    let frames = &frames[(frames.len() / 4).min(60)..];
+    let first = (frames.len() / 4).min(60);
+    let (frames, post) = (&frames[first..], &post[first..]);
     if frames.is_empty() {
         return;
     }
-    // Not the average: other programs that use the graphics card interrupt some
-    // frames for a long time.
-    let print = |name: &str, time: fn(&GpuTimes) -> std::time::Duration| {
-        let mut times: Vec<_> = frames.iter().map(time).collect();
-        times.sort();
-        let at = |part: usize| times[times.len() * part / 10].as_secs_f64() * 1000.0;
-        let (fast, median, slow) = (at(1), at(5), at(9));
-        println!("{name:>18} {median:.3} ms  (10%: {fast:.3}, 90%: {slow:.3})");
-    };
+    let print = |name, time| print_times(name, frames, time);
     println!("graphics card, median of {} frames:", frames.len());
     print("shadows", |t| t.shadows);
     print("depth", |t| t.depth);
     print("ambient occlusion", |t| t.ambient_occlusion);
-    print("scene", |t| t.scene);
+    print("scene, all of it", |t| t.scene);
+    print_times("- particles", post, |t| t.particles);
+    print_times("- bloom", post, |t| t.bloom);
+    print_times("- finish", post, |t| t.finish);
     print("ui", |t| t.ui);
     print("total", GpuTimes::total);
 }
@@ -171,13 +195,18 @@ fn main() -> ExitCode {
     if demo.grass.instances > 0 {
         println!("grass: {:?}", demo.grass);
     }
-    let mut times = demo.render_times;
-    times.sort();
-    if let Some(median) = times.get(times.len() / 2) {
-        let ms = median.as_secs_f64() * 1000.0;
-        println!("main thread, render: {ms:.3} ms");
+    for (what, mut times) in [("render", demo.render_times), ("app", demo.app_times)] {
+        times.sort();
+        if let Some(median) = times.get(times.len() / 2) {
+            let ms = median.as_secs_f64() * 1000.0;
+            println!("main thread, {what}: {ms:.3} ms");
+        }
     }
-    print_gpu_times(&demo.gpu_times);
+    if demo.particles.0 > 0 {
+        let (alive, seen) = demo.particles;
+        println!("particles: {alive} alive, {seen} in view");
+    }
+    print_gpu_times(&demo.gpu_times, &demo.post_times);
     match demo.screenshot {
         Some(Ok(())) => println!("screenshot written"),
         Some(Err(error)) => {

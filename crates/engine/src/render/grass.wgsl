@@ -229,7 +229,7 @@ fn vs_grass(in: GrassInput) -> GrassOutput {
 
 @fragment
 fn fs_grass(in: GrassOutput) -> @location(0) vec4<f32> {
-    return vec4<f32>(with_fog(tone_map(in.color), in.distance), 1.0);
+    return vec4<f32>(with_fog(in.color, in.distance), 1.0);
 }
 
 @vertex

@@ -3,8 +3,10 @@ use super::stats::texture_bytes;
 /// The finished frame, holding gamma-encoded values: what egui expects to
 /// blend with, and what a PNG file stores.
 pub(super) const FRAME_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-/// The same memory seen by the scene pass, which outputs linear light.
-pub(super) const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+/// The same memory seen by the final pass, which outputs linear values.
+pub(super) const FRAME_SRGB_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+/// What the scene is drawn in: linear light that can be brighter than white.
+pub(super) const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub(super) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// The one multisample count every device must support.
 pub(super) const SAMPLES: u32 = 4;
@@ -47,14 +49,15 @@ impl Targets {
             FRAME_FORMAT,
             1,
             attachment | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
-            &[SCENE_FORMAT],
+            &[FRAME_SRGB_FORMAT],
         );
         let frame_srgb_view = frame.create_view(&wgpu::TextureViewDescriptor {
-            format: Some(SCENE_FORMAT),
+            format: Some(FRAME_SRGB_FORMAT),
             ..Default::default()
         });
-        let color_msaa = texture("scene color", SCENE_FORMAT, SAMPLES, attachment, &[]);
-        let depth = texture("scene depth", DEPTH_FORMAT, SAMPLES, attachment, &[]);
+        let readable = attachment | wgpu::TextureUsages::TEXTURE_BINDING;
+        let color_msaa = texture("scene color", SCENE_FORMAT, SAMPLES, readable, &[]);
+        let depth = texture("scene depth", DEPTH_FORMAT, SAMPLES, readable, &[]);
         let bytes = texture_bytes(&frame) + texture_bytes(&color_msaa) + texture_bytes(&depth);
         Self {
             size,
