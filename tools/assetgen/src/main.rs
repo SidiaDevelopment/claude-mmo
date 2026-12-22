@@ -4,6 +4,10 @@
 //! Conventions: metres, Y up, **facing +Z**, origin on the ground between the
 //! feet. A character facing +Z has its left hand at +X. For weapons see
 //! [`weapons`].
+//!
+//! The world props (houses, well, trees, rocks, town dressing) and all textures
+//! are not made here but by the Blender scripts in `tools/blender`; this tool
+//! does not write those files. Of the props only `loot` and `portal` are left.
 
 mod gltf_out;
 mod humanoid;
@@ -48,11 +52,7 @@ fn main() -> anyhow::Result<()> {
         ("saber", weapons::saber()),
         ("fang_blade", weapons::fang_blade()),
         ("loot", props::loot()),
-        ("tree", props::tree()),
-        ("rock", props::rock()),
         ("portal", props::portal()),
-        ("house", props::house()),
-        ("well", props::well()),
     ] {
         let detail = format!("{} triangles", model.triangles());
         let file = gltf_out::static_model(name, &model)?;

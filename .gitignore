@@ -16,3 +16,4 @@
 !/accounts/example.json
 /settings.json
 /settings.json.*.tmp
+__pycache__/
