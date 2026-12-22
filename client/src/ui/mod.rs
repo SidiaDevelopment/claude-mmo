@@ -18,6 +18,7 @@ pub mod shop;
 pub mod social;
 pub mod theme;
 pub mod trade;
+pub mod window;
 
 use engine::egui;
 use protocol::{ChatChannel, EntityId, ItemRequest, SocialRequest};
@@ -100,11 +101,6 @@ pub enum Dock {
     Social,
 }
 
-/// Width of everything in the dock, without the frame.
-pub const DOCK_WIDTH: f32 = 402.0;
-/// Where windows next to the dock end, from the right edge.
-pub const BESIDE_DOCK: f32 =
-    -(DOCK_WIDTH + 2.0 * theme::PANEL_MARGIN as f32 + theme::EDGE_GAP + 10.0);
 /// Width of the frames at the left that windows leave free.
 const LEFT_FRAMES: f32 = 412.0;
 /// What a window beside the dock takes from the right edge, dock included.
@@ -115,9 +111,6 @@ const TWO_WINDOWS: f32 = 1030.0;
 pub fn free_middle(width: f32) -> f32 {
     ((TWO_WINDOWS - LEFT_FRAMES) / width.max(1.0)).clamp(0.0, 0.6)
 }
-
-/// Below the name of the place and the menu buttons.
-pub const DOCK_TOP: f32 = 86.0;
 
 /// All windows in the world. They stay as they are when the map changes.
 #[derive(Default)]

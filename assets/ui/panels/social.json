@@ -1,0 +1,145 @@
+{
+  "name": "social",
+  "elements": [
+    {
+      "name": "window",
+      "anchor": "top_right",
+      "offset": [
+        -16.0,
+        86.0
+      ],
+      "size": [
+        430.0,
+        624.0
+      ],
+      "type": "frame",
+      "style": "panel",
+      "children": [
+        {
+          "name": "title",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            12.0
+          ],
+          "size": [
+            362.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "Friends and groups",
+          "text_size": 25.0,
+          "color": "title",
+          "font": "display",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "close",
+          "anchor": "top_right",
+          "offset": [
+            -14.0,
+            14.0
+          ],
+          "size": [
+            28.0,
+            28.0
+          ],
+          "hint": "Close (O)",
+          "type": "button",
+          "text": "Close",
+          "action": "close",
+          "style": "close"
+        },
+        {
+          "name": "line",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            50.0
+          ],
+          "size": [
+            402.0,
+            9.0
+          ],
+          "type": "divider"
+        },
+        {
+          "name": "friends",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            66.0
+          ],
+          "size": [
+            86.0,
+            30.0
+          ],
+          "type": "button",
+          "text": "Friends",
+          "action": "friends",
+          "selected": "tab.friends"
+        },
+        {
+          "name": "party",
+          "anchor": "top_left",
+          "offset": [
+            104.0,
+            66.0
+          ],
+          "size": [
+            70.0,
+            30.0
+          ],
+          "type": "button",
+          "text": "Party",
+          "action": "party",
+          "selected": "tab.party"
+        },
+        {
+          "name": "guild",
+          "anchor": "top_left",
+          "offset": [
+            178.0,
+            66.0
+          ],
+          "size": [
+            70.0,
+            30.0
+          ],
+          "type": "button",
+          "text": "Guild",
+          "action": "guild",
+          "selected": "tab.guild"
+        },
+        {
+          "name": "line_2",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            102.0
+          ],
+          "size": [
+            402.0,
+            9.0
+          ],
+          "type": "divider"
+        },
+        {
+          "name": "lists",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            116.0
+          ],
+          "size": [
+            402.0,
+            494.0
+          ],
+          "type": "component",
+          "component": "lists"
+        }
+      ]
+    }
+  ]
+}

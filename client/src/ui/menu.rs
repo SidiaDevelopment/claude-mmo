@@ -1,10 +1,11 @@
 //! The main menu and its options page. The game goes on behind them: this is
 //! an online game and cannot be paused.
 
-use engine::egui::{self, vec2, Button, Color32, RichText, Slider, Ui, UiBuilder};
+use engine::egui::{self, Button, Color32, Slider, Ui};
 use engine::{AmbientOcclusion, DisplayInfo, Effects, GraphicsInterface, SurfaceDetail};
+use interface::Values;
 
-use super::{theme, Action};
+use super::{theme, window, Action};
 use crate::fps::FrameLimit;
 use crate::game::Destination;
 use crate::sound::Sounds;
@@ -138,6 +139,16 @@ impl Section {
         }
     }
 
+    /// Its name in the panel.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Sound => "sound",
+            Self::Display => "display",
+            Self::Graphics => "graphics",
+            Self::Camera => "camera",
+        }
+    }
+
     fn show(self, ui: &mut Ui, settings: &mut Settings) {
         match self {
             Self::Sound => sound(ui, settings.sounds),
@@ -150,17 +161,6 @@ impl Section {
     }
 }
 
-const POINTS: [(&str, Action); 5] = [
-    ("Continue", Action::Menu(None)),
-    ("Options", Action::Menu(Some(Page::Options(Section::Sound)))),
-    ("Logout", Action::Leave(Destination::Login)),
-    ("Character select", Action::Leave(Destination::Characters)),
-    ("Quit", Action::Leave(Destination::Desktop)),
-];
-const POINT: egui::Vec2 = vec2(330.0, 50.0);
-const SECTIONS_WIDTH: f32 = 250.0;
-const OPTIONS_WIDTH: f32 = 640.0;
-
 pub fn show(ctx: &egui::Context, page: Page, settings: &mut Settings, actions: &mut Vec<Action>) {
     match page {
         Page::Main => main(ctx, actions),
@@ -168,56 +168,44 @@ pub fn show(ctx: &egui::Context, page: Page, settings: &mut Settings, actions: &
     }
 }
 
+/// The panel `menu`.
 fn main(ctx: &egui::Context, actions: &mut Vec<Action>) {
-    theme::sheet(ctx, "main menu", theme::SHADE, |ui, window| {
-        theme::centered(ui, window, POINT.x + 16.0, |ui| {
-            ui.label(theme::title_text(ui, "Menu"));
-            theme::divider(ui);
-            for (name, action) in POINTS {
-                if ui.add_sized(POINT, Button::new(name)).clicked() {
-                    actions.push(action);
-                }
+    let sheet = window::sheet(ctx, "menu", theme::SHADE, &Values::new(), |_, _| {});
+    for action in sheet.actions {
+        actions.push(match action.as_str() {
+            "continue" => Action::Menu(None),
+            "options" => Action::Menu(Some(Page::Options(Section::Sound))),
+            "logout" => Action::Leave(Destination::Login),
+            "characters" => Action::Leave(Destination::Characters),
+            "quit" => Action::Leave(Destination::Desktop),
+            other => {
+                window::unknown("menu", other);
+                continue;
             }
-            ui.add_space(4.0);
         });
-    });
+    }
 }
 
+/// The panel `options`.
 fn options(ctx: &egui::Context, open: Section, settings: &mut Settings, actions: &mut Vec<Action>) {
-    theme::sheet(ctx, "options", theme::PAGE, |ui, window| {
-        let place = UiBuilder::new().max_rect(window.shrink2(vec2(72.0, 48.0)));
-        ui.scope_builder(place, |ui| {
-            ui.horizontal(|ui| {
-                let font = theme::display(ui.ctx(), 38.0);
-                ui.label(RichText::new("Options").font(font).color(theme::TITLE));
-                let back = theme::right(ui, |ui| theme::main_button(ui, "Back (Esc)", true));
-                if back.clicked() {
-                    actions.push(Action::Menu(Some(Page::Main)));
-                }
-            });
-            ui.separator();
-            ui.add_space(8.0);
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(SECTIONS_WIDTH);
-                    for section in Section::ALL {
-                        let button = Button::new(section.title()).selected(section == open);
-                        if ui.add_sized([SECTIONS_WIDTH, 46.0], button).clicked() {
-                            actions.push(Action::Menu(Some(Page::Options(section))));
-                        }
-                    }
-                });
-                ui.add_space(36.0);
-                ui.vertical(|ui| {
-                    ui.set_width(OPTIONS_WIDTH);
-                    ui.label(theme::title_text(ui, open.title()));
-                    // The rails of the sliders must stand out from the world.
-                    ui.visuals_mut().widgets.inactive.bg_fill = Color32::from_gray(110);
-                    open.show(ui, settings);
-                });
-            });
-        });
+    let mut values = Values::new().text("section.title", open.title());
+    for section in Section::ALL {
+        values = values.flag(&format!("section.{}", section.key()), section == open);
+    }
+    let sheet = window::sheet(ctx, "options", theme::PAGE, &values, |ui, part| {
+        if part.component == "settings" {
+            ui.visuals_mut().widgets.inactive.bg_fill = Color32::from_gray(110);
+            open.show(ui, settings);
+        }
     });
+    for action in sheet.actions {
+        let section = Section::ALL.into_iter().find(|s| s.key() == action);
+        match (action.as_str(), section) {
+            ("back", _) => actions.push(Action::Menu(Some(Page::Main))),
+            (_, Some(section)) => actions.push(Action::Menu(Some(Page::Options(section)))),
+            (other, None) => window::unknown("options", other),
+        }
+    }
 }
 
 fn sound(ui: &mut Ui, sounds: &mut Sounds) {

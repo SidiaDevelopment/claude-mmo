@@ -1,8 +1,9 @@
 //! Log in or create an account.
 
 use engine::egui::{self, Key, RichText, TextEdit};
+use interface::Values;
 
-use super::{theme, Action};
+use super::{theme, window, Action};
 use crate::net::Mode;
 use crate::text;
 
@@ -24,46 +25,40 @@ impl LoginScreen {
     /// `progress`: what is being waited for, if a login is under way.
     pub fn show(&mut self, ctx: &egui::Context, progress: Option<&str>) -> Option<Action> {
         let mut action = None;
-        let title = if self.registering {
-            "Create an account"
+        let panel = if self.registering {
+            "register"
         } else {
-            "Log in"
+            "login"
         };
-        theme::centered_dialog(ctx, "login", title, |ui| {
-            ui.add_enabled_ui(progress.is_none(), |ui| self.fields(ui));
-            if let Some(message) = &self.message {
-                theme::problem(ui, message);
-            }
-            ui.add_space(8.0);
-            if let Some(progress) = progress {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(progress);
-                    if ui.button("Cancel").clicked() {
-                        action = Some(Action::Disconnect);
-                    }
-                });
+        let values = Values::new()
+            .flag("login.idle", progress.is_none())
+            .flag("login.busy", progress.is_some())
+            .text("login.progress", progress.unwrap_or_default());
+        let clicked = window::show(ctx, panel, &values, |ui, part| {
+            if part.component != "fields" {
                 return;
             }
-            let submit = ui
-                .horizontal(|ui| {
-                    let clicked = theme::main_button(ui, title, true).clicked();
-                    let other = if self.registering {
-                        "I have an account"
-                    } else {
-                        "Create an account"
-                    };
-                    if ui.button(other).clicked() {
-                        self.registering = !self.registering;
-                        self.message = None;
-                    }
-                    clicked
-                })
-                .inner;
-            if submit || ui.input(|i| i.key_pressed(Key::Enter)) {
-                action = self.submit();
+            ui.add_enabled_ui(progress.is_none(), |ui| self.fields(ui));
+            if let Some(message) = &self.message {
+                ui.add_space(4.0);
+                theme::problem(ui, message);
             }
         });
+        let enter = progress.is_none() && ctx.input(|i| i.key_pressed(Key::Enter));
+        if enter {
+            action = self.submit();
+        }
+        for clicked in clicked {
+            match clicked.as_str() {
+                "submit" => action = self.submit(),
+                "register" | "login" => {
+                    self.registering = !self.registering;
+                    self.message = None;
+                }
+                "cancel" => action = Some(Action::Disconnect),
+                other => window::unknown(panel, other),
+            }
+        }
         action
     }
 

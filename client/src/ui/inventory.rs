@@ -7,10 +7,11 @@
 
 use engine::egui::{self, Id, Rect, Response, RichText, Sense, Ui};
 use gamedata::{GameData, ItemKind};
+use interface::Values;
 use protocol::{ItemLocation, ItemRequest, ItemView, BAG_SLOTS, EQUIP_SLOTS};
 use uuid::Uuid;
 
-use super::{icons, theme, Action, Dock};
+use super::{icons, theme, window, Action, Dock};
 use crate::game::inventory::{item_name, item_stats, slot_name, stack_name, Inventory};
 use crate::game::{shop, World};
 
@@ -49,20 +50,27 @@ impl InventoryWindow {
         self.selected = self.selected.filter(|id| inventory.get(*id).is_some());
         self.confirming = self.confirming.filter(|id| inventory.get(*id).is_some());
         let mut requests = Vec::new();
-        theme::dock(ctx, "inventory", |ui| {
-            theme::dock_title(ui, "Inventory", "Close (I)", Dock::Inventory, &mut requests);
-            self.worn(ui, world, &mut requests);
-            ui.horizontal(|ui| {
-                let count = format!("Bag {} / {BAG_SLOTS}", inventory.bag_count());
-                theme::caption(ui, &count);
-                theme::right(ui, |ui| {
-                    theme::gold_label(ui, world.stats.gold, theme::BODY)
-                });
-            });
-            self.bag(ui, world, &mut requests);
-            theme::divider(ui);
-            self.details(ui, world, &mut requests);
+        let gold = theme::gold(world.stats.gold);
+        let values = Values::new()
+            .text("player.attack", world.stats.attack)
+            .text("player.defense", world.stats.defense)
+            .text("player.gold", gold.trim_end_matches(" gold"))
+            .text("bag.used", inventory.bag_count())
+            .text("bag.size", BAG_SLOTS);
+        let clicked = window::show(ctx, "inventory", &values, |ui, part| {
+            match part.component.as_str() {
+                "worn" => self.worn(ui, world, &mut requests),
+                "bag" => self.bag(ui, world, &mut requests),
+                "details" => self.details(ui, world, &mut requests),
+                _ => {}
+            }
         });
+        for action in clicked {
+            match action.as_str() {
+                "close" => requests.push(Action::Toggle(Dock::Inventory)),
+                other => window::unknown("inventory", other),
+            }
+        }
         drag_picture(ctx, world);
         if let Some(id) = self.confirming {
             self.confirm_destroy(ctx, world, id, &mut requests);
@@ -70,7 +78,7 @@ impl InventoryWindow {
         actions.extend(requests);
     }
 
-    /// The equipment slots with their names, and what they add up to.
+    /// The equipment slots with their names.
     fn worn(&mut self, ui: &mut Ui, world: &World, requests: &mut Vec<Action>) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = GAP * 2.5;
@@ -85,18 +93,6 @@ impl InventoryWindow {
                     });
                 });
             }
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 5.0;
-                for (what, amount) in [
-                    ("Attack", world.stats.attack),
-                    ("Defense", world.stats.defense),
-                ] {
-                    theme::note(ui, what);
-                    let font = theme::display(ui.ctx(), 20.0);
-                    let amount = RichText::new(amount.to_string()).font(font);
-                    ui.label(amount.color(theme::GOLD));
-                }
-            });
         });
     }
 
@@ -219,6 +215,7 @@ impl InventoryWindow {
         });
     }
 
+    /// The panel `destroy`, in front of everything.
     fn confirm_destroy(
         &mut self,
         ctx: &egui::Context,
@@ -229,33 +226,24 @@ impl InventoryWindow {
         let Some(item) = world.inventory.get(id) else {
             return;
         };
-        let frame = theme::panel().inner_margin(egui::Margin::same(24));
-        let modal = egui::Modal::new(Id::unique("destroy"))
-            .frame(egui::Frame::NONE)
-            .show(ctx, |ui| {
-                frame.show(ui, |ui| {
-                    ui.set_width(400.0);
-                    let count = u32::from(item.quantity);
-                    let name = stack_name(&world.data, &item.template, count);
-                    ui.label(theme::title_text(ui, &format!("Destroy {name}?")));
-                    theme::divider(ui);
-                    ui.label("It is gone for good. This cannot be undone.");
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        let button = egui::Button::new("Destroy").fill(theme::RED_BUTTON);
-                        if ui.add(button).clicked() {
-                            requests.push(Action::Item(ItemRequest::Destroy { item: id }));
-                            self.selected = None;
-                            self.confirming = None;
-                        }
-                        if ui.button("Keep it").clicked() {
-                            self.confirming = None;
-                        }
-                    });
-                });
-            });
-        if modal.backdrop_response.clicked() {
+        let count = u32::from(item.quantity);
+        let name = stack_name(&world.data, &item.template, count);
+        let values = Values::new().text("item.name", name);
+        let shade = egui::Color32::from_black_alpha(110);
+        let sheet = window::sheet(ctx, "destroy", shade, &values, |_, _| {});
+        if sheet.missed {
             self.confirming = None;
+        }
+        for action in sheet.actions {
+            match action.as_str() {
+                "destroy" => {
+                    requests.push(Action::Item(ItemRequest::Destroy { item: id }));
+                    self.selected = None;
+                    self.confirming = None;
+                }
+                "keep" => self.confirming = None,
+                other => window::unknown("destroy", other),
+            }
         }
     }
 }
@@ -410,8 +398,8 @@ mod tests {
     }
 
     /// Centres of the bag slots 5 and 13 in a window of 900 x 640.
-    const SLOT_5: Pos2 = Pos2::new(839.0, 217.0);
-    const SLOT_13: Pos2 = Pos2::new(567.0, 353.0);
+    const SLOT_5: Pos2 = Pos2::new(839.0, 307.0);
+    const SLOT_13: Pos2 = Pos2::new(567.0, 443.0);
 
     #[test]
     fn dragging_moves_an_item_and_clicks_work_afterwards() {

@@ -5,7 +5,9 @@ use engine::egui::{
     self, Align2, Color32, FontId, Rect, Sense, Shape, Stroke, StrokeKind, TextStyle, Ui,
 };
 
-use crate::screen::{join, Anchor, Element, Font, FrameStyle, Icon, Kind, Layout, Screen};
+use crate::screen::{
+    join, Anchor, ButtonStyle, Element, Font, FrameStyle, Icon, Kind, Layout, Screen,
+};
 use crate::skin;
 
 /// The values of the game that a screen shows, by name.
@@ -57,21 +59,74 @@ enum Mode {
     Design,
 }
 
-struct Pass<'a> {
+/// Draws a part of the game where the screen has it.
+pub type Body<'a> = &'a mut dyn FnMut(&mut Ui, &Placed);
+
+struct Pass<'a, 'b> {
     layout: &'a Layout,
     source: &'a dyn Source,
     mode: Mode,
     drawn: Drawn,
+    /// Draws the parts of the game at once, in front of what they are in.
+    /// Without it they are only listed in `drawn`.
+    body: Option<Body<'b>>,
 }
 
-/// Draws the screen over the whole window, for the game.
+/// How a screen is put on the window by [`live_with`].
+#[derive(Clone, Copy, Debug)]
+pub struct Show {
+    /// Windows are in the middle; what is over everything is in front.
+    pub order: egui::Order,
+    /// Moves everything, for the same screen several times below itself.
+    pub shift: egui::Vec2,
+    /// Tells apart the same screen shown several times.
+    pub instance: usize,
+}
+
+impl Default for Show {
+    fn default() -> Self {
+        Self {
+            order: egui::Order::Middle,
+            shift: egui::Vec2::ZERO,
+            instance: 0,
+        }
+    }
+}
+
+/// Draws the screen over the whole window, for the game. The parts of the
+/// game are listed for the caller to draw.
 pub fn live(ctx: &egui::Context, screen: &Screen, source: &dyn Source) -> Drawn {
-    let layout = screen.layout(ctx.content_rect());
+    areas(ctx, screen, source, Show::default(), None)
+}
+
+/// Draws the screen over the whole window, and with `body` the parts of the
+/// game in it: in front of the frame they are in, and behind what comes
+/// after them. Returns the actions of the buttons that were clicked.
+pub fn live_with(
+    ctx: &egui::Context,
+    screen: &Screen,
+    source: &dyn Source,
+    show: Show,
+    body: Body,
+) -> Vec<String> {
+    areas(ctx, screen, source, show, Some(body)).actions
+}
+
+fn areas(
+    ctx: &egui::Context,
+    screen: &Screen,
+    source: &dyn Source,
+    show: Show,
+    body: Option<Body>,
+) -> Drawn {
+    let layout = screen.layout(ctx.content_rect().translate(show.shift));
+    let listed = body.is_none();
     let mut pass = Pass {
         layout: &layout,
         source,
         mode: Mode::Live,
         drawn: Drawn::default(),
+        body,
     };
     for element in &screen.elements {
         if !pass.shown(element) {
@@ -80,20 +135,52 @@ pub fn live(ctx: &egui::Context, screen: &Screen, source: &dyn Source) -> Drawn 
         let Some(rect) = layout.rect(&element.name) else {
             continue;
         };
-        if let Kind::Component { component } = &element.kind {
+        if let (true, Kind::Component { component }) = (listed, &element.kind) {
             pass.place(&element.name, component, element, rect);
             continue;
         }
-        let id = egui::Id::unique(("screen", &screen.name, &element.name));
-        egui::Area::new(id).fixed_pos(rect.min).show(ctx, |ui| {
+        let id = egui::Id::unique(("screen", &screen.name, &element.name, show.instance));
+        let area = egui::Area::new(id).order(show.order).fixed_pos(rect.min);
+        area.show(ctx, |ui| {
             if element.kind != Kind::Group {
                 // The mouse on it does not reach the world.
-                ui.allocate_rect(rect, Sense::hover());
+                ui.allocate_rect(rect, Sense::click());
             }
             pass.element(ui, element, "");
         });
     }
     pass.drawn
+}
+
+/// Draws the screen into `area` of `ui`, for the game: on a sheet that
+/// covers the window. See [`live_with`].
+pub fn live_in(
+    ui: &mut Ui,
+    screen: &Screen,
+    area: Rect,
+    source: &dyn Source,
+    body: Body,
+) -> Vec<String> {
+    let layout = screen.layout(area);
+    let mut pass = Pass {
+        layout: &layout,
+        source,
+        mode: Mode::Live,
+        drawn: Drawn::default(),
+        body: Some(body),
+    };
+    for element in &screen.elements {
+        if !pass.shown(element) {
+            continue;
+        }
+        if let (Some(rect), false) = (layout.rect(&element.name), element.kind == Kind::Group) {
+            // A click on it is not one on the sheet behind.
+            let id = ui.scope_id().with(("top", &element.name));
+            ui.interact(rect, id, Sense::click());
+        }
+        pass.element(ui, element, "");
+    }
+    pass.drawn.actions
 }
 
 /// Draws the screen into `area` of `ui` as it would look, for the editor.
@@ -105,6 +192,7 @@ pub fn design(ui: &mut Ui, screen: &Screen, area: Rect, source: &dyn Source) -> 
         source,
         mode: Mode::Design,
         drawn: Drawn::default(),
+        body: None,
     };
     for element in &screen.elements {
         if pass.shown(element) {
@@ -114,7 +202,7 @@ pub fn design(ui: &mut Ui, screen: &Screen, area: Rect, source: &dyn Source) -> 
     pass.drawn
 }
 
-impl Pass<'_> {
+impl Pass<'_, '_> {
     fn shown(&self, element: &Element) -> bool {
         element.visible.is_empty() || self.source.flag(&element.visible).unwrap_or(true)
     }
@@ -152,6 +240,7 @@ impl Pass<'_> {
                 font,
                 align,
                 shadow,
+                wrap,
             } => {
                 let text = fill(text, self.source);
                 let font = match font {
@@ -160,7 +249,15 @@ impl Pass<'_> {
                 };
                 let align = align.align();
                 let at = align.pos_in_rect(&rect);
-                if *shadow {
+                if *wrap {
+                    let mut job =
+                        egui::text::LayoutJob::simple(text, font, color.color(), rect.width());
+                    job.halign = align.x();
+                    let lines = painter.layout_job(job);
+                    // The lines of the text hang on `at.x` by their side.
+                    let top = align.align_size_within_rect(lines.size(), rect).top();
+                    painter.galley(egui::pos2(at.x, top), lines, color.color());
+                } else if *shadow {
                     skin::shadowed(&painter, at, align, &text, font, color.color());
                 } else {
                     painter.text(at, align, text, font, color.color());
@@ -184,40 +281,84 @@ impl Pass<'_> {
                 text,
                 action,
                 selected,
+                style,
+                enabled,
             } => {
                 let selected = self.source.flag(selected).unwrap_or(false);
+                let enabled = enabled.is_empty() || self.source.flag(enabled).unwrap_or(true);
                 let text = fill(text, self.source);
-                let visuals = match self.mode {
-                    Mode::Live => {
-                        let response = ui.interact(rect, id, Sense::click());
-                        if response.clicked() {
-                            self.drawn.actions.push(action.clone());
-                        }
-                        let visuals = ui.style().interact_selectable(&response, selected);
-                        if !element.hint.is_empty() {
-                            response.on_hover_text(&element.hint);
-                        }
-                        visuals
+                let live = self.mode == Mode::Live && enabled;
+                let response = live.then(|| {
+                    let response = ui.interact(rect, id, Sense::click());
+                    if response.clicked() {
+                        self.drawn.actions.push(action.clone());
                     }
-                    Mode::Design if selected => ui.style().visuals.widgets.open,
-                    Mode::Design => ui.style().visuals.widgets.inactive,
+                    response
+                });
+                let response = match response {
+                    Some(response) if !element.hint.is_empty() => {
+                        Some(response.on_hover_text(&element.hint))
+                    }
+                    response => response,
                 };
                 hint_given = true;
-                painter.rect(
-                    rect,
-                    visuals.corner_radius,
-                    visuals.weak_bg_fill,
-                    visuals.bg_stroke,
-                    StrokeKind::Inside,
-                );
-                let font = TextStyle::Button.resolve(ui.style());
-                let color = visuals.text_color();
-                painter.text(rect.center(), Align2::CENTER_CENTER, text, font, color);
+                let mut painter = painter.clone();
+                if !enabled {
+                    painter.set_opacity(0.45);
+                }
+                let hovered = response.as_ref().is_some_and(egui::Response::hovered);
+                let down = response
+                    .as_ref()
+                    .is_some_and(egui::Response::is_pointer_button_down_on);
+                match style {
+                    ButtonStyle::Main => skin::main_face(&painter, rect, &text, down, hovered),
+                    ButtonStyle::Close => skin::close_face(&painter, rect, hovered),
+                    ButtonStyle::Plain | ButtonStyle::Confirm | ButtonStyle::Danger => {
+                        let visuals = match &response {
+                            Some(response) => ui.style().interact_selectable(response, selected),
+                            None if selected => ui.style().visuals.widgets.open,
+                            None => ui.style().visuals.widgets.inactive,
+                        };
+                        let fill = match style {
+                            ButtonStyle::Confirm => skin::GREEN_BUTTON,
+                            ButtonStyle::Danger => skin::RED_BUTTON,
+                            _ => visuals.weak_bg_fill,
+                        };
+                        let fill = if hovered && *style != ButtonStyle::Plain {
+                            skin::shade(fill, 1.25)
+                        } else {
+                            fill
+                        };
+                        painter.rect(
+                            rect,
+                            visuals.corner_radius,
+                            fill,
+                            visuals.bg_stroke,
+                            StrokeKind::Inside,
+                        );
+                        let font = TextStyle::Button.resolve(ui.style());
+                        let color = visuals.text_color();
+                        painter.text(rect.center(), Align2::CENTER_CENTER, text, font, color);
+                    }
+                }
             }
+            Kind::Divider => skin::ornament(&painter, rect.center(), rect.width(), 1.0),
             Kind::Component { component } => {
-                self.place(&reference, component, element, rect);
                 if self.mode == Mode::Design {
                     outline(&painter, rect, component);
+                }
+                if let Some(body) = self.body.as_mut() {
+                    let placed = Placed {
+                        reference: reference.clone(),
+                        component: component.clone(),
+                        rect,
+                        anchor: element.anchor,
+                    };
+                    let builder = egui::UiBuilder::new().max_rect(rect).id_salt(&reference);
+                    let mut child = ui.new_child(builder);
+                    body(&mut child, &placed);
+                } else {
+                    self.place(&reference, component, element, rect);
                 }
             }
         }
@@ -297,7 +438,7 @@ mod tests {
 
     #[test]
     fn values_take_the_place_of_their_names() {
-        let sample = hud::Sample;
+        let sample = hud::sample();
         let text = fill("{player.name}, level {player.level}", &sample);
         assert_eq!(text, "Aldric, level 12");
         assert_eq!(fill("{nothing} {open", &sample), "{nothing} {open");
@@ -311,7 +452,7 @@ mod tests {
         let mut drawn = Drawn::default();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             let area = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(2560.0, 1440.0));
-            drawn = design(ui, &screen, area, &hud::Sample);
+            drawn = design(ui, &screen, area, &hud::sample());
         });
         output.textures_delta.clear();
         for component in hud::COMPONENTS {
@@ -344,7 +485,8 @@ mod tests {
                 ..Default::default()
             };
             let mut drawn = Drawn::default();
-            let mut output = ctx.run_ui(input, |ui| drawn = live(ui.ctx(), &screen, &hud::Sample));
+            let mut output =
+                ctx.run_ui(input, |ui| drawn = live(ui.ctx(), &screen, &hud::sample()));
             output.textures_delta.clear();
             drawn
         };

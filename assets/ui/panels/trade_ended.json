@@ -1,0 +1,124 @@
+{
+  "name": "trade_ended",
+  "elements": [
+    {
+      "name": "window",
+      "anchor": "top_right",
+      "offset": [
+        -456.0,
+        86.0
+      ],
+      "size": [
+        568.0,
+        336.0
+      ],
+      "type": "frame",
+      "style": "panel",
+      "children": [
+        {
+          "name": "done",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            12.0
+          ],
+          "size": [
+            540.0,
+            32.0
+          ],
+          "visible": "trade.done",
+          "type": "text",
+          "text": "Trade completed",
+          "text_size": 25.0,
+          "color": "gain",
+          "font": "display",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "failed",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            12.0
+          ],
+          "size": [
+            540.0,
+            32.0
+          ],
+          "visible": "trade.failed",
+          "type": "text",
+          "text": "No trade",
+          "text_size": 25.0,
+          "color": "problem",
+          "font": "display",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "line",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            50.0
+          ],
+          "size": [
+            540.0,
+            9.0
+          ],
+          "type": "divider"
+        },
+        {
+          "name": "reason",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            66.0
+          ],
+          "size": [
+            540.0,
+            44.0
+          ],
+          "type": "text",
+          "text": "{trade.reason}",
+          "text_size": 18.0,
+          "color": "text",
+          "font": "body",
+          "align": "top_left",
+          "shadow": false,
+          "wrap": true
+        },
+        {
+          "name": "summary",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            116.0
+          ],
+          "size": [
+            540.0,
+            140.0
+          ],
+          "type": "component",
+          "component": "summary"
+        },
+        {
+          "name": "ok",
+          "anchor": "bottom",
+          "offset": [
+            0.0,
+            -16.0
+          ],
+          "size": [
+            170.0,
+            44.0
+          ],
+          "type": "button",
+          "text": "OK",
+          "action": "dismiss",
+          "style": "main"
+        }
+      ]
+    }
+  ]
+}

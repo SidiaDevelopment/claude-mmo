@@ -2,14 +2,14 @@
 
 use engine::egui::{self, RichText, ScrollArea, Ui};
 use gamedata::ItemDef;
+use interface::Values;
 use uuid::Uuid;
 
-use super::{icons, theme, Action};
+use super::{icons, theme, window, Action};
 use crate::game::inventory::{item_stats, stack_name};
 use crate::game::shop::{buy_price, goods, sell_price, OpenShop, MAX_QUANTITY};
 use crate::game::World;
 
-const WIDTH: f32 = 540.0;
 const LIST_HEIGHT: f32 = 470.0;
 const PICTURE: f32 = 46.0;
 
@@ -47,25 +47,30 @@ impl ShopWindow {
             return;
         };
         let name = world.data.npcs.get(&shop.key).map_or("Shop", |n| &n.name);
-        theme::beside_dock(ctx, "shop", WIDTH, |ui| {
-            if theme::title_row(ui, name, "Close (E)") {
-                actions.push(Action::CloseShop);
+        let gold = theme::gold(world.stats.gold);
+        let values = Values::new()
+            .text("shop.name", name)
+            .text("player.gold", gold.trim_end_matches(" gold"))
+            .flag("tab.buy", !self.selling)
+            .flag("tab.sell", self.selling);
+        let clicked = window::show(ctx, "shop", &values, |ui, part| {
+            if part.component != "goods" {
+                return;
             }
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.selling, false, "Buy");
-                ui.selectable_value(&mut self.selling, true, "Sell");
-                theme::right(ui, |ui| {
-                    theme::gold_label(ui, world.stats.gold, theme::BODY);
-                    theme::note(ui, "You have");
-                });
-            });
-            ui.separator();
             if self.selling {
                 sell_list(ui, world, actions);
             } else {
                 self.buy_list(ui, world, shop, actions);
             }
         });
+        for action in clicked {
+            match action.as_str() {
+                "close" => actions.push(Action::CloseShop),
+                "buy" => self.selling = false,
+                "sell" => self.selling = true,
+                other => window::unknown("shop", other),
+            }
+        }
     }
 
     fn buy_list(&mut self, ui: &mut Ui, world: &World, shop: &OpenShop, out: &mut Vec<Action>) {

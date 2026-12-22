@@ -3,15 +3,15 @@
 //! confirmation that no longer counts.
 
 use engine::egui::{self, Button, Color32, CornerRadius, Margin, RichText, TextEdit, Ui};
+use interface::Values;
 use protocol::{ItemView, TradeClosed, TradeOffer};
 
-use super::{icons, theme, Action};
+use super::{icons, theme, window, Action};
 use crate::game::inventory::stack_name;
 use crate::game::trade::{ConfirmState, Ended, OpenTrade, Side};
 use crate::game::World;
 use crate::text;
 
-const WIDTH: f32 = 540.0;
 /// Room for this many items before a side scrolls.
 const LIST_HEIGHT: f32 = 240.0;
 
@@ -30,84 +30,63 @@ impl TradeWindow {
         actions: &mut Vec<Action>,
     ) {
         if let Some(trade) = &world.trade.open {
-            theme::beside_dock(ctx, "trade", WIDTH, |ui| {
-                self.open(ui, world, trade, now, actions);
-            });
+            self.open(ctx, world, trade, now, actions);
         } else {
             self.gold.clear();
             if let Some(ended) = &world.trade.ended {
-                theme::beside_dock(ctx, "trade ended", WIDTH, |ui| {
-                    summary(ui, world, ended, actions);
-                });
+                summary(ctx, world, ended, actions);
             }
         }
     }
 
+    /// The panel `trade`.
     fn open(
         &mut self,
-        ui: &mut Ui,
+        ctx: &egui::Context,
         world: &World,
         trade: &OpenTrade,
         now: f64,
         actions: &mut Vec<Action>,
     ) {
-        let title = format!("Trade with {}", trade.name);
-        ui.label(theme::title_text(ui, &title));
-        theme::divider(ui);
         let view = &trade.view;
-        ui.columns(2, |columns| {
-            let [mine, theirs] = columns else {
-                return;
-            };
-            offer(
-                mine,
-                world,
-                "You give",
-                &view.mine,
-                view.my_confirmed,
-                "You",
-            );
-            self.gold_field(mine, trade, actions);
-            let who = &trade.name;
-            offer(
-                theirs,
-                world,
-                "You get",
-                &view.theirs,
-                view.their_confirmed,
-                who,
-            );
-        });
-        ui.separator();
-        notice(ui, world, trade, now);
-        ui.horizontal(|ui| {
-            let state = trade.confirm_state(now);
-            let label = match state {
-                ConfirmState::Confirmed => "Confirmed",
-                ConfirmState::Sending => "Sending...",
-                ConfirmState::LookFirst => "Look first...",
-                ConfirmState::Ready | ConfirmState::NothingOffered => "Confirm this trade",
-            };
-            let button = Button::new(RichText::new(label).strong())
-                .fill(theme::GREEN_BUTTON)
-                .min_size(egui::vec2(250.0, 44.0));
-            if ui
-                .add_enabled(state == ConfirmState::Ready, button)
-                .clicked()
-            {
-                // Exactly what is drawn in this frame.
-                actions.push(Action::TradeConfirm(view.version));
-            }
-            theme::right(ui, |ui| {
-                if ui.button("Cancel trade").clicked() {
-                    actions.push(Action::TradeCancel);
+        let state = trade.confirm_state(now);
+        let label = match state {
+            ConfirmState::Confirmed => "Confirmed",
+            ConfirmState::Sending => "Sending...",
+            ConfirmState::LookFirst => "Look first...",
+            ConfirmState::Ready | ConfirmState::NothingOffered => "Confirm this trade",
+        };
+        let values = Values::new()
+            .text("trade.partner", &trade.name)
+            .text("trade.confirm", label)
+            .flag("trade.ready", state == ConfirmState::Ready);
+        let clicked = window::show(ctx, "trade", &values, |ui, part| {
+            match part.component.as_str() {
+                "mine" => offer(ui, world, "You give", &view.mine, view.my_confirmed, "You"),
+                "theirs" => {
+                    let who = &trade.name;
+                    offer(
+                        ui,
+                        world,
+                        "You get",
+                        &view.theirs,
+                        view.their_confirmed,
+                        who,
+                    );
                 }
-            });
+                "gold" => self.gold_field(ui, trade, actions),
+                "notice" => notice(ui, world, trade, now),
+                _ => {}
+            }
         });
-        theme::note(
-            ui,
-            "Nothing changes hands until both have confirmed the same offers.",
-        );
+        for action in clicked {
+            match action.as_str() {
+                // Exactly what is drawn in this frame.
+                "confirm" => actions.push(Action::TradeConfirm(view.version)),
+                "cancel" => actions.push(Action::TradeCancel),
+                other => window::unknown("trade", other),
+            }
+        }
     }
 
     fn gold_field(&mut self, ui: &mut Ui, trade: &OpenTrade, actions: &mut Vec<Action>) {
@@ -253,14 +232,20 @@ fn their_change(world: &World, trade: &OpenTrade) -> String {
     format!("{} {}.", trade.name, parts.join(" and "))
 }
 
-fn summary(ui: &mut Ui, world: &World, ended: &Ended, actions: &mut Vec<Action>) {
+/// The panel `trade_ended`.
+fn summary(ctx: &egui::Context, world: &World, ended: &Ended, actions: &mut Vec<Action>) {
     let done = ended.reason == TradeClosed::Completed;
-    let title = if done { "Trade completed" } else { "No trade" };
-    let color = if done { theme::GAIN } else { theme::PROBLEM };
-    ui.label(theme::title_text(ui, title).color(color));
-    theme::divider(ui);
-    ui.label(text::trade_closed(ended.reason, Some(&ended.name)));
-    if done {
+    let values = Values::new()
+        .flag("trade.done", done)
+        .flag("trade.failed", !done)
+        .text(
+            "trade.reason",
+            text::trade_closed(ended.reason, Some(&ended.name)),
+        );
+    let clicked = window::show(ctx, "trade_ended", &values, |ui, part| {
+        if part.component != "summary" || !done {
+            return;
+        }
         ui.columns(2, |columns| {
             let sides = [
                 ("You gave", &ended.gave, ended.gave_gold),
@@ -279,10 +264,11 @@ fn summary(ui: &mut Ui, world: &World, ended: &Ended, actions: &mut Vec<Action>)
                 }
             }
         });
-    }
-    ui.add_space(8.0);
-    let ok = ui.vertical_centered(|ui| theme::main_button(ui, "OK", true));
-    if ok.inner.clicked() {
-        actions.push(Action::TradeDismiss);
+    });
+    for action in clicked {
+        match action.as_str() {
+            "dismiss" => actions.push(Action::TradeDismiss),
+            other => window::unknown("trade_ended", other),
+        }
     }
 }

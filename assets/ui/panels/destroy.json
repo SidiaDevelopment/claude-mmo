@@ -1,0 +1,103 @@
+{
+  "name": "destroy",
+  "elements": [
+    {
+      "name": "window",
+      "anchor": "center",
+      "offset": [
+        0.0,
+        0.0
+      ],
+      "size": [
+        448.0,
+        196.0
+      ],
+      "type": "frame",
+      "style": "panel",
+      "children": [
+        {
+          "name": "title",
+          "anchor": "top_left",
+          "offset": [
+            24.0,
+            20.0
+          ],
+          "size": [
+            400.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "Destroy {item.name}?",
+          "text_size": 25.0,
+          "color": "title",
+          "font": "display",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "line",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            58.0
+          ],
+          "size": [
+            400.0,
+            9.0
+          ],
+          "type": "divider"
+        },
+        {
+          "name": "words",
+          "anchor": "top_left",
+          "offset": [
+            24.0,
+            78.0
+          ],
+          "size": [
+            400.0,
+            24.0
+          ],
+          "type": "text",
+          "text": "It is gone for good. This cannot be undone.",
+          "text_size": 18.0,
+          "color": "text",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "destroy",
+          "anchor": "bottom_left",
+          "offset": [
+            24.0,
+            -24.0
+          ],
+          "size": [
+            110.0,
+            36.0
+          ],
+          "type": "button",
+          "text": "Destroy",
+          "action": "destroy",
+          "style": "danger"
+        },
+        {
+          "name": "keep",
+          "anchor": "bottom_left",
+          "offset": [
+            144.0,
+            -24.0
+          ],
+          "size": [
+            100.0,
+            36.0
+          ],
+          "type": "button",
+          "text": "Keep it",
+          "action": "keep"
+        }
+      ]
+    }
+  ]
+}

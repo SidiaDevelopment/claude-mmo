@@ -1,0 +1,162 @@
+{
+  "name": "shop",
+  "elements": [
+    {
+      "name": "window",
+      "anchor": "top_right",
+      "offset": [
+        -456.0,
+        86.0
+      ],
+      "size": [
+        568.0,
+        640.0
+      ],
+      "type": "frame",
+      "style": "panel",
+      "children": [
+        {
+          "name": "title",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            12.0
+          ],
+          "size": [
+            500.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "{shop.name}",
+          "text_size": 25.0,
+          "color": "title",
+          "font": "display",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "close",
+          "anchor": "top_right",
+          "offset": [
+            -14.0,
+            14.0
+          ],
+          "size": [
+            28.0,
+            28.0
+          ],
+          "hint": "Close (E)",
+          "type": "button",
+          "text": "Close",
+          "action": "close",
+          "style": "close"
+        },
+        {
+          "name": "line",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            50.0
+          ],
+          "size": [
+            540.0,
+            9.0
+          ],
+          "type": "divider"
+        },
+        {
+          "name": "buy",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            66.0
+          ],
+          "size": [
+            60.0,
+            30.0
+          ],
+          "type": "button",
+          "text": "Buy",
+          "action": "buy",
+          "selected": "tab.buy"
+        },
+        {
+          "name": "sell",
+          "anchor": "top_left",
+          "offset": [
+            78.0,
+            66.0
+          ],
+          "size": [
+            60.0,
+            30.0
+          ],
+          "type": "button",
+          "text": "Sell",
+          "action": "sell",
+          "selected": "tab.sell"
+        },
+        {
+          "name": "gold",
+          "anchor": "top_right",
+          "offset": [
+            -38.0,
+            66.0
+          ],
+          "size": [
+            260.0,
+            30.0
+          ],
+          "type": "text",
+          "text": "You have  {player.gold}",
+          "text_size": 18.0,
+          "color": "gold",
+          "font": "body",
+          "align": "right",
+          "shadow": false
+        },
+        {
+          "name": "coin",
+          "anchor": "top_right",
+          "offset": [
+            -14.0,
+            72.0
+          ],
+          "size": [
+            17.0,
+            17.0
+          ],
+          "type": "icon",
+          "icon": "coin"
+        },
+        {
+          "name": "line_2",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            102.0
+          ],
+          "size": [
+            540.0,
+            9.0
+          ],
+          "type": "divider"
+        },
+        {
+          "name": "goods",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            116.0
+          ],
+          "size": [
+            540.0,
+            510.0
+          ],
+          "type": "component",
+          "component": "goods"
+        }
+      ]
+    }
+  ]
+}

@@ -7,6 +7,21 @@ use interface::screen::{join, split, within, Anchor, Element, Kind, Screen};
 /// How many steps back are kept.
 const STEPS: usize = 200;
 
+/// Where among the elements of another one an element goes.
+enum Place {
+    End,
+    Before(String),
+    After(String),
+}
+
+/// Where an element is dropped on another one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Drop {
+    Before,
+    After,
+    Into,
+}
+
 pub struct Document {
     pub screen: Screen,
     /// The reference of the chosen element.
@@ -170,46 +185,19 @@ impl Document {
         }
     }
 
-    /// Puts the chosen element into the sibling before it. It stays where it
-    /// is on the screen.
-    pub fn indent(&mut self, area: Rect) {
-        let Some(chosen) = self.selected.clone() else {
-            return;
-        };
-        let (parent, name) = split(&chosen);
-        let Some(children) = self.screen.children(parent) else {
-            return;
-        };
-        let Some(index) = children.iter().position(|e| e.name == name) else {
-            return;
-        };
-        let Some(before) = index.checked_sub(1).map(|i| children[i].name.clone()) else {
-            return;
-        };
-        let into = join(parent, &before);
-        self.move_to(&chosen, &into, None, area);
-    }
-
-    /// Takes the chosen element out of what it is in, to right after that.
-    pub fn outdent(&mut self, area: Rect) {
-        let Some(chosen) = self.selected.clone() else {
-            return;
-        };
-        let (parent, _) = split(&chosen);
-        if parent.is_empty() {
+    /// Moves `reference` into `into` at `place`, keeping where it is on the
+    /// screen and what points at it.
+    fn move_to(&mut self, reference: &str, into: &str, place: Place, area: Rect) {
+        // Not into itself.
+        if within(into, reference) {
             return;
         }
-        let (grandparent, parent_name) = split(parent);
-        let (grandparent, parent_name) = (grandparent.to_owned(), parent_name.to_owned());
-        self.move_to(&chosen, &grandparent, Some(&parent_name), area);
-    }
-
-    /// Moves `reference` into `into` (to the end, or right after the child
-    /// `after`), keeping its place on the screen and what points at it.
-    fn move_to(&mut self, reference: &str, into: &str, after: Option<&str>, area: Rect) {
         let Some(rect) = self.screen.layout(area).rect(reference) else {
             return;
         };
+        if self.screen.children(into).is_none() {
+            return;
+        }
         let Some(mut element) = self.screen.remove(reference) else {
             return;
         };
@@ -218,13 +206,81 @@ impl Document {
         let Some(children) = self.screen.children_mut(into) else {
             return;
         };
-        let index = after
-            .and_then(|after| children.iter().position(|e| e.name == after))
-            .map_or(children.len(), |index| index + 1);
+        let at = |name: &str| children.iter().position(|e| e.name == name);
+        let index = match &place {
+            Place::End => children.len(),
+            Place::Before(name) => at(name).unwrap_or(children.len()),
+            Place::After(name) => at(name).map_or(children.len(), |index| index + 1),
+        };
         children.insert(index, element);
         self.screen.repoint(reference, &moved);
         self.set_rect(&moved, rect, area);
         self.selected = Some(moved);
+    }
+
+    /// Drops `reference` before, after or into `target`, as from dragging it
+    /// in the list of elements.
+    pub fn drop_on(&mut self, reference: &str, target: &str, drop: Drop, area: Rect) {
+        if within(target, reference) {
+            return;
+        }
+        let (parent, name) = split(target);
+        let (parent, name) = (parent.to_owned(), name.to_owned());
+        match drop {
+            Drop::Into => self.move_to(reference, target, Place::End, area),
+            Drop::Before => self.move_to(reference, &parent, Place::Before(name), area),
+            Drop::After => self.move_to(reference, &parent, Place::After(name), area),
+        }
+    }
+
+    /// Draws the chosen element in front of all its siblings, or behind them.
+    pub fn send_to_edge(&mut self, front: bool) {
+        let Some(chosen) = self.selected.clone() else {
+            return;
+        };
+        let (parent, name) = split(&chosen);
+        let Some(children) = self.screen.children_mut(parent) else {
+            return;
+        };
+        let Some(index) = children.iter().position(|e| e.name == name) else {
+            return;
+        };
+        let element = children.remove(index);
+        if front {
+            children.push(element);
+        } else {
+            children.insert(0, element);
+        }
+    }
+
+    /// Chooses what the chosen element is in.
+    pub fn select_parent(&mut self) {
+        if let Some(chosen) = &self.selected {
+            let (parent, _) = split(chosen);
+            self.selected = Some(parent.to_owned()).filter(|p| !p.is_empty());
+        }
+    }
+
+    /// Puts a copied element in: beside the chosen one, or onto the screen.
+    pub fn paste(&mut self, mut element: Element) -> String {
+        let (parent, after) = match &self.selected {
+            Some(chosen) => {
+                let (parent, name) = split(chosen);
+                (parent.to_owned(), Some(name.to_owned()))
+            }
+            None => (String::new(), None),
+        };
+        element.name = self.screen.free_name(&parent, &element.name);
+        element.offset = [element.offset[0] + 16.0, element.offset[1] + 16.0];
+        let reference = join(&parent, &element.name);
+        if let Some(children) = self.screen.children_mut(&parent) {
+            let index = after
+                .and_then(|after| children.iter().position(|e| e.name == after))
+                .map_or(children.len(), |index| index + 1);
+            children.insert(index, element);
+        }
+        self.selected = Some(reference.clone());
+        reference
     }
 
     /// Gives the element this place on a screen that fills `area`, by its
@@ -313,16 +369,66 @@ mod tests {
         let mut doc = document();
         let before = doc.screen.layout(area()).rect("menu").unwrap();
         // "help" hangs on "menu".
-        doc.selected = Some("menu".to_owned());
-        doc.indent(area());
+        doc.drop_on("menu", "place", Drop::Into, area());
         assert_eq!(doc.selected.as_deref(), Some("place/menu"));
         assert_eq!(doc.screen.layout(area()).rect("place/menu"), Some(before));
         let help = doc.screen.find("help").unwrap().attach.clone().unwrap();
         assert_eq!(help.element, "place/menu");
-        doc.outdent(area());
+        doc.drop_on("place/menu", "place", Drop::After, area());
         assert_eq!(doc.selected.as_deref(), Some("menu"));
         assert_eq!(doc.screen.layout(area()).rect("menu"), Some(before));
         assert!(doc.screen.problems().is_empty());
+    }
+
+    #[test]
+    fn dropping_in_the_list_reorders_and_moves_in() {
+        let mut doc = document();
+        let before = doc.screen.layout(area()).rect("help").unwrap();
+        doc.drop_on("help", "own", Drop::Before, area());
+        assert_eq!(doc.screen.elements[0].name, "help");
+        assert_eq!(doc.selected.as_deref(), Some("help"));
+        doc.drop_on("help", "place", Drop::Into, area());
+        assert_eq!(doc.selected.as_deref(), Some("place/help"));
+        assert_eq!(doc.screen.layout(area()).rect("place/help"), Some(before));
+        doc.drop_on("place/help", "place/name", Drop::After, area());
+        let names: Vec<_> = doc
+            .screen
+            .find("place")
+            .unwrap()
+            .children
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect();
+        assert_eq!(names, ["name", "help", "connection"]);
+        // Never into itself.
+        let screen = doc.screen.clone();
+        doc.drop_on("place", "place/name", Drop::Into, area());
+        assert_eq!(doc.screen, screen);
+    }
+
+    #[test]
+    fn pasting_and_the_order_of_drawing() {
+        let mut doc = document();
+        let copy = doc.screen.find("own/name").unwrap().clone();
+        doc.selected = Some("own/mana".to_owned());
+        assert_eq!(doc.paste(copy), "own/name_2");
+        doc.send_to_edge(false);
+        assert_eq!(doc.screen.find("own").unwrap().children[0].name, "name_2");
+        doc.send_to_edge(true);
+        assert_eq!(
+            doc.screen
+                .find("own")
+                .unwrap()
+                .children
+                .last()
+                .unwrap()
+                .name,
+            "name_2"
+        );
+        doc.select_parent();
+        assert_eq!(doc.selected.as_deref(), Some("own"));
+        doc.select_parent();
+        assert_eq!(doc.selected, None);
     }
 
     #[test]

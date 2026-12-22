@@ -1,20 +1,27 @@
 //! The countdown before the character leaves the world, in front of a sheet
 //! that keeps the mouse from everything else.
 
-use engine::egui::{self, vec2, RichText};
+use engine::egui;
+use interface::Values;
 
-use super::{theme, Action};
+use super::{theme, window, Action};
 use crate::game::{Destination, Leaving};
 
-const WIDTH: f32 = 420.0;
-
-/// `stays`: seconds that a character without a client stays in the world.
+/// The panel `leaving`. `stays`: seconds that a character without a client
+/// stays in the world.
 pub fn show(ctx: &egui::Context, leaving: Leaving, stays: u8, now: f64, actions: &mut Vec<Action>) {
-    theme::sheet(ctx, "leaving", theme::SHADE, |ui, window| {
-        theme::centered(ui, window, WIDTH, |ui| {
-            notice(ui, leaving, stays, now, actions);
-        });
-    });
+    let values = Values::new()
+        .text("leaving.title", title(leaving, now))
+        .flag("leaving.quitting", leaving.to == Destination::Desktop)
+        .text("stays.seconds", stays);
+    let sheet = window::sheet(ctx, "leaving", theme::SHADE, &values, |_, _| {});
+    for action in sheet.actions {
+        match action.as_str() {
+            "stay" => actions.push(Action::StayInWorld),
+            "quit" => actions.push(Action::QuitNow),
+            other => window::unknown("leaving", other),
+        }
+    }
 }
 
 fn title(leaving: Leaving, now: f64) -> String {
@@ -29,32 +36,10 @@ fn title(leaving: Leaving, now: f64) -> String {
     }
 }
 
-fn notice(ui: &mut egui::Ui, leaving: Leaving, stays: u8, now: f64, actions: &mut Vec<Action>) {
-    let font = theme::display(ui.ctx(), 28.0);
-    let title = RichText::new(title(leaving, now)).font(font);
-    ui.label(title.color(theme::GOLD));
-    theme::divider(ui);
-    theme::note(ui, "Until then you can still be attacked.");
-    if theme::main_button(ui, "Cancel (Esc)", true).clicked() {
-        actions.push(Action::StayInWorld);
-    }
-    if leaving.to == Destination::Desktop {
-        let button = egui::Button::new("Quit now").min_size(vec2(170.0, 38.0));
-        if ui.add(button).clicked() {
-            actions.push(Action::QuitNow);
-        }
-        let warning = format!(
-            "Quit now closes the game at once, but your character stays in the world \
-                 for {stays} seconds."
-        );
-        theme::note(ui, &warning);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::{pos2, Event, Id, Pos2, Rect};
+    use egui::{pos2, vec2, Event, Id, Pos2, Rect};
 
     /// On the button of the window below.
     const BELOW: Pos2 = pos2(100.0, 100.0);
@@ -94,8 +79,7 @@ mod tests {
 
         /// Where the notice is.
         fn notice(&self) -> Rect {
-            let id = theme::centered_id(Id::unique("leaving"));
-            self.ctx.data(|d| d.get_temp(id)).unwrap()
+            window::rect(&self.ctx, "leaving", "notice")
         }
 
         fn frame(&mut self, events: Vec<Event>) -> Vec<Action> {
@@ -177,8 +161,7 @@ mod tests {
             "the world gets nothing"
         );
         // The last thing in the notice.
-        let up = f32::from(theme::PANEL_MARGIN) + theme::MAIN_BUTTON_HEIGHT * 0.5;
-        let cancel = screen.notice().center_bottom() - vec2(0.0, up);
+        let cancel = window::rect(&screen.ctx, "leaving", "notice/cancel").center();
         assert_eq!(screen.click(cancel), [Action::StayInWorld]);
 
         screen.leaving = None;
@@ -193,7 +176,8 @@ mod tests {
         let mut screen = Screen::new(Some(to));
         let mut at = screen.notice().center_top();
         let mut found = Vec::new();
-        while at.y < screen.notice().bottom() {
+        // The part for quitting hangs below the notice.
+        while at.y < screen.notice().bottom() + 130.0 {
             found.extend(screen.click(at));
             at.y += 8.0;
         }

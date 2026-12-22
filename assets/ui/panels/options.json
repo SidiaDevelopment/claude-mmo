@@ -1,0 +1,165 @@
+{
+  "name": "options",
+  "elements": [
+    {
+      "name": "page",
+      "anchor": "top",
+      "offset": [
+        0.0,
+        48.0
+      ],
+      "size": [
+        1776.0,
+        1344.0
+      ],
+      "type": "group",
+      "children": [
+        {
+          "name": "title",
+          "anchor": "top_left",
+          "offset": [
+            0.0,
+            0.0
+          ],
+          "size": [
+            600.0,
+            48.0
+          ],
+          "type": "text",
+          "text": "Options",
+          "text_size": 38.0,
+          "color": "title",
+          "font": "display",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "back",
+          "anchor": "top_right",
+          "offset": [
+            0.0,
+            2.0
+          ],
+          "size": [
+            190.0,
+            44.0
+          ],
+          "type": "button",
+          "text": "Back (Esc)",
+          "action": "back",
+          "style": "main"
+        },
+        {
+          "name": "line",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            58.0
+          ],
+          "size": [
+            1776.0,
+            9.0
+          ],
+          "type": "divider"
+        },
+        {
+          "name": "sound",
+          "anchor": "top_left",
+          "offset": [
+            0.0,
+            84.0
+          ],
+          "size": [
+            250.0,
+            46.0
+          ],
+          "type": "button",
+          "text": "Sound",
+          "action": "sound",
+          "selected": "section.sound"
+        },
+        {
+          "name": "display",
+          "anchor": "top_left",
+          "offset": [
+            0.0,
+            136.0
+          ],
+          "size": [
+            250.0,
+            46.0
+          ],
+          "type": "button",
+          "text": "Display",
+          "action": "display",
+          "selected": "section.display"
+        },
+        {
+          "name": "graphics",
+          "anchor": "top_left",
+          "offset": [
+            0.0,
+            188.0
+          ],
+          "size": [
+            250.0,
+            46.0
+          ],
+          "type": "button",
+          "text": "Graphics",
+          "action": "graphics",
+          "selected": "section.graphics"
+        },
+        {
+          "name": "camera",
+          "anchor": "top_left",
+          "offset": [
+            0.0,
+            240.0
+          ],
+          "size": [
+            250.0,
+            46.0
+          ],
+          "type": "button",
+          "text": "Camera",
+          "action": "camera",
+          "selected": "section.camera"
+        },
+        {
+          "name": "section",
+          "anchor": "top_left",
+          "offset": [
+            286.0,
+            82.0
+          ],
+          "size": [
+            640.0,
+            34.0
+          ],
+          "type": "text",
+          "text": "{section.title}",
+          "text_size": 25.0,
+          "color": "title",
+          "font": "display",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "settings",
+          "anchor": "top_left",
+          "offset": [
+            286.0,
+            124.0
+          ],
+          "size": [
+            640.0,
+            1200.0
+          ],
+          "type": "component",
+          "component": "settings"
+        }
+      ]
+    }
+  ]
+}

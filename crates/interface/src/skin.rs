@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use engine::egui::{
-    self, vec2, Align2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId,
+    self, pos2, vec2, Align2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId,
     Margin, Mesh, Painter, Pos2, Rect, Shadow, Shape, Stroke, StrokeKind, TextStyle,
 };
 
@@ -413,5 +413,76 @@ pub fn medallion(
             FontId::proportional((radius * 0.24).max(9.0)),
             TRIM_LIGHT,
         );
+    }
+}
+
+/// The line of a divider, `width` wide around `center`.
+pub fn ornament(painter: &Painter, center: Pos2, width: f32, opacity: f32) {
+    let metal = TRIM.gamma_multiply(opacity);
+    let half = width * 0.5;
+    let gap = 9.0;
+    let line = |from: f32, to: f32| {
+        Rect::from_min_max(
+            pos2(center.x + from.min(to), center.y - 0.5),
+            pos2(center.x + from.max(to), center.y + 0.5),
+        )
+    };
+    painter.add(sideways(line(-half, -gap), Color32::TRANSPARENT, metal));
+    painter.add(sideways(line(gap, half), metal, Color32::TRANSPARENT));
+    let reach = 4.0;
+    let diamond = vec![
+        center - vec2(reach, 0.0),
+        center - vec2(0.0, reach),
+        center + vec2(reach, 0.0),
+        center + vec2(0.0, reach),
+    ];
+    let fill = TRIM_LIGHT.gamma_multiply(opacity);
+    painter.add(Shape::convex_polygon(diamond, fill, Stroke::NONE));
+}
+
+/// The text size of the main button of a window.
+pub const MAIN_BUTTON_TEXT: f32 = 19.0;
+
+/// The face of the main button of a window: gold, with its words.
+pub fn main_face(painter: &Painter, rect: Rect, text: &str, down: bool, hovered: bool) {
+    let (top, bottom) = if down {
+        ((112, 78, 30), (150, 108, 44))
+    } else if hovered {
+        ((206, 156, 70), (128, 90, 36))
+    } else {
+        ((176, 130, 56), (104, 72, 28))
+    };
+    painter.rect_filled(rect, 4.0, EDGE);
+    let face = rect.shrink(1.5);
+    painter.add(gradient(
+        face,
+        Color32::from_rgb(top.0, top.1, top.2),
+        Color32::from_rgb(bottom.0, bottom.1, bottom.2),
+    ));
+    let rim = Stroke::new(1.0, Color32::from_rgb(240, 204, 128));
+    painter.rect_stroke(face, 3.0, rim, StrokeKind::Inside);
+    let inner = Stroke::new(1.0, Color32::from_black_alpha(70));
+    painter.rect_stroke(face.shrink(1.0), 2.0, inner, StrokeKind::Inside);
+    let color = Color32::from_rgb(255, 244, 214);
+    let font = display(painter.ctx(), MAIN_BUTTON_TEXT);
+    shadowed(
+        painter,
+        rect.center(),
+        Align2::CENTER_CENTER,
+        text,
+        font,
+        color,
+    );
+}
+
+/// The face of the small button that closes a window.
+pub fn close_face(painter: &Painter, rect: Rect, hovered: bool) {
+    slot(painter, rect, hovered, false);
+    let color = if hovered { GOLD } else { MUTED };
+    let reach = (rect.size().min_elem() * 0.2).max(3.0);
+    for side in [-1.0, 1.0] {
+        let arm = vec2(reach, reach * side);
+        let ends = [rect.center() - arm, rect.center() + arm];
+        painter.line_segment(ends, Stroke::new(2.0, color));
     }
 }

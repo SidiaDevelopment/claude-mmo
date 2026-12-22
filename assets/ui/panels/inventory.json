@@ -1,0 +1,260 @@
+{
+  "name": "inventory",
+  "elements": [
+    {
+      "name": "window",
+      "anchor": "top_right",
+      "offset": [
+        -16.0,
+        86.0
+      ],
+      "size": [
+        430.0,
+        663.0
+      ],
+      "type": "frame",
+      "style": "panel",
+      "children": [
+        {
+          "name": "title",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            12.0
+          ],
+          "size": [
+            362.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "Inventory",
+          "text_size": 25.0,
+          "color": "title",
+          "font": "display",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "close",
+          "anchor": "top_right",
+          "offset": [
+            -14.0,
+            14.0
+          ],
+          "size": [
+            28.0,
+            28.0
+          ],
+          "hint": "Close (I)",
+          "type": "button",
+          "text": "Close",
+          "action": "close",
+          "style": "close"
+        },
+        {
+          "name": "line",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            50.0
+          ],
+          "size": [
+            402.0,
+            9.0
+          ],
+          "type": "divider"
+        },
+        {
+          "name": "worn",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            66.0
+          ],
+          "size": [
+            293.0,
+            84.0
+          ],
+          "type": "component",
+          "component": "worn"
+        },
+        {
+          "name": "attack_word",
+          "anchor": "top_left",
+          "offset": [
+            322.0,
+            64.0
+          ],
+          "size": [
+            90.0,
+            18.0
+          ],
+          "type": "text",
+          "text": "Attack",
+          "text_size": 15.5,
+          "color": "muted",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "attack",
+          "anchor": "top_left",
+          "offset": [
+            322.0,
+            82.0
+          ],
+          "size": [
+            90.0,
+            26.0
+          ],
+          "type": "text",
+          "text": "{player.attack}",
+          "text_size": 20.0,
+          "color": "gold",
+          "font": "display",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "defense_word",
+          "anchor": "top_left",
+          "offset": [
+            322.0,
+            110.0
+          ],
+          "size": [
+            90.0,
+            18.0
+          ],
+          "type": "text",
+          "text": "Defense",
+          "text_size": 15.5,
+          "color": "muted",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "defense",
+          "anchor": "top_left",
+          "offset": [
+            322.0,
+            128.0
+          ],
+          "size": [
+            90.0,
+            26.0
+          ],
+          "type": "text",
+          "text": "{player.defense}",
+          "text_size": 20.0,
+          "color": "gold",
+          "font": "display",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "bag_count",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            162.0
+          ],
+          "size": [
+            200.0,
+            22.0
+          ],
+          "type": "text",
+          "text": "Bag {bag.used} / {bag.size}",
+          "text_size": 15.5,
+          "color": {
+            "custom": [
+              214,
+              176,
+              104,
+              255
+            ]
+          },
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "gold",
+          "anchor": "top_right",
+          "offset": [
+            -38.0,
+            162.0
+          ],
+          "size": [
+            140.0,
+            22.0
+          ],
+          "type": "text",
+          "text": "{player.gold}",
+          "text_size": 18.0,
+          "color": "gold",
+          "font": "body",
+          "align": "right",
+          "shadow": false
+        },
+        {
+          "name": "coin",
+          "anchor": "top_right",
+          "offset": [
+            -14.0,
+            164.0
+          ],
+          "size": [
+            17.0,
+            17.0
+          ],
+          "type": "icon",
+          "icon": "coin"
+        },
+        {
+          "name": "bag",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            190.0
+          ],
+          "size": [
+            402.0,
+            334.0
+          ],
+          "type": "component",
+          "component": "bag"
+        },
+        {
+          "name": "line_2",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            530.0
+          ],
+          "size": [
+            402.0,
+            9.0
+          ],
+          "type": "divider"
+        },
+        {
+          "name": "details",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            545.0
+          ],
+          "size": [
+            402.0,
+            104.0
+          ],
+          "type": "component",
+          "component": "details"
+        }
+      ]
+    }
+  ]
+}

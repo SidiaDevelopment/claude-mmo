@@ -1,0 +1,753 @@
+{
+  "name": "help",
+  "elements": [
+    {
+      "name": "window",
+      "anchor": "top_right",
+      "offset": [
+        -16.0,
+        86.0
+      ],
+      "size": [
+        430.0,
+        874.0
+      ],
+      "type": "frame",
+      "style": "panel",
+      "children": [
+        {
+          "name": "title",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            12.0
+          ],
+          "size": [
+            362.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "How to play",
+          "text_size": 25.0,
+          "color": "title",
+          "font": "display",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "close",
+          "anchor": "top_right",
+          "offset": [
+            -14.0,
+            14.0
+          ],
+          "size": [
+            28.0,
+            28.0
+          ],
+          "hint": "Close (H)",
+          "type": "button",
+          "text": "Close",
+          "action": "close",
+          "style": "close"
+        },
+        {
+          "name": "line",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            50.0
+          ],
+          "size": [
+            402.0,
+            9.0
+          ],
+          "type": "divider"
+        },
+        {
+          "name": "key_1",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            66.0
+          ],
+          "size": [
+            140.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "W A S D",
+          "text_size": 16.5,
+          "color": "gold",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "does_1",
+          "anchor": "top_left",
+          "offset": [
+            162.0,
+            66.0
+          ],
+          "size": [
+            254.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "Move",
+          "text_size": 16.5,
+          "color": "text",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "key_2",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            103.0
+          ],
+          "size": [
+            140.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "Right mouse drag",
+          "text_size": 16.5,
+          "color": "gold",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "does_2",
+          "anchor": "top_left",
+          "offset": [
+            162.0,
+            103.0
+          ],
+          "size": [
+            254.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "Turn the camera",
+          "text_size": 16.5,
+          "color": "text",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "key_3",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            140.0
+          ],
+          "size": [
+            140.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "Mouse wheel",
+          "text_size": 16.5,
+          "color": "gold",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "does_3",
+          "anchor": "top_left",
+          "offset": [
+            162.0,
+            140.0
+          ],
+          "size": [
+            254.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "Zoom",
+          "text_size": 16.5,
+          "color": "text",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "key_4",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            177.0
+          ],
+          "size": [
+            140.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "Left click",
+          "text_size": 16.5,
+          "color": "gold",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "does_4",
+          "anchor": "top_left",
+          "offset": [
+            162.0,
+            177.0
+          ],
+          "size": [
+            254.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "Select, talk, pick up",
+          "text_size": 16.5,
+          "color": "text",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "key_5",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            214.0
+          ],
+          "size": [
+            140.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "Tab",
+          "text_size": 16.5,
+          "color": "gold",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "does_5",
+          "anchor": "top_left",
+          "offset": [
+            162.0,
+            214.0
+          ],
+          "size": [
+            254.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "Select the next monster",
+          "text_size": 16.5,
+          "color": "text",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "key_6",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            251.0
+          ],
+          "size": [
+            140.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "F",
+          "text_size": 16.5,
+          "color": "gold",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "does_6",
+          "anchor": "top_left",
+          "offset": [
+            162.0,
+            251.0
+          ],
+          "size": [
+            254.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "Attack on / off",
+          "text_size": 16.5,
+          "color": "text",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "key_7",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            288.0
+          ],
+          "size": [
+            140.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "1 2 3 4",
+          "text_size": 16.5,
+          "color": "gold",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "does_7",
+          "anchor": "top_left",
+          "offset": [
+            162.0,
+            288.0
+          ],
+          "size": [
+            254.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "Skills (they cost mana)",
+          "text_size": 16.5,
+          "color": "text",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "key_8",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            325.0
+          ],
+          "size": [
+            140.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "5 6",
+          "text_size": 16.5,
+          "color": "gold",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "does_8",
+          "anchor": "top_left",
+          "offset": [
+            162.0,
+            325.0
+          ],
+          "size": [
+            254.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "Drink a potion",
+          "text_size": 16.5,
+          "color": "text",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "key_9",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            362.0
+          ],
+          "size": [
+            140.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "E",
+          "text_size": 16.5,
+          "color": "gold",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "does_9",
+          "anchor": "top_left",
+          "offset": [
+            162.0,
+            362.0
+          ],
+          "size": [
+            254.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "Pick up loot, open the shop",
+          "text_size": 16.5,
+          "color": "text",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "key_10",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            399.0
+          ],
+          "size": [
+            140.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "I",
+          "text_size": 16.5,
+          "color": "gold",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "does_10",
+          "anchor": "top_left",
+          "offset": [
+            162.0,
+            399.0
+          ],
+          "size": [
+            254.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "Inventory",
+          "text_size": 16.5,
+          "color": "text",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "key_11",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            436.0
+          ],
+          "size": [
+            140.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "O",
+          "text_size": 16.5,
+          "color": "gold",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "does_11",
+          "anchor": "top_left",
+          "offset": [
+            162.0,
+            436.0
+          ],
+          "size": [
+            254.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "Friends, party, guild",
+          "text_size": 16.5,
+          "color": "text",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "key_12",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            473.0
+          ],
+          "size": [
+            140.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "Enter",
+          "text_size": 16.5,
+          "color": "gold",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "does_12",
+          "anchor": "top_left",
+          "offset": [
+            162.0,
+            473.0
+          ],
+          "size": [
+            254.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "Chat",
+          "text_size": 16.5,
+          "color": "text",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "key_13",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            510.0
+          ],
+          "size": [
+            140.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "M",
+          "text_size": 16.5,
+          "color": "gold",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "does_13",
+          "anchor": "top_left",
+          "offset": [
+            162.0,
+            510.0
+          ],
+          "size": [
+            254.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "Sound on / off",
+          "text_size": 16.5,
+          "color": "text",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "key_14",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            547.0
+          ],
+          "size": [
+            140.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "F3",
+          "text_size": 16.5,
+          "color": "gold",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "does_14",
+          "anchor": "top_left",
+          "offset": [
+            162.0,
+            547.0
+          ],
+          "size": [
+            254.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "Performance numbers",
+          "text_size": 16.5,
+          "color": "text",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "key_15",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            584.0
+          ],
+          "size": [
+            140.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "Esc",
+          "text_size": 16.5,
+          "color": "gold",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "does_15",
+          "anchor": "top_left",
+          "offset": [
+            162.0,
+            584.0
+          ],
+          "size": [
+            254.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "Close, deselect, menu",
+          "text_size": 16.5,
+          "color": "text",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "line_2",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            624.0
+          ],
+          "size": [
+            402.0,
+            9.0
+          ],
+          "type": "divider"
+        },
+        {
+          "name": "tip_1",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            640.0
+          ],
+          "size": [
+            402.0,
+            40.0
+          ],
+          "type": "text",
+          "text": "Walk into a blue portal to reach the next place. Monsters live outside the town.",
+          "text_size": 15.5,
+          "color": "muted",
+          "font": "body",
+          "align": "top_left",
+          "shadow": false,
+          "wrap": true
+        },
+        {
+          "name": "tip_2",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            684.0
+          ],
+          "size": [
+            402.0,
+            40.0
+          ],
+          "type": "text",
+          "text": "Sell what they drop to the merchant in town and buy potions there.",
+          "text_size": 15.5,
+          "color": "muted",
+          "font": "body",
+          "align": "top_left",
+          "shadow": false,
+          "wrap": true
+        },
+        {
+          "name": "tip_3",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            728.0
+          ],
+          "size": [
+            402.0,
+            40.0
+          ],
+          "type": "text",
+          "text": "Click another player to trade, to form a party or to whisper.",
+          "text_size": 15.5,
+          "color": "muted",
+          "font": "body",
+          "align": "top_left",
+          "shadow": false,
+          "wrap": true
+        },
+        {
+          "name": "tip_4",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            772.0
+          ],
+          "size": [
+            402.0,
+            40.0
+          ],
+          "type": "text",
+          "text": "The menu has the options and the ways out. Leaving takes {logout.seconds} seconds; until then you can only cancel it.",
+          "text_size": 15.5,
+          "color": "muted",
+          "font": "body",
+          "align": "top_left",
+          "shadow": false,
+          "wrap": true
+        },
+        {
+          "name": "tip_5",
+          "anchor": "top_left",
+          "offset": [
+            14.0,
+            816.0
+          ],
+          "size": [
+            402.0,
+            40.0
+          ],
+          "type": "text",
+          "text": "Close the game at once, and your character stays in the world for {logout.seconds} seconds and can be attacked.",
+          "text_size": 15.5,
+          "color": "muted",
+          "font": "body",
+          "align": "top_left",
+          "shadow": false,
+          "wrap": true
+        }
+      ]
+    }
+  ]
+}

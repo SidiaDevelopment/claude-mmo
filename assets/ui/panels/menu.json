@@ -1,0 +1,128 @@
+{
+  "name": "menu",
+  "elements": [
+    {
+      "name": "window",
+      "anchor": "center",
+      "offset": [
+        0.0,
+        0.0
+      ],
+      "size": [
+        374.0,
+        370.0
+      ],
+      "type": "frame",
+      "style": "panel",
+      "children": [
+        {
+          "name": "title",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            14.0
+          ],
+          "size": [
+            330.0,
+            34.0
+          ],
+          "type": "text",
+          "text": "Menu",
+          "text_size": 25.0,
+          "color": "title",
+          "font": "display",
+          "align": "center",
+          "shadow": false
+        },
+        {
+          "name": "line",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            54.0
+          ],
+          "size": [
+            346.0,
+            9.0
+          ],
+          "type": "divider"
+        },
+        {
+          "name": "continue",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            72.0
+          ],
+          "size": [
+            330.0,
+            50.0
+          ],
+          "type": "button",
+          "text": "Continue",
+          "action": "continue"
+        },
+        {
+          "name": "options",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            128.0
+          ],
+          "size": [
+            330.0,
+            50.0
+          ],
+          "type": "button",
+          "text": "Options",
+          "action": "options"
+        },
+        {
+          "name": "logout",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            184.0
+          ],
+          "size": [
+            330.0,
+            50.0
+          ],
+          "type": "button",
+          "text": "Logout",
+          "action": "logout"
+        },
+        {
+          "name": "characters",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            240.0
+          ],
+          "size": [
+            330.0,
+            50.0
+          ],
+          "type": "button",
+          "text": "Character select",
+          "action": "characters"
+        },
+        {
+          "name": "quit",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            296.0
+          ],
+          "size": [
+            330.0,
+            50.0
+          ],
+          "type": "button",
+          "text": "Quit",
+          "action": "quit"
+        }
+      ]
+    }
+  ]
+}

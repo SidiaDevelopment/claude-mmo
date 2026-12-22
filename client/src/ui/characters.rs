@@ -2,10 +2,11 @@
 
 use engine::egui::{self, Button, Key, RichText, TextEdit};
 use gamedata::GameData;
+use interface::Values;
 use protocol::{CharacterSummary, WorldError, MAX_CHARACTERS_PER_ACCOUNT};
 use uuid::Uuid;
 
-use super::{theme, Action};
+use super::{theme, window, Action};
 use crate::text;
 
 /// The request the server is working on.
@@ -61,8 +62,20 @@ impl CharacterScreen {
 
     pub fn show(&mut self, ctx: &egui::Context, data: &GameData) -> Option<Action> {
         let mut action = None;
-        theme::centered_dialog(ctx, "characters", "Choose a character", |ui| {
-            let idle = self.waiting.is_none();
+        let idle = self.waiting.is_none();
+        let waiting = match self.waiting {
+            Some(Waiting::List) => "Loading...",
+            Some(Waiting::Create) => "Creating...",
+            Some(Waiting::Enter) => "Entering...",
+            None => "",
+        };
+        let values = Values::new()
+            .flag("characters.ready", idle && self.selected.is_some())
+            .text("characters.waiting", waiting);
+        let clicked = window::show(ctx, "characters", &values, |ui, part| {
+            if part.component != "list" {
+                return;
+            }
             ui.add_enabled_ui(idle, |ui| {
                 self.characters(ui, data, &mut action);
                 if self.list.len() < MAX_CHARACTERS_PER_ACCOUNT {
@@ -70,27 +83,18 @@ impl CharacterScreen {
                 }
             });
             if let Some(message) = &self.message {
+                ui.add_space(4.0);
                 theme::problem(ui, message);
             }
-            theme::divider(ui);
-            ui.horizontal(|ui| {
-                let enter = theme::main_button(ui, "Enter world", idle && self.selected.is_some());
-                if let (true, Some(id)) = (enter.clicked(), self.selected) {
-                    action = Some(Action::EnterWorld(id));
-                }
-                if ui.button("Log out").clicked() {
-                    action = Some(Action::Disconnect);
-                }
-                if let Some(waiting) = self.waiting {
-                    ui.spinner();
-                    ui.label(match waiting {
-                        Waiting::List => "Loading...",
-                        Waiting::Create => "Creating...",
-                        Waiting::Enter => "Entering...",
-                    });
-                }
-            });
         });
+        for clicked in clicked {
+            match (clicked.as_str(), self.selected) {
+                ("enter", Some(id)) => action = Some(Action::EnterWorld(id)),
+                ("enter", None) => {}
+                ("logout", _) => action = Some(Action::Disconnect),
+                (other, _) => window::unknown("characters", other),
+            }
+        }
         action
     }
 

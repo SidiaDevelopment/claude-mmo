@@ -1,16 +1,16 @@
 //! What waits for an answer: invitations to trade, to a party or to a guild.
 //! And the player's own open question.
 
-use engine::egui::{self, Align2, Button, RichText};
+use engine::egui::{self, vec2};
+use interface::{Show, Values};
 use protocol::SocialRequest;
 
-use super::{theme, Action};
+use super::{window, Action};
 use crate::game::World;
 use crate::social::Social;
 
-const WIDTH: f32 = 420.0;
-/// Below the target's frame.
-const TOP: f32 = 176.0;
+/// From the top of one card to the top of the next.
+const PITCH: f32 = 100.0;
 /// More would cover the view.
 const MAX_CARDS: usize = 3;
 
@@ -35,37 +35,42 @@ pub fn show(
     if cards.is_empty() && asked.is_none() {
         return;
     }
-    egui::Area::new(egui::Id::unique("prompts"))
-        .anchor(Align2::CENTER_TOP, [-56.0, TOP])
-        .show(ctx, |ui| {
-            if let Some(asked) = asked {
-                theme::panel().show(ui, |ui| {
-                    ui.set_width(WIDTH);
-                    let left = (asked.until - now).max(0.0).ceil();
-                    ui.label(format!("Asked {} to trade... ({left:.0} s)", asked.name));
-                    if ui.button("Never mind").clicked() {
-                        actions.push(Action::TradeCancel);
-                    }
-                });
+    let mut down = 0.0;
+    if let Some(asked) = asked {
+        let left = (asked.until - now).max(0.0).ceil();
+        let values = Values::new()
+            .text("asked.name", &asked.name)
+            .text("asked.seconds", format!("{left:.0}"));
+        for action in window::show(ctx, "asking", &values, |_, _| {}) {
+            match action.as_str() {
+                "cancel" => actions.push(Action::TradeCancel),
+                other => window::unknown("asking", other),
             }
-            for card in cards.into_iter().take(MAX_CARDS) {
-                theme::panel().show(ui, |ui| {
-                    ui.set_width(WIDTH);
-                    ui.label(RichText::new(card.text).strong());
-                    ui.horizontal(|ui| {
-                        let accept = Button::new("Accept").fill(theme::GREEN_BUTTON);
-                        if ui.add_enabled(!card.waiting, accept).clicked() {
-                            actions.push(card.yes);
-                        }
-                        if ui.button("Decline").clicked() {
-                            actions.push(card.no);
-                        }
-                        let left = format!("{:.0} s", card.seconds.max(0.0).ceil());
-                        theme::right(ui, |ui| theme::note(ui, &left));
-                    });
-                });
+        }
+        down += PITCH;
+    }
+    for (instance, card) in cards.into_iter().take(MAX_CARDS).enumerate() {
+        let values = Values::new()
+            .text("invite.text", &card.text)
+            .text(
+                "invite.seconds",
+                format!("{:.0}", card.seconds.max(0.0).ceil()),
+            )
+            .flag("invite.open", !card.waiting);
+        let how = Show {
+            shift: vec2(0.0, down),
+            instance,
+            ..Show::default()
+        };
+        for action in window::show_at(ctx, "invitation", &values, how, |_, _| {}) {
+            match action.as_str() {
+                "accept" => actions.push(card.yes.clone()),
+                "decline" => actions.push(card.no.clone()),
+                other => window::unknown("invitation", other),
             }
-        });
+        }
+        down += PITCH;
+    }
 }
 
 fn cards(world: &World, social: &Social, now: f64) -> Vec<Card> {

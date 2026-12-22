@@ -1,0 +1,131 @@
+{
+  "name": "characters",
+  "elements": [
+    {
+      "name": "window",
+      "anchor": "center",
+      "offset": [
+        0.0,
+        30.0
+      ],
+      "size": [
+        520.0,
+        550.0
+      ],
+      "type": "frame",
+      "style": "panel",
+      "children": [
+        {
+          "name": "title",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            26.0
+          ],
+          "size": [
+            460.0,
+            40.0
+          ],
+          "type": "text",
+          "text": "Choose a character",
+          "text_size": 30.0,
+          "color": "title",
+          "font": "display",
+          "align": "center",
+          "shadow": false
+        },
+        {
+          "name": "line",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            72.0
+          ],
+          "size": [
+            460.0,
+            9.0
+          ],
+          "type": "divider"
+        },
+        {
+          "name": "list",
+          "anchor": "top_left",
+          "offset": [
+            30.0,
+            96.0
+          ],
+          "size": [
+            460.0,
+            340.0
+          ],
+          "type": "component",
+          "component": "list"
+        },
+        {
+          "name": "line_2",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            450.0
+          ],
+          "size": [
+            460.0,
+            9.0
+          ],
+          "type": "divider"
+        },
+        {
+          "name": "enter",
+          "anchor": "bottom_left",
+          "offset": [
+            30.0,
+            -30.0
+          ],
+          "size": [
+            170.0,
+            44.0
+          ],
+          "type": "button",
+          "text": "Enter world",
+          "action": "enter",
+          "style": "main",
+          "enabled": "characters.ready"
+        },
+        {
+          "name": "logout",
+          "anchor": "bottom_left",
+          "offset": [
+            212.0,
+            -34.0
+          ],
+          "size": [
+            100.0,
+            36.0
+          ],
+          "type": "button",
+          "text": "Log out",
+          "action": "logout"
+        },
+        {
+          "name": "waiting",
+          "anchor": "bottom_right",
+          "offset": [
+            -30.0,
+            -30.0
+          ],
+          "size": [
+            160.0,
+            44.0
+          ],
+          "type": "text",
+          "text": "{characters.waiting}",
+          "text_size": 18.0,
+          "color": "muted",
+          "font": "body",
+          "align": "right",
+          "shadow": false
+        }
+      ]
+    }
+  ]
+}

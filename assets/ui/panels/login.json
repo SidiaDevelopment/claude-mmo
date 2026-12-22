@@ -1,0 +1,136 @@
+{
+  "name": "login",
+  "elements": [
+    {
+      "name": "window",
+      "anchor": "center",
+      "offset": [
+        0.0,
+        30.0
+      ],
+      "size": [
+        520.0,
+        384.0
+      ],
+      "type": "frame",
+      "style": "panel",
+      "children": [
+        {
+          "name": "title",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            26.0
+          ],
+          "size": [
+            460.0,
+            40.0
+          ],
+          "type": "text",
+          "text": "Log in",
+          "text_size": 30.0,
+          "color": "title",
+          "font": "display",
+          "align": "center",
+          "shadow": false
+        },
+        {
+          "name": "line",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            72.0
+          ],
+          "size": [
+            460.0,
+            9.0
+          ],
+          "type": "divider"
+        },
+        {
+          "name": "fields",
+          "anchor": "top_left",
+          "offset": [
+            30.0,
+            96.0
+          ],
+          "size": [
+            460.0,
+            200.0
+          ],
+          "type": "component",
+          "component": "fields"
+        },
+        {
+          "name": "submit",
+          "anchor": "bottom_left",
+          "offset": [
+            30.0,
+            -30.0
+          ],
+          "size": [
+            170.0,
+            44.0
+          ],
+          "visible": "login.idle",
+          "type": "button",
+          "text": "Log in",
+          "action": "submit",
+          "style": "main"
+        },
+        {
+          "name": "other",
+          "anchor": "bottom_left",
+          "offset": [
+            212.0,
+            -34.0
+          ],
+          "size": [
+            190.0,
+            36.0
+          ],
+          "visible": "login.idle",
+          "type": "button",
+          "text": "Create an account",
+          "action": "register"
+        },
+        {
+          "name": "progress",
+          "anchor": "bottom_left",
+          "offset": [
+            30.0,
+            -30.0
+          ],
+          "size": [
+            330.0,
+            44.0
+          ],
+          "visible": "login.busy",
+          "type": "text",
+          "text": "{login.progress}",
+          "text_size": 18.0,
+          "color": "text",
+          "font": "body",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "cancel",
+          "anchor": "bottom_right",
+          "offset": [
+            -30.0,
+            -34.0
+          ],
+          "size": [
+            100.0,
+            36.0
+          ],
+          "visible": "login.busy",
+          "type": "button",
+          "text": "Cancel",
+          "action": "cancel"
+        }
+      ]
+    }
+  ]
+}

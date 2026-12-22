@@ -1,0 +1,144 @@
+{
+  "name": "leaving",
+  "elements": [
+    {
+      "name": "notice",
+      "anchor": "center",
+      "offset": [
+        0.0,
+        0.0
+      ],
+      "size": [
+        448.0,
+        172.0
+      ],
+      "type": "frame",
+      "style": "panel",
+      "children": [
+        {
+          "name": "title",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            14.0
+          ],
+          "size": [
+            420.0,
+            36.0
+          ],
+          "type": "text",
+          "text": "{leaving.title}",
+          "text_size": 28.0,
+          "color": "gold",
+          "font": "display",
+          "align": "center",
+          "shadow": false
+        },
+        {
+          "name": "line",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            56.0
+          ],
+          "size": [
+            420.0,
+            9.0
+          ],
+          "type": "divider"
+        },
+        {
+          "name": "words",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            72.0
+          ],
+          "size": [
+            420.0,
+            22.0
+          ],
+          "type": "text",
+          "text": "Until then you can still be attacked.",
+          "text_size": 15.5,
+          "color": "muted",
+          "font": "body",
+          "align": "center",
+          "shadow": false
+        },
+        {
+          "name": "cancel",
+          "anchor": "bottom",
+          "offset": [
+            0.0,
+            -16.0
+          ],
+          "size": [
+            170.0,
+            44.0
+          ],
+          "type": "button",
+          "text": "Cancel (Esc)",
+          "action": "stay",
+          "style": "main"
+        }
+      ]
+    },
+    {
+      "name": "quit",
+      "anchor": "top",
+      "attach": {
+        "element": "notice",
+        "point": "bottom"
+      },
+      "offset": [
+        0.0,
+        8.0
+      ],
+      "size": [
+        448.0,
+        122.0
+      ],
+      "visible": "leaving.quitting",
+      "type": "frame",
+      "style": "panel",
+      "children": [
+        {
+          "name": "now",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            14.0
+          ],
+          "size": [
+            170.0,
+            38.0
+          ],
+          "type": "button",
+          "text": "Quit now",
+          "action": "quit"
+        },
+        {
+          "name": "words",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            64.0
+          ],
+          "size": [
+            420.0,
+            40.0
+          ],
+          "type": "text",
+          "text": "Quit now closes the game at once, but your character stays in the world for {stays.seconds} seconds.",
+          "text_size": 15.5,
+          "color": "muted",
+          "font": "body",
+          "align": "top",
+          "shadow": false,
+          "wrap": true
+        }
+      ]
+    }
+  ]
+}

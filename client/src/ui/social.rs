@@ -1,9 +1,10 @@
 //! Friends, party and guild.
 
 use engine::egui::{self, Button, RichText, ScrollArea, TextEdit, Ui};
+use interface::Values;
 use protocol::{GroupView, MemberView, SocialRequest};
 
-use super::{theme, Action, Dock};
+use super::{theme, window, Action, Dock};
 use crate::client::whisper_to;
 use crate::game::World;
 use crate::social::Social;
@@ -40,18 +41,14 @@ impl SocialWindow {
         now: f64,
         actions: &mut Vec<Action>,
     ) {
-        theme::dock(ctx, "social", |ui| {
-            theme::dock_title(ui, "Friends and groups", "Close (O)", Dock::Social, actions);
-            ui.horizontal(|ui| {
-                for (tab, name) in [
-                    (Tab::Friends, "Friends"),
-                    (Tab::Party, "Party"),
-                    (Tab::Guild, "Guild"),
-                ] {
-                    ui.selectable_value(&mut self.tab, tab, name);
-                }
-            });
-            ui.separator();
+        let values = Values::new()
+            .flag("tab.friends", self.tab == Tab::Friends)
+            .flag("tab.party", self.tab == Tab::Party)
+            .flag("tab.guild", self.tab == Tab::Guild);
+        let clicked = window::show(ctx, "social", &values, |ui, part| {
+            if part.component != "lists" {
+                return;
+            }
             if !social.known {
                 theme::note(ui, "The lists have not arrived from the server yet.");
             }
@@ -61,6 +58,15 @@ impl SocialWindow {
                 Tab::Guild => self.guild(ui, world, social, now, actions),
             }
         });
+        for action in clicked {
+            match action.as_str() {
+                "close" => actions.push(Action::Toggle(Dock::Social)),
+                "friends" => self.tab = Tab::Friends,
+                "party" => self.tab = Tab::Party,
+                "guild" => self.tab = Tab::Guild,
+                other => window::unknown("social", other),
+            }
+        }
     }
 
     fn friends(&mut self, ui: &mut Ui, world: &World, social: &Social, out: &mut Vec<Action>) {

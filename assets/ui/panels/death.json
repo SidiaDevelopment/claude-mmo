@@ -1,0 +1,88 @@
+{
+  "name": "death",
+  "elements": [
+    {
+      "name": "notice",
+      "anchor": "center",
+      "offset": [
+        0.0,
+        -110.0
+      ],
+      "size": [
+        392.0,
+        236.0
+      ],
+      "type": "frame",
+      "style": "panel",
+      "children": [
+        {
+          "name": "title",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            24.0
+          ],
+          "size": [
+            340.0,
+            52.0
+          ],
+          "type": "text",
+          "text": "You died",
+          "text_size": 44.0,
+          "color": "problem",
+          "font": "display",
+          "align": "center",
+          "shadow": false
+        },
+        {
+          "name": "line",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            88.0
+          ],
+          "size": [
+            300.0,
+            10.0
+          ],
+          "type": "divider"
+        },
+        {
+          "name": "words",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            112.0
+          ],
+          "size": [
+            340.0,
+            24.0
+          ],
+          "type": "text",
+          "text": "You keep everything you own.",
+          "text_size": 18.0,
+          "color": "text",
+          "font": "body",
+          "align": "center",
+          "shadow": false
+        },
+        {
+          "name": "respawn",
+          "anchor": "bottom",
+          "offset": [
+            0.0,
+            -26.0
+          ],
+          "size": [
+            340.0,
+            44.0
+          ],
+          "type": "button",
+          "text": "Respawn (R)",
+          "action": "respawn",
+          "style": "main"
+        }
+      ]
+    }
+  ]
+}

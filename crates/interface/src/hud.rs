@@ -1,7 +1,7 @@
 //! The screen in the world: what the game offers it by name. The client
 //! gives the real values; the editor shows the samples.
 
-use crate::draw::Source;
+use crate::catalogue::{flag, part, text, Catalogue, Component, Sample, Value};
 use crate::screen::Screen;
 
 /// Where the screen is kept, from the folder of the game.
@@ -12,51 +12,6 @@ const BUILT_IN: &str = include_str!("../../../assets/ui/hud.json");
 /// The screen as it comes with the program, for when there is no file.
 pub fn built_in() -> Screen {
     Screen::parse(BUILT_IN).expect("the screen that comes with the program is sound")
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ValueKind {
-    Text,
-    /// 0 to 1.
-    Part,
-    Flag,
-}
-
-/// Something the game knows, to show on the screen.
-#[derive(Clone, Copy, Debug)]
-pub struct Value {
-    pub key: &'static str,
-    pub kind: ValueKind,
-    /// What the editor shows for it.
-    pub sample: &'static str,
-    pub about: &'static str,
-}
-
-const fn text(key: &'static str, sample: &'static str, about: &'static str) -> Value {
-    Value {
-        key,
-        kind: ValueKind::Text,
-        sample,
-        about,
-    }
-}
-
-const fn part(key: &'static str, sample: &'static str, about: &'static str) -> Value {
-    Value {
-        key,
-        kind: ValueKind::Part,
-        sample,
-        about,
-    }
-}
-
-const fn flag(key: &'static str, sample: &'static str, about: &'static str) -> Value {
-    Value {
-        key,
-        kind: ValueKind::Flag,
-        sample,
-        about,
-    }
 }
 
 pub const VALUES: &[Value] = &[
@@ -89,15 +44,6 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("menu", "Opens the menu"),
 ];
 
-/// A part that the game draws itself.
-#[derive(Clone, Copy, Debug)]
-pub struct Component {
-    pub name: &'static str,
-    /// About what it takes, for the editor.
-    pub size: [f32; 2],
-    pub about: &'static str,
-}
-
 pub const COMPONENTS: &[Component] = &[
     Component {
         name: "party",
@@ -121,82 +67,16 @@ pub const COMPONENTS: &[Component] = &[
     },
 ];
 
-/// The samples of [`VALUES`].
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Sample;
+/// Everything the game offers this screen.
+pub const CATALOGUE: Catalogue = Catalogue {
+    values: VALUES,
+    actions: ACTIONS,
+    components: COMPONENTS,
+};
 
-fn sample(key: &str, kind: ValueKind) -> Option<&'static str> {
-    let value = VALUES.iter().find(|v| v.key == key && v.kind == kind)?;
-    Some(value.sample)
-}
-
-impl Source for Sample {
-    fn text(&self, key: &str) -> Option<String> {
-        sample(key, ValueKind::Text).map(str::to_owned)
-    }
-
-    fn part(&self, key: &str) -> Option<f32> {
-        sample(key, ValueKind::Part)?.parse().ok()
-    }
-
-    fn flag(&self, key: &str) -> Option<bool> {
-        sample(key, ValueKind::Flag)?.parse().ok()
-    }
-}
-
-/// What the screen asks for that the game does not offer.
-pub fn unknown(screen: &Screen) -> Vec<String> {
-    use crate::screen::{Element, Kind};
-    fn known(key: &str, kind: ValueKind) -> bool {
-        VALUES.iter().any(|v| v.key == key && v.kind == kind)
-    }
-    fn walk(elements: &[Element], parent: &str, unknown: &mut Vec<String>) {
-        for element in elements {
-            let reference = crate::screen::join(parent, &element.name);
-            let mut check = |key: &str, kind: ValueKind, what: &str| {
-                if !key.is_empty() && !known(key, kind) {
-                    unknown.push(format!("{reference}: the game has no {what} \"{key}\""));
-                }
-            };
-            check(&element.visible, ValueKind::Flag, "yes-or-no value");
-            match &element.kind {
-                Kind::Text { text, .. } | Kind::Badge { text, .. } => {
-                    for key in crate::draw::keys(text) {
-                        check(key, ValueKind::Text, "text");
-                    }
-                }
-                Kind::Bar { value, text, .. } => {
-                    check(value, ValueKind::Part, "part");
-                    for key in crate::draw::keys(text) {
-                        check(key, ValueKind::Text, "text");
-                    }
-                }
-                Kind::Button {
-                    text,
-                    action,
-                    selected,
-                } => {
-                    for key in crate::draw::keys(text) {
-                        check(key, ValueKind::Text, "text");
-                    }
-                    check(selected, ValueKind::Flag, "yes-or-no value");
-                    if !ACTIONS.iter().any(|(name, _)| name == action) {
-                        unknown.push(format!("{reference}: the game has no action \"{action}\""));
-                    }
-                }
-                Kind::Component { component } => {
-                    if !COMPONENTS.iter().any(|c| c.name == component) {
-                        unknown.push(format!("{reference}: the game has no part \"{component}\""));
-                    }
-                }
-                Kind::Group | Kind::Frame { .. } | Kind::Icon { .. } => {}
-            }
-            walk(&element.children, &reference, unknown);
-        }
-    }
-    let mut unknown = Vec::new();
-    walk(&screen.elements, "", &mut unknown);
-    unknown
+/// The samples of [`VALUES`], for the editor and for tests.
+pub fn sample() -> Sample {
+    Sample(&CATALOGUE)
 }
 
 #[cfg(test)]
@@ -207,7 +87,7 @@ mod tests {
     fn the_built_in_screen_is_sound() {
         let screen = built_in();
         assert_eq!(screen.problems(), Vec::<String>::new());
-        assert_eq!(unknown(&screen), Vec::<String>::new());
+        assert_eq!(CATALOGUE.unknown(&screen), Vec::<String>::new());
         // As the editor would save it.
         assert_eq!(
             screen.to_text().replace("\r\n", "\n"),

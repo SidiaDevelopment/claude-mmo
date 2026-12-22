@@ -9,12 +9,16 @@
 //! Every element has a reference, the names on the way to it: `own/health`.
 //! Code and other elements point at an element with it.
 
+pub mod catalogue;
 pub mod draw;
 pub mod file;
 pub mod hud;
+pub mod panels;
 pub mod screen;
 pub mod skin;
 
-pub use draw::{design, live, Drawn, Placed, Source};
+pub use catalogue::{Catalogue, Values};
+pub use draw::{design, live, live_in, live_with, Drawn, Placed, Show, Source};
 pub use file::ScreenFile;
-pub use screen::{Anchor, Element, Font, FrameStyle, Icon, Kind, Screen, Tint};
+pub use panels::Library;
+pub use screen::{Anchor, ButtonStyle, Element, Font, FrameStyle, Icon, Kind, Screen, Tint};

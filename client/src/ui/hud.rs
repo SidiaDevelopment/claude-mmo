@@ -16,7 +16,7 @@ use super::chat;
 use super::icons::Glyph;
 use super::menu::Page;
 use super::social::whereabouts;
-use super::{icons, leaving, theme, Action, Dock};
+use super::{icons, leaving, theme, window, Action, Dock};
 use crate::client::whisper_to;
 use crate::game::entities::{Entity, Kind};
 use crate::game::inventory::Potion;
@@ -54,6 +54,7 @@ pub fn show(
     now: f64,
     actions: &mut Vec<Action>,
 ) {
+    window::sweep(ctx);
     let screen = screen(ctx);
     let live = Live {
         world,
@@ -85,9 +86,7 @@ pub fn show(
         banner(ctx, world, now, place.rect.center() - vec2(0.0, 20.0));
     }
     // The countdown takes its place in the middle, and blocks its button.
-    if world.dead && world.leaving.is_none() {
-        death_notice(ctx, actions);
-    }
+    death_notice(ctx, world.dead && world.leaving.is_none(), actions);
     if let Some(state) = world.leaving {
         let stays = world.data.game.logout.seconds;
         leaving::show(ctx, state, stays, now, actions);
@@ -730,28 +729,21 @@ fn sweep(painter: &egui::Painter, rect: Rect, left: f32) {
     painter.add(egui::Shape::mesh(mesh));
 }
 
-fn death_notice(ctx: &egui::Context, actions: &mut Vec<Action>) {
+/// The panel `death`: there while the character is dead.
+fn death_notice(ctx: &egui::Context, dead: bool, actions: &mut Vec<Action>) {
+    if !dead {
+        return;
+    }
     let shade = Rect::from_min_max(Pos2::ZERO, ctx.content_rect().max);
     ctx.layer_painter(egui::LayerId::background()).rect_filled(
         shade,
         0.0,
         Color32::from_rgba_unmultiplied(60, 0, 0, 90),
     );
-    area("dead", Align2::CENTER_CENTER, [0.0, -110.0]).show(ctx, |ui| {
-        theme::panel()
-            .inner_margin(egui::Margin::same(26))
-            .show(ui, |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.set_width(340.0);
-                    let font = theme::display(ui.ctx(), 44.0);
-                    ui.label(RichText::new("You died").font(font).color(theme::PROBLEM));
-                    theme::divider(ui);
-                    ui.label("You keep everything you own.");
-                    ui.add_space(8.0);
-                    if theme::main_button(ui, "Respawn (R)", true).clicked() {
-                        actions.push(Action::Respawn);
-                    }
-                });
-            });
-    });
+    for action in window::show(ctx, "death", &interface::Values::new(), |_, _| {}) {
+        match action.as_str() {
+            "respawn" => actions.push(Action::Respawn),
+            other => window::unknown("death", other),
+        }
+    }
 }

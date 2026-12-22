@@ -2,7 +2,13 @@
 //! interface. `mmo-editor --help` lists the options; `README.md` describes
 //! how to use it.
 
+mod canvas;
 mod edit;
+mod editing;
+mod fields;
+mod icons;
+mod preview;
+mod tree;
 mod workspace;
 
 use std::path::{Path, PathBuf};
@@ -11,7 +17,7 @@ use std::process::ExitCode;
 use anyhow::Context as _;
 use clap::Parser;
 use engine::{App, AppConfig, Context, ScreenshotError};
-use interface::{file, hud, skin};
+use interface::{file, skin};
 
 use workspace::Workspace;
 
@@ -21,10 +27,19 @@ const FRAMES_BEFORE_PICTURE: u32 = 8;
 #[derive(Parser)]
 #[command(about = "The editor of the game")]
 struct Options {
-    /// The screen to edit [default: assets/ui/hud.json, found in the working
+    /// The folder of the screens [default: assets/ui, found in the working
     /// directory, next to the program or up to three folders above it]
-    #[arg(long, value_name = "FILE")]
-    screen: Option<PathBuf>,
+    #[arg(long, value_name = "FOLDER")]
+    folder: Option<PathBuf>,
+    /// The screen to open: hud, or the name of a panel.
+    #[arg(long, value_name = "NAME", default_value = "hud")]
+    screen: String,
+    /// Write all screens again as the editor saves them, and end.
+    #[arg(long)]
+    tidy: bool,
+    /// Start with the outlines of all elements shown.
+    #[arg(long)]
+    outlines: bool,
     /// Window size, as WIDTHxHEIGHT.
     #[arg(long, default_value = "1920x1080", value_parser = parse_size)]
     size: (u32, u32),
@@ -96,34 +111,34 @@ fn fit(ctx: &engine::egui::Context) {
 }
 
 fn run(options: Options) -> anyhow::Result<()> {
-    // Where there is no file yet, it is made at the first save, beside the
-    // other files of the game.
-    let path = match options.screen {
-        Some(path) => path,
-        None => match file::locate(hud::FILE) {
-            Some(path) => path,
-            None => {
-                let assets = file::locate("assets")
-                    .context("cannot find the assets directory; give the file with --screen")?;
-                assets.join("ui").join("hud.json")
-            }
-        },
+    let folder = match options.folder {
+        Some(folder) => folder,
+        None => {
+            let assets = file::locate("assets")
+                .context("cannot find the assets directory; give the folder with --folder")?;
+            assets.join("ui")
+        }
     };
-    let (screen, note) = if path.exists() {
-        let screen = file::load(&path).map_err(anyhow::Error::msg)?;
-        (screen, format!("Opened {}.", path.display()))
-    } else {
-        let note = format!("{} does not exist yet; saving makes it.", path.display());
-        (hud::built_in(), note)
-    };
-    let mut workspace = Workspace::new(path, screen, note);
+    let mut workspace = Workspace::new(folder);
+    if options.tidy {
+        let changed = workspace.tidy().context("cannot tidy the screens")?;
+        println!("{changed} screens written again");
+        return Ok(());
+    }
+    anyhow::ensure!(
+        workspace.open(&options.screen),
+        "there is no screen \"{}\"",
+        options.screen
+    );
     if let Some(reference) = options.select {
+        let doc = &mut workspace.editing().doc;
         anyhow::ensure!(
-            workspace.doc.screen.find(&reference).is_some(),
+            doc.screen.find(&reference).is_some(),
             "the screen has no element \"{reference}\""
         );
-        workspace.doc.selected = Some(reference);
+        doc.selected = Some(reference);
     }
+    workspace.shared.outlines = options.outlines;
     let hidden = options.picture.is_some();
     let config = AppConfig {
         title: workspace.title(),

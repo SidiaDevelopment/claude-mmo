@@ -71,6 +71,9 @@ pub enum Kind {
         align: Anchor,
         #[serde(default)]
         shadow: bool,
+        /// Long text goes on in the next line instead of out of the box.
+        #[serde(default, skip_serializing_if = "is_false")]
+        wrap: bool,
     },
     /// `value` names a part (0 to 1) of the game; `text` is written on it.
     Bar {
@@ -96,7 +99,15 @@ pub enum Kind {
         action: String,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         selected: String,
+        #[serde(default, skip_serializing_if = "ButtonStyle::is_plain")]
+        style: ButtonStyle,
+        /// Names a yes-or-no value: the button only works while it is yes.
+        /// Empty: always.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        enabled: String,
     },
+    /// A fading line with a small diamond, between two parts of a window.
+    Divider,
     /// A part that the game draws itself, at this place.
     Component {
         component: String,
@@ -113,6 +124,7 @@ impl Kind {
             Kind::Badge { .. } => "Badge",
             Kind::Icon { .. } => "Icon",
             Kind::Button { .. } => "Button",
+            Kind::Divider => "Divider",
             Kind::Component { .. } => "Component",
         }
     }
@@ -132,6 +144,50 @@ pub enum FrameStyle {
 
 impl FrameStyle {
     pub const ALL: [Self; 3] = [Self::Panel, Self::Plate, Self::Slot];
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ButtonStyle {
+    #[default]
+    Plain,
+    /// The golden button for what a window is there for.
+    Main,
+    /// Green: agrees to something.
+    Confirm,
+    /// Red: something that cannot be undone.
+    Danger,
+    /// A small square with a cross, that closes a window. Its text is not
+    /// shown.
+    Close,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+impl ButtonStyle {
+    pub const ALL: [Self; 5] = [
+        Self::Plain,
+        Self::Main,
+        Self::Confirm,
+        Self::Danger,
+        Self::Close,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Plain => "Plain",
+            Self::Main => "Main (gold)",
+            Self::Confirm => "Confirm (green)",
+            Self::Danger => "Danger (red)",
+            Self::Close => "Close (cross)",
+        }
+    }
+
+    fn is_plain(&self) -> bool {
+        *self == Self::Plain
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -548,9 +604,11 @@ impl Layout {
     /// The point an element is placed from, before its offset: on what it is
     /// in, or on the element it hangs on.
     pub fn hang_point(&self, reference: &str, element: &Element) -> Pos2 {
+        // As in the layout: only an element that is drawn earlier counts.
+        let own = self.places.get(reference).copied().unwrap_or(usize::MAX);
         let attached = element.attach.as_ref().and_then(|attach| {
-            let rect = self.rect(&attach.element)?;
-            Some((rect, attach.point))
+            let index = *self.places.get(&attach.element)?;
+            (index < own).then(|| (self.order[index].1, attach.point))
         });
         let (from, point) = attached.unwrap_or((self.parent_rect(reference), element.anchor));
         point.align().pos_in_rect(&from)
