@@ -287,8 +287,13 @@ where
     /// Windows sends no redraws to a minimized window.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         match &self.running {
-            Some(running) if Instant::now() >= running.next_frame => self.run_frame(event_loop),
-            _ => {}
+            Some(running) if Instant::now() < running.next_frame => {}
+            Some(running) if running.ctx.renderer.is_behind() => {
+                let soon = Instant::now() + Duration::from_millis(1);
+                event_loop.set_control_flow(ControlFlow::WaitUntil(soon));
+            }
+            Some(_) => self.run_frame(event_loop),
+            None => {}
         }
     }
 }

@@ -144,8 +144,7 @@ impl Context {
 
     /// The same while the window cannot be drawn to; 16 ms at the start. For
     /// measuring in a hidden window: the graphics device saves power when it has
-    /// little to do, and then takes longer for the same work. Nothing waits for
-    /// the device there, so it must be more than a frame takes.
+    /// little to do, and then takes longer for the same work.
     pub fn set_hidden_frame_interval(&mut self, interval: Duration) {
         self.hidden_interval = interval.max(SHORTEST_FRAME_INTERVAL);
     }

@@ -49,6 +49,7 @@ mod targets;
 mod texture;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use egui_wgpu::ScreenDescriptor;
@@ -80,6 +81,9 @@ use mesh_pass::MeshPass;
 use post::Post;
 use surface::WindowSurface;
 use targets::Targets;
+
+/// See [`Renderer::is_behind`].
+const MOST_UNFINISHED: u32 = 3;
 
 /// Everything the scene pass needs to draw one frame.
 pub(crate) struct Scene {
@@ -157,6 +161,8 @@ pub(crate) struct Renderer {
     /// Bytes of each texture of the UI.
     ui_textures: HashMap<egui::TextureId, u64>,
     presented: bool,
+    /// Frames that the graphics device has not finished.
+    unfinished: Arc<AtomicU32>,
     gpu: Gpu,
 }
 
@@ -190,6 +196,7 @@ impl Renderer {
             uploader,
             ui_textures: HashMap::new(),
             presented: false,
+            unfinished: Arc::default(),
             gpu,
         })
     }
@@ -372,6 +379,11 @@ impl Renderer {
 
         commands.push(encoder.finish());
         queue.submit(commands);
+        self.unfinished.fetch_add(1, Ordering::Relaxed);
+        let unfinished = self.unfinished.clone();
+        queue.on_submitted_work_done(move || {
+            unfinished.fetch_sub(1, Ordering::Relaxed);
+        });
         self.timer.submitted();
         if let Some(capture) = capture {
             self.capturer.begin(capture);
@@ -407,6 +419,17 @@ impl Renderer {
     pub fn present(&mut self) -> Result<bool, EngineError> {
         self.presented = self.surface.present(&self.gpu, &self.targets)?;
         Ok(self.presented)
+    }
+
+    /// Whether the graphics device is so far behind that a frame should wait. The
+    /// window's images see to that if frames are presented.
+    pub fn is_behind(&self) -> bool {
+        if self.presented || self.unfinished.load(Ordering::Relaxed) < MOST_UNFINISHED {
+            return false;
+        }
+        // Without this, nobody hears of finished frames.
+        let _ = self.gpu.device.poll(wgpu::PollType::Poll);
+        self.unfinished.load(Ordering::Relaxed) >= MOST_UNFINISHED
     }
 
     /// Screenshots finished since the last call. Never blocks.

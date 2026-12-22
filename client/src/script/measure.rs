@@ -6,7 +6,7 @@ use std::time::Duration;
 use engine::{Context, GpuTiming};
 
 /// Between two frames of a hidden window while it is measured: often enough that
-/// the card does not slow down to save power, and still more than a frame takes.
+/// the card does not slow down to save power.
 pub const INTERVAL: Duration = Duration::from_millis(7);
 /// The engine's own value.
 pub const USUAL_INTERVAL: Duration = Duration::from_millis(16);
