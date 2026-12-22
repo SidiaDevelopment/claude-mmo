@@ -95,8 +95,13 @@ message Attach {
   string session_id = 3;
 }
 
-// The client left (LeaveWorld or disconnect). The core saves the character,
-// unloads it and calls WorldRegistry.ReleaseCharacter. Ignored if session_id
+// The client's connection is gone. The character stays in the world for the
+// logout time (data/game.toml [logout] seconds) and can be attacked and die;
+// then the core saves it, unloads it and calls
+// WorldRegistry.ReleaseCharacter. An Attach or an eviction before that ends
+// the wait at once. A requested leave is not a Detach: it arrives as the
+// game request Logout, and the core answers with Dropped LOGGED_OUT when
+// the countdown has run out. Ignored if session_id
 // is not the attached session.
 message Detach {
   string character_id = 1;
@@ -165,4 +170,7 @@ enum DropReason {
   DROP_REASON_SHUTDOWN = 3;    // core is stopping
   // A portal transfer failed; the client gets LeftWorld { TransferFailed }.
   DROP_REASON_TRANSFER_FAILED = 4;
+  // The logout countdown ran out; the character is saved and released. The
+  // client gets LeftWorld { Requested }.
+  DROP_REASON_LOGGED_OUT = 5;
 }

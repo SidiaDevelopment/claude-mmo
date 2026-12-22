@@ -24,7 +24,7 @@ pub use messages::*;
 pub use social::*;
 
 /// Bumped on every wire change. Checked in `ClientMsg::Hello`.
-pub const PROTOCOL_VERSION: u16 = 2;
+pub const PROTOCOL_VERSION: u16 = 3;
 
 /// QUIC ALPN identifier.
 pub const ALPN: &[u8] = b"mmo-game";

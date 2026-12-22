@@ -34,6 +34,7 @@ pub struct GameConfig {
     pub world: WorldConfig,
     pub progression: ProgressionConfig,
     pub economy: EconomyConfig,
+    pub logout: LogoutConfig,
     pub party: PartyConfig,
 }
 
@@ -67,6 +68,18 @@ impl ProgressionConfig {
         let need = self.xp_to_next[usize::from(level) - 1];
         (level, rest.min(u64::from(need)) as u32, need)
     }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogoutConfig {
+    /// A requested logout takes this long, and a character whose client is
+    /// gone stays in the world this long. The core setting
+    /// `LOGOUT_SECONDS` overrides it (used by the test backend).
+    pub seconds: u8,
+    /// A character is in combat for this long after it was hit or hit
+    /// something. A logout cannot be started in combat.
+    pub combat_seconds: u8,
 }
 
 #[derive(Debug, Clone, Deserialize)]

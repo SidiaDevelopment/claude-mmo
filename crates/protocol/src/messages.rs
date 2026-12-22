@@ -46,7 +46,10 @@ pub enum ClientMsg {
     CreateCharacter { name: String },
     /// Answered with `EnteredWorld` or `WorldRequestFailed`.
     EnterWorld { character_id: Uuid },
-    /// Back to character selection. Answered with `LeftWorld`.
+    /// Ask to go back to character selection. The same as
+    /// `Game(GameRequest::Logout)`: it starts the logout countdown and is
+    /// answered with `GameEvent::Logout`. `LeftWorld { Requested }` follows
+    /// when the countdown has run out. Outside the world: `WorldRequestFailed`.
     LeaveWorld,
     /// Only valid while in the world; silently ignored otherwise.
     Game(GameRequest),
@@ -87,6 +90,12 @@ pub enum GameRequest {
         op: ShopRequest,
     },
     Trade(TradeRequest),
+    /// Start the logout countdown. Refused while in combat. Answered with
+    /// `GameEvent::Logout`. Repeating it while a countdown runs changes
+    /// nothing.
+    Logout,
+    /// Stop a running logout countdown. Ignored if none is running.
+    CancelLogout,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -389,6 +398,31 @@ pub enum GameEvent {
         result: Result<(), ShopError>,
     },
     Trade(TradeEvent),
+    Logout(LogoutEvent),
+}
+
+/// Leaving the world takes time: the character stays in the world, and can
+/// be attacked, until the countdown has run out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LogoutEvent {
+    /// The countdown runs. `LeftWorld { Requested }` follows after `seconds`
+    /// unless it is cancelled.
+    Started { seconds: u8 },
+    /// The countdown was stopped; the character stays in the world.
+    Cancelled { reason: LogoutCancel },
+    /// No countdown was started: the character is in combat for another
+    /// `seconds_left` seconds (rounded up).
+    InCombat { seconds_left: u8 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LogoutCancel {
+    /// `CancelLogout` was sent.
+    Requested,
+    /// The character was hit, or hit something.
+    Combat,
+    /// The character went through a portal.
+    MapChange,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

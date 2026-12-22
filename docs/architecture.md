@@ -644,3 +644,30 @@ In Compose: `core-1` (`CORE_MAPS=town`), `core-2` (`CORE_MAPS=meadow`),
   interrupted at each stage; a core killed at each stage of a transfer; item
   and gold totals checked against the audit views; chat or social killed
   during combat; 200 bots for ten minutes.
+
+## 20. Leaving the world (protocol 3)
+
+Nobody leaves the world at once.
+
+* **Requested logout.** `LeaveWorld` (or `GameRequest::Logout`) reaches the
+  core as the game request `Logout`. In combat (the character hit something
+  or was hit within `[logout] combat_seconds`) the answer is
+  `LogoutEvent::InCombat`. Otherwise the core answers `Started { seconds }`
+  and counts down `[logout] seconds` (10). Being hit or hitting something
+  cancels the countdown (`Cancelled { Combat }`), as do `CancelLogout` and a
+  portal. When it runs out the core saves and releases the character and
+  sends `Dropped LOGGED_OUT`; the gateway sends `LeftWorld { Requested }`.
+  The gateway never detaches a character for `LeaveWorld` itself.
+* **Lost connection** (closed client, network gone, gateway gone). The
+  gateway sends `Detach` as before. The core keeps the character in the
+  world for the full logout time, combat or not; it stands still, can be
+  attacked and can die. Then it is saved and released. Its open trade is
+  cancelled at the moment of the `Detach`.
+* **Coming back early.** A new login for the same character during that
+  time evicts it as any double login does (saved and unloaded at once) and
+  the player enters again at the same place with the same health and
+  timers, so nothing is escaped.
+* **Shutdown, eviction, transfer** are unchanged: saved at once.
+* `LOGOUT_SECONDS` on a core overrides the data file; the test backend sets
+  1 so that checks do not wait.
+
