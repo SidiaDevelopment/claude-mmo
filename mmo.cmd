@@ -1,0 +1,3 @@
+@echo off
+rem Backend control without changing the PowerShell script policy:  mmo up ^| down ^| status ^| backup ...
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\mmo.ps1" %*

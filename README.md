@@ -17,6 +17,10 @@ Choices made along the way: [docs/decisions.md](docs/decisions.md).
 scripts\mmo.ps1 up
 ```
 
+If Windows refuses to run the script ("running scripts is disabled"), use
+`mmo up` instead of `scripts\mmo.ps1 up`, from `cmd` or PowerShell in this
+folder. `mmo.cmd` runs the same script and takes the same commands.
+
 The first run creates `.env` with random secrets, creates the development
 certificate in `certs\`, builds the images (several minutes), applies the
 database schema and starts everything: PostgreSQL, login, world, two map
@@ -46,6 +50,9 @@ other ports, its own database).
 ```powershell
 scripts\mmo.ps1 play
 ```
+
+or, from `cmd` or by double click, `play.cmd`. The program itself is
+`target\release\mmo-client.exe` (run it from this folder).
 
 Start it twice for two players. On the first screen type a user name and a
 password (at least 8 characters) and press Register, then create a character.
