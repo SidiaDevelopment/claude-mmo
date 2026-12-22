@@ -48,9 +48,8 @@ async fn client_stays_connected_and_plays_on_the_other_core(pool: PgPool) {
             line.transferred("http://127.0.0.1:1", 99, "town").await;
 
             alice.check_playing(10 + round).await;
-            let inputs = alice.send_move(1 + round);
-            // `recv_move` returns the first datagram: none came from before.
-            assert_eq!(alice.recv_move().await.0.tick, 1 + round);
+            // Fails if one of the old core's updates (number 9999) comes.
+            alice.echo_move(1 + round).await;
             witness.check_playing(round).await;
             alice.check_playing(20 + round).await;
 
@@ -66,7 +65,7 @@ async fn client_stays_connected_and_plays_on_the_other_core(pool: PgPool) {
                     Event::Attach { epoch: b, session: s, .. } if b == a && s == session))),
                 "{events:?}"
             );
-            assert!(events.contains(&Event::Move(inputs.clone())));
+            assert!(events.contains(&Event::Move(move_input(1 + round))));
             let from_alice = |e: &Event| {
                 matches!(
                     e,
@@ -125,7 +124,7 @@ async fn destination_does_not_take_the_client(pool: PgPool) {
     assert_eq!(alice.recv().await, left(LeaveReason::TransferFailed));
     let elapsed = started.elapsed();
     assert!(
-        (Duration::from_millis(900)..Duration::from_secs(3)).contains(&elapsed),
+        (ATTACH_TIMEOUT * 9 / 10..ATTACH_TIMEOUT * 4).contains(&elapsed),
         "{elapsed:?}"
     );
     meadow.set_attach(Behaviour::Normal);
@@ -165,10 +164,11 @@ async fn a_core_dies_during_the_transfer(pool: PgPool) {
     // The source, while world waits for the destination.
     meadow.set_admit(Behaviour::Hang);
     let _transfer = town.start_transfer(character, "meadow", TARGET);
-    wait_until("ownership has moved", async || {
-        env.owner(character).await.0.as_deref() == Some("core-2")
+    wait_until("the destination is asked", async || {
+        meadow.was_asked_to_admit(character, 2)
     })
     .await;
+    assert_eq!(env.owner(character).await, (Some("core-2".into()), 2));
     town.kill();
     assert_eq!(alice.recv().await, left(LeaveReason::CoreUnavailable));
     meadow.set_admit(Behaviour::Normal);
@@ -243,19 +243,38 @@ async fn requests_between_the_maps(pool: PgPool) {
 /// not get there.
 #[sqlx::test(migrations = "../../migrations")]
 async fn old_inputs_do_not_reach_the_new_map(pool: PgPool) {
-    let (env, town, _meadow) = Env::with_two_maps(pool).await;
+    let (env, town, meadow) = Env::with_two_maps(pool).await;
     let (mut alice, character) = env.player_in_world("Alice").await;
-    for seq in 80..90 {
-        alice.send_move(seq);
-        alice.recv_move().await;
-    }
-    town.transfer(character, "meadow", TARGET).await;
-    alice.expect_entered(character).await;
-    alice.send_move(90);
-    alice.send_move(91);
-    alice.check_playing(1).await;
-    for seq in 1..4 {
-        alice.send_move(seq);
-        assert_eq!(alice.recv_move().await.0.tick, seq);
+    let mut maps = [(&town, "meadow"), (&meadow, "town")];
+    for attempt in 0.. {
+        assert!(attempt < 20, "the machine is too slow for this test");
+        let [(from, map), (to, _)] = maps;
+        // Until the gate of the attempt before is open again.
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        for seq in [80, 85, 90] {
+            alice.echo_move(seq).await;
+        }
+        to.clear_events();
+        from.transfer(character, map, TARGET).await;
+        let started = std::time::Instant::now();
+        alice.expect_entered(character).await;
+        for seq in [91, 92, 93] {
+            alice.send_move(seq);
+        }
+        alice.check_playing(1).await;
+        alice.send_move(94);
+        alice.check_playing(2).await;
+        maps.swap(0, 1);
+        // The gateway refuses old numbers for one second. If this took longer
+        // nothing can be said about it.
+        if started.elapsed() > Duration::from_millis(900) {
+            continue;
+        }
+        for seq in 1..4 {
+            alice.echo_move(seq).await;
+        }
+        let old = |e: &Event| matches!(e, Event::Move(m) if m.inputs[0].seq > 90);
+        assert!(!to.events().iter().any(old), "{:?}", to.events());
+        return;
     }
 }

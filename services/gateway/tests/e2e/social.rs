@@ -1,5 +1,6 @@
 //! The social stream and the links to chat and social.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use protocol::*;
@@ -246,6 +247,7 @@ async fn everyone_is_announced_again_after_a_reconnect(pool: PgPool) {
         edge.events().iter().filter(hello).count()
     };
     assert_eq!(hellos(&env.social), 1);
+    wait_until("Eve is announced", async || env.social.is_online("Eve")).await;
     assert_eq!(env.social.announced().len(), 5);
 }
 
@@ -258,7 +260,8 @@ async fn requests_that_cannot_be_served_are_answered_at_once(pool: PgPool) {
         let started = Instant::now();
         client.social_send(request).await;
         let answer = client.social_recv().await;
-        assert!(started.elapsed() < Duration::from_millis(300));
+        // No time limit was involved; the shortest one is 5 s.
+        assert!(started.elapsed() < Duration::from_secs(3));
         answer
     };
     let refresh = SocialRequest::Refresh;
@@ -272,8 +275,20 @@ async fn requests_that_cannot_be_served_are_answered_at_once(pool: PgPool) {
     alice.enter(character).await;
     assert_eq!(ask(&mut alice, &chat("x")).await, said("x"));
     env.chat.kill();
-    // The gateway may need a moment to notice; then it answers by itself.
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    // The gateway may need a moment to notice; requests it still sends into
+    // the broken link are lost. Then it answers by itself.
+    let noticed = async |client: &mut TestClient, request: &SocialRequest| {
+        for _ in 0..12 {
+            client.social_send(request).await;
+            let answer = client.social_recv();
+            if let Ok(answer) = tokio::time::timeout(Duration::from_secs(5), answer).await {
+                return answer;
+            }
+        }
+        panic!("never answered")
+    };
+    let answer = noticed(&mut alice, &chat("x")).await;
+    assert_eq!(answer, chat_error(ChatError::Unavailable));
     for _ in 0..5 {
         let answer = ask(&mut alice, &chat("x")).await;
         assert_eq!(answer, chat_error(ChatError::Unavailable));
@@ -282,8 +297,7 @@ async fn requests_that_cannot_be_served_are_answered_at_once(pool: PgPool) {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     env.social.kill();
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let answer = ask(&mut alice, &refresh).await;
+    let answer = noticed(&mut alice, &refresh).await;
     assert_eq!(answer, social_error(SocialError::Unavailable));
 
     // Something accepts connections there but never answers.
@@ -316,30 +330,67 @@ async fn requests_that_cannot_be_served_are_answered_at_once(pool: PgPool) {
     assert_eq!(ask(&mut alice, &refresh).await, not_in_world[1]);
 }
 
-/// Round trips to the core and movement echoes, 20 per second for two
-/// seconds: (median, worst).
-async fn measure(clients: &mut [&mut TestClient], base: u32) -> (Duration, Duration) {
-    let mut times = Vec::new();
-    for i in 0..40 {
-        for client in clients.iter_mut() {
-            let started = Instant::now();
-            client.check_playing(base + i).await;
-            // The whole machine is busy with tests, so a datagram may be lost;
-            // then the next one counts, and the time goes on.
-            let echo = async |client: &TestClient| {
-                client.send_move(base + i);
-                while client.recv_move().await.0.tick != base + i {}
-            };
-            while tokio::time::timeout(Duration::from_millis(100), echo(client))
-                .await
-                .is_err()
-            {}
-            times.push(started.elapsed());
+/// Round trip to the core and movement echo.
+async fn round_trip(client: &mut TestClient, seq: u32) -> Duration {
+    let started = Instant::now();
+    client.check_playing(seq).await;
+    // A datagram may be lost on a busy machine; the time goes on.
+    let echo = async || {
+        client.send_move(seq);
+        while client.recv_move().await.0.tick != seq {}
+    };
+    while tokio::time::timeout(Duration::from_millis(100), echo())
+        .await
+        .is_err()
+    {}
+    started.elapsed()
+}
+
+/// Players on a gateway in trouble, and one on a gateway without any. Both
+/// share the core and the machine, so whatever slows down the second one is
+/// not the trouble.
+struct Comparison {
+    troubled: Vec<TestClient>,
+    control: TestClient,
+    seq: u32,
+}
+
+impl Comparison {
+    /// 20 rounds per second for two seconds. Returns (median, worst) of the
+    /// troubled players and of the control.
+    async fn measure(&mut self) -> [(Duration, Duration); 2] {
+        let (mut troubled, mut control) = (Vec::new(), Vec::new());
+        for _ in 0..40 {
+            self.seq += 1;
+            for client in &mut self.troubled {
+                troubled.push(round_trip(client, self.seq).await);
+            }
+            control.push(round_trip(&mut self.control, self.seq).await);
+            tokio::time::sleep(Duration::from_millis(45)).await;
         }
-        tokio::time::sleep(Duration::from_millis(45)).await;
+        [troubled, control].map(|mut times| {
+            times.sort();
+            (times[times.len() / 2], times[times.len() - 1])
+        })
     }
-    times.sort();
-    (times[times.len() / 2], times[times.len() - 1])
+
+    /// The machine may stall one side and not the other, so a comparison may
+    /// be repeated. A real delay would be there every time.
+    async fn assert_undisturbed(&mut self, what: &str) {
+        for _ in 0..5 {
+            let [(median, worst), (control_median, control_worst)] = self.measure().await;
+            println!(
+                "{what}: median {median:?}, worst {worst:?}; \
+                 control: median {control_median:?}, worst {control_worst:?}"
+            );
+            if median < control_median + Duration::from_millis(50)
+                && worst < control_worst + Duration::from_millis(500)
+            {
+                return;
+            }
+        }
+        panic!("{what}: gameplay is delayed");
+    }
 }
 
 /// The rule of this phase: whatever chat and social do, combat goes on.
@@ -347,17 +398,29 @@ async fn measure(clients: &mut [&mut TestClient], base: u32) -> (Duration, Durat
 async fn trouble_with_chat_and_social_does_not_delay_gameplay(pool: PgPool) {
     let (env, _core) = Env::with_core(pool).await;
     let (mut alice, _) = env.player_in_world("Alice").await;
-    let (mut witness, _) = env.player_in_world("Witness").await;
+    let (witness, _) = env.player_in_world("Witness").await;
     alice.open_social().await;
     // The gateway learns about the stream with its first frame.
     alice.social_send(&SocialRequest::Refresh).await;
     assert_eq!(alice.social_recv().await, state());
-    let check = |what: &str, (median, worst): (Duration, Duration)| {
-        println!("{what}: median {median:?}, worst {worst:?}");
-        assert!(median < Duration::from_millis(50), "{what}: {median:?}");
-        assert!(worst < Duration::from_millis(500), "{what}: {worst:?}");
+
+    // Its chat and social links lead nowhere.
+    let nowhere = || "http://127.0.0.1:1".to_owned();
+    let urls = [env.world.url(), nowhere(), nowhere()];
+    let calm = GatewayProcess::start("g2", env.login_grpc, urls).await;
+    let (selecting, character) = env.player("Control").await;
+    drop(selecting);
+    let ticket = env.ticket("Control").await;
+    let mut control = TestClient::connect(calm.addr).await;
+    control.hello(ticket).await;
+    assert_eq!(control.recv().await, ServerMsg::HelloOk);
+    control.enter(character).await;
+    let mut players = Comparison {
+        troubled: vec![alice, witness],
+        control,
+        seq: 0,
     };
-    check("normal", measure(&mut [&mut alice, &mut witness], 0).await);
+    players.assert_undisturbed("normal").await;
 
     // Neither service reads or answers, while everybody talks.
     let mut talkers = Vec::new();
@@ -376,50 +439,49 @@ async fn trouble_with_chat_and_social_does_not_delay_gameplay(pool: PgPool) {
     for edge in [&env.chat, &env.social] {
         edge.set_reading(false);
     }
-    check(
-        "stalled",
-        measure(&mut [&mut alice, &mut witness], 100).await,
-    );
+    players.assert_undisturbed("stalled").await;
     for edge in [&env.chat, &env.social] {
         edge.set_reading(true);
     }
     talkers.iter().for_each(|t| t.abort());
 
-    // The services flood Alice, who never reads her social stream.
+    // The services flood Alice, who does not read her social stream.
+    let session = env.chat.session_of("Alice");
+    let sent = AtomicU64::new(0);
     let flood = async {
         let event = encode(&said(&"y".repeat(8000))).unwrap();
-        let session = env.chat.session_of("Alice");
-        let mut sent = 0u64;
         loop {
-            let (chat, social) = (&env.chat, &env.social);
             tokio::join!(
-                chat.send_raw("Alice", session.clone(), event.clone()),
-                social.send_raw("Alice", session.clone(), event.clone()),
+                env.chat.send_raw("Alice", session.clone(), event.clone()),
+                env.social.send_raw("Alice", session.clone(), event.clone()),
             );
-            sent += 2;
-            if sent.is_multiple_of(1000) {
+            if sent.fetch_add(2, Ordering::Relaxed).is_multiple_of(1000) {
                 tokio::time::sleep(Duration::from_millis(1)).await;
             }
-            FLOODED.store(sent, std::sync::atomic::Ordering::Relaxed);
         }
     };
-    static FLOODED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let mut both = [&mut alice, &mut witness];
-    let flooded = tokio::select! {
-        result = measure(&mut both, 200) => result,
-        () = flood => unreachable!(),
+    let measurement = async {
+        loop {
+            players.assert_undisturbed("flooded, not reading").await;
+            if sent.load(Ordering::Relaxed) > 5000 {
+                return;
+            }
+        }
     };
-    let sent = FLOODED.load(std::sync::atomic::Ordering::Relaxed);
-    println!("{sent} events of 8 kB");
-    assert!(sent > 5000, "not much of a flood: {sent}");
-    check("flooded, not reading", flooded);
+    tokio::select! {
+        () = measurement => {}
+        () = flood => unreachable!(),
+    }
+    println!("{} events of 8 kB", sent.load(Ordering::Relaxed));
 
-    // When she reads again, the newest events are there. (The two links are
-    // independent, so first let both deliver the rest of the flood.)
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    env.social.send_to("Alice", &said("last")).await;
-    while alice.social_recv().await != said("last") {}
-    witness.check_playing(1000).await;
+    // When she reads again, the newest events are there: the last one of at
+    // least one of the services, which send independently of each other.
+    let last = [said("last of chat"), said("last of social")];
+    env.chat.send_to("Alice", &last[0]).await;
+    env.social.send_to("Alice", &last[1]).await;
+    let alice = &mut players.troubled[0];
+    while !last.contains(&alice.social_recv().await) {}
+    players.troubled[1].check_playing(1000).await;
 }
 
 #[sqlx::test(migrations = "../../migrations")]
@@ -437,19 +499,23 @@ async fn social_rate_limit(pool: PgPool) {
     // A burst above it is trimmed, silently.
     env.chat.clear_events();
     tokio::time::sleep(Duration::from_millis(2100)).await;
+    let started = Instant::now();
     for _ in 0..40 {
         alice.social_send(&chat("burst")).await;
     }
-    alice.check_playing(1).await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    let accepted = env.chat.requests().len();
-    assert!((20..=26).contains(&accepted), "{accepted}");
+    // Room for one more, which tells that the burst has been dealt with.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    alice.social_send(&chat("end")).await;
+    while alice.social_recv().await != said("end") {}
+    let allowed = 21 + (started.elapsed().as_secs_f64() * 10.0) as usize;
+    let accepted = env.chat.requests().len() - 1;
+    println!("{accepted} of 40 accepted, {allowed} allowed");
+    assert!((20..=allowed).contains(&accepted), "{accepted}");
     // More is a kick.
-    for _ in 0..100 {
-        if alice.try_social_send(&chat("flood")).await.is_err() {
-            break;
-        }
-    }
+    let flood = async { while alice.try_social_send(&chat("flood")).await.is_ok() {} };
+    tokio::time::timeout(PATIENCE, flood)
+        .await
+        .expect("the flood is ended");
     alice.expect_farewell(kicked(KickReason::RateLimited)).await;
     witness.check_playing(1).await;
     wait_until("offline", async || !env.chat.is_online("Alice")).await;

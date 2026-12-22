@@ -1,6 +1,8 @@
 //! Tests of the world service over real sockets and a real database, with a
 //! fake core.
 
+#[path = "../support/database_trouble.rs"]
+mod database_trouble;
 #[allow(dead_code)]
 #[path = "../support/fake_core.rs"]
 mod fake_core;
@@ -13,9 +15,9 @@ mod transfer;
 
 use std::time::Duration;
 
-use env::{connect, owned_by, Env};
+use env::{connect, open_and_enter, owned_by, wait_until, Env};
 use fake_core::{Behaviour, Event};
-use isolated::SECRET;
+use isolated::{environment_permit, HEARTBEAT_TIMEOUT, PATIENCE, SECRET};
 use rpc::world::world_registry_client::WorldRegistryClient;
 use rpc::world::world_sessions_client::WorldSessionsClient;
 use rpc::world::*;
@@ -25,7 +27,7 @@ use tonic::{Code, Status};
 use uuid::Uuid;
 
 async fn next_kick(events: &mut tonic::Streaming<GatewayEvent>) -> Uuid {
-    let event = tokio::time::timeout(Duration::from_secs(5), events.message())
+    let event = tokio::time::timeout(PATIENCE, events.message())
         .await
         .expect("a kick in time");
     let Some(gateway_event::Event::Kick(kick)) = event.unwrap().unwrap().event else {
@@ -275,16 +277,15 @@ async fn eviction_problems(pool: PgPool) {
     let (account, session, character) = env.player("Alice").await;
     env.enter(account, session, character).await.unwrap();
 
-    // Alive but cannot save: the character stays where it is.
-    core.set_evict(Behaviour::Refuse);
-    assert_eq!(
-        env.enter(account, session, character)
-            .await
-            .unwrap_err()
-            .code(),
-        Code::Unavailable
-    );
-    assert_eq!(env.owner(character).await, owned_by("core-1", 1));
+    // Alive but cannot save, at all or not yet: the character stays where it
+    // is, or what the core still has to save would be lost.
+    for behaviour in [Behaviour::Refuse, Behaviour::Unsaved] {
+        core.set_evict(behaviour);
+        let error = env.enter(account, session, character).await.unwrap_err();
+        assert_eq!(error.code(), Code::Unavailable);
+        assert_eq!(env.owner(character).await, owned_by("core-1", 1));
+        assert!(core.is_loaded(character));
+    }
 
     // Does not answer: treated as unreachable, ownership moves on.
     core.set_evict(Behaviour::Hang);
@@ -359,8 +360,8 @@ async fn silent_core_is_down_until_it_registers_again(pool: PgPool) {
     let core = env.core("core-1", &["town"]).await;
     let (account, session, character) = env.player("Alice").await;
     env.enter(account, session, character).await.unwrap();
-    core.set_heartbeats(false);
-    tokio::time::sleep(Duration::from_millis(1300)).await;
+    core.stop_heartbeats().await;
+    tokio::time::sleep(HEARTBEAT_TIMEOUT).await;
     assert_eq!(
         env.enter(account, session, character)
             .await
@@ -374,15 +375,12 @@ async fn silent_core_is_down_until_it_registers_again(pool: PgPool) {
         "nothing was evicted, so nothing changes"
     );
 
-    core.set_heartbeats(true);
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    while env.owner(character).await != (None, 2) {
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "ownership is cleared when the core registers again"
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    core.resume_heartbeats();
+    wait_until(
+        "the core registers again and loses its characters",
+        async || env.owner(character).await == (None, 2),
+    )
+    .await;
 }
 
 #[sqlx::test(migrations = "../../migrations")]
@@ -393,7 +391,8 @@ async fn character_moves_to_another_core_when_its_core_is_gone(pool: PgPool) {
     env.enter(account, session, character).await.unwrap();
     first.kill();
     let _second = env.core("core-2", &["town"]).await;
-    tokio::time::sleep(Duration::from_millis(1200)).await;
+    // World hears nothing from a process that is gone.
+    tokio::time::sleep(HEARTBEAT_TIMEOUT + Duration::from_secs(1)).await;
     let reply = env.enter(account, session, character).await.unwrap();
     assert_eq!((reply.core_id.as_str(), reply.owner_epoch), ("core-2", 2));
 }
@@ -507,18 +506,18 @@ async fn simultaneous_sessions_and_entries_stay_consistent(pool: PgPool) {
 async fn cancelled_enter_world_still_completes(pool: PgPool) {
     let env = Env::new(pool).await;
     let core = env.core("core-1", &["town"]).await;
-    let (account, session, character) = env.player("Alice").await;
+    let (account, _, character) = env.player("Alice").await;
     core.set_admit(Behaviour::Hang);
-    let hung_up = tokio::time::timeout(
-        Duration::from_millis(500),
-        env.enter(account, session, character),
-    )
-    .await;
-    assert!(hung_up.is_err());
+    let call = tokio::spawn(open_and_enter(env.client.clone(), account, character));
+    wait_until("the core is asked", async || !core.events().is_empty()).await;
     assert_eq!(env.owner(character).await, owned_by("core-1", 1));
+    call.abort();
+    assert!(call.await.unwrap_err().is_cancelled());
     // World notices the admit timeout and releases although nobody waits.
-    tokio::time::sleep(Duration::from_millis(2200)).await;
-    assert_eq!(env.owner(character).await, (None, 2));
+    wait_until("the character is released", async || {
+        env.owner(character).await == (None, 2)
+    })
+    .await;
 }
 
 #[sqlx::test(migrations = "../../migrations")]
@@ -549,7 +548,7 @@ async fn restarted_world_is_rebuilt_without_touching_players(pool: PgPool) {
     env.client.clone().sync_sessions(sync).await.unwrap();
 
     // The core registers again with the same boot_id and keeps its players.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let deadline = tokio::time::Instant::now() + PATIENCE;
     loop {
         assert_eq!(env.owner(character).await, owned_by("core-1", 1));
         assert!(core.is_loaded(character));
@@ -561,6 +560,58 @@ async fn restarted_world_is_rebuilt_without_touching_players(pool: PgPool) {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert_eq!(core.violations(), Vec::<String>::new());
+}
+
+/// World has just restarted, and the core with the player on it has not
+/// registered again. It is not dead: giving its characters to another core
+/// would lose what it has not saved.
+#[sqlx::test(migrations = "../../migrations")]
+async fn restarted_world_waits_for_the_core_of_a_character(pool: PgPool) {
+    let mut env = Env::new(pool).await;
+    let first = env.core("core-1", &["town"]).await;
+    let (account, session, character) = env.player("Alice").await;
+    env.enter(account, session, character).await.unwrap();
+    // Another core could take over the map at once.
+    let second = env.core("core-2", &["town"]).await;
+    let (bob, _, bobs) = env.player("Bob").await;
+    first.stop_heartbeats().await;
+    // Long enough that the first core cannot be taken for dead meanwhile.
+    env.world.set_heartbeat_timeout(PATIENCE * 2);
+    env.world.restart().await;
+    env.client = connect(&env.world.url());
+    // Bob can enter: the second core is there, only the first is missing.
+    assert_eq!(env.enter_eventually(bob, bobs).await.core_id, "core-2");
+    let entering = open_and_enter(env.client.clone(), account, character).await;
+    assert_eq!(entering.unwrap_err().code(), Code::Unavailable);
+    assert_eq!(env.owner(character).await, owned_by("core-1", 1));
+
+    first.resume_heartbeats();
+    // The login evicts and releases, then the character is assigned. If the
+    // core comes back between the two, entering does both in one step.
+    let reply = env.enter_eventually(account, character).await;
+    let epoch = reply.owner_epoch;
+    assert!((2..=3).contains(&epoch), "{epoch}");
+    let evicted = Event::Evict {
+        character,
+        was_loaded: true,
+    };
+    assert!(first.events().contains(&evicted), "{:?}", first.events());
+    assert_eq!(first.violations(), Vec::<String>::new());
+
+    // One that stays away is dead after the usual time.
+    let (owner, other) = match reply.core_id.as_str() {
+        "core-1" => (&first, "core-2"),
+        _ => (&second, "core-1"),
+    };
+    owner.stop_heartbeats().await;
+    env.world.set_heartbeat_timeout(HEARTBEAT_TIMEOUT);
+    env.world.restart().await;
+    env.client = connect(&env.world.url());
+    let reply = env.enter_eventually(account, character).await;
+    assert_eq!(
+        (reply.core_id.as_str(), reply.owner_epoch),
+        (other, epoch + 1)
+    );
 }
 
 #[sqlx::test(migrations = "../../migrations")]
@@ -639,12 +690,14 @@ async fn every_internal_call_needs_the_secret(pool: PgPool) {
 
 #[sqlx::test(migrations = "../../migrations")]
 async fn shutdown_finishes_with_a_gateway_connected(pool: PgPool) {
+    let _permit = environment_permit().await;
     let config = world_service::Config {
         grpc_addr: ([127, 0, 0, 1], 0).into(),
         data_dir: concat!(env!("CARGO_MANIFEST_DIR"), "/../../data").into(),
         internal_secret: SECRET.into(),
         heartbeat_timeout: Duration::from_secs(6),
         core_call_timeout: Duration::from_secs(5),
+        evict_timeout: Duration::from_secs(12),
     };
     let world = world_service::World::bind(config, pool).await.unwrap();
     let mut client = connect(&format!("http://{}", world.grpc_addr().unwrap()));
@@ -661,8 +714,9 @@ async fn shutdown_finishes_with_a_gateway_connected(pool: PgPool) {
     let started = std::time::Instant::now();
     stop.send(()).unwrap();
     task.await.unwrap().unwrap();
+    // After 8 s world would have given up waiting for the open stream.
     assert!(
-        started.elapsed() < Duration::from_secs(5),
+        started.elapsed() < Duration::from_secs(8),
         "{:?}",
         started.elapsed()
     );

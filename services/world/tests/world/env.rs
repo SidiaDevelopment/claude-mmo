@@ -7,13 +7,14 @@ use rpc::world::world_sessions_client::WorldSessionsClient;
 use rpc::world::*;
 use sqlx::PgPool;
 use svc_common::AttachSecret;
+use tokio::sync::SemaphorePermit;
 use tonic::service::interceptor::InterceptedService;
 use tonic::transport::Channel;
 use tonic::{Code, Status};
 use uuid::Uuid;
 
 use crate::fake_core::{FakeCore, Options};
-use crate::isolated::{WorldProcess, SECRET};
+use crate::isolated::{environment_permit, WorldProcess, PATIENCE, SECRET};
 
 pub type Registry = WorldRegistryClient<InterceptedService<Channel, AttachSecret>>;
 
@@ -32,16 +33,19 @@ pub struct Env {
     pub pool: PgPool,
     pub world: WorldProcess,
     pub client: Client,
+    _permit: SemaphorePermit<'static>,
 }
 
 impl Env {
     pub async fn new(pool: PgPool) -> Self {
+        let _permit = environment_permit().await;
         let world = WorldProcess::start(&pool.connect_options()).await;
         let client = connect(&world.url());
         Self {
             pool,
             world,
             client,
+            _permit,
         }
     }
 
@@ -150,7 +154,7 @@ impl Env {
 
     /// Tries with new sessions until the backend has recovered.
     pub async fn enter_eventually(&self, account: Uuid, character: Uuid) -> EnterWorldReply {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        let deadline = tokio::time::Instant::now() + PATIENCE;
         loop {
             match open_and_enter(self.client.clone(), account, character).await {
                 Ok(reply) => return reply,
@@ -193,6 +197,17 @@ pub fn connect(url: &str) -> Client {
         svc_common::lazy_channel(url).unwrap(),
         AttachSecret::new(SECRET).unwrap(),
     )
+}
+
+pub async fn wait_until(what: &str, mut condition: impl AsyncFnMut() -> bool) {
+    let deadline = tokio::time::Instant::now() + PATIENCE;
+    while !condition().await {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting until {what}"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 pub fn owned_by(core: &str, epoch: i64) -> (Option<String>, i64) {

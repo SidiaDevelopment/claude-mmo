@@ -7,8 +7,9 @@ use sqlx::PgPool;
 use tonic::Code;
 use uuid::Uuid;
 
-use crate::env::{open_and_enter, owned_by, Env, Row};
+use crate::env::{open_and_enter, owned_by, wait_until, Env, Row};
 use crate::fake_core::{Behaviour, Event, FakeCore, Outcome};
+use crate::isolated::{HEARTBEAT_TIMEOUT, PATIENCE};
 
 const TARGET: (f32, f32) = (5.0, -6.5);
 
@@ -58,11 +59,10 @@ impl Scene {
     }
 
     async fn wait_for_owner(&self, core: &str) {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        while self.row().await.owner.as_deref() != Some(core) {
-            assert!(tokio::time::Instant::now() < deadline, "never owned");
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        wait_until("ownership has moved", async || {
+            self.row().await.owner.as_deref() == Some(core)
+        })
+        .await;
     }
 
     /// Whatever happened: the player can enter, on exactly one core, on the
@@ -258,8 +258,8 @@ async fn refusals_change_nothing(pool: PgPool) {
     }
 
     // The core for the map is there, but silent for too long.
-    s.meadow.set_heartbeats(false);
-    tokio::time::sleep(Duration::from_millis(1200)).await;
+    s.meadow.stop_heartbeats().await;
+    tokio::time::sleep(HEARTBEAT_TIMEOUT).await;
     let reply = registry
         .transfer_character(good)
         .await
@@ -273,8 +273,8 @@ async fn refusals_change_nothing(pool: PgPool) {
     let outcome = s.town.transfer(s.character, "meadow", TARGET).await;
     assert_eq!(outcome, Outcome::Stayed);
     assert!(s.town.is_loaded(s.character));
-    s.meadow.set_heartbeats(true);
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    s.meadow.resume_heartbeats();
+    let deadline = tokio::time::Instant::now() + PATIENCE;
     while !matches!(
         s.town.transfer(s.character, "meadow", TARGET).await,
         Outcome::Moved(_)
@@ -324,7 +324,7 @@ async fn destination_fails_after_the_transaction(pool: PgPool) {
 async fn destination_restarts_during_the_admit(pool: PgPool) {
     let s = Scene::new(pool).await;
     s.meadow.set_admit(Behaviour::Hang);
-    s.meadow.set_heartbeats(false);
+    s.meadow.stop_heartbeats().await;
     let transfer = s.town.start_transfer(s.character, "meadow", TARGET);
     s.wait_for_owner("core-2").await;
     let restarted = RegisterCoreRequest {
@@ -378,7 +378,7 @@ async fn world_dies_before_the_transaction(pool: PgPool) {
         ..s.request()
     };
     let call = tokio::spawn(async move { registry.transfer_character(request).await });
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let deadline = tokio::time::Instant::now() + PATIENCE;
     loop {
         let waiting: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM pg_stat_activity \
@@ -397,7 +397,17 @@ async fn world_dies_before_the_transaction(pool: PgPool) {
     assert!(call.await.unwrap().is_err());
     lock.rollback().await.unwrap();
     s.env.world.restart().await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    wait_until("PostgreSQL is done with the orphaned update", async || {
+        let busy: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() \
+             AND pid <> pg_backend_pid() AND state = 'active'",
+        )
+        .fetch_one(&s.env.pool)
+        .await
+        .unwrap();
+        busy == 0
+    })
+    .await;
     let row = s.row().await;
     let moved = row == at_target(epoch + 1);
     let stayed = (row.owner.as_deref(), row.epoch) == (Some("core-1"), epoch) && row.map == "town";
@@ -413,8 +423,11 @@ async fn world_dies_after_the_transaction(pool: PgPool) {
         let epoch = s.row().await.epoch;
         s.meadow.set_admit(behaviour);
         let transfer = s.town.start_transfer(s.character, "meadow", TARGET);
-        s.wait_for_owner("core-2").await;
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+        wait_until("the destination is asked", async || {
+            s.meadow.was_asked_to_admit(s.character, epoch + 1)
+        })
+        .await;
+        let deadline = tokio::time::Instant::now() + PATIENCE;
         while s.meadow.is_loaded(s.character) != loaded {
             assert!(tokio::time::Instant::now() < deadline);
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -428,7 +441,7 @@ async fn world_dies_after_the_transaction(pool: PgPool) {
         s.assert_enters("meadow").await;
 
         // Back to town for the next round.
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        let deadline = tokio::time::Instant::now() + PATIENCE;
         while !matches!(
             s.meadow.transfer(s.character, "town", (0.0, 0.0)).await,
             Outcome::Moved(_)
@@ -444,13 +457,16 @@ async fn world_dies_after_the_transaction(pool: PgPool) {
 async fn cancelled_call_still_completes(pool: PgPool) {
     let s = Scene::new(pool).await;
     s.meadow.set_admit(Behaviour::Hang);
-    let mut registry = s.env.registry();
-    let call = registry.transfer_character(s.request());
-    assert!(tokio::time::timeout(Duration::from_millis(500), call)
-        .await
-        .is_err());
+    let (mut registry, request) = (s.env.registry(), s.request());
+    let call = tokio::spawn(async move { registry.transfer_character(request).await });
+    s.wait_for_owner("core-2").await;
     assert_eq!(s.row().await, at_target(2));
-    tokio::time::sleep(Duration::from_millis(2200)).await;
+    call.abort();
+    assert!(call.await.unwrap_err().is_cancelled());
+    wait_until("the transfer is undone", async || {
+        s.row().await.owner.is_none()
+    })
+    .await;
     let row = s.row().await;
     assert_eq!((row.owner, row.epoch, row.map.as_str()), (None, 3, "town"));
     assert_eq!(row.at, (1.5, -30.0), "the position from the request");
@@ -463,13 +479,16 @@ async fn no_deadlock_with_an_eviction(pool: PgPool) {
     let s = Scene::new(pool).await;
     s.town.set_evict(Behaviour::Hang);
     let login = tokio::spawn(open_and_enter(s.env.client.clone(), s.account, s.character));
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    wait_until("world waits for the core", async || {
+        s.town.evict_calls() > 0
+    })
+    .await;
     let started = std::time::Instant::now();
     let outcome = s.town.transfer(s.character, "meadow", TARGET).await;
     assert_eq!(outcome, Outcome::Stayed);
-    // Calls to cores are limited to 2 s in this test.
+    // World waits 12 s for the eviction and only 0.5 s in the transfer.
     assert!(
-        started.elapsed() < Duration::from_millis(1500),
+        started.elapsed() < Duration::from_secs(8),
         "{:?}",
         started.elapsed()
     );

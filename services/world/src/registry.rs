@@ -28,7 +28,18 @@ struct Entry {
     must_clear: bool,
 }
 
+/// What this process knows about a core.
+pub enum Presence {
+    Live(Box<Core>),
+    /// Silent for too long, or being registered again.
+    Down,
+    /// Not heard of since world started, which was only a moment ago. It may
+    /// be running, with players, and about to register.
+    Unknown,
+}
+
 pub struct Registry {
+    started: Instant,
     heartbeat_timeout: Duration,
     secret: AttachSecret,
     cores: Mutex<HashMap<String, Entry>>,
@@ -39,6 +50,7 @@ pub struct Registry {
 impl Registry {
     pub fn new(heartbeat_timeout: Duration, secret: AttachSecret) -> Self {
         Self {
+            started: Instant::now(),
             heartbeat_timeout,
             secret,
             cores: Mutex::new(HashMap::new()),
@@ -106,11 +118,14 @@ impl Registry {
         }
     }
 
-    pub fn live_core(&self, core_id: &str) -> Option<Core> {
-        self.cores()
-            .get(core_id)
-            .filter(|e| self.is_alive(e))
-            .map(|e| e.core.clone())
+    pub fn presence(&self, core_id: &str) -> Presence {
+        match self.cores().get(core_id) {
+            Some(entry) if self.is_alive(entry) => Presence::Live(Box::new(entry.core.clone())),
+            // Every core sends something within this time, so afterwards an
+            // unheard-of core is as dead as a silent one.
+            None if self.started.elapsed() < self.heartbeat_timeout => Presence::Unknown,
+            _ => Presence::Down,
+        }
     }
 
     /// The live core hosting a map. If several do, always the same one.

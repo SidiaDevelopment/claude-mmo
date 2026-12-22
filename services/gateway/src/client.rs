@@ -46,7 +46,7 @@ pub mod close_code {
 
 const QUIC_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a last message (kick, rejection) may take to reach the client.
-const FAREWELL_TIMEOUT: Duration = Duration::from_secs(1);
+const FAREWELL_TIMEOUT: Duration = Duration::from_secs(3);
 /// Longer strings cannot be tickets; login need not be bothered.
 const MAX_TICKET_LEN: usize = 128;
 

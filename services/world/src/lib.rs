@@ -43,6 +43,7 @@ struct Shared {
     /// Keys of all maps in the game data.
     maps: HashSet<String>,
     core_call_timeout: Duration,
+    evict_timeout: Duration,
 }
 
 /// A pool that connects on first use, so the service starts (and answers
@@ -80,6 +81,7 @@ impl World {
             new_character,
             maps: data.maps.into_keys().collect(),
             core_call_timeout: config.core_call_timeout,
+            evict_timeout: config.evict_timeout,
         });
         Ok(Self {
             shared,

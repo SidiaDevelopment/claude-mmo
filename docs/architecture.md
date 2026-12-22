@@ -121,6 +121,11 @@ transfer, release). It is the fencing token for everything a core writes.
    later writes will be rejected by the epoch check.
 3. Pick the live core that hosts `characters.map_key`. None → `UNAVAILABLE`,
    and ownership is cleared (epoch + 1) if step 2 evicted.
+   World waits 12 s for an eviction (longer than the core's 10 s save
+   limit). Only a connection error or a timeout counts as "core unreachable";
+   an error answered by the core keeps the ownership and the player gets
+   `UNAVAILABLE`. For 6 s after its own start, world treats a core it has not
+   heard from as unknown, not down, and answers `UNAVAILABLE`.
 4. In one transaction: `UPDATE characters SET owner_core = $core,
    owner_epoch = owner_epoch + 1 WHERE id = $id AND owner_epoch = $seen
    RETURNING owner_epoch`. Zero rows → someone else changed it → `ABORTED`.

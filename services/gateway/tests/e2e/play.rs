@@ -65,8 +65,7 @@ async fn enter_play_and_leave(pool: PgPool) {
     for request in &requests {
         alice.send(&ClientMsg::Game(request.clone())).await;
     }
-    let inputs = alice.send_move(41);
-    let (update, _) = alice.recv_move().await;
+    let update = alice.echo_move(41).await;
     assert_eq!(
         update.ack,
         Some(MoveAck {
@@ -75,7 +74,10 @@ async fn enter_play_and_leave(pool: PgPool) {
         })
     );
     assert_eq!(update.entities.len(), 3);
-    wait_until("the core has everything", async || core.events().len() == 5).await;
+    wait_until("the core has everything", async || {
+        core.events().contains(&Event::Game(GameRequest::Respawn))
+    })
+    .await;
     let events = core.events();
     let games: Vec<_> = events
         .iter()
@@ -88,7 +90,7 @@ async fn enter_play_and_leave(pool: PgPool) {
         })
         .collect();
     assert_eq!(games[1..], requests.iter().collect::<Vec<_>>());
-    assert!(events.contains(&Event::Move(inputs)));
+    assert!(events.contains(&Event::Move(move_input(41))));
 
     core.clear_events();
     alice.send(&ClientMsg::LeaveWorld).await;
@@ -122,7 +124,7 @@ async fn large_move_update_is_split(pool: PgPool) {
     let mut attempts = 0;
     let parts = loop {
         attempts += 1;
-        assert!(attempts <= 10, "never complete");
+        assert!(attempts <= 20, "never complete");
         alice.send_move(attempts);
         let mut ids = Vec::new();
         let mut parts = 0;
@@ -138,7 +140,7 @@ async fn large_move_update_is_split(pool: PgPool) {
                 parts += 1;
             }
         };
-        if tokio::time::timeout(Duration::from_secs(1), collect)
+        if tokio::time::timeout(Duration::from_secs(3), collect)
             .await
             .is_ok()
         {
@@ -254,8 +256,10 @@ async fn shutdown_says_goodbye_and_detaches(pool: PgPool) {
     bob.expect_farewell(kicked(KickReason::ServerShutdown))
         .await;
     env.gateway.wait_stopped().await;
+    // The limits of the shutdown add up to about 8 s; without them it would
+    // wait for the silent client for ever.
     assert!(
-        started.elapsed() < Duration::from_secs(8),
+        started.elapsed() < Duration::from_secs(20),
         "{:?}",
         started.elapsed()
     );

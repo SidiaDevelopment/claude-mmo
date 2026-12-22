@@ -7,15 +7,18 @@ use std::time::Duration;
 use protocol::*;
 use quinn::crypto::rustls::QuicClientConfig;
 use sqlx::PgPool;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, SemaphorePermit};
 use uuid::Uuid;
 
 use crate::fake_core::{FakeCore, Options};
 use crate::fake_edge::FakeEdge;
 use crate::https::{client_tls, post, repo_file};
-use crate::isolated::{small_pool, Isolated, WorldProcess, SECRET};
+pub use crate::isolated::PATIENCE;
+use crate::isolated::{environment_permit, small_pool, Isolated, WorldProcess, SECRET};
 
-pub const PATIENCE: Duration = Duration::from_secs(15);
+/// The real limits; see `HEARTBEAT_TIMEOUT`.
+pub const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
+pub const ATTACH_TIMEOUT: Duration = Duration::from_secs(10);
 const PASSWORD: &str = "password1";
 
 pub struct Env {
@@ -27,6 +30,7 @@ pub struct Env {
     pub chat: FakeEdge,
     pub social: FakeEdge,
     pub gateway: GatewayProcess,
+    _permit: SemaphorePermit<'static>,
 }
 
 pub struct GatewayProcess {
@@ -52,8 +56,8 @@ impl GatewayProcess {
             tls_cert_path: repo_file("certs/server.pem"),
             tls_key_path: repo_file("certs/server.key"),
             internal_secret: SECRET.into(),
-            hello_timeout: Duration::from_secs(1),
-            attach_timeout: Duration::from_secs(1),
+            hello_timeout: HELLO_TIMEOUT,
+            attach_timeout: ATTACH_TIMEOUT,
             max_connections: 1000,
         };
         let host = Isolated::new();
@@ -95,6 +99,7 @@ impl GatewayProcess {
 
 impl Env {
     pub async fn new(pool: PgPool) -> Self {
+        let _permit = environment_permit().await;
         let any = SocketAddr::from(([127, 0, 0, 1], 0));
         let config = login_service::Config {
             https_addr: any,
@@ -103,7 +108,7 @@ impl Env {
             tls_key_path: repo_file("certs/server.key"),
             public_gateway_addr: "localhost:4433".into(),
             internal_secret: SECRET.into(),
-            ticket_lifetime: Duration::from_secs(30),
+            ticket_lifetime: Duration::from_secs(120),
             ticket_cleanup_interval: Duration::from_secs(30),
             requests_per_ip_per_minute: 10_000,
             registrations_per_username_per_minute: 10_000,
@@ -135,6 +140,7 @@ impl Env {
             chat,
             social,
             gateway,
+            _permit,
         }
     }
 
@@ -182,8 +188,11 @@ impl Env {
 
     /// Logs an existing account in, up to `HelloOk`.
     pub async fn log_in(&self, name: &str) -> TestClient {
+        // The ticket first: the time for the hello starts with the connection,
+        // and a login takes long on a busy machine.
+        let ticket = self.ticket(name).await;
         let mut client = TestClient::connect(self.gateway.addr).await;
-        client.hello(self.ticket(name).await).await;
+        client.hello(ticket).await;
         assert_eq!(client.recv().await, ServerMsg::HelloOk);
         client
     }
@@ -195,10 +204,26 @@ impl Env {
         client
             .send(&ClientMsg::CreateCharacter { name: name.into() })
             .await;
-        let ServerMsg::CharacterCreated { character } = client.recv().await else {
-            panic!("not created")
-        };
-        (client, character.id)
+        match client.recv().await {
+            ServerMsg::CharacterCreated { character } => (client, character.id),
+            // When PostgreSQL stalls for more than 5 s the gateway stops
+            // waiting, but world still creates the character. This is only
+            // preparation; `characters` tests the answers.
+            answer if answer == unavailable() => {
+                let mut created = None;
+                wait_until("the character is created after all", async || {
+                    created = sqlx::query_scalar("SELECT id FROM characters WHERE name = $1")
+                        .bind(name)
+                        .fetch_optional(&self.pool)
+                        .await
+                        .unwrap();
+                    created.is_some()
+                })
+                .await;
+                (client, created.unwrap())
+            }
+            other => panic!("expected CharacterCreated, got {other:?}"),
+        }
     }
 
     /// A new account whose character is in the world.
@@ -437,13 +462,7 @@ impl TestClient {
     }
 
     pub fn send_move(&self, seq: u32) -> MoveInputs {
-        let inputs = MoveInputs {
-            inputs: vec![MoveInput {
-                seq,
-                dir: [1.0, 0.0],
-                yaw: 0.25,
-            }],
-        };
+        let inputs = move_input(seq);
         self.conn
             .send_datagram(
                 encode(&ClientDatagram::Move(inputs.clone()))
@@ -452,6 +471,28 @@ impl TestClient {
             )
             .unwrap();
         inputs
+    }
+
+    /// Sends a movement input until its echo arrives: datagrams may get lost
+    /// when the machine is busy. No update with a higher number may come.
+    pub async fn echo_move(&self, seq: u32) -> MoveUpdate {
+        let deadline = tokio::time::Instant::now() + PATIENCE;
+        while tokio::time::Instant::now() < deadline {
+            self.send_move(seq);
+            let echo = async {
+                loop {
+                    let update = self.recv_move().await.0;
+                    assert!(update.tick <= seq, "stale movement {}", update.tick);
+                    if update.tick == seq {
+                        return update;
+                    }
+                }
+            };
+            if let Ok(update) = tokio::time::timeout(Duration::from_secs(2), echo).await {
+                return update;
+            }
+        }
+        panic!("no echo of movement {seq}");
     }
 
     /// Next movement datagram and its size.
@@ -463,6 +504,17 @@ impl TestClient {
         let ServerDatagram::Move(update) =
             decode(&datagram).expect("every datagram decodes on its own");
         (update, datagram.len())
+    }
+}
+
+/// What `send_move` sends.
+pub fn move_input(seq: u32) -> MoveInputs {
+    MoveInputs {
+        inputs: vec![MoveInput {
+            seq,
+            dir: [1.0, 0.0],
+            yaw: 0.25,
+        }],
     }
 }
 

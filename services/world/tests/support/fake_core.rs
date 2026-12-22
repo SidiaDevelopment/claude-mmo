@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -27,7 +28,7 @@ use rpc::world::{
 use sqlx::postgres::{PgConnectOptions, PgPool};
 use svc_common::{AttachSecret, RequireSecret};
 use tokio::net::TcpListener;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::service::interceptor::InterceptedService;
 use tonic::transport::server::TcpIncoming;
@@ -35,7 +36,7 @@ use tonic::transport::Channel;
 use tonic::{Request, Response, Status, Streaming};
 use uuid::Uuid;
 
-use crate::isolated::{small_pool, Isolated, SECRET};
+use crate::isolated::{small_pool, Isolated, PATIENCE, SECRET};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
@@ -74,6 +75,8 @@ pub enum Behaviour {
     Hang,
     /// Does it, but the answer never arrives.
     DoAndHang,
+    /// Answers, like a core whose database is slow, that it cannot save yet.
+    Unsaved,
 }
 
 /// How a portal transfer ended for the source core.
@@ -188,6 +191,10 @@ struct State {
     /// How many entities each MoveUpdate contains.
     entities: Mutex<u32>,
     heartbeats: Mutex<bool>,
+    /// The heartbeat loop has seen that it is switched off.
+    silent: watch::Sender<bool>,
+    /// EvictCharacter calls received, answered or not.
+    evict_calls: AtomicUsize,
 }
 
 pub struct FakeCore {
@@ -224,6 +231,8 @@ impl FakeCore {
                     attach: Mutex::new(Behaviour::Normal),
                     entities: Mutex::new(3),
                     heartbeats: Mutex::new(true),
+                    silent: watch::Sender::new(false),
+                    evict_calls: AtomicUsize::new(0),
                 });
                 let api = Api {
                     state: state.clone(),
@@ -251,7 +260,7 @@ impl FakeCore {
                 (state, addr, registered)
             })
             .await;
-        tokio::time::timeout(Duration::from_secs(20), registered)
+        tokio::time::timeout(PATIENCE, registered)
             .await
             .expect("core registers in time")
             .unwrap();
@@ -289,6 +298,11 @@ impl FakeCore {
         loaded.get(&character).is_some_and(|l| l.epoch == epoch)
     }
 
+    /// World's request to admit the character has arrived, answered or not.
+    pub fn was_asked_to_admit(&self, character: Uuid, epoch: i64) -> bool {
+        self.events().contains(&Event::Admit { character, epoch })
+    }
+
     pub fn set_admit(&self, behaviour: Behaviour) {
         *self.state.admit.lock().unwrap() = behaviour;
     }
@@ -305,9 +319,20 @@ impl FakeCore {
         *self.state.entities.lock().unwrap() = count;
     }
 
-    /// Stops or resumes heartbeats, as if the network to world was cut.
-    pub fn set_heartbeats(&self, on: bool) {
-        *self.state.heartbeats.lock().unwrap() = on;
+    /// Stops heartbeats, as if the network to world was cut. When this
+    /// returns none is under way any more.
+    pub async fn stop_heartbeats(&self) {
+        let mut silent = self.state.silent.subscribe();
+        *self.state.heartbeats.lock().unwrap() = false;
+        silent.wait_for(|silent| *silent).await.unwrap();
+    }
+
+    pub fn resume_heartbeats(&self) {
+        *self.state.heartbeats.lock().unwrap() = true;
+    }
+
+    pub fn evict_calls(&self) -> usize {
+        self.state.evict_calls.load(Ordering::Relaxed)
     }
 
     pub fn line(&self, character: Uuid) -> Option<Line> {
@@ -359,8 +384,10 @@ async fn stay_registered(
     let mut known = false;
     loop {
         let mut world = state.world.clone();
-        if !*state.heartbeats.lock().unwrap() {
-            // Silent.
+        let silent = !*state.heartbeats.lock().unwrap();
+        state.silent.send_replace(silent);
+        if silent {
+            // Nothing is sent.
         } else if known {
             let beat = HeartbeatRequest {
                 core_id: state.id.clone(),
@@ -444,7 +471,7 @@ impl State {
         };
         let mut world = self.world.clone();
         let call = world.transfer_character(request);
-        let reply = match tokio::time::timeout(Duration::from_secs(10), call).await {
+        let reply = match tokio::time::timeout(Duration::from_secs(20), call).await {
             Ok(Ok(reply)) => reply.into_inner(),
             // No answer: the database knows.
             _ => TransferCharacterReply {
@@ -504,11 +531,11 @@ struct Api {
     state: Arc<State>,
 }
 
-async fn behave(behaviour: &Mutex<Behaviour>) -> Result<(), Status> {
-    let behaviour = *behaviour.lock().unwrap();
+async fn behave(behaviour: Behaviour) -> Result<(), Status> {
     match behaviour {
         Behaviour::Normal | Behaviour::DoAndHang => Ok(()),
         Behaviour::Refuse => Err(Status::internal("told to refuse")),
+        Behaviour::Unsaved => Err(Status::unavailable("could not be saved yet")),
         Behaviour::Hang => std::future::pending().await,
     }
 }
@@ -532,11 +559,14 @@ impl CoreControl for Api {
     ) -> Result<Response<AdmitCharacterReply>, Status> {
         let request = request.into_inner();
         let character: Uuid = request.character_id.parse().unwrap();
+        // Read before the event is visible: a test may wait for the event and
+        // then change the behaviour for the next call.
+        let behaviour = *self.state.admit.lock().unwrap();
         self.state.log(Event::Admit {
             character,
             epoch: request.owner_epoch,
         });
-        behave(&self.state.admit).await?;
+        behave(behaviour).await?;
         let row: Option<(String, f32, f32)> = sqlx::query_as(
             "SELECT map_key, pos_x, pos_z FROM characters WHERE id = $1 AND owner_core = $2 AND owner_epoch = $3 AND account_id::text = $4",
         )
@@ -548,7 +578,7 @@ impl CoreControl for Api {
         .await
         .unwrap();
         let (map_key, x, z) = row.ok_or_else(|| Status::failed_precondition("not the owner"))?;
-        let unanswered = *self.state.admit.lock().unwrap() == Behaviour::DoAndHang;
+        let unanswered = behaviour == Behaviour::DoAndHang;
         let previous = {
             let mut loaded = self.state.loaded.lock().unwrap();
             let previous = loaded.remove(&character);
@@ -588,7 +618,9 @@ impl CoreControl for Api {
         request: Request<EvictCharacterRequest>,
     ) -> Result<Response<EvictCharacterReply>, Status> {
         let character: Uuid = request.get_ref().character_id.parse().unwrap();
-        behave(&self.state.evict).await?;
+        let behaviour = *self.state.evict.lock().unwrap();
+        self.state.evict_calls.fetch_add(1, Ordering::Relaxed);
+        behave(behaviour).await?;
         let loaded = self.state.loaded.lock().unwrap().remove(&character);
         let was_loaded = loaded.is_some();
         self.state.log(Event::Evict {
@@ -664,12 +696,13 @@ async fn handle(
         gateway_to_core::Msg::Attach(attach) => {
             let character: Uuid = attach.character_id.parse().unwrap();
             let session = attach.session_id;
+            let behaviour = *state.attach.lock().unwrap();
             state.log(Event::Attach {
                 character,
                 epoch: attach.owner_epoch,
                 session: session.clone(),
             });
-            if *state.attach.lock().unwrap() != Behaviour::Normal {
+            if behaviour != Behaviour::Normal {
                 return;
             }
             let place = match state.loaded.lock().unwrap().get_mut(&character) {
