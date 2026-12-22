@@ -21,7 +21,7 @@ use crate::{
     GrassPatch, GrassPlant, GrassStyle, GrassView, Input, Light, Lightmap, LightmapData,
     LocalLight, LocalLightStats, LocalLighting, Mesh, MeshData, ModelError, Night, NightLook,
     ParticleStyle, PointLight, PostTimes, Projected, Ray, RenderStats, ShadowQuality, Sky,
-    SoundError, Wind,
+    SoundError, Water, Waves, Wind,
 };
 
 /// Default for [`Context::set_shadow_radius`].
@@ -87,6 +87,7 @@ impl Context {
                 post: PostSettings::default(),
                 particles: ParticleSystem::default(),
                 lights: LightSystem::default(),
+                water: None,
             },
             egui,
             frame_input: Input::default(),
@@ -631,6 +632,44 @@ impl Context {
     /// [`set_detailed_stats`](Self::set_detailed_stats).
     pub fn cloud_time(&self) -> std::time::Duration {
         self.renderer.cloud_time()
+    }
+
+    /// A sea or a lake; `None`, as at the start, is without. Stays in effect until
+    /// changed; setting it anew in every frame costs nothing.
+    /// `crates/engine/WATER.md` describes how to use it.
+    pub fn set_water(&mut self, water: Option<Water>) {
+        self.scene.water = water;
+    }
+
+    pub fn water(&self) -> Option<&Water> {
+        self.scene.water.as_ref()
+    }
+
+    /// The waves of the [`set_water`](Self::set_water) with the wind of the scene:
+    /// heights, and what a [`Floating`](crate::Floating) floats on. Ask it for the
+    /// time [`water_clock`](Self::water_clock).
+    pub fn water_waves(&self) -> Option<Waves> {
+        let water = self.scene.water.as_ref()?;
+        Some(water.waves(self.scene.grass.wind.direction))
+    }
+
+    /// The time in seconds at which the water is shown: [`Water::time`], or
+    /// [`elapsed`](Self::elapsed).
+    pub fn water_clock(&self) -> f64 {
+        let water = self.scene.water.as_ref();
+        water.and_then(|w| w.time).unwrap_or(self.elapsed)
+    }
+
+    /// Height of the water's surface at a place on the map, now.
+    pub fn water_height_at(&self, x: f32, z: f32) -> Option<f32> {
+        Some(self.water_waves()?.height_at(x, z, self.water_clock()))
+    }
+
+    /// How long the graphics device drew the water in one of the last frames: a
+    /// part of [`GpuTimes::scene`](crate::GpuTimes::scene). Zero without
+    /// [`set_detailed_stats`](Self::set_detailed_stats).
+    pub fn water_time(&self) -> std::time::Duration {
+        self.renderer.water_time()
     }
 
     /// How dark tones look while there is a [`set_night`](Self::set_night): paler

@@ -1,0 +1,244 @@
+// The waves, the same as in `water/waves.rs`: whoever changes one of them changes
+// the other, and a test in `water.rs` compares them. Behind `sky.wgsl`; the water
+// itself needs it, and everything that gets wet at the shore.
+
+struct WaterModel {
+    // Height of the calm surface; 1 if there is water; how high waves run up the
+    // beach; height of the waves in front of it.
+    place: vec4<f32>,
+    // Corner of the map of the shore, 1 / its size.
+    shore: vec4<f32>,
+    // Part of the time between two waves at the shore that has passed; number of
+    // the wave that arrives; 1 if there is a shore.
+    clock: vec4<f32>,
+    // Direction times 2 pi / length, height, angle at this moment.
+    waves: array<vec4<f32>, 8>,
+}
+
+@group(3) @binding(7) var<uniform> water: WaterModel;
+// Depth of the water, seconds until a wave from there is at the beach, and by how
+// much those grow for each metre along x and z. See `Coast`.
+@group(3) @binding(8) var shore_map: texture_2d<f32>;
+
+const WATER_CHOP: f32 = 0.9;
+const SURF_PERIOD: f32 = 6.0;
+const SURF_CRESTS: i32 = 1023;
+const SURF_SHALLOW: f32 = 2.0;
+const SURF_DEEP: f32 = 6.0;
+// Part of its time in which a wave runs up the beach.
+const SURF_UP: f32 = 0.3;
+const HALF_TURN: f32 = 1.5707964;
+
+struct Coast {
+    depth: f32,
+    arrival: f32,
+    slowness: vec2<f32>,
+}
+
+fn coast_at(rest: vec2<f32>) -> Coast {
+    if water.clock.z == 0.0 {
+        return Coast(1000.0, 0.0, vec2<f32>(0.0));
+    }
+    let uv = (rest - water.shore.xy) * water.shore.zw;
+    let texel = textureSampleLevel(shore_map, sky_sampler, uv, 0.0);
+    return Coast(texel.x, texel.y, texel.zw);
+}
+
+fn water_random(x: i32, y: i32, n: u32) -> f32 {
+    var h = (bitcast<u32>(x) * 0x9E3779B1u) ^ (bitcast<u32>(y) * 0x85EBCA77u) ^ (n * 0xC2B2AE3Du);
+    h = (h ^ (h >> 15u)) * 0x2C1B3C6Du;
+    h = (h ^ (h >> 12u)) * 0x297A2D39u;
+    h ^= h >> 15u;
+    return f32(h >> 8u) / 16777216.0;
+}
+
+fn water_noise(at: vec2<f32>, n: u32) -> f32 {
+    let whole = floor(at);
+    let part = at - whole;
+    let s = part * part * (3.0 - 2.0 * part);
+    let i = vec2<i32>(whole);
+    return mix(
+        mix(water_random(i.x, i.y, n), water_random(i.x + 1, i.y, n), s.x),
+        mix(water_random(i.x, i.y + 1, n), water_random(i.x + 1, i.y + 1, n), s.x),
+        s.y,
+    );
+}
+
+struct Swell {
+    offset: vec2<f32>,
+    height: f32,
+    slope: vec2<f32>,
+    // Along x, z and both.
+    squeeze: vec3<f32>,
+    // Of the slopes of waves that are too small to be seen here: the mean of
+    // their squares.
+    lost: f32,
+}
+
+// The waves of open water. `footprint`: metres between two places that are asked
+// for; waves that are too short for it are left out.
+fn swell_at(rest: vec2<f32>, depth: f32, footprint: f32) -> Swell {
+    var swell = Swell(vec2<f32>(0.0), 0.0, vec2<f32>(0.0), vec3<f32>(0.0), 0.0);
+    for (var i = 0; i < 8; i++) {
+        let wave = water.waves[i];
+        let k = length(wave.xy);
+        let full = wave.z * smoothstep(0.05, 1.0, k * depth);
+        let seen = 1.0 - smoothstep(0.125, 0.33, footprint * k * 0.15915494);
+        let steep = full * k;
+        swell.lost += 0.5 * steep * steep * (1.0 - seen * seen);
+        let amplitude = full * seen;
+        if amplitude <= 0.0 {
+            continue;
+        }
+        let angle = dot(wave.xy, rest) + wave.w;
+        let s = sin(angle);
+        let c = cos(angle);
+        let along = wave.xy / k;
+        swell.height += amplitude * s;
+        swell.offset += along * (WATER_CHOP * amplitude * c);
+        swell.slope += wave.xy * (amplitude * c);
+        swell.squeeze += vec3<f32>(along * along, along.x * along.y) * (WATER_CHOP * amplitude * k * s);
+    }
+    return swell;
+}
+
+// How far the water runs up at this part of a wave's time: 0 to 1.
+fn run_up_at(part: f32) -> f32 {
+    if part < SURF_UP {
+        return sin(HALF_TURN * part / SURF_UP);
+    }
+    let c = cos(HALF_TURN * (part - SURF_UP) / (1.0 - SURF_UP));
+    return c * c;
+}
+
+struct Incoming {
+    height: f32,
+    slope: vec2<f32>,
+    // Of the time of this wave that has passed here.
+    part: f32,
+    // Where in that its crest is.
+    rise: f32,
+    size: f32,
+    // 1 where it has broken.
+    breaking: f32,
+}
+
+// The wave that is on its way to the beach. BREAKERS: shapes that curl over would
+// go here, drawn as meshes of their own along the line where `part` is `rise` and
+// `breaking` is about 0.3; `Sea::surf` tells the main thread the same. This wave
+// then has to be lower there. See `WATER.md`.
+fn incoming_wave(coast: Coast, rest: vec2<f32>) -> Incoming {
+    if water.clock.z == 0.0 || coast.depth >= SURF_DEEP {
+        return Incoming(0.0, vec2<f32>(0.0), 0.0, 1.0, 0.0, 0.0);
+    }
+    let phase = water.clock.x + coast.arrival / SURF_PERIOD;
+    let whole = floor(phase);
+    let part = phase - whole;
+    let crest = u32((i32(water.clock.y) + i32(whole)) & SURF_CRESTS);
+    let size = 0.45 + 0.55 * water_noise(rest / 18.0, crest);
+
+    let depth = max(coast.depth, 0.0);
+    let tall = water.place.w * pow(3.0 / max(depth, 0.3), 0.25);
+    let limit = 0.55 * depth;
+    let left = limit / max(tall, 1e-4);
+    let squared = left * left;
+    let amplitude = limit / sqrt(sqrt(1.0 + squared * squared));
+    let weight = 1.0 - smoothstep(SURF_SHALLOW, SURF_DEEP, coast.depth);
+
+    let rise = 0.10 + 0.28 * smoothstep(0.3, 3.0, coast.depth);
+    var shape: f32;
+    var change: f32;
+    if part < rise {
+        let x = part / rise;
+        shape = x * x * (3.0 - 2.0 * x);
+        change = 6.0 * x * (1.0 - x) / rise;
+    } else {
+        let x = 1.0 - (part - rise) / (1.0 - rise);
+        let y = x * x;
+        shape = y * y * (3.0 - 2.0 * y);
+        change = -12.0 * x * y * (1.0 - y) / (1.0 - rise);
+    }
+    var up_change: f32;
+    if part < SURF_UP {
+        up_change = cos(HALF_TURN * part / SURF_UP) * HALF_TURN / SURF_UP;
+    } else {
+        up_change = -sin(2.0 * HALF_TURN * (part - SURF_UP) / (1.0 - SURF_UP))
+            * HALF_TURN / (1.0 - SURF_UP);
+    }
+    let near = (1.0 - smoothstep(0.0, 3.0 * water.place.z + 1e-3, coast.depth)) * water.place.z;
+    let high = weight * size * amplitude;
+    return Incoming(
+        high * shape + near * (1.25 * size * run_up_at(part) - 0.25),
+        coast.slowness * ((high * change + near * 1.25 * size * up_change) / SURF_PERIOD),
+        part,
+        rise,
+        size,
+        (1.0 - smoothstep(0.7, 1.3, left)) * min(water.place.w * 8.0, 1.0),
+    );
+}
+
+// How wet a place is: 1 while water is over it, and then for some seconds less and
+// less. The second number is 1 only right after that, while it still shines.
+fn wetness_at(world: vec3<f32>) -> vec2<f32> {
+    let above = world.y - water.place.x;
+    // Waves beat against what stands in the water.
+    let coast = coast_at(world.xz);
+    let splashed = (1.0 - smoothstep(0.35, 0.6, above / max(water.place.w, 0.1)))
+        * smoothstep(0.2, 0.6, coast.depth);
+    let phase = water.clock.x + coast.arrival / SURF_PERIOD;
+    let whole = floor(phase);
+    let part = phase - whole;
+    var wet = 0.0;
+    // This wave and those before it, for 24 seconds.
+    for (var i = 0; i < 5; i++) {
+        let crest = u32((i32(water.clock.y) + i32(whole) - i) & SURF_CRESTS);
+        let size = 1.25 * (0.45 + 0.55 * water_noise(world.xz / 18.0, crest));
+        var highest = 1.0;
+        var left_at = 1.0;
+        // As a part of how far this one gets.
+        let place = (above / water.place.z + 0.25) / size;
+        if i == 0 && part < SURF_UP {
+            highest = run_up_at(part);
+        } else {
+            let angle = acos(sqrt(saturate(place)));
+            left_at = SURF_UP + (1.0 - SURF_UP) * angle / HALF_TURN;
+        }
+        let reached = 1.0 - smoothstep(highest - 0.05, highest + 0.02, place);
+        let age = max(part + f32(i) - left_at, 0.0) * 0.25;
+        wet = max(wet, reached * saturate(1.0 - age));
+    }
+    let fresh = smoothstep(0.55, 1.0, wet);
+    return vec2<f32>(max(sqrt(wet), splashed), fresh);
+}
+
+// Sand that a wave has left is darker, and shines as long as there is water on it.
+// `color`: the light that comes from the dry surface.
+fn with_wetness(color: vec3<f32>, world: vec3<f32>, smooth_normal: vec3<f32>) -> vec3<f32> {
+    if water.clock.z == 0.0 || water.place.z <= 0.0 {
+        return color;
+    }
+    let above = world.y - water.place.x;
+    if above > max(water.place.z, water.place.w) + 0.05 {
+        return color;
+    }
+    let wet = wetness_at(world);
+    if wet.x <= 0.0 {
+        return color;
+    }
+    let grey = sky_brightness(color);
+    let dark = (color + (color - grey) * 0.15) * 0.5;
+    var seen = mix(color, dark, wet.x);
+    // Not under water.
+    let dry = smoothstep(-0.25, -0.1, above / water.place.z);
+    if has_sky() && wet.y * dry > 0.0 {
+        let normal = normalize(smooth_normal);
+        let view = normalize(world - globals.camera_position.xyz);
+        let grazing = 1.0 - saturate(-dot(view, normal));
+        let square = grazing * grazing;
+        let mirror = 0.02 + 0.7 * square * square * grazing;
+        let above_ground = reflect(view, normal);
+        let there = textureSampleLevel(sky_cube, sky_sampler, above_ground, 1.0).rgb;
+        seen = mix(seen, there, mirror * wet.y * dry * saturate(normal.y));
+    }
+    return seen;
+}

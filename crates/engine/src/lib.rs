@@ -137,7 +137,9 @@
 //! Sharper shadows that reach further ([`Context::set_shadow_quality`]) and trees
 //! that move in the wind ([`Mesh::swaying`]) are described in
 //! `crates/engine/SHADOWS.md`. Lanterns, fires and spells light what is around them
-//! with [`Context::create_light`]; see `crates/engine/LIGHTS.md`.
+//! with [`Context::create_light`]; see `crates/engine/LIGHTS.md`. A sea with waves,
+//! a beach and boats comes from [`Context::set_water`]; see
+//! `crates/engine/WATER.md`.
 //!
 //! # Conventions
 //!
@@ -182,6 +184,7 @@ mod sky;
 mod sway;
 mod time;
 mod ui_focus;
+mod water;
 
 pub use egui;
 pub use glam;
@@ -223,3 +226,4 @@ pub use shadow_quality::ShadowQuality;
 pub use sky::{Clouds, Sky, SkyFog};
 pub use sway::{Sway, SwayParts};
 pub use time::FixedTimestep;
+pub use water::{Floating, Hull, Mooring, Sea, Shore, Surf, Water, WaterLook, WaterQuality, Waves};

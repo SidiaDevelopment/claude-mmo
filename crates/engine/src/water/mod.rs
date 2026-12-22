@@ -14,7 +14,7 @@ use glam::Vec2;
 pub use floating::{Floating, Hull, Mooring};
 pub use shore::Shore;
 pub use waves::{Sea, Surf, Waves};
-pub(crate) use waves::{WAVES, SURF_PERIOD};
+pub(crate) use waves::{SURF_PERIOD, WAVES};
 
 use crate::Color;
 

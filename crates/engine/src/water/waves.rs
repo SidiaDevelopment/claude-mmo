@@ -140,8 +140,7 @@ impl Waves {
 
     /// What `water_model.wgsl` wants to know: number and amplitude.
     pub(crate) fn numbers(&self) -> [[f32; 3]; WAVES] {
-        self.waves
-            .map(|w| [w.number.x, w.number.y, w.amplitude])
+        self.waves.map(|w| [w.number.x, w.number.y, w.amplitude])
     }
 
     pub(crate) fn surf_height(&self) -> f32 {
@@ -330,10 +329,7 @@ impl Sea<'_> {
             let x = 1.0 - (part - rise) / length;
             // Steep behind the crest too, then a long flat trough.
             let y = x * x;
-            (
-                y * y * (3.0 - 2.0 * y),
-                -12.0 * y * x * (1.0 - y) * y / length,
-            )
+            (y * y * (3.0 - 2.0 * y), -12.0 * x * y * (1.0 - y) / length)
         };
         // The water that runs up the beach, quickly, and back.
         const UP: f32 = 0.3;
@@ -552,7 +548,10 @@ mod tests {
             .windows(2)
             .filter(|w| w[0] < 0.5 && w[1] >= 0.5)
             .count();
-        assert!((6..=11).contains(&turns), "a wave every six seconds: {turns}");
+        assert!(
+            (6..=11).contains(&turns),
+            "a wave every six seconds: {turns}"
+        );
         let far = waves.at(3.0).height(0.0, 38.0);
         assert!(far.abs() < 0.4, "nothing on top of the dune: {far}");
     }
