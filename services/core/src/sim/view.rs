@@ -2,6 +2,7 @@
 
 use protocol::{EntityId, EntityKind, EntityMove, EntitySpawn, GameEvent, MoveAck, MoveUpdate};
 
+use super::attributes::{self_stats, Attributes};
 use super::grid::GridEntry;
 use super::map::{weapon, MapState, Player};
 
@@ -10,45 +11,44 @@ use super::map::{weapon, MapState, Player};
 /// would leave the entity standing in the wrong place on that client.
 pub const SETTLE_TICKS: u32 = 5;
 
-/// An event for everyone who sees one of the entities it is about (or is
-/// one of them).
-pub(super) struct Broadcast {
-    about: [EntityId; 2],
-    except: Option<EntityId>,
-    event: GameEvent,
+/// Who is told about an event.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Audience {
+    /// Everyone who sees one of the two entities, or is one of them.
+    Near([EntityId; 2]),
+    /// Everyone who sees the player, but not the player itself.
+    Others(EntityId),
+    Only(EntityId),
 }
 
-impl Broadcast {
-    pub fn new(about: EntityId, event: GameEvent) -> Self {
-        Self {
-            about: [about; 2],
-            except: None,
-            event,
+impl Audience {
+    pub fn near(id: EntityId) -> Self {
+        Audience::Near([id; 2])
+    }
+
+    fn includes(self, viewer: EntityId, sees: impl Fn(EntityId) -> bool) -> bool {
+        match self {
+            Audience::Near(about) => about.into_iter().any(|id| id == viewer || sees(id)),
+            Audience::Others(about) => about != viewer && sees(about),
+            Audience::Only(player) => player == viewer,
         }
     }
 }
 
-impl MapState {
-    pub(super) fn broadcast(&mut self, about: [EntityId; 2], event: GameEvent) {
-        self.broadcasts.push(Broadcast {
-            about,
-            except: None,
-            event,
-        });
-    }
+pub(super) struct Broadcast {
+    audience: Audience,
+    event: GameEvent,
+}
 
-    /// For everyone who sees the entity, but not to the player it is.
-    pub(super) fn broadcast_to_others(&mut self, about: EntityId, event: GameEvent) {
-        self.broadcasts.push(Broadcast {
-            about: [about; 2],
-            except: Some(about),
-            event,
-        });
+impl MapState {
+    /// Sends an event with the next update, after those told before it.
+    pub(super) fn tell(&mut self, audience: Audience, event: GameEvent) {
+        self.broadcasts.push(Broadcast { audience, event });
     }
 
     /// Sends every attached player what changed around it, in this order:
-    /// what appeared, what happened, what disappeared, what moved. So a
-    /// client knows the entities of an event if it can see them at all.
+    /// what appeared, what happened, its own new stats, what disappeared, what
+    /// moved. So a client knows the entities of an event if it can see them at all.
     pub(super) fn update_clients(&mut self) {
         let mut viewers = std::mem::take(&mut self.scratch.viewers);
         let mut near = std::mem::take(&mut self.scratch.near);
@@ -104,13 +104,15 @@ impl MapState {
 
             for broadcast in &self.broadcasts {
                 let sees = |id: EntityId| {
-                    id == *viewer_id
-                        || viewer.sees(id)
-                        || near.binary_search_by_key(&id, |e| e.id).is_ok()
+                    viewer.sees(id) || near.binary_search_by_key(&id, |e| e.id).is_ok()
                 };
-                if broadcast.except != Some(*viewer_id) && broadcast.about.into_iter().any(sees) {
+                if broadcast.audience.includes(*viewer_id, sees) {
                     session.send_event(broadcast.event.clone());
                 }
+            }
+            if viewer.stats_changed {
+                let stats = self_stats(&viewer.character, &self.data);
+                session.send_event(GameEvent::Stats(stats));
             }
             for id in &gone {
                 session.send_event(GameEvent::Despawn { id: *id });
@@ -125,8 +127,9 @@ impl MapState {
                 entities,
             });
 
-            if appeared || !gone.is_empty() {
-                if let Some(viewer) = self.players.get_mut(viewer_id) {
+            if let Some(viewer) = self.players.get_mut(viewer_id) {
+                viewer.stats_changed = false;
+                if appeared || !gone.is_empty() {
                     viewer.view.clear();
                     viewer.view.extend(near.iter().map(|e| e.id));
                 }
@@ -143,9 +146,10 @@ impl MapState {
             EntityKind::Player {
                 name: player.character.name.clone(),
                 hp: player.character.hp,
-                max_hp: self.data.game.player.max_hp,
+                max_hp: Attributes::of(&player.character, &self.data).max_hp,
                 dead: player.is_dead(),
                 weapon: weapon(&player.character),
+                level: player.character.level(),
             }
         } else if let Some(monster) = self.monsters.get(&entry.id) {
             EntityKind::Monster {
@@ -153,6 +157,8 @@ impl MapState {
                 hp: monster.hp,
                 max_hp: monster.def.max_hp,
             }
+        } else if let Some(fixture) = self.fixtures.get(&entry.id) {
+            fixture.kind.clone()
         } else {
             let drop = self.drops.get(&entry.id)?;
             EntityKind::Loot {

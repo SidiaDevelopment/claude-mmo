@@ -9,9 +9,30 @@ move_speed = 6.0
 radius = 0.4
 respawn_hp_percent = 60
 hp_regen_per_5s = 2
+max_mana = 50
+mana_regen_per_5s = 4
 
 [world]
 start_map = "meadow"
 view_distance = 48.0
 loot_lifetime_secs = 6
 loot_pickup_range = 3.0
+
+[progression]
+max_level = 10
+xp_to_next = [100, 220, 380, 600, 900, 1300, 1800, 2400, 3200]
+hp_per_level = 15
+mana_per_level = 8
+attack_per_level = 2
+
+[economy]
+sell_ratio = 0.25
+potion_cooldown_ms = 8000
+shop_range = 4.0
+trade_range = 5.0
+trade_break_range = 10.0
+trade_invite_secs = 30
+
+[party]
+share_range = 40.0
+bonus_per_member = 0.10

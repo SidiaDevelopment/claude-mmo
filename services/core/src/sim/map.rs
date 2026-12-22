@@ -1,6 +1,8 @@
 //! State of one map and the order of its tick. The parts live in their own
 //! files as further `impl MapState` blocks: [`super::view`] (who sees what),
-//! [`super::combat`], [`super::monsters`] and [`super::loot`].
+//! [`super::combat`], [`super::monsters`], [`super::loot`],
+//! [`super::progress`], [`super::fixtures`], [`super::operations`],
+//! [`super::shop`] and [`super::trade`].
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -8,21 +10,30 @@ use std::sync::Arc;
 use collision::{CollisionWorld, GROUND_Y};
 use gamedata::{GameData, MapDef};
 use protocol::{
-    EnteredWorld, EntityId, ItemLocation, ItemView, MoveInput, SelfStats, ServerMsg, Vec3,
-    EQUIP_SLOT_WEAPON, TICK_DT,
+    EnteredWorld, EntityId, GameEvent, ItemLocation, ItemView, MoveInput, ServerMsg, TradeClosed,
+    Vec3, EQUIP_SLOT_WEAPON, TICK_DT,
 };
 use rules::{Item, Place};
 use uuid::Uuid;
 
+use super::attributes::self_stats;
+use super::belongings::Belongings;
 use super::combat::Fighter;
+use super::fixtures::{Fixture, PortalEntry};
 use super::grid::{Grid, GridEntry};
-use super::input::{InputQueue, MAX_BURST};
-use super::items::CharacterItems;
+use super::input::InputQueue;
 use super::loot::Drop;
 use super::monsters::{Monster, Respawn, Spawner};
 use super::outbox::Session;
 use super::path::PathFinder;
+use super::progress::{Earned, Kill};
+use super::timers::{Arrival, Timers};
+use super::trade::Deal;
 use super::view::{Broadcast, SETTLE_TICKS};
+use crate::social::Parties;
+
+/// How far from where it should be a character may enter a map.
+const ENTRY_SEARCH: f32 = 10.0;
 
 /// What a character is while loaded, whether or not it stands on the map.
 #[derive(Debug)]
@@ -32,7 +43,51 @@ pub struct Character {
     pub position: Vec3,
     pub yaw: f32,
     pub hp: u32,
-    pub items: CharacterItems,
+    pub mana: u32,
+    xp: u64,
+    /// Follows from `xp`.
+    level: u8,
+    pub(super) belongings: Belongings,
+}
+
+impl Character {
+    /// At full health and mana.
+    pub(super) fn new(
+        id: Uuid,
+        name: String,
+        xp: u64,
+        belongings: Belongings,
+        data: &GameData,
+    ) -> Self {
+        let mut character = Self {
+            id,
+            name,
+            position: Vec3::default(),
+            yaw: 0.0,
+            hp: 0,
+            mana: 0,
+            xp,
+            level: data.game.progression.level_for(xp).0,
+            belongings,
+        };
+        let stats = self_stats(&character, data);
+        (character.hp, character.mana) = (stats.max_hp, stats.max_mana);
+        character
+    }
+
+    /// All experience ever gained.
+    pub fn xp(&self) -> u64 {
+        self.xp
+    }
+
+    pub fn level(&self) -> u8 {
+        self.level
+    }
+
+    pub(super) fn gain_xp(&mut self, amount: u32, data: &GameData) {
+        self.xp = self.xp.saturating_add(u64::from(amount));
+        self.level = data.game.progression.level_for(self.xp).0;
+    }
 }
 
 /// A character that stands on the map.
@@ -42,26 +97,16 @@ pub struct Player {
     pub session: Option<Session>,
     pub(super) input: InputQueue,
     pub(super) fighter: Fighter,
+    /// The invitation or open trade it is part of.
+    pub(super) deal: Option<u64>,
+    /// On the way to another map: out of the game, though still here.
+    pub(super) frozen: bool,
+    /// Portals do not work for it before this tick.
+    pub(super) portal_ready: u32,
+    /// Its client gets new stats with the next update.
+    pub(super) stats_changed: bool,
     /// Entities this player has been sent a `Spawn` for; sorted.
     pub(super) view: Vec<EntityId>,
-}
-
-/// What limits how fast a character acts. Kept for a while after it has left
-/// the map, so that leaving and entering again gains nothing.
-pub struct Timers {
-    fighter: Fighter,
-    input: InputQueue,
-    left: u32,
-}
-
-impl Timers {
-    /// Whether entering with these is no different from entering without.
-    pub fn are_over(&self, tick: u32) -> bool {
-        tick >= self
-            .fighter
-            .settled_at()
-            .max(self.left.saturating_add(MAX_BURST))
-    }
 }
 
 /// A character taken off the map.
@@ -76,6 +121,11 @@ impl Player {
         self.character.hp == 0
     }
 
+    /// Alive and in the game: can act and be hurt.
+    pub fn is_active(&self) -> bool {
+        !self.is_dead() && !self.frozen
+    }
+
     pub fn sees(&self, id: EntityId) -> bool {
         self.view.binary_search(&id).is_ok()
     }
@@ -84,6 +134,12 @@ impl Player {
         if let Some(session) = &self.session {
             session.send(msg);
         }
+    }
+
+    pub(super) fn send_stats(&mut self, data: &GameData) {
+        self.stats_changed = false;
+        let stats = self_stats(&self.character, data);
+        self.send(&ServerMsg::Game(GameEvent::Stats(stats)));
     }
 }
 
@@ -106,12 +162,20 @@ pub struct MapState {
     pub(super) players: HashMap<EntityId, Player>,
     pub(super) monsters: HashMap<EntityId, Monster>,
     pub(super) drops: HashMap<EntityId, Drop>,
+    pub(super) fixtures: HashMap<EntityId, Fixture>,
+    pub(super) deals: HashMap<u64, Deal>,
+    pub(super) last_deal: u64,
     pub(super) spawners: Vec<Spawner>,
     pub(super) respawns: Vec<Respawn>,
     pub(super) paths: PathFinder,
     /// What happened since clients were last updated.
     pub(super) broadcasts: Vec<Broadcast>,
     pub(super) scratch: Scratch,
+    /// Monsters that died and were not yet rewarded for.
+    pub(super) kills: Vec<Kill>,
+    /// For the simulation to deal with after the tick.
+    pub(super) earned: Vec<Earned>,
+    pub(super) portal_entries: Vec<PortalEntry>,
     last_entity: u32,
 }
 
@@ -137,13 +201,21 @@ impl MapState {
             players: HashMap::new(),
             monsters: HashMap::new(),
             drops: HashMap::new(),
+            fixtures: HashMap::new(),
+            deals: HashMap::new(),
+            last_deal: 0,
             spawners,
             respawns: Vec::new(),
             paths: PathFinder::default(),
             broadcasts: Vec::new(),
             scratch: Scratch::default(),
+            kills: Vec::new(),
+            earned: Vec::new(),
+            portal_entries: Vec::new(),
             last_entity: 0,
         };
+        let def = map.def.clone();
+        map.place_fixtures(&def);
         map.populate();
         Ok(map)
     }
@@ -161,29 +233,33 @@ impl MapState {
     }
 
     /// One step of everything on the map.
-    pub fn tick(&mut self, tick: u32) {
+    pub fn tick(&mut self, tick: u32, parties: &Parties) {
         self.tick = tick;
         self.move_players();
         self.auto_attack();
         self.move_monsters();
+        self.reward_kills(parties);
         self.regenerate();
         self.expire_drops();
         self.respawn_monsters();
+        self.check_deals();
+        self.check_portals();
         self.update_clients();
     }
 
     // ----------------------------------------------------------- players
 
-    /// Where a character saved at `saved` enters the map: there if the place
-    /// is free, otherwise at the map's spawn.
-    pub fn entry_position(&self, saved: Vec3) -> Vec3 {
-        if self.collision.is_free(saved, self.data.game.player.radius) {
-            return Vec3 {
-                y: GROUND_Y,
-                ..saved
-            };
+    /// Where a character that should be at `wanted` enters the map: there or
+    /// close to it, but if that is impossible at the map's spawn.
+    pub fn entry_position(&self, wanted: Vec3) -> Vec3 {
+        let nearest = Some(wanted)
+            .filter(Vec3::is_finite)
+            .and_then(|p| self.collision.nearest_free(p, self.data.game.player.radius))
+            .filter(|p| collision::distance(*p, wanted) <= ENTRY_SEARCH);
+        match nearest {
+            Some(p) => Vec3 { y: GROUND_Y, ..p },
+            None => self.spawn_position(),
         }
-        self.spawn_position()
     }
 
     /// A free position scattered around the map's spawn.
@@ -218,14 +294,10 @@ impl MapState {
     }
 
     /// Puts a character on the map. Others see it from the next tick on.
-    /// `timers` are those of its last stay, if that was recent.
-    pub fn insert_player(&mut self, character: Character, timers: Option<Timers>) -> EntityId {
+    pub fn insert_player(&mut self, character: Character, arrival: Arrival) -> EntityId {
         let id = self.new_entity_id();
         self.show(id, character.position, character.yaw, true);
-        let (fighter, input) = match timers.filter(|t| !t.are_over(self.tick)) {
-            Some(t) => (t.fighter, t.input.resume(self.tick.saturating_sub(t.left))),
-            None => (Fighter::new(self.tick), InputQueue::default()),
-        };
+        let (fighter, input) = arrival.timers(self.tick, &self.data);
         self.players.insert(
             id,
             Player {
@@ -233,6 +305,10 @@ impl MapState {
                 session: None,
                 input,
                 fighter,
+                deal: None,
+                frozen: false,
+                portal_ready: self.tick,
+                stats_changed: false,
                 view: Vec::new(),
             },
         );
@@ -240,9 +316,10 @@ impl MapState {
     }
 
     pub fn remove_player(&mut self, id: EntityId) -> Option<Departed> {
+        self.leave_deal(id, TradeClosed::PartnerLeft, None);
         let mut player = self.players.remove(&id)?;
         self.grid.remove(id, player.character.position);
-        for drop in player.character.items.abandon() {
+        for drop in player.character.belongings.abandon() {
             self.free_drop(drop);
         }
         Some(Departed {
@@ -259,14 +336,17 @@ impl MapState {
     /// Binds a session to a player and tells the client where it is. The
     /// surroundings follow in the next [`tick`](Self::tick).
     pub fn attach(&mut self, id: EntityId, session: Session) {
+        // An earlier session was trading, not this one.
+        self.leave_deal(id, TradeClosed::PartnerLeft, None);
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
         player.view.clear();
+        player.stats_changed = false;
         player.input.clear_pending();
         player.fighter.target = None;
         // Requests of an earlier session have nobody left to answer.
-        let freed = player.character.items.start_session();
+        let freed = player.character.belongings.start_session();
         player.session = Some(session);
         for drop in freed {
             self.free_drop(drop);
@@ -280,11 +360,11 @@ impl MapState {
             you: id,
             position: player.character.position,
             yaw: player.character.yaw,
-            stats: self.stats(&player.character),
+            stats: self_stats(&player.character, &self.data),
             dead: player.is_dead(),
             items: player
                 .character
-                .items
+                .belongings
                 .inventory()
                 .items()
                 .map(item_view)
@@ -303,7 +383,7 @@ impl MapState {
         let rules = &self.data.game.player;
         for (id, player) in &mut self.players {
             player.input.take(&mut self.scratch.inputs);
-            if player.is_dead() {
+            if !player.is_active() {
                 continue;
             }
             let (from, from_yaw) = (player.character.position, player.character.yaw);
@@ -335,28 +415,6 @@ impl MapState {
         }
     }
 
-    pub fn stats(&self, character: &Character) -> SelfStats {
-        SelfStats {
-            hp: character.hp,
-            max_hp: self.data.game.player.max_hp,
-            attack: self.attack_power(character),
-        }
-    }
-
-    /// Base attack plus that of everything equipped.
-    pub fn attack_power(&self, character: &Character) -> u32 {
-        let equipped = character
-            .items
-            .inventory()
-            .items()
-            .filter(|i| matches!(i.place, Place::Equipped(_)));
-        equipped
-            .filter_map(|i| self.data.items.get(&i.template))
-            .fold(self.data.game.player.base_attack, |sum, item| {
-                sum.saturating_add(item.attack)
-            })
-    }
-
     // ---------------------------------------------------------- entities
 
     pub(super) fn new_entity_id(&mut self) -> EntityId {
@@ -365,7 +423,8 @@ impl MapState {
             let id = EntityId(self.last_entity);
             let used = self.players.contains_key(&id)
                 || self.monsters.contains_key(&id)
-                || self.drops.contains_key(&id);
+                || self.drops.contains_key(&id)
+                || self.fixtures.contains_key(&id);
             if !used {
                 return id;
             }
@@ -388,7 +447,7 @@ impl MapState {
 /// Template key of the weapon others see.
 pub fn weapon(character: &Character) -> Option<String> {
     character
-        .items
+        .belongings
         .inventory()
         .at(Place::Equipped(EQUIP_SLOT_WEAPON))
         .map(|i| i.template.clone())
@@ -404,6 +463,7 @@ pub fn item_view(item: &Item) -> ItemView {
         template: item.template.clone(),
         location,
         slot,
+        quantity: item.quantity,
     }
 }
 

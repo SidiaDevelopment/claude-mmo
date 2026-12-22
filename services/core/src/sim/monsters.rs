@@ -22,6 +22,7 @@ use uuid::Uuid;
 use super::grid::GridEntry;
 use super::map::{facing, ticks, MapState};
 use super::path::{NavGrid, PathFinder};
+use super::view::Audience;
 
 /// An idle monster looks for players every this many ticks.
 const LOOK_INTERVAL: u32 = 4;
@@ -197,6 +198,7 @@ impl MapState {
             spawner: monster.spawner,
         });
         self.drop_loot(&monster);
+        self.record_kill(&monster);
     }
 
     pub(super) fn respawn_monsters(&mut self) {
@@ -235,7 +237,7 @@ impl MapState {
                         let d = distance(monster.position, e.position);
                         if e.is_player
                             && d < nearest.0
-                            && self.players.get(&e.id).is_some_and(|p| !p.is_dead())
+                            && self.players.get(&e.id).is_some_and(|p| p.is_active())
                         {
                             nearest = (d, Some(e.id));
                         }
@@ -248,7 +250,7 @@ impl MapState {
                 let target_position = self
                     .players
                     .get(&target)
-                    .filter(|p| !p.is_dead())
+                    .filter(|p| p.is_active())
                     .map(|p| p.character.position);
                 let strayed = distance(monster.position, monster.home) > monster.def.leash_radius;
                 match target_position.filter(|_| !strayed) {
@@ -301,7 +303,7 @@ impl MapState {
             }
         }
         for (id, hp) in healed {
-            self.broadcast([id; 2], GameEvent::Health { id, hp, max_hp: hp });
+            self.tell(Audience::near(id), GameEvent::Health { id, hp, max_hp: hp });
         }
         for (monster, attack, player) in hits {
             self.hit_player(monster, attack, player);

@@ -30,3 +30,24 @@ monster = "wolf"
 center = [60.0, 60.0]
 radius = 0.01
 count = 1
+
+[[spawner]]
+monster = "sack"
+center = [-60.0, 0.0]
+radius = 0.01
+count = 1
+
+[[npc]]
+npc = "merchant"
+position = [-60.0, 60.0]
+
+[[npc]]
+npc = "guard"
+position = [-60.0, 57.0]
+
+[[portal]]
+name = "To the haven"
+center = [-60.0, 85.0]
+radius = 2.0
+target_map = "haven"
+target_pos = [0.0, 0.0]

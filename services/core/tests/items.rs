@@ -10,7 +10,7 @@ use std::time::Duration;
 use common::harness::*;
 use common::*;
 use core_service::sim::Control;
-use core_service::store::{ItemWrite, Store, StoreError};
+use core_service::store::{ItemChange, Store, StoreError, Write};
 use gamedata::GameData;
 use protocol::{
     ActionError, ActionKind, EntityId, EntityKind, GameEvent, GameRequest, ItemError, ItemLocation,
@@ -117,7 +117,7 @@ impl World {
                         c.dropped = Some(reason);
                     }
                 }
-                Event::Move(..) => {}
+                Event::Move(..) | Event::Transferred(_) => {}
             }
         }
     }
@@ -461,7 +461,7 @@ async fn reading_items_waits_for_an_unfinished_transaction(pool: PgPool) {
         .execute(&mut *old)
         .await
         .unwrap();
-    let mut read = store.load_items(character, 1);
+    let mut read = store.truth(character, 1, Uuid::nil());
     assert!(
         tokio::time::timeout(Duration::from_millis(500), &mut read)
             .await
@@ -469,9 +469,12 @@ async fn reading_items_waits_for_an_unfinished_transaction(pool: PgPool) {
         "must wait"
     );
     old.commit().await.unwrap();
-    assert_eq!(read.await.unwrap()[0].place, Place::Bag(7));
+    assert_eq!(
+        read.await.unwrap().possessions.items[0].place,
+        Place::Bag(7)
+    );
     assert!(matches!(
-        store.load_items(character, 2).await,
+        store.truth(character, 2, Uuid::nil()).await,
         Err(StoreError::NotOwner)
     ));
 }
@@ -525,16 +528,24 @@ async fn waiting_for_a_connection_does_not_use_up_the_time_to_write(pool: PgPool
         .execute(&mut *lock)
         .await
         .unwrap();
-    let write = store.write_items(ItemWrite {
-        character,
-        epoch: 1,
-        changes: vec![rules::Change {
-            item,
-            template: "wolf_pelt".into(),
-            from: Some(Place::Bag(0)),
-            to: Some(Place::Bag(3)),
-            reason: rules::Reason::Rearrange,
+    let write = store.write(Write {
+        op: Uuid::new_v4(),
+        owners: vec![(character, 1)],
+        items: vec![ItemChange {
+            owner: character,
+            previous_owner: None,
+            change: rules::Change {
+                item,
+                template: "wolf_pelt".into(),
+                action: rules::Action::Move {
+                    from: Place::Bag(0),
+                    to: Place::Bag(3),
+                    quantity: 1,
+                },
+                reason: rules::Reason::Rearrange,
+            },
         }],
+        gold: vec![],
     });
     let slow_database = async {
         tokio::time::sleep(Duration::from_secs(4)).await;

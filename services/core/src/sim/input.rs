@@ -56,6 +56,15 @@ impl InputQueue {
         }
     }
 
+    /// For a character that did nothing for at least `ticks`, but about whose
+    /// bank before that nothing is known: it may have been empty.
+    pub fn after_absence(ticks: u32) -> Self {
+        Self {
+            budget: ticks.min(MAX_BURST),
+            ..Self::default()
+        }
+    }
+
     /// Forgets inputs that were received but not applied yet.
     pub fn clear_pending(&mut self) {
         self.pending.clear();

@@ -4,17 +4,20 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use core_service::persistence::{self, Job, JobResult};
+use core_service::persistence::{self, Job, JobResult, StayId};
 use core_service::sim::{Control, FromLink, Outputs, Sim};
-use core_service::store::{ItemWrite, Store, StoreError, StoredCharacter};
-use core_service::world::Release;
+use core_service::social::{Parties, PartyChange};
+use core_service::store::{
+    LastSave, Possessions, Store, StoreError, StoredCharacter, Truth, Write,
+};
+use core_service::world::{Release, TransferCall, TransferOutcome};
 use gamedata::{GameData, MapDef};
 use protocol::{
     EnteredWorld, EntityId, EntitySpawn, GameEvent, GameRequest, MoveInput, MoveUpdate, ServerMsg,
     Vec3,
 };
 use rpc::core::{core_to_gateway, CoreToGateway};
-use rules::{Item, Place};
+use rules::{Action, Item, Place};
 use tokio::sync::{mpsc, oneshot};
 use tonic::Status;
 use uuid::Uuid;
@@ -23,11 +26,13 @@ use super::{data_dir, timings, Event};
 
 type LinkReceiver = mpsc::Receiver<Result<CoreToGateway, Status>>;
 
-/// Characters and items in memory, with the checks of the real tables.
+/// Characters and what they own in memory, with the checks of the real tables.
 #[derive(Default)]
 pub struct FakeDb {
     pub characters: HashMap<Uuid, StoredCharacter>,
-    minted: HashSet<Uuid>,
+    written: HashSet<Uuid>,
+    /// The answer to `Job::Owns`.
+    pub disowned: HashSet<Uuid>,
 }
 
 impl FakeDb {
@@ -38,101 +43,126 @@ impl FakeDb {
             position,
             yaw: 0.0,
             hp,
-            items: Vec::new(),
+            mana: 0,
+            xp: 0,
+            possessions: Possessions::default(),
+            last_save: LastSave { id: 0, age: None },
         };
         self.characters.insert(character, stored);
     }
 
+    pub fn get(&mut self, character: Uuid) -> &mut StoredCharacter {
+        self.characters.get_mut(&character).unwrap()
+    }
+
     pub fn give(&mut self, character: Uuid, template: &str, place: Place) -> Uuid {
+        self.give_stack(character, template, place, 1)
+    }
+
+    pub fn give_stack(
+        &mut self,
+        character: Uuid,
+        template: &str,
+        place: Place,
+        quantity: u16,
+    ) -> Uuid {
         let id = Uuid::new_v4();
-        let items = &mut self.characters.get_mut(&character).unwrap().items;
-        items.push(Item {
+        self.get(character).possessions.items.push(Item {
             id,
             template: template.into(),
             place,
+            quantity,
         });
         id
     }
 
-    fn write(&mut self, write: ItemWrite) -> Result<(), StoreError> {
-        let items = &mut self.characters.get_mut(&write.character).unwrap().items;
-        for change in write.changes {
-            match change.from {
-                None if !self.minted.insert(change.item) => return Err(StoreError::AlreadyMinted),
-                None => {}
-                Some(from) => {
-                    let at = items
-                        .iter()
-                        .position(|i| i.id == change.item && i.place == from)
-                        .unwrap();
-                    items.remove(at);
-                }
+    fn write(&mut self, write: Write) -> Result<(), StoreError> {
+        if !self.written.insert(write.op) {
+            return Err(StoreError::AlreadyWritten);
+        }
+        for item in write.items {
+            let change = item.change;
+            let holder = item.previous_owner.unwrap_or(item.owner);
+            if let Some(from) = change.from() {
+                let quantity = match change.action {
+                    Action::Adjust { from, .. } => from,
+                    _ => change.quantity(),
+                };
+                let items = &mut self.get(holder).possessions.items;
+                let expected = Item {
+                    id: change.item,
+                    template: change.template.clone(),
+                    place: from,
+                    quantity,
+                };
+                let at = items.iter().position(|i| *i == expected).unwrap();
+                items.remove(at);
             }
-            if let Some(place) = change.to {
+            if let Some(place) = change.to() {
+                let items = &mut self.get(item.owner).possessions.items;
                 items.push(Item {
                     id: change.item,
-                    template: change.template,
+                    template: change.template.clone(),
                     place,
+                    quantity: change.quantity(),
                 });
             }
         }
-        let places: HashSet<Place> = items.iter().map(|i| i.place).collect();
-        assert_eq!(places.len(), items.len(), "two items in one place");
+        for (owner, _) in &write.owners {
+            let items = &self.get(*owner).possessions.items;
+            let places: HashSet<Place> = items.iter().map(|i| i.place).collect();
+            assert_eq!(places.len(), items.len(), "two items in one place");
+        }
+        for gold in write.gold {
+            assert_ne!(gold.delta, 0);
+            let balance = &mut self.get(gold.character).possessions.gold;
+            *balance += gold.delta;
+            assert!(*balance == gold.balance_after && *balance >= 0);
+        }
         Ok(())
     }
 
     pub fn execute(&mut self, job: Job) -> JobResult {
         match job {
-            Job::Load {
-                instance,
-                character,
-                ..
-            } => {
-                let result = self
+            Job::Load { stay, .. } => JobResult::Loaded {
+                stay,
+                result: self
                     .characters
-                    .get(&character)
+                    .get(&stay.character)
                     .cloned()
-                    .ok_or(StoreError::NotFound);
-                JobResult::Loaded {
-                    instance,
-                    character,
-                    result,
-                }
-            }
-            Job::Save { instance, save } => {
-                let row = self.characters.get_mut(&save.character).unwrap();
+                    .ok_or(StoreError::NotFound),
+            },
+            Job::Save { stay, save } => {
+                let row = self.get(save.character);
                 (row.position, row.yaw, row.hp) = (save.position, save.yaw, save.hp as i32);
+                (row.mana, row.xp) = (save.mana as i32, save.xp as i64);
+                row.last_save = LastSave {
+                    id: row.last_save.id + 1,
+                    age: Some(Duration::ZERO),
+                };
                 JobResult::Saved {
-                    instance,
-                    character: save.character,
-                    result: Ok(()),
+                    stay,
+                    result: Ok(row.last_save.id),
                 }
             }
-            Job::WriteItems {
-                instance,
-                write,
+            Job::Write { stays, write, drop } => JobResult::Written {
+                stays,
+                op: write.op,
                 drop,
-            } => {
-                let character = write.character;
-                JobResult::ItemsWritten {
-                    instance,
-                    character,
-                    drop,
-                    result: self.write(write),
-                }
-            }
-            Job::LoadItems {
-                instance,
-                character,
-                ..
-            } => {
-                let result = Ok(self.characters[&character].items.clone());
-                JobResult::ItemsLoaded {
-                    instance,
-                    character,
-                    result,
-                }
-            }
+                result: self.write(write),
+            },
+            Job::Truth { stay, op, .. } => JobResult::Truth {
+                stay,
+                op,
+                result: Ok(Truth {
+                    possessions: self.characters[&stay.character].possessions.clone(),
+                    written: self.written.contains(&op),
+                }),
+            },
+            Job::Owns { stay, .. } => JobResult::Owns {
+                stay,
+                result: Ok(!self.disowned.contains(&stay.character)),
+            },
         }
     }
 }
@@ -142,6 +172,7 @@ pub struct Harness {
     pub now: Instant,
     pub jobs: mpsc::UnboundedReceiver<Job>,
     pub releases: mpsc::UnboundedReceiver<Release>,
+    pub transfers: mpsc::UnboundedReceiver<TransferCall>,
     pub links: HashMap<u64, (LinkReceiver, oneshot::Receiver<()>)>,
     pub db: FakeDb,
 }
@@ -156,6 +187,8 @@ impl Harness {
             max: [400.0, 50.0],
             spawn: [10.0; 2],
             obstacle: vec![],
+            npc: vec![],
+            portal: vec![],
             ..data.maps["meadow"].clone()
         };
         data.maps.insert("field".into(), field);
@@ -165,9 +198,11 @@ impl Harness {
     pub fn with_data(data: &GameData) -> Self {
         let (jobs_out, jobs) = mpsc::unbounded_channel();
         let (releases_out, releases) = mpsc::unbounded_channel();
+        let (transfers_out, transfers) = mpsc::unbounded_channel();
         let outputs = Outputs {
             jobs: jobs_out,
             releases: releases_out,
+            transfers: transfers_out,
         };
         let mut maps: Vec<String> = data.maps.keys().cloned().collect();
         maps.sort();
@@ -177,6 +212,7 @@ impl Harness {
             now: Instant::now(),
             jobs,
             releases,
+            transfers,
             links: HashMap::new(),
             db: FakeDb::default(),
         }
@@ -241,6 +277,19 @@ impl Harness {
         );
     }
 
+    pub fn transferred(&mut self, stay: StayId, outcome: TransferOutcome) {
+        let answer = Control::Transferred { stay, outcome };
+        self.sim.handle_control(answer, self.now);
+    }
+
+    /// What social says: all these characters are in one party.
+    pub fn party(&mut self, members: &[Uuid]) {
+        let party = Uuid::new_v4();
+        let parties: Parties = members.iter().map(|m| (*m, party)).collect();
+        let change = Control::Parties(PartyChange::All(parties));
+        self.sim.handle_control(change, self.now);
+    }
+
     /// Lets the fake database answer all jobs.
     pub fn run_jobs(&mut self) {
         while let Ok(job) = self.jobs.try_recv() {
@@ -293,6 +342,7 @@ impl Harness {
                     let reason = d.reason();
                     Event::Dropped(d.session_id, d.character_id.parse().unwrap(), reason)
                 }
+                core_to_gateway::Msg::Transferred(t) => Event::Transferred(t),
             })
             .collect()
     }

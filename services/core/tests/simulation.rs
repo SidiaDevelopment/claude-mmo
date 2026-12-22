@@ -282,8 +282,8 @@ fn a_periodic_save_under_way_never_replaces_the_final_one() {
     let periodic = loop {
         h.now += Duration::from_secs(60);
         h.tick();
-        if let Ok(Job::Save { instance, save }) = h.jobs.try_recv() {
-            break (instance, save);
+        if let Ok(Job::Save { stay, save }) = h.jobs.try_recv() {
+            break (stay, save);
         }
     };
     h.send_inputs(a, "a", vec![input(1, EAST)]);
@@ -297,21 +297,19 @@ fn a_periodic_save_under_way_never_replaces_the_final_one() {
     );
     assert!(h.jobs.try_recv().is_err(), "waits for the first save");
     let result = JobResult::Saved {
-        instance: periodic.0,
-        character: a,
-        result: Ok(()),
+        stay: periodic.0,
+        result: Ok(1),
     };
     h.sim.handle_control(Control::Job(result), h.now);
     assert!(h.releases.try_recv().is_err());
-    let Ok(Job::Save { instance, save }) = h.jobs.try_recv() else {
+    let Ok(Job::Save { stay, save }) = h.jobs.try_recv() else {
         panic!("no final save")
     };
     assert!(save.position.x > periodic.1.position.x);
     h.sim.handle_control(
         Control::Job(JobResult::Saved {
-            instance,
-            character: a,
-            result: Ok(()),
+            stay,
+            result: Ok(2),
         }),
         h.now,
     );

@@ -11,7 +11,7 @@ use common::*;
 use core_service::store::PgStore;
 use protocol::{
     ActionError, ActionKind, EntityId, EntityKind, GameEvent, GameRequest, ItemError, ItemRequest,
-    MoveInput, Vec3,
+    MoveInput, ShopRequest, TradeRequest, Vec3,
 };
 use rules::Place;
 use sqlx::PgPool;
@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 const BESIDE_DUMMY: (f32, f32) = (-58.0, -60.0);
 const BESIDE_OGRE: (f32, f32) = (56.0, -60.0);
+const BESIDE_MERCHANT: (f32, f32) = (-58.0, 60.0);
 
 async fn new_character(pool: &PgPool, name: &str, at: (f32, f32)) -> Uuid {
     let character = create_character(pool, name, Vec3::default(), 1).await;
@@ -66,7 +67,7 @@ async fn kill_loot_equip_leave_and_restart(pool: PgPool) {
         link.attach(character, 1, name).await;
         link.entered(name).await;
     }
-    assert_eq!(core.stats(false).await.monsters, 63);
+    assert_eq!(core.stats(false).await.monsters, 64);
     let dummy = see_monster(&mut gateway, "Alice").await;
     gateway
         .request(a, "Alice", GameRequest::StartAttack { target: dummy })
@@ -303,21 +304,68 @@ fn hostile_request(random: &mut fastrand::Rng, items: &[Uuid]) -> GameRequest {
     } else {
         Uuid::from_u128(random.u128(..))
     };
-    match random.u8(..12) {
+    let quantity = random.choice([0, 1, 2, 99, 100, u16::MAX]).unwrap();
+    match random.u8(..18) {
+        12 | 13 => {
+            let key = ["health_potion", "iron_sword", "", "relic", "'; --\u{0}"];
+            let op = ShopRequest::Buy {
+                npc: entity(random),
+                item: random.choice(key).unwrap().into(),
+                quantity,
+            };
+            let req = random.u32(..);
+            GameRequest::Shop { req, op }
+        }
+        14 => {
+            let op = ShopRequest::Sell {
+                npc: entity(random),
+                item,
+                quantity,
+            };
+            let req = random.u32(..);
+            GameRequest::Shop { req, op }
+        }
+        15 => GameRequest::Trade(match random.u8(..4) {
+            0 => TradeRequest::Accept {
+                from: entity(random),
+            },
+            1 => TradeRequest::Decline {
+                from: entity(random),
+            },
+            2 => TradeRequest::Cancel,
+            _ => TradeRequest::Invite {
+                target: entity(random),
+            },
+        }),
+        16 => {
+            let count = random.usize(..80);
+            let items = (0..count).map(|_| *random.choice(items).unwrap());
+            let mut items: Vec<Uuid> = items.collect();
+            if random.bool() {
+                items = vec![item; count];
+            }
+            let gold = random.choice([0, 1, 51, u64::MAX]).unwrap();
+            GameRequest::Trade(TradeRequest::SetOffer { items, gold })
+        }
+        17 => GameRequest::Trade(TradeRequest::Confirm {
+            version: random.choice([0, 1, 2, 3, u32::MAX]).unwrap(),
+        }),
         0 => GameRequest::StartAttack {
             target: entity(random),
         },
         1 => GameRequest::StopAttack,
         2 => {
-            let skill = match random.u8(..4) {
+            let skill = match random.u8(..6) {
                 0 => "power_strike".into(),
                 1 => String::new(),
+                4 => "whirlwind".into(),
+                5 => "mend".into(),
                 2 => "x".repeat(random.usize(..1900)),
                 _ => "'; DROP TABLE items; -- \u{0}\u{202e}".into(),
             };
             GameRequest::UseSkill {
                 skill,
-                target: entity(random),
+                target: random.bool().then(|| entity(random)),
             }
         }
         3 | 4 => GameRequest::PickUp {
@@ -331,7 +379,8 @@ fn hostile_request(random: &mut fastrand::Rng, items: &[Uuid]) -> GameRequest {
                     to_slot: random.choice([0, 1, 29, 30, u16::MAX, 5]).unwrap(),
                 },
                 8 | 9 => ItemRequest::Equip { item },
-                10 => ItemRequest::Unequip { item },
+                10 if random.bool() => ItemRequest::Unequip { item },
+                10 => ItemRequest::Use { item },
                 _ => ItemRequest::Destroy { item },
             };
             GameRequest::Item {
@@ -352,17 +401,18 @@ async fn hostile_clients_break_nothing(pool: PgPool) {
     let mut clients = Vec::new();
     let mut items = Vec::new();
     for (name, at) in [
-        ("Alice", BESIDE_DUMMY),
-        ("Bob", BESIDE_DUMMY),
+        ("Alice", BESIDE_MERCHANT),
+        ("Bob", BESIDE_MERCHANT),
         ("Mallory", BESIDE_OGRE),
     ] {
         let character = new_character(&pool, name, at).await;
         for slot in 0..12 {
             let template = random
-                .choice(["iron_sword", "wolf_pelt", "gone_from_the_data"])
+                .choice(["iron_sword", "health_potion", "gone_from_the_data"])
                 .unwrap();
             items.push(give_item(&pool, character, template, Place::Bag(slot)).await);
         }
+        give_gold(&pool, character, 50).await;
         // Not loaded yet: ignored.
         gateway
             .request(character, name, hostile_request(&mut random, &items))
@@ -443,12 +493,22 @@ async fn hostile_clients_break_nothing(pool: PgPool) {
     // Items and their owners are what they were, except for destroyed ones.
     let strangers: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM item_audit a JOIN item_audit m ON m.item_id = a.item_id AND m.action = 'mint'
-         WHERE m.character_id <> a.character_id",
+         WHERE m.character_id <> a.character_id AND a.reason <> 'trade'",
     )
     .fetch_one(&pool)
     .await
     .unwrap();
     assert_eq!(strangers, 0);
+    let sources: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT reason FROM gold_audit WHERE delta > 0 AND core_id <> 'test'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(
+        sources.iter().all(|s| s == "shop_sell" || s == "trade"),
+        "{sources:?}"
+    );
     drop(core);
     reader.abort();
 }

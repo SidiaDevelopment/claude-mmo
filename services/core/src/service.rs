@@ -22,7 +22,7 @@ use crate::grpc::link::LinkService;
 use crate::sim::{runner, Control, Outputs, Sim};
 use crate::stats::Stats;
 use crate::store::Store;
-use crate::{persistence, world};
+use crate::{persistence, social, world};
 
 /// Messages from all links waiting for the next tick. When it is full the
 /// link tasks wait, which slows the gateways down.
@@ -44,23 +44,36 @@ pub async fn run(
     let data = GameData::load(&config.data_dir).context("loading the game data")?;
     let stats = Arc::new(Stats::new(&config.core_id));
     let world = world::connect(&config.world_url, &config.secret)?;
+    let social = social::connect(&config.social_url, &config.secret)?;
 
     let (control, control_receiver) = mpsc::unbounded_channel();
     let (link_commands, link_receiver) = mpsc::channel(LINK_COMMANDS);
     let (jobs, job_receiver) = mpsc::unbounded_channel();
     let (releases, release_receiver) = mpsc::unbounded_channel();
+    let (transfers, transfer_receiver) = mpsc::unbounded_channel();
 
     let sim = Sim::new(
         &data,
         &config.maps,
         timings.clone(),
-        Outputs { jobs, releases },
+        Outputs {
+            jobs,
+            releases,
+            transfers,
+        },
     )?;
     tokio::spawn(persistence::run(
         job_receiver,
         control.clone(),
         store,
         stats.clone(),
+    ));
+    tokio::spawn(world::transfer_characters(
+        world.clone(),
+        config.core_id.clone(),
+        timings.transfer_timeout,
+        transfer_receiver,
+        control.clone(),
     ));
     let mut sim_finished = runner::start(sim, control_receiver, link_receiver, stats.clone())?;
 
@@ -107,6 +120,11 @@ pub async fn run(
         stats,
         timings.heartbeat_interval,
     ));
+    let party_watch = tokio::spawn(social::watch_parties(
+        social,
+        config.core_id.clone(),
+        control.clone(),
+    ));
     let release_reports = tokio::spawn(world::report_releases(
         world,
         config.core_id.clone(),
@@ -143,6 +161,7 @@ pub async fn run(
         tracing::warn!("world was not told about all released characters");
     }
     heartbeat.abort();
+    party_watch.abort();
     let _ = stop_serving.send(());
     if tokio::time::timeout(CLOSE_LIMIT, &mut server)
         .await

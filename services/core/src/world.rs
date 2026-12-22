@@ -1,13 +1,17 @@
-//! Client side of the world service: registration, heartbeat and releasing
-//! characters. The simulation runs on whether or not world is reachable.
+//! Client side of the world service: registration, heartbeat, releasing
+//! characters and moving them to other maps. The simulation runs on whether or not world is reachable.
 
 use std::collections::VecDeque;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
+use protocol::Vec3;
 use rpc::world::world_registry_client::WorldRegistryClient;
-use rpc::world::{HeartbeatRequest, RegisterCoreRequest, ReleaseCharacterRequest};
+use rpc::world::{
+    HeartbeatRequest, RegisterCoreRequest, ReleaseCharacterRequest, TransferCharacterReply,
+    TransferCharacterRequest,
+};
 use svc_common::AttachSecret;
 use tokio::sync::mpsc;
 use tonic::service::interceptor::InterceptedService;
@@ -15,6 +19,8 @@ use tonic::transport::Channel;
 use tonic::{Code, Response, Status};
 use uuid::Uuid;
 
+use crate::persistence::StayId;
+use crate::sim::Control;
 use crate::stats::Stats;
 
 pub type Client = WorldRegistryClient<InterceptedService<Channel, AttachSecret>>;
@@ -136,6 +142,81 @@ pub async fn report_releases(
                 retry = (retry * 2).min(RETRY_LONGEST);
             }
         }
+    }
+}
+
+/// A frozen and saved character that shall go to another map.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TransferCall {
+    pub stay: StayId,
+    pub epoch: i64,
+    pub source_map: Arc<str>,
+    pub source: Vec3,
+    pub target_map: Arc<str>,
+    pub target: [f32; 2],
+}
+
+/// The answers of `WorldRegistry.TransferCharacter`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TransferOutcome {
+    Moved {
+        core_grpc_addr: String,
+        epoch: i64,
+    },
+    StillOwner,
+    /// No longer ours, but not on the target map either.
+    Lost,
+    /// No answer. Only the database knows.
+    Unknown,
+}
+
+/// Carries out transfers, each on its own. Ends with the simulation.
+pub async fn transfer_characters(
+    client: Client,
+    core_id: String,
+    limit: Duration,
+    mut calls: mpsc::UnboundedReceiver<TransferCall>,
+    sim: mpsc::UnboundedSender<Control>,
+) {
+    while let Some(call) = calls.recv().await {
+        let (mut client, sim) = (client.clone(), sim.clone());
+        let request = TransferCharacterRequest {
+            core_id: core_id.clone(),
+            character_id: call.stay.character.to_string(),
+            owner_epoch: call.epoch,
+            target_map: call.target_map.to_string(),
+            target_x: call.target[0],
+            target_z: call.target[1],
+            source_map: call.source_map.to_string(),
+            source_x: call.source.x,
+            source_z: call.source.z,
+        };
+        tokio::spawn(async move {
+            let answer = tokio::time::timeout(limit, client.transfer_character(request))
+                .await
+                .unwrap_or_else(|_| Err(Status::deadline_exceeded("no answer")));
+            let outcome = match answer.map(Response::into_inner) {
+                Ok(TransferCharacterReply {
+                    moved: true,
+                    core_grpc_addr,
+                    owner_epoch: epoch,
+                    ..
+                }) => TransferOutcome::Moved {
+                    core_grpc_addr,
+                    epoch,
+                },
+                Ok(reply) if reply.still_owner => TransferOutcome::StillOwner,
+                Ok(_) => TransferOutcome::Lost,
+                Err(error) => {
+                    tracing::warn!(character = %call.stay.character, %error, "transfer without an answer");
+                    TransferOutcome::Unknown
+                }
+            };
+            let _ = sim.send(Control::Transferred {
+                stay: call.stay,
+                outcome,
+            });
+        });
     }
 }
 

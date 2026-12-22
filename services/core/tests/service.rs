@@ -79,11 +79,10 @@ async fn admit_and_attach_enter_at_the_saved_position(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "../../migrations")]
-async fn blocked_or_nonsense_positions_enter_at_the_spawn(pool: PgPool) {
+async fn impossible_positions_enter_at_the_spawn(pool: PgPool) {
     let core = TestCore::start(&pool, timings()).await;
     let mut gateway = core.gateway().await;
     let bad = [
-        ("Inside", Vec3::new(8.0, 0.0, -6.0)),
         ("Outside", Vec3::new(500.0, 0.0, 0.0)),
         ("Nowhere", Vec3::new(f32::NAN, 0.0, f32::INFINITY)),
     ];
@@ -97,6 +96,21 @@ async fn blocked_or_nonsense_positions_enter_at_the_spawn(pool: PgPool) {
             "{name}: {p:?}"
         );
     }
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_position_inside_an_obstacle_becomes_the_nearest_free_one(pool: PgPool) {
+    let core = TestCore::start(&pool, timings()).await;
+    let mut gateway = core.gateway().await;
+    let wanted = Vec3::new(8.0, 0.0, -6.0);
+    let character = create_character(&pool, "Inside", wanted, 1).await;
+    core.admit(character, 1).await.unwrap();
+    gateway.attach(character, 1, "Inside").await;
+    let p = gateway.entered("Inside").await.position;
+    assert!(
+        (2.3..3.0).contains(&collision::distance(p, wanted)),
+        "{p:?}"
+    );
 }
 
 #[sqlx::test(migrations = "../../migrations")]

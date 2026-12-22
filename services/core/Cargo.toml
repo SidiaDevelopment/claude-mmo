@@ -41,3 +41,5 @@ memory-stats = "1.2"
 
 [dev-dependencies]
 proptest.workspace = true
+# Transfers are tested against the real world service.
+world-service = { path = "../world" }

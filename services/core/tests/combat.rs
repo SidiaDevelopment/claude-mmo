@@ -83,7 +83,7 @@ impl Arena {
             session,
             GameRequest::UseSkill {
                 skill: skill.into(),
-                target,
+                target: Some(target),
             },
         );
     }
@@ -205,7 +205,7 @@ fn skill_cooldown_range_and_multiplier() {
     assert_eq!(attacks(&events, "far", me), hit, "bystanders see it too");
     let use_skill = |skill: &str| GameRequest::UseSkill {
         skill: skill.into(),
-        target: dummy,
+        target: Some(dummy),
     };
     let cooldown = Some((ActionKind::UseSkill, ActionError::OnCooldown));
     assert_eq!(a.refusal(c, "a", use_skill(SKILL)), cooldown);
@@ -243,7 +243,7 @@ fn invalid_targets_and_states_are_refused() {
     );
     let skill = |target| GameRequest::UseSkill {
         skill: SKILL.into(),
-        target,
+        target: Some(target),
     };
     for target in [
         me,
@@ -387,10 +387,10 @@ fn pick_up_only_after_the_commit_and_only_once() {
         reason: ActionError::Busy,
     };
     assert_eq!(events, [busy], "nothing else before the commit");
-    let Ok(Job::WriteItems { write, .. }) = &a.h.jobs.try_recv() else {
+    let Ok(Job::Write { write, .. }) = &a.h.jobs.try_recv() else {
         panic!("no write")
     };
-    assert_eq!(write.changes.len(), 1);
+    assert_eq!(write.items.len(), 1);
     assert_eq!(a.h.sim.inventory(c).unwrap().items().count(), 0);
 }
 
@@ -454,8 +454,8 @@ fn a_failed_pick_up_gives_the_drop_back() {
     let dummy = monster(&a.run(1), "a");
     let (drop, ..) = hunt(&mut a, c, "a", dummy)[0].clone();
     a.h.game(c, "a", GameRequest::PickUp { drop });
-    let Ok(Job::WriteItems {
-        instance,
+    let Ok(Job::Write {
+        stays,
         write,
         drop: picked,
     }) = a.h.jobs.try_recv()
@@ -464,9 +464,9 @@ fn a_failed_pick_up_gives_the_drop_back() {
     };
     // The database is slow: a drop being picked up does not expire.
     assert!(!game_events(&a.run(150), "a").contains(&GameEvent::Despawn { id: drop }));
-    let failed = core_service::persistence::JobResult::ItemsWritten {
-        instance,
-        character: write.character,
+    let failed = core_service::persistence::JobResult::Written {
+        stays,
+        op: write.op,
         drop: picked,
         result: Err(core_service::store::StoreError::Unavailable("down".into())),
     };
@@ -487,9 +487,9 @@ fn a_monster_respawns_after_its_timer() {
     let mut a = Arena::new();
     let c = a.enter("a", near(DUMMY, 2.0), 100);
     let dummy = monster(&a.run(1), "a");
-    assert_eq!(a.h.sim.monster_count(), 3);
+    assert_eq!(a.h.sim.monster_count(), 4);
     hunt(&mut a, c, "a", dummy);
-    assert_eq!(a.h.sim.monster_count(), 2);
+    assert_eq!(a.h.sim.monster_count(), 3);
     let (tick, id) = a.until("a", 60, |e| match e {
         GameEvent::Spawn(s)
             if matches!(
@@ -698,7 +698,7 @@ fn a_wolf_gives_up_goes_home_and_heals() {
     // On the way home it cannot be hurt or provoked.
     let skill = GameRequest::UseSkill {
         skill: SKILL.into(),
-        target: wolf,
+        target: Some(wolf),
     };
     assert_eq!(
         a.refusal(c, "a", skill),
