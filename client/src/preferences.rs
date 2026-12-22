@@ -135,6 +135,7 @@ impl Preferences {
                 ambient_occlusion: reader.occlusion(on.ambient_occlusion),
                 tone_mapping: reader.flag("graphics", "tone_mapping", on.tone_mapping),
                 fog: reader.flag("graphics", "fog", on.fog),
+                baked_light: reader.flag("graphics", "baked_light", on.baked_light),
             },
             interface: reader.interface(),
         };
@@ -179,6 +180,7 @@ impl Preferences {
             ),
             ("graphics", "tone_mapping", lighting.tone_mapping.into()),
             ("graphics", "fog", lighting.fog.into()),
+            ("graphics", "baked_light", lighting.baked_light.into()),
             // Older than the section it is shown in.
             (
                 "display",
@@ -447,6 +449,7 @@ mod tests {
                     ambient_occlusion: AmbientOcclusion::Low,
                     tone_mapping: false,
                     fog: false,
+                    baked_light: false,
                 },
                 interface: GraphicsInterface::Vulkan,
             },
@@ -631,7 +634,7 @@ mod tests {
         let odd = r#"{"ambient_occlusion": "ultra", "fog": 1, "sky_light": null}"#;
         assert_eq!(read(odd), (Effects::ALL, 3));
         let none = r#"{"ambient_occlusion": "off", "fog": false, "sky_light": false,
-            "tone_mapping": false}"#;
+            "tone_mapping": false, "baked_light": false}"#;
         assert_eq!(read(none), (Effects::NONE, 0));
         for (key, quality) in OCCLUSION {
             assert_eq!(occlusion_named(occlusion_key(quality)), Some(quality));

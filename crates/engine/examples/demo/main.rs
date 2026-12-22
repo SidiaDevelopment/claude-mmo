@@ -6,6 +6,7 @@
 //! walk, space to attack, left click on the ground for a sound at that place,
 //! Escape to quit.
 
+mod baked;
 mod options;
 mod sheet;
 mod showcase;
@@ -43,6 +44,8 @@ impl Demo {
         ctx.set_detailed_stats(options.gpu_times);
         let scene: Box<dyn Scene> = if options.stress {
             Box::new(stress::Stress::new(ctx, &options)?)
+        } else if options.baked {
+            Box::new(baked::Baked::new(ctx, &options)?)
         } else if let Some(model) = &options.model {
             Box::new(viewer::Viewer::new(ctx, model, &options)?)
         } else if let Some(model) = &options.sheet {

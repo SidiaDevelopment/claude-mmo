@@ -82,6 +82,11 @@ struct Options {
     /// answers. For looking at the client; nothing is saved.
     #[arg(long)]
     showcase: bool,
+    /// Write what stands on every map into this folder, for the light
+    /// computation in Blender, and end. Opens no window. The format is
+    /// described in `client/LAYOUT.md`.
+    #[arg(long, value_name = "FOLDER", conflicts_with_all = ["script", "showcase"])]
+    dump_layout: Option<PathBuf>,
     /// Sets a script variable.
     #[arg(long = "var", value_name = "NAME=VALUE", value_parser = parse_variable)]
     variables: Vec<(String, String)>,
@@ -202,11 +207,14 @@ fn run(options: Options) -> anyhow::Result<()> {
     let account = account.map(|path| SavedAccount::load(path));
     let data = options.data.clone().or_else(GameData::locate_dir);
     let data = data.context("cannot find the data directory; use --data")?;
+    let assets = options.assets.clone().or_else(|| locate("assets"));
+    let assets = assets.context("cannot find the assets directory; use --assets")?;
+    if let Some(folder) = &options.dump_layout {
+        return view::dump::dump(&GameData::load(data)?, &assets, folder);
+    }
     let preferences = PreferencesFile::open(options.settings_file(&data));
     let graphics_interface = preferences.preferences().graphics.interface;
     let data = Arc::new(GameData::load(data)?);
-    let assets = options.assets.or_else(|| locate("assets"));
-    let assets = assets.context("cannot find the assets directory; use --assets")?;
     let network = if options.showcase {
         Network::showcase(data.clone())
     } else {

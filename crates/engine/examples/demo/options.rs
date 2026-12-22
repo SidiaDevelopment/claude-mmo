@@ -12,7 +12,8 @@ pub const USAGE: &str = "options:
   --no-vsync           render as fast as possible
   --no-shadows         start with shadows switched off
   --effects <list>     the lighting effects to start with: all (default), none,
-                       or some of sky,ao,ao-low,tone,fog
+                       or some of sky,ao,ao-low,tone,fog,baked; no-baked
+                       takes baked light away again
   --gpu-times          print the median time of each pass on the graphics card
                        at the end
   --assets <dir>       where models and sounds are (default: the repository's)
@@ -25,6 +26,8 @@ pub const USAGE: &str = "options:
   --sheet <model>      instead of the scene: every clip of a model at eight
                        points in time
   --model <file>       instead of the scene: this glTF file on the ground
+  --baked              instead of the scene: light maps, ambient cubes and
+                       ground with layers, all made up
   --stress             instead of the scene: 5000 static and 300 animated
                        instances; prints frame times and exits
   --scale <n>          with --stress: that many times the instances";
@@ -49,6 +52,7 @@ pub struct Options {
     pub time: Option<f32>,
     pub sheet: Option<String>,
     pub model: Option<PathBuf>,
+    pub baked: bool,
     pub stress: bool,
     pub scale: u32,
 }
@@ -74,6 +78,7 @@ impl Options {
             time: None,
             sheet: None,
             model: None,
+            baked: false,
             stress: false,
             scale: 1,
         };
@@ -100,6 +105,7 @@ impl Options {
                 "--sheet" => options.sheet = Some(value()?),
                 "--model" => options.model = Some(value()?.into()),
                 "--scale" => options.scale = number::<u32>(&arg, &value()?)?.max(1),
+                "--baked" => options.baked = true,
                 "--stress" => options.stress = true,
                 _ => return Err(format!("unknown option {arg}")),
             }
@@ -124,6 +130,8 @@ fn effects(list: &str) -> Result<Effects, String> {
             "ao-low" => effects.ambient_occlusion = AmbientOcclusion::Low,
             "tone" => effects.tone_mapping = true,
             "fog" => effects.fog = true,
+            "baked" => effects.baked_light = true,
+            "no-baked" => effects.baked_light = false,
             _ => return Err(format!("unknown effect {name}")),
         }
     }

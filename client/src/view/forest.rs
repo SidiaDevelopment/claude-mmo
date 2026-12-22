@@ -5,6 +5,7 @@ use gamedata::MapDef;
 
 use super::dressing::Placed;
 use super::layout::Layout;
+use super::plan::Object;
 use super::props::Prop;
 
 const COUNT: usize = 420;
@@ -66,7 +67,7 @@ pub fn extent(prop: Prop) -> (f32, f32) {
 }
 
 /// Whether a tree hides the point `subject` from `eye`, or the camera is in it.
-pub fn covers(tree: &Placed, sight: &engine::Ray, distance: f32) -> bool {
+pub fn covers(tree: &Object, sight: &engine::Ray, distance: f32) -> bool {
     let (radius, height) = extent(tree.prop);
     let base = Vec3::new(tree.at.x, 0.0, tree.at.y);
     super::raycast::cylinder(sight, base, radius * tree.scale, height * tree.scale)

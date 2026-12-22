@@ -189,7 +189,7 @@ window and saves 42 pictures to `client/screenshots/showcase/`.
 | `game/` | game state without drawing: `World` (server events in, requests out), prediction, interpolation, targeting, inventory, skills, shop, trade, progress, effects, log |
 | `social/` | chat, friends, party, guild |
 | `view/` | camera, scenery, the sky, light and fog of each map (`atmosphere.rs`), characters, animation choice, name plates, clicking |
-| `view/scenery.rs` | puts a map together and draws it; `props.rs` loads the models and textures, `layout.rs` decides where square, paths and houses are, `ground.rs` paints the ground, `masonry.rs` builds the town wall and ruins, `dressing.rs` places stalls, barrels, plants and so on, `forest.rs` the trees outside. All of it follows from the map file and the map's name, so every player sees the same. The server knows nothing about dressing: solid things may only stand against obstacles or the map's edge (a test checks this) |
+| `view/scenery.rs` | draws a map; `plan.rs` puts it together (without a window), `props.rs` loads the models and textures, `layout.rs` decides where square, paths and houses are, `ground.rs` paints the ground, `masonry.rs` builds the town wall and ruins, `dressing.rs` places stalls, barrels, plants and so on, `forest.rs` the trees outside. All of it follows from the map file and the map's name, so every player sees the same. The server knows nothing about dressing: solid things may only stand against obstacles or the map's edge (a test checks this). `dump.rs` (`--dump-layout FOLDER`) writes all of it to files for the light computation in Blender, see [LAYOUT.md](LAYOUT.md) |
 | `performance.rs`, `ui/performance.rs` | the numbers of the performance window, and the window |
 | `ui/` | one module per panel; panels produce `Action`s |
 | `showcase/` | the pretend server |
@@ -247,7 +247,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `camera YAW [PITCH [DISTANCE]]` | set; yaw 0 looks along +Z, 90 along +X |
 | `camera_behind` | the camera is behind the character |
 | `camera_options HEIGHT [FOV]` | at once; look-at height in metres and field of view in degrees (60), as in the options |
-| `effect sky_light\|tone_mapping\|fog\|all on\|off`, `effect ambient_occlusion off\|low\|high` | at once, as in the options |
+| `effect sky_light\|tone_mapping\|fog\|baked_light\|all on\|off`, `effect ambient_occlusion off\|low\|high` | at once, as in the options |
 | `graphics_interface automatic\|vulkan\|dx12` | at once; stored with `--settings` and used from the next start on, as in the options |
 | `drag RIGHT DOWN`, `scroll STEPS` | the camera was turned / zoomed as with the mouse |
 | `target nearest [KEY]`, `target tab`, `target player NAME`, `target clear` | selected |

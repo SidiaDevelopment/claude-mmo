@@ -23,6 +23,7 @@ mod batch;
 mod capture;
 mod gpu;
 mod gpu_timer;
+mod lightmap;
 mod mesh;
 mod mesh_pass;
 mod occlusion;
@@ -41,11 +42,14 @@ use winit::window::Window;
 pub(crate) use batch::DrawList;
 pub(crate) use capture::ScreenshotDone;
 pub use gpu::GraphicsInterface;
+pub use lightmap::Lightmap;
 pub use mesh::{AnimatedModel, Mesh};
 pub use stats::{CpuTimes, GpuTimes, GpuTiming, PassStats, RenderStats};
 
 use crate::animation::AnimatedModelData;
-use crate::{Atmosphere, Camera, Color, Effects, EngineError, Light, MeshData, ModelError};
+use crate::{
+    Atmosphere, Camera, Color, Effects, EngineError, Light, LightmapData, MeshData, ModelError,
+};
 use capture::Capturer;
 use gpu::Gpu;
 use gpu_timer::{GpuTimer, Pass};
@@ -61,6 +65,7 @@ pub(crate) struct Scene {
     pub sky: Color,
     pub atmosphere: Atmosphere,
     pub effects: Effects,
+    pub lightmap: Option<Lightmap>,
     pub draws: DrawList,
     pub shadows: bool,
     pub shadow_radius: f32,
@@ -123,7 +128,7 @@ impl Renderer {
         let (gpu, surface) = Gpu::new(window, vsync, interface)?;
         let targets = Targets::new(&gpu.device, surface.size());
         let uploader = Uploader::new(&gpu.device, &gpu.queue);
-        let mesh_pass = MeshPass::new(&gpu.device, &uploader.textures.layout);
+        let mesh_pass = MeshPass::new(&gpu.device, &gpu.queue, &uploader.textures);
         let egui = egui_wgpu::Renderer::new(
             &gpu.device,
             targets::FRAME_FORMAT,
@@ -181,6 +186,11 @@ impl Renderer {
         data: &AnimatedModelData,
     ) -> Result<AnimatedModel, ModelError> {
         AnimatedModel::upload(&self.uploader, data)
+    }
+
+    pub fn create_lightmap(&self, data: &LightmapData) -> Result<Lightmap, ModelError> {
+        let memory = self.uploader.textures.memory.clone();
+        Lightmap::upload(&self.gpu.device, &self.gpu.queue, data, memory)
     }
 
     pub fn stats(&self) -> RenderStats {

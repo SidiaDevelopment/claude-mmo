@@ -24,7 +24,7 @@ pub struct RenderStats {
     /// Different meshes drawn in the frame. Only counted with
     /// [`Context::set_detailed_stats`](crate::Context::set_detailed_stats).
     pub meshes_drawn: usize,
-    /// Textures that exist: those of the meshes, what the frame is drawn into,
+    /// Textures that exist: those of the meshes, the light maps, what the frame is drawn into,
     /// the shadow map, and the UI's fonts and pictures.
     pub textures: usize,
     /// Different textures read by the frame. Only counted with

@@ -5,13 +5,14 @@
 //! picture in which they are mixed: grass grows into the joints of the stones
 //! instead of ending at a line.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use engine::{Color, Context, Material, Mesh, MeshData, ModelError, TextureData, Vec2, Vertex};
+use engine::{Color, Material, MeshData, ModelError, TextureData, Vec2, Vertex};
 use gamedata::MapDef;
 
 use super::layout::Layout;
-use super::props::Props;
+use super::props::Textures;
 
 /// The ground is laid in squares of this many metres. A multiple of the
 /// repetition of stones and dirt is not needed.
@@ -19,6 +20,8 @@ const BLOCK: f32 = 4.0;
 /// One repetition of the textures in metres.
 const GRASS: f32 = 5.0;
 const PAVED: f32 = 4.0;
+/// Squares outside the playable area that still count as near.
+const NEAR: f32 = 2.0;
 /// Size of a mixed square's picture. It shows [`MARGIN`] metres more on each
 /// side, so that its neighbours in the texture do not shine in from afar.
 const PIXELS: u32 = 384;
@@ -32,13 +35,21 @@ enum Kind {
     Mixed,
 }
 
+/// A part of the ground. Its light map lies flat over `size` metres from
+/// `corner` on.
+pub struct Ground {
+    pub mesh: MeshData,
+    pub size: Vec2,
+}
+
+/// The ground near the playable area, and what lies farther out. The two are
+/// apart so that the near one can have the finer light map.
 pub fn create(
-    ctx: &Context,
-    props: &Props,
+    textures: &Textures,
     map: &MapDef,
     layout: &Layout,
     surroundings: f32,
-) -> Result<Mesh, ModelError> {
+) -> Result<[Ground; 2], ModelError> {
     let first = ((Vec2::from(map.min) - surroundings) / BLOCK).floor();
     let last = ((Vec2::from(map.max) + surroundings) / BLOCK).ceil();
     let mut blocks: Vec<(Kind, Vec2)> = Vec::new();
@@ -49,44 +60,66 @@ pub fn create(
         }
     }
     let of = |kind: Kind| blocks.iter().filter(move |b| b.0 == kind).map(|b| b.1);
-    let mut mesh = MeshData::default();
-    for (kind, texture, size) in [
-        (Kind::Grass, &props.grass, GRASS),
-        (Kind::Dirt, &props.dirt, PAVED),
-        (Kind::Cobble, &props.cobble, PAVED),
-    ] {
-        let mut part = MeshData::default();
-        for corner in of(kind) {
-            push_block(&mut part, layout, corner, |at| at / size);
-        }
-        append(&mut mesh, part, texture.clone());
-    }
+    let near = [
+        (Vec2::from(map.min) / BLOCK).floor() - NEAR,
+        (Vec2::from(map.max) / BLOCK).ceil() + NEAR,
+    ];
+    let is_near = |corner: Vec2| {
+        let at = corner / BLOCK;
+        at.cmpge(near[0]).all() && at.cmplt(near[1]).all()
+    };
+    let mut mixed_uv: HashMap<(i32, i32), Vec2> = HashMap::new();
+    let key = |corner: Vec2| ((corner.x / BLOCK) as i32, (corner.y / BLOCK) as i32);
     let mixed: Vec<Vec2> = of(Kind::Mixed).collect();
-    if !mixed.is_empty() {
-        let columns = (mixed.len() as f32).sqrt().ceil() as u32;
-        let size = Vec2::new(
-            columns as f32,
-            mixed.len().div_ceil(columns as usize) as f32,
-        );
-        let mut part = MeshData::default();
-        for (i, corner) in mixed.iter().enumerate() {
-            let cell = Vec2::new((i as u32 % columns) as f32, (i as u32 / columns) as f32);
-            push_block(&mut part, layout, *corner, |at| {
-                (cell + (at - *corner + MARGIN) / (BLOCK + 2.0 * MARGIN)) / size
-            });
-        }
-        let texture = Mixer::new(props, layout).paint(&mixed, columns)?;
-        append(&mut mesh, part, Arc::new(texture));
+    let columns = (mixed.len() as f32).sqrt().ceil().max(1.0) as u32;
+    let rows = mixed.len().div_ceil(columns as usize);
+    let cells = Vec2::new(columns as f32, rows as f32);
+    for (i, corner) in mixed.iter().enumerate() {
+        let cell = Vec2::new((i as u32 % columns) as f32, (i as u32 / columns) as f32);
+        mixed_uv.insert(key(*corner), cell);
     }
-    ctx.create_mesh(&mesh)
+    let painted = if mixed.is_empty() {
+        None
+    } else {
+        let texture = Mixer::new(textures, layout).paint(&mixed, columns)?;
+        Some(Arc::new(texture))
+    };
+    let build = |wanted: bool, corner: Vec2, end: Vec2| {
+        let mut mesh = MeshData::default();
+        for (kind, texture) in [
+            (Kind::Grass, Some(&textures.grass)),
+            (Kind::Dirt, Some(&textures.dirt)),
+            (Kind::Cobble, Some(&textures.cobble)),
+            (Kind::Mixed, painted.as_ref()),
+        ] {
+            let mut part = MeshData::default();
+            for block in of(kind).filter(|c| is_near(*c) == wanted) {
+                push_block(&mut part, layout, block, |at| match kind {
+                    Kind::Grass => at / GRASS,
+                    Kind::Dirt | Kind::Cobble => at / PAVED,
+                    Kind::Mixed => {
+                        let cell = mixed_uv[&key(block)];
+                        (cell + (at - block + MARGIN) / (BLOCK + 2.0 * MARGIN)) / cells
+                    }
+                });
+            }
+            if let Some(texture) = texture {
+                append(&mut mesh, part, texture.clone());
+            }
+        }
+        let size = (end - corner) * BLOCK;
+        for vertex in &mut mesh.vertices {
+            let [x, _, z] = vertex.position;
+            vertex.lightmap_uv = ((Vec2::new(x, z) - corner * BLOCK) / size).to_array();
+        }
+        Ground { mesh, size }
+    };
+    Ok([build(true, near[0], near[1]), build(false, first, last)])
 }
 
 fn append(mesh: &mut MeshData, part: MeshData, texture: Arc<TextureData>) {
     if !part.indices.is_empty() {
-        mesh.append(&part.textured(Material {
-            texture,
-            alpha_cutoff: None,
-        }));
+        mesh.append(&part.textured(Material::new(texture)));
     }
 }
 
@@ -205,12 +238,12 @@ struct Mixer<'a> {
 }
 
 impl<'a> Mixer<'a> {
-    fn new(props: &Props, layout: &'a Layout) -> Self {
+    fn new(textures: &Textures, layout: &'a Layout) -> Self {
         Self {
             layout,
-            grass: Halved::new(&props.grass, GRASS),
-            dirt: Halved::new(&props.dirt, PAVED),
-            cobble: Halved::new(&props.cobble, PAVED),
+            grass: Halved::new(&textures.grass, GRASS),
+            dirt: Halved::new(&textures.dirt, PAVED),
+            cobble: Halved::new(&textures.cobble, PAVED),
         }
     }
 

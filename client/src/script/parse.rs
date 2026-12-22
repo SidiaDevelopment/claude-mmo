@@ -27,6 +27,7 @@ pub enum Effect {
     SkyLight(bool),
     AmbientOcclusion(AmbientOcclusion),
     ToneMapping(bool),
+    BakedLight(bool),
     Fog(bool),
 }
 
@@ -38,6 +39,7 @@ impl Effect {
             Self::SkyLight(on) => effects.sky_light = on,
             Self::AmbientOcclusion(quality) => effects.ambient_occlusion = quality,
             Self::ToneMapping(on) => effects.tone_mapping = on,
+            Self::BakedLight(on) => effects.baked_light = on,
             Self::Fog(on) => effects.fog = on,
         }
     }
@@ -59,6 +61,7 @@ fn effect(name: &str, value: &str) -> Result<Effect> {
         "all" => Effect::All(on),
         "sky_light" => Effect::SkyLight(on),
         "tone_mapping" => Effect::ToneMapping(on),
+        "baked_light" => Effect::BakedLight(on),
         "fog" => Effect::Fog(on),
         other => bail!("there is no effect {other:?}"),
     })
@@ -925,6 +928,7 @@ mod tests {
             ("sky_light", "off"),
             ("ambient_occlusion", "off"),
             ("tone_mapping", "off"),
+            ("baked_light", "off"),
             ("fog", "off"),
         ] {
             assert_ne!(effects, Effects::NONE);

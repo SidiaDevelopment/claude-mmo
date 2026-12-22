@@ -29,13 +29,15 @@ pub enum EngineError {
     Init(#[source] Box<dyn std::error::Error + Send + Sync>),
 }
 
-/// Why a mesh or model could not be created.
+/// Why a mesh, a model or a light map could not be created.
 #[derive(Debug, thiserror::Error)]
 pub enum ModelError {
     #[error("cannot load model {path}: {source}")]
     Gltf { path: PathBuf, source: gltf::Error },
     #[error("cannot load model {path}: {reason}")]
     Unsupported { path: PathBuf, reason: String },
+    #[error("cannot load light map {path}: {reason}")]
+    Lightmap { path: PathBuf, reason: String },
     #[error("invalid mesh: {0}")]
     InvalidMesh(String),
 }

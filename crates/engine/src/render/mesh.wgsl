@@ -19,6 +19,9 @@ struct Globals {
     fog: vec4<f32>,
     // Exposure, 1 if there is tone mapping, 1 if there is ambient occlusion.
     tone: vec4<f32>,
+    // 1 if there is baked light, 1 if there is a light map as well, strength of
+    // the ambient occlusion where it is used.
+    baked: vec4<f32>,
     // Texel size in metres, texels per side, 1 / depth range, 1 if enabled.
     shadow: vec4<f32>,
 }
@@ -28,10 +31,20 @@ struct Globals {
 @group(0) @binding(1) var<storage, read> palette: array<mat4x4<f32>>;
 @group(1) @binding(0) var base_color: texture_2d<f32>;
 @group(1) @binding(1) var base_color_sampler: sampler;
+// Only for materials with layers. Scale and relief of both.
+@group(1) @binding(2) var layer_1: texture_2d<f32>;
+@group(1) @binding(3) var layer_2: texture_2d<f32>;
+@group(1) @binding(4) var<uniform> layer_settings: vec4<f32>;
 @group(2) @binding(0) var shadow_map: texture_depth_2d;
 @group(2) @binding(1) var shadow_sampler: sampler_comparison;
 // How much ambient light arrives at each pixel.
 @group(2) @binding(2) var occlusion: texture_2d<f32>;
+@group(2) @binding(3) var lightmap: texture_2d<f32>;
+@group(2) @binding(4) var lightmap_sampler: sampler;
+
+// Values of `Instance::light_kind`.
+const LIT_BY_LIGHTMAP: u32 = 1u;
+const LIT_BY_CUBE: u32 = 2u;
 
 struct VertexInput {
     @location(0) position: vec3<f32>,
@@ -39,6 +52,7 @@ struct VertexInput {
     @location(2) color: vec4<f32>,
     @location(3) glow: f32,
     @location(12) uv: vec2<f32>,
+    @location(13) lightmap_uv: vec2<f32>,
 }
 
 struct InstanceInput {
@@ -47,7 +61,10 @@ struct InstanceInput {
     @location(6) model_2: vec4<f32>,
     @location(7) model_3: vec4<f32>,
     @location(8) tint: vec4<f32>,
-    @location(9) first_joint: u32,
+    // First joint, kind of ambient light, last two colours of the ambient cube.
+    @location(9) numbers: vec4<u32>,
+    // The other colours of the cube, or offset and scale in the light map.
+    @location(14) light: vec4<u32>,
 }
 
 struct SkinInput {
@@ -62,6 +79,13 @@ struct VertexOutput {
     @location(2) color: vec3<f32>,
     @location(3) glow: f32,
     @location(4) uv: vec2<f32>,
+    // Taken inside of the triangle even where only the pixel's edge touches
+    // it: outside is the light of something else.
+    @location(5) @interpolate(perspective, centroid) lightmap_uv: vec2<f32>,
+    // From the ambient cube.
+    @location(6) ambient: vec3<f32>,
+    @location(7) @interpolate(flat) light_kind: u32,
+    @location(8) layers: vec2<f32>,
 }
 
 struct ShadowOutput {
@@ -80,7 +104,22 @@ fn skin_matrix(skin: SkinInput, first_joint: u32) -> mat4x4<f32> {
         + palette[first_joint + skin.joints.w] * skin.weights.w;
 }
 
-fn shade_vertex(vertex: VertexInput, tint: vec4<f32>, model: mat4x4<f32>) -> VertexOutput {
+// Three numbers with 9 bits each and a common exponent, like `Rgb9e5Ufloat`.
+fn unpack_color(packed: u32) -> vec3<f32> {
+    let digits = vec3<u32>(packed, packed >> 9u, packed >> 18u) & vec3<u32>(511u);
+    return vec3<f32>(digits) * exp2(f32(packed >> 27u) - 24.0);
+}
+
+// What a surface receives from the instance's ambient cube.
+fn cube_light(instance: InstanceInput, normal: vec3<f32>) -> vec3<f32> {
+    let x = select(instance.light.x, instance.light.y, normal.x < 0.0);
+    let y = select(instance.light.z, instance.light.w, normal.y < 0.0);
+    let z = select(instance.numbers.z, instance.numbers.w, normal.z < 0.0);
+    let part = normal * normal;
+    return unpack_color(x) * part.x + unpack_color(y) * part.y + unpack_color(z) * part.z;
+}
+
+fn shade_vertex(vertex: VertexInput, instance: InstanceInput, model: mat4x4<f32>) -> VertexOutput {
     let world = model * vec4<f32>(vertex.position, 1.0);
     // Inverse transpose of the upper 3x3 part times its determinant; keeps
     // normals perpendicular under uneven scaling.
@@ -93,21 +132,40 @@ fn shade_vertex(vertex: VertexInput, tint: vec4<f32>, model: mat4x4<f32>) -> Ver
     out.clip_position = globals.view_projection * world;
     out.world = world.xyz;
     out.normal = normalize(normals * vertex.normal);
-    out.color = vertex.color.rgb * tint.rgb;
+    out.color = vertex.color.rgb * instance.tint.rgb;
     out.glow = vertex.glow;
     out.uv = vertex.uv;
+    out.light_kind = instance.numbers.y;
+    if out.light_kind == LIT_BY_LIGHTMAP {
+        let place = bitcast<vec4<f32>>(instance.light);
+        out.lightmap_uv = place.xy + vertex.lightmap_uv * place.zw;
+    }
+    if out.light_kind == LIT_BY_CUBE {
+        out.ambient = cube_light(instance, out.normal);
+    }
     return out;
 }
 
 @vertex
 fn vs_fixed(vertex: VertexInput, instance: InstanceInput) -> VertexOutput {
-    return shade_vertex(vertex, instance.tint, model_matrix(instance));
+    return shade_vertex(vertex, instance, model_matrix(instance));
+}
+
+@vertex
+fn vs_layered(
+    vertex: VertexInput,
+    instance: InstanceInput,
+    @location(10) layers: vec2<f32>,
+) -> VertexOutput {
+    var out = shade_vertex(vertex, instance, model_matrix(instance));
+    out.layers = layers;
+    return out;
 }
 
 @vertex
 fn vs_skinned(vertex: VertexInput, instance: InstanceInput, skin: SkinInput) -> VertexOutput {
-    let model = model_matrix(instance) * skin_matrix(skin, instance.first_joint);
-    return shade_vertex(vertex, instance.tint, model);
+    let model = model_matrix(instance) * skin_matrix(skin, instance.numbers.x);
+    return shade_vertex(vertex, instance, model);
 }
 
 @vertex
@@ -122,7 +180,7 @@ fn vs_skinned_shadow(
     instance: InstanceInput,
     skin: SkinInput,
 ) -> ShadowOutput {
-    let model = model_matrix(instance) * skin_matrix(skin, instance.first_joint);
+    let model = model_matrix(instance) * skin_matrix(skin, instance.numbers.x);
     let world = model * vec4<f32>(vertex.position, 1.0);
     return ShadowOutput(globals.light_view_projection * world, vertex.uv);
 }
@@ -139,7 +197,7 @@ fn vs_skinned_depth(
     instance: InstanceInput,
     skin: SkinInput,
 ) -> ShadowOutput {
-    let model = model_matrix(instance) * skin_matrix(skin, instance.first_joint);
+    let model = model_matrix(instance) * skin_matrix(skin, instance.numbers.x);
     let world = model * vec4<f32>(vertex.position, 1.0);
     return ShadowOutput(globals.view_projection * world, vertex.uv);
 }
@@ -205,8 +263,16 @@ fn shade(in: VertexOutput, base: vec3<f32>) -> vec3<f32> {
     let facing = dot(normal, -globals.light_direction.xyz);
     let diffuse = max(facing, 0.0) * light_visibility(in.world, normal, facing);
     var ambient = mix(globals.ground_light.rgb, globals.sky_light.rgb, 0.5 + 0.5 * normal.y);
+    var occluded = 1.0;
+    if in.light_kind == LIT_BY_LIGHTMAP && globals.baked.y != 0.0 {
+        ambient = textureSampleLevel(lightmap, lightmap_sampler, in.lightmap_uv, 0.0).rgb;
+        occluded = globals.baked.z;
+    } else if in.light_kind == LIT_BY_CUBE && globals.baked.x != 0.0 {
+        ambient = in.ambient;
+    }
     if globals.tone.z != 0.0 {
-        ambient *= textureLoad(occlusion, vec2<i32>(in.clip_position.xy), 0).r;
+        let open = textureLoad(occlusion, vec2<i32>(in.clip_position.xy), 0).r;
+        ambient *= mix(1.0, open, occluded);
     }
     let light = ambient + globals.light_color.rgb * diffuse;
     let color = in.color * base * mix(light, vec3<f32>(1.0), in.glow);
@@ -285,6 +351,24 @@ fn fs_sky(in: SkyOutput) -> @location(0) vec4<f32> {
 fn fs_solid(in: VertexOutput) -> @location(0) vec4<f32> {
     let base = textureSample(base_color, base_color_sampler, in.uv);
     return vec4<f32>(shade(in, base.rgb), 1.0);
+}
+
+// How much of a layer is seen. Its bright parts are ahead of the dark ones, but
+// at 0 there is nothing of it and at 1 nothing else.
+fn layer_share(color: vec3<f32>, cover: f32, relief: f32) -> f32 {
+    let height = sqrt(dot(color, vec3<f32>(0.3, 0.6, 0.1)));
+    return smoothstep(0.0, 1.0, cover * (1.0 + 2.0 * relief) + (height * 2.0 - 2.0) * relief);
+}
+
+@fragment
+fn fs_layered(in: VertexOutput) -> @location(0) vec4<f32> {
+    var base = textureSample(base_color, base_color_sampler, in.uv).rgb;
+    let settings = layer_settings;
+    let first = textureSample(layer_1, base_color_sampler, in.uv * settings.x).rgb;
+    let second = textureSample(layer_2, base_color_sampler, in.uv * settings.z).rgb;
+    base = mix(base, first, layer_share(first, in.layers.x, settings.y));
+    base = mix(base, second, layer_share(second, in.layers.y, settings.w));
+    return vec4<f32>(shade(in, base), 1.0);
 }
 
 @fragment

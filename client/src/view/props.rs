@@ -3,7 +3,7 @@
 
 use std::fs::File;
 use std::io::BufReader;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{bail, Context as _};
@@ -65,7 +65,12 @@ impl Prop {
         Self::HayBale,
     ];
 
-    fn file(self) -> &'static str {
+    pub fn path(self, assets: &Path) -> PathBuf {
+        assets.join("models").join(format!("{}.gltf", self.name()))
+    }
+
+    /// Name of the model file without its ending.
+    pub fn name(self) -> &'static str {
         match self {
             Self::House => "house",
             Self::HouseStone => "house_stone",
@@ -98,6 +103,11 @@ impl Prop {
 pub struct Props {
     /// In the order of [`Prop::ALL`].
     meshes: Vec<Mesh>,
+    pub textures: Textures,
+}
+
+/// Textures of what the client builds itself.
+pub struct Textures {
     pub grass: Arc<TextureData>,
     pub dirt: Arc<TextureData>,
     pub cobble: Arc<TextureData>,
@@ -105,17 +115,37 @@ pub struct Props {
     pub stone: Arc<TextureData>,
 }
 
+impl Textures {
+    pub const FILES: [&str; 4] = [
+        "ground_grass.png",
+        "ground_dirt.png",
+        "ground_cobble.png",
+        "prop_stone_wall.png",
+    ];
+
+    pub fn load(assets: &Path) -> anyhow::Result<Self> {
+        let read = |name: &str| read_png(&assets.join("models/textures").join(name));
+        let [grass, dirt, cobble, stone] = Self::FILES;
+        Ok(Self {
+            grass: read(grass)?,
+            dirt: read(dirt)?,
+            cobble: read(cobble)?,
+            stone: read(stone)?,
+        })
+    }
+
+    /// In the order of [`Self::FILES`].
+    pub fn all(&self) -> [&Arc<TextureData>; 4] {
+        [&self.grass, &self.dirt, &self.cobble, &self.stone]
+    }
+}
+
 impl Props {
     pub fn load(ctx: &Context, assets: &Path) -> anyhow::Result<Self> {
-        let models = assets.join("models");
-        let model = |prop: Prop| ctx.load_model(models.join(format!("{}.gltf", prop.file())));
-        let texture = |name: &str| read_png(&models.join("textures").join(name));
+        let model = |prop: Prop| ctx.load_model(prop.path(assets));
         Ok(Self {
             meshes: Prop::ALL.into_iter().map(model).collect::<Result<_, _>>()?,
-            grass: texture("ground_grass.png")?,
-            dirt: texture("ground_dirt.png")?,
-            cobble: texture("ground_cobble.png")?,
-            stone: texture("prop_stone_wall.png")?,
+            textures: Textures::load(assets)?,
         })
     }
 
@@ -157,10 +187,10 @@ mod tests {
 
     #[test]
     fn the_list_is_complete_and_the_files_exist() {
-        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/models");
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets");
         for (i, prop) in Prop::ALL.into_iter().enumerate() {
             assert_eq!(prop as usize, i, "{prop:?}");
-            let file = assets.join(format!("{}.gltf", prop.file()));
+            let file = prop.path(&assets);
             assert!(file.is_file(), "{}", file.display());
         }
     }

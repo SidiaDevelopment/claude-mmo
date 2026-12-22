@@ -179,8 +179,8 @@ impl File {
         });
         let texture = self.image(&info.texture().source())?;
         let material = Material {
-            texture,
             alpha_cutoff,
+            ..Material::new(texture)
         };
         Some((material, uv))
     }
@@ -625,6 +625,7 @@ fn read_primitive(primitive: &gltf::Primitive<'_>, file: &File) -> Result<Part, 
                             .as_ref()
                             .and_then(|(_, uv)| uv.get(i).copied())
                             .unwrap_or_default(),
+                        layers: [0.0; 2],
                         lightmap_uv: lightmap
                             .as_ref()
                             .and_then(|uv| uv.get(i).copied())

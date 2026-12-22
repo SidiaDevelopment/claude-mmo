@@ -123,6 +123,9 @@
 //! Shadows are on from the start; see [`Context::set_shadows`]. So are the
 //! other lighting effects; [`Context::set_effects`] switches them, and
 //! [`Context::set_atmosphere`] gives a place its light and fog.
+//! Light that was calculated beforehand takes the place of the ambient light
+//! where [`Color::lit_by`] says so: see [`Context::set_lightmap`],
+//! [`AmbientCube`] and `crates/engine/LIGHTMAPS.md`.
 //!
 //! # Conventions
 //!
@@ -144,6 +147,7 @@
 mod animation;
 mod app;
 mod audio;
+mod baked;
 mod camera;
 mod color;
 mod context;
@@ -167,6 +171,7 @@ pub use winit::keyboard::KeyCode;
 pub use animation::{AnimatedModelData, Animator, PlayMode, Rig};
 pub use app::{run, App, AppConfig};
 pub use audio::{Audio, Sound};
+pub use baked::{load_lightmap, AmbientCube, AmbientLight, Appearance, LightmapData, LightmapRect};
 pub use camera::{Camera, Projected, Ray};
 pub use color::Color;
 pub use context::Context;
@@ -174,10 +179,10 @@ pub use error::{EngineError, ModelError, ScreenshotError, SoundError};
 pub use gltf_load::{load_animated_gltf, load_gltf};
 pub use input::Input;
 pub use lighting::{AmbientOcclusion, Atmosphere, Effects, Light};
-pub use material::{Material, TextureData, TexturedPart};
+pub use material::{Layer, Material, TextureData, TexturedPart};
 pub use mesh_data::{MeshData, Vertex};
 pub use render::{
-    AnimatedModel, CpuTimes, DisplayInfo, GpuTimes, GpuTiming, GraphicsInterface, Mesh, PassStats,
-    RenderStats,
+    AnimatedModel, CpuTimes, DisplayInfo, GpuTimes, GpuTiming, GraphicsInterface, Lightmap, Mesh,
+    PassStats, RenderStats,
 };
 pub use time::FixedTimestep;

@@ -34,8 +34,38 @@ Final colour = texture x factor x vertex colour x the tint given when drawing.
 - `TEXCOORD_0`: the material's texture (the set named by the texture's
   `texCoord` is used, so 1 works as well, but keep to 0).
   Values outside 0..1 **repeat** in both directions.
-- `TEXCOORD_1`: loaded and kept for light maps, not used yet. Unique,
+- `TEXCOORD_1`: position in the light map; see `LIGHTMAPS.md`. Unique,
   non-overlapping, inside 0..1. In Blender: the second UV map.
+
+## Ground with layers
+
+Made in code, not in glTF: up to two more textures over the first one of a
+`Material`, blended for each vertex, so that ground needs no painted pictures.
+
+```rust
+let ground = Material {
+    layers: vec![
+        Layer { texture: earth, scale: 1.0, relief: 0.3 },
+        Layer { texture: stones, scale: 1.25, relief: 0.8 },
+    ],
+    ..Material::new(grass)
+};
+```
+
+- `Vertex::layers = [first, second]`: 0 shows nothing of the layer, 1 nothing
+  but the layer. The second one lies on top of the first one.
+- Values may go beyond 0..1. With `0.5 + distance to the edge / width`, a
+  border can be narrower than a triangle and still be in the right place.
+- `scale` multiplies `Vertex::uv` for that layer. All repeat.
+- `relief`: from 0 (fades in evenly) to about 1 (bright parts come first, so
+  stones end one by one and grass fills their joints). It also makes the border
+  narrower.
+- One draw call for all of it. The pictures are stored once for each different
+  material: use one material for the whole ground.
+- Three texture reads instead of one for each pixel, wherever the material is
+  used.
+- Not together with `alpha_cutoff`, and not on animated models: there only the
+  first texture is used.
 
 ## Filtering
 

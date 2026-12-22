@@ -12,9 +12,9 @@ use crate::render::{DrawList, Renderer, Scene, ScreenshotDone};
 use crate::time::FixedTimestep;
 use crate::ui_focus::UiFocus;
 use crate::{
-    load_animated_gltf, load_gltf, AnimatedModel, AnimatedModelData, Atmosphere, Camera, Color,
-    CpuTimes, DisplayInfo, Effects, Input, Light, Mesh, MeshData, ModelError, Projected, Ray,
-    RenderStats, SoundError,
+    load_animated_gltf, load_gltf, AnimatedModel, AnimatedModelData, Appearance, Atmosphere,
+    Camera, Color, CpuTimes, DisplayInfo, Effects, Input, Light, Lightmap, LightmapData, Mesh,
+    MeshData, ModelError, Projected, Ray, RenderStats, SoundError,
 };
 
 /// Default for [`Context::set_shadow_radius`].
@@ -66,6 +66,7 @@ impl Context {
                 sky: Color::hex(0x87b5d9),
                 atmosphere: Atmosphere::default(),
                 effects: Effects::default(),
+                lightmap: None,
                 draws: DrawList::default(),
                 shadows: true,
                 shadow_radius: SHADOW_RADIUS,
@@ -225,14 +226,15 @@ impl Context {
     }
 
     /// Draws a mesh in this frame. Call from `frame`: the list starts empty
-    /// each frame. `tint` multiplies the mesh's own colours
-    /// ([`Color::WHITE`] leaves them as they are).
+    /// each frame. `look` is a colour that multiplies the mesh's own ones
+    /// ([`Color::WHITE`] leaves them as they are), and with
+    /// [`Color::lit_by`] also the mesh's baked light.
     ///
     /// All draws of the same [`Mesh`] become one draw call, and instances
     /// outside the view are skipped, so drawing thousands of trees this way
     /// is fine.
-    pub fn draw(&mut self, mesh: &Mesh, transform: Mat4, tint: Color) {
-        self.scene.draws.add(mesh, [(transform, tint)]);
+    pub fn draw(&mut self, mesh: &Mesh, transform: Mat4, look: impl Into<Appearance>) {
+        self.scene.draws.add(mesh, [(transform, look)]);
     }
 
     /// The same as calling [`draw`](Self::draw) for every instance, a little
@@ -241,7 +243,7 @@ impl Context {
     pub fn draw_instanced(
         &mut self,
         mesh: &Mesh,
-        instances: impl IntoIterator<Item = (Mat4, Color)>,
+        instances: impl IntoIterator<Item = (Mat4, impl Into<Appearance>)>,
     ) {
         self.scene.draws.add(mesh, instances);
     }
@@ -254,7 +256,7 @@ impl Context {
         model: &AnimatedModel,
         animator: &Animator,
         transform: Mat4,
-        tint: Color,
+        look: impl Into<Appearance>,
     ) {
         if !Arc::ptr_eq(model.rig(), animator.rig()) {
             tracing::error!("draw_animated: the animator belongs to another model");
@@ -263,7 +265,7 @@ impl Context {
         let joints = animator.skinning();
         self.scene
             .draws
-            .add_animated(model.mesh(), joints, transform, tint);
+            .add_animated(model.mesh(), joints, transform, look.into());
     }
 
     /// Stays in effect until changed. The projection helpers below use it, so
@@ -298,6 +300,18 @@ impl Context {
 
     pub fn atmosphere(&self) -> Atmosphere {
         self.scene.atmosphere
+    }
+
+    /// Uploads a light map. Do this once for each map, not every frame.
+    pub fn create_lightmap(&self, data: &LightmapData) -> Result<Lightmap, ModelError> {
+        self.renderer.create_lightmap(data)
+    }
+
+    /// The light map of the current scene, for everything that is drawn with a
+    /// [`LightmapRect`](crate::LightmapRect). Stays in effect until changed;
+    /// without one these things get the light of the [`Atmosphere`].
+    pub fn set_lightmap(&mut self, lightmap: Option<&Lightmap>) {
+        self.scene.lightmap = lightmap.cloned();
     }
 
     /// Whether the directional light casts shadows; on by default. Stays in

@@ -7,10 +7,11 @@ use super::occlusion::Occlusion;
 use super::shadow::{ShadowMap, ShadowView};
 use super::stats::{distinct, PassStats, RenderStats};
 use super::targets::{Targets, DEPTH_FORMAT, SAMPLES, SCENE_FORMAT};
-use super::Scene;
+use super::texture::{Surface, Textures};
+use super::{Lightmap, Scene};
 use crate::animation::SkinVertex;
 use crate::mesh_data::Vertex;
-use crate::AmbientOcclusion;
+use crate::{AmbientOcclusion, LightmapData};
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -34,6 +35,9 @@ struct Globals {
     fog: [f32; 4],
     /// Exposure, 1 if there is tone mapping, 1 if there is ambient occlusion.
     tone: [f32; 4],
+    /// 1 if there is baked light, 1 if there is a light map as well, strength
+    /// of the ambient occlusion where it is used.
+    baked: [f32; 4],
     /// Texel size in metres, texels per side, 1 / depth range in metres,
     /// 1 if there are shadows.
     shadow: [f32; 4],
@@ -44,6 +48,7 @@ const VERTEX_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayou
     step_mode: wgpu::VertexStepMode::Vertex,
     attributes: &wgpu::vertex_attr_array![
         0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32, 12 => Float32x2,
+        13 => Float32x2,
     ],
 };
 
@@ -52,8 +57,18 @@ const INSTANCE_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLay
     step_mode: wgpu::VertexStepMode::Instance,
     attributes: &wgpu::vertex_attr_array![
         4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4,
-        8 => Float32x4, 9 => Uint32,
+        8 => Float32x4, 9 => Uint32x4, 14 => Uint32x4,
     ],
+};
+
+/// With [`Vertex::layers`], for which a skinned vertex has no number left: 16
+/// is all there are.
+const LAYERED_VERTEX_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+    attributes: &wgpu::vertex_attr_array![
+        0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32, 12 => Float32x2,
+        13 => Float32x2, 10 => Float32x2,
+    ],
+    ..VERTEX_LAYOUT
 };
 
 const SKIN_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
@@ -74,7 +89,12 @@ pub(super) struct MeshPass {
     shadow_map: ShadowMap,
     shadow_sampler: wgpu::Sampler,
     occlusion: Occlusion,
-    /// Shadow map and ambient occlusion.
+    /// Used while the scene has none.
+    no_lightmap: Lightmap,
+    lightmap_sampler: wgpu::Sampler,
+    /// The light map in `arriving_bind_group`.
+    bound_lightmap: u64,
+    /// Shadow map, ambient occlusion and light map.
     arriving_layout: wgpu::BindGroupLayout,
     arriving_bind_group: wgpu::BindGroup,
     instances: wgpu::Buffer,
@@ -84,8 +104,8 @@ pub(super) struct MeshPass {
     staging: Vec<Instance>,
 }
 
-/// One for each combination of (skinned, with holes).
-struct Pipelines([(bool, bool, wgpu::RenderPipeline); 4]);
+/// One for each kind of (skinned, surface) that the pass draws differently.
+struct Pipelines(Vec<(bool, Surface, wgpu::RenderPipeline)>);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Purpose {
@@ -98,7 +118,7 @@ enum Purpose {
 }
 
 impl MeshPass {
-    pub fn new(device: &wgpu::Device, material_layout: &wgpu::BindGroupLayout) -> Self {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, textures: &Textures) -> Self {
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("globals"),
             size: size_of::<Globals>() as u64,
@@ -160,6 +180,22 @@ impl MeshPass {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
         });
         let shadow_map = ShadowMap::new(device);
@@ -172,31 +208,45 @@ impl MeshPass {
             ..Default::default()
         });
         let occlusion = Occlusion::new(device);
+        let no_lightmap = LightmapData::new(1, 1, &[[0.0; 3]])
+            .and_then(|black| Lightmap::upload(device, queue, &black, Default::default()))
+            .expect("a light map of one pixel is valid");
+        let lightmap_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("light map"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         let arriving_bind_group = arriving_bind_group(
             device,
             &arriving_layout,
-            &shadow_map.view,
-            &shadow_sampler,
-            occlusion.result(),
+            [&shadow_map.view, occlusion.result(), no_lightmap.view()],
+            [&shadow_sampler, &lightmap_sampler],
         );
         let shader = device.create_shader_module(wgpu::include_wgsl!("mesh.wgsl"));
         Self {
             lit: Pipelines::new(
                 device,
                 &shader,
-                &[&globals_layout, material_layout, &arriving_layout],
+                &globals_layout,
+                textures,
+                Some(&arriving_layout),
                 Purpose::Lit,
             ),
             shadows: Pipelines::new(
                 device,
                 &shader,
-                &[&globals_layout, material_layout],
+                &globals_layout,
+                textures,
+                None,
                 Purpose::Shadow,
             ),
             depth: Pipelines::new(
                 device,
                 &shader,
-                &[&globals_layout, material_layout],
+                &globals_layout,
+                textures,
+                None,
                 Purpose::Depth,
             ),
             sky: sky_pipeline(device, &shader, &globals_layout),
@@ -206,6 +256,9 @@ impl MeshPass {
             shadow_map,
             shadow_sampler,
             occlusion,
+            bound_lightmap: no_lightmap.id(),
+            no_lightmap,
+            lightmap_sampler,
             arriving_layout,
             arriving_bind_group,
             instances: instance_buffer(device, 256),
@@ -265,6 +318,7 @@ impl MeshPass {
             camera,
             effects,
             atmosphere,
+            lightmap,
             ..
         } = scene;
         let (sky_light, ground_light) = if effects.sky_light {
@@ -304,6 +358,12 @@ impl MeshPass {
                 switch(effects.ambient_occlusion != AmbientOcclusion::Off),
                 0.0,
             ],
+            baked: [
+                switch(effects.baked_light),
+                switch(effects.baked_light && lightmap.is_some()),
+                atmosphere.lightmap_occlusion.clamp(0.0, 1.0),
+                0.0,
+            ],
             shadow: shadow.map_or([0.0; 4], |s| {
                 [s.texel, resolution as f32, 1.0 / s.depth, 1.0]
             }),
@@ -326,13 +386,19 @@ impl MeshPass {
         queue.write_buffer(&self.palette, 0, bytes);
 
         let quality = effects.ambient_occlusion;
-        if self.occlusion.prepare(device, targets.size(), quality) {
+        let new_occlusion = self.occlusion.prepare(device, targets.size(), quality);
+        let used_lightmap = lightmap.as_ref().unwrap_or(&self.no_lightmap);
+        if new_occlusion || used_lightmap.id() != self.bound_lightmap {
+            self.bound_lightmap = used_lightmap.id();
             self.arriving_bind_group = arriving_bind_group(
                 device,
                 &self.arriving_layout,
-                &self.shadow_map.view,
-                &self.shadow_sampler,
-                self.occlusion.result(),
+                [
+                    &self.shadow_map.view,
+                    self.occlusion.result(),
+                    used_lightmap.view(),
+                ],
+                [&self.shadow_sampler, &self.lightmap_sampler],
             );
         }
 
@@ -406,6 +472,7 @@ impl MeshPass {
             textures_bound: if detailed {
                 // The shadow map is there without shadows too.
                 1 + usize::from(self.occlusion.depth().is_some())
+                    + usize::from(lightmap.is_some())
                     + distinct(
                         calls
                             .iter()
@@ -427,11 +494,11 @@ impl MeshPass {
         shape_only: bool,
     ) {
         pass.set_vertex_buffer(1, self.instances.slice(..));
-        for (skinned, masked, pipeline) in &pipelines.0 {
+        for (skinned, surface, pipeline) in &pipelines.0 {
             let mut chosen = false;
             for call in calls.iter().filter(|c| c.mesh.is_skinned() == *skinned) {
                 let parts = call.mesh.parts(shape_only).iter();
-                let mut parts = parts.filter(|p| p.texture.masked == *masked).peekable();
+                let mut parts = parts.filter(|p| p.texture.surface == *surface).peekable();
                 if parts.peek().is_none() {
                     continue;
                 }
@@ -452,20 +519,27 @@ impl Pipelines {
     fn new(
         device: &wgpu::Device,
         shader: &wgpu::ShaderModule,
-        groups: &[&wgpu::BindGroupLayout],
+        globals: &wgpu::BindGroupLayout,
+        textures: &Textures,
+        arriving: Option<&wgpu::BindGroupLayout>,
         purpose: Purpose,
     ) -> Self {
-        let groups: Vec<_> = groups.iter().map(|g| Some(*g)).collect();
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("mesh"),
-            bind_group_layouts: &groups,
-            immediate_size: 0,
-        });
+        let layout = |material| {
+            let groups = [Some(globals), Some(material), arriving];
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("mesh"),
+                bind_group_layouts: &groups[..2 + usize::from(arriving.is_some())],
+                immediate_size: 0,
+            })
+        };
+        let (plain, layered) = (layout(&textures.layout), layout(&textures.layered_layout));
         let lit = purpose == Purpose::Lit;
         let color_targets = [Some(SCENE_FORMAT.into())];
         let color_targets = if lit { &color_targets[..] } else { &[] };
-        let pipeline = |skinned: bool, masked: bool| {
+        let pipeline = |skinned: bool, surface: Surface| {
+            let masked = surface == Surface::Masked;
             let vertex_entry = match (purpose, skinned) {
+                (Purpose::Lit, _) if surface == Surface::Layered => "vs_layered",
                 (Purpose::Lit, false) => "vs_fixed",
                 (Purpose::Lit, true) => "vs_skinned",
                 (Purpose::Shadow, false) => "vs_fixed_shadow",
@@ -473,19 +547,27 @@ impl Pipelines {
                 (Purpose::Depth, false) => "vs_fixed_depth",
                 (Purpose::Depth, true) => "vs_skinned_depth",
             };
-            let fragment_entry = match (lit, masked) {
-                (true, false) => Some("fs_solid"),
-                (true, true) => Some("fs_masked"),
-                (false, true) => Some("fs_holes"),
-                (false, false) => None,
+            let fragment_entry = match (lit, surface) {
+                (true, Surface::Solid) => Some("fs_solid"),
+                (true, Surface::Layered) => Some("fs_layered"),
+                (true, Surface::Masked) => Some("fs_masked"),
+                (false, Surface::Masked) => Some("fs_holes"),
+                (false, _) => None,
             };
             let mut buffers = vec![Some(VERTEX_LAYOUT), Some(INSTANCE_LAYOUT)];
             if skinned {
                 buffers.push(Some(SKIN_LAYOUT));
             }
+            if surface == Surface::Layered {
+                buffers[0] = Some(LAYERED_VERTEX_LAYOUT);
+            }
             let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(vertex_entry),
-                layout: Some(&layout),
+                layout: Some(if surface == Surface::Layered {
+                    &layered
+                } else {
+                    &plain
+                }),
                 vertex: wgpu::VertexState {
                     module: shader,
                     entry_point: Some(vertex_entry),
@@ -519,14 +601,19 @@ impl Pipelines {
                 multiview_mask: None,
                 cache: None,
             });
-            (skinned, masked, pipeline)
+            (skinned, surface, pipeline)
         };
-        Self([
-            pipeline(false, false),
-            pipeline(true, false),
-            pipeline(false, true),
-            pipeline(true, true),
-        ])
+        let mut pipelines = vec![
+            pipeline(false, Surface::Solid),
+            pipeline(true, Surface::Solid),
+            pipeline(false, Surface::Masked),
+            pipeline(true, Surface::Masked),
+        ];
+        // For the other passes these are solid; see `Mesh::parts`.
+        if lit {
+            pipelines.push(pipeline(false, Surface::Layered));
+        }
+        Self(pipelines)
     }
 }
 
@@ -577,9 +664,8 @@ fn sky_pipeline(
 fn arriving_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
-    shadow_map: &wgpu::TextureView,
-    shadow_sampler: &wgpu::Sampler,
-    occlusion: &wgpu::TextureView,
+    [shadow_map, occlusion, lightmap]: [&wgpu::TextureView; 3],
+    [shadow_sampler, lightmap_sampler]: [&wgpu::Sampler; 2],
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("arriving light"),
@@ -596,6 +682,14 @@ fn arriving_bind_group(
             wgpu::BindGroupEntry {
                 binding: 2,
                 resource: wgpu::BindingResource::TextureView(occlusion),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(lightmap),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::Sampler(lightmap_sampler),
             },
         ],
     })
@@ -696,13 +790,14 @@ mod tests {
             sky: Color::WHITE,
             atmosphere: Atmosphere::default(),
             effects: Effects::NONE,
+            lightmap: None,
             draws,
             shadows: true,
             shadow_radius: 40.0,
         };
         let targets = Targets::new(&device, (64, 64));
         let timer = GpuTimer::new(&device, &queue);
-        let mut pass = MeshPass::new(&device, &uploader.textures.layout);
+        let mut pass = MeshPass::new(&device, &queue, &uploader.textures);
         let mut record = |scene: &Scene, detailed| {
             let mut encoder = device.create_command_encoder(&Default::default());
             pass.record(
@@ -729,10 +824,40 @@ mod tests {
         let stats = record(&scene, true);
         assert_eq!((stats.scene, stats.depth), (seen, seen));
         assert_eq!(stats.textures_bound, 3, "shadow map, occlusion, white");
+        let light = LightmapData::new(4, 2, &[[2.0; 3]; 8]).unwrap();
+        let lightmap = Lightmap::upload(&device, &queue, &light, memory.clone()).unwrap();
+        assert_eq!(
+            (memory.count(), memory.bytes()),
+            (3, all - cube_bytes as u64 + 32)
+        );
+        scene.lightmap = Some(lightmap);
+        assert_eq!(record(&scene, true).textures_bound, 4);
+        scene.lightmap = None;
+        assert_eq!(memory.count(), 2);
         scene.shadows = false;
         let stats = record(&scene, false);
         assert_eq!((stats.scene, stats.shadows), (seen, PassStats::default()));
         assert_eq!(stats.meshes_drawn, 0, "not asked for");
+    }
+
+    #[test]
+    fn a_layered_material_only_differs_in_the_picture() {
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let uploader = Uploader::new(&device, &queue);
+        let texture = |shade: u8| Arc::new(TextureData::new(1, 1, vec![shade; 4]).unwrap());
+        let mut ground = Material::new(texture(1));
+        ground.layers = vec![crate::Layer {
+            texture: texture(2),
+            scale: 1.0,
+            relief: 0.0,
+        }];
+        let data = MeshData::plane(1.0).textured(ground);
+        let mesh = Mesh::upload(&uploader, &data, None).unwrap();
+        assert_eq!(mesh.parts(false)[0].texture.surface, Surface::Layered);
+        assert_eq!(mesh.parts(true)[0].texture.surface, Surface::Solid);
+        let has = |purpose: &Pipelines| purpose.0.iter().any(|p| p.1 == Surface::Layered);
+        let pass = MeshPass::new(&device, &queue, &uploader.textures);
+        assert!(has(&pass.lit) && !has(&pass.shadows) && !has(&pass.depth));
     }
 
     #[test]
@@ -742,6 +867,7 @@ mod tests {
         let material = |shade: u8, alpha_cutoff| Material {
             texture: Arc::new(TextureData::new(1, 1, vec![shade; 4]).unwrap()),
             alpha_cutoff,
+            layers: Vec::new(),
         };
         let (wood, leaves) = (material(90, None), material(200, Some(0.5)));
         let cube = MeshData::cuboid(Vec3::ONE);
@@ -754,7 +880,7 @@ mod tests {
         let ranges = |shape_only| {
             let parts = mesh.parts(shape_only).iter();
             parts
-                .map(|p| (p.indices.clone(), p.texture.masked))
+                .map(|p| (p.indices.clone(), p.texture.surface == Surface::Masked))
                 .collect::<Vec<_>>()
         };
         let lit = [(0..36, false), (36..108, false), (108..180, true)];

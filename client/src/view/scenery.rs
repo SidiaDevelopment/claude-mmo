@@ -5,29 +5,22 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use engine::{Color, Context, Mat4, Mesh, MeshData, ModelError, Ray, Vec3};
-use gamedata::{MapDef, Obstacle};
+use engine::{Color, Context, Mat4, Mesh, ModelError, Ray, Vec3};
+use gamedata::MapDef;
 
 use super::atmosphere::{Look, HORIZON};
-use super::dressing::{self, Placed};
-use super::layout::{House, Layout, HOUSE_HALF};
+use super::plan::{Object, Plan, Role};
 use super::props::{Prop, Props};
-use super::{forest, ground, masonry, raycast};
+use super::{forest, raycast};
 
-/// Ground and forest continue this far outside the playable area.
-const SURROUNDINGS: f32 = 70.0;
 /// Plants are drawn up to this distance and shrink away from the first on.
 /// The ground texture has grass of its own farther out.
 const PLANTS_FADE: (f32, f32) = (30.0, 44.0);
-/// How far outside the playable area plants grow.
-const PLANTS_BEYOND: f32 = 28.0;
 /// Closer to the camera they would fill the picture.
 const PLANTS_FROM: f32 = 1.2;
 /// Side of the squares in which plants are looked up.
 const PATCH: f32 = 16.0;
-/// Radius of the oak's roots, height of its lowest branches and size of its
-/// crown, as modelled.
-const OAK_ROOTS: f32 = 1.2;
+/// Height of the oak's lowest branches and size of its crown, as modelled.
 const OAK_BRANCHES: f32 = 2.3;
 const OAK_CROWN: (f32, f32) = (3.0, 6.5);
 
@@ -48,12 +41,11 @@ struct Patch {
 pub struct Scenery {
     look: Look,
     props: Rc<Props>,
-    ground: Mesh,
-    /// The wall around a town, ruins.
-    masonry: Option<Mesh>,
+    /// Ground, the wall around a town, ruins.
+    built: Vec<(Mesh, Mat4)>,
     models: Vec<(Prop, Vec<(Mat4, Color)>)>,
     crowns: Vec<Crown>,
-    forest: Vec<(Placed, Mat4, Color)>,
+    forest: Vec<Object>,
     patches: Vec<Patch>,
 }
 
@@ -86,83 +78,37 @@ impl Sceneries {
 
 impl Scenery {
     fn new(ctx: &Context, props: &Rc<Props>, map: &MapDef) -> Result<Self, ModelError> {
-        let layout = Layout::new(map);
+        let plan = Plan::new(map, &props.textures, |prop| props.bounds(prop))?;
         let mut models: HashMap<Prop, Vec<(Mat4, Color)>> = HashMap::new();
-        let mut add = |prop, at, tint| models.entry(prop).or_default().push((at, tint));
-        for house in &layout.houses {
-            add(house.model, house_transform(props, house), Color::WHITE);
-        }
-        let mut stones = MeshData::default();
-        let mut random = layout.random(6);
-        if map.safe {
-            stones.append(&masonry::border(map, &mut random));
-        }
         let mut crowns = Vec::new();
-        for obstacle in &map.obstacle {
-            match obstacle {
-                // People live where it is safe; outside are ruins.
-                Obstacle::Box {
-                    center: [x, z],
-                    half_extents: [hx, hz],
-                    height,
-                } if !map.safe => {
-                    let size = Vec3::new(hx * 2.0, *height, hz * 2.0);
-                    let at = Mat4::from_translation(Vec3::new(*x, 0.0, *z));
-                    stones.append(&masonry::ruin(size, &mut random).transformed(at));
-                }
-                Obstacle::Box { .. } => {}
-                Obstacle::Cylinder {
-                    center: [x, z],
-                    radius,
-                    height,
-                } => {
-                    let at = Vec3::new(*x, 0.0, *z);
-                    let place = |scale: f32| {
-                        Mat4::from_translation(at) * Mat4::from_scale(Vec3::splat(scale))
-                    };
-                    if *height < 2.0 {
-                        let width = props.bounds(Prop::Well).1.x.max(0.1);
-                        add(Prop::Well, place(radius / width), Color::WHITE);
-                        continue;
-                    }
-                    let scale = radius / OAK_ROOTS;
-                    let turned = place(scale) * Mat4::from_rotation_y(random.angle());
-                    add(Prop::OakTrunk, turned, Color::WHITE);
-                    crowns.push(Crown {
-                        transform: turned,
-                        base: at + Vec3::Y * OAK_BRANCHES * scale,
-                        radius: OAK_CROWN.0 * scale,
-                        height: (OAK_CROWN.1 - OAK_BRANCHES) * scale,
-                    });
+        let (mut forest, mut plants) = (Vec::new(), Vec::new());
+        for object in plan.objects {
+            match object.role {
+                Role::Crown => crowns.push(Crown {
+                    transform: object.transform,
+                    base: Vec3::new(object.at.x, OAK_BRANCHES * object.scale, object.at.y),
+                    radius: OAK_CROWN.0 * object.scale,
+                    height: (OAK_CROWN.1 - OAK_BRANCHES) * object.scale,
+                }),
+                Role::Forest => forest.push(object),
+                Role::Plant => plants.push(object),
+                Role::Building | Role::Trunk | Role::Dressing | Role::Beyond => {
+                    let tint = Color::WHITE.scaled(object.light);
+                    let places = models.entry(object.prop).or_default();
+                    places.push((object.transform, tint));
                 }
             }
         }
-        let mut dressing = dressing::solid(map, &layout);
-        if !map.safe {
-            dressing.extend(dressing::fence(map, &layout));
-        }
-        dressing.extend(dressing::rocks_beyond(map, &layout, SURROUNDINGS * 0.6));
-        for placed in &dressing {
-            let tint = Color::WHITE.scaled(placed.light);
-            add(placed.prop, placed.transform(), tint);
-        }
-        let trees = forest::plant(map, &layout, SURROUNDINGS).into_iter();
-        let trees = trees.map(|t| (t, t.transform(), Color::WHITE.scaled(t.light)));
-        let masonry = if stones.indices.is_empty() {
-            None
-        } else {
-            let stones = stones.textured(masonry::material(&props.stone));
-            Some(ctx.create_mesh(&stones)?)
-        };
+        let built = plan.built.iter();
+        let built = built.map(|b| Ok((ctx.create_mesh(&b.mesh)?, Mat4::from_translation(b.at))));
         Ok(Self {
             look: Look::of(&map.key),
             props: props.clone(),
-            ground: ground::create(ctx, props, map, &layout, SURROUNDINGS)?,
-            masonry,
+            built: built.collect::<Result<_, ModelError>>()?,
             models: models.into_iter().collect(),
             crowns,
-            forest: trees.collect(),
-            patches: patches(&dressing::plants(map, &layout, PLANTS_BEYOND)),
+            forest,
+            patches: patches(&plants),
         })
     }
 
@@ -170,9 +116,8 @@ impl Scenery {
     pub fn draw(&self, ctx: &mut Context, subject: Vec3) {
         // Every frame: this way the login screen gets its own back as well.
         self.look.apply(ctx);
-        ctx.draw(&self.ground, Mat4::IDENTITY, Color::WHITE);
-        if let Some(masonry) = &self.masonry {
-            ctx.draw(masonry, Mat4::IDENTITY, Color::WHITE);
+        for (mesh, transform) in &self.built {
+            ctx.draw(mesh, *transform, Color::WHITE);
         }
         for (prop, places) in &self.models {
             ctx.draw_instanced(self.props.mesh(*prop), places.iter().copied());
@@ -204,7 +149,7 @@ impl Scenery {
             f32::INFINITY
         };
         for kind in [Prop::Conifer, Prop::Broadleaf, Prop::Oak] {
-            let trees = self.forest.iter().filter(|(tree, _, _)| {
+            let trees = self.forest.iter().filter(|tree| {
                 let at = Vec3::new(tree.at.x, 0.0, tree.at.y);
                 tree.prop == kind
                     && at.distance(sight.origin) < farthest
@@ -212,7 +157,7 @@ impl Scenery {
             });
             ctx.draw_instanced(
                 self.props.mesh(kind),
-                trees.map(|(_, at, tint)| (*at, *tint)),
+                trees.map(|t| (t.transform, Color::WHITE.scaled(t.light))),
             );
         }
     }
@@ -242,28 +187,14 @@ impl Scenery {
     }
 }
 
-/// Stretches a house so that its walls are the obstacle's.
-fn house_transform(props: &Props, house: &House) -> Mat4 {
-    let height = props.bounds(house.model).1.y.max(0.1);
-    let half = house.half_as_built();
-    Mat4::from_translation(Vec3::new(house.center.x, 0.0, house.center.y))
-        * Mat4::from_rotation_y(f32::from(house.turns) * std::f32::consts::FRAC_PI_2)
-        * Mat4::from_scale(Vec3::new(
-            half.x / HOUSE_HALF.x,
-            // A door must stay higher than a person.
-            house.height.max(height * 0.75) / height,
-            half.y / HOUSE_HALF.y,
-        ))
-}
-
-fn patches(plants: &[Placed]) -> Vec<Patch> {
+fn patches(plants: &[Object]) -> Vec<Patch> {
     let mut patches: HashMap<(i32, i32), Vec<_>> = HashMap::new();
     for plant in plants {
         let square = (plant.at / PATCH).floor();
         let square = (square.x as i32, square.y as i32);
         let at = Vec3::new(plant.at.x, 0.0, plant.at.y);
         let tint = Color::WHITE.scaled(plant.light);
-        let entry = (plant.prop, at, plant.transform(), tint);
+        let entry = (plant.prop, at, plant.transform, tint);
         patches.entry(square).or_default().push(entry);
     }
     let patch = |((x, z), plants): ((i32, i32), Vec<_>)| Patch {
@@ -275,6 +206,7 @@ fn patches(plants: &[Placed]) -> Vec<Patch> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::props::Textures;
     use super::*;
     use crate::game::testing;
 
@@ -282,7 +214,11 @@ mod tests {
     fn plants_are_all_in_the_patch_that_is_looked_up() {
         let data = testing::data();
         let map = &data.maps["meadow"];
-        let plants = dressing::plants(map, &Layout::new(map), PLANTS_BEYOND);
+        let textures = Textures::load(&testing::assets()).unwrap();
+        // The bounds only matter for buildings.
+        let plan = Plan::new(map, &textures, |_| (Vec3::ZERO, Vec3::ONE)).unwrap();
+        let mut plants = plan.objects;
+        plants.retain(|o| o.role == Role::Plant);
         let patches = patches(&plants);
         let count: usize = patches.iter().map(|p| p.plants.len()).sum();
         assert_eq!(count, plants.len());

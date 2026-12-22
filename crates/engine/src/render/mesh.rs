@@ -6,7 +6,7 @@ use glam::Vec3;
 use wgpu::util::DeviceExt;
 
 use super::stats::Memory;
-use super::texture::{GpuTexture, Textures};
+use super::texture::{GpuTexture, Surface, Textures};
 use crate::animation::{AnimatedModelData, Animator, Rig, SkinVertex};
 use crate::{Material, MeshData, ModelError};
 
@@ -65,8 +65,8 @@ impl Uploader {
 
     /// Sorts the triangles by texture. Returns the indices in their new order
     /// and what is where in them.
-    fn parts(&self, data: &MeshData) -> (Vec<u32>, Vec<Part>) {
-        let upload = |m: &Material| self.textures.upload(&self.device, &self.queue, m);
+    fn parts(&self, data: &MeshData, skinned: bool) -> (Vec<u32>, Vec<Part>) {
+        let upload = |m: &Material| self.textures.upload(&self.device, &self.queue, m, !skinned);
         let mut lists: Vec<(Arc<GpuTexture>, Vec<Range<u32>>)> =
             vec![(self.textures.white.clone(), Vec::new())];
         // Uploading is only cheap the first time.
@@ -78,6 +78,7 @@ impl Uploader {
             let same = |m: &Material| {
                 Arc::ptr_eq(&m.texture, &part.material.texture)
                     && m.alpha_cutoff == part.material.alpha_cutoff
+                    && m.layers == part.material.layers
             };
             let texture = match seen.iter().find(|(m, _)| same(m)) {
                 Some((_, texture)) => texture.clone(),
@@ -94,7 +95,7 @@ impl Uploader {
             }
         }
         lists[0].1.push(end..data.indices.len() as u32);
-        lists.sort_by_key(|(texture, _)| texture.masked);
+        lists.sort_by_key(|(texture, _)| texture.surface == Surface::Masked);
 
         let mut indices = Vec::with_capacity(data.indices.len());
         let mut parts = Vec::new();
@@ -116,7 +117,9 @@ impl Uploader {
 
     /// See [`GpuMesh::shape`].
     fn shape(&self, parts: &[Part]) -> Vec<Part> {
-        let masked = parts.iter().position(|p| p.texture.masked);
+        let masked = parts
+            .iter()
+            .position(|p| p.texture.surface == Surface::Masked);
         let (solid, masked) = parts.split_at(masked.unwrap_or(parts.len()));
         let solid = solid.last().map(|last| Part {
             indices: 0..last.indices.end,
@@ -149,7 +152,7 @@ impl Mesh {
         let (device, memory) = (&uploader.device, &uploader.meshes);
         data.validate()?;
         let vertices: &[u8] = bytemuck::cast_slice(&data.vertices);
-        let (indices, parts) = uploader.parts(data);
+        let (indices, parts) = uploader.parts(data, skin.is_some());
         let indices: &[u8] = bytemuck::cast_slice(&indices);
         let limit = device.limits().max_buffer_size;
         if vertices.len().max(indices.len()) as u64 > limit {

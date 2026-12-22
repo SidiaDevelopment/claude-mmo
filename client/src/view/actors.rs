@@ -7,7 +7,7 @@ use std::path::Path;
 use engine::{
     AnimatedModel, Animator, Color, Context, Mat4, Mesh, MeshData, ModelError, PlayMode, Ray, Vec3,
 };
-use gamedata::GameData;
+use gamedata::{GameData, MapDef};
 use protocol::EntityId;
 
 use super::animation::{Clip, Moment, Playing};
@@ -401,13 +401,18 @@ pub fn portal_covers_player(ctx: &Context, models: &Models, world: &World, at: V
     hit.is_some_and(|d| d < to_player.length())
 }
 
-/// The arch faces the middle of the map; the ring on the ground is where one
+/// The arch faces the middle of the map.
+pub fn portal_transform(map: &MapDef, at: Vec3) -> Mat4 {
+    let middle = Vec3::new(map.spawn[0], 0.0, map.spawn[1]);
+    let yaw = crate::game::yaw_towards(at, middle).unwrap_or(0.0);
+    Mat4::from_translation(at) * Mat4::from_rotation_y(yaw)
+}
+
+/// The arch, and light around it; the ring on the ground is where one
 /// has to step.
 fn draw_portal(ctx: &mut Context, models: &Models, world: &World, at: Vec3, now: f64) {
     let map = &world.map;
-    let middle = Vec3::new(map.spawn[0], 0.0, map.spawn[1]);
-    let yaw = crate::game::yaw_towards(at, middle).unwrap_or(0.0);
-    let transform = Mat4::from_translation(at) * Mat4::from_rotation_y(yaw);
+    let transform = portal_transform(map, at);
     let covers = portal_covers_player(ctx, models, world, at);
     if !covers {
         ctx.draw(&models.portal, transform, Color::WHITE);

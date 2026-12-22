@@ -18,14 +18,25 @@ const ANISOTROPY: u16 = 16;
 /// In the uploaded texture, less alpha than this is a hole, whatever the
 /// material says. The shader has the same number.
 const CUTOFF: f32 = 0.5;
+/// How many [`Material::layers`] the shader has textures for.
+const LAYERS: usize = 2;
 
-/// A texture on the graphics device, ready to be bound.
+/// What the shader has to do with a material.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Surface {
+    Solid,
+    /// Has holes.
+    Masked,
+    /// Has [`Material::layers`].
+    Layered,
+}
+
+/// The textures of a material on the graphics device, ready to be bound.
 #[derive(Debug)]
 pub(super) struct GpuTexture {
     pub id: u64,
     pub bind_group: wgpu::BindGroup,
-    /// Has holes.
-    pub masked: bool,
+    pub surface: Surface,
     bytes: u64,
     memory: Arc<Memory>,
 }
@@ -39,6 +50,8 @@ impl Drop for GpuTexture {
 /// Uploads textures. Models that use the same picture share it.
 pub(super) struct Textures {
     pub layout: wgpu::BindGroupLayout,
+    /// For [`Surface::Layered`].
+    pub layered_layout: wgpu::BindGroupLayout,
     pub memory: Arc<Memory>,
     /// For meshes without a texture, so that they need no shader of their own.
     pub white: Arc<GpuTexture>,
@@ -49,27 +62,45 @@ pub(super) struct Textures {
 
 impl Textures {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("material"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
+        let picture = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let entries = [
+            picture(0),
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            picture(2),
+            picture(3),
+            wgpu::BindGroupLayoutEntry {
+                binding: 4,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
                 },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
-        });
+                count: None,
+            },
+        ];
+        let layout = |label, entries| {
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some(label),
+                entries,
+            })
+        };
+        let layered_layout = layout("layered material", &entries);
+        let layout = layout("material", &entries[..2]);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("material"),
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -86,17 +117,18 @@ impl Textures {
             count: 1,
             pixels: vec![255; 4],
         };
-        let white = create(
+        let white = GpuTexture::new(
             device,
-            queue,
             &layout,
             &sampler,
-            &white,
-            false,
+            &[create(device, queue, &white)],
+            None,
+            Surface::Solid,
             Arc::default(),
         );
         Self {
             layout,
+            layered_layout,
             memory: Arc::default(),
             white: Arc::new(white),
             sampler,
@@ -104,42 +136,67 @@ impl Textures {
         }
     }
 
-    /// `None` if the device cannot hold it.
+    /// `None` if the device cannot hold it. `layers`: whether they can be
+    /// drawn; otherwise only the first texture is used.
     pub fn upload(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         material: &Material,
+        layers: bool,
     ) -> Option<Arc<GpuTexture>> {
-        let (width, height) = material.texture.size();
-        let limit = device.limits().max_texture_dimension_2d;
-        if width.max(height) > limit {
-            tracing::warn!(
-                width,
-                height,
-                limit,
-                "a texture is too large; drawing without it"
-            );
-            return None;
-        }
         let cutoff = material.alpha_cutoff.filter(|c| *c > 0.0);
+        let layers = if layers && cutoff.is_none() {
+            &material.layers[..material.layers.len().min(LAYERS)]
+        } else {
+            &[]
+        };
+        let pictures = std::iter::once(&material.texture).chain(layers.iter().map(|l| &l.texture));
+        let limit = device.limits().max_texture_dimension_2d;
         let mut hasher = DefaultHasher::new();
-        (width, height, cutoff.map(f32::to_bits)).hash(&mut hasher);
-        material.texture.pixels().hash(&mut hasher);
+        cutoff.map(f32::to_bits).hash(&mut hasher);
+        for picture in pictures.clone() {
+            let (width, height) = picture.size();
+            if width.max(height) > limit {
+                tracing::warn!(
+                    width,
+                    height,
+                    limit,
+                    "a texture is too large; drawing without it"
+                );
+                return None;
+            }
+            (width, height).hash(&mut hasher);
+            picture.pixels().hash(&mut hasher);
+        }
+        // Scale and relief of each. A missing layer never covers anything.
+        let mut settings = [1.0, 0.0, 1.0, 0.0];
+        for (i, layer) in layers.iter().enumerate() {
+            settings[i * 2] = layer.scale;
+            settings[i * 2 + 1] = layer.relief.max(0.0);
+        }
+        settings.map(f32::to_bits).hash(&mut hasher);
         let mut known = self.known.borrow_mut();
         known.retain(|_, texture| texture.strong_count() > 0);
         let entry = known.entry(hasher.finish()).or_default();
         if let Some(texture) = entry.upgrade() {
             return Some(texture);
         }
-        let mips = Mips::new(&material.texture, cutoff);
-        let texture = Arc::new(create(
+        let views: Vec<_> = pictures
+            .map(|picture| create(device, queue, &Mips::new(picture, cutoff)))
+            .collect();
+        let (surface, layout) = match (cutoff, layers) {
+            (Some(_), _) => (Surface::Masked, &self.layout),
+            (None, []) => (Surface::Solid, &self.layout),
+            (None, _) => (Surface::Layered, &self.layered_layout),
+        };
+        let texture = Arc::new(GpuTexture::new(
             device,
-            queue,
-            &self.layout,
+            layout,
             &self.sampler,
-            &mips,
-            cutoff.is_some(),
+            &views,
+            (surface == Surface::Layered).then_some(settings),
+            surface,
             self.memory.clone(),
         ));
         *entry = Arc::downgrade(&texture);
@@ -147,16 +204,69 @@ impl Textures {
     }
 }
 
-fn create(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    layout: &wgpu::BindGroupLayout,
-    sampler: &wgpu::Sampler,
-    mips: &Mips,
-    masked: bool,
-    memory: Arc<Memory>,
-) -> GpuTexture {
-    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+impl GpuTexture {
+    /// `pictures` with their sizes in bytes. `layers`: scale and relief of two
+    /// layers, if there are any.
+    fn new(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        pictures: &[(wgpu::TextureView, u64)],
+        layers: Option<[f32; 4]>,
+        surface: Surface,
+        memory: Arc<Memory>,
+    ) -> Self {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+        let picture = |binding: u32, index: usize| wgpu::BindGroupEntry {
+            binding,
+            // With only one layer, the other one is the ground itself.
+            resource: wgpu::BindingResource::TextureView(
+                &pictures.get(index).unwrap_or(&pictures[0]).0,
+            ),
+        };
+        let mut entries = vec![
+            picture(0, 0),
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ];
+        let settings = layers.map(|settings| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("material layers"),
+                contents: bytemuck::bytes_of(&settings),
+                usage: wgpu::BufferUsages::UNIFORM,
+            })
+        });
+        if let Some(settings) = &settings {
+            entries.extend([
+                picture(2, 1),
+                picture(3, 2),
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: settings.as_entire_binding(),
+                },
+            ]);
+        }
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("material"),
+            layout,
+            entries: &entries,
+        });
+        let bytes = pictures.iter().map(|(_, bytes)| bytes).sum();
+        memory.add(bytes);
+        Self {
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            bind_group,
+            surface,
+            bytes,
+            memory,
+        }
+    }
+}
+
+/// Returns the memory it takes as well.
+fn create(device: &wgpu::Device, queue: &wgpu::Queue, mips: &Mips) -> (wgpu::TextureView, u64) {
     let texture = device.create_texture_with_data(
         queue,
         &wgpu::TextureDescriptor {
@@ -178,29 +288,7 @@ fn create(
         &mips.pixels,
     );
     let view = texture.create_view(&Default::default());
-    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("material"),
-        layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::Sampler(sampler),
-            },
-        ],
-    });
-    let bytes = mips.pixels.len() as u64;
-    memory.add(bytes);
-    GpuTexture {
-        id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
-        bind_group,
-        masked,
-        bytes,
-        memory,
-    }
+    (view, mips.pixels.len() as u64)
 }
 
 /// A picture and its halved versions down to one pixel, one after the other.
@@ -400,15 +488,20 @@ mod tests {
         let material = |alpha_cutoff| Material {
             texture: Arc::new(picture(4, 4, |x, _| [x as u8, 0, 0, 255])),
             alpha_cutoff,
+            layers: Vec::new(),
         };
-        let upload = |m| textures.upload(&device, &queue, &m).unwrap();
+        let upload = |m| textures.upload(&device, &queue, &m, true).unwrap();
         let (a, b, holes) = (
             upload(material(None)),
             upload(material(None)),
             upload(material(Some(0.5))),
         );
         assert_eq!(a.id, b.id);
-        assert!(!a.masked && holes.masked && a.id != holes.id);
+        assert_eq!(
+            (a.surface, holes.surface),
+            (Surface::Solid, Surface::Masked)
+        );
+        assert_ne!(a.id, holes.id);
         let one = (16 + 4 + 1) * 4;
         assert_eq!(
             (textures.memory.count(), textures.memory.bytes()),
@@ -417,5 +510,21 @@ mod tests {
         drop((a, b, holes));
         assert_eq!((textures.memory.count(), textures.memory.bytes()), (0, 0));
         upload(material(None));
+
+        // Ground with one more texture on it.
+        let mut ground = material(None);
+        ground.layers.push(crate::Layer {
+            texture: Arc::new(picture(2, 2, |_, _| [9; 4])),
+            scale: 1.5,
+            relief: 0.5,
+        });
+        let layered = upload(ground.clone());
+        assert_eq!(layered.surface, Surface::Layered);
+        assert_eq!(textures.memory.bytes(), one + (4 + 1) * 4);
+        assert_eq!(upload(ground.clone()).id, layered.id);
+        ground.layers[0].scale = 2.0;
+        assert_ne!(upload(ground.clone()).id, layered.id);
+        let without = textures.upload(&device, &queue, &ground, false).unwrap();
+        assert_eq!(without.surface, Surface::Solid);
     }
 }

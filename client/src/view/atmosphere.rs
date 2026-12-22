@@ -28,6 +28,7 @@ impl Look {
                     fog_start: 52.0,
                     fog_end: HORIZON,
                     exposure: 1.0,
+                    lightmap_occlusion: 0.5,
                 },
             },
             // Open grass: greener light from below, a little more haze.
@@ -40,6 +41,7 @@ impl Look {
                     fog_start: 48.0,
                     fog_end: HORIZON,
                     exposure: 1.05,
+                    lightmap_occlusion: 0.5,
                 },
             },
             _ => Self {
@@ -50,6 +52,14 @@ impl Look {
                 },
             },
         }
+    }
+
+    pub fn sky(&self) -> Color {
+        self.sky
+    }
+
+    pub fn air(&self) -> &Atmosphere {
+        &self.air
     }
 
     pub fn apply(&self, ctx: &mut Context) {

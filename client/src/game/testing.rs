@@ -9,6 +9,10 @@ pub fn data() -> GameData {
     GameData::load(dir).expect("data/ must load")
 }
 
+pub fn assets() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets")
+}
+
 pub fn item(template: &str, slot: u16) -> ItemView {
     stack(template, slot, 1)
 }

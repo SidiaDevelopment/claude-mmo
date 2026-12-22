@@ -17,8 +17,13 @@ pub struct Vertex {
     pub glow: f32,
     /// Position in the texture; (0, 0) is its top left corner.
     pub uv: [f32; 2],
-    /// Position in a light map. Loaded and kept, but not used yet.
+    /// Position in the object's part of the light map, (0, 0) at the top left;
+    /// see [`LightmapRect`](crate::LightmapRect).
     pub lightmap_uv: [f32; 2],
+    /// How much the [`Material::layers`] cover here, the first one and the
+    /// second one on top of it: 0 not at all, 1 completely. May go beyond both,
+    /// for a border that is narrower than a triangle.
+    pub layers: [f32; 2],
 }
 
 /// Triangle mesh in main memory: built by hand, by the primitive builders
@@ -436,10 +441,7 @@ mod tests {
     #[test]
     fn textured_parts_move_with_their_triangles() {
         let texture = crate::TextureData::new(1, 1, vec![255; 4]).unwrap();
-        let material = Material {
-            texture: std::sync::Arc::new(texture),
-            alpha_cutoff: None,
-        };
+        let material = Material::new(std::sync::Arc::new(texture));
         let mut mesh = MeshData::plane(1.0);
         let textured = MeshData::plane(1.0).textured(material);
         mesh.append(&textured);
