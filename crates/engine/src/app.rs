@@ -14,8 +14,9 @@ use crate::time::FixedTimestep;
 use crate::{Context, EngineError, GraphicsInterface, ScreenshotError};
 
 /// Frame interval while the window cannot be drawn to (hidden, minimized, covered) and
-/// vsync therefore does not limit the loop.
-const HIDDEN_FRAME: Duration = Duration::from_millis(16);
+/// vsync therefore does not limit the loop. Default for
+/// [`Context::set_hidden_frame_interval`].
+pub(crate) const HIDDEN_FRAME: Duration = Duration::from_millis(16);
 /// How long to wait for unfinished screenshots at exit.
 const EXIT_SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -375,7 +376,7 @@ impl<A: App> Running<A> {
         let interval = if presented {
             limit
         } else {
-            limit.max(HIDDEN_FRAME)
+            limit.max(self.ctx.hidden_interval)
         };
         self.next_frame = next_frame(self.next_frame, now, interval);
         // While the user drags or resizes the window, Windows runs its own

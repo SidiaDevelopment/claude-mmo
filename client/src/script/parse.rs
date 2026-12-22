@@ -156,6 +156,11 @@ pub enum Step {
     StopLeaving,
     Menu(MenuStep),
     Wait(Duration),
+    /// Prints how long each pass takes, under this name.
+    Measure {
+        name: String,
+        time: Duration,
+    },
     WaitUntil(Condition),
     Expect(Condition),
     /// Goes to the step after `end` if the condition holds.
@@ -404,6 +409,10 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
             other => bail!("the menu has no {other:?}"),
         }),
         "wait" => Step::Wait(args.seconds()?),
+        "measure" => Step::Measure {
+            name: args.word("a name")?.to_owned(),
+            time: args.seconds()?,
+        },
         "wait_until" => Step::WaitUntil(condition(args)?),
         "expect" => Step::Expect(condition(args)?),
         "walk_to" => Step::WalkTo {
