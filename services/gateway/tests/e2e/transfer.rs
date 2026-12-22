@@ -200,7 +200,7 @@ async fn a_core_dies_during_the_transfer(pool: PgPool) {
 async fn requests_between_the_maps(pool: PgPool) {
     let (env, town, meadow) = Env::with_two_maps(pool).await;
     let (mut alice, character) = env.player_in_world("Alice").await;
-    meadow.set_attach(Behaviour::Hang);
+    meadow.set_attach(Behaviour::Late);
     town.transfer(character, "meadow", TARGET).await;
     wait_until("the attach arrives", async || {
         let events = meadow.events();
@@ -214,9 +214,12 @@ async fn requests_between_the_maps(pool: PgPool) {
     let again = alice.request_enter(character).await;
     let error = WorldError::AlreadyInWorld;
     assert_eq!(again, ServerMsg::WorldRequestFailed { error });
+    // The wish to leave, and nothing else, waits for the new core.
     alice.send(&ClientMsg::LeaveWorld).await;
-    assert_eq!(alice.recv().await, left(LeaveReason::Requested));
+    alice.check_alive().await;
     meadow.set_attach(Behaviour::Normal);
+    alice.expect_entered(character).await;
+    assert_eq!(alice.recv().await, left(LeaveReason::Requested));
     alice.enter(character).await;
     alice.check_playing(1).await;
 

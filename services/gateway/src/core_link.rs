@@ -401,18 +401,22 @@ impl Link {
                     return;
                 };
                 // Leaving and entering again quickly: world evicted the
-                // previous visit, or its transfer failed, and the news
+                // previous visit, or it ended by itself, and the news
                 // arrives after the new Attach. A refused Attach is answered
                 // with NOT_OWNER instead.
                 let reason = d.reason();
                 if !client.entered
-                    && matches!(reason, DropReason::Evicted | DropReason::TransferFailed)
+                    && matches!(
+                        reason,
+                        DropReason::Evicted | DropReason::TransferFailed | DropReason::LoggedOut
+                    )
                 {
                     return;
                 }
                 tracing::info!(core = self.addr, character = d.character_id, reason = ?d.reason(), "dropped by core");
                 client.tell(CoreEvent::Dropped(match reason {
                     DropReason::TransferFailed => LeaveReason::TransferFailed,
+                    DropReason::LoggedOut => LeaveReason::Requested,
                     _ => LeaveReason::Removed,
                 }));
                 self.attached.remove(&d.session_id);

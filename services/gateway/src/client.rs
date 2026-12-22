@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use protocol::{
-    ClientDatagram, ClientMsg, HelloReject, KickReason, LeaveReason, MoveUpdate, ServerMsg,
-    SocialRequest, WorldError, MAX_CLIENT_DATAGRAM, MAX_CLIENT_FRAME, MAX_INPUTS_PER_DATAGRAM,
-    PROTOCOL_VERSION,
+    ClientDatagram, ClientMsg, GameRequest, HelloReject, KickReason, LeaveReason, MoveUpdate,
+    ServerMsg, SocialRequest, WorldError, MAX_CLIENT_DATAGRAM, MAX_CLIENT_FRAME,
+    MAX_INPUTS_PER_DATAGRAM, PROTOCOL_VERSION,
 };
 use quinn::{Connection, ConnectionError, Incoming, RecvStream, SendStream};
 use rpc::edge::Online;
@@ -260,7 +260,8 @@ enum Place {
     Entering {
         attachment: Attachment,
         deadline: tokio::time::Instant,
-        /// The client has already asked to leave again.
+        /// The client has already asked to log out; the core is told as soon
+        /// as the character is there.
         leave: bool,
     },
     InWorld(Attachment),
@@ -269,6 +270,8 @@ enum Place {
     Transferring {
         attachment: Attachment,
         deadline: tokio::time::Instant,
+        /// As in `Entering`.
+        leave: bool,
     },
 }
 
@@ -415,21 +418,32 @@ impl Client {
                     }
                 }));
             }
-            ClientMsg::LeaveWorld => match &mut self.place {
-                Place::Selection => return self.fail(WorldError::NotInWorld),
-                Place::Entering { leave, .. } => *leave = true,
-                Place::InWorld(_) | Place::Transferring { .. } => return self.leave(),
-            },
-            ClientMsg::Game(request) => {
-                if let Place::InWorld(attachment) = &self.place {
-                    match protocol::encode(&request) {
-                        Ok(payload) => attachment.game(payload),
-                        Err(e) => tracing::error!("cannot encode a game request: {e}"),
-                    }
+            ClientMsg::LeaveWorld => {
+                if matches!(self.place, Place::Selection) {
+                    return self.fail(WorldError::NotInWorld);
                 }
+                self.on_game_request(&GameRequest::Logout);
             }
+            ClientMsg::Game(request) => self.on_game_request(&request),
         }
         Ok(())
+    }
+
+    fn on_game_request(&mut self, request: &GameRequest) {
+        match &mut self.place {
+            Place::InWorld(attachment) => match protocol::encode(request) {
+                Ok(payload) => attachment.game(payload),
+                Err(e) => tracing::error!("cannot encode a game request: {e}"),
+            },
+            // No core can be asked yet. The wish to leave is remembered,
+            // everything else is dropped.
+            Place::Entering { leave, .. } | Place::Transferring { leave, .. } => match request {
+                GameRequest::Logout => *leave = true,
+                GameRequest::CancelLogout => *leave = false,
+                _ => {}
+            },
+            Place::Selection => {}
+        }
     }
 
     fn on_social_stream(
@@ -592,25 +606,12 @@ impl Client {
                 self.place = Place::Transferring {
                     attachment,
                     deadline,
+                    leave: false,
                 };
                 Ok(())
             }
             None => self.lose_place(LeaveReason::TransferFailed),
         }
-    }
-
-    /// Leaves the world at the client's request.
-    fn leave(&mut self) -> Step {
-        if let Place::InWorld(attachment) | Place::Transferring { attachment, .. } =
-            std::mem::replace(&mut self.place, Place::Selection)
-        {
-            self.go_offline();
-            attachment.detach();
-            self.say(ServerMsg::LeftWorld {
-                reason: LeaveReason::Requested,
-            })?;
-        }
-        Ok(())
     }
 
     fn on_attach_timeout(&mut self) -> Step {
@@ -657,8 +658,10 @@ impl Client {
                 {
                     Place::Entering {
                         attachment, leave, ..
+                    }
+                    | Place::Transferring {
+                        attachment, leave, ..
                     } => (attachment, leave),
-                    Place::Transferring { attachment, .. } => (attachment, false),
                     other => {
                         self.place = other;
                         return Ok(());
@@ -669,7 +672,7 @@ impl Client {
                 self.out.send_encoded(&message)?;
                 self.go_online();
                 if leave {
-                    self.leave()?;
+                    self.on_game_request(&GameRequest::Logout);
                 }
                 Ok(())
             }

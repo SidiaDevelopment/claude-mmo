@@ -75,6 +75,8 @@ pub enum Behaviour {
     Hang,
     /// Does it, but the answer never arrives.
     DoAndHang,
+    /// Does it once the behaviour is `Normal` again. Only for `Attach`.
+    Late,
     /// Answers, like a core whose database is slow, that it cannot save yet.
     Unsaved,
 }
@@ -190,6 +192,8 @@ struct State {
     attach: Mutex<Behaviour>,
     /// How many entities each MoveUpdate contains.
     entities: Mutex<u32>,
+    /// Keep characters in the world after a Detach until they are evicted.
+    lingering: Mutex<bool>,
     heartbeats: Mutex<bool>,
     /// The heartbeat loop has seen that it is switched off.
     silent: watch::Sender<bool>,
@@ -230,6 +234,7 @@ impl FakeCore {
                     evict: Mutex::new(Behaviour::Normal),
                     attach: Mutex::new(Behaviour::Normal),
                     entities: Mutex::new(3),
+                    lingering: Mutex::new(false),
                     heartbeats: Mutex::new(true),
                     silent: watch::Sender::new(false),
                     evict_calls: AtomicUsize::new(0),
@@ -313,6 +318,17 @@ impl FakeCore {
 
     pub fn set_attach(&self, behaviour: Behaviour) {
         *self.state.attach.lock().unwrap() = behaviour;
+    }
+
+    /// Reports a release to world, which may be an outdated one.
+    #[allow(dead_code)] // Only the gateway's tests use it.
+    pub async fn release(&self, character: Uuid, epoch: i64) {
+        release(&self.state, character, epoch).await;
+    }
+
+    #[allow(dead_code)] // Only the gateway's tests detach.
+    pub fn set_lingering(&self, on: bool) {
+        *self.state.lingering.lock().unwrap() = on;
     }
 
     pub fn set_entities(&self, count: u32) {
@@ -533,7 +549,7 @@ struct Api {
 
 async fn behave(behaviour: Behaviour) -> Result<(), Status> {
     match behaviour {
-        Behaviour::Normal | Behaviour::DoAndHang => Ok(()),
+        Behaviour::Normal | Behaviour::DoAndHang | Behaviour::Late => Ok(()),
         Behaviour::Refuse => Err(Status::internal("told to refuse")),
         Behaviour::Unsaved => Err(Status::unavailable("could not be saved yet")),
         Behaviour::Hang => std::future::pending().await,
@@ -672,6 +688,18 @@ impl CoreLink for Api {
     }
 }
 
+async fn release(state: &State, character: Uuid, epoch: i64) {
+    let release = ReleaseCharacterRequest {
+        core_id: state.id.clone(),
+        character_id: character.to_string(),
+        owner_epoch: epoch,
+    };
+    let mut world = state.world.clone();
+    while world.release_character(release.clone()).await.is_err() {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
 async fn handle(
     state: &Arc<State>,
     tx: &mpsc::Sender<Result<CoreToGateway, Status>>,
@@ -702,8 +730,14 @@ async fn handle(
                 epoch: attach.owner_epoch,
                 session: session.clone(),
             });
-            if behaviour != Behaviour::Normal {
-                return;
+            match behaviour {
+                Behaviour::Normal => {}
+                Behaviour::Late => {
+                    while *state.attach.lock().unwrap() != Behaviour::Normal {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                }
+                _ => return,
             }
             let place = match state.loaded.lock().unwrap().get_mut(&character) {
                 Some(l) if l.epoch == attach.owner_epoch => {
@@ -752,26 +786,20 @@ async fn handle(
             if !attached(character, &detach.session_id) {
                 return;
             }
+            if *state.lingering.lock().unwrap() {
+                let mut loaded = state.loaded.lock().unwrap();
+                if let Some(loaded) = loaded.get_mut(&character) {
+                    loaded.link = None;
+                }
+                return;
+            }
             let Some(loaded) = state.loaded.lock().unwrap().remove(&character) else {
                 return;
             };
             let state = state.clone();
             tokio::spawn(async move {
                 state.save(character, loaded.epoch).await;
-                let release = ReleaseCharacterRequest {
-                    core_id: state.id.clone(),
-                    character_id: character.to_string(),
-                    owner_epoch: loaded.epoch,
-                };
-                while state
-                    .world
-                    .clone()
-                    .release_character(release.clone())
-                    .await
-                    .is_err()
-                {
-                    tokio::time::sleep(Duration::from_millis(200)).await;
-                }
+                release(&state, character, loaded.epoch).await;
             });
         }
         gateway_to_core::Msg::Game(game) => {
@@ -792,7 +820,20 @@ async fn handle(
                 });
                 let _ = tx.send(Ok(to_client(&game.session_id, &reply))).await;
             }
+            let logout = request == GameRequest::Logout;
             state.log(Event::Game(request));
+            if logout {
+                // The countdown is over at once. World hears of it after the
+                // client, who may be entering again already.
+                let Some(loaded) = state.loaded.lock().unwrap().remove(&character) else {
+                    return;
+                };
+                state.save(character, loaded.epoch).await;
+                let left = dropped(&game.session_id, character, DropReason::LoggedOut);
+                let _ = tx.send(Ok(left)).await;
+                let state = state.clone();
+                tokio::spawn(async move { release(&state, character, loaded.epoch).await });
+            }
         }
         gateway_to_core::Msg::Move(moved) => {
             let character: Uuid = moved.character_id.parse().unwrap();

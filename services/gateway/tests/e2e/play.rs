@@ -33,7 +33,7 @@ async fn enter_play_and_leave(pool: PgPool) {
     }, Event::LinkHello { gateway }, Event::Attach {
         character: attached,
         epoch: 1,
-        session,
+        ..
     }] = &events[..]
     else {
         panic!("{events:?}")
@@ -102,13 +102,8 @@ async fn enter_play_and_leave(pool: PgPool) {
     );
     env.wait_unowned(character).await;
     assert_eq!(env.owner(character).await, (None, 2));
-    assert_eq!(
-        core.events(),
-        [Event::Detach {
-            character,
-            session: session.clone()
-        }]
-    );
+    // The core decides when; the gateway never detaches by itself.
+    assert_eq!(core.events(), [Event::Game(GameRequest::Logout)]);
     alice.check_alive().await;
     alice.enter(character).await;
     assert_eq!(core.violations(), Vec::<String>::new());
@@ -182,6 +177,38 @@ async fn leaving_and_entering_in_quick_succession(pool: PgPool) {
     alice.check_playing(1).await;
     assert_eq!(core.violations(), Vec::<String>::new());
     assert_eq!(env.owner(character).await.0.as_deref(), Some("core-1"));
+}
+
+/// The core keeps a character whose connection is gone in the world for some
+/// time. Its player may come back before that.
+#[sqlx::test(migrations = "../../migrations")]
+async fn coming_back_while_the_character_waits_on_the_core(pool: PgPool) {
+    let (env, core) = Env::with_core(pool).await;
+    let (alice, character) = env.player_in_world("Alice").await;
+    core.set_lingering(true);
+    alice.conn.close(0u32.into(), b"");
+    let detached = |e: &Event| matches!(e, Event::Detach { .. });
+    wait_until("the core is told", async || {
+        core.events().iter().any(detached)
+    })
+    .await;
+    assert!(core.is_loaded(character));
+    assert_eq!(env.owner(character).await, (Some("core-1".into()), 1));
+
+    let mut again = env.log_in("Alice").await;
+    again.enter(character).await;
+    let evicted = Event::Evict {
+        character,
+        was_loaded: true,
+    };
+    assert!(core.events().contains(&evicted), "{:?}", core.events());
+    // A release of the earlier visit that was under way all the time.
+    let (owner, epoch) = env.owner(character).await;
+    assert!(epoch > 1);
+    core.release(character, 1).await;
+    assert_eq!(env.owner(character).await, (owner, epoch));
+    again.check_playing(1).await;
+    assert_eq!(core.violations(), Vec::<String>::new());
 }
 
 #[sqlx::test(migrations = "../../migrations")]

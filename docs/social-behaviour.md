@@ -98,7 +98,8 @@ Error order:
   restart input numbers at `next_input_seq`. A movement datagram from the old map may
   still arrive: ignore unknown entity ids.
 - Between the maps, game messages and movement are ignored, `EnterWorld` gets
-  `AlreadyInWorld`, `LeaveWorld` works at once; chat keeps working.
+  `AlreadyInWorld`, chat keeps working. `LeaveWorld` is remembered and reaches the new core as
+  `Logout` right after the `EnteredWorld`; `CancelLogout` before that takes it back.
 
 | Failure | What the client sees |
 |---|---|
