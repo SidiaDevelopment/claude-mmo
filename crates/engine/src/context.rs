@@ -17,7 +17,7 @@ use crate::{
     load_animated_gltf, load_gltf, AnimatedModel, AnimatedModelData, Appearance, Atmosphere, Bloom,
     Camera, Color, CpuTimes, DisplayInfo, Effects, Emitter, Grass, GrassLight, GrassPatch,
     GrassPlant, GrassStyle, GrassView, Input, Light, Lightmap, LightmapData, Mesh, MeshData,
-    ModelError, ParticleStyle, PostTimes, Projected, Ray, RenderStats, ShadowQuality, Sky,
+    ModelError, Night, ParticleStyle, PostTimes, Projected, Ray, RenderStats, ShadowQuality, Sky,
     SoundError, Wind,
 };
 
@@ -69,6 +69,7 @@ impl Context {
                 light: Light::default(),
                 sky: Color::hex(0x87b5d9),
                 calculated_sky: None,
+                night: None,
                 atmosphere: Atmosphere::default(),
                 effects: Effects::default(),
                 lightmap: None,
@@ -529,6 +530,15 @@ impl Context {
 
     pub fn sky(&self) -> Option<Sky> {
         self.scene.calculated_sky
+    }
+
+    /// Stars and the moon for the calculated sky, and where its sun is; it does
+    /// nothing without a [`set_sky`](Self::set_sky). `None`, as at the start, is
+    /// a night without them, and a sun where the [`Light`] comes from. Stays in
+    /// effect until changed. Does not change the light: see
+    /// [`Night::main_light`].
+    pub fn set_night(&mut self, night: Option<Night>) {
+        self.scene.night = night;
     }
 
     /// Where a world position appears in the window.

@@ -63,7 +63,7 @@ use crate::particles::ParticleSystem;
 use crate::post::PostSettings;
 use crate::{
     Atmosphere, Camera, Color, Effects, EngineError, GrassLight, GrassPlant, GrassStyle, Light,
-    LightmapData, MeshData, ModelError, ShadowQuality, Sky,
+    LightmapData, MeshData, ModelError, Night, ShadowQuality, Sky,
 };
 use capture::Capturer;
 use gpu::Gpu;
@@ -81,6 +81,7 @@ pub(crate) struct Scene {
     pub sky: Color,
     /// Instead of the plain colour.
     pub calculated_sky: Option<Sky>,
+    pub night: Option<Night>,
     pub atmosphere: Atmosphere,
     pub effects: Effects,
     pub lightmap: Option<Lightmap>,

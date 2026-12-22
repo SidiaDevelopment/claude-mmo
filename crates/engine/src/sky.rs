@@ -7,12 +7,12 @@ use std::f32::consts::{PI, TAU};
 use glam::{Vec2, Vec3};
 
 use crate::scattering::Air;
-use crate::Color;
+use crate::{Color, Light, Night};
 
 /// A calculated sky, for the game to set for each scene with
 /// [`Context::set_sky`](crate::Context::set_sky). The sun is where
 /// [`Light::direction`](crate::Light::direction) comes from, at any height, also
-/// below the horizon. `crates/engine/SKY.md` describes how to use it.
+/// below the horizon; with a [`Night`] it is where that says. `crates/engine/SKY.md` describes how to use it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Sky {
     /// A factor on the light of the sky, the clouds and the sun's disc. Not on
@@ -101,9 +101,22 @@ impl Sky {
     pub fn sunlight(&self, direction: Vec3) -> Color {
         let up = -direction.normalize_or(Vec3::NEG_Y).y;
         let through = Air::sunlight_once(finite(self.haze, 0.0, 20.0), 0.2, up);
-        let clouds = 1.0 - 0.75 * finite(self.clouds.cover, 0.0, 1.0).powi(3);
-        let light = through * SUN * used_to(up) * clouds;
+        let light = through * SUN * used_to(up) * self.below_clouds();
         Color::linear(light.x, light.y, light.z)
+    }
+
+    /// The same for the light of the moon, which travels in the direction
+    /// [`Night::moon`]: cool and dim, less the less of the moon is lit, and black
+    /// before the sun is well below the horizon. [`Night::main_light`] says when
+    /// to use which.
+    pub fn moonlight(&self, night: &Night) -> Color {
+        let light = night.moonlight(finite(self.haze, 0.0, 20.0), 0.2) * self.below_clouds();
+        Color::linear(light.x, light.y, light.z)
+    }
+
+    /// The part of the direct light that gets through the clouds.
+    fn below_clouds(&self) -> f32 {
+        1.0 - 0.75 * finite(self.clouds.cover, 0.0, 1.0).powi(3)
     }
 }
 
@@ -178,21 +191,36 @@ pub(crate) struct Cause {
     night: Vec3,
     cover: f32,
     to_sun: Vec3,
-    sunlight: Vec3,
+    /// Of the directional light, on flat ground.
+    arriving: Vec3,
+    /// Without a [`Night`], what is always there is the same everywhere.
+    has_night: bool,
+    to_moon: Vec3,
+    /// More ambient light than what the night looks like.
+    starlight: Vec3,
+    /// Up where the clouds are.
+    moonlight: Vec3,
 }
 
 impl Cause {
-    /// `light`: colour of the directional light.
-    pub fn new(sky: &Sky, to_sun: Vec3, light: Color) -> Self {
+    pub fn new(sky: &Sky, night: Option<&Night>, light: &Light) -> Self {
+        let to_light = -light.direction.normalize_or(Vec3::NEG_Y);
         let color = |c: Color| Vec3::new(c.r, c.g, c.b).map(|c| finite(c, 0.0, 1000.0));
+        let haze = finite(sky.haze, 0.0, 20.0);
         Self {
             brightness: finite(sky.brightness, 0.0, 1000.0),
-            haze: finite(sky.haze, 0.0, 20.0),
+            haze,
             ground: color(sky.ground),
-            night: color(sky.night),
+            night: color(sky.night) * night.map_or(1.0, Night::brightness),
             cover: finite(sky.clouds.cover, 0.0, 1.0),
-            to_sun,
-            sunlight: color(light),
+            to_sun: night.map_or(to_light, |night| night.to_sun()),
+            arriving: color(light.color) * to_light.y.max(0.0),
+            has_night: night.is_some(),
+            starlight: night.map_or(Vec3::ZERO, |night| {
+                color(sky.night) * night.brightness() * night.dark() * STARLIGHT
+            }),
+            to_moon: night.map_or(Vec3::Y, |night| night.to_moon()),
+            moonlight: night.map_or(Vec3::ZERO, |night| night.moonlight(haze, CLOUDS)),
         }
     }
 
@@ -205,6 +233,8 @@ impl Cause {
     pub fn is_close_to(&self, other: &Self) -> bool {
         // Two degrees.
         self.to_sun.dot(other.to_sun) > 0.9994
+            && self.to_moon.dot(other.to_moon) > 0.9994
+            && self.has_night == other.has_night
             && (self.brightness, self.haze, self.cover)
                 == (other.brightness, other.haze, other.cover)
             && (self.ground, self.night) == (other.ground, other.night)
@@ -232,6 +262,10 @@ pub(crate) struct SkyLight {
     /// How much of the sky is hidden by clouds on average, and their colour.
     pub cloud_share: f32,
     pub cloud_mean: Vec3,
+    /// Clouds in the light of the moon.
+    pub cloud_moonlit: Vec3,
+    /// See [`moonlit_air`].
+    pub moon_air: Vec3,
 }
 
 /// Calculates a [`SkyLight`], a few rows at a time.
@@ -243,6 +277,29 @@ pub(crate) struct Calculation {
 
 fn grey(color: Vec3) -> Vec3 {
     Vec3::splat(color.dot(Vec3::new(0.2126, 0.7152, 0.0722)))
+}
+
+/// How much more light a night gives than it looks like, or without a moon nobody
+/// would see the ground.
+const STARLIGHT: f32 = 6.0;
+/// How bright clouds are, compared with the moonlight.
+const MOONLIT: f32 = 0.6;
+/// The colour that air has in the light of the moon.
+const NIGHT_AIR: Vec3 = Vec3::new(0.085, 0.14, 0.27);
+
+/// What the light of the moon adds to the clear sky; the same is in the shader.
+/// Only roughly what `scattering.rs` would say: at night nobody can tell.
+/// `cos_moon`: of the angle to it.
+fn moonlit_air(up: f32, cos_moon: f32) -> f32 {
+    let low = 1.0 - up;
+    (0.6 + 0.4 * cos_moon * cos_moon) * (0.7 + 0.9 * low * low * low)
+        + 1.5 * cos_moon.max(0.0).powi(12)
+}
+
+/// How bright the sky of a night is at a height, compared with [`Sky::night`]:
+/// darkest overhead.
+fn night_at(up: f32) -> f32 {
+    0.55 + 0.95 * (1.0 - up).powi(3)
 }
 
 /// How much clouds hide at a height; the same is in the shader.
@@ -276,12 +333,18 @@ impl Calculation {
         for row in first..(first + rows).min(UP) {
             let up = (row as f32 / (UP - 1) as f32).powi(2);
             let level = (1.0 - up * up).max(0.0).sqrt();
+            let night = self.cause.night
+                * if self.cause.has_night {
+                    night_at(up)
+                } else {
+                    1.0
+                };
             for column in 0..AROUND {
                 let half = (column as f32 / (AROUND - 1) as f32).asin();
                 let (sin, cos) = (half * 2.0).sin_cos();
                 let light = air.sky(Vec3::new(level * cos, up, level * sin), sun) * scale;
                 let light = light.lerp(grey(light), grey_part).max(Vec3::ZERO);
-                self.picture.push(light + self.cause.night);
+                self.picture.push(light + night);
             }
         }
         self.picture.len() == AROUND * UP
@@ -309,15 +372,20 @@ impl Calculation {
             ground,
             cover,
             to_sun,
-            sunlight,
+            arriving,
             night,
+            to_moon,
+            starlight,
+            moonlight,
             ..
         } = self.cause;
         let scale = SUN * self.used_to * brightness;
         let cloud_lit = air.sunlight(CLOUDS, to_sun.y) * scale * (1.0 - 0.75 * cover.powi(3));
-        let overhead = self.seen(0.6, 0.0);
+        let moon_air = moonlight * NIGHT_AIR;
+        let overhead = self.seen(0.6, 0.0) + moon_air * 0.7;
         let cloud_shade = overhead.lerp(grey(overhead), 0.6) * 1.1 + night * 0.3;
-        let cloud_mean = cloud_shade + cloud_lit * 0.65;
+        let cloud_moonlit = moonlight * (1.0 - 0.75 * cover.powi(3)) * MOONLIT;
+        let cloud_mean = cloud_shade + cloud_lit * 0.65 + cloud_moonlit * 0.65;
         let cloud_share = cover * 0.85;
 
         // Evenly over the upper half, with the weight of each direction in
@@ -333,14 +401,16 @@ impl Calculation {
             let angle = ((i % COLUMNS) as f32 + 0.5) / COLUMNS as f32 * TAU;
             let (sin, cos) = (angle + around).sin_cos();
             let level = (1.0 - up * up).sqrt();
-            let clear = self.seen(up, angle.cos());
+            let direction = Vec3::new(level * cos, up, level * sin);
+            let moonlit = moon_air * moonlit_air(up, direction.dot(to_moon));
+            let clear = self.seen(up, angle.cos()) + moonlit;
             let light = clear.lerp(cloud_mean, cloud_share * cloud_fade(up));
-            let light = grey(light).lerp(light, LIGHT_COLOR) * as_light;
-            directions.push((Vec3::new(level * cos, up, level * sin), light));
+            let light = grey(light).lerp(light, LIGHT_COLOR) * as_light + starlight;
+            directions.push((direction, light));
         }
         let from_sky: Vec3 = directions.iter().map(|(d, light)| *light * d.y).sum();
         let from_sky = from_sky * weight / PI;
-        let ground = ground * (from_sky + sunlight * to_sun.y.max(0.0));
+        let ground = ground * (from_sky + arriving);
 
         let mut ambient = [Vec3::ZERO; 9];
         for (direction, light) in directions {
@@ -360,6 +430,8 @@ impl Calculation {
             cloud_shade,
             cloud_share,
             cloud_mean,
+            cloud_moonlit,
+            moon_air,
         }
     }
 }
@@ -445,11 +517,19 @@ mod tests {
 
     fn light(sky: &Sky, degrees: f32) -> SkyLight {
         let to_sun = to_sun(degrees);
-        let cause = Cause::new(sky, to_sun, sky.sunlight(-to_sun));
-        let air = Air::new(sky.haze);
+        let sun = Light {
+            direction: -to_sun,
+            color: sky.sunlight(-to_sun),
+            ..Light::default()
+        };
+        calculated(&Air::new(sky.haze), sky, None, &sun)
+    }
+
+    fn calculated(air: &Air, sky: &Sky, night: Option<&Night>, sun: &Light) -> SkyLight {
+        let cause = Cause::new(sky, night, sun);
         let mut calculation = Calculation::new(cause);
-        assert!(calculation.go_on(&air, UP));
-        calculation.finish(&air)
+        assert!(calculation.go_on(air, UP));
+        calculation.finish(air)
     }
 
     fn on(light: &SkyLight, normal: Vec3) -> Vec3 {
@@ -505,6 +585,68 @@ mod tests {
         let low = sky.sunlight(-to_sun(4.0));
         assert!(low.r > 2.0 * low.b, "{low:?}");
         assert_eq!(sky.sunlight(-to_sun(-5.0)), Color::BLACK);
+    }
+
+    /// The light of a scene at an hour under [`Night::main_light`].
+    fn at_hour(air: &Air, sky: &Sky, night: &Night) -> SkyLight {
+        let (direction, color) = night.main_light(sky);
+        let light = Light {
+            direction,
+            color,
+            ..Light::default()
+        };
+        calculated(air, sky, Some(night), &light)
+    }
+
+    #[test]
+    fn nightfall_has_no_jumps() {
+        let sky = Sky::default();
+        let air = Air::new(sky.haze);
+        for age in [0.1, 0.5] {
+            let light = |i: usize| {
+                let night = Night::at(17.0 + i as f32 / 80.0, 50.0, age);
+                let (_, direct) = night.main_light(&sky);
+                let light = at_hour(&air, &sky, &night);
+                [
+                    brightness(on(&light, Vec3::Y)),
+                    brightness(on(&light, Vec3::NEG_Y)),
+                    brightness(light.picture[AROUND * UP / 2].into()),
+                    brightness(light.cloud_mean),
+                    brightness(Vec3::new(direct.r, direct.g, direct.b)),
+                ]
+            };
+            let mut before = light(0);
+            // Steps of 45 seconds: the sun needs three of them to set. The morning
+            // is the same backwards.
+            for i in 1..=240 {
+                let now = light(i);
+                for (part, (a, b)) in before.iter().zip(now).enumerate() {
+                    let step = (a - b).abs();
+                    assert!(step < 0.03, "{i}, {part}: {a} to {b}");
+                }
+                before = now;
+            }
+        }
+    }
+
+    #[test]
+    fn the_night_is_dark_but_not_black() {
+        let sky = Sky::default();
+        let air = Air::new(sky.haze);
+        let up = |night: &Night| {
+            let (direction, direct) = night.main_light(&sky);
+            let direct = Vec3::new(direct.r, direct.g, direct.b) * -direction.y;
+            brightness(on(&at_hour(&air, &sky, night), Vec3::Y) + direct)
+        };
+        let (moon, none) = (Night::at(0.0, 45.0, 0.5), Night::at(0.0, 45.0, 0.0));
+        let noon = up(&Night::at(12.0, 45.0, 0.0));
+        assert!((0.1..0.3).contains(&(up(&moon) / noon)), "{}", up(&moon));
+        assert!((0.05..0.15).contains(&(up(&none) / noon)), "{}", up(&none));
+        let twice = Night {
+            brightness: 2.0,
+            ..moon
+        };
+        assert!((up(&twice) / up(&moon) - 2.0).abs() < 0.05);
     }
 
     #[test]

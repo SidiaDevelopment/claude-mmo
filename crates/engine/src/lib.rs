@@ -130,7 +130,7 @@
 //! `crates/engine/TEXTURES.md`. Fields of real grass have a path of their own:
 //! see [`Context::draw_grass`] and `crates/engine/GRASS.md`. A calculated sky
 //! with clouds, and light, reflections and fog that come from it, is switched on
-//! with [`Context::set_sky`]; see `crates/engine/SKY.md`. Smoke, fire and sparks
+//! with [`Context::set_sky`], its stars and moon with [`Context::set_night`]; see `crates/engine/SKY.md`. Smoke, fire and sparks
 //! come from [`Context::create_emitter`] and [`Context::burst`]
 //! (`crates/engine/PARTICLES.md`), glow around bright things from
 //! [`Context::set_bloom`] (`crates/engine/POST.md`).
@@ -169,6 +169,7 @@ mod input;
 mod lighting;
 mod material;
 mod mesh_data;
+mod night;
 mod particles;
 mod post;
 mod render;
@@ -204,6 +205,7 @@ pub use material::{
     Detail, Displacement, HeightMap, Layer, Material, NormalMap, TextureData, TexturedPart,
 };
 pub use mesh_data::{MeshData, Vertex};
+pub use night::Night;
 pub use particles::{
     Emitter, ParticleBlend, ParticleSprite, ParticleStyle, SpawnArea, MAX_PARTICLES,
 };

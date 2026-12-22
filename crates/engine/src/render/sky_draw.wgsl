@@ -1,5 +1,5 @@
-// Fills what no mesh covers with the calculated sky. After `common.wgsl` and
-// `sky.wgsl`.
+// Fills what no mesh covers with the calculated sky. After `common.wgsl`,
+// `sky.wgsl` and `sky_night.wgsl`.
 
 struct SkyOutput {
     @builtin(position) clip_position: vec4<f32>,
@@ -53,7 +53,18 @@ fn fs_model_sky(in: SkyOutput) -> @location(0) vec4<f32> {
     // Bright edges, darker where there is more cloud between here and the sun.
     let lit = exp(-0.7 * thick - 1.1 * towards_sun);
     let through = pow(saturate(cos_sun), 24.0) * (1.0 - thick);
-    let cloud = sky.cloud_shade.rgb + sky.cloud_lit.rgb * (0.25 + 0.9 * lit + 0.9 * through);
+    var cloud = sky.cloud_shade.rgb + sky.cloud_lit.rgb * (0.25 + 0.9 * lit + 0.9 * through);
+
+    // Not in a branch: these need to know their neighbours.
+    let pixel = max(length(dpdx(direction)), length(dpdy(direction)));
+    let towards_moon = cloud_at(at + normalize(sky.to_moon.xz + vec2<f32>(1e-5, 0.0)) * 380.0);
+    if any(sky.to_moon.xyz != vec3<f32>(0.0)) {
+        let cos_moon = dot(direction, sky.to_moon.xyz);
+        let moonlit = exp(-0.7 * thick - 1.1 * towards_moon);
+        let around = pow(saturate(cos_moon), 60.0) * (1.0 - 0.7 * thick);
+        cloud += sky.cloud_moonlit.rgb * (0.25 + 0.9 * moonlit + 6.0 * around);
+        color = with_night(color, direction, pixel, above, share);
+    }
 
     color = mix(color + sun, cloud, share);
     // Light, as it is: not `shown_as`, which is for colours that were chosen.

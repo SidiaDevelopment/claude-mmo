@@ -4,7 +4,7 @@
 //! nearly nothing while neither the sky nor the sun changes.
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Vec2, Vec3};
+use glam::{Mat3, Vec2, Vec3};
 use wgpu::util::DeviceExt;
 
 use super::stats::texture_bytes;
@@ -12,7 +12,7 @@ use super::targets::{DEPTH_FORMAT, SAMPLES, SCENE_FORMAT};
 use crate::baked::pack;
 use crate::scattering::Air;
 use crate::sky::{cloud_noise, Calculation, Cause, SkyLight, AROUND, NOISE, UP};
-use crate::{Light, Sky};
+use crate::{Light, Night, Sky};
 
 /// Pixels along one side of the cube, and how many versions of it there are.
 const CUBE: u32 = 64;
@@ -38,7 +38,16 @@ struct SkyModel {
     cloud_offsets: [f32; 4],
     fog: [f32; 4],
     ambient: [[f32; 4]; 9],
+    to_moon: [f32; 4],
+    moon_disc: [f32; 4],
+    moon_air: [f32; 4],
+    cloud_moonlit: [f32; 4],
+    to_stars: [[f32; 4]; 3],
 }
+
+/// Seconds after which the stars twinkle in the same way again; the same is in
+/// the shader.
+const TWINKLE: f64 = 60.0;
 
 pub(super) struct SkyPass {
     layout: wgpu::BindGroupLayout,
@@ -263,6 +272,7 @@ impl SkyPass {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         sky: Option<&Sky>,
+        night: Option<&Night>,
         light: &Light,
         lights: bool,
         clock: f64,
@@ -278,12 +288,18 @@ impl SkyPass {
         if !std::mem::replace(&mut self.has_noise, true) {
             self.upload_noise(queue);
         }
-        let to_sun = -light.direction.normalize_or(Vec3::NEG_Y);
-        let changed = self.advance(Cause::new(sky, to_sun, light.color));
+        let to_sun = match night {
+            Some(night) => night.to_sun(),
+            None => -light.direction.normalize_or(Vec3::NEG_Y),
+        };
+        let changed = self.advance(Cause::new(sky, night, light));
         let Some((_, seen)) = &self.current else {
             return;
         };
-        let model = model(sky, to_sun, seen, lights, clock);
+        let mut model = model(sky, to_sun, seen, lights, clock);
+        if let Some(night) = night {
+            add_night(&mut model, sky, night, seen, clock);
+        }
         queue.write_buffer(&self.model, 0, bytemuck::bytes_of(&model));
         if changed {
             let texels: Vec<u32> = seen.picture.iter().map(|c| pack(*c)).collect();
@@ -427,7 +443,38 @@ fn model(sky: &Sky, to_sun: Vec3, light: &SkyLight, lights: bool, clock: f64) ->
             level.y,
         ],
         ambient: light.ambient.map(|c| with(c, 0.0)),
+        ..SkyModel::default()
     }
+}
+
+fn add_night(model: &mut SkyModel, sky: &Sky, night: &Night, light: &SkyLight, clock: f64) {
+    let number = |value: f32, most: f32| {
+        if value.is_finite() {
+            value.clamp(0.0, most)
+        } else {
+            0.0
+        }
+    };
+    let haze = number(sky.haze, 20.0);
+    let size = number(night.moon_size, 20.0).to_radians();
+    let turned = if night.turn.is_finite() {
+        Mat3::from_quat(night.turn.normalize())
+    } else {
+        Mat3::IDENTITY
+    };
+    let seconds = night.time.unwrap_or(clock);
+    let twinkle = (seconds.rem_euclid(TWINKLE) / TWINKLE) as f32;
+    model.to_moon = night.to_moon().extend(size.sin()).to_array();
+    model.moon_disc = (night.disc(haze) * sky.brightness.clamp(0.0, 1000.0))
+        .extend(night.moon_phase() * night.dark())
+        .to_array();
+    model.moon_air = light.moon_air.extend(night.dark()).to_array();
+    model.cloud_moonlit = light.cloud_moonlit.extend(haze).to_array();
+    model.to_stars = [
+        turned.x_axis.extend(night.starlight()).to_array(),
+        turned.y_axis.extend(twinkle).to_array(),
+        turned.z_axis.extend(0.0).to_array(),
+    ];
 }
 
 /// Four pixels become one.
@@ -456,6 +503,7 @@ fn draw_pipeline(
                 include_str!("tone.wgsl"),
                 include_str!("common.wgsl"),
                 include_str!("sky.wgsl"),
+                include_str!("sky_night.wgsl"),
                 include_str!("sky_draw.wgsl")
             )
             .into(),
@@ -568,7 +616,12 @@ mod tests {
 
     fn cause(sky: &Sky, degrees: f32) -> Cause {
         let (up, level) = degrees.to_radians().sin_cos();
-        Cause::new(sky, Vec3::new(level, up, 0.0), Color::WHITE)
+        let light = Light {
+            direction: -Vec3::new(level, up, 0.0),
+            color: Color::WHITE,
+            ..Light::default()
+        };
+        Cause::new(sky, None, &light)
     }
 
     #[test]
@@ -597,6 +650,57 @@ mod tests {
         assert!(pass.advance(cause(&sky, 5.0)), "far away");
         let hazy = Sky { haze: 4.0, ..sky };
         assert!(pass.advance(cause(&hazy, 5.0)), "another place");
+    }
+
+    #[test]
+    fn a_night_that_passes_is_followed() {
+        let (mut pass, sky) = (pass(), Sky::default());
+        let cause = |hour| {
+            let night = Night::at(hour, 50.0, 0.45);
+            let (direction, color) = night.main_light(&sky);
+            let light = Light {
+                direction,
+                color,
+                ..Light::default()
+            };
+            Cause::new(&sky, Some(&night), &light)
+        };
+        assert!(pass.advance(cause(17.0)), "the first one");
+        // Across the change from the sun to the moon.
+        for i in 1..UP.div_ceil(ROWS_PER_FRAME) * 40 {
+            let was = pass.next.is_some();
+            let new = pass.advance(cause(17.0 + i as f32 * 0.005));
+            assert!(!new || was, "step {i} was calculated at once");
+        }
+        assert!(pass.advance(self::cause(&sky, 40.0)), "without a night");
+    }
+
+    #[test]
+    fn stars_only_twinkle_with_time() {
+        let sky = Sky::default();
+        let mut pass = pass();
+        pass.advance(cause(&sky, 40.0));
+        let light = &pass.current.as_ref().unwrap().1;
+        let with = |night: &Night, clock| {
+            let mut model = model(&sky, Vec3::Y, light, true, 0.0);
+            add_night(&mut model, &sky, night, light, clock);
+            model
+        };
+        let mut night = Night::at(0.0, 50.0, 0.5);
+        let twinkle = |night: &Night, clock| with(night, clock).to_stars[1][3];
+        assert_ne!(twinkle(&night, 1.0), twinkle(&night, 2.0));
+        assert_eq!(twinkle(&night, 1.0), twinkle(&night, 1.0 + 1e4 * TWINKLE));
+        night.time = Some(3.0);
+        assert_eq!(twinkle(&night, 1.0), twinkle(&night, 2.0));
+        assert!(with(&night, 0.0).to_stars[0][3] > 0.9);
+        let noon = with(&Night::at(12.0, 50.0, 0.5), 0.0);
+        assert_eq!(noon.to_stars[0][3], 0.0, "no stars by day");
+        night.turn = glam::Quat::from_xyzw(f32::NAN, 0.0, 0.0, 1.0);
+        night.moon_size = f32::NAN;
+        let nonsense = with(&night, 0.0);
+        assert!(bytemuck::cast_slice::<_, f32>(&[nonsense])
+            .iter()
+            .all(|n| n.is_finite()));
     }
 
     #[test]

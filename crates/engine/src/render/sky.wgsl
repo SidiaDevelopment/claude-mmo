@@ -22,6 +22,18 @@ struct SkyModel {
     fog: vec4<f32>,
     // See `ambient` in `SkyLight`.
     ambient: array<vec4<f32>, 9>,
+    // From here on everything is 0 without a night. Direction to the moon; sine
+    // of the angle from its middle to its edge.
+    to_moon: vec4<f32>,
+    // Colour of its lit part; how much of its light there is.
+    moon_disc: vec4<f32>,
+    // Colour of the air in its light; how much night it is.
+    moon_air: vec4<f32>,
+    // Clouds in its light; haze.
+    cloud_moonlit: vec4<f32>,
+    // The axes of the stars in the world. Brightness of the stars; where in its
+    // time the twinkling is.
+    to_stars: array<vec4<f32>, 3>,
 }
 
 @group(3) @binding(0) var<uniform> sky: SkyModel;
@@ -76,7 +88,11 @@ fn haze_color(direction: vec3<f32>) -> vec3<f32> {
     let to_sun = saturate(dot(direction, sky.to_sun.xyz));
     let low = 1.0 - up;
     let glow = pow(to_sun, 6.0) * low * low * low * sky.cloud_mean.w;
-    return clear * (1.0 + 0.6 * glow);
+    // As `moonlit_air` in `sky.rs`.
+    let to_moon = dot(direction, sky.to_moon.xyz);
+    let moonlit = (0.6 + 0.4 * to_moon * to_moon) * (0.7 + 0.9 * low * low * low)
+        + 1.5 * pow(saturate(to_moon), 12.0);
+    return clear * (1.0 + 0.6 * glow) + sky.moon_air.rgb * moonlit;
 }
 
 fn cloud_fade(up: f32) -> f32 {

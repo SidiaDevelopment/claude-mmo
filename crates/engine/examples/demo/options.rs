@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use engine::{AmbientOcclusion, Bloom, Effects, ShadowQuality, Sky, SurfaceDetail, Vec3};
+use engine::{AmbientOcclusion, Bloom, Effects, Night, ShadowQuality, Sky, SurfaceDetail, Vec3};
 
 pub const USAGE: &str = "options:
   --screenshot <path>  save a PNG after --frames frames, then exit
@@ -81,6 +81,12 @@ pub const USAGE: &str = "options:
   --clouds <c>,<s>     with --sky: cover from 0 to 1, and stop them at this time
   --haze <n>           with --sky: 0 is clear air, 1 a fine day, 5 milky
   --moving-sun         with --sky: the sun moves a little in every frame
+  --night <h>,<age>    with --sky: sun, moon and stars at this hour, instead of
+                       --sun; age of the moon from 0 (new) to 1, 0.5 is full
+  --latitude <deg>     with --night (default 45)
+  --night-light <n>    with --night: factor on its light (default 1)
+  --hours <n>          with --night: pass in each frame
+  --no-stars           with --night
   --stress             instead of the scene: 5000 static and 300 animated
                        instances; prints frame times and exits
   --scale <n>          with --stress: that many times the instances";
@@ -118,6 +124,12 @@ pub struct Options {
     pub outdoors: bool,
     pub sky: Option<Sky>,
     pub moving_sun: bool,
+    /// Hour and age of the moon.
+    pub night: Option<(f32, f32)>,
+    pub latitude: f32,
+    pub night_light: f32,
+    pub hours: f32,
+    pub stars: bool,
     pub grass: bool,
     pub plants: f32,
     pub blades: u32,
@@ -179,6 +191,11 @@ impl Options {
             outdoors: false,
             sky: None,
             moving_sun: false,
+            night: None,
+            latitude: 45.0,
+            night_light: 1.0,
+            hours: 0.0,
+            stars: true,
             grass: false,
             plants: 90.0,
             blades: 3,
@@ -253,6 +270,11 @@ impl Options {
                     options.sky.get_or_insert_default().haze = number(&arg, &value()?)?;
                 }
                 "--moving-sun" => options.moving_sun = true,
+                "--night" => options.night = Some(pair(&arg, &value()?, ',')?),
+                "--latitude" => options.latitude = number(&arg, &value()?)?,
+                "--night-light" => options.night_light = number(&arg, &value()?)?,
+                "--hours" => options.hours = number(&arg, &value()?)?,
+                "--no-stars" => options.stars = false,
                 "--surface" => options.surface = true,
                 "--sun" => options.sun = pair(&arg, &value()?, ',')?,
                 "--relief" => options.relief = pair(&arg, &value()?, ',')?,
@@ -299,6 +321,18 @@ impl Options {
         let (up, level) = self.sun.0.to_radians().sin_cos();
         let (sin, cos) = self.sun.1.to_radians().sin_cos();
         -Vec3::new(sin * level, up, cos * level)
+    }
+
+    /// After this many frames.
+    pub fn night(&self, frames: u64) -> Option<Night> {
+        let (hour, age) = self.night?;
+        let hour = hour + self.hours * frames as f32;
+        Some(Night {
+            brightness: self.night_light,
+            stars: if self.stars { 1.0 } else { 0.0 },
+            time: self.time.map(f64::from),
+            ..Night::at(hour, self.latitude, age)
+        })
     }
 
     /// Nobody is watching: no window and no sound.
