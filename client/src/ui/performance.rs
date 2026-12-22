@@ -48,6 +48,7 @@ pub struct Sources<'a> {
     /// Alive, in view or not.
     pub particles: usize,
     pub lights: LocalLightStats,
+    pub clouds: Duration,
     /// The map and whether it has baked light. `None` outside the world.
     pub baked_light: Option<(String, &'static str)>,
     /// `None` outside the world.
@@ -76,6 +77,7 @@ impl PerformanceWindow {
         self.scene(sources.stats);
         self.particles(sources);
         self.lights(&sources.lights);
+        self.row("clouds", format!("{} of scene", millis(sources.clouds)));
         if let Some((map, state)) = &sources.baked_light {
             self.row("light", format!("{map}: baked light {state}"));
         }
@@ -408,6 +410,7 @@ mod tests {
             post: PostTimes::default(),
             particles: 0,
             lights: LocalLightStats::default(),
+            clouds: Duration::ZERO,
             display: &display,
             baked_light: Some(("town".into(), "ok")),
             corrections: None,

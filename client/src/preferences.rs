@@ -8,7 +8,7 @@ use std::io::Write;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
-use engine::{AmbientOcclusion, Effects, GraphicsInterface, SurfaceDetail};
+use engine::{AmbientOcclusion, CloudQuality, Effects, GraphicsInterface, SurfaceDetail};
 use serde_json::{Map, Value};
 
 use crate::fps::FrameLimit;
@@ -110,6 +110,23 @@ fn grass_key(level: GrassLevel) -> &'static str {
 }
 
 /// In the file and in scripts.
+const CLOUDS: [(&str, CloudQuality); 4] = [
+    ("off", CloudQuality::Off),
+    ("low", CloudQuality::Low),
+    ("medium", CloudQuality::Medium),
+    ("high", CloudQuality::High),
+];
+
+pub fn clouds_named(name: &str) -> Option<CloudQuality> {
+    let found = CLOUDS.iter().find(|(key, _)| *key == name);
+    found.map(|(_, quality)| *quality)
+}
+
+fn clouds_key(quality: CloudQuality) -> &'static str {
+    let found = CLOUDS.iter().find(|(_, q)| *q == quality);
+    found.map_or("medium", |(key, _)| key)
+}
+
 const SHADOWS: [(&str, ShadowLevel); 4] = [
     ("old", ShadowLevel::Old),
     ("low", ShadowLevel::Low),
@@ -220,6 +237,7 @@ impl Preferences {
                 shadows: reader.shadows(scene.shadows),
                 glow: reader.flag("graphics", "glow", scene.glow),
                 particles: reader.flag("graphics", "particles", scene.particles),
+                clouds: reader.clouds(scene.clouds),
                 time: reader.time(scene.time),
                 day_minutes: reader.day_minutes(scene.day_minutes),
                 night_brightness: reader.night_brightness(scene.night_brightness),
@@ -274,6 +292,7 @@ impl Preferences {
             ),
             ("graphics", "grass", grass_key(self.graphics.grass).into()),
             ("graphics", "sky", scene.sky.into()),
+            ("graphics", "clouds", clouds_key(scene.clouds).into()),
             ("graphics", "shadows", shadows_key(scene.shadows).into()),
             ("graphics", "glow", scene.glow.into()),
             ("graphics", "particles", scene.particles.into()),
@@ -374,6 +393,19 @@ impl Reader<'_> {
         };
         if let Some(level) = value.as_str().and_then(grass_named) {
             return level;
+        }
+        self.problems
+            .push(format!("{section}.{key} is not off, low, medium or high"));
+        default
+    }
+
+    fn clouds(&mut self, default: CloudQuality) -> CloudQuality {
+        let (section, key) = ("graphics", "clouds");
+        let Some(value) = self.find(section, key) else {
+            return default;
+        };
+        if let Some(quality) = value.as_str().and_then(clouds_named) {
+            return quality;
         }
         self.problems
             .push(format!("{section}.{key} is not off, low, medium or high"));
@@ -640,6 +672,7 @@ mod tests {
                     shadows: ShadowLevel::Old,
                     glow: false,
                     particles: false,
+                    clouds: CloudQuality::Low,
                     time: TimeOfDay::Cycle,
                     day_minutes: 45,
                     night_brightness: 80,

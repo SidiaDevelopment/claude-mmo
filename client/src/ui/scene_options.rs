@@ -3,6 +3,7 @@
 use engine::egui::scroll_area::ScrollBarVisibility;
 use engine::egui::style::ScrollStyle;
 use engine::egui::{Button, ScrollArea, Slider, Ui};
+use engine::CloudQuality;
 
 use super::theme;
 use crate::view::clock::TimeOfDay;
@@ -22,6 +23,25 @@ pub fn scrolling(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
 
 pub fn show(ui: &mut Ui, options: &mut SceneOptions) {
     time(ui, options);
+    theme::caption(ui, "Clouds");
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().button_padding.x = 13.0;
+        for (name, quality) in [
+            ("Off", CloudQuality::Off),
+            ("Low", CloudQuality::Low),
+            ("Medium", CloudQuality::Medium),
+            ("High", CloudQuality::High),
+        ] {
+            let button = Button::new(name).selected(quality == options.clouds);
+            if ui.add(button).clicked() {
+                options.clouds = quality;
+            }
+        }
+    });
+    theme::note(
+        ui,
+        "Clouds with a thickness, which throw shadows on the ground. Off: a flat layer. Needs Sky.",
+    );
     theme::caption(ui, "Shadows");
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().button_padding.x = 13.0;
