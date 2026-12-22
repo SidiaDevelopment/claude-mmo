@@ -14,12 +14,15 @@ use tokio::time::Instant;
 use crate::backend::Backend;
 use crate::belongings::Belongings;
 use crate::bot::{is_closed, is_temporary, Bot, Interruption};
+use crate::chatter::Chatter;
 use crate::fighter::{play_frame, Fighter, Style};
 use crate::view::Counters;
 
 /// How many accounts log in at the same time: hashing passwords is meant to
 /// be slow, and the login service refuses work beyond its capacity.
 const LOGINS_AT_ONCE: usize = 4;
+/// Where the monsters are.
+pub const HUNTING_MAP: &str = "meadow";
 
 /// The instructions for a crew. Members look at them every frame.
 #[derive(Debug, Clone, Copy)]
@@ -38,6 +41,9 @@ pub struct Incident {
     pub still_connected: bool,
     pub belongings: Belongings,
     pub position: Vec3,
+    pub gold: u64,
+    /// Level, and experience towards the next.
+    pub xp: (u8, u32),
 }
 
 /// What a member found when it entered the world again.
@@ -45,6 +51,9 @@ pub struct Incident {
 pub struct Return {
     pub items: Vec<ItemView>,
     pub position: Vec3,
+    pub gold: u64,
+    /// Level, and experience towards the next.
+    pub xp: (u8, u32),
 }
 
 #[derive(Debug, Default, Clone)]
@@ -53,6 +62,8 @@ pub struct Log {
     pub returns: Vec<Return>,
     pub counters: Counters,
     pub times_stuck: u32,
+    pub errands_done: u32,
+    pub map: String,
     pub rtt: Duration,
     pub connection: String,
     /// Longest time between two frames of the bot itself. If this is as long
@@ -90,6 +101,8 @@ impl Drop for Member {
 pub struct Crew {
     pub members: Vec<Member>,
     orders: watch::Sender<Orders>,
+    /// Nobody hunts at the first spawner, which is left to somebody else.
+    spare_first: bool,
 }
 
 impl Crew {
@@ -101,16 +114,34 @@ impl Crew {
         };
         Self {
             members: Vec::new(),
+            spare_first: false,
             orders: watch::Sender::new(orders),
         }
     }
 
-    /// `count` new players spread over the spawners of the map.
+    /// `count` new players spread over the hunting grounds, which they have
+    /// walked to from the town.
     pub async fn assemble(backend: &'static Backend, count: usize, style: Style) -> Result<Self> {
-        let mut crew = Self::new(Style {
+        let crew = Self::new(Style {
             peaceful: style.peaceful || backend.movement_only,
             ..style
         });
+        crew.gather(backend, count).await
+    }
+
+    /// The same, but the wolves of the first spawner are left alone.
+    pub async fn assemble_elsewhere(
+        backend: &'static Backend,
+        count: usize,
+        style: Style,
+    ) -> Result<Self> {
+        let mut crew = Self::new(style);
+        crew.spare_first = true;
+        crew.gather(backend, count).await
+    }
+
+    async fn gather(self, backend: &'static Backend, count: usize) -> Result<Self> {
+        let mut crew = self;
         let mut joining = JoinSet::new();
         for started in 0..count {
             if started >= LOGINS_AT_ONCE {
@@ -124,21 +155,34 @@ impl Crew {
         while let Some(joined) = joining.join_next().await {
             crew.add(joined.context("a bot crashed")??)?;
         }
+        // They walk there by themselves.
+        let there = |l: &Log| l.walked > 0.0 && l.map == HUNTING_MAP;
+        crew.wait_all(
+            "reaching the hunting grounds",
+            Duration::from_secs(90),
+            there,
+        )
+        .await?;
         Ok(crew)
     }
 
     /// Takes over a bot that is in the world.
     pub fn add(&mut self, bot: Bot) -> Result<()> {
         let style = self.orders.borrow().style;
-        let number = self.members.len();
-        let fighter = Fighter::at_spawner(&bot.backend().data, &bot.me()?.map, number, style);
+        let mut number = self.members.len();
+        if self.spare_first {
+            // There are four with wolves (data/maps/meadow.toml).
+            number = 1 + number % 3;
+        }
+        let fighter = Fighter::at_spawner(&bot.backend().data, number, style);
         self.employ(bot, fighter)
     }
 
-    /// Takes over a bot that shall stay around `home`.
+    /// Takes over a bot that shall stay around `home` on its present map.
     pub fn add_at(&mut self, bot: Bot, home: Vec3) -> Result<()> {
         let style = self.orders.borrow().style;
-        self.employ(bot, Fighter::new(home, style))
+        let map = bot.me()?.map.clone();
+        self.employ(bot, Fighter::new(&map, home, style))
     }
 
     fn employ(&mut self, bot: Bot, fighter: Fighter) -> Result<()> {
@@ -281,6 +325,15 @@ fn time_of_day(at: Option<SystemTime>) -> String {
     )
 }
 
+async fn play(bot: &mut Bot, fighter: &mut Fighter, chatter: &mut Chatter) -> Result<()> {
+    if fighter.style.errands {
+        if let Some(request) = chatter.decide(&bot.view, Instant::now()) {
+            bot.social(&request)?;
+        }
+    }
+    play_frame(bot, fighter).await
+}
+
 /// The life of one member. Ends with an error only for things that must not
 /// happen; interruptions are logged and followed by a return to the world.
 async fn live(
@@ -293,6 +346,7 @@ async fn live(
     let mut last_position = bot.position()?;
     let mut last_deeds = 0;
     let mut anchor = last_position;
+    let mut chatter = Chatter::default();
     log().idle_since = Some(Instant::now());
     loop {
         let now = *orders.borrow();
@@ -301,9 +355,11 @@ async fn live(
         }
         fighter.style = now.style;
         // Kept because an interruption clears them.
-        let position = bot.me()?.position;
+        let me = bot.me()?;
+        let position = me.position;
+        let (gold, xp) = (me.stats.gold, (me.stats.level, me.stats.xp));
         let frame = Instant::now();
-        let result = play_frame(&mut bot, &mut fighter).await;
+        let result = play(&mut bot, &mut fighter, &mut chatter).await;
         let frame = frame.elapsed();
         if let Err(error) = result {
             let why = match error.downcast_ref::<Interruption>() {
@@ -324,6 +380,8 @@ async fn live(
                     still_connected,
                     belongings,
                     position,
+                    gold,
+                    xp,
                 });
             }
             while !orders.borrow_and_update().may_return {
@@ -333,12 +391,16 @@ async fn live(
             }
             bot.recover(Duration::from_secs(90)).await?;
             fighter.entered_world();
+            chatter.reconnected();
             last_position = bot.position()?;
+            let me = bot.me()?;
             let mut log = log();
             let items = bot.belongings.items.values().cloned().collect();
             log.returns.push(Return {
                 items,
                 position: last_position,
+                gold: me.stats.gold,
+                xp: (me.stats.level, me.stats.xp),
             });
             continue;
         }
@@ -355,7 +417,13 @@ async fn live(
         }
         last_position = me.position;
         let c = &bot.view.counters;
-        let deeds = c.hits_dealt + c.items_looted + c.respawns + c.hits_taken;
+        let deeds = c.hits_dealt
+            + c.items_looted
+            + c.respawns
+            + c.hits_taken
+            + c.shop_deals
+            + c.trades_opened
+            + c.map_changes;
         let idle = log
             .idle_since
             .map(|since| since.elapsed())
@@ -368,6 +436,8 @@ async fn live(
         }
         log.counters = c.clone();
         log.times_stuck = fighter.times_stuck;
+        log.errands_done = fighter.errands_done;
+        log.map.clone_from(&me.map);
         log.rtt = bot.rtt();
         log.connection = bot.connection_state();
         log.longest_frame = log.longest_frame.max(frame);

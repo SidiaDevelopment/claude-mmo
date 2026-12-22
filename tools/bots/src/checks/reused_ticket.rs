@@ -53,7 +53,8 @@ async fn sequential(backend: &'static Backend) -> Result<()> {
         peaceful: true,
         ..Style::default()
     });
-    crew.add(bot)?;
+    let home = bot.me()?.position;
+    crew.add_at(bot, home)?;
     tokio::time::sleep(Duration::from_secs(1)).await;
     ensure!(
         is_refused(account.connect_with(backend, &ticket).await)?,

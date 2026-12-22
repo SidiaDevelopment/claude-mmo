@@ -16,9 +16,14 @@ use crate::docker::Docker;
 pub struct BackendArgs {
     /// Use the separate test backend (scripts\mmo.ps1 test-up) instead of the
     /// development one. Checks that stop services only run with this.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "p2")]
     pub test: bool,
-    /// Login server [default: https://localhost:8443, with --test :18443].
+    /// Use the backend of the Compose project mmo-p2, which checks may stop
+    /// like the test backend.
+    #[arg(long)]
+    pub p2: bool,
+    /// Login server [default: https://localhost:8443, with --test :18443,
+    /// with --p2 :28443].
     /// The certificate must be valid for the host in it.
     #[arg(long)]
     pub login_url: Option<String>,
@@ -36,15 +41,28 @@ pub struct BackendArgs {
     /// env file]
     #[arg(long)]
     pub database_url: Option<String>,
-    /// Settings file of the backend [default: .env, with --test .env.test]
+    /// Settings file of the backend [default: .env, with --test .env.test,
+    /// with --p2 .env.p2]
     #[arg(long)]
     pub env_file: Option<PathBuf>,
-    /// Docker Compose project [default: mmo, with --test mmo-test]
+    /// Docker Compose project [default: mmo, with --test mmo-test,
+    /// with --p2 mmo-p2]
     #[arg(long)]
     pub project: Option<String>,
     /// Leave out fighting and items (for a backend that only has movement).
     #[arg(long)]
     pub movement_only: bool,
+}
+
+impl BackendArgs {
+    /// Picks the setting of the development, test or phase 2 backend.
+    fn choose<'a>(&self, [dev, test, p2]: [&'a str; 3]) -> &'a str {
+        match (self.test, self.p2) {
+            (true, _) => test,
+            (_, true) => p2,
+            _ => dev,
+        }
+    }
 }
 
 pub struct Backend {
@@ -83,34 +101,41 @@ impl Backend {
             .maps
             .iter()
             .map(|(key, map)| (key.clone(), CollisionWorld::new(map)));
-        let pick = |given: &Option<String>, test: &str, dev: &str| {
+        let pick = |given: &Option<String>, choices: [&str; 3]| {
             given
                 .clone()
-                .unwrap_or_else(|| if args.test { test } else { dev }.to_owned())
+                .unwrap_or_else(|| args.choose(choices).to_owned())
         };
         Ok(Self {
             login_url: pick(
                 &args.login_url,
-                "https://localhost:18443",
-                "https://localhost:8443",
+                [
+                    "https://localhost:8443",
+                    "https://localhost:18443",
+                    "https://localhost:28443",
+                ],
             ),
             ca,
             gateway: args.gateway.clone(),
             solids: solids.collect(),
             data,
             movement_only: args.movement_only,
-            docker: Docker::new(pick(&args.project, "mmo-test", "mmo")),
+            docker: Docker::new(pick(&args.project, ["mmo", "mmo-test", "mmo-p2"])),
             database: database_options(args)?,
             args: args.clone(),
         })
     }
 
+    /// How to reach the database, for a connection of its own.
+    pub fn database_options(&self) -> Result<PgConnectOptions> {
+        self.database
+            .clone()
+            .context("no database: give --database-url, or an env file with POSTGRES_PASSWORD")
+    }
+
     /// A pool that connects on use, so it survives restarts of PostgreSQL.
     pub fn database(&self) -> Result<PgPool> {
-        let options = self
-            .database
-            .clone()
-            .context("no database: give --database-url, or an env file with POSTGRES_PASSWORD")?;
+        let options = self.database_options()?;
         Ok(PgPoolOptions::new()
             .max_connections(4)
             .acquire_timeout(std::time::Duration::from_secs(10))
@@ -126,7 +151,7 @@ fn database_options(args: &BackendArgs) -> Result<Option<PgConnectOptions>> {
             .map_err(|_| anyhow::anyhow!("--database-url is not a PostgreSQL URL"))?;
         return Ok(Some(options));
     }
-    let default = if args.test { ".env.test" } else { ".env" };
+    let default = args.choose([".env", ".env.test", ".env.p2"]);
     let path = args.env_file.clone().unwrap_or_else(|| default.into());
     let Ok(text) = std::fs::read_to_string(&path) else {
         return Ok(None);

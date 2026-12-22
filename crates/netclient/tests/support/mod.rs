@@ -15,7 +15,10 @@ use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper::{Request, Response};
 use hyper_util::rt::TokioIo;
-use protocol::{ClientMsg, FrameReader, ServerMsg, MAX_CLIENT_FRAME};
+use protocol::{
+    ClientMsg, FrameReader, ServerMsg, SocialEvent, SocialRequest, MAX_CLIENT_FRAME,
+    MAX_SOCIAL_FRAME,
+};
 use quinn::{Connection, Endpoint, RecvStream, SendStream};
 use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
 use tokio::net::TcpListener;
@@ -221,7 +224,46 @@ pub struct FakePeer {
     pub frames: FrameReader,
 }
 
+/// The server's end of one social stream.
+pub struct FakeSocial {
+    pub send: SendStream,
+    pub recv: RecvStream,
+    frames: FrameReader,
+}
+
+impl FakeSocial {
+    /// The next request, or `None` once the stream has ended.
+    pub async fn read(&mut self) -> Option<SocialRequest> {
+        loop {
+            if let Some(body) = self
+                .frames
+                .next_frame()
+                .expect("client sent an oversized frame")
+            {
+                return Some(protocol::decode(&body).expect("client sent an undecodable request"));
+            }
+            let chunk = self.recv.read_chunk(4096, true).await.ok()??;
+            self.frames.push(&chunk.bytes);
+        }
+    }
+
+    pub async fn write(&mut self, event: &SocialEvent) {
+        let frame = protocol::encode_frame(event).unwrap();
+        let _ = self.send.write_all(&frame).await;
+    }
+}
+
 impl FakePeer {
+    /// Waits until the client opens a social stream.
+    pub async fn accept_social(&self) -> Option<FakeSocial> {
+        let (send, recv) = self.conn.accept_bi().await.ok()?;
+        Some(FakeSocial {
+            send,
+            recv,
+            frames: FrameReader::new(MAX_SOCIAL_FRAME),
+        })
+    }
+
     /// The next message, or `None` once the client is gone.
     pub async fn read(&mut self) -> Option<ClientMsg> {
         loop {

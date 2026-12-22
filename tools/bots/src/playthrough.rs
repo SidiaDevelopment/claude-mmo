@@ -1,33 +1,51 @@
-//! `bots loop`: one bot plays the whole game loop, and finds everything as it
-//! left it after logging in again and after a restart of the whole backend.
+//! `bots loop`: one bot goes through everything a character can have, and
+//! finds all of it as it left it after logging in again and after a restart
+//! of the whole backend. `bots check play2`: one bot earns all of it itself.
 
 use std::time::Duration;
 
 use anyhow::{bail, ensure, Context, Result};
 use collision::distance;
 use protocol::{
-    GameEvent, GameRequest, ItemLocation, ItemRequest, ItemView, ServerMsg, Vec3, BAG_SLOTS,
+    EntityKind, GameEvent, GameRequest, ItemLocation, ItemRequest, ItemView, SelfStats, ServerMsg,
+    ShopRequest, Vec3, BAG_SLOTS, EQUIP_SLOTS,
 };
+use sqlx::PgPool;
 use tokio::time::Instant;
 
 use crate::audit;
 use crate::backend::Backend;
-use crate::bot::{Bot, Interruption};
-use crate::docker::{CORE, GATEWAY, LOGIN, POSTGRES, WORLD};
+use crate::bot::{ground, Bot, Interruption};
+use crate::crew::HUNTING_MAP;
+use crate::docker::{CHAT, CORE_MEADOW, CORE_TOWN, GATEWAY, LOGIN, POSTGRES, SOCIAL, WORLD};
 use crate::fighter::{play_frame, Fighter, Style};
+use crate::seed::{newcomer_with, Seed};
 use crate::view::Counters;
 
+const TOWN: &str = "town";
 /// Loot is random, so gathering can take a while.
 const GATHERING: Duration = Duration::from_secs(900);
-const ITEMS_WANTED: usize = 3;
+const EARNING: Duration = Duration::from_secs(2700);
+const UNITS_WANTED: u32 = 4;
+const LEVEL_WANTED: u8 = 2;
+/// Enough for one of everything in `SHOPPING`.
+const PURSE: i64 = 500;
+/// One thing for each equipment slot, and more potions than one stack holds.
+const SHOPPING: [(&str, u16); 6] = [
+    ("rusty_sword", 1),
+    ("leather_cap", 1),
+    ("leather_vest", 1),
+    ("copper_ring", 1),
+    ("health_potion", 12),
+    ("mana_potion", 2),
+];
 
 /// Everything about a character that must survive.
 #[derive(Debug, Clone, PartialEq)]
 pub struct State {
+    map: String,
     position: Vec3,
-    hp: u32,
-    max_hp: u32,
-    attack: u32,
+    stats: SelfStats,
     dead: bool,
     /// Sorted by id.
     items: Vec<ItemView>,
@@ -38,10 +56,9 @@ impl State {
     fn of(bot: &Bot) -> Result<Self> {
         let me = bot.me()?;
         Ok(Self {
+            map: me.map.clone(),
             position: me.position,
-            hp: me.stats.hp,
-            max_hp: me.stats.max_hp,
-            attack: me.stats.attack,
+            stats: me.stats,
             dead: me.dead,
             items: bot.belongings.items.values().cloned().collect(),
         })
@@ -50,15 +67,28 @@ impl State {
     /// In words; empty if everything is the same.
     fn differences(&self, now: &Self) -> Vec<String> {
         let mut all = Vec::new();
+        if self.map != now.map {
+            all.push(format!("the map was {} and is {}", self.map, now.map));
+        }
         let moved = distance(self.position, now.position);
         if moved > 0.1 {
             all.push(format!("the position is {moved:.2} m away"));
         }
-        for (what, was, is) in [
-            ("health", self.hp, now.hp),
-            ("maximum health", self.max_hp, now.max_hp),
-            ("attack", self.attack, now.attack),
-        ] {
+        let numbers = |s: &SelfStats| {
+            [
+                ("health", u64::from(s.hp)),
+                ("maximum health", s.max_hp.into()),
+                ("mana", s.mana.into()),
+                ("maximum mana", s.max_mana.into()),
+                ("attack", s.attack.into()),
+                ("defense", s.defense.into()),
+                ("level", s.level.into()),
+                ("experience", s.xp.into()),
+                ("experience needed", s.xp_next.into()),
+                ("gold", s.gold),
+            ]
+        };
+        for ((what, was), (_, is)) in numbers(&self.stats).into_iter().zip(numbers(&now.stats)) {
             if was != is {
                 all.push(format!("{what} was {was} and is {is}"));
             }
@@ -89,16 +119,27 @@ impl State {
         let worn = self
             .items
             .iter()
-            .find(|i| i.location == ItemLocation::Equipped);
+            .filter(|i| i.location == ItemLocation::Equipped);
+        let worn: Vec<&str> = worn.map(|i| i.template.as_str()).collect();
+        let s = &self.stats;
         format!(
-            "at {:.2}/{:.2}, health {}/{}, attack {}, {} items, wearing {}",
+            "in {} at {:.2}/{:.2}, level {} with {} of {} experience, health {}/{}, mana {}/{}, attack {}, \
+             defense {}, {} gold, {} units in {} places, wearing {worn:?}",
+            self.map,
             self.position.x,
             self.position.z,
-            self.hp,
-            self.max_hp,
-            self.attack,
+            s.level,
+            s.xp,
+            s.xp_next,
+            s.hp,
+            s.max_hp,
+            s.mana,
+            s.max_mana,
+            s.attack,
+            s.defense,
+            s.gold,
+            self.items.iter().map(|i| u32::from(i.quantity)).sum::<u32>(),
             self.items.len(),
-            worn.map_or("nothing", |i| &i.template)
         )
     }
 }
@@ -107,6 +148,12 @@ pub async fn run(backend: &'static Backend) -> Result<String> {
     // Before playing for minutes.
     backend.docker.ensure_ready_to_break().await?;
     let (mut bot, story) = play(backend).await?;
+    if !backend.movement_only {
+        // It has logged in again in town; the restart finds it on the other
+        // map, hosted by the other core.
+        bot.travel(HUNTING_MAP).await?;
+        rest(&mut bot).await?;
+    }
     let before = restart_everything(backend, &mut bot).await?;
     bot.recover(Duration::from_secs(90))
         .await
@@ -117,11 +164,11 @@ pub async fn run(backend: &'static Backend) -> Result<String> {
         .context("after the restart of the backend")?;
     ensure_stored(&bot).await?;
     println!("after a restart of all containers: {}", after.describe());
-    bot.walk([0.0, 1.0], 5).await?;
+    bot.walk([1.0, 0.0], 5).await?;
     bot.disconnect().await;
     audit::check(&backend.database()?, &backend.data).await?;
     Ok(format!(
-        "{story}; same after relogin and after a full restart"
+        "{story}; same after relogin in {TOWN} and after a full restart in {HUNTING_MAP}"
     ))
 }
 
@@ -129,36 +176,47 @@ pub async fn run(backend: &'static Backend) -> Result<String> {
 /// world, and a summary.
 pub async fn play(backend: &'static Backend) -> Result<(Bot, String)> {
     let start = Instant::now();
-    let mut bot = Bot::newcomer(backend).await?;
-    println!(
-        "{} registered, created a character and entered: {}",
-        bot.name,
-        State::of(&bot)?.describe()
-    );
     let mut story = "movement only".to_owned();
-    if backend.movement_only {
+    let mut bot = if backend.movement_only {
+        let mut bot = Bot::newcomer(backend).await?;
         let style = Style {
             peaceful: true,
             ..Style::default()
         };
-        let mut fighter = Fighter::at_spawner(&backend.data, &bot.me()?.map, 0, style);
+        let home = bot.me()?.position;
+        let mut fighter = Fighter::new(&bot.me()?.map.clone(), home, style);
         let until = Instant::now() + Duration::from_secs(15);
         while Instant::now() < until {
             play_frame(&mut bot, &mut fighter).await?;
         }
+        bot
     } else {
-        gather(&mut bot).await?;
+        let seed = Seed {
+            gold: PURSE,
+            ..Seed::default()
+        };
+        let mut bot = newcomer_with(backend, seed).await?;
+        println!("{} entered: {}", bot.name, State::of(&bot)?.describe());
+        go_shopping(&mut bot).await?;
         use_items(&mut bot).await?;
+        bot.travel(HUNTING_MAP).await?;
+        gather(&mut bot).await?;
+        go_home(&mut bot).await?;
+        bot.travel(TOWN).await?;
         let c = &bot.view.counters;
         story = format!(
-            "{} kills, {} skill hits, {} deaths, {} items looted in {} s",
+            "{} kills, level {}, {} deaths, {} units and {} gold looted, {} purchases, {} portals in {} s",
             c.kills,
-            c.skill_hits,
+            bot.me()?.stats.level,
             c.deaths,
             c.items_looted,
+            c.gold_looted,
+            c.shop_deals,
+            c.map_changes,
             start.elapsed().as_secs()
         );
-    }
+        bot
+    };
 
     rest(&mut bot).await?;
     let before = State::of(&bot)?;
@@ -173,6 +231,11 @@ pub async fn play(backend: &'static Backend) -> Result<(Bot, String)> {
         list.iter().map(|c| c.id).eq(character.iter().map(|c| c.id)),
         "the character list is now {list:?}"
     );
+    ensure!(
+        list.iter().all(|c| c.map == before.map),
+        "the character list says {list:?}, but it left {}",
+        before.map
+    );
     bot.character = character;
     bot.keep_errors(errors);
     bot.enter_world().await?;
@@ -185,31 +248,134 @@ pub async fn play(backend: &'static Backend) -> Result<(Bot, String)> {
     Ok((bot, story))
 }
 
-async fn ensure_stored(bot: &Bot) -> Result<()> {
-    let stored = audit::items_of(&bot.backend().database()?, bot.character_id()?).await?;
+/// The database must have exactly what the bot was told it has.
+pub async fn ensure_stored(bot: &Bot) -> Result<()> {
+    let pool = bot.backend().database()?;
+    let [stored] = audit::holdings(&pool, [bot.character_id()?]).await?;
     let told: Vec<ItemView> = bot.belongings.items.values().cloned().collect();
     ensure!(
-        stored == told,
-        "the bot was told {told:?}, but the database has {stored:?}"
+        stored.items == told,
+        "{} was told {told:?}, but the database has {:?}",
+        bot.name,
+        stored.items
+    );
+    let gold = bot.me()?.stats.gold;
+    ensure!(
+        u64::try_from(stored.gold) == Ok(gold),
+        "{} was told {gold} gold, but the database has {}",
+        bot.name,
+        stored.gold
     );
     Ok(())
 }
+
+// -------------------------------------------------------------------- shop
+
+/// Walks to a merchant on this map and returns its entity.
+pub async fn go_to_merchant(bot: &mut Bot) -> Result<protocol::EntityId> {
+    let data = &bot.backend().data;
+    let map = bot.map()?;
+    let shop = map
+        .npc
+        .iter()
+        .find(|n| data.npcs.get(&n.npc).is_some_and(|d| !d.sells.is_empty()))
+        .with_context(|| format!("there is no merchant on {}", map.key))?;
+    bot.go_to(ground(shop.position), data.game.economy.shop_range * 0.6)
+        .await?;
+    bot.wait_until("the merchant to be in view", |view| {
+        let is_it = |e: &crate::view::Entity| matches!(&e.kind, EntityKind::Npc { npc } if *npc == shop.npc);
+        view.entities
+            .iter()
+            .find(|(_, e)| is_it(e))
+            .map(|(id, _)| *id)
+    })
+    .await
+}
+
+async fn deal(bot: &mut Bot, op: ShopRequest) -> Result<()> {
+    let what = format!("{op:?}");
+    let req = bot.shop_request(op)?;
+    let result = bot
+        .wait_until(&format!("the result of {what}"), |view| {
+            view.shop_results.get(&req).copied()
+        })
+        .await?;
+    result.map_err(|error| anyhow::anyhow!("{what} was refused: {error:?}"))
+}
+
+/// Buys everything on the list and sells one thing, checking every coin.
+async fn go_shopping(bot: &mut Bot) -> Result<()> {
+    let data = &bot.backend().data;
+    let npc = go_to_merchant(bot).await?;
+    let price = |key: &str| {
+        let def = data.items.get(key);
+        def.map(|d| u64::from(d.value))
+            .with_context(|| format!("no item {key} in the data"))
+    };
+    let purse = bot.me()?.stats.gold;
+    for (item, quantity) in SHOPPING {
+        let (gold, had) = (bot.me()?.stats.gold, bot.belongings.units_of(item));
+        let op = ShopRequest::Buy {
+            npc,
+            item: item.into(),
+            quantity,
+        };
+        deal(bot, op).await?;
+        let paid = gold - bot.me()?.stats.gold;
+        let got = bot.belongings.units_of(item) - had;
+        ensure!(
+            paid == price(item)? * u64::from(quantity) && got == u32::from(quantity),
+            "bought {quantity} {item} at {} gold each, paid {paid} and got {got}",
+            price(item)?
+        );
+    }
+    let stack = bot
+        .belongings
+        .in_bag("mana_potion")
+        .context("the mana potions are gone")?
+        .id;
+    let gold = bot.me()?.stats.gold;
+    let op = ShopRequest::Sell {
+        npc,
+        item: stack,
+        quantity: 1,
+    };
+    deal(bot, op).await?;
+    let earned = bot.me()?.stats.gold - gold;
+    let fair = (price("mana_potion")? / 4).max(1);
+    ensure!(
+        earned == fair && bot.belongings.units_of("mana_potion") == 1,
+        "sold one mana potion for {earned} gold instead of {fair}, {} left",
+        bot.belongings.units_of("mana_potion")
+    );
+    ensure_stored(bot).await?;
+    println!(
+        "went shopping with {purse} gold, has {} left and {} things in the bag; every price was right",
+        bot.me()?.stats.gold,
+        bot.belongings.bag().count()
+    );
+    Ok(())
+}
+
+// ------------------------------------------------------------------- fight
 
 /// What a bot that has gathered enough has not done yet. Other players may
 /// finish its monsters, or finish them for it: loot goes to whoever did the
 /// most damage, the kill to whoever hit last. So having loot does not imply
 /// a kill, and the bot goes on until it has done everything itself.
-fn still_to_do(c: &Counters, items: usize, has_weapon: bool) -> Option<&'static str> {
+fn still_to_do(c: &Counters, level: u8) -> Option<&'static str> {
     if c.kills == 0 {
         Some("a kill of its own")
     } else if c.hits_dealt <= c.skill_hits {
         Some("a hit by automatic attack")
     } else if c.skill_hits == 0 {
-        Some("a hit with the skill")
-    } else if !has_weapon {
-        Some("a weapon")
-    } else if items < ITEMS_WANTED {
+        Some("a hit with a skill")
+    } else if c.gold_looted == 0 {
+        Some("gold")
+    } else if c.items_looted < UNITS_WANTED {
         Some("more loot")
+    } else if level < LEVEL_WANTED {
+        Some("a higher level")
     } else {
         None
     }
@@ -221,54 +387,40 @@ async fn gather(bot: &mut Bot) -> Result<()> {
         keep_items: true,
         ..Style::default()
     };
-    let mut fighter = Fighter::at_spawner(&bot.backend().data, &bot.me()?.map, 0, style);
+    let mut fighter = Fighter::at_spawner(&bot.backend().data, 0, style);
     let deadline = Instant::now() + GATHERING;
-    loop {
-        let has_weapon = bot.belongings.bag().any(|i| is_weapon(bot, i));
-        let c = &bot.view.counters;
-        let Some(missing) = still_to_do(c, bot.belongings.items.len(), has_weapon) else {
-            break;
-        };
+    while let Some(missing) = still_to_do(&bot.view.counters, bot.me()?.stats.level) {
         ensure!(
             Instant::now() < deadline,
-            "after {} s still without {missing}: {c:?}",
-            GATHERING.as_secs()
+            "after {} s still without {missing}: {:?}",
+            GATHERING.as_secs(),
+            bot.view.counters
         );
         play_frame(bot, &mut fighter).await?;
     }
     let c = &bot.view.counters;
     println!(
-        "fought: {} kills with {} hits ({} with the skill), {} more monsters finished by others, {} hits taken, \
-         {} deaths and {} respawns; looted {} items",
+        "fought: {} kills with {} hits ({} with skills: {:?}), {} more monsters finished by others, {} hits \
+         taken, {} deaths and {} respawns; looted {} units and {} gold; {} experience, level {}",
         c.kills,
         c.hits_dealt,
         c.skill_hits,
+        c.skills_used,
         c.kills_by_others,
         c.hits_taken,
         c.deaths,
         c.respawns,
-        c.items_looted
+        c.items_looted,
+        c.gold_looted,
+        c.xp_gained,
+        bot.me()?.stats.level
     );
     Ok(())
 }
 
-fn is_weapon(bot: &Bot, item: &ItemView) -> bool {
-    bot.backend()
-        .data
-        .items
-        .get(&item.template)
-        .is_some_and(|def| def.kind == gamedata::ItemKind::Weapon)
-}
-
 /// Back to the spawn point, alive and out of combat.
-async fn go_home(bot: &mut Bot) -> Result<()> {
-    let map = bot
-        .backend()
-        .data
-        .maps
-        .get(&bot.me()?.map)
-        .context("unknown map")?;
-    let home = Vec3::new(map.spawn[0], 0.0, map.spawn[1]);
+pub async fn go_home(bot: &mut Bot) -> Result<()> {
+    let home = ground(bot.map()?.spawn);
     let deadline = Instant::now() + Duration::from_secs(120);
     let mut hits = u32::MAX;
     let mut quiet_since = Instant::now();
@@ -294,7 +446,9 @@ async fn go_home(bot: &mut Bot) -> Result<()> {
     }
 }
 
-async fn operate(bot: &mut Bot, op: ItemRequest) -> Result<()> {
+// ------------------------------------------------------------------- items
+
+pub async fn operate(bot: &mut Bot, op: ItemRequest) -> Result<()> {
     let what = format!("{op:?}");
     let req = bot.item_request(op)?;
     let result = bot
@@ -306,97 +460,135 @@ async fn operate(bot: &mut Bot, op: ItemRequest) -> Result<()> {
     result.map_err(|error| anyhow::anyhow!("{what} was refused: {error:?}"))
 }
 
-/// Rearranges, equips, unequips and destroys, and sees the effects.
+/// Wears something in every slot, rearranges, merges stacks, drinks and
+/// destroys, and sees the effects.
 async fn use_items(bot: &mut Bot) -> Result<()> {
-    go_home(bot).await?;
-    let base = bot.me()?.stats.attack;
-    let weapon = bot
+    let data = &bot.backend().data;
+    let at = |bot: &Bot, id| bot.belongings.items.get(&id).map(|i| (i.location, i.slot));
+    let power =
+        |bot: &Bot| Ok::<_, anyhow::Error>((bot.me()?.stats.attack, bot.me()?.stats.defense));
+
+    let naked = power(bot)?;
+    for slot in 0..EQUIP_SLOTS {
+        let fits = |i: &&ItemView| {
+            data.items
+                .get(&i.template)
+                .is_some_and(|d| d.kind.equip_slot() == Some(slot))
+        };
+        let item = bot.belongings.bag().find(fits).cloned();
+        let item = item.with_context(|| format!("nothing to wear in slot {slot}"))?;
+        let def = data.items.get(&item.template).context("unknown item")?;
+        let before = power(bot)?;
+        let better = (before.0 + def.attack, before.1 + def.defense);
+        for _ in 0..2 {
+            operate(bot, ItemRequest::Equip { item: item.id }).await?;
+            ensure!(
+                at(bot, item.id) == Some((ItemLocation::Equipped, slot)) && power(bot)? == better,
+                "after equipping {}: it is at {:?}, attack and defense were {before:?} and are {:?}",
+                item.template,
+                at(bot, item.id),
+                power(bot)?
+            );
+            operate(bot, ItemRequest::Unequip { item: item.id }).await?;
+            ensure!(
+                matches!(at(bot, item.id), Some((ItemLocation::Bag, _))) && power(bot)? == before,
+                "after taking off {}: it is at {:?}, attack and defense are {:?} instead of {before:?}",
+                item.template,
+                at(bot, item.id),
+                power(bot)?
+            );
+        }
+        operate(bot, ItemRequest::Equip { item: item.id }).await?;
+    }
+    let armed = power(bot)?;
+    ensure!(
+        armed.0 > naked.0 && armed.1 > naked.1,
+        "fully equipped, attack and defense went from {naked:?} to {armed:?}"
+    );
+
+    // Two stacks of potions: 10 and 2. One is drunk, then the small one is
+    // put onto the big one, which has room for one.
+    let mut stacks: Vec<ItemView> = bot
         .belongings
         .bag()
-        .find(|i| is_weapon(bot, i))
+        .filter(|i| i.template == "health_potion")
         .cloned()
-        .context("the weapon is gone")?;
-    let power = bot
-        .backend()
-        .data
-        .items
-        .get(&weapon.template)
-        .map_or(0, |def| def.attack);
-    let at = |bot: &Bot, id| bot.belongings.items.get(&id).map(|i| (i.location, i.slot));
-
-    operate(bot, ItemRequest::Equip { item: weapon.id }).await?;
-    ensure!(
-        at(bot, weapon.id) == Some((ItemLocation::Equipped, 0)),
-        "the weapon was not equipped"
-    );
-    let armed = bot.me()?.stats.attack;
-    ensure!(
-        power > 0 && armed == base + power,
-        "attack was {base} and is {armed} with a weapon of {power}"
-    );
-
-    operate(bot, ItemRequest::Unequip { item: weapon.id }).await?;
-    ensure!(
-        matches!(at(bot, weapon.id), Some((ItemLocation::Bag, _))),
-        "the weapon was not taken off"
-    );
-    ensure!(
-        bot.me()?.stats.attack == base,
-        "attack did not fall back to {base}"
-    );
-    operate(bot, ItemRequest::Equip { item: weapon.id }).await?;
-    ensure!(
-        bot.me()?.stats.attack == armed,
-        "attack is not {armed} the second time"
-    );
-
-    let bag: Vec<ItemView> = bot.belongings.bag().cloned().collect();
-    let [moving, doomed, ..] = bag.as_slice() else {
-        bail!("fewer than two items left in the bag")
+        .collect();
+    stacks.sort_by_key(|i| std::cmp::Reverse(i.quantity));
+    let [big, small] = stacks.as_slice() else {
+        bail!("expected two stacks of health potions, not {stacks:?}")
     };
-    // To an empty slot, then onto the other item, which swaps them.
+    operate(bot, ItemRequest::Use { item: big.id }).await?;
     operate(
         bot,
         ItemRequest::MoveInBag {
-            item: moving.id,
-            to_slot: BAG_SLOTS - 1,
+            item: small.id,
+            to_slot: big.slot,
         },
     )
     .await?;
+    let units = |bot: &Bot, id| bot.belongings.items.get(&id).map(|i| i.quantity);
     ensure!(
-        at(bot, moving.id) == Some((ItemLocation::Bag, BAG_SLOTS - 1)),
-        "the item was not moved"
+        units(bot, big.id) == Some(big.quantity)
+            && units(bot, small.id) == Some(small.quantity - 1),
+        "after drinking one of {} potions and adding {}: {:?} and {:?}",
+        big.quantity,
+        small.quantity,
+        units(bot, big.id),
+        units(bot, small.id)
     );
-    operate(
-        bot,
-        ItemRequest::MoveInBag {
-            item: moving.id,
-            to_slot: doomed.slot,
-        },
-    )
-    .await?;
+
+    // To an empty slot, then onto something else, which swaps them.
+    let other = bot
+        .belongings
+        .in_bag("mana_potion")
+        .context("no mana potion")?
+        .clone();
+    let last = BAG_SLOTS - 1;
+    for to_slot in [last, other.slot] {
+        let op = ItemRequest::MoveInBag {
+            item: small.id,
+            to_slot,
+        };
+        operate(bot, op).await?;
+        ensure!(
+            at(bot, small.id) == Some((ItemLocation::Bag, to_slot)),
+            "the item was not moved to slot {to_slot}"
+        );
+    }
     ensure!(
-        at(bot, doomed.id) == Some((ItemLocation::Bag, BAG_SLOTS - 1)),
+        at(bot, other.id) == Some((ItemLocation::Bag, last)),
         "the items were not swapped"
     );
-    operate(bot, ItemRequest::Destroy { item: doomed.id }).await?;
+    operate(bot, ItemRequest::Destroy { item: other.id }).await?;
     ensure!(
-        at(bot, doomed.id).is_none(),
+        at(bot, other.id).is_none(),
         "the destroyed item is still there"
     );
     ensure_stored(bot).await?;
     println!(
-        "equipped a {} (attack {base} to {armed}), took it off and on, moved and swapped items, destroyed a {}",
-        weapon.template, doomed.template
+        "wore something in all {EQUIP_SLOTS} slots (attack and defense {naked:?} to {armed:?}), drank, merged \
+         stacks, moved, swapped and destroyed"
     );
     Ok(())
 }
 
 /// Stands still until nothing is under way that could change the state while
-/// the bot is not told: health regenerates every few seconds, so this
-/// returns right after that happened.
+/// the bot is not told: mana comes back until it is full, and health every
+/// few seconds, so this returns right after that happened.
 async fn rest(bot: &mut Bot) -> Result<()> {
     bot.settle().await?;
+    let deadline = Instant::now() + Duration::from_secs(150);
+    while bot.me()?.stats.mana < bot.me()?.stats.max_mana {
+        ensure!(
+            Instant::now() < deadline,
+            "mana is still {} of {} after {} s of rest",
+            bot.me()?.stats.mana,
+            bot.me()?.stats.max_mana,
+            150
+        );
+        bot.frame([0.0, 0.0]).await?;
+    }
     let me = bot.me()?;
     if me.stats.hp < me.stats.max_hp && !me.dead {
         let seen = bot.view.counters.regenerations;
@@ -413,6 +605,8 @@ async fn rest(bot: &mut Bot) -> Result<()> {
     Ok(())
 }
 
+// ----------------------------------------------------------------- restart
+
 /// Stops every container, never touching their data, and starts them again.
 /// Returns what the bot, which stays in the world, was last told.
 async fn restart_everything(backend: &'static Backend, bot: &mut Bot) -> Result<State> {
@@ -428,10 +622,15 @@ async fn restart_everything(backend: &'static Backend, bot: &mut Bot) -> Result<
 
 async fn stop_everything(backend: &'static Backend, bot: &mut Bot) -> Result<State> {
     let docker = &backend.docker;
-    // The core first: it saves the character when it stops, and until then
-    // the bot hears about every change.
+    // The bot's core first: it saves the character when it stops, and until
+    // then the bot hears about every change.
     let mut last = State::of(bot)?;
-    let stopping = docker.stop(CORE);
+    let (first, second) = if last.map == HUNTING_MAP {
+        (CORE_MEADOW, CORE_TOWN)
+    } else {
+        (CORE_TOWN, CORE_MEADOW)
+    };
+    let stopping = docker.stop(first);
     tokio::pin!(stopping);
     let mut stopped = false;
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -455,7 +654,7 @@ async fn stop_everything(backend: &'static Backend, bot: &mut Bot) -> Result<Sta
     if !stopped {
         stopping.await?;
     }
-    for service in [WORLD, GATEWAY, LOGIN, POSTGRES] {
+    for service in [second, WORLD, SOCIAL, CHAT, GATEWAY, LOGIN, POSTGRES] {
         docker.stop(service).await?;
     }
     ensure!(
@@ -463,6 +662,173 @@ async fn stop_everything(backend: &'static Backend, bot: &mut Bot) -> Result<Sta
         "everything is stopped, but logging in works"
     );
     Ok(last)
+}
+
+// ------------------------------------------------------------------- play2
+
+/// What a character has not achieved yet, for `play2`.
+fn not_yet(bot: &Bot) -> Result<Vec<String>> {
+    let c = &bot.view.counters;
+    let mut missing = Vec::new();
+    let level = bot.me()?.stats.level;
+    if level < 3 {
+        missing.push(format!("level 3 (is {level})"));
+    }
+    for skill in bot.backend().data.skills.keys() {
+        if !c.skills_used.contains_key(skill) {
+            missing.push(format!("using {skill}"));
+        }
+    }
+    for slot in 0..EQUIP_SLOTS {
+        if bot.belongings.worn(slot).is_none() {
+            missing.push(format!("something to wear in slot {slot}"));
+        }
+    }
+    if c.map_changes < 2 {
+        missing.push("taking the portal both ways".into());
+    }
+    Ok(missing)
+}
+
+/// Starts with nothing and gets everything by playing.
+pub async fn play2(backend: &'static Backend) -> Result<String> {
+    ensure!(!backend.movement_only, "this check needs fighting and loot");
+    let pool = backend.database()?;
+    let start = Instant::now();
+    let mut bot = Bot::newcomer(backend).await?;
+    let style = Style {
+        errands: true,
+        ..Style::default()
+    };
+    let mut fighter = Fighter::at_spawner(&backend.data, 1, style);
+    let deadline = start + EARNING;
+    let mut reported = Instant::now();
+    loop {
+        let books = Ledger::of(&pool, bot.character_id()?).await?;
+        let missing = [not_yet(&bot)?, books.not_yet()].concat();
+        if missing.is_empty() && bot.view.trading.partner.is_none() {
+            break;
+        }
+        let missing = missing.join(", ");
+        ensure!(
+            Instant::now() < deadline,
+            "after {} s still missing: {missing}",
+            EARNING.as_secs()
+        );
+        if reported.elapsed() > Duration::from_secs(60) {
+            reported = Instant::now();
+            println!(
+                "{:4} s: {} kills, {} deaths, level {}, {} gold; still missing: {missing}",
+                start.elapsed().as_secs(),
+                bot.view.counters.kills,
+                bot.view.counters.deaths,
+                bot.me()?.stats.level,
+                bot.me()?.stats.gold
+            );
+        }
+        for _ in 0..protocol::TICK_HZ {
+            play_frame(&mut bot, &mut fighter).await?;
+        }
+    }
+    // Whatever is still being stored has to arrive.
+    bot.idle(Duration::from_secs(2)).await?;
+    go_home(&mut bot).await?;
+    ensure_stored(&bot).await?;
+    let (character, c) = (bot.character_id()?, bot.view.counters.clone());
+    let stats = bot.me()?.stats;
+    let books = Ledger::of(&pool, character).await?;
+    bot.leave_world().await?;
+    bot.disconnect().await;
+
+    // Every number the bot was told, against the books.
+    let xp: i64 = sqlx::query_scalar("SELECT xp FROM characters WHERE id = $1")
+        .bind(character)
+        .fetch_one(&pool)
+        .await?;
+    let xp = u64::try_from(xp)?;
+    ensure!(
+        xp == c.xp_gained,
+        "the bot was told of {} experience, but {xp} is stored",
+        c.xp_gained
+    );
+    let level = backend.data.game.progression.level_for(xp);
+    ensure!(
+        level == (stats.level, stats.xp, stats.xp_next),
+        "{xp} experience is level {level:?}, but the bot was told {stats:?}"
+    );
+    ensure!(
+        u64::try_from(books.looted) == Ok(c.gold_looted),
+        "the bot was told of {} gold looted, but the books have {}",
+        c.gold_looted,
+        books.looted
+    );
+    ensure!(
+        u64::try_from(books.looted + books.sales - books.purchases + books.trades)
+            == Ok(stats.gold),
+        "{} gold do not follow from {books:?}",
+        stats.gold
+    );
+    audit::check(&pool, &backend.data).await?;
+    println!(
+        "started with nothing; {} kills, {} deaths, level {}; skills {:?}; {books:?}; {} portals taken; \
+         experience and gold add up to the last point",
+        c.kills, c.deaths, stats.level, c.skills_used, c.map_changes
+    );
+    Ok(format!(
+        "from nothing to level {} in {} s: {} kills, all 4 skills, {} + {} potions drunk, {} gold looted, \
+         {} earned and {} spent at the merchant, 4 slots equipped, {} portals",
+        stats.level,
+        start.elapsed().as_secs(),
+        c.kills,
+        books.health_potions,
+        books.mana_potions,
+        books.looted,
+        books.sales,
+        books.purchases,
+        c.map_changes
+    ))
+}
+
+/// Where the gold of a character came from and went, and what it drank.
+#[derive(Debug, sqlx::FromRow)]
+struct Ledger {
+    looted: i64,
+    sales: i64,
+    purchases: i64,
+    trades: i64,
+    health_potions: i64,
+    mana_potions: i64,
+}
+
+impl Ledger {
+    async fn of(pool: &PgPool, character: uuid::Uuid) -> Result<Self> {
+        let ledger = sqlx::query_as(
+            "SELECT COALESCE(SUM(delta) FILTER (WHERE reason = 'loot'), 0)::BIGINT AS looted,
+                    COALESCE(SUM(delta) FILTER (WHERE reason = 'shop_sell'), 0)::BIGINT AS sales,
+                    COALESCE(-SUM(delta) FILTER (WHERE reason = 'shop_buy'), 0)::BIGINT AS purchases,
+                    COALESCE(SUM(delta) FILTER (WHERE reason = 'trade'), 0)::BIGINT AS trades,
+                    (SELECT count(*) FROM item_audit WHERE character_id = $1 AND reason = 'use'
+                         AND template_key = 'health_potion') AS health_potions,
+                    (SELECT count(*) FROM item_audit WHERE character_id = $1 AND reason = 'use'
+                         AND template_key = 'mana_potion') AS mana_potions
+             FROM gold_audit WHERE character_id = $1",
+        )
+        .bind(character)
+        .fetch_one(pool)
+        .await?;
+        Ok(ledger)
+    }
+
+    fn not_yet(&self) -> Vec<String> {
+        let all = [
+            ("buying", self.purchases),
+            ("selling", self.sales),
+            ("drinking a health potion", self.health_potions),
+            ("drinking a mana potion", self.mana_potions),
+        ];
+        let missing = all.into_iter().filter(|(_, count)| *count == 0);
+        missing.map(|(what, _)| what.to_owned()).collect()
+    }
 }
 
 #[cfg(test)]
@@ -475,16 +841,19 @@ mod tests {
         let mut c = Counters {
             hits_dealt: 5,
             skill_hits: 1,
-            items_looted: 3,
+            items_looted: 4,
             ..Counters::default()
         };
-        assert_eq!(still_to_do(&c, 3, true), Some("a kill of its own"));
+        assert_eq!(still_to_do(&c, 2), Some("a kill of its own"));
         c.kills = 1;
-        assert_eq!(still_to_do(&c, 3, true), None);
-        assert_eq!(still_to_do(&c, 3, false), Some("a weapon"));
-        assert_eq!(still_to_do(&c, 2, true), Some("more loot"));
+        assert_eq!(still_to_do(&c, 2), Some("gold"));
+        c.gold_looted = 3;
+        assert_eq!(still_to_do(&c, 2), None);
+        assert_eq!(still_to_do(&c, 1), Some("a higher level"));
+        c.items_looted = 3;
+        assert_eq!(still_to_do(&c, 2), Some("more loot"));
         c.skill_hits = 5;
-        assert_eq!(still_to_do(&c, 3, true), Some("a hit by automatic attack"));
+        assert_eq!(still_to_do(&c, 2), Some("a hit by automatic attack"));
     }
 
     #[test]
@@ -494,23 +863,45 @@ mod tests {
             template: "rusty_sword".into(),
             location: ItemLocation::Equipped,
             slot: 0,
+            quantity: 1,
         };
         let state = State {
+            map: "town".into(),
             position: Vec3::default(),
-            hp: 50,
-            max_hp: 100,
-            attack: 9,
+            stats: SelfStats {
+                hp: 50,
+                max_hp: 100,
+                mana: 20,
+                max_mana: 50,
+                attack: 9,
+                defense: 1,
+                level: 2,
+                xp: 7,
+                xp_next: 220,
+                gold: 30,
+            },
             dead: false,
             items: vec![item],
         };
         assert!(state.ensure_same(&state.clone()).is_ok());
         let mut other = state.clone();
         other.position.x = 0.5;
-        other.hp = 51;
-        other.attack = 5;
+        other.map = "meadow".into();
+        other.stats = SelfStats {
+            hp: 51,
+            max_hp: 101,
+            mana: 21,
+            max_mana: 51,
+            attack: 5,
+            defense: 0,
+            level: 3,
+            xp: 8,
+            xp_next: 1,
+            gold: 29,
+        };
         other.dead = true;
         other.items[0].location = ItemLocation::Bag;
-        assert_eq!(state.differences(&other).len(), 5);
+        assert_eq!(state.differences(&other).len(), 14);
         other = state.clone();
         other.items.clear();
         assert!(state.ensure_same(&other).is_err());

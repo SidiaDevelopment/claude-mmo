@@ -1,11 +1,12 @@
 //! What a bot knows about the world around it, from the events it received.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{Duration, Instant, SystemTime};
 
 use protocol::{
-    EnteredWorld, EntityId, EntityKind, EntitySpawn, GameEvent, MoveAck, MoveUpdate, SelfStats,
-    ServerMsg, Vec3,
+    ChatError, ChatScope, EnteredWorld, EntityId, EntityKind, EntitySpawn, GameEvent, MoveAck,
+    MoveUpdate, SelfStats, ServerMsg, ShopError, SocialError, SocialEvent, SocialNotice,
+    SocialState, TradeClosed, TradeError, TradeEvent, TradeView, Vec3,
 };
 
 #[derive(Debug, Clone)]
@@ -67,7 +68,59 @@ pub struct Counters {
     pub duplicate_players: u32,
     /// Healing that did not come from a respawn.
     pub regenerations: u32,
+    /// Successful uses of each skill by this bot.
+    pub skills_used: BTreeMap<String, u32>,
+    pub xp_gained: u64,
+    pub level_ups: u32,
+    pub gold_looted: u64,
+    pub shop_deals: u32,
+    pub shop_refusals: u32,
+    pub trades_opened: u32,
+    pub trades_completed: u32,
+    /// Portals taken, seen as entering a world without having left one.
+    pub map_changes: u32,
+    pub chats_heard: u32,
+    /// Movement updates that came from the map before the current one.
+    pub stale_updates: u32,
 }
+
+/// Trading, as far as the bot was told.
+#[derive(Debug, Default, Clone)]
+pub struct Trading {
+    /// Open invitations by others.
+    pub invitations: Vec<(EntityId, String)>,
+    pub partner: Option<(EntityId, String)>,
+    /// The state of the open trade.
+    pub now: Option<TradeView>,
+    /// How all invitations and trades ended, oldest first.
+    pub closed: Vec<TradeClosed>,
+    pub refused: Vec<TradeError>,
+}
+
+/// Everything heard on the social stream.
+#[derive(Debug, Default, Clone)]
+pub struct Social {
+    /// The newest state, and how many there have been.
+    pub state: Option<SocialState>,
+    pub states: u32,
+    pub chats: Vec<Heard>,
+    pub chat_refusals: Vec<ChatError>,
+    pub failures: Vec<SocialError>,
+    pub notices: Vec<SocialNotice>,
+    pub party_invites: Vec<String>,
+    /// Guild and inviter.
+    pub guild_invites: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Heard {
+    pub scope: ChatScope,
+    pub from: String,
+    pub text: String,
+}
+
+/// Only the newest chat messages are kept.
+const CHATS_KEPT: usize = 500;
 
 /// `me` is `None` outside the world.
 #[derive(Debug, Default)]
@@ -75,6 +128,12 @@ pub struct WorldView {
     pub me: Option<Me>,
     pub entities: HashMap<EntityId, Entity>,
     pub counters: Counters,
+    pub trading: Trading,
+    pub social: Social,
+    /// Experience for each kill of its own or of its party.
+    pub rewards: Vec<u32>,
+    /// Outcomes of shop requests, by request number.
+    pub shop_results: BTreeMap<u32, Result<(), ShopError>>,
     /// Living monsters this bot has hit.
     wounded: HashSet<EntityId>,
     last_update: Option<Instant>,
@@ -95,10 +154,68 @@ impl WorldView {
         self.wounded.clear();
         self.entities.clear();
         self.last_update = None;
+        self.forget_trade();
+    }
+
+    /// How earlier ones ended stays known.
+    fn forget_trade(&mut self) {
+        self.trading.invitations.clear();
+        self.trading.partner = None;
+        self.trading.now = None;
+    }
+
+    pub fn apply_social(&mut self, event: &SocialEvent) {
+        let social = &mut self.social;
+        match event {
+            SocialEvent::Chat { scope, from, text } => {
+                self.counters.chats_heard += 1;
+                if social.chats.len() == CHATS_KEPT {
+                    social.chats.remove(0);
+                }
+                social.chats.push(Heard {
+                    scope: scope.clone(),
+                    from: from.clone(),
+                    text: text.clone(),
+                });
+            }
+            SocialEvent::ChatRejected { reason } => social.chat_refusals.push(*reason),
+            SocialEvent::State(state) => {
+                social.state = Some((**state).clone());
+                social.states += 1;
+            }
+            SocialEvent::PartyInvited { from } => social.party_invites.push(from.clone()),
+            SocialEvent::GuildInvited { guild, from } => {
+                social.guild_invites.push((guild.clone(), from.clone()));
+            }
+            SocialEvent::RequestFailed { error } => social.failures.push(*error),
+            SocialEvent::Notice(notice) => social.notices.push(notice.clone()),
+        }
+    }
+
+    fn apply_trade(&mut self, event: &TradeEvent) {
+        let trading = &mut self.trading;
+        match event {
+            TradeEvent::Invited { from, name } => trading.invitations.push((*from, name.clone())),
+            TradeEvent::Opened { with, name } => {
+                trading.invitations.clear();
+                trading.partner = Some((*with, name.clone()));
+                self.counters.trades_opened += 1;
+            }
+            TradeEvent::Updated(view) => trading.now = Some(view.clone()),
+            TradeEvent::Closed { reason } => {
+                trading.closed.push(*reason);
+                self.counters.trades_completed += u32::from(*reason == TradeClosed::Completed);
+                self.forget_trade();
+            }
+            TradeEvent::Rejected { reason } => trading.refused.push(*reason),
+        }
     }
 
     fn enter(&mut self, entered: &EnteredWorld) {
+        self.counters.map_changes += u32::from(self.me.is_some());
         self.entities.clear();
+        self.wounded.clear();
+        self.forget_trade();
         self.last_update = Some(Instant::now());
         self.me = Some(Me {
             id: entered.you,
@@ -182,6 +299,31 @@ impl WorldView {
             GameEvent::ItemResult { result: Ok(()), .. } => self.counters.operations_done += 1,
             GameEvent::ItemResult { result: Err(_), .. } => self.counters.operations_refused += 1,
             GameEvent::InventoryChanged { .. } => {}
+            GameEvent::SkillUsed { caster, skill } => {
+                if self.is_me(*caster) {
+                    let uses = self.counters.skills_used.entry(skill.clone());
+                    *uses.or_default() += 1;
+                }
+            }
+            GameEvent::XpGained { amount } => {
+                self.counters.xp_gained += u64::from(*amount);
+                self.rewards.push(*amount);
+            }
+            GameEvent::LevelUp { id, level: new } => {
+                self.counters.level_ups += u32::from(self.is_me(*id));
+                if let Some(EntityKind::Player { level, .. }) =
+                    self.entities.get_mut(id).map(|e| &mut e.kind)
+                {
+                    *level = *new;
+                }
+            }
+            GameEvent::GoldLooted { amount } => self.counters.gold_looted += u64::from(*amount),
+            GameEvent::ShopResult { req, result } => {
+                self.counters.shop_deals += u32::from(result.is_ok());
+                self.counters.shop_refusals += u32::from(result.is_err());
+                self.shop_results.insert(*req, *result);
+            }
+            GameEvent::Trade(event) => self.apply_trade(event),
             GameEvent::Appearance { id, weapon: new } => {
                 if let Some(EntityKind::Player { weapon, .. }) =
                     self.entities.get_mut(id).map(|e| &mut e.kind)
@@ -293,7 +435,14 @@ mod tests {
             stats: SelfStats {
                 hp: 100,
                 max_hp: 100,
+                mana: 50,
+                max_mana: 50,
                 attack: 5,
+                defense: 0,
+                level: 1,
+                xp: 0,
+                xp_next: 100,
+                gold: 0,
             },
             dead: false,
             items: vec![],
@@ -319,6 +468,7 @@ mod tests {
             max_hp: 1,
             dead: false,
             weapon: None,
+            level: 1,
         }
     }
 
@@ -381,6 +531,37 @@ mod tests {
         view.apply_msg(&died(6));
         let c = &view.counters;
         assert_eq!((c.hits_dealt, c.kills, c.kills_by_others), (1, 0, 1));
+    }
+
+    #[test]
+    fn a_portal_forgets_the_old_map() {
+        let mut view = entered();
+        spawn(&mut view, 2, other());
+        view.apply_msg(&ServerMsg::Game(GameEvent::Trade(TradeEvent::Opened {
+            with: EntityId(2),
+            name: "Other".into(),
+        })));
+        assert_eq!(view.counters.map_changes, 0);
+        let mut there = EnteredWorld {
+            character_id: uuid::Uuid::nil(),
+            map: "town".into(),
+            you: EntityId(2),
+            position: at(3.0),
+            yaw: 0.0,
+            stats: view.me.as_ref().unwrap().stats,
+            dead: false,
+            items: vec![],
+            next_input_seq: 1,
+        };
+        view.apply_msg(&ServerMsg::EnteredWorld(Box::new(there.clone())));
+        assert!(view.entities.is_empty() && view.trading.partner.is_none());
+        assert_eq!(view.me.as_ref().unwrap().map, "town");
+        assert_eq!(view.counters.map_changes, 1);
+        // Leaving and entering is no portal.
+        view.leave();
+        there.map = "meadow".into();
+        view.apply_msg(&ServerMsg::EnteredWorld(Box::new(there)));
+        assert_eq!(view.counters.map_changes, 1);
     }
 
     #[test]

@@ -124,6 +124,15 @@ impl Raw {
         let _ = self.send.finish();
     }
 
+    /// Opens a second stream, as for social requests, and writes to it.
+    pub async fn on_social_stream(&mut self, bytes: &[u8]) -> Result<SendStream> {
+        let (mut send, _) = self.conn.open_bi().await?;
+        if let Err(error) = send.write_all(bytes).await {
+            tracing::debug!(%error, "hostile social write");
+        }
+        Ok(send)
+    }
+
     pub fn datagram(&self, bytes: Vec<u8>) {
         if let Err(error) = self.conn.send_datagram(bytes.into()) {
             tracing::debug!(%error, "hostile datagram");

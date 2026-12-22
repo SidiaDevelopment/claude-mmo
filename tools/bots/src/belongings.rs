@@ -5,18 +5,19 @@
 
 use std::collections::BTreeMap;
 
-use gamedata::{GameData, ItemKind};
+use gamedata::GameData;
 use protocol::{
-    ActionKind, EntityId, GameEvent, GameRequest, ItemLocation, ItemRequest, ItemView, BAG_SLOTS,
-    EQUIP_SLOT_WEAPON,
+    ActionKind, EntityId, GameEvent, GameRequest, ItemLocation, ItemRequest, ItemView, ShopRequest,
+    BAG_SLOTS, EQUIP_SLOTS,
 };
-use rules::{Inventory, Item, Layout, Operation, Place};
+use rules::{Inventory, Item, Layout, Operation, Place, Reason, TemplateRules};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Asked {
     PickUp { drop: EntityId, template: String },
     Item { req: u32, op: ItemRequest },
+    Shop { req: u32, op: ShopRequest },
 }
 
 #[derive(Debug, Default, Clone)]
@@ -54,24 +55,52 @@ impl Belongings {
                 req: *req,
                 op: op.clone(),
             }),
+            GameRequest::Shop { req, op } => self.pending.push(Asked::Shop {
+                req: *req,
+                op: op.clone(),
+            }),
             _ => {}
         }
     }
 
-    /// Returns how many items are new.
+    /// Units of each template, over all stacks.
+    pub fn units(&self) -> BTreeMap<String, u32> {
+        let mut units = BTreeMap::new();
+        for item in self.items.values() {
+            *units.entry(item.template.clone()).or_default() += u32::from(item.quantity);
+        }
+        units
+    }
+
+    pub fn units_of(&self, template: &str) -> u32 {
+        let stacks = self.items.values().filter(|i| i.template == template);
+        stacks.map(|i| u32::from(i.quantity)).sum()
+    }
+
+    /// Returns how many picked up units arrived.
     pub fn apply(&mut self, event: &GameEvent) -> u32 {
-        let mut new = 0;
+        let mut looted = 0;
         match event {
             GameEvent::InventoryChanged { upserts, removed } => {
+                // A picked up item may join a stack, so what shows it is not
+                // a new item but a larger number of units.
+                let before = self.units();
                 for id in removed {
                     self.items.remove(id);
                 }
                 for item in upserts {
-                    if self.items.insert(item.id, item.clone()).is_none() {
-                        new += 1;
-                        self.answered(|asked| matches!(asked, Asked::PickUp { template, .. } if *template == item.template));
+                    self.items.insert(item.id, item.clone());
+                }
+                for (gained, units) in self.units() {
+                    if units > before.get(&gained).copied().unwrap_or(0) {
+                        looted += u32::from(self.answered(
+                            |asked| matches!(asked, Asked::PickUp { template, .. } if *template == gained),
+                        ));
                     }
                 }
+            }
+            GameEvent::ShopResult { req, .. } => {
+                self.answered(|asked| matches!(asked, Asked::Shop { req: r, .. } if r == req));
             }
             GameEvent::ItemResult { req, .. } => {
                 self.answered(|asked| matches!(asked, Asked::Item { req: r, .. } if r == req));
@@ -84,13 +113,12 @@ impl Belongings {
             }
             _ => {}
         }
-        new
+        looted
     }
 
-    fn answered(&mut self, which: impl Fn(&Asked) -> bool) {
-        if let Some(at) = self.pending.iter().position(which) {
-            self.pending.remove(at);
-        }
+    fn answered(&mut self, which: impl Fn(&Asked) -> bool) -> bool {
+        let found = self.pending.iter().position(which);
+        found.map(|at| self.pending.remove(at)).is_some()
     }
 
     pub fn pending_pick_ups(&self) -> usize {
@@ -100,10 +128,14 @@ impl Belongings {
             .count()
     }
 
-    pub fn weapon(&self) -> Option<&ItemView> {
+    pub fn worn(&self, slot: u16) -> Option<&ItemView> {
         self.items
             .values()
-            .find(|i| i.location == ItemLocation::Equipped)
+            .find(|i| i.location == ItemLocation::Equipped && i.slot == slot)
+    }
+
+    pub fn in_bag(&self, template: &str) -> Option<&ItemView> {
+        self.bag().find(|i| i.template == template)
     }
 
     pub fn bag(&self) -> impl Iterator<Item = &ItemView> {
@@ -164,43 +196,57 @@ impl Belongings {
     fn after(&self, carried_out: &[&Asked], data: &GameData) -> Option<Snapshot> {
         let layout = Layout {
             bag_slots: BAG_SLOTS,
-            equipment_slots: 1,
+            equipment_slots: EQUIP_SLOTS,
         };
         let items = self.items.values().map(|i| Item {
             id: i.id,
             template: i.template.clone(),
             place: place(i),
+            quantity: i.quantity,
         });
         let mut inventory = Inventory::restore(layout, items).ok()?;
         for asked in carried_out {
-            let changes = match asked {
-                // The id of a new item is unknown; `same` allows for that.
-                Asked::PickUp { template, .. } => {
-                    vec![inventory.plan_mint(Uuid::new_v4(), template).ok()?]
-                }
-                Asked::Item { op, .. } => {
-                    let equipment = |template: &str| {
-                        let weapon = data
-                            .items
-                            .get(template)
-                            .is_some_and(|d| d.kind == ItemKind::Weapon);
-                        weapon.then_some(EQUIP_SLOT_WEAPON)
-                    };
-                    inventory.plan(operation(op), equipment).ok()?
-                }
+            let rules = |template: &str| template_rules(data, template);
+            // The ids of new items are unknown; `same` allows for that.
+            let add = |template, units, reason| {
+                inventory.plan_add(Uuid::nil(), template, units, reason, rules, Uuid::new_v4)
             };
-            inventory.apply(&changes).ok()?;
+            let plan = match asked {
+                Asked::PickUp { template, .. } => add(template, 1, Reason::Loot),
+                Asked::Shop { op, .. } => match op {
+                    ShopRequest::Buy { item, quantity, .. } => {
+                        add(item, *quantity, Reason::ShopBuy)
+                    }
+                    ShopRequest::Sell { item, quantity, .. } => {
+                        let sale = Operation::Sell {
+                            item: *item,
+                            units: *quantity,
+                        };
+                        inventory.plan(Uuid::nil(), sale, rules)
+                    }
+                },
+                Asked::Item { op, .. } => inventory.plan(Uuid::nil(), operation(op), rules),
+            };
+            inventory.apply(&plan.ok()?.changes).ok()?;
         }
         Some(
             inventory
                 .items()
-                .map(|i| (i.id, (i.template.clone(), i.place)))
+                .map(|i| (i.id, (i.template.clone(), i.place, i.quantity)))
                 .collect(),
         )
     }
 }
 
-type Snapshot = BTreeMap<Uuid, (String, Place)>;
+type Snapshot = BTreeMap<Uuid, (String, Place, u16)>;
+
+pub fn template_rules(data: &GameData, template: &str) -> TemplateRules {
+    let def = data.items.get(template);
+    TemplateRules {
+        equipment_slot: def.and_then(|d| d.kind.equip_slot()),
+        max_stack: def.map_or(1, |d| d.max_stack),
+    }
+}
 
 fn place(item: &ItemView) -> Place {
     match item.location {
@@ -212,7 +258,7 @@ fn place(item: &ItemView) -> Place {
 fn snapshot<'a>(items: impl IntoIterator<Item = &'a ItemView>) -> Snapshot {
     items
         .into_iter()
-        .map(|i| (i.id, (i.template.clone(), place(i))))
+        .map(|i| (i.id, (i.template.clone(), place(i), i.quantity)))
         .collect()
 }
 
@@ -237,6 +283,7 @@ fn operation(op: &ItemRequest) -> Operation {
         ItemRequest::Equip { item } => Operation::Equip { item },
         ItemRequest::Unequip { item } => Operation::Unequip { item },
         ItemRequest::Destroy { item } => Operation::Destroy { item },
+        ItemRequest::Use { item } => Operation::Use { item },
     }
 }
 
@@ -254,6 +301,7 @@ mod tests {
             template: template.into(),
             location: ItemLocation::Bag,
             slot,
+            quantity: 1,
         }
     }
 
@@ -294,6 +342,42 @@ mod tests {
     }
 
     #[test]
+    fn stacks_grow_and_shrink() {
+        let data = data();
+        let mut stack = item("wolf_pelt", 0);
+        stack.quantity = 4;
+        let mut b = having(&[stack.clone()]);
+        b.asked(
+            &GameRequest::PickUp { drop: EntityId(1) },
+            Some("wolf_pelt"),
+        );
+        let mut grown = stack.clone();
+        grown.quantity = 5;
+        let explained = b.explain(&[grown.clone()], &data).unwrap();
+        assert_eq!(explained.committed_pick_ups, 1);
+        assert!(b
+            .explain(&[stack.clone(), item("wolf_pelt", 1)], &data)
+            .is_err());
+        let changed = |to: &ItemView| GameEvent::InventoryChanged {
+            upserts: vec![to.clone()],
+            removed: vec![],
+        };
+        assert_eq!(b.apply(&changed(&grown)), 1);
+        assert!(b.pending.is_empty());
+        // Fewer units answer no pick-up.
+        b.asked(
+            &GameRequest::PickUp { drop: EntityId(2) },
+            Some("wolf_pelt"),
+        );
+        assert_eq!(b.apply(&changed(&stack)), 0);
+        assert_eq!((b.pending.len(), b.units_of("wolf_pelt")), (1, 4));
+        // A unit vanished without anybody asking.
+        let mut less = stack.clone();
+        less.quantity = 3;
+        assert!(b.explain(&[less], &data).is_err());
+    }
+
+    #[test]
     fn the_database_must_match_what_was_told() {
         let data = data();
         let items = [item("rusty_sword", 0), item("wolf_pelt", 1)];
@@ -316,7 +400,7 @@ mod tests {
     #[test]
     fn unanswered_requests_may_or_may_not_have_happened() {
         let data = data();
-        let items = [item("rusty_sword", 0), item("wolf_pelt", 1)];
+        let items = [item("rusty_sword", 0), item("leather_cap", 1)];
         let mut b = having(&items);
         b.asked(
             &GameRequest::Item {

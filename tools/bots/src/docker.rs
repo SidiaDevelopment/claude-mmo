@@ -11,9 +11,33 @@ use tokio::time::Instant;
 pub const LOGIN: &str = "login";
 pub const GATEWAY: &str = "gateway";
 pub const WORLD: &str = "world";
-pub const CORE: &str = "core-1";
+/// Hosts the town.
+pub const CORE_TOWN: &str = "core-1";
+/// Hosts the meadow, where all the fighting is.
+pub const CORE_MEADOW: &str = "core-2";
+pub const CORES: [&str; 2] = [CORE_TOWN, CORE_MEADOW];
+pub const SOCIAL: &str = "social";
+pub const CHAT: &str = "chat";
 pub const POSTGRES: &str = "postgres";
-pub const SERVICES: [&str; 5] = [POSTGRES, LOGIN, WORLD, CORE, GATEWAY];
+/// In the order in which they are started.
+pub const SERVICES: [&str; 8] = [
+    POSTGRES,
+    LOGIN,
+    WORLD,
+    CORE_TOWN,
+    CORE_MEADOW,
+    SOCIAL,
+    CHAT,
+    GATEWAY,
+];
+
+/// All services except these.
+pub fn all_but(excluded: &[&str]) -> Vec<&'static str> {
+    SERVICES
+        .into_iter()
+        .filter(|s| !excluded.contains(s))
+        .collect()
+}
 
 /// The core's own statistics (`CoreStats` in proto/core.proto).
 #[derive(Debug, Clone, Deserialize)]
@@ -73,10 +97,10 @@ impl Docker {
     }
 
     /// Stopping services is only ever allowed on a test backend.
-    fn ensure_test(&self) -> Result<()> {
+    pub fn ensure_test(&self) -> Result<()> {
         ensure!(
-            self.project.ends_with("-test"),
-            "this check stops services, so it only runs against a test backend (use --test)"
+            self.project.ends_with("-test") || self.project == "mmo-p2",
+            "this check stops services, so it only runs against a test backend (use --test or --p2)"
         );
         Ok(())
     }
@@ -110,10 +134,47 @@ impl Docker {
             .map(drop)
     }
 
+    /// Freezes a container: it does nothing, but its connections stay open
+    /// and what is sent to it waits.
+    pub async fn pause(&self, service: &str) -> Result<()> {
+        self.ensure_test()?;
+        self.run(&["pause", &self.container(service)])
+            .await
+            .map(drop)
+    }
+
+    pub async fn unpause(&self, service: &str) -> Result<()> {
+        self.ensure_test()?;
+        self.run(&["unpause", &self.container(service)])
+            .await
+            .map(drop)
+    }
+
+    /// The lines a service has logged since `since` that contain `needle`.
+    pub async fn log_lines(&self, service: &str, since: &str, needle: &str) -> Result<Vec<String>> {
+        let log = self
+            .run(&["logs", "--since", since, &self.container(service)])
+            .await?;
+        Ok(log
+            .lines()
+            .filter(|l| l.contains(needle))
+            .map(str::to_owned)
+            .collect())
+    }
+
     /// Starts everything that is not running, whatever happened before.
     pub async fn restore(&self) -> Result<()> {
         self.ensure_test()?;
         for service in SERVICES {
+            let state = [
+                "inspect",
+                "-f",
+                "{{.State.Status}}",
+                &self.container(service),
+            ];
+            if self.run(&state).await?.trim() == "paused" {
+                self.unpause(service).await?;
+            }
             self.start(service).await?;
             if service == POSTGRES {
                 self.wait_healthy(&[POSTGRES]).await?;
@@ -191,18 +252,11 @@ impl Docker {
     }
 
     async fn panics(&self, service: &str, since: &str) -> Result<Vec<String>> {
-        let log = self
-            .run(&["logs", "--since", since, &self.container(service)])
-            .await?;
-        Ok(log
-            .lines()
-            .filter(|l| l.contains("panicked at"))
-            .map(str::to_owned)
-            .collect())
+        self.log_lines(service, since, "panicked at").await
     }
 
-    pub async fn core_stats(&self, reset: bool) -> Result<CoreStats> {
-        let container = self.container(CORE);
+    pub async fn core_stats(&self, core: &str, reset: bool) -> Result<CoreStats> {
+        let container = self.container(core);
         let mut args = vec!["exec", &container, "/app/core", "stats"];
         if reset {
             args.push("--reset");
@@ -257,9 +311,10 @@ mod tests {
     async fn only_test_backends_are_ever_stopped() {
         let docker = Docker::new("mmo".into());
         for result in [
-            docker.kill(CORE).await,
-            docker.stop(CORE).await,
-            docker.start(CORE).await,
+            docker.kill(CORE_TOWN).await,
+            docker.stop(CORE_TOWN).await,
+            docker.start(CORE_TOWN).await,
+            docker.pause(CORE_TOWN).await,
         ] {
             assert!(result.unwrap_err().to_string().contains("--test"));
         }

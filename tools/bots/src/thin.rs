@@ -178,6 +178,9 @@ mod tests {
             spawn_radius: 0.0,
             obstacle: vec![],
             spawner: vec![],
+            safe: false,
+            portal: vec![],
+            npc: vec![],
         };
         let origin = Vec3::default();
         assert_eq!(open_direction(&map, origin, 5.0, 0.4), Some([0.0, 1.0]));

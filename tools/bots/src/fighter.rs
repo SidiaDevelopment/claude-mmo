@@ -1,4 +1,5 @@
-//! Plays the game: finds monsters, fights them, takes the loot, respawns.
+//! Plays the game: finds monsters, fights them, takes the loot, respawns,
+//! and goes to town to sell it and to buy better things.
 //! [`Fighter::decide`] is a pure function of what the bot knows, so it can be
 //! tested without a server; [`play_frame`] carries its decisions out.
 
@@ -7,18 +8,20 @@ use std::time::Duration;
 
 use anyhow::Result;
 use collision::distance;
-use gamedata::{GameData, ItemKind};
+use gamedata::{GameData, ItemDef, ItemKind, SkillEffect};
 use protocol::{
-    ActionError, ActionKind, EntityId, EntityKind, GameEvent, GameRequest, ItemRequest, ItemView,
-    Vec3, BAG_SLOTS,
+    ActionError, ActionKind, EntityId, EntityKind, GameEvent, GameRequest, ItemError, ItemRequest,
+    ItemView, ShopRequest, Vec3, BAG_SLOTS, EQUIP_SLOTS,
 };
 use rand::seq::IteratorRandom;
 use rand::RngExt;
 use tokio::time::Instant;
+use uuid::Uuid;
 
 use crate::belongings::Belongings;
-use crate::bot::Bot;
-use crate::view::{Entity, WorldView};
+use crate::bot::{ground, Bot};
+use crate::dealer::Dealer;
+use crate::view::{Entity, Me, WorldView};
 
 /// How a bot plays.
 #[derive(Debug, Clone, Copy, Default)]
@@ -32,6 +35,11 @@ pub struct Style {
     pub churn: usize,
     /// Only walk around.
     pub peaceful: bool,
+    /// Hunt every kind of monster instead of only wolves, which are the only
+    /// ones a new character can fight alone.
+    pub roam: bool,
+    /// Go to town now and then: sell, buy, trade with other players.
+    pub errands: bool,
 }
 
 /// What to do in one frame.
@@ -41,12 +49,29 @@ pub struct Intent {
     pub goal: Option<(Vec3, f32)>,
     pub actions: Vec<GameRequest>,
     pub item: Option<ItemRequest>,
+    pub shop: Option<ShopRequest>,
+}
+
+/// A visit to a merchant on another map.
+#[derive(Debug, Clone, Copy)]
+struct Errand {
+    /// Since when there has been nothing left to buy or sell.
+    done_since: Option<Instant>,
 }
 
 pub struct Fighter {
     pub style: Style,
     /// Where this bot hunts.
+    home_map: String,
     home: Vec3,
+    errand: Option<Errand>,
+    next_errand: Option<Instant>,
+    /// Trips to town finished.
+    pub errands_done: u32,
+    dealer: Dealer,
+    last_shop_request: Option<Instant>,
+    potion_ready: Option<Instant>,
+    last_skill: Option<Instant>,
     target: Option<EntityId>,
     last_attack_request: Option<Instant>,
     skill_ready: HashMap<String, Instant>,
@@ -68,12 +93,24 @@ const LOOT_REACH: f32 = 25.0;
 const HUNTING_RADIUS: f32 = 14.0;
 /// Bag slots kept free by throwing away the least useful items.
 const FREE_SLOTS: usize = 6;
+/// How long to stay in town for trades after shopping.
+const MINGLING: Duration = Duration::from_secs(20);
+/// Potions to have when leaving a merchant.
+const POTIONS: [(&str, u32); 2] = [("health_potion", 4), ("mana_potion", 2)];
 
 impl Fighter {
-    pub fn new(home: Vec3, style: Style) -> Self {
+    pub fn new(home_map: &str, home: Vec3, style: Style) -> Self {
         Self {
             style,
+            home_map: home_map.to_owned(),
             home,
+            errand: None,
+            next_errand: None,
+            errands_done: 0,
+            dealer: Dealer::default(),
+            last_shop_request: None,
+            potion_ready: None,
+            last_skill: None,
             target: None,
             last_attack_request: None,
             skill_ready: HashMap::new(),
@@ -87,25 +124,32 @@ impl Fighter {
         }
     }
 
-    /// Hunts at one of the map's spawners, chosen by `number`.
-    pub fn at_spawner(data: &GameData, map: &str, number: usize, style: Style) -> Self {
-        let spawners = data
-            .maps
-            .get(map)
-            .map(|m| m.spawner.as_slice())
-            .unwrap_or_default();
-        let center = spawners
-            .get(number % spawners.len().max(1))
-            .map_or([0.0, 0.0], |s| s.center);
-        Self::new(Vec3::new(center[0], 0.0, center[1]), style)
+    /// Hunts at one of the spawners of the game, chosen by `number`.
+    pub fn at_spawner(data: &GameData, number: usize, style: Style) -> Self {
+        let mut maps: Vec<_> = data.maps.values().collect();
+        maps.sort_by_key(|m| &m.key);
+        let spawners: Vec<_> = maps
+            .iter()
+            .flat_map(|m| m.spawner.iter().map(|s| (m.key.as_str(), s)))
+            .filter(|(_, s)| style.roam || s.monster == "wolf")
+            .collect();
+        match spawners.get(number % spawners.len().max(1)) {
+            Some((map, spawner)) => Self::new(map, ground(spawner.center), style),
+            None => Self::new(&data.game.world.start_map, Vec3::default(), style),
+        }
     }
 
-    /// Entity ids mean something else after entering the world again.
+    /// Entity ids mean something else after entering the world again, also
+    /// through a portal.
     pub fn entered_world(&mut self) {
-        let fresh = Self::new(self.home, self.style);
-        let times_stuck = self.times_stuck;
+        let fresh = Self::new(&self.home_map, self.home, self.style);
         *self = Self {
-            times_stuck,
+            times_stuck: self.times_stuck,
+            errand: self.errand,
+            next_errand: self.next_errand,
+            errands_done: self.errands_done,
+            skill_ready: std::mem::take(&mut self.skill_ready),
+            potion_ready: self.potion_ready,
             ..fresh
         };
     }
@@ -153,6 +197,10 @@ impl Fighter {
                         _ => avoid(id, 1),
                     }
                 }
+                GameEvent::ItemResult {
+                    result: Err(ItemError::OnCooldown),
+                    ..
+                } => self.potion_ready = Some(now + Duration::from_secs(1)),
                 GameEvent::Died { id, .. } if self.target == Some(*id) || me == Some(*id) => {
                     self.target = None
                 }
@@ -180,13 +228,29 @@ impl Fighter {
             return intent;
         }
         self.avoid.retain(|_, until| *until > now);
-        if !self.style.peaceful {
+        if self.style.peaceful {
+            // Also on whichever map it has got to.
+            if me.map != self.home_map {
+                self.walk_to_map(&me.map, data, &mut intent);
+                return intent;
+            }
+        } else {
+            self.survive(me, belongings, now, data, &mut intent);
+            if self.style.errands {
+                self.plan_errand(me, belongings, data, now);
+            }
+            if self.errand.is_some() || me.map != self.home_map {
+                self.run_errand(view, me, belongings, at, data, now, &mut intent);
+                return intent;
+            }
             if self.picking.is_some_and(|(id, since)| {
                 !view.entities.contains_key(&id) || now.duration_since(since) > PICK_UP_PATIENCE
             }) {
                 self.picking = None;
             }
-            intent.item = self.item_request(belongings, data, now);
+            if intent.item.is_none() {
+                intent.item = self.item_request(belongings, data, now);
+            }
             if self.loot(view, belongings, at, data, now, &mut intent)
                 || self.fight(view, at, data, now, &mut intent)
             {
@@ -219,6 +283,155 @@ impl Fighter {
         intent.goal = Some((goal, 0.5));
         self.notice_stuck(at, &intent, now);
         intent
+    }
+
+    fn walk_to_map(&self, from: &str, data: &GameData, intent: &mut Intent) {
+        // Two maps, so whatever portal there is leads to the other one.
+        let portals = data.maps.get(from).map(|m| m.portal.iter());
+        if let Some(portal) = portals.into_iter().flatten().next() {
+            intent.goal = Some((ground(portal.center), 0.3));
+        }
+    }
+
+    /// Heals and drinks when it has to, wherever it is.
+    fn survive(
+        &mut self,
+        me: &Me,
+        belongings: &Belongings,
+        now: Instant,
+        data: &GameData,
+        intent: &mut Intent,
+    ) {
+        let stats = &me.stats;
+        let heal = data.skills.values().find(|s| s.effect == SkillEffect::Heal);
+        if let Some(heal) = heal {
+            if stats.hp * 100 < stats.max_hp * 60 {
+                self.use_skill(me, &heal.key, None, data, now, intent);
+            }
+        }
+        if self.style.keep_items
+            || !belongings.pending.is_empty()
+            || self.potion_ready.is_some_and(|ready| ready > now)
+        {
+            return;
+        }
+        let drink = |wanted: fn(&ItemDef) -> bool| {
+            belongings
+                .bag()
+                .find(|i| data.items.get(&i.template).is_some_and(wanted))
+        };
+        let potion = if stats.hp * 100 < stats.max_hp * 45 {
+            drink(|d| d.kind == ItemKind::Consumable && d.heal > 0)
+        } else if stats.mana * 100 < stats.max_mana * 30 {
+            drink(|d| d.kind == ItemKind::Consumable && d.restore_mana > 0)
+        } else {
+            None
+        };
+        if let Some(potion) = potion {
+            let cooldown = u64::from(data.game.economy.potion_cooldown_ms) + 200;
+            self.potion_ready = Some(now + Duration::from_millis(cooldown));
+            intent.item = Some(ItemRequest::Use { item: potion.id });
+        }
+    }
+
+    /// Asks for a skill unless it is known that it would be refused.
+    fn use_skill(
+        &mut self,
+        me: &Me,
+        key: &str,
+        target: Option<EntityId>,
+        data: &GameData,
+        now: Instant,
+        intent: &mut Intent,
+    ) -> bool {
+        let Some(skill) = data.skills.get(key) else {
+            return false;
+        };
+        let cooling = self.skill_ready.get(key).is_some_and(|ready| *ready > now);
+        // One at a time, so that its cost is known before the next.
+        if cooling || me.stats.mana < skill.mana_cost || !due(&mut self.last_skill, now, 300) {
+            return false;
+        }
+        let cooldown = Duration::from_millis(u64::from(skill.cooldown_ms) + 100);
+        self.skill_ready.insert(key.to_owned(), now + cooldown);
+        intent.actions.push(GameRequest::UseSkill {
+            skill: key.to_owned(),
+            target,
+        });
+        true
+    }
+
+    /// Decides to go to town after a while, or as soon as it is worth it.
+    fn plan_errand(&mut self, me: &Me, belongings: &Belongings, data: &GameData, now: Instant) {
+        if self.errand.is_some() {
+            return;
+        }
+        let secs = rand::rng().random_range(60..180);
+        let next = *self
+            .next_errand
+            .get_or_insert(now + Duration::from_secs(secs));
+        let load: usize = belongings
+            .bag()
+            .filter(|i| is_ware(i, belongings, data))
+            .count();
+        if now >= next || load >= 8 || (me.map != self.home_map && load > 0) {
+            self.errand = Some(Errand { done_since: None });
+        }
+    }
+
+    /// Walks to the merchant, sells and buys, stays for some trades with
+    /// other players, and walks back.
+    #[allow(clippy::too_many_arguments)] // everything there is to know
+    fn run_errand(
+        &mut self,
+        view: &WorldView,
+        me: &Me,
+        belongings: &Belongings,
+        at: Vec3,
+        data: &GameData,
+        now: Instant,
+        intent: &mut Intent,
+    ) {
+        let shop = data.maps.get(&me.map).and_then(|m| {
+            m.npc
+                .iter()
+                .find(|n| data.npcs.get(&n.npc).is_some_and(|d| !d.sells.is_empty()))
+        });
+        let (Some(shop), Some(mut errand)) = (shop, self.errand) else {
+            // On the way there or back.
+            self.walk_to_map(&me.map, data, intent);
+            return;
+        };
+        let counter = ground(shop.position);
+        intent.goal = Some((counter, data.game.economy.shop_range * 0.6));
+        let merchant = view.entities.iter().find(|(_, e)| {
+            matches!(&e.kind, EntityKind::Npc { npc } if *npc == shop.npc)
+                && distance(at, e.position) <= data.game.economy.shop_range * 0.8
+        });
+        let Some((npc, _)) = merchant else { return };
+        let trade = self.dealer.decide(view, belongings, at, data, true, now);
+        intent.actions.extend(trade.map(GameRequest::Trade));
+        if view.trading.partner.is_none() && belongings.pending.is_empty() {
+            if let Some(item) = better_equipment(belongings, data) {
+                intent.item.get_or_insert(ItemRequest::Equip { item });
+                return;
+            }
+            if due(&mut self.last_shop_request, now, 300) {
+                intent.shop = next_deal(*npc, &shop.npc, belongings, me.stats.gold, data);
+                if intent.shop.is_none() {
+                    errand.done_since.get_or_insert(now);
+                }
+            }
+        }
+        self.errand = Some(errand);
+        let done = errand
+            .done_since
+            .is_some_and(|since| now.duration_since(since) > MINGLING);
+        if done && !self.dealer.is_busy() {
+            self.errand = None;
+            self.next_errand = None;
+            self.errands_done += 1;
+        }
     }
 
     fn loot(
@@ -289,6 +502,7 @@ impl Fighter {
         let Some((id, monster)) = self.target.and_then(|t| Some((t, alive(&t)?))) else {
             return false;
         };
+        let Some(me) = &view.me else { return false };
         let far = distance(at, monster.position);
         let range = data.game.player.attack_range;
         intent.goal = Some((monster.position, range * 0.6));
@@ -297,20 +511,37 @@ impl Fighter {
             if due(&mut self.last_attack_request, now, 3000) {
                 intent.actions.push(GameRequest::StartAttack { target: id });
             }
-            let ready = data.skills.values().find(|skill| {
-                far <= skill.range * 0.9
-                    && self
-                        .skill_ready
-                        .get(&skill.key)
-                        .is_none_or(|ready| *ready <= now)
-            });
-            if let Some(skill) = ready {
-                let cooldown = Duration::from_millis(u64::from(skill.cooldown_ms) + 100);
-                self.skill_ready.insert(skill.key.clone(), now + cooldown);
-                intent.actions.push(GameRequest::UseSkill {
-                    skill: skill.key.clone(),
-                    target: id,
-                });
+        }
+        // The first that makes sense and is not refused.
+        let near = |reach: f32| {
+            let living = view
+                .entities
+                .values()
+                .filter(|e| e.living_monster().is_some());
+            living
+                .filter(|e| distance(at, e.position) <= reach * 0.9)
+                .count()
+        };
+        let mut skills: Vec<_> = data.skills.values().collect();
+        // Those never used come first, then the hardest hitting.
+        let used = |key: &str| view.counters.skills_used.contains_key(key);
+        skills.sort_by(|a, b| {
+            let rank = |s: &gamedata::SkillDef| (used(&s.key), -s.damage_multiplier);
+            rank(a)
+                .partial_cmp(&rank(b))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        for skill in skills {
+            let (sensible, target) = match skill.effect {
+                SkillEffect::Damage => (far <= skill.range * 0.9, Some(id)),
+                SkillEffect::AreaDamage => {
+                    let enough = if used(&skill.key) { 2 } else { 1 };
+                    (near(skill.range) >= enough, None)
+                }
+                SkillEffect::Heal => (false, None),
+            };
+            if sensible && self.use_skill(me, &skill.key, target, data, now, intent) {
+                break;
             }
         }
         true
@@ -370,22 +601,102 @@ fn due(last: &mut Option<Instant>, now: Instant, interval_ms: u64) -> bool {
     due
 }
 
-fn attack_of(item: &ItemView, data: &GameData) -> u32 {
-    data.items
-        .get(&item.template)
-        .filter(|d| d.kind == ItemKind::Weapon)
-        .map_or(0, |d| d.attack)
+/// How good a piece of equipment is, to compare those for one slot.
+fn worth(def: &ItemDef) -> u32 {
+    if def.kind.equip_slot().is_none() {
+        return 0;
+    }
+    def.attack + def.defense + def.max_hp / 10
 }
 
-/// Equips the best weapon; makes room when the bag gets full.
+fn worth_of(item: &ItemView, data: &GameData) -> u32 {
+    data.items.get(&item.template).map_or(0, worth)
+}
+
+fn slot_of(item: &ItemView, data: &GameData) -> Option<u16> {
+    data.items.get(&item.template)?.kind.equip_slot()
+}
+
+/// Something in the bag that is better than what is worn in its place.
+pub fn better_equipment(belongings: &Belongings, data: &GameData) -> Option<Uuid> {
+    (0..EQUIP_SLOTS).find_map(|slot| {
+        let worn = belongings.worn(slot).map_or(0, |i| worth_of(i, data));
+        let best = belongings
+            .bag()
+            .filter(|i| slot_of(i, data) == Some(slot))
+            .max_by_key(|i| worth_of(i, data))?;
+        (worth_of(best, data) > worn).then_some(best.id)
+    })
+}
+
+/// Something to sell: materials, and equipment no better than what is worn.
+fn is_ware(item: &ItemView, belongings: &Belongings, data: &GameData) -> bool {
+    let Some(def) = data.items.get(&item.template) else {
+        return false;
+    };
+    let sellable = match def.kind.equip_slot() {
+        Some(slot) => {
+            let worn = belongings.worn(slot).map_or(0, |i| worth_of(i, data));
+            worth(def) <= worn
+        }
+        None => def.kind == ItemKind::Material,
+    };
+    def.value > 0 && sellable
+}
+
+/// The next purchase or sale at a merchant: first sells everything useless,
+/// then buys potions, then better equipment.
+pub fn next_deal(
+    npc: EntityId,
+    kind: &str,
+    belongings: &Belongings,
+    gold: u64,
+    data: &GameData,
+) -> Option<ShopRequest> {
+    if let Some(ware) = belongings.bag().find(|i| is_ware(i, belongings, data)) {
+        return Some(ShopRequest::Sell {
+            npc,
+            item: ware.id,
+            quantity: ware.quantity,
+        });
+    }
+    let sells = &data.npcs.get(kind)?.sells;
+    let price = |key: &str| data.items.get(key).map_or(u64::MAX, |d| u64::from(d.value));
+    for (potion, wanted) in POTIONS {
+        let missing = wanted.saturating_sub(belongings.units_of(potion));
+        let affordable = gold / price(potion).max(1);
+        let quantity = u64::from(missing).min(affordable) as u16;
+        if quantity > 0 && sells.iter().any(|s| s == potion) {
+            return Some(ShopRequest::Buy {
+                npc,
+                item: potion.to_owned(),
+                quantity,
+            });
+        }
+    }
+    let wanted = sells
+        .iter()
+        .filter_map(|key| data.items.get(key))
+        .find(|d| {
+            d.kind.equip_slot().is_some_and(|slot| {
+                belongings.worn(slot).map_or(0, |i| worth_of(i, data)) < worth(d)
+                    && u64::from(d.value) <= gold
+            })
+        });
+    wanted.map(|d| ShopRequest::Buy {
+        npc,
+        item: d.key.clone(),
+        quantity: 1,
+    })
+}
+
+/// Equips the best things; makes room when the bag gets full.
 fn tidy_up(belongings: &Belongings, data: &GameData) -> Option<ItemRequest> {
-    let worn = belongings.weapon().map_or(0, |w| attack_of(w, data));
-    let best = belongings.bag().max_by_key(|i| attack_of(i, data))?;
-    if attack_of(best, data) > worn {
-        return Some(ItemRequest::Equip { item: best.id });
+    if let Some(item) = better_equipment(belongings, data) {
+        return Some(ItemRequest::Equip { item });
     }
     if belongings.bag().count() + FREE_SLOTS > usize::from(BAG_SLOTS) {
-        let worst = belongings.bag().min_by_key(|i| attack_of(i, data))?;
+        let worst = belongings.bag().min_by_key(|i| worth_of(i, data))?;
         return Some(ItemRequest::Destroy { item: worst.id });
     }
     None
@@ -396,9 +707,10 @@ fn random_operation(belongings: &Belongings) -> Option<ItemRequest> {
     let mut rng = rand::rng();
     let bag = belongings.bag().count();
     let item = belongings.bag().choose(&mut rng).map(|i| i.id);
+    let worn = (0..EQUIP_SLOTS).filter_map(|slot| belongings.worn(slot));
     Some(match rng.random_range(0..100) {
         0..12 => ItemRequest::Unequip {
-            item: belongings.weapon()?.id,
+            item: worn.choose(&mut rng)?.id,
         },
         12..35 => ItemRequest::Equip { item: item? },
         35..45 if bag > 5 => ItemRequest::Destroy { item: item? },
@@ -425,12 +737,19 @@ pub async fn play_frame(bot: &mut Bot, fighter: &mut Fighter) -> Result<()> {
     if let Some(op) = intent.item {
         bot.item_request(op)?;
     }
+    if let Some(op) = intent.shop {
+        bot.shop_request(op)?;
+    }
+    let changes = bot.view.counters.map_changes;
     let events = match intent.goal {
         Some((goal, near)) => bot.frame_toward(goal, near).await?,
         None => bot.frame([0.0, 0.0]).await?,
     };
     let me = bot.view.me.as_ref().map(|me| me.id);
     let stuck = fighter.times_stuck;
+    if bot.view.counters.map_changes != changes {
+        fighter.entered_world();
+    }
     fighter.observe(&events, me, Instant::now());
     if fighter.times_stuck > stuck {
         bot.steering.turn_around();
@@ -442,7 +761,6 @@ pub async fn play_frame(bot: &mut Bot, fighter: &mut Fighter) -> Result<()> {
 mod tests {
     use super::*;
     use protocol::{EnteredWorld, EntitySpawn, ItemLocation, SelfStats, ServerMsg};
-    use uuid::Uuid;
 
     struct Scene {
         view: WorldView,
@@ -465,13 +783,20 @@ mod tests {
                 stats: SelfStats {
                     hp: 100,
                     max_hp: 100,
+                    mana: 50,
+                    max_mana: 50,
                     attack: 5,
+                    defense: 0,
+                    level: 1,
+                    xp: 0,
+                    xp_next: 100,
+                    gold: 0,
                 },
                 dead: false,
                 items: vec![],
                 next_input_seq: 1,
             })));
-            let fighter = Fighter::new(Vec3::default(), style);
+            let fighter = Fighter::new("meadow", Vec3::default(), style);
             Self {
                 view,
                 belongings: Belongings::default(),
@@ -521,6 +846,7 @@ mod tests {
                 template: template.into(),
                 location,
                 slot,
+                quantity: 1,
             };
             self.belongings.items.insert(item.id, item.clone());
             item.id
@@ -538,38 +864,100 @@ mod tests {
         }
     }
 
-    #[test]
-    fn attacks_the_nearest_monster_and_respects_the_cooldown() {
-        let mut s = Scene::new(Style::default());
-        s.wolf(5, 10.0);
-        s.wolf(6, 2.0);
-        let intent = s.decide_after(0);
-        let target = EntityId(6);
-        assert_eq!(intent.actions.len(), 2, "{intent:?}");
-        assert_eq!(intent.actions[0], GameRequest::StartAttack { target });
-        assert!(
-            matches!(&intent.actions[1], GameRequest::UseSkill { target: t, .. } if *t == target)
-        );
-        assert_eq!(s.decide_after(50).actions, vec![]);
-        assert!(s
-            .decide_after(3000)
-            .actions
-            .iter()
-            .all(|a| !matches!(a, GameRequest::UseSkill { .. })));
-        assert!(s
-            .decide_after(3200)
-            .actions
-            .iter()
-            .any(|a| matches!(a, GameRequest::UseSkill { .. })));
+    /// The skills asked for.
+    fn skills(intent: &Intent) -> Vec<(&str, Option<EntityId>)> {
+        let skill = |a: &'_ GameRequest| matches!(a, GameRequest::UseSkill { .. });
+        let all = intent.actions.iter().filter(|a| skill(a));
+        all.filter_map(|a| match a {
+            GameRequest::UseSkill { skill, target } => Some((skill.as_str(), *target)),
+            _ => None,
+        })
+        .collect()
     }
 
     #[test]
-    fn walks_to_a_distant_monster_without_attacking() {
+    fn attacks_the_nearest_monster_and_respects_cooldown_and_mana() {
+        let mut s = Scene::new(Style::default());
+        s.wolf(5, 20.0);
+        s.wolf(6, 2.0);
+        let intent = s.decide_after(0);
+        let target = EntityId(6);
+        assert_eq!(intent.actions[0], GameRequest::StartAttack { target });
+        assert_eq!(skills(&intent), [("power_strike", Some(target))]);
+        assert_eq!(s.decide_after(50).actions, vec![]);
+        // Another skill in the meantime, but not the same.
+        let next = s.decide_after(400);
+        assert_eq!(skills(&next), [("fire_bolt", Some(target))]);
+        assert!(skills(&s.decide_after(400)) == [("whirlwind", None)]);
+        assert_eq!(skills(&s.decide_after(400)), []);
+        assert_eq!(skills(&s.decide_after(6000)).len(), 1);
+        s.view.me.as_mut().unwrap().stats.mana = 3;
+        assert_eq!(skills(&s.decide_after(60_000)), []);
+    }
+
+    #[test]
+    fn walks_to_a_distant_monster_and_shoots_on_the_way() {
         let mut s = Scene::new(Style::default());
         s.wolf(5, 10.0);
         let intent = s.decide_after(0);
-        assert_eq!(intent.actions, vec![]);
+        assert_eq!(skills(&intent), [("fire_bolt", Some(EntityId(5)))]);
+        assert_eq!(intent.actions.len(), 1, "{intent:?}");
         assert_eq!(intent.goal.unwrap().0.x, 10.0);
+    }
+
+    #[test]
+    fn heals_and_drinks_when_weak() {
+        let mut s = Scene::new(Style::default());
+        let potion = s.has("health_potion", ItemLocation::Bag, 0);
+        s.view.me.as_mut().unwrap().stats.hp = 40;
+        let intent = s.decide_after(0);
+        assert_eq!(skills(&intent), [("mend", None)]);
+        assert_eq!(intent.item, Some(ItemRequest::Use { item: potion }));
+        assert_eq!(s.decide_after(5000).item, None, "potions share a cooldown");
+        assert!(s.decide_after(4000).item.is_some());
+    }
+
+    #[test]
+    fn sells_what_is_useless_and_buys_what_helps() {
+        let mut s = Scene::new(Style::default());
+        let npc = EntityId(9);
+        let deal = |s: &Scene, gold| next_deal(npc, "merchant", &s.belongings, gold, &s.data);
+        s.has("iron_sword", ItemLocation::Equipped, 0);
+        let sword = s.has("rusty_sword", ItemLocation::Bag, 0);
+        let sale = Some(ShopRequest::Sell {
+            npc,
+            item: sword,
+            quantity: 1,
+        });
+        assert_eq!(deal(&s, 100), sale);
+        s.belongings.items.remove(&sword);
+        let buys = |s: &Scene, gold| match deal(s, gold) {
+            Some(ShopRequest::Buy { item, quantity, .. }) => Some((item, quantity)),
+            other => {
+                assert_eq!(other, None);
+                None
+            }
+        };
+        assert_eq!(buys(&s, 5), None);
+        assert_eq!(buys(&s, 30), Some(("health_potion".into(), 2)));
+        for slot in 0..4 {
+            s.has("health_potion", ItemLocation::Bag, slot);
+            s.has("mana_potion", ItemLocation::Bag, slot + 4);
+        }
+        assert_eq!(buys(&s, 45), Some(("leather_cap".into(), 1)));
+        s.has("leather_cap", ItemLocation::Equipped, 1);
+        assert_eq!(buys(&s, 45), None);
+        assert_eq!(buys(&s, 60), Some(("leather_vest".into(), 1)));
+    }
+
+    #[test]
+    fn goes_through_the_portal_to_where_it_hunts() {
+        let mut s = Scene::new(Style::default());
+        s.view.me.as_mut().unwrap().map = "town".into();
+        assert_eq!(s.decide_after(0).goal.unwrap().0.z, -34.0);
+        s.view.me.as_mut().unwrap().map = "meadow".into();
+        s.fighter.errand = Some(Errand { done_since: None });
+        assert_eq!(s.decide_after(0).goal.unwrap().0.z, 14.0);
     }
 
     #[test]

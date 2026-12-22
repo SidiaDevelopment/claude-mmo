@@ -7,9 +7,10 @@ use anyhow::{bail, ensure, Context, Result};
 use collision::distance;
 use netclient::{LoginClient, LoginError};
 use protocol::{
-    encode_frame, ActionKind, ClientDatagram, ClientMsg, EntityId, FrameReader, GameEvent,
-    GameRequest, HelloReject, ItemRequest, KickReason, MoveInput, MoveInputs, ServerMsg, Vec3,
-    WorldError, MAX_CLIENT_FRAME, TICK_DT,
+    encode_frame, ActionKind, ChatChannel, ClientDatagram, ClientMsg, EntityId, FrameReader,
+    GameEvent, GameRequest, HelloReject, ItemRequest, KickReason, MoveInput, MoveInputs, ServerMsg,
+    ShopError, ShopRequest, SocialRequest, TradeError, TradeRequest, Vec3, WorldError,
+    MAX_CLIENT_FRAME, MAX_SOCIAL_FRAME, TICK_DT,
 };
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
@@ -18,12 +19,14 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 use uuid::Uuid;
 
+use crate::audit;
 use crate::backend::Backend;
 use crate::bot::{Account, Bot, FRAME};
 use crate::crew::Crew;
 use crate::docker::SERVICES;
 use crate::fighter::Style;
 use crate::hostile::{ended, hello, Door, End, Raw};
+use crate::{pair, playthrough};
 
 const FUZZ_BEFORE_HELLO: usize = 200;
 const FUZZ_ACCOUNTS: usize = 10;
@@ -56,6 +59,10 @@ pub async fn run(backend: &'static Backend, seed: Option<u64>) -> Result<String>
     let after_hello = fuzz_after_hello(backend, &door, &mut rng)
         .await
         .context("garbage after Hello")?;
+    calm(&mut crew).await?;
+    let hostile_social = hostile_social(backend, &door, &mut rng)
+        .await
+        .context("garbage on the social stream")?;
     calm(&mut crew).await?;
     let absurd = absurd_requests(backend).await.context("absurd requests")?;
     let applied = absurd_movement(backend, &door, &mut rng)
@@ -99,7 +106,7 @@ pub async fn run(backend: &'static Backend, seed: Option<u64>) -> Result<String>
     Ok(format!(
         "{} hostile streams, {absurd} absurd requests answered, {applied} absurd movements applied safely, \
          {CONNECTIONS} connections at once; longest pause of a normal bot {} ms (seed {seed})",
-        before_hello + after_hello,
+        before_hello + after_hello + hostile_social,
         silence.as_millis()
     ))
 }
@@ -145,7 +152,7 @@ fn sample_messages() -> Vec<ClientMsg> {
         ClientMsg::Game(GameRequest::StartAttack { target: entity }),
         ClientMsg::Game(GameRequest::UseSkill {
             skill: "power_strike".into(),
-            target: entity,
+            target: Some(entity),
         }),
         ClientMsg::Game(GameRequest::PickUp { drop: entity }),
         ClientMsg::Game(GameRequest::Item {
@@ -155,6 +162,18 @@ fn sample_messages() -> Vec<ClientMsg> {
                 to_slot: 4,
             },
         }),
+        ClientMsg::Game(GameRequest::Shop {
+            req: 2,
+            op: ShopRequest::Buy {
+                npc: entity,
+                item: "health_potion".into(),
+                quantity: 3,
+            },
+        }),
+        ClientMsg::Game(GameRequest::Trade(TradeRequest::SetOffer {
+            items: vec![id, id],
+            gold: 9,
+        })),
     ]
 }
 
@@ -414,7 +433,7 @@ async fn fuzz_after_hello(
 /// Valid messages with absurd contents, or in the wrong state. Returns how
 /// many requests to the core were answered.
 async fn absurd_requests(backend: &'static Backend) -> Result<usize> {
-    let victim = Bot::newcomer(backend).await?;
+    let mut victim = Bot::newcomer(backend).await?;
     let mut bot = Bot::join(backend).await?;
 
     // At character selection.
@@ -474,7 +493,8 @@ async fn absurd_requests(backend: &'static Backend) -> Result<usize> {
     let answered = if backend.movement_only {
         0
     } else {
-        absurd_game_requests(&mut bot, &victim, backend).await?
+        absurd_game_requests(&mut bot, &mut victim, backend).await?
+            + absurd_deals(&mut bot, &mut victim, backend).await?
     };
     bot.walk([0.0, 1.0], 5)
         .await
@@ -486,7 +506,7 @@ async fn absurd_requests(backend: &'static Backend) -> Result<usize> {
 
 async fn absurd_game_requests(
     bot: &mut Bot,
-    victim: &Bot,
+    victim: &mut Bot,
     backend: &'static Backend,
 ) -> Result<usize> {
     let me = bot.me()?.id;
@@ -497,16 +517,20 @@ async fn absurd_game_requests(
         requests.push(GameRequest::StartAttack { target });
         requests.push(GameRequest::UseSkill {
             skill: "power_strike".into(),
-            target,
+            target: Some(target),
         });
         requests.push(GameRequest::PickUp { drop: target });
     }
     for skill in ["", "POWER_STRIKE", "\0", &"s".repeat(1900)] {
         requests.push(GameRequest::UseSkill {
             skill: skill.into(),
-            target: nobody,
+            target: Some(nobody),
         });
     }
+    requests.push(GameRequest::UseSkill {
+        skill: "fire_bolt".into(),
+        target: None,
+    });
     requests.push(GameRequest::Respawn);
     // Somebody else's real item, if there is one in the database.
     let stolen: Option<Uuid> =
@@ -526,6 +550,7 @@ async fn absurd_game_requests(
             ItemRequest::Equip { item },
             ItemRequest::Unequip { item },
             ItemRequest::Destroy { item },
+            ItemRequest::Use { item },
         ] {
             req += 1;
             requests.push(GameRequest::Item { req, op });
@@ -563,12 +588,228 @@ async fn absurd_game_requests(
     println!(
         "{refused} absurd requests reached the core and were refused{}",
         if stolen.is_some() {
-            ", five of them for another player's item"
+            ", six of them for another player's item"
         } else {
             ""
         }
     );
     Ok(refused)
+}
+
+/// Shop and trade requests nobody should be able to make. Each must be
+/// refused for the right reason and change nothing.
+async fn absurd_deals(bot: &mut Bot, victim: &mut Bot, backend: &'static Backend) -> Result<usize> {
+    let pool = backend.database()?;
+    let before = audit::holdings(&pool, [bot.character_id()?, victim.character_id()?]).await?;
+    let me = bot.me()?.id;
+    let nobody = EntityId(u32::MAX);
+    let stolen: Uuid =
+        sqlx::query_scalar("SELECT id FROM items WHERE owner_character_id <> $1 LIMIT 1")
+            .bind(bot.character_id()?)
+            .fetch_optional(&pool)
+            .await?
+            .unwrap_or_else(Uuid::new_v4);
+    let merchant = playthrough::go_to_merchant(bot).await?;
+    let buy = |npc, item: &str, quantity| ShopRequest::Buy {
+        npc,
+        item: item.into(),
+        quantity,
+    };
+    let sell = |item, quantity| ShopRequest::Sell {
+        npc: merchant,
+        item,
+        quantity,
+    };
+    let deals = [
+        (buy(nobody, "health_potion", 1), ShopError::InvalidNpc),
+        (buy(me, "health_potion", 1), ShopError::InvalidNpc),
+        (buy(merchant, "wolf_fang_blade", 1), ShopError::NotSold),
+        (buy(merchant, "", 1), ShopError::NotSold),
+        (buy(merchant, &"\0".repeat(1500), 1), ShopError::NotSold),
+        (
+            buy(merchant, "health_potion", 0),
+            ShopError::InvalidQuantity,
+        ),
+        (
+            buy(merchant, "health_potion", 100),
+            ShopError::InvalidQuantity,
+        ),
+        (
+            buy(merchant, "health_potion", u16::MAX),
+            ShopError::InvalidQuantity,
+        ),
+        (buy(merchant, "copper_ring", 99), ShopError::NotEnoughGold),
+        (buy(merchant, "health_potion", 1), ShopError::NotEnoughGold),
+        (sell(Uuid::nil(), 1), ShopError::InvalidItem),
+        (sell(stolen, 1), ShopError::InvalidItem),
+        (sell(stolen, 0), ShopError::InvalidItem),
+        (sell(stolen, u16::MAX), ShopError::InvalidItem),
+    ];
+    let mut refused = 0;
+    for (op, expected) in deals {
+        let what = format!("{:.80}", format!("{op:?}"));
+        let req = bot.shop_request(op)?;
+        let got = bot
+            .wait_until(&what, |view| view.shop_results.get(&req).copied())
+            .await?;
+        ensure!(
+            got == Err(expected),
+            "{what}: expected {expected:?}, got {got:?}"
+        );
+        refused += 1;
+        bot.idle(FRAME * 2).await?;
+    }
+
+    // Without a trade.
+    for (op, expected) in [
+        (
+            TradeRequest::Invite { target: me },
+            TradeError::InvalidTarget,
+        ),
+        (
+            TradeRequest::Invite { target: nobody },
+            TradeError::InvalidTarget,
+        ),
+        (
+            TradeRequest::Invite { target: merchant },
+            TradeError::InvalidTarget,
+        ),
+        (
+            TradeRequest::Accept { from: nobody },
+            TradeError::WrongState,
+        ),
+        (TradeRequest::Decline { from: me }, TradeError::WrongState),
+        (
+            TradeRequest::SetOffer {
+                items: vec![],
+                gold: 0,
+            },
+            TradeError::WrongState,
+        ),
+        (
+            TradeRequest::Confirm { version: u32::MAX },
+            TradeError::WrongState,
+        ),
+        (TradeRequest::Cancel, TradeError::WrongState),
+    ] {
+        refuse_trade(bot, op, expected).await?;
+        refused += 1;
+    }
+    pair::open(victim, bot).await?;
+    let offer = |items: Vec<Uuid>, gold| TradeRequest::SetOffer { items, gold };
+    for (op, expected) in [
+        (offer(vec![], 1), TradeError::NotEnoughGold),
+        (offer(vec![], u64::MAX), TradeError::NotEnoughGold),
+        (offer(vec![Uuid::nil()], 0), TradeError::InvalidItem),
+        (offer(vec![stolen], 0), TradeError::InvalidItem),
+        (offer(vec![stolen; 100], 0), TradeError::InvalidItem),
+        (
+            TradeRequest::Confirm { version: 0 },
+            TradeError::StaleVersion,
+        ),
+        (
+            TradeRequest::Confirm { version: u32::MAX },
+            TradeError::StaleVersion,
+        ),
+        (
+            TradeRequest::Accept { from: nobody },
+            TradeError::WrongState,
+        ),
+    ] {
+        refuse_trade(bot, op, expected).await?;
+        refused += 1;
+    }
+    let trade = pair::state(bot)?;
+    ensure!(
+        trade.version == 1 && !trade.my_confirmed && trade.mine.items.is_empty(),
+        "refused requests changed the trade: {trade:?}"
+    );
+    bot.trade_request(TradeRequest::Cancel)?;
+    pair::closed(bot, 0).await?;
+    pair::closed(victim, 0).await?;
+    let after = audit::holdings(&pool, [bot.character_id()?, victim.character_id()?]).await?;
+    for (before, after) in before.iter().zip(&after) {
+        ensure!(
+            before.items == after.items && before.gold == after.gold,
+            "absurd deals changed {before:?} to {after:?}"
+        );
+    }
+    println!("{refused} absurd shop and trade requests: each refused with the right reason, nothing changed");
+    Ok(refused)
+}
+
+async fn refuse_trade(bot: &mut Bot, op: TradeRequest, expected: TradeError) -> Result<()> {
+    let what = format!("{:.80}", format!("{op:?}"));
+    let seen = bot.view.trading.refused.len();
+    bot.trade_request(op)?;
+    let got = bot
+        .wait_until(&what, |view| view.trading.refused.get(seen).copied())
+        .await?;
+    ensure!(
+        got == expected,
+        "{what}: expected {expected:?}, got {got:?}"
+    );
+    bot.idle(FRAME * 2).await
+}
+
+/// Garbage and floods on the social stream. Returns how many streams.
+async fn hostile_social(backend: &'static Backend, door: &Door, rng: &mut StdRng) -> Result<usize> {
+    let long = SocialRequest::Chat {
+        channel: ChatChannel::Global,
+        text: "x".repeat(MAX_SOCIAL_FRAME),
+    };
+    let refresh = encode_frame(&SocialRequest::Refresh)?;
+    let mut cases: Vec<(&str, Vec<u8>)> = vec![
+        ("a frame over the limit", encode_frame(&long)?),
+        ("an endless frame", u32::MAX.to_le_bytes().to_vec()),
+        ("an empty frame", frame(&[])),
+        ("an unknown request", frame(&[0xff, 0xff])),
+        (
+            "garbage after a good request",
+            [refresh.clone(), frame(&[0xfe])].concat(),
+        ),
+        (
+            "a request with extra bytes",
+            frame(&[&protocol::encode(&SocialRequest::Refresh)?[..], &[1, 2, 3]].concat()),
+        ),
+    ];
+    for _ in 0..10 {
+        // The first byte is no known request, so chance cannot make it valid.
+        let body = [&[0xf0][..], &random_bytes(rng, 200)].concat();
+        cases.push(("random bytes", frame(&body)));
+    }
+    let total = cases.len() + 1;
+    let (mut raw, account) = intruder(backend, door).await?;
+    for (what, bytes) in cases {
+        let _stream = raw.on_social_stream(&bytes).await?;
+        let end = raw.end(Duration::from_secs(5)).await;
+        ensure!(
+            end == End::Kicked(KickReason::ProtocolViolation),
+            "{what} on the social stream ended with {end:?}: {:02x?}",
+            head(&bytes)
+        );
+        raw = door.enter(&account.ticket(backend).await?.ticket).await?;
+    }
+    // Not even malformed, only far too many.
+    let start = Instant::now();
+    let mut stream = raw.on_social_stream(&refresh).await?;
+    while raw.conn.close_reason().is_none() && start.elapsed() < Duration::from_secs(20) {
+        if stream.write_all(&refresh.repeat(20)).await.is_err() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let end = raw.end(Duration::from_secs(5)).await;
+    ensure!(
+        end == End::Kicked(KickReason::RateLimited),
+        "a flood of social requests ended with {end:?}"
+    );
+    println!(
+        "{} malformed social streams kicked for ProtocolViolation, a flood for RateLimited after {} ms",
+        total - 1,
+        start.elapsed().as_millis()
+    );
+    Ok(total)
 }
 
 fn kind_of(request: &GameRequest) -> Option<ActionKind> {
@@ -577,7 +818,10 @@ fn kind_of(request: &GameRequest) -> Option<ActionKind> {
         GameRequest::UseSkill { .. } => Some(ActionKind::UseSkill),
         GameRequest::PickUp { .. } => Some(ActionKind::PickUp),
         GameRequest::Respawn => Some(ActionKind::Respawn),
-        GameRequest::StopAttack | GameRequest::Item { .. } => None,
+        GameRequest::StopAttack
+        | GameRequest::Item { .. }
+        | GameRequest::Shop { .. }
+        | GameRequest::Trade(_) => None,
     }
 }
 
