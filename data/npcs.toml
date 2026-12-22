@@ -1,0 +1,16 @@
+# Non-player characters. Placed on maps with [[npc]] entries in the map file.
+# `sells` lists item keys; the price is each item's `value`. Any shop NPC also
+# buys items from players at a quarter of their value.
+
+[[npc]]
+key = "merchant"
+name = "Marla the Merchant"
+model = "models/merchant.gltf"
+sells = [
+    "health_potion",
+    "mana_potion",
+    "rusty_sword",
+    "leather_cap",
+    "leather_vest",
+    "copper_ring",
+]

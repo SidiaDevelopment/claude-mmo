@@ -1,7 +1,8 @@
 # Architecture
 
-This document describes the whole system (MVP and full version). Sections or
-items marked **(phase 2)** are not built in the MVP and must not be stubbed.
+This document describes the whole system. Sections 1-12 were written for the
+MVP; sections 13-19 add the full version (phase 2) and, where they differ,
+take precedence over older "(phase 2)" remarks.
 Only the lead changes this file, `crates/protocol`, `proto/`, `migrations/`,
 `crates/gamedata` and the formats of `data/`. If you need a change, report it.
 
@@ -31,8 +32,8 @@ Each box is its own binary. PostgreSQL is the only infrastructure.
 | `gateway` | holds the client's QUIC connection, validates tickets, routes, limits | QUIC/UDP 4433 (public), gRPC 50054 (health only) | login, world, cores |
 | `world` | characters, registry of cores and maps, placement, ownership, sessions | gRPC 50052 | PostgreSQL, cores |
 | `core` | authoritative 20 Hz simulation of its maps | gRPC 50053 | PostgreSQL, world |
-| `social` **(phase 2)** | friends, ignore, parties, guilds, presence | gRPC | PostgreSQL |
-| `chat` **(phase 2)** | channels and rate limits | gRPC | social |
+| `social` | friends, ignore, parties, guilds, presence | gRPC 50055 | PostgreSQL |
+| `chat` | channels and rate limits | gRPC 50056 | social |
 
 ### Failure behaviour
 
@@ -388,3 +389,233 @@ test that reports the core's tick statistics, and a UDP network simulator
 
 Tests that need a backend run against a separate Compose project
 (`mmo-test`, own database volume and ports), never the development data.
+
+# Phase 2
+
+## 13. What changes
+
+* Two cores: `core-1` hosts `town` (safe, the start map), `core-2` hosts
+  `meadow` (hunting). Portals link them. A core can host any number of maps.
+* Two new services, `social` and `chat`, reached by clients over the *social
+  stream* through the gateway. **Neither is needed to fight**: cores never
+  wait for them, and the gateway answers social requests with `Unavailable`
+  when they are down.
+* Protocol version 2 (`crates/protocol`), migration `0002_phase2.sql`, new
+  data: `[progression]`, `[economy]`, `[party]` in `game.toml`, `npcs.toml`,
+  item kinds and stacks, four skills, three monster types and an elite,
+  `safe`, `[[portal]]` and `[[npc]]` in map files.
+
+## 14. Core gameplay additions
+
+### Stats, levels, mana
+
+* max_hp = `player.max_hp` + `hp_per_level` x (level - 1) + equipment `max_hp`.
+  max_mana and attack follow the same pattern. defense = sum of equipment
+  `defense`; a hit does `max(1, damage - defense)`.
+* Experience: a kill gives the monster's `xp`. Level and progress come from
+  `ProgressionConfig::level_for(total_xp)`. Reaching a level restores health
+  and mana and sends `LevelUp` to everyone in view. `level`, `xp`, `mana` are
+  simulation state (saved like position and health).
+* Mana regenerates `mana_regen_per_5s` every 5 seconds, always.
+
+### Skills
+
+Data-driven by `effect`: `damage` (needs a target in `range`), `area_damage`
+(every living monster within `range` of the caster), `heal` (the caster).
+Checks in order: `WrongState`, `UnknownSkill`, `SafeZone` (damaging skills on
+a safe map), `InvalidTarget`, `OnCooldown`, `NotEnoughMana`, `OutOfRange`.
+Success: mana is spent, `SkillUsed` goes to everyone who sees the caster,
+then `Attack` / `Health` events. `StartAttack` on a safe map → `SafeZone`.
+
+### Experience sharing
+
+The core learns party membership from `SocialDirectory.WatchParties`
+(character → party id) and keeps the last known table if social is down.
+When a monster dies, the experience goes to the loot owner, or, if the owner
+is in a party, to the owner and every living member of that party on the
+same map within `party.share_range` of the monster: total =
+xp x (1 + `bonus_per_member` x (n - 1)), split evenly, rounded down, at
+least 1 each. Each gets `XpGained`.
+
+### Gold, stacks, potions
+
+* **Gold changes only inside audited transactions**, exactly like items:
+  fencing check, `UPDATE characters SET gold`, one `gold_audit` row, in one
+  transaction, applied in memory after the commit. It uses the same
+  per-character operation queue as item operations. Monster gold goes to the
+  loot owner at the kill (`GoldLooted`, then `Stats`).
+* Stacks: items whose template has `max_stack` > 1 have a `quantity`. Picking
+  up or buying first fills existing stacks of that template, then free
+  slots. `MoveInBag` onto a stack of the same template merges. Every change
+  of quantity is an `adjust` audit row; rows of one operation share `op_id`.
+* `ItemRequest::Use` on a consumable: alive, shared cooldown
+  `economy.potion_cooldown_ms`; the unit is removed in a transaction first
+  and the effect (`heal`, `restore_mana`) applied after the commit.
+* Equipment: `ItemKind::equip_slot` decides the slot; `Equip`/`Unequip` work
+  for all four slots.
+
+### Shop
+
+NPCs from `npcs.toml` are entities (`EntityKind::Npc`) placed by the map's
+`[[npc]]` entries. `Buy`: NPC in view and within `economy.shop_range`, item
+in its `sells`, quantity 1..=99, enough gold, room in the bag → one
+transaction: gold delta (`shop_buy`), item mint/adjust rows, shared `op_id`.
+`Sell`: bag item with `value` > 0, pays `floor(value x sell_ratio)` per unit
+(at least 1) → gold delta (`shop_sell`) and adjust/destroy rows. Answered
+with `ShopResult`, plus `InventoryChanged` and `Stats`.
+
+### Trading
+
+The trade state machine lives in the `rules` crate (pure, proven with Kani):
+two offers (item ids + gold), two confirmation flags and a version.
+
+* `Invite` (target alive, same map, within `trade_range`, neither busy) →
+  target gets `Invited`; it expires after `trade_invite_secs`.
+* `Accept` opens the trade for both (`Opened`, then `Updated`).
+* `SetOffer` replaces the sender's offer: only bag items it owns, each once,
+  whole stacks, gold not above what it has. **Any change clears both
+  confirmations and increases the version.** Both get `Updated`.
+* `Confirm { version }` sets the sender's flag only if `version` is the
+  current one (else `StaleVersion`).
+* **The trade completes only when both flags are set for the current
+  version.** The core then freezes both inventories (their operation queues
+  must be empty and stay blocked), asks `rules` for the resulting changes
+  (each side must have room, else `Closed { BagFull }`), and writes ONE
+  transaction: fencing check for both characters (locked in id order), item
+  moves with `from_character_id`, both gold deltas, audit rows sharing one
+  `op_id`. Committed → both get `InventoryChanged`, `Stats`,
+  `Closed { Completed }`. Failed or unknown outcome → nothing is applied in
+  memory until the committed rows have been re-read; `Closed { Failed }`.
+  The trade happens entirely or not at all.
+* It is cancelled, with nothing changing hands, when either player cancels,
+  disconnects, leaves, dies, changes map (portal), or the two are farther
+  apart than `trade_break_range`. Items in an open offer cannot be moved,
+  equipped, used, destroyed or sold (`ItemError::Busy` / `ShopError::Busy`).
+
+## 15. Map transfer
+
+Portals are entities (`EntityKind::Portal`). When a living player's position
+is inside a portal the source core starts a transfer:
+
+1. Freeze the character (no input, no damage, invisible to monsters),
+   cancel its trade, wait until its operation queue is empty, save its state.
+2. `WorldRegistry.TransferCharacter` (see `proto/world.proto` for the exact
+   outcomes). World, under the account lock: verify ownership, find a live
+   core for the target map, then in one transaction set owner, epoch + 1,
+   `map_key` and position; then `AdmitCharacter` on the destination.
+3. `moved`: the source unloads without saving (it is fenced out anyway) and
+   sends `Transferred` on the gateway link. The gateway attaches the same
+   client session to the destination core, which sends `EnteredWorld` for
+   the new map. The client connection is never closed.
+4. Not moved and still owner: unfreeze; the player gets no message and can
+   walk out and in again. (The core retries at most once every 3 seconds
+   while the player stands in the portal.)
+5. Destination refused after ownership moved: world restores the source map
+   and position, unowned. The source sends `Dropped(TRANSFER_FAILED)`; the
+   client gets `LeftWorld { TransferFailed }` and re-enters normally.
+6. The call fails without an answer: the source reads its ownership from the
+   database and acts as in 4 or 5.
+
+At every instant the database names at most one owner; a core killed at any
+step leaves the character on exactly one map (the source until the
+transaction commits, the destination after), unowned or owned by a core that
+will be evicted on the next `EnterWorld`. Items and gold are never touched by
+a transfer.
+
+The destination admits the character at the target position (moved to the
+nearest free spot if needed). Cooldowns do not carry over.
+
+## 16. Social stream and the two edge services
+
+* The client opens a second bidirectional stream after `HelloOk`. Frames are
+  `protocol::SocialRequest` / `SocialEvent`, limit `MAX_SOCIAL_FRAME`,
+  rate limit 10 per second (burst 20). Violations are handled like on the
+  gameplay stream.
+* The gateway keeps one `ChatLink` stream to chat and one `SocialLink` stream
+  to social (`proto/edge.proto`): `Online` when a character enters the world
+  or changes map, `Offline` when it leaves, and `ClientRequest` carrying the
+  postcard bytes. `SocialRequest::Chat` goes to chat, everything else to
+  social. Requests while not in the world, or while the target service's
+  link is down, are answered by the gateway itself (`NotInWorld`,
+  `Unavailable`). Events come back as `ToClient`.
+* The gateway learns the character's name from `EnterWorldReply` and its map
+  from `EnterWorldReply` / `Transferred`.
+
+### Social service
+
+Owns `friends`, `ignores`, `parties`, `party_members`, `guilds`,
+`guild_members`; reads `characters (id, name)` to resolve names. Presence
+(who is online, on which map) comes from the gateways' `Online`/`Offline`
+and lives in memory.
+
+* Friends and ignore lists are one-directional lists by character
+  (`MAX_FRIENDS`, `MAX_IGNORES`). Friends see each other's presence only if
+  listed; a friend coming online or going offline produces a `Notice`.
+* Parties (persisted, max `MAX_PARTY_SIZE`): invite by name (target online,
+  not in a party, not ignoring the inviter), accept/decline, leave, kick
+  (leader). The first invite creates the party when accepted. If the leader
+  leaves, the longest-standing member leads; a party of one is dissolved.
+  Invitations live in memory for 60 seconds.
+* Guilds (persisted, max `MAX_GUILD_SIZE`): create (unique valid name, not
+  in a guild), invite (leader; target online and guildless), accept/decline,
+  leave, kick (leader). If the leader leaves, the longest-standing member
+  leads; the last member leaving deletes the guild.
+* Every change sends a fresh `SocialEvent::State` to each affected online
+  character, and `PartyUpdate` / `ChatContextChanged` to watchers.
+* All changes are transactions; database constraints guarantee one party
+  and one guild per character.
+
+### Chat service
+
+Stateless apart from memory: online characters (from `Online`), and for each
+its `ChatContext` from social (fetched when it comes online, refreshed on
+`ChatContextChanged`, all refreshed after reconnecting to social).
+
+* Channels: global (everyone online), map (same `map_key`), party, guild,
+  whisper (online character by name).
+* A recipient never receives messages from characters on its ignore list. A
+  whisper to someone who ignores the sender answers `NoSuchPlayer`.
+* Rate limit per character: 5 messages per 5 seconds, plus text rules
+  (`protocol::is_valid_chat_text`). Refusals → `ChatRejected`.
+* Social unreachable: global, map and whisper keep working with the last
+  known ignore lists; party and guild chat answer `Unavailable` for
+  characters whose context was never fetched.
+* Nothing is stored.
+
+## 17. Database additions
+
+| Table | Written by | Notes |
+|---|---|---|
+| `characters` (`level`, `xp`, `mana`) | owning core | simulation state, fenced |
+| `characters.gold`, `gold_audit` | owning core | transactions only; append-only audit |
+| `items.quantity`, new `item_audit` columns | owning core | |
+| `characters.map_key`, position | owning core; **world during a transfer** | world writes them in the same transaction as the ownership change |
+| `friends`, `ignores`, `parties`, `party_members`, `guilds`, `guild_members` | social | |
+
+Views that must always be empty: `item_audit_mismatches`,
+`item_audit_chain_breaks`, `gold_audit_mismatches`,
+`gold_audit_unbalanced_trades`.
+
+## 18. Configuration additions
+
+| Variable | Used by | Default |
+|---|---|---|
+| `SOCIAL_GRPC_ADDR` | social | `0.0.0.0:50055` |
+| `CHAT_GRPC_ADDR` | chat | `0.0.0.0:50056` |
+| `SOCIAL_GRPC_URL` | gateway, chat, core | `http://127.0.0.1:50055` |
+| `CHAT_GRPC_URL` | gateway | `http://127.0.0.1:50056` |
+| `DATABASE_URL` | social | required |
+
+In Compose: `core-1` (`CORE_MAPS=town`), `core-2` (`CORE_MAPS=meadow`),
+`social`, `chat`. New characters start on `world.start_map` (`town`).
+
+## 19. Client and bots additions
+
+* Engine: skeletal animation, shadows, instancing, sound (kira). Client:
+  animated characters with visible weapons, and UI for skills and mana,
+  experience and level, gold, equipment slots, potions, shop, trade window,
+  chat with channels, friends/ignore, party, guild, and portals.
+* Bots: trading, chat, party, shop and map-change scenarios; trade
+  interrupted at each stage; a core killed at each stage of a transfer; item
+  and gold totals checked against the audit views; chat or social killed
+  during combat; 200 bots for ten minutes.

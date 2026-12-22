@@ -43,6 +43,14 @@ center = [30.0, -8.0]
 radius = 1.4
 height = 6.0
 
+# Walking into a portal moves the character to `target_pos` on `target_map`.
+[[portal]]
+name = "To Stonebridge"
+center = [0.0, 14.0]
+radius = 2.0
+target_map = "town"
+target_pos = [0.0, -26.0]
+
 # Monster spawners: keep `count` monsters of type `monster` alive, placed
 # randomly within `radius` of `center`.
 [[spawner]]
@@ -68,3 +76,33 @@ monster = "wolf"
 center = [36.0, -30.0]
 radius = 10.0
 count = 5
+
+[[spawner]]
+monster = "boar"
+center = [48.0, 6.0]
+radius = 10.0
+count = 5
+
+[[spawner]]
+monster = "boar"
+center = [-50.0, 4.0]
+radius = 10.0
+count = 5
+
+[[spawner]]
+monster = "bandit"
+center = [0.0, -50.0]
+radius = 9.0
+count = 5
+
+[[spawner]]
+monster = "bandit"
+center = [-48.0, 50.0]
+radius = 8.0
+count = 4
+
+[[spawner]]
+monster = "alpha_wolf"
+center = [50.0, 50.0]
+radius = 4.0
+count = 1

@@ -1,9 +1,45 @@
-# Player skills. Damage = attack power x damage_multiplier (plus the usual
-# small random spread).
+# Player skills. The client shows them on keys 1-4 (`hotkey`).
+#
+# effect = "damage"       hits the target within `range`:  attack x damage_multiplier
+# effect = "area_damage"  hits every enemy within `range` of the caster
+# effect = "heal"         restores `heal` health to the caster
+# (damage also gets the usual small random spread)
 
 [[skill]]
 key = "power_strike"
 name = "Power Strike"
+hotkey = 1
+effect = "damage"
 damage_multiplier = 2.5
-cooldown_ms = 6000
 range = 2.5
+mana_cost = 10
+cooldown_ms = 6000
+
+[[skill]]
+key = "whirlwind"
+name = "Whirlwind"
+hotkey = 2
+effect = "area_damage"
+damage_multiplier = 1.4
+range = 4.0
+mana_cost = 18
+cooldown_ms = 10000
+
+[[skill]]
+key = "fire_bolt"
+name = "Fire Bolt"
+hotkey = 3
+effect = "damage"
+damage_multiplier = 1.8
+range = 14.0
+mana_cost = 14
+cooldown_ms = 4000
+
+[[skill]]
+key = "mend"
+name = "Mend"
+hotkey = 4
+effect = "heal"
+heal = 45
+mana_cost = 20
+cooldown_ms = 15000

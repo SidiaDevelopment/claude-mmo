@@ -1,26 +1,127 @@
 # Item templates. `key` is permanent: it is stored in the database.
-# kind = "weapon"   -> can be equipped in the weapon slot; needs `attack`
-# kind = "material" -> cannot be equipped
+#
+# kind        equipped in     typical fields
+# weapon      weapon slot     attack, model (shown in the hand)
+# head        head slot       defense
+# chest       chest slot      defense
+# ring        ring slot       attack or max_hp
+# consumable  (used)          heal, restore_mana, max_stack
+# material    (nothing)       max_stack
+#
+# value      shop price in gold; shops pay a quarter of it. 0 = cannot be sold.
+# max_stack  how many share one bag slot (default 1).
 
+# ---------------------------------------------------------------- weapons ---
 [[item]]
 key = "rusty_sword"
 name = "Rusty Sword"
 kind = "weapon"
 attack = 4
+value = 20
+model = "models/sword.gltf"
 
 [[item]]
 key = "iron_sword"
 name = "Iron Sword"
 kind = "weapon"
 attack = 9
+value = 90
+model = "models/sword.gltf"
+
+[[item]]
+key = "bandit_saber"
+name = "Bandit Saber"
+kind = "weapon"
+attack = 13
+value = 220
+model = "models/saber.gltf"
 
 [[item]]
 key = "wolf_fang_blade"
 name = "Wolf Fang Blade"
 kind = "weapon"
-attack = 15
+attack = 18
+value = 600
+model = "models/fang_blade.gltf"
 
+# ------------------------------------------------------------------ armor ---
+[[item]]
+key = "leather_cap"
+name = "Leather Cap"
+kind = "head"
+defense = 1
+value = 40
+
+[[item]]
+key = "iron_helm"
+name = "Iron Helm"
+kind = "head"
+defense = 3
+value = 180
+
+[[item]]
+key = "leather_vest"
+name = "Leather Vest"
+kind = "chest"
+defense = 2
+value = 60
+
+[[item]]
+key = "chain_mail"
+name = "Chain Mail"
+kind = "chest"
+defense = 5
+value = 320
+
+[[item]]
+key = "copper_ring"
+name = "Copper Ring"
+kind = "ring"
+attack = 2
+value = 80
+
+[[item]]
+key = "ruby_ring"
+name = "Ruby Ring"
+kind = "ring"
+max_hp = 40
+value = 500
+
+# ---------------------------------------------------------------- potions ---
+[[item]]
+key = "health_potion"
+name = "Health Potion"
+kind = "consumable"
+heal = 50
+max_stack = 10
+value = 12
+
+[[item]]
+key = "mana_potion"
+name = "Mana Potion"
+kind = "consumable"
+restore_mana = 40
+max_stack = 10
+value = 12
+
+# -------------------------------------------------------------- materials ---
 [[item]]
 key = "wolf_pelt"
 name = "Wolf Pelt"
 kind = "material"
+max_stack = 20
+value = 8
+
+[[item]]
+key = "boar_tusk"
+name = "Boar Tusk"
+kind = "material"
+max_stack = 20
+value = 16
+
+[[item]]
+key = "stolen_coin_purse"
+name = "Stolen Coin Purse"
+kind = "material"
+max_stack = 20
+value = 60
