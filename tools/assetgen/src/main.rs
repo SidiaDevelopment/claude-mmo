@@ -8,6 +8,11 @@
 //! The world props (houses, well, trees, rocks, town dressing) and all textures
 //! are not made here but by the Blender scripts in `tools/blender`; this tool
 //! does not write those files. Of the props only `loot` and `portal` are left.
+//!
+//! The characters, animals and weapons also come from Blender now
+//! (`tools/blender/humanoids`, `tools/blender/animals`). The old block figures
+//! are only written with `--legacy-figures`, and then into `models/legacy/`,
+//! so that they can never overwrite the Blender files.
 
 mod gltf_out;
 mod humanoid;
@@ -23,11 +28,37 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 
 fn main() -> anyhow::Result<()> {
-    let dir = std::env::args_os()
-        .nth(1)
-        .map_or_else(|| PathBuf::from("assets"), PathBuf::from);
+    let mut legacy = false;
+    let mut dir = PathBuf::from("assets");
+    for argument in std::env::args_os().skip(1) {
+        if argument == "--legacy-figures" {
+            legacy = true;
+        } else {
+            dir = PathBuf::from(argument);
+        }
+    }
 
     let models = dir.join("models");
+    if legacy {
+        legacy_figures(&models.join("legacy"))?;
+    }
+    for (name, model) in [("loot", props::loot()), ("portal", props::portal())] {
+        let detail = format!("{} triangles", model.triangles());
+        let file = gltf_out::static_model(name, &model)?;
+        write(&models, &format!("{name}.gltf"), file.as_bytes(), &detail)?;
+    }
+
+    let sounds = dir.join("sounds");
+    for (name, track) in sounds::all() {
+        let seconds = track.samples.len() as f32 / track.rate as f32;
+        let detail = format!("{seconds:.2} s");
+        write(&sounds, &format!("{name}.wav"), &track.to_wav(), &detail)?;
+    }
+    Ok(())
+}
+
+/// The block figures and weapons from before the Blender models.
+fn legacy_figures(models: &Path) -> anyhow::Result<()> {
     for (name, figure) in [
         ("player", humanoid::player()),
         ("bandit", humanoid::bandit()),
@@ -45,25 +76,16 @@ fn main() -> anyhow::Result<()> {
             .collect();
         let detail = format!("{} triangles, {}", figure.triangles(), clips.join(" "));
         let file = gltf_out::animated_model(name, &figure)?;
-        write(&models, &format!("{name}.gltf"), file.as_bytes(), &detail)?;
+        write(models, &format!("{name}.gltf"), file.as_bytes(), &detail)?;
     }
     for (name, model) in [
         ("sword", weapons::sword()),
         ("saber", weapons::saber()),
         ("fang_blade", weapons::fang_blade()),
-        ("loot", props::loot()),
-        ("portal", props::portal()),
     ] {
         let detail = format!("{} triangles", model.triangles());
         let file = gltf_out::static_model(name, &model)?;
-        write(&models, &format!("{name}.gltf"), file.as_bytes(), &detail)?;
-    }
-
-    let sounds = dir.join("sounds");
-    for (name, track) in sounds::all() {
-        let seconds = track.samples.len() as f32 / track.rate as f32;
-        let detail = format!("{seconds:.2} s");
-        write(&sounds, &format!("{name}.wav"), &track.to_wav(), &detail)?;
+        write(models, &format!("{name}.gltf"), file.as_bytes(), &detail)?;
     }
     Ok(())
 }
