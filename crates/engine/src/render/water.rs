@@ -10,9 +10,8 @@
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Vec2, Vec3Swizzles};
+use glam::{Mat4, Vec2, Vec4};
 
-use super::batch::Frustum;
 use super::gpu_timer::{GpuTimer, Pass};
 use super::sky::SkyPass;
 use super::stats::texture_bytes;
@@ -135,7 +134,7 @@ fn blocks(camera: &Camera, aspect: f32, waves: &Waves, out: &mut Vec<Block>) {
         far: HORIZON,
         ..*camera
     };
-    let frustum = Frustum::new(far.view_projection(aspect));
+    let seen = far.view_projection(aspect);
     let eye = Vec2::new(camera.position.x, camera.position.z);
     if !eye.is_finite() {
         return;
@@ -159,13 +158,7 @@ fn blocks(camera: &Camera, aspect: f32, waves: &Waves, out: &mut Vec<Block>) {
             let first = Vec2::new((x * BLOCK) as f32, (z * BLOCK) as f32);
             let low = center + (first - 1.0) * size - reach;
             let high = center + (first + BLOCK as f32 + 1.0) * size + reach;
-            let at = ((low + high) * 0.5).extend(waves.level()).xzy();
-            let radius = (high - low).length() * 0.5 + reach;
-            if !frustum.touches(at, radius) {
-                continue;
-            }
-            let shore = waves.shore();
-            if shore.is_some_and(|s| !s.has_sea(low, high, waves.run_up() + 0.1)) {
+            if !shows_water(&seen, waves, low, high) {
                 continue;
             }
             out.push(Block {
@@ -174,6 +167,51 @@ fn blocks(camera: &Camera, aspect: f32, waves: &Waves, out: &mut Vec<Block>) {
             });
         }
     }
+}
+
+/// Whether there is water in a rectangle that can be on the screen. The far blocks
+/// are kilometres long and reach from the land in front of the camera to the sea
+/// behind it, so they are asked in pieces.
+fn shows_water(seen: &Mat4, waves: &Waves, low: Vec2, high: Vec2) -> bool {
+    if !in_view(seen, low, high, waves.level(), waves.reach()) {
+        return false;
+    }
+    let Some(shore) = waves.shore() else {
+        return true;
+    };
+    if !shore.has_sea(low, high, waves.run_up() + 0.1) {
+        return false;
+    }
+    let middle = (low + high) * 0.5;
+    high.x - low.x < 30.0
+        || [
+            (low, middle),
+            (middle, high),
+            (Vec2::new(low.x, middle.y), Vec2::new(middle.x, high.y)),
+            (Vec2::new(middle.x, low.y), Vec2::new(high.x, middle.y)),
+        ]
+        .into_iter()
+        .any(|(low, high)| shows_water(seen, waves, low, high))
+}
+
+/// Whether something of a box can be on the screen: not if all of its corners are
+/// beyond the same edge. Blocks are so flat that a ball around them would be
+/// in view nearly always.
+fn in_view(seen: &Mat4, low: Vec2, high: Vec2, level: f32, reach: f32) -> bool {
+    let corners: [Vec4; 8] = std::array::from_fn(|i| {
+        let x = if i & 1 == 0 { low.x } else { high.x };
+        let z = if i & 2 == 0 { low.y } else { high.y };
+        let y = if i & 4 == 0 { -reach } else { reach };
+        *seen * Vec4::new(x, level + y, z, 1.0)
+    });
+    let edges = [
+        |c: &Vec4| c.x < -c.w,
+        |c: &Vec4| c.x > c.w,
+        |c: &Vec4| c.y < -c.w,
+        |c: &Vec4| c.y > c.w,
+        |c: &Vec4| c.z < 0.0,
+    ];
+    !edges.iter().any(|beyond| corners.iter().all(beyond))
 }
 
 /// Copies of the scene, as large as the frame.
@@ -202,6 +240,9 @@ struct Parts {
     pipelines: Vec<(WaterQuality, wgpu::RenderPipeline)>,
     indices: wgpu::Buffer,
     instances: wgpu::Buffer,
+    /// Writes only depth: water behind it is not seen.
+    lid: wgpu::RenderPipeline,
+    lids: wgpu::Buffer,
     copies: Option<Copies>,
 }
 
@@ -213,6 +254,8 @@ pub(super) struct WaterPass {
     model: WaterModel,
     blocks: Vec<Block>,
     quality: WaterQuality,
+    /// Corners of lids that were uploaded.
+    lids: u32,
 }
 
 /// Bind group layouts of group 0, 2 and 3.
@@ -266,6 +309,14 @@ impl WaterPass {
         let camera = [scene.camera.near, scene.camera.far, 0.0, 0.0];
         queue.write_buffer(&parts.copy_settings, 0, bytemuck::bytes_of(&camera));
         queue.write_buffer(&parts.instances, 0, bytemuck::cast_slice(&self.blocks));
+        self.lids = scene.lids.len() as u32;
+        let lids: &[u8] = bytemuck::cast_slice(&scene.lids);
+        if lids.len() as u64 > parts.lids.size() {
+            parts.lids = lid_buffer(device, lids.len() as u64 * 2);
+        }
+        if !lids.is_empty() {
+            queue.write_buffer(&parts.lids, 0, lids);
+        }
         true
     }
 
@@ -344,8 +395,13 @@ impl WaterPass {
             timestamp_writes: end,
             ..Default::default()
         });
-        pass.set_pipeline(pipeline);
         pass.set_bind_group(0, globals, &[]);
+        if self.lids > 0 {
+            pass.set_pipeline(&parts.lid);
+            pass.set_vertex_buffer(0, parts.lids.slice(..));
+            pass.draw(0..self.lids, 0..1);
+        }
+        pass.set_pipeline(pipeline);
         pass.set_bind_group(1, &copies.group, &[]);
         pass.set_bind_group(2, arriving, &[]);
         pass.set_bind_group(3, sky, &[]);
@@ -358,7 +414,11 @@ impl WaterPass {
 
     pub fn buffer_bytes(&self) -> u64 {
         let of = |p: &Parts| {
-            p.copy_settings.size() + p.settings.size() + p.indices.size() + p.instances.size()
+            p.copy_settings.size()
+                + p.settings.size()
+                + p.indices.size()
+                + p.instances.size()
+                + p.lids.size()
         };
         self.parts.as_ref().map_or(0, of)
     }
@@ -491,6 +551,8 @@ impl Parts {
             pipelines: Vec::new(),
             indices: index_buffer,
             instances: buffer("water blocks", most, wgpu::BufferUsages::VERTEX),
+            lid: lid_pipeline(device, globals),
+            lids: lid_buffer(device, 4096),
             copies: None,
         }
     }
@@ -521,13 +583,7 @@ impl Parts {
                 cull_mode: Some(wgpu::Face::Back),
                 ..Default::default()
             },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
+            depth_stencil: Some(water_depth()),
             multisample: wgpu::MultisampleState {
                 count: SAMPLES,
                 ..Default::default()
@@ -617,6 +673,82 @@ impl Parts {
             distance,
             bytes,
         });
+    }
+}
+
+fn lid_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("lids on boats"),
+        size,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn lid_pipeline(device: &wgpu::Device, globals: &wgpu::BindGroupLayout) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("lids on boats"),
+        source: wgpu::ShaderSource::Wgsl(
+            concat!(
+                include_str!("tone.wgsl"),
+                include_str!("common.wgsl"),
+                "@vertex fn vs_lid(@location(0) world: vec3<f32>) -> @builtin(position) vec4<f32> {
+                    return globals.view_projection * vec4<f32>(world, 1.0);
+                }
+                @fragment fn fs_lid() -> @location(0) vec4<f32> {
+                    return vec4<f32>(0.0);
+                }"
+            )
+            .into(),
+        ),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("lids on boats"),
+        bind_group_layouts: &[Some(globals)],
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("lids on boats"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_lid"),
+            compilation_options: Default::default(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: 12,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x3],
+            })],
+        },
+        primitive: Default::default(),
+        depth_stencil: Some(water_depth()),
+        multisample: wgpu::MultisampleState {
+            count: SAMPLES,
+            ..Default::default()
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_lid"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: SCENE_FORMAT,
+                blend: None,
+                write_mask: wgpu::ColorWrites::empty(),
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+/// It hides what is behind it.
+fn water_depth() -> wgpu::DepthStencilState {
+    wgpu::DepthStencilState {
+        format: DEPTH_FORMAT,
+        depth_write_enabled: Some(true),
+        depth_compare: Some(wgpu::CompareFunction::Less),
+        stencil: Default::default(),
+        bias: Default::default(),
     }
 }
 
@@ -767,7 +899,7 @@ mod tests {
         let water = Water::default();
         let waves = water.waves(Vec2::X);
         for step in 0..60 {
-            let eye = Vec3::new(step as f32 * 0.73 - 9.0, 300.0, step as f32 * -1.37);
+            let eye = Vec3::new(step as f32 * 0.73 - 9.0, 3000.0, step as f32 * -1.37);
             let mut camera = Camera::look_at(eye, eye - Vec3::Y);
             camera.up = Vec3::Z;
             camera.fov_y = 2.9;

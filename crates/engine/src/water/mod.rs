@@ -4,6 +4,7 @@
 //! server can ask for the same sea. `WATER.md` describes how to use it.
 
 mod floating;
+mod rim;
 mod shore;
 mod waves;
 
@@ -12,9 +13,11 @@ use std::sync::Arc;
 use glam::Vec2;
 
 pub use floating::{Floating, Hull, Mooring};
+pub use rim::boat_rim;
+pub(crate) use rim::lid;
 pub use shore::Shore;
+pub(crate) use waves::WAVES;
 pub use waves::{Sea, Surf, Waves};
-pub(crate) use waves::{SURF_PERIOD, WAVES};
 
 use crate::Color;
 

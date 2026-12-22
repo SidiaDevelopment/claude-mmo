@@ -3,6 +3,8 @@
 //! turns waves towards the land and makes them shorter in shallow water, as in
 //! reality: they are slower there.
 
+use std::collections::BinaryHeap;
+
 use glam::{Mat4, Vec2, Vec3};
 
 use super::waves::noise;
@@ -13,8 +15,8 @@ const SLOWEST_DEPTH: f32 = 0.15;
 const FASTEST_DEPTH: f32 = 8.0;
 /// Seconds by which a wave arrives earlier or later along the beach, and over how
 /// many metres that changes.
-const UNEVEN: f32 = 2.4;
-const UNEVEN_LENGTH: f32 = 45.0;
+const UNEVEN: f32 = 2.0;
+const UNEVEN_LENGTH: f32 = 70.0;
 /// Cells along each side, at most.
 const MOST: usize = 4096;
 /// Cells along one side of the tiles for [`Shore::has_sea`].
@@ -36,7 +38,9 @@ pub struct Shore {
 /// What is known of one place.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Coast {
-    /// From the calm surface down to the ground; negative on land.
+    /// From the calm surface down to the ground; negative on land. There it is how
+    /// high the sea would have to rise to get to it: behind a dune as much as on
+    /// the dune.
     pub depth: f32,
     /// Seconds that a wave takes from here to the beach.
     pub arrival: f32,
@@ -91,7 +95,8 @@ impl Shore {
                 cells.0, cells.1
             )));
         }
-        let depth: Vec<f32> = heights.iter().map(|h| level - h).collect();
+        let mut depth: Vec<f32> = heights.iter().map(|h| level - h).collect();
+        dam(&mut depth, cells.0);
         let mut arrival = arrival(&depth, cells, cell);
         soften(&mut arrival, cells.0);
         for (i, seconds) in arrival.iter_mut().enumerate() {
@@ -136,6 +141,52 @@ impl Shore {
             cells,
             tiles,
         })
+    }
+
+    /// From a grey picture (PNG, 8 or 16 bits) of the ground, whose pixels lie on
+    /// the corners and edges of the rectangle from `min` to `max` (X and Z): the
+    /// first row at the smallest Z, the first column at the smallest X. Black is
+    /// at the first of `heights`, white at the second. The pixels have to be as far
+    /// apart along X as along Z.
+    pub fn from_height_map(
+        png: &[u8],
+        (min, max): (Vec2, Vec2),
+        heights: (f32, f32),
+        level: f32,
+    ) -> Result<Self, ModelError> {
+        let invalid = |reason: String| ModelError::InvalidMesh(format!("height map: {reason}"));
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png))
+            .read_info()
+            .map_err(|e| invalid(e.to_string()))?;
+        let mut bytes = vec![0; reader.output_buffer_size().unwrap_or(0)];
+        let info = reader
+            .next_frame(&mut bytes)
+            .map_err(|e| invalid(e.to_string()))?;
+        if info.color_type != png::ColorType::Grayscale {
+            return Err(invalid("it is not grey".into()));
+        }
+        bytes.truncate(info.buffer_size());
+        let part: Vec<f32> = match info.bit_depth {
+            png::BitDepth::Sixteen => {
+                let values = bytes.as_chunks::<2>().0.iter();
+                values
+                    .map(|b| f32::from(u16::from_be_bytes(*b)) / 65535.0)
+                    .collect()
+            }
+            png::BitDepth::Eight => bytes.iter().map(|b| f32::from(*b) / 255.0).collect(),
+            other => return Err(invalid(format!("{other:?} bits are not supported"))),
+        };
+        let cells = (info.width as usize, info.height as usize);
+        let steps = Vec2::new(cells.0 as f32 - 1.0, cells.1 as f32 - 1.0);
+        let cell = (max - min) / steps;
+        if (cell.x - cell.y).abs() > 0.01 * cell.x.abs() {
+            return Err(invalid(format!("its pixels are {cell} metres apart")));
+        }
+        let ground: Vec<f32> = part
+            .iter()
+            .map(|p| heights.0 + p * (heights.1 - heights.0))
+            .collect();
+        Self::new(min - cell * 0.5, cell.x, cells, level, &ground)
     }
 
     /// From the meshes that the ground consists of, with where they are: at each
@@ -269,6 +320,36 @@ fn raise(heights: &mut [f32], (width, height): (usize, usize), corners: [Vec3; 3
                 let y = a.z + (b.z - a.z) * v + (c.z - a.z) * w;
                 let slot = &mut heights[z * width + x];
                 *slot = slot.max(y);
+            }
+        }
+    }
+}
+
+/// Land that lies lower than what is between it and the sea becomes as high as
+/// that: no wave gets there. From the sea on, always over the lowest place next.
+fn dam(depth: &mut [f32], width: usize) {
+    /// Depths can be compared as whole numbers of a tenth of a millimetre.
+    fn key(depth: f32) -> i64 {
+        (f64::from(depth) * 10_000.0) as i64
+    }
+    if !depth.iter().any(|d| *d > 0.0) {
+        return;
+    }
+    let mut seen: Vec<bool> = depth.iter().map(|d| *d > 0.0).collect();
+    let sea = (0..depth.len()).filter(|i| depth[*i] > 0.0);
+    let mut next: BinaryHeap<(i64, usize)> = sea.map(|i| (0, i)).collect();
+    while let Some((_, i)) = next.pop() {
+        let (x, reach) = (i % width, depth[i].min(0.0));
+        let beside = [
+            (x > 0).then(|| i - 1),
+            (x + 1 < width).then_some(i + 1),
+            i.checked_sub(width),
+            Some(i + width).filter(|i| *i < depth.len()),
+        ];
+        for other in beside.into_iter().flatten() {
+            if !std::mem::replace(&mut seen[other], true) {
+                depth[other] = depth[other].min(reach);
+                next.push((key(depth[other]), other));
             }
         }
     }
@@ -419,6 +500,47 @@ mod tests {
         let nothing: [(&MeshData, Mat4); 0] = [];
         let open = Shore::from_meshes(corner, 0.5, (40, 40), 1.0, -20.0, nothing).unwrap();
         assert_eq!(open.coast(Vec2::ZERO).depth, 21.0);
+    }
+
+    #[test]
+    fn it_can_be_made_from_a_picture() {
+        // Two metres of land, then down to -3: 5 pixels along X, 9 along Z.
+        let height = |z: usize| if z < 2 { 1.0 } else { -3.0 * z as f32 / 8.0 };
+        let mut pixels = Vec::new();
+        for i in 0..5 * 9 {
+            let value = (height(i / 5) + 3.0) / 4.0 * 65535.0;
+            pixels.extend((value.round() as u16).to_be_bytes());
+        }
+        let mut file = Vec::new();
+        let mut encoder = png::Encoder::new(&mut file, 5, 9);
+        encoder.set_color(png::ColorType::Grayscale);
+        encoder.set_depth(png::BitDepth::Sixteen);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&pixels).unwrap();
+        writer.finish().unwrap();
+        let (min, max) = (Vec2::new(10.0, 20.0), Vec2::new(14.0, 28.0));
+        let shore = Shore::from_height_map(&file, (min, max), (-3.0, 1.0), -0.5).unwrap();
+        for z in 0..9 {
+            let depth = shore.depth_at(12.0, 20.0 + z as f32);
+            assert!((depth - (-0.5 - height(z))).abs() < 1e-3, "{z}: {depth}");
+        }
+        let wide = (min, Vec2::new(18.0, 28.0));
+        assert!(Shore::from_height_map(&file, wide, (-3.0, 1.0), 0.0).is_err());
+        assert!(Shore::from_height_map(&file[..40], (min, max), (0.0, 1.0), 0.0).is_err());
+        assert!(Shore::from_height_map(b"no", (min, max), (0.0, 1.0), 0.0).is_err());
+    }
+
+    #[test]
+    fn behind_a_dune_it_stays_dry() {
+        // Sea, a dune of 2 metres at 20 m, a town that is as low as the beach.
+        let ground = |x: f32, _: f32| {
+            let dune = 2.0 - (x - 20.0).abs();
+            dune.max(if x < 5.0 { -4.0 } else { 0.3 })
+        };
+        let shore = Shore::from_heights(Vec2::ZERO, 1.0, (60, 20), 0.0, ground).unwrap();
+        assert!((shore.depth_at(10.0, 9.0) + 0.3).abs() < 1e-5);
+        assert!((shore.depth_at(40.0, 9.0) + 1.5).abs() < 1e-5, "the dune");
+        assert_eq!(shore.depth_at(2.0, 9.0), 4.0);
     }
 
     #[test]

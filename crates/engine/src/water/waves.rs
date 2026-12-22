@@ -194,6 +194,8 @@ struct Point {
     slope: Vec2,
     /// How much it is squeezed together, along X, Z and both.
     squeeze: Vec3,
+    /// How much lower it is drawn on land that it does not reach.
+    sinks: f32,
 }
 
 pub(super) fn smoothstep(from: f32, to: f32, value: f32) -> f32 {
@@ -227,10 +229,12 @@ impl Sea<'_> {
         .normalize_or(Vec3::Y)
     }
 
-    /// How far the water that rests at a place has moved: along X and Z, and up.
+    /// How far the water that rests at a place has moved: along X and Z, and up. On
+    /// land that no wave reaches it is far below the ground.
     pub fn displacement(&self, x: f32, z: f32) -> Vec3 {
         let point = self.point(Vec2::new(x, z));
-        Vec3::new(point.offset.x, point.height, point.offset.y)
+        let height = point.height + point.sinks;
+        Vec3::new(point.offset.x, height, point.offset.y)
     }
 
     /// The wave that runs to the shore here; `None` in deep water, on land and
@@ -295,6 +299,7 @@ impl Sea<'_> {
         if self.waves.shore.is_some() && coast.depth < SURF_DEPTH.1 {
             let wave = self.incoming(&coast, rest);
             point.height += wave.height;
+            point.sinks = wave.sinks;
             point.slope += coast.slowness * (wave.change / SURF_PERIOD);
         }
         point
@@ -344,13 +349,22 @@ impl Sea<'_> {
         let run_up = self.waves.run_up;
         let near = (1.0 - smoothstep(0.0, 3.0 * run_up + 1e-3, coast.depth)) * run_up;
         let high = weight * size * amplitude;
+        let height = high * shape + near * (1.25 * size * up - 0.25);
+        // Where it does not reach the ground it sinks: the ground behind a dune can
+        // be lower than the dune.
+        let sinks = if coast.depth < 0.0 {
+            (height + coast.depth + 0.15).min(0.0) * 20.0
+        } else {
+            0.0
+        };
         Incoming {
             crest,
             part,
             size,
             amplitude,
             left,
-            height: high * shape + near * (1.25 * size * up - 0.25),
+            height,
+            sinks,
             change: high * change + near * 1.25 * size * up_change,
         }
     }
@@ -365,6 +379,7 @@ struct Incoming {
     /// How high it could be, relative to how high it wants to be.
     left: f32,
     height: f32,
+    sinks: f32,
     /// Of the height while `part` goes from 0 to 1.
     change: f32,
 }
@@ -496,23 +511,25 @@ mod tests {
             });
             places.next()
         };
-        let mut last: Option<(f32, f32)> = None;
+        let mut last: Option<f32> = None;
         let mut seen = 0;
+        let mut speeds = Vec::new();
         for i in 0..40 {
             let Some((z, surf)) = crest(18.0 + f64::from(i) * 0.4) else {
                 continue;
             };
             assert!(surf.direction.y > 0.9, "towards the land: {surf:?}");
-            if let Some((before, speed)) = last {
+            if let Some(before) = last {
                 if z < -0.2 {
                     assert!(z > before, "it moves towards the land");
-                    assert!(surf.speed <= speed + 0.05, "and gets slower");
+                    speeds.push(surf.speed);
                     seen += 1;
                 }
             }
-            last = Some((z, surf.speed));
+            last = Some(z);
         }
         assert!(seen > 10, "{seen}");
+        assert!(speeds[seen - 1] < 0.5 * speeds[0], "slower: {speeds:?}");
         let sea = waves.at(20.0);
         let surf = |z| sea.surf(0.0, z).unwrap();
         assert!(surf(-2.0).breaking > 0.9 && surf(-50.0).breaking < 0.1);

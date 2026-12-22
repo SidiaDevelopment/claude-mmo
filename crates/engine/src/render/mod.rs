@@ -112,6 +112,8 @@ pub(crate) struct Scene {
     pub particles: ParticleSystem,
     pub lights: LightSystem,
     pub water: Option<Water>,
+    /// Corners of triangles that hide the water behind them.
+    pub lids: Vec<[f32; 3]>,
 }
 
 /// What the final pass does to dark tones. Only a calculated sky has a night.

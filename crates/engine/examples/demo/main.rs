@@ -7,6 +7,7 @@
 //! Escape to quit.
 
 mod baked;
+mod beach;
 mod glow;
 mod grass;
 mod lit;
@@ -56,6 +57,7 @@ struct Demo {
     /// The most of any frame for the shadow maps, otherwise of the last one.
     lights: LocalLightStats,
     cloud_times: Vec<std::time::Duration>,
+    water_times: Vec<std::time::Duration>,
     light_times: Vec<std::time::Duration>,
     /// Alive, and in view.
     particles: (usize, usize),
@@ -79,6 +81,8 @@ impl Demo {
             Box::new(stress::Stress::new(ctx, &options)?)
         } else if options.baked {
             Box::new(baked::Baked::new(ctx, &options)?)
+        } else if options.beach {
+            Box::new(beach::Beach::new(ctx, &options)?)
         } else if options.grass {
             Box::new(grass::Field::new(ctx, &options)?)
         } else if options.street {
@@ -110,6 +114,7 @@ impl Demo {
             post_times: Vec::new(),
             lights: Default::default(),
             cloud_times: Vec::new(),
+            water_times: Vec::new(),
             light_times: Vec::new(),
             particles: (0, 0),
         })
@@ -135,6 +140,7 @@ impl App for Demo {
             self.gpu_times.push(times);
             self.post_times.push(ctx.post_times());
             self.cloud_times.push(ctx.cloud_time());
+            self.water_times.push(ctx.water_time());
             self.light_times.push(ctx.local_light_stats().shadow_time);
         }
         let maps = self.lights.shadow_maps;
@@ -281,6 +287,10 @@ fn main() -> ExitCode {
     if demo.options.cloudscape.is_some() && !demo.cloud_times.is_empty() {
         let first = (demo.cloud_times.len() / 4).min(60);
         print_times("of it clouds", &demo.cloud_times[first..], |t| *t);
+    }
+    if demo.options.beach && !demo.water_times.is_empty() {
+        let first = (demo.water_times.len() / 4).min(60);
+        print_times("of it water", &demo.water_times[first..], |t| *t);
     }
     if demo.lights.lights > 0 && !demo.light_times.is_empty() {
         let first = (demo.light_times.len() / 4).min(60);

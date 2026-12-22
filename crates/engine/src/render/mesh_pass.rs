@@ -1273,6 +1273,7 @@ mod tests {
             particles: Default::default(),
             lights: Default::default(),
             water: None,
+            lids: Vec::new(),
         };
         let targets = Targets::new(&device, (64, 64));
         let timer = GpuTimer::new(&device, &queue);
@@ -1340,6 +1341,7 @@ mod tests {
                 quality,
                 ..Water::default()
             });
+            scene.lids = vec![[0.0; 3]; 6];
             assert_eq!(record(&scene, false).scene, seen, "with water");
         }
 

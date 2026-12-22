@@ -438,3 +438,38 @@ fn broken_skeletons_are_errors_not_panics() {
         assert!(error.is_err(), "{what} was accepted");
     }
 }
+
+#[test]
+fn empty_nodes_say_where_things_belong() {
+    let dir = TempDir::new("marks");
+    std::fs::write(
+        dir.0.join("model.gltf"),
+        r#"{"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0, 3]}],
+            "nodes": [
+                {"name": "pier", "translation": [1, 2, 3], "children": [1, 2]},
+                {"name": "lantern", "translation": [0, 4, 0]},
+                {"translation": [9, 9, 9]},
+                {"name": "eye", "camera": 0}
+            ],
+            "cameras": [{"type": "perspective", "perspective": {"yfov": 1, "znear": 1}}]}"#,
+    )
+    .unwrap();
+    let mut marks = engine::load_gltf_marks(dir.0.join("model.gltf")).unwrap();
+    marks.sort_by(|a, b| a.name.cmp(&b.name));
+    let seen: Vec<_> = marks
+        .iter()
+        .map(|m| (&*m.name, m.position().to_array()))
+        .collect();
+    assert_eq!(
+        seen,
+        [("lantern", [1.0, 6.0, 3.0]), ("pier", [1.0, 2.0, 3.0])]
+    );
+
+    let models = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/models");
+    let marks = engine::load_gltf_marks(models.join("boat.gltf")).unwrap();
+    for name in ["float_fl", "float_fr", "float_bl", "float_br", "moor"] {
+        assert!(marks.iter().any(|m| m.name == name), "{name}");
+    }
+    assert!(!marks.iter().any(|m| m.name == "boat"), "it has a mesh");
+    assert!(engine::load_gltf_marks(models.join("missing.gltf")).is_err());
+}

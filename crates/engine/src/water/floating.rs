@@ -10,9 +10,13 @@ const GRAVITY: f32 = 9.81;
 const STEP: f64 = 1.0 / 120.0;
 /// After a longer gap it does not go on from where it was...
 const LONGEST: f64 = 1.0;
+/// It is drawn back to where it belongs, as by a second rope that is hardly tight:
+/// so strongly for each metre, and for each radian.
+const HOME: f32 = 0.2;
+const HOME_TURN: f32 = 0.3;
 /// ...but begins this long before, at rest. By then it has forgotten how it
 /// began, so that it is where it would have been anyway.
-const BEFORE: f64 = 8.0;
+const BEFORE: f64 = 12.0;
 /// Places along the hull and across it where the water carries it.
 const ALONG: usize = 5;
 const ACROSS: usize = 3;
@@ -33,6 +37,32 @@ pub struct Hull {
     pub damping: f32,
 }
 
+impl Hull {
+    /// From the middle of the box up to where the calm water is.
+    fn water_line(&self) -> f32 {
+        self.draft - 0.5 * self.height
+    }
+
+    /// That of a model whose origin is on its water line, with places on that line
+    /// where the water carries it: empty nodes of the model, see
+    /// [`load_gltf_marks`](crate::load_gltf_marks). The hull rocks as if these were
+    /// its outermost supports.
+    pub fn on_floats(floats: impl IntoIterator<Item = Vec3>, draft: f32, height: f32) -> Self {
+        let furthest = floats
+            .into_iter()
+            .fold(Vec3::ZERO, |most, float| most.max(float.abs()));
+        // The outermost places are not at the very ends, see `go_on`.
+        let whole = |most: f32, count: usize| 2.0 * most / (1.0 - 1.0 / count as f32);
+        Self {
+            width: whole(furthest.x, ACROSS),
+            length: whole(furthest.z, ALONG),
+            height,
+            draft,
+            damping: 1.0,
+        }
+    }
+}
+
 impl Default for Hull {
     /// A rowing boat.
     fn default() -> Self {
@@ -51,7 +81,7 @@ impl Default for Hull {
 pub struct Mooring {
     /// Where it is tied, in the world.
     pub post: Vec3,
-    /// Where it is fixed to the hull, in the model: (0, 0.6, 2) is the bow.
+    /// Where it is fixed to the hull, in the model: (0, 0.4, 2) is the bow.
     pub on_hull: Vec3,
     /// Its length in metres.
     pub rope: f32,
@@ -70,7 +100,7 @@ pub struct Mooring {
 ///
 /// It follows from the waves and the time alone: players with the same clock see
 /// it in nearly the same place, whenever they came and however fast their
-/// computers are. (One without a rope drifts, and only agrees roughly.)
+/// computers are. (In a storm they only agree roughly.)
 #[derive(Debug, Clone)]
 pub struct Floating {
     hull: Hull,
@@ -93,7 +123,7 @@ struct Body {
 }
 
 impl Floating {
-    /// Something that rests at a place on the map when the sea is calm, turned as
+    /// Something that stays around a place on the map when the sea is calm, turned as
     /// models are: `yaw` 0 faces +Z.
     pub fn new(hull: Hull, x: f32, z: f32, yaw: f32) -> Self {
         let number = |value: f32| if value.is_finite() { value } else { 0.0 };
@@ -139,7 +169,7 @@ impl Floating {
     }
 
     /// Where it is at this time: what to draw its model with, whose origin is in
-    /// the middle of its bottom. `time`: that of the [`Water`](super::Water), in
+    /// its middle, on the line where the water is when it is calm. `time`: that of the [`Water`](super::Water), in
     /// seconds.
     pub fn follow(&mut self, waves: &Waves, time: f64) -> Mat4 {
         let time = if time.is_finite() { time } else { 0.0 };
@@ -168,7 +198,7 @@ impl Floating {
         let place = self.last.place.lerp(self.body.place, part);
         let turn = self.last.turn.slerp(self.body.turn, part);
         Mat4::from_rotation_translation(turn, place)
-            * Mat4::from_translation(Vec3::Y * (-0.5 * self.hull.height))
+            * Mat4::from_translation(Vec3::Y * self.hull.water_line())
     }
 
     /// Lies still where it belongs.
@@ -231,8 +261,13 @@ impl Floating {
         let low = axes.y_axis * (-0.15 * hull.height);
         torque += low.cross(Vec3::NEG_Y * GRAVITY);
 
+        let away = self.home - body.place;
+        force += Vec3::new(away.x, 0.0, away.z).clamp_length_max(5.0) * HOME;
+        let ahead = Quat::from_rotation_y(self.yaw) * Vec3::Z;
+        let turned = axes.z_axis.cross(ahead).y;
+
         if let Some(mooring) = &self.mooring {
-            let arm = axes * (mooring.on_hull - Vec3::Y * (0.5 * hull.height));
+            let arm = axes * (mooring.on_hull + Vec3::Y * hull.water_line());
             let way = mooring.post - (body.place + arm);
             let length = way.length();
             let more = length - mooring.rope.max(0.0);
@@ -257,7 +292,7 @@ impl Floating {
         );
         let turning = axes * ((axes.transpose() * torque) / inertia);
         body.speed += force * dt;
-        body.spin += turning * dt;
+        body.spin += (turning + Vec3::Y * (turned * HOME_TURN)) * dt;
         body.spin *= 1.0 / (1.0 + 0.6 * hull.damping * dt);
         // Nothing that floats is this fast; only against nonsense.
         body.speed = body.speed.clamp_length_max(15.0);
@@ -303,9 +338,9 @@ mod tests {
         for i in 0..600 {
             at = boat.follow(&flat, f64::from(i) / 60.0);
         }
-        let bottom = at.transform_point3(Vec3::ZERO);
-        let expected = Vec3::new(0.0, 1.75, 0.0);
-        assert!((bottom - expected).length() < 0.01, "{bottom}");
+        let line = at.transform_point3(Vec3::ZERO);
+        let expected = Vec3::new(0.0, 2.0, 0.0);
+        assert!((line - expected).length() < 0.01, "{line}");
         assert!(up(at).y > 0.9999);
         // Pushed under and turned over, it comes back.
         boat.body.place.y -= 0.5;
@@ -313,7 +348,7 @@ mod tests {
         for i in 600..1800 {
             at = boat.follow(&flat, f64::from(i) / 60.0);
         }
-        assert!((at.transform_point3(Vec3::ZERO).y - 1.75).abs() < 0.02);
+        assert!((at.transform_point3(Vec3::ZERO).y - 2.0).abs() < 0.02);
         assert!(up(at).y > 0.999, "{}", up(at));
     }
 
@@ -326,7 +361,7 @@ mod tests {
         for i in 0..3600 {
             let time = f64::from(i) / 60.0;
             let at = boat.follow(&waves, time).transform_point3(Vec3::ZERO);
-            let wanted = waves.height_at(at.x, at.z, time) - 0.25;
+            let wanted = waves.height_at(at.x, at.z, time);
             furthest = furthest.max((at.y - wanted).abs());
             (low, high) = (low.min(at.y), high.max(at.y));
         }
@@ -339,7 +374,7 @@ mod tests {
         let waves = waves(1.0, 1.0);
         let mooring = Mooring {
             post: Vec3::new(0.0, 3.0, 5.0),
-            on_hull: Vec3::new(0.0, 0.6, 2.0),
+            on_hull: Vec3::new(0.0, 0.35, 2.0),
             rope: 3.0,
         };
         let run = |rate: f64| {
@@ -356,10 +391,33 @@ mod tests {
         let [slow, usual, fast] = [5.0, 60.0, 500.0].map(run);
         assert!(slow.abs_diff_eq(usual, 1e-4), "{slow} {usual}");
         assert!(fast.abs_diff_eq(usual, 1e-4), "{fast} {usual}");
-        // Who comes later sees it close to there as well.
-        let late = boat().moored(mooring).follow(&waves, 20.0);
-        let [a, b] = [late, usual].map(|t| t.transform_point3(Vec3::ZERO));
-        assert!(a.distance(b) < 0.6, "{a} {b}");
+    }
+
+    #[test]
+    fn who_comes_later_sees_it_in_the_same_place() {
+        let mooring = Mooring {
+            post: Vec3::new(0.0, 3.0, 5.0),
+            on_hull: Vec3::new(0.0, 0.35, 2.0),
+            rope: 3.0,
+        };
+        let waves = waves(0.3, 1.0);
+        let mut boat = boat().moored(mooring);
+        for i in 0..=1800 {
+            boat.follow(&waves, f64::from(i) / 60.0);
+        }
+        let early = boat.follow(&waves, 30.0);
+        let mut late = Floating::new(Hull::default(), 0.0, 0.0, 0.3).moored(mooring);
+        let late = late.follow(&waves, 30.0);
+        let [a, b] = [late, early].map(|t| t.transform_point3(Vec3::ZERO));
+        assert!(a.distance(b) < 0.3, "{a} {b}");
+    }
+
+    #[test]
+    fn a_hull_from_the_marks_of_a_model() {
+        let floats = [(0.36, 1.54), (-0.36, 1.54), (0.4, -1.55), (-0.4, -1.55)];
+        let floats = floats.map(|(x, z)| Vec3::new(x, 0.0, z));
+        let hull = Hull::on_floats(floats, 0.2, 0.6);
+        assert!((hull.width - 1.2).abs() < 1e-4 && (hull.length - 3.875).abs() < 1e-3);
     }
 
     #[test]
@@ -367,7 +425,7 @@ mod tests {
         let waves = waves(0.4, 1.0);
         let mooring = Mooring {
             post: Vec3::new(1.0, 2.6, 3.5),
-            on_hull: Vec3::new(0.0, 0.6, 2.0),
+            on_hull: Vec3::new(0.0, 0.35, 2.0),
             rope: 1.5,
         };
         let mut boat = Floating::new(Hull::default(), 0.0, 0.0, 0.0).moored(mooring);

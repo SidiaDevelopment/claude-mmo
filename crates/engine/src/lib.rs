@@ -202,7 +202,7 @@ pub use cloudscape::{CloudQuality, Cloudscape};
 pub use color::Color;
 pub use context::Context;
 pub use error::{EngineError, ModelError, ScreenshotError, SoundError};
-pub use gltf_load::{load_animated_gltf, load_gltf};
+pub use gltf_load::{load_animated_gltf, load_gltf, load_gltf_marks, Mark};
 pub use grass::{
     GrassLight, GrassPlant, GrassStyle, GrassView, GroundLightmap, Wind, GRASS_PUSHERS,
 };
@@ -226,4 +226,6 @@ pub use shadow_quality::ShadowQuality;
 pub use sky::{Clouds, Sky, SkyFog};
 pub use sway::{Sway, SwayParts};
 pub use time::FixedTimestep;
-pub use water::{Floating, Hull, Mooring, Sea, Shore, Surf, Water, WaterLook, WaterQuality, Waves};
+pub use water::{
+    boat_rim, Floating, Hull, Mooring, Sea, Shore, Surf, Water, WaterLook, WaterQuality, Waves,
+};

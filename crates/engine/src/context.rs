@@ -88,6 +88,7 @@ impl Context {
                 particles: ParticleSystem::default(),
                 lights: LightSystem::default(),
                 water: None,
+                lids: Vec::new(),
             },
             egui,
             frame_input: Input::default(),
@@ -643,6 +644,14 @@ impl Context {
 
     pub fn water(&self) -> Option<&Water> {
         self.scene.water.as_ref()
+    }
+
+    /// Keeps the water out of a boat in this frame. `rim`: the points around its
+    /// opening in order, in the model; [`boat_rim`](crate::boat_rim) finds them.
+    /// Give it the transform that the boat is drawn with.
+    pub fn keep_dry(&mut self, rim: &[crate::Vec3], transform: Mat4) {
+        let corners = crate::water::lid(rim).map(|v| transform.transform_point3(v).to_array());
+        self.scene.lids.extend(corners);
     }
 
     /// The waves of the [`set_water`](Self::set_water) with the wind of the scene:

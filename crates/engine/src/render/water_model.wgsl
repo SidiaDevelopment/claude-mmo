@@ -167,8 +167,14 @@ fn incoming_wave(coast: Coast, rest: vec2<f32>) -> Incoming {
     }
     let near = (1.0 - smoothstep(0.0, 3.0 * water.place.z + 1e-3, coast.depth)) * water.place.z;
     let high = weight * size * amplitude;
+    var height = high * shape + near * (1.25 * size * run_up_at(part) - 0.25);
+    // Where it does not reach the ground it sinks: the ground behind a dune can be
+    // lower than the dune.
+    if coast.depth < 0.0 {
+        height += min(height + coast.depth + 0.15, 0.0) * 20.0;
+    }
     return Incoming(
-        high * shape + near * (1.25 * size * run_up_at(part) - 0.25),
+        height,
         coast.slowness * ((high * change + near * 1.25 * size * up_change) / SURF_PERIOD),
         part,
         rise,
@@ -180,11 +186,11 @@ fn incoming_wave(coast: Coast, rest: vec2<f32>) -> Incoming {
 // How wet a place is: 1 while water is over it, and then for some seconds less and
 // less. The second number is 1 only right after that, while it still shines.
 fn wetness_at(world: vec3<f32>) -> vec2<f32> {
-    let above = world.y - water.place.x;
-    // Waves beat against what stands in the water.
     let coast = coast_at(world.xz);
-    let splashed = (1.0 - smoothstep(0.35, 0.6, above / max(water.place.w, 0.1)))
-        * smoothstep(0.2, 0.6, coast.depth);
+    // What stands in deeper water has a tide line in its own colours.
+    let beach = 1.0 - smoothstep(0.3, 0.8, coast.depth);
+    // Behind a dune the ground is dry, however low it is.
+    let above = max(world.y - water.place.x, -coast.depth - 0.04);
     let phase = water.clock.x + coast.arrival / SURF_PERIOD;
     let whole = floor(phase);
     let part = phase - whole;
@@ -208,7 +214,7 @@ fn wetness_at(world: vec3<f32>) -> vec2<f32> {
         wet = max(wet, reached * saturate(1.0 - age));
     }
     let fresh = smoothstep(0.55, 1.0, wet);
-    return vec2<f32>(max(sqrt(wet), splashed), fresh);
+    return vec2<f32>(sqrt(wet), fresh) * beach;
 }
 
 // Sand that a wave has left is darker, and shines as long as there is water on it.
@@ -218,7 +224,7 @@ fn with_wetness(color: vec3<f32>, world: vec3<f32>, smooth_normal: vec3<f32>) ->
         return color;
     }
     let above = world.y - water.place.x;
-    if above > max(water.place.z, water.place.w) + 0.05 {
+    if above > water.place.z + 0.05 {
         return color;
     }
     let wet = wetness_at(world);
@@ -226,7 +232,7 @@ fn with_wetness(color: vec3<f32>, world: vec3<f32>, smooth_normal: vec3<f32>) ->
         return color;
     }
     let grey = sky_brightness(color);
-    let dark = (color + (color - grey) * 0.15) * 0.5;
+    let dark = (color + (color - grey) * 0.15) * 0.55;
     var seen = mix(color, dark, wet.x);
     // Not under water.
     let dry = smoothstep(-0.25, -0.1, above / water.place.z);

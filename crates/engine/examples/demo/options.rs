@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use engine::{
     AmbientOcclusion, Bloom, CloudQuality, Cloudscape, Effects, LocalLighting, Night, NightLook,
-    ShadowQuality, Sky, SurfaceDetail, Vec3,
+    ShadowQuality, Sky, SurfaceDetail, Vec3, WaterQuality,
 };
 
 pub const USAGE: &str = "options:
@@ -111,6 +111,13 @@ pub const USAGE: &str = "options:
   --light-updates <n>  how many of their shadow maps are drawn in a frame
                        (default 8)
   --light-texels <n>   along the side of each (default 512)
+  --beach              instead of the scene: the sea, a pier and boats; uses --sun,
+                       --look-at, --time (of the waves too), and --lamps for
+                       light on the pier
+  --sea-state <n>      with --beach: from 0 (calm, the default) to 1 (storm)
+  --water <quality>    with --beach: off, low, medium (default), high
+  --figure <x>,<z>     with --beach: where somebody stands (default 9,12), and
+  --figure-at <y>,<deg>   how high and turned to where (default 0,0)
   --stress             instead of the scene: 5000 static and 300 animated
                        instances; prints frame times and exits
   --scale <n>          with --stress: that many times the instances";
@@ -186,6 +193,11 @@ pub struct Options {
     pub lights: Option<u32>,
     pub flash: Option<f32>,
     pub local: LocalLighting,
+    pub beach: bool,
+    pub sea_state: f32,
+    pub water: WaterQuality,
+    /// X, height, angle and Z.
+    pub figure: (f32, f32, f32, f32),
     pub stress: bool,
     pub scale: u32,
 }
@@ -260,6 +272,10 @@ impl Options {
             lights: None,
             flash: None,
             local: LocalLighting::default(),
+            beach: false,
+            sea_state: 0.0,
+            water: WaterQuality::Medium,
+            figure: (9.0, 0.0, 0.0, 12.0),
             stress: false,
             scale: 1,
         };
@@ -384,6 +400,23 @@ impl Options {
                 "--light-shadows" => options.local.shadows = number(&arg, &value()?)?,
                 "--light-updates" => options.local.shadow_updates = number(&arg, &value()?)?,
                 "--light-texels" => options.local.shadow_resolution = number(&arg, &value()?)?,
+                "--beach" => options.beach = true,
+                "--sea-state" => options.sea_state = number(&arg, &value()?)?,
+                "--water" => {
+                    options.water = match &*value()? {
+                        "off" => WaterQuality::Off,
+                        "low" => WaterQuality::Low,
+                        "medium" => WaterQuality::Medium,
+                        "high" => WaterQuality::High,
+                        other => return Err(format!("unknown water quality {other}")),
+                    };
+                }
+                "--figure" => {
+                    (options.figure.0, options.figure.3) = pair(&arg, &value()?, ',')?;
+                }
+                "--figure-at" => {
+                    (options.figure.1, options.figure.2) = pair(&arg, &value()?, ',')?;
+                }
                 "--stress" => options.stress = true,
                 _ => return Err(format!("unknown option {arg}")),
             }
