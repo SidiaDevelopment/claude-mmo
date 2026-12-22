@@ -15,6 +15,7 @@ cargo run -p client --bin mmo-client
 | `--ca FILE` | `certs/ca.pem`, looked for in the working directory, next to the program and up to three folders above it |
 | `--gateway HOST:PORT` | the address the login server names; set it to go through `bots netsim` |
 | `--data DIR`, `--assets DIR` | `data`, `assets`, found like the CA file |
+| `--account FILE` | log in at once with a saved login, see below |
 | `--size WxH` | `1280x720` |
 | `--position X,Y`, `--title TEXT` | chosen by Windows, `MMO` |
 | `--showcase` | play offline, without any backend |
@@ -23,6 +24,28 @@ cargo run -p client --bin mmo-client
 | `--var NAME=VALUE` | set a script variable; can be repeated |
 
 `RUST_LOG=warn,mmo_client=debug` prints more about what happens.
+
+### Saved login
+
+```
+mmo-client --account accounts/sidia.json
+```
+
+The file is a JSON object; `character` may be left out. `accounts/example.json`
+is a template.
+
+```json
+{ "user": "example-user", "password": "not-a-real-password", "character": "Example" }
+```
+
+**Real account files must not be committed**: they hold a readable password.
+
+The client logs in at once and, if the character exists, enters the world with
+it; otherwise it stops at the character selection. It never creates an account.
+If the login fails, the fields stay filled in, to correct them. After a logout
+it does not log in again by itself. A mistake in the file is explained on the
+login screen. A relative path starts at the working directory. With `--script`
+the file is used only if the script has no `login` or `try_login`.
 
 ## Controls
 
@@ -93,6 +116,7 @@ window and saves 37 pictures to `client/screenshots/showcase/`.
 | `main.rs` | options, start, exit code |
 | `client.rs` | screens; connects network, game, view and UI; `Client::perform` carries out every action |
 | `net.rs` | login and connection steps, polled; the real network or the showcase |
+| `account.rs` | the saved login of `--account` |
 | `controls.rs` | keyboard and mouse, real or injected by a script |
 | `text.rs` | all error texts |
 | `sound.rs` | which file belongs to which event, volumes of music and effects, ambience per map |

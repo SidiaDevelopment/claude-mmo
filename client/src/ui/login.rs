@@ -129,6 +129,13 @@ impl LoginScreen {
         Some(mistake)
     }
 
+    /// Fills in a saved login.
+    pub fn fill(&mut self, username: &str, password: &str) {
+        self.registering = false;
+        self.username = username.to_owned();
+        self.password = password.to_owned();
+    }
+
     /// The player has logged out and may want to use another account.
     pub fn logged_out(&mut self) {
         self.message = None;

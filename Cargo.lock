@@ -744,6 +744,7 @@ dependencies = [
  "netclient",
  "protocol",
  "rules",
+ "serde_json",
  "tracing",
  "tracing-subscriber",
  "uuid",

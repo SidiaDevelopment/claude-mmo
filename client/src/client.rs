@@ -12,13 +12,14 @@ use gamedata::GameData;
 use netclient::Event;
 use protocol::{ChatChannel, ClientMsg, EnteredWorld, EntityId, LeaveReason, ServerMsg};
 
+use crate::account::SavedAccount;
 use crate::controls::{Controls, Injected, IN_MENU, WHILE_LEAVING};
 use crate::game::cues::{Cue, Sound};
 use crate::game::entities::Kind;
 use crate::game::inventory::Potion;
 use crate::game::log::Tone;
 use crate::game::{Destination, World};
-use crate::net::{NetEvent, Network};
+use crate::net::{Mode, NetEvent, Network};
 use crate::social::{Channel, Social};
 use crate::sound::Sounds;
 use crate::text;
@@ -68,6 +69,8 @@ pub struct Client {
     typing: bool,
     /// The player has quit: this frame is the last one.
     pub quitting: bool,
+    /// Character of a saved login, to enter with when the list first arrives.
+    enter_as: Option<String>,
     backdrop: Backdrop,
     assets: PathBuf,
 }
@@ -94,8 +97,27 @@ impl Client {
             autopilot: None,
             typing: false,
             quitting: false,
+            enter_as: None,
             assets,
         })
+    }
+
+    /// Logs in with a saved login. This happens only once: after that the player
+    /// is asked, also after a logout.
+    pub fn use_account(&mut self, account: Result<SavedAccount, String>) {
+        let account = match account {
+            Ok(account) => account,
+            Err(why) => {
+                tracing::error!("{why}");
+                self.login.message = Some(why);
+                return;
+            }
+        };
+        // Stays filled in if the login fails.
+        self.login.fill(&account.user, &account.password);
+        self.enter_as = account.character;
+        self.network
+            .start(&account.user, &account.password, Mode::LogIn);
     }
 
     pub fn in_game(&self) -> Option<&InGame> {
@@ -220,6 +242,7 @@ impl Client {
                 self.network.start(&username, &password, mode);
             }
             Action::Disconnect => {
+                self.enter_as = None;
                 self.network.disconnect();
                 self.screen = Screen::Login;
             }
@@ -328,7 +351,13 @@ impl Client {
     fn on_message(&mut self, ctx: &mut Context, msg: ServerMsg) {
         let now = ctx.elapsed();
         match msg {
-            ServerMsg::Characters { list } => self.characters.set_list(list),
+            ServerMsg::Characters { list } => {
+                self.characters.set_list(list);
+                let name = self.enter_as.take();
+                if let Some(id) = name.and_then(|name| self.characters.select(&name)) {
+                    self.perform(Action::EnterWorld(id), now);
+                }
+            }
             ServerMsg::CharacterCreated { character } => self.characters.created(character),
             ServerMsg::WorldRequestFailed { error } => {
                 self.characters.failed(&error);

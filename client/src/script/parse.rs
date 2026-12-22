@@ -169,6 +169,13 @@ pub struct Script {
     pub overall_timeout: Duration,
 }
 
+impl Script {
+    pub fn logs_in(&self) -> bool {
+        let login = |s: &ScriptStep| matches!(s.step, Step::Login { .. } | Step::TryLogin { .. });
+        self.steps.iter().any(login)
+    }
+}
+
 /// `variables` given on the command line win over `set` lines.
 pub fn parse(text: &str, variables: &HashMap<String, String>) -> Result<Script> {
     let mut variables = variables.clone();
@@ -773,6 +780,13 @@ mod tests {
         assert_eq!(s[5], Step::End { start: 0 });
         assert!(error("repeat_until dead\nwait 1").contains("without `end`"));
         assert!(error("end").contains("without `repeat_until`"));
+    }
+
+    #[test]
+    fn it_is_known_whether_a_script_logs_in() {
+        let logs_in = |text| parse(text, &HashMap::new()).unwrap().logs_in();
+        assert!(logs_in("wait 1\nlogin a b") && logs_in("try_login a b"));
+        assert!(!logs_in("wait_until in_world"));
     }
 
     #[test]

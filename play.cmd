@@ -1,6 +1,6 @@
 @echo off
-rem Starts one game client. Builds it first if it does not exist yet.
+rem Starts one game client. Rebuilds it first if the source changed (a second or two when nothing changed).
 cd /d "%~dp0"
-if not exist target\release\mmo-client.exe cargo build --release -p client --bin mmo-client
+cargo build --release -q -p client --bin mmo-client
 if errorlevel 1 exit /b 1
 target\release\mmo-client.exe %*

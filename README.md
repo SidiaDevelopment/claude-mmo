@@ -54,6 +54,17 @@ scripts\mmo.ps1 play
 or, from `cmd` or by double click, `play.cmd`. The program itself is
 `target\release\mmo-client.exe` (run it from this folder).
 
+To skip typing the login, save it in a file and pass it:
+
+```powershell
+mmo play --account accounts\sidia.json
+```
+
+The file is JSON: `{"user": "...", "password": "...", "character": "..."}`
+(`character` is optional and enters the world directly). Copy
+`accounts\example.json`. Everything else in `accounts\` is ignored by git,
+because these files hold a password; keep them to test accounts.
+
 Start it twice for two players. On the first screen type a user name and a
 password (at least 8 characters) and press Register, then create a character.
 

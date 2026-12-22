@@ -1,6 +1,7 @@
 //! The game client. `mmo-client --help` lists the options; `README.md`
 //! describes controls and scripts.
 
+mod account;
 mod client;
 mod controls;
 mod game;
@@ -24,6 +25,7 @@ use engine::{App, AppConfig, Context, ScreenshotError};
 use gamedata::GameData;
 use netclient::TrustedCa;
 
+use account::SavedAccount;
 use client::Client;
 use net::{Network, Servers};
 use script::{Runner, Script};
@@ -49,6 +51,10 @@ struct Options {
     /// Models directory [default: `assets`, found like the data directory]
     #[arg(long)]
     assets: Option<PathBuf>,
+    /// Log in at once with the user and password in this JSON file. If a script
+    /// logs in itself, the file is not used.
+    #[arg(long, value_name = "FILE")]
+    account: Option<PathBuf>,
     /// Window size in pixels.
     #[arg(long, value_name = "WIDTHxHEIGHT", default_value = "1280x720", value_parser = parse_size)]
     size: (u32, u32),
@@ -172,6 +178,9 @@ fn load_script(options: &Options) -> anyhow::Result<Option<Script>> {
 fn run(options: Options) -> anyhow::Result<()> {
     let script = load_script(&options)?;
     let visible = options.window_visible();
+    let script_logs_in = script.as_ref().is_some_and(Script::logs_in);
+    let account = options.account.filter(|_| !script_logs_in);
+    let account = account.map(|path| SavedAccount::load(&path));
     let data = options.data.or_else(GameData::locate_dir);
     let data = data.context("cannot find the data directory; use --data")?;
     let data = Arc::new(GameData::load(data)?);
@@ -208,6 +217,9 @@ fn run(options: Options) -> anyhow::Result<()> {
         let mut client = Client::new(ctx, data, assets, network)?;
         // Nobody listens to a script.
         client.sounds.muted = script.is_some();
+        if let Some(account) = account {
+            client.use_account(account);
+        }
         Ok(Game {
             client,
             runner: script.map(Runner::new),

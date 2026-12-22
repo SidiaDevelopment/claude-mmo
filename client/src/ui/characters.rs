@@ -35,6 +35,17 @@ impl CharacterScreen {
         self.list = list;
     }
 
+    /// Selects a character by name, as far as it exists.
+    pub fn select(&mut self, name: &str) -> Option<Uuid> {
+        let found = self.list.iter().find(|c| c.name.eq_ignore_ascii_case(name));
+        let id = found.map(|c| c.id);
+        self.selected = id.or(self.selected);
+        self.message = id
+            .is_none()
+            .then(|| format!("There is no character named {name} in this account."));
+        id
+    }
+
     pub fn created(&mut self, character: CharacterSummary) {
         self.waiting = None;
         self.message = None;
@@ -141,6 +152,17 @@ mod tests {
             name: format!("Hero{n}"),
             map: "meadow".into(),
         }
+    }
+
+    #[test]
+    fn a_saved_character_is_found_or_missed() {
+        let mut screen = CharacterScreen::default();
+        screen.set_list(vec![character(1), character(2)]);
+        let second = Some(Uuid::from_u128(2));
+        assert_eq!(screen.select("hero2"), second);
+        assert!(screen.selected == second && screen.message.is_none());
+        assert_eq!(screen.select("Nobody"), None);
+        assert!(screen.selected == second && screen.message.unwrap().contains("Nobody"));
     }
 
     #[test]
