@@ -10,7 +10,7 @@ use protocol::EntityId;
 
 use super::actors::Models;
 use super::raycast;
-use crate::game::effects::{DamageNumber, HitKind, NUMBER_SECONDS};
+use crate::game::effects::{FloatingText, HitKind, NUMBER_SECONDS};
 use crate::game::entities::{Entity, Kind};
 use crate::game::World;
 use crate::ui::theme;
@@ -114,7 +114,8 @@ impl Nameplates {
             let selected = world.target() == Some(*id);
             let feet = world.drawn(entity, now).0;
             let near = feet.distance(own_position) < MONSTER_RANGE;
-            if !(near || selected || entity.is_player()) {
+            let known_from_afar = entity.is_player() || entity.is_portal() || entity.is_shop();
+            if !(near || selected || known_from_afar) {
                 return None;
             }
             let height = if entity.dead {
@@ -172,7 +173,7 @@ impl Nameplates {
             };
             let age = ((now - number.start) / NUMBER_SECONDS) as f32;
             let (color, size) = number_style(number);
-            let text = number.amount.to_string();
+            let text = number.text.clone();
             let font = FontId::proportional(size);
             let extent = painter.layout_no_wrap(text.clone(), font, color).size();
             let at = start - egui::vec2(0.0, RISE * age);
@@ -198,11 +199,13 @@ impl Nameplates {
     }
 }
 
-fn number_style(number: &DamageNumber) -> (Color32, f32) {
+fn number_style(number: &FloatingText) -> (Color32, f32) {
     match number.kind {
         HitKind::Dealt => (Color32::from_rgb(255, 240, 130), 24.0),
         HitKind::DealtSkill => (Color32::from_rgb(255, 170, 40), 34.0),
         HitKind::Taken => (Color32::from_rgb(255, 80, 70), 26.0),
+        HitKind::Healed => (Color32::from_rgb(130, 255, 130), 26.0),
+        HitKind::Reward => (Color32::from_rgb(214, 170, 255), 19.0),
         HitKind::Other => (Color32::from_gray(200), 17.0),
     }
 }
@@ -264,28 +267,35 @@ fn project(ctx: &Context, world: Vec3) -> Option<Pos2> {
     Some(egui::pos2(p.x, p.y))
 }
 
-fn plate_text(entity: &Entity, selected: bool) -> (String, Color32, f32) {
-    let color = match &entity.kind {
+pub fn name_color(kind: &Kind) -> Color32 {
+    match kind {
         Kind::Player { .. } => theme::PLAYER_NAME,
+        Kind::Monster { elite: true, .. } => theme::PROBLEM,
         Kind::Monster { .. } => theme::MONSTER_NAME,
+        Kind::Npc { .. } => theme::NPC_NAME,
+        Kind::Portal { .. } => theme::PORTAL_NAME,
         Kind::Loot { yours: true, .. } => theme::GOLD,
         Kind::Loot { yours: false, .. } => Color32::from_gray(150),
-    };
+    }
+}
+
+fn plate_text(entity: &Entity, selected: bool) -> (String, Color32, f32) {
     let size = match (&entity.kind, selected) {
         (Kind::Loot { .. }, _) => 13.0,
-        (_, true) => 16.0,
+        (Kind::Portal { .. }, _) | (_, true) => 16.0,
         (_, false) => 14.0,
     };
-    let name = if entity.dead {
-        format!("{} (dead)", entity.name)
-    } else {
-        entity.name.clone()
+    let name = match &entity.kind {
+        _ if entity.dead => format!("{} (dead)", entity.name),
+        Kind::Player { level, .. } => format!("{}  {level}", entity.name),
+        Kind::Monster { elite: true, .. } => format!("{} (elite)", entity.name),
+        _ => entity.name.clone(),
     };
-    (name, color, size)
+    (name, name_color(&entity.kind), size)
 }
 
 fn has_bar(entity: &Entity) -> bool {
-    !entity.dead && !matches!(entity.kind, Kind::Loot { .. })
+    !entity.dead && entity.max_hp > 0
 }
 
 /// What a plate covers if its bottom centre is at `at`.
@@ -315,7 +325,8 @@ fn draw_plate(painter: &Painter, at: Pos2, entity: &Entity, selected: bool) {
     label(painter, above, &name, color, size);
     let bar = Rect::from_center_size(at - egui::vec2(0.0, BAR.y * 0.5), BAR);
     let fill = theme::health_color(entity);
-    health_bar(painter, bar, entity.hp, entity.max_hp, fill);
+    let part = entity.hp as f32 / entity.max_hp.max(1) as f32;
+    self::bar(painter, bar, part, fill);
     if selected {
         let stroke = Stroke::new(1.0, Color32::WHITE);
         painter.rect_stroke(bar.expand(1.5), 3.0, stroke, egui::StrokeKind::Outside);
@@ -338,10 +349,11 @@ fn label(painter: &Painter, at: Pos2, text: &str, color: Color32, size: f32) {
     painter.text(at, Align2::CENTER_BOTTOM, text, font, color);
 }
 
-pub fn health_bar(painter: &Painter, rect: Rect, hp: u32, max_hp: u32, color: Color32) {
+/// `part` is how much of it is filled, 0..1.
+pub fn bar(painter: &Painter, rect: Rect, part: f32, color: Color32) {
     let round = CornerRadius::same(2);
     painter.rect_filled(rect.expand(1.0), round, Color32::from_black_alpha(190));
-    let part = (hp as f32 / max_hp.max(1) as f32).clamp(0.0, 1.0);
+    let part = part.clamp(0.0, 1.0);
     let filled = Rect::from_min_size(rect.min, egui::vec2(rect.width() * part, rect.height()));
     painter.rect_filled(filled, round, color);
 }

@@ -1,0 +1,212 @@
+# Every window and state of the client with a pretend server, no backend:
+#   mmo-client --showcase --script client/scripts/showcase.mmo
+# `cue` lines direct the other characters (src/showcase/).
+set out client/screenshots/showcase
+overall_timeout 420
+
+login showcase showcase1
+screenshot ${out}/01-characters.png
+character Mira
+enter
+expect map town
+wait 0.8
+screenshot ${out}/02-town-arrival.png
+
+# --- Town: merchant, portal, chat
+panel none
+cue small_talk
+wait_until chat Tobias
+walk_to_npc merchant 2.6
+target npc
+wait 0.5
+camera 330 18 9
+wait 0.5
+screenshot ${out}/03-merchant.png
+shop open
+expect shop_open
+wait 0.4
+screenshot ${out}/04-shop-buy.png
+buy health_potion 5
+expect gold_below 184
+shop sell
+wait 0.3
+screenshot ${out}/05-shop-sell.png
+sell wolf_pelt 12
+wait_until log received
+expect not item wolf_pelt
+buy leather_cap
+expect not refused gold
+shop close
+panel inventory
+wait 0.3
+screenshot ${out}/06-inventory.png
+click npc
+wait_until shop_open
+shop close
+
+# --- Friends, party, guild, all channels
+walk_to_player Brenna 2.5
+target player Brenna
+panel social
+social friends
+wait 0.4
+screenshot ${out}/07-friends.png
+friend add Isolde
+ignore add Spammer
+cue friend_online
+wait_until friend_online Wendelin
+cue party_invite
+wait_until party_invite
+cue guild_invite
+wait_until guild_invite
+wait 0.3
+screenshot ${out}/08-invitations.png
+guild decline
+party accept
+expect party Brenna
+social party
+wait 0.3
+screenshot ${out}/09-party.png
+social guild
+wait 0.3
+screenshot ${out}/10-no-guild.png
+guild create Silver Foxes
+expect guild Silver Foxes
+cue group_talk
+wait_until chat mana potions
+say global Hello from Stonebridge!
+say map Anyone up for the meadow?
+say party I am coming with you.
+say guild Glad to be here.
+whisper Brenna will do
+wait 0.4
+screenshot ${out}/11-guild-and-chat.png
+cue too_fast
+wait_until refused too fast
+panel none
+wait 0.3
+screenshot ${out}/12-chat-refused.png
+
+# --- Trade: each state
+cue partner_invites
+wait_until trade invited
+wait 0.3
+screenshot ${out}/13-trade-invitation.png
+trade accept
+expect trade open
+wait 0.3
+screenshot ${out}/14-trade-empty.png
+trade offer iron_helm
+trade offer boar_tusk
+trade gold 15
+cue partner_offers
+wait_until their_item chain_mail
+wait 0.3
+screenshot ${out}/15-trade-look-first.png
+trade confirm
+expect trade i_confirmed
+wait 0.3
+screenshot ${out}/16-trade-i-confirmed.png
+cue partner_takes_back
+wait_until trade cleared
+expect not trade i_confirmed
+wait 0.3
+screenshot ${out}/17-trade-cleared.png
+cue partner_offers
+wait_until their_item chain_mail
+cue partner_confirms
+wait_until trade they_confirmed
+wait 1.8
+screenshot ${out}/18-trade-they-confirmed.png
+trade confirm
+wait_until trade completed
+expect item chain_mail
+wait 0.3
+screenshot ${out}/19-trade-completed.png
+trade close
+trade invite Brenna
+wait_until trade open
+trade offer mana_potion
+cue partner_cancels
+wait_until trade cancelled
+wait 0.3
+screenshot ${out}/20-trade-cancelled.png
+trade close
+equip chain_mail
+
+# --- Help and sound
+panel help
+wait 0.3
+screenshot ${out}/21-help.png
+panel sound
+wait 0.3
+screenshot ${out}/22-sound.png
+panel none
+
+# --- Through the portal
+walk_to 0 -26
+target clear
+camera 180 14 9
+wait 0.6
+screenshot ${out}/23-portal.png
+enter_portal
+expect map meadow
+wait 0.6
+screenshot ${out}/24-meadow-arrival.png
+
+# --- The monsters
+# Not to the north: there is the portal back.
+walk_to 14 8
+camera 0 16 8
+hold w 0.3
+wait 0.5
+cue line_up
+wait 1
+screenshot ${out}/25-monsters.png
+target nearest bandit
+walk_to_monster bandit 2.0
+camera 60 14 6
+attack
+wait 0.45
+screenshot ${out}/26-attack-1.png
+wait 0.15
+screenshot ${out}/27-attack-2.png
+wait_until skill_ready 3
+skill 3
+skill 2
+wait 0.15
+screenshot ${out}/28-whirlwind.png
+skill 1
+cue low_mana
+cue low_health
+wait 0.2
+screenshot ${out}/29-cooldowns-low-mana.png
+stop_attack
+use health_potion
+wait 0.2
+screenshot ${out}/30-potion.png
+cue calm
+cue almost_level
+wait_until skill_ready 1
+target nearest wolf
+walk_to_monster wolf 2.0
+attack
+wait_until level 5
+wait 0.5
+screenshot ${out}/31-level-up.png
+wait 0.5
+pickup_all
+target nearest alpha_wolf
+walk_to_monster alpha_wolf 2.6
+camera 20 12 7
+wait 0.4
+screenshot ${out}/32-elite.png
+cue low_health
+cue wake
+wait_until dead
+wait 1.5
+screenshot ${out}/33-death.png
+respawn
+wait 0.5
+screenshot ${out}/34-respawned.png
+leave

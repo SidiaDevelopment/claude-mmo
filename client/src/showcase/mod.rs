@@ -1,0 +1,448 @@
+//! A pretend server inside the client, for `--showcase`: no network, no
+//! backend. It answers like the real one, with the same messages, so that
+//! every window can be seen and tried with realistic content. A script
+//! directs the other characters with `cue` steps.
+//!
+//! It is for looking at the client only. Nothing here decides how the game
+//! works, and nothing is saved.
+
+mod bag;
+mod deal;
+mod fight;
+mod talk;
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
+
+use collision::CollisionWorld;
+use gamedata::{GameData, MapDef};
+use netclient::Event;
+use protocol::{
+    CharacterSummary, ClientMsg, EnteredWorld, EntityId, EntityKind, EntityMove, EntitySpawn,
+    GameEvent, GameRequest, LeaveReason, MoveAck, MoveInput, MoveUpdate, ServerMsg, SocialEvent,
+    Vec3, WorldError, TICK_DT,
+};
+use uuid::Uuid;
+
+use bag::Bag;
+use deal::Deal;
+use fight::Mob;
+use talk::Circle;
+
+const ME: EntityId = EntityId(1);
+pub const HERO: &str = "Mira";
+pub const PARTNER: &str = "Brenna";
+
+pub struct FakeServer {
+    data: Arc<GameData>,
+    out: VecDeque<Event>,
+    social_out: VecDeque<SocialEvent>,
+    in_world: bool,
+    map: MapDef,
+    collision: CollisionWorld,
+    tick: u32,
+    last_seq: u32,
+    inputs: VecDeque<MoveInput>,
+    position: Vec3,
+    yaw: f32,
+    dead: bool,
+    hp: u32,
+    mana: u32,
+    total_xp: u64,
+    gold: u64,
+    bag: Bag,
+    mobs: HashMap<EntityId, Mob>,
+    next_id: u32,
+    target: Option<EntityId>,
+    next_attack: u32,
+    /// Tick at which each skill is ready.
+    cooldowns: HashMap<String, u32>,
+    potion_ready: u32,
+    deal: Option<Deal>,
+    partner: Option<EntityId>,
+    circle: Circle,
+    random: u32,
+}
+
+impl FakeServer {
+    pub fn new(data: Arc<GameData>) -> Result<Self, String> {
+        let start = &data.game.world.start_map;
+        let map = data.maps.get(start).cloned().ok_or("no start map")?;
+        let mut server = Self {
+            out: VecDeque::new(),
+            social_out: VecDeque::new(),
+            in_world: false,
+            collision: CollisionWorld::new(&map),
+            position: Vec3::new(map.spawn[0], 0.0, map.spawn[1]),
+            map,
+            tick: 1,
+            last_seq: 0,
+            inputs: VecDeque::new(),
+            yaw: std::f32::consts::PI,
+            dead: false,
+            hp: 1,
+            mana: 1,
+            total_xp: 760,
+            gold: 184,
+            bag: Bag::new(&data),
+            mobs: HashMap::new(),
+            next_id: 100,
+            target: None,
+            next_attack: 0,
+            cooldowns: HashMap::new(),
+            potion_ready: 0,
+            deal: None,
+            partner: None,
+            circle: Circle::new(),
+            random: 0x2f6e_2b1d,
+            data,
+        };
+        let stats = server.stats();
+        (server.hp, server.mana) = (stats.max_hp, stats.max_mana);
+        Ok(server)
+    }
+
+    // --- The client's side ------------------------------------------------------
+
+    pub fn poll(&mut self) -> Option<Event> {
+        self.out.pop_front()
+    }
+
+    pub fn poll_social(&mut self) -> Option<SocialEvent> {
+        self.social_out.pop_front()
+    }
+
+    pub fn send_moves(&mut self, inputs: &[MoveInput]) {
+        let newest = self.inputs.back().map_or(self.last_seq, |i| i.seq);
+        self.inputs
+            .extend(inputs.iter().filter(|i| i.seq > newest).copied());
+    }
+
+    pub fn send(&mut self, msg: &ClientMsg) {
+        match msg {
+            ClientMsg::ListCharacters => {
+                let character = CharacterSummary {
+                    id: Uuid::from_u128(1),
+                    name: HERO.into(),
+                    map: self.map.key.clone(),
+                };
+                let list = vec![character];
+                self.reply(ServerMsg::Characters { list });
+            }
+            ClientMsg::CreateCharacter { .. } => {
+                let error = WorldError::Unavailable;
+                self.reply(ServerMsg::WorldRequestFailed { error });
+            }
+            ClientMsg::EnterWorld { .. } => self.enter(),
+            ClientMsg::LeaveWorld => {
+                self.in_world = false;
+                let reason = LeaveReason::Requested;
+                self.reply(ServerMsg::LeftWorld { reason });
+            }
+            ClientMsg::Game(request) if self.in_world => self.request(request),
+            ClientMsg::Hello { .. } | ClientMsg::Ping { .. } | ClientMsg::Game(_) => {}
+        }
+    }
+
+    fn request(&mut self, request: &GameRequest) {
+        match request {
+            GameRequest::StartAttack { target } => self.start_attack(*target),
+            GameRequest::StopAttack => self.target = None,
+            GameRequest::UseSkill { skill, target } => self.use_skill(skill, *target),
+            GameRequest::PickUp { drop } => self.pick_up(*drop),
+            GameRequest::Item { req, op } => self.item_request(*req, op),
+            GameRequest::Respawn => self.respawn(),
+            GameRequest::Shop { req, op } => self.shop_request(*req, op),
+            GameRequest::Trade(request) => self.trade_request(request),
+        }
+    }
+
+    fn reply(&mut self, msg: ServerMsg) {
+        self.out.push_back(Event::Msg(msg));
+    }
+
+    fn event(&mut self, event: GameEvent) {
+        self.reply(ServerMsg::Game(event));
+    }
+
+    // --- The world ----------------------------------------------------------------
+
+    fn enter(&mut self) {
+        self.in_world = true;
+        self.inputs.clear();
+        let entered = EnteredWorld {
+            character_id: Uuid::from_u128(1),
+            map: self.map.key.clone(),
+            you: ME,
+            position: self.position,
+            yaw: self.yaw,
+            stats: self.stats(),
+            dead: self.dead,
+            items: self.bag.views(),
+            next_input_seq: self.last_seq + 1,
+        };
+        self.reply(ServerMsg::EnteredWorld(Box::new(entered)));
+        self.populate();
+    }
+
+    fn change_map(&mut self, map: &str, at: [f32; 2]) {
+        let Some(map) = self.data.maps.get(map).cloned() else {
+            return;
+        };
+        self.collision = CollisionWorld::new(&map);
+        self.map = map;
+        self.position = Vec3::new(at[0], 0.0, at[1]);
+        (self.target, self.deal) = (None, None);
+        self.cooldowns.clear();
+        self.enter();
+        self.circle.moved(&self.map.key);
+        self.send_state();
+    }
+
+    /// Puts everybody where they belong on this map.
+    fn populate(&mut self) {
+        self.mobs.clear();
+        self.partner = None;
+        for npc in self.map.npc.clone() {
+            let kind = EntityKind::Npc { npc: npc.npc };
+            self.spawn(kind, npc.position, npc.yaw);
+        }
+        for portal in self.map.portal.clone() {
+            let kind = EntityKind::Portal {
+                name: portal.name,
+                target_map: portal.target_map,
+            };
+            self.spawn(kind, portal.center, 0.0);
+        }
+        for spawner in self.map.spawner.clone() {
+            for _ in 0..spawner.count {
+                let angle = self.chance() * std::f32::consts::TAU;
+                let far = self.chance().sqrt() * spawner.radius;
+                let at = [
+                    spawner.center[0] + angle.sin() * far,
+                    spawner.center[1] + angle.cos() * far,
+                ];
+                self.spawn_monster(&spawner.monster, at, false);
+            }
+        }
+        if self.map.safe {
+            let partner = self.spawn_player(PARTNER, 5, "iron_sword", [2.2, 3.4], 3.6);
+            self.partner = Some(partner);
+            self.spawn_player("Tobias", 2, "rusty_sword", [-5.5, 6.0], 0.8);
+            self.spawn_player("Old Henrik", 8, "wolf_fang_blade", [10.0, -3.0], -1.2);
+        }
+    }
+
+    fn spawn_player(
+        &mut self,
+        name: &str,
+        level: u8,
+        weapon: &str,
+        at: [f32; 2],
+        yaw: f32,
+    ) -> EntityId {
+        let max_hp = 100 + 15 * u32::from(level - 1);
+        let kind = EntityKind::Player {
+            name: name.into(),
+            hp: max_hp,
+            max_hp,
+            dead: false,
+            weapon: Some(weapon.into()),
+            level,
+        };
+        self.spawn(kind, at, yaw)
+    }
+
+    fn spawn_monster(&mut self, key: &str, at: [f32; 2], tame: bool) -> EntityId {
+        let max_hp = self.data.monsters.get(key).map_or(1, |m| m.max_hp);
+        let kind = EntityKind::Monster {
+            monster: key.into(),
+            hp: max_hp,
+            max_hp,
+        };
+        let yaw = self.chance() * std::f32::consts::TAU;
+        let id = self.spawn(kind, at, yaw);
+        if let Some(mob) = self.mobs.get_mut(&id) {
+            mob.key = Some(key.to_owned());
+            mob.tame = tame;
+            (mob.hp, mob.max_hp) = (max_hp, max_hp);
+        }
+        id
+    }
+
+    fn spawn(&mut self, kind: EntityKind, at: [f32; 2], yaw: f32) -> EntityId {
+        self.next_id += 1;
+        let id = EntityId(self.next_id);
+        let position = Vec3::new(at[0], 0.0, at[1]);
+        self.mobs.insert(id, Mob::new(position, yaw));
+        self.event(GameEvent::Spawn(EntitySpawn {
+            id,
+            position,
+            yaw,
+            kind,
+        }));
+        id
+    }
+
+    fn remove(&mut self, id: EntityId) {
+        if self.mobs.remove(&id).is_some() {
+            self.event(GameEvent::Despawn { id });
+        }
+    }
+
+    /// One step of the simulation. Call at `TICK_HZ`.
+    pub fn step(&mut self) {
+        if !self.in_world {
+            return;
+        }
+        self.tick += 1;
+        self.move_player();
+        let entities = self.move_mobs();
+        self.fight();
+        self.regenerate();
+        let ack = MoveAck {
+            input_seq: self.last_seq,
+            position: self.position,
+        };
+        self.out.push_back(Event::Move(MoveUpdate {
+            tick: self.tick,
+            ack: Some(ack),
+            entities,
+        }));
+        self.use_portal();
+    }
+
+    fn move_player(&mut self) {
+        // One input per tick, two while catching up.
+        let count = if self.inputs.len() > 3 { 2 } else { 1 };
+        for _ in 0..count {
+            let Some(input) = self.inputs.pop_front() else {
+                return;
+            };
+            self.last_seq = input.seq;
+            if self.dead {
+                continue;
+            }
+            let player = &self.data.game.player;
+            let (speed, radius) = (player.move_speed, player.radius);
+            self.position = self
+                .collision
+                .step(self.position, input.dir, speed, radius, TICK_DT);
+            self.yaw = input.yaw;
+        }
+    }
+
+    fn use_portal(&mut self) {
+        let inside = self.map.portal.iter().find(|p| {
+            let center = Vec3::new(p.center[0], 0.0, p.center[1]);
+            collision::distance(center, self.position) <= p.radius
+        });
+        if let Some(portal) = inside.filter(|_| !self.dead).cloned() {
+            self.change_map(&portal.target_map, portal.target_pos);
+        }
+    }
+
+    fn move_of(&self, id: EntityId) -> Option<EntityMove> {
+        let mob = self.mobs.get(&id)?;
+        Some(EntityMove {
+            id,
+            position: mob.position,
+            yaw: mob.yaw,
+        })
+    }
+
+    /// Repeatable pseudo-random number, 0..1.
+    fn chance(&mut self) -> f32 {
+        self.random ^= self.random << 13;
+        self.random ^= self.random >> 17;
+        self.random ^= self.random << 5;
+        (self.random >> 8) as f32 / (1u32 << 24) as f32
+    }
+
+    // --- Direction ------------------------------------------------------------------
+
+    /// Makes something happen. False if there is no such cue.
+    pub fn cue(&mut self, name: &str) -> bool {
+        self.fight_cue(name) || self.deal_cue(name) || self.talk_cue(name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::testing::data;
+    use protocol::{ItemLocation, ShopRequest, TradeClosed, TradeEvent, TradeRequest};
+
+    fn server() -> FakeServer {
+        let mut server = FakeServer::new(Arc::new(data())).unwrap();
+        server.send(&ClientMsg::EnterWorld {
+            character_id: Uuid::from_u128(1),
+        });
+        server
+    }
+
+    fn events(server: &mut FakeServer) -> Vec<GameEvent> {
+        let all = std::iter::from_fn(|| server.poll());
+        all.filter_map(|e| match e {
+            Event::Msg(ServerMsg::Game(event)) => Some(event),
+            _ => None,
+        })
+        .collect()
+    }
+
+    #[test]
+    fn everything_worn_and_a_way_to_the_meadow() {
+        let mut s = server();
+        let worn = s.bag.views().into_iter();
+        let worn = worn.filter(|i| i.location == ItemLocation::Equipped);
+        assert_eq!(worn.count(), 4);
+        let portal = s.map.portal[0].clone();
+        s.position = Vec3::new(portal.center[0], 0.0, portal.center[1]);
+        s.poll();
+        s.step();
+        assert_eq!(s.map.key, "meadow");
+    }
+
+    #[test]
+    fn a_trade_from_invitation_to_the_end() {
+        let mut s = server();
+        let gold = s.gold;
+        let target = s.partner.unwrap();
+        s.request(&GameRequest::Trade(TradeRequest::Invite { target }));
+        s.cue("partner_offers");
+        let set = TradeRequest::SetOffer {
+            items: vec![],
+            gold: 10,
+        };
+        s.request(&GameRequest::Trade(set));
+        s.cue("partner_confirms");
+        let version = s.deal.as_ref().unwrap().version();
+        s.request(&GameRequest::Trade(TradeRequest::Confirm { version }));
+        let events = events(&mut s);
+        let done = GameEvent::Trade(TradeEvent::Closed {
+            reason: TradeClosed::Completed,
+        });
+        assert!(events.contains(&done), "{events:?}");
+        assert!(s.gold >= gold - 10);
+        assert!(s.deal.is_none());
+    }
+
+    #[test]
+    fn shopping_moves_gold() {
+        let mut s = server();
+        let gold = s.gold;
+        let npc = *s
+            .mobs
+            .keys()
+            .min()
+            .expect("the merchant is the first to appear");
+        let price = u64::from(s.data.items["health_potion"].value);
+        let buy = ShopRequest::Buy {
+            npc,
+            item: "health_potion".into(),
+            quantity: 2,
+        };
+        s.request(&GameRequest::Shop { req: 1, op: buy });
+        assert_eq!(s.gold, gold - 2 * price);
+    }
+}

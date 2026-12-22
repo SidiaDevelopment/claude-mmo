@@ -17,7 +17,8 @@ cargo run -p client --bin mmo-client
 | `--data DIR`, `--assets DIR` | `data`, `assets`, found like the CA file |
 | `--size WxH` | `1280x720` |
 | `--position X,Y`, `--title TEXT` | chosen by Windows, `MMO` |
-| `--script FILE` | play a script instead of a person |
+| `--showcase` | play offline, without any backend |
+| `--script FILE` | play a script instead of a person; the sound is off |
 | `--var NAME=VALUE` | set a script variable; can be repeated |
 
 `RUST_LOG=warn,mmo_client=debug` prints more about what happens.
@@ -28,18 +29,45 @@ cargo run -p client --bin mmo-client
 |---|---|
 | W A S D or arrows | move, relative to the camera |
 | right mouse drag, wheel | turn the camera, zoom |
+| left click | select a player or monster, talk to the merchant, pick up your own loot |
 | Tab | select the next monster, nearest first |
-| left click | select a player or monster; pick up your own loot |
-| Esc | close what is open, then clear the target |
 | F | attack on / off |
-| 1 | use the skill |
-| E | pick up your nearest loot |
+| 1 2 3 4 | Power Strike, Whirlwind, Fire Bolt, Mend (cost mana, have a cooldown) |
+| 5, 6 | drink a health potion, a mana potion |
+| E | pick up your nearest loot; next to the merchant: open or close the shop |
 | I | inventory |
+| O | friends, party, guild |
+| Enter | write in the chat; Enter again sends, Esc leaves the line |
+| M | sound on / off |
 | H | show / hide the help |
+| Esc | close what is open, then clear the target |
 | R | respawn when dead |
 
-Inventory: drag an item, or click it and then a slot, to move it. Double click
-or right click equips or unequips. Destroying asks first.
+Everything but moving also has a button. Walk into a portal to change the map.
+
+- **Inventory**: drag an item, or click it and then a slot, to move it. Double
+  click or right click wears it, takes it off or drinks it. Destroying asks
+  first. During a trade a click offers the item or takes it back.
+- **Another player**: click them; the frame at the top has Trade, Whisper,
+  Party and Guild.
+- **Trade**: nothing changes hands until both have confirmed the same offers.
+  Any change clears both confirmations, and Confirm stays off for a moment
+  after the partner changed something.
+- **Chat**: the buttons above the line choose the channel; so do `/a` (global),
+  `/m` (map), `/p` (party), `/g` (guild), `/w NAME` (whisper), `/r` (answer the
+  last whisper) in front of the text.
+
+## Offline showcase
+
+```
+mmo-client --showcase
+mmo-client --showcase --script client/scripts/showcase.mmo
+```
+
+`--showcase` needs no backend: a small pretend server inside the client
+(`showcase/`) feeds the real client code with the protocol's own messages. Its
+rules are only good enough for looking at the windows. The script opens every
+window and saves 34 pictures to `client/screenshots/showcase/`.
 
 ## Where things are
 
@@ -47,12 +75,15 @@ or right click equips or unequips. Destroying asks first.
 |---|---|
 | `main.rs` | options, start, exit code |
 | `client.rs` | screens; connects network, game, view and UI; `Client::perform` carries out every action |
-| `net.rs` | login and connection steps, polled |
+| `net.rs` | login and connection steps, polled; the real network or the showcase |
 | `controls.rs` | keyboard and mouse, real or injected by a script |
 | `text.rs` | all error texts |
-| `game/` | game state without drawing: `World` (server events in, requests out), prediction, interpolation, targeting, inventory, skills, effects, log |
-| `view/` | camera, scenery, characters, name plates, clicking |
+| `sound.rs` | which file belongs to which event, volume, ambience per map |
+| `game/` | game state without drawing: `World` (server events in, requests out), prediction, interpolation, targeting, inventory, skills, shop, trade, progress, effects, log |
+| `social/` | chat, friends, party, guild; `link.rs` is the only place that touches the social stream |
+| `view/` | camera, scenery, characters, animation choice, name plates, clicking |
 | `ui/` | one module per panel; panels produce `Action`s |
+| `showcase/` | the pretend server |
 | `script/` | scripted mode |
 
 A new panel is a module in `ui/` plus an `Action`; a new server message is a
@@ -66,7 +97,7 @@ mmo-client --script client/scripts/walk.mmo --var user=Alice
 
 The exit code is 0 only if every step worked. Otherwise the first failed step
 is printed with its line, the reason, and what was on the screen. The window
-does not take the focus. Scripts need a running backend.
+does not take the focus. Scripts other than the showcase need a running backend.
 
 One step per line; `#` starts a comment. `${name}` is replaced by a variable.
 Words in `[ ]` may be left out. Positions are map metres, angles degrees.
@@ -92,11 +123,11 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `wait_until CONDITION` | the condition holds |
 | `expect CONDITION` | at once; fails if the condition does not hold |
 | `repeat_until CONDITION` ... `end` | repeats the steps between; checks before each round |
-| `walk_to X Z` | there; finds its way around obstacles |
+| `walk_to X Z` | there; finds its way around obstacles and portals |
 | `walk_to_monster [KEY] [DISTANCE]` | that close to the nearest monster (1.8) |
 | `walk_to_player NAME [DISTANCE]` | that close to the player (2) |
 | `hold KEYS SECONDS` | keys such as `w` or `w,d` were held that long |
-| `press KEY` | pressed: `w a s d f e i h r 1 tab esc` |
+| `press KEY` | pressed: `w a s d f e i o m h r 1`-`6` `tab esc enter` |
 | `camera YAW [PITCH [DISTANCE]]` | set; yaw 0 looks along +Z, 90 along +X |
 | `camera_behind` | the camera is behind the character |
 | `drag RIGHT DOWN`, `scroll STEPS` | the camera was turned / zoomed as with the mouse |
@@ -105,12 +136,27 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `click loot` | walked there and picked it up with a click |
 | `click ground` | clicked where nobody is |
 | `attack`, `stop_attack` | asked the server; `attack` takes the nearest monster if there is no target |
-| `skill` | the server has shown the skill being used on the target |
+| `skill [1-4]` | the server has shown the skill being used (1 if left out) |
 | `kill [KEY]` | a monster is dead: finds one, walks, attacks, uses the skill; respawns after dying and goes on |
 | `pickup` | walked to the nearest own drop and got the item |
 | `pickup_all` | no own drops are left in view |
 | `inventory open`, `inventory close`, `help open`, `help close` | at once |
-| `equip TEMPLATE`, `unequip` | the server has done it |
+| `panel help\|inventory\|social\|sound\|none`, `social friends\|party\|guild` | the window or tab is open |
+| `equip TEMPLATE`, `unequip [weapon\|head\|chest\|ring]` | the server has done it |
+| `use TEMPLATE` | the server has done it |
+| `walk_to_npc [KEY] [DISTANCE]`, `target npc`, `click npc` | there, selected |
+| `enter_portal` | on another map: walks into the nearest portal |
+| `shop open`, `shop close`, `shop buy`, `shop sell` | the window is open, closed, shows that tab |
+| `buy TEMPLATE [N]`, `sell TEMPLATE [N]` | the server has done it |
+| `trade invite NAME`, `trade accept`, `trade decline` | asked the server |
+| `trade offer TEMPLATE`, `trade take_back TEMPLATE`, `trade gold N` | the server shows the new offer |
+| `trade confirm`, `trade cancel`, `trade close` | the server has done it; `close` puts the result away |
+| `say global\|map\|party\|guild TEXT`, `whisper NAME TEXT` | the line has come back from the server |
+| `chat LINE` | the line was typed as a player would, prefixes included |
+| `friend add\|remove NAME`, `ignore add\|remove NAME` | the server has done it |
+| `party invite\|kick NAME`, `party accept\|decline\|leave` | the server has done it |
+| `guild create NAME`, `guild invite\|kick NAME`, `guild accept\|decline\|leave` | the server has done it |
+| `cue NAME` | showcase only: the pretend server does something |
 | `move_item TEMPLATE SLOT`, `destroy TEMPLATE` | the server has done it |
 | `respawn` | alive |
 | `screenshot FILE` | the PNG is written |
@@ -123,8 +169,15 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 `in_world`, `at_login`, `at_characters`, `player NAME [DISTANCE]`,
 `monster [KEY]`, `loot` (own, in view), `has_target`, `target_dead` (the last
 selected target died), `attacking`, `dead`, `item TEMPLATE` (in the bag),
-`equipped TEMPLATE`, `hp_below N`, `hp_above N`, `attack_above N`,
-`near X Z [RADIUS]`. `not` before any of them turns it around.
+`equipped TEMPLATE`, `near X Z [RADIUS]`, `count TEMPLATE N`, `level N`, `skill_ready N`,
+`map KEY`, `npc [KEY]`, `portal`, `shop_open`, `friend NAME`,
+`friend_online NAME`, `ignored NAME`, `party [NAME]`, `guild [NAME]`,
+`party_invite`, `guild_invite`, `chat TEXT` and `log TEXT` (a line contains
+it), `refused TEXT` (the last refusal contains it), `their_item TEMPLATE`,
+`their_gold N`,
+`trade invited|open|i_confirmed|they_confirmed|cleared|completed|cancelled`,
+and `_above N` / `_below N` after `hp`, `mana`, `attack`, `defense`, `gold`
+or `xp`. `not` before any of them turns it around.
 
 All but `at_login`, `at_characters` and `in_world` are about the game: with
 them, also after `not`, a step fails at once if the client is no longer in the
@@ -140,5 +193,6 @@ world.
 | `die.mmo` | be killed, respawn, leave the world |
 | `melee.mmo` | fight in the middle of the wolves, seen from behind |
 | `os-input.ps1` | sends real window messages for clicks and keys |
+| `showcase.mmo` | every window, offline (see above) |
 
 They save screenshots to `client/screenshots/` (`--var out=FOLDER`).

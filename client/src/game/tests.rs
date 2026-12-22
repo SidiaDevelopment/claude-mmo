@@ -1,0 +1,411 @@
+use super::testing::*;
+use super::*;
+use effects::HitKind;
+use inventory::Potion;
+use protocol::{
+    ActionError, ActionKind, EntityMove, GameEvent, ItemError, MoveAck, MoveUpdate, ShopError,
+    TradeEvent, TradeRequest,
+};
+
+fn attack(attacker: u32, target: u32, damage: u32, target_hp: u32) -> GameEvent {
+    GameEvent::Attack {
+        attacker: EntityId(attacker),
+        target: EntityId(target),
+        skill: None,
+        damage,
+        target_hp,
+    }
+}
+
+fn moved(tick: u32, id: u32, x: f32) -> MoveUpdate {
+    MoveUpdate {
+        tick,
+        ack: None,
+        entities: vec![EntityMove {
+            id: EntityId(id),
+            position: protocol::Vec3::new(x, 0.0, 0.0),
+            yaw: 0.0,
+        }],
+    }
+}
+
+#[test]
+fn a_close_monster_is_drawn_in_front_of_the_player_not_inside() {
+    let mut w = world();
+    w.on_event(wolf(7, 1.0), 0.0);
+    w.on_event(wolf(8, 5.0), 0.0);
+    let at = |w: &World, id| w.drawn(&w.entities[&EntityId(id)], 0.0).0;
+    assert!((at(&w, 7).x - MONSTER_SPACE).abs() < 1e-4);
+    assert!((at(&w, 8).x - 5.0).abs() < 1e-4);
+    let real = w.distance_to(&w.entities[&EntityId(7)]);
+    assert!((real - 1.0).abs() < 1e-4, "only the picture changes");
+    w.own_drawn = Vec3::X;
+    assert!(at(&w, 7).is_finite(), "on the same spot");
+}
+
+#[test]
+fn tick_order_survives_the_wrap() {
+    assert!(is_newer(5, 4) && !is_newer(4, 5) && !is_newer(4, 4));
+    assert!(is_newer(1, u32::MAX) && !is_newer(u32::MAX, 1));
+}
+
+#[test]
+fn unknown_and_stale_movement_is_ignored() {
+    let mut w = world();
+    w.on_moves(&moved(10, 7, 3.0), 0.0);
+    assert!(w.entities.is_empty());
+    w.on_event(wolf(7, 3.0), 0.0);
+    w.on_moves(&moved(12, 7, 3.4), 0.1);
+    w.on_moves(&moved(11, 7, 3.2), 0.1);
+    assert_eq!(w.entities[&EntityId(7)].newest_position().x, 3.4);
+}
+
+#[test]
+fn killing_a_monster() {
+    let mut w = world();
+    w.on_event(wolf(7, 2.0), 0.0);
+    w.start_attack(0.0);
+    assert_eq!(w.target(), Some(EntityId(7)), "takes the nearest");
+    assert_eq!(
+        w.take_requests(),
+        vec![GameRequest::StartAttack {
+            target: EntityId(7)
+        }]
+    );
+    w.on_event(attack(1, 7, 40, 0), 1.0);
+    assert_eq!(w.effects.numbers[0].kind, HitKind::Dealt);
+    w.on_event(
+        GameEvent::Died {
+            id: EntityId(7),
+            killer: Some(YOU),
+        },
+        1.0,
+    );
+    assert!(w.target_died && !w.attacking());
+    w.on_event(GameEvent::Despawn { id: EntityId(7) }, 1.0);
+    assert!(w.target().is_none() && w.target_died);
+    assert_eq!(w.effects.corpses.len(), 1);
+    assert!(w.take_requests().is_empty());
+}
+
+#[test]
+fn the_attack_follows_the_selection() {
+    let mut w = world();
+    w.on_event(wolf(7, 2.0), 0.0);
+    w.on_event(wolf(8, 3.0), 0.0);
+    w.start_attack(0.0);
+    w.take_requests();
+    w.select_next_monster(0.5);
+    assert_eq!(
+        w.take_requests(),
+        vec![GameRequest::StartAttack {
+            target: EntityId(8)
+        }]
+    );
+    w.select(None);
+    assert_eq!(w.take_requests(), vec![GameRequest::StopAttack]);
+    assert!(!w.attacking());
+}
+
+#[test]
+fn a_refused_attack_ends_and_is_explained() {
+    let mut w = world();
+    w.on_event(wolf(7, 2.0), 0.0);
+    w.start_attack(0.0);
+    w.on_event(
+        GameEvent::ActionRejected {
+            action: ActionKind::StartAttack,
+            reason: ActionError::InvalidTarget,
+        },
+        0.1,
+    );
+    assert!(!w.attacking());
+    assert_eq!(w.log.recent(0.1, 5.0, 5).count(), 1);
+}
+
+#[test]
+fn dying_and_coming_back() {
+    let mut w = world();
+    w.on_event(wolf(7, 2.0), 0.0);
+    w.on_event(attack(7, 1, 6, 94), 0.0);
+    assert_eq!(w.stats.hp, 94);
+    let died = GameEvent::Died {
+        id: YOU,
+        killer: Some(EntityId(7)),
+    };
+    w.on_event(died, 1.0);
+    assert!(w.dead && w.stats.hp == 0);
+    assert!(w.step([1.0, 0.0]).is_empty(), "the dead do not move");
+    w.start_attack(1.0);
+    assert!(w.take_requests().is_empty());
+    w.respawn();
+    assert_eq!(w.take_requests(), vec![GameRequest::Respawn]);
+    w.on_event(
+        GameEvent::Respawned {
+            id: YOU,
+            position: protocol::Vec3::new(1.0, 0.0, 2.0),
+            hp: 100,
+        },
+        2.0,
+    );
+    assert!(!w.dead && w.stats.hp == 100);
+    assert_eq!(w.me.position(), Vec3::new(1.0, 0.0, 2.0));
+    assert_eq!(w.step([0.0, 0.0]).len(), 1);
+}
+
+#[test]
+fn loot_rules_are_explained_before_asking() {
+    let mut w = world();
+    w.pick_up_nearest(0.0);
+    w.on_event(loot(5, 1.0, false), 0.0);
+    w.on_event(loot(6, 20.0, true), 0.0);
+    w.pick_up_nearest(0.0);
+    w.pick_up(EntityId(5), 0.0);
+    assert!(w.take_requests().is_empty());
+    assert_eq!(w.log.recent(0.0, 5.0, 9).count(), 3);
+    w.on_event(loot(9, 2.0, true), 0.0);
+    w.pick_up_nearest(0.0);
+    assert_eq!(
+        w.take_requests(),
+        vec![GameRequest::PickUp { drop: EntityId(9) }]
+    );
+}
+
+#[test]
+fn skill_use_and_its_cooldown() {
+    let mut w = world();
+    w.use_skill(0, 0.0);
+    assert!(w.take_requests().is_empty(), "no target");
+    assert!(w.refused.is_some());
+    w.on_event(wolf(7, 2.0), 0.0);
+    w.select(Some(EntityId(7)));
+    w.use_skill(0, 1.0);
+    w.use_skill(0, 1.1);
+    assert_eq!(w.take_requests().len(), 1, "asked once");
+    let key = w.skills.0[0].def.key.clone();
+    let used = GameEvent::SkillUsed {
+        caster: YOU,
+        skill: key.clone(),
+    };
+    w.on_event(used, 1.2);
+    let skill = Some(key);
+    w.on_event(
+        GameEvent::Attack {
+            attacker: YOU,
+            target: EntityId(7),
+            skill,
+            damage: 12,
+            target_hp: 28,
+        },
+        1.2,
+    );
+    w.use_skill(0, 2.0);
+    assert!(w.take_requests().is_empty(), "on cooldown");
+    assert_eq!(w.effects.numbers[0].kind, HitKind::DealtSkill);
+}
+
+#[test]
+fn item_errors_name_the_request() {
+    let mut w = world();
+    let it = item("wolf_pelt", 0);
+    w.item(ItemRequest::Equip { item: it.id });
+    let requests = w.take_requests();
+    let GameRequest::Item { req, .. } = requests[0] else {
+        panic!("{requests:?}");
+    };
+    assert!(w.item_request_open());
+    w.on_event(
+        GameEvent::ItemResult {
+            req,
+            result: Err(ItemError::NotEquippable),
+        },
+        0.0,
+    );
+    assert!(!w.item_request_open());
+    let line = w.log.recent(0.0, 5.0, 1).next().unwrap().text.clone();
+    assert!(line.contains("equip the item"), "{line}");
+}
+
+#[test]
+fn acks_reach_the_prediction() {
+    let mut w = world();
+    w.step([0.0, 1.0]);
+    let ack = MoveAck {
+        input_seq: 1,
+        position: protocol::Vec3::new(2.0, 0.0, 2.0),
+    };
+    w.on_moves(
+        &MoveUpdate {
+            tick: 5,
+            ack: Some(ack),
+            entities: vec![],
+        },
+        0.0,
+    );
+    assert_eq!(w.me.position(), Vec3::new(2.0, 0.0, 2.0));
+}
+
+#[test]
+fn skills_without_a_target_and_without_mana() {
+    let mut w = world();
+    let area = w.skills.with_hotkey(2).unwrap();
+    w.use_skill(area, 0.0);
+    let skill = w.skills.0[area].def.key.clone();
+    let target = None;
+    assert_eq!(w.take_requests(), [GameRequest::UseSkill { skill, target }]);
+    w.stats.mana = 3;
+    w.use_skill(w.skills.with_hotkey(4).unwrap(), 0.0);
+    assert!(w.take_requests().is_empty());
+    assert!(w.refused.take().unwrap().contains("Not enough mana"));
+}
+
+#[test]
+fn nobody_fights_in_town() {
+    let mut w = world_on("town");
+    w.on_event(player(7, 1.0, "Bob"), 0.0);
+    w.select(Some(EntityId(7)));
+    w.toggle_attack(0.0);
+    w.use_skill(0, 0.0);
+    w.use_skill(1, 0.0);
+    assert!(w.take_requests().is_empty() && !w.attacking());
+    assert!(w.refused.take().unwrap().contains("safe place"));
+    w.use_skill(w.skills.with_hotkey(4).unwrap(), 0.0);
+    assert_eq!(w.take_requests().len(), 1, "healing is allowed");
+}
+
+#[test]
+fn another_map_is_a_new_start_with_the_same_character() {
+    let mut old = world();
+    old.on_event(wolf(7, 2.0), 0.0);
+    old.start_attack(0.0);
+    old.skills.used("power_strike", 0.0);
+    old.trade.asked = Some(trade::Invite {
+        from: EntityId(9),
+        name: "Bob".into(),
+        until: 99.0,
+    });
+    for _ in 0..5 {
+        old.step([1.0, 0.0]);
+    }
+    let mut entered = entered("town");
+    entered.next_input_seq = 6;
+    entered.position = protocol::Vec3::new(3.0, 0.0, 4.0);
+    let mut new = World::new(old.data.clone(), "Hero".into(), entered).unwrap();
+    let lines = old.log.recent(0.0, 9.0, 9).count();
+    new.follow(old, 1.0);
+    assert!(new.entities.is_empty() && new.target().is_none() && !new.attacking());
+    assert!(new.trade.asked.is_none() && new.skills.0[0].remaining(1.0) == 0.0);
+    assert_eq!(new.log.recent(1.0, 9.0, 9).count(), lines);
+    assert_eq!(new.banner.as_ref().unwrap().title, new.map.name);
+    assert_eq!(new.me.position(), Vec3::new(3.0, 0.0, 4.0));
+    let inputs = new.step([1.0, 0.0]);
+    let numbers: Vec<_> = inputs.iter().map(|i| i.seq).collect();
+    assert_eq!(numbers, [6], "goes on counting, and repeats nothing old");
+    // Late news about the old map.
+    new.on_moves(&moved(50, 7, 3.0), 1.1);
+    assert!(new.entities.is_empty());
+}
+
+#[test]
+fn buying_and_selling() {
+    let mut w = world_on("town");
+    w.on_event(merchant(5, 2.0), 0.0);
+    w.buy("health_potion", 1, 0.0);
+    assert!(w.take_requests().is_empty(), "no shop is open");
+    w.interact(0.0);
+    assert!(w.shop.is_some());
+    w.buy("health_potion", 1, 0.0);
+    assert!(w.refused.take().unwrap().contains("more gold"));
+    w.stats.gold = 1000;
+    w.buy("health_potion", 5, 0.0);
+    let requests = w.take_requests();
+    let [GameRequest::Shop { req, .. }] = requests[..] else {
+        panic!("{requests:?}");
+    };
+    assert_eq!(w.stats.gold, 1000, "only the server takes gold");
+    let result = Err(ShopError::BagFull);
+    w.on_event(GameEvent::ShopResult { req, result }, 0.0);
+    let why = w.refused.take().unwrap();
+    assert!(
+        why.contains("Health Potion") && why.contains("full"),
+        "{why}"
+    );
+    assert!(!w.item_request_open());
+    // Out of reach: the window closes.
+    w.me.teleport(Vec3::new(20.0, 0.0, 0.0));
+    w.expire(0.1);
+    assert!(w.shop.is_none());
+}
+
+#[test]
+fn potions_have_a_cooldown() {
+    let mut w = world();
+    w.use_potion(Potion::Health, 0.0);
+    assert!(w.refused.take().unwrap().contains("already full"));
+    w.stats.hp = 20;
+    w.use_potion(Potion::Health, 0.0);
+    assert!(w.refused.take().unwrap().contains("no health potion"));
+    let potion = stack("health_potion", 0, 3);
+    let item = potion.id;
+    let gained = GameEvent::InventoryChanged {
+        upserts: vec![potion],
+        removed: vec![],
+    };
+    w.on_event(gained, 0.0);
+    w.use_potion(Potion::Health, 0.0);
+    let requests = w.take_requests();
+    let [GameRequest::Item { req, .. }] = requests[..] else {
+        panic!("{requests:?}");
+    };
+    assert_eq!(
+        requests[0],
+        GameRequest::Item {
+            req,
+            op: ItemRequest::Use { item }
+        }
+    );
+    w.on_event(
+        GameEvent::ItemResult {
+            req,
+            result: Ok(()),
+        },
+        1.0,
+    );
+    w.use_potion(Potion::Health, 2.0);
+    assert!(w.take_requests().is_empty());
+    assert!(w.potion_wait(1.0).1 > 0.99 && w.potion_wait(100.0).0 == 0.0);
+}
+
+#[test]
+fn asking_for_a_trade() {
+    let mut w = world_on("town");
+    w.on_event(player(7, 30.0, "Bob"), 0.0);
+    let target = EntityId(7);
+    w.trade_invite(target, 0.0);
+    assert!(w.refused.take().unwrap().contains("Walk closer"));
+    w.on_event(player(7, 2.0, "Bob"), 0.0);
+    w.trade_invite(target, 0.0);
+    assert_eq!(
+        w.take_requests(),
+        [GameRequest::Trade(TradeRequest::Invite { target })]
+    );
+    // Both asked: that is a yes.
+    let invited = TradeEvent::Invited {
+        from: target,
+        name: "Bob".into(),
+    };
+    w.on_event(GameEvent::Trade(invited), 0.1);
+    w.trade_invite(target, 0.2);
+    let accept = TradeRequest::Accept { from: target };
+    assert_eq!(w.take_requests(), [GameRequest::Trade(accept)]);
+}
+
+#[test]
+fn levels_and_gold_come_from_the_server() {
+    let mut w = world();
+    w.on_event(GameEvent::GoldLooted { amount: 7 }, 0.0);
+    assert_eq!(w.stats.gold, 0, "the total comes with Stats");
+    w.on_event(GameEvent::LevelUp { id: YOU, level: 2 }, 0.0);
+    assert_eq!(w.stats.level, 2);
+    assert_eq!(w.banner.as_ref().unwrap().title, "Level 2");
+}

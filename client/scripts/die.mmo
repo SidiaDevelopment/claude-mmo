@@ -6,6 +6,10 @@ login ${user} ${user}-password
 character ${user}
 enter
 help close
+# New characters start in town; the monsters are on the meadow.
+repeat_until map meadow
+  enter_portal
+end
 timeout 120
 # Others may kill the monster that is hurting us: find the next one.
 repeat_until hp_below 60

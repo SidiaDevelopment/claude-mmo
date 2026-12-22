@@ -6,6 +6,7 @@ use std::collections::{BinaryHeap, HashMap};
 
 use collision::CollisionWorld;
 use engine::{Vec2, Vec3};
+use gamedata::{MapDef, Obstacle};
 
 use crate::game::{ground_distance, to_glam, to_wire};
 
@@ -26,7 +27,7 @@ impl Navigator {
     /// Direction to walk in now, or `None` within `stop` of the goal.
     pub fn direction(
         &mut self,
-        world: &CollisionWorld,
+        map: &MapDef,
         radius: f32,
         from: Vec3,
         goal: Vec3,
@@ -40,7 +41,8 @@ impl Navigator {
             ground_distance(planned_goal, goal) < 0.05 || now - time < REPLAN_SECONDS
         });
         if !fresh || self.path.is_empty() {
-            self.path = find_path(world, radius, from, goal);
+            let world = CollisionWorld::new(&without_portals(map, radius, from, goal));
+            self.path = find_path(&world, radius, from, goal);
             self.planned = Some((goal, now));
         }
         while self.path.len() > 1 && ground_distance(from, self.path[0]) < 0.2 {
@@ -53,6 +55,27 @@ impl Navigator {
         let dir = to.normalize_or_zero() * speed;
         Some([dir.x, dir.y])
     }
+}
+
+/// The map with its portals closed: who passes through one on the way is
+/// suddenly somewhere else. Open are those at the start and at the goal.
+fn without_portals(map: &MapDef, radius: f32, from: Vec3, goal: Vec3) -> MapDef {
+    let mut closed = map.clone();
+    for portal in &map.portal {
+        let center = Vec3::new(portal.center[0], 0.0, portal.center[1]);
+        let reach = portal.radius + radius + 2.0 * MARGIN;
+        if [from, goal]
+            .iter()
+            .all(|p| ground_distance(*p, center) > reach)
+        {
+            closed.obstacle.push(Obstacle::Cylinder {
+                center: portal.center,
+                radius: portal.radius,
+                height: 1.0,
+            });
+        }
+    }
+    closed
 }
 
 /// Points to walk to one after the other, ending at the goal. Only the goal
@@ -152,17 +175,23 @@ mod tests {
     /// Walks like the runner does and returns the steps needed.
     fn walk(from: Vec3, goal: Vec3) -> usize {
         let data = testing::data();
-        let world = CollisionWorld::new(&data.maps["meadow"]);
+        let map = &data.maps["meadow"];
+        let world = CollisionWorld::new(map);
+        let portal = &map.portal[0];
+        let center = Vec3::new(portal.center[0], 0.0, portal.center[1]);
+        let away = ground_distance(goal, center) > portal.radius + 1.0;
         let player = &data.game.player;
         let mut navigator = Navigator::default();
         let mut at = from;
         for n in 0..1000 {
             let now = n as f64 * f64::from(TICK_DT);
-            match navigator.direction(&world, player.radius, at, goal, 0.15, now) {
+            match navigator.direction(map, player.radius, at, goal, 0.15, now) {
                 None => return n,
                 Some(dir) => {
                     let p = to_wire(at);
                     at = to_glam(world.step(p, dir, player.move_speed, player.radius, TICK_DT));
+                    let through = ground_distance(at, center) < portal.radius;
+                    assert!(!(away && through), "went through the portal");
                 }
             }
         }
@@ -176,6 +205,13 @@ mod tests {
         // The box at (8, -6) is exactly between these.
         let around = walk(Vec3::new(3.0, 0.0, -6.0), Vec3::new(13.0, 0.0, -6.0));
         assert!((34..70).contains(&around), "{around}");
+    }
+
+    #[test]
+    fn past_the_portal_not_through_it() {
+        // It is at (0, 14).
+        let steps = walk(Vec3::new(0.0, 0.0, 8.0), Vec3::new(0.0, 0.0, 22.0));
+        assert!((47..70).contains(&steps), "{steps}");
     }
 
     #[test]

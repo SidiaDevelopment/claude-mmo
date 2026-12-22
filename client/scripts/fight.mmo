@@ -6,6 +6,10 @@ login ${user} ${user}-password
 character ${user}
 enter
 help close
+# New characters start in town; the monsters are on the meadow.
+repeat_until map meadow
+  enter_portal
+end
 wait_until not dead
 timeout 90
 walk_to_monster 12
@@ -33,9 +37,8 @@ end
 inventory open
 wait 0.3
 screenshot ${out}/fight-5-bag.png
-expect not attack_above 5
 equip any_weapon
-wait_until attack_above 5
+expect equipped any_weapon
 screenshot ${out}/fight-6-equipped.png
 unequip
 expect not equipped any_weapon

@@ -9,6 +9,10 @@ login ${user} ${user}-password
 character ${user}
 screenshot ${out}/walk-1-characters.png
 enter
+# New characters start in town; this walk is on the meadow.
+repeat_until map meadow
+  enter_portal
+end
 walk_to 2 2
 camera 140 20 9
 wait 0.7

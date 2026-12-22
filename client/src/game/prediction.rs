@@ -198,6 +198,9 @@ mod tests {
                 height: 2.0,
             }],
             spawner: vec![],
+            safe: false,
+            npc: vec![],
+            portal: vec![],
         })
     }
 

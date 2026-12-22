@@ -6,6 +6,10 @@ login ${user} ${user}-password
 character ${user}
 enter
 help close
+# New characters start in town; the monsters are on the meadow.
+repeat_until map meadow
+  enter_portal
+end
 timeout 60
 walk_to -30 -22
 walk_to_monster 1.8

@@ -8,7 +8,10 @@ use std::time::Duration;
 use anyhow::{bail, ensure, Context, Result};
 use engine::KeyCode;
 
-use super::condition::Condition;
+use super::condition::{Condition, Number, TradeState};
+use crate::ui::social::Tab;
+use crate::ui::Dock;
+use protocol::{ChatChannel, SocialRequest};
 
 const DEFAULT_STEP_TIMEOUT: Duration = Duration::from_secs(20);
 const DEFAULT_OVERALL_TIMEOUT: Duration = Duration::from_secs(300);
@@ -17,6 +20,7 @@ const DEFAULT_OVERALL_TIMEOUT: Duration = Duration::from_secs(300);
 pub enum Who {
     NearestMonster(Option<String>),
     Player(String),
+    Npc(Option<String>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -80,14 +84,51 @@ pub enum Step {
     ClickGround,
     Attack,
     StopAttack,
-    Skill,
+    /// By hotkey.
+    Skill(u8),
     Kill(Option<String>),
     PickUp,
     PickUpAll,
-    Inventory(bool),
-    Help(bool),
+    /// Opens one of the panels at the right, or closes it.
+    Panel(Option<Dock>),
+    SocialTab(Tab),
+    Use(String),
+    Shop(bool),
+    ShopTab {
+        selling: bool,
+    },
+    Buy {
+        template: String,
+        quantity: u16,
+    },
+    Sell {
+        template: String,
+        quantity: u16,
+    },
+    TradeInvite(String),
+    TradeAnswer(bool),
+    /// Into the offer or out of it.
+    TradeItem {
+        template: String,
+        offered: bool,
+    },
+    TradeGold(u64),
+    TradeConfirm,
+    TradeCancel,
+    TradeClose,
+    Say(ChatChannel, String),
+    /// A line as typed, with its command.
+    ChatLine(String),
+    Social(SocialRequest),
+    /// Accept or decline the first invitation.
+    AnswerParty(bool),
+    AnswerGuild(bool),
+    EnterPortal,
+    /// Something the showcase's pretend server does.
+    Cue(String),
     Equip(String),
-    Unequip,
+    /// Slot name; the weapon if there is none.
+    Unequip(u16),
     MoveItem {
         template: String,
         slot: u16,
@@ -239,17 +280,17 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
         },
         "scroll" => Step::Scroll(args.number("wheel steps")?),
         "target" | "click" => {
-            let what = args.word("nearest, tab, clear, loot, ground or player NAME")?;
+            let what = args.word("nearest, npc, tab, clear, loot, ground or player NAME")?;
             match (name, what) {
                 ("target", "tab") => Step::TargetTab,
                 ("target", "clear") => Step::ClearTarget,
                 ("click", "loot") => Step::ClickLoot,
                 ("click", "ground") => Step::ClickGround,
-                (_, "nearest" | "player") => {
-                    let who = if what == "nearest" {
-                        Who::NearestMonster(args.optional_word())
-                    } else {
-                        Who::Player(args.word("a player name")?.to_owned())
+                (_, "nearest" | "npc" | "player") => {
+                    let who = match what {
+                        "nearest" => Who::NearestMonster(args.optional_word()),
+                        "npc" => Who::Npc(args.optional_word()),
+                        _ => Who::Player(args.word("a player name")?.to_owned()),
                     };
                     if name == "target" {
                         Step::Target(who)
@@ -262,7 +303,7 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
         }
         "attack" => Step::Attack,
         "stop_attack" => Step::StopAttack,
-        "skill" => Step::Skill,
+        "skill" => Step::Skill(args.optional_small("a skill key")?.unwrap_or(1)),
         "kill" => Step::Kill(args.optional_word()),
         "pickup" => Step::PickUp,
         "pickup_all" => Step::PickUpAll,
@@ -272,14 +313,75 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
                 "close" => false,
                 other => bail!("expected open or close, not {other:?}"),
             };
-            if name == "inventory" {
-                Step::Inventory(open)
+            let dock = if name == "inventory" {
+                Dock::Inventory
             } else {
-                Step::Help(open)
-            }
+                Dock::Help
+            };
+            Step::Panel(open.then_some(dock))
         }
         "equip" => Step::Equip(args.word("an item template")?.to_owned()),
-        "unequip" => Step::Unequip,
+        "unequip" => Step::Unequip(match args.next() {
+            None | Some("weapon") => protocol::EQUIP_SLOT_WEAPON,
+            Some("head") => protocol::EQUIP_SLOT_HEAD,
+            Some("chest") => protocol::EQUIP_SLOT_CHEST,
+            Some("ring") => protocol::EQUIP_SLOT_RING,
+            Some(other) => bail!("expected weapon, head, chest or ring, not {other:?}"),
+        }),
+        "walk_to_npc" => Step::WalkToEntity {
+            who: Who::Npc(args.optional_word()),
+            stop: args.optional_number("a distance")?.unwrap_or(2.5),
+        },
+        "enter_portal" => Step::EnterPortal,
+        "panel" => Step::Panel(match args.word("a panel")? {
+            "help" => Some(Dock::Help),
+            "inventory" => Some(Dock::Inventory),
+            "social" => Some(Dock::Social),
+            "sound" => Some(Dock::Sound),
+            "none" => None,
+            other => bail!("there is no panel {other:?}"),
+        }),
+        "social" => Step::SocialTab(match args.word("friends, party or guild")? {
+            "friends" => Tab::Friends,
+            "party" => Tab::Party,
+            "guild" => Tab::Guild,
+            other => bail!("expected friends, party or guild, not {other:?}"),
+        }),
+        "use" => Step::Use(args.word("an item template")?.to_owned()),
+        "shop" => match args.word("open, close, buy or sell")? {
+            "open" => Step::Shop(true),
+            "close" => Step::Shop(false),
+            "buy" => Step::ShopTab { selling: false },
+            "sell" => Step::ShopTab { selling: true },
+            other => bail!("expected open, close, buy or sell, not {other:?}"),
+        },
+        "buy" | "sell" => {
+            let template = args.word("an item template")?.to_owned();
+            let quantity = args.optional_small("a number")?.unwrap_or(1).into();
+            if name == "buy" {
+                Step::Buy { template, quantity }
+            } else {
+                Step::Sell { template, quantity }
+            }
+        }
+        "trade" => trade_step(args)?,
+        "say" => {
+            let channel = match args.word("a channel")? {
+                "global" => ChatChannel::Global,
+                "map" => ChatChannel::Map,
+                "party" => ChatChannel::Party,
+                "guild" => ChatChannel::Guild,
+                other => bail!("there is no channel {other:?}"),
+            };
+            Step::Say(channel, args.remaining("a message")?)
+        }
+        "whisper" => {
+            let to = args.word("a player name")?.to_owned();
+            Step::Say(ChatChannel::Whisper { to }, args.remaining("a message")?)
+        }
+        "chat" => Step::ChatLine(args.remaining("a line")?),
+        "friend" | "ignore" | "party" | "guild" => social_step(name, args)?,
+        "cue" => Step::Cue(args.word("a cue")?.to_owned()),
         "move_item" => Step::MoveItem {
             template: args.word("an item template")?.to_owned(),
             slot: args.whole("a bag slot")?.try_into().context("bag slot")?,
@@ -290,6 +392,58 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
         "exit" => Step::Exit,
         _ => bail!("unknown step {name:?}"),
     })
+}
+
+fn trade_step(args: &mut Args) -> Result<Step> {
+    Ok(match args.word("what to do")? {
+        "invite" => Step::TradeInvite(args.word("a player name")?.to_owned()),
+        "accept" => Step::TradeAnswer(true),
+        "decline" => Step::TradeAnswer(false),
+        verb @ ("offer" | "take_back") => Step::TradeItem {
+            template: args.word("an item template")?.to_owned(),
+            offered: verb == "offer",
+        },
+        "gold" => Step::TradeGold(args.whole("gold")?.into()),
+        "confirm" => Step::TradeConfirm,
+        "cancel" => Step::TradeCancel,
+        "close" => Step::TradeClose,
+        other => bail!("cannot trade {other:?}"),
+    })
+}
+
+/// The name in these requests may contain spaces only for a guild.
+fn social_step(list: &str, args: &mut Args) -> Result<Step> {
+    let verb = args.word("what to do")?;
+    if matches!((list, verb), ("party" | "guild", "accept" | "decline")) {
+        let accept = verb == "accept";
+        return Ok(if list == "party" {
+            Step::AnswerParty(accept)
+        } else {
+            Step::AnswerGuild(accept)
+        });
+    }
+    let request = match (list, verb) {
+        ("party", "leave") => SocialRequest::PartyLeave,
+        ("guild", "leave") => SocialRequest::GuildLeave,
+        ("guild", "create") => SocialRequest::GuildCreate {
+            name: args.remaining("a name for the guild")?,
+        },
+        _ => {
+            let name = args.word("a player name")?.to_owned();
+            match (list, verb) {
+                ("friend", "add") => SocialRequest::FriendAdd { name },
+                ("friend", "remove") => SocialRequest::FriendRemove { name },
+                ("ignore", "add") => SocialRequest::IgnoreAdd { name },
+                ("ignore", "remove") => SocialRequest::IgnoreRemove { name },
+                ("party", "invite") => SocialRequest::PartyInvite { name },
+                ("party", "kick") => SocialRequest::PartyKick { name },
+                ("guild", "invite") => SocialRequest::GuildInvite { name },
+                ("guild", "kick") => SocialRequest::GuildKick { name },
+                _ => bail!("cannot {list} {verb:?}"),
+            }
+        }
+    };
+    Ok(Step::Social(request))
 }
 
 fn condition(args: &mut Args) -> Result<Condition> {
@@ -311,15 +465,63 @@ fn condition(args: &mut Args) -> Result<Condition> {
         "dead" => Condition::Dead,
         "item" => Condition::Item(args.word("an item template")?.to_owned()),
         "equipped" => Condition::Equipped(args.word("an item template")?.to_owned()),
-        "hp_below" => Condition::HpBelow(args.whole("health")?),
-        "hp_above" => Condition::HpAbove(args.whole("health")?),
-        "attack_above" => Condition::AttackAbove(args.whole("attack")?),
+        "count" => Condition::Count(
+            args.word("an item template")?.to_owned(),
+            args.whole("a number")?,
+        ),
+        "level" => Condition::Level(args.small("a level")?),
+        "skill_ready" => Condition::SkillReady(args.small("a skill key")?),
+        "map" => Condition::Map(args.word("a map")?.to_owned()),
+        "npc" => Condition::Npc(args.optional_word()),
+        "portal" => Condition::Portal,
+        "shop_open" => Condition::ShopOpen,
+        "their_item" => Condition::TheirItem(args.word("an item template")?.to_owned()),
+        "their_gold" => Condition::TheirGold(args.whole("gold")?.into()),
+        "chat" => Condition::Chat(args.remaining("a part of a line")?),
+        "log" => Condition::Log(args.remaining("a part of a message")?),
+        "refused" => Condition::Refused(args.remaining("a part of the reason")?),
+        "friend" => Condition::Friend(args.word("a player name")?.to_owned()),
+        "friend_online" => Condition::FriendOnline(args.word("a player name")?.to_owned()),
+        "ignored" => Condition::Ignored(args.word("a player name")?.to_owned()),
+        "party" => Condition::Party(args.optional_word()),
+        "guild" => Condition::Guild(args.remaining("a name").ok()),
+        "party_invite" => Condition::PartyInvite,
+        "guild_invite" => Condition::GuildInvite,
+        "trade" => Condition::Trade(match args.word("a state of the trade")? {
+            "invited" => TradeState::Invited,
+            "open" => TradeState::Open,
+            "i_confirmed" => TradeState::IConfirmed,
+            "they_confirmed" => TradeState::TheyConfirmed,
+            "cleared" => TradeState::Cleared,
+            "completed" => TradeState::Completed,
+            "cancelled" => TradeState::Cancelled,
+            other => bail!("a trade is never {other:?}"),
+        }),
         "near" => Condition::Near {
             x: args.number("x")?,
             z: args.number("z")?,
             radius: args.optional_number("a radius")?.unwrap_or(0.5),
         },
-        _ => bail!("unknown condition {name:?}"),
+        _ => {
+            let (what, above) = if let Some(what) = name.strip_suffix("_above") {
+                (what, true)
+            } else if let Some(what) = name.strip_suffix("_below") {
+                (what, false)
+            } else {
+                bail!("unknown condition {name:?}")
+            };
+            let what = match what {
+                "hp" => Number::Health,
+                "mana" => Number::Mana,
+                "attack" => Number::Attack,
+                "defense" => Number::Defense,
+                "gold" => Number::Gold,
+                "xp" => Number::Xp,
+                _ => bail!("unknown condition {name:?}"),
+            };
+            let limit = args.whole("a number")?.into();
+            Condition::Number { what, above, limit }
+        }
     })
 }
 
@@ -334,7 +536,15 @@ fn key(name: &str) -> Result<KeyCode> {
         "i" => KeyCode::KeyI,
         "h" => KeyCode::KeyH,
         "r" => KeyCode::KeyR,
+        "o" => KeyCode::KeyO,
+        "m" => KeyCode::KeyM,
         "1" => KeyCode::Digit1,
+        "2" => KeyCode::Digit2,
+        "3" => KeyCode::Digit3,
+        "4" => KeyCode::Digit4,
+        "5" => KeyCode::Digit5,
+        "6" => KeyCode::Digit6,
+        "enter" => KeyCode::Enter,
         "tab" => KeyCode::Tab,
         "esc" => KeyCode::Escape,
         other => bail!("unknown key {other:?}"),
@@ -407,6 +617,20 @@ impl<'a> Args<'a> {
             .with_context(|| format!("{word:?} is not a whole number ({what})"))
     }
 
+    fn small(&mut self, what: &str) -> Result<u8> {
+        let number = self.whole(what)?;
+        number
+            .try_into()
+            .with_context(|| format!("{number} is too large ({what})"))
+    }
+
+    fn optional_small(&mut self, what: &str) -> Result<Option<u8>> {
+        if self.rest.is_empty() {
+            return Ok(None);
+        }
+        self.small(what).map(Some)
+    }
+
     fn seconds(&mut self) -> Result<Duration> {
         let seconds = self.number("seconds")?;
         Duration::try_from_secs_f32(seconds).context("seconds must not be negative")
@@ -472,6 +696,44 @@ mod tests {
     }
 
     #[test]
+    fn steps_about_other_players() {
+        let bob = || "Bob".to_owned();
+        assert_eq!(
+            steps(
+                "trade offer wolf_pelt\ntrade gold 12\nwhisper Bob see you\n\
+                 guild create Red Lanterns\nparty invite Bob\nskill 3\nparty accept"
+            ),
+            [
+                Step::TradeItem {
+                    template: "wolf_pelt".into(),
+                    offered: true
+                },
+                Step::TradeGold(12),
+                Step::Say(ChatChannel::Whisper { to: bob() }, "see you".into()),
+                Step::Social(SocialRequest::GuildCreate {
+                    name: "Red Lanterns".into()
+                }),
+                Step::Social(SocialRequest::PartyInvite { name: bob() }),
+                Step::Skill(3),
+                Step::AnswerParty(true),
+            ]
+        );
+        assert_eq!(
+            steps("wait_until gold_above 5\nexpect not chat Bob: hi there"),
+            [
+                Step::WaitUntil(Condition::Number {
+                    what: Number::Gold,
+                    above: true,
+                    limit: 5
+                }),
+                Step::Expect(Condition::Not(Box::new(Condition::Chat(
+                    "Bob: hi there".into()
+                )))),
+            ]
+        );
+    }
+
+    #[test]
     fn loops_know_both_ends() {
         let s = steps("repeat_until item x\nrepeat_until dead\nwait 1\nend\nkill\nend\nexit");
         assert!(matches!(s[0], Step::RepeatUntil { end: 5, .. }));
@@ -506,6 +768,11 @@ mod tests {
             ("exit now", "too much"),
             ("wait_until rain", "unknown condition"),
             ("hold q 1", "unknown key"),
+            ("trade eat", "cannot trade"),
+            ("friend eat Bob", "cannot friend"),
+            ("skill 999", "too large"),
+            ("wait_until trade lost", "never"),
+            ("say loud hello", "no channel"),
             ("character 1x", "not allowed"),
             ("# nothing", "no steps"),
         ] {

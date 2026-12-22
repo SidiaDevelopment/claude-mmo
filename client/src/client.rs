@@ -6,20 +6,25 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use engine::{Context, KeyCode, Vec2};
+use anyhow::Context as _;
+use engine::{egui, Context, KeyCode, Vec2, Vec3};
 use gamedata::GameData;
 use netclient::Event;
-use protocol::{ClientMsg, EnteredWorld, LeaveReason, ServerMsg};
+use protocol::{ChatChannel, ClientMsg, EnteredWorld, EntityId, LeaveReason, ServerMsg};
 
 use crate::controls::{Controls, Injected};
+use crate::game::cues::{Cue, Sound};
+use crate::game::entities::Kind;
+use crate::game::inventory::Potion;
 use crate::game::World;
 use crate::net::{NetEvent, Network};
+use crate::social::{Channel, Social};
+use crate::sound::Sounds;
 use crate::text;
 use crate::ui::characters::{CharacterScreen, Waiting};
 use crate::ui::hud::{self, Status};
-use crate::ui::inventory::InventoryWindow;
 use crate::ui::login::LoginScreen;
-use crate::ui::{help, theme, Action};
+use crate::ui::{theme, Action, Dock, Panels};
 use crate::view::actors::{Actors, Models};
 use crate::view::backdrop::Backdrop;
 use crate::view::camera::OrbitCamera;
@@ -31,7 +36,7 @@ use crate::view::scenery::Scenery;
 pub struct InGame {
     pub world: World,
     pub camera: OrbitCamera,
-    pub inventory: InventoryWindow,
+    pub panels: Panels,
     scenery: Scenery,
     actors: Actors,
     nameplates: Nameplates,
@@ -52,11 +57,14 @@ pub struct Client {
     pub login: LoginScreen,
     pub characters: CharacterScreen,
     pub models: Models,
-    pub help_open: bool,
+    pub sounds: Sounds,
+    pub social: Social,
     /// Input from a script.
     pub injected: Injected,
     /// Direction (x, z) a script walks in, instead of the movement keys.
     pub autopilot: Option<[f32; 2]>,
+    /// A text field had the keyboard at the end of the last frame.
+    typing: bool,
     backdrop: Backdrop,
     assets: PathBuf,
 }
@@ -67,20 +75,21 @@ impl Client {
         data: Arc<GameData>,
         assets: PathBuf,
         network: Network,
-    ) -> Result<Self, engine::ModelError> {
+    ) -> anyhow::Result<Self> {
         theme::apply(&ctx.egui());
-        let backdrop = Backdrop::new(ctx, &assets, &data)?;
         Ok(Self {
-            models: Models::load(ctx, &assets, &data)?,
+            models: Models::load(ctx, &assets, &data).context("loading the models")?,
+            sounds: Sounds::load(ctx, &assets).context("loading the sounds")?,
+            backdrop: Backdrop::new(ctx, &assets, &data)?,
             data,
-            backdrop,
             network,
             screen: Screen::Login,
             login: LoginScreen::default(),
             characters: CharacterScreen::default(),
-            help_open: true,
+            social: Social::default(),
             injected: Injected::default(),
             autopilot: None,
+            typing: false,
             assets,
         })
     }
@@ -101,6 +110,7 @@ impl Client {
 
     pub fn fixed_update(&mut self, ctx: &mut Context) {
         // First, so that the step builds on the newest acknowledgement.
+        self.network.tick();
         self.receive(ctx);
         let autopilot = self.autopilot;
         if let Screen::InGame(game) = &mut self.screen {
@@ -114,8 +124,11 @@ impl Client {
 
     pub fn frame(&mut self, ctx: &mut Context) {
         self.receive(ctx);
+        let now = ctx.elapsed();
         let egui = ctx.egui();
         let mut actions = Vec::new();
+        let mut cues = Vec::new();
+        let mut ears = None;
         match &mut self.screen {
             Screen::Login => {
                 self.backdrop.show(ctx);
@@ -126,32 +139,54 @@ impl Client {
                 actions.extend(self.characters.show(&egui, &self.data));
             }
             Screen::InGame(game) => {
-                // Tab selects monsters here; it must not walk through buttons.
-                egui.memory_mut(|m| {
-                    if let Some(id) = m.focused() {
-                        m.surrender_focus(id);
-                    }
-                });
-                let controls = Controls::read(ctx, &mut self.injected);
+                if !egui.text_edit_focused() {
+                    // Tab selects monsters here; it must not walk through
+                    // buttons.
+                    egui.memory_mut(|m| {
+                        if let Some(id) = m.focused() {
+                            m.surrender_focus(id);
+                        }
+                    });
+                }
+                let controls = Controls::read(ctx, &mut self.injected, self.typing);
+                if controls.pressed(KeyCode::KeyM) {
+                    self.sounds.muted = !self.sounds.muted;
+                }
+                self.social.expire(now);
                 game.frame(ctx, &self.models, &controls, &mut actions);
                 let status = Status {
-                    inventory_open: game.inventory.open,
-                    ping: self.network.session().map(|s| s.rtt()),
+                    dock: game.panels.dock,
+                    ping: self.network.ping(),
+                    muted: self.sounds.muted,
                 };
-                let now = ctx.elapsed();
-                hud::show(&egui, &game.world, &status, now, &mut actions);
-                if self.help_open {
-                    help::show(&egui);
-                }
-                game.inventory.show(&egui, &game.world, &mut actions);
+                hud::show(&egui, &game.world, &self.social, &status, now, &mut actions);
+                game.panels.draw(
+                    &egui,
+                    &game.world,
+                    &self.social,
+                    &mut self.sounds,
+                    now,
+                    &mut actions,
+                );
+                cues = game.world.take_cues();
+                let forward = game.camera.to_world(Vec2::Y);
+                let forward = Vec3::new(forward[0], 0.0, forward[1]);
+                ears = Some((game.world.own_drawn, forward));
             }
         }
+        self.typing = egui.text_edit_focused();
         if !matches!(self.screen, Screen::InGame(_)) {
             ctx.set_cursor_captured(false);
         }
-        for action in actions {
-            self.perform(action, ctx.elapsed());
+        if clicked_something(&egui) {
+            cues.push(Cue::here(Sound::Click));
         }
+        for action in actions {
+            self.perform(action, now);
+        }
+        self.sounds.play(ctx, &cues, ears);
+        let safe_place = self.in_game().map(|game| game.world.map.safe);
+        self.sounds.ambient(ctx, safe_place);
         self.send_requests();
     }
 
@@ -176,12 +211,32 @@ impl Client {
                 self.request(&ClientMsg::EnterWorld { character_id }, Waiting::Enter);
             }
             Action::LeaveWorld => self.send(&ClientMsg::LeaveWorld),
-            Action::ToggleHelp => self.help_open = !self.help_open,
+            Action::Social(request) => {
+                let result = self.social.ask(request, now);
+                self.explain(result, now);
+            }
+            Action::Say(line) => {
+                let result = self.social.say(&line);
+                self.explain(result, now);
+            }
+            Action::SetChannel(channel) => {
+                self.social.channel = Channel(Some(channel));
+                if let Some(game) = self.in_game_mut() {
+                    game.panels.chat.focus();
+                }
+            }
             other => {
                 if let Some(game) = self.in_game_mut() {
                     game.perform(other, now);
                 }
             }
+        }
+    }
+
+    /// Shows why something social was not even asked for.
+    fn explain(&mut self, result: Result<(), String>, now: f64) {
+        if let (Err(why), Some(game)) = (result, self.in_game_mut()) {
+            game.world.refuse(why, now);
         }
     }
 
@@ -206,12 +261,16 @@ impl Client {
         for request in requests {
             self.send(&ClientMsg::Game(request));
         }
+        for request in self.social.take_requests() {
+            self.network.send_social(&request);
+        }
     }
 
     // --- From the server ----------------------------------------------------
 
     fn receive(&mut self, ctx: &mut Context) {
         while let Some(event) = self.network.poll() {
+            let now = ctx.elapsed();
             match event {
                 NetEvent::Failed(why) => self.login.message = Some(why),
                 NetEvent::Connected => {
@@ -220,7 +279,6 @@ impl Client {
                 }
                 NetEvent::Session(Event::Msg(msg)) => self.on_message(ctx, msg),
                 NetEvent::Session(Event::Move(update)) => {
-                    let now = ctx.elapsed();
                     if let Some(game) = self.in_game_mut() {
                         game.world.on_moves(&update, now);
                     }
@@ -228,6 +286,10 @@ impl Client {
                 NetEvent::Session(Event::Closed(reason)) => {
                     self.login.message = Some(text::close_reason(&reason));
                     self.screen = Screen::Login;
+                }
+                NetEvent::Social(event) => {
+                    let problem = self.social.on_event(event, now);
+                    self.explain(problem.map_or(Ok(()), Err), now);
                 }
             }
         }
@@ -240,18 +302,14 @@ impl Client {
     }
 
     fn on_message(&mut self, ctx: &mut Context, msg: ServerMsg) {
+        let now = ctx.elapsed();
         match msg {
             ServerMsg::Characters { list } => self.characters.set_list(list),
             ServerMsg::CharacterCreated { character } => self.characters.created(character),
             ServerMsg::WorldRequestFailed { error } => {
-                let now = ctx.elapsed();
                 self.characters.failed(&error);
                 if let Some(game) = self.in_game_mut() {
-                    game.world.log.add(
-                        crate::game::log::Tone::Problem,
-                        text::world_error(&error),
-                        now,
-                    );
+                    game.world.refuse(text::world_error(&error), now);
                 }
             }
             ServerMsg::EnteredWorld(entered) => self.enter(ctx, *entered),
@@ -263,9 +321,8 @@ impl Client {
                 self.show_characters(message);
             }
             ServerMsg::Game(event) => {
-                let now = ctx.elapsed();
                 if let Some(game) = self.in_game_mut() {
-                    game.world.on_event(event, now);
+                    game.on_event(event, now);
                 }
             }
             // The reason follows with the end of the session.
@@ -274,48 +331,111 @@ impl Client {
         }
     }
 
+    /// A character has entered the world, or the next map: then this comes
+    /// without a `LeftWorld` before it.
     fn enter(&mut self, ctx: &Context, entered: EnteredWorld) {
+        let now = ctx.elapsed();
         self.characters.waiting = None;
-        let name = self
-            .characters
-            .list
-            .iter()
-            .find(|c| c.id == entered.character_id)
-            .map_or_else(|| "You".to_owned(), |c| c.name.clone());
+        // A script's walk was on the old map.
+        self.autopilot = self.autopilot.map(|_| [0.0, 0.0]);
+        let listed = |id| self.characters.list.iter().find(|c| c.id == id);
+        let name = listed(entered.character_id).map_or_else(|| "You".into(), |c| c.name.clone());
         let yaw = entered.yaw;
-        let game = World::new(self.data.clone(), name, entered).and_then(|world| {
-            Ok(InGame {
-                scenery: Scenery::new(ctx, &self.assets, &world.map)?,
-                camera: OrbitCamera::new(yaw),
-                inventory: InventoryWindow::default(),
-                actors: Actors::default(),
-                nameplates: Nameplates::default(),
-                movement: Vec2::ZERO,
-                world,
-            })
-        });
-        match game {
-            Ok(game) => self.screen = Screen::InGame(Box::new(game)),
+        let game = World::new(self.data.clone(), name, entered)
+            .and_then(|world| Ok((Scenery::new(ctx, &self.assets, &world.map)?, world)));
+        let (scenery, world) = match game {
+            Ok(game) => game,
             Err(error) => {
                 tracing::error!("{error:#}");
                 self.network.disconnect();
                 self.screen = Screen::Login;
                 self.login.message = Some(format!("{error:#}"));
+                return;
             }
+        };
+        if let Screen::InGame(game) = &mut self.screen {
+            let before = std::mem::replace(&mut game.world, world);
+            game.world.follow(before, now);
+            game.scenery = scenery;
+            game.actors = Actors::default();
+            game.nameplates = Nameplates::default();
+            game.camera.yaw = yaw;
+            return;
         }
+        self.social.begin(&world.name);
+        let mut game = InGame {
+            scenery,
+            camera: OrbitCamera::new(yaw),
+            panels: Panels::new(),
+            actors: Actors::default(),
+            nameplates: Nameplates::default(),
+            movement: Vec2::ZERO,
+            world,
+        };
+        game.world.announce_map(now);
+        self.screen = Screen::InGame(Box::new(game));
     }
 }
 
+/// A button was pressed in this frame.
+fn clicked_something(egui: &egui::Context) -> bool {
+    egui.output(|o| {
+        let clicked =
+            |e: &egui::output::OutputEvent| matches!(e, egui::output::OutputEvent::Clicked(_));
+        o.events.iter().any(clicked)
+    })
+}
+
 impl InGame {
+    fn on_event(&mut self, event: protocol::GameEvent, now: f64) {
+        self.world.on_event(event, now);
+        if self.world.trade.open.is_some() {
+            self.panels.need_inventory();
+        }
+    }
+
     fn perform(&mut self, action: Action, now: f64) {
+        let world = &mut self.world;
         match action {
-            Action::ToggleAttack => self.world.toggle_attack(now),
-            Action::UseSkill(index) => self.world.use_skill(index, now),
-            Action::PickUp => self.world.pick_up_nearest(now),
-            Action::Respawn => self.world.respawn(),
-            Action::Item(op) => self.world.item(op),
-            Action::ToggleInventory => self.inventory.toggle(),
-            _ => {}
+            Action::ToggleAttack => world.toggle_attack(now),
+            Action::UseSkill(index) => world.use_skill(index, now),
+            Action::Interact => {
+                world.interact(now);
+                self.show_bag_with_shop();
+            }
+            Action::UsePotion(potion) => world.use_potion(potion, now),
+            Action::Respawn => world.respawn(),
+            Action::Item(op) => world.item(op),
+            Action::OpenShop(npc) => {
+                world.open_shop(npc, now);
+                self.show_bag_with_shop();
+            }
+            Action::CloseShop => world.shop = None,
+            Action::Buy { item, quantity } => world.buy(&item, quantity, now),
+            Action::Sell { item, quantity } => world.sell(item, quantity, now),
+            Action::TradeInvite(target) => world.trade_invite(target, now),
+            Action::TradeAnswer { from, accept } => world.trade_answer(from, accept, now),
+            Action::TradeToggle(item) => world.trade_toggle(item, now),
+            Action::TradeGold(gold) => world.trade_gold(gold, now),
+            Action::TradeConfirm(version) => world.trade_confirm(version, now),
+            Action::TradeCancel => world.trade_cancel(),
+            Action::TradeDismiss => world.trade.ended = None,
+            Action::Toggle(dock) => self.panels.toggle(dock),
+            // Carried out by the client.
+            Action::LogIn { .. }
+            | Action::Disconnect
+            | Action::CreateCharacter(_)
+            | Action::EnterWorld(_)
+            | Action::LeaveWorld
+            | Action::Social(_)
+            | Action::Say(_)
+            | Action::SetChannel(_) => {}
+        }
+    }
+
+    fn show_bag_with_shop(&mut self) {
+        if self.world.shop.is_some() {
+            self.panels.need_inventory();
         }
     }
 
@@ -329,7 +449,7 @@ impl InGame {
     ) {
         let now = ctx.elapsed();
         self.keys(controls, now, actions);
-        self.world.effects.expire(now);
+        self.world.expire(now);
         self.world.me.smooth(ctx.frame_dt());
 
         self.camera.control(controls.orbit, controls.scroll);
@@ -340,7 +460,11 @@ impl InGame {
             .place(position, &self.world.map.obstacle, ctx.frame_dt());
         ctx.set_camera(camera);
         if let Some(click) = controls.click {
-            self.click(ctx, models, click, now);
+            let hit = picking::entity_at(ctx, models, &self.world, click, now);
+            tracing::debug!(%click, ?hit, "click into the world");
+            if let Some(id) = hit {
+                self.click(id, now, actions);
+            }
         }
 
         self.scenery.draw(ctx, position);
@@ -350,48 +474,61 @@ impl InGame {
 
     fn keys(&mut self, controls: &Controls, now: f64, actions: &mut Vec<Action>) {
         self.movement = controls.movement();
-        if controls.pressed(KeyCode::Escape) && !self.inventory.close_one() {
+        if controls.pressed(KeyCode::Escape) && !self.panels.close_one(&mut self.world) {
             self.world.select(None);
         }
         if controls.pressed(KeyCode::Tab) {
             self.world.select_next_monster(now);
         }
+        if controls.pressed(KeyCode::Enter) {
+            self.panels.chat.focus();
+        }
         for (key, action) in [
             (KeyCode::KeyF, Action::ToggleAttack),
-            (KeyCode::KeyE, Action::PickUp),
-            (KeyCode::KeyI, Action::ToggleInventory),
-            (KeyCode::KeyH, Action::ToggleHelp),
+            (KeyCode::KeyE, Action::Interact),
+            (KeyCode::KeyI, Action::Toggle(Dock::Inventory)),
+            (KeyCode::KeyO, Action::Toggle(Dock::Social)),
+            (KeyCode::KeyH, Action::Toggle(Dock::Help)),
             (KeyCode::KeyR, Action::Respawn),
-            (KeyCode::Digit1, Action::UseSkill(0)),
-            (KeyCode::Digit2, Action::UseSkill(1)),
-            (KeyCode::Digit3, Action::UseSkill(2)),
-            (KeyCode::Digit4, Action::UseSkill(3)),
-            (KeyCode::Digit5, Action::UseSkill(4)),
-            (KeyCode::Digit6, Action::UseSkill(5)),
+            (KeyCode::Digit5, Action::UsePotion(Potion::Health)),
+            (KeyCode::Digit6, Action::UsePotion(Potion::Mana)),
         ] {
             if controls.pressed(key) {
                 actions.push(action);
             }
         }
+        for (key, hotkey) in [
+            (KeyCode::Digit1, 1),
+            (KeyCode::Digit2, 2),
+            (KeyCode::Digit3, 3),
+            (KeyCode::Digit4, 4),
+        ] {
+            if controls.pressed(key) {
+                actions.extend(self.world.skills.with_hotkey(hotkey).map(Action::UseSkill));
+            }
+        }
     }
 
-    /// Selects a player or monster or picks up loot. Empty ground changes
-    /// nothing.
-    fn click(&mut self, ctx: &Context, models: &Models, at: Vec2, now: f64) {
-        let hit = picking::entity_at(ctx, models, &self.world, at, now);
-        tracing::debug!(%at, ?hit, "click into the world");
-        let Some(id) = hit else {
+    /// Selects someone, picks up loot, or talks to a merchant who is near.
+    fn click(&mut self, id: EntityId, now: f64, actions: &mut Vec<Action>) {
+        let Some(entity) = self.world.entities.get(&id) else {
             return;
         };
-        let targetable = self
-            .world
-            .entities
-            .get(&id)
-            .is_some_and(|e| e.is_targetable());
-        if targetable {
+        if entity.is_targetable() {
+            let near = self.world.shop_in_reach().map(|(id, _)| id) == Some(id);
             self.world.select(Some(id));
-        } else {
+            if near {
+                actions.push(Action::OpenShop(id));
+            }
+        } else if matches!(entity.kind, Kind::Loot { .. }) {
             self.world.pick_up(id, now);
         }
     }
+}
+
+/// For buttons that start a whisper.
+pub fn whisper_to(name: &str) -> Action {
+    Action::SetChannel(ChatChannel::Whisper {
+        to: name.to_owned(),
+    })
 }

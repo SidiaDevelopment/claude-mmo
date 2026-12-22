@@ -3,8 +3,9 @@
 
 use netclient::{CloseReason, ConnectError, LoginError};
 use protocol::{
-    ActionError, ActionKind, HelloReject, ItemError, KickReason, LeaveReason, WorldError,
-    MAX_CHARACTERS_PER_ACCOUNT, MAX_NAME_LEN, MIN_NAME_LEN,
+    ActionError, ActionKind, ChatError, HelloReject, ItemError, KickReason, LeaveReason, ShopError,
+    SocialError, SocialNotice, TradeClosed, TradeError, WorldError, MAX_CHARACTERS_PER_ACCOUNT,
+    MAX_CHAT_LEN, MAX_GUILD_NAME_LEN, MAX_NAME_LEN, MIN_GUILD_NAME_LEN, MIN_NAME_LEN,
 };
 
 const NAME_RULE_HINT: &str = "letters and digits only, starting with a letter";
@@ -112,6 +113,9 @@ pub fn leave_reason(reason: &LeaveReason) -> Option<&'static str> {
         LeaveReason::Removed => Some(
             "The server removed your character from the world. It was saved; you can enter again.",
         ),
+        LeaveReason::TransferFailed => Some(
+            "The way to the next place was blocked. Your character is safe; enter the world again.",
+        ),
     }
 }
 
@@ -150,6 +154,8 @@ pub fn action_error(action: ActionKind, error: ActionError) -> String {
         ActionError::NotYours => "it belongs to someone else",
         ActionError::BagFull => "your bag is full",
         ActionError::Busy => "the server is busy, try again",
+        ActionError::NotEnoughMana => "you do not have enough mana",
+        ActionError::SafeZone => "this is a safe place",
     };
     format!("You cannot {what}: {why}.")
 }
@@ -162,8 +168,184 @@ pub fn item_error(what: &str, error: ItemError) -> String {
         ItemError::NotEquippable => "it cannot be equipped",
         ItemError::WrongLocation => "it is not where it needs to be",
         ItemError::BagFull => "your bag is full",
-        ItemError::Busy => "too many changes at once, try again",
+        ItemError::Busy => "it is part of a trade, or another change is still being saved",
         ItemError::Failed => "the server could not save the change; nothing was lost",
+        ItemError::NotUsable => "it cannot be used",
+        ItemError::OnCooldown => "you have to wait a moment after the last potion",
+        ItemError::WrongState => "you are dead",
     };
     format!("Could not {what}: {why}.")
+}
+
+/// `what` completes "Could not ...".
+pub fn shop_error(what: &str, error: ShopError) -> String {
+    let why = match error {
+        ShopError::InvalidNpc => "the merchant is not here any more",
+        ShopError::OutOfRange => "the merchant is too far away",
+        ShopError::NotSold => "the merchant does not deal in that",
+        ShopError::InvalidQuantity => "you do not have that many",
+        ShopError::NotEnoughGold => "you do not have enough gold",
+        ShopError::BagFull => "your bag is full",
+        ShopError::InvalidItem => "you no longer have it in your bag",
+        ShopError::WrongState => "you are dead",
+        ShopError::Busy => "it is part of a trade, or another change is still being saved",
+        ShopError::Failed => "the server could not save it; you kept your gold and items",
+    };
+    format!("Could not {what}: {why}.")
+}
+
+/// `partner`: the other player, if known.
+pub fn trade_closed(reason: TradeClosed, partner: Option<&str>) -> String {
+    let partner = partner.unwrap_or("the other player");
+    match reason {
+        TradeClosed::Completed => format!("Trade with {partner} completed."),
+        TradeClosed::Cancelled => "The trade was cancelled. Nothing changed hands.".into(),
+        TradeClosed::Declined => format!("No trade: {partner} declined."),
+        TradeClosed::Expired => "The invitation to trade was not answered in time.".into(),
+        TradeClosed::PartnerLeft => {
+            format!("The trade ended because {partner} left. Nothing changed hands.")
+        }
+        TradeClosed::TooFar => {
+            "The trade ended because you were too far apart. Nothing changed hands.".into()
+        }
+        TradeClosed::Died => {
+            "The trade ended because one of you died. Nothing changed hands.".into()
+        }
+        TradeClosed::BagFull => "The trade did not happen: one of you has no room in the bag for \
+             what they would get. Nothing changed hands."
+            .into(),
+        TradeClosed::Failed => {
+            "The trade could not be saved, so it did not happen. Nothing changed hands.".into()
+        }
+    }
+}
+
+pub fn trade_error(error: TradeError) -> String {
+    match error {
+        TradeError::InvalidTarget => "You cannot trade with them right now.",
+        TradeError::OutOfRange => "You are too far apart to trade. Walk closer.",
+        TradeError::Busy => "One of you is already trading or busy. Try again in a moment.",
+        TradeError::WrongState => "That trade is not possible any more.",
+        TradeError::InvalidItem => "You can only offer things that are in your bag.",
+        TradeError::NotEnoughGold => "You do not have that much gold.",
+        TradeError::StaleVersion => {
+            "The offer changed before you confirmed, so nothing was confirmed. Look at it again."
+        }
+    }
+    .into()
+}
+
+pub fn chat_error(error: ChatError) -> String {
+    match error {
+        ChatError::RateLimited => {
+            "You are writing too fast. Wait a few seconds; that message was not sent.".into()
+        }
+        ChatError::InvalidText => {
+            format!("That message was not sent. Messages have 1 to {MAX_CHAT_LEN} characters.")
+        }
+        ChatError::NotInParty => "Not sent: you are not in a party.".into(),
+        ChatError::NotInGuild => "Not sent: you are not in a guild.".into(),
+        ChatError::NoSuchPlayer => "Not sent: there is no such player online.".into(),
+        ChatError::NotInWorld => "Not sent: you are not in the world.".into(),
+        ChatError::Unavailable => {
+            "Chat is not available right now. The game goes on; try again later.".into()
+        }
+    }
+}
+
+pub fn guild_name_rule() -> String {
+    format!(
+        "{MIN_GUILD_NAME_LEN} to {MAX_GUILD_NAME_LEN} letters, digits or single spaces between them"
+    )
+}
+
+pub fn social_error(error: SocialError) -> String {
+    match error {
+        SocialError::NoSuchPlayer => "There is no player with that name.".into(),
+        SocialError::Offline => "That player is not online.".into(),
+        SocialError::SelfTarget => "That is you.".into(),
+        SocialError::AlreadyListed => "That player is already on the list.".into(),
+        SocialError::NotListed => "That player is not on the list.".into(),
+        SocialError::ListFull => "There is no room for another one.".into(),
+        SocialError::AlreadyInGroup => "Already in a party. One has to leave it first.".into(),
+        SocialError::GroupFull => "There is no room for another member.".into(),
+        SocialError::NotLeader => "Only the leader can do that.".into(),
+        SocialError::NotInParty => "Not in a party.".into(),
+        SocialError::NotInGuild => "Not in a guild.".into(),
+        SocialError::AlreadyInGuild => "Already in a guild. One has to leave it first.".into(),
+        SocialError::InvalidName => {
+            format!("That name is not allowed. Use {}.", guild_name_rule())
+        }
+        SocialError::NameTaken => "There is already a guild with that name.".into(),
+        SocialError::NoInvite => "That invitation is over.".into(),
+        SocialError::NotInWorld => "You are not in the world.".into(),
+        SocialError::Unavailable => {
+            "Friends, parties and guilds are not available right now. Try again later.".into()
+        }
+    }
+}
+
+/// `me`: the player's own name, to say "you".
+pub fn notice(notice: &SocialNotice, me: &str) -> String {
+    let who = |name: &str, yours: &str, theirs: &str| {
+        if name.eq_ignore_ascii_case(me) {
+            format!("You {yours}.")
+        } else {
+            format!("{name} {theirs}.")
+        }
+    };
+    match notice {
+        SocialNotice::FriendOnline { name } => format!("{name} is online now."),
+        SocialNotice::FriendOffline { name } => format!("{name} went offline."),
+        SocialNotice::PartyJoined { name } => who(name, "joined the party", "joined the party"),
+        SocialNotice::PartyLeft { name } => who(name, "left the party", "left the party"),
+        SocialNotice::PartyKicked { name } => who(
+            name,
+            "were removed from the party",
+            "was removed from the party",
+        ),
+        SocialNotice::PartyDisbanded => "The party is over: nobody else is left.".into(),
+        SocialNotice::PartyInviteDeclined { name } => {
+            format!("{name} does not want to join your party.")
+        }
+        SocialNotice::GuildJoined { name } => who(name, "joined the guild", "joined the guild"),
+        SocialNotice::GuildLeft { name } => who(name, "left the guild", "left the guild"),
+        SocialNotice::GuildKicked { name } => who(
+            name,
+            "were removed from the guild",
+            "was removed from the guild",
+        ),
+        SocialNotice::GuildInviteDeclined { name } => {
+            format!("{name} does not want to join your guild.")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notices_say_you_to_the_player() {
+        let joined = |name: &str| SocialNotice::PartyJoined { name: name.into() };
+        assert_eq!(notice(&joined("Mira"), "Mira"), "You joined the party.");
+        assert_eq!(notice(&joined("Bob"), "Mira"), "Bob joined the party.");
+    }
+
+    #[test]
+    fn nothing_changed_hands_unless_it_did() {
+        for reason in [
+            TradeClosed::Cancelled,
+            TradeClosed::PartnerLeft,
+            TradeClosed::TooFar,
+            TradeClosed::Died,
+            TradeClosed::BagFull,
+            TradeClosed::Failed,
+        ] {
+            let text = trade_closed(reason, Some("Bob"));
+            assert!(text.contains("Nothing changed hands"), "{text}");
+        }
+        let done = trade_closed(TradeClosed::Completed, Some("Bob"));
+        assert_eq!(done, "Trade with Bob completed.");
+    }
 }

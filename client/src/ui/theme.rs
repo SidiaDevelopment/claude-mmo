@@ -5,6 +5,7 @@ use engine::egui::{
     Stroke, TextStyle, Ui,
 };
 
+use super::{Action, Dock, BESIDE_DOCK, DOCK_TOP, DOCK_WIDTH};
 use crate::game::entities::{Entity, Kind};
 
 pub const TEXT: Color32 = Color32::from_rgb(232, 228, 218);
@@ -15,11 +16,17 @@ pub const GAIN: Color32 = Color32::from_rgb(150, 226, 130);
 pub const OWN_NAME: Color32 = Color32::from_rgb(170, 240, 170);
 pub const PLAYER_NAME: Color32 = Color32::from_rgb(140, 200, 255);
 pub const MONSTER_NAME: Color32 = Color32::from_rgb(255, 170, 140);
+pub const NPC_NAME: Color32 = Color32::from_rgb(255, 226, 150);
+pub const PORTAL_NAME: Color32 = Color32::from_rgb(150, 210, 255);
+pub const MANA: Color32 = Color32::from_rgb(58, 112, 200);
+pub const EXPERIENCE: Color32 = Color32::from_rgb(150, 98, 190);
+pub const RED_BUTTON: Color32 = Color32::from_rgb(140, 40, 32);
+pub const GREEN_BUTTON: Color32 = Color32::from_rgb(50, 110, 52);
 pub const HEALTH: Color32 = Color32::from_rgb(82, 178, 76);
 pub const ENEMY_HEALTH: Color32 = Color32::from_rgb(208, 62, 50);
-const PANEL: Color32 = Color32::from_rgba_premultiplied(20, 22, 26, 232);
+const PANEL: Color32 = Color32::from_rgba_premultiplied(21, 23, 27, 246);
 const BORDER: Color32 = Color32::from_rgb(92, 80, 58);
-const ACCENT: Color32 = Color32::from_rgb(142, 104, 44);
+pub const ACCENT: Color32 = Color32::from_rgb(142, 104, 44);
 
 pub fn apply(ctx: &egui::Context) {
     ctx.set_visuals(egui::Visuals::dark());
@@ -96,15 +103,97 @@ pub fn health_color(entity: &Entity) -> Color32 {
     }
 }
 
-/// A wide health bar with the numbers on it.
-pub fn health_row(ui: &mut Ui, width: f32, hp: u32, max_hp: u32, color: Color32) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 18.0), egui::Sense::hover());
-    crate::view::nameplates::health_bar(ui.painter(), rect, hp, max_hp, color);
+/// A wide bar with the numbers on it.
+pub fn bar_row(ui: &mut Ui, size: egui::Vec2, part: f32, text: &str, color: Color32) -> Response {
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    crate::view::nameplates::bar(ui.painter(), rect, part, color);
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
-        format!("{hp} / {max_hp}"),
-        FontId::proportional(13.0),
+        text,
+        FontId::proportional((size.y - 4.0).clamp(10.0, 13.0)),
         Color32::WHITE,
     );
+    response
+}
+
+pub fn health_row(ui: &mut Ui, width: f32, hp: u32, max_hp: u32, color: Color32) -> Response {
+    let part = hp as f32 / max_hp.max(1) as f32;
+    let text = format!("{hp} / {max_hp}");
+    bar_row(ui, egui::vec2(width, 18.0), part, &text, color)
+}
+
+/// A panel at the right edge.
+pub fn dock(ctx: &egui::Context, id: &str, add: impl FnOnce(&mut Ui)) {
+    egui::Area::new(egui::Id::unique(id))
+        .anchor(Align2::RIGHT_TOP, [-12.0, DOCK_TOP])
+        .show(ctx, |ui| {
+            panel().show(ui, |ui| {
+                ui.set_width(DOCK_WIDTH);
+                add(ui);
+            });
+        });
+}
+
+/// A window next to the dock.
+pub fn beside_dock(ctx: &egui::Context, id: &str, width: f32, add: impl FnOnce(&mut Ui)) {
+    egui::Area::new(egui::Id::unique(id))
+        .anchor(Align2::RIGHT_TOP, [BESIDE_DOCK, DOCK_TOP])
+        .show(ctx, |ui| {
+            panel().show(ui, |ui| {
+                ui.set_width(width);
+                add(ui);
+            });
+        });
+}
+
+/// Title and close button of a dock panel.
+pub fn dock_title(ui: &mut Ui, title: &str, close: &str, dock: Dock, actions: &mut Vec<Action>) {
+    if title_row(ui, title, close) {
+        actions.push(Action::Toggle(dock));
+    }
+}
+
+/// True if the button was clicked.
+pub fn title_row(ui: &mut Ui, title: &str, close: &str) -> bool {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(title).size(18.0).strong());
+        right(ui, |ui| ui.small_button(close).clicked())
+    })
+    .inner
+}
+
+/// Adds things at the right end of a row.
+pub fn right<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), add)
+        .inner
+}
+
+pub fn note(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).size(13.0).color(MUTED));
+}
+
+/// "1,234 gold"
+pub fn gold(amount: u64) -> String {
+    let digits = amount.to_string();
+    let mut text = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text + " gold"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gold_is_readable() {
+        assert_eq!(gold(0), "0 gold");
+        assert_eq!(gold(999), "999 gold");
+        assert_eq!(gold(1_234_567), "1,234,567 gold");
+    }
 }

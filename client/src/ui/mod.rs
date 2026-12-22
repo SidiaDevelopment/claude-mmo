@@ -1,17 +1,30 @@
 //! The user interface. Every panel reads state and returns or pushes
-//! [`Action`]s; [`crate::app`] carries them out. A new panel is a new module.
+//! [`Action`]s; [`crate::client`] carries them out. A new panel is a new
+//! module.
 
 pub mod characters;
+pub mod chat;
 pub mod help;
 pub mod hud;
+pub mod icons;
 pub mod inventory;
 pub mod login;
+pub mod prompts;
+pub mod shop;
+pub mod social;
+pub mod sound;
 pub mod theme;
+pub mod trade;
 
-use protocol::ItemRequest;
+use engine::egui;
+use protocol::{ChatChannel, EntityId, ItemRequest, SocialRequest};
 use uuid::Uuid;
 
+use crate::game::inventory::Potion;
+use crate::game::World;
 use crate::net::Mode;
+use crate::social::Social;
+use crate::sound::Sounds;
 
 /// What the player wants, from a button, a key or a script.
 #[derive(Debug, Clone, PartialEq)]
@@ -28,9 +41,126 @@ pub enum Action {
     LeaveWorld,
     ToggleAttack,
     UseSkill(usize),
-    PickUp,
+    /// Pick up loot, or open or close the shop.
+    Interact,
+    UsePotion(Potion),
     Respawn,
     Item(ItemRequest),
-    ToggleInventory,
-    ToggleHelp,
+    OpenShop(EntityId),
+    CloseShop,
+    Buy {
+        item: String,
+        quantity: u16,
+    },
+    Sell {
+        item: Uuid,
+        quantity: u16,
+    },
+    TradeInvite(EntityId),
+    TradeAnswer {
+        from: EntityId,
+        accept: bool,
+    },
+    /// Into the offer, or out of it.
+    TradeToggle(Uuid),
+    TradeGold(u64),
+    /// Version of the offers that were on the screen.
+    TradeConfirm(u32),
+    TradeCancel,
+    /// Close the summary of a finished trade.
+    TradeDismiss,
+    Social(SocialRequest),
+    /// A line typed into the chat.
+    Say(String),
+    SetChannel(ChatChannel),
+    Toggle(Dock),
+}
+
+/// What is shown at the right edge. One at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dock {
+    Help,
+    Inventory,
+    Social,
+    Sound,
+}
+
+/// Width of everything in the dock, without the frame.
+pub const DOCK_WIDTH: f32 = 296.0;
+/// Where windows next to the dock end, from the right edge.
+pub const BESIDE_DOCK: f32 = -(DOCK_WIDTH + 22.0 + 12.0 + 8.0);
+/// Below the menu buttons.
+pub const DOCK_TOP: f32 = 58.0;
+
+/// All windows in the world. They stay as they are when the map changes.
+#[derive(Default)]
+pub struct Panels {
+    pub dock: Option<Dock>,
+    pub inventory: inventory::InventoryWindow,
+    pub shop: shop::ShopWindow,
+    pub trade: trade::TradeWindow,
+    pub social: social::SocialWindow,
+    pub chat: chat::ChatWindow,
+}
+
+impl Panels {
+    pub fn new() -> Self {
+        Self {
+            dock: Some(Dock::Help),
+            ..Self::default()
+        }
+    }
+
+    pub fn toggle(&mut self, dock: Dock) {
+        self.show(if self.dock == Some(dock) {
+            None
+        } else {
+            Some(dock)
+        });
+    }
+
+    pub fn show(&mut self, dock: Option<Dock>) {
+        self.dock = dock;
+        self.inventory.reset();
+    }
+
+    /// The bag belongs next to a shop and a trade.
+    pub fn need_inventory(&mut self) {
+        if self.dock != Some(Dock::Inventory) {
+            self.show(Some(Dock::Inventory));
+        }
+    }
+
+    /// Esc: closes the topmost thing. False if nothing was open.
+    pub fn close_one(&mut self, world: &mut World) -> bool {
+        if self.inventory.close_one() {
+            return true;
+        }
+        if world.trade.ended.take().is_some() || world.shop.take().is_some() {
+            return true;
+        }
+        self.dock.take().is_some()
+    }
+
+    pub fn draw(
+        &mut self,
+        ctx: &egui::Context,
+        world: &World,
+        social: &Social,
+        sounds: &mut Sounds,
+        now: f64,
+        actions: &mut Vec<Action>,
+    ) {
+        match self.dock {
+            Some(Dock::Help) => help::show(ctx, actions),
+            Some(Dock::Inventory) => self.inventory.show(ctx, world, actions),
+            Some(Dock::Social) => self.social.show(ctx, world, social, now, actions),
+            Some(Dock::Sound) => sound::show(ctx, sounds, actions),
+            None => {}
+        }
+        self.trade.show(ctx, world, now, actions);
+        self.shop.show(ctx, world, actions);
+        prompts::show(ctx, world, social, now, actions);
+        self.chat.show(ctx, social, actions);
+    }
 }
