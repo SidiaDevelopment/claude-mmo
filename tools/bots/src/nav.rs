@@ -95,6 +95,21 @@ impl Motion {
         self.unacked.clear();
     }
 
+    /// The same while the player is dead. The server has stopped it, and may
+    /// already have moved it to the spawn point although the news is still on
+    /// its way, so the distance says nothing about the prediction.
+    pub fn acknowledge_dead(&mut self, world: &CollisionWorld, ack: MoveAck) {
+        let judged = self.errors.len();
+        self.acknowledge(world, ack);
+        self.errors.truncate(judged);
+    }
+
+    /// How many steps of walking the server has not confirmed yet.
+    pub fn steps_under_way(&self) -> usize {
+        let walking = |(input, _): &&(MoveInput, Vec3)| input.dir != [0.0, 0.0];
+        self.unacked.iter().filter(walking).count()
+    }
+
     /// Sequence number of the last input made.
     pub fn last_seq(&self) -> u32 {
         self.next_seq.wrapping_sub(1)

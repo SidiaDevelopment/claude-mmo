@@ -29,13 +29,16 @@ const TOLERANCE_METRES: f32 = 1.0;
 
 pub async fn run(backend: &'static Backend) -> Result<String> {
     let pool = backend.database()?;
-    // Stands at the spawn point, sees everybody, and notices a character
+    // Stays around the spawn point, away from monsters, sees everybody, and notices a character
     // that exists twice.
     let mut witness = Crew::new(Style {
         peaceful: true,
         ..Style::default()
     });
-    witness.add(Bot::newcomer(backend).await?)?;
+    let bot = Bot::newcomer(backend).await?;
+    // New characters start at the spawn point.
+    let spawn = bot.me()?.position;
+    witness.add_at(bot, spawn)?;
 
     sequential(backend, &pool).await?;
     let mut overlapped = 0;

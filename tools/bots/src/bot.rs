@@ -6,16 +6,17 @@
 //! sends one movement input and processes everything that arrives until the
 //! next one is due.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 use collision::CollisionWorld;
 use netclient::{
-    CloseReason, ConnectError, Event, LoginClient, LoginError, Session, DEFAULT_TIMEOUT,
+    CloseReason, ConnectError, Event, LoginClient, LoginError, SendError, Session, DEFAULT_TIMEOUT,
 };
 use protocol::{
     CharacterSummary, ClientMsg, EntityKind, GameEvent, GameRequest, HelloReject, ItemRequest,
-    LeaveReason, ServerMsg, Vec3, WorldError, TICK_HZ,
+    LeaveReason, MoveUpdate, ServerMsg, Vec3, WorldError, TICK_HZ,
 };
 use tokio::time::{timeout_at, Instant};
 use uuid::Uuid;
@@ -23,7 +24,7 @@ use uuid::Uuid;
 use crate::backend::Backend;
 use crate::belongings::Belongings;
 use crate::nav::{Motion, Steering};
-use crate::view::{Me, WorldView};
+use crate::view::{Entity, Me, WorldView};
 
 /// Limit for one answer from the backend.
 pub const STEP_LIMIT: Duration = Duration::from_secs(10);
@@ -110,6 +111,8 @@ pub struct Bot {
     backend: &'static Backend,
     /// Events since the last frame, for whoever makes the decisions.
     news: Vec<GameEvent>,
+    /// Steps of walking under way when the news of its last death came.
+    pub steps_at_death: usize,
     next_frame: Instant,
     next_req: u32,
 }
@@ -149,6 +152,7 @@ impl Bot {
             session,
             backend,
             news: Vec::new(),
+            steps_at_death: 0,
             next_frame: Instant::now(),
             next_req: 1,
         }
@@ -416,6 +420,20 @@ impl Bot {
     }
 
     /// Smoothed round-trip time to the gateway.
+    /// What the connection has been through, for messages about failures.
+    pub fn connection_state(&self) -> String {
+        let s = self.session.stats();
+        format!(
+            "round trip {} ms, {} of {} packets sent were lost, {} black holes, MTU {}, {} datagram frames received",
+            s.path.rtt.as_millis(),
+            s.path.lost_packets,
+            s.path.sent_packets,
+            s.path.black_holes_detected,
+            s.path.current_mtu,
+            s.frame_rx.datagram
+        )
+    }
+
     pub fn rtt(&self) -> Duration {
         self.session.rtt()
     }
@@ -527,12 +545,12 @@ impl Bot {
                 return stop(&self.name, Interruption::Closed(reason.clone()));
             }
             Event::Move(update) => {
-                let ack = self.view.apply_move(update);
-                let me = self.view.me.as_ref().filter(|me| !me.dead);
-                let solids = me.and_then(|me| self.backend.solids.get(&me.map));
-                if let (Some(ack), Some(solids), Some(motion)) = (ack, solids, &mut self.motion) {
-                    motion.acknowledge(solids, ack);
-                }
+                follow(
+                    &mut self.view,
+                    self.motion.as_mut(),
+                    &self.backend.solids,
+                    update,
+                );
                 return Ok(event);
             }
             Event::Msg(msg) => msg,
@@ -561,6 +579,12 @@ impl Bot {
             }
             ServerMsg::Game(game) => {
                 self.view.counters.items_looted += self.belongings.apply(game);
+                if let GameEvent::Died { id, .. } = game {
+                    if self.view.me.as_ref().is_some_and(|me| me.id == *id) {
+                        let steps = self.motion.as_ref().map(Motion::steps_under_way);
+                        self.steps_at_death = steps.unwrap_or_default();
+                    }
+                }
                 if let GameEvent::Respawned { id, position, .. } = game {
                     if let Some(motion) = self
                         .motion
@@ -577,11 +601,49 @@ impl Bot {
         Ok(event)
     }
 
+    /// Where the nearest entity is that `pick` accepts.
+    pub fn nearest(&self, pick: impl Fn(&Entity) -> bool) -> Option<Vec3> {
+        let from = self.position().ok()?;
+        let all = self
+            .view
+            .entities
+            .values()
+            .filter(|e| pick(e))
+            .map(|e| e.position);
+        all.min_by(|a, b| collision::distance(from, *a).total_cmp(&collision::distance(from, *b)))
+    }
+
     /// How much loot of its own the bot sees.
     pub fn loot_in_view(&self) -> usize {
-        let own = |e: &&crate::view::Entity| matches!(e.kind, EntityKind::Loot { yours: true, .. });
+        let own = |e: &&Entity| matches!(e.kind, EntityKind::Loot { yours: true, .. });
         self.view.entities.values().filter(own).count()
     }
+}
+
+/// Applies a movement update to the view and to the prediction.
+fn follow(
+    view: &mut WorldView,
+    motion: Option<&mut Motion>,
+    solids: &HashMap<String, CollisionWorld>,
+    update: &MoveUpdate,
+) {
+    let ack = view.apply_move(update);
+    let Some(me) = &view.me else { return };
+    if let (Some(ack), Some(solids), Some(motion)) = (ack, solids.get(&me.map), motion) {
+        // Also while dead: steps that were under way at the moment of death
+        // are acknowledged without having been applied, and must be taken
+        // back.
+        if me.dead {
+            motion.acknowledge_dead(solids, ack);
+        } else {
+            motion.acknowledge(solids, ack);
+        }
+    }
+}
+
+/// Whether something could not be sent because the connection was gone.
+pub fn is_closed(error: &anyhow::Error) -> bool {
+    matches!(error.downcast_ref(), Some(SendError::Closed))
 }
 
 /// Whether an error is what a client legitimately sees while some service is
@@ -608,6 +670,9 @@ pub fn is_temporary(error: &anyhow::Error) -> bool {
             _ => false,
         };
     }
+    if is_closed(error) {
+        return true;
+    }
     matches!(
         error.downcast_ref::<ConnectError>(),
         Some(
@@ -622,6 +687,8 @@ pub fn is_temporary(error: &anyhow::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gamedata::GameData;
+    use protocol::{EnteredWorld, EntityId, MoveAck, SelfStats};
 
     #[test]
     fn only_outages_are_retried() {
@@ -633,6 +700,8 @@ mod tests {
         assert!(is_temporary(&error(Interruption::Refused(
             WorldError::Unavailable
         ))));
+        let sending = anyhow::Error::new(SendError::Closed).context("send movement");
+        assert!(is_closed(&sending) && is_temporary(&sending));
         assert!(is_temporary(&error(Interruption::LeftWorld(
             LeaveReason::CoreUnavailable
         ))));
@@ -652,6 +721,62 @@ mod tests {
             LoginError::InvalidCredentials
         )));
         assert!(!is_temporary(&anyhow!("anything else")));
+    }
+
+    /// Steps under way when the player dies are acknowledged but not applied
+    /// (docs/core-behaviour.md, "Death"), so they have to be taken back.
+    #[test]
+    fn dying_while_walking_takes_the_last_steps_back() {
+        let data = GameData::load(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data")).unwrap();
+        let solids = HashMap::from([("meadow".into(), CollisionWorld::new(&data.maps["meadow"]))]);
+        let mut view = WorldView::default();
+        view.apply_msg(&ServerMsg::EnteredWorld(Box::new(EnteredWorld {
+            character_id: Uuid::nil(),
+            map: "meadow".into(),
+            you: EntityId(1),
+            position: Vec3::default(),
+            yaw: 0.0,
+            stats: SelfStats {
+                hp: 6,
+                max_hp: 100,
+                attack: 5,
+            },
+            dead: false,
+            items: vec![],
+            next_input_seq: 1,
+        })));
+        let mut motion = Motion::new(Vec3::default(), 1, &data.game.player);
+        for _ in 0..4 {
+            motion.step(&solids["meadow"], [0.0, 1.0], 0.0);
+        }
+        let mut ack = |tick, input_seq, z| {
+            let position = Vec3::new(0.0, 0.0, z);
+            let ack = Some(MoveAck {
+                input_seq,
+                position,
+            });
+            let update = MoveUpdate {
+                tick,
+                ack,
+                entities: vec![],
+            };
+            follow(&mut view, Some(&mut motion), &solids, &update);
+            if input_seq == 2 {
+                let died = GameEvent::Died {
+                    id: EntityId(1),
+                    killer: None,
+                };
+                view.apply_msg(&ServerMsg::Game(died));
+            }
+            (motion.position, view.me.as_ref().unwrap().position)
+        };
+        let (predicted, _) = ack(1, 2, 0.6);
+        assert!((predicted.z - 1.2).abs() < 1e-4, "{predicted:?}");
+        ack(2, 3, 0.6);
+        let (predicted, server) = ack(3, 4, 0.6);
+        assert_eq!(predicted, server);
+        // One was judged, before the news of the death.
+        assert_eq!(motion.errors.len(), 1);
     }
 
     #[test]

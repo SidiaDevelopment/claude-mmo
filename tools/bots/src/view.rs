@@ -1,7 +1,7 @@
 //! What a bot knows about the world around it, from the events it received.
 
-use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant, SystemTime};
 
 use protocol::{
     EnteredWorld, EntityId, EntityKind, EntitySpawn, GameEvent, MoveAck, MoveUpdate, SelfStats,
@@ -45,6 +45,9 @@ impl Entity {
 #[derive(Debug, Default, Clone)]
 pub struct Counters {
     pub kills: u32,
+    /// Monsters this bot had hit, but somebody else hit last. Their loot may
+    /// still be this bot's: it goes to whoever did the most damage.
+    pub kills_by_others: u32,
     pub hits_dealt: u32,
     pub skill_hits: u32,
     pub hits_taken: u32,
@@ -57,6 +60,8 @@ pub struct Counters {
     pub move_updates: u64,
     /// Longest time without any movement update while in the world.
     pub longest_silence: Duration,
+    /// When that ended, to compare with the logs of the services.
+    pub silence_ended: Option<SystemTime>,
     pub players_appeared: u32,
     /// Two living entities with one player's name were visible at once.
     pub duplicate_players: u32,
@@ -70,6 +75,8 @@ pub struct WorldView {
     pub me: Option<Me>,
     pub entities: HashMap<EntityId, Entity>,
     pub counters: Counters,
+    /// Living monsters this bot has hit.
+    wounded: HashSet<EntityId>,
     last_update: Option<Instant>,
 }
 
@@ -85,6 +92,7 @@ impl WorldView {
 
     pub fn leave(&mut self) {
         self.me = None;
+        self.wounded.clear();
         self.entities.clear();
         self.last_update = None;
     }
@@ -121,6 +129,7 @@ impl WorldView {
                 self.entities.insert(*id, entity);
             }
             GameEvent::Despawn { id } => {
+                self.wounded.remove(id);
                 self.entities.remove(id);
             }
             GameEvent::Attack {
@@ -133,6 +142,7 @@ impl WorldView {
                 self.set_hp(*target, *target_hp);
                 if self.is_me(*attacker) {
                     self.counters.hits_dealt += 1;
+                    self.wounded.insert(*target);
                     self.counters.skill_hits += u32::from(skill.is_some());
                 }
                 self.counters.hits_taken += u32::from(self.is_me(*target));
@@ -143,7 +153,11 @@ impl WorldView {
             }
             GameEvent::Died { id, killer } => {
                 self.set_hp(*id, 0);
-                self.counters.kills += u32::from(killer.is_some_and(|k| self.is_me(k)));
+                let mine = killer.is_some_and(|k| self.is_me(k));
+                self.counters.kills += u32::from(mine);
+                if self.wounded.remove(id) && !mine {
+                    self.counters.kills_by_others += 1;
+                }
                 if let Some(me) = self.me.as_mut().filter(|me| me.id == *id) {
                     me.dead = true;
                     self.counters.deaths += 1;
@@ -204,7 +218,10 @@ impl WorldView {
             .last_update
             .map(|last| last.elapsed())
             .unwrap_or_default();
-        self.counters.longest_silence = self.counters.longest_silence.max(silence);
+        if silence > self.counters.longest_silence {
+            self.counters.longest_silence = silence;
+            self.counters.silence_ended = Some(SystemTime::now());
+        }
         if self.me.is_some() {
             self.last_update = Some(Instant::now());
         }
@@ -334,6 +351,36 @@ mod tests {
         assert_eq!(view.counters.duplicate_players, 0);
         spawn(&mut view, 3, other());
         assert_eq!(view.counters.duplicate_players, 1);
+    }
+
+    #[test]
+    fn a_kill_belongs_to_whoever_hits_last() {
+        let mut view = entered();
+        let monster = || EntityKind::Monster {
+            monster: "wolf".into(),
+            hp: 40,
+            max_hp: 40,
+        };
+        let died = |id| {
+            ServerMsg::Game(GameEvent::Died {
+                id: EntityId(id),
+                killer: Some(EntityId(2)),
+            })
+        };
+        spawn(&mut view, 5, monster());
+        spawn(&mut view, 6, monster());
+        view.apply_msg(&ServerMsg::Game(GameEvent::Attack {
+            attacker: EntityId(1),
+            target: EntityId(5),
+            skill: None,
+            damage: 32,
+            target_hp: 8,
+        }));
+        view.apply_msg(&died(5));
+        // Never touched this one.
+        view.apply_msg(&died(6));
+        let c = &view.counters;
+        assert_eq!((c.hits_dealt, c.kills, c.kills_by_others), (1, 0, 1));
     }
 
     #[test]

@@ -4,15 +4,17 @@
 use std::net::{Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use collision::distance;
+use protocol::GameRequest;
 use tokio::time::Instant;
 
 use crate::audit;
 use crate::backend::Backend;
 use crate::bot::{Account, Bot};
 use crate::crew::Crew;
-use crate::fighter::Style;
+use crate::fighter::{play_frame, Fighter, Style};
+use crate::nav::Motion;
 use crate::netsim::{Config, Relay};
 use crate::playthrough;
 
@@ -58,6 +60,11 @@ pub async fn run(direct: &'static Backend) -> Result<String> {
     })?;
     let backend = direct.via(format!("{host}:{}", relay.local_addr().port()))?;
 
+    let (mut settled, steps_taken_back) = if backend.movement_only {
+        (0.0, 0)
+    } else {
+        die_walking(backend).await.context("dying while walking")?
+    };
     let mut crew = Crew::assemble(backend, GROUP, Style::default()).await?;
     let start = Instant::now();
     let playing = playthrough::play(backend);
@@ -113,7 +120,7 @@ pub async fn run(direct: &'static Backend) -> Result<String> {
     );
 
     let mut errors = bot.prediction_errors();
-    let mut settled = settled_error(&mut bot).await?;
+    settled = settled.max(settled_error(&mut bot).await?);
     bot.disconnect().await;
     for mut bot in crew.dismiss().await? {
         errors.extend(bot.prediction_errors());
@@ -132,7 +139,8 @@ pub async fn run(direct: &'static Backend) -> Result<String> {
     let errors = Errors::of(errors);
     println!(
         "prediction: {} steps of walking confirmed, {:.2} % off by more than 1 cm, p99 {:.3} m, worst {:.3} m; \
-         after standing still off by {settled:.4} m",
+         after standing still off by {settled:.4} m \
+         (also after dying with {steps_taken_back} steps under way)",
         errors.count,
         errors.share_wrong * 100.0,
         errors.p99,
@@ -153,10 +161,6 @@ pub async fn run(direct: &'static Backend) -> Result<String> {
         "a prediction was off by {:.2} m",
         errors.worst
     );
-    ensure!(
-        settled < 0.01,
-        "standing still, a bot believes to be {settled:.2} m from where the server has it"
-    );
     audit::check(&backend.database()?, &backend.data).await?;
     Ok(format!(
         "loop ({story}) and {GROUP} bots with {up} + {down} packets lost; prediction p99 {:.3} m, worst {:.2} m",
@@ -164,11 +168,101 @@ pub async fn run(direct: &'static Backend) -> Result<String> {
     ))
 }
 
-/// The distance between belief and truth once everything has arrived.
+/// Dies while walking: the last steps are still on their way then, and the
+/// server ignores them. Returns the largest distance between belief and
+/// truth, and how many steps were under way.
+async fn die_walking(backend: &'static Backend) -> Result<(f32, usize)> {
+    let mut bot = Bot::newcomer(backend).await?;
+    let start = Instant::now();
+    let mut worst = 0.0_f32;
+    // Several bites at once can kill it before it starts to walk.
+    for _ in 0..5 {
+        get_killed(&mut bot).await?;
+        let steps = bot.steps_at_death;
+        let dead = settled_error(&mut bot).await?;
+        bot.request(GameRequest::Respawn)?;
+        bot.wait_until("the respawn", |view| {
+            view.me.as_ref().filter(|me| !me.dead).map(drop)
+        })
+        .await?;
+        bot.walk([0.0, 1.0], 10).await?;
+        worst = worst.max(dead).max(settled_error(&mut bot).await?);
+        if steps > 0 {
+            println!(
+                "died after {} s with {steps} steps of walking under way; then {dead:.4} m from where the server has it",
+                start.elapsed().as_secs()
+            );
+            bot.disconnect().await;
+            return Ok((worst, steps));
+        }
+    }
+    bail!("inconclusive: the bot died five times, but always standing still")
+}
+
+/// Lets monsters bite it, and walks to and fro at the end until it dies.
+async fn get_killed(bot: &mut Bot) -> Result<()> {
+    let style = Style {
+        peaceful: true,
+        ..Style::default()
+    };
+    let mut wandering = Fighter::at_spawner(&bot.backend().data, &bot.me()?.map, 0, style);
+    let deadline = Instant::now() + Duration::from_secs(240);
+    let mut frames = 0_u32;
+    while !bot.me()?.dead {
+        ensure!(
+            Instant::now() < deadline,
+            "no monster killed the bot in four minutes"
+        );
+        let at = bot.position()?;
+        let nearest = bot.nearest(|e| e.living_monster().is_some());
+        match nearest {
+            None => play_frame(bot, &mut wandering).await?,
+            Some(monster) if distance(at, monster) > 1.6 => {
+                bot.frame_toward(monster, 1.0).await?;
+            }
+            // Standing still gets it bitten soonest.
+            Some(_) if bot.me()?.stats.hp > 25 => {
+                bot.frame([0.0, 0.0]).await?;
+            }
+            Some(_) => {
+                frames += 1;
+                let side = if (frames / 3).is_multiple_of(2) {
+                    1.0
+                } else {
+                    -1.0
+                };
+                bot.frame([side, 0.0]).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The distance between belief and truth once everything has arrived. They
+/// have to be the same.
 async fn settled_error(bot: &mut Bot) -> Result<f32> {
     bot.idle(Duration::from_millis(500)).await?;
     bot.settle().await?;
-    Ok(distance(bot.position()?, bot.me()?.position))
+    let (believed, me) = (bot.position()?, bot.me()?);
+    let apart = distance(believed, me.position);
+    let sent = bot
+        .motion
+        .as_ref()
+        .map(Motion::last_seq)
+        .unwrap_or_default();
+    ensure!(
+        apart < 0.01,
+        "standing still, {} believes to be {apart:.2} m from where the server has it: believed {:.2}/{:.2}, \
+         server {:.2}/{:.2}, dead {}, input {sent} sent, {} acknowledged",
+        bot.name,
+        believed.x,
+        believed.z,
+        me.position.x,
+        me.position.z,
+        me.dead,
+        me.acked_seq
+    );
+    Ok(apart)
 }
 
 struct Errors {
