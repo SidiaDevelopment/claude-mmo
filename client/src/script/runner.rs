@@ -278,6 +278,10 @@ impl Runner {
                 effect.apply(&mut client.graphics);
                 Ok(Progress::Done)
             }
+            Step::Time(time) => {
+                client.graphics.scene.time = *time;
+                Ok(Progress::Done)
+            }
             Step::Wait(time) => done_if(elapsed >= time.as_secs_f64()),
             Step::WaitUntil(condition) => done_if(check(client, condition)?),
             Step::Expect(condition) => {

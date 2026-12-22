@@ -3,6 +3,7 @@
 
 use engine::{Atmosphere, Clouds, Color, Context, Light, Sky, SkyFog, Vec2, Wind};
 
+use super::clock::Moment;
 use super::grass::GrassOptions;
 
 /// Nothing is visible beyond this many metres from the camera. The ground ends
@@ -20,7 +21,7 @@ pub struct Look {
 }
 
 /// The calculated sky of a map, which takes the place of the colours above.
-/// The sun stands where the baked light was made for, on every map and all day.
+/// At noon the sun stands where the baked light was made for, on every map.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Weather {
     /// Factor on the light of the sky.
@@ -109,7 +110,15 @@ impl Look {
     }
 
     /// `ground`: mean colour of the ground, which the sky is reflected from.
-    pub fn apply(&self, ctx: &mut Context, ground: Color, options: &GrassOptions) {
+    /// `moment`: `None` is the eternal noon, as is any time without a
+    /// calculated sky.
+    pub fn apply(
+        &self,
+        ctx: &mut Context,
+        ground: Color,
+        options: &GrassOptions,
+        moment: Option<&Moment>,
+    ) {
         let mut air = self.air;
         let mut light = Light::default();
         let sky = options.scene.calculated_sky(ctx).then(|| {
@@ -130,7 +139,15 @@ impl Look {
         if let Some(sky) = &sky {
             air.exposure = self.weather.exposure;
             light.color = sky.sunlight(light.direction);
+            if let Some(moment) = moment {
+                (light.direction, light.color) = moment.night.main_light(sky);
+            }
         }
+        ctx.set_night(moment.map(|m| engine::Night {
+            time: options.wind_time,
+            ..m.night
+        }));
+        ctx.set_baked_brightness(moment.map_or(1.0, Moment::baked));
         ctx.set_light(light);
         ctx.set_sky(sky);
         ctx.set_sky_color(self.sky);

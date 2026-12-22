@@ -15,6 +15,7 @@ use super::animation::{Clip, Moment, Playing};
 use super::raycast;
 use super::scenery::Scenery;
 use super::sparks::{Sparks, CHEST};
+use super::spell_light::SpellLights;
 use crate::game::effects::{Flare, CORPSE_SECONDS};
 use crate::game::entities::Kind;
 use crate::game::interpolation::lerp_angle;
@@ -72,6 +73,8 @@ pub struct Models {
     portal_in_glow: Mesh,
     /// Outer radius 1.
     ring: Mesh,
+    /// The same as a light of its own, for when it is dark.
+    glowing_ring: Mesh,
     /// The same, thin and bright, for effects.
     wave: Mesh,
     /// Radius 1.
@@ -125,6 +128,7 @@ impl Models {
             portal: ctx.create_mesh(&portal)?,
             portal_in_glow: ctx.create_mesh(&dimmed(portal, PORTAL_IN_GLOW))?,
             ring: ctx.create_mesh(&MeshData::ring(0.86, 1.0, 48))?,
+            glowing_ring: ctx.create_mesh(&MeshData::ring(0.86, 1.0, 48).glowing())?,
             wave: ctx.create_mesh(&MeshData::ring(0.95, 1.0, 64).glowing())?,
             ball: ctx.create_mesh(&MeshData::sphere(1.0, 14).colored(Color::WHITE).glowing())?,
         })
@@ -252,6 +256,7 @@ pub struct Actors {
     /// Facing of the player's own body.
     own_yaw: Option<f32>,
     sparks: Sparks,
+    lights: SpellLights,
 }
 
 struct Pose {
@@ -300,12 +305,13 @@ impl Actors {
             let (position, yaw) = world.drawn(entity, now);
             match &entity.kind {
                 Kind::Loot { yours, .. } => {
-                    let light = scenery.light_at(position + Vec3::Y * LOOT_LIGHT);
-                    draw_loot(ctx, models, light, position, yaw, *yours, now);
+                    draw_loot(ctx, models, scenery, position, yaw, *yours, now);
                     in_grass.push((position, LOOT_IN_GRASS));
                 }
                 Kind::Portal { .. } => {
                     let light = scenery.light_at(position + Vec3::Y * BODY_LIGHT);
+                    self.lights
+                        .portal(ctx, *id, portal_transform(&world.map, position));
                     let sparks = scenery.particles().then_some(&mut self.sparks);
                     draw_portal(ctx, models, light, world, (*id, position), now, sparks);
                 }
@@ -336,7 +342,7 @@ impl Actors {
             self.character(ctx, models, scenery, world, corpse.id, &kind, &pose, now);
             in_grass.push((corpse.position, models.radius_in_grass(&kind)));
         }
-        if let Some((position, radius)) = draw_target_ring(ctx, models, world, now) {
+        if let Some((position, radius)) = draw_target_ring(ctx, models, scenery, world, now) {
             in_grass.push((position, radius * RING_IN_GRASS));
         }
         ctx.set_grass_pushers(in_grass);
@@ -344,6 +350,7 @@ impl Actors {
             let part = ((now - start) / flare.seconds()).clamp(0.0, 1.0) as f32;
             draw_flare(ctx, models, flare, part, scenery.particles());
         }
+        self.lights.show(ctx, world, now);
         let length = |monster: &str| models.length(monster);
         self.sparks
             .show(ctx, world, now, scenery.particles(), length);
@@ -405,6 +412,7 @@ fn flashed(tint: Color, flash: f32) -> Color {
 fn draw_target_ring(
     ctx: &mut Context,
     models: &Models,
+    scenery: &Scenery,
     world: &World,
     now: f64,
 ) -> Option<(Vec3, f32)> {
@@ -424,19 +432,21 @@ fn draw_target_ring(
     };
     let (position, _) = world.drawn(target, now);
     let above = position + Vec3::Y * ABOVE_GRASS;
-    ring(ctx, models, above, radius, Color::hex(color).scaled(1.3));
+    let color = Color::hex(color).scaled(1.3);
+    marker(ctx, models, scenery.dark(), above, radius, color);
     Some((position, radius))
 }
 
 fn draw_loot(
     ctx: &mut Context,
     models: &Models,
-    light: AmbientLight,
+    scenery: &Scenery,
     at: Vec3,
     yaw: f32,
     yours: bool,
     now: f64,
 ) {
+    let light = scenery.light_at(at + Vec3::Y * LOOT_LIGHT);
     let transform = Mat4::from_translation(at) * Mat4::from_rotation_y(yaw);
     if yours {
         ctx.draw(
@@ -446,7 +456,8 @@ fn draw_loot(
         );
         let pulse = 0.62 + 0.08 * (now * 4.0).sin() as f32;
         let above = at + Vec3::Y * ABOVE_GRASS;
-        ring(ctx, models, above, pulse, Color::hex(0xffd84a).scaled(1.4));
+        let color = Color::hex(0xffd84a).scaled(1.4);
+        marker(ctx, models, scenery.dark(), above, pulse, color);
     } else {
         let size = Mat4::from_scale(Vec3::splat(0.8));
         let grey = Color::linear(0.45, 0.5, 0.6);
@@ -575,9 +586,22 @@ fn draw_flare(ctx: &mut Context, models: &Models, flare: &Flare, part: f32, part
 }
 
 fn ring(ctx: &mut Context, models: &Models, at: Vec3, radius: f32, color: Color) {
-    let transform = Mat4::from_translation(at + Vec3::Y * 0.04)
-        * Mat4::from_scale(Vec3::new(radius, 1.0, radius));
-    ctx.draw(&models.ring, transform, color);
+    ctx.draw(&models.ring, ring_transform(at, radius), color);
+}
+
+fn ring_transform(at: Vec3, radius: f32) -> Mat4 {
+    Mat4::from_translation(at + Vec3::Y * 0.04) * Mat4::from_scale(Vec3::new(radius, 1.0, radius))
+}
+
+/// A ring that has to be seen at night as well. `dark`: from 0 to 1.
+fn marker(ctx: &mut Context, models: &Models, dark: f32, at: Vec3, radius: f32, color: Color) {
+    if dark <= 0.0 {
+        ring(ctx, models, at, radius, color);
+        return;
+    }
+    // From about as bright as in daylight down to what does not dazzle.
+    let color = toned(ctx, color, 0.75 - 0.35 * dark);
+    ctx.draw(&models.glowing_ring, ring_transform(at, radius), color);
 }
 
 /// For meshes that glow by themselves. While the engine makes glowing surfaces
