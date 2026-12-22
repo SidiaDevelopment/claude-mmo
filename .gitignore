@@ -10,3 +10,4 @@
 *.pdb
 /.cargo/config.toml
 /redteam/target
+.env.*

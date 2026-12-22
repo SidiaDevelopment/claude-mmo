@@ -38,7 +38,7 @@ services:
   # One-off: brings the schema up to date, then exits. Services wait for it.
   migrate:
     build: { context: "${BUILD_CONTEXT:-.}", dockerfile: docker/Dockerfile, target: migrate }
-    image: mmo/migrate:dev
+    image: mmo/migrate:${IMAGE_TAG:-dev}
     networks: [internal]
     restart: "no"
     environment: *env
@@ -48,7 +48,7 @@ services:
   login:
     <<: *service
     build: { context: "${BUILD_CONTEXT:-.}", dockerfile: docker/Dockerfile, target: login }
-    image: mmo/login:dev
+    image: mmo/login:${IMAGE_TAG:-dev}
     environment:
       <<: *env
       TLS_CERT_PATH: /certs/server.pem
@@ -67,7 +67,7 @@ services:
   world:
     <<: *service
     build: { context: "${BUILD_CONTEXT:-.}", dockerfile: docker/Dockerfile, target: world }
-    image: mmo/world:dev
+    image: mmo/world:${IMAGE_TAG:-dev}
     environment: *env
     volumes:
       - ./data:/app/data:ro
@@ -78,7 +78,7 @@ services:
   core-1:
     <<: *service
     build: { context: "${BUILD_CONTEXT:-.}", dockerfile: docker/Dockerfile, target: core }
-    image: mmo/core:dev
+    image: mmo/core:${IMAGE_TAG:-dev}
     environment:
       <<: *env
       CORE_ID: core-1
@@ -96,7 +96,7 @@ services:
   core-2:
     <<: *service
     build: { context: "${BUILD_CONTEXT:-.}", dockerfile: docker/Dockerfile, target: core }
-    image: mmo/core:dev
+    image: mmo/core:${IMAGE_TAG:-dev}
     environment:
       <<: *env
       CORE_ID: core-2
@@ -114,7 +114,7 @@ services:
   social:
     <<: *service
     build: { context: "${BUILD_CONTEXT:-.}", dockerfile: docker/Dockerfile, target: social }
-    image: mmo/social:dev
+    image: mmo/social:${IMAGE_TAG:-dev}
     environment: *env
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -123,7 +123,7 @@ services:
   chat:
     <<: *service
     build: { context: "${BUILD_CONTEXT:-.}", dockerfile: docker/Dockerfile, target: chat }
-    image: mmo/chat:dev
+    image: mmo/chat:${IMAGE_TAG:-dev}
     environment:
       INTERNAL_SECRET: ${INTERNAL_SECRET}
       LOG_LEVEL: ${LOG_LEVEL:-info}
@@ -132,7 +132,7 @@ services:
   gateway:
     <<: *service
     build: { context: "${BUILD_CONTEXT:-.}", dockerfile: docker/Dockerfile, target: gateway }
-    image: mmo/gateway:dev
+    image: mmo/gateway:${IMAGE_TAG:-dev}
     environment:
       <<: *env
       GATEWAY_ID: gateway-1
