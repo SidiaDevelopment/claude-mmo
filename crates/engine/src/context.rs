@@ -7,6 +7,7 @@ use winit::dpi::PhysicalSize;
 use winit::window::{CursorGrabMode, Window};
 
 use crate::animation::Animator;
+use crate::app::HIDDEN_FRAME;
 use crate::audio::{Audio, Sound};
 use crate::lights::LightSystem;
 use crate::particles::ParticleSystem;
@@ -46,6 +47,7 @@ pub struct Context {
     pub(crate) elapsed: f64,
     pub(crate) cpu_times: CpuTimes,
     pub(crate) frame_interval: Duration,
+    pub(crate) hidden_interval: Duration,
     pub(crate) screenshots: Vec<PathBuf>,
     pub(crate) exit: bool,
     audio: Audio,
@@ -95,6 +97,7 @@ impl Context {
             elapsed: 0.0,
             cpu_times: CpuTimes::default(),
             frame_interval: FRAME_INTERVAL,
+            hidden_interval: HIDDEN_FRAME,
             screenshots: Vec::new(),
             exit: false,
             audio: Audio::open(sound),
@@ -137,6 +140,13 @@ impl Context {
     /// at the start. Less than 1 ms counts as 1 ms.
     pub fn set_frame_interval(&mut self, interval: Duration) {
         self.frame_interval = interval.max(SHORTEST_FRAME_INTERVAL);
+    }
+
+    /// The same while the window cannot be drawn to; 16 ms at the start. For
+    /// measuring in a hidden window: the graphics device saves power when it has
+    /// little to do, and then takes longer for the same work.
+    pub fn set_hidden_frame_interval(&mut self, interval: Duration) {
+        self.hidden_interval = interval.max(SHORTEST_FRAME_INTERVAL);
     }
 
     // --- Input ------------------------------------------------------------

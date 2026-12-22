@@ -41,6 +41,8 @@ Changing `cascades` or `resolution` allocates new maps: not every frame.
 - A cascade only draws what it covers *and* what can throw a shadow into the
   view. Beyond the first one, things smaller than 1.5 texels (radius) are left
   out: flowers far away.
+- Meshes that are nothing but displaced ground are only in the first one: the
+  shadows of single stones are seen from close by.
 - `reuse`: the third map is drawn every second frame and the fourth every
   fourth, never both in the same frame. A map is always drawn when the camera
   has moved or turned by more than its spare border (2 % of its radius) or the

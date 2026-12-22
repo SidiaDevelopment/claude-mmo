@@ -2,6 +2,7 @@
 //! The format is documented in `client/README.md`.
 
 mod condition;
+mod measure;
 mod parse;
 mod path;
 mod runner;

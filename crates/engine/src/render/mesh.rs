@@ -7,7 +7,7 @@ use glam::{Mat4, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
 use super::stats::Memory;
-use super::texture::{GpuTexture, Textures};
+use super::texture::{GpuTexture, Surface, Textures};
 use crate::animation::{AnimatedModelData, Animator, Rig, SkinVertex};
 use crate::{Material, MeshData, ModelError, Sway, SwayParts};
 
@@ -167,6 +167,12 @@ impl Drop for GpuMesh {
 const MOST_PUSH: f32 = 1.3;
 
 impl Mesh {
+    /// Nothing but ground that is moved by its height maps.
+    pub(super) fn is_displaced(&self) -> bool {
+        let mut parts = self.0.parts.iter();
+        parts.all(|part| part.texture.surface == Surface::Displaced)
+    }
+
     /// The same mesh, moving in the wind of [`Context::set_wind`]; see
     /// [`Sway`]. It shares all memory with this one, but the two are drawn
     /// separately. Its bounds stay those of calm air. Ground with

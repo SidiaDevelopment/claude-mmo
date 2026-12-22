@@ -247,6 +247,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `menu logout\|characters\|quit` | at once; the countdown starts. Wait for the end with `wait_until at_login` or `at_characters` |
 | `menu quit_now` | at once; only after `menu quit`. When the client quits, the script ends: well if this was its last step (after `menu quit`, a long enough `wait`), else it has failed |
 | `wait SECONDS` | the time is over |
+| `measure NAME SECONDS` | the time is over; prints how long each pass took on the graphics card and what the processor did, in milliseconds: the mean of the fastest tenth of the frames, and the median. Another program on the card makes the numbers useless |
 | `wait_until CONDITION` | the condition holds |
 | `expect CONDITION` | at once; fails if the condition does not hold |
 | `repeat_until CONDITION` ... `end` | repeats the steps between; checks before each round |

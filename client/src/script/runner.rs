@@ -10,6 +10,7 @@ use protocol::{ChatChannel, EntityId, ItemLocation, ItemRequest, SocialRequest};
 use uuid::Uuid;
 
 use super::condition::{is_monster, is_npc, Condition, Place};
+use super::measure::{self, Sample};
 use super::parse::{MenuStep, Script, ScriptStep, Step, Who};
 use super::path::{reachable, Navigator};
 use crate::client::{Client, InGame, Screen};
@@ -54,6 +55,7 @@ struct Memory {
     /// `kill` has chosen its victim.
     engaged: bool,
     navigator: Navigator,
+    measured: Vec<Sample>,
 }
 
 impl Memory {
@@ -142,8 +144,10 @@ impl Runner {
                 })
             }
             Ok(Progress::Running)
-                if !matches!(step.step, Step::Wait(_) | Step::Hold { .. })
-                    && over(step.timeout, step_started) =>
+                if !matches!(
+                    step.step,
+                    Step::Wait(_) | Step::Measure { .. } | Step::Hold { .. }
+                ) && over(step.timeout, step_started) =>
             {
                 format!("not done after {:?}", step.timeout)
             }
@@ -283,6 +287,21 @@ impl Runner {
                 Ok(Progress::Done)
             }
             Step::Wait(time) => done_if(elapsed >= time.as_secs_f64()),
+            Step::Measure { name, time } => {
+                let over = elapsed >= time.as_secs_f64();
+                client.measuring = !over;
+                ctx.set_hidden_frame_interval(if over {
+                    measure::USUAL_INTERVAL
+                } else {
+                    measure::INTERVAL
+                });
+                memory.measured.extend(Sample::of(ctx));
+                if !over {
+                    return Ok(Progress::Running);
+                }
+                println!("{}", measure::table(name, &memory.measured));
+                Ok(Progress::Done)
+            }
             Step::WaitUntil(condition) => done_if(check(client, condition)?),
             Step::Expect(condition) => {
                 if check(client, condition)? {
@@ -1096,6 +1115,7 @@ fn allowed_while_leaving(step: &Step) -> bool {
             | Step::Menu(MenuStep::QuitNow)
             | Step::Press(KeyCode::Escape)
             | Step::Wait(_)
+            | Step::Measure { .. }
             | Step::WaitUntil(_)
             | Step::Expect(_)
             | Step::RepeatUntil { .. }

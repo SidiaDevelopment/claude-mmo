@@ -464,20 +464,51 @@ fn layer_share(color: vec3<f32>, cover: f32, relief: f32) -> f32 {
 
 @fragment
 fn fs_layered(in: VertexOutput) -> @location(0) vec4<f32> {
-    var base = textureSample(base_color, base_color_sampler, in.uv).rgb;
     let settings = ground.layers;
     let at_1 = in.uv * settings.x;
     let at_2 = in.uv * settings.z;
-    let first = textureSample(layer_1, base_color_sampler, at_1).rgb;
-    let second = textureSample(layer_2, base_color_sampler, at_2).rgb;
+    // Without any cover there is nothing of a layer, and with all of it nothing
+    // of what lies below. That is so for most of the ground, and reading all six
+    // textures is half of what it costs. In a branch the size on the screen has
+    // to be given.
+    let has_0 = in.layers.x < 1.0 && in.layers.y < 1.0;
+    let has_1 = in.layers.x > 0.0 && in.layers.y < 1.0;
+    let has_2 = in.layers.y > 0.0;
+    let right = dpdx(in.uv);
+    let down = dpdy(in.uv);
+    var base = vec3<f32>(0.0);
+    var first = vec3<f32>(0.0);
+    var second = vec3<f32>(0.0);
+    if has_0 {
+        base = textureSampleGrad(base_color, base_color_sampler, in.uv, right, down).rgb;
+    }
+    if has_1 {
+        let size = settings.x;
+        first = textureSampleGrad(layer_1, base_color_sampler, at_1, right * size, down * size).rgb;
+    }
+    if has_2 {
+        let size = settings.z;
+        second = textureSampleGrad(layer_2, base_color_sampler, at_2, right * size, down * size).rgb;
+    }
     if globals.detail.x * ground.metres.w == 0.0 {
         base = mix(base, first, layer_share(first, in.layers.x, settings.y));
         base = mix(base, second, layer_share(second, in.layers.y, settings.w));
         return vec4<f32>(shade(in, base), 1.0);
     }
-    let texel_0 = textureSample(detail_map, base_color_sampler, in.uv);
-    let texel_1 = textureSample(layer_1_detail, base_color_sampler, at_1);
-    let texel_2 = textureSample(layer_2_detail, base_color_sampler, at_2);
+    var texel_0 = vec4<f32>(0.0);
+    var texel_1 = vec4<f32>(0.0);
+    var texel_2 = vec4<f32>(0.0);
+    if has_0 {
+        texel_0 = textureSampleGrad(detail_map, base_color_sampler, in.uv, right, down);
+    }
+    if has_1 {
+        let size = settings.x;
+        texel_1 = textureSampleGrad(layer_1_detail, base_color_sampler, at_1, right * size, down * size);
+    }
+    if has_2 {
+        let size = settings.z;
+        texel_2 = textureSampleGrad(layer_2_detail, base_color_sampler, at_2, right * size, down * size);
+    }
     let share_1 = height_share(texel_1.w, in.layers.x, settings.y);
     let share_2 = height_share(texel_2.w, in.layers.y, settings.w);
     base = mix(mix(base, first, share_1), second, share_2);
