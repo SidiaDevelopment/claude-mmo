@@ -2,7 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
-use engine::{load_gltf, MeshData, ModelError, Vec3};
+use engine::{
+    load_animated_gltf, load_gltf, AnimatedModelData, Animator, MeshData, ModelError, PlayMode,
+    Vec3,
+};
 
 fn model(name: &str) -> MeshData {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -20,7 +23,13 @@ fn size(mesh: &MeshData) -> Vec3 {
 fn generated_models_load_and_follow_the_conventions() {
     for (name, height) in [
         ("player.gltf", 1.75..1.85),
-        ("wolf.gltf", 0.85..0.95),
+        ("bandit.gltf", 1.8..1.9),
+        ("merchant.gltf", 1.8..1.95),
+        ("wolf.gltf", 0.90..1.0),
+        ("boar.gltf", 0.90..1.0),
+        ("portal.gltf", 3.0..3.6),
+        ("house.gltf", 5.5..6.5),
+        ("well.gltf", 2.8..3.1),
         ("loot.gltf", 0.3..0.6),
         ("tree.gltf", 4.5..5.5),
         ("rock.gltf", 0.7..1.3),
@@ -33,9 +42,129 @@ fn generated_models_load_and_follow_the_conventions() {
         for v in &mesh.vertices {
             assert!((Vec3::from(v.normal).length() - 1.0).abs() < 1e-3);
         }
-        let first = mesh.vertices[0].color;
-        assert_ne!(first, [1.0; 4], "{name}: material colours are applied");
+        let white = mesh.vertices.iter().all(|v| v.color == [1.0; 4]);
+        assert!(!white, "{name}: material colours are applied");
     }
+}
+
+fn animated(name: &str) -> AnimatedModelData {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/models")
+        .join(name);
+    load_animated_gltf(&path).unwrap_or_else(|e| panic!("{e}"))
+}
+
+const FIGHTERS: [&str; 4] = ["player.gltf", "bandit.gltf", "wolf.gltf", "boar.gltf"];
+
+#[test]
+fn animated_models_have_their_clips_and_joints() {
+    for name in FIGHTERS {
+        let clips: Vec<_> = animated(name).rig.clip_names().map(String::from).collect();
+        assert_eq!(clips, ["idle", "walk", "attack", "death"], "{name}");
+    }
+    for name in ["player.gltf", "bandit.gltf", "merchant.gltf"] {
+        let model = animated(name);
+        assert!(model.rig.clip_duration("idle").unwrap() > 1.0);
+        assert!(model.rig.joint_names().any(|j| j == "hand_r"), "{name}");
+        // Facing +Z, right is -X. A held stick (+Y) points forward, +Z down.
+        let hand = Animator::new(&model.rig).joint("hand_r").unwrap();
+        assert!(hand.w_axis.x < -0.2 && (0.7..0.9).contains(&hand.w_axis.y));
+        assert!(hand.transform_vector3(Vec3::Y).abs_diff_eq(Vec3::Z, 1e-4));
+        assert!(hand
+            .transform_vector3(Vec3::Z)
+            .abs_diff_eq(Vec3::NEG_Y, 1e-4));
+    }
+}
+
+#[test]
+fn an_animated_model_rests_in_the_shape_of_the_static_one() {
+    for name in FIGHTERS {
+        let animated = animated(name);
+        let posed = animated.posed(&Animator::new(&animated.rig));
+        let fixed = model(name);
+        assert_eq!(posed.indices, fixed.indices);
+        for (a, b) in posed.vertices.iter().zip(&fixed.vertices) {
+            let apart = Vec3::from(a.position).distance(b.position.into());
+            assert!(apart < 1e-4, "{name}: {apart}");
+        }
+    }
+}
+
+/// Neither above nor below the ground, not only at the keys but also between
+/// them, and no limb stretched out of shape.
+#[test]
+fn every_clip_stays_on_the_ground_and_in_shape() {
+    for name in FIGHTERS.into_iter().chain(["merchant.gltf"]) {
+        let model = animated(name);
+        let (lo, hi) = model.mesh.bounds().unwrap();
+        let size = (hi - lo).length();
+        let clips: Vec<_> = model.rig.clip_names().map(String::from).collect();
+        for clip in clips {
+            let duration = model.rig.clip_duration(&clip).unwrap();
+            for step in 0..=50 {
+                let mut animator = Animator::new(&model.rig);
+                animator.play(&clip, PlayMode::Once, 0.0);
+                animator.seek(duration * step as f32 / 50.0);
+                let mesh = model.posed(&animator);
+                let (lo, hi) = mesh.bounds().unwrap();
+                // Running and leaping have moments in the air.
+                let above = if ["walk", "attack"].contains(&&*clip) {
+                    0.12
+                } else {
+                    0.03
+                };
+                assert!(
+                    lo.y > -0.02 && lo.y < above,
+                    "{name} {clip} {step}: {}",
+                    lo.y
+                );
+                assert!((hi - lo).length() < size * 1.5, "{name} {clip} {step}");
+            }
+        }
+    }
+}
+
+#[test]
+fn walking_and_standing_repeat_without_a_jump() {
+    for name in FIGHTERS {
+        let model = animated(name);
+        for clip in ["idle", "walk"] {
+            let mut animator = Animator::new(&model.rig);
+            animator.play(clip, PlayMode::Once, 0.0);
+            let first = model.posed(&animator);
+            animator.seek(f32::MAX);
+            let last = model.posed(&animator);
+            for (a, b) in first.vertices.iter().zip(&last.vertices) {
+                assert!(Vec3::from(a.position).distance(b.position.into()) < 1e-3);
+            }
+        }
+    }
+}
+
+#[test]
+fn weapons_have_the_blade_up_and_the_edge_forward() {
+    for name in ["sword.gltf", "saber.gltf", "fang_blade.gltf"] {
+        let mesh = model(name);
+        let (lo, hi) = mesh.bounds().unwrap();
+        assert!((0.85..1.0).contains(&hi.y), "{name}: {hi}");
+        assert!(
+            (-0.18..-0.08).contains(&lo.y),
+            "{name}: the grip surrounds the origin"
+        );
+        assert!(size(&mesh).x < 0.08, "{name} is flat along X");
+    }
+}
+
+#[test]
+fn a_model_without_a_skeleton_loads_as_animated_too() {
+    let model = animated("sword.gltf");
+    assert_eq!(model.rig.clip_names().count(), 0);
+    let mut animator = Animator::new(&model.rig);
+    assert!(!animator.play("idle", PlayMode::Loop, 0.0));
+    assert_eq!(
+        model.posed(&animator).vertices.len(),
+        model.mesh.vertices.len()
+    );
 }
 
 #[test]
@@ -248,4 +377,59 @@ fn broken_files_are_errors_not_panics() {
     }
     assert!(failures.is_empty(), "{failures:#?}");
     assert!(load_gltf(dir.0.join("missing.gltf")).is_err());
+}
+
+/// A generated model with one detail changed for the worse.
+#[test]
+fn broken_skeletons_are_errors_not_panics() {
+    let models = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/models");
+    let wolf = std::fs::read_to_string(models.join("wolf.gltf")).unwrap();
+    let dir = TempDir::new("skeleton");
+    for (what, from, to) in [
+        ("cyclic joints", r#""children":[3]"#, r#""children":[0]"#),
+        ("missing joint", r#""joints":[0,1,"#, r#""joints":[99,1,"#),
+        (
+            "fewer joints than used",
+            r#""joints":[0,1,2,3,4,5,6,7,8,9,10,11,"#,
+            r#""joints":["#,
+        ),
+        ("no joint numbers", r#""JOINTS_0""#, r#""JOINTS_1""#),
+        (
+            "joints of a wrong type",
+            r#""JOINTS_0":3"#,
+            r#""JOINTS_0":4"#,
+        ),
+        (
+            "weights are not weights",
+            r#""WEIGHTS_0":4"#,
+            r#""WEIGHTS_0":3"#,
+        ),
+        (
+            "bind matrices are vectors",
+            r#""type":"MAT4""#,
+            r#""type":"VEC3""#,
+        ),
+        (
+            "too few bind matrices",
+            r#""inverseBindMatrices":35"#,
+            r#""inverseBindMatrices":0"#,
+        ),
+        (
+            "turned by positions",
+            r#""path":"rotation""#,
+            r#""path":"scale""#,
+        ),
+        (
+            "clip without a name of its own",
+            r#""name":"walk""#,
+            r#""name":"idle""#,
+        ),
+        ("cubic without tangents", r#""LINEAR""#, r#""CUBICSPLINE""#),
+    ] {
+        assert!(wolf.contains(from), "{what}");
+        let path = dir.0.join("model.gltf");
+        std::fs::write(&path, wolf.replacen(from, to, 1)).unwrap();
+        let error = load_animated_gltf(&path);
+        assert!(error.is_err(), "{what} was accepted");
+    }
 }

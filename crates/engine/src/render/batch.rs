@@ -1,0 +1,175 @@
+//! Collects the draws of a frame. All draws of one mesh become one instanced
+//! draw call, however the game ordered them.
+
+use std::collections::HashMap;
+use std::ops::Range;
+
+use bytemuck::{Pod, Zeroable};
+use glam::{Mat4, Vec3, Vec4, Vec4Swizzles};
+
+use super::mesh::Mesh;
+use crate::Color;
+
+/// How far beyond its bind pose an animated model may reach (a fallen body,
+/// an outstretched arm), as a factor on its size.
+const POSE_REACH: f32 = 2.2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
+#[repr(C)]
+pub(super) struct Instance {
+    pub model: [[f32; 4]; 4],
+    pub tint: [f32; 4],
+    /// Where the instance's joint matrices start in the palette.
+    pub first_joint: u32,
+}
+
+struct Batch {
+    mesh: Mesh,
+    instances: Vec<Instance>,
+}
+
+/// Everything drawn in one frame.
+#[derive(Default)]
+pub(crate) struct DrawList {
+    batches: Vec<Batch>,
+    /// Position in `batches` by mesh id.
+    index: HashMap<u64, usize>,
+    palette: Vec<Mat4>,
+}
+
+impl DrawList {
+    /// Starts a new frame. Memory of meshes that are drawn every frame is kept.
+    pub fn clear(&mut self) {
+        self.palette.clear();
+        self.batches.retain_mut(|batch| {
+            let used = !batch.instances.is_empty();
+            batch.instances.clear();
+            used
+        });
+        self.index.clear();
+        for (i, batch) in self.batches.iter().enumerate() {
+            self.index.insert(batch.mesh.id(), i);
+        }
+    }
+
+    pub fn add(&mut self, mesh: &Mesh, instances: impl IntoIterator<Item = (Mat4, Color)>) {
+        self.push(mesh, 0, instances);
+    }
+
+    pub fn add_animated(
+        &mut self,
+        mesh: &Mesh,
+        joints: impl Iterator<Item = Mat4>,
+        transform: Mat4,
+        tint: Color,
+    ) {
+        let first_joint = self.palette.len() as u32;
+        self.palette.extend(joints);
+        self.push(mesh, first_joint, [(transform, tint)]);
+    }
+
+    fn push(
+        &mut self,
+        mesh: &Mesh,
+        first_joint: u32,
+        instances: impl IntoIterator<Item = (Mat4, Color)>,
+    ) {
+        let index = *self.index.entry(mesh.id()).or_insert_with(|| {
+            self.batches.push(Batch {
+                mesh: mesh.clone(),
+                instances: Vec::new(),
+            });
+            self.batches.len() - 1
+        });
+        let new = instances.into_iter().map(|(transform, tint)| Instance {
+            model: transform.to_cols_array_2d(),
+            tint: tint.to_array(),
+            first_joint,
+        });
+        self.batches[index].instances.extend(new);
+    }
+
+    pub(super) fn palette(&self) -> &[Mat4] {
+        &self.palette
+    }
+
+    /// Writes the instances inside a frustum to `out`, grouped by mesh, and
+    /// returns the draw calls that show them.
+    pub(super) fn visible<'a>(
+        &'a self,
+        frustum: &Frustum,
+        out: &mut Vec<Instance>,
+    ) -> Vec<Call<'a>> {
+        let mut calls = Vec::new();
+        for Batch { mesh, instances } in &self.batches {
+            let (lo, hi) = mesh.bounds();
+            let center = (lo + hi) * 0.5;
+            let reach = if mesh.is_skinned() { POSE_REACH } else { 1.0 };
+            let radius = (hi - lo).length() * 0.5 * reach;
+            let first = out.len() as u32;
+            out.extend(instances.iter().filter(|i| {
+                let model = Mat4::from_cols_array_2d(&i.model);
+                let scale = [model.x_axis, model.y_axis, model.z_axis]
+                    .map(|axis| axis.xyz().length_squared());
+                let scale = scale[0].max(scale[1]).max(scale[2]).sqrt();
+                frustum.touches(model.transform_point3(center), radius * scale)
+            }));
+            let end = out.len() as u32;
+            if end > first {
+                calls.push(Call {
+                    mesh,
+                    instances: first..end,
+                });
+            }
+        }
+        calls
+    }
+}
+
+pub(super) struct Call<'a> {
+    pub mesh: &'a Mesh,
+    pub instances: Range<u32>,
+}
+
+/// The space a camera or a light sees, as planes pointing inwards.
+pub(super) struct Frustum([Vec4; 6]);
+
+impl Frustum {
+    pub fn new(view_projection: Mat4) -> Self {
+        let [x, y, z, w] = [0, 1, 2, 3].map(|i| view_projection.row(i));
+        // Depth runs from 0 to w, the other axes from -w to w.
+        Self([w + x, w - x, w + y, w - y, z, w - z].map(|plane| {
+            let length = plane.xyz().length();
+            if length > 0.0 {
+                plane / length
+            } else {
+                plane
+            }
+        }))
+    }
+
+    /// May be wrong near the corners, but only by saying yes.
+    pub fn touches(&self, center: Vec3, radius: f32) -> bool {
+        let point = center.extend(1.0);
+        self.0.iter().all(|plane| plane.dot(point) >= -radius)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Camera;
+
+    #[test]
+    fn frustum_keeps_what_is_visible() {
+        let camera = Camera::look_at(Vec3::new(0.0, 0.0, 10.0), Vec3::ZERO);
+        let frustum = Frustum::new(camera.view_projection(16.0 / 9.0));
+        assert!(frustum.touches(Vec3::ZERO, 0.0));
+        assert!(!frustum.touches(Vec3::Z * 12.0, 1.0), "behind");
+        assert!(frustum.touches(Vec3::Z * 10.5, 1.0), "reaches into view");
+        assert!(!frustum.touches(Vec3::NEG_Z * 1200.0, 1.0), "too far");
+        // At distance 10 the view is 5.77 m high to each side.
+        assert!(!frustum.touches(Vec3::Y * 7.5, 1.0));
+        assert!(frustum.touches(Vec3::Y * 6.5, 1.0));
+    }
+}

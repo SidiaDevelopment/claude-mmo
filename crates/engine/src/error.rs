@@ -12,6 +12,10 @@ pub enum EngineError {
     Surface(#[from] wgpu::CreateSurfaceError),
     #[error("no usable graphics adapter found; update the graphics driver ({0})")]
     NoAdapter(wgpu::RequestAdapterError),
+    #[error(
+        "the graphics adapter {adapter} lacks features the game needs; update the graphics driver"
+    )]
+    AdapterTooOld { adapter: String },
     #[error("the graphics adapter refused to create a device: {0}")]
     Device(#[from] wgpu::RequestDeviceError),
     #[error("the graphics adapter cannot draw to this window")]
@@ -32,6 +36,14 @@ pub enum ModelError {
     Unsupported { path: PathBuf, reason: String },
     #[error("invalid mesh: {0}")]
     InvalidMesh(String),
+}
+
+/// Why a sound file could not be loaded.
+#[derive(Debug, thiserror::Error)]
+#[error("cannot load sound {path}: {reason}")]
+pub struct SoundError {
+    pub path: PathBuf,
+    pub reason: String,
 }
 
 /// Why a screenshot was not written.

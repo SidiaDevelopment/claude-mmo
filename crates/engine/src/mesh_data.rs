@@ -3,7 +3,7 @@ use glam::{Mat3, Mat4, Vec3};
 
 use crate::{Color, ModelError};
 
-/// Vertex of a static mesh.
+/// Vertex of a mesh.
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 pub struct Vertex {
@@ -12,6 +12,9 @@ pub struct Vertex {
     pub normal: [f32; 3],
     /// Linear RGBA, multiplied by the tint given when drawing.
     pub color: [f32; 4],
+    /// 0: lit by the scene's light. 1: always shows its colour as it is (lamps,
+    /// magic, eyes in the dark). It does not light anything else.
+    pub glow: f32,
 }
 
 /// Triangle mesh in main memory: built by hand, by the primitive builders
@@ -176,6 +179,7 @@ impl MeshData {
             position: c.to_array(),
             normal: normal.to_array(),
             color: Color::WHITE.to_array(),
+            glow: 0.0,
         }));
         self.indices.extend(indices.iter().map(|i| base + i));
     }
@@ -195,6 +199,7 @@ impl MeshData {
                         position: [p.radius * sin, p.y, p.radius * cos],
                         normal: [p.normal.0 * sin, p.normal.1, p.normal.0 * cos],
                         color: Color::WHITE.to_array(),
+                        glow: 0.0,
                     });
                 }
             }
@@ -217,6 +222,14 @@ impl MeshData {
     pub fn colored(mut self, color: Color) -> Self {
         for v in &mut self.vertices {
             v.color = color.to_array();
+        }
+        self
+    }
+
+    /// Sets [`Vertex::glow`] of every vertex to 1.
+    pub fn glowing(mut self) -> Self {
+        for v in &mut self.vertices {
+            v.glow = 1.0;
         }
         self
     }
@@ -280,7 +293,7 @@ impl MeshData {
 }
 
 /// Matrix that keeps normals perpendicular under non-uniform scaling.
-pub(crate) fn normal_matrix(transform: Mat4) -> Mat3 {
+fn normal_matrix(transform: Mat4) -> Mat3 {
     let linear = Mat3::from_mat4(transform);
     if linear.determinant().abs() < 1e-12 {
         return linear; // Squashed flat: there is no correct answer.
