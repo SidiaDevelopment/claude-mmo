@@ -78,15 +78,52 @@ services:
     environment:
       <<: *env
       CORE_ID: core-1
-      CORE_MAPS: meadow
+      CORE_MAPS: town
       CORE_ADVERTISE_URL: http://core-1:50053
       WORLD_GRPC_URL: http://world:50052
+      SOCIAL_GRPC_URL: http://social:50055
     volumes:
       - ./data:/app/data:ro
     # Time for the core to save every character when asked to stop.
     stop_grace_period: 60s
     depends_on:
       migrate: { condition: service_completed_successfully }
+
+  core-2:
+    <<: *service
+    build: { context: "${BUILD_CONTEXT:-.}", dockerfile: docker/Dockerfile, target: core }
+    image: mmo/core:dev
+    environment:
+      <<: *env
+      CORE_ID: core-2
+      CORE_MAPS: meadow
+      CORE_ADVERTISE_URL: http://core-2:50053
+      WORLD_GRPC_URL: http://world:50052
+      SOCIAL_GRPC_URL: http://social:50055
+    volumes:
+      - ./data:/app/data:ro
+    stop_grace_period: 60s
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  # Friends, parties, guilds, presence. The game keeps running without it.
+  social:
+    <<: *service
+    build: { context: "${BUILD_CONTEXT:-.}", dockerfile: docker/Dockerfile, target: social }
+    image: mmo/social:dev
+    environment: *env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  # Chat channels. The game keeps running without it.
+  chat:
+    <<: *service
+    build: { context: "${BUILD_CONTEXT:-.}", dockerfile: docker/Dockerfile, target: chat }
+    image: mmo/chat:dev
+    environment:
+      INTERNAL_SECRET: ${INTERNAL_SECRET}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      SOCIAL_GRPC_URL: http://social:50055
 
   gateway:
     <<: *service
@@ -97,6 +134,8 @@ services:
       GATEWAY_ID: gateway-1
       LOGIN_GRPC_URL: http://login:50051
       WORLD_GRPC_URL: http://world:50052
+      SOCIAL_GRPC_URL: http://social:50055
+      CHAT_GRPC_URL: http://chat:50056
       TLS_CERT_PATH: /certs/server.pem
       TLS_KEY_PATH: /certs/server.key
     volumes:
