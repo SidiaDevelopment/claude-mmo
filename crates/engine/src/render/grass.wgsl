@@ -65,20 +65,7 @@ struct GrassVertex {
 
 // Where the wind bends a blade to.
 fn wind_at(root: vec2<f32>, random: f32) -> vec2<f32> {
-    let along = dot(root, scene.wind.xy);
-    let across = dot(root, vec2<f32>(-scene.wind.y, scene.wind.x));
-    // Waves of different lengths that never repeat together: patches of stronger
-    // wind that cross the field.
-    let large = sin(along * 0.21 - scene.gusts.x + 1.3 * sin(across * 0.13 + scene.gusts.y));
-    let small = sin(along * 0.83 - scene.gusts.z + 1.7 * sin(across * 0.47 - scene.gusts.y));
-    let gust = saturate(0.5 + 0.38 * large + 0.16 * small);
-    let turn = random * 6.2831853;
-    // Whole multiples, or it would jump when the angle starts again.
-    let flutter = sin(scene.wind.w * (3.0 + floor(random * 2.999)) + turn);
-    let strength = scene.wind.z;
-    let push = strength * (0.15 + 0.95 * gust * gust) + strength * 0.13 * flutter;
-    let sideways = strength * 0.10 * sin(scene.wind.w * 3.0 + turn * 3.0);
-    return scene.wind.xy * push + vec2<f32>(-scene.wind.y, scene.wind.x) * sideways;
+    return wind_push(root, random, scene.wind, scene.gusts);
 }
 
 // Direction and strength with which bodies push a blade aside.
@@ -150,25 +137,6 @@ fn grow(in: GrassInput) -> GrassVertex {
     return out;
 }
 
-// Like `light_visibility`, from fewer samples: nobody sees the edge of a shadow
-// on grass.
-fn grass_visibility(world: vec3<f32>) -> f32 {
-    if globals.shadow.w == 0.0 {
-        return 1.0;
-    }
-    let texel = globals.shadow.x;
-    let position = world - globals.light_direction.xyz * texel * 2.0;
-    let clip = globals.light_view_projection * vec4<f32>(position, 1.0);
-    let edge = max(abs(clip.x), abs(clip.y));
-    if edge >= 1.0 || clip.z >= 1.0 {
-        return 1.0;
-    }
-    let uv = clip.xy * vec2<f32>(0.5, -0.5) + 0.5;
-    let step = 1.0 / globals.shadow.y;
-    let sum = lit_at(uv + vec2<f32>(-step, 0.0), clip.z) + lit_at(uv + vec2<f32>(step, 0.0), clip.z);
-    return mix(sum * 0.5, 1.0, smoothstep(0.8, 1.0, edge));
-}
-
 fn grass_ambient(root: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
     if grass.form.z * globals.baked.y != 0.0 {
         let at = root.xz - grass.origin.xz;
@@ -213,7 +181,7 @@ fn vs_grass(in: GrassInput) -> GrassOutput {
     // Between the blades little light gets down.
     let open = mix(mix(0.5, 1.0, smoothstep(0.0, 0.7, t)), 1.0, far);
 
-    let sun = grass_visibility(blade.calm);
+    let sun = thin_visibility(blade.calm);
     // Light that comes through the blades when the sun is behind them.
     let through = pow(saturate(dot(-to_eye / max(distance, 1e-3), to_light)), 4.0)
         * 0.6 * t * (1.0 - far);
@@ -222,7 +190,7 @@ fn vs_grass(in: GrassInput) -> GrassOutput {
 
     var out: GrassOutput;
     out.clip_position = globals.view_projection * vec4<f32>(blade.world, 1.0);
-    out.color = color * light;
+    out.color = show_cascade(color * light, blade.world);
     out.distance = distance;
     return out;
 }

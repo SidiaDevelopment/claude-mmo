@@ -1,19 +1,39 @@
-//! The shadow map: the scene's depth as seen from the light.
+//! The shadow maps of the sun: the scene's depth as seen from the light. Either
+//! a single one around the camera's target, or up to four cascades, each for
+//! what is up to a certain distance from the camera.
+//!
+//! A cascade covers a sphere around everything the camera can see up to its
+//! distance. A sphere, because its size does not change when the camera turns;
+//! together with moves in whole texels that keeps the edges of shadows still.
 
+use bytemuck::{Pod, Zeroable};
 use glam::camera::rh;
 use glam::{Mat4, Vec3};
 
+use super::batch::Frustum;
 use super::stats::texture_bytes;
 use super::targets::DEPTH_FORMAT;
-use crate::Camera;
+use crate::shadow_quality::MOST_CASCADES;
+use crate::{Camera, ShadowQuality};
 
-/// Texels per side. With the default radius one texel covers 2 cm.
-const RESOLUTION: u32 = 4096;
 /// Things this far outside the covered area still cast shadows into it.
 const CASTER_MARGIN: f32 = 60.0;
 /// How much of the covered area lies in front of the camera's target instead
 /// of around it: more of what is ahead is visible than of what is behind.
 const AHEAD: f32 = 0.45;
+/// Which part of a cascade's distance it has for itself, before it begins to
+/// change into the next one.
+const OWN: f32 = 0.85;
+/// How much larger a cascade is than what it has to cover, as a part of its
+/// radius: for the filter, and for using it again while the camera moves...
+const SLACK: f32 = 0.05;
+/// ...as long as it moves no further than this.
+const REUSE_SLACK: f32 = 0.02;
+/// Cosine of the largest turn of the light (0.1 degrees) for that.
+const REUSE_TURN: f32 = 0.999_998_5;
+/// Casters with a smaller radius than this many texels are left out of all but
+/// the first cascade.
+const SMALLEST: f32 = 1.5;
 
 /// What the light sees.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -34,7 +54,11 @@ impl ShadowView {
         let ahead = camera.target - camera.position;
         let ahead = Vec3::new(ahead.x, 0.0, ahead.z).normalize_or_zero();
         let center = camera.target + ahead * radius * AHEAD;
+        Self::around(center, light_direction, radius, resolution)
+    }
 
+    /// Covers a sphere.
+    fn around(center: Vec3, light_direction: Vec3, radius: f32, resolution: u32) -> Self {
         let direction = light_direction.normalize_or(Vec3::NEG_Y);
         let up = if direction.y.abs() > 0.99 {
             Vec3::Z
@@ -62,21 +86,206 @@ impl ShadowView {
     }
 }
 
+/// One shadow map in a frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Cascade {
+    pub view: ShadowView,
+    /// Distance from the camera to which it counts; `None` for a single map.
+    pub end: Option<f32>,
+    /// Whether it has to be drawn in this frame.
+    pub draw: bool,
+    /// What it covers, and the light it was made for.
+    center: Vec3,
+    radius: f32,
+    direction: Vec3,
+}
+
+impl Cascade {
+    /// Whether something in this sphere can throw a shadow that is seen.
+    pub fn wants(&self, seen: &Frustum, light: &Frustum, center: Vec3, radius: f32) -> bool {
+        if !light.touches(center, radius) {
+            return false;
+        }
+        // A single map stays as simple as it was.
+        if self.end.is_none() {
+            return true;
+        }
+        // The map may be used for some frames in which the camera moves on.
+        let radius = radius + self.radius * SLACK;
+        seen.touches_on_the_way(center, radius, self.direction * self.view.depth)
+    }
+
+    /// Whether something is so small that it only shows close to the camera.
+    pub fn too_small(&self, radius: f32) -> bool {
+        radius < SMALLEST * self.view.texel
+    }
+}
+
+/// Which part of the world each shadow map shows. Remembers those that are not
+/// drawn in every frame.
+#[derive(Default)]
+pub(super) struct Cascades {
+    held: Vec<Cascade>,
+    frame: u32,
+}
+
+impl Cascades {
+    /// Call when the contents of the shadow maps are lost or out of date.
+    pub fn forget(&mut self) {
+        self.held.clear();
+    }
+
+    /// The cascades of the next frame. `radius` is for a single one.
+    pub fn update(
+        &mut self,
+        camera: &Camera,
+        aspect: f32,
+        direction: Vec3,
+        radius: f32,
+        quality: &ShadowQuality,
+    ) -> &[Cascade] {
+        self.frame = self.frame.wrapping_add(1);
+        let count = quality.cascades as usize;
+        if count <= 1 {
+            self.held = vec![Cascade {
+                view: ShadowView::fit(camera, direction, radius, quality.resolution),
+                end: None,
+                draw: true,
+                center: camera.target,
+                radius,
+                direction,
+            }];
+            return &self.held;
+        }
+        self.held.truncate(count);
+        let forward = (camera.target - camera.position).normalize_or(Vec3::NEG_Z);
+        for i in 0..count {
+            let end = cascade_end(quality, i);
+            let (ahead, radius) = sphere(camera, aspect, end);
+            let center = camera.position + forward * ahead;
+            let radius = radius * (1.0 + SLACK);
+            let old = self.held.get(i).copied();
+            let usable = old.filter(|old| {
+                old.end == Some(end)
+                    && (old.radius - radius).abs() < 1e-3 * radius
+                    && old.direction.dot(direction) > REUSE_TURN
+                    && old.center.distance(center) < REUSE_SLACK * radius
+            });
+            // The third every second frame, the fourth every fourth, and never
+            // both in the same.
+            let due = i < 2 || (self.frame + i as u32).is_multiple_of(1 << (i - 1));
+            let cascade = match usable {
+                Some(old) if quality.reuse && !due => Cascade { draw: false, ..old },
+                _ => Cascade {
+                    view: ShadowView::around(center, direction, radius, quality.resolution),
+                    end: Some(end),
+                    draw: true,
+                    center,
+                    radius,
+                    direction,
+                },
+            };
+            match self.held.get_mut(i) {
+                Some(slot) => *slot = cascade,
+                None => self.held.push(cascade),
+            }
+        }
+        &self.held
+    }
+}
+
+/// Distance from the camera at which a cascade ends: each reaches the same
+/// factor further than the one before.
+fn cascade_end(quality: &ShadowQuality, index: usize) -> f32 {
+    let last = quality.cascades.saturating_sub(1).max(1);
+    let part = index as f32 / last as f32;
+    quality.first * (quality.distance / quality.first).powf(part)
+}
+
+/// The smallest sphere around everything in view that is at most this far from
+/// the camera: how far ahead its middle is, and its radius.
+fn sphere(camera: &Camera, aspect: f32, distance: f32) -> (f32, f32) {
+    let tan = (camera.fov_y * 0.5).tan() * (1.0 + aspect * aspect).sqrt();
+    let (sin, cos) = tan.atan().sin_cos();
+    if sin > cos {
+        (distance * cos, distance * sin)
+    } else {
+        (distance * 0.5 / cos, distance * 0.5 / cos)
+    }
+}
+
+/// See `Cascade` in `shadow.wgsl`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Pod, Zeroable)]
+#[repr(C)]
+struct CascadeSettings {
+    view_projection: Mat4,
+    size: [f32; 4],
+}
+
+/// See `Cascades` in `shadow.wgsl`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Pod, Zeroable)]
+#[repr(C)]
+pub(super) struct ShadowSettings {
+    numbers: [f32; 4],
+    maps: [CascadeSettings; MOST_CASCADES],
+}
+
+impl ShadowSettings {
+    pub fn new(cascades: &[Cascade], resolution: u32, show: bool) -> Self {
+        let mut settings = Self {
+            numbers: [
+                cascades.len() as f32,
+                resolution as f32,
+                f32::from(u8::from(show)),
+                0.0,
+            ],
+            ..Self::default()
+        };
+        for (slot, cascade) in settings.maps.iter_mut().zip(cascades) {
+            let (begin, per_metre) = cascade
+                .end
+                .map_or((0.0, 0.0), |end| (end * OWN, 1.0 / (end * (1.0 - OWN))));
+            *slot = CascadeSettings {
+                view_projection: cascade.view.view_projection,
+                size: [
+                    cascade.view.texel,
+                    1.0 / cascade.view.depth,
+                    begin,
+                    per_metre,
+                ],
+            };
+        }
+        settings
+    }
+}
+
 pub(super) struct ShadowMap {
+    /// All cascades, for reading.
     pub view: wgpu::TextureView,
+    /// Each on its own, for drawing.
+    pub layers: Vec<wgpu::TextureView>,
     pub resolution: u32,
     pub bytes: u64,
 }
 
 impl ShadowMap {
-    pub fn new(device: &wgpu::Device) -> Self {
-        let resolution = RESOLUTION.min(device.limits().max_texture_dimension_2d);
+    /// Whether it is what this quality needs.
+    pub fn fits(&self, device: &wgpu::Device, quality: &ShadowQuality) -> bool {
+        let limit = device.limits().max_texture_dimension_2d;
+        self.layers.len() == quality.cascades as usize
+            && self.resolution == quality.resolution.min(limit)
+    }
+
+    pub fn new(device: &wgpu::Device, quality: &ShadowQuality) -> Self {
+        let resolution = quality
+            .resolution
+            .min(device.limits().max_texture_dimension_2d);
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("shadow map"),
             size: wgpu::Extent3d {
                 width: resolution,
                 height: resolution,
-                depth_or_array_layers: 1,
+                depth_or_array_layers: quality.cascades,
             },
             mip_level_count: 1,
             sample_count: 1,
@@ -85,8 +294,22 @@ impl ShadowMap {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
+        let layer = |i| {
+            texture.create_view(&wgpu::TextureViewDescriptor {
+                label: Some("shadow map"),
+                dimension: Some(wgpu::TextureViewDimension::D2),
+                base_array_layer: i,
+                array_layer_count: Some(1),
+                ..Default::default()
+            })
+        };
         Self {
-            view: texture.create_view(&Default::default()),
+            view: texture.create_view(&wgpu::TextureViewDescriptor {
+                label: Some("shadow maps"),
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            }),
+            layers: (0..quality.cascades).map(layer).collect(),
             resolution,
             bytes: texture_bytes(&texture),
         }
@@ -159,5 +382,132 @@ mod tests {
         let far_away = Camera::look_at(Vec3::new(90.0, 60.0, 5.0), Vec3::X * 77.0);
         assert_eq!(fit(&far_away).texel, fit(&camera(Vec3::ZERO)).texel);
         assert!((fit(&far_away).texel - 80.0 / 4096.0).abs() < 1e-6);
+    }
+
+    const WIDE: f32 = 16.0 / 9.0;
+
+    /// Everything the camera sees up to `distance`, at its edges.
+    fn seen(camera: &Camera, distance: f32) -> Vec<Vec3> {
+        let forward = (camera.target - camera.position).normalize();
+        let right = forward.cross(Vec3::Y).normalize();
+        let up = right.cross(forward);
+        let tan = (camera.fov_y * 0.5).tan();
+        let mut points = vec![camera.position];
+        for x in [-1.0, -0.5, 0.0, 0.5, 1.0] {
+            for y in [-1.0, 0.0, 1.0] {
+                let ray = forward + right * tan * WIDE * x + up * tan * y;
+                points.push(camera.position + ray.normalize() * distance);
+            }
+        }
+        points
+    }
+
+    #[test]
+    fn cascades_cover_what_is_seen_even_when_they_are_used_again() {
+        let quality = ShadowQuality::MEDIUM;
+        let mut cascades = Cascades::default();
+        let mut skipped = 0;
+        for step in 0..200 {
+            let step = step as f32;
+            // Walks, and turns faster and faster.
+            let at = Vec3::new(step * 0.1, 3.0, step * 0.05);
+            let angle = step * step * 0.0002;
+            let camera = Camera::look_at(at, at + Vec3::new(angle.sin(), -0.3, angle.cos()));
+            let found = cascades.update(&camera, WIDE, SUN.normalize(), RADIUS, &quality);
+            assert_eq!(found.len(), 4);
+            assert!(found[0].draw && found[1].draw);
+            skipped += found.iter().filter(|c| !c.draw).count();
+            for cascade in found {
+                let end = cascade.end.unwrap();
+                for point in seen(&camera, end) {
+                    let p = cascade.view.view_projection.project_point3(point);
+                    // The filter reads three texels beyond.
+                    let edge = p.x.abs().max(p.y.abs()) + 6.0 / 2048.0;
+                    assert!(edge < 1.0 && p.z > 0.0 && p.z < 1.0, "{step} {end}: {p}");
+                }
+            }
+        }
+        assert!(skipped > 50 && skipped < 250, "{skipped}");
+    }
+
+    #[test]
+    fn cascades_move_in_whole_texels_and_keep_their_size() {
+        let quality = ShadowQuality {
+            reuse: false,
+            ..ShadowQuality::MEDIUM
+        };
+        let mut cascades = Cascades::default();
+        let point = Vec3::new(2.0, 0.0, 3.0);
+        let mut first: Option<Vec<(glam::Vec2, f32)>> = None;
+        for step in 0..40 {
+            let step = step as f32;
+            let at = Vec3::new(0.013, 0.004, 0.031) * step + Vec3::Y * 3.0;
+            let angle = step * 0.01;
+            let camera = Camera::look_at(at, at + Vec3::new(angle.sin(), -0.3, angle.cos()));
+            let now: Vec<_> = cascades
+                .update(&camera, WIDE, SUN.normalize(), RADIUS, &quality)
+                .iter()
+                .map(|c| {
+                    let p = c.view.view_projection.project_point3(point);
+                    (p.truncate() * 0.5 * 2048.0, c.view.texel)
+                })
+                .collect();
+            let first = first.get_or_insert_with(|| now.clone());
+            for ((a, texel), (b, same)) in now.iter().zip(first.iter()) {
+                assert_eq!(texel, same);
+                let moved = *a - *b;
+                assert!((moved - moved.round()).length() < 0.03, "{moved}");
+            }
+        }
+    }
+
+    #[test]
+    fn cascades_grow_evenly_to_the_whole_distance() {
+        let quality = ShadowQuality::MEDIUM;
+        let ends = [0, 1, 2, 3].map(|i| cascade_end(&quality, i));
+        assert!((ends[0] - 16.0).abs() < 1e-3 && (ends[3] - 160.0).abs() < 1e-2);
+        assert!((ends[1] / ends[0] - ends[3] / ends[2]).abs() < 1e-3);
+        // The first one is sharper than the single map.
+        let mut cascades = Cascades::default();
+        let camera = camera(Vec3::ZERO);
+        let first = cascades.update(&camera, WIDE, SUN.normalize(), RADIUS, &quality)[0];
+        assert!(first.view.texel < fit(&camera).texel);
+    }
+
+    #[test]
+    fn a_turning_light_is_never_out_of_date() {
+        let mut cascades = Cascades::default();
+        let camera = camera(Vec3::ZERO);
+        for i in 0..8 {
+            let sun = Vec3::new(i as f32 * 0.1, -1.0, 0.3).normalize();
+            let found = cascades.update(&camera, WIDE, sun, RADIUS, &ShadowQuality::HIGH);
+            assert!(found.iter().all(|c| c.draw));
+        }
+        cascades.forget();
+        let sun = Vec3::new(0.7, -1.0, 0.3).normalize();
+        let found = cascades.update(&camera, WIDE, sun, RADIUS, &ShadowQuality::HIGH);
+        assert!(found.iter().all(|c| c.draw), "nothing to use again");
+    }
+
+    #[test]
+    fn a_cascade_draws_only_what_can_be_seen() {
+        let mut cascades = Cascades::default();
+        // Looks along +Z.
+        let camera = camera(Vec3::ZERO);
+        let sun = Vec3::new(0.0, -1.0, 1.0).normalize();
+        let last = cascades.update(&camera, WIDE, sun, RADIUS, &ShadowQuality::MEDIUM)[3];
+        let seen = Frustum::new(camera.view_projection(WIDE));
+        let light = Frustum::new(last.view.view_projection);
+        let wants = |at: Vec3| last.wants(&seen, &light, at, 2.0);
+        assert!(wants(Vec3::new(0.0, 0.0, 50.0)));
+        assert!(wants(Vec3::new(0.0, 15.0, -25.0)), "its shadow falls ahead");
+        assert!(!wants(Vec3::new(0.0, 0.0, 400.0)), "beyond the shadows");
+        assert!(last.too_small(0.1) && !last.too_small(1.0));
+        // Away from the view.
+        let sun = Vec3::new(-1.0, -1.0, 0.0).normalize();
+        let last = cascades.update(&camera, WIDE, sun, RADIUS, &ShadowQuality::MEDIUM)[3];
+        let light = Frustum::new(last.view.view_projection);
+        assert!(!last.wants(&seen, &light, Vec3::new(-90.0, 0.0, 0.0), 2.0));
+        assert!(last.wants(&seen, &light, Vec3::new(90.0, 0.0, 0.0), 2.0));
     }
 }

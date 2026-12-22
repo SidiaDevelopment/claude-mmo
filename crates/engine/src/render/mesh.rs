@@ -3,13 +3,13 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use glam::Vec3;
+use glam::{Mat4, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
 use super::stats::Memory;
 use super::texture::{GpuTexture, Textures};
 use crate::animation::{AnimatedModelData, Animator, Rig, SkinVertex};
-use crate::{Material, MeshData, ModelError};
+use crate::{Material, MeshData, ModelError, Sway, SwayParts};
 
 /// A mesh on the graphics device, ready to draw. Cloning is cheap and shares
 /// the memory, which is freed when the last clone is dropped.
@@ -40,6 +40,17 @@ struct GpuMesh {
     /// Of all buffers.
     bytes: u64,
     memory: Arc<Memory>,
+    sway: Option<SwaySettings>,
+    /// What counts the memory that this one shares, if another one does.
+    original: Option<Mesh>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct SwaySettings {
+    /// See `sway.wgsl`; without the wind.
+    matrix: Mat4,
+    /// How far a vertex can get at most, in the unit of the model.
+    reach: f32,
 }
 
 /// Triangles that are drawn with one texture.
@@ -47,6 +58,8 @@ struct GpuMesh {
 pub(super) struct Part {
     pub indices: Range<u32>,
     pub texture: Arc<GpuTexture>,
+    /// Moves in the wind.
+    pub sways: bool,
 }
 
 /// Copies meshes and their textures to the graphics device.
@@ -115,6 +128,7 @@ impl Uploader {
                 parts.push(Part {
                     indices: first..end,
                     texture,
+                    sways: false,
                 });
             }
         }
@@ -130,18 +144,113 @@ impl Uploader {
         let plain = plain.last().map(|last| Part {
             indices: 0..last.indices.end,
             texture: self.textures.white.clone(),
+            sways: false,
         });
         plain.into_iter().chain(other.iter().cloned()).collect()
     }
 }
 
+fn next_id() -> u64 {
+    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+    NEXT_ID.fetch_add(1, Ordering::Relaxed)
+}
+
 impl Drop for GpuMesh {
     fn drop(&mut self) {
-        self.memory.remove(self.bytes);
+        if self.original.is_none() {
+            self.memory.remove(self.bytes);
+        }
     }
 }
 
+/// Taken from the wind function in `wind.wgsl`: the furthest that it ever pushes.
+const MOST_PUSH: f32 = 1.3;
+
 impl Mesh {
+    /// The same mesh, moving in the wind of [`Context::set_wind`]; see
+    /// [`Sway`]. It shares all memory with this one, but the two are drawn
+    /// separately. Its bounds stay those of calm air. Ground with
+    /// [`Material::layers`] or [`Material::displacement`] never moves.
+    ///
+    /// [`Context::set_wind`]: crate::Context::set_wind
+    #[must_use]
+    pub fn swaying(&self, sway: Sway) -> Self {
+        let old = &*self.0;
+        let or = |value: f32, other: f32| if value.is_finite() { value } else { other };
+        let (low, high) = (old.bounds.0.y, old.bounds.1.y);
+        let root = sway.root.map_or(low, |root| or(root, low));
+        let height = (high - root).max(1e-3);
+        let strength = or(sway.strength, 0.0).clamp(0.0, 1.0);
+        let flutter = or(sway.flutter, 0.0).max(0.0);
+        let wanted = |part: &Part| {
+            let surface = part.texture.surface;
+            !surface.is_ground() && (sway.parts == SwayParts::All || surface.is_masked())
+        };
+        let changed = |parts: &[Part]| {
+            let change = |part: &Part| Part {
+                sways: wanted(part),
+                ..part.clone()
+            };
+            parts.iter().map(change).collect::<Vec<_>>()
+        };
+        // In `shape`, plain ground is one part with everything else.
+        let ground = old.parts.iter().any(|p| p.texture.surface.is_ground());
+        let (parts, shape) = if ground {
+            tracing::warn!("ground cannot sway; the mesh stays still");
+            (old.parts.clone(), old.shape.clone())
+        } else {
+            (changed(&old.parts), changed(&old.shape))
+        };
+        let matrix = Mat4::from_cols(
+            Vec4::ZERO,
+            Vec4::ZERO,
+            Vec4::new(
+                root,
+                1.0 / height,
+                strength * height,
+                or(sway.stiffness, 1.0).max(0.1),
+            ),
+            Vec4::new(
+                flutter,
+                or(sway.translucency, 0.0).max(0.0),
+                // Through a good part of a crown.
+                (old.bounds.1 - old.bounds.0).length() * 0.25,
+                0.0,
+            ),
+        );
+        let most = MOST_PUSH * strength * height;
+        // Sideways, and down by leaning over.
+        let reach = most + 0.5 * most * MOST_PUSH * strength + 3.0 * flutter;
+        Self(Arc::new(GpuMesh {
+            id: next_id(),
+            vertices: old.vertices.clone(),
+            skin: old.skin.clone(),
+            indices: old.indices.clone(),
+            vertex_count: old.vertex_count,
+            index_count: old.index_count,
+            sway: parts
+                .iter()
+                .any(|p| p.sways)
+                .then_some(SwaySettings { matrix, reach }),
+            parts,
+            shape,
+            bounds: old.bounds,
+            reach: old.reach,
+            bytes: old.bytes,
+            memory: old.memory.clone(),
+            original: Some(old.original.as_ref().unwrap_or(self).clone()),
+        }))
+    }
+
+    /// What the shader needs, if anything of the mesh sways.
+    pub(super) fn sway(&self) -> Option<Mat4> {
+        self.0.sway.map(|sway| sway.matrix)
+    }
+
+    pub(super) fn sway_reach(&self) -> f32 {
+        self.0.sway.map_or(0.0, |sway| sway.reach)
+    }
+
     /// Smallest and largest corner in the mesh's own space. `bounds().1.y` is
     /// the height of a model that stands on the origin.
     pub fn bounds(&self) -> (Vec3, Vec3) {
@@ -153,8 +262,6 @@ impl Mesh {
         data: &MeshData,
         skin: Option<&[SkinVertex]>,
     ) -> Result<Self, ModelError> {
-        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
-
         let (device, memory) = (&uploader.device, &uploader.meshes);
         data.validate()?;
         let bumpy = |m: &Material| {
@@ -198,7 +305,7 @@ impl Mesh {
         let bytes = (vertices.len() + indices.len()) as u64 + skin_bytes;
         memory.add(bytes);
         Ok(Self(Arc::new(GpuMesh {
-            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            id: next_id(),
             vertices: buffer("mesh vertices", vertices, vertex),
             skin,
             indices: buffer("mesh indices", indices, wgpu::BufferUsages::INDEX),
@@ -209,6 +316,8 @@ impl Mesh {
             vertex_count: data.vertices.len() as u64,
             bytes,
             memory: memory.clone(),
+            sway: None,
+            original: None,
             bounds: data.bounds().unwrap_or_default(),
         })))
     }

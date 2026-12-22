@@ -1,0 +1,115 @@
+# Sun shadows and plants in the wind
+
+To see both: `cargo run -p engine --example demo -- --street --shadows medium`
+(`--help` lists the options; `--show-cascades` colours the shadow maps).
+
+## Shadow quality
+
+```rust
+ctx.set_shadow_quality(ShadowQuality::MEDIUM); // when the options change
+```
+
+With nothing set it is `SINGLE`: exactly the picture and the cost from before
+there were cascades. `ctx.set_shadows(false)` still switches all shadows off.
+
+| Level | Maps | Texel near the player | Shadows end | Memory |
+|---|---|---|---|---|
+| `SINGLE` | 1 x 4096 | 2.0 cm | about 40 m around a point ahead of the player | 64 MB |
+| `LOW` | 3 x 1536 | 1.5 cm | 100 m from the camera | 27 MB |
+| `MEDIUM` | 4 x 2048 | 1.3 cm | 160 m | 64 MB |
+| `HIGH` | 4 x 3072 | 0.9 cm | 180 m | 144 MB |
+
+(The texel is for a view of 60 degrees at 16:9. A wider view has larger ones.)
+
+Own values: `cascades` (1 to 4), `resolution`, `first` (metres from the camera
+to which the sharpest map reaches: it should include the player, so a little
+more than the usual distance of the camera), `distance`, `reuse`.
+`set_shadow_radius` only counts with one map.
+
+Changing `cascades` or `resolution` allocates new maps: not every frame.
+
+## How it works
+
+- Each cascade covers a sphere around everything in view up to its distance from
+  the camera. The size of the sphere does not change when the camera moves or
+  turns, and it moves in whole texels, so edges stay where they are in the world.
+- Which cascade a place uses depends only on its distance from the camera, not on
+  where the camera looks. The last 15 % of each blend into the next one, and at
+  the end into light.
+- Bias grows with the texel: a surface is looked up 0.5 to 3.5 texels above
+  itself. The filter is 5 x 5 texels everywhere, so edges are softer far away.
+- A cascade only draws what it covers *and* what can throw a shadow into the
+  view. Beyond the first one, things smaller than 1.5 texels (radius) are left
+  out: flowers far away.
+- `reuse`: the third map is drawn every second frame and the fourth every
+  fourth, never both in the same frame. A map is always drawn when the camera
+  has moved or turned by more than its spare border (2 % of its radius) or the
+  light by 0.1 degrees. Things moving there lag by up to three frames.
+- Casters up to 60 m outside a map towards the sun count. With the sun lower
+  than about 8 degrees, the ends of the shadows of tall trees can be missing.
+- If the **sun moves** all the time, the edges of all shadows crawl. Move it in
+  steps, or slowly enough.
+- Grass receives shadows from all cascades. If it casts them
+  (`GrassView::shadows`), then only into the first two.
+
+## Plants that sway
+
+```rust
+let crown = ctx.load_model("tree_oak_crown.gltf")?.swaying(Sway {
+    strength: 0.12,
+    ..Sway::default()
+});
+```
+
+`Mesh::swaying` returns a mesh that shares all memory with the first one. Draw it
+as before. The wind is that of `ctx.set_wind`, the same as for grass, also with
+its fixed `time`.
+
+| Model | `strength` | `flutter` |
+|---|---|---|
+| `flowers_red`, `flowers_blue`, `grass_tall`, `grass_tuft` | 0.5 | 0.01 |
+| `bush` | 0.25 | 0.015 |
+| `tree_oak_crown` | 0.12 | 0.02 |
+| `tree_conifer` | 0.08 | 0.015 |
+
+- `parts`: `Leaves` (default) moves only triangles whose material has holes, so
+  the trunk in the same model stands still. `All` moves everything.
+- How far a vertex moves comes from its **height above the root**: nothing at the
+  root, `strength` at the top, in between by `stiffness` (1 leans, 2 bends). `root`
+  is the lowest point of the model if nothing is given. The vertex colours of the
+  models are shading and cannot be used for this.
+- A crown and a trunk that are separate models: only make the crown sway. It
+  begins at its own lowest point, so it stays on the trunk.
+- `translucency`: light of the sun through the leaves when they are seen against
+  it, as in the grass. 0 switches it off.
+- Shadow and ambient occlusion move with the mesh. Normals do not.
+- `Mesh::bounds` stays that of calm air. Ground with layers never sways.
+- Light maps were calculated without wind; they do not move.
+- Meshes without sway use the same shaders as before and pay nothing.
+
+## For the client
+
+1. Options: `Single / Low / Medium / High` -> `set_shadow_quality`. `MEDIUM` is
+   the recommended default.
+2. `view/props.rs`: `.swaying(..)` after `load_model` for the plants in the table.
+3. `set_wind` also in scenes without grass; 0 strength is calm.
+4. The far cascades draw what the game gives to `draw`. If the game leaves out
+   things that are out of view, their shadows are missing.
+
+## Cost
+
+RTX 3090, other programs running, short samples (best of three), so only roughly.
+`--street` with 11 houses on each side, 170 trees, 210 bushes and flowers, and
+grass. Milliseconds on the graphics card; the shadow pass costs the same at both
+sizes of the window.
+
+| | Shadow maps | Scene 1280x720 | Scene 2560x1440 | Main thread |
+|---|---|---|---|---|
+| `SINGLE` | 0.36 | 0.48 | 1.02 | 0.63 |
+| `LOW` | 0.12 | 0.5 to 0.7 | 0.78 to 1.17 | 0.70 |
+| `MEDIUM` | 0.29 (0.40 in every frame) | 0.50 | 1.17 | 0.73 |
+| `HIGH` | 0.53 (0.65 in every frame) | 0.51 | 1.21 | 0.74 |
+| Sway, compared with none | + 0.01 at most | + 0.01 | + 0.02 to 0.07 | + 0.01 to 0.04 |
+
+The number of timestamps that the timer reserves changes the measured time of the
+grass by up to 10 %: only compare builds with the same number.

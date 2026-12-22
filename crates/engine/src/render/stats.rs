@@ -197,7 +197,8 @@ impl Memory {
 pub(super) fn texture_bytes(texture: &wgpu::Texture) -> u64 {
     let texel = texture.format().block_copy_size(None).unwrap_or(4);
     let texels = u64::from(texture.width()) * u64::from(texture.height());
-    texels * u64::from(texel) * u64::from(texture.sample_count())
+    let layers = u64::from(texture.depth_or_array_layers());
+    texels * u64::from(texel) * u64::from(texture.sample_count()) * layers
 }
 
 #[cfg(test)]

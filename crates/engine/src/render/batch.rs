@@ -69,12 +69,15 @@ pub(crate) struct DrawList {
     /// Position in `batches` by mesh id.
     index: HashMap<u64, usize>,
     palette: Vec<Mat4>,
+    /// Where in `palette` the settings of meshes with [`Sway`](crate::Sway) are.
+    sways: Vec<u32>,
 }
 
 impl DrawList {
     /// Starts a new frame. Memory of meshes that are drawn every frame is kept.
     pub fn clear(&mut self) {
         self.palette.clear();
+        self.sways.clear();
         self.batches.retain_mut(|batch| {
             let used = !batch.instances.is_empty();
             batch.instances.clear();
@@ -119,6 +122,17 @@ impl DrawList {
             });
             self.batches.len() - 1
         });
+        let batch = &self.batches[index];
+        let first_joint = match (mesh.sway(), batch.instances.first()) {
+            (None, _) => first_joint,
+            (Some(_), Some(other)) => other.first_joint,
+            (Some(settings), None) => {
+                let place = self.palette.len() as u32;
+                self.palette.push(settings);
+                self.sways.push(place);
+                place
+            }
+        };
         let new = instances
             .into_iter()
             .map(|(at, appearance)| Instance::new(at, appearance.into(), first_joint));
@@ -134,11 +148,25 @@ impl DrawList {
         &self.palette
     }
 
+    /// The first half of these matrices is for the wind of the frame.
+    pub(super) fn sways(&self) -> &[u32] {
+        &self.sways
+    }
+
     /// Writes the instances inside a frustum to `out`, grouped by mesh, and
     /// returns the draw calls that show them.
     pub(super) fn visible<'a>(
         &'a self,
         frustum: &Frustum,
+        out: &mut Vec<Instance>,
+    ) -> Vec<Call<'a>> {
+        self.chosen(|center, radius| frustum.touches(center, radius), out)
+    }
+
+    /// The same for any choice by the sphere around an instance.
+    pub(super) fn chosen<'a>(
+        &'a self,
+        wanted: impl Fn(Vec3, f32) -> bool,
         out: &mut Vec<Instance>,
     ) -> Vec<Call<'a>> {
         let mut calls = Vec::new();
@@ -153,9 +181,9 @@ impl DrawList {
                 let scale = [model.x_axis, model.y_axis, model.z_axis]
                     .map(|axis| axis.xyz().length_squared());
                 let scale = scale[0].max(scale[1]).max(scale[2]).sqrt();
-                frustum.touches(
+                wanted(
                     model.transform_point3(center),
-                    radius * scale + mesh.reach(),
+                    (radius + mesh.sway_reach()) * scale + mesh.reach(),
                 )
             }));
             let end = out.len() as u32;
@@ -197,6 +225,14 @@ impl Frustum {
         let point = center.extend(1.0);
         self.0.iter().all(|plane| plane.dot(point) >= -radius)
     }
+
+    /// The same for a sphere on its whole way along `path`.
+    pub fn touches_on_the_way(&self, center: Vec3, radius: f32, path: Vec3) -> bool {
+        let point = center.extend(1.0);
+        self.0
+            .iter()
+            .all(|plane| plane.dot(point) + plane.xyz().dot(path).max(0.0) >= -radius)
+    }
 }
 
 #[cfg(test)]
@@ -235,5 +271,11 @@ mod tests {
         // At distance 10 the view is 5.77 m high to each side.
         assert!(!frustum.touches(Vec3::Y * 7.5, 1.0));
         assert!(frustum.touches(Vec3::Y * 6.5, 1.0));
+        // A shadow may fall into the view from something outside of it.
+        let above = Vec3::Y * 30.0;
+        assert!(!frustum.touches(above, 1.0));
+        assert!(frustum.touches_on_the_way(above, 1.0, Vec3::NEG_Y * 40.0));
+        assert!(!frustum.touches_on_the_way(above, 1.0, Vec3::X * 40.0));
+        assert!(!frustum.touches_on_the_way(above, 1.0, Vec3::NEG_Y * 10.0));
     }
 }

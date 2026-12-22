@@ -24,7 +24,7 @@ pub(super) enum Pass {
 }
 
 /// More than a frame ever has.
-const PASSES: usize = 8;
+const PASSES: usize = 12;
 const TIMESTAMPS: u32 = PASSES as u32 * 2;
 const BYTES: u64 = TIMESTAMPS as u64 * wgpu::QUERY_SIZE as u64;
 

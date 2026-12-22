@@ -128,7 +128,9 @@
 //! [`AmbientCube`] and `crates/engine/LIGHTMAPS.md`. Normal maps, highlights
 //! and ground with real bumps come from the [`Detail`] of a [`Material`]; see
 //! `crates/engine/TEXTURES.md`. Fields of real grass have a path of their own:
-//! see [`Context::draw_grass`] and `crates/engine/GRASS.md`.
+//! see [`Context::draw_grass`] and `crates/engine/GRASS.md`. Sharper shadows
+//! that reach further ([`Context::set_shadow_quality`]) and trees that move in the
+//! wind ([`Mesh::swaying`]) are described in `crates/engine/SHADOWS.md`.
 //!
 //! # Conventions
 //!
@@ -162,6 +164,8 @@ mod lighting;
 mod material;
 mod mesh_data;
 mod render;
+mod shadow_quality;
+mod sway;
 mod time;
 mod ui_focus;
 
@@ -194,4 +198,6 @@ pub use render::{
     AnimatedModel, CpuTimes, DisplayInfo, GpuTimes, GpuTiming, GraphicsInterface, Grass,
     GrassPatch, Lightmap, Mesh, PassStats, RenderStats,
 };
+pub use shadow_quality::ShadowQuality;
+pub use sway::{Sway, SwayParts};
 pub use time::FixedTimestep;

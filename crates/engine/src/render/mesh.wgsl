@@ -254,48 +254,16 @@ fn fs_holes(in: ShadowOutput) {
     }
 }
 
-// How much of the light arrives: 0 in full shadow, 1 without any.
-fn light_visibility(world: vec3<f32>, normal: vec3<f32>, facing: f32) -> f32 {
-    if globals.shadow.w == 0.0 || facing <= 0.0 {
-        return 1.0;
-    }
-    let texel = globals.shadow.x;
-    // The filter below reads up to 2.5 texels away. On a surface at an angle
-    // to the light those lie at another depth; looking up a point that far
-    // above the surface keeps it from shadowing itself.
-    let slope = sqrt(max(1.0 - facing * facing, 0.0));
-    let position = world + normal * texel * (0.5 + 3.0 * slope);
-    let clip = globals.light_view_projection * vec4<f32>(position, 1.0);
-    let edge = max(abs(clip.x), abs(clip.y));
-    if edge >= 1.0 || clip.z >= 1.0 {
-        return 1.0;
-    }
-    let depth = clip.z - texel * globals.shadow.z;
+// Whether the pipeline is for meshes with sway. Otherwise nothing is left of
+// `shine_through`.
+override SWAYS: bool = false;
 
-    // A 5x5 texel tent filter from 9 bilinear samples.
-    let size = globals.shadow.y;
-    let at = (clip.xy * vec2<f32>(0.5, -0.5) + 0.5) * size;
-    let base = floor(at + 0.5);
-    let f = at + 0.5 - base;
-    let origin = (base - 0.5) / size;
-    let w0 = 4.0 - 3.0 * f;
-    let w1 = vec2<f32>(7.0);
-    let w2 = 1.0 + 3.0 * f;
-    let p0 = ((3.0 - 2.0 * f) / w0 - 2.0) / size;
-    let p1 = ((3.0 + f) / w1) / size;
-    let p2 = (f / w2 + 2.0) / size;
-    var sum = 0.0;
-    sum += w0.x * w0.y * lit_at(origin + vec2<f32>(p0.x, p0.y), depth);
-    sum += w1.x * w0.y * lit_at(origin + vec2<f32>(p1.x, p0.y), depth);
-    sum += w2.x * w0.y * lit_at(origin + vec2<f32>(p2.x, p0.y), depth);
-    sum += w0.x * w1.y * lit_at(origin + vec2<f32>(p0.x, p1.y), depth);
-    sum += w1.x * w1.y * lit_at(origin + vec2<f32>(p1.x, p1.y), depth);
-    sum += w2.x * w1.y * lit_at(origin + vec2<f32>(p2.x, p1.y), depth);
-    sum += w0.x * w2.y * lit_at(origin + vec2<f32>(p0.x, p2.y), depth);
-    sum += w1.x * w2.y * lit_at(origin + vec2<f32>(p1.x, p2.y), depth);
-    sum += w2.x * w2.y * lit_at(origin + vec2<f32>(p2.x, p2.y), depth);
-    // Fades out towards the edge of the covered area instead of ending there.
-    return mix(sum / 144.0, 1.0, smoothstep(0.8, 1.0, edge));
+// More light of the sun than what falls on the surface.
+fn sun_through(in: VertexOutput) -> f32 {
+    if SWAYS {
+        return shine_through(in);
+    }
+    return 0.0;
 }
 
 // How much of the ambient light arrives.
@@ -327,14 +295,15 @@ fn shade(in: VertexOutput, base: vec3<f32>) -> vec3<f32> {
     } else {
         ambient = hemisphere(normal.y) * openness(in, 1.0);
     }
-    let light = ambient + globals.light_color.rgb * diffuse;
+    let light = ambient + globals.light_color.rgb * (diffuse + sun_through(in));
     return finish(in, in.color * base * mix(light, vec3<f32>(1.0), in.glow));
 }
 
 fn finish(in: VertexOutput, color: vec3<f32>) -> vec3<f32> {
     // After the tone mapping, so that the colours of sky and fog appear as they
     // were chosen.
-    return with_fog(tone_map(color), distance(in.world, globals.camera_position.xyz));
+    let shown = show_cascade(color, in.world);
+    return with_fog(tone_map(shown), distance(in.world, globals.camera_position.xyz));
 }
 
 // What a detail map says about a place.
@@ -380,7 +349,7 @@ fn shade_detailed(in: VertexOutput, base: vec3<f32>, detail: Detail) -> vec3<f32
     }
 
     let albedo = in.color * base;
-    let matte = albedo * (1.0 - detail.metallic) * (ambient + globals.light_color.rgb * sun);
+    let matte = albedo * (1.0 - detail.metallic) * (ambient + globals.light_color.rgb * (sun + sun_through(in)));
 
     // Highlight of the sun: GGX with the approximations of Hammon and Schlick.
     // In the unit of the lights a white matte surface has the brightness of

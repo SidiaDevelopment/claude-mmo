@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use engine::{AmbientOcclusion, Effects, SurfaceDetail};
+use engine::{AmbientOcclusion, Effects, ShadowQuality, SurfaceDetail};
 
 pub const USAGE: &str = "options:
   --screenshot <path>  save a PNG after --frames frames, then exit
@@ -44,12 +44,23 @@ pub const USAGE: &str = "options:
   --look-at <m>        with --grass: height of the point the camera looks at
                        (default 1)
   --grass-shadows, --grass-occlusion   with --grass: more passes with grass
-  --sun <deg>,<deg>    with --surface or --grass: how high the sun is and from where it
+  --sun <deg>,<deg>    with --surface, --grass or --street: how high the sun is and from where it
                        shines, as --angle (default 40,80)
   --relief <m>,<level> with --surface: height of the ground and which part of
                        it stays in place (default 0.04,0.6)
   --spacing <m>        with --surface: between its vertices (default 0.05)
   --fade <m>,<m>       with --surface: where it gets flat (default 7,10)
+  --street           instead of the scene: trees and houses along a street 150 m
+                       long, with bushes, flowers and grass; uses --sun, --wind,
+                       --plants, --look-at and --time
+  --shadows <quality>  single (default), low, medium, high, or
+                       <cascades>,<texels>,<first m>,<distance m>
+  --show-cascades      colours the shadow maps
+  --no-reuse           draws all shadow maps in every frame
+  --sway <factor>      with --street: on how much plants move (default 1);
+                       0: they are drawn as meshes that cannot
+  --through <factor>   with --street: light through leaves (default 1)
+  --shift <x>,<z>      moves the camera and its target, in metres
   --stress             instead of the scene: 5000 static and 300 animated
                        instances; prints frame times and exits
   --scale <n>          with --stress: that many times the instances";
@@ -63,6 +74,12 @@ pub struct Options {
     pub focus: bool,
     pub vsync: bool,
     pub shadows: bool,
+    pub shadow_quality: ShadowQuality,
+    pub show_cascades: bool,
+    pub street: bool,
+    pub sway: f32,
+    pub through: f32,
+    pub shift: (f32, f32),
     pub effects: Effects,
     pub gpu_times: bool,
     pub assets: PathBuf,
@@ -105,6 +122,12 @@ impl Options {
             focus: true,
             vsync: true,
             shadows: true,
+            shadow_quality: ShadowQuality::SINGLE,
+            show_cascades: false,
+            street: false,
+            sway: 1.0,
+            through: 1.0,
+            shift: (0.0, 0.0),
             effects: Effects::ALL,
             gpu_times: false,
             assets: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"),
@@ -136,6 +159,7 @@ impl Options {
             stress: false,
             scale: 1,
         };
+        let mut reuse = true;
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
             let mut value = || args.next().ok_or(format!("{arg} needs a value"));
@@ -176,10 +200,18 @@ impl Options {
                 "--relief" => options.relief = pair(&arg, &value()?, ',')?,
                 "--spacing" => options.spacing = number::<f32>(&arg, &value()?)?.clamp(0.01, 4.0),
                 "--fade" => options.fade = pair(&arg, &value()?, ',')?,
+                "--street" => options.street = true,
+                "--shadows" => options.shadow_quality = shadow_quality(&value()?)?,
+                "--show-cascades" => options.show_cascades = true,
+                "--no-reuse" => reuse = false,
+                "--sway" => options.sway = number(&arg, &value()?)?,
+                "--through" => options.through = number(&arg, &value()?)?,
+                "--shift" => options.shift = pair(&arg, &value()?, ',')?,
                 "--stress" => options.stress = true,
                 _ => return Err(format!("unknown option {arg}")),
             }
         }
+        options.shadow_quality.reuse = reuse;
         Ok(options)
     }
 
@@ -187,6 +219,24 @@ impl Options {
     pub fn unattended(&self) -> bool {
         self.screenshot.is_some() || self.stress
     }
+}
+
+fn shadow_quality(value: &str) -> Result<ShadowQuality, String> {
+    let numbers: Vec<_> = value.split(',').collect();
+    Ok(match numbers[..] {
+        ["single"] => ShadowQuality::SINGLE,
+        ["low"] => ShadowQuality::LOW,
+        ["medium"] => ShadowQuality::MEDIUM,
+        ["high"] => ShadowQuality::HIGH,
+        [cascades, resolution, first, distance] => ShadowQuality {
+            cascades: number("--shadows", cascades)?,
+            resolution: number("--shadows", resolution)?,
+            first: number("--shadows", first)?,
+            distance: number("--shadows", distance)?,
+            reuse: true,
+        },
+        _ => return Err(format!("unknown shadow quality {value}")),
+    })
 }
 
 fn effects(list: &str) -> Result<Effects, String> {

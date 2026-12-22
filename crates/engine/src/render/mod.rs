@@ -54,7 +54,7 @@ pub use stats::{CpuTimes, GpuTimes, GpuTiming, PassStats, RenderStats};
 use crate::animation::AnimatedModelData;
 use crate::{
     Atmosphere, Camera, Color, Effects, EngineError, GrassLight, GrassPlant, GrassStyle, Light,
-    LightmapData, MeshData, ModelError,
+    LightmapData, MeshData, ModelError, ShadowQuality,
 };
 use capture::Capturer;
 use gpu::Gpu;
@@ -76,6 +76,9 @@ pub(crate) struct Scene {
     pub grass: GrassList,
     pub shadows: bool,
     pub shadow_radius: f32,
+    pub shadow_quality: ShadowQuality,
+    /// Colours the cascades.
+    pub show_cascades: bool,
 }
 
 /// The window and the graphics device behind it.

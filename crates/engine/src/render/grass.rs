@@ -358,7 +358,13 @@ impl GrassPass {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("grass"),
             source: wgpu::ShaderSource::Wgsl(
-                concat!(include_str!("common.wgsl"), include_str!("grass.wgsl")).into(),
+                concat!(
+                    include_str!("common.wgsl"),
+                    include_str!("shadow.wgsl"),
+                    include_str!("wind.wgsl"),
+                    include_str!("grass.wgsl")
+                )
+                .into(),
             ),
         });
         let only_shape = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -629,25 +635,36 @@ impl GrassPass {
     }
 }
 
-fn scene_settings(list: &GrassList, pushers: &[(Vec3, f32)], pixel: f32) -> SceneSettings {
-    let GrassList { wind, view, .. } = list;
+/// `wind` and `gusts` of [`SceneSettings`], also for meshes with
+/// [`Sway`](crate::Sway).
+pub(super) fn wind_settings(list: &GrassList) -> [[f32; 4]; 2] {
+    let wind = &list.wind;
     let time = wind.time.unwrap_or(list.clock) * f64::from(wind.speed);
     // Only angles go to the shader, so that the wind is as smooth after a week
     // as at the start.
     let angle = |per_second: f64| (time * per_second).rem_euclid(std::f64::consts::TAU) as f32;
     let direction = wind.direction.normalize_or(Vec2::X);
-    let mut all = [[0.0; 4]; GRASS_PUSHERS];
-    for (slot, (at, radius)) in all.iter_mut().zip(pushers) {
-        *slot = at.extend(radius.max(1e-3)).to_array();
-    }
-    SceneSettings {
-        wind: [
+    [
+        [
             direction.x,
             direction.y,
             wind.strength.clamp(0.0, 1.0),
             angle(1.3),
         ],
-        gusts: [angle(1.1), angle(0.23), angle(2.3), 0.0],
+        [angle(1.1), angle(0.23), angle(2.3), 0.0],
+    ]
+}
+
+fn scene_settings(list: &GrassList, pushers: &[(Vec3, f32)], pixel: f32) -> SceneSettings {
+    let view = &list.view;
+    let [wind, gusts] = wind_settings(list);
+    let mut all = [[0.0; 4]; GRASS_PUSHERS];
+    for (slot, (at, radius)) in all.iter_mut().zip(pushers) {
+        *slot = at.extend(radius.max(1e-3)).to_array();
+    }
+    SceneSettings {
+        wind,
+        gusts,
         view: [
             view.full.max(0.0),
             view.fade_start,
