@@ -34,7 +34,7 @@ services:
 
   # One-off: brings the schema up to date, then exits. Services wait for it.
   migrate:
-    build: { context: ., dockerfile: docker/Dockerfile, target: migrate }
+    build: { context: "${BUILD_CONTEXT:-.}", dockerfile: docker/Dockerfile, target: migrate }
     image: mmo/migrate:dev
     networks: [internal]
     restart: "no"
@@ -44,13 +44,15 @@ services:
 
   login:
     <<: *service
-    build: { context: ., dockerfile: docker/Dockerfile, target: login }
+    build: { context: "${BUILD_CONTEXT:-.}", dockerfile: docker/Dockerfile, target: login }
     image: mmo/login:dev
     environment:
       <<: *env
       TLS_CERT_PATH: /certs/server.pem
       TLS_KEY_PATH: /certs/server.key
       PUBLIC_GATEWAY_ADDR: ${PUBLIC_GATEWAY_ADDR:-localhost:4433}
+      LOGIN_RATE_PER_IP_PER_MINUTE: ${LOGIN_RATE_PER_IP_PER_MINUTE:-60}
+      LOGIN_RATE_PER_USERNAME_PER_MINUTE: ${LOGIN_RATE_PER_USERNAME_PER_MINUTE:-10}
     volumes:
       - ./certs:/certs:ro
     ports:
@@ -60,7 +62,7 @@ services:
 
   world:
     <<: *service
-    build: { context: ., dockerfile: docker/Dockerfile, target: world }
+    build: { context: "${BUILD_CONTEXT:-.}", dockerfile: docker/Dockerfile, target: world }
     image: mmo/world:dev
     environment: *env
     volumes:
@@ -71,7 +73,7 @@ services:
   # Each core is its own container; CORE_MAPS decides which maps it hosts.
   core-1:
     <<: *service
-    build: { context: ., dockerfile: docker/Dockerfile, target: core }
+    build: { context: "${BUILD_CONTEXT:-.}", dockerfile: docker/Dockerfile, target: core }
     image: mmo/core:dev
     environment:
       <<: *env
@@ -88,7 +90,7 @@ services:
 
   gateway:
     <<: *service
-    build: { context: ., dockerfile: docker/Dockerfile, target: gateway }
+    build: { context: "${BUILD_CONTEXT:-.}", dockerfile: docker/Dockerfile, target: gateway }
     image: mmo/gateway:dev
     environment:
       <<: *env

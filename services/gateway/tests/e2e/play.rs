@@ -1,0 +1,250 @@
+//! Entering the world, relaying, leaving.
+
+use std::time::Duration;
+
+use protocol::*;
+use sqlx::PgPool;
+
+use crate::fake_core::Event;
+use crate::support::*;
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn enter_play_and_leave(pool: PgPool) {
+    let (env, core) = Env::with_core(pool).await;
+    let (mut alice, character) = env.player("Alice").await;
+
+    // Out of the world, game messages and movement go nowhere.
+    alice.send(&ClientMsg::Game(GameRequest::StopAttack)).await;
+    alice.send_move(1);
+    alice.send(&ClientMsg::LeaveWorld).await;
+    assert_eq!(
+        alice.recv().await,
+        ServerMsg::WorldRequestFailed {
+            error: WorldError::NotInWorld
+        }
+    );
+
+    alice.enter(character).await;
+    assert_eq!(env.owner(character).await, (Some("core-1".into()), 1));
+    let events = core.events();
+    let [Event::Admit {
+        character: admitted,
+        epoch: 1,
+    }, Event::LinkHello { gateway }, Event::Attach {
+        character: attached,
+        epoch: 1,
+        session,
+    }] = &events[..]
+    else {
+        panic!("{events:?}")
+    };
+    assert_eq!(
+        (admitted, attached, gateway.as_str()),
+        (&character, &character, "g1")
+    );
+
+    assert_eq!(
+        alice.request_enter(character).await,
+        ServerMsg::WorldRequestFailed {
+            error: WorldError::AlreadyInWorld
+        }
+    );
+
+    core.clear_events();
+    alice.check_playing(1).await;
+    let requests = [
+        GameRequest::StartAttack {
+            target: EntityId(9),
+        },
+        GameRequest::UseSkill {
+            skill: "strike".into(),
+            target: EntityId(9),
+        },
+        GameRequest::Respawn,
+    ];
+    for request in &requests {
+        alice.send(&ClientMsg::Game(request.clone())).await;
+    }
+    let inputs = alice.send_move(41);
+    let (update, _) = alice.recv_move().await;
+    assert_eq!(
+        update.ack,
+        Some(MoveAck {
+            input_seq: 41,
+            position: Vec3::new(41.0, 0.0, 0.0)
+        })
+    );
+    assert_eq!(update.entities.len(), 3);
+    wait_until("the core has everything", async || core.events().len() == 5).await;
+    let events = core.events();
+    let games: Vec<_> = events
+        .iter()
+        .filter_map(|e| {
+            if let Event::Game(g) = e {
+                Some(g)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(games[1..], requests.iter().collect::<Vec<_>>());
+    assert!(events.contains(&Event::Move(inputs)));
+
+    core.clear_events();
+    alice.send(&ClientMsg::LeaveWorld).await;
+    assert_eq!(
+        alice.recv().await,
+        ServerMsg::LeftWorld {
+            reason: LeaveReason::Requested
+        }
+    );
+    env.wait_unowned(character).await;
+    assert_eq!(env.owner(character).await, (None, 2));
+    assert_eq!(
+        core.events(),
+        [Event::Detach {
+            character,
+            session: session.clone()
+        }]
+    );
+    alice.check_alive().await;
+    alice.enter(character).await;
+    assert_eq!(core.violations(), Vec::<String>::new());
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn large_move_update_is_split(pool: PgPool) {
+    let (env, core) = Env::with_core(pool).await;
+    let (alice, _) = env.player_in_world("Alice").await;
+    core.set_entities(400);
+    alice.send_move(7);
+    let mut ids = Vec::new();
+    let mut parts = 0;
+    while ids.len() < 400 {
+        let (update, size) = alice.recv_move().await;
+        assert!(size <= alice.conn.max_datagram_size().unwrap());
+        assert_eq!((update.tick, update.ack.unwrap().input_seq), (7, 7));
+        ids.extend(update.entities.iter().map(|e| e.id.0));
+        parts += 1;
+    }
+    assert_eq!(ids, (1000..1400).collect::<Vec<_>>());
+    assert!(parts >= 4, "{parts} datagrams");
+}
+
+/// Leftovers of the previous visit must never end or disturb the next one.
+#[sqlx::test(migrations = "../../migrations")]
+async fn leaving_and_entering_in_quick_succession(pool: PgPool) {
+    let (env, core) = Env::with_core(pool).await;
+    let (mut alice, character) = env.player("Alice").await;
+    for i in 0..25 {
+        // All at once: leave is requested before the enter is answered.
+        alice
+            .send(&ClientMsg::EnterWorld {
+                character_id: character,
+            })
+            .await;
+        alice.send(&ClientMsg::LeaveWorld).await;
+        assert!(
+            matches!(alice.recv().await, ServerMsg::EnteredWorld(_)),
+            "round {i}"
+        );
+        assert_eq!(
+            alice.recv().await,
+            ServerMsg::LeftWorld {
+                reason: LeaveReason::Requested
+            }
+        );
+        // Below the message rate limit.
+        tokio::time::sleep(Duration::from_millis(60)).await;
+    }
+    alice.enter(character).await;
+    alice.check_playing(1).await;
+    assert_eq!(core.violations(), Vec::<String>::new());
+    assert_eq!(env.owner(character).await.0.as_deref(), Some("core-1"));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn disconnecting_detaches_and_closes_the_session(pool: PgPool) {
+    let (env, core) = Env::with_core(pool).await;
+    let (alice, character) = env.player_in_world("Alice").await;
+    alice.conn.close(0u32.into(), b"");
+    env.wait_unowned(character).await;
+    assert!(core
+        .events()
+        .iter()
+        .any(|e| matches!(e, Event::Detach { character: c, .. } if *c == character)));
+
+    // The other ways to go: the client just drops everything.
+    let mut again = env.log_in("Alice").await;
+    again.enter(character).await;
+    drop(again);
+    env.wait_unowned(character).await;
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn several_cores_and_players(pool: PgPool) {
+    let (env, meadow) = Env::with_core(pool).await;
+    let mut cave = env.core("core-2", &["cave"], 0).await;
+    let (mut alice, hers) = env.player_in_world("Alice").await;
+    let (mut bob, his) = env.player("Bob").await;
+    sqlx::query("UPDATE characters SET map_key = 'cave' WHERE id = $1")
+        .bind(his)
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    bob.enter(his).await;
+    let (mut carol, _) = env.player_in_world("Carol").await;
+    assert!(meadow.is_loaded(hers) && cave.is_loaded(his));
+    let links = meadow
+        .events()
+        .iter()
+        .filter(|e| matches!(e, Event::LinkHello { .. }))
+        .count();
+    assert_eq!(links, 1, "all players of a core share one stream");
+
+    for i in 0..5 {
+        alice.check_playing(i).await;
+        bob.check_playing(100 + i).await;
+        carol.check_playing(200 + i).await;
+    }
+    cave.kill();
+    assert_eq!(
+        bob.recv().await,
+        ServerMsg::LeftWorld {
+            reason: LeaveReason::CoreUnavailable
+        }
+    );
+    alice.check_playing(50).await;
+    carol.check_playing(51).await;
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn shutdown_says_goodbye_and_detaches(pool: PgPool) {
+    let (mut env, core) = Env::with_core(pool).await;
+    let (mut alice, character) = env.player_in_world("Alice").await;
+    env.register("Bob").await;
+    let mut bob = env.log_in("Bob").await;
+    let (_endpoint, _silent) = quic_connect(env.gateway.addr).await;
+    assert!(svc_common::check_health(&format!("http://{}", env.gateway.grpc)).await);
+
+    let started = std::time::Instant::now();
+    env.gateway.request_stop();
+    alice
+        .expect_farewell(kicked(KickReason::ServerShutdown))
+        .await;
+    bob.expect_farewell(kicked(KickReason::ServerShutdown))
+        .await;
+    env.gateway.wait_stopped().await;
+    assert!(
+        started.elapsed() < Duration::from_secs(8),
+        "{:?}",
+        started.elapsed()
+    );
+    env.wait_unowned(character).await;
+    assert!(
+        core.events()
+            .iter()
+            .any(|e| matches!(e, Event::Detach { .. })),
+        "detached, not just cut off"
+    );
+}

@@ -129,7 +129,8 @@ transfer, release). It is the fencing token for everything a core writes.
    map, with nothing lost.
 6. Reply to the gateway with the core's address and the epoch. The gateway
    sends `Attach` on its `CoreLink` stream to that core; the core answers
-   with `ServerMsg::EnteredWorld`.
+   with `ServerMsg::EnteredWorld`. A refused or unanswered `Attach` reaches
+   the client as `WorldRequestFailed { Unavailable }`.
 
 **Leaving**: the gateway sends `Detach`; the core saves, unloads and calls
 `WorldRegistry.ReleaseCharacter(core, character, epoch)`. World clears the
@@ -327,6 +328,9 @@ All bodies are JSON. Errors are `{ "error": "<code>" }`.
 | `POST /v1/login` `{ "username", "password" }` | `200 { "ticket", "gateway_addr", "expires_in_secs" }` | `401 invalid_credentials`, `429 rate_limited` |
 | `GET /healthz` | `200` | |
 
+Any request can also fail with `400 invalid_request`, `413 body_too_large`
+or `503 unavailable` (database unreachable).
+
 `gateway_addr` is `PUBLIC_GATEWAY_ADDR` (for example `localhost:4433`).
 Rate limits: per client IP and per username. Unknown usernames take the same
 time as wrong passwords. Request bodies are limited to 4 KiB.
@@ -345,6 +349,7 @@ Environment variables (see `.env.example`). Services read them through
 | `TLS_CERT_PATH`, `TLS_KEY_PATH` | login, gateway | `certs/server.pem`, `certs/server.key` |
 | `LOGIN_HTTPS_ADDR`, `LOGIN_GRPC_ADDR` | login | `0.0.0.0:8443`, `0.0.0.0:50051` |
 | `PUBLIC_GATEWAY_ADDR` | login | `localhost:4433` |
+| `LOGIN_RATE_PER_IP_PER_MINUTE`, `LOGIN_RATE_PER_USERNAME_PER_MINUTE` | login | `60`, `10` |
 | `GATEWAY_ID`, `GATEWAY_QUIC_ADDR`, `GATEWAY_GRPC_ADDR` | gateway | `gateway-1`, `0.0.0.0:4433`, `0.0.0.0:50054` |
 | `LOGIN_GRPC_URL` | gateway | `http://127.0.0.1:50051` |
 | `WORLD_GRPC_URL` | gateway, core | `http://127.0.0.1:50052` |
@@ -355,7 +360,8 @@ Environment variables (see `.env.example`). Services read them through
 Every service registers the gRPC health service on its gRPC port and calls
 `svc_common::maybe_run_healthcheck(port)` first thing in `main`, so
 `<binary> healthcheck` works as the container health check. `core stats`
-prints `GetStats` of the local core as one JSON line (used by the load test
+prints `GetStats` of the local core as one JSON line (`core stats --reset`
+also clears the tick-time window) (used by the load test
 through `docker compose exec`).
 
 ## 11. Client

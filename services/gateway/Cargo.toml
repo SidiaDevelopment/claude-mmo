@@ -11,6 +11,24 @@ workspace = true
 svc-common.workspace = true
 rpc.workspace = true
 protocol.workspace = true
+tokio.workspace = true
+tonic.workspace = true
+quinn.workspace = true
+rustls.workspace = true
+uuid.workspace = true
+tracing.workspace = true
+anyhow.workspace = true
+bytes = "1"
+tokio-stream = "0.1"
+tokio-util = { version = "0.7", features = ["rt"] }
+
+[dev-dependencies]
+login-service = { path = "../login" }
+world-service = { path = "../world" }
+sqlx.workspace = true
+serde_json = "1"
+tokio-rustls = { version = "0.26", default-features = false }
+getrandom = "0.4"
 
 [[bin]]
 name = "gateway"

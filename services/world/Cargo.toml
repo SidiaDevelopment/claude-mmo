@@ -10,6 +10,18 @@ workspace = true
 [dependencies]
 svc-common.workspace = true
 rpc.workspace = true
+protocol.workspace = true
+gamedata.workspace = true
+tokio.workspace = true
+tonic.workspace = true
+sqlx.workspace = true
+uuid.workspace = true
+tracing.workspace = true
+anyhow.workspace = true
+tokio-stream = { version = "0.1", features = ["net"] }
+
+[dev-dependencies]
+postcard.workspace = true
 
 [[bin]]
 name = "world"

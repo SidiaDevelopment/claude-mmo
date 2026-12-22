@@ -685,11 +685,17 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 name = "client"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "clap",
  "collision",
  "engine",
  "gamedata",
  "netclient",
  "protocol",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+ "winsafe",
 ]
 
 [[package]]
@@ -3732,6 +3738,11 @@ dependencies = [
 [[package]]
 name = "rules"
 version = "0.1.0"
+dependencies = [
+ "proptest",
+ "thiserror 2.0.21",
+ "uuid",
+]
 
 [[package]]
 name = "rustc-hash"
@@ -5951,6 +5962,12 @@ checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
 ]
+
+[[package]]
+name = "winsafe"
+version = "0.0.29"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ef0ffc427f045c0cc9ebffd6f4f91153dcd2a1547b5c3c29ee3f541e16e95c6"
 
 [[package]]
 name = "wl-clipboard-rs"

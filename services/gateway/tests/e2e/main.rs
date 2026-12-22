@@ -1,0 +1,18 @@
+//! End-to-end tests: the real login, world and gateway services over real
+//! sockets and a real database, with a fake core and a minimal QUIC client.
+
+#[allow(dead_code)]
+#[path = "../../../world/tests/support/fake_core.rs"]
+mod fake_core;
+#[allow(dead_code)]
+#[path = "../../../login/tests/support/https.rs"]
+mod https;
+#[path = "../../../world/tests/support/isolated.rs"]
+mod isolated;
+
+mod characters;
+mod failures;
+mod hostile;
+mod play;
+mod sessions;
+mod support;

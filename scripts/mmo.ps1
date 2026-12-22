@@ -78,6 +78,7 @@ $TestEnvOverrides = @{
     LOGIN_PORT          = "18443"
     GATEWAY_PORT        = "14433"
     PUBLIC_GATEWAY_ADDR = "localhost:14433"
+    LOGIN_RATE_PER_IP_PER_MINUTE = "100000"
 }
 
 switch ($Command) {

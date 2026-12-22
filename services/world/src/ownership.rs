@@ -1,0 +1,156 @@
+//! Moving characters between cores (architecture section 4). Everything here
+//! runs while the caller holds the account's lock, so the only concurrent
+//! writers of the same rows are releases (which only ever clear an owner).
+
+use rpc::core::{AdmitCharacterRequest, EvictCharacterRequest};
+use rpc::world::EnterWorldReply;
+use tonic::{Code, Status};
+use uuid::Uuid;
+
+use crate::registry::Core;
+use crate::sessions_api::db_status;
+use crate::{db, Shared};
+
+enum Eviction {
+    /// The core has saved and unloaded the character (or did not have it).
+    Done,
+    /// The core is down. Its later writes fail the epoch check.
+    Unreachable,
+}
+
+impl Shared {
+    async fn call_core<T>(
+        &self,
+        call: impl std::future::Future<Output = Result<tonic::Response<T>, Status>>,
+    ) -> Result<T, Status> {
+        match tokio::time::timeout(self.core_call_timeout, call).await {
+            Ok(result) => result.map(tonic::Response::into_inner),
+            Err(_) => Err(Status::deadline_exceeded("the core did not answer in time")),
+        }
+    }
+
+    async fn evict(&self, core_id: &str, character: Uuid) -> Result<Eviction, Status> {
+        let Some(mut core) = self.registry.live_core(core_id) else {
+            return Ok(Eviction::Unreachable);
+        };
+        let request = EvictCharacterRequest {
+            character_id: character.to_string(),
+        };
+        match self.call_core(core.client.evict_character(request)).await {
+            Ok(_) => Ok(Eviction::Done),
+            Err(e)
+                if matches!(
+                    e.code(),
+                    Code::Unavailable | Code::DeadlineExceeded | Code::Unknown | Code::Cancelled
+                ) =>
+            {
+                tracing::warn!(core = core_id, %character, "core unreachable for eviction: {e}");
+                Ok(Eviction::Unreachable)
+            }
+            // The core is alive and still has the character, but could not
+            // save it. Taking it away now would lose progress.
+            Err(e) => {
+                tracing::error!(core = core_id, %character, "core failed to evict: {e}");
+                Err(Status::unavailable(
+                    "the character could not be saved by its core",
+                ))
+            }
+        }
+    }
+
+    /// Takes every character of the account out of the world.
+    pub async fn evict_account(&self, account: Uuid) -> Result<(), Status> {
+        for row in db::owned_characters(&self.pool, account)
+            .await
+            .map_err(db_status)?
+        {
+            let Some(core) = row.owner_core else { continue };
+            // If the core cannot do it now, the ownership stays as it is and
+            // the next EnterWorld tries again; the new login must not wait.
+            if let Ok(Eviction::Done) = self.evict(&core, row.id).await {
+                db::release(&self.pool, row.id, &core, row.owner_epoch)
+                    .await
+                    .map_err(db_status)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn enter_world(
+        &self,
+        account: Uuid,
+        character: Uuid,
+    ) -> Result<EnterWorldReply, Status> {
+        let no_such_character = || Status::not_found("no such character on this account");
+        // A release by the old core can slip in between reading the epoch and
+        // assigning. That is no conflict, so look again a few times.
+        for _ in 0..3 {
+            let mut row = db::ownership(&self.pool, account, character)
+                .await
+                .map_err(db_status)?
+                .ok_or_else(no_such_character)?;
+            let mut evicted = false;
+            if let Some(owner) = &row.owner_core {
+                evicted = matches!(self.evict(owner, character).await?, Eviction::Done);
+                // The core has just saved: map and epoch may have changed.
+                row = db::ownership(&self.pool, account, character)
+                    .await
+                    .map_err(db_status)?
+                    .ok_or_else(no_such_character)?;
+            }
+
+            let Some(core) = self.registry.host_of(&row.map_key) else {
+                if let (true, Some(owner)) = (evicted, &row.owner_core) {
+                    db::release(&self.pool, character, owner, row.owner_epoch)
+                        .await
+                        .map_err(db_status)?;
+                }
+                return Err(Status::unavailable("no live core hosts the map"));
+            };
+            let Some(epoch) = db::assign(&self.pool, character, &core.id, row.owner_epoch)
+                .await
+                .map_err(db_status)?
+            else {
+                continue;
+            };
+            return self.admit(core, account, character, epoch).await;
+        }
+        Err(Status::aborted(
+            "the ownership of the character changed concurrently",
+        ))
+    }
+
+    async fn admit(
+        &self,
+        mut core: Core,
+        account: Uuid,
+        character: Uuid,
+        epoch: i64,
+    ) -> Result<EnterWorldReply, Status> {
+        let request = AdmitCharacterRequest {
+            character_id: character.to_string(),
+            owner_epoch: epoch,
+            account_id: account.to_string(),
+        };
+        match self.call_core(core.client.admit_character(request)).await {
+            Ok(reply) => {
+                tracing::info!(%character, core = core.id, epoch, "character entered the world");
+                Ok(EnterWorldReply {
+                    core_id: core.id,
+                    core_grpc_addr: core.grpc_addr,
+                    owner_epoch: epoch,
+                    map_key: reply.map_key,
+                })
+            }
+            Err(e) => {
+                tracing::warn!(%character, core = core.id, epoch, "core did not admit the character: {e}");
+                // If this fails too, the character stays assigned to a core
+                // that does not have it; the next EnterWorld repairs that.
+                if let Err(e) = db::release(&self.pool, character, &core.id, epoch).await {
+                    tracing::error!(%character, "cannot release after a failed admit: {e}");
+                }
+                Err(Status::unavailable("the core did not admit the character"))
+            }
+        }
+    }
+}
