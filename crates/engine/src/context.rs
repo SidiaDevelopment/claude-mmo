@@ -17,7 +17,8 @@ use crate::{
     load_animated_gltf, load_gltf, AnimatedModel, AnimatedModelData, Appearance, Atmosphere, Bloom,
     Camera, Color, CpuTimes, DisplayInfo, Effects, Emitter, Grass, GrassLight, GrassPatch,
     GrassPlant, GrassStyle, GrassView, Input, Light, Lightmap, LightmapData, Mesh, MeshData,
-    ModelError, ParticleStyle, PostTimes, Projected, Ray, RenderStats, Sky, SoundError, Wind,
+    ModelError, ParticleStyle, PostTimes, Projected, Ray, RenderStats, ShadowQuality, Sky,
+    SoundError, Wind,
 };
 
 /// Default for [`Context::set_shadow_radius`].
@@ -75,6 +76,8 @@ impl Context {
                 grass: GrassList::default(),
                 shadows: true,
                 shadow_radius: SHADOW_RADIUS,
+                shadow_quality: ShadowQuality::default(),
+                show_cascades: false,
                 post: PostSettings::default(),
                 particles: ParticleSystem::default(),
             },
@@ -448,11 +451,29 @@ impl Context {
 
     /// How far shadows reach, in metres around a point somewhat ahead of the
     /// camera's target; 40 by default. They fade out towards the edge. A
-    /// larger area gets coarser shadow edges.
+    /// larger area gets coarser shadow edges. Only used with a single map:
+    /// [`ShadowQuality::distance`] takes its place with cascades.
     pub fn set_shadow_radius(&mut self, metres: f32) {
         if metres.is_finite() && metres > 0.0 {
             self.scene.shadow_radius = metres;
         }
+    }
+
+    /// Sharpness and range of the shadows; [`ShadowQuality::SINGLE`] at the
+    /// start. Stays in effect until changed. Changing the number of cascades or
+    /// their resolution allocates new shadow maps, so do not do it every frame.
+    pub fn set_shadow_quality(&mut self, quality: ShadowQuality) {
+        self.scene.shadow_quality = quality.checked();
+    }
+
+    pub fn shadow_quality(&self) -> ShadowQuality {
+        self.scene.shadow_quality
+    }
+
+    /// For development: colours everything by the shadow map it uses, from the
+    /// closest one: red, green, blue, yellow. What has no shadows stays as it is.
+    pub fn set_show_cascades(&mut self, show: bool) {
+        self.scene.show_cascades = show;
     }
 
     /// What the previous frame drew, for performance displays.

@@ -134,6 +134,9 @@
 //! come from [`Context::create_emitter`] and [`Context::burst`]
 //! (`crates/engine/PARTICLES.md`), glow around bright things from
 //! [`Context::set_bloom`] (`crates/engine/POST.md`).
+//! Sharper shadows that reach further ([`Context::set_shadow_quality`]) and trees
+//! that move in the wind ([`Mesh::swaying`]) are described in
+//! `crates/engine/SHADOWS.md`.
 //!
 //! # Conventions
 //!
@@ -170,7 +173,9 @@ mod particles;
 mod post;
 mod render;
 mod scattering;
+mod shadow_quality;
 mod sky;
+mod sway;
 mod time;
 mod ui_focus;
 
@@ -207,5 +212,7 @@ pub use render::{
     AnimatedModel, CpuTimes, DisplayInfo, GpuTimes, GpuTiming, GraphicsInterface, Grass,
     GrassPatch, Lightmap, Mesh, PassStats, PostTimes, RenderStats,
 };
+pub use shadow_quality::ShadowQuality;
 pub use sky::{Clouds, Sky, SkyFog};
+pub use sway::{Sway, SwayParts};
 pub use time::FixedTimestep;

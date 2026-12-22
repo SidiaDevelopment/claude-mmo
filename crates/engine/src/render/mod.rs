@@ -63,7 +63,7 @@ use crate::particles::ParticleSystem;
 use crate::post::PostSettings;
 use crate::{
     Atmosphere, Camera, Color, Effects, EngineError, GrassLight, GrassPlant, GrassStyle, Light,
-    LightmapData, MeshData, ModelError, Sky,
+    LightmapData, MeshData, ModelError, ShadowQuality, Sky,
 };
 use capture::Capturer;
 use gpu::Gpu;
@@ -88,6 +88,9 @@ pub(crate) struct Scene {
     pub grass: GrassList,
     pub shadows: bool,
     pub shadow_radius: f32,
+    pub shadow_quality: ShadowQuality,
+    /// Colours the cascades.
+    pub show_cascades: bool,
     pub post: PostSettings,
     pub particles: ParticleSystem,
 }

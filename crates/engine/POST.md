@@ -64,7 +64,8 @@ RTX 3090, other programs running, short samples, so only roughly:
 - With a calculated sky, fog is `with_sky_fog(light, world)` instead: `if
   has_sky()`. Ambient light is `ambient_from(normal)` in both cases.
 - The film curve is in `tone.wgsl`, which is compiled in front of `common.wgsl`;
-  `sky.wgsl` comes after that and needs its bind group as group 3. A pipeline
+  `sky.wgsl` comes after that and needs its bind group as group 3; then
+  `shadow.wgsl` and `wind.wgsl` where they are needed (`SHADOWS.md`). A pipeline
   that does not use a group before it needs `SkyPass::nothing` there.
 - The picture of the scene is only averaged in the final pass (`post.wgsl`). A
   pass in between can read `Targets::color_msaa`, or blend into it.

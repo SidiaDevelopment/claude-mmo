@@ -3,10 +3,10 @@ use glam::{Mat4, Vec3};
 
 use super::batch::{Call, Frustum, Instance};
 use super::gpu_timer::{GpuTimer, Pass};
-use super::grass::GrassPass;
+use super::grass::{wind_settings, GrassPass};
 use super::occlusion::Occlusion;
 use super::particle_pass::ParticlePass;
-use super::shadow::{ShadowMap, ShadowView};
+use super::shadow::{Cascade, Cascades, ShadowMap, ShadowSettings};
 use super::sky::SkyPass;
 use super::stats::{distinct, PassStats, RenderStats};
 use super::targets::{Targets, DEPTH_FORMAT, SAMPLES, SCENE_FORMAT};
@@ -14,7 +14,8 @@ use super::texture::{Surface, Textures};
 use super::{Lightmap, Scene};
 use crate::animation::SkinVertex;
 use crate::mesh_data::Vertex;
-use crate::{AmbientOcclusion, LightmapData, SurfaceDetail};
+use crate::shadow_quality::MOST_CASCADES;
+use crate::{AmbientOcclusion, LightmapData, ShadowQuality, SurfaceDetail};
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -47,6 +48,7 @@ struct Globals {
     /// Texel size in metres, texels per side, 1 / depth range in metres,
     /// 1 if there are shadows.
     shadow: [f32; 4],
+    cascades: ShadowSettings,
 }
 
 const VERTEX_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
@@ -95,7 +97,11 @@ pub(super) struct MeshPass {
     globals: wgpu::Buffer,
     globals_layout: wgpu::BindGroupLayout,
     globals_bind_group: wgpu::BindGroup,
+    /// The same as `globals` with the light of the second cascade and those
+    /// after it, for drawing into them.
+    cascade_globals: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
     shadow_map: ShadowMap,
+    cascades: Cascades,
     shadow_sampler: wgpu::Sampler,
     occlusion: Occlusion,
     /// Used while the scene has none.
@@ -113,8 +119,17 @@ pub(super) struct MeshPass {
     staging: Vec<Instance>,
 }
 
-/// One for each kind of (skinned, surface) that the pass draws differently.
-struct Pipelines(Vec<(bool, Surface, wgpu::RenderPipeline)>);
+/// One for each kind of (motion, surface) that the pass draws differently.
+struct Pipelines(Vec<(Motion, Surface, wgpu::RenderPipeline)>);
+
+/// What moves the vertices of a mesh.
+#[derive(Clone, Copy, PartialEq)]
+enum Motion {
+    Fixed,
+    Skinned,
+    /// See [`Sway`](crate::Sway).
+    Swaying,
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Purpose {
@@ -128,12 +143,15 @@ enum Purpose {
 
 impl MeshPass {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, textures: &Textures) -> Self {
-        let globals = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("globals"),
-            size: size_of::<Globals>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let uniforms = |label, size: usize| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: size as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let globals = uniforms("globals", size_of::<Globals>());
         let buffer_entry = |binding, visibility, ty| wgpu::BindGroupLayoutEntry {
             binding,
             visibility,
@@ -169,7 +187,7 @@ impl MeshPass {
                     visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Depth,
-                        view_dimension: wgpu::TextureViewDimension::D2,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
                         multisampled: false,
                     },
                     count: None,
@@ -208,7 +226,14 @@ impl MeshPass {
                 },
             ],
         });
-        let shadow_map = ShadowMap::new(device);
+        let shadow_map = ShadowMap::new(device, &ShadowQuality::default());
+        let cascade_globals = (1..MOST_CASCADES)
+            .map(|_| {
+                let globals = uniforms("cascade globals", size_of::<Globals>());
+                let group = globals_bind_group(device, &globals_layout, &globals, &palette);
+                (globals, group)
+            })
+            .collect();
         // Compares first and blends the results: smooth shadow edges.
         let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("shadow map"),
@@ -240,7 +265,10 @@ impl MeshPass {
                     include_str!("tone.wgsl"),
                     include_str!("common.wgsl"),
                     include_str!("sky.wgsl"),
-                    include_str!("mesh.wgsl")
+                    include_str!("shadow.wgsl"),
+                    include_str!("wind.wgsl"),
+                    include_str!("mesh.wgsl"),
+                    include_str!("sway.wgsl")
                 )
                 .into(),
             ),
@@ -279,7 +307,9 @@ impl MeshPass {
             globals_bind_group: globals_bind_group(device, &globals_layout, &globals, &palette),
             globals,
             globals_layout,
+            cascade_globals,
             shadow_map,
+            cascades: Cascades::default(),
             shadow_sampler,
             occlusion,
             bound_lightmap: no_lightmap.id(),
@@ -295,7 +325,7 @@ impl MeshPass {
 
     /// Without the meshes.
     pub fn buffer_bytes(&self) -> u64 {
-        self.globals.size()
+        self.globals.size() * (1 + self.cascade_globals.len() as u64)
             + self.instances.size()
             + self.palette.size()
             + self.occlusion.buffer_bytes()
@@ -333,19 +363,53 @@ impl MeshPass {
         let light = &scene.light;
         let direction = light.direction.normalize_or(Vec3::NEG_Y);
         let view_projection = scene.camera.view_projection(targets.aspect());
+        let quality = &scene.shadow_quality;
+        let new_shadow_map = scene.shadows && !self.shadow_map.fits(device, quality);
+        if new_shadow_map {
+            self.shadow_map = ShadowMap::new(device, quality);
+        }
+        if new_shadow_map || !scene.shadows {
+            self.cascades.forget();
+        }
         let resolution = self.shadow_map.resolution;
-        let shadow = scene
-            .shadows
-            .then(|| ShadowView::fit(&scene.camera, direction, scene.shadow_radius, resolution));
+        // The device may not be able to do what was asked for.
+        let quality = &ShadowQuality {
+            resolution,
+            ..*quality
+        };
+        let cascades: &[Cascade] = if scene.shadows {
+            self.cascades.update(
+                &scene.camera,
+                targets.aspect(),
+                direction,
+                scene.shadow_radius,
+                quality,
+            )
+        } else {
+            &[]
+        };
+        let settings = ShadowSettings::new(cascades, resolution, scene.show_cascades);
+        let shadow = cascades.first().map(|cascade| cascade.view);
 
         self.staging.clear();
         let camera_frustum = Frustum::new(view_projection);
         let calls = scene.draws.visible(&camera_frustum, &mut self.staging);
         let seen = self.staging.len();
-        let shadow_calls = shadow.map_or_else(Vec::new, |s| {
-            let light_frustum = Frustum::new(s.view_projection);
-            scene.draws.visible(&light_frustum, &mut self.staging)
-        });
+        // One list for each cascade; `None` if it is not drawn in this frame.
+        let shadow_calls: Vec<Option<Vec<Call>>> = cascades
+            .iter()
+            .enumerate()
+            .map(|(i, cascade)| {
+                let light = Frustum::new(cascade.view.view_projection);
+                let wants = |center, radius| {
+                    (i == 0 || !cascade.too_small(radius))
+                        && cascade.wants(&camera_frustum, &light, center, radius)
+                };
+                cascade
+                    .draw
+                    .then(|| scene.draws.chosen(wants, &mut self.staging))
+            })
+            .collect();
 
         let Scene {
             camera,
@@ -362,7 +426,10 @@ impl MeshPass {
             // colour.
             (light.ambient, light.ambient.scaled(0.5))
         };
-        let light_frustum = shadow.map(|s| Frustum::new(s.view_projection));
+        // The first two cascades reach about as far as the grass.
+        let light_frustum = cascades[..cascades.len().min(2)]
+            .last()
+            .map(|c| Frustum::new(c.view.view_projection));
         let grass = self.grass.prepare(
             device,
             queue,
@@ -416,8 +483,18 @@ impl MeshPass {
             shadow: shadow.map_or([0.0; 4], |s| {
                 [s.texel, resolution as f32, 1.0 / s.depth, 1.0]
             }),
+            cascades: settings,
         };
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
+        for (cascade, (buffer, _)) in cascades.iter().skip(1).zip(&self.cascade_globals) {
+            if cascade.draw {
+                let globals = Globals {
+                    light_view_projection: cascade.view.view_projection,
+                    ..globals
+                };
+                queue.write_buffer(buffer, 0, bytemuck::bytes_of(&globals));
+            }
+        }
 
         let bytes: &[u8] = bytemuck::cast_slice(&self.staging);
         if bytes.len() as u64 > self.instances.size() {
@@ -431,13 +508,23 @@ impl MeshPass {
             self.palette = palette_buffer(device, palette.len().next_power_of_two());
             self.globals_bind_group =
                 globals_bind_group(device, &self.globals_layout, &self.globals, &self.palette);
+            for (globals, group) in &mut self.cascade_globals {
+                *group = globals_bind_group(device, &self.globals_layout, globals, &self.palette);
+            }
         }
         queue.write_buffer(&self.palette, 0, bytes);
+        if !scene.draws.sways().is_empty() {
+            let wind = wind_settings(&scene.grass);
+            for place in scene.draws.sways() {
+                let offset = u64::from(*place) * size_of::<Mat4>() as u64;
+                queue.write_buffer(&self.palette, offset, bytemuck::bytes_of(&wind));
+            }
+        }
 
         let quality = effects.ambient_occlusion;
         let new_occlusion = self.occlusion.prepare(device, targets.size(), quality);
         let used_lightmap = lightmap.as_ref().unwrap_or(&self.no_lightmap);
-        if new_occlusion || used_lightmap.id() != self.bound_lightmap {
+        if new_occlusion || new_shadow_map || used_lightmap.id() != self.bound_lightmap {
             self.bound_lightmap = used_lightmap.id();
             self.arriving_bind_group = arriving_bind_group(
                 device,
@@ -460,19 +547,41 @@ impl MeshPass {
             scene.grass.clock,
         );
 
-        if shadow.is_some() {
+        // All cascades of the frame are measured as one.
+        let drawn = shadow_calls.iter().flatten().count();
+        let mut times = [None, None];
+        if drawn == 1 {
+            times[0] = timer.writes(Pass::Shadows);
+        } else if drawn > 1 {
+            times = timer.span(Pass::Shadows).into();
+        }
+        let last = shadow_calls.iter().rposition(Option::is_some);
+        for (i, calls) in shadow_calls.iter().enumerate() {
+            let Some(calls) = calls else {
+                continue;
+            };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadows"),
                 depth_stencil_attachment: Some(depth_attachment(
-                    &self.shadow_map.view,
+                    &self.shadow_map.layers[i],
                     wgpu::StoreOp::Store,
                 )),
-                timestamp_writes: timer.writes(Pass::Shadows),
+                timestamp_writes: if drawn > 1 && last == Some(i) {
+                    times[1].take()
+                } else {
+                    times[0].take()
+                },
                 ..Default::default()
             });
-            pass.set_bind_group(0, &self.globals_bind_group, &[]);
-            self.draw(&mut pass, &self.shadows, &shadow_calls, true);
-            self.grass.draw_shadows(&mut pass, &grass.shadows);
+            let globals = match i {
+                0 => &self.globals_bind_group,
+                _ => &self.cascade_globals[i - 1].1,
+            };
+            pass.set_bind_group(0, globals, &[]);
+            self.draw(&mut pass, &self.shadows, calls, true);
+            if i < 2 {
+                self.grass.draw_shadows(&mut pass, &grass.shadows);
+            }
         }
 
         if let Some(view) = self.occlusion.depth() {
@@ -538,11 +647,15 @@ impl MeshPass {
         self.particles
             .record(encoder, targets, &self.globals_bind_group, sky, timer);
 
+        let grass_shadows = (0..shadow_calls.len().min(2)).map(|_| grass.shadows.stats());
+        let shadow_calls: Vec<Call> = shadow_calls.into_iter().flatten().flatten().collect();
         RenderStats {
             scene: PassStats::of_calls(&calls, false),
             grass: grass.seen.stats(),
             particles: PassStats::of_particles(particles),
-            shadows: PassStats::of_calls(&shadow_calls, true) + grass.shadows.stats(),
+            shadows: grass_shadows.fold(PassStats::of_calls(&shadow_calls, true), |sum, more| {
+                sum + more
+            }),
             depth: if self.occlusion.depth().is_some() {
                 let grass = scene.grass.view.occlusion.then(|| grass.seen.stats());
                 PassStats::of_calls(&calls, true) + grass.unwrap_or_default()
@@ -580,11 +693,14 @@ impl MeshPass {
         shape_only: bool,
     ) {
         pass.set_vertex_buffer(1, self.instances.slice(..));
-        for (skinned, surface, pipeline) in &pipelines.0 {
+        for (motion, surface, pipeline) in &pipelines.0 {
+            let (skinned, sways) = (*motion == Motion::Skinned, *motion == Motion::Swaying);
             let mut chosen = false;
-            for call in calls.iter().filter(|c| c.mesh.is_skinned() == *skinned) {
+            for call in calls.iter().filter(|c| c.mesh.is_skinned() == skinned) {
                 let parts = call.mesh.parts(shape_only).iter();
-                let mut parts = parts.filter(|p| p.texture.surface == *surface).peekable();
+                let mut parts = parts
+                    .filter(|p| p.texture.surface == *surface && p.sways == sways)
+                    .peekable();
                 if parts.peek().is_none() {
                     continue;
                 }
@@ -623,19 +739,28 @@ impl Pipelines {
         let lit = purpose == Purpose::Lit;
         let color_targets = [Some(SCENE_FORMAT.into())];
         let color_targets = if lit { &color_targets[..] } else { &[] };
-        let pipeline = |skinned: bool, surface: Surface| {
+        let pipeline = |motion: Motion, surface: Surface| {
             let masked = surface.is_masked();
-            let vertex_entry = match (purpose, skinned) {
+            let vertex_entry = match (purpose, motion) {
                 (Purpose::Lit, _) if surface == Surface::Layered => "vs_layered",
                 (Purpose::Lit, _) if surface == Surface::Displaced => "vs_displaced",
                 (Purpose::Shadow, _) if surface == Surface::Displaced => "vs_displaced_shadow",
                 (Purpose::Depth, _) if surface == Surface::Displaced => "vs_displaced_depth",
-                (Purpose::Lit, false) => "vs_fixed",
-                (Purpose::Lit, true) => "vs_skinned",
-                (Purpose::Shadow, false) => "vs_fixed_shadow",
-                (Purpose::Shadow, true) => "vs_skinned_shadow",
-                (Purpose::Depth, false) => "vs_fixed_depth",
-                (Purpose::Depth, true) => "vs_skinned_depth",
+                (Purpose::Lit, Motion::Fixed) => "vs_fixed",
+                (Purpose::Lit, Motion::Skinned) => "vs_skinned",
+                (Purpose::Shadow, Motion::Fixed) => "vs_fixed_shadow",
+                (Purpose::Shadow, Motion::Skinned) => "vs_skinned_shadow",
+                (Purpose::Depth, Motion::Fixed) => "vs_fixed_depth",
+                (Purpose::Depth, Motion::Skinned) => "vs_skinned_depth",
+                (Purpose::Lit, Motion::Swaying) => "vs_sway",
+                (Purpose::Shadow, Motion::Swaying) => "vs_sway_shadow",
+                (Purpose::Depth, Motion::Swaying) => "vs_sway_depth",
+            };
+            let constants = [("SWAYS", 1.0)];
+            let constants = if lit && motion == Motion::Swaying {
+                &constants[..]
+            } else {
+                &[]
             };
             let fragment_entry = match (lit, surface) {
                 (true, Surface::Solid) => Some("fs_solid"),
@@ -646,7 +771,7 @@ impl Pipelines {
                 (false, _) => masked.then_some("fs_holes"),
             };
             let mut buffers = vec![Some(VERTEX_LAYOUT), Some(INSTANCE_LAYOUT)];
-            if skinned {
+            if motion == Motion::Skinned {
                 buffers.push(Some(SKIN_LAYOUT));
             }
             if surface.is_ground() {
@@ -682,13 +807,16 @@ impl Pipelines {
                 fragment: fragment_entry.map(|entry| wgpu::FragmentState {
                     module: shader,
                     entry_point: Some(entry),
-                    compilation_options: Default::default(),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants,
+                        ..Default::default()
+                    },
                     targets: color_targets,
                 }),
                 multiview_mask: None,
                 cache: None,
             });
-            (skinned, surface, pipeline)
+            (motion, surface, pipeline)
         };
         let mut pipelines = Vec::new();
         for surface in Surface::ALL {
@@ -696,9 +824,10 @@ impl Pipelines {
             if !lit && surface.has_plain_shape() && surface != Surface::Solid {
                 continue;
             }
-            pipelines.push(pipeline(false, surface));
+            pipelines.push(pipeline(Motion::Fixed, surface));
             if !surface.is_ground() {
-                pipelines.push(pipeline(true, surface));
+                pipelines.push(pipeline(Motion::Skinned, surface));
+                pipelines.push(pipeline(Motion::Swaying, surface));
             }
         }
         Self(pipelines)
@@ -846,7 +975,7 @@ mod tests {
     use crate::render::{DrawList, Mesh};
     use crate::{
         Atmosphere, Camera, Color, Detail, Displacement, Effects, HeightMap, Layer, Light,
-        Material, MeshData, TextureData,
+        Material, MeshData, Sway, SwayParts, TextureData,
     };
 
     /// The offsets come from the order in the layouts.
@@ -912,6 +1041,8 @@ mod tests {
             grass: Default::default(),
             shadows: true,
             shadow_radius: 40.0,
+            shadow_quality: ShadowQuality::SINGLE,
+            show_cascades: false,
             post: Default::default(),
             particles: Default::default(),
         };
@@ -958,8 +1089,66 @@ mod tests {
         let stats = record(&scene, false);
         assert_eq!((stats.scene, stats.shadows), (seen, PassStats::default()));
         assert_eq!(stats.meshes_drawn, 0, "not asked for");
+
+        scene.shadows = true;
+        scene.shadow_quality = ShadowQuality::MEDIUM;
+        // The cubes are in all four; one that the light does not reach in none.
+        let all = record(&scene, false).shadows;
+        assert_eq!(all, seen + seen + seen + seen);
+        let mut calls = [0; 4];
+        for calls in &mut calls {
+            *calls = record(&scene, false).shadows.draw_calls;
+        }
+        calls.sort_unstable();
+        assert_eq!(calls, [4, 6, 6, 6], "far cascades are not always drawn");
+        scene.shadow_quality.reuse = false;
+        assert_eq!(record(&scene, false).shadows, all);
+
         scene.calculated_sky = Some(Default::default());
         assert_eq!(record(&scene, false).scene, seen, "with a sky");
+    }
+
+    #[test]
+    fn a_swaying_mesh_shares_its_memory() {
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let uploader = Uploader::new(&device, &queue);
+        let picture = Arc::new(TextureData::new(1, 1, vec![200; 4]).unwrap());
+        let leaves = Material {
+            alpha_cutoff: Some(0.5),
+            ..Material::new(picture)
+        };
+        let mut data = MeshData::cuboid(Vec3::ONE);
+        data.append(&MeshData::cuboid(Vec3::new(1.0, 2.0, 1.0)).textured(leaves));
+        let still = Mesh::upload(&uploader, &data, None).unwrap();
+        let before = (uploader.meshes.count(), uploader.meshes.bytes());
+        let sways = |mesh: &Mesh, shape| mesh.parts(shape).iter().map(|p| p.sways).collect();
+        let moving = still.swaying(Sway::default());
+        for shape in [false, true] {
+            let (a, b): (Vec<bool>, Vec<bool>) = (sways(&still, shape), sways(&moving, shape));
+            assert_eq!((a, b), (vec![false, false], vec![false, true]));
+        }
+        let whole = moving.swaying(Sway {
+            parts: SwayParts::All,
+            ..Sway::default()
+        });
+        assert_eq!(sways(&whole, true) as Vec<bool>, [true, true]);
+        assert!(still.sway().is_none() && still.sway_reach() == 0.0);
+        assert!(whole.sway().unwrap().is_finite() && whole.sway_reach() > 0.5);
+        assert_eq!(whole.bounds(), still.bounds());
+        assert_eq!((uploader.meshes.count(), uploader.meshes.bytes()), before);
+        drop((still, moving));
+        assert_eq!(uploader.meshes.count(), 1, "still used");
+
+        // One place in the palette for all instances of a mesh.
+        let mut draws = DrawList::default();
+        for x in [0.0, 1.0] {
+            let at = Mat4::from_translation(Vec3::X * x);
+            draws.add(&whole, [(at, Color::WHITE), (at, Color::WHITE)]);
+        }
+        assert_eq!((draws.palette().len(), draws.sways()), (1, &[0][..]));
+        drop(draws);
+        drop(whole);
+        assert_eq!((uploader.meshes.count(), uploader.meshes.bytes()), (0, 0));
     }
 
     #[test]

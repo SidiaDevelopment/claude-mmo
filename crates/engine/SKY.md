@@ -63,7 +63,7 @@ have the colours of one.
   ambient light where there are any. They were baked for one sun and one sky, so a
   map with other times of day needs other ones, or none.
 - **Reflections**: a cube of 64 x 64 pixels with five versions for roughness 0 to
-  1 (GGX, 64 samples each), multiplied with Karis' analytic fit of the split sum.
+  1 (GGX, 512 samples each), multiplied with Karis' analytic fit of the split sum.
   Everywhere, for materials that shine; see `TEXTURES.md`.
 - What hides the sky from a place hides it in reflections: the ambient light
   there (baked, times the screen-space occlusion), compared with what an open
@@ -107,5 +107,7 @@ before `Sky::night` is all that is left. There are no stars and no moon.
   main thread per frame.
 - Another sky, or a sun that jumps by more than two degrees: at once, 5 ms; with
   another haze 13 ms, and the first time 22 ms. Set the sky while loading.
-- Graphics card: below 0.05 ms at 2560 x 1440 (GPU of the development computer).
+- Whenever new light is shown, the graphics card fills the cube for reflections
+  again: 0.28 ms in that one frame (RTX 3090).
+- Graphics card otherwise: below 0.05 ms at 2560 x 1440 (GPU of the development computer).
   Memory: 0.5 MB, also without a sky.

@@ -1,6 +1,21 @@
 // What every shader of the scene needs. Put in front of the others when they are
 // compiled, after `tone.wgsl`.
 
+// For `shadow.wgsl`.
+struct Cascade {
+    view_projection: mat4x4<f32>,
+    // Size of a texel in metres, 1 / depth range in metres, distance from the
+    // camera at which it begins to change into the next one, 1 / (its end -
+    // that). The last two are not used with a single map.
+    size: vec4<f32>,
+}
+
+struct Cascades {
+    // How many there are (0: no shadows), texels per side, 1 to colour them.
+    numbers: vec4<f32>,
+    maps: array<Cascade, 4>,
+}
+
 struct Globals {
     view_projection: mat4x4<f32>,
     light_view_projection: mat4x4<f32>,
@@ -30,12 +45,12 @@ struct Globals {
     detail: vec4<f32>,
     // Texel size in metres, texels per side, 1 / depth range, 1 if enabled.
     shadow: vec4<f32>,
+    cascades: Cascades,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
 
-@group(2) @binding(0) var shadow_map: texture_depth_2d;
-@group(2) @binding(1) var shadow_sampler: sampler_comparison;
+// Bindings 0 and 1 are in `shadow.wgsl`.
 // How much ambient light arrives at each pixel.
 @group(2) @binding(2) var occlusion: texture_2d<f32>;
 @group(2) @binding(3) var lightmap: texture_2d<f32>;
@@ -56,10 +71,6 @@ fn cube_light(xy: vec4<u32>, z: vec2<u32>, normal: vec3<f32>) -> vec3<f32> {
     return unpack_color(facing_x) * part.x
         + unpack_color(facing_y) * part.y
         + unpack_color(facing_z) * part.z;
-}
-
-fn lit_at(uv: vec2<f32>, depth: f32) -> f32 {
-    return textureSampleCompareLevel(shadow_map, shadow_sampler, uv, depth);
 }
 
 // Light of the sky and of the ground, for a surface that faces this high.

@@ -10,7 +10,9 @@ struct CubeOutput {
     @location(1) @interpolate(flat) index: u32,
 }
 
-const SAMPLES: u32 = 64u;
+// With 256, rough metal has patches while the sun is low. All of them cost 0.28 ms
+// on an RTX 3090 (64: 0.08 ms), only when the sky has changed.
+const SAMPLES: u32 = 512u;
 
 override LAST_LEVEL: f32 = 4.0;
 

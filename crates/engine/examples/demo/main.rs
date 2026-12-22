@@ -13,6 +13,7 @@ mod options;
 mod outdoors;
 mod sheet;
 mod showcase;
+mod street;
 mod stress;
 mod surface;
 mod viewer;
@@ -43,6 +44,8 @@ struct Demo {
     /// The grass of the last frame, and the work of the renderer on the
     /// main thread in each.
     grass: engine::PassStats,
+    /// Draw calls, instances and triangles of all frames.
+    shadows: (f64, f64, f64),
     render_times: Vec<std::time::Duration>,
     /// The rest of a frame, without the UI: here mostly the particles.
     app_times: Vec<std::time::Duration>,
@@ -56,6 +59,8 @@ struct Demo {
 impl Demo {
     fn new(ctx: &mut Context, options: Options) -> Result<Self, Box<dyn Error + Send + Sync>> {
         ctx.set_shadows(options.shadows);
+        ctx.set_shadow_quality(options.shadow_quality);
+        ctx.set_show_cascades(options.show_cascades);
         ctx.set_effects(options.effects);
         ctx.set_detailed_stats(options.gpu_times);
         ctx.set_bloom(options.bloom);
@@ -68,6 +73,8 @@ impl Demo {
             Box::new(baked::Baked::new(ctx, &options)?)
         } else if options.grass {
             Box::new(grass::Field::new(ctx, &options)?)
+        } else if options.street {
+            Box::new(street::Street::new(ctx, &options)?)
         } else if options.outdoors {
             Box::new(outdoors::Outdoors::new(ctx, &options)?)
         } else if options.surface {
@@ -86,6 +93,7 @@ impl Demo {
             seconds: 0.0,
             screenshot: None,
             grass: Default::default(),
+            shadows: Default::default(),
             render_times: Vec::new(),
             app_times: Vec::new(),
             gpu_times: Vec::new(),
@@ -104,6 +112,10 @@ impl App for Demo {
         self.frames += 1;
         self.seconds = ctx.elapsed();
         self.grass = ctx.render_stats().grass;
+        let shadows = ctx.render_stats().shadows;
+        self.shadows.0 += shadows.draw_calls as f64;
+        self.shadows.1 += shadows.instances as f64;
+        self.shadows.2 += shadows.triangles as f64;
         self.render_times.push(ctx.cpu_times().render);
         self.app_times.push(ctx.cpu_times().app);
         if let GpuTiming::Measured(times) = ctx.render_stats().gpu {
@@ -208,6 +220,12 @@ fn main() -> ExitCode {
         }
     };
     println!("{} frames in {:.2} s", demo.frames, demo.seconds);
+    println!(
+        "shadows, average of a frame: {:.0} draw calls, {:.0} instances, {:.0} triangles",
+        demo.shadows.0 / demo.frames as f64,
+        demo.shadows.1 / demo.frames as f64,
+        demo.shadows.2 / demo.frames as f64,
+    );
     if demo.grass.instances > 0 {
         println!("grass: {:?}", demo.grass);
     }
