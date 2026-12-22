@@ -11,6 +11,7 @@ use crate::EngineError;
 pub(super) struct WindowSurface {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
+    supported: Vec<wgpu::PresentMode>,
     needs_configure: bool,
     minimized: bool,
     enabled: bool,
@@ -33,8 +34,8 @@ impl WindowSurface {
             .get_default_config(adapter, size.width.clamp(1, max), size.height.clamp(1, max))
             .ok_or(EngineError::UnsupportedSurface)?;
         // The frame already holds display-ready (gamma-encoded) values.
-        let formats = surface.get_capabilities(adapter).formats;
-        if let Some(format) = formats.iter().find(|f| {
+        let capabilities = surface.get_capabilities(adapter);
+        if let Some(format) = capabilities.formats.iter().find(|f| {
             matches!(
                 f,
                 wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
@@ -63,6 +64,7 @@ impl WindowSurface {
         Ok(Self {
             surface,
             config,
+            supported: capabilities.present_modes,
             needs_configure: true,
             minimized: size.width == 0 || size.height == 0,
             enabled: true,
@@ -87,6 +89,11 @@ impl WindowSurface {
             self.config.present_mode = mode;
             self.needs_configure = true;
         }
+    }
+
+    /// How frames really get to the window.
+    pub fn present_mode(&self) -> wgpu::PresentMode {
+        chosen_mode(self.config.present_mode, &self.supported)
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -180,6 +187,18 @@ fn present_mode(vsync: bool) -> wgpu::PresentMode {
     }
 }
 
+/// What wgpu makes of the automatic modes; it does not tell.
+fn chosen_mode(wanted: wgpu::PresentMode, supported: &[wgpu::PresentMode]) -> wgpu::PresentMode {
+    use wgpu::PresentMode::{AutoNoVsync, AutoVsync, Fifo, FifoRelaxed, Immediate, Mailbox};
+    let candidates: &[_] = match wanted {
+        AutoVsync => &[FifoRelaxed],
+        AutoNoVsync => &[Immediate, Mailbox],
+        other => return other,
+    };
+    let found = candidates.iter().find(|mode| supported.contains(mode));
+    found.copied().unwrap_or(Fifo)
+}
+
 fn present_pipeline(
     device: &wgpu::Device,
     bind_group_layout: &wgpu::BindGroupLayout,
@@ -212,4 +231,20 @@ fn present_pipeline(
         multiview_mask: None,
         cache: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wgpu::PresentMode::{Fifo, FifoRelaxed, Immediate, Mailbox};
+
+    #[test]
+    fn vsync_can_only_be_off_if_the_device_can_do_it() {
+        let chosen = |vsync, supported: &[_]| chosen_mode(present_mode(vsync), supported);
+        assert_eq!(chosen(true, &[Fifo, FifoRelaxed, Immediate]), FifoRelaxed);
+        assert_eq!(chosen(true, &[Mailbox, Fifo]), Fifo);
+        assert_eq!(chosen(false, &[Fifo, Mailbox, Immediate]), Immediate);
+        assert_eq!(chosen(false, &[Fifo, Mailbox]), Mailbox);
+        assert_eq!(chosen(false, &[Fifo]), Fifo);
+    }
 }

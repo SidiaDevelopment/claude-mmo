@@ -4,6 +4,7 @@ use std::sync::Arc;
 use glam::Vec3;
 use wgpu::util::DeviceExt;
 
+use super::stats::MeshMemory;
 use crate::animation::{AnimatedModelData, Animator, Rig, SkinVertex};
 use crate::{MeshData, ModelError};
 
@@ -23,7 +24,17 @@ struct GpuMesh {
     skin: Option<wgpu::Buffer>,
     indices: wgpu::Buffer,
     index_count: u32,
+    vertex_count: u64,
     bounds: (Vec3, Vec3),
+    /// Of all buffers.
+    bytes: u64,
+    memory: Arc<MeshMemory>,
+}
+
+impl Drop for GpuMesh {
+    fn drop(&mut self) {
+        self.memory.remove(self.bytes);
+    }
 }
 
 impl Mesh {
@@ -35,6 +46,7 @@ impl Mesh {
 
     pub(super) fn upload(
         device: &wgpu::Device,
+        memory: &Arc<MeshMemory>,
         data: &MeshData,
         skin: Option<&[SkinVertex]>,
     ) -> Result<Self, ModelError> {
@@ -57,18 +69,33 @@ impl Mesh {
             })
         };
         let vertex = wgpu::BufferUsages::VERTEX;
+        let skin = skin.map(|s| buffer("mesh skin", bytemuck::cast_slice(s), vertex));
+        let skin_bytes = skin.as_ref().map_or(0, wgpu::Buffer::size);
+        let bytes = (vertices.len() + indices.len()) as u64 + skin_bytes;
+        memory.add(bytes);
         Ok(Self(Arc::new(GpuMesh {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             vertices: buffer("mesh vertices", vertices, vertex),
-            skin: skin.map(|s| buffer("mesh skin", bytemuck::cast_slice(s), vertex)),
+            skin,
             indices: buffer("mesh indices", indices, wgpu::BufferUsages::INDEX),
             index_count: data.indices.len() as u32,
+            vertex_count: data.vertices.len() as u64,
+            bytes,
+            memory: memory.clone(),
             bounds: data.bounds().unwrap_or_default(),
         })))
     }
 
     pub(super) fn id(&self) -> u64 {
         self.0.id
+    }
+
+    pub(super) fn triangles(&self) -> u64 {
+        u64::from(self.0.index_count) / 3
+    }
+
+    pub(super) fn vertices(&self) -> u64 {
+        self.0.vertex_count
     }
 
     pub(super) fn is_skinned(&self) -> bool {
@@ -99,10 +126,11 @@ pub struct AnimatedModel {
 impl AnimatedModel {
     pub(super) fn upload(
         device: &wgpu::Device,
+        memory: &Arc<MeshMemory>,
         data: &AnimatedModelData,
     ) -> Result<Self, ModelError> {
         Ok(Self {
-            mesh: Mesh::upload(device, &data.mesh, Some(&data.skin))?,
+            mesh: Mesh::upload(device, memory, &data.mesh, Some(&data.skin))?,
             rig: data.rig.clone(),
         })
     }

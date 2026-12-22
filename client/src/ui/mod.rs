@@ -11,6 +11,7 @@ pub mod inventory;
 pub mod leaving;
 pub mod login;
 pub mod menu;
+pub mod performance;
 pub mod prompts;
 pub mod shop;
 pub mod social;

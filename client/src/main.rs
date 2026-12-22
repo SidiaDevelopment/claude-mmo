@@ -7,6 +7,7 @@ mod controls;
 mod fps;
 mod game;
 mod net;
+mod performance;
 mod preferences;
 mod script;
 mod showcase;

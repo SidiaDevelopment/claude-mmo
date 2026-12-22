@@ -46,6 +46,7 @@ pub struct Settings<'a> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Display {
     pub show_fps: bool,
+    pub performance: bool,
     pub vsync: bool,
     pub frame_limit: FrameLimit,
 }
@@ -54,6 +55,7 @@ impl Default for Display {
     fn default() -> Self {
         Self {
             show_fps: true,
+            performance: false,
             vsync: true,
             frame_limit: FrameLimit::default(),
         }
@@ -159,6 +161,7 @@ fn sound(ui: &mut Ui, sounds: &mut Sounds) {
 
 fn display(ui: &mut Ui, options: &mut Display) {
     ui.checkbox(&mut options.show_fps, "Show the frame rate (fps)");
+    ui.checkbox(&mut options.performance, "Performance window (F3)");
     ui.checkbox(&mut options.vsync, "Vertical sync");
     ui.label(RichText::new("Frame rate limit").color(theme::MUTED));
     ui.horizontal_wrapped(|ui| {

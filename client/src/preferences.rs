@@ -84,6 +84,7 @@ impl Preferences {
         };
         let display = Display {
             show_fps: reader.flag("display", "show_fps", default.display.show_fps),
+            performance: reader.flag("display", "performance_window", default.display.performance),
             vsync: reader.flag("display", "vsync", default.display.vsync),
             frame_limit: reader.frame_limit(),
         };
@@ -104,6 +105,11 @@ impl Preferences {
             ("sound", "music", number(self.music)),
             ("sound", "effects", number(self.effects)),
             ("display", "show_fps", self.display.show_fps.into()),
+            (
+                "display",
+                "performance_window",
+                self.display.performance.into(),
+            ),
             ("display", "vsync", self.display.vsync.into()),
             (
                 "display",
@@ -339,6 +345,7 @@ mod tests {
             effects: 0.0,
             display: Display {
                 show_fps: false,
+                performance: true,
                 vsync: false,
                 frame_limit: FrameLimit::Fps(144),
             },

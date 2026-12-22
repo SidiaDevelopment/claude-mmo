@@ -4,7 +4,7 @@ use engine::egui::{self, RichText};
 
 use super::{theme, Action, Dock};
 
-const KEYS: [(&str, &str); 14] = [
+const KEYS: [(&str, &str); 15] = [
     ("W A S D", "Move"),
     ("Right mouse drag", "Turn the camera"),
     ("Mouse wheel", "Zoom"),
@@ -18,6 +18,7 @@ const KEYS: [(&str, &str); 14] = [
     ("O", "Friends, party, guild"),
     ("Enter", "Chat"),
     ("M", "Sound on / off"),
+    ("F3", "Performance numbers"),
     ("Esc", "Close, deselect, menu"),
 ];
 

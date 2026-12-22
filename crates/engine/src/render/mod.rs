@@ -17,12 +17,15 @@
 mod batch;
 mod capture;
 mod gpu;
+mod gpu_timer;
 mod mesh;
 mod mesh_pass;
 mod shadow;
+mod stats;
 mod surface;
 mod targets;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use egui_wgpu::ScreenDescriptor;
@@ -31,12 +34,15 @@ use winit::window::Window;
 pub(crate) use batch::DrawList;
 pub(crate) use capture::ScreenshotDone;
 pub use mesh::{AnimatedModel, Mesh};
+pub use stats::{CpuTimes, GpuTimes, GpuTiming, PassStats, RenderStats};
 
 use crate::animation::AnimatedModelData;
 use crate::{Camera, Color, EngineError, Light, MeshData, ModelError};
 use capture::Capturer;
 use gpu::Gpu;
+use gpu_timer::{GpuTimer, Pass};
 use mesh_pass::MeshPass;
+use stats::MeshMemory;
 use surface::WindowSurface;
 use targets::Targets;
 
@@ -50,16 +56,24 @@ pub(crate) struct Scene {
     pub shadow_radius: f32,
 }
 
-/// What the previous frame drew; see
-/// [`Context::render_stats`](crate::Context::render_stats).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct RenderStats {
-    /// For the scene and its shadows, without the UI.
-    pub draw_calls: usize,
-    /// Mesh instances in view of the camera.
-    pub visible: usize,
-    /// Mesh instances drawn into the shadow map.
-    pub shadow_casters: usize,
+/// The window and the graphics device behind it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DisplayInfo {
+    /// Of the drawn frame, in pixels.
+    pub size: (u32, u32),
+    /// Whether the previous frame got to the window. Not while it is hidden,
+    /// minimized or covered.
+    pub presented: bool,
+    /// Whether frames wait for the monitor. Can differ from what was asked
+    /// for with [`Context::set_vsync`](crate::Context::set_vsync) if the
+    /// graphics device cannot do that.
+    pub vsync: bool,
+    /// The graphics interface's name for it, such as `Fifo` or `Immediate`.
+    pub present_mode: String,
+    /// Of the monitor the window is on, in Hz, if the system tells.
+    pub refresh_rate: Option<f32>,
+    pub adapter: String,
+    pub backend: String,
 }
 
 /// Tessellated egui output for one frame.
@@ -77,6 +91,12 @@ pub(crate) struct Renderer {
     egui: egui_wgpu::Renderer,
     capturer: Capturer,
     stats: RenderStats,
+    detailed: bool,
+    timer: GpuTimer,
+    mesh_memory: Arc<MeshMemory>,
+    /// Bytes of each texture of the UI.
+    ui_textures: HashMap<egui::TextureId, u64>,
+    presented: bool,
     gpu: Gpu,
 }
 
@@ -90,6 +110,7 @@ impl Renderer {
             targets::FRAME_FORMAT,
             egui_wgpu::RendererOptions::default(),
         );
+        let timer = GpuTimer::new(&gpu.device, &gpu.queue);
         Ok(Self {
             surface,
             targets,
@@ -97,6 +118,11 @@ impl Renderer {
             egui,
             capturer: Capturer::default(),
             stats: RenderStats::default(),
+            detailed: false,
+            timer,
+            mesh_memory: Arc::default(),
+            ui_textures: HashMap::new(),
+            presented: false,
             gpu,
         })
     }
@@ -128,28 +154,48 @@ impl Renderer {
     }
 
     pub fn create_mesh(&self, data: &MeshData) -> Result<Mesh, ModelError> {
-        Mesh::upload(&self.gpu.device, data, None)
+        Mesh::upload(&self.gpu.device, &self.mesh_memory, data, None)
     }
 
     pub fn create_animated_model(
         &self,
         data: &AnimatedModelData,
     ) -> Result<AnimatedModel, ModelError> {
-        AnimatedModel::upload(&self.gpu.device, data)
+        AnimatedModel::upload(&self.gpu.device, &self.mesh_memory, data)
     }
 
     pub fn stats(&self) -> RenderStats {
         self.stats
     }
 
-    /// Draws a frame and shows it if the window can be drawn to. Returns
-    /// whether it was shown (and therefore paced by vsync).
+    /// Also measures the time on the graphics device and what else takes more
+    /// than adding up.
+    pub fn set_detailed_stats(&mut self, detailed: bool) {
+        self.detailed = detailed;
+        self.timer.set_on(detailed);
+    }
+
+    pub fn display_info(&self, refresh_rate: Option<f32>) -> DisplayInfo {
+        use wgpu::PresentMode::{Immediate, Mailbox};
+        let mode = self.surface.present_mode();
+        DisplayInfo {
+            size: self.surface.size(),
+            presented: self.presented,
+            vsync: !matches!(mode, Immediate | Mailbox),
+            present_mode: format!("{mode:?}"),
+            refresh_rate,
+            adapter: self.gpu.adapter.clone(),
+            backend: format!("{:?}", self.gpu.backend),
+        }
+    }
+
+    /// Draws a frame; [`present`](Self::present) shows it.
     pub fn render(
         &mut self,
         scene: &Scene,
         mut ui: UiFrame,
         screenshots: Vec<std::path::PathBuf>,
-    ) -> Result<bool, EngineError> {
+    ) -> Result<(), EngineError> {
         if let Some(reason) = self.gpu.lost_reason() {
             ui.textures.clear();
             return Err(EngineError::DeviceLost(reason));
@@ -161,12 +207,27 @@ impl Renderer {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("frame"),
         });
-        self.stats = self
-            .mesh_pass
-            .record(device, queue, &mut encoder, &self.targets, scene);
+        self.timer.begin_frame();
+        let mut stats = self.mesh_pass.record(
+            device,
+            queue,
+            &mut encoder,
+            &self.targets,
+            scene,
+            &self.timer,
+            self.detailed,
+        );
+        stats.ui = PassStats::of_ui(&ui.primitives);
+        if self.detailed {
+            stats.textures_bound += stats::ui_textures(&ui.primitives);
+        }
 
         for (id, delta) in &ui.textures.set {
             for delta in delta {
+                if delta.pos.is_none() {
+                    let texels = delta.image.width() * delta.image.height();
+                    self.ui_textures.insert(*id, texels as u64 * 4);
+                }
                 self.egui.update_texture(device, queue, *id, delta);
             }
         }
@@ -190,26 +251,45 @@ impl Renderer {
                             store: wgpu::StoreOp::Store,
                         },
                     })],
+                    timestamp_writes: self.timer.writes(Pass::Ui),
                     ..Default::default()
                 })
                 .forget_lifetime();
             self.egui.render(&mut pass, &ui.primitives, &screen);
         }
+        self.timer.end_frame(&mut encoder, scene.shadows);
         let capture = (!screenshots.is_empty())
             .then(|| capture::copy_frame(device, &mut encoder, self.targets.frame(), screenshots));
 
         commands.push(encoder.finish());
         queue.submit(commands);
+        self.timer.submitted();
         if let Some(capture) = capture {
             self.capturer.begin(capture);
         }
         for id in &ui.textures.free {
             self.egui.free_texture(id);
+            self.ui_textures.remove(id);
         }
         // egui asserts in debug builds that the changes were not forgotten.
         ui.textures.clear();
 
-        self.surface.present(&self.gpu, &self.targets)
+        stats.meshes = self.mesh_memory.count();
+        stats.buffer_bytes = self.mesh_memory.bytes() + self.mesh_pass.buffer_bytes();
+        stats.textures = Targets::COUNT + 1 + self.ui_textures.len();
+        stats.texture_bytes = self.targets.bytes()
+            + self.mesh_pass.shadow_map_bytes()
+            + self.ui_textures.values().sum::<u64>();
+        stats.gpu = self.timer.timing();
+        self.stats = stats;
+        Ok(())
+    }
+
+    /// Shows the drawn frame if the window can be drawn to. Returns whether it
+    /// was shown (and therefore paced by vsync).
+    pub fn present(&mut self) -> Result<bool, EngineError> {
+        self.presented = self.surface.present(&self.gpu, &self.targets)?;
+        Ok(self.presented)
     }
 
     /// Screenshots finished since the last call. Never blocks.

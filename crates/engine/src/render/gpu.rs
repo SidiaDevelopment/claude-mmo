@@ -10,6 +10,9 @@ pub(super) struct Gpu {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub instance: wgpu::Instance,
+    /// Name of the graphics card, and how it is talked to.
+    pub adapter: String,
+    pub backend: wgpu::Backend,
     lost: Arc<Mutex<Option<String>>>,
 }
 
@@ -34,6 +37,8 @@ impl Gpu {
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
                 label: Some("engine"),
+                // Only for performance displays; does without.
+                required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
                 required_limits:
                     wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
                 ..Default::default()
@@ -53,6 +58,8 @@ impl Gpu {
             device,
             queue,
             instance,
+            adapter: info.name,
+            backend: info.backend,
             lost,
         };
         let surface = WindowSurface::new(&gpu, &adapter, surface, window, vsync)?;

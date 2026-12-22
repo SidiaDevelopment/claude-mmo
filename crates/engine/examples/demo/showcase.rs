@@ -346,7 +346,9 @@ impl Showcase {
                 let stats = ctx.render_stats();
                 ui.label(format!(
                     "{} draw calls, {} visible, {} casting shadows",
-                    stats.draw_calls, stats.visible, stats.shadow_casters
+                    stats.scene.draw_calls + stats.shadows.draw_calls,
+                    stats.scene.instances,
+                    stats.shadows.instances
                 ));
                 ui.separator();
                 ui.horizontal(|ui| {

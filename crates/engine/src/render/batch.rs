@@ -89,6 +89,11 @@ impl DrawList {
         self.batches[index].instances.extend(new);
     }
 
+    /// Instances, visible or not.
+    pub(super) fn len(&self) -> usize {
+        self.batches.iter().map(|b| b.instances.len()).sum()
+    }
+
     pub(super) fn palette(&self) -> &[Mat4] {
         &self.palette
     }

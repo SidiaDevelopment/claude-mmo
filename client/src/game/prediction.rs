@@ -45,6 +45,8 @@ pub struct Corrections {
     pub count: u32,
     /// Metres.
     pub largest: f32,
+    /// The latest of more than a centimetre, in metres.
+    pub last: f32,
 }
 
 impl Predictor {
@@ -140,7 +142,10 @@ impl Predictor {
         self.offset -= correction;
         let size = correction.length();
         self.corrections.acks += 1;
-        self.corrections.count += u32::from(size > 0.01);
+        if size > 0.01 {
+            self.corrections.count += 1;
+            self.corrections.last = size;
+        }
         self.corrections.largest = self.corrections.largest.max(size);
         if self.offset.length() > SNAP_DISTANCE {
             self.offset = Vec3::ZERO;
@@ -310,6 +315,7 @@ mod tests {
         let (tick, ack) = server.ack();
         me.acknowledge(&world, tick, &ack);
         assert!(me.corrections().count > 0 && me.corrections().largest > 0.01);
+        assert!(me.corrections().last > 0.01);
         assert!((me.position() - server.position).length() < 1e-5);
         assert!(
             (me.drawn_position(1.0) - drawn).length() < 1e-4,

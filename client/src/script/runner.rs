@@ -301,6 +301,10 @@ impl Runner {
                 game_mut(client)?.panels.show(*dock);
                 Ok(Progress::Done)
             }
+            Step::PerformanceWindow => {
+                client.display.performance = true;
+                Ok(Progress::Done)
+            }
             Step::SocialTab(tab) => {
                 game_mut(client)?.panels.social.tab = *tab;
                 Ok(Progress::Done)

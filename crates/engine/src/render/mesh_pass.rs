@@ -2,9 +2,11 @@ use bytemuck::{Pod, Zeroable};
 use glam::Mat4;
 
 use super::batch::{Call, Frustum, Instance};
+use super::gpu_timer::{GpuTimer, Pass};
 use super::shadow::{ShadowMap, ShadowView};
+use super::stats::{distinct, PassStats, RenderStats};
 use super::targets::{Targets, DEPTH_FORMAT, SAMPLES, SCENE_FORMAT};
-use super::{RenderStats, Scene};
+use super::Scene;
 use crate::animation::SkinVertex;
 use crate::mesh_data::Vertex;
 
@@ -158,6 +160,18 @@ impl MeshPass {
         }
     }
 
+    /// Without the meshes.
+    pub fn buffer_bytes(&self) -> u64 {
+        self.globals.size() + self.instances.size() + self.palette.size()
+    }
+
+    pub fn shadow_map_bytes(&self) -> u64 {
+        self.shadow_map.bytes
+    }
+
+    /// Returns what it knows of the statistics. `detailed`: also what takes
+    /// more than adding up.
+    #[allow(clippy::too_many_arguments)]
     pub fn record(
         &mut self,
         device: &wgpu::Device,
@@ -165,6 +179,8 @@ impl MeshPass {
         encoder: &mut wgpu::CommandEncoder,
         targets: &Targets,
         scene: &Scene,
+        timer: &GpuTimer,
+        detailed: bool,
     ) -> RenderStats {
         let light = &scene.light;
         let direction = light.direction.normalize_or(glam::Vec3::NEG_Y);
@@ -217,6 +233,7 @@ impl MeshPass {
                     &self.shadow_map.view,
                     wgpu::StoreOp::Store,
                 )),
+                timestamp_writes: timer.writes(Pass::Shadows),
                 ..Default::default()
             });
             pass.set_bind_group(0, &self.globals_bind_group, &[]);
@@ -244,6 +261,7 @@ impl MeshPass {
                 targets.depth(),
                 wgpu::StoreOp::Discard,
             )),
+            timestamp_writes: timer.writes(Pass::Scene),
             ..Default::default()
         });
         pass.set_bind_group(0, &self.globals_bind_group, &[]);
@@ -251,9 +269,17 @@ impl MeshPass {
         self.draw(&mut pass, &self.lit, &calls);
 
         RenderStats {
-            draw_calls: calls.len() + shadow_calls.len(),
-            visible: seen,
-            shadow_casters: self.staging.len() - seen,
+            scene: PassStats::of_calls(&calls),
+            shadows: PassStats::of_calls(&shadow_calls),
+            culled: scene.draws.len() - seen,
+            meshes_drawn: if detailed {
+                distinct(calls.iter().chain(&shadow_calls).map(|c| c.mesh.id()))
+            } else {
+                0
+            },
+            // The shadow map; it is there without shadows too.
+            textures_bound: usize::from(detailed),
+            ..Default::default()
         }
     }
 
@@ -390,4 +416,79 @@ fn palette_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use glam::Vec3;
+
+    use super::*;
+    use crate::render::stats::MeshMemory;
+    use crate::render::{DrawList, Mesh};
+    use crate::{Camera, Color, Light, MeshData};
+
+    /// On a pretend device.
+    #[test]
+    fn a_known_scene_is_counted() {
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let memory = Arc::new(MeshMemory::default());
+        let mesh = |data: &MeshData| Mesh::upload(&device, &memory, data, None).unwrap();
+        let cube = MeshData::cuboid(Vec3::ONE);
+        let cube_bytes = size_of_val(&cube.vertices[..]) + size_of_val(&cube.indices[..]);
+        let (cube, plane) = (mesh(&cube), mesh(&MeshData::plane(4.0)));
+        let unused = mesh(&MeshData::cuboid(Vec3::ONE));
+        assert_eq!((cube.triangles(), cube.vertices()), (12, 24));
+        assert_eq!((plane.triangles(), plane.vertices()), (2, 4));
+        assert_eq!(memory.count(), 3);
+        let all = memory.bytes();
+        drop(unused);
+        assert_eq!(memory.count(), 2);
+        assert_eq!(all - memory.bytes(), cube_bytes as u64);
+
+        let mut draws = DrawList::default();
+        draws.add(&plane, [(Mat4::IDENTITY, Color::WHITE)]);
+        // Three in front of the camera; one far behind it, where neither the
+        // camera nor the light looks.
+        for at in [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z * 500.0] {
+            draws.add(&cube, [(Mat4::from_translation(at), Color::WHITE)]);
+        }
+        let mut scene = Scene {
+            camera: Camera::look_at(Vec3::new(0.0, 3.0, 10.0), Vec3::ZERO),
+            light: Light::default(),
+            sky: Color::WHITE,
+            draws,
+            shadows: true,
+            shadow_radius: 40.0,
+        };
+        let targets = Targets::new(&device, (64, 64));
+        let timer = GpuTimer::new(&device, &queue);
+        let mut pass = MeshPass::new(&device);
+        let mut record = |scene: &Scene, detailed| {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            pass.record(
+                &device,
+                &queue,
+                &mut encoder,
+                &targets,
+                scene,
+                &timer,
+                detailed,
+            )
+        };
+        let seen = PassStats {
+            draw_calls: 2,
+            instances: 4,
+            triangles: 2 + 3 * 12,
+            vertices: 4 + 3 * 24,
+        };
+        let stats = record(&scene, true);
+        assert_eq!((stats.scene, stats.shadows), (seen, seen));
+        assert_eq!((stats.culled, stats.meshes_drawn), (1, 2));
+        scene.shadows = false;
+        let stats = record(&scene, false);
+        assert_eq!((stats.scene, stats.shadows), (seen, PassStats::default()));
+        assert_eq!(stats.meshes_drawn, 0, "not asked for");
+    }
 }

@@ -100,6 +100,7 @@ pub enum Step {
     PickUpAll,
     /// Opens one of the panels at the right, or closes it.
     Panel(Option<Dock>),
+    PerformanceWindow,
     SocialTab(Tab),
     Use(String),
     Shop(bool),
@@ -392,13 +393,14 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
             stop: args.optional_number("a distance")?.unwrap_or(2.5),
         },
         "enter_portal" => Step::EnterPortal,
-        "panel" => Step::Panel(match args.word("a panel")? {
-            "help" => Some(Dock::Help),
-            "inventory" => Some(Dock::Inventory),
-            "social" => Some(Dock::Social),
-            "none" => None,
+        "panel" => match args.word("a panel")? {
+            "help" => Step::Panel(Some(Dock::Help)),
+            "inventory" => Step::Panel(Some(Dock::Inventory)),
+            "social" => Step::Panel(Some(Dock::Social)),
+            "performance" => Step::PerformanceWindow,
+            "none" => Step::Panel(None),
             other => bail!("there is no panel {other:?}"),
-        }),
+        },
         "social" => Step::SocialTab(match args.word("friends, party or guild")? {
             "friends" => Tab::Friends,
             "party" => Tab::Party,
@@ -606,6 +608,7 @@ fn key(name: &str) -> Result<KeyCode> {
         "enter" => KeyCode::Enter,
         "tab" => KeyCode::Tab,
         "esc" => KeyCode::Escape,
+        "f3" => KeyCode::F3,
         other => bail!("unknown key {other:?}"),
     })
 }

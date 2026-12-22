@@ -33,7 +33,7 @@ pub struct Controls {
     pub scroll: f32,
 }
 
-const KEYS: [KeyCode; 24] = [
+const KEYS: [KeyCode; 25] = [
     KeyCode::KeyW,
     KeyCode::KeyA,
     KeyCode::KeyS,
@@ -57,13 +57,14 @@ const KEYS: [KeyCode; 24] = [
     KeyCode::Digit6,
     KeyCode::KeyO,
     KeyCode::KeyM,
+    KeyCode::F3,
     KeyCode::Enter,
 ];
 
 /// The character is leaving the world: Esc stops that.
 pub const WHILE_LEAVING: &[KeyCode] = &[KeyCode::Escape];
 /// The menu is open.
-pub const IN_MENU: &[KeyCode] = &[KeyCode::Escape, KeyCode::KeyM];
+pub const IN_MENU: &[KeyCode] = &[KeyCode::Escape, KeyCode::KeyM, KeyCode::F3];
 
 /// Where the left button went down in this frame. Not simply the mouse
 /// position: a fast mouse is somewhere else by the time the frame is built,

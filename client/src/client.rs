@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use engine::{egui, Context, KeyCode, Vec2, Vec3};
@@ -21,6 +22,7 @@ use crate::game::inventory::Potion;
 use crate::game::log::Tone;
 use crate::game::{Destination, World};
 use crate::net::{Mode, NetEvent, Network};
+use crate::performance::Performance;
 use crate::preferences::{Preferences, PreferencesFile};
 use crate::social::{Channel, Social};
 use crate::sound::Sounds;
@@ -29,6 +31,7 @@ use crate::ui::characters::{CharacterScreen, Waiting};
 use crate::ui::hud::{self, Status};
 use crate::ui::login::LoginScreen;
 use crate::ui::menu::{Display, Settings};
+use crate::ui::performance::{PerformanceWindow, Sources};
 use crate::ui::{self, theme, Action, Dock, Panels};
 use crate::view::actors::{Actors, Models};
 use crate::view::backdrop::Backdrop;
@@ -75,7 +78,11 @@ pub struct Client {
     /// Character of a saved login, to enter with when the list first arrives.
     enter_as: Option<String>,
     fps: FpsCounter,
-    display: Display,
+    pub display: Display,
+    performance: Performance,
+    performance_window: PerformanceWindow,
+    /// Spent on the user interface in the last frame.
+    ui_time: Duration,
     pub camera_options: CameraOptions,
     preferences: PreferencesFile,
     backdrop: Backdrop,
@@ -113,6 +120,9 @@ impl Client {
             enter_as: None,
             fps: FpsCounter::default(),
             display: chosen.display,
+            performance: Performance::default(),
+            performance_window: PerformanceWindow::default(),
+            ui_time: Duration::ZERO,
             camera_options: chosen.camera,
             preferences,
             assets,
@@ -174,6 +184,13 @@ impl Client {
         self.receive(ctx);
         let now = ctx.elapsed();
         self.fps.frame(now);
+        self.performance.frame(
+            ctx.frame_dt(),
+            ctx.cpu_times(),
+            self.ui_time,
+            &ctx.render_stats(),
+        );
+        let ui_began;
         let egui = ctx.egui();
         let mut actions = Vec::new();
         let mut cues = Vec::new();
@@ -181,10 +198,12 @@ impl Client {
         match &mut self.screen {
             Screen::Login => {
                 self.backdrop.show(ctx);
+                ui_began = Instant::now();
                 actions.extend(self.login.show(&egui, self.network.progress()));
             }
             Screen::Characters => {
                 self.backdrop.show(ctx);
+                ui_began = Instant::now();
                 actions.extend(self.characters.show(&egui, &self.data));
             }
             Screen::InGame(game) => {
@@ -218,6 +237,10 @@ impl Client {
                     &controls,
                     &mut actions,
                 );
+                ui_began = Instant::now();
+                if controls.pressed(KeyCode::F3) {
+                    self.display.performance = !self.display.performance;
+                }
                 let status = Status {
                     dock: game.panels.dock,
                     ping: self.network.ping(),
@@ -247,7 +270,12 @@ impl Client {
         self.typing = egui.text_edit_focused();
         if !matches!(self.screen, Screen::InGame(_)) {
             ctx.set_cursor_captured(false);
+            if ctx.input().key_pressed(KeyCode::F3) {
+                self.display.performance = !self.display.performance;
+            }
         }
+        self.show_performance(ctx, now);
+        self.ui_time = ui_began.elapsed();
         if clicked_something(&egui) {
             cues.push(Cue::here(Sound::Click));
         }
@@ -271,6 +299,30 @@ impl Client {
         if self.quitting {
             ctx.exit();
         }
+    }
+
+    fn show_performance(&mut self, ctx: &mut Context, now: f64) {
+        let renewed = self.performance.renew(now, || self.network.traffic());
+        let open = self.display.performance;
+        ctx.set_detailed_stats(open);
+        if !open {
+            self.performance_window.clear();
+            return;
+        }
+        if renewed || self.performance_window.is_empty() {
+            let sources = Sources {
+                stats: &ctx.render_stats(),
+                display: &ctx.display_info(),
+                corrections: self.in_game().map(|game| game.world.me.corrections()),
+            };
+            self.performance_window
+                .renew(&mut self.performance, &sources);
+        }
+        // The options page leaves the right edge free, whatever is behind it.
+        let right_is_free = self
+            .in_game()
+            .is_none_or(|game| game.panels.dock.is_none() || game.panels.only_options(&game.world));
+        self.performance_window.show(&ctx.egui(), right_is_free);
     }
 
     pub fn perform(&mut self, action: Action, now: f64) {
@@ -372,6 +424,7 @@ impl Client {
                 }
                 NetEvent::Session(Event::Msg(msg)) => self.on_message(ctx, msg),
                 NetEvent::Session(Event::Move(update)) => {
+                    self.performance.server_update();
                     if let Some(game) = self.in_game_mut() {
                         game.world.on_moves(&update, now);
                     }

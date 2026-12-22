@@ -3,6 +3,7 @@
 use glam::camera::rh;
 use glam::{Mat4, Vec3};
 
+use super::stats::texture_bytes;
 use super::targets::DEPTH_FORMAT;
 use crate::Camera;
 
@@ -64,6 +65,7 @@ impl ShadowView {
 pub(super) struct ShadowMap {
     pub view: wgpu::TextureView,
     pub resolution: u32,
+    pub bytes: u64,
 }
 
 impl ShadowMap {
@@ -86,6 +88,7 @@ impl ShadowMap {
         Self {
             view: texture.create_view(&Default::default()),
             resolution,
+            bytes: texture_bytes(&texture),
         }
     }
 }

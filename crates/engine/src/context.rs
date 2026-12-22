@@ -12,8 +12,8 @@ use crate::render::{DrawList, Renderer, Scene, ScreenshotDone};
 use crate::time::FixedTimestep;
 use crate::ui_focus::UiFocus;
 use crate::{
-    load_animated_gltf, load_gltf, AnimatedModel, AnimatedModelData, Camera, Color, Input, Mesh,
-    MeshData, ModelError, Projected, Ray, RenderStats, SoundError,
+    load_animated_gltf, load_gltf, AnimatedModel, AnimatedModelData, Camera, Color, CpuTimes,
+    DisplayInfo, Input, Mesh, MeshData, ModelError, Projected, Ray, RenderStats, SoundError,
 };
 
 /// Default for [`Context::set_shadow_radius`].
@@ -58,6 +58,7 @@ pub struct Context {
     pub(crate) timestep: FixedTimestep,
     pub(crate) frame_dt: f32,
     pub(crate) elapsed: f64,
+    pub(crate) cpu_times: CpuTimes,
     pub(crate) frame_interval: Duration,
     pub(crate) screenshots: Vec<PathBuf>,
     pub(crate) exit: bool,
@@ -94,6 +95,7 @@ impl Context {
             timestep,
             frame_dt: 0.0,
             elapsed: 0.0,
+            cpu_times: CpuTimes::default(),
             frame_interval: FRAME_INTERVAL,
             screenshots: Vec::new(),
             exit: false,
@@ -318,6 +320,27 @@ impl Context {
     /// What the previous frame drew, for performance displays.
     pub fn render_stats(&self) -> RenderStats {
         self.renderer.stats()
+    }
+
+    /// Counts more for [`render_stats`](Self::render_stats) and measures the
+    /// time on the graphics device. Costs a little, so leave it off, as it is
+    /// at first, while nobody looks at the numbers.
+    pub fn set_detailed_stats(&mut self, detailed: bool) {
+        self.renderer.set_detailed_stats(detailed);
+    }
+
+    /// Where the time of the previous frame went.
+    pub fn cpu_times(&self) -> CpuTimes {
+        self.cpu_times
+    }
+
+    /// The window and the graphics device. Asks the system, so not for every
+    /// frame.
+    pub fn display_info(&self) -> DisplayInfo {
+        let monitor = self.window.current_monitor();
+        let rate = monitor.and_then(|m| m.refresh_rate_millihertz());
+        self.renderer
+            .display_info(rate.map(|millihertz| millihertz as f32 / 1000.0))
     }
 
     pub fn set_sky_color(&mut self, color: Color) {

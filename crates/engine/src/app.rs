@@ -9,7 +9,7 @@ use winit::event::{DeviceEvent, DeviceId, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowId};
 
-use crate::render::{Renderer, UiFrame};
+use crate::render::{CpuTimes, Renderer, UiFrame};
 use crate::time::FixedTimestep;
 use crate::{Context, EngineError, ScreenshotError};
 
@@ -333,6 +333,7 @@ impl<A: App> Running<A> {
         self.app.frame(ctx);
         ctx.frame_input.clear_transient();
 
+        let app_done = Instant::now();
         let mut output = egui.end_pass();
         if ctx.cursor_captured() {
             output.platform_output.cursor_icon = egui::CursorIcon::None;
@@ -345,7 +346,16 @@ impl<A: App> Running<A> {
             pixels_per_point: output.pixels_per_point,
         };
         let screenshots = std::mem::take(&mut ctx.screenshots);
-        let presented = ctx.renderer.render(&ctx.scene, ui, screenshots)?;
+        let ui_done = Instant::now();
+        ctx.renderer.render(&ctx.scene, ui, screenshots)?;
+        let rendered = Instant::now();
+        let presented = ctx.renderer.present()?;
+        ctx.cpu_times = CpuTimes {
+            app: app_done - now,
+            ui: ui_done - app_done,
+            render: rendered - ui_done,
+            present: rendered.elapsed(),
+        };
 
         if !std::mem::replace(&mut self.shown, true) {
             window.set_visible(true);

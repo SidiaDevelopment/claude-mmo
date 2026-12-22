@@ -27,4 +27,6 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+# A pretend graphics device, to test the renderer without a real one.
+wgpu = { version = "30.0", features = ["noop"] }
 tracing-subscriber.workspace = true

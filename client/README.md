@@ -59,7 +59,7 @@ another file.
 ```json
 {
   "camera": { "field_of_view": 60.0, "look_at_height": 1.5 },
-  "display": { "frame_limit": 500, "show_fps": true, "vsync": true },
+  "display": { "frame_limit": 500, "performance_window": false, "show_fps": true, "vsync": true },
   "sound": { "effects": 0.7, "music": 0.7, "muted": false }
 }
 ```
@@ -89,6 +89,7 @@ itself stays as it is until an option is changed. Unknown keys are kept. With
 | Enter | write in the chat; Enter again sends, Esc leaves the line |
 | M | sound on / off |
 | H | show / hide the help |
+| F3 | show / hide the performance window |
 | Esc | stop leaving the world, else close what is open, then clear the target, then open the menu |
 | R | respawn when dead |
 
@@ -101,7 +102,7 @@ Everything but moving also has a button. Walk into a portal to change the map.
   Party and Guild.
 - **Menu** (the button at the top right, or Esc when nothing is open and nobody
   is selected): Continue, Options, Logout, Character select, Quit. The game
-  goes on behind it. Keys other than Esc and M, and the mouse outside the menu,
+  goes on behind it. Keys other than Esc, M and F3, and the mouse outside the menu,
   do nothing while it is open; an attack that is under way continues.
 - **Options** fills the window. So far it has the volumes of music (the sound
   of the place) and of sound effects, mute (also M), and whether the frame rate
@@ -114,6 +115,27 @@ Everything but moving also has a button. Walk into a portal to change the map.
   60 at first); the world behind the page shows the change. All of it is
   stored (see above). A new group of options is a new `Section` in
   `ui/menu.rs`, and is stored by `preferences.rs`.
+- **Performance window** (F3, or Options > Display; off at first, stored). The
+  mouse goes through it. The numbers change twice a second:
+  - *Frames* of the last 10 s: average; the time that 95 % and 99 % of the
+    frames did not exceed; 1 % and 0.1 % low, the average of the slowest 1 %
+    and 0.1 % of the frames (of at least one frame) as a rate. The graph has
+    the slowest frame of every 40 ms of the last 4 s.
+  - *Processor*: the main thread's work per frame. "To window" includes waiting
+    for the monitor with vertical sync. "Client" is the whole process.
+  - *Graphics card*: measured by the card itself, without copying the finished
+    picture to the window. "Not supported" if it cannot. Only measured while
+    the window is open.
+  - *Scene*: what was submitted, not what ended up visible. Models have
+    colours instead of textures; the textures are those a frame is drawn into,
+    the shadow map and the UI's fonts and icons. Memory is an estimate from
+    their sizes, without the window's own images and the UI's buffers.
+  - *Window*: "vsync" is what the graphics interface does, which can differ
+    from the option. A setting in the graphics driver is not seen.
+  - *Network*: ping is the connection's smoothed round trip, looked at twice a
+    second. "Updates" are the server's movement messages, "corrected" says how
+    often the server disagreed with the predicted position by over 1 cm on
+    this map. The showcase has no connection.
 - **Leaving**: Logout (to the login screen), Character select and Quit (closes
   the client) all start the server's countdown, `[logout] seconds` in
   `data/game.toml`. Cancel or Esc stops it. Until then everything else is
@@ -158,6 +180,7 @@ window and saves 41 pictures to `client/screenshots/showcase/`.
 | `game/` | game state without drawing: `World` (server events in, requests out), prediction, interpolation, targeting, inventory, skills, shop, trade, progress, effects, log |
 | `social/` | chat, friends, party, guild |
 | `view/` | camera, scenery, characters, animation choice, name plates, clicking |
+| `performance.rs`, `ui/performance.rs` | the numbers of the performance window, and the window |
 | `ui/` | one module per panel; panels produce `Action`s |
 | `showcase/` | the pretend server |
 | `script/` | scripted mode |
@@ -210,7 +233,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `walk_to_monster [KEY] [DISTANCE]` | that close to the nearest monster (1.8) |
 | `walk_to_player NAME [DISTANCE]` | that close to the player (2) |
 | `hold KEYS SECONDS` | keys such as `w` or `w,d` were held that long |
-| `press KEY` | pressed: `w a s d f e i o m h r 1`-`6` `tab esc enter` |
+| `press KEY` | pressed: `w a s d f e i o m h r 1`-`6` `tab esc enter f3` |
 | `camera YAW [PITCH [DISTANCE]]` | set; yaw 0 looks along +Z, 90 along +X |
 | `camera_behind` | the camera is behind the character |
 | `camera_options HEIGHT [FOV]` | at once; look-at height in metres and field of view in degrees (60), as in the options |
@@ -225,6 +248,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `pickup` | walked to the nearest own drop and got the item |
 | `pickup_all` | no own drops are left in view |
 | `inventory open`, `inventory close`, `help open`, `help close` | at once |
+| `panel performance` | at once; `press f3` opens and closes it |
 | `panel help\|inventory\|social\|none`, `social friends\|party\|guild` | the window or tab is open |
 | `equip TEMPLATE`, `unequip [weapon\|head\|chest\|ring]` | the server has done it |
 | `use TEMPLATE` | the server has done it |

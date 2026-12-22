@@ -170,5 +170,7 @@ pub use error::{EngineError, ModelError, ScreenshotError, SoundError};
 pub use gltf_load::{load_animated_gltf, load_gltf};
 pub use input::Input;
 pub use mesh_data::{MeshData, Vertex};
-pub use render::{AnimatedModel, Mesh, RenderStats};
+pub use render::{
+    AnimatedModel, CpuTimes, DisplayInfo, GpuTimes, GpuTiming, Mesh, PassStats, RenderStats,
+};
 pub use time::FixedTimestep;

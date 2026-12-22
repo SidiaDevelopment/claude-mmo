@@ -1,3 +1,5 @@
+use super::stats::texture_bytes;
+
 /// The finished frame, holding gamma-encoded values: what egui expects to
 /// blend with, and what a PNG file stores.
 pub(super) const FRAME_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -15,9 +17,13 @@ pub(super) struct Targets {
     frame_srgb_view: wgpu::TextureView,
     color_msaa: wgpu::TextureView,
     depth: wgpu::TextureView,
+    bytes: u64,
 }
 
 impl Targets {
+    /// Textures in here.
+    pub const COUNT: usize = 3;
+
     pub fn new(device: &wgpu::Device, size: (u32, u32)) -> Self {
         let texture = |label, format, sample_count, usage, view_formats: &[wgpu::TextureFormat]| {
             device.create_texture(&wgpu::TextureDescriptor {
@@ -47,15 +53,17 @@ impl Targets {
             format: Some(SCENE_FORMAT),
             ..Default::default()
         });
+        let color_msaa = texture("scene color", SCENE_FORMAT, SAMPLES, attachment, &[]);
+        let depth = texture("scene depth", DEPTH_FORMAT, SAMPLES, attachment, &[]);
+        let bytes = texture_bytes(&frame) + texture_bytes(&color_msaa) + texture_bytes(&depth);
         Self {
             size,
             frame_view: frame.create_view(&Default::default()),
             frame_srgb_view,
             frame,
-            color_msaa: texture("scene color", SCENE_FORMAT, SAMPLES, attachment, &[])
-                .create_view(&Default::default()),
-            depth: texture("scene depth", DEPTH_FORMAT, SAMPLES, attachment, &[])
-                .create_view(&Default::default()),
+            color_msaa: color_msaa.create_view(&Default::default()),
+            depth: depth.create_view(&Default::default()),
+            bytes,
         }
     }
 
@@ -63,6 +71,10 @@ impl Targets {
         if size != self.size {
             *self = Self::new(device, size);
         }
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.bytes
     }
 
     pub fn aspect(&self) -> f32 {

@@ -10,6 +10,7 @@ use netclient::{
 };
 use protocol::{ClientMsg, MoveInput, SocialRequest};
 
+use crate::performance::{Traffic, Volume};
 use crate::showcase::FakeServer;
 use crate::text;
 
@@ -134,6 +135,27 @@ impl Network {
             Stage::Online(session) => Some(session.rtt()),
             _ => None,
         }
+    }
+
+    /// What went through the connection so far. `None` if there is none.
+    pub fn traffic(&self) -> Option<Traffic> {
+        let Stage::Online(session) = &self.stage else {
+            return None;
+        };
+        let stats = session.stats();
+        Some(Traffic {
+            ping: session.rtt(),
+            sent: Volume {
+                datagrams: stats.udp_tx.datagrams,
+                bytes: stats.udp_tx.bytes,
+            },
+            received: Volume {
+                datagrams: stats.udp_rx.datagrams,
+                bytes: stats.udp_rx.bytes,
+            },
+            packets_sent: stats.path.sent_packets,
+            packets_lost: stats.path.lost_packets,
+        })
     }
 
     pub fn send(&mut self, msg: &ClientMsg) -> Result<(), SendError> {
