@@ -270,7 +270,7 @@ impl Textures {
 
         // In the order of the bindings.
         let color = |texture: &Arc<TextureData>| {
-            let key = hash(|h| (0u8, content(texture), cutoff.map(f32::to_bits)).hash(h));
+            let key = hash(|h| (0u8, texture.content_hash(), cutoff.map(f32::to_bits)).hash(h));
             self.picture(device, queue, key, COLORS, || Mips::new(texture, cutoff))
         };
         let detail = |detail: &Detail, color: Option<&Arc<TextureData>>| {
@@ -294,7 +294,9 @@ impl Textures {
                     detail.height.as_ref().map(|m| &m.texture),
                     color.filter(|_| detail.height.is_none()),
                 ];
-                optional.map(|texture| texture.map(content)).hash(h);
+                optional
+                    .map(|texture| texture.map(|t| t.content_hash()))
+                    .hash(h);
             });
             self.picture(device, queue, key, NUMBERS, || pack(detail, &last))
         };
@@ -395,10 +397,6 @@ fn hash(write: impl FnOnce(&mut DefaultHasher)) -> u64 {
     let mut hasher = DefaultHasher::new();
     write(&mut hasher);
     hasher.finish()
-}
-
-fn content(texture: &Arc<TextureData>) -> u64 {
-    hash(|h| (texture.size(), texture.pixels()).hash(h))
 }
 
 fn maps(detail: &Detail) -> impl Iterator<Item = &Arc<TextureData>> {

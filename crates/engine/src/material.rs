@@ -1,18 +1,31 @@
 //! What a mesh's surface looks like, in main memory.
 
 use std::fmt;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 
 use crate::ModelError;
 
 /// A picture in main memory: 8 bit RGBA, rows from the top. Colours are in sRGB;
 /// the maps of a [`Detail`] are plain numbers.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct TextureData {
     size: (u32, u32),
     pixels: Vec<u8>,
+    /// See [`content_hash`](Self::content_hash).
+    hash: OnceLock<u64>,
 }
+
+impl PartialEq for TextureData {
+    fn eq(&self, other: &Self) -> bool {
+        // Whether the hash is known yet makes no difference.
+        self.size == other.size && self.pixels == other.pixels
+    }
+}
+
+/// Also lets two `Arc`s of the same picture be equal without a look at it.
+impl Eq for TextureData {}
 
 impl TextureData {
     /// `pixels` holds four bytes for each pixel.
@@ -27,6 +40,7 @@ impl TextureData {
         Ok(Self {
             size: (width, height),
             pixels,
+            hash: OnceLock::new(),
         })
     }
 
@@ -36,6 +50,7 @@ impl TextureData {
             Arc::new(TextureData {
                 size: (1, 1),
                 pixels: vec![255; 4],
+                hash: OnceLock::new(),
             })
         });
         WHITE.clone()
@@ -47,6 +62,16 @@ impl TextureData {
 
     pub fn pixels(&self) -> &[u8] {
         &self.pixels
+    }
+
+    /// Of the size and all pixels. Calculated once: every mesh asks for it, and
+    /// for a large picture it takes about a millisecond.
+    pub(crate) fn content_hash(&self) -> u64 {
+        *self.hash.get_or_init(|| {
+            let mut hasher = DefaultHasher::new();
+            (self.size, &self.pixels).hash(&mut hasher);
+            hasher.finish()
+        })
     }
 }
 
@@ -175,4 +200,21 @@ pub struct TexturedPart {
     /// Range in [`MeshData::indices`](crate::MeshData::indices).
     pub indices: Range<u32>,
     pub material: Material,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_hash_is_of_the_contents() {
+        let picture = |w, h, last| TextureData::new(w, h, vec![1, 2, 3, 4, 5, 6, 7, last]).unwrap();
+        let one = picture(2, 1, 8);
+        assert_eq!(one.content_hash(), picture(2, 1, 8).content_hash());
+        assert_ne!(one.content_hash(), picture(2, 1, 9).content_hash());
+        assert_ne!(one.content_hash(), picture(1, 2, 8).content_hash());
+        // Only one of them knows its hash.
+        assert_eq!(one, picture(2, 1, 8));
+        assert_ne!(one, picture(2, 1, 9));
+    }
 }
