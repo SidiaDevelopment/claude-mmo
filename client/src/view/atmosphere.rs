@@ -1,7 +1,9 @@
 //! The sky, the light and the distance of each map. A new map gets its look
 //! here; until then it looks like the engine's default.
 
-use engine::{Atmosphere, Clouds, Color, Context, Light, Sky, SkyFog, Vec2, Wind};
+use engine::{
+    Atmosphere, CloudQuality, Clouds, Cloudscape, Color, Context, Light, Sky, SkyFog, Vec2, Wind,
+};
 
 use super::clock::Moment;
 use super::grass::GrassOptions;
@@ -27,8 +29,12 @@ struct Weather {
     /// Factor on the light of the sky.
     brightness: f32,
     haze: f32,
+    /// How much of the sky the flat clouds cover.
     clouds: f32,
-    /// Metres per second, along X and Z.
+    /// The same for clouds with a thickness, which cover more at the same number.
+    thick_clouds: f32,
+    /// Metres per second, along X and Z. Thick clouds only have its speed, and move
+    /// where the wind in the grass blows to.
     drift: Vec2,
     /// In place of that of the air.
     exposure: f32,
@@ -39,6 +45,7 @@ impl Weather {
         brightness: 1.0,
         haze: 0.8,
         clouds: 0.35,
+        thick_clouds: 0.30,
         drift: Vec2::new(9.0, 4.0),
         exposure: 1.0,
     };
@@ -64,6 +71,7 @@ impl Look {
                 wind: 0.16,
                 weather: Weather {
                     clouds: 0.3,
+                    thick_clouds: 0.26,
                     drift: Vec2::new(6.0, 3.0),
                     ..Weather::FAIR
                 },
@@ -84,6 +92,7 @@ impl Look {
                 weather: Weather {
                     haze: 1.2,
                     clouds: 0.36,
+                    thick_clouds: 0.31,
                     drift: Vec2::new(13.0, 6.0),
                     exposure: 1.05,
                     ..Weather::FAIR
@@ -121,6 +130,8 @@ impl Look {
     ) {
         let mut air = self.air;
         let mut light = Light::default();
+        let quality = options.scene.clouds;
+        let thick = quality != CloudQuality::Off;
         let sky = options.scene.calculated_sky(ctx).then(|| {
             let weather = self.weather;
             Sky {
@@ -128,7 +139,11 @@ impl Look {
                 haze: weather.haze,
                 ground,
                 clouds: Clouds {
-                    cover: weather.clouds,
+                    cover: if thick {
+                        weather.thick_clouds
+                    } else {
+                        weather.clouds
+                    },
                     velocity: weather.drift,
                     time: options.wind_time,
                 },
@@ -151,6 +166,11 @@ impl Look {
         ctx.set_baked_brightness(moment.map_or(1.0, Moment::baked));
         ctx.set_light(light);
         ctx.set_sky(sky);
+        // The login screen has a sky as well: what clouds need is made there.
+        ctx.set_cloudscape(thick.then(|| Cloudscape {
+            quality,
+            ..Cloudscape::default()
+        }));
         ctx.set_sky_color(self.sky);
         ctx.set_atmosphere(air);
         ctx.set_wind(Wind {

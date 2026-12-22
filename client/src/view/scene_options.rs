@@ -1,7 +1,7 @@
 //! Which of the costlier effects the scene is drawn with, besides those that
 //! are [`engine::Effects`].
 
-use engine::{Bloom, Context, LocalLighting, ShadowQuality};
+use engine::{Bloom, CloudQuality, Context, LocalLighting, ShadowQuality};
 
 use super::clock::TimeOfDay;
 
@@ -34,6 +34,8 @@ impl ShadowLevel {
 pub struct SceneOptions {
     /// A calculated sky, which also lights the scene and colours the fog.
     pub sky: bool,
+    /// Off: a flat layer. Need the calculated sky.
+    pub clouds: CloudQuality,
     pub shadows: ShadowLevel,
     pub glow: bool,
     pub particles: bool,
@@ -51,6 +53,7 @@ impl Default for SceneOptions {
     fn default() -> Self {
         Self {
             sky: true,
+            clouds: CloudQuality::Medium,
             shadows: ShadowLevel::default(),
             glow: true,
             particles: true,
