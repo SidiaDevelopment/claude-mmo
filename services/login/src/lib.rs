@@ -5,6 +5,7 @@
 mod config;
 mod grpc;
 mod http;
+mod login_limits;
 mod password;
 mod rate_limit;
 mod tickets;

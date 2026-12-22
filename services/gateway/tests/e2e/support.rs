@@ -101,7 +101,10 @@ impl Env {
             ticket_lifetime: Duration::from_secs(30),
             ticket_cleanup_interval: Duration::from_secs(30),
             requests_per_ip_per_minute: 10_000,
-            requests_per_username_per_minute: 10_000,
+            registrations_per_username_per_minute: 10_000,
+            failed_logins_per_source_per_minute: 10_000,
+            failed_logins_per_username_per_minute: 100_000,
+            max_tracked_keys: 10_000,
         };
         let login_host = Isolated::new();
         let database = pool.connect_options();

@@ -8,7 +8,6 @@ use std::sync::Arc;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
 
 /// Path of a file in the repository.
 pub fn repo_file(relative: &str) -> PathBuf {
@@ -32,7 +31,20 @@ pub fn client_tls() -> rustls::ClientConfig {
 
 /// Sends one request and returns the status code and the body.
 pub async fn request(addr: SocketAddr, method: &str, path: &str, body: &[u8]) -> (u16, Vec<u8>) {
-    let tcp = TcpStream::connect(addr).await.expect("connect to login");
+    request_from([127, 0, 0, 1], addr, method, path, body).await
+}
+
+/// Like [`request`], from another address: all of 127.0.0.0/8 is local.
+pub async fn request_from(
+    source: [u8; 4],
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    body: &[u8],
+) -> (u16, Vec<u8>) {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind(SocketAddr::from((source, 0))).unwrap();
+    let tcp = socket.connect(addr).await.expect("connect to login");
     let name = ServerName::try_from("localhost").unwrap();
     let mut tls = tokio_rustls::TlsConnector::from(Arc::new(client_tls()))
         .connect(name, tcp)

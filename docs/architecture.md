@@ -332,7 +332,10 @@ Any request can also fail with `400 invalid_request`, `413 body_too_large`
 or `503 unavailable` (database unreachable).
 
 `gateway_addr` is `PUBLIC_GATEWAY_ADDR` (for example `localhost:4433`).
-Rate limits: per client IP and per username. Unknown usernames take the same
+Rate limits: all requests per client address; wrong passwords per (username,
+address) and, much higher, per username over all addresses the account has
+not logged in from before; registrations per username. Only failures are
+charged, so guessing cannot lock the owner out from another address. Unknown usernames take the same
 time as wrong passwords. Request bodies are limited to 4 KiB.
 
 ## 10. Configuration
@@ -349,7 +352,7 @@ Environment variables (see `.env.example`). Services read them through
 | `TLS_CERT_PATH`, `TLS_KEY_PATH` | login, gateway | `certs/server.pem`, `certs/server.key` |
 | `LOGIN_HTTPS_ADDR`, `LOGIN_GRPC_ADDR` | login | `0.0.0.0:8443`, `0.0.0.0:50051` |
 | `PUBLIC_GATEWAY_ADDR` | login | `localhost:4433` |
-| `LOGIN_RATE_PER_IP_PER_MINUTE`, `LOGIN_RATE_PER_USERNAME_PER_MINUTE` | login | `60`, `10` |
+| `LOGIN_RATE_PER_IP_PER_MINUTE`, `LOGIN_RATE_PER_USERNAME_PER_MINUTE`, `LOGIN_RATE_PER_USERNAME_TOTAL_PER_MINUTE` | login | `60`, `10`, `100` |
 | `GATEWAY_ID`, `GATEWAY_QUIC_ADDR`, `GATEWAY_GRPC_ADDR` | gateway | `gateway-1`, `0.0.0.0:4433`, `0.0.0.0:50054` |
 | `LOGIN_GRPC_URL` | gateway | `http://127.0.0.1:50051` |
 | `WORLD_GRPC_URL` | gateway, core | `http://127.0.0.1:50052` |

@@ -6,7 +6,7 @@ mod https;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use https::{post, repo_file, request};
+use https::{post, repo_file, request, request_from};
 use login_service::{Config, Login};
 use rpc::login::login_internal_client::LoginInternalClient;
 use rpc::login::{RedeemTicketReply, RedeemTicketRequest};
@@ -37,7 +37,10 @@ fn config() -> Config {
         ticket_lifetime: Duration::from_secs(30),
         ticket_cleanup_interval: Duration::from_secs(30),
         requests_per_ip_per_minute: 1000,
-        requests_per_username_per_minute: 1000,
+        registrations_per_username_per_minute: 1000,
+        failed_logins_per_source_per_minute: 1000,
+        failed_logins_per_username_per_minute: 10_000,
+        max_tracked_keys: 10_000,
     }
 }
 
@@ -73,6 +76,14 @@ impl Server {
             json!({ "username": username, "password": password }),
         )
         .await
+    }
+    /// Status code of a login from another client address, 127.0.0.`host`.
+    async fn login_from(&self, host: u8, username: &str, password: &str) -> u16 {
+        let body = json!({ "username": username, "password": password }).to_string();
+        let source = [127, 0, 0, host];
+        request_from(source, self.https, "POST", "/v1/login", body.as_bytes())
+            .await
+            .0
     }
     async fn ticket(&self, username: &str, password: &str) -> String {
         let (status, body) = self.login(username, password).await;
@@ -222,38 +233,195 @@ async fn invalid_input_is_refused(pool: PgPool) {
     assert_eq!(request(server.https, "GET", "/healthz", b"").await.0, 200);
 }
 
+/// The limits as shipped.
+fn default_limits() -> Config {
+    Config {
+        requests_per_ip_per_minute: 60,
+        registrations_per_username_per_minute: 10,
+        failed_logins_per_source_per_minute: 10,
+        failed_logins_per_username_per_minute: 100,
+        ..config()
+    }
+}
+
+/// Asserts that `count` is `budget`, plus what trickled in since `start`.
+fn assert_budget(count: usize, budget: usize, start: std::time::Instant) {
+    let refill = start.elapsed().as_secs_f64() * budget as f64 / 60.0;
+    let most = budget + refill.ceil() as usize;
+    assert!(
+        (budget..=most).contains(&count),
+        "{count} attempts passed, expected {budget}..={most}"
+    );
+}
+
 #[sqlx::test(migrations = "../../migrations")]
-async fn rate_limits_per_username_and_per_address(pool: PgPool) {
+async fn wrong_passwords_do_not_lock_the_owner_out(pool: PgPool) {
+    let server = start(default_limits(), pool.clone()).await;
+    // The reported attack: register, 9 wrong passwords, then the owner. It
+    // works even from one address.
+    server.register("Alice", "password1").await;
+    for _ in 0..9 {
+        assert_eq!(server.login("Alice", "wrong password").await.0, 401);
+    }
+    assert_eq!(server.login("Alice", "password1").await.0, 200);
+
+    // An attacker elsewhere who never stops. The owner has not logged in
+    // from this address (127.0.0.3) before.
+    server.register("Bob", "password1").await;
+    let start = std::time::Instant::now();
+    let mut checked = 0;
+    for _ in 0..55 {
+        match server.login_from(2, "Bob", "wrong password").await {
+            401 => checked += 1,
+            code => assert_eq!(code, 429),
+        }
+    }
+    assert_budget(checked, 10, start);
+    assert_eq!(server.login_from(3, "Bob", "password1").await, 200);
+    assert_eq!(server.login_from(3, "bob", "password1").await, 200);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn guessing_from_one_address_is_cut_off(pool: PgPool) {
+    let server = start(default_limits(), pool.clone()).await;
+    server.register("Alice", "password1").await;
+    // All at once, so none can wait for the outcome of another. An unknown
+    // name is limited just the same, or the limit would tell them apart.
+    for name in ["Alice", "Nobody"] {
+        let host = name.len() as u8;
+        let start = std::time::Instant::now();
+        let guess = || server.login_from(host, name, "wrong password");
+        let codes = tokio::join!(
+            async { [guess().await, guess().await, guess().await, guess().await] },
+            async { [guess().await, guess().await, guess().await, guess().await] },
+            async { [guess().await, guess().await, guess().await, guess().await] },
+            async { [guess().await, guess().await, guess().await, guess().await] },
+            async { [guess().await, guess().await, guess().await, guess().await] },
+            async { [guess().await, guess().await, guess().await, guess().await] },
+        );
+        let codes = [codes.0, codes.1, codes.2, codes.3, codes.4, codes.5].concat();
+        assert!(codes.iter().all(|c| [401, 429].contains(c)), "{codes:?}");
+        assert_budget(codes.iter().filter(|c| **c == 401).count(), 10, start);
+    }
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_right_guess_is_not_revealed_once_cut_off(pool: PgPool) {
     let limits = Config {
-        requests_per_username_per_minute: 3,
-        requests_per_ip_per_minute: 10,
+        failed_logins_per_source_per_minute: 2,
         ..config()
     };
     let server = start(limits, pool.clone()).await;
-    for _ in 0..3 {
-        assert_eq!(server.login("Alice", "password1").await.0, 401);
+    server.register("Alice", "password1").await;
+    for _ in 0..2 {
+        assert_eq!(server.login("Alice", "wrong password").await.0, 401);
     }
-    assert_eq!(
-        server.login("ALICE", "password1").await,
-        (429, error("rate_limited"))
-    );
-    assert_eq!(
-        server.login("Bob", "password1").await.0,
-        401,
-        "another name is still allowed"
-    );
-    // 5 requests so far; the address limit is 10.
-    for i in 0..5 {
+    let refused = (429, error("rate_limited"));
+    assert_eq!(server.login("Alice", "wrong password").await, refused);
+    assert_eq!(server.login("ALICE", "password1").await, refused);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn guessing_from_many_addresses_is_slowed(pool: PgPool) {
+    let limits = Config {
+        failed_logins_per_source_per_minute: 5,
+        failed_logins_per_username_per_minute: 30,
+        ..config()
+    };
+    let server = start(limits, pool.clone()).await;
+    server.register("Alice", "password1").await;
+    assert_eq!(server.login_from(1, "Alice", "password1").await, 200);
+    let start = std::time::Instant::now();
+    let mut checked = 0;
+    // 100 guesses from 20 addresses, each within its own budget.
+    for round in 0..5 {
+        for host in 10..30 {
+            match server.login_from(host, "Alice", "wrong password").await {
+                401 => checked += 1,
+                code => assert_eq!(code, 429, "round {round}"),
+            }
+        }
+    }
+    assert_budget(checked, 30, start);
+    // The owner still gets in where they have logged in before.
+    assert_eq!(server.login_from(1, "Alice", "password1").await, 200);
+    // From then on, 30 per minute: one every 2 seconds.
+    let mut later = 0;
+    while start.elapsed() < Duration::from_secs(12) {
+        for host in 30..40 {
+            later += usize::from(server.login_from(host, "Alice", "wrong").await == 401);
+        }
+    }
+    assert!(later >= 3);
+    assert_budget(checked + later, 30, start);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn successful_logins_are_not_counted(pool: PgPool) {
+    let server = start(default_limits(), pool.clone()).await;
+    server.register("Alice", "password1").await;
+    for _ in 0..30 {
+        assert_eq!(server.login("Alice", "password1").await.0, 200);
+    }
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn per_address_limit_covers_every_request(pool: PgPool) {
+    let limits = Config {
+        requests_per_ip_per_minute: 10,
+        ..default_limits()
+    };
+    let server = start(limits, pool.clone()).await;
+    server.register("Alice", "password1").await;
+    for i in 0..4 {
+        assert_eq!(server.login("Alice", "password1").await.0, 200);
         assert_eq!(server.login(&format!("Name{i}"), "password1").await.0, 401);
     }
-    assert_eq!(
-        server.login("Fresh", "password1").await,
-        (429, error("rate_limited"))
+    assert_eq!(server.login("not a name", "password1").await.0, 401);
+    let refused = (429, error("rate_limited"));
+    assert_eq!(server.login("Alice", "password1").await, refused);
+    assert_eq!(server.register("Fresh", "password1").await, refused);
+    assert_eq!(server.login_from(2, "Alice", "password1").await, 200);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn registration_limit_per_username(pool: PgPool) {
+    let server = start(default_limits(), pool.clone()).await;
+    assert_eq!(server.register("Alice", "password1").await.0, 201);
+    for _ in 0..9 {
+        assert_eq!(server.register("alice", "password1").await.0, 409);
+    }
+    let refused = (429, error("rate_limited"));
+    assert_eq!(server.register("ALICE", "password1").await, refused);
+    assert_eq!(server.register("Bob", "password1").await.0, 201);
+    // Nor can registration attempts lock the owner out of logging in.
+    assert_eq!(server.login("Alice", "password1").await.0, 200);
+}
+
+/// The tables hold 20 entries here. Inventing names must neither lock
+/// others out nor make the server forget who is being guessed.
+#[sqlx::test(migrations = "../../migrations")]
+async fn invented_names_do_not_disturb_the_limits(pool: PgPool) {
+    let limits = Config {
+        failed_logins_per_source_per_minute: 3,
+        max_tracked_keys: 20,
+        ..config()
+    };
+    let server = start(limits, pool.clone()).await;
+    server.register("Alice", "password1").await;
+    for _ in 0..3 {
+        assert_eq!(server.login_from(2, "Alice", "wrong").await, 401);
+    }
+    let started = std::time::Instant::now();
+    for i in 0..100 {
+        assert_eq!(server.login_from(2, &format!("Fake{i}"), "x").await, 401);
+    }
+    assert_eq!(server.login_from(3, "Alice", "password1").await, 200);
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "too slow to tell"
     );
-    assert_eq!(
-        server.register("Fresh", "password1").await,
-        (429, error("rate_limited"))
-    );
+    assert_eq!(server.login_from(2, "Alice", "wrong").await, 429);
 }
 
 #[sqlx::test(migrations = "../../migrations")]
@@ -359,11 +527,18 @@ async fn stalled_connections_do_not_block_others_and_shutdown_finishes(pool: PgP
 #[tokio::test]
 async fn database_down_answers_unavailable() {
     let pool = login_service::connect_pool("postgres://nobody:x@127.0.0.1:1/none").unwrap();
-    let server = start(config(), pool).await;
-    assert_eq!(
-        server.login("Alice", "password1").await,
-        (503, error("unavailable"))
-    );
+    let limits = Config {
+        failed_logins_per_source_per_minute: 1,
+        ..config()
+    };
+    let server = start(limits, pool).await;
+    // Twice: an attempt that could not be checked is not a wrong password.
+    for _ in 0..2 {
+        assert_eq!(
+            server.login("Alice", "password1").await,
+            (503, error("unavailable"))
+        );
+    }
     assert_eq!(
         server.redeem(&"A".repeat(43)).await.unwrap_err().code(),
         Code::Unavailable
