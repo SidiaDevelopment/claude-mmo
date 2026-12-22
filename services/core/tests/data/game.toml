@@ -33,6 +33,11 @@ trade_range = 5.0
 trade_break_range = 10.0
 trade_invite_secs = 30
 
+# At once, so that most tests need not wait. Those about leaving change it.
+[logout]
+seconds = 0
+combat_seconds = 5
+
 [party]
 share_range = 40.0
 bonus_per_member = 0.10

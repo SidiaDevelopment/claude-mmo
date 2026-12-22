@@ -15,7 +15,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use protocol::TradeClosed;
+use protocol::{LogoutCancel, TradeClosed};
 use rpc::core::DropReason;
 use uuid::Uuid;
 
@@ -107,6 +107,7 @@ impl Sim {
             TradeClosed::PartnerLeft,
             Some(TradeClosed::Cancelled),
         );
+        state.cancel_logout(entry.player, LogoutCancel::MapChange);
         state.freeze(entry.player);
         // Goes on at once if nothing is pending.
         self.run(character);

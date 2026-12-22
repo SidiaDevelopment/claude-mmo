@@ -7,12 +7,13 @@ use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use common::*;
-use protocol::Vec3;
+use protocol::{GameEvent, GameRequest, LogoutEvent, Vec3};
 use rpc::core::core_control_client::CoreControlClient;
 use rpc::core::{AdmitCharacterRequest, DropReason};
 use sqlx::PgPool;
 use svc_common::AttachSecret;
 use tokio::net::TcpListener;
+use uuid::Uuid;
 
 /// Gives a process a console of its own (without a window), so that Ctrl+C
 /// reaches only that process.
@@ -30,6 +31,7 @@ fn core(database_url: &str, address: &str, world_url: &str) -> Command {
         .env("DATABASE_URL", database_url)
         .env("INTERNAL_SECRET", SECRET)
         .env("MMO_DATA_DIR", real_data_dir())
+        .env("LOGOUT_SECONDS", "1")
         .env("LOG_LEVEL", "info");
     #[cfg(windows)]
     {
@@ -136,15 +138,14 @@ async fn the_binary_serves_and_stops_cleanly(pool: PgPool) {
     let start = Vec3::new(20.0, 0.0, -20.0);
     let character = create_character(&pool, "Alice", start, 1).await;
     let channel = svc_common::lazy_channel(&format!("http://{address}")).unwrap();
-    let request = AdmitCharacterRequest {
+    let request = |character: Uuid| AdmitCharacterRequest {
         character_id: character.to_string(),
         owner_epoch: 1,
         account_id: String::new(),
     };
-    CoreControlClient::with_interceptor(channel, AttachSecret::new(SECRET).unwrap())
-        .admit_character(request)
-        .await
-        .unwrap();
+    let mut control =
+        CoreControlClient::with_interceptor(channel, AttachSecret::new(SECRET).unwrap());
+    control.admit_character(request(character)).await.unwrap();
     let mut gateway = Gateway::connect(address).await;
     gateway.attach(character, 1, "Alice").await;
     gateway.entered("Alice").await;
@@ -166,6 +167,24 @@ async fn the_binary_serves_and_stops_cleanly(pool: PgPool) {
         stats["ticks"].as_u64().unwrap() > 0 && stats["memory_rss_bytes"].as_u64().unwrap() > 0
     );
 
+    // LOGOUT_SECONDS replaces the 10 seconds of the game data.
+    let bob = create_character(&pool, "Bob", start, 1).await;
+    control.admit_character(request(bob)).await.unwrap();
+    gateway.attach(bob, 1, "Bob").await;
+    gateway.entered("Bob").await;
+    gateway.request(bob, "Bob", GameRequest::Logout).await;
+    let answer = |e| match e {
+        GameEvent::Logout(event) => Some(event),
+        _ => None,
+    };
+    let answer = gateway.game("the countdown", "Bob", answer).await;
+    assert_eq!(answer, LogoutEvent::Started { seconds: 1 });
+    assert_eq!(gateway.dropped("Bob").await, DropReason::LoggedOut);
+    eventually("release", async || {
+        *world.releases.lock().unwrap() == [(bob, 1)]
+    })
+    .await;
+
     ask_to_stop(&process);
     assert_eq!(gateway.dropped("Alice").await, DropReason::Shutdown);
     let deadline = Instant::now() + WAIT;
@@ -185,7 +204,7 @@ async fn the_binary_serves_and_stops_cleanly(pool: PgPool) {
     );
     assert!(status.success(), "{status:?}");
     assert_eq!(saved(&pool, character).await, (position, true));
-    assert_eq!(*world.releases.lock().unwrap(), [(character, 1)]);
+    assert_eq!(*world.releases.lock().unwrap(), [(bob, 1), (character, 1)]);
 }
 
 /// The whole back end as an operator starts it: two cores with one map each

@@ -60,7 +60,11 @@ pub fn longest(data: &GameData) -> u32 {
             data.game.player.attack_interval_ms,
         ])
         .map(ticks)
-        .chain([OUT_OF_COMBAT_TICKS, MAX_BURST])
+        .chain([
+            OUT_OF_COMBAT_TICKS,
+            MAX_BURST,
+            u32::from(data.game.logout.combat_seconds) * protocol::TICK_HZ,
+        ])
         .max()
         .unwrap_or(0)
 }

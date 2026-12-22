@@ -12,6 +12,9 @@
 //!  admit ─▶ Loading ─▶ Waiting ─attach─▶ Active ─▶ Leaving ─saved─▶ (gone, released)
 //!                         └───── nobody attached ─────▲
 //! ```
+//!
+//! An active character leaves when its logout countdown has run out, when its
+//! client has been gone for as long, or at once if world evicts it.
 
 mod attributes;
 pub mod belongings;
@@ -19,6 +22,7 @@ mod combat;
 mod fixtures;
 pub mod grid;
 pub mod input;
+mod logout;
 mod loot;
 pub mod map;
 mod monsters;
@@ -39,7 +43,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use gamedata::GameData;
-use protocol::{EntityId, GameRequest, MoveInput, TradeClosed};
+use protocol::{EntityId, GameRequest, MoveInput};
 use rpc::core::DropReason;
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
@@ -186,11 +190,11 @@ enum Phase {
         loaded: Instant,
         last_save: LastSave,
     },
-    /// On the map. `abandoned` is set while the gateway link is broken.
+    /// On the map. `leaves_at` is set while its client is gone.
     Active {
         map: usize,
         entity: EntityId,
-        abandoned: Option<Instant>,
+        leaves_at: Option<Instant>,
         transfer: Option<Transfer>,
     },
     /// Off the map; its final state is being saved.
@@ -203,8 +207,8 @@ struct Leaving {
     /// started before the character left).
     submitted: bool,
     evictions: Vec<oneshot::Sender<bool>>,
-    /// Told `Dropped { SHUTDOWN }` once the save is done.
-    farewell: Option<Session>,
+    /// Told `Dropped` with this reason once the save is done.
+    farewell: Option<(Session, DropReason)>,
 }
 
 pub struct Sim {
@@ -318,8 +322,8 @@ impl Sim {
                 session,
             } => self.attach(link, character, epoch, session, now),
             FromLink::Detach { character, session } => {
-                if self.find_active(character, &session).is_some() {
-                    self.leave(character, now);
+                if let Some((map, entity)) = self.find_active(character, &session) {
+                    self.disconnected(character, map, entity, now);
                 }
                 self.handovers
                     .retain(|_, h| h.character != character || h.session.id != session);
@@ -590,7 +594,7 @@ impl Sim {
                 stay.phase = Phase::Active {
                     map,
                     entity,
-                    abandoned: None,
+                    leaves_at: None,
                     transfer: None,
                 };
                 // Spread the periodic saves of players who enter together.
@@ -600,10 +604,10 @@ impl Sim {
             Phase::Active {
                 map,
                 entity,
-                abandoned,
+                leaves_at,
                 ..
             } => {
-                *abandoned = None;
+                *leaves_at = None;
                 (*map, *entity)
             }
             Phase::Loading { .. } | Phase::Leaving(_) => return refuse(),
@@ -627,6 +631,26 @@ impl Sim {
     }
 
     // ------------------------------------------------------------- leaving
+
+    fn logout_time(&self) -> Duration {
+        Duration::from_secs(self.data.game.logout.seconds.into())
+    }
+
+    /// The client of a character is gone. The character stays for a while.
+    fn disconnected(&mut self, character: Uuid, map: usize, entity: EntityId, now: Instant) {
+        let wait = self.logout_time();
+        // On the way to another map it is out of the game already.
+        if wait.is_zero() || self.is_transferring(character) {
+            self.leave(character, now);
+            return;
+        }
+        self.maps[map].disconnect(entity);
+        if let Some(Phase::Active { leaves_at, .. }) =
+            self.stays.get_mut(&character).map(|s| &mut s.phase)
+        {
+            *leaves_at = Some(now + wait);
+        }
+    }
 
     fn evict(&mut self, character: Uuid, reply: oneshot::Sender<bool>, now: Instant) {
         match self.stays.get(&character).map(|s| &s.phase) {
@@ -720,8 +744,8 @@ impl Sim {
                 for eviction in leaving.evictions {
                     let _ = eviction.send(true);
                 }
-                if let Some(session) = leaving.farewell {
-                    session.send_dropped(character, DropReason::Shutdown);
+                if let Some((session, reason)) = leaving.farewell {
+                    session.send_dropped(character, reason);
                 }
             }
         }
@@ -737,9 +761,9 @@ impl Sim {
             .filter(|(_, stay)| match &stay.phase {
                 Phase::Waiting { loaded, .. } => now >= *loaded + self.timings.attach_timeout,
                 Phase::Active {
-                    abandoned: Some(since),
+                    leaves_at: Some(at),
                     ..
-                } => now >= *since + self.timings.link_grace,
+                } => now >= *at,
                 _ => false,
             })
             .map(|(id, _)| *id)
@@ -747,6 +771,28 @@ impl Sim {
         for character in expired {
             tracing::info!(%character, "unloading a character without a gateway");
             self.leave(character, now);
+        }
+        let logged_out: Vec<Uuid> = self
+            .stays
+            .iter()
+            .filter(|(_, stay)| {
+                matches!(stay.phase, Phase::Active { map, entity, .. }
+                    if self.maps[map].is_logged_out(entity))
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for character in logged_out {
+            let session = self.leave(character, now);
+            self.say_farewell(character, session, DropReason::LoggedOut);
+        }
+    }
+
+    /// Tells the client of a leaving character why, once it is saved.
+    fn say_farewell(&mut self, character: Uuid, session: Option<Session>, reason: DropReason) {
+        if let Some(Phase::Leaving(leaving)) = self.stays.get_mut(&character).map(|s| &mut s.phase)
+        {
+            let farewell = session.map(|session| (session, reason));
+            leaving.farewell = leaving.farewell.take().or(farewell);
         }
     }
 
@@ -766,26 +812,24 @@ impl Sim {
         if self.links.remove(&link).is_none() {
             return;
         }
+        let leave = now + self.logout_time().max(self.timings.link_grace);
         let mut affected = 0;
         for stay in self.stays.values_mut() {
             let Phase::Active {
                 map,
                 entity,
-                abandoned,
+                leaves_at,
                 ..
             } = &mut stay.phase
             else {
                 continue;
             };
             let state = &mut self.maps[*map];
-            let Some(player) = state.player_mut(*entity) else {
-                continue;
-            };
-            if player.session.as_ref().is_some_and(|s| s.link.id == link) {
-                player.session = None;
-                *abandoned = Some(now);
+            let session = state.player(*entity).and_then(|p| p.session.as_ref());
+            if session.is_some_and(|s| s.link.id == link) {
+                state.disconnect(*entity);
+                *leaves_at = Some(leave);
                 affected += 1;
-                state.leave_deal(*entity, TradeClosed::PartnerLeft, None);
             }
         }
         tracing::info!(link, characters = affected, "gateway link closed");
@@ -935,11 +979,7 @@ impl Sim {
                 continue;
             }
             let session = self.leave(character, now);
-            if let Some(Phase::Leaving(leaving)) =
-                self.stays.get_mut(&character).map(|s| &mut s.phase)
-            {
-                leaving.farewell = leaving.farewell.take().or(session);
-            }
+            self.say_farewell(character, session, DropReason::Shutdown);
         }
     }
 

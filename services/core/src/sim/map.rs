@@ -93,7 +93,7 @@ impl Character {
 /// A character that stands on the map.
 pub struct Player {
     pub character: Character,
-    /// None while its gateway link is broken.
+    /// None while its client is gone.
     pub session: Option<Session>,
     pub(super) input: InputQueue,
     pub(super) fighter: Fighter,
@@ -101,6 +101,8 @@ pub struct Player {
     pub(super) deal: Option<u64>,
     /// On the way to another map: out of the game, though still here.
     pub(super) frozen: bool,
+    /// The tick at which a requested logout takes effect.
+    pub(super) logout: Option<u32>,
     /// Portals do not work for it before this tick.
     pub(super) portal_ready: u32,
     /// Its client gets new stats with the next update.
@@ -313,6 +315,7 @@ impl MapState {
                 fighter,
                 deal: None,
                 frozen: false,
+                logout: None,
                 portal_ready: self.tick,
                 stats_changed: false,
                 view: Vec::new(),
@@ -351,6 +354,8 @@ impl MapState {
         player.stats_changed = false;
         player.input.clear_pending();
         player.fighter.target = None;
+        // Its client does not know of a countdown.
+        player.logout = None;
         // Requests of an earlier session have nobody left to answer.
         let freed = player.character.belongings.start_session();
         player.session = Some(session);

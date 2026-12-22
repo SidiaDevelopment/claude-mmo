@@ -416,6 +416,7 @@ impl TestCore {
             database_url: String::new(),
             secret: SECRET.into(),
             data_dir: data_dir(),
+            logout_seconds: None,
         };
         let (stop, stopped) = oneshot::channel::<()>();
         let running = tokio::spawn(service::run(

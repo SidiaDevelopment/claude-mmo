@@ -18,6 +18,8 @@ pub struct Config {
     pub database_url: String,
     pub secret: String,
     pub data_dir: PathBuf,
+    /// Replaces `[logout] seconds` of the game data.
+    pub logout_seconds: Option<u8>,
 }
 
 impl Config {
@@ -32,6 +34,7 @@ impl Config {
             secret: svc_common::internal_secret()?,
             data_dir: GameData::locate_dir()
                 .context("the data directory was not found; set MMO_DATA_DIR")?,
+            logout_seconds: parse_logout_seconds(&svc_common::env_or("LOGOUT_SECONDS", ""))?,
         })
     }
 }
@@ -40,6 +43,16 @@ impl Config {
 /// `healthcheck` and `stats` commands need nothing else.
 pub fn grpc_addr() -> anyhow::Result<SocketAddr> {
     svc_common::env_parse("CORE_GRPC_ADDR", SocketAddr::from(([0, 0, 0, 0], 50053)))
+}
+
+fn parse_logout_seconds(text: &str) -> anyhow::Result<Option<u8>> {
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let seconds = text.trim().parse();
+    seconds
+        .map(Some)
+        .with_context(|| format!("LOGOUT_SECONDS={text:?} is not a number from 0 to 255"))
 }
 
 fn parse_maps(list: &str) -> Vec<String> {
@@ -57,7 +70,8 @@ fn parse_maps(list: &str) -> Vec<String> {
 pub struct Timings {
     /// An admitted character no gateway attached to is unloaded after this.
     pub attach_timeout: Duration,
-    /// Characters attached through a broken link are unloaded after this.
+    /// Characters attached through a broken link stay at least this long,
+    /// so that the gateway can come back even if a logout takes less.
     pub link_grace: Duration,
     /// Time between two periodic saves of one character.
     pub save_interval: Duration,
@@ -100,5 +114,14 @@ mod tests {
     fn map_list_is_trimmed_and_deduplicated() {
         assert_eq!(parse_maps(" meadow, forest ,,meadow"), ["meadow", "forest"]);
         assert!(parse_maps(" , ").is_empty());
+    }
+
+    #[test]
+    fn logout_seconds_may_be_left_out_but_not_be_nonsense() {
+        assert_eq!(parse_logout_seconds("").unwrap(), None);
+        assert_eq!(parse_logout_seconds(" 1 ").unwrap(), Some(1));
+        for wrong in ["-1", "256", "1.5", "soon"] {
+            assert!(parse_logout_seconds(wrong).is_err(), "{wrong}");
+        }
     }
 }

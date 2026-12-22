@@ -28,6 +28,8 @@ pub(super) struct Fighter {
     pub potion_ready: u32,
     next_regeneration: u32,
     next_mana: u32,
+    /// In combat before this tick: no logout can be started.
+    pub combat_until: u32,
 }
 
 impl Fighter {
@@ -39,6 +41,7 @@ impl Fighter {
             potion_ready: tick,
             next_regeneration: tick + REGENERATION_TICKS,
             next_mana: tick + REGENERATION_TICKS,
+            combat_until: tick,
         }
     }
 
@@ -55,7 +58,16 @@ impl Fighter {
             potion_ready: rest(ticks(data.game.economy.potion_cooldown_ms)),
             next_regeneration: rest(OUT_OF_COMBAT_TICKS).max(tick + REGENERATION_TICKS),
             next_mana: tick + REGENERATION_TICKS,
+            // Unlike the others this is not assumed: everybody who comes
+            // through a portal would be refused, and a logout takes longer.
+            combat_until: tick,
         }
+    }
+
+    /// Damage was dealt or received: in combat until then.
+    pub fn fought(&mut self, tick: u32, until: u32) {
+        self.next_regeneration = tick + OUT_OF_COMBAT_TICKS;
+        self.combat_until = until;
     }
 
     /// The tick from which on this is no different from a new one.
@@ -67,6 +79,7 @@ impl Fighter {
                 self.potion_ready,
                 self.next_regeneration,
                 self.next_mana,
+                self.combat_until,
             ])
             .max()
             .unwrap_or(0)
@@ -344,12 +357,6 @@ impl MapState {
                 },
             );
             self.leave_deal(player_id, TradeClosed::Died, Some(TradeClosed::Died));
-        }
-    }
-
-    fn enter_combat(&mut self, player: EntityId) {
-        if let Some(player) = self.players.get_mut(&player) {
-            player.fighter.next_regeneration = self.tick + OUT_OF_COMBAT_TICKS;
         }
     }
 

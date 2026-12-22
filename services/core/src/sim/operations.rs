@@ -6,8 +6,8 @@ use std::time::Instant;
 
 use gamedata::{GameData, ItemKind};
 use protocol::{
-    ActionError, ActionKind, EntityId, GameEvent, GameRequest, ItemError, ItemRequest, ServerMsg,
-    ShopError, TradeClosed, TradeError, TradeEvent,
+    ActionError, ActionKind, EntityId, GameEvent, GameRequest, ItemError, ItemRequest,
+    LogoutCancel, LogoutEvent, ServerMsg, ShopError, TradeClosed, TradeError, TradeEvent,
 };
 use rpc::core::DropReason;
 use rules::{Change, Inventory, Operation, Place, Reason, RuleError, TemplateRules};
@@ -344,7 +344,11 @@ impl MapState {
             reason: action_error,
         };
         let event = match request {
-            GameRequest::StopAttack => return,
+            GameRequest::StopAttack | GameRequest::CancelLogout => return,
+            // The countdown would end with the map.
+            GameRequest::Logout => GameEvent::Logout(LogoutEvent::Cancelled {
+                reason: LogoutCancel::MapChange,
+            }),
             GameRequest::StartAttack { .. } => reject(ActionKind::StartAttack),
             GameRequest::UseSkill { .. } => reject(ActionKind::UseSkill),
             GameRequest::PickUp { .. } => reject(ActionKind::PickUp),
@@ -410,6 +414,10 @@ impl Sim {
                 (ActionKind::StartAttack, state.start_attack(entity, target))
             }
             GameRequest::StopAttack => return state.stop_attack(entity),
+            GameRequest::Logout => return state.start_logout(entity),
+            GameRequest::CancelLogout => {
+                return state.cancel_logout(entity, LogoutCancel::Requested)
+            }
             GameRequest::UseSkill { skill, target } => (
                 ActionKind::UseSkill,
                 state.use_skill(entity, &skill, target),

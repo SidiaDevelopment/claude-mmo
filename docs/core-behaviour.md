@@ -50,13 +50,32 @@ Observable details of the core that the protocol types alone do not tell you.
   everyone who sees the player.
 - Players who are dead when they log out are still dead when they return.
 
-## Leaving in combat
-- A character leaves the map as soon as the gateway reports it gone: at once
-  for `LeaveWorld` or a closed connection, after up to 15 s for a connection
-  that just goes silent. Until then it can be hit and killed.
-- It is saved with the position and health of that moment and comes back with
-  exactly those; it does not regenerate while away. A monster that loses its
-  only target walks home and heals.
+## Leaving the world
+- `Logout` starts a countdown of `[logout] seconds` (10; `LOGOUT_SECONDS` of the core
+  replaces it, empty means not set, 0 means at once): `Started`. Repeating it during the
+  countdown changes nothing and is not answered. The dead can log out too.
+- In combat, that is within `combat_seconds` (5) after a hit was dealt or received, the
+  answer is `InCombat`. This includes the hit one has just died of, and it outlasts
+  leaving and entering again, but not a portal to a map on another core.
+- The countdown ends with `Cancelled`: `Combat` for any damage dealt or received,
+  `Requested` for `CancelLogout` (without a countdown that is ignored), `MapChange` for
+  stepping into a portal, even if the transfer then fails. A `Logout` during a transfer
+  is answered with `Cancelled { MapChange }` as well. Walking, trading and using items
+  do not cancel it. A new session (`Attach`) silently ends it.
+- When it runs out, an open trade ends (`PartnerLeft` for the other) and the character
+  disappears from the map. `Dropped LOGGED_OUT` follows once it is saved, so it comes
+  late if the database is slow. Requests sent in between are ignored.
+- Without a client (`Detach`, or the gateway's link broke) a character stays for the
+  same time, counted from that moment, in combat or not. It stops walking and attacking,
+  its open trade ends at once, and requests still waiting in its queue are dropped; one
+  that is being written is finished. It is visible, regenerates, can be hit and can die.
+  After a broken link it stays at least 5 s, so that the gateway can come back.
+- `Attach` at the same epoch ends the wait: the player goes on with the same entity.
+  Eviction and shutdown save and unload at once, with or without a countdown. So does a
+  `Detach` during a portal transfer, when the character is out of the game already.
+- A character is saved with the position and health of the moment it leaves the map and
+  comes back with exactly those (dead if it was killed); it does not regenerate while
+  away. A monster that loses its only target walks home and heals.
 
 ## Monsters
 - Idle monsters look for players every 0.2 s.

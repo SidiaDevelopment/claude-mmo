@@ -41,7 +41,10 @@ pub async fn run(
     listener: TcpListener,
     shutdown: impl Future<Output = ()>,
 ) -> anyhow::Result<()> {
-    let data = GameData::load(&config.data_dir).context("loading the game data")?;
+    let mut data = GameData::load(&config.data_dir).context("loading the game data")?;
+    if let Some(seconds) = config.logout_seconds {
+        data.game.logout.seconds = seconds;
+    }
     let stats = Arc::new(Stats::new(&config.core_id));
     let world = world::connect(&config.world_url, &config.secret)?;
     let social = social::connect(&config.social_url, &config.secret)?;
