@@ -3,9 +3,11 @@
 Observable details of the core that the protocol types alone do not tell you.
 
 ## Movement
-- The first `next_input_seq` is 1. A player earns one input per tick and can
-  bank up to 8; inputs over budget are consumed without moving (the ack still
-  advances). A `MoveInputs` with more than 4 inputs is ignored entirely.
+- The first `next_input_seq` of every entry is 1. A player earns one input per
+  tick and can bank up to 8; inputs over budget are consumed without moving
+  (the ack still advances). Leaving and entering again does not refill the
+  bank: it continues as if the character had stayed. A `MoveInputs` with more
+  than 4 inputs is ignored entirely.
 - A `MoveUpdate` with an ack is sent to every attached player every tick. An
   entity that stops stays in the updates for 5 more ticks.
 
@@ -35,6 +37,10 @@ Observable details of the core that the protocol types alone do not tell you.
 - Only monsters can be attacked. `StopAttack` is never refused.
 - Regeneration (`Health` event) starts 8 s after the last hit dealt or taken,
   then every 5 s.
+- Skill cooldowns, the swing timer and the regeneration timer continue across
+  leaving and entering again. `EnteredWorld` does not carry them, so a client
+  that re-enters may get `OnCooldown` for a skill it shows as ready. Only a
+  core restart forgets them.
 
 ## Death
 - A dead player still receives everything in view and its `MoveAck`s. Its
@@ -43,6 +49,14 @@ Observable details of the core that the protocol types alone do not tell you.
 - `Respawn` while alive gives `WrongState`. A success sends `Respawned` to
   everyone who sees the player.
 - Players who are dead when they log out are still dead when they return.
+
+## Leaving in combat
+- A character leaves the map as soon as the gateway reports it gone: at once
+  for `LeaveWorld` or a closed connection, after up to 15 s for a connection
+  that just goes silent. Until then it can be hit and killed.
+- It is saved with the position and health of that moment and comes back with
+  exactly those; it does not regenerate while away. A monster that loses its
+  only target walks home and heals.
 
 ## Monsters
 - Idle monsters look for players every 0.2 s.
