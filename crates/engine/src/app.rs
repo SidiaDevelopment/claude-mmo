@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use glam::Vec2;
 use winit::application::ApplicationHandler;
-use winit::dpi::PhysicalSize;
+use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceEvent, DeviceId, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowId};
@@ -74,6 +74,9 @@ pub struct AppConfig {
     pub title: String,
     /// Content size in physical pixels, which is also the size of screenshots.
     pub size: (u32, u32),
+    /// Top left corner of the window on the desktop in physical pixels; on
+    /// several monitors it may be negative. `None` lets the system choose.
+    pub position: Option<(i32, i32)>,
     /// `false` gives a window the user cannot resize.
     pub resizable: bool,
     /// `false` opens the window without taking keyboard focus from the
@@ -92,6 +95,7 @@ impl Default for AppConfig {
         Self {
             title: "Game".to_owned(),
             size: (1280, 720),
+            position: None,
             resizable: true,
             take_focus: true,
             fixed_hz: 20.0,
@@ -155,20 +159,20 @@ where
 {
     fn start(&mut self, event_loop: &ActiveEventLoop, init: F) -> Result<Running<A>, EngineError> {
         let config = &self.config;
-        // Shown after the first frame is drawn, to avoid a white flash.
-        let window = Arc::new(
-            event_loop.create_window(
-                Window::default_attributes()
-                    .with_title(&config.title)
-                    .with_inner_size(PhysicalSize::new(
-                        config.size.0.max(1),
-                        config.size.1.max(1),
-                    ))
-                    .with_resizable(config.resizable)
-                    .with_active(config.take_focus)
-                    .with_visible(false),
-            )?,
-        );
+        let mut attributes = Window::default_attributes()
+            .with_title(&config.title)
+            .with_inner_size(PhysicalSize::new(
+                config.size.0.max(1),
+                config.size.1.max(1),
+            ))
+            .with_resizable(config.resizable)
+            .with_active(config.take_focus)
+            // Shown after the first frame is drawn, to avoid a white flash.
+            .with_visible(false);
+        if let Some((x, y)) = config.position {
+            attributes = attributes.with_position(PhysicalPosition::new(x, y));
+        }
+        let window = Arc::new(event_loop.create_window(attributes)?);
         let renderer = Renderer::new(window.clone(), config.vsync)?;
         let max_texture_side = renderer.max_texture_side();
         let timestep = FixedTimestep::new(config.fixed_hz, config.max_fixed_steps);

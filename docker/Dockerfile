@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # One Dockerfile for every backend service. Build one with `--target <name>`:
-# login, gateway, world, core, migrate. Compose does this for you.
+# login, gateway, world, core, social, chat, migrate. Compose does this for you.
 
 FROM rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c AS build
 RUN apt-get update \
@@ -13,9 +13,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked \
-        -p login-service -p gateway-service -p world-service -p core-service -p migrate \
+        -p login-service -p gateway-service -p world-service -p core-service \
+        -p social-service -p chat-service -p migrate \
  && mkdir -p /out \
- && cp target/release/login target/release/gateway target/release/world target/release/core target/release/migrate /out/ \
+ && cp target/release/login target/release/gateway target/release/world target/release/core \
+       target/release/social target/release/chat target/release/migrate /out/ \
  && strip /out/*
 
 FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS runtime
@@ -44,6 +46,16 @@ COPY --from=build /out/core /app/core
 HEALTHCHECK --interval=5s --timeout=4s --start-period=5s --retries=6 CMD ["/app/core", "healthcheck"]
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["/app/core"]
+
+FROM runtime AS social
+COPY --from=build /out/social /app/social
+HEALTHCHECK --interval=5s --timeout=4s --start-period=5s --retries=6 CMD ["/app/social", "healthcheck"]
+ENTRYPOINT ["/app/social"]
+
+FROM runtime AS chat
+COPY --from=build /out/chat /app/chat
+HEALTHCHECK --interval=5s --timeout=4s --start-period=5s --retries=6 CMD ["/app/chat", "healthcheck"]
+ENTRYPOINT ["/app/chat"]
 
 FROM runtime AS gateway
 COPY --from=build /out/gateway /app/gateway

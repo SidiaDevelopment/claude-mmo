@@ -59,6 +59,7 @@ fn spawn_of(id: EntityId, player: &Player) -> ServerMsg {
         max_hp: 100,
         dead: false,
         weapon: None,
+        level: 1,
     };
     ServerMsg::Game(GameEvent::Spawn(EntitySpawn {
         id,
@@ -237,7 +238,14 @@ fn enter(
         stats: SelfStats {
             hp: 100,
             max_hp: 100,
+            mana: 50,
+            max_mana: 50,
             attack: 5,
+            defense: 0,
+            level: 1,
+            xp: 0,
+            xp_next: 100,
+            gold: 0,
         },
         dead: false,
         items: vec![],

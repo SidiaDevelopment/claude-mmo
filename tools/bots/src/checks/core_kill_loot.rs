@@ -14,7 +14,7 @@ use crate::audit;
 use crate::backend::Backend;
 use crate::bot::Interruption;
 use crate::crew::Crew;
-use crate::docker::{CORE, GATEWAY, LOGIN, POSTGRES, WORLD};
+use crate::docker::{all_but, CORE_MEADOW};
 use crate::fighter::Style;
 
 const PLAYERS: usize = 12;
@@ -31,6 +31,8 @@ const FIGHT: Style = Style {
     keep_items: false,
     churn: 2,
     peaceful: false,
+    roam: false,
+    errands: false,
 };
 
 /// What was going on at the kills.
@@ -100,10 +102,7 @@ pub async fn run(backend: &'static Backend) -> Result<String> {
 
 async fn scenario(backend: &'static Backend, crew: &mut Crew) -> Result<Tally> {
     let pool = backend.database()?;
-    let others = backend
-        .docker
-        .runs(&[POSTGRES, LOGIN, WORLD, GATEWAY])
-        .await?;
+    let others = backend.docker.runs(&all_but(&[CORE_MEADOW])).await?;
     let mut tally = Tally::default();
     while tally.kills < KILLS
         || tally.pick_ups < PICK_UPS_WANTED
@@ -161,7 +160,7 @@ async fn kill_once(
     // Most pick-ups happen at once; `docker kill` itself takes a moment too.
     let delay = rand::rng().random_range(0..600);
     tokio::time::sleep(Duration::from_millis(delay)).await;
-    backend.docker.kill(CORE).await?;
+    backend.docker.kill(CORE_MEADOW).await?;
     crew.wait_all(
         "noticing that the core is gone",
         Duration::from_secs(15),
@@ -174,6 +173,7 @@ async fn kill_once(
     let (mut pick_ups, mut operations, mut committed_pick_ups, mut committed_operations) =
         (0, 0, 0, 0);
     let mut stored_items = Vec::new();
+    let mut gold_untold = 0;
     for member in &crew.members {
         let Some(incident) = member.log().incidents.last().cloned() else {
             bail!("nothing recorded")
@@ -195,11 +195,15 @@ async fn kill_once(
         pick_ups += incident.belongings.pending_pick_ups();
         operations += incident.belongings.pending.len() - incident.belongings.pending_pick_ups();
         tally.items_compared += stored.len();
+        let untold = audit::explain_gold(pool, member.character, incident.gold)
+            .await
+            .with_context(|| member.name.clone())?;
+        gold_untold += untold;
         stored_items.push(stored);
     }
     audit::run(pool, &backend.data).await?.ensure_clean()?;
 
-    backend.docker.start(CORE).await?;
+    backend.docker.start(CORE_MEADOW).await?;
     crew.order(|o| {
         o.style = FIGHT;
         o.may_return = true;
@@ -224,8 +228,8 @@ async fn kill_once(
     }
     println!(
         "core killed {delay} ms into the harvest: {pick_ups} pick-ups ({committed_pick_ups} committed) and {operations} \
-         item operations ({committed_operations} committed) under way; all {PLAYERS} bots back after {:.1} s with \
-         exactly the stored items",
+         item operations ({committed_operations} committed) under way, {gold_untold} gold drops stored but not told; \
+         all {PLAYERS} bots back after {:.1} s with exactly the stored items",
         back.as_secs_f32()
     );
     tally.pick_ups += pick_ups;

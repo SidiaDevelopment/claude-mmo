@@ -58,27 +58,64 @@ pub enum GameRequest {
     /// despawns, or the player dies.
     StartAttack { target: EntityId },
     StopAttack,
-    /// `skill` is a key from data/skills.toml.
-    UseSkill { skill: String, target: EntityId },
+    /// `skill` is a key from data/skills.toml. `target` is required for
+    /// skills that target an enemy and ignored for the others.
+    UseSkill { skill: String, target: Option<EntityId> },
     /// Pick up a loot drop entity.
     PickUp { drop: EntityId },
     /// `req` is chosen by the client and echoed in `GameEvent::ItemResult`.
     Item { req: u32, op: ItemRequest },
     /// Only valid while dead.
     Respawn,
+    /// Buy from or sell to a shop NPC. `req` is echoed in
+    /// `GameEvent::ShopResult`.
+    Shop { req: u32, op: ShopRequest },
+    Trade(TradeRequest),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ShopRequest {
+    /// `item` is a key from data/items.toml that the NPC sells.
+    Buy { npc: EntityId, item: String, quantity: u16 },
+    /// Sell `quantity` units of a bag item (the whole stack or part of it).
+    Sell { npc: EntityId, item: Uuid, quantity: u16 },
+}
+
+/// Player-to-player trading. Both players must be alive, on the same map and
+/// close to each other. See docs/architecture.md, "Trading".
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum TradeRequest {
+    /// Ask another player to trade. They receive `TradeEvent::Invited`.
+    Invite { target: EntityId },
+    /// Answer an invitation from `from`.
+    Accept { from: EntityId },
+    Decline { from: EntityId },
+    /// Replace this player's whole offer. `items` are bag items (whole
+    /// stacks). Any change clears BOTH confirmations and increases the trade
+    /// version.
+    SetOffer { items: Vec<Uuid>, gold: u64 },
+    /// Confirm the trade exactly as shown at `version`. Ignored (with
+    /// `TradeError::StaleVersion`) if the trade has changed since.
+    Confirm { version: u32 },
+    /// Leave the trade (or withdraw an invitation). Nothing changes hands.
+    Cancel,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ItemRequest {
-    /// Move a bag item to another bag slot (swaps if the slot is occupied).
+    /// Move a bag item to another bag slot. If the slot holds a stack of the
+    /// same template the stacks merge (up to the template's max_stack);
+    /// otherwise the two items swap.
     MoveInBag { item: Uuid, to_slot: u16 },
     /// Equip a bag item into the slot its kind belongs to. A previously
     /// equipped item takes the bag slot the new one came from.
     Equip { item: Uuid },
     /// Move an equipped item to the first free bag slot.
     Unequip { item: Uuid },
-    /// Permanently destroy a bag item.
+    /// Permanently destroy a bag item (the whole stack).
     Destroy { item: Uuid },
+    /// Use one unit of a consumable bag item (a potion).
+    Use { item: Uuid },
 }
 
 // ---------------------------------------------------------------------------
@@ -133,6 +170,9 @@ pub enum LeaveReason {
     /// The core removed the character (for example the account logged in
     /// again elsewhere, or the core is shutting down).
     Removed,
+    /// A portal transfer could not be completed. The character is safe on
+    /// the map it came from; enter the world again.
+    TransferFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,6 +191,9 @@ pub struct CharacterSummary {
     pub map: String,
 }
 
+/// Sent after `EnterWorld`, and again WITHOUT a preceding `LeftWorld` when
+/// the character has gone through a portal to another map: the client then
+/// forgets every entity and loads the new map.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EnteredWorld {
     pub character_id: Uuid,
@@ -172,8 +215,18 @@ pub struct EnteredWorld {
 pub struct SelfStats {
     pub hp: u32,
     pub max_hp: u32,
-    /// Attack power including equipment.
+    pub mana: u32,
+    pub max_mana: u32,
+    /// Attack power including level and equipment.
     pub attack: u32,
+    /// Damage subtracted from every hit taken (a hit always does at least 1).
+    pub defense: u32,
+    pub level: u8,
+    /// Experience gained within the current level.
+    pub xp: u32,
+    /// Experience needed to finish the current level; 0 at the maximum level.
+    pub xp_next: u32,
+    pub gold: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -185,6 +238,10 @@ pub enum ItemLocation {
 /// Equipment slot numbers used in `ItemView::slot` when
 /// `location == Equipped`.
 pub const EQUIP_SLOT_WEAPON: u16 = 0;
+pub const EQUIP_SLOT_HEAD: u16 = 1;
+pub const EQUIP_SLOT_CHEST: u16 = 2;
+pub const EQUIP_SLOT_RING: u16 = 3;
+pub const EQUIP_SLOTS: u16 = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemView {
@@ -194,6 +251,8 @@ pub struct ItemView {
     pub location: ItemLocation,
     /// Bag index (0..BAG_SLOTS) or equipment slot number.
     pub slot: u16,
+    /// Units in this stack; 1 for anything that does not stack.
+    pub quantity: u16,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -212,7 +271,8 @@ pub enum GameEvent {
     Respawned { id: EntityId, position: Vec3, hp: u32 },
     /// A request by this player was refused.
     ActionRejected { action: ActionKind, reason: ActionError },
-    /// This player's own stats changed (for example after equipping).
+    /// This player's own stats changed (health aside, which arrives through
+    /// `Attack` and `Health`): mana, equipment, level, experience, gold.
     Stats(SelfStats),
     /// Outcome of a `GameRequest::Item`.
     ItemResult { req: u32, result: Result<(), ItemError> },
@@ -220,6 +280,102 @@ pub enum GameEvent {
     InventoryChanged { upserts: Vec<ItemView>, removed: Vec<Uuid> },
     /// Another player's visible equipment changed.
     Appearance { id: EntityId, weapon: Option<String> },
+    /// A skill was used successfully. Sent to everyone who sees the caster,
+    /// including the caster (who starts the cooldown on it). Damage and
+    /// healing it caused follow as `Attack` / `Health` events.
+    SkillUsed { caster: EntityId, skill: String },
+    /// This player gained experience (their share, if in a party).
+    XpGained { amount: u32 },
+    /// A player in view reached a new level.
+    LevelUp { id: EntityId, level: u8 },
+    /// This player's gold changed by looting (`amount` > 0). Shop and trade
+    /// changes are reported by their own results; the new total is in `Stats`.
+    GoldLooted { amount: u32 },
+    /// Outcome of a `GameRequest::Shop`.
+    ShopResult { req: u32, result: Result<(), ShopError> },
+    Trade(TradeEvent),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum TradeEvent {
+    /// Another player wants to trade. Answer with Accept or Decline.
+    Invited { from: EntityId, name: String },
+    /// A trade window is open with this player. Followed by `Updated`.
+    Opened { with: EntityId, name: String },
+    /// The complete current state of the open trade.
+    Updated(TradeView),
+    /// The trade is over. Items and gold changed hands only if `reason` is
+    /// `Completed` (then `InventoryChanged` and `Stats` describe the result).
+    Closed { reason: TradeClosed },
+    /// A trade request by this player was refused; an open trade continues.
+    Rejected { reason: TradeError },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TradeView {
+    /// Increases whenever either offer changes. `Confirm` must name it.
+    pub version: u32,
+    pub mine: TradeOffer,
+    pub theirs: TradeOffer,
+    pub my_confirmed: bool,
+    pub their_confirmed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TradeOffer {
+    pub items: Vec<ItemView>,
+    pub gold: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TradeClosed {
+    Completed,
+    /// One of the two players cancelled.
+    Cancelled,
+    Declined,
+    /// The invitation was not answered in time.
+    Expired,
+    /// The other player disconnected, left the world or changed map.
+    PartnerLeft,
+    TooFar,
+    Died,
+    /// One side has no room for what it would receive. Nothing changed.
+    BagFull,
+    /// The trade could not be saved. Nothing changed.
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TradeError {
+    InvalidTarget,
+    OutOfRange,
+    /// This player or the other one is already trading or invited.
+    Busy,
+    /// Dead, or no such invitation / no open trade.
+    WrongState,
+    /// An offered item does not exist, is equipped, or is listed twice.
+    InvalidItem,
+    NotEnoughGold,
+    /// `Confirm` named an old version.
+    StaleVersion,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ShopError {
+    /// No such NPC in view, or it has no shop.
+    InvalidNpc,
+    OutOfRange,
+    /// The NPC does not sell that item.
+    NotSold,
+    InvalidQuantity,
+    NotEnoughGold,
+    BagFull,
+    /// Unknown item, equipped item, or an item with no sale value.
+    InvalidItem,
+    WrongState,
+    Busy,
+    /// The purchase could not be saved; nothing changed.
+    Failed,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -239,6 +395,7 @@ pub enum EntityKind {
         dead: bool,
         /// Item template key of the equipped weapon.
         weapon: Option<String>,
+        level: u8,
     },
     Monster {
         /// Key from data/monsters.toml.
@@ -252,6 +409,10 @@ pub enum EntityKind {
         /// Whether the receiving player may pick it up.
         yours: bool,
     },
+    /// A non-player character. `npc` is a key from data/npcs.toml.
+    Npc { npc: String },
+    /// Walking into it moves the character to another map.
+    Portal { name: String, target_map: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -261,6 +422,9 @@ pub enum ActionKind {
     PickUp,
     Respawn,
 }
+
+// (ActionKind::UseSkill covers every skill; shop and trade requests have
+// their own result types.)
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ActionError {
@@ -274,6 +438,9 @@ pub enum ActionError {
     BagFull,
     /// Too many requests, or an earlier item operation is still in progress.
     Busy,
+    NotEnoughMana,
+    /// Fighting is not allowed on this map.
+    SafeZone,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -287,6 +454,12 @@ pub enum ItemError {
     Busy,
     /// The operation could not be saved; nothing changed.
     Failed,
+    /// `Use` on something that is not a consumable.
+    NotUsable,
+    /// Potions share a cooldown.
+    OnCooldown,
+    /// Dead players cannot use items.
+    WrongState,
 }
 
 // ---------------------------------------------------------------------------

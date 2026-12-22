@@ -3,88 +3,18 @@
 mod common;
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
-use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
+use common::process::Process;
 use common::*;
-use protocol::{EntityKind, GameEvent, GameRequest, ItemLocation, ItemRequest, Vec3};
-use rpc::core::core_control_client::CoreControlClient;
-use rpc::core::AdmitCharacterRequest;
+use protocol::{
+    EntityId, EntityKind, GameEvent, GameRequest, ItemLocation, ItemRequest, ShopRequest,
+    TradeClosed, TradeEvent, TradeRequest, Vec3,
+};
 use rules::Place;
 use sqlx::PgPool;
-use svc_common::AttachSecret;
 use tokio::net::TcpListener;
 use uuid::Uuid;
-
-/// A core process; killed without warning by `kill` or when dropped.
-struct Process {
-    child: Child,
-    address: SocketAddr,
-}
-
-impl Process {
-    async fn start(pool: &PgPool, world_url: &str) -> Self {
-        let free = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = free.local_addr().unwrap();
-        drop(free);
-        let child = Command::new(env!("CARGO_BIN_EXE_core"))
-            .env("CORE_ID", CORE_ID)
-            .env("CORE_MAPS", "arena")
-            .env("CORE_GRPC_ADDR", address.to_string())
-            .env("CORE_ADVERTISE_URL", format!("http://{address}"))
-            .env("WORLD_GRPC_URL", world_url)
-            .env("DATABASE_URL", database_url(pool).0)
-            .env("INTERNAL_SECRET", SECRET)
-            .env("MMO_DATA_DIR", data_dir())
-            .env("LOG_LEVEL", "warn")
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap();
-        let process = Self { child, address };
-        eventually("the core to listen", async || {
-            tokio::net::TcpStream::connect(address).await.is_ok()
-        })
-        .await;
-        process
-    }
-
-    fn kill(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-
-    /// What world and a gateway do to let a character in.
-    async fn enter(&self, pool: &PgPool, character: Uuid, session: &str) -> Gateway {
-        // Waits for transactions of a dead core that are still ending.
-        let epoch: i64 = sqlx::query_scalar(
-            "UPDATE characters SET owner_core = $2, owner_epoch = owner_epoch + 1 WHERE id = $1 RETURNING owner_epoch",
-        )
-        .bind(character)
-        .bind(CORE_ID)
-        .fetch_one(pool)
-        .await
-        .unwrap();
-        let channel = svc_common::lazy_channel(&format!("http://{}", self.address)).unwrap();
-        CoreControlClient::with_interceptor(channel, AttachSecret::new(SECRET).unwrap())
-            .admit_character(AdmitCharacterRequest {
-                character_id: character.to_string(),
-                owner_epoch: epoch,
-                account_id: String::new(),
-            })
-            .await
-            .unwrap();
-        let gateway = Gateway::connect(self.address).await;
-        gateway.attach(character, epoch, session).await;
-        gateway
-    }
-}
-
-impl Drop for Process {
-    fn drop(&mut self) {
-        self.kill();
-    }
-}
 
 async fn world() -> (String, std::sync::Arc<WorldLog>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -99,7 +29,7 @@ async fn dying_in_the_middle_of_a_pick_up_leaves_nothing(pool: PgPool) {
     let (world_url, _world) = world().await;
     let character = create_character(&pool, "Alice", Vec3::default(), 1).await;
     place_on(&pool, character, "arena", -58.0, -60.0).await;
-    let mut core = Process::start(&pool, &world_url).await;
+    let mut core = Process::start(&pool, CORE_ID, "arena", &world_url).await;
     let mut gateway = core.enter(&pool, character, "Alice").await;
     let dummy = gateway
         .game("the dummy", "Alice", |e| match e {
@@ -145,7 +75,7 @@ async fn dying_in_the_middle_of_a_pick_up_leaves_nothing(pool: PgPool) {
     core.kill();
     lock.commit().await.unwrap();
 
-    let core = Process::start(&pool, &world_url).await;
+    let core = Process::start(&pool, CORE_ID, "arena", &world_url).await;
     let mut gateway = core.enter(&pool, character, "Again").await;
     assert!(gateway.entered("Again").await.items.is_empty());
     let audited: i64 = sqlx::query_scalar("SELECT count(*) FROM item_audit")
@@ -169,7 +99,7 @@ async fn dying_at_any_moment_keeps_items_consistent(pool: PgPool) {
     items.sort();
     let mut audited = 0;
     for round in 0..8u32 {
-        let mut core = Process::start(&pool, &world_url).await;
+        let mut core = Process::start(&pool, CORE_ID, "arena", &world_url).await;
         let session = format!("round {round}");
         let mut gateway = core.enter(&pool, character, &session).await;
         let entered = gateway.entered(&session).await;
@@ -221,4 +151,207 @@ async fn dying_at_any_moment_keeps_items_consistent(pool: PgPool) {
         audited = now;
     }
     assert!(audited > 30, "operations were under way: {audited}");
+}
+
+/// Two traders beside the merchant, in a core of their own.
+struct Market {
+    core: Process,
+    gateway: Gateway,
+    characters: [Uuid; 2],
+    ids: [EntityId; 2],
+    merchant: EntityId,
+}
+
+const NAMES: [&str; 2] = ["Alice", "Bob"];
+
+impl Market {
+    async fn open(pool: &PgPool, world_url: &str, characters: [Uuid; 2]) -> Self {
+        let core = Process::start(pool, CORE_ID, "arena", world_url).await;
+        let mut first = core.enter(pool, characters[0], "unused").await;
+        first.entered("unused").await;
+        let mut gateway = core.enter(pool, characters[1], NAMES[1]).await;
+        let bob = gateway.entered(NAMES[1]).await.you;
+        // Both on one link, so that one reader sees everything.
+        let epoch: i64 = sqlx::query_scalar("SELECT owner_epoch FROM characters WHERE id = $1")
+            .bind(characters[0])
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        gateway.attach(characters[0], epoch, NAMES[0]).await;
+        let alice = gateway.entered(NAMES[0]).await.you;
+        let (mut merchant, mut seen) = (None, false);
+        while merchant.is_none() || !seen {
+            let spawn = |e| match e {
+                GameEvent::Spawn(s) => Some(s),
+                _ => None,
+            };
+            let s = gateway.game("the surroundings", NAMES[0], spawn).await;
+            seen |= s.id == bob;
+            if matches!(&s.kind, EntityKind::Npc { npc } if npc == "merchant") {
+                merchant = Some(s.id);
+            }
+        }
+        Self {
+            core,
+            gateway,
+            characters,
+            ids: [alice, bob],
+            merchant: merchant.unwrap(),
+        }
+    }
+
+    async fn trade(&self, who: usize, request: TradeRequest) {
+        let request = GameRequest::Trade(request);
+        self.gateway
+            .request(self.characters[who], NAMES[who], request)
+            .await;
+    }
+
+    /// Everything up to the confirmations. `first` gives gold and gets items.
+    async fn agree(&mut self, first: usize, gold: u64, items: Vec<Uuid>) {
+        let second = 1 - first;
+        let target = self.ids[second];
+        self.trade(first, TradeRequest::Invite { target }).await;
+        let from = self.ids[first];
+        let invited = |e| match e {
+            GameEvent::Trade(TradeEvent::Invited { .. }) => Some(()),
+            _ => None,
+        };
+        self.gateway
+            .game("invitation", NAMES[second], invited)
+            .await;
+        self.trade(second, TradeRequest::Accept { from }).await;
+        let offer = TradeRequest::SetOffer {
+            items: vec![],
+            gold,
+        };
+        self.trade(first, offer).await;
+        let offered = items.len();
+        self.trade(second, TradeRequest::SetOffer { items, gold: 0 })
+            .await;
+        let updated = |e| match e {
+            GameEvent::Trade(TradeEvent::Updated(v))
+                if v.mine.gold == gold && v.theirs.items.len() == offered =>
+            {
+                Some(v.version)
+            }
+            _ => None,
+        };
+        let version = self.gateway.game("offers", NAMES[first], updated).await;
+        for who in [first, second] {
+            self.trade(who, TradeRequest::Confirm { version }).await;
+        }
+    }
+}
+
+async fn traders(pool: &PgPool) -> [Uuid; 2] {
+    let mut characters = [Uuid::nil(); 2];
+    for (n, name) in NAMES.into_iter().enumerate() {
+        characters[n] = create_character(pool, name, Vec3::default(), 1).await;
+        place_on(pool, characters[n], "arena", -58.0 + n as f32, 60.0).await;
+        give_gold(pool, characters[n], 100).await;
+    }
+    characters
+}
+
+/// Waits until the core is stopped by the lock in the middle of a
+/// transaction.
+async fn stuck(pool: &PgPool) {
+    eventually("the core to wait for the lock", async || {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity
+             WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'INSERT INTO gold_audit%'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        waiting == 1
+    })
+    .await;
+}
+
+/// The items are moved and the first balance is changed, the rest is not.
+#[sqlx::test(migrations = "../../migrations")]
+async fn dying_in_the_middle_of_a_trade_or_purchase_changes_nothing(pool: PgPool) {
+    let (world_url, _world) = world().await;
+    let characters = traders(&pool).await;
+    let sword = give_item(&pool, characters[1], "iron_sword", Place::Bag(0)).await;
+    for purchase in [false, true] {
+        let mut market = Market::open(&pool, &world_url, characters).await;
+        let mut lock = pool.begin().await.unwrap();
+        sqlx::query("LOCK TABLE gold_audit IN SHARE MODE")
+            .execute(&mut *lock)
+            .await
+            .unwrap();
+        if purchase {
+            let op = ShopRequest::Buy {
+                npc: market.merchant,
+                item: "health_potion".into(),
+                quantity: 3,
+            };
+            let request = GameRequest::Shop { req: 1, op };
+            let gateway = &market.gateway;
+            gateway.request(characters[0], NAMES[0], request).await;
+        } else {
+            market.agree(0, 40, vec![sword]).await;
+        }
+        stuck(&pool).await;
+        market.core.kill();
+        lock.commit().await.unwrap();
+        // Enters again, which waits for the dead transaction to end.
+        let market = Market::open(&pool, &world_url, characters).await;
+        for character in characters {
+            assert_eq!(gold_of(&pool, character).await, 100);
+        }
+        assert!(item_rows(&pool, characters[0]).await.is_empty());
+        assert_eq!(item_rows(&pool, characters[1]).await.len(), 1);
+        assert_audit_clean(&pool).await;
+        drop(market);
+    }
+}
+
+/// The core is killed at random moments of a series of trades.
+#[sqlx::test(migrations = "../../migrations")]
+async fn dying_at_any_moment_of_a_trade_is_all_or_nothing(pool: PgPool) {
+    let (world_url, _world) = world().await;
+    let characters = traders(&pool).await;
+    let sword = give_item(&pool, characters[1], "iron_sword", Place::Bag(0)).await;
+    let mut completed = 0;
+    for _ in 0..8 {
+        let mut market = Market::open(&pool, &world_url, characters).await;
+        let life = Duration::from_micros(fastrand::u64(100_000..900_000));
+        let trading = async {
+            loop {
+                let mine = item_rows(&pool, characters[0]).await;
+                // Whoever has the sword sells it for 7 gold.
+                let buyer = usize::from(mine.contains_key(&sword));
+                market.agree(buyer, 7, vec![sword]).await;
+                for name in NAMES {
+                    let closed = |e| match e {
+                        GameEvent::Trade(TradeEvent::Closed { reason }) => Some(reason),
+                        _ => None,
+                    };
+                    let reason = market.gateway.game("the end", name, closed).await;
+                    assert_eq!(reason, TradeClosed::Completed);
+                }
+                completed += 1;
+            }
+        };
+        let _ = tokio::time::timeout(life, trading).await;
+        market.core.kill();
+        sqlx::query("SELECT 1 FROM characters FOR UPDATE")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let gold = [
+            gold_of(&pool, characters[0]).await,
+            gold_of(&pool, characters[1]).await,
+        ];
+        let first_has_it = item_rows(&pool, characters[0]).await.contains_key(&sword);
+        let expected = if first_has_it { [93, 107] } else { [100, 100] };
+        assert_eq!(gold, expected, "the sword and its price go together");
+        assert_audit_clean(&pool).await;
+    }
+    println!("{completed} trades completed");
+    assert!(completed > 3);
 }

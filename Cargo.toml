@@ -13,6 +13,8 @@ members = [
     "services/gateway",
     "services/world",
     "services/core",
+    "services/chat",
+    "services/social",
     "client",
     "tools/bots",
     "tools/migrate",

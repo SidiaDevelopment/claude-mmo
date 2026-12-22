@@ -29,8 +29,8 @@ const TOLERANCE_METRES: f32 = 1.0;
 
 pub async fn run(backend: &'static Backend) -> Result<String> {
     let pool = backend.database()?;
-    // Stays around the spawn point, away from monsters, sees everybody, and notices a character
-    // that exists twice.
+    // Stays around the spawn point of the town, sees everybody, and notices a
+    // character that exists twice.
     let mut witness = Crew::new(Style {
         peaceful: true,
         ..Style::default()

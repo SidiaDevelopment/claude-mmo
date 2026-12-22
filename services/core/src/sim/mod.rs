@@ -5,24 +5,32 @@
 //! and messages leave through channels.
 //!
 //! This file is about *characters*: loading, attaching to a gateway session,
-//! saving, and leaving. Their items are in [`items`], what happens on a map is
-//! in [`map`].
+//! saving, and leaving. Their items and gold are in [`operations`], moving to
+//! other maps is in [`transfer`], what happens on a map is in [`map`].
 //!
 //! ```text
 //!  admit ─▶ Loading ─▶ Waiting ─attach─▶ Active ─▶ Leaving ─saved─▶ (gone, released)
 //!                         └───── nobody attached ─────▲
 //! ```
 
+mod attributes;
+pub mod belongings;
 mod combat;
+mod fixtures;
 pub mod grid;
 pub mod input;
-pub mod items;
 mod loot;
 pub mod map;
 mod monsters;
+mod operations;
 pub mod outbox;
 mod path;
+mod progress;
 pub mod runner;
+mod shop;
+mod timers;
+mod trade;
+mod transfer;
 pub mod view;
 
 use std::collections::HashMap;
@@ -31,18 +39,22 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use gamedata::GameData;
-use protocol::{EntityId, GameRequest, MoveInput};
+use protocol::{EntityId, GameRequest, MoveInput, TradeClosed};
 use rpc::core::DropReason;
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::config::Timings;
-use crate::persistence::{Job, JobResult};
-use crate::store::{CharacterSave, StoreError, StoredCharacter};
-use crate::world::Release;
-use items::CharacterItems;
-use map::{Character, MapState, Timers};
+use crate::persistence::{Job, JobResult, StayId};
+use crate::social::{Parties, PartyChange};
+use crate::store::{CharacterSave, LastSave, StoreError, StoredCharacter};
+use crate::world::{Release, TransferCall, TransferOutcome};
+use belongings::Belongings;
+use map::{Character, MapState};
 use outbox::{Link, LinkId, LinkSender, Session};
+use timers::{Arrival, Timers};
+use trade::OfferVersions;
+use transfer::{Handover, Transfer};
 
 /// Requests from world, database results and the stop signal. Few, so their
 /// channel is unbounded and always accepted.
@@ -60,6 +72,11 @@ pub enum Control {
         reply: oneshot::Sender<bool>,
     },
     Job(JobResult),
+    Transferred {
+        stay: StayId,
+        outcome: TransferOutcome,
+    },
+    Parties(PartyChange),
     Shutdown,
 }
 
@@ -121,10 +138,16 @@ pub enum FromLink {
 pub struct Outputs {
     pub jobs: mpsc::UnboundedSender<Job>,
     pub releases: mpsc::UnboundedSender<Release>,
+    pub transfers: mpsc::UnboundedSender<TransferCall>,
 }
 
 const RETRY_FIRST: Duration = Duration::from_millis(500);
 const RETRY_LONGEST: Duration = Duration::from_secs(5);
+
+/// How long to wait after so many failures of the same thing before.
+fn retry_delay(failures: u32) -> Duration {
+    (RETRY_FIRST * 2u32.pow(failures.min(8))).min(RETRY_LONGEST)
+}
 
 /// One stay of a character on this core.
 struct Stay {
@@ -141,6 +164,16 @@ struct Saving {
     /// When the next save is started, if none is in flight.
     due: Instant,
     failures: u32,
+    /// [`LastSave::id`] of the newest save that is known to have succeeded.
+    last: Option<i64>,
+}
+
+/// A character that has left this core a moment ago.
+struct Departed {
+    timers: Timers,
+    left: u32,
+    /// If the character comes back with another save, it has been elsewhere.
+    last_save: Option<i64>,
 }
 
 enum Phase {
@@ -148,15 +181,17 @@ enum Phase {
     Loading { replies: Vec<AdmitReply> },
     /// Loaded, not on the map until a gateway attaches.
     Waiting {
-        character: Character,
+        character: Box<Character>,
         map: usize,
-        deadline: Instant,
+        loaded: Instant,
+        last_save: LastSave,
     },
     /// On the map. `abandoned` is set while the gateway link is broken.
     Active {
         map: usize,
         entity: EntityId,
         abandoned: Option<Instant>,
+        transfer: Option<Transfer>,
     },
     /// Off the map; its final state is being saved.
     Leaving(Leaving),
@@ -177,10 +212,13 @@ pub struct Sim {
     timings: Timings,
     maps: Vec<MapState>,
     stays: HashMap<Uuid, Stay>,
-    /// Of characters that left a moment ago. An entry lives until its last
-    /// timer has run out, so there are never more than characters that left
-    /// within the longest cooldown.
-    departed: HashMap<Uuid, Timers>,
+    /// An entry lives for the longest cooldown there is, so there are never
+    /// more than characters that left within that time.
+    departed: HashMap<Uuid, Departed>,
+    longest_timer: u32,
+    /// By the instance of the stay that has ended.
+    handovers: HashMap<u64, Handover>,
+    parties: Parties,
     links: HashMap<LinkId, Arc<Link>>,
     outputs: Outputs,
     last_instance: u64,
@@ -198,6 +236,7 @@ impl Sim {
     ) -> anyhow::Result<Self> {
         anyhow::ensure!(!map_keys.is_empty(), "CORE_MAPS names no map");
         let data = Arc::new(data.clone());
+        let versions = OfferVersions::default();
         let maps = map_keys
             .iter()
             .map(|key| {
@@ -205,15 +244,18 @@ impl Sim {
                     .maps
                     .get(key)
                     .with_context(|| format!("CORE_MAPS: map {key:?} does not exist"))?;
-                MapState::new(def.clone(), data.clone())
+                MapState::new(def.clone(), data.clone(), versions.clone())
             })
             .collect::<anyhow::Result<_>>()?;
         Ok(Self {
+            longest_timer: timers::longest(&data),
             data,
             timings,
             maps,
             stays: HashMap::new(),
             departed: HashMap::new(),
+            handovers: HashMap::new(),
+            parties: Parties::new(),
             links: HashMap::new(),
             outputs,
             last_instance: 0,
@@ -244,27 +286,20 @@ impl Sim {
                 reply,
             } => self.admit(character, epoch, reply, now),
             Control::Evict { character, reply } => self.evict(character, reply, now),
-            Control::Job(JobResult::Loaded {
-                instance,
-                character,
-                result,
-            }) => self.loaded(instance, character, result, now),
-            Control::Job(JobResult::Saved {
-                instance,
-                character,
-                result,
-            }) => self.saved(instance, character, result, now),
-            Control::Job(JobResult::ItemsWritten {
-                instance,
-                character,
+            Control::Job(JobResult::Loaded { stay, result }) => self.loaded(stay, result, now),
+            Control::Job(JobResult::Saved { stay, result }) => self.saved(stay, result, now),
+            Control::Job(JobResult::Written {
+                stays,
+                op,
                 drop,
                 result,
-            }) => self.items_written(instance, character, drop, result, now),
-            Control::Job(JobResult::ItemsLoaded {
-                instance,
-                character,
-                result,
-            }) => self.items_loaded(instance, character, result, now),
+            }) => self.written(stays, op, drop, result, now),
+            Control::Job(JobResult::Truth { stay, op, result }) => {
+                self.truth_read(stay, op, result, now)
+            }
+            Control::Job(JobResult::Owns { stay, result }) => self.owner_read(stay, result, now),
+            Control::Transferred { stay, outcome } => self.transferred(stay, outcome, now),
+            Control::Parties(change) => change.apply(&mut self.parties),
             Control::Shutdown => self.shut_down(now),
         }
     }
@@ -286,6 +321,8 @@ impl Sim {
                 if self.find_active(character, &session).is_some() {
                     self.leave(character, now);
                 }
+                self.handovers
+                    .retain(|_, h| h.character != character || h.session.id != session);
             }
             FromLink::Game {
                 character,
@@ -313,16 +350,46 @@ impl Sim {
     pub fn tick(&mut self, now: Instant) -> bool {
         self.tick = self.tick.wrapping_add(1);
         for map in &mut self.maps {
-            map.tick(self.tick);
+            map.tick(self.tick, &self.parties);
         }
+        self.collect_earnings();
+        self.enter_portals(now);
+        let (tick, longest) = (self.tick, self.longest_timer);
         self.departed
-            .retain(|_, timers| !timers.are_over(self.tick));
+            .retain(|_, d| tick < d.left.saturating_add(longest));
         self.close_broken_links(now);
         self.expire(now);
         self.start_due_saves(now);
-        self.start_item_checks(now);
+        self.start_checks(now);
+        self.check_owners(now);
         self.stop_by
             .is_none_or(|stop_by| !self.finish_shutdown(now >= stop_by))
+    }
+
+    /// The map and entity of a character that is on a map.
+    fn on_map(&self, character: Uuid) -> Option<(usize, EntityId)> {
+        match self.stays.get(&character)?.phase {
+            Phase::Active { map, entity, .. } => Some((map, entity)),
+            _ => None,
+        }
+    }
+
+    /// The current stay of a character, and the epoch it is owned at.
+    fn stay_id(&self, character: Uuid) -> Option<(StayId, i64)> {
+        let stay = self.stays.get(&character)?;
+        let instance = stay.instance;
+        Some((
+            StayId {
+                character,
+                instance,
+            },
+            stay.epoch,
+        ))
+    }
+
+    fn is_current(&self, stay: StayId) -> bool {
+        let current = self.stays.get(&stay.character);
+        current.is_some_and(|s| s.instance == stay.instance)
     }
 
     // ------------------------------------------------------------ entering
@@ -352,8 +419,14 @@ impl Sim {
             }
             // Ownership has moved on since, so what is loaded is outdated
             // and could not be saved any more.
-            tracing::warn!(%character, old = stay.epoch, new = epoch, "admitted again at a newer epoch");
-            self.discard(character, DropReason::Evicted);
+            tracing::info!(%character, old = stay.epoch, new = epoch, "admitted again at a newer epoch");
+            let reason = if self.is_transferring(character) {
+                DropReason::TransferFailed
+            } else {
+                DropReason::Evicted
+            };
+            self.hand_over(character);
+            self.discard(character, reason);
         }
         self.last_instance += 1;
         let instance = self.last_instance;
@@ -361,6 +434,7 @@ impl Sim {
             in_flight: false,
             due: now,
             failures: 0,
+            last: None,
         };
         self.stays.insert(
             character,
@@ -373,73 +447,41 @@ impl Sim {
                 },
             },
         );
-        self.submit(Job::Load {
-            instance,
+        let stay = StayId {
             character,
-            epoch,
-        });
+            instance,
+        };
+        self.submit(Job::Load { stay, epoch });
     }
 
-    fn loaded(
-        &mut self,
-        instance: u64,
-        character: Uuid,
-        result: Result<StoredCharacter, StoreError>,
-        now: Instant,
-    ) {
-        let Some(stay) = self
-            .stays
-            .get_mut(&character)
-            .filter(|s| s.instance == instance)
-        else {
+    fn loaded(&mut self, id: StayId, result: Result<StoredCharacter, StoreError>, now: Instant) {
+        let character = id.character;
+        if !self.is_current(id) {
             return;
-        };
-        let Phase::Loading { replies } = &mut stay.phase else {
-            return;
-        };
-        let replies = std::mem::take(replies);
-
+        }
         let outcome = result
             .map_err(|e| match e {
                 StoreError::NotFound => AdmitError::NotFound,
                 StoreError::NotOwner => AdmitError::NotOwner,
                 error => AdmitError::LoadFailed(error.to_string()),
             })
-            .and_then(|stored| {
-                let map = self.maps.iter().position(|m| *m.key == *stored.map_key);
-                let map = map.ok_or(AdmitError::MapNotHosted(stored.map_key))?;
-                // Never play with items that are not certain: refuse instead.
-                let items = CharacterItems::new(stored.items)
-                    .map_err(|e| AdmitError::LoadFailed(e.to_string()))?;
-                let position = self.maps[map].entry_position(stored.position);
-                let yaw = if stored.yaw.is_finite() {
-                    stored.yaw
-                } else {
-                    0.0
-                };
-                let hp = u32::try_from(stored.hp)
-                    .unwrap_or(0)
-                    .min(self.data.game.player.max_hp);
-                Ok((
-                    map,
-                    Character {
-                        id: character,
-                        name: stored.name,
-                        position,
-                        yaw,
-                        hp,
-                        items,
-                    },
-                ))
-            });
+            .and_then(|stored| self.restore(character, stored));
+        let Some(stay) = self.stays.get_mut(&character) else {
+            return;
+        };
+        let Phase::Loading { replies } = &mut stay.phase else {
+            return;
+        };
+        let replies = std::mem::take(replies);
         match outcome {
-            Ok((map, loaded)) => {
+            Ok((map, restored, last_save)) => {
                 let key = &self.maps[map].key;
-                let deadline = now + self.timings.attach_timeout;
+                stay.saving.last = Some(last_save.id);
                 stay.phase = Phase::Waiting {
-                    character: loaded,
+                    character: Box::new(restored),
                     map,
-                    deadline,
+                    loaded: now,
+                    last_save,
                 };
                 for reply in replies {
                     let _ = reply.send(Ok(key.to_string()));
@@ -454,6 +496,47 @@ impl Sim {
                     // Repeated requests are rare; the first gets the details.
                     let _ = reply.send(Err(error.take().unwrap_or(AdmitError::Superseded)));
                 }
+            }
+        }
+    }
+
+    /// Builds a character from what is stored.
+    fn restore(
+        &self,
+        id: Uuid,
+        stored: StoredCharacter,
+    ) -> Result<(usize, Character, LastSave), AdmitError> {
+        let map = self.maps.iter().position(|m| *m.key == *stored.map_key);
+        let map = map.ok_or(AdmitError::MapNotHosted(stored.map_key))?;
+        // Never play with items that are not certain: refuse instead.
+        let belongings = Belongings::new(stored.possessions)
+            .map_err(|e| AdmitError::LoadFailed(e.to_string()))?;
+        let xp = u64::try_from(stored.xp).unwrap_or(0);
+        let mut character = Character::new(id, stored.name, xp, belongings, &self.data);
+        character.position = self.maps[map].entry_position(stored.position);
+        if stored.yaw.is_finite() {
+            character.yaw = stored.yaw;
+        }
+        character.hp = u32::try_from(stored.hp).unwrap_or(0).min(character.hp);
+        // World creates characters without mana. They start with all of it.
+        if stored.last_save.age.is_some() {
+            character.mana = u32::try_from(stored.mana).unwrap_or(0).min(character.mana);
+        }
+        Ok((map, character, stored.last_save))
+    }
+
+    /// What is known about the timers of a character that enters.
+    fn arrival(&mut self, character: Uuid, last_save: LastSave, waited: Duration) -> Arrival {
+        let departed = self.departed.remove(&character);
+        if let Some(departed) = departed.filter(|d| d.last_save == Some(last_save.id)) {
+            return Arrival::Back(departed.timers);
+        }
+        match last_save.age {
+            None => Arrival::New,
+            Some(age) => {
+                let ticks = (age + waited).as_millis() / runner::TICK.as_millis();
+                let ticks = u32::try_from(ticks).unwrap_or(u32::MAX);
+                Arrival::Unknown { ticks }
             }
         }
     }
@@ -490,18 +573,25 @@ impl Sim {
                     },
                 );
                 let Phase::Waiting {
-                    character: loaded,
+                    character: waiting,
                     map,
-                    ..
+                    loaded,
+                    last_save,
                 } = taken
                 else {
                     return;
                 };
-                let entity = self.maps[map].insert_player(loaded, self.departed.remove(&character));
+                let waited = now.saturating_duration_since(loaded);
+                let arrival = self.arrival(character, last_save, waited);
+                let entity = self.maps[map].insert_player(*waiting, arrival);
+                let Some(stay) = self.stays.get_mut(&character) else {
+                    return;
+                };
                 stay.phase = Phase::Active {
                     map,
                     entity,
                     abandoned: None,
+                    transfer: None,
                 };
                 // Spread the periodic saves of players who enter together.
                 stay.saving.due = now + self.timings.save_interval.mul_f32(fastrand::f32());
@@ -511,6 +601,7 @@ impl Sim {
                 map,
                 entity,
                 abandoned,
+                ..
             } => {
                 *abandoned = None;
                 (*map, *entity)
@@ -562,6 +653,7 @@ impl Sim {
     /// Takes a character off its map and starts its final save. Returns the
     /// session that was attached. Does nothing if it is already leaving.
     fn leave(&mut self, character: Uuid, now: Instant) -> Option<Session> {
+        let last_save = self.stays.get(&character)?.saving.last;
         let stay = self.stays.get_mut(&character)?;
         let (save, session) = match &stay.phase {
             Phase::Waiting { character, map, .. } => {
@@ -569,7 +661,15 @@ impl Sim {
             }
             Phase::Active { map, entity, .. } => {
                 let departed = self.maps[*map].remove_player(*entity)?;
-                self.departed.insert(character, departed.timers);
+                let left = departed.timers.left;
+                self.departed.insert(
+                    character,
+                    Departed {
+                        timers: departed.timers,
+                        left,
+                        last_save,
+                    },
+                );
                 (
                     snapshot(&departed.character, stay.epoch, &self.maps[*map]),
                     departed.session,
@@ -588,11 +688,17 @@ impl Sim {
         session
     }
 
-    /// Forgets a character without saving it.
+    /// Forgets a character without saving it and tells its gateway.
     fn discard(&mut self, character: Uuid, reason: DropReason) {
-        let Some(stay) = self.stays.remove(&character) else {
-            return;
-        };
+        if let Some(session) = self.forget(character) {
+            session.send_dropped(character, reason);
+        }
+    }
+
+    /// Forgets a character without saving it. Returns the session that was
+    /// attached.
+    fn forget(&mut self, character: Uuid) -> Option<Session> {
+        let stay = self.stays.remove(&character)?;
         match stay.phase {
             Phase::Loading { replies } => {
                 for reply in replies {
@@ -601,12 +707,14 @@ impl Sim {
             }
             Phase::Waiting { .. } => {}
             Phase::Active { map, entity, .. } => {
-                if let Some(departed) = self.maps[map].remove_player(entity) {
-                    self.departed.insert(character, departed.timers);
-                    if let Some(session) = departed.session {
-                        session.send_dropped(character, reason);
-                    }
-                }
+                let departed = self.maps[map].remove_player(entity)?;
+                let entry = Departed {
+                    left: departed.timers.left,
+                    timers: departed.timers,
+                    last_save: stay.saving.last,
+                };
+                self.departed.insert(character, entry);
+                return departed.session;
             }
             Phase::Leaving(leaving) => {
                 for eviction in leaving.evictions {
@@ -617,15 +725,17 @@ impl Sim {
                 }
             }
         }
+        None
     }
 
     /// Handles everything that ends by itself after a while.
     fn expire(&mut self, now: Instant) {
+        self.expire_transfers(now);
         let expired: Vec<Uuid> = self
             .stays
             .iter()
             .filter(|(_, stay)| match &stay.phase {
-                Phase::Waiting { deadline, .. } => now >= *deadline,
+                Phase::Waiting { loaded, .. } => now >= *loaded + self.timings.attach_timeout,
                 Phase::Active {
                     abandoned: Some(since),
                     ..
@@ -662,17 +772,20 @@ impl Sim {
                 map,
                 entity,
                 abandoned,
+                ..
             } = &mut stay.phase
             else {
                 continue;
             };
-            let Some(player) = self.maps[*map].player_mut(*entity) else {
+            let state = &mut self.maps[*map];
+            let Some(player) = state.player_mut(*entity) else {
                 continue;
             };
             if player.session.as_ref().is_some_and(|s| s.link.id == link) {
                 player.session = None;
                 *abandoned = Some(now);
                 affected += 1;
+                state.leave_deal(*entity, TradeClosed::PartnerLeft, None);
             }
         }
         tracing::info!(link, characters = affected, "gateway link closed");
@@ -685,7 +798,12 @@ impl Sim {
             .stays
             .iter()
             .filter(|(_, s)| {
-                let saveable = matches!(s.phase, Phase::Active { .. } | Phase::Leaving(_));
+                // A transfer saves for itself, and after that nothing may be
+                // written: the character could belong to another core already.
+                let saveable = matches!(
+                    s.phase,
+                    Phase::Active { transfer: None, .. } | Phase::Leaving(_)
+                );
                 saveable && !s.saving.in_flight && now >= s.saving.due
             })
             .map(|(id, _)| *id)
@@ -695,19 +813,20 @@ impl Sim {
         }
     }
 
-    /// Submits a save of the current state unless one is under way.
-    fn start_save(&mut self, character: Uuid) {
+    /// Submits a save of the current state unless one is under way. Returns
+    /// whether it did.
+    fn start_save(&mut self, character: Uuid) -> bool {
         let Some(stay) = self.stays.get_mut(&character) else {
-            return;
+            return false;
         };
         if stay.saving.in_flight {
-            return;
+            return false;
         }
         let save = match &mut stay.phase {
             Phase::Active { map, entity, .. } => {
                 let state = &self.maps[*map];
                 let Some(player) = state.player(*entity) else {
-                    return;
+                    return false;
                 };
                 snapshot(&player.character, stay.epoch, state)
             }
@@ -715,37 +834,43 @@ impl Sim {
                 leaving.submitted = true;
                 leaving.save.clone()
             }
-            Phase::Loading { .. } | Phase::Waiting { .. } => return,
+            Phase::Loading { .. } | Phase::Waiting { .. } => return false,
         };
         stay.saving.in_flight = true;
-        let instance = stay.instance;
-        self.submit(Job::Save { instance, save });
+        let stay = StayId {
+            character,
+            instance: stay.instance,
+        };
+        self.submit(Job::Save { stay, save });
+        true
     }
 
-    fn saved(
-        &mut self,
-        instance: u64,
-        character: Uuid,
-        result: Result<(), StoreError>,
-        now: Instant,
-    ) {
-        let Some(stay) = self
-            .stays
-            .get_mut(&character)
-            .filter(|s| s.instance == instance)
-        else {
+    fn saved(&mut self, id: StayId, result: Result<i64, StoreError>, now: Instant) {
+        let character = id.character;
+        if !self.is_current(id) {
+            return;
+        }
+        let Some(stay) = self.stays.get_mut(&character) else {
             return;
         };
         stay.saving.in_flight = false;
         match result {
-            Ok(()) => {
+            Ok(save) => {
                 stay.saving.failures = 0;
                 stay.saving.due = now + self.timings.save_interval;
+                stay.saving.last = Some(save);
                 match &stay.phase {
-                    Phase::Leaving(leaving) if leaving.submitted => self.left(character),
+                    Phase::Leaving(leaving) if leaving.submitted => {
+                        if let Some(departed) = self.departed.get_mut(&character) {
+                            departed.last_save = Some(save);
+                        }
+                        self.left(character);
+                    }
                     // That was a periodic save from before it left.
-                    Phase::Leaving(_) => self.start_save(character),
-                    _ => {}
+                    Phase::Leaving(_) => {
+                        self.start_save(character);
+                    }
+                    _ => self.saved_for_transfer(character, true),
                 }
             }
             Err(StoreError::NotOwner | StoreError::NotFound) => {
@@ -753,11 +878,10 @@ impl Sim {
                 self.discard(character, DropReason::NotOwner);
             }
             Err(error) => {
-                let delay =
-                    (RETRY_FIRST * 2u32.pow(stay.saving.failures.min(8))).min(RETRY_LONGEST);
+                stay.saving.due = now + retry_delay(stay.saving.failures);
                 stay.saving.failures = stay.saving.failures.saturating_add(1);
-                stay.saving.due = now + delay;
                 tracing::warn!(%character, %error, attempt = stay.saving.failures, "save failed; trying again");
+                self.saved_for_transfer(character, false);
             }
         }
     }
@@ -793,6 +917,11 @@ impl Sim {
         }
         self.stop_by = Some(now + self.timings.shutdown_save_limit);
         tracing::info!(characters = self.stays.len(), "saving all characters");
+        for (_, handover) in self.handovers.drain() {
+            handover
+                .session
+                .send_dropped(handover.character, DropReason::Shutdown);
+        }
         let characters: Vec<Uuid> = self.stays.keys().copied().collect();
         for character in characters {
             let Some(stay) = self.stays.get_mut(&character) else {
@@ -838,5 +967,8 @@ fn snapshot(character: &Character, epoch: i64, map: &MapState) -> CharacterSave 
         position: character.position,
         yaw: character.yaw,
         hp: character.hp,
+        mana: character.mana,
+        level: character.level(),
+        xp: character.xp(),
     }
 }

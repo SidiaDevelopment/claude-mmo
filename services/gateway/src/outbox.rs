@@ -22,6 +22,8 @@ pub struct Outbox {
 impl Outbox {
     pub fn new(mut stream: quinn::SendStream) -> Self {
         let (frames, mut queue) = mpsc::channel::<Vec<u8>>(CAPACITY);
+        // Before anything on the social stream, whose priority is 0.
+        let _ = stream.set_priority(1);
         let writer = tokio::spawn(async move {
             while let Some(frame) = queue.recv().await {
                 if stream.write_all(&frame).await.is_err() {

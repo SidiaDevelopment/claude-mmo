@@ -187,3 +187,132 @@ async fn the_binary_serves_and_stops_cleanly(pool: PgPool) {
     assert_eq!(saved(&pool, character).await, (position, true));
     assert_eq!(*world.releases.lock().unwrap(), [(character, 1)]);
 }
+
+/// The whole back end as an operator starts it: two cores with one map each
+/// and the real world service, with the data of the game.
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "needs the world binary beside the core's: cargo build -p world-service"]
+async fn two_core_processes_and_a_real_world(pool: PgPool) {
+    use rpc::world::world_sessions_client::WorldSessionsClient;
+    use rpc::world::{EnterWorldRequest, OpenSessionRequest};
+
+    let mut addresses = Vec::new();
+    for _ in 0..3 {
+        let free = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        addresses.push(free.local_addr().unwrap());
+    }
+    let database = database_url(&pool).0;
+    let world_url = format!("http://{}", addresses[0]);
+    let binary = std::path::Path::new(env!("CARGO_BIN_EXE_core"))
+        .with_file_name(format!("world{}", std::env::consts::EXE_SUFFIX));
+    let mut world = Command::new(binary)
+        .env("WORLD_GRPC_ADDR", addresses[0].to_string())
+        .env("DATABASE_URL", &database)
+        .env("INTERNAL_SECRET", SECRET)
+        .env("MMO_DATA_DIR", real_data_dir())
+        .env("LOG_LEVEL", "info")
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("the world binary");
+    let command = |n: usize| -> Command {
+        let mut command = core(&database, &addresses[n].to_string(), &world_url);
+        command
+            .env("CORE_ID", format!("core-{n}"))
+            .env("CORE_MAPS", ["", "town", "meadow"][n]);
+        command
+    };
+    let mut cores = [start(command(1)), start(command(2))];
+    for n in [1, 2] {
+        eventually("health", async || {
+            let output = command(n).arg("healthcheck").output().unwrap();
+            output.status.code() == Some(0)
+        })
+        .await;
+    }
+
+    // Beside the portal of the town.
+    let character = create_character(&pool, "Alice", Vec3::new(0.0, 0.0, -31.0), 1).await;
+    sqlx::query("UPDATE characters SET map_key = 'town', owner_core = NULL")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let account: uuid::Uuid = sqlx::query_scalar("SELECT account_id FROM characters")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let channel = svc_common::lazy_channel(&world_url).unwrap();
+    let mut sessions =
+        WorldSessionsClient::with_interceptor(channel, AttachSecret::new(SECRET).unwrap());
+    let session = uuid::Uuid::new_v4().to_string();
+    sessions
+        .open_session(OpenSessionRequest {
+            gateway_id: "gateway-test".into(),
+            session_id: session.clone(),
+            account_id: account.to_string(),
+        })
+        .await
+        .unwrap();
+    let enter = EnterWorldRequest {
+        account_id: account.to_string(),
+        session_id: session.clone(),
+        character_id: character.to_string(),
+    };
+    let mut place = None;
+    eventually("the town to be hosted", async || {
+        place = sessions.enter_world(enter.clone()).await.ok();
+        place.is_some()
+    })
+    .await;
+    let place = place.unwrap().into_inner();
+    assert_eq!(
+        (place.core_id.as_str(), place.map_key.as_str()),
+        ("core-1", "town")
+    );
+    let mut town = Gateway::connect(addresses[1]).await;
+    town.attach(character, place.owner_epoch, &session).await;
+    town.entered(&session).await;
+    let steps = (1..=4).map(|seq| input(seq, [0.0, -1.0])).collect();
+    town.send_move(character, &session, steps).await;
+    let to = town.transferred(&session).await;
+    assert_eq!(to.map_key, "meadow");
+    let mut meadow = Gateway::connect(addresses[2]).await;
+    meadow.attach(character, to.owner_epoch, &session).await;
+    let entered = meadow.entered(&session).await;
+    assert_eq!(
+        (entered.map.as_str(), entered.position),
+        ("meadow", Vec3::new(0.0, 0.0, 8.0))
+    );
+    let step = vec![input(entered.next_input_seq, [1.0, 0.0])];
+    meadow.send_move(character, &session, step).await;
+    let ack = meadow.ack(&session, entered.next_input_seq).await;
+    let position = ack.ack.unwrap().position;
+
+    for process in &cores {
+        ask_to_stop(process);
+    }
+    assert_eq!(meadow.dropped(&session).await, DropReason::Shutdown);
+    for process in &mut cores {
+        let deadline = Instant::now() + WAIT;
+        let status = loop {
+            if let Some(status) = process.try_wait().unwrap() {
+                break status;
+            }
+            assert!(Instant::now() < deadline, "a core did not exit");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        assert!(status.success(), "{status:?}");
+    }
+    let (map, owner): (String, Option<String>) =
+        sqlx::query_as("SELECT map_key, owner_core FROM characters")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        (map.as_str(), owner),
+        ("meadow", None),
+        "saved and released"
+    );
+    assert_eq!(saved(&pool, character).await, (position, true));
+    let _ = world.kill();
+    let _ = world.wait();
+}

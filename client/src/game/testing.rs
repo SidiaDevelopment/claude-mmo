@@ -1,0 +1,112 @@
+//! A small world for tests.
+
+use super::*;
+use protocol::{EntityKind, EntitySpawn, GameEvent, ItemLocation, ItemView};
+use uuid::Uuid;
+
+pub fn data() -> GameData {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../data");
+    GameData::load(dir).expect("data/ must load")
+}
+
+pub fn item(template: &str, slot: u16) -> ItemView {
+    stack(template, slot, 1)
+}
+
+pub fn stack(template: &str, slot: u16, quantity: u16) -> ItemView {
+    ItemView {
+        id: Uuid::new_v4(),
+        template: template.into(),
+        location: ItemLocation::Bag,
+        slot,
+        quantity,
+    }
+}
+
+pub fn stats() -> SelfStats {
+    SelfStats {
+        hp: 100,
+        max_hp: 100,
+        mana: 50,
+        max_mana: 50,
+        attack: 5,
+        defense: 0,
+        level: 1,
+        xp: 0,
+        xp_next: 100,
+        gold: 0,
+    }
+}
+
+pub const YOU: EntityId = EntityId(1);
+
+pub fn world() -> World {
+    world_on("meadow")
+}
+
+pub fn world_on(map: &str) -> World {
+    World::new(Arc::new(data()), "Hero".into(), entered(map)).unwrap()
+}
+
+pub fn entered(map: &str) -> EnteredWorld {
+    EnteredWorld {
+        character_id: Uuid::nil(),
+        map: map.into(),
+        you: YOU,
+        position: protocol::Vec3::default(),
+        yaw: 0.0,
+        stats: stats(),
+        dead: false,
+        items: Vec::new(),
+        next_input_seq: 1,
+    }
+}
+
+pub fn player(id: u32, x: f32, name: &str) -> GameEvent {
+    let kind = EntityKind::Player {
+        name: name.into(),
+        hp: 50,
+        max_hp: 100,
+        dead: false,
+        weapon: None,
+        level: 3,
+    };
+    spawn(id, x, kind)
+}
+
+pub fn merchant(id: u32, x: f32) -> GameEvent {
+    let npc = "merchant".into();
+    spawn(id, x, EntityKind::Npc { npc })
+}
+
+pub fn spawn(id: u32, x: f32, kind: EntityKind) -> GameEvent {
+    GameEvent::Spawn(EntitySpawn {
+        id: EntityId(id),
+        position: protocol::Vec3::new(x, 0.0, 0.0),
+        yaw: 0.0,
+        kind,
+    })
+}
+
+pub fn wolf(id: u32, x: f32) -> GameEvent {
+    spawn(
+        id,
+        x,
+        EntityKind::Monster {
+            monster: "wolf".into(),
+            hp: 40,
+            max_hp: 40,
+        },
+    )
+}
+
+pub fn loot(id: u32, x: f32, yours: bool) -> GameEvent {
+    spawn(
+        id,
+        x,
+        EntityKind::Loot {
+            item: "rusty_sword".into(),
+            yours,
+        },
+    )
+}

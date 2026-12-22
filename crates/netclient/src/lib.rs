@@ -17,6 +17,7 @@
 //!     match event {
 //!         Event::Msg(msg) => println!("{msg:?}"),
 //!         Event::Move(update) => println!("tick {}", update.tick),
+//!         Event::Social(event) => println!("{event:?}"),
 //!         Event::Closed(reason) => println!("closed: {reason}"),
 //!     }
 //! }
@@ -28,7 +29,8 @@
 //! [`NetClient`] owns a Tokio runtime on its own thread. Requests return a
 //! [`Pending`] that is polled once per frame; the resulting [`Session`] is the
 //! same type as above, used through its non-blocking methods
-//! ([`Session::send`], [`Session::send_moves`], [`Session::try_event`]).
+//! ([`Session::send`], [`Session::send_moves`], [`Session::send_social`],
+//! [`Session::try_event`]).
 //!
 //! # Talking to another machine
 //!
@@ -44,6 +46,7 @@
 mod address;
 mod login;
 mod session;
+mod social;
 mod threaded;
 mod tls;
 

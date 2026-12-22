@@ -6,14 +6,16 @@ use std::path::Path;
 use std::time::Duration;
 
 use engine::{Context, Vec2, Vec3};
-use protocol::{EntityId, ItemRequest};
+use protocol::{ChatChannel, EntityId, ItemLocation, ItemRequest, SocialRequest};
 use uuid::Uuid;
 
-use super::condition::{is_monster, Condition, Place};
+use super::condition::{is_monster, is_npc, Condition, Place};
 use super::parse::{Script, ScriptStep, Step, Who};
 use super::path::{reachable, Navigator};
 use crate::client::{Client, InGame, Screen};
 use crate::game::entities::Entity;
+use crate::game::skills::Readiness;
+use crate::game::trade::ConfirmState;
 use crate::game::{ground_distance, World};
 use crate::net::Mode;
 use crate::ui::Action;
@@ -40,9 +42,13 @@ struct Memory {
     /// The step has done its one-time action.
     acted: bool,
     last_try: Option<f64>,
-    item: Option<Uuid>,
-    /// Drop being picked up, and the bag's size before.
-    drop: Option<(EntityId, usize)>,
+    /// With the number of units before.
+    item: Option<(Uuid, u16)>,
+    /// Drop being picked up, and the units in the bag before.
+    drop: Option<(EntityId, u32)>,
+    /// Map or number of chat lines at the start.
+    map: Option<String>,
+    lines: Option<u64>,
     clicked: Option<EntityId>,
     /// `kill` has chosen its victim.
     engaged: bool,
@@ -230,10 +236,41 @@ impl Runner {
                     Some(result) => result.map(|()| Progress::Done),
                 }
             }
-            Step::Help(open) => {
-                client.help_open = *open;
+            Step::Panel(dock) => {
+                game_mut(client)?.panels.show(*dock);
                 Ok(Progress::Done)
             }
+            Step::SocialTab(tab) => {
+                game_mut(client)?.panels.social.tab = *tab;
+                Ok(Progress::Done)
+            }
+            Step::ShopTab { selling } => {
+                game_mut(client)?.panels.shop.sell_tab(*selling);
+                Ok(Progress::Done)
+            }
+            Step::Cue(name) => {
+                if client.network.cue(name) {
+                    Ok(Progress::Done)
+                } else {
+                    Err("there is no such cue; cues need --showcase".into())
+                }
+            }
+            Step::Shop(open) => shop(client, memory, *open, now),
+            Step::EnterPortal => enter_portal(client, memory, now),
+            Step::Say(channel, text) => {
+                let line = match channel {
+                    ChatChannel::Global => format!("/a {text}"),
+                    ChatChannel::Map => format!("/m {text}"),
+                    ChatChannel::Party => format!("/p {text}"),
+                    ChatChannel::Guild => format!("/g {text}"),
+                    ChatChannel::Whisper { to } => format!("/w {to} {text}"),
+                };
+                say(client, memory, line, now)
+            }
+            Step::ChatLine(line) => say(client, memory, line.clone(), now),
+            Step::Social(request) => social(client, memory, request, now),
+            Step::AnswerParty(accept) => answer(client, memory, false, *accept, now),
+            Step::AnswerGuild(accept) => answer(client, memory, true, *accept, now),
             Step::Press(key) => {
                 game(client)?;
                 client.injected.pressed.insert(*key);
@@ -257,6 +294,9 @@ impl Runner {
             Step::Click(who) => click(client, ctx, memory, who, now),
             Step::ClickLoot => {
                 let world = &game(client)?.world;
+                if world.dead {
+                    return Ok(Progress::Done);
+                }
                 let loot = world.nearest(Entity::is_my_loot).map(|(id, _)| id);
                 pick_up(client, memory, loot, true, ctx, now)
             }
@@ -267,11 +307,17 @@ impl Runner {
             }
             Step::PickUp => {
                 let world = &game(client)?.world;
+                if world.dead {
+                    return Ok(Progress::Done);
+                }
                 let loot = world.nearest(Entity::is_my_loot).map(|(id, _)| id);
                 pick_up(client, memory, loot, false, ctx, now)
             }
             Step::PickUpAll => {
                 let world = &game(client)?.world;
+                if world.dead {
+                    return Ok(Progress::Done);
+                }
                 let loot = world.nearest(Entity::is_my_loot).map(|(id, _)| id);
                 if loot.is_none() && memory.drop.is_none() {
                     return Ok(Progress::Done);
@@ -343,23 +389,22 @@ fn in_world(step: &Step, game: &mut InGame, memory: &mut Memory, now: f64) -> Ou
             world.stop_attack();
             Ok(Progress::Done)
         }
-        Step::Skill => {
+        Step::Skill(key) => {
             // Done when the server has shown the use.
-            let skill = world.skills.0.first().ok_or("there is no skill")?;
-            if memory.acted && skill.remaining(now) > 0.0 {
-                return Ok(Progress::Done);
-            }
-            if skill.usable(now) && memory.try_again(now) {
+            let index = world.skills.with_hotkey(*key).ok_or("no such skill")?;
+            let skill = &world.skills.0[index];
+            let cooling = skill.remaining(now) > 0.0;
+            if memory.acted {
+                if cooling {
+                    return Ok(Progress::Done);
+                }
+                not_refused(world)?;
+            } else if !cooling {
                 memory.acted = true;
-                world.use_skill(0, now);
+                world.refused = None;
+                world.use_skill(index, now);
             }
             Ok(Progress::Running)
-        }
-        Step::Inventory(open) => {
-            if game.inventory.open != *open {
-                game.inventory.toggle();
-            }
-            Ok(Progress::Done)
         }
         Step::Respawn => {
             if world.dead && memory.try_again(now) {
@@ -367,29 +412,73 @@ fn in_world(step: &Step, game: &mut InGame, memory: &mut Memory, now: f64) -> Ou
             }
             done_if(!world.dead)
         }
-        Step::Equip(_) | Step::Unequip | Step::MoveItem { .. } | Step::Destroy(_) => {
-            item_step(step, world, memory)
+        Step::Equip(_)
+        | Step::Unequip(_)
+        | Step::MoveItem { .. }
+        | Step::Use(_)
+        | Step::Destroy(_) => item_step(step, world, memory),
+        Step::Buy { template, quantity } => {
+            let before = |world: &World| world.inventory.count(&world.data, template);
+            if !std::mem::replace(&mut memory.acted, true) {
+                world.refused = None;
+                memory.item = Some((Uuid::nil(), before(world) as u16));
+                world.buy(template, *quantity, now);
+            }
+            not_refused(world)?;
+            let had = memory.item.map_or(0, |(_, n)| u32::from(n));
+            done_if(before(world) > had && !world.item_request_open())
         }
+        Step::Sell { template, quantity } => {
+            if !std::mem::replace(&mut memory.acted, true) {
+                world.refused = None;
+                let item = world
+                    .inventory
+                    .first_in_bag(&world.data, template)
+                    .ok_or_else(|| format!("there is no {template} in the bag"))?;
+                let item = (item.id, item.quantity);
+                memory.item = Some(item);
+                world.sell(item.0, *quantity, now);
+            }
+            not_refused(world)?;
+            done_if(fewer(world, memory) && !world.item_request_open())
+        }
+        Step::TradeInvite(_)
+        | Step::TradeAnswer(_)
+        | Step::TradeItem { .. }
+        | Step::TradeGold(_)
+        | Step::TradeConfirm
+        | Step::TradeCancel
+        | Step::TradeClose => trade_step(step, world, memory, now),
         other => Err(format!("{other:?} is not possible here")),
     }
 }
 
 fn item_step(step: &Step, world: &mut World, memory: &mut Memory) -> Outcome {
     let chosen = match memory.item {
-        Some(id) => id,
+        Some((id, _)) => id,
         None => {
             let item = match step {
-                Step::Equip(t) | Step::Destroy(t) | Step::MoveItem { template: t, .. } => world
+                Step::Equip(t)
+                | Step::Destroy(t)
+                | Step::Use(t)
+                | Step::MoveItem { template: t, .. } => world
                     .inventory
                     .first_in_bag(&world.data, t)
                     .ok_or_else(|| format!("there is no {t} in the bag"))?,
-                _ => world.inventory.weapon().ok_or("no weapon is equipped")?,
+                Step::Unequip(slot) => {
+                    let worn = world.inventory.worn(*slot);
+                    worn.ok_or("nothing is worn there")?
+                }
+                other => return Err(format!("{other:?} is not about an item")),
             };
+            let quantity = item.quantity;
             let item = item.id;
-            memory.item = Some(item);
+            memory.item = Some((item, quantity));
+            world.refused = None;
             world.item(match step {
                 Step::Equip(_) => ItemRequest::Equip { item },
                 Step::Destroy(_) => ItemRequest::Destroy { item },
+                Step::Use(_) => ItemRequest::Use { item },
                 Step::MoveItem { slot, .. } => ItemRequest::MoveInBag {
                     item,
                     to_slot: *slot,
@@ -399,14 +488,251 @@ fn item_step(step: &Step, world: &mut World, memory: &mut Memory) -> Outcome {
             item
         }
     };
-    let equipped = world.inventory.weapon().map(|i| i.id) == Some(chosen);
+    not_refused(world)?;
+    let found = world.inventory.get(chosen);
+    let equipped = found.is_some_and(|i| i.location == ItemLocation::Equipped);
     let done = match step {
         Step::Equip(_) => equipped,
-        Step::Destroy(_) => world.inventory.get(chosen).is_none(),
+        Step::Destroy(_) => found.is_none(),
+        Step::Use(_) => fewer(world, memory),
         Step::MoveItem { slot, .. } => world.inventory.in_bag(*slot).map(|i| i.id) == Some(chosen),
         _ => !equipped,
     };
     done_if(done && !world.item_request_open())
+}
+
+/// The chosen item has lost units, or is gone.
+fn fewer(world: &World, memory: &Memory) -> bool {
+    memory.item.is_some_and(|(id, before)| {
+        let now = world.inventory.get(id);
+        now.is_none_or(|i| i.quantity < before)
+    })
+}
+
+/// What was asked for in this step has been refused.
+fn not_refused(world: &World) -> Result<(), String> {
+    world.refused.clone().map_or(Ok(()), Err)
+}
+
+fn trade_step(step: &Step, world: &mut World, memory: &mut Memory, now: f64) -> Outcome {
+    let first = !memory.acted;
+    match step {
+        Step::TradeInvite(name) => {
+            if first {
+                let (id, _) = world.player_named(name).ok_or("they are not in view")?;
+                world.refused = None;
+                world.trade_invite(id, now);
+            }
+        }
+        Step::TradeAnswer(accept) => {
+            let Some(from) = world.trade.invites.first().map(|i| i.from) else {
+                return if first {
+                    Err("nobody has asked to trade".into())
+                } else {
+                    done_if(!accept || world.trade.open.is_some())
+                };
+            };
+            if first {
+                world.refused = None;
+                world.trade_answer(from, *accept, now);
+            }
+        }
+        Step::TradeCancel if first => {
+            world.trade_cancel();
+        }
+        Step::TradeClose => world.trade.ended = None,
+        Step::TradeCancel => {}
+        _ => return offer_step(step, world, memory, now),
+    }
+    memory.acted = true;
+    match step {
+        Step::TradeCancel | Step::TradeClose => {
+            done_if(world.trade.open.is_none() && world.trade.asked.is_none())
+        }
+        Step::TradeAnswer(accept) => {
+            not_refused(world)?;
+            done_if(if *accept {
+                world.trade.open.is_some()
+            } else {
+                world.trade.invites.is_empty()
+            })
+        }
+        // The other player answers in another step.
+        _ => not_refused(world).map(|()| Progress::Done),
+    }
+}
+
+/// Steps inside an open trade.
+fn offer_step(step: &Step, world: &mut World, memory: &mut Memory, now: f64) -> Outcome {
+    if memory.acted {
+        not_refused(world)?;
+    }
+    let Some(open) = &world.trade.open else {
+        // The second confirmation ends the trade.
+        let confirmed = memory.acted && matches!(step, Step::TradeConfirm);
+        return if confirmed && world.trade.ended.is_some() {
+            Ok(Progress::Done)
+        } else {
+            Err("there is no open trade".into())
+        };
+    };
+    let view = &open.view;
+    match step {
+        Step::TradeItem { template, offered } => {
+            let mut items = view.mine.items.iter();
+            let inside = items.find(|i| i.template == *template).map(|i| i.id);
+            if inside.is_some() == *offered {
+                return Ok(Progress::Done);
+            }
+            if !std::mem::replace(&mut memory.acted, true) {
+                let item = inside.or_else(|| {
+                    let item = world.inventory.first_in_bag(&world.data, template);
+                    item.map(|i| i.id)
+                });
+                let item = item.ok_or_else(|| format!("there is no {template} in the bag"))?;
+                world.refused = None;
+                world.trade_toggle(item, now);
+            }
+            Ok(Progress::Running)
+        }
+        Step::TradeGold(gold) => {
+            if view.mine.gold == *gold {
+                return Ok(Progress::Done);
+            }
+            if !std::mem::replace(&mut memory.acted, true) {
+                world.refused = None;
+                world.trade_gold(*gold, now);
+            }
+            Ok(Progress::Running)
+        }
+        Step::TradeConfirm => match open.confirm_state(now) {
+            ConfirmState::Confirmed => Ok(Progress::Done),
+            ConfirmState::Ready if !memory.acted => {
+                let version = view.version;
+                memory.acted = true;
+                world.refused = None;
+                world.trade_confirm(version, now);
+                Ok(Progress::Running)
+            }
+            // A change got in between.
+            ConfirmState::Ready | ConfirmState::LookFirst if memory.acted => {
+                Err("the confirmation was cleared".into())
+            }
+            ConfirmState::NothingOffered => Err("nobody offers anything".into()),
+            _ => Ok(Progress::Running),
+        },
+        other => Err(format!("{other:?} is not a step of a trade")),
+    }
+}
+
+fn shop(client: &mut Client, memory: &mut Memory, open: bool, now: f64) -> Outcome {
+    let game = game_mut(client)?;
+    if game.world.shop.is_some() == open {
+        return Ok(Progress::Done);
+    }
+    let action = if open {
+        let npc = game.world.shop_in_reach();
+        let (npc, _) = npc.ok_or("there is no merchant in reach")?;
+        Action::OpenShop(npc)
+    } else {
+        Action::CloseShop
+    };
+    if memory.try_again(now) {
+        client.perform(action, now);
+    }
+    Ok(Progress::Running)
+}
+
+fn enter_portal(client: &mut Client, memory: &mut Memory, now: f64) -> Outcome {
+    let world = &game(client)?.world;
+    let from = memory.map.get_or_insert_with(|| world.map.key.clone());
+    if world.map.key != *from {
+        return Ok(Progress::Done);
+    }
+    let here = world.me.position();
+    let portals = world.map.portal.iter();
+    let goal = portals
+        .map(|p| Vec3::new(p.center[0], 0.0, p.center[1]))
+        .min_by(|a, b| ground_distance(*a, here).total_cmp(&ground_distance(*b, here)))
+        .ok_or("this map has no portal")?;
+    // Being there is not enough: the server has to let us through.
+    walk(client, memory, goal, 0.3, now)?;
+    Ok(Progress::Running)
+}
+
+/// Done when the line has come back from the server.
+fn say(client: &mut Client, memory: &mut Memory, line: String, now: f64) -> Outcome {
+    let before = *memory.lines.get_or_insert(client.social.chat.total);
+    if !std::mem::replace(&mut memory.acted, true) {
+        game_mut(client)?.world.refused = None;
+        client.perform(Action::Say(line), now);
+        return Ok(Progress::Running);
+    }
+    not_refused(&game(client)?.world)?;
+    let new = client.social.chat.total.saturating_sub(before) as usize;
+    let lines = client.social.chat.lines();
+    let mut lines = lines.collect::<Vec<_>>().into_iter().rev().take(new);
+    let me = client.social.me();
+    done_if(lines.any(|l| l.from.as_deref() == Some(me)))
+}
+
+/// Invitations show no effect here; everything else changes the lists.
+fn social(client: &mut Client, memory: &mut Memory, request: &SocialRequest, now: f64) -> Outcome {
+    const NO_NEWS_IS_GOOD_NEWS: f64 = 1.0;
+    if !std::mem::replace(&mut memory.acted, true) {
+        game_mut(client)?.world.refused = None;
+        memory.last_try = Some(now);
+        client.perform(Action::Social(request.clone()), now);
+        return Ok(Progress::Running);
+    }
+    not_refused(&game(client)?.world)?;
+    let social = &client.social;
+    done_if(match request {
+        SocialRequest::FriendAdd { name } => social.is_friend(name),
+        SocialRequest::FriendRemove { name } => !social.is_friend(name),
+        SocialRequest::IgnoreAdd { name } => social.is_ignored(name),
+        SocialRequest::IgnoreRemove { name } => !social.is_ignored(name),
+        SocialRequest::PartyLeave => social.state.party.is_none(),
+        SocialRequest::PartyKick { name } => !social.is_in_party(name),
+        SocialRequest::GuildCreate { .. } => social.state.guild.is_some(),
+        SocialRequest::GuildLeave => social.state.guild.is_none(),
+        SocialRequest::GuildKick { name } => !social.is_in_guild(name),
+        _ => memory
+            .last_try
+            .is_some_and(|sent| now - sent > NO_NEWS_IS_GOOD_NEWS),
+    })
+}
+
+/// Accepts or declines the first invitation to a party or guild.
+fn answer(
+    client: &mut Client,
+    memory: &mut Memory,
+    to_guild: bool,
+    accept: bool,
+    now: f64,
+) -> Outcome {
+    if !std::mem::replace(&mut memory.acted, true) {
+        let mut invites = client.social.invites.iter();
+        let invite = invites.find(|i| i.guild.is_some() == to_guild);
+        let invite = invite.ok_or("there is no such invitation")?;
+        let from = invite.from.clone();
+        let request = match (invite.guild.clone(), accept) {
+            (None, true) => SocialRequest::PartyAccept { from },
+            (None, false) => SocialRequest::PartyDecline { from },
+            (Some(guild), true) => SocialRequest::GuildAccept { guild },
+            (Some(guild), false) => SocialRequest::GuildDecline { guild },
+        };
+        game_mut(client)?.world.refused = None;
+        client.perform(Action::Social(request), now);
+        return Ok(Progress::Running);
+    }
+    not_refused(&game(client)?.world)?;
+    let state = &client.social.state;
+    done_if(match (accept, to_guild) {
+        (false, _) => true,
+        (true, false) => state.party.is_some(),
+        (true, true) => state.guild.is_some(),
+    })
 }
 
 // --- Parts of steps ---------------------------------------------------------
@@ -433,7 +759,7 @@ fn place(client: &Client) -> Place<'_> {
     match &client.screen {
         Screen::Login => Place::Login,
         Screen::Characters => Place::Characters,
-        Screen::InGame(game) => Place::World(&game.world),
+        Screen::InGame(game) => Place::World(&game.world, &client.social),
     }
 }
 
@@ -441,10 +767,13 @@ fn place(client: &Client) -> Place<'_> {
 /// because the client has left the world or lost the connection.
 fn check(client: &Client, condition: &Condition) -> Result<bool, String> {
     let place = place(client);
-    if condition.needs_world() && !matches!(place, Place::World(_)) {
+    if condition.needs_world() && !matches!(place, Place::World(..)) {
         return Err("the client is no longer in the world".into());
     }
     let holds = condition.holds(&place);
+    if !holds {
+        condition.hopeless(&place).map_or(Ok(()), Err)?;
+    }
     let entering = client.network.progress().is_some() || client.characters.waiting.is_some();
     if !holds && *condition == Condition::InWorld && !entering {
         return Err("the client is not in the world and not entering it".into());
@@ -456,6 +785,7 @@ fn find<'a>(world: &'a World, who: &Who) -> Option<(EntityId, &'a Entity)> {
     match who {
         Who::NearestMonster(key) => world.nearest(|e| is_monster(e, key.as_deref())),
         Who::Player(name) => world.player_named(name),
+        Who::Npc(key) => world.nearest(|e| is_npc(e, key.as_deref())),
     }
 }
 
@@ -537,7 +867,7 @@ fn walk(client: &mut Client, memory: &mut Memory, goal: Vec3, stop: f32, now: f6
     let from = world.me.position();
     let dir = memory
         .navigator
-        .direction(&world.collision, radius, from, goal, stop, now);
+        .direction(&world.map, radius, from, goal, stop, now);
     client.autopilot = Some(dir.unwrap_or_default());
     done_if(dir.is_none())
 }
@@ -586,7 +916,8 @@ fn pick_up(
     now: f64,
 ) -> Outcome {
     let world = &game(client)?.world;
-    let count = world.inventory.bag_count();
+    let bag = world.inventory.bag();
+    let count = bag.iter().map(|i| u32::from(i.quantity)).sum::<u32>();
     let (id, before) = match memory.drop {
         Some(drop) => drop,
         None => {
@@ -668,11 +999,9 @@ fn kill(client: &mut Client, memory: &mut Memory, key: Option<&str>, now: f64) -
         if !world.attacking() {
             world.start_attack(now);
         }
-        let ready = world
-            .skills
-            .0
-            .first()
-            .is_some_and(|s| s.usable(now) && distance < s.def.range);
+        let ready = world.skills.0.first().is_some_and(|s| {
+            s.readiness(world.stats.mana, now) == Readiness::Ready && distance < s.def.range
+        });
         if ready {
             world.use_skill(0, now);
         }

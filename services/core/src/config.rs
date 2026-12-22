@@ -14,6 +14,7 @@ pub struct Config {
     /// How world and the gateways reach this core.
     pub advertise_url: String,
     pub world_url: String,
+    pub social_url: String,
     pub database_url: String,
     pub secret: String,
     pub data_dir: PathBuf,
@@ -26,6 +27,7 @@ impl Config {
             maps: parse_maps(&svc_common::env_or("CORE_MAPS", "meadow")),
             advertise_url: svc_common::env_or("CORE_ADVERTISE_URL", "http://127.0.0.1:50053"),
             world_url: svc_common::env_or("WORLD_GRPC_URL", "http://127.0.0.1:50052"),
+            social_url: svc_common::env_or("SOCIAL_GRPC_URL", "http://127.0.0.1:50055"),
             database_url: svc_common::env_required("DATABASE_URL")?,
             secret: svc_common::internal_secret()?,
             data_dir: GameData::locate_dir()
@@ -67,6 +69,12 @@ pub struct Timings {
     /// Compose allows.
     pub shutdown_save_limit: Duration,
     pub heartbeat_interval: Duration,
+    /// Longest wait for world to answer a transfer. World itself may need
+    /// some seconds if the other core does not answer.
+    pub transfer_timeout: Duration,
+    /// A transfer is given up if the character's pending operations are not
+    /// written after this time.
+    pub transfer_patience: Duration,
 }
 
 impl Default for Timings {
@@ -78,6 +86,8 @@ impl Default for Timings {
             evict_timeout: Duration::from_secs(10),
             shutdown_save_limit: Duration::from_secs(40),
             heartbeat_interval: Duration::from_secs(2),
+            transfer_timeout: Duration::from_secs(12),
+            transfer_patience: Duration::from_secs(10),
         }
     }
 }

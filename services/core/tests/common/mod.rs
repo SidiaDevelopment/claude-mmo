@@ -3,18 +3,20 @@
 #![allow(dead_code)]
 
 pub mod harness;
+pub mod process;
+pub mod stage;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use core_service::config::{Config, Timings};
 use core_service::service;
 use core_service::store::{
-    BoxFuture, CharacterSave, ItemWrite, PgStore, Store, StoreError, StoredCharacter,
+    BoxFuture, CharacterSave, PgStore, Store, StoreError, StoredCharacter, Truth, Write,
 };
 use protocol::{
     EnteredWorld, GameEvent, GameRequest, MoveInput, MoveInputs, MoveUpdate, ServerMsg, Vec3,
@@ -25,7 +27,7 @@ use rpc::core::gateway_to_core::Msg;
 use rpc::core::*;
 use rpc::world::world_registry_server::{WorldRegistry, WorldRegistryServer};
 use rpc::world::*;
-use rules::{Item, Place};
+use rules::Place;
 use sqlx::PgPool;
 use svc_common::{AttachSecret, RequireSecret};
 use tokio::net::TcpListener;
@@ -62,6 +64,95 @@ pub struct WorldLog {
     /// Answer the next heartbeat with known = false.
     pub forget: AtomicBool,
     pub refuse_releases: AtomicBool,
+    pub transfers: Mutex<Vec<TransferCharacterRequest>>,
+    pub transfer: Mutex<Transfer>,
+    pub pool: OnceLock<PgPool>,
+}
+
+/// What the fake world does when asked for a transfer.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Transfer {
+    /// The real thing: new owner in the database, admission by the new core.
+    #[default]
+    Move,
+    /// The target cannot be reached: nothing changes.
+    Refuse,
+    /// The character ends up offline.
+    Lose,
+    Error,
+    Hang,
+    /// Moves the character, but the answer gets lost.
+    MoveAndError,
+    MoveAndHang,
+}
+
+impl WorldLog {
+    /// Moves the ownership and admits the character on the target core.
+    async fn move_character(&self, r: &TransferCharacterRequest) -> TransferCharacterReply {
+        let pool = self.pool.get().unwrap();
+        let host = {
+            let cores = self.registrations.lock().unwrap();
+            let host = cores.iter().rev().find(|c| c.maps.contains(&r.target_map));
+            host.cloned()
+        };
+        let still_owner = TransferCharacterReply {
+            still_owner: true,
+            ..Default::default()
+        };
+        let Some(host) = host else {
+            return still_owner;
+        };
+        let character: Uuid = r.character_id.parse().unwrap();
+        let epoch: Option<i64> = sqlx::query_scalar(
+            "UPDATE characters SET owner_core = $4, owner_epoch = owner_epoch + 1, map_key = $5, pos_x = $6, pos_z = $7
+             WHERE id = $1 AND owner_core = $2 AND owner_epoch = $3 RETURNING owner_epoch",
+        )
+        .bind(character)
+        .bind(&r.core_id)
+        .bind(r.owner_epoch)
+        .bind(&host.core_id)
+        .bind(&r.target_map)
+        .bind(r.target_x)
+        .bind(r.target_z)
+        .fetch_optional(pool)
+        .await
+        .unwrap();
+        let Some(epoch) = epoch else {
+            return TransferCharacterReply::default();
+        };
+        let channel = svc_common::lazy_channel(&host.grpc_addr).unwrap();
+        let admitted =
+            CoreControlClient::with_interceptor(channel, AttachSecret::new(SECRET).unwrap())
+                .admit_character(AdmitCharacterRequest {
+                    character_id: r.character_id.clone(),
+                    owner_epoch: epoch,
+                    account_id: String::new(),
+                })
+                .await;
+        if admitted.is_err() {
+            // Puts it back where it was, as the property of nobody.
+            sqlx::query(
+                "UPDATE characters SET owner_core = NULL, owner_epoch = owner_epoch + 1, map_key = $2, pos_x = $3, pos_z = $4
+                 WHERE id = $1 AND owner_epoch = $5",
+            )
+            .bind(character)
+            .bind(&r.source_map)
+            .bind(r.source_x)
+            .bind(r.source_z)
+            .bind(epoch)
+            .execute(pool)
+            .await
+            .unwrap();
+            return TransferCharacterReply::default();
+        }
+        TransferCharacterReply {
+            moved: true,
+            still_owner: false,
+            core_id: host.core_id,
+            core_grpc_addr: host.grpc_addr,
+            owner_epoch: epoch,
+        }
+    }
 }
 
 struct FakeWorld(Arc<WorldLog>);
@@ -92,13 +183,47 @@ impl WorldRegistry for FakeWorld {
             return Err(Status::unavailable("database down"));
         }
         let r = r.into_inner();
-        assert_eq!(r.core_id, CORE_ID);
         self.0
             .releases
             .lock()
             .unwrap()
             .push((r.character_id.parse().unwrap(), r.owner_epoch));
         Ok(Response::new(ReleaseCharacterReply {}))
+    }
+    async fn transfer_character(
+        &self,
+        r: Request<TransferCharacterRequest>,
+    ) -> Result<Response<TransferCharacterReply>, Status> {
+        let r = r.into_inner();
+        self.0.transfers.lock().unwrap().push(r.clone());
+        let mode = *self.0.transfer.lock().unwrap();
+        match mode {
+            Transfer::Move => Ok(Response::new(self.0.move_character(&r).await)),
+            Transfer::Refuse => Ok(Response::new(TransferCharacterReply {
+                still_owner: true,
+                ..Default::default()
+            })),
+            Transfer::Lose => {
+                sqlx::query(
+                    "UPDATE characters SET owner_core = NULL, owner_epoch = owner_epoch + 1 WHERE id = $1",
+                )
+                .bind(r.character_id.parse::<Uuid>().unwrap())
+                .execute(self.0.pool.get().unwrap())
+                .await
+                .unwrap();
+                Ok(Response::new(TransferCharacterReply::default()))
+            }
+            Transfer::Error => Err(Status::unavailable("injected")),
+            Transfer::Hang => std::future::pending().await,
+            Transfer::MoveAndError => {
+                self.0.move_character(&r).await;
+                Err(Status::unavailable("injected"))
+            }
+            Transfer::MoveAndHang => {
+                self.0.move_character(&r).await;
+                std::future::pending().await
+            }
+        }
     }
 }
 
@@ -116,7 +241,7 @@ pub async fn start_world(listener: TcpListener) -> Arc<WorldLog> {
 
 // ---------------------------------------------------------- faulty store ---
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Fault {
     None,
     /// Nothing is written, and the core is told so.
@@ -126,6 +251,8 @@ pub enum Fault {
     LoseAnswer,
     /// Item writes do not happen, and the core cannot tell.
     LoseWrite,
+    /// The same, but only for the next write.
+    LoseOneWrite,
 }
 
 /// The real store with a switch to break it.
@@ -137,7 +264,11 @@ pub struct TestStore {
 
 impl TestStore {
     pub fn new(pool: &PgPool) -> Self {
-        Self::around(PgStore::new(pool.clone(), CORE_ID))
+        Self::of_core(pool, CORE_ID)
+    }
+
+    pub fn of_core(pool: &PgPool, core_id: &str) -> Self {
+        Self::around(PgStore::new(pool.clone(), core_id))
     }
 
     pub fn around(inner: PgStore) -> Self {
@@ -155,9 +286,9 @@ impl TestStore {
     async fn trip(&self) -> Result<(), StoreError> {
         let fault = *self.fault.lock().unwrap();
         match fault {
-            Fault::None | Fault::LoseAnswer | Fault::LoseWrite => Ok(()),
             Fault::Fail => Err(StoreError::Unavailable("injected".into())),
             Fault::Hang => std::future::pending().await,
+            _ => Ok(()),
         }
     }
 }
@@ -173,35 +304,45 @@ impl Store for TestStore {
             self.inner.load(character, epoch).await
         })
     }
-    fn save(&self, save: CharacterSave) -> BoxFuture<'_, Result<(), StoreError>> {
+    fn save(&self, save: CharacterSave) -> BoxFuture<'_, Result<i64, StoreError>> {
         Box::pin(async move {
             self.saves_started.fetch_add(1, Ordering::SeqCst);
             self.trip().await?;
             self.inner.save(save).await
         })
     }
-    fn write_items(&self, write: ItemWrite) -> BoxFuture<'_, Result<(), StoreError>> {
+    fn write(&self, write: Write) -> BoxFuture<'_, Result<(), StoreError>> {
         Box::pin(async move {
             self.trip().await?;
             let fault = *self.fault.lock().unwrap();
-            if fault == Fault::LoseWrite {
+            if fault == Fault::LoseOneWrite {
+                self.set(Fault::None);
+            }
+            if matches!(fault, Fault::LoseWrite | Fault::LoseOneWrite) {
                 return Err(StoreError::Uncertain("injected".into()));
             }
-            self.inner.write_items(write).await?;
+            self.inner.write(write).await?;
             match fault {
                 Fault::LoseAnswer => Err(StoreError::Uncertain("injected".into())),
                 _ => Ok(()),
             }
         })
     }
-    fn load_items(
+    fn truth(
         &self,
         character: Uuid,
         epoch: i64,
-    ) -> BoxFuture<'_, Result<Vec<Item>, StoreError>> {
+        op: Uuid,
+    ) -> BoxFuture<'_, Result<Truth, StoreError>> {
         Box::pin(async move {
             self.trip().await?;
-            self.inner.load_items(character, epoch).await
+            self.inner.truth(character, epoch, op).await
+        })
+    }
+    fn owns(&self, character: Uuid, epoch: i64) -> BoxFuture<'_, Result<bool, StoreError>> {
+        Box::pin(async move {
+            self.trip().await?;
+            self.inner.owns(character, epoch).await
         })
     }
 }
@@ -231,6 +372,7 @@ impl TestCore {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let world_url = format!("http://{}", listener.local_addr().unwrap());
         let world = start_world(listener).await;
+        let _ = world.pool.set(pool.clone());
         Self::start_with_world(pool, timings, world_url, world).await
     }
 
@@ -249,13 +391,28 @@ impl TestCore {
         world_url: String,
         world: Arc<WorldLog>,
     ) -> Self {
+        let maps = &["meadow", "arena", "crowd"];
+        let social_url = "http://127.0.0.1:9";
+        Self::start_as(CORE_ID, maps, store, timings, world_url, world, social_url).await
+    }
+
+    pub async fn start_as(
+        core_id: &str,
+        maps: &[&str],
+        store: Arc<TestStore>,
+        timings: Timings,
+        world_url: String,
+        world: Arc<WorldLog>,
+        social_url: &str,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let config = Config {
-            core_id: CORE_ID.into(),
-            maps: vec!["meadow".into(), "arena".into(), "crowd".into()],
+            core_id: core_id.into(),
+            maps: maps.iter().map(|m| m.to_string()).collect(),
             advertise_url: format!("http://{address}"),
             world_url,
+            social_url: social_url.into(),
             database_url: String::new(),
             secret: SECRET.into(),
             data_dir: data_dir(),
@@ -344,6 +501,7 @@ pub enum Event {
     Message(String, ServerMsg),
     Move(String, MoveUpdate),
     Dropped(String, Uuid, DropReason),
+    Transferred(Transferred),
 }
 
 pub struct Gateway {
@@ -462,6 +620,7 @@ impl Gateway {
                 let reason = d.reason();
                 Event::Dropped(d.session_id, d.character_id.parse().unwrap(), reason)
             }
+            core_to_gateway::Msg::Transferred(t) => Event::Transferred(t),
         })
     }
 
@@ -495,6 +654,16 @@ impl Gateway {
     pub async fn dropped(&mut self, session: &str) -> DropReason {
         self.until("Dropped", |e| match e {
             Event::Dropped(s, _, reason) if s == session => Some(reason),
+            _ => None,
+        })
+        .await
+    }
+
+    /// Waits until the character of a session is on another core.
+    pub async fn transferred(&mut self, session: &str) -> Transferred {
+        self.until("Transferred", |e| match e {
+            Event::Transferred(t) if t.session_id == session => Some(t),
+            Event::Dropped(s, _, reason) if s == session => panic!("dropped: {reason:?}"),
             _ => None,
         })
         .await
@@ -592,6 +761,16 @@ pub async fn create_character(pool: &PgPool, name: &str, position: Vec3, epoch: 
 
 /// Gives a character an item with a proper audit trail.
 pub async fn give_item(pool: &PgPool, character: Uuid, template: &str, place: Place) -> Uuid {
+    give_stack(pool, character, template, place, 1).await
+}
+
+pub async fn give_stack(
+    pool: &PgPool,
+    character: Uuid,
+    template: &str,
+    place: Place,
+    quantity: i32,
+) -> Uuid {
     let id = Uuid::new_v4();
     let (location, slot) = match place {
         Place::Bag(slot) => ("bag", slot as i16),
@@ -599,55 +778,86 @@ pub async fn give_item(pool: &PgPool, character: Uuid, template: &str, place: Pl
     };
     sqlx::query(
         "WITH item AS (
-             INSERT INTO items (id, template_key, owner_character_id, location, slot, minted_from)
-             VALUES ($1, $2, $3, $4, $5, $1))
+             INSERT INTO items (id, template_key, owner_character_id, location, slot, minted_from, quantity)
+             VALUES ($1, $2, $3, $4, $5, $1, $6))
          INSERT INTO item_audit (item_id, template_key, action, reason, character_id, to_location, to_slot, core_id,
-             owner_epoch)
-         VALUES ($1, $2, 'mint', 'loot', $3, $4, $5, 'test', 0)",
+             owner_epoch, quantity, op_id)
+         VALUES ($1, $2, 'mint', 'loot', $3, $4, $5, 'test', 0, $6, $1)",
     )
     .bind(id)
     .bind(template)
     .bind(character)
     .bind(location)
     .bind(slot)
+    .bind(quantity)
     .execute(pool)
     .await
     .unwrap();
     id
 }
 
+/// Gives a character gold with a proper audit trail.
+pub async fn give_gold(pool: &PgPool, character: Uuid, amount: i64) {
+    sqlx::query(
+        "WITH paid AS (UPDATE characters SET gold = gold + $2 WHERE id = $1 RETURNING gold)
+         INSERT INTO gold_audit (character_id, delta, balance_after, reason, op_id, core_id, owner_epoch)
+         SELECT $1, $2, gold, 'loot', $3, 'test', 0 FROM paid",
+    )
+    .bind(character)
+    .bind(amount)
+    .bind(Uuid::new_v4())
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+pub async fn gold_of(pool: &PgPool, character: Uuid) -> i64 {
+    sqlx::query_scalar("SELECT gold FROM characters WHERE id = $1")
+        .bind(character)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
 /// The item rows of a character: id, template and place.
 pub async fn item_rows(pool: &PgPool, character: Uuid) -> HashMap<Uuid, (String, Place)> {
-    let rows: Vec<(Uuid, String, String, i16)> = sqlx::query_as(
-        "SELECT id, template_key, location, slot FROM items WHERE owner_character_id = $1",
+    let stacks = stack_rows(pool, character).await;
+    let rows = stacks.into_iter();
+    rows.map(|(id, (template, place, _))| (id, (template, place)))
+        .collect()
+}
+
+/// The same with quantities.
+pub async fn stack_rows(pool: &PgPool, character: Uuid) -> HashMap<Uuid, (String, Place, u16)> {
+    let rows: Vec<(Uuid, String, String, i16, i32)> = sqlx::query_as(
+        "SELECT id, template_key, location, slot, quantity FROM items WHERE owner_character_id = $1",
     )
     .bind(character)
     .fetch_all(pool)
     .await
     .unwrap();
     rows.into_iter()
-        .map(|(id, template, location, slot)| {
+        .map(|(id, template, location, slot, quantity)| {
             let place = if location == "bag" {
                 Place::Bag(slot as u16)
             } else {
                 Place::Equipped(slot as u16)
             };
-            (id, (template, place))
+            (id, (template, place, quantity as u16))
         })
         .collect()
 }
 
-/// The two consistency views must always be empty.
+/// The four consistency views must always be empty.
 pub async fn assert_audit_clean(pool: &PgPool) {
-    let mismatches: i64 = sqlx::query_scalar("SELECT count(*) FROM item_audit_mismatches")
-        .fetch_one(pool)
-        .await
-        .unwrap();
-    let breaks: i64 = sqlx::query_scalar("SELECT count(*) FROM item_audit_chain_breaks")
-        .fetch_one(pool)
-        .await
-        .unwrap();
-    assert_eq!((mismatches, breaks), (0, 0));
+    let counts: (i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM item_audit_mismatches), (SELECT count(*) FROM item_audit_chain_breaks),
+                (SELECT count(*) FROM gold_audit_mismatches), (SELECT count(*) FROM gold_audit_unbalanced_trades)",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(counts, (0, 0, 0, 0));
 }
 
 /// Moves a character to a place on a map before it enters.

@@ -1,0 +1,11 @@
+[[npc]]
+key = "merchant"
+name = "Merchant"
+model = "none"
+sells = ["health_potion", "mana_potion", "rusty_sword", "leather_cap", "leather_vest"]
+
+# Not a shop.
+[[npc]]
+key = "guard"
+name = "Guard"
+model = "none"

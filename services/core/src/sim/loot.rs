@@ -13,7 +13,8 @@ use crate::persistence::PickedDrop;
 const SCATTER: f32 = 0.8;
 
 pub(super) struct Drop {
-    /// Becomes the id of the item, and `minted_from` in the database.
+    /// Becomes the id of the operation that picks it up, which can happen only
+    /// once, and of the item, if one is created.
     pub drop_id: Uuid,
     pub template: String,
     /// The character that may pick it up.
@@ -59,7 +60,7 @@ impl MapState {
         let player = self
             .players
             .get(&player)
-            .filter(|p| !p.is_dead())
+            .filter(|p| p.is_active())
             .ok_or(ActionError::WrongState)?;
         let range = self.data.game.world.loot_pickup_range;
         let visible = player.sees(entity);

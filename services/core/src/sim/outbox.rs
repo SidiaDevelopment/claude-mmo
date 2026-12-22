@@ -4,7 +4,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use protocol::{GameEvent, MoveUpdate, ServerMsg};
-use rpc::core::{core_to_gateway::Msg, CoreToGateway, DropReason, Dropped, MoveToClient, ToClient};
+use rpc::core::{
+    core_to_gateway::Msg, CoreToGateway, DropReason, Dropped, MoveToClient, ToClient, Transferred,
+};
 use tokio::sync::{mpsc, oneshot};
 use tonic::Status;
 use uuid::Uuid;
@@ -106,5 +108,22 @@ impl Session {
 
     pub fn send_dropped(&self, character: Uuid, reason: DropReason) {
         self.link.send_dropped(&self.id, character, reason);
+    }
+
+    /// The character is on another core now; the gateway goes there.
+    pub fn send_transferred(
+        &self,
+        character: Uuid,
+        core_grpc_addr: String,
+        owner_epoch: i64,
+        map_key: &str,
+    ) {
+        self.link.send(Msg::Transferred(Transferred {
+            session_id: self.id.to_string(),
+            character_id: character.to_string(),
+            core_grpc_addr,
+            owner_epoch,
+            map_key: map_key.to_owned(),
+        }));
     }
 }

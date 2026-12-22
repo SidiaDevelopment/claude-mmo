@@ -95,10 +95,10 @@ impl Motion {
         self.unacked.clear();
     }
 
-    /// The same while the player is dead. The server has stopped it, and may
-    /// already have moved it to the spawn point although the news is still on
+    /// The same while the server holds the player: dead, or frozen in a
+    /// portal. It may already have been moved although the news is still on
     /// its way, so the distance says nothing about the prediction.
-    pub fn acknowledge_dead(&mut self, world: &CollisionWorld, ack: MoveAck) {
+    pub fn acknowledge_held(&mut self, world: &CollisionWorld, ack: MoveAck) {
         let judged = self.errors.len();
         self.acknowledge(world, ack);
         self.errors.truncate(judged);
@@ -113,6 +113,14 @@ impl Motion {
     /// Sequence number of the last input made.
     pub fn last_seq(&self) -> u32 {
         self.next_seq.wrapping_sub(1)
+    }
+
+    /// Whether the server acknowledges an input that was never made. That is
+    /// a late datagram from the map before this one: input numbers start
+    /// again after a portal.
+    pub fn is_stale(&self, ack: MoveAck) -> bool {
+        let ahead = ack.input_seq.wrapping_sub(self.last_seq());
+        ahead != 0 && ahead <= u32::MAX / 2
     }
 
     pub fn radius(&self) -> f32 {
@@ -142,10 +150,13 @@ impl Steering {
     const LOOK_AHEAD: f32 = 3.0;
 
     /// The direction for the next tick; zero once within `near` of the goal.
+    /// Walks around the circles in `avoid` (centre and radius) unless the
+    /// goal or the player is in one.
     pub fn toward(
         &mut self,
         world: &CollisionWorld,
         motion: &Motion,
+        avoid: &[(Vec3, f32)],
         goal: Vec3,
         near: f32,
     ) -> [f32; 2] {
@@ -158,7 +169,12 @@ impl Steering {
         let look = left.min(Self::LOOK_AHEAD);
         let free = |dir: [f32; 2]| {
             let to = Vec3::new(from.x + dir[0] * look, 0.0, from.z + dir[1] * look);
-            world.is_path_free(from, to, motion.radius())
+            let clear = avoid.iter().all(|(center, radius)| {
+                distance(*center, goal) <= *radius
+                    || distance(*center, from) <= *radius
+                    || distance_to_path(*center, from, to) > *radius
+            });
+            clear && world.is_path_free(from, to, motion.radius())
         };
         let mut dir = straight;
         if !free(straight) {
@@ -181,6 +197,18 @@ impl Steering {
     pub fn turn_around(&mut self) {
         self.side = -self.side;
     }
+}
+
+fn distance_to_path(point: Vec3, from: Vec3, to: Vec3) -> f32 {
+    let (dx, dz) = (to.x - from.x, to.z - from.z);
+    let length_squared = dx * dx + dz * dz;
+    if length_squared == 0.0 {
+        return distance(point, from);
+    }
+    let along = ((point.x - from.x) * dx + (point.z - from.z) * dz) / length_squared;
+    let along = along.clamp(0.0, 1.0);
+    let nearest = Vec3::new(from.x + dx * along, 0.0, from.z + dz * along);
+    distance(point, nearest)
 }
 
 fn turned([x, z]: [f32; 2], angle: f32) -> [f32; 2] {
@@ -240,6 +268,40 @@ mod tests {
     }
 
     #[test]
+    fn walks_around_portals_but_into_the_wanted_one() {
+        let (world, player) = meadow();
+        let portal = (Vec3::new(0.0, 0.0, 14.0), 2.5);
+        for (goal, enters) in [
+            (Vec3::new(0.0, 0.0, 25.0), false),
+            (Vec3::new(0.0, 0.0, 14.0), true),
+        ] {
+            let mut motion = Motion::new(Vec3::new(0.0, 0.0, 6.0), 1, &player);
+            let mut steering = Steering::default();
+            let mut entered = false;
+            for _ in 0..150 {
+                let dir = steering.toward(&world, &motion, &[portal], goal, 0.05);
+                motion.step(&world, dir, 0.0);
+                entered |= distance(motion.position, portal.0) <= 2.0;
+            }
+            assert!(distance(motion.position, goal) < 0.1, "{motion:?}");
+            assert_eq!(entered, enters);
+        }
+    }
+
+    #[test]
+    fn late_acknowledgements_of_the_old_map_are_recognised() {
+        let (world, player) = meadow();
+        let mut motion = Motion::new(Vec3::default(), 1, &player);
+        let ack = |input_seq| MoveAck {
+            input_seq,
+            position: Vec3::default(),
+        };
+        assert!(!motion.is_stale(ack(0)) && motion.is_stale(ack(500)));
+        motion.step(&world, [0.0, 0.0], 0.0);
+        assert!(!motion.is_stale(ack(1)) && motion.is_stale(ack(2)));
+    }
+
+    #[test]
     fn repeats_only_the_newest_inputs() {
         let (world, player) = meadow();
         let mut motion = Motion::new(Vec3::default(), 1, &player);
@@ -272,7 +334,7 @@ mod tests {
                 let mut steering = Steering::default();
                 let mut ticks = 0;
                 while distance(motion.position, to) > 0.1 {
-                    let dir = steering.toward(&world, &motion, to, 0.05);
+                    let dir = steering.toward(&world, &motion, &[], to, 0.05);
                     motion.step(&world, dir, 0.0);
                     ticks += 1;
                     assert!(

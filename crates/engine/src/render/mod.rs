@@ -1,20 +1,25 @@
 //! The renderer. One frame is a fixed list of passes, all recorded in
 //! [`Renderer::render`]:
 //!
-//! 1. scene ([`mesh_pass`]): lit meshes, multisampled, resolved into the frame
-//! 2. UI (egui): drawn on top of the frame
-//! 3. optional read-back of the frame for screenshots ([`capture`])
-//! 4. present ([`surface`]): copies the frame to the window
+//! 1. shadows ([`mesh_pass`]): depth of the scene as seen from the light, into
+//!    the shadow map ([`shadow`])
+//! 2. scene ([`mesh_pass`]): lit meshes, multisampled, resolved into the frame
+//! 3. UI (egui): drawn on top of the frame
+//! 4. optional read-back of the frame for screenshots ([`capture`])
+//! 5. present ([`surface`]): copies the frame to the window
+//!
+//! What to draw is collected in a [`DrawList`] ([`batch`]).
 //!
 //! The frame is an ordinary texture, not the window's own image. That is why a
 //! screenshot does not depend on the window being visible, focused or even
-//! drawable. New passes (shadows, other vertex formats) get their own module
-//! and are recorded next to the existing ones.
+//! drawable.
 
+mod batch;
 mod capture;
 mod gpu;
 mod mesh;
 mod mesh_pass;
+mod shadow;
 mod surface;
 mod targets;
 
@@ -23,10 +28,11 @@ use std::sync::Arc;
 use egui_wgpu::ScreenDescriptor;
 use winit::window::Window;
 
+pub(crate) use batch::DrawList;
 pub(crate) use capture::ScreenshotDone;
-pub use mesh::Mesh;
-pub(crate) use mesh_pass::DrawItem;
+pub use mesh::{AnimatedModel, Mesh};
 
+use crate::animation::AnimatedModelData;
 use crate::{Camera, Color, EngineError, Light, MeshData, ModelError};
 use capture::Capturer;
 use gpu::Gpu;
@@ -39,7 +45,21 @@ pub(crate) struct Scene {
     pub camera: Camera,
     pub light: Light,
     pub sky: Color,
-    pub draws: Vec<DrawItem>,
+    pub draws: DrawList,
+    pub shadows: bool,
+    pub shadow_radius: f32,
+}
+
+/// What the previous frame drew; see
+/// [`Context::render_stats`](crate::Context::render_stats).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RenderStats {
+    /// For the scene and its shadows, without the UI.
+    pub draw_calls: usize,
+    /// Mesh instances in view of the camera.
+    pub visible: usize,
+    /// Mesh instances drawn into the shadow map.
+    pub shadow_casters: usize,
 }
 
 /// Tessellated egui output for one frame.
@@ -56,6 +76,7 @@ pub(crate) struct Renderer {
     mesh_pass: MeshPass,
     egui: egui_wgpu::Renderer,
     capturer: Capturer,
+    stats: RenderStats,
     gpu: Gpu,
 }
 
@@ -75,6 +96,7 @@ impl Renderer {
             mesh_pass,
             egui,
             capturer: Capturer::default(),
+            stats: RenderStats::default(),
             gpu,
         })
     }
@@ -96,7 +118,18 @@ impl Renderer {
     }
 
     pub fn create_mesh(&self, data: &MeshData) -> Result<Mesh, ModelError> {
-        Mesh::upload(&self.gpu.device, data)
+        Mesh::upload(&self.gpu.device, data, None)
+    }
+
+    pub fn create_animated_model(
+        &self,
+        data: &AnimatedModelData,
+    ) -> Result<AnimatedModel, ModelError> {
+        AnimatedModel::upload(&self.gpu.device, data)
+    }
+
+    pub fn stats(&self) -> RenderStats {
+        self.stats
     }
 
     /// Draws a frame and shows it if the window can be drawn to. Returns
@@ -118,7 +151,8 @@ impl Renderer {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("frame"),
         });
-        self.mesh_pass
+        self.stats = self
+            .mesh_pass
             .record(device, queue, &mut encoder, &self.targets, scene);
 
         for (id, delta) in &ui.textures.set {

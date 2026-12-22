@@ -5,16 +5,21 @@ mod audit;
 mod backend;
 mod belongings;
 mod bot;
+mod chatter;
 mod checks;
 mod crew;
+mod dealer;
 mod docker;
 mod fighter;
+mod hold;
 mod hostile;
 mod latency;
 mod load;
 mod nav;
 mod netsim;
+mod pair;
 mod playthrough;
+mod seed;
 mod suite;
 mod thin;
 mod view;
@@ -49,7 +54,7 @@ enum Command {
     /// One bot plays the whole game loop, logs in again and finds everything
     /// as it was, also after a restart of the whole (test) backend.
     Loop(BackendArgs),
-    /// Many bots play; the core must keep its tick time and nobody may drop.
+    /// Many bots play; the cores must keep their tick time and nobody may drop.
     Load {
         #[command(flatten)]
         backend: BackendArgs,
@@ -78,10 +83,10 @@ enum Command {
 
 #[derive(Args)]
 struct LoadArgs {
-    #[arg(long, default_value_t = 50)]
+    #[arg(long, default_value_t = 200)]
     bots: usize,
     /// How long all bots play together.
-    #[arg(long, default_value_t = 5.0, value_parser = minutes)]
+    #[arg(long, default_value_t = 10.0, value_parser = minutes)]
     minutes: f32,
 }
 
@@ -108,8 +113,19 @@ enum Check {
     Malformed,
     /// The core is killed while a group loots; no item is lost or doubled.
     CoreKillLoot,
-    /// Login, world and gateway go down one at a time and come back.
+    /// Login, world, gateway, social and chat go down one at a time and come
+    /// back.
     ServiceRestart,
+    /// One bot starts with nothing and earns levels, equipment and gold.
+    Play2,
+    /// Chat, friends, ignoring, parties with shared experience, guilds.
+    Social,
+    /// Trades, all ways to end one, and one broken off at every stage.
+    Trade,
+    /// Map changes broken off at every stage.
+    Transfer,
+    /// Chat and social are killed again and again while bots fight.
+    EdgeKill,
 }
 
 #[derive(Args)]
@@ -207,6 +223,11 @@ async fn run_check(name: Check, args: &BackendArgs, seed: Option<u64>) -> anyhow
         Check::Malformed => checks::malformed(backend, seed).await,
         Check::CoreKillLoot => checks::core_kill_loot(backend).await,
         Check::ServiceRestart => checks::service_restart(backend).await,
+        Check::Play2 => playthrough::play2(backend).await,
+        Check::Social => checks::social(backend).await,
+        Check::Trade => checks::trade(backend).await,
+        Check::Transfer => checks::transfer(backend).await,
+        Check::EdgeKill => checks::edge_kill(backend).await,
     }?;
     passed(&summary);
     Ok(())

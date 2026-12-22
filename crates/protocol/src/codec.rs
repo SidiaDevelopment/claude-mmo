@@ -131,6 +131,8 @@ mod tests {
             let _ = decode::<ServerDatagram>(&bytes);
             let _ = decode::<GameRequest>(&bytes);
             let _ = decode::<MoveUpdate>(&bytes);
+            let _ = decode::<SocialRequest>(&bytes);
+            let _ = decode::<SocialEvent>(&bytes);
             let mut reader = FrameReader::new(MAX_CLIENT_FRAME);
             reader.push(&bytes);
             while let Ok(Some(_)) = reader.next_frame() {}

@@ -1,0 +1,105 @@
+use std::path::PathBuf;
+
+pub const USAGE: &str = "options:
+  --screenshot <path>  save a PNG after --frames frames, then exit
+  --frames <n>         number of frames to render before that (default 120);
+                       with --stress: to measure (default 1000)
+  --size <w>x<h>       window size in pixels (default 1280x720)
+  --position <x>,<y>   window position on the desktop
+  --no-focus           do not take keyboard focus
+  --no-vsync           render as fast as possible
+  --no-shadows         start with shadows switched off
+  --target <x>,<z>     the ground position the camera looks at (default 0,0)
+  --distance <metres>  starting camera distance (default 13)
+  --angle <degrees>    starting camera angle (default 25)
+  --pitch <degrees>    how far the camera looks down (default 24)
+  --clip <name>        clip played at the start (default idle)
+  --time <seconds>     freeze all animations at this time
+  --sheet <model>      instead of the scene: every clip of a model at eight
+                       points in time
+  --stress             instead of the scene: 5000 static and 300 animated
+                       instances; prints frame times and exits
+  --scale <n>          with --stress: that many times the instances";
+
+#[derive(Clone)]
+pub struct Options {
+    pub screenshot: Option<PathBuf>,
+    pub frames: Option<u64>,
+    pub size: (u32, u32),
+    pub position: Option<(i32, i32)>,
+    pub focus: bool,
+    pub vsync: bool,
+    pub shadows: bool,
+    pub target: (f32, f32),
+    pub distance: f32,
+    pub angle: f32,
+    pub pitch: f32,
+    pub clip: String,
+    pub time: Option<f32>,
+    pub sheet: Option<String>,
+    pub stress: bool,
+    pub scale: u32,
+}
+
+impl Options {
+    pub fn parse() -> Result<Self, String> {
+        let mut options = Self {
+            screenshot: None,
+            frames: None,
+            size: (1280, 720),
+            position: None,
+            focus: true,
+            vsync: true,
+            shadows: true,
+            target: (0.0, 0.0),
+            distance: 13.0,
+            angle: 25.0,
+            pitch: 24.0,
+            clip: "idle".into(),
+            time: None,
+            sheet: None,
+            stress: false,
+            scale: 1,
+        };
+        let mut args = std::env::args().skip(1);
+        while let Some(arg) = args.next() {
+            let mut value = || args.next().ok_or(format!("{arg} needs a value"));
+            match arg.as_str() {
+                "--screenshot" => options.screenshot = Some(value()?.into()),
+                "--frames" => options.frames = Some(number(&arg, &value()?)?),
+                "--size" => options.size = pair(&arg, &value()?, 'x')?,
+                "--position" => options.position = Some(pair(&arg, &value()?, ',')?),
+                "--no-focus" => options.focus = false,
+                "--no-vsync" => options.vsync = false,
+                "--no-shadows" => options.shadows = false,
+                "--target" => options.target = pair(&arg, &value()?, ',')?,
+                "--distance" => options.distance = number(&arg, &value()?)?,
+                "--angle" => options.angle = number(&arg, &value()?)?,
+                "--pitch" => options.pitch = number(&arg, &value()?)?,
+                "--clip" => options.clip = value()?,
+                "--time" => options.time = Some(number(&arg, &value()?)?),
+                "--sheet" => options.sheet = Some(value()?),
+                "--scale" => options.scale = number::<u32>(&arg, &value()?)?.max(1),
+                "--stress" => options.stress = true,
+                _ => return Err(format!("unknown option {arg}")),
+            }
+        }
+        Ok(options)
+    }
+
+    /// Nobody is watching: no sound, and the camera stays where it is.
+    pub fn unattended(&self) -> bool {
+        self.screenshot.is_some() || self.stress
+    }
+}
+
+fn number<T: std::str::FromStr>(arg: &str, value: &str) -> Result<T, String> {
+    value.parse().map_err(|_| format!("bad value for {arg}"))
+}
+
+fn pair<T: std::str::FromStr>(arg: &str, value: &str, separator: char) -> Result<(T, T), String> {
+    let (a, b) = value
+        .split_once(separator)
+        .ok_or(format!("bad value for {arg}"))?;
+    Ok((number(arg, a)?, number(arg, b)?))
+}

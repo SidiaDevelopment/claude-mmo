@@ -12,6 +12,7 @@ radius = 0.5
 aggro_radius = 0.1
 leash_radius = 1000.0
 respawn_secs = 2
+xp = 0
 
 [[monster.loot]]
 item = "wolf_pelt"
@@ -34,6 +35,7 @@ radius = 0.5
 aggro_radius = 9.0
 leash_radius = 25.0
 respawn_secs = 15
+xp = 0
 
 # Kills a player in two hits and cannot be killed.
 [[monster]]
@@ -49,6 +51,7 @@ radius = 0.5
 aggro_radius = 9.0
 leash_radius = 25.0
 respawn_secs = 15
+xp = 0
 
 # For load tests: fights for a long time without killing anybody.
 [[monster]]
@@ -64,6 +67,8 @@ radius = 0.5
 aggro_radius = 9.0
 leash_radius = 25.0
 respawn_secs = 1
+xp = 3
+gold = [1, 4]
 
 [[monster.loot]]
 item = "wolf_pelt"
@@ -72,3 +77,27 @@ chance = 0.6
 [[monster.loot]]
 item = "rusty_sword"
 chance = 0.35
+
+# Dies at once and is worth something.
+[[monster]]
+key = "sack"
+name = "Sack"
+model = "none"
+max_hp = 1
+attack = 1
+attack_interval_ms = 60000
+attack_range = 0.1
+move_speed = 0.0001
+radius = 0.5
+aggro_radius = 0.1
+leash_radius = 1000.0
+respawn_secs = 1
+xp = 20
+gold = [5, 5]
+elite = true
+scale = 1.5
+tint = [1.0, 0.5, 0.5]
+
+[[monster.loot]]
+item = "herb"
+chance = 1.0

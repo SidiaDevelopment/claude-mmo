@@ -1,5 +1,6 @@
 //! Tickets, Hello, and one session per account.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use protocol::*;
@@ -130,7 +131,7 @@ async fn no_hello_in_time_closes_the_connection(pool: PgPool) {
     );
     let elapsed = started.elapsed();
     assert!(
-        (Duration::from_millis(900)..Duration::from_secs(4)).contains(&elapsed),
+        (HELLO_TIMEOUT * 9 / 10..HELLO_TIMEOUT * 6).contains(&elapsed),
         "{elapsed:?}"
     );
 }
@@ -170,10 +171,11 @@ async fn second_login_replaces_the_first(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn second_login_through_another_gateway(pool: PgPool) {
     let (env, _core) = Env::with_core(pool).await;
-    let other = GatewayProcess::start("g2", env.login_grpc, env.world.url()).await;
+    let other = env.gateway("g2").await;
     let (mut first, character) = env.player_in_world("Alice").await;
+    let ticket = env.ticket("Alice").await;
     let mut second = TestClient::connect(other.addr).await;
-    second.hello(env.ticket("Alice").await).await;
+    second.hello(ticket).await;
     assert_eq!(second.recv().await, ServerMsg::HelloOk);
     first
         .expect_farewell(kicked(KickReason::LoggedInElsewhere))
@@ -193,6 +195,7 @@ async fn simultaneous_logins_leave_one_session(pool: PgPool) {
             env.ticket("Alice").await,
             env.ticket("Alice").await,
         ];
+        let ended = AtomicU32::new(0);
         // Each logs in and enters at once, then listens until kicked.
         let attempt = async |ticket: String| {
             let mut client = TestClient::connect(env.gateway.addr).await;
@@ -204,12 +207,23 @@ async fn simultaneous_logins_leave_one_session(pool: PgPool) {
             .unwrap();
             let _ = client.stream().write_all(&enter).await;
             let mut messages = Vec::new();
+            let deadline = tokio::time::Instant::now() + PATIENCE;
             loop {
-                match tokio::time::timeout(Duration::from_millis(1500), client.try_recv()).await {
+                match tokio::time::timeout(Duration::from_millis(100), client.try_recv()).await {
                     Ok(Some(msg)) => messages.push(msg),
-                    Ok(None) => return (None, messages),
-                    Err(_) => return (Some(client), messages),
+                    Ok(None) => {
+                        ended.fetch_add(1, Ordering::Relaxed);
+                        return (None, messages);
+                    }
+                    // The one that remains is done once it is in the world.
+                    Err(_) => {
+                        let entered = matches!(messages.last(), Some(ServerMsg::EnteredWorld(_)));
+                        if entered && ended.load(Ordering::Relaxed) == 2 {
+                            return (Some(client), messages);
+                        }
+                    }
                 }
+                assert!(tokio::time::Instant::now() < deadline, "{messages:?}");
             }
         };
         let (a, b, c) = tokio::join!(attempt(a), attempt(b), attempt(c));

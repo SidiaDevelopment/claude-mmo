@@ -1,0 +1,61 @@
+# The safe town: no monsters and no fighting. New characters start here.
+# See meadow.toml for an explanation of every field.
+
+key = "town"
+name = "Stonebridge"
+safe = true
+min = [-40.0, -40.0]
+max = [40.0, 40.0]
+spawn = [0.0, 0.0]
+spawn_radius = 3.0
+
+# Buildings
+[[obstacle]]
+shape = "box"
+center = [-16.0, 12.0]
+half_extents = [6.0, 4.0]
+height = 5.0
+
+[[obstacle]]
+shape = "box"
+center = [16.0, 14.0]
+half_extents = [5.0, 5.0]
+height = 6.0
+
+[[obstacle]]
+shape = "box"
+center = [-18.0, -14.0]
+half_extents = [5.0, 4.0]
+height = 4.5
+
+# The well and some trees
+[[obstacle]]
+shape = "cylinder"
+center = [6.0, -6.0]
+radius = 1.3
+height = 1.2
+
+[[obstacle]]
+shape = "cylinder"
+center = [-6.0, 24.0]
+radius = 1.2
+height = 6.0
+
+[[obstacle]]
+shape = "cylinder"
+center = [24.0, -10.0]
+radius = 1.2
+height = 6.0
+
+[[npc]]
+npc = "merchant"
+position = [-9.0, 9.0]
+yaw = 2.4
+
+# Walking into a portal moves the character to `target_pos` on `target_map`.
+[[portal]]
+name = "To the Meadow"
+center = [0.0, -34.0]
+radius = 2.0
+target_map = "meadow"
+target_pos = [0.0, 8.0]

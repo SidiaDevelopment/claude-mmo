@@ -4,15 +4,15 @@ Backend control. Run from anywhere:  scripts\mmo.ps1 <command>
   up              Build and start the whole backend in Docker.
   down            Stop the backend. Data is kept.
   status          Show the state of every container.
-  logs [service]  Follow the logs (all services, or one: login, gateway, world, core-1, postgres).
+  logs [service]  Follow the logs (all services, or one: login, gateway, world, core-1, core-2, social, chat, postgres).
   dev             Development mode: only PostgreSQL in Docker; prints how to run services natively.
-  dev-run         Development mode: start PostgreSQL, apply the schema, run all four services natively.
+  dev-run         Development mode: start PostgreSQL, apply the schema, run all services natively.
   backup          Save the database to backups\mmo-<time>.dump.
   restore <file>  Replace the database contents with a backup (asks first).
   reset-db        Delete ALL accounts, characters and items (asks first).
   cert [host..]   (Re)create the development certificate, optionally for extra host names or IPs.
   play            Start a game client.
-  check           Run all automated checks on the separate test backend (about 20 minutes).
+  check           Run all automated checks on the separate test backend (about an hour).
   test-up         Start a second, separate backend for automated tests (own data, own ports).
   test-down       Stop the test backend and delete its data.
 #>
@@ -114,7 +114,7 @@ switch ($Command) {
         Initialize-EnvFile ".env" @{}
         Initialize-Certs
         # Stop containerised services so ports and core ids do not clash.
-        Invoke-Compose ".env" @("stop", "login", "gateway", "world", "core-1")
+        Invoke-Compose ".env" @("stop", "gateway", "chat", "social", "core-1", "core-2", "world", "login")
         Invoke-Compose ".env" @("up", "-d", "--wait", "postgres")
         $e = Read-EnvFile ".env"
         $env:DATABASE_URL = "postgres://mmo:$($e.POSTGRES_PASSWORD)@127.0.0.1:$($e.POSTGRES_PORT)/mmo"
@@ -123,15 +123,29 @@ switch ($Command) {
         $env:LOGIN_HTTPS_ADDR = "0.0.0.0:$($e.LOGIN_PORT)"
         $env:GATEWAY_QUIC_ADDR = "0.0.0.0:$($e.GATEWAY_PORT)"
         $env:MMO_DATA_DIR = Join-Path $Root "data"
-        cargo build --release -p migrate -p login-service -p world-service -p core-service -p gateway-service
+        cargo build --release -p migrate -p login-service -p world-service -p core-service -p social-service -p chat-service -p gateway-service
         if ($LASTEXITCODE -ne 0) { throw "build failed" }
         & "target\release\migrate.exe"
         if ($LASTEXITCODE -ne 0) { throw "migration failed" }
         New-Item -ItemType Directory -Force "logs" | Out-Null
         $procs = @()
-        foreach ($svc in "login", "world", "core", "gateway") {
-            $procs += Start-Process -FilePath "target\release\$svc.exe" -NoNewWindow -PassThru `
-                -RedirectStandardOutput "logs\$svc.log" -RedirectStandardError "logs\$svc.err.log"
+        # name, program, extra settings. Two cores host one map each, like in Docker.
+        $plan = @(
+            @("login", "login", @{}),
+            @("world", "world", @{}),
+            @("social", "social", @{}),
+            @("chat", "chat", @{}),
+            @("core-1", "core", @{ CORE_ID = "core-1"; CORE_MAPS = "town"; CORE_GRPC_ADDR = "127.0.0.1:50053"; CORE_ADVERTISE_URL = "http://127.0.0.1:50053" }),
+            @("core-2", "core", @{ CORE_ID = "core-2"; CORE_MAPS = "meadow"; CORE_GRPC_ADDR = "127.0.0.1:50063"; CORE_ADVERTISE_URL = "http://127.0.0.1:50063" }),
+            @("gateway", "gateway", @{})
+        )
+        foreach ($entry in $plan) {
+            $name, $exe, $extra = $entry
+            # A started process inherits the settings of this shell at that moment.
+            foreach ($k in $extra.Keys) { Set-Item "env:$k" $extra[$k] }
+            $procs += Start-Process -FilePath "target\release\$exe.exe" -NoNewWindow -PassThru `
+                -RedirectStandardOutput "logs\$name.log" -RedirectStandardError "logs\$name.err.log"
+            foreach ($k in $extra.Keys) { Remove-Item "env:$k" }
             Start-Sleep -Milliseconds 500
         }
         Write-Host "Services are running natively (logs in logs\). Press Ctrl+C to stop them."
@@ -153,7 +167,7 @@ switch ($Command) {
         $file = $Rest[0]
         Confirm-Destructive "This replaces ALL current game data with the contents of $file."
         # Game services must not write while the data is replaced.
-        Invoke-Compose ".env" @("stop", "gateway", "core-1", "world", "login")
+        Invoke-Compose ".env" @("stop", "gateway", "chat", "social", "core-1", "core-2", "world", "login")
         Invoke-Compose ".env" @("up", "-d", "--wait", "postgres")
         docker compose --env-file .env cp $file postgres:/tmp/restore.dump
         if ($LASTEXITCODE -ne 0) { throw "could not copy the backup into the container" }
@@ -166,7 +180,7 @@ switch ($Command) {
     "reset-db" {
         Confirm-Destructive "This DELETES every account, character and item in the development database. A backup is saved first."
         & $PSCommandPath backup
-        Invoke-Compose ".env" @("stop", "gateway", "core-1", "world", "login")
+        Invoke-Compose ".env" @("stop", "gateway", "chat", "social", "core-1", "core-2", "world", "login")
         docker compose --env-file .env exec -T postgres psql -U mmo -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS mmo WITH (FORCE)" -c "CREATE DATABASE mmo OWNER mmo"
         if ($LASTEXITCODE -ne 0) { throw "reset failed" }
         Invoke-Compose ".env" @("up", "-d", "--wait")
@@ -194,9 +208,9 @@ switch ($Command) {
         cargo run --release -p client --bin mmo-client -- @Rest
     }
     "check" {
-        # Runs every automated MVP check against the separate test backend.
+        # Runs every automated check against the separate test backend.
         & $PSCommandPath test-up
-        cargo run --release -p bots -- suite --test --bots 50 --minutes 5
+        cargo run --release -p bots -- suite --test --bots 200 --minutes 10
         if ($LASTEXITCODE -ne 0) { throw "checks failed" }
     }
     default { (Get-Content $PSCommandPath -Raw) -match "(?s)<#(.*?)#>" | Out-Null; Write-Host $Matches[1] }

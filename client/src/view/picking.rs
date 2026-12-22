@@ -25,11 +25,17 @@ pub fn entity_at(
         let height = models.height(&entity.kind);
         let radius = match &entity.kind {
             Kind::Player { .. } => 0.45,
-            Kind::Monster { key } => world.data.monsters.get(key).map_or(0.5, |m| m.radius) + 0.1,
+            Kind::Monster { key, .. } => {
+                world.data.monsters.get(key).map_or(0.5, |m| m.radius) + 0.1
+            }
+            Kind::Npc { .. } => 0.55,
             Kind::Loot { .. } => 0.4,
+            // One walks into it.
+            Kind::Portal { .. } => return None,
         };
-        (*id, feet, radius, height)
+        Some((*id, feet, radius, height))
     });
+    let shapes = shapes.flatten();
     let blocked = raycast::first_obstacle(&ray, &world.map.obstacle);
     nearest_hit(&ray, shapes, blocked)
 }

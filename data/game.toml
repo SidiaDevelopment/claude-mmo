@@ -9,9 +9,31 @@ move_speed = 6.0             # metres per second
 radius = 0.4                 # collision radius, metres
 respawn_hp_percent = 100
 hp_regen_per_5s = 2          # out of combat (no damage dealt or taken for 8 s)
+max_mana = 50                # at level 1
+mana_regen_per_5s = 4        # always, also in combat
 
 [world]
-start_map = "meadow"         # where new characters begin
+start_map = "town"           # where new characters begin
 view_distance = 48.0         # metres; how far players see entities
 loot_lifetime_secs = 60      # unclaimed drops disappear after this
 loot_pickup_range = 3.0
+
+[progression]
+max_level = 10
+# Experience needed to go from level 1 to 2, 2 to 3, ... 9 to 10.
+xp_to_next = [100, 220, 380, 600, 900, 1300, 1800, 2400, 3200]
+hp_per_level = 15            # added to max_hp for every level above 1
+mana_per_level = 8
+attack_per_level = 2
+
+[economy]
+sell_ratio = 0.25            # shops pay this fraction of an item's value
+potion_cooldown_ms = 8000    # shared by all potions
+shop_range = 4.0             # metres to the shop NPC
+trade_range = 5.0            # metres to start a trade
+trade_break_range = 10.0     # farther apart than this cancels the trade
+trade_invite_secs = 30
+
+[party]
+share_range = 40.0           # members this close to a kill share its experience
+bonus_per_member = 0.10      # +10 % total experience per extra member in range

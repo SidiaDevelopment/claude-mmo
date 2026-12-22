@@ -13,8 +13,9 @@ use std::time::Duration;
 use bytes::Bytes;
 use protocol::{
     ClientDatagram, ClientMsg, CodecError, EntityMove, FrameReader, GameEvent, HelloReject,
-    KickReason, MoveInput, MoveInputs, MoveUpdate, ServerDatagram, ServerMsg, MAX_CLIENT_DATAGRAM,
-    MAX_CLIENT_FRAME, MAX_INPUTS_PER_DATAGRAM, MAX_SERVER_FRAME, PROTOCOL_VERSION,
+    KickReason, MoveInput, MoveInputs, MoveUpdate, ServerDatagram, ServerMsg, SocialEvent,
+    SocialRequest, MAX_CLIENT_DATAGRAM, MAX_CLIENT_FRAME, MAX_INPUTS_PER_DATAGRAM,
+    MAX_SERVER_FRAME, PROTOCOL_VERSION,
 };
 use quinn::crypto::rustls::QuicClientConfig;
 use quinn::{
@@ -25,16 +26,22 @@ use tokio::sync::{mpsc, watch, Notify};
 use tokio::time::{timeout, timeout_at, Instant};
 
 use crate::address::{first_success, BadAddress, HostPort};
-use crate::TrustedCa;
+use crate::{social, TrustedCa};
 
 /// Reliable messages waiting for the application. When full, reading pauses
 /// (QUIC flow control then slows the server); nothing is lost.
 const MAX_QUEUED_MSGS: usize = 1024;
+/// The same for social events. Counted apart, so that a flood of chat never
+/// holds up the game.
+const MAX_QUEUED_SOCIAL: usize = 256;
 /// Movement updates waiting for the application (over 12 s at 20 Hz). When
 /// full, the oldest is dropped: only the newest positions matter.
 const MAX_QUEUED_MOVES: usize = 256;
 /// Reliable messages waiting to be written.
 const MAX_QUEUED_SENDS: usize = 256;
+/// Social requests waiting to be written; the gateway accepts only a few per
+/// second.
+const MAX_QUEUED_REQUESTS: usize = 64;
 
 /// The connection counts as lost after this long without a sign of life.
 const IDLE_TIMEOUT_MS: u32 = 10_000;
@@ -56,6 +63,9 @@ pub enum Event {
     /// A movement datagram: may be lost, repeated, split or out of order. The
     /// staleness rules of `MoveUpdate` are up to the application.
     Move(MoveUpdate),
+    /// From the social stream, in order among themselves, but in no fixed
+    /// order relative to the other events.
+    Social(SocialEvent),
     /// Always the last event, and always delivered.
     Closed(CloseReason),
 }
@@ -212,15 +222,18 @@ pub(crate) async fn connect_with_shutdown(
         queue: Mutex::default(),
         event_ready: Notify::new(),
         space_ready: Notify::new(),
+        social_space_ready: Notify::new(),
         disconnect: Notify::new(),
     });
     let (outgoing, to_write) = mpsc::channel(MAX_QUEUED_SENDS);
+    let (social, social_requests) = mpsc::channel(MAX_QUEUED_REQUESTS);
     let task = tokio::spawn(run(
         endpoint,
         conn.clone(),
         send,
         messages,
         to_write,
+        social_requests,
         shared.clone(),
         shutdown,
     ));
@@ -228,6 +241,7 @@ pub(crate) async fn connect_with_shutdown(
         conn,
         shared,
         outgoing,
+        social,
         task: Some(task),
     })
 }
@@ -332,12 +346,13 @@ async fn greet(
 
 /// An accepted connection to the gateway. Dropping it disconnects.
 ///
-/// `send`, `send_moves`, `try_event` and `disconnect` never block and may be
+/// `send`, `send_moves`, `send_social`, `try_event` and `disconnect` never block and may be
 /// called from any thread, inside or outside a Tokio runtime.
 pub struct Session {
     conn: Connection,
     shared: Arc<Shared>,
     outgoing: mpsc::Sender<Vec<u8>>,
+    social: mpsc::Sender<Vec<u8>>,
     task: Option<tokio::task::JoinHandle<()>>,
 }
 
@@ -354,10 +369,17 @@ impl Session {
     /// received.
     pub fn send(&self, msg: &ClientMsg) -> Result<(), SendError> {
         let frame = encode_client_frame(msg)?;
-        self.outgoing.try_send(frame).map_err(|e| match e {
-            mpsc::error::TrySendError::Full(_) => SendError::QueueFull,
-            mpsc::error::TrySendError::Closed(_) => SendError::Closed,
-        })
+        enqueue(&self.outgoing, frame)
+    }
+
+    /// Queues a request for the social stream; answers arrive as
+    /// [`Event::Social`]. `Ok` means queued, not received. The first request
+    /// opens the stream, and the gateway sends no social events before that,
+    /// so send `SocialRequest::Refresh` on entering the world. If the gateway
+    /// ends the stream, the session goes on and the next request opens it
+    /// again.
+    pub fn send_social(&self, request: &SocialRequest) -> Result<(), SendError> {
+        enqueue(&self.social, social::encode_request(request)?)
     }
 
     /// Sends one movement datagram (it may get lost). Pass the recent inputs,
@@ -396,12 +418,24 @@ impl Session {
     pub fn try_event(&mut self) -> Option<Event> {
         let mut queue = self.shared.lock();
         if let Some(event) = queue.events.pop_front() {
-            match event {
-                Event::Move(_) => queue.moves -= 1,
-                _ => queue.msgs -= 1,
-            }
+            let space_ready = match event {
+                Event::Move(_) => {
+                    queue.moves -= 1;
+                    None
+                }
+                Event::Social(_) => {
+                    queue.social -= 1;
+                    Some(&self.shared.social_space_ready)
+                }
+                Event::Msg(_) | Event::Closed(_) => {
+                    queue.msgs -= 1;
+                    Some(&self.shared.space_ready)
+                }
+            };
             drop(queue);
-            self.shared.space_ready.notify_one();
+            if let Some(space_ready) = space_ready {
+                space_ready.notify_one();
+            }
             return Some(event);
         }
         if queue.closed.is_some() && !queue.closed_delivered {
@@ -473,16 +507,19 @@ struct Queue {
     /// In order of arrival; never contains `Event::Closed`.
     events: VecDeque<Event>,
     msgs: usize,
+    social: usize,
     moves: usize,
     moves_dropped: u64,
     closed: Option<CloseReason>,
     closed_delivered: bool,
 }
 
-struct Shared {
+pub(crate) struct Shared {
     queue: Mutex<Queue>,
     event_ready: Notify,
+    /// One waiter each, so that a wake-up never reaches the wrong one.
     space_ready: Notify,
+    social_space_ready: Notify,
     disconnect: Notify,
 }
 
@@ -504,6 +541,21 @@ impl Shared {
                 }
             }
             self.space_ready.notified().await;
+        }
+        self.event_ready.notify_one();
+    }
+
+    pub(crate) async fn push_social(&self, event: SocialEvent) {
+        loop {
+            {
+                let mut queue = self.lock();
+                if queue.social < MAX_QUEUED_SOCIAL {
+                    queue.events.push_back(Event::Social(event));
+                    queue.social += 1;
+                    break;
+                }
+            }
+            self.social_space_ready.notified().await;
         }
         self.event_ready.notify_one();
     }
@@ -535,12 +587,14 @@ impl Shared {
 
 // ------------------------------------------------------ background task ---
 
+#[allow(clippy::too_many_arguments)] // called once, right after connecting
 async fn run(
     endpoint: Endpoint,
     conn: Connection,
     send: SendStream,
     messages: MessageReader,
     to_write: mpsc::Receiver<Vec<u8>>,
+    social_requests: mpsc::Receiver<Vec<u8>>,
     shared: Arc<Shared>,
     mut shutdown: Option<watch::Receiver<bool>>,
 ) {
@@ -557,6 +611,7 @@ async fn run(
         reason = read_messages(&conn, messages, &shared) => reason,
         reason = read_moves(&conn, &shared) => reason,
         reason = write_messages(send, to_write) => reason,
+        reason = social::run(&conn, social_requests, &shared) => reason,
     };
     tracing::debug!(%reason, "session closed");
     let code = if matches!(reason, CloseReason::BadServerData(_)) {
@@ -677,6 +732,13 @@ impl MessageReader {
 }
 
 // -------------------------------------------------------------- helpers ---
+
+fn enqueue(queue: &mpsc::Sender<Vec<u8>>, frame: Vec<u8>) -> Result<(), SendError> {
+    queue.try_send(frame).map_err(|e| match e {
+        mpsc::error::TrySendError::Full(_) => SendError::QueueFull,
+        mpsc::error::TrySendError::Closed(_) => SendError::Closed,
+    })
+}
 
 fn encode_client_frame(msg: &ClientMsg) -> Result<Vec<u8>, SendError> {
     let frame = protocol::encode_frame(msg).map_err(|_| SendError::Encode)?;

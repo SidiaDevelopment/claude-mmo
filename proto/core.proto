@@ -120,7 +120,22 @@ message CoreToGateway {
     ToClient to_client = 1;
     MoveToClient move = 2;
     Dropped dropped = 3;
+    Transferred transferred = 4;
   }
+}
+
+// The character went through a portal and now lives on another core. The
+// gateway keeps the client connection, forgets this core for the session and
+// sends Attach(character_id, owner_epoch, session_id) to core_grpc_addr; that
+// core answers with ServerMsg::EnteredWorld for the new map. If that Attach
+// is refused or unanswered the gateway sends the client
+// LeftWorld { TransferFailed }.
+message Transferred {
+  string session_id = 1;
+  string character_id = 2;
+  string core_grpc_addr = 3;
+  int64 owner_epoch = 4;
+  string map_key = 5;
 }
 
 // Deliver on the client's reliable gameplay stream.
@@ -145,7 +160,9 @@ message Dropped {
 }
 enum DropReason {
   DROP_REASON_UNSPECIFIED = 0;
-  DROP_REASON_NOT_OWNER = 1;   // Attach refused
+  DROP_REASON_NOT_OWNER = 1;   // Attach refused, or a write showed ownership was lost
   DROP_REASON_EVICTED = 2;     // world asked for it
   DROP_REASON_SHUTDOWN = 3;    // core is stopping
+  // A portal transfer failed; the client gets LeftWorld { TransferFailed }.
+  DROP_REASON_TRANSFER_FAILED = 4;
 }

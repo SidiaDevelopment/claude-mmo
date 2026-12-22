@@ -29,8 +29,8 @@ pub fn server_config(cert: &Path, key: &Path) -> anyhow::Result<ServerConfig> {
 
     let mut transport = TransportConfig::default();
     transport
-        // The gameplay stream is the only one a client may open.
-        .max_concurrent_bidi_streams(VarInt::from_u32(1))
+        // The gameplay stream and the social stream.
+        .max_concurrent_bidi_streams(VarInt::from_u32(2))
         .max_concurrent_uni_streams(VarInt::from_u32(0))
         // Bounds what a client can make the gateway buffer.
         .stream_receive_window(VarInt::from_u32(32 * 1024))

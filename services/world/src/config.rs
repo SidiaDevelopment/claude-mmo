@@ -16,8 +16,12 @@ pub struct Config {
     pub internal_secret: String,
     /// A core that has not sent a heartbeat for this long is down.
     pub heartbeat_timeout: Duration,
-    /// Limit for one `EvictCharacter` or `AdmitCharacter` call.
+    /// Limit for one `AdmitCharacter` call.
     pub core_call_timeout: Duration,
+    /// Limit for one `EvictCharacter` call, which includes saving. Must be
+    /// longer than the 10 seconds after which a core that cannot save says so:
+    /// if world gave up first, it would take the character away unsaved.
+    pub evict_timeout: Duration,
 }
 
 impl Config {
@@ -28,6 +32,7 @@ impl Config {
             internal_secret: internal_secret()?,
             heartbeat_timeout: Duration::from_secs(6),
             core_call_timeout: Duration::from_secs(5),
+            evict_timeout: Duration::from_secs(12),
         })
     }
 }

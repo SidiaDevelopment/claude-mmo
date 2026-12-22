@@ -8,18 +8,23 @@
 //! Transport layout (see docs/architecture.md, "Networking"):
 //! * Gameplay stream: the first bidirectional QUIC stream opened by the
 //!   client. Carries length-prefixed frames of [`ClientMsg`] / [`ServerMsg`].
+//! * Social stream: the second bidirectional QUIC stream opened by the client
+//!   (after `HelloOk`). Carries length-prefixed frames of [`SocialRequest`] /
+//!   [`SocialEvent`]: chat, friends, ignore, parties, guilds.
 //! * Datagrams: [`ClientDatagram`] / [`ServerDatagram`], movement only.
 //!
 //! Only the lead changes this crate.
 
 pub mod codec;
 mod messages;
+mod social;
 
 pub use codec::{decode, encode, encode_frame, CodecError, FrameReader};
 pub use messages::*;
+pub use social::*;
 
 /// Bumped on every wire change. Checked in `ClientMsg::Hello`.
-pub const PROTOCOL_VERSION: u16 = 1;
+pub const PROTOCOL_VERSION: u16 = 2;
 
 /// QUIC ALPN identifier.
 pub const ALPN: &[u8] = b"mmo-game";

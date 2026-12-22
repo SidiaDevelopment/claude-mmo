@@ -1,26 +1,79 @@
-# Item templates. `key` is permanent: it is stored in the database.
-# kind = "weapon"   -> can be equipped in the weapon slot; needs `attack`
-# kind = "material" -> cannot be equipped
+# Item templates for the tests; see data/items.toml for the format.
 
 [[item]]
 key = "rusty_sword"
 name = "Rusty Sword"
 kind = "weapon"
 attack = 4
+value = 20
 
 [[item]]
 key = "iron_sword"
 name = "Iron Sword"
 kind = "weapon"
 attack = 9
+value = 90
 
 [[item]]
 key = "wolf_fang_blade"
 name = "Wolf Fang Blade"
 kind = "weapon"
 attack = 15
+value = 400
 
 [[item]]
 key = "wolf_pelt"
 name = "Wolf Pelt"
 kind = "material"
+value = 4
+
+# A material that stacks, but not much.
+[[item]]
+key = "herb"
+name = "Herb"
+kind = "material"
+max_stack = 5
+value = 1
+
+# Cannot be sold.
+[[item]]
+key = "relic"
+name = "Relic"
+kind = "material"
+
+[[item]]
+key = "health_potion"
+name = "Health Potion"
+kind = "consumable"
+heal = 50
+max_stack = 20
+value = 10
+
+[[item]]
+key = "mana_potion"
+name = "Mana Potion"
+kind = "consumable"
+restore_mana = 30
+max_stack = 20
+value = 12
+
+[[item]]
+key = "leather_cap"
+name = "Leather Cap"
+kind = "head"
+defense = 2
+value = 30
+
+[[item]]
+key = "leather_vest"
+name = "Leather Vest"
+kind = "chest"
+defense = 4
+value = 50
+
+[[item]]
+key = "vigor_ring"
+name = "Ring of Vigor"
+kind = "ring"
+max_hp = 25
+value = 160

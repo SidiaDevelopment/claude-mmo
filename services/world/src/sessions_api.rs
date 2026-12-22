@@ -34,17 +34,20 @@ pub fn parse_id(field: &str, value: &str) -> Result<Uuid, Status> {
 
 pub fn db_status(e: sqlx::Error) -> Status {
     tracing::error!("database request failed: {e}");
+    // Only services see this text; the gateway sends players a bare error code.
+    let unavailable = Status::unavailable(format!("database unavailable: {e}"));
     match e {
         sqlx::Error::Io(_)
         | sqlx::Error::Tls(_)
         | sqlx::Error::PoolTimedOut
-        | sqlx::Error::PoolClosed => Status::unavailable("database unavailable"),
-        // Class 57 is "operator intervention": PostgreSQL is stopping or starting.
+        | sqlx::Error::PoolClosed => unavailable,
+        // Class 57 is "operator intervention": PostgreSQL is stopping or
+        // starting. Class 53: it has run out of something, mostly connections.
         sqlx::Error::Database(d)
             if d.code()
-                .is_some_and(|c| c.starts_with("57") || c.starts_with("08")) =>
+                .is_some_and(|c| ["57", "53", "08"].iter().any(|class| c.starts_with(class))) =>
         {
-            Status::unavailable("database unavailable")
+            unavailable
         }
         _ => Status::internal("database error"),
     }

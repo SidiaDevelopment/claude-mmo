@@ -1,5 +1,7 @@
 # Monster types. `key` is referenced by map spawners.
 # Each loot entry is rolled independently when the monster dies.
+# xp is shared by party members near the kill; gold = [min, max] goes to the
+# player who did the most damage.
 
 [[monster]]
 key = "wolf"
@@ -14,6 +16,8 @@ radius = 0.5
 aggro_radius = 9.0        # starts chasing players that come this close
 leash_radius = 25.0       # gives up this far from its spawn point, walks back and heals
 respawn_secs = 15
+xp = 20
+gold = [1, 4]
 
 [[monster.loot]]
 item = "wolf_pelt"
@@ -21,12 +25,115 @@ chance = 0.6
 
 [[monster.loot]]
 item = "rusty_sword"
-chance = 0.35
+chance = 0.2
+
+[[monster.loot]]
+item = "leather_cap"
+chance = 0.08
+
+[[monster.loot]]
+item = "health_potion"
+chance = 0.15
+
+[[monster]]
+key = "boar"
+name = "Wild Boar"
+model = "models/boar.gltf"
+max_hp = 75
+attack = 10
+attack_interval_ms = 1800
+attack_range = 1.9
+move_speed = 4.0
+radius = 0.6
+aggro_radius = 7.0
+leash_radius = 25.0
+respawn_secs = 20
+xp = 40
+gold = [3, 8]
+
+[[monster.loot]]
+item = "boar_tusk"
+chance = 0.6
+
+[[monster.loot]]
+item = "leather_vest"
+chance = 0.1
 
 [[monster.loot]]
 item = "iron_sword"
-chance = 0.12
+chance = 0.08
+
+[[monster.loot]]
+item = "health_potion"
+chance = 0.2
+
+[[monster]]
+key = "bandit"
+name = "Bandit"
+model = "models/bandit.gltf"
+max_hp = 120
+attack = 15
+attack_interval_ms = 1400
+attack_range = 2.2
+move_speed = 5.0
+radius = 0.4
+aggro_radius = 10.0
+leash_radius = 30.0
+respawn_secs = 30
+xp = 70
+gold = [8, 20]
+
+[[monster.loot]]
+item = "stolen_coin_purse"
+chance = 0.35
+
+[[monster.loot]]
+item = "bandit_saber"
+chance = 0.07
+
+[[monster.loot]]
+item = "iron_helm"
+chance = 0.06
+
+[[monster.loot]]
+item = "copper_ring"
+chance = 0.06
+
+[[monster.loot]]
+item = "mana_potion"
+chance = 0.2
+
+[[monster]]
+key = "alpha_wolf"
+name = "Greyfang the Alpha"
+model = "models/wolf.gltf"
+elite = true
+scale = 1.7
+tint = [0.55, 0.55, 0.7]
+max_hp = 600
+attack = 24
+attack_interval_ms = 1600
+attack_range = 2.6
+move_speed = 5.0
+radius = 0.9
+aggro_radius = 12.0
+leash_radius = 35.0
+respawn_secs = 120
+xp = 450
+gold = [60, 120]
 
 [[monster.loot]]
 item = "wolf_fang_blade"
-chance = 0.03
+chance = 0.25
+
+[[monster.loot]]
+item = "chain_mail"
+chance = 0.3
+
+[[monster.loot]]
+item = "ruby_ring"
+chance = 0.2
+
+[[monster.loot]]
+item = "wolf_pelt"
+chance = 1.0

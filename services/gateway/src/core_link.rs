@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use protocol::ServerMsg;
+use protocol::{LeaveReason, ServerMsg};
 use rpc::core::core_link_client::CoreLinkClient;
 use rpc::core::{
     core_to_gateway, gateway_to_core, Attach, ClientGame, ClientMove, CoreToGateway, Detach,
@@ -36,14 +36,24 @@ const GIVE_UP_AFTER: Duration = Duration::from_secs(300);
 
 /// What a core (or the loss of it) means for one attached client.
 pub enum CoreEvent {
-    /// The attach succeeded. Holds the encoded `ServerMsg::EnteredWorld`.
-    Entered(Vec<u8>),
+    /// The attach succeeded.
+    Entered {
+        /// The encoded `ServerMsg::EnteredWorld`.
+        message: Vec<u8>,
+        next_input_seq: u32,
+    },
     /// An encoded `ServerMsg` for the gameplay stream.
     Message(Vec<u8>),
     /// An encoded `MoveUpdate`.
     Movement(Vec<u8>),
     /// The core does not serve this character (any longer).
-    Dropped,
+    Dropped(LeaveReason),
+    /// The character went through a portal; another core serves it now.
+    Transferred {
+        core_grpc_addr: String,
+        owner_epoch: i64,
+        map: String,
+    },
     /// The connection to the core broke or could not be made.
     LinkLost,
 }
@@ -73,6 +83,7 @@ impl Attached {
 /// A client's side of its place on a core.
 pub struct Attachment {
     pub number: u64,
+    pub character: Uuid,
     // Unbounded, but the link task never waits, and clients are rate limited.
     commands: mpsc::UnboundedSender<Command>,
     character_id: String,
@@ -180,6 +191,7 @@ impl CoreLinks {
         drop(links);
         Ok(Attachment {
             number,
+            character,
             commands,
             character_id,
             session_id,
@@ -369,9 +381,12 @@ impl Link {
                 };
                 if client.entered {
                     client.tell(CoreEvent::Message(m.payload));
-                } else if matches!(protocol::decode(&m.payload), Ok(ServerMsg::EnteredWorld(_))) {
+                } else if let Ok(ServerMsg::EnteredWorld(e)) = protocol::decode(&m.payload) {
                     client.entered = true;
-                    client.tell(CoreEvent::Entered(m.payload));
+                    client.tell(CoreEvent::Entered {
+                        message: m.payload,
+                        next_input_seq: e.next_input_seq,
+                    });
                 }
                 // Anything else is a leftover of this session's previous
                 // visit, sent before the core saw the new Attach.
@@ -386,14 +401,35 @@ impl Link {
                     return;
                 };
                 // Leaving and entering again quickly: world evicted the
-                // previous visit, and the news arrives after the new Attach.
-                // A refused Attach is answered with NOT_OWNER instead.
-                if !client.entered && d.reason() == DropReason::Evicted {
+                // previous visit, or its transfer failed, and the news
+                // arrives after the new Attach. A refused Attach is answered
+                // with NOT_OWNER instead.
+                let reason = d.reason();
+                if !client.entered
+                    && matches!(reason, DropReason::Evicted | DropReason::TransferFailed)
+                {
                     return;
                 }
                 tracing::info!(core = self.addr, character = d.character_id, reason = ?d.reason(), "dropped by core");
-                client.tell(CoreEvent::Dropped);
+                client.tell(CoreEvent::Dropped(match reason {
+                    DropReason::TransferFailed => LeaveReason::TransferFailed,
+                    _ => LeaveReason::Removed,
+                }));
                 self.attached.remove(&d.session_id);
+            }
+            Some(core_to_gateway::Msg::Transferred(t)) => {
+                // As above: a transfer of the previous visit is history.
+                if !self.attached.get(&t.session_id).is_some_and(|c| c.entered) {
+                    return;
+                }
+                // Whatever this core still sends for the session is stale.
+                if let Some(client) = self.attached.remove(&t.session_id) {
+                    client.tell(CoreEvent::Transferred {
+                        core_grpc_addr: t.core_grpc_addr,
+                        owner_epoch: t.owner_epoch,
+                        map: t.map_key,
+                    });
+                }
             }
             None => tracing::warn!(core = self.addr, "the core sent an unknown message"),
         }

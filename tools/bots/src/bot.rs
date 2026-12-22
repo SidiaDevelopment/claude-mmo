@@ -6,17 +6,18 @@
 //! sends one movement input and processes everything that arrives until the
 //! next one is due.
 
-use std::collections::HashMap;
 use std::time::Duration;
 
-use anyhow::{anyhow, bail, Context, Result};
-use collision::CollisionWorld;
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use collision::{distance, CollisionWorld};
+use gamedata::MapDef;
 use netclient::{
     CloseReason, ConnectError, Event, LoginClient, LoginError, SendError, Session, DEFAULT_TIMEOUT,
 };
 use protocol::{
     CharacterSummary, ClientMsg, EntityKind, GameEvent, GameRequest, HelloReject, ItemRequest,
-    LeaveReason, MoveUpdate, ServerMsg, Vec3, WorldError, TICK_HZ,
+    LeaveReason, MoveUpdate, ServerMsg, ShopRequest, SocialRequest, TradeRequest, Vec3, WorldError,
+    TICK_HZ,
 };
 use tokio::time::{timeout_at, Instant};
 use uuid::Uuid;
@@ -31,6 +32,10 @@ pub const STEP_LIMIT: Duration = Duration::from_secs(10);
 pub const FRAME: Duration = Duration::from_millis(1000 / TICK_HZ as u64);
 /// After a pause longer than this, missed frames are skipped, not made up.
 const MAX_LAG: Duration = Duration::from_millis(400);
+/// For crossing a map, including a wait at a portal that is out of order.
+const TRAVEL_LIMIT: Duration = Duration::from_secs(90);
+/// How far bots stay away from portals they do not want to take.
+const PORTAL_MARGIN: f32 = 0.7;
 
 /// Things a server may legitimately do that end what a bot was doing.
 /// Find them in an error with `downcast_ref`.
@@ -194,6 +199,23 @@ impl Bot {
         Ok(req)
     }
 
+    pub fn shop_request(&mut self, op: ShopRequest) -> Result<u32> {
+        let req = self.next_req;
+        self.next_req = self.next_req.wrapping_add(1);
+        self.request(GameRequest::Shop { req, op })?;
+        Ok(req)
+    }
+
+    pub fn trade_request(&mut self, op: TradeRequest) -> Result<()> {
+        self.request(GameRequest::Trade(op))
+    }
+
+    pub fn social(&self, request: &SocialRequest) -> Result<()> {
+        self.session
+            .send_social(request)
+            .with_context(|| format!("{}: send a social request", self.name))
+    }
+
     // ---------------------------------------------- character selection
 
     pub async fn create_character(&mut self) -> Result<CharacterSummary> {
@@ -355,14 +377,76 @@ impl Bot {
         Ok(std::mem::take(&mut self.news))
     }
 
-    /// One frame of walking towards `goal`.
+    /// One frame of walking towards `goal`, around any portal that is not
+    /// itself the goal.
     pub async fn frame_toward(&mut self, goal: Vec3, near: f32) -> Result<Vec<GameEvent>> {
         let solids = self.solids()?;
+        let portals = self.map()?.portal.iter();
+        let portals: Vec<(Vec3, f32)> = portals
+            .map(|p| (ground(p.center), p.radius + PORTAL_MARGIN))
+            .collect();
         let dir = match &self.motion {
-            Some(motion) => self.steering.toward(solids, motion, goal, near),
+            Some(motion) => self.steering.toward(solids, motion, &portals, goal, near),
             None => [0.0, 0.0],
         };
         self.frame(dir).await
+    }
+
+    pub fn map(&self) -> Result<&'static MapDef> {
+        let key = &self.me()?.map;
+        self.backend
+            .data
+            .maps
+            .get(key)
+            .with_context(|| format!("map {key:?} is not in the data"))
+    }
+
+    /// Walks to within `near` of `goal` and stands still there.
+    pub async fn go_to(&mut self, goal: Vec3, near: f32) -> Result<()> {
+        let deadline = Instant::now() + TRAVEL_LIMIT;
+        while distance(self.position()?, goal) > near {
+            ensure!(
+                Instant::now() < deadline,
+                "{} did not get from {:?} to {goal:?} in {} s",
+                self.name,
+                self.position()?,
+                TRAVEL_LIMIT.as_secs()
+            );
+            self.frame_toward(goal, near * 0.5).await?;
+        }
+        self.settle().await
+    }
+
+    /// The centre of the portal of this map that leads to `target`.
+    pub fn portal_to(&self, target: &str) -> Result<Vec3> {
+        let map = self.map()?;
+        let portal = map.portal.iter().find(|p| p.target_map == target);
+        portal
+            .map(|p| ground(p.center))
+            .with_context(|| format!("no portal leads from {} to {target}", map.key))
+    }
+
+    /// Walks through the portal to `target`, unless the bot is there already.
+    pub async fn travel(&mut self, target: &str) -> Result<()> {
+        let deadline = Instant::now() + TRAVEL_LIMIT;
+        while self.me()?.map != target {
+            ensure!(
+                Instant::now() < deadline,
+                "{} is still on {} after {} s of trying to walk through the portal to {target}; it is at {:?}",
+                self.name,
+                self.me()?.map,
+                TRAVEL_LIMIT.as_secs(),
+                self.me()?.position
+            );
+            if self.me()?.dead {
+                self.request(GameRequest::Respawn)?;
+                self.idle(Duration::from_secs(1)).await?;
+                continue;
+            }
+            let portal = self.portal_to(target)?;
+            self.frame_toward(portal, 0.3).await?;
+        }
+        Ok(())
     }
 
     /// Stands still until the server has applied everything sent.
@@ -419,7 +503,6 @@ impl Bot {
         Ok(())
     }
 
-    /// Smoothed round-trip time to the gateway.
     /// What the connection has been through, for messages about failures.
     pub fn connection_state(&self) -> String {
         let s = self.session.stats();
@@ -434,6 +517,7 @@ impl Bot {
         )
     }
 
+    /// Smoothed round-trip time to the gateway.
     pub fn rtt(&self) -> Duration {
         self.session.rtt()
     }
@@ -507,6 +591,24 @@ impl Bot {
         }
     }
 
+    /// Waits until the bot is thrown out of the world, whatever the reason.
+    pub async fn wait_thrown_out(&mut self, limit: Duration) -> Result<Interruption> {
+        match self.idle(limit).await {
+            Ok(()) => bail!(
+                "{} was still in the world after {} s",
+                self.name,
+                limit.as_secs()
+            ),
+            Err(error) => match error.downcast_ref::<Interruption>() {
+                Some(why) => Ok(why.clone()),
+                None if is_closed(&error) => {
+                    self.wait_closed(limit).await.map(Interruption::Closed)
+                }
+                None => Err(error),
+            },
+        }
+    }
+
     async fn next(&mut self, what: &str, deadline: Instant) -> Result<Event> {
         let event = timeout_at(deadline, self.session.next_event())
             .await
@@ -545,12 +647,11 @@ impl Bot {
                 return stop(&self.name, Interruption::Closed(reason.clone()));
             }
             Event::Move(update) => {
-                follow(
-                    &mut self.view,
-                    self.motion.as_mut(),
-                    &self.backend.solids,
-                    update,
-                );
+                follow(&mut self.view, self.motion.as_mut(), self.backend, update);
+                return Ok(event);
+            }
+            Event::Social(social) => {
+                self.view.apply_social(social);
                 return Ok(event);
             }
             Event::Msg(msg) => msg,
@@ -561,6 +662,10 @@ impl Bot {
                 self.belongings.enter(&entered.items);
                 self.news.clear();
                 let player = &self.backend.data.game.player;
+                // After a portal there still is one, of the map before.
+                if let Some(motion) = self.motion.take() {
+                    self.past_errors.extend(motion.errors);
+                }
                 self.motion = Some(Motion::new(
                     entered.position,
                     entered.next_input_seq,
@@ -610,7 +715,7 @@ impl Bot {
             .values()
             .filter(|e| pick(e))
             .map(|e| e.position);
-        all.min_by(|a, b| collision::distance(from, *a).total_cmp(&collision::distance(from, *b)))
+        all.min_by(|a, b| distance(from, *a).total_cmp(&distance(from, *b)))
     }
 
     /// How much loot of its own the bot sees.
@@ -620,21 +725,54 @@ impl Bot {
     }
 }
 
+/// What the prediction needs to know about the maps.
+trait Ground {
+    fn solids(&self, map: &str) -> Option<&CollisionWorld>;
+    fn is_in_portal(&self, map: &str, position: Vec3) -> bool;
+}
+
+impl Ground for Backend {
+    fn solids(&self, map: &str) -> Option<&CollisionWorld> {
+        self.solids.get(map)
+    }
+
+    fn is_in_portal(&self, map: &str, position: Vec3) -> bool {
+        let portals = self.data.maps.get(map).map(|m| m.portal.iter());
+        portals
+            .into_iter()
+            .flatten()
+            .any(|p| distance(ground(p.center), position) <= p.radius)
+    }
+}
+
+/// A place given in the game data.
+pub fn ground([x, z]: [f32; 2]) -> Vec3 {
+    Vec3::new(x, 0.0, z)
+}
+
 /// Applies a movement update to the view and to the prediction.
 fn follow(
     view: &mut WorldView,
     motion: Option<&mut Motion>,
-    solids: &HashMap<String, CollisionWorld>,
+    world: &impl Ground,
     update: &MoveUpdate,
 ) {
+    if let (Some(motion), Some(ack)) = (&motion, update.ack) {
+        if motion.is_stale(ack) {
+            view.counters.stale_updates += 1;
+            return;
+        }
+    }
     let ack = view.apply_move(update);
     let Some(me) = &view.me else { return };
-    if let (Some(ack), Some(solids), Some(motion)) = (ack, solids.get(&me.map), motion) {
+    if let (Some(ack), Some(solids), Some(motion)) = (ack, world.solids(&me.map), motion) {
         // Also while dead: steps that were under way at the moment of death
         // are acknowledged without having been applied, and must be taken
         // back.
-        if me.dead {
-            motion.acknowledge_dead(solids, ack);
+        // Whoever is in a portal is frozen: inputs are acknowledged without
+        // moving (docs/core-behaviour.md, "Portals").
+        if me.dead || world.is_in_portal(&me.map, ack.position) {
+            motion.acknowledge_held(solids, ack);
         } else {
             motion.acknowledge(solids, ack);
         }
@@ -727,8 +865,17 @@ mod tests {
     /// (docs/core-behaviour.md, "Death"), so they have to be taken back.
     #[test]
     fn dying_while_walking_takes_the_last_steps_back() {
+        struct Meadow(CollisionWorld);
+        impl Ground for Meadow {
+            fn solids(&self, _: &str) -> Option<&CollisionWorld> {
+                Some(&self.0)
+            }
+            fn is_in_portal(&self, _: &str, _: Vec3) -> bool {
+                false
+            }
+        }
         let data = GameData::load(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data")).unwrap();
-        let solids = HashMap::from([("meadow".into(), CollisionWorld::new(&data.maps["meadow"]))]);
+        let meadow = Meadow(CollisionWorld::new(&data.maps["meadow"]));
         let mut view = WorldView::default();
         view.apply_msg(&ServerMsg::EnteredWorld(Box::new(EnteredWorld {
             character_id: Uuid::nil(),
@@ -739,7 +886,14 @@ mod tests {
             stats: SelfStats {
                 hp: 6,
                 max_hp: 100,
+                mana: 50,
+                max_mana: 50,
                 attack: 5,
+                defense: 0,
+                level: 1,
+                xp: 0,
+                xp_next: 100,
+                gold: 0,
             },
             dead: false,
             items: vec![],
@@ -747,7 +901,7 @@ mod tests {
         })));
         let mut motion = Motion::new(Vec3::default(), 1, &data.game.player);
         for _ in 0..4 {
-            motion.step(&solids["meadow"], [0.0, 1.0], 0.0);
+            motion.step(&meadow.0, [0.0, 1.0], 0.0);
         }
         let mut ack = |tick, input_seq, z| {
             let position = Vec3::new(0.0, 0.0, z);
@@ -760,7 +914,7 @@ mod tests {
                 ack,
                 entities: vec![],
             };
-            follow(&mut view, Some(&mut motion), &solids, &update);
+            follow(&mut view, Some(&mut motion), &meadow, &update);
             if input_seq == 2 {
                 let died = GameEvent::Died {
                     id: EntityId(1),

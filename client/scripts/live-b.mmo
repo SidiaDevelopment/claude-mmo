@@ -1,0 +1,73 @@
+# With live-a.mmo at the same time (live.ps1): this one buys a potion and the
+# other's pelt, and sells the pelt to the merchant.
+set me LiveBruno
+set other LiveAnna
+set out screenshots/live
+overall_timeout 900
+timeout 60
+login ${me} ${me}-password
+character ${me}
+enter
+panel none
+walk_to 1.5 2
+wait_until player ${other} 6
+camera 180 25 9
+wait 1
+screenshot ${out}/b-01-met.png
+wait_until chat Hello from ${other}
+say map Hello from ${me}
+wait_until chat Shall we hunt together
+whisper ${other} I am coming
+screenshot ${out}/b-02-chat.png
+wait_until party_invite
+screenshot ${out}/b-03-invited.png
+party accept
+wait_until party ${other}
+
+# --- To the meadow
+enter_portal
+expect map meadow
+wait_until chat I am through
+wait 1
+screenshot ${out}/b-04-meadow.png
+timeout 420
+repeat_until gold_above 13
+  kill wolf
+  pickup_all
+end
+respawn
+camera_behind
+screenshot ${out}/b-05-hunted.png
+
+# --- Back in town
+enter_portal
+expect map town
+walk_to_npc merchant 2.8
+shop open
+buy health_potion
+wait 0.3
+screenshot ${out}/b-06-bought.png
+shop close
+wait_until player ${other} 5
+wait_until chat ${other} is ready to trade
+say map ${me} is ready to trade
+wait_until trade invited
+screenshot ${out}/b-07-trade-invited.png
+trade accept
+wait_until their_item wolf_pelt
+trade gold 2
+wait_until trade they_confirmed
+wait 1.7
+screenshot ${out}/b-08-trade-they-confirmed.png
+trade confirm
+wait_until trade completed
+screenshot ${out}/b-09-trade-completed.png
+expect item wolf_pelt
+trade close
+shop open
+shop sell
+sell wolf_pelt
+wait 0.3
+screenshot ${out}/b-10-sold.png
+leave
+exit

@@ -33,7 +33,7 @@ pub struct Controls {
     pub scroll: f32,
 }
 
-const KEYS: [KeyCode; 21] = [
+const KEYS: [KeyCode; 24] = [
     KeyCode::KeyW,
     KeyCode::KeyA,
     KeyCode::KeyS,
@@ -55,6 +55,9 @@ const KEYS: [KeyCode; 21] = [
     KeyCode::Digit4,
     KeyCode::Digit5,
     KeyCode::Digit6,
+    KeyCode::KeyO,
+    KeyCode::KeyM,
+    KeyCode::Enter,
 ];
 
 /// Where the left button went down in this frame. Not simply the mouse
@@ -77,8 +80,9 @@ fn press_position(ctx: &Context) -> Option<Vec2> {
 
 impl Controls {
     /// Reads the input of this frame and takes the injected one. Also hides
-    /// and holds the cursor while the camera is being turned.
-    pub fn read(ctx: &mut Context, injected: &mut Injected) -> Self {
+    /// and holds the cursor while the camera is being turned. `typing`: a text
+    /// field had the keyboard until now.
+    pub fn read(ctx: &mut Context, injected: &mut Injected, typing: bool) -> Self {
         let mut controls = Self {
             held: injected.held.clone(),
             pressed: std::mem::take(&mut injected.pressed),
@@ -86,7 +90,7 @@ impl Controls {
             orbit: std::mem::take(&mut injected.drag) * ORBIT_SPEED,
             scroll: std::mem::take(&mut injected.scroll),
         };
-        if !ctx.ui_wants_keyboard() {
+        if !typing && !ctx.ui_wants_keyboard() {
             for key in KEYS {
                 if ctx.input().key_held(key) {
                     controls.held.insert(key);

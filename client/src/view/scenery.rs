@@ -1,6 +1,6 @@
 //! Everything of a map that does not move. Obstacles are drawn exactly as
 //! large as their collision shape, so what you see is what blocks you; only
-//! tree crowns, high above the characters, are wider.
+//! tree crowns and roofs, high above the characters, are wider.
 
 use std::path::Path;
 
@@ -26,6 +26,7 @@ pub struct Scenery {
     /// Merged ground, border, walls, trunks and grass.
     solid: Mesh,
     crowns: Vec<Crown>,
+    models: Vec<(Mesh, Vec<(Mat4, Color)>)>,
     tree: Mesh,
     forest: Vec<(Mat4, Color, Vec3)>,
 }
@@ -34,9 +35,15 @@ impl Scenery {
     pub fn new(ctx: &Context, assets: &Path, map: &MapDef) -> Result<Self, ModelError> {
         let mut random = Scatter(0x9e37_79b9);
         let mut solid = ground(map);
+        if map.safe {
+            solid.append(&paving(map, &mut random));
+        }
         solid.append(&border(map, &mut random));
         solid.append(&grass(map, &mut random));
         let mut crowns = Vec::new();
+        let (mut houses, mut wells) = (Vec::new(), Vec::new());
+        let house = ctx.load_model(assets.join("models/house.gltf"))?;
+        let well = ctx.load_model(assets.join("models/well.gltf"))?;
         for obstacle in &map.obstacle {
             match obstacle {
                 Obstacle::Box {
@@ -44,8 +51,14 @@ impl Scenery {
                     half_extents: [hx, hz],
                     height,
                 } => {
-                    let size = Vec3::new(hx * 2.0, *height, hz * 2.0);
                     let at = Mat4::from_translation(Vec3::new(*x, 0.0, *z));
+                    // People live where it is safe; outside are ruins.
+                    if map.safe {
+                        let size = Vec3::new(*hx, *height, *hz);
+                        houses.push((at * fit_house(&house, size), Color::WHITE));
+                        continue;
+                    }
+                    let size = Vec3::new(hx * 2.0, *height, hz * 2.0);
                     solid.append(&stone_blocks(size, &mut random).transformed(at));
                 }
                 Obstacle::Cylinder {
@@ -54,6 +67,12 @@ impl Scenery {
                     height,
                 } => {
                     let at = Vec3::new(*x, 0.0, *z);
+                    if *height < 2.0 {
+                        let width = well.bounds().1.x.max(0.1);
+                        let size = Mat4::from_scale(Vec3::splat(radius / width));
+                        wells.push((Mat4::from_translation(at) * size, Color::WHITE));
+                        continue;
+                    }
                     let trunk = MeshData::cylinder(*radius, *height * 0.8, 14)
                         .colored(Color::hex(0x7a5533))
                         .transformed(Mat4::from_translation(at));
@@ -74,6 +93,7 @@ impl Scenery {
         Ok(Self {
             solid: ctx.create_mesh(&solid)?,
             crowns,
+            models: vec![(house, houses), (well, wells)],
             tree: ctx.load_model(assets.join("models/tree.gltf"))?,
             forest: forest(map, &mut random),
         })
@@ -82,6 +102,9 @@ impl Scenery {
     /// `subject` is what the camera looks at and must stay visible.
     pub fn draw(&self, ctx: &mut Context, subject: Vec3) {
         ctx.draw(&self.solid, Mat4::IDENTITY, Color::WHITE);
+        for (model, places) in &self.models {
+            ctx.draw_instanced(model, places.iter().copied());
+        }
         let eye = ctx.camera().position;
         let to_subject = subject - eye;
         let distance = to_subject.length();
@@ -95,11 +118,10 @@ impl Scenery {
                 ctx.draw(&crown.mesh, crown.transform, Color::WHITE);
             }
         }
-        for (transform, tint, position) in &self.forest {
-            if position.distance(Vec3::new(eye.x, 0.0, eye.z)) > 4.0 {
-                ctx.draw(&self.tree, *transform, *tint);
-            }
-        }
+        let under_eye = Vec3::new(eye.x, 0.0, eye.z);
+        let trees = self.forest.iter();
+        let trees = trees.filter(|(_, _, position)| position.distance(under_eye) > 4.0);
+        ctx.draw_instanced(&self.tree, trees.map(|(at, tint, _)| (*at, *tint)));
     }
 }
 
@@ -120,6 +142,65 @@ fn ground(map: &MapDef) -> MeshData {
         Color::hex(0x6a9450),
     )
     .transformed(Mat4::from_translation(center))
+}
+
+/// Half width and depth of the house model's walls, and the height of its
+/// roof. The roof reaches farther out.
+const HOUSE_WALLS: Vec3 = Vec3::new(5.0, 6.32, 4.0);
+
+/// Scales the house so that its walls are the obstacle's.
+fn fit_house(house: &Mesh, size: Vec3) -> Mat4 {
+    let height = house.bounds().1.y.max(0.1);
+    Mat4::from_scale(Vec3::new(
+        size.x / HOUSE_WALLS.x,
+        size.y.max(height * 0.75) / height,
+        size.z / HOUSE_WALLS.z,
+    ))
+}
+
+/// A square of flagstones in the middle of a town, and a way to each portal.
+fn paving(map: &MapDef, random: &mut Scatter) -> MeshData {
+    const STONE: f32 = 1.1;
+    let middle = Vec3::new(map.spawn[0], 0.0, map.spawn[1]);
+    let ways: Vec<Vec3> = map
+        .portal
+        .iter()
+        .map(|p| Vec3::new(p.center[0], 0.0, p.center[1]))
+        .collect();
+    let paved = |at: Vec3| {
+        let near_way = ways.iter().any(|end| {
+            let along = *end - middle;
+            let part = (at - middle).dot(along) / along.length_squared().max(1.0);
+            at.distance(middle + along * part.clamp(0.0, 1.0)) < 2.3
+        });
+        near_way || at.distance(middle) < 11.0
+    };
+    let mut mesh = MeshData::default();
+    let (nx, nz) = (
+        ((map.max[0] - map.min[0]) / STONE) as u32,
+        ((map.max[1] - map.min[1]) / STONE) as u32,
+    );
+    for ix in 0..nx {
+        for iz in 0..nz {
+            let at = Vec3::new(
+                map.min[0] + (ix as f32 + 0.5) * STONE,
+                0.0,
+                map.min[1] + (iz as f32 + 0.5) * STONE,
+            );
+            // A ragged edge looks laid by hand.
+            let ragged = Vec3::new(random.range(-0.8, 0.8), 0.0, random.range(-0.8, 0.8));
+            let shade = random.range(0.8, 1.0);
+            if !paved(at + ragged) {
+                continue;
+            }
+            let size = Vec3::new(STONE - 0.06, 0.03, STONE - 0.06);
+            let stone = MeshData::cuboid(size)
+                .colored(Color::hex(0xa39a86).scaled(shade))
+                .transformed(Mat4::from_translation(at));
+            mesh.append(&stone);
+        }
+    }
+    mesh
 }
 
 /// A low wall just outside the playable rectangle.
@@ -265,7 +346,7 @@ mod tests {
     #[test]
     fn the_border_starts_where_the_playable_area_ends() {
         let data = crate::game::testing::data();
-        let map = &data.maps[&data.game.world.start_map];
+        let map = &data.maps["meadow"];
         for v in &border(map, &mut Scatter(7)).vertices {
             let [x, _, z] = v.position;
             let inside = x > map.min[0] + 1e-3

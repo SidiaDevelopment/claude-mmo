@@ -25,8 +25,8 @@ type Internal = InterceptedService<Channel, AttachSecret>;
 
 const QUICK: Duration = Duration::from_secs(5);
 /// Opening a session and entering the world include calls from world to a
-/// core, which have their own, shorter limits.
-const SLOW: Duration = Duration::from_secs(20);
+/// core, which have their own limits: 12 s to evict and 5 s to admit.
+const SLOW: Duration = Duration::from_secs(25);
 
 pub struct Backend {
     gateway_id: String,

@@ -5,10 +5,18 @@ use glam::{Mat4, Vec2, Vec3};
 use winit::dpi::PhysicalSize;
 use winit::window::{CursorGrabMode, Window};
 
-use crate::render::{DrawItem, Renderer, Scene, ScreenshotDone};
+use crate::animation::Animator;
+use crate::audio::{Audio, Sound};
+use crate::render::{DrawList, Renderer, Scene, ScreenshotDone};
 use crate::time::FixedTimestep;
 use crate::ui_focus::UiFocus;
-use crate::{load_gltf, Camera, Color, Input, Mesh, MeshData, ModelError, Projected, Ray};
+use crate::{
+    load_animated_gltf, load_gltf, AnimatedModel, AnimatedModelData, Camera, Color, Input, Mesh,
+    MeshData, ModelError, Projected, Ray, RenderStats, SoundError,
+};
+
+/// Default for [`Context::set_shadow_radius`].
+const SHADOW_RADIUS: f32 = 40.0;
 
 /// The scene's one directional light plus ambient light.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -46,6 +54,7 @@ pub struct Context {
     pub(crate) elapsed: f64,
     pub(crate) screenshots: Vec<PathBuf>,
     pub(crate) exit: bool,
+    audio: Audio,
     ui_focus: UiFocus,
     cursor_captured: bool,
 }
@@ -62,7 +71,9 @@ impl Context {
                 camera: Camera::default(),
                 light: Light::default(),
                 sky: Color::hex(0x87b5d9),
-                draws: Vec::new(),
+                draws: DrawList::default(),
+                shadows: true,
+                shadow_radius: SHADOW_RADIUS,
             },
             egui,
             frame_input: Input::default(),
@@ -73,6 +84,7 @@ impl Context {
             elapsed: 0.0,
             screenshots: Vec::new(),
             exit: false,
+            audio: Audio::open(),
             ui_focus: UiFocus::default(),
             cursor_captured: false,
         }
@@ -186,15 +198,62 @@ impl Context {
         self.renderer.create_mesh(data)
     }
 
+    /// Loads a `.gltf`/`.glb` file with its skeleton and animation clips; see
+    /// [`load_animated_gltf`](crate::load_animated_gltf). Do this once per
+    /// model, not per character.
+    pub fn load_animated_model(&self, path: impl AsRef<Path>) -> Result<AnimatedModel, ModelError> {
+        self.create_animated_model(&load_animated_gltf(path)?)
+    }
+
+    /// Uploads an animated model that was loaded before, for example on
+    /// another thread.
+    pub fn create_animated_model(
+        &self,
+        data: &AnimatedModelData,
+    ) -> Result<AnimatedModel, ModelError> {
+        self.renderer.create_animated_model(data)
+    }
+
     /// Draws a mesh in this frame. Call from `frame`: the list starts empty
     /// each frame. `tint` multiplies the mesh's own colours
     /// ([`Color::WHITE`] leaves them as they are).
+    ///
+    /// All draws of the same [`Mesh`] become one draw call, and instances
+    /// outside the view are skipped, so drawing thousands of trees this way
+    /// is fine.
     pub fn draw(&mut self, mesh: &Mesh, transform: Mat4, tint: Color) {
-        self.scene.draws.push(DrawItem {
-            mesh: mesh.clone(),
-            transform,
-            tint,
-        });
+        self.scene.draws.add(mesh, [(transform, tint)]);
+    }
+
+    /// The same as calling [`draw`](Self::draw) for every instance, a little
+    /// faster: for forests, grass and the like, whose transforms the game
+    /// keeps in a list.
+    pub fn draw_instanced(
+        &mut self,
+        mesh: &Mesh,
+        instances: impl IntoIterator<Item = (Mat4, Color)>,
+    ) {
+        self.scene.draws.add(mesh, instances);
+    }
+
+    /// Draws an animated model in the animator's current pose. The animator
+    /// must have been created from the same model; otherwise nothing is drawn
+    /// and an error is logged.
+    pub fn draw_animated(
+        &mut self,
+        model: &AnimatedModel,
+        animator: &Animator,
+        transform: Mat4,
+        tint: Color,
+    ) {
+        if !Arc::ptr_eq(model.rig(), animator.rig()) {
+            tracing::error!("draw_animated: the animator belongs to another model");
+            return;
+        }
+        let joints = animator.skinning();
+        self.scene
+            .draws
+            .add_animated(model.mesh(), joints, transform, tint);
     }
 
     /// Stays in effect until changed. The projection helpers below use it, so
@@ -209,6 +268,30 @@ impl Context {
 
     pub fn set_light(&mut self, light: Light) {
         self.scene.light = light;
+    }
+
+    /// Whether the directional light casts shadows; on by default. Stays in
+    /// effect until changed.
+    pub fn set_shadows(&mut self, enabled: bool) {
+        self.scene.shadows = enabled;
+    }
+
+    pub fn shadows(&self) -> bool {
+        self.scene.shadows
+    }
+
+    /// How far shadows reach, in metres around a point somewhat ahead of the
+    /// camera's target; 40 by default. They fade out towards the edge. A
+    /// larger area gets coarser shadow edges.
+    pub fn set_shadow_radius(&mut self, metres: f32) {
+        if metres.is_finite() && metres > 0.0 {
+            self.scene.shadow_radius = metres;
+        }
+    }
+
+    /// What the previous frame drew, for performance displays.
+    pub fn render_stats(&self) -> RenderStats {
+        self.renderer.stats()
     }
 
     pub fn set_sky_color(&mut self, color: Color) {
@@ -228,6 +311,19 @@ impl Context {
     /// The ray under the mouse, `None` while it is outside the window.
     pub fn mouse_ray(&self) -> Option<Ray> {
         self.input().mouse_position().map(|p| self.screen_to_ray(p))
+    }
+
+    // --- Sound ------------------------------------------------------------
+
+    /// Loads a `.wav` file. Works without an audio device too, so a missing
+    /// or broken file is always noticed.
+    pub fn load_sound(&self, path: impl AsRef<Path>) -> Result<Sound, SoundError> {
+        Sound::load(path)
+    }
+
+    /// Plays sounds and music.
+    pub fn audio(&mut self) -> &mut Audio {
+        &mut self.audio
     }
 
     // --- Window and application ---------------------------------------------

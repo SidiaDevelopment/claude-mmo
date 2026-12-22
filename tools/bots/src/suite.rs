@@ -9,7 +9,7 @@ use tokio::time::Instant;
 
 use crate::backend::Backend;
 use crate::docker::SERVICES;
-use crate::{audit, checks, latency, load, playthrough};
+use crate::{audit, checks, hold, latency, load, playthrough};
 
 type Check = (&'static str, Pin<Box<dyn Future<Output = Result<String>>>>);
 
@@ -21,6 +21,8 @@ pub async fn run(backend: &'static Backend, bots: usize, length: Duration) -> Re
         ("audit before", Box::pin(books(backend))),
         ("reused-ticket", Box::pin(checks::reused_ticket(backend))),
         ("double-login", Box::pin(checks::double_login(backend))),
+        ("social", Box::pin(checks::social(backend))),
+        ("play2", Box::pin(playthrough::play2(backend))),
         ("loop", Box::pin(playthrough::run(backend))),
         ("malformed", Box::pin(checks::malformed(backend, None))),
         (
@@ -28,12 +30,16 @@ pub async fn run(backend: &'static Backend, bots: usize, length: Duration) -> Re
             Box::pin(checks::service_restart(backend)),
         ),
         ("core-kill-loot", Box::pin(checks::core_kill_loot(backend))),
+        ("trade", Box::pin(checks::trade(backend))),
+        ("transfer", Box::pin(checks::transfer(backend))),
+        ("edge-kill", Box::pin(checks::edge_kill(backend))),
         ("latency", Box::pin(latency::run(backend))),
         ("load", Box::pin(load::run(backend, bots, length))),
         ("audit after", Box::pin(books(backend))),
     ];
     if backend.movement_only {
-        all.retain(|(name, _)| *name != "core-kill-loot");
+        let needs_items = ["core-kill-loot", "play2", "social", "trade", "edge-kill"];
+        all.retain(|(name, _)| !needs_items.contains(name));
     }
     let mut table = Vec::new();
     for (name, check) in all {
@@ -44,6 +50,9 @@ pub async fn run(backend: &'static Backend, bots: usize, length: Duration) -> Re
             println!("FAILED: {error:#}");
         }
         // One check must not spoil the next.
+        if let Err(error) = hold::clear(&backend.database()?).await {
+            println!("cannot reset the settings of PostgreSQL: {error:#}");
+        }
         if let Err(error) = backend.docker.wait_healthy(&SERVICES).await {
             result = result.and(Err(error));
             if let Err(error) = backend.docker.restore().await {

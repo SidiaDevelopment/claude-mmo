@@ -1,0 +1,64 @@
+syntax = "proto3";
+package mmo.social.v1;
+
+import "edge.proto";
+
+// All ids are UUID strings. Every call must carry the shared secret
+// (see docs/architecture.md).
+
+// Called by gateways. Receives every SocialRequest except Chat.
+service SocialLink {
+  rpc Link(stream mmo.edge.v1.GatewayToEdge) returns (stream mmo.edge.v1.EdgeToGateway);
+}
+
+// Read access for other services.
+service SocialDirectory {
+  // For cores (shared experience). The first message is a full snapshot of
+  // every character that is in a party; after it come single updates. When
+  // the stream breaks the core keeps what it last knew and reconnects; the
+  // new snapshot then replaces everything.
+  rpc WatchParties(WatchPartiesRequest) returns (stream PartyUpdate);
+
+  // For chat: what it needs to route and filter messages of one character.
+  // NOT_FOUND: unknown character.
+  rpc GetChatContext(GetChatContextRequest) returns (ChatContext);
+
+  // For chat: one message whenever a character's ChatContext may have
+  // changed (party, guild or ignore list). Chat then calls GetChatContext
+  // again if that character is online. After a reconnect chat refreshes
+  // every online character.
+  rpc WatchChatContexts(WatchChatContextsRequest) returns (stream ChatContextChanged);
+}
+
+message WatchPartiesRequest {
+  string core_id = 1;
+}
+message PartyUpdate {
+  oneof update {
+    PartySnapshot snapshot = 1;
+    PartyMembership membership = 2;
+  }
+}
+message PartySnapshot {
+  repeated PartyMembership members = 1;
+}
+message PartyMembership {
+  string character_id = 1;
+  string party_id = 2; // empty: not in a party
+}
+
+message GetChatContextRequest {
+  string character_id = 1;
+}
+message ChatContext {
+  string character_id = 1;
+  string party_id = 2; // empty: none
+  string guild_id = 3; // empty: none
+  // Characters whose messages this character does not want to receive.
+  repeated string ignored_character_ids = 4;
+}
+
+message WatchChatContextsRequest {}
+message ChatContextChanged {
+  string character_id = 1;
+}

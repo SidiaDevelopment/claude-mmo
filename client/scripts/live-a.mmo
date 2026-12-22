@@ -1,0 +1,105 @@
+# With live-b.mmo at the same time (live.ps1): one round of everything against
+# a running backend. This one hunts, buys a sword and sells a pelt to the other.
+set me LiveAnna
+set other LiveBruno
+set out screenshots/live
+overall_timeout 900
+timeout 60
+login ${me} ${me}-password
+character ${me}
+enter
+panel none
+walk_to -1 2
+wait_until player ${other} 6
+camera 180 25 9
+wait 1
+screenshot ${out}/a-01-met.png
+say map Hello from ${me}
+wait_until chat Hello from ${other}
+whisper ${other} Shall we hunt together?
+wait_until chat I am coming
+screenshot ${out}/a-02-chat.png
+party invite ${other}
+wait_until party ${other}
+panel social
+social party
+wait 0.5
+screenshot ${out}/a-03-party.png
+panel none
+
+# --- To the meadow
+enter_portal
+expect map meadow
+wait 1
+screenshot ${out}/a-04-meadow.png
+expect party ${other}
+say party I am through
+# After a portal every skill is blocked for its full time.
+wait_until skill_ready 2
+target nearest wolf
+walk_to_monster wolf 11
+skill 3
+camera_behind
+wait 0.15
+screenshot ${out}/a-05-fire-bolt.png
+walk_to_monster wolf 2
+attack
+skill 1
+wait 0.15
+screenshot ${out}/a-06-power-strike.png
+skill 2
+wait 0.15
+screenshot ${out}/a-07-whirlwind.png
+kill wolf
+screenshot ${out}/a-08-killed.png
+pickup_all
+respawn
+timeout 420
+wait_until mana_above 19
+wait_until skill_ready 4
+skill 4
+wait 0.15
+screenshot ${out}/a-09-mend.png
+repeat_until item wolf_pelt
+  kill wolf
+  pickup_all
+end
+repeat_until gold_above 19
+  kill wolf
+  pickup_all
+end
+respawn
+panel inventory
+wait 0.5
+screenshot ${out}/a-10-loot.png
+
+# --- Back in town
+enter_portal
+expect map town
+walk_to_npc merchant 2.8
+shop open
+shop buy
+buy rusty_sword
+wait 0.3
+screenshot ${out}/a-11-bought.png
+shop close
+equip rusty_sword
+expect equipped rusty_sword
+wait 0.3
+screenshot ${out}/a-12-equipped.png
+wait_until player ${other} 5
+say map ${me} is ready to trade
+wait_until chat ${other} is ready to trade
+trade invite ${other}
+wait_until trade open
+trade offer wolf_pelt
+wait_until their_gold 2
+wait 1.7
+screenshot ${out}/a-13-trade-offers.png
+trade confirm
+screenshot ${out}/a-14-trade-i-confirmed.png
+wait_until trade completed
+screenshot ${out}/a-15-trade-completed.png
+wait 3
+leave
+exit

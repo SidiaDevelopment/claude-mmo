@@ -1,5 +1,5 @@
-//! Small 3D client engine: window and loop, input, lit meshes, egui UI,
-//! projection helpers and screenshots. It knows nothing about any particular
+//! Small 3D client engine: window and loop, input, lit and
+//! animated meshes, shadows, sound, egui UI, projection helpers and screenshots. It knows nothing about any particular
 //! game and depends on no other crate of this workspace.
 //!
 //! # Usage
@@ -71,7 +71,56 @@
 //! }
 //! ```
 //!
-//! `examples/demo.rs` shows everything together.
+//! `examples/demo` shows everything together.
+//!
+//! # Animated models, shadows, many instances, sound
+//!
+//! ```no_run
+//! use engine::{AnimatedModel, Animator, Color, Context, Mat4, Mesh, PlayMode, Sound, Vec3};
+//!
+//! struct Assets {
+//!     wolf: AnimatedModel, // loaded once per model
+//!     sword: Mesh,
+//!     tree: Mesh,
+//!     forest: Vec<(Mat4, Color)>,
+//!     howl: Sound,
+//!     music: Sound,
+//! }
+//!
+//! struct Wolf {
+//!     animator: Animator, // one per character: `assets.wolf.animator()`
+//!     position: Vec3,
+//!     moving: bool,
+//! }
+//!
+//! fn frame(ctx: &mut Context, assets: &Assets, wolf: &mut Wolf) {
+//!     // Say every frame what should play; it only changes when it differs.
+//!     let clip = if wolf.moving { "walk" } else { "idle" };
+//!     wolf.animator.play(clip, PlayMode::Loop, 0.2);
+//!     wolf.animator.update(ctx.frame_dt());
+//!
+//!     let transform = Mat4::from_translation(wolf.position);
+//!     ctx.draw_animated(&assets.wolf, &wolf.animator, transform, Color::WHITE);
+//!     // Something held by a joint moves with it.
+//!     if let Some(jaw) = wolf.animator.joint("jaw") {
+//!         ctx.draw(&assets.sword, transform * jaw, Color::WHITE);
+//!     }
+//!
+//!     // One draw call, however many trees.
+//!     ctx.draw_instanced(&assets.tree, assets.forest.iter().copied());
+//!
+//!     let camera = *ctx.camera();
+//!     ctx.audio().set_listener(wolf.position, camera.target - camera.position);
+//!     ctx.audio().play_music(&assets.music, 0.5, 2.0);
+//! }
+//!
+//! fn attack(ctx: &mut Context, assets: &Assets, wolf: &mut Wolf) {
+//!     wolf.animator.play("attack", PlayMode::Once, 0.1);
+//!     ctx.audio().play_at(&assets.howl, wolf.position, 1.0);
+//! }
+//! ```
+//!
+//! Shadows are on from the start; see [`Context::set_shadows`].
 //!
 //! # Conventions
 //!
@@ -90,7 +139,9 @@
 //! Use the re-exported [`egui`] and [`glam`] instead of depending on them
 //! directly, so the versions always match.
 
+mod animation;
 mod app;
+mod audio;
 mod camera;
 mod color;
 mod context;
@@ -109,13 +160,15 @@ pub use glam::{Mat4, Quat, Vec2, Vec3};
 pub use winit::event::MouseButton;
 pub use winit::keyboard::KeyCode;
 
+pub use animation::{AnimatedModelData, Animator, PlayMode, Rig};
 pub use app::{run, App, AppConfig};
+pub use audio::{Audio, Sound};
 pub use camera::{Camera, Projected, Ray};
 pub use color::Color;
 pub use context::{Context, Light};
-pub use error::{EngineError, ModelError, ScreenshotError};
-pub use gltf_load::load_gltf;
+pub use error::{EngineError, ModelError, ScreenshotError, SoundError};
+pub use gltf_load::{load_animated_gltf, load_gltf};
 pub use input::Input;
 pub use mesh_data::{MeshData, Vertex};
-pub use render::Mesh;
+pub use render::{AnimatedModel, Mesh, RenderStats};
 pub use time::FixedTimestep;

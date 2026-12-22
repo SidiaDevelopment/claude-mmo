@@ -23,3 +23,10 @@ monster = "sparring"
 center = [0.0, 0.0]
 radius = 20.0
 count = 60
+
+[[portal]]
+name = "To the haven"
+center = [40.0, 0.0]
+radius = 2.0
+target_map = "haven"
+target_pos = [0.0, 0.0]

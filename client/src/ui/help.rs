@@ -1,39 +1,48 @@
-//! The key bindings.
+//! The key bindings and what there is to do.
 
-use engine::egui::{self, Align2, RichText};
+use engine::egui::{self, RichText};
 
-use super::theme;
+use super::{theme, Action, Dock};
 
-const KEYS: [(&str, &str); 11] = [
+const KEYS: [(&str, &str); 14] = [
     ("W A S D", "Move"),
     ("Right mouse drag", "Turn the camera"),
     ("Mouse wheel", "Zoom"),
-    ("Left click", "Select, or pick up loot"),
+    ("Left click", "Select, talk, pick up"),
     ("Tab", "Select the next monster"),
     ("F", "Attack on / off"),
-    ("1", "Use the skill"),
-    ("E", "Pick up your loot"),
+    ("1 2 3 4", "Skills (they cost mana)"),
+    ("5 6", "Drink a potion"),
+    ("E", "Pick up loot, open the shop"),
     ("I", "Inventory"),
-    ("Esc", "Close panel, clear target"),
-    ("H", "Show / hide this help"),
+    ("O", "Friends, party, guild"),
+    ("Enter", "Chat"),
+    ("M", "Sound on / off"),
+    ("Esc", "Close a window, clear target"),
 ];
 
-pub fn show(ctx: &egui::Context) {
-    egui::Area::new(egui::Id::unique("help"))
-        .anchor(Align2::LEFT_TOP, egui::vec2(12.0, 108.0))
-        .interactable(false)
-        .show(ctx, |ui| {
-            theme::panel().show(ui, |ui| {
-                egui::Grid::new("keys")
-                    .num_columns(2)
-                    .spacing([14.0, 3.0])
-                    .show(ui, |ui| {
-                        for (key, meaning) in KEYS {
-                            ui.label(RichText::new(key).color(theme::GOLD).size(13.0));
-                            ui.label(RichText::new(meaning).size(13.0));
-                            ui.end_row();
-                        }
-                    });
+const TIPS: [&str; 3] = [
+    "Walk into a blue portal to reach the next place. Monsters live outside the town.",
+    "Sell what they drop to the merchant in town and buy potions there.",
+    "Click another player to trade, to form a party or to whisper.",
+];
+
+pub fn show(ctx: &egui::Context, actions: &mut Vec<Action>) {
+    theme::dock(ctx, "help", |ui| {
+        theme::dock_title(ui, "How to play", "Close (H)", Dock::Help, actions);
+        egui::Grid::new("keys")
+            .num_columns(2)
+            .spacing([12.0, 3.0])
+            .show(ui, |ui| {
+                for (key, meaning) in KEYS {
+                    ui.label(RichText::new(key).color(theme::GOLD).size(13.0));
+                    ui.label(RichText::new(meaning).size(13.0));
+                    ui.end_row();
+                }
             });
-        });
+        ui.separator();
+        for tip in TIPS {
+            ui.label(RichText::new(tip).size(13.0).color(theme::MUTED));
+        }
+    });
 }

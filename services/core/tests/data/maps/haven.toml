@@ -1,0 +1,26 @@
+# Safe, with a shop and ways out.
+key = "haven"
+name = "Haven"
+safe = true
+min = [-40.0, -40.0]
+max = [40.0, 40.0]
+spawn = [0.0, 0.0]
+spawn_radius = 2.0
+
+[[npc]]
+npc = "merchant"
+position = [-8.0, 0.0]
+
+[[portal]]
+name = "To the arena"
+center = [0.0, 10.0]
+radius = 2.0
+target_map = "arena"
+target_pos = [-60.0, 75.0]
+
+[[portal]]
+name = "To the crowd"
+center = [0.0, -10.0]
+radius = 2.0
+target_map = "crowd"
+target_pos = [30.0, 0.0]

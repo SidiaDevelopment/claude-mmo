@@ -26,6 +26,66 @@ pub enum DataError {
 pub struct GameConfig {
     pub player: PlayerConfig,
     pub world: WorldConfig,
+    pub progression: ProgressionConfig,
+    pub economy: EconomyConfig,
+    pub party: PartyConfig,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProgressionConfig {
+    pub max_level: u8,
+    /// Experience needed to go from level N to N+1, for N = 1..max_level-1.
+    pub xp_to_next: Vec<u32>,
+    pub hp_per_level: u32,
+    pub mana_per_level: u32,
+    pub attack_per_level: u32,
+}
+
+impl ProgressionConfig {
+    /// Level and progress within it for a total amount of experience:
+    /// (level, xp within the level, xp needed for the next level or 0 at max).
+    pub fn level_for(&self, total_xp: u64) -> (u8, u32, u32) {
+        let mut level = 1u8;
+        let mut rest = total_xp;
+        for need in &self.xp_to_next {
+            if level >= self.max_level || rest < u64::from(*need) {
+                break;
+            }
+            rest -= u64::from(*need);
+            level += 1;
+        }
+        if level >= self.max_level {
+            return (self.max_level, 0, 0);
+        }
+        let need = self.xp_to_next[usize::from(level) - 1];
+        (level, rest.min(u64::from(need)) as u32, need)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EconomyConfig {
+    /// Fraction of an item's `value` a shop pays when buying it from a player.
+    pub sell_ratio: f32,
+    /// Shared cooldown of all consumables.
+    pub potion_cooldown_ms: u32,
+    pub shop_range: f32,
+    pub trade_range: f32,
+    /// A trade is cancelled if the two players get farther apart than this.
+    pub trade_break_range: f32,
+    pub trade_invite_secs: u32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PartyConfig {
+    /// Party members on the same map within this distance of the kill share
+    /// its experience.
+    pub share_range: f32,
+    /// Each additional member in range adds this fraction to the total
+    /// experience before it is split evenly.
+    pub bonus_per_member: f32,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -39,6 +99,9 @@ pub struct PlayerConfig {
     pub radius: f32,
     pub respawn_hp_percent: u32,
     pub hp_regen_per_5s: u32,
+    pub max_mana: u32,
+    /// Mana regenerates all the time, also in combat.
+    pub mana_regen_per_5s: u32,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -56,7 +119,25 @@ pub struct WorldConfig {
 #[serde(rename_all = "snake_case")]
 pub enum ItemKind {
     Weapon,
+    Head,
+    Chest,
+    Ring,
     Material,
+    Consumable,
+}
+
+impl ItemKind {
+    /// Equipment slot number (see `protocol::EQUIP_SLOT_*`) this kind goes
+    /// into, if it can be equipped.
+    pub fn equip_slot(self) -> Option<u16> {
+        match self {
+            ItemKind::Weapon => Some(0),
+            ItemKind::Head => Some(1),
+            ItemKind::Chest => Some(2),
+            ItemKind::Ring => Some(3),
+            ItemKind::Material | ItemKind::Consumable => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -65,9 +146,38 @@ pub struct ItemDef {
     pub key: String,
     pub name: String,
     pub kind: ItemKind,
-    /// Attack power added while equipped. Required for weapons.
+    /// Bonuses while equipped (equipment kinds only).
     #[serde(default)]
     pub attack: u32,
+    #[serde(default)]
+    pub defense: u32,
+    #[serde(default)]
+    pub max_hp: u32,
+    /// Restored when used (consumables only).
+    #[serde(default)]
+    pub heal: u32,
+    #[serde(default)]
+    pub restore_mana: u32,
+    /// How many units share one bag slot. 1 = does not stack. Equipment
+    /// never stacks.
+    #[serde(default = "one")]
+    pub max_stack: u16,
+    /// Shop price in gold. Shops pay `economy.sell_ratio` of it. 0 = cannot
+    /// be sold to a shop.
+    #[serde(default)]
+    pub value: u32,
+    /// Path under `assets/` of the model shown in the hand (weapons), used by
+    /// the client only.
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+fn one() -> u16 {
+    1
+}
+
+fn one_f32() -> f32 {
+    1.0
 }
 
 #[derive(Deserialize)]
@@ -103,6 +213,18 @@ pub struct MonsterDef {
     pub aggro_radius: f32,
     pub leash_radius: f32,
     pub respawn_secs: u32,
+    /// Experience for the kill (shared in a party).
+    pub xp: u32,
+    /// Gold for the kill, a random amount in [min, max], to the loot owner.
+    #[serde(default)]
+    pub gold: [u32; 2],
+    #[serde(default)]
+    pub elite: bool,
+    /// Display only: model scale and colour tint [r, g, b] in 0..=1.
+    #[serde(default = "one_f32")]
+    pub scale: f32,
+    #[serde(default)]
+    pub tint: Option<[f32; 3]>,
     #[serde(default)]
     pub loot: Vec<LootEntry>,
 }
@@ -121,9 +243,32 @@ struct MonstersFile {
 pub struct SkillDef {
     pub key: String,
     pub name: String,
-    pub damage_multiplier: f32,
+    pub effect: SkillEffect,
+    pub mana_cost: u32,
     pub cooldown_ms: u32,
+    /// `damage`: reach to the target. `area_damage`: radius around the
+    /// caster. Unused for `heal`.
+    #[serde(default)]
     pub range: f32,
+    /// For `damage` and `area_damage`.
+    #[serde(default)]
+    pub damage_multiplier: f32,
+    /// For `heal`: health restored to the caster.
+    #[serde(default)]
+    pub heal: u32,
+    /// Hotbar position 1..=4 in the client.
+    pub hotkey: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillEffect {
+    /// Hits the targeted enemy.
+    Damage,
+    /// Hits every enemy within `range` of the caster. Needs no target.
+    AreaDamage,
+    /// Heals the caster. Needs no target.
+    Heal,
 }
 
 #[derive(Deserialize)]
@@ -154,9 +299,33 @@ pub struct Spawner {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct Portal {
+    pub name: String,
+    pub center: [f32; 2],
+    pub radius: f32,
+    pub target_map: String,
+    /// Where the character appears on the target map.
+    pub target_pos: [f32; 2],
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NpcPlacement {
+    /// Key from npcs.toml.
+    pub npc: String,
+    pub position: [f32; 2],
+    #[serde(default)]
+    pub yaw: f32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MapDef {
     pub key: String,
     pub name: String,
+    /// No fighting here: attacks and damaging skills are refused.
+    #[serde(default)]
+    pub safe: bool,
     /// Playable rectangle, [x, z].
     pub min: [f32; 2],
     pub max: [f32; 2],
@@ -166,6 +335,31 @@ pub struct MapDef {
     pub obstacle: Vec<Obstacle>,
     #[serde(default)]
     pub spawner: Vec<Spawner>,
+    #[serde(default)]
+    pub portal: Vec<Portal>,
+    #[serde(default)]
+    pub npc: Vec<NpcPlacement>,
+}
+
+// ------------------------------------------------------------- npcs.toml ---
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NpcDef {
+    pub key: String,
+    pub name: String,
+    /// Path under `assets/`, used by the client only.
+    pub model: String,
+    /// Item keys this NPC sells, at each item's `value`. Empty = not a shop.
+    #[serde(default)]
+    pub sells: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NpcsFile {
+    #[serde(default)]
+    npc: Vec<NpcDef>,
 }
 
 // ---------------------------------------------------------------- loader ---
@@ -177,6 +371,7 @@ pub struct GameData {
     pub items: HashMap<String, ItemDef>,
     pub monsters: HashMap<String, MonsterDef>,
     pub skills: HashMap<String, SkillDef>,
+    pub npcs: HashMap<String, NpcDef>,
     pub maps: HashMap<String, MapDef>,
 }
 
@@ -209,6 +404,7 @@ impl GameData {
         let items = index("item", read::<ItemsFile>(&dir.join("items.toml"))?.item, |i| &i.key)?;
         let monsters = index("monster", read::<MonstersFile>(&dir.join("monsters.toml"))?.monster, |m| &m.key)?;
         let skills = index("skill", read::<SkillsFile>(&dir.join("skills.toml"))?.skill, |s| &s.key)?;
+        let npcs = index("npc", read::<NpcsFile>(&dir.join("npcs.toml"))?.npc, |n| &n.key)?;
 
         let maps_dir = dir.join("maps");
         let mut map_list = Vec::new();
@@ -229,7 +425,7 @@ impl GameData {
         }
         let maps = index("map", map_list, |m| &m.key)?;
 
-        let data = Self { game, items, monsters, skills, maps };
+        let data = Self { game, items, monsters, skills, npcs, maps };
         data.validate()?;
         Ok(data)
     }
@@ -263,6 +459,23 @@ impl GameData {
         if !(1..=100).contains(&p.respawn_hp_percent) {
             return bad("game.toml [player]: respawn_hp_percent must be 1..=100".into());
         }
+        let g = &self.game.progression;
+        if g.max_level < 1 || g.xp_to_next.len() != usize::from(g.max_level) - 1 || g.xp_to_next.contains(&0) {
+            return bad("game.toml [progression]: xp_to_next needs max_level - 1 positive entries".into());
+        }
+        let e = &self.game.economy;
+        if !(e.sell_ratio > 0.0 && e.sell_ratio <= 1.0)
+            || !pos(e.shop_range)
+            || !pos(e.trade_range)
+            || e.trade_break_range < e.trade_range
+            || e.trade_invite_secs == 0
+        {
+            return bad("game.toml [economy]: sell_ratio must be in (0, 1], ranges positive, trade_break_range >= trade_range".into());
+        }
+        let pt = &self.game.party;
+        if !pos(pt.share_range) || !(pt.bonus_per_member >= 0.0 && pt.bonus_per_member <= 1.0) {
+            return bad("game.toml [party]: share_range must be positive and bonus_per_member in 0..=1".into());
+        }
         let w = &self.game.world;
         if !self.maps.contains_key(&w.start_map) {
             return bad(format!("game.toml: start_map {:?} does not exist", w.start_map));
@@ -275,10 +488,26 @@ impl GameData {
             if item.name.is_empty() {
                 return bad(format!("item {}: name is empty", item.key));
             }
+            let equip_bonus = item.attack + item.defense + item.max_hp;
+            let use_effect = item.heal + item.restore_mana;
             match item.kind {
                 ItemKind::Weapon if item.attack == 0 => return bad(format!("item {}: a weapon needs attack > 0", item.key)),
-                ItemKind::Material if item.attack != 0 => return bad(format!("item {}: only weapons have attack", item.key)),
+                ItemKind::Head | ItemKind::Chest | ItemKind::Ring if equip_bonus == 0 => {
+                    return bad(format!("item {}: equipment needs attack, defense or max_hp", item.key))
+                }
+                ItemKind::Material if equip_bonus + use_effect != 0 => {
+                    return bad(format!("item {}: a material has no bonuses or effects", item.key))
+                }
+                ItemKind::Consumable if use_effect == 0 || equip_bonus != 0 => {
+                    return bad(format!("item {}: a consumable needs heal or restore_mana, and nothing else", item.key))
+                }
                 _ => {}
+            }
+            if item.kind.equip_slot().is_some() && (use_effect != 0 || item.max_stack != 1) {
+                return bad(format!("item {}: equipment cannot stack or be used", item.key));
+            }
+            if item.max_stack == 0 || item.max_stack > 999 {
+                return bad(format!("item {}: max_stack must be 1..=999", item.key));
             }
         }
 
@@ -291,6 +520,12 @@ impl GameData {
             }
             if m.leash_radius < m.aggro_radius {
                 return bad(format!("monster {}: leash_radius must be at least aggro_radius", m.key));
+            }
+            if m.gold[0] > m.gold[1] || !pos(m.scale) {
+                return bad(format!("monster {}: gold must be [min, max] and scale positive", m.key));
+            }
+            if m.tint.is_some_and(|t| t.iter().any(|c| !(0.0..=1.0).contains(c))) {
+                return bad(format!("monster {}: tint components must be in 0..=1", m.key));
             }
             let mut seen = HashSet::new();
             for l in &m.loot {
@@ -306,9 +541,27 @@ impl GameData {
             }
         }
 
+        let mut hotkeys = HashSet::new();
         for s in self.skills.values() {
-            if !pos(s.damage_multiplier) || !pos(s.range) || s.cooldown_ms == 0 {
-                return bad(format!("skill {}: multiplier, range and cooldown must be positive", s.key));
+            let ok = match s.effect {
+                SkillEffect::Damage | SkillEffect::AreaDamage => pos(s.damage_multiplier) && pos(s.range) && s.heal == 0,
+                SkillEffect::Heal => s.heal > 0 && s.damage_multiplier == 0.0,
+            };
+            if !ok || s.cooldown_ms == 0 {
+                return bad(format!("skill {}: fields do not fit its effect, or cooldown is 0", s.key));
+            }
+            if !(1..=4).contains(&s.hotkey) || !hotkeys.insert(s.hotkey) {
+                return bad(format!("skill {}: hotkey must be 1..=4 and unique", s.key));
+            }
+        }
+
+        for n in self.npcs.values() {
+            for item in &n.sells {
+                match self.items.get(item) {
+                    Some(def) if def.value > 0 => {}
+                    Some(_) => return bad(format!("npc {}: item {item} has no value and cannot be sold", n.key)),
+                    None => return bad(format!("npc {}: item {item:?} does not exist", n.key)),
+                }
             }
         }
 
@@ -331,6 +584,32 @@ impl GameData {
                 if !ok {
                     return bad(format!("map {}: obstacle {o:?} is invalid or outside the map", map.key));
                 }
+            }
+            for p in &map.portal {
+                let Some(target) = self.maps.get(&p.target_map) else {
+                    return bad(format!("map {}: portal target map {:?} does not exist", map.key, p.target_map));
+                };
+                let t = p.target_pos;
+                let target_inside =
+                    t[0] > target.min[0] && t[0] < target.max[0] && t[1] > target.min[1] && t[1] < target.max[1];
+                if !inside(p.center) || !pos(p.radius) || !target_inside || p.target_map == map.key {
+                    return bad(format!("map {}: portal {:?} is invalid", map.key, p.name));
+                }
+                // Arriving must not put the character straight into a portal back.
+                for back in &target.portal {
+                    let d = ((back.center[0] - t[0]).powi(2) + (back.center[1] - t[1]).powi(2)).sqrt();
+                    if d < back.radius + 2.0 {
+                        return bad(format!("map {}: portal {:?} arrives inside a portal of {}", map.key, p.name, target.key));
+                    }
+                }
+            }
+            for n in &map.npc {
+                if !self.npcs.contains_key(&n.npc) || !inside(n.position) || !n.yaw.is_finite() {
+                    return bad(format!("map {}: npc {:?} is unknown or outside the map", map.key, n.npc));
+                }
+            }
+            if map.safe && !map.spawner.is_empty() {
+                return bad(format!("map {}: a safe map cannot have monster spawners", map.key));
             }
             for s in &map.spawner {
                 if !self.monsters.contains_key(&s.monster) {
@@ -355,6 +634,12 @@ mod tests {
         let data = GameData::load(dir).expect("data/ must load");
         assert!(data.maps.contains_key(&data.game.world.start_map));
         assert!(!data.monsters.is_empty());
-        assert!(!data.skills.is_empty());
+        assert_eq!(data.skills.len(), 4);
+        assert!(data.maps.values().any(|m| m.safe));
+        assert!(data.monsters.values().any(|m| m.elite));
+        let p = &data.game.progression;
+        assert_eq!(p.level_for(0), (1, 0, p.xp_to_next[0]));
+        assert_eq!(p.level_for(u64::from(p.xp_to_next[0])).0, 2);
+        assert_eq!(p.level_for(u64::MAX / 2), (p.max_level, 0, 0));
     }
 }

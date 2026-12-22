@@ -85,3 +85,114 @@ Observable details of the core that the protocol types alone do not tell you.
   (`WrongLocation`).
 - `Failed` means nothing changed.
 - The id of an item is the id of the drop it was created from.
+
+# Phase 2 additions
+
+Where these differ from the sections above, these apply.
+
+## Order of messages
+- Within one tick: `Spawn`s, then events in the order they happened, then your own
+  `Stats` if they changed, then `Despawn`s, then the `MoveUpdate`.
+- Sent at once, ahead of these: `ActionRejected`, `InventoryChanged`, `ItemResult`,
+  `ShopResult`, `GoldLooted`, all `Trade` events, and the `Stats` that belong to an
+  item or gold change.
+- Skill: `SkillUsed`, then an `Attack` per target or a `Health`, then `Stats` with the
+  new mana.
+- Kill with reward: `Attack`, `Died`, `XpGained`, `LevelUp`, `Health`, `Stats`.
+  `GoldLooted` and another `Stats` follow when the gold is stored.
+- `XpGained`, `GoldLooted` and `Stats` are private. `LevelUp` and `Health` go to
+  everyone who sees the player.
+- Buy or sell: `InventoryChanged`, `Stats`, `ShopResult`.
+- Potion: `InventoryChanged`, `ItemResult`, then with the next tick `Health` and/or
+  `Stats`.
+- Equipment that changes the maximum health also sends `Health` to everyone near.
+  `Appearance` is only sent for the weapon.
+
+## Combat
+- `UseSkill` checks: `WrongState`, `UnknownSkill`, `SafeZone`, `InvalidTarget`,
+  `OnCooldown`, `NotEnoughMana`, `OutOfRange`. A refused skill costs nothing.
+- `target` matters only for `damage` skills. `area_damage` hits every monster in range
+  except those walking home, and succeeds with nobody there. `heal` works at full
+  health and on safe maps.
+- `StartAttack` checks: `WrongState`, `SafeZone`, `InvalidTarget`.
+- A hit on a player is reduced by its defense, but is at least 1.
+- Mana returns every 5 s, also in combat and while dead.
+- Timers continue across leaving and entering. After a portal to another core, or a
+  core restart, every skill, the potion and the swing are blocked for their full time
+  counted from the last save. A portal between two maps of one core keeps the exact
+  timers. Expect `OnCooldown` after entering.
+
+## Experience and gold
+- The loot owner gets the reward if it is still on the map, dead or alive.
+- Living members of its party on the same map within 40 m of the kill share:
+  total = xp x (1 + 0.10 x (members - 1)), split evenly, rounded down, at least 1.
+- Gold goes to the loot owner only.
+- If social is down, the last known parties count; if it was never reached, everybody
+  is alone.
+- A level restores health and mana but does not raise the dead. At level 10 `xp` and
+  `xp_next` are 0.
+- Gold still being stored when a player leaves can be lost. `GoldLooted` is only sent
+  once it is safe.
+
+## Items
+- Loot goes onto a stack with room first; then no new item appears, only a larger
+  quantity.
+- `Use` checks: `WrongState` (dead), `NoSuchItem`, `NotUsable`, `OnCooldown`, then the
+  place of the item. All potions share 8 s. Dying before the potion is stored wastes it.
+- Items in an open trade offer answer `Busy` to everything.
+- Item, shop, pick-up and trade offer/confirm requests share one queue: one runs, 8 wait.
+- An item created by a pick-up has the id of its drop.
+
+## Shop
+- Any NPC that sells something also buys. Reach is 4 m.
+- Buy checks: `WrongState`, `InvalidNpc`, `OutOfRange`, `NotSold`, `InvalidQuantity`
+  (1 to 99), `NotEnoughGold`, `Busy` (the gold is in your trade offer), `BagFull`.
+- Sell checks: `WrongState`, `InvalidNpc`, `OutOfRange`, `InvalidItem` (unknown,
+  equipped or worthless), `InvalidQuantity`; `Busy` if it is in an offer. The price per
+  unit is a quarter of the value rounded down, at least 1.
+- `Failed` means nothing changed. Every request gets one `ShopResult` unless the
+  session ends.
+
+## Trading
+- `Invite` checks: `WrongState`, `InvalidTarget`, `OutOfRange` (5 m), `Busy` (either is
+  already invited or trading). Success sends nothing to the inviter; the other gets
+  `Invited`.
+- `Accept` needs 5 m again; `OutOfRange` leaves the invitation open. Both get `Opened`,
+  then `Updated` with the first version of this trade. Versions do not start at 1: every
+  trade starts above all versions that any trade of this core process has had so far, so
+  a player never sees a version of an earlier trade again. Clients only echo the version
+  of the latest `Updated`; they must not count or assume it.
+- `SetOffer` replaces the whole offer. Every accepted `SetOffer` raises the version and
+  clears both confirmations; both get `Updated`.
+- `Confirm` must carry the current version, otherwise `StaleVersion`. That is also the
+  answer to a `Confirm` for an earlier trade that arrives when the next one is open.
+- `SetOffer` and `Confirm` wait behind pending operations and belong to the trade that
+  was open when they arrived. If that trade has ended when their turn comes, the answer
+  is `WrongState`, even if another trade is open by then. The other requests never wait.
+- A `SetOffer` names no trade. One sent for an earlier trade that arrives when the next
+  is open changes the offer there; nothing is traded before a `Confirm` of that version.
+- When both have confirmed and neither has a pending operation, the trade is stored.
+  Then each gets `InventoryChanged`, `Stats`, `Closed { Completed }`. From the second
+  confirmation on it cannot be cancelled.
+- Ends without any change: `Declined`, `Cancelled`, `Expired` (invitation, 30 s),
+  `TooFar` (over 10 m), `Died`, `PartnerLeft` (left, disconnected, attached again or
+  took a portal; the one who took the portal gets `Cancelled`), `BagFull`, `Failed`
+  (could not be stored).
+- If the database answer is lost, `Closed` comes after the core has read what is true.
+  A player who left meanwhile sees the result on entering.
+
+## Portals
+- A living player whose centre is within the portal's radius is taken along. There is
+  no request.
+- From then on the character is frozen: inputs are acknowledged without moving, every
+  request gives `WrongState`, and nothing can hurt it. Its trade ends.
+- Pending item and gold operations finish first (up to 10 s), then it is saved, then
+  world is asked (up to 12 s). Normally this takes a fraction of a second.
+- Success: the gateway gets `Transferred` and attaches at the new core; the client gets
+  a new `EnteredWorld` with a new entity id.
+- Refused, or the save failed: the character is free again where it stood, with no
+  message. While it stays in the portal it is tried again every 3 s.
+- `LeftWorld { TransferFailed }`: enter again. The character is on exactly one of the
+  two maps with everything it had.
+- A position that is blocked becomes the nearest free one within 10 m, otherwise the
+  map's spawn.

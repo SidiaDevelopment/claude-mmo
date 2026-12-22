@@ -1,0 +1,28 @@
+[package]
+name = "social-service"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+edge-link = { path = "edge-link" }
+svc-common.workspace = true
+rpc.workspace = true
+protocol.workspace = true
+tokio.workspace = true
+tonic.workspace = true
+sqlx.workspace = true
+uuid.workspace = true
+tracing.workspace = true
+anyhow.workspace = true
+tokio-stream = "0.1"
+
+[dev-dependencies]
+edge-link = { path = "edge-link", features = ["fake-gateway"] }
+
+[[bin]]
+name = "social"
+path = "src/main.rs"

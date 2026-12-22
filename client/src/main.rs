@@ -6,10 +6,12 @@ mod controls;
 mod game;
 mod net;
 mod script;
+mod showcase;
+mod social;
+mod sound;
 mod text;
 mod ui;
 mod view;
-mod window;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -59,6 +61,10 @@ struct Options {
     /// exit code is 0 only if every step worked.
     #[arg(long)]
     script: Option<PathBuf>,
+    /// Show the game without any server: a pretend one inside the program
+    /// answers. For looking at the client; nothing is saved.
+    #[arg(long)]
+    showcase: bool,
     /// Sets a script variable.
     #[arg(long = "var", value_name = "NAME=VALUE", value_parser = parse_variable)]
     variables: Vec<(String, String)>,
@@ -157,27 +163,38 @@ fn run(options: Options) -> anyhow::Result<()> {
     let data = Arc::new(GameData::load(data)?);
     let assets = options.assets.or_else(|| locate("assets"));
     let assets = assets.context("cannot find the assets directory; use --assets")?;
-    let ca = options.ca.or_else(|| locate("certs/ca.pem"));
-    let ca = ca.context("cannot find certs/ca.pem; use --ca")?;
-    let servers = Servers {
-        login_url: options.login_url,
-        gateway: options.gateway,
+    let network = if options.showcase {
+        Network::showcase(data.clone())
+    } else {
+        let ca = options.ca.or_else(|| locate("certs/ca.pem"));
+        let ca = ca.context("cannot find certs/ca.pem; use --ca")?;
+        let servers = Servers {
+            login_url: options.login_url,
+            gateway: options.gateway,
+        };
+        Network::new(TrustedCa::from_file(ca)?, servers)?
     };
-    let network = Network::new(TrustedCa::from_file(ca)?, servers)?;
+    // A pretend game must never be taken for a real one.
+    let title = if options.showcase {
+        format!("{} - offline showcase", options.title)
+    } else {
+        options.title
+    };
 
     let config = AppConfig {
-        title: options.title.clone(),
+        title,
+        position: options.position,
         size: options.size,
         take_focus: script.is_none(),
         fixed_hz: f64::from(protocol::TICK_HZ),
         ..Default::default()
     };
     let game = engine::run(config, |ctx| {
-        if let Some(position) = options.position {
-            window::place(ctx, &options.title, position);
-        }
+        let mut client = Client::new(ctx, data, assets, network)?;
+        // Nobody listens to a script.
+        client.sounds.muted = script.is_some();
         Ok(Game {
-            client: Client::new(ctx, data, assets, network)?,
+            client,
             runner: script.map(Runner::new),
         })
     })?;

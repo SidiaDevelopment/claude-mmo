@@ -12,7 +12,7 @@ use tokio::time::Instant;
 use crate::audit;
 use crate::backend::Backend;
 use crate::bot::{Account, Bot};
-use crate::crew::Crew;
+use crate::crew::{Crew, HUNTING_MAP};
 use crate::fighter::{play_frame, Fighter, Style};
 use crate::nav::Motion;
 use crate::netsim::{Config, Relay};
@@ -21,6 +21,8 @@ use crate::playthrough;
 const GROUP: usize = 5;
 /// In each direction.
 const LOST_WANTED: u64 = 200;
+/// Portals the group has to take, besides those of the loop.
+const PORTALS_WANTED: u32 = 12;
 const AT_LEAST: Duration = Duration::from_secs(60);
 const AT_MOST: Duration = Duration::from_secs(1200);
 /// One step of walking, which the server skips if its input came too late.
@@ -65,7 +67,12 @@ pub async fn run(direct: &'static Backend) -> Result<String> {
     } else {
         die_walking(backend).await.context("dying while walking")?
     };
-    let mut crew = Crew::assemble(backend, GROUP, Style::default()).await?;
+    // They also go to town, shop, trade and chat.
+    let style = Style {
+        errands: true,
+        ..Style::default()
+    };
+    let mut crew = Crew::assemble(backend, GROUP, style).await?;
     let start = Instant::now();
     let playing = playthrough::play(backend);
     tokio::pin!(playing);
@@ -83,12 +90,17 @@ pub async fn run(direct: &'static Backend) -> Result<String> {
         }
         crew.ensure_alive().await?;
         let (up, down) = relay.counters().lost();
-        if played.is_some() && start.elapsed() >= AT_LEAST && up.min(down) >= LOST_WANTED {
+        let portals = crew.total(|l| l.counters.map_changes);
+        if played.is_some()
+            && start.elapsed() >= AT_LEAST
+            && up.min(down) >= LOST_WANTED
+            && portals >= PORTALS_WANTED
+        {
             break;
         }
         ensure!(
             start.elapsed() < AT_MOST,
-            "inconclusive: only {up} and {down} packets lost in {} s",
+            "inconclusive: only {up} and {down} packets lost and {portals} portals taken in {} s",
             start.elapsed().as_secs()
         );
     }
@@ -119,6 +131,8 @@ pub async fn run(direct: &'static Backend) -> Result<String> {
         rtt.as_millis()
     );
 
+    let portals = crew.total(|l| l.counters.map_changes) + bot.view.counters.map_changes;
+    let stale = crew.total(|l| l.counters.stale_updates) + bot.view.counters.stale_updates;
     let mut errors = bot.prediction_errors();
     settled = settled.max(settled_error(&mut bot).await?);
     bot.disconnect().await;
@@ -135,7 +149,10 @@ pub async fn run(direct: &'static Backend) -> Result<String> {
         rtt.as_millis(),
         longest.as_millis()
     );
-    println!("the group: {kills} kills, {looted} items looted, nobody disconnected or stuck");
+    println!(
+        "the group: {kills} kills, {looted} units looted, nobody disconnected or stuck; {portals} portals taken, \
+         {stale} late movement updates of the map before recognised"
+    );
     let errors = Errors::of(errors);
     println!(
         "prediction: {} steps of walking confirmed, {:.2} % off by more than 1 cm, p99 {:.3} m, worst {:.3} m; \
@@ -163,7 +180,7 @@ pub async fn run(direct: &'static Backend) -> Result<String> {
     );
     audit::check(&backend.database()?, &backend.data).await?;
     Ok(format!(
-        "loop ({story}) and {GROUP} bots with {up} + {down} packets lost; prediction p99 {:.3} m, worst {:.2} m",
+        "loop ({story}) and {GROUP} bots with {up} + {down} packets lost and {portals} portals taken; prediction p99 {:.3} m, worst {:.2} m",
         errors.p99, errors.worst
     ))
 }
@@ -173,6 +190,7 @@ pub async fn run(direct: &'static Backend) -> Result<String> {
 /// truth, and how many steps were under way.
 async fn die_walking(backend: &'static Backend) -> Result<(f32, usize)> {
     let mut bot = Bot::newcomer(backend).await?;
+    bot.travel(HUNTING_MAP).await?;
     let start = Instant::now();
     let mut worst = 0.0_f32;
     // Several bites at once can kill it before it starts to walk.
@@ -205,7 +223,7 @@ async fn get_killed(bot: &mut Bot) -> Result<()> {
         peaceful: true,
         ..Style::default()
     };
-    let mut wandering = Fighter::at_spawner(&bot.backend().data, &bot.me()?.map, 0, style);
+    let mut wandering = Fighter::at_spawner(&bot.backend().data, 0, style);
     let deadline = Instant::now() + Duration::from_secs(240);
     let mut frames = 0_u32;
     while !bot.me()?.dead {

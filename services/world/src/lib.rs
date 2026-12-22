@@ -14,7 +14,9 @@ mod registry;
 mod registry_api;
 mod sessions;
 mod sessions_api;
+mod transfer;
 
+use std::collections::HashSet;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -38,7 +40,10 @@ struct Shared {
     sessions: sessions::Sessions,
     locks: account_locks::AccountLocks,
     new_character: db::NewCharacter,
+    /// Keys of all maps in the game data.
+    maps: HashSet<String>,
     core_call_timeout: Duration,
+    evict_timeout: Duration,
 }
 
 /// A pool that connects on first use, so the service starts (and answers
@@ -74,7 +79,9 @@ impl World {
             sessions: sessions::Sessions::default(),
             locks: account_locks::AccountLocks::default(),
             new_character,
+            maps: data.maps.into_keys().collect(),
             core_call_timeout: config.core_call_timeout,
+            evict_timeout: config.evict_timeout,
         });
         Ok(Self {
             shared,
@@ -116,7 +123,9 @@ impl World {
                     },
                 ),
         );
+        let registry = &self.shared.registry;
         tokio::select! {
+            () = registry.keep_pulse() => unreachable!("never ends"),
             () = shutdown => tracing::info!("world is stopping"),
             r = &mut server => anyhow::bail!("gRPC server ended unexpectedly: {r:?}"),
         }

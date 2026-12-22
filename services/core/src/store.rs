@@ -8,12 +8,30 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use protocol::Vec3;
-use rules::{Change, Item, Place, Reason};
+use rules::{Action, Change, Item, Place, Reason};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// What a character owns, as committed. Unlike the rest of its state this
+/// only ever changes inside audited transactions.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Possessions {
+    pub items: Vec<Item>,
+    pub gold: i64,
+}
+
+/// When a character was last saved. Every core saves a character before it
+/// gives it away, so this says how long it has been out of play.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LastSave {
+    /// Identifies the save; see [`Store::save`].
+    pub id: i64,
+    /// None if it was never saved: the character is new.
+    pub age: Option<Duration>,
+}
 
 /// A character as stored. Values are as found in the database, unchecked.
 #[derive(Debug, Clone, PartialEq)]
@@ -23,7 +41,10 @@ pub struct StoredCharacter {
     pub position: Vec3,
     pub yaw: f32,
     pub hp: i32,
-    pub items: Vec<Item>,
+    pub mana: i32,
+    pub xp: i64,
+    pub possessions: Possessions,
+    pub last_save: LastSave,
 }
 
 /// The simulation state of a character to be written.
@@ -35,14 +56,59 @@ pub struct CharacterSave {
     pub position: Vec3,
     pub yaw: f32,
     pub hp: u32,
+    pub mana: u32,
+    pub level: u8,
+    pub xp: u64,
 }
 
-/// The changes of one item operation, to be written completely or not at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GoldReason {
+    Loot,
+    ShopBuy,
+    ShopSell,
+    Trade,
+}
+
 #[derive(Debug, Clone, PartialEq)]
-pub struct ItemWrite {
+pub struct ItemChange {
+    /// Who has the item afterwards (or had it, if it is destroyed).
+    pub owner: Uuid,
+    /// Who had it before, if that is somebody else.
+    pub previous_owner: Option<Uuid>,
+    pub change: Change,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GoldChange {
     pub character: Uuid,
-    pub epoch: i64,
-    pub changes: Vec<Change>,
+    /// Never 0.
+    pub delta: i64,
+    pub balance_after: i64,
+    pub reason: GoldReason,
+    pub counterparty: Option<Uuid>,
+}
+
+/// One operation on items and gold, to be written completely or not at all.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Write {
+    /// Marks every audit row of the operation. An operation is written at
+    /// most once: a second attempt finds the rows and is refused.
+    pub op: Uuid,
+    /// The characters it touches, with the epochs this core owns them at.
+    /// Two for a trade, otherwise one.
+    pub owners: Vec<(Uuid, i64)>,
+    /// In the order they have to be made. An item may occur more than once.
+    pub items: Vec<ItemChange>,
+    pub gold: Vec<GoldChange>,
+}
+
+/// The committed truth about a character after an operation whose outcome
+/// was not known.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Truth {
+    pub possessions: Possessions,
+    /// Whether the operation has been written.
+    pub written: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -55,11 +121,11 @@ pub enum StoreError {
     /// Nothing was written; it may work when tried again.
     #[error("database: {0}")]
     Unavailable(String),
-    /// The item was created before. Nothing was written now.
-    #[error("the item exists already")]
-    AlreadyMinted,
+    /// The operation was written before. Nothing was written now.
+    #[error("the operation was written before")]
+    AlreadyWritten,
     /// The changes may or may not have been written, or do not fit what is
-    /// stored. Only [`Store::load_items`] can tell what is true.
+    /// stored. Only [`Store::truth`] can tell.
     #[error("uncertain outcome: {0}")]
     Uncertain(String),
 }
@@ -78,19 +144,24 @@ pub trait Store: Send + Sync + 'static {
         character: Uuid,
         epoch: i64,
     ) -> BoxFuture<'_, Result<StoredCharacter, StoreError>>;
-    fn save(&self, save: CharacterSave) -> BoxFuture<'_, Result<(), StoreError>>;
-    /// Writes item changes and their audit rows in one transaction.
-    fn write_items(&self, write: ItemWrite) -> BoxFuture<'_, Result<(), StoreError>>;
-    /// The items as committed. Waits for any transaction of this core on the
-    /// character that is still ending, so the answer is final.
-    fn load_items(
+    /// Returns the [`LastSave::id`] of this save.
+    fn save(&self, save: CharacterSave) -> BoxFuture<'_, Result<i64, StoreError>>;
+    /// Writes changes and their audit rows in one transaction.
+    fn write(&self, write: Write) -> BoxFuture<'_, Result<(), StoreError>>;
+    /// What a character owns and whether operation `op` was written. Waits
+    /// for any transaction of this core on the character that is still
+    /// ending, so the answer is final.
+    fn truth(
         &self,
         character: Uuid,
         epoch: i64,
-    ) -> BoxFuture<'_, Result<Vec<Item>, StoreError>>;
+        op: Uuid,
+    ) -> BoxFuture<'_, Result<Truth, StoreError>>;
+    /// Whether this core owns the character at that epoch.
+    fn owns(&self, character: Uuid, epoch: i64) -> BoxFuture<'_, Result<bool, StoreError>>;
 }
 
-/// Limits for one item transaction: waiting for a connection, before its
+/// Limits for one item or gold transaction: waiting for a connection, before its
 /// commit, and during it. They end a write in a known state whenever that is
 /// possible. Waiting has its own limit: if it counted as work, a slow database
 /// would be kept busy with transactions that are given up half way.
@@ -135,7 +206,10 @@ impl PgStore {
         // One transaction, so that the items belong to the checked epoch.
         let mut tx = self.pool.begin().await?;
         let row = sqlx::query(
-            "SELECT name, map_key, pos_x, pos_y, pos_z, yaw, hp,
+            "SELECT name, map_key, pos_x, pos_y, pos_z, yaw, hp, mana, xp, gold,
+                    (EXTRACT(EPOCH FROM saved_at) * 1000000)::BIGINT AS save_id,
+                    saved_at = created_at AS never_saved,
+                    EXTRACT(EPOCH FROM clock_timestamp() - saved_at)::DOUBLE PRECISION AS save_age,
                     (owner_core IS NOT DISTINCT FROM $2 AND owner_epoch = $3) AS owned
              FROM characters WHERE id = $1 FOR SHARE",
         )
@@ -150,6 +224,8 @@ impl PgStore {
         }
         let items = select_items(&mut tx, character).await?;
         tx.commit().await?;
+        let age = Duration::try_from_secs_f64(row.try_get("save_age")?).unwrap_or_default();
+        let new = row.try_get::<bool, _>("never_saved")?;
         Ok(StoredCharacter {
             name: row.try_get("name")?,
             map_key: row.try_get("map_key")?,
@@ -160,38 +236,53 @@ impl PgStore {
             ),
             yaw: row.try_get("yaw")?,
             hp: row.try_get("hp")?,
-            items,
+            mana: row.try_get("mana")?,
+            xp: row.try_get("xp")?,
+            possessions: Possessions {
+                items,
+                gold: row.try_get("gold")?,
+            },
+            last_save: LastSave {
+                id: row.try_get("save_id")?,
+                age: (!new).then_some(age),
+            },
         })
     }
 
-    async fn save_character(&self, save: CharacterSave) -> Result<(), StoreError> {
-        let mut tx = self.pool.begin().await?;
-        self.lock_owned(&mut tx, save.character, save.epoch).await?;
-        sqlx::query(
+    async fn save_character(&self, save: CharacterSave) -> Result<i64, StoreError> {
+        // The fencing check and the write are one statement. Level is derived
+        // from the experience; it is stored for others to read.
+        let saved: Option<i64> = sqlx::query_scalar(
             "UPDATE characters
-             SET map_key = $2, pos_x = $3, pos_y = $4, pos_z = $5, yaw = $6, hp = $7, saved_at = now()
-             WHERE id = $1",
+             SET map_key = $4, pos_x = $5, pos_y = $6, pos_z = $7, yaw = $8, hp = $9, mana = $10,
+                 level = $11, xp = $12, saved_at = now()
+             WHERE id = $1 AND owner_core = $2 AND owner_epoch = $3
+             RETURNING (EXTRACT(EPOCH FROM saved_at) * 1000000)::BIGINT",
         )
         .bind(save.character)
+        .bind(&self.core_id)
+        .bind(save.epoch)
         .bind(&*save.map_key)
         .bind(save.position.x)
         .bind(save.position.y)
         .bind(save.position.z)
         .bind(save.yaw)
         .bind(i32::try_from(save.hp).unwrap_or(i32::MAX))
-        .execute(&mut *tx)
+        .bind(i32::try_from(save.mana).unwrap_or(i32::MAX))
+        .bind(i32::from(save.level))
+        .bind(i64::try_from(save.xp).unwrap_or(i64::MAX))
+        .fetch_optional(&self.pool)
         .await?;
-        tx.commit().await?;
-        Ok(())
+        saved.ok_or(StoreError::NotOwner)
     }
 
-    async fn write_item_changes(&self, write: ItemWrite) -> Result<(), StoreError> {
+    async fn write_changes(&self, write: Write) -> Result<(), StoreError> {
         // Until COMMIT is sent nothing can become permanent, so whatever goes
         // wrong here is a clean failure.
         let timed_out = |_| StoreError::Unavailable("timed out".into());
         let begun = tokio::time::timeout(WAIT_LIMIT, self.pool.begin()).await;
         let mut tx = begun.map_err(timed_out)??;
-        let prepared = self.prepare_item_changes(&mut tx, &write);
+        let prepared = self.prepare(&mut tx, &write);
         let prepared = tokio::time::timeout(PREPARE_LIMIT, prepared).await;
         prepared.map_err(timed_out)??;
         match tokio::time::timeout(COMMIT_LIMIT, tx.commit()).await {
@@ -201,132 +292,228 @@ impl PgStore {
         }
     }
 
-    async fn prepare_item_changes(
+    async fn prepare(
         &self,
         tx: &mut Transaction<'static, Postgres>,
-        write: &ItemWrite,
+        write: &Write,
     ) -> Result<(), StoreError> {
-        self.lock_owned(tx, write.character, write.epoch).await?;
-        for change in &write.changes {
-            let from = change.from.map(to_columns);
-            let to = change.to.map(to_columns);
-            let (action, written) = match (from, to) {
-                (None, Some((location, slot))) => {
-                    // The id of a new item is the id of the drop it comes
-                    // from, and the audit remembers destroyed items too.
-                    let known: bool = sqlx::query_scalar(
-                        "SELECT EXISTS (SELECT 1 FROM item_audit WHERE item_id = $1)",
-                    )
-                    .bind(change.item)
-                    .fetch_one(&mut **tx)
-                    .await?;
-                    if known {
-                        return Err(StoreError::AlreadyMinted);
-                    }
-                    let inserted = sqlx::query(
-                        "INSERT INTO items (id, template_key, owner_character_id, location, slot, minted_from)
-                         VALUES ($1, $2, $3, $4, $5, $1)",
-                    )
-                    .bind(change.item)
-                    .bind(&change.template)
-                    .bind(write.character)
-                    .bind(location)
-                    .bind(slot)
-                    .execute(&mut **tx)
-                    .await;
-                    match inserted {
-                        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
-                            return Err(StoreError::AlreadyMinted)
-                        }
-                        other => ("mint", other?),
-                    }
-                }
-                (Some((from_location, from_slot)), Some((location, slot))) => {
-                    let updated = sqlx::query(
-                        "UPDATE items SET location = $5, slot = $6
-                         WHERE id = $1 AND owner_character_id = $2 AND location = $3 AND slot = $4",
-                    )
-                    .bind(change.item)
-                    .bind(write.character)
-                    .bind(from_location)
-                    .bind(from_slot)
-                    .bind(location)
-                    .bind(slot)
-                    .execute(&mut **tx)
-                    .await?;
-                    ("move", updated)
-                }
-                (Some((from_location, from_slot)), None) => {
-                    let deleted = sqlx::query(
-                        "DELETE FROM items
-                         WHERE id = $1 AND owner_character_id = $2 AND location = $3 AND slot = $4",
-                    )
-                    .bind(change.item)
-                    .bind(write.character)
-                    .bind(from_location)
-                    .bind(from_slot)
-                    .execute(&mut **tx)
-                    .await?;
-                    ("destroy", deleted)
-                }
-                (None, None) => {
-                    return Err(StoreError::Uncertain("a change without places".into()))
-                }
-            };
-            if written.rows_affected() != 1 {
-                return Err(StoreError::Uncertain(format!(
-                    "item {} is not where it should be",
-                    change.item
-                )));
-            }
-            sqlx::query(
-                "INSERT INTO item_audit (item_id, template_key, action, reason, character_id,
-                     from_location, from_slot, to_location, to_slot, core_id, owner_epoch)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
-            )
-            .bind(change.item)
-            .bind(&change.template)
-            .bind(action)
-            .bind(reason_text(change.reason))
-            .bind(write.character)
-            .bind(from.map(|f| f.0))
-            .bind(from.map(|f| f.1))
-            .bind(to.map(|t| t.0))
-            .bind(to.map(|t| t.1))
-            .bind(&self.core_id)
-            .bind(write.epoch)
-            .execute(&mut **tx)
-            .await?;
+        // Always in the same order, so that two trades cannot deadlock.
+        let mut owners = write.owners.clone();
+        owners.sort_unstable();
+        for (character, epoch) in &owners {
+            self.lock_owned(tx, *character, *epoch).await?;
+        }
+        // The locks above make earlier attempts visible here, or keep later
+        // ones waiting.
+        if was_written(tx, write.op).await? {
+            return Err(StoreError::AlreadyWritten);
+        }
+        let epoch_of = |character: Uuid| {
+            let owner = owners.iter().find(|(id, _)| *id == character);
+            owner
+                .map(|(_, epoch)| *epoch)
+                .ok_or_else(|| StoreError::Uncertain("a change for somebody else".into()))
+        };
+        for item in &write.items {
+            let epoch = epoch_of(item.owner)?;
+            self.write_item(tx, write.op, epoch, item).await?;
+        }
+        for gold in &write.gold {
+            let epoch = epoch_of(gold.character)?;
+            self.write_gold(tx, write.op, epoch, gold).await?;
         }
         Ok(())
     }
 
-    async fn load_committed_items(
+    async fn write_item(
         &self,
-        character: Uuid,
+        tx: &mut Transaction<'static, Postgres>,
+        op: Uuid,
         epoch: i64,
-    ) -> Result<Vec<Item>, StoreError> {
-        let mut tx = self.pool.begin().await?;
-        // Conflicts with the FOR SHARE lock that every item transaction
-        // holds from its start to its end.
-        let owned: Option<i32> = sqlx::query_scalar(
-            "SELECT 1 FROM characters WHERE id = $1 AND owner_core = $2 AND owner_epoch = $3 FOR NO KEY UPDATE",
+        item: &ItemChange,
+    ) -> Result<(), StoreError> {
+        let change = &item.change;
+        let from = change.from().map(to_columns);
+        let to = change.to().map(to_columns);
+        let holder = item.previous_owner.unwrap_or(item.owner);
+        // Every statement names the state it expects, so that a change that
+        // does not fit the rows matches none.
+        let (action, written) = match change.action {
+            Action::Create { at, quantity } => {
+                let (location, slot) = to_columns(at);
+                // Loot is an item made from one drop, whose id is that of the
+                // operation.
+                let minted_from = (change.reason == Reason::Loot).then_some(op);
+                let inserted = sqlx::query(
+                    "INSERT INTO items (id, template_key, owner_character_id, location, slot, quantity, minted_from)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7)",
+                )
+                .bind(change.item)
+                .bind(&change.template)
+                .bind(item.owner)
+                .bind(location)
+                .bind(slot)
+                .bind(i32::from(quantity))
+                .bind(minted_from)
+                .execute(&mut **tx)
+                .await?;
+                ("mint", inserted)
+            }
+            Action::Move { from, to, quantity } => {
+                let ((from_location, from_slot), (location, slot)) =
+                    (to_columns(from), to_columns(to));
+                let updated = sqlx::query(
+                    "UPDATE items SET owner_character_id = $6, location = $7, slot = $8
+                     WHERE id = $1 AND owner_character_id = $2 AND location = $3 AND slot = $4 AND quantity = $5",
+                )
+                .bind(change.item)
+                .bind(holder)
+                .bind(from_location)
+                .bind(from_slot)
+                .bind(i32::from(quantity))
+                .bind(item.owner)
+                .bind(location)
+                .bind(slot)
+                .execute(&mut **tx)
+                .await?;
+                ("move", updated)
+            }
+            Action::Adjust { at, from, to } => {
+                let (location, slot) = to_columns(at);
+                let updated = sqlx::query(
+                    "UPDATE items SET quantity = $6
+                     WHERE id = $1 AND owner_character_id = $2 AND location = $3 AND slot = $4 AND quantity = $5",
+                )
+                .bind(change.item)
+                .bind(holder)
+                .bind(location)
+                .bind(slot)
+                .bind(i32::from(from))
+                .bind(i32::from(to))
+                .execute(&mut **tx)
+                .await?;
+                ("adjust", updated)
+            }
+            Action::Destroy { at, quantity } => {
+                let (location, slot) = to_columns(at);
+                let deleted = sqlx::query(
+                    "DELETE FROM items
+                     WHERE id = $1 AND owner_character_id = $2 AND location = $3 AND slot = $4 AND quantity = $5",
+                )
+                .bind(change.item)
+                .bind(holder)
+                .bind(location)
+                .bind(slot)
+                .bind(i32::from(quantity))
+                .execute(&mut **tx)
+                .await?;
+                ("destroy", deleted)
+            }
+        };
+        if written.rows_affected() != 1 {
+            return Err(StoreError::Uncertain(format!(
+                "item {} is not what it should be",
+                change.item
+            )));
+        }
+        sqlx::query(
+            "INSERT INTO item_audit (item_id, template_key, action, reason, character_id,
+                 from_location, from_slot, to_location, to_slot, core_id, owner_epoch,
+                 quantity, from_character_id, op_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
         )
-        .bind(character)
+        .bind(change.item)
+        .bind(&change.template)
+        .bind(action)
+        .bind(reason_text(change.reason))
+        .bind(item.owner)
+        .bind(from.map(|f| f.0))
+        .bind(from.map(|f| f.1))
+        .bind(to.map(|t| t.0))
+        .bind(to.map(|t| t.1))
         .bind(&self.core_id)
         .bind(epoch)
-        .fetch_optional(&mut *tx)
+        .bind(i32::from(change.quantity()))
+        .bind(item.previous_owner)
+        .bind(op)
+        .execute(&mut **tx)
         .await?;
-        if owned.is_none() {
-            return Err(StoreError::NotOwner);
-        }
-        let items = select_items(&mut tx, character).await?;
-        tx.commit().await?;
-        Ok(items)
+        Ok(())
     }
 
-    /// Makes a transaction hold the ownership of a character: world cannot
-    /// change the owner until it ends. Every write starts with this.
+    async fn write_gold(
+        &self,
+        tx: &mut Transaction<'static, Postgres>,
+        op: Uuid,
+        epoch: i64,
+        gold: &GoldChange,
+    ) -> Result<(), StoreError> {
+        let before = gold.balance_after.checked_sub(gold.delta);
+        let updated = sqlx::query("UPDATE characters SET gold = $2 WHERE id = $1 AND gold = $3")
+            .bind(gold.character)
+            .bind(gold.balance_after)
+            .bind(before)
+            .execute(&mut **tx)
+            .await?;
+        if updated.rows_affected() != 1 {
+            return Err(StoreError::Uncertain(
+                "the gold is not what it should be".into(),
+            ));
+        }
+        let reason = match gold.reason {
+            GoldReason::Loot => "loot",
+            GoldReason::ShopBuy => "shop_buy",
+            GoldReason::ShopSell => "shop_sell",
+            GoldReason::Trade => "trade",
+        };
+        sqlx::query(
+            "INSERT INTO gold_audit (character_id, delta, balance_after, reason, op_id, counterparty,
+                 core_id, owner_epoch)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        )
+        .bind(gold.character)
+        .bind(gold.delta)
+        .bind(gold.balance_after)
+        .bind(reason)
+        .bind(op)
+        .bind(gold.counterparty)
+        .bind(&self.core_id)
+        .bind(epoch)
+        .execute(&mut **tx)
+        .await?;
+        Ok(())
+    }
+
+    async fn read_truth(&self, character: Uuid, epoch: i64, op: Uuid) -> Result<Truth, StoreError> {
+        let mut tx = self.pool.begin().await?;
+        self.lock_owned(&mut tx, character, epoch).await?;
+        let gold = sqlx::query_scalar("SELECT gold FROM characters WHERE id = $1")
+            .bind(character)
+            .fetch_one(&mut *tx)
+            .await?;
+        let items = select_items(&mut tx, character).await?;
+        let written = was_written(&mut tx, op).await?;
+        tx.commit().await?;
+        Ok(Truth {
+            possessions: Possessions { items, gold },
+            written,
+        })
+    }
+
+    async fn is_owner(&self, character: Uuid, epoch: i64) -> Result<bool, StoreError> {
+        let mut tx = self.pool.begin().await?;
+        let owned = match self.lock_owned(&mut tx, character, epoch).await {
+            Ok(()) => true,
+            Err(StoreError::NotOwner) => false,
+            Err(e) => return Err(e),
+        };
+        tx.commit().await?;
+        Ok(owned)
+    }
+
+    /// Makes a transaction hold the ownership of a character: until it ends,
+    /// world cannot change the owner and no other transaction can write to
+    /// the character. Every write starts with this.
     async fn lock_owned(
         &self,
         tx: &mut Transaction<'static, Postgres>,
@@ -334,7 +521,7 @@ impl PgStore {
         epoch: i64,
     ) -> Result<(), StoreError> {
         let owned: Option<i32> = sqlx::query_scalar(
-            "SELECT 1 FROM characters WHERE id = $1 AND owner_core = $2 AND owner_epoch = $3 FOR SHARE",
+            "SELECT 1 FROM characters WHERE id = $1 AND owner_core = $2 AND owner_epoch = $3 FOR NO KEY UPDATE",
         )
         .bind(character)
         .bind(&self.core_id)
@@ -357,21 +544,41 @@ impl Store for PgStore {
         Box::pin(self.load_character(character, epoch))
     }
 
-    fn save(&self, save: CharacterSave) -> BoxFuture<'_, Result<(), StoreError>> {
+    fn save(&self, save: CharacterSave) -> BoxFuture<'_, Result<i64, StoreError>> {
         Box::pin(self.save_character(save))
     }
 
-    fn write_items(&self, write: ItemWrite) -> BoxFuture<'_, Result<(), StoreError>> {
-        Box::pin(self.write_item_changes(write))
+    fn write(&self, write: Write) -> BoxFuture<'_, Result<(), StoreError>> {
+        Box::pin(self.write_changes(write))
     }
 
-    fn load_items(
+    fn truth(
         &self,
         character: Uuid,
         epoch: i64,
-    ) -> BoxFuture<'_, Result<Vec<Item>, StoreError>> {
-        Box::pin(self.load_committed_items(character, epoch))
+        op: Uuid,
+    ) -> BoxFuture<'_, Result<Truth, StoreError>> {
+        Box::pin(self.read_truth(character, epoch, op))
     }
+
+    fn owns(&self, character: Uuid, epoch: i64) -> BoxFuture<'_, Result<bool, StoreError>> {
+        Box::pin(self.is_owner(character, epoch))
+    }
+}
+
+/// Whether an operation has left audit rows.
+async fn was_written(
+    tx: &mut Transaction<'static, Postgres>,
+    op: Uuid,
+) -> Result<bool, StoreError> {
+    let written = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM item_audit WHERE op_id = $1)
+             OR EXISTS (SELECT 1 FROM gold_audit WHERE op_id = $1)",
+    )
+    .bind(op)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(written)
 }
 
 async fn select_items(
@@ -379,7 +586,7 @@ async fn select_items(
     character: Uuid,
 ) -> Result<Vec<Item>, StoreError> {
     let rows = sqlx::query(
-        "SELECT id, template_key, location, slot FROM items WHERE owner_character_id = $1",
+        "SELECT id, template_key, location, slot, quantity FROM items WHERE owner_character_id = $1",
     )
     .bind(character)
     .fetch_all(&mut **tx)
@@ -400,6 +607,8 @@ async fn select_items(
                 id: row.try_get("id")?,
                 template: row.try_get("template_key")?,
                 place,
+                // Out of range is refused by the rules when it is restored.
+                quantity: u16::try_from(row.try_get::<i32, _>("quantity")?).unwrap_or(0),
             })
         })
         .collect()
@@ -422,5 +631,10 @@ fn reason_text(reason: Reason) -> &'static str {
         Reason::Unequip => "unequip",
         Reason::Rearrange => "rearrange",
         Reason::Destroy => "destroy",
+        Reason::Use => "use",
+        Reason::Merge => "merge",
+        Reason::ShopBuy => "shop_buy",
+        Reason::ShopSell => "shop_sell",
+        Reason::Trade => "trade",
     }
 }

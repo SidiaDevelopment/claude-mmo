@@ -1,5 +1,5 @@
-//! `bots check service-restart`: login, world and gateway go down one at a
-//! time while bots play. Players are affected exactly as
+//! `bots check service-restart`: login, social, chat, world and gateway go
+//! down one at a time while bots play. Players are affected exactly as
 //! docs/architecture.md, section 1 "Failure behaviour" says.
 
 use std::time::Duration;
@@ -10,11 +10,13 @@ use netclient::{CloseReason, LoginError};
 use protocol::{KickReason, WorldError};
 use tokio::time::Instant;
 
+use super::edge_kill::{unavailable, works_again};
+use super::social::{introduce, join_party};
 use crate::audit;
 use crate::backend::Backend;
 use crate::bot::{Account, Bot, Interruption};
 use crate::crew::Crew;
-use crate::docker::{CORE, GATEWAY, LOGIN, POSTGRES, WORLD};
+use crate::docker::{all_but, CHAT, GATEWAY, LOGIN, SOCIAL, WORLD};
 use crate::fighter::Style;
 
 const PLAYERS: usize = 6;
@@ -41,6 +43,7 @@ async fn scenario(backend: &'static Backend, crew: &mut Crew) -> Result<String> 
     login_down(backend, crew)
         .await
         .context("while login was down")?;
+    edges_down(backend, crew).await?;
     let world = world_down(backend, crew)
         .await
         .context("while world was down")?;
@@ -51,7 +54,7 @@ async fn scenario(backend: &'static Backend, crew: &mut Crew) -> Result<String> 
         .await
         .context("after a crash of the gateway")?;
     Ok(format!(
-        "{PLAYERS} bots; login and world outages unnoticed; back after world {} ms, gateway stop {:.1} s, gateway crash {:.1} s",
+        "{PLAYERS} bots; login, social, chat and world outages unnoticed; back after world {} ms, gateway stop {:.1} s, gateway crash {:.1} s",
         world.as_millis(),
         stopped.as_secs_f32(),
         killed.as_secs_f32()
@@ -109,7 +112,7 @@ impl Watch {
 async fn login_down(backend: &'static Backend, crew: &mut Crew) -> Result<()> {
     let docker = &backend.docker;
     let account = Account::register(backend).await?;
-    let others = docker.runs(&[POSTGRES, WORLD, CORE, GATEWAY]).await?;
+    let others = docker.runs(&all_but(&[LOGIN])).await?;
     let watch = Watch::start(crew).await?;
     docker.stop(LOGIN).await?;
     match account.ticket(backend).await {
@@ -132,6 +135,43 @@ async fn login_down(backend: &'static Backend, crew: &mut Crew) -> Result<()> {
     docker.ensure_undisturbed(&others).await
 }
 
+/// Social and chat stop and start in an orderly way; `edge-kill` is about
+/// their crashes.
+async fn edges_down(backend: &'static Backend, crew: &mut Crew) -> Result<()> {
+    let docker = &backend.docker;
+    let mut speaker = Bot::newcomer(backend).await?;
+    let mut listener = Bot::newcomer(backend).await?;
+    introduce(&mut speaker).await?;
+    introduce(&mut listener).await?;
+    join_party(&mut speaker, &mut listener).await?;
+    for service in [SOCIAL, CHAT] {
+        let others = docker.runs(&all_but(&[service])).await?;
+        let watch = Watch::start(crew).await?;
+        docker.stop(service).await?;
+        unavailable(&mut speaker, service).await?;
+        tokio::time::sleep(OUTAGE).await;
+        let unnoticed = watch
+            .ensure_unnoticed(crew)
+            .await
+            .with_context(|| format!("while {service} was down"))?;
+        docker.start(service).await?;
+        let start = Instant::now();
+        works_again(&mut speaker, &mut listener)
+            .await
+            .with_context(|| format!("after a restart of {service}"))?;
+        println!(
+            "{service} stopped: players are told Unavailable; {unnoticed}; back {} ms after its start",
+            start.elapsed().as_millis()
+        );
+        watch.ensure_unnoticed(crew).await?;
+        docker.wait_healthy(&[service]).await?;
+        docker.ensure_undisturbed(&others).await?;
+    }
+    speaker.disconnect().await;
+    listener.disconnect().await;
+    Ok(())
+}
+
 /// Returns how long after its restart world was usable again.
 async fn world_down(backend: &'static Backend, crew: &mut Crew) -> Result<Duration> {
     let docker = &backend.docker;
@@ -139,7 +179,7 @@ async fn world_down(backend: &'static Backend, crew: &mut Crew) -> Result<Durati
     let mut waiting = Bot::join(backend).await?;
     waiting.create_character().await?;
     let mut veteran = Bot::newcomer(backend).await?;
-    let others = docker.runs(&[POSTGRES, LOGIN, CORE, GATEWAY]).await?;
+    let others = docker.runs(&all_but(&[WORLD])).await?;
     let watch = Watch::start(crew).await?;
 
     docker.kill(WORLD).await?;
@@ -210,7 +250,7 @@ fn ensure_unavailable<T>(what: &str, result: Result<T>) -> Result<()> {
 /// Returns how long after the restart of the gateway everybody was back.
 async fn gateway_down(backend: &'static Backend, crew: &mut Crew, crash: bool) -> Result<Duration> {
     let docker = &backend.docker;
-    let others = docker.runs(&[POSTGRES, LOGIN, WORLD, CORE]).await?;
+    let others = docker.runs(&all_but(&[GATEWAY])).await?;
     let watch = Watch::start(crew).await?;
     let interrupted = watch.incidents + 1;
     if crash {
@@ -258,6 +298,16 @@ async fn gateway_down(backend: &'static Backend, crew: &mut Crew, crash: bool) -
             "{}: unexpected end of the session: {}",
             member.name,
             incident.why
+        );
+        // Fighting bots spend nothing, and only the gateway was gone.
+        ensure!(
+            back.gold >= incident.gold && back.xp >= incident.xp,
+            "{} had {} gold and level and experience {:?}, and came back with {} and {:?}",
+            member.name,
+            incident.gold,
+            incident.xp,
+            back.gold,
+            back.xp
         );
         farthest = farthest.max(distance(incident.position, back.position));
         // The gateway's crash may swallow answers, but nothing the player

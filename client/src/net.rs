@@ -1,11 +1,16 @@
 //! From user name and password to an open game session, polled once per frame.
 //! Never blocks.
 
+use std::sync::Arc;
+use std::time::Duration;
+
+use gamedata::GameData;
 use netclient::{
     ConnectError, Event, LoginError, NetClient, Pending, SendError, Session, Ticket, TrustedCa,
 };
-use protocol::{ClientMsg, MoveInput};
+use protocol::{ClientMsg, MoveInput, SocialRequest};
 
+use crate::showcase::FakeServer;
 use crate::text;
 
 #[derive(Debug, Clone)]
@@ -36,6 +41,9 @@ enum Stage {
     LoggingIn(Credentials, Pending<Ticket, LoginError>),
     Connecting(Pending<Session, ConnectError>),
     Online(Session),
+    OpeningShowcase,
+    /// No network at all: a pretend server inside the program.
+    Showcase(Box<FakeServer>),
 }
 
 pub enum NetEvent {
@@ -48,20 +56,34 @@ pub enum NetEvent {
 pub struct Network {
     // Before `client`: a session must be dropped before the runtime it uses.
     stage: Stage,
-    client: NetClient,
-    servers: Servers,
+    /// `None` in the showcase.
+    real: Option<(NetClient, Servers)>,
+    /// Set for `--showcase`: logging in starts a pretend server instead.
+    showcase: Option<Arc<GameData>>,
 }
 
 impl Network {
     pub fn new(ca: TrustedCa, servers: Servers) -> std::io::Result<Self> {
         Ok(Self {
             stage: Stage::Offline,
-            client: NetClient::new(ca)?,
-            servers,
+            real: Some((NetClient::new(ca)?, servers)),
+            showcase: None,
         })
     }
 
+    pub fn showcase(data: Arc<GameData>) -> Self {
+        Self {
+            stage: Stage::Offline,
+            real: None,
+            showcase: Some(data),
+        }
+    }
+
     pub fn start(&mut self, username: &str, password: &str, mode: Mode) {
+        if self.showcase.is_some() {
+            self.stage = Stage::OpeningShowcase;
+            return;
+        }
         let credentials = Credentials {
             username: username.to_owned(),
             password: password.to_owned(),
@@ -74,14 +96,18 @@ impl Network {
     }
 
     fn register(&self, c: Credentials) -> Stage {
-        let url = &self.servers.login_url;
-        let pending = self.client.register(url, &c.username, &c.password);
+        let Some((client, servers)) = &self.real else {
+            return Stage::Offline;
+        };
+        let pending = client.register(&servers.login_url, &c.username, &c.password);
         Stage::Registering(c, pending)
     }
 
     fn log_in(&self, c: Credentials) -> Stage {
-        let url = &self.servers.login_url;
-        let pending = self.client.login(url, &c.username, &c.password);
+        let Some((client, servers)) = &self.real else {
+            return Stage::Offline;
+        };
+        let pending = client.login(&servers.login_url, &c.username, &c.password);
         Stage::LoggingIn(c, pending)
     }
 
@@ -96,26 +122,69 @@ impl Network {
             Stage::Registering(..) => Some("Creating the account..."),
             Stage::LoggingIn(..) => Some("Logging in..."),
             Stage::Connecting(_) => Some("Connecting to the game server..."),
-            Stage::Offline | Stage::Online(_) => None,
+            Stage::Offline | Stage::OpeningShowcase | Stage::Online(..) | Stage::Showcase(_) => {
+                None
+            }
         }
     }
 
-    pub fn session(&self) -> Option<&Session> {
+    /// Round trip to the server.
+    pub fn ping(&self) -> Option<Duration> {
         match &self.stage {
-            Stage::Online(session) => Some(session),
+            Stage::Online(session) => Some(session.rtt()),
             _ => None,
         }
     }
 
-    pub fn send(&self, msg: &ClientMsg) -> Result<(), SendError> {
-        self.session().ok_or(SendError::Closed)?.send(msg)
+    pub fn send(&mut self, msg: &ClientMsg) -> Result<(), SendError> {
+        match &mut self.stage {
+            Stage::Online(session) => session.send(msg),
+            Stage::Showcase(server) => {
+                server.send(msg);
+                Ok(())
+            }
+            _ => Err(SendError::Closed),
+        }
+    }
+
+    pub fn send_social(&mut self, request: &SocialRequest) -> Result<(), SendError> {
+        match &mut self.stage {
+            Stage::Online(session) => session.send_social(request),
+            Stage::Showcase(server) => {
+                server.send_social(request);
+                Ok(())
+            }
+            _ => Err(SendError::Closed),
+        }
     }
 
     /// Movement is allowed to get lost, so errors are only logged; a broken
     /// connection is reported by [`poll`](Self::poll).
-    pub fn send_moves(&self, inputs: &[MoveInput]) {
-        if let Some(Err(error)) = self.session().map(|s| s.send_moves(inputs)) {
-            tracing::debug!(%error, "movement not sent");
+    pub fn send_moves(&mut self, inputs: &[MoveInput]) {
+        match &mut self.stage {
+            Stage::Online(session) => {
+                if let Err(error) = session.send_moves(inputs) {
+                    tracing::debug!(%error, "movement not sent");
+                }
+            }
+            Stage::Showcase(server) => server.send_moves(inputs),
+            _ => {}
+        }
+    }
+
+    /// Call at the server's tick rate; only the pretend server needs it.
+    pub fn tick(&mut self) {
+        if let Stage::Showcase(server) = &mut self.stage {
+            server.step();
+        }
+    }
+
+    /// Directs the pretend server. False if there is none or it does not know
+    /// the cue.
+    pub fn cue(&mut self, name: &str) -> bool {
+        match &mut self.stage {
+            Stage::Showcase(server) => server.cue(name),
+            _ => false,
         }
     }
 
@@ -149,6 +218,23 @@ impl Network {
                 }
                 Some(NetEvent::Session(event))
             }
+            Stage::OpeningShowcase => {
+                let data = self.showcase.clone()?;
+                match FakeServer::new(data) {
+                    Ok(server) => {
+                        self.stage = Stage::Showcase(Box::new(server));
+                        Some(NetEvent::Connected)
+                    }
+                    Err(error) => self.fail(error),
+                }
+            }
+            Stage::Showcase(server) => match server.poll() {
+                Some(event) => Some(NetEvent::Session(event)),
+                None => server
+                    .poll_social()
+                    .map(Event::Social)
+                    .map(NetEvent::Session),
+            },
         }
     }
 
@@ -180,12 +266,9 @@ impl Network {
         };
         match result {
             Ok(ticket) => {
-                let address = self
-                    .servers
-                    .gateway
-                    .as_ref()
-                    .unwrap_or(&ticket.gateway_addr);
-                self.stage = Stage::Connecting(self.client.connect(address, &ticket.ticket));
+                let (client, servers) = self.real.as_ref()?;
+                let address = servers.gateway.as_ref().unwrap_or(&ticket.gateway_addr);
+                self.stage = Stage::Connecting(client.connect(address, &ticket.ticket));
                 None
             }
             Err(LoginError::InvalidCredentials) if credentials.mode == Mode::LogInOrRegister => {

@@ -115,8 +115,9 @@ async fn unframed_garbage_and_extra_streams(pool: PgPool) {
     for stranger in &attackers {
         stranger.expect_closed().await;
     }
-    // Only one stream is allowed: opening more never succeeds.
+    // The gameplay stream and one other: opening more never succeeds.
     let (greedy, _) = env.player("Greedy").await;
+    let _second = greedy.conn.open_bi().await.unwrap();
     let more = tokio::time::timeout(Duration::from_millis(300), greedy.conn.open_bi()).await;
     assert!(more.is_err());
     let uni = tokio::time::timeout(Duration::from_millis(300), greedy.conn.open_uni()).await;
@@ -164,8 +165,8 @@ async fn malformed_datagrams_are_dropped(pool: PgPool) {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     mallory.check_playing(1).await;
-    let expected = mallory.send_move(5);
-    mallory.recv_move().await;
+    mallory.echo_move(5).await;
+    let expected = move_input(5);
     // Values the core has to deal with pass through unchanged.
     let odd = MoveInputs {
         inputs: vec![MoveInput {
@@ -174,12 +175,15 @@ async fn malformed_datagrams_are_dropped(pool: PgPool) {
             yaw: 1.0,
         }],
     };
-    mallory
-        .conn
-        .send_datagram(encode(&ClientDatagram::Move(odd.clone())).unwrap().into())
-        .unwrap();
-    mallory.recv_move().await;
-    let moves: Vec<_> = core
+    wait_until("the odd input arrives", async || {
+        let datagram = encode(&ClientDatagram::Move(odd.clone())).unwrap();
+        mallory.conn.send_datagram(datagram.into()).unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let arrived = crate::fake_core::Event::Move(odd.clone());
+        core.events().contains(&arrived)
+    })
+    .await;
+    let mut moves: Vec<_> = core
         .events()
         .into_iter()
         .filter_map(|e| {
@@ -190,6 +194,8 @@ async fn malformed_datagrams_are_dropped(pool: PgPool) {
             }
         })
         .collect();
+    // Each may have been sent more than once.
+    moves.dedup();
     assert_eq!(
         moves,
         [expected, odd],
@@ -258,9 +264,8 @@ async fn normal_rates_are_not_limited(pool: PgPool) {
     let (env, _core) = Env::with_core(pool).await;
     let (mut alice, _) = env.player_in_world("Alice").await;
     for i in 0..60 {
-        alice.send_move(i);
         alice.check_playing(i).await;
-        alice.recv_move().await;
+        alice.echo_move(i).await;
         tokio::time::sleep(Duration::from_millis(45)).await;
     }
 }
@@ -283,7 +288,10 @@ async fn client_that_does_not_read_is_disconnected(pool: PgPool) {
     let mut sent = 0;
     // Once the gateway gives up, it detaches the character.
     while lazy.conn.close_reason().is_none() && core.is_loaded(character) {
-        core.send_raw(character, payload.clone()).await;
+        let Some(line) = core.line(character) else {
+            break;
+        };
+        line.raw(payload.clone()).await;
         sent += 1;
         assert!(sent < 20_000, "never disconnected");
         if sent % 100 == 0 {

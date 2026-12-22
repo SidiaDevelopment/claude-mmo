@@ -1,0 +1,58 @@
+syntax = "proto3";
+package mmo.edge.v1;
+
+// Messages shared by the two services that talk to players through the
+// gateway on the social stream: chat (ChatLink) and social (SocialLink).
+// Each gateway keeps one long-lived stream to each of them and reconnects
+// with backoff. After (re)connecting it sends Hello and then Online for
+// every character it currently has in the world.
+//
+// Payload fields hold postcard-encoded types from the `protocol` crate and
+// must be treated as untrusted input by the receiving service.
+
+message GatewayToEdge {
+  oneof msg {
+    EdgeHello hello = 1;       // first message on the stream
+    Online online = 2;
+    Offline offline = 3;
+    ClientRequest request = 4;
+  }
+}
+
+message EdgeHello {
+  string gateway_id = 1;
+}
+
+// A character is in the world. Sent when it enters, again whenever its map
+// changes (same session_id, new map_key), and for every such session after a
+// reconnect. Sessions of this gateway that the service knew before a
+// reconnect and that are not announced again within 5 seconds are offline.
+message Online {
+  string session_id = 1;
+  string account_id = 2;
+  string character_id = 3;
+  string character_name = 4;
+  string map_key = 5;
+}
+
+// The character left the world or the client disconnected. Idempotent.
+message Offline {
+  string session_id = 1;
+}
+
+message ClientRequest {
+  string session_id = 1;
+  bytes payload = 2; // protocol::SocialRequest
+}
+
+message EdgeToGateway {
+  oneof msg {
+    ToClient to_client = 1;
+  }
+}
+
+// Deliver on the client's social stream. Unknown sessions are ignored.
+message ToClient {
+  string session_id = 1;
+  bytes payload = 2; // protocol::SocialEvent
+}

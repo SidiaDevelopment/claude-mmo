@@ -5,6 +5,7 @@
 //! * `client`: one task per connection, owns that player's state.
 //! * `core_link`: one task per core, owns the stream shared by all players
 //!   of this gateway on that core.
+//! * `edge_link`: two tasks that own the streams to chat and social.
 //! * `world_events`: one task that listens for kicks and reports sessions.
 
 mod backend;
@@ -12,10 +13,14 @@ mod backoff;
 mod client;
 mod config;
 mod core_link;
+mod edge_link;
 mod flood;
+mod frames;
+mod input_gate;
 mod outbox;
 mod quic;
 mod sessions;
+mod social_stream;
 mod split;
 mod world_events;
 
@@ -39,6 +44,7 @@ struct Shared {
     backend: backend::Backend,
     sessions: sessions::Sessions,
     links: core_link::CoreLinks,
+    edges: edge_link::EdgeLinks,
     /// Cancelled when the service is asked to stop.
     stop: CancellationToken,
     /// Client tasks and the calls that clean up after them.
@@ -64,7 +70,8 @@ impl Gateway {
         let shared = Arc::new(Shared {
             backend: backend::Backend::new(&config, secret.clone())?,
             sessions: sessions::Sessions::default(),
-            links: core_link::CoreLinks::new(config.gateway_id.clone(), secret),
+            links: core_link::CoreLinks::new(config.gateway_id.clone(), secret.clone()),
+            edges: edge_link::EdgeLinks::start(&config, secret)?,
             stop: CancellationToken::new(),
             tasks: TaskTracker::new(),
             config,
@@ -125,8 +132,9 @@ impl Gateway {
         {
             tracing::warn!("some clients could not be disconnected cleanly");
         }
-        // Only now, so that every Detach has been queued.
-        shared.links.shutdown(Duration::from_secs(2)).await;
+        // Only now, so that every Detach and Offline has been queued.
+        let limit = Duration::from_secs(2);
+        tokio::join!(shared.links.shutdown(limit), shared.edges.shutdown(limit));
         world_events.abort();
         endpoint.close(client::close_code::BYE, b"shutdown");
         let _ = tokio::time::timeout(Duration::from_millis(500), endpoint.wait_idle()).await;

@@ -1,0 +1,27 @@
+[package]
+name = "edge-link"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The service side of the gateway link, shared by `social` and `chat`.
+# (Workspace member because it is a path dependency inside the workspace.)
+
+[features]
+# A gateway for tests: announces characters and sends their requests.
+fake-gateway = ["dep:svc-common"]
+
+[dependencies]
+rpc.workspace = true
+protocol.workspace = true
+svc-common = { workspace = true, optional = true }
+tokio.workspace = true
+tonic.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+tokio-stream = "0.1"
+tokio-util = "0.7"
+

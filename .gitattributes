@@ -4,3 +4,4 @@
 *.bin binary
 *.glb binary
 *.dump binary
+*.wav binary

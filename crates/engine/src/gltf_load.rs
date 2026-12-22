@@ -1,87 +1,409 @@
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 
-use glam::Mat4;
-use gltf::accessor::DataType;
+use glam::{Mat4, Quat};
+use gltf::accessor::{DataType, Dimensions};
 use gltf::Semantic;
 
+use crate::animation::{
+    duplicate_name, Animated, AnimatedModelData, Channel, Clip, Interpolation, Rig, RigNode,
+    SkinJoint, SkinVertex, Track, Trs,
+};
 use crate::mesh_data::{MeshData, Vertex};
 use crate::ModelError;
 
 /// Deeper node trees than this are refused (a cyclic file would never end).
 const MAX_NODE_DEPTH: u32 = 64;
 
+type Buffers = [gltf::buffer::Data];
+
 /// Reads a glTF 2.0 file (`.gltf` or `.glb`) into one static mesh.
 ///
 /// Every node of the default scene is merged with its transform applied, and
 /// material base colours are multiplied into the vertex colours, so a model is
-/// one mesh and one draw. Textures, skins and animations are ignored; ignored
-/// textures are logged as a warning.
+/// one mesh and one draw. A material with an emissive colour glows: it shows
+/// that colour regardless of light and shadow. Animations are ignored: a
+/// skinned model appears in the pose it was bound in. Textures are ignored
+/// with a warning.
 ///
 /// Needs no window or graphics device, so it can run on any thread.
 /// [`Context::load_model`](crate::Context::load_model) does this and uploads
 /// the result.
 pub fn load_gltf(path: impl AsRef<Path>) -> Result<MeshData, ModelError> {
     let path = path.as_ref();
-    let gltf_error = |source| ModelError::Gltf {
-        path: path.to_owned(),
-        source,
-    };
-    let unsupported = |reason: String| ModelError::Unsupported {
-        path: path.to_owned(),
-        reason,
-    };
-
-    let bytes = std::fs::read(path).map_err(|e| gltf_error(gltf::Error::Io(e)))?;
-    // The parser indexes out of bounds on some files that refer to accessors
-    // that do not exist. A broken model must not take the game down.
-    let parsed = std::panic::catch_unwind(|| gltf::Gltf::from_slice(&bytes))
-        .map_err(|_| unsupported("the file refers to data it does not contain".into()))?;
-    let gltf::Gltf { document, blob } = parsed.map_err(gltf_error)?;
-    let buffers = gltf::import_buffers(&document, path.parent(), blob).map_err(gltf_error)?;
-
-    let scene = document
-        .default_scene()
-        .or_else(|| document.scenes().next())
-        .ok_or_else(|| unsupported("the file contains no scene".into()))?;
+    let file = File::open(path)?;
     let mut mesh = MeshData::default();
-    for node in scene.nodes() {
-        add_node(&mut mesh, &node, Mat4::IDENTITY, &buffers, 0).map_err(unsupported)?;
-    }
-    if document.textures().len() > 0 {
-        tracing::warn!(path = %path.display(), "textures are not supported and were ignored");
-    }
-    mesh.validate().map_err(|e| unsupported(e.to_string()))?;
+    file.visit(|node, transform| {
+        // By the specification, a skinned mesh ignores its node's transform.
+        let transform = match node.skin() {
+            Some(_) => Mat4::IDENTITY,
+            None => transform,
+        };
+        for primitive in node.mesh().iter().flat_map(|m| m.primitives()) {
+            let part = read_primitive(&primitive, &file.buffers)?.mesh;
+            mesh.append(&part.transformed(transform));
+        }
+        Ok(())
+    })
+    .and_then(|()| mesh.validate().map_err(|e| e.to_string()))
+    .map_err(|reason| unsupported(path, reason))?;
     Ok(mesh)
 }
 
-fn add_node(
-    out: &mut MeshData,
-    node: &gltf::Node<'_>,
-    parent: Mat4,
-    buffers: &[gltf::buffer::Data],
-    depth: u32,
-) -> Result<(), String> {
-    if depth > MAX_NODE_DEPTH {
-        return Err("the node tree is too deep or cyclic".into());
-    }
-    let transform = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
-    if let Some(mesh) = node.mesh() {
-        for primitive in mesh.primitives() {
-            let part = read_primitive(&primitive, buffers)?;
-            out.append(&part.transformed(transform));
-        }
-    }
-    for child in node.children() {
-        add_node(out, &child, transform, buffers, depth + 1)?;
-    }
-    Ok(())
+/// Reads a glTF 2.0 file together with its skeleton and animation clips.
+///
+/// All three interpolation modes, several skins, and meshes attached to a
+/// joint without a skin are supported. Morph targets are ignored, as is
+/// everything [`load_gltf`] ignores. A file without animations loads as a
+/// model without clips.
+///
+/// Needs no window or graphics device.
+/// [`Context::load_animated_model`](crate::Context::load_animated_model) does
+/// this and uploads the result.
+pub fn load_animated_gltf(path: impl AsRef<Path>) -> Result<AnimatedModelData, ModelError> {
+    let path = path.as_ref();
+    let file = File::open(path)?;
+    read_animated(&file).map_err(|reason| unsupported(path, reason))
 }
 
-fn read_primitive(
+fn unsupported(path: &Path, reason: String) -> ModelError {
+    ModelError::Unsupported {
+        path: path.to_owned(),
+        reason,
+    }
+}
+
+struct File {
+    document: gltf::Document,
+    buffers: Vec<gltf::buffer::Data>,
+}
+
+impl File {
+    fn open(path: &Path) -> Result<Self, ModelError> {
+        let gltf_error = |source| ModelError::Gltf {
+            path: path.to_owned(),
+            source,
+        };
+        let bytes = std::fs::read(path).map_err(|e| gltf_error(gltf::Error::Io(e)))?;
+        // The parser indexes out of bounds on some files that refer to accessors
+        // that do not exist. A broken model must not take the game down.
+        let parsed = std::panic::catch_unwind(|| gltf::Gltf::from_slice(&bytes))
+            .map_err(|_| unsupported(path, "the file refers to data it does not contain".into()))?;
+        let gltf::Gltf { document, blob } = parsed.map_err(gltf_error)?;
+        let buffers = gltf::import_buffers(&document, path.parent(), blob).map_err(gltf_error)?;
+        if document.textures().len() > 0 {
+            tracing::warn!(path = %path.display(), "textures are not supported and were ignored");
+        }
+        Ok(Self { document, buffers })
+    }
+
+    /// Calls `visit` for every node of the scene, parents first, with the
+    /// node's transform in the scene.
+    fn visit<'a>(
+        &'a self,
+        mut visit: impl FnMut(&gltf::Node<'a>, Mat4) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let scene = self
+            .document
+            .default_scene()
+            .or_else(|| self.document.scenes().next())
+            .ok_or("the file contains no scene")?;
+        let mut pending: Vec<_> = scene.nodes().map(|n| (n, Mat4::IDENTITY, 0)).collect();
+        while let Some((node, parent, depth)) = pending.pop() {
+            if depth > MAX_NODE_DEPTH {
+                return Err("the node tree is too deep or cyclic".into());
+            }
+            let transform = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
+            visit(&node, transform)?;
+            pending.extend(node.children().map(|c| (c, transform, depth + 1)));
+        }
+        Ok(())
+    }
+}
+
+fn read_animated(file: &File) -> Result<AnimatedModelData, String> {
+    let buffers = &file.buffers;
+    // Position in `nodes` by the node's index in the file, and its parent's.
+    let mut nodes: Vec<RigNode> = Vec::new();
+    let mut index: HashMap<usize, usize> = HashMap::new();
+    let mut parents: HashMap<usize, usize> = HashMap::new();
+    let mut with_mesh = Vec::new();
+    file.visit(|node, _| {
+        let (t, r, s) = node.transform().decomposed();
+        let new = nodes.len();
+        if index.insert(node.index(), new).is_some() {
+            return Err("a node has two parents or the node tree is cyclic".into());
+        }
+        nodes.push(RigNode {
+            name: node.name().unwrap_or_default().to_owned(),
+            parent: parents.get(&node.index()).copied(),
+            rest: Trs {
+                translation: t.into(),
+                rotation: Quat::from_array(r).normalize(),
+                scale: s.into(),
+            },
+        });
+        parents.extend(node.children().map(|c| (c.index(), new)));
+        if node.mesh().is_some() {
+            with_mesh.push(node.clone());
+        }
+        Ok(())
+    })?;
+
+    let mut palette = Vec::new();
+    let mut skins: HashMap<usize, (u16, usize)> = HashMap::new();
+    let mut mesh = MeshData::default();
+    let mut skin_vertices = Vec::new();
+    for node in with_mesh {
+        let skin = match node.skin() {
+            Some(skin) => Some(match skins.get(&skin.index()) {
+                Some(known) => *known,
+                None => {
+                    let joints = read_skin(&skin, &index, buffers)?;
+                    let entry = (palette_index(palette.len())?, joints.len());
+                    palette.extend(joints);
+                    skins.insert(skin.index(), entry);
+                    entry
+                }
+            }),
+            None => None,
+        };
+        // Without a skin the whole mesh moves with its node.
+        let own = palette_index(palette.len())?;
+        if skin.is_none() {
+            palette.push(SkinJoint {
+                node: index[&node.index()],
+                inverse_bind: Mat4::IDENTITY,
+            });
+        }
+        for primitive in node.mesh().iter().flat_map(|m| m.primitives()) {
+            let part = read_primitive(&primitive, buffers)?;
+            match skin {
+                Some((first, count)) => {
+                    let influences = read_influences(&primitive, buffers, first, count)?;
+                    for source in &part.sources {
+                        let influence = influences.get(*source as usize);
+                        skin_vertices.push(*influence.ok_or("fewer joint weights than positions")?);
+                    }
+                }
+                None => skin_vertices.extend(part.sources.iter().map(|_| SkinVertex::rigid(own))),
+            }
+            mesh.append(&part.mesh);
+        }
+    }
+    mesh.validate().map_err(|e| e.to_string())?;
+    palette_index(palette.len())?;
+
+    let clips = file
+        .document
+        .animations()
+        .map(|animation| read_clip(&animation, &index, buffers))
+        .collect::<Result<Vec<_>, _>>()?;
+    let rig = Rig {
+        nodes,
+        skin: palette,
+        clips,
+    };
+    let duplicate = duplicate_name(rig.clip_names()).or_else(|| duplicate_name(rig.joint_names()));
+    if let Some(name) = duplicate {
+        return Err(format!("the name {name:?} is used twice"));
+    }
+    Ok(AnimatedModelData {
+        mesh,
+        skin: skin_vertices,
+        rig: Arc::new(rig),
+    })
+}
+
+fn palette_index(index: usize) -> Result<u16, String> {
+    u16::try_from(index).map_err(|_| "too many joints".into())
+}
+
+fn read_skin(
+    skin: &gltf::Skin<'_>,
+    index: &HashMap<usize, usize>,
+    buffers: &Buffers,
+) -> Result<Vec<SkinJoint>, String> {
+    let mut joints = Vec::new();
+    for joint in skin.joints() {
+        let node = index.get(&joint.index()).copied();
+        joints.push(SkinJoint {
+            node: node.ok_or("a joint is not part of the scene")?,
+            inverse_bind: Mat4::IDENTITY,
+        });
+    }
+    if let Some(accessor) = skin.inverse_bind_matrices() {
+        check(&accessor, &[DataType::F32], &[Dimensions::Mat4], buffers)?;
+        let reader = skin.reader(|b| buffers.get(b.index()).map(|d| &d[..]));
+        let matrices = reader.read_inverse_bind_matrices().into_iter().flatten();
+        let matrices: Vec<_> = matrices.collect();
+        if matrices.len() < joints.len() {
+            return Err("fewer inverse bind matrices than joints".into());
+        }
+        for (joint, matrix) in joints.iter_mut().zip(matrices) {
+            joint.inverse_bind = Mat4::from_cols_array_2d(&matrix);
+            if !joint.inverse_bind.is_finite() {
+                return Err("an inverse bind matrix is not finite".into());
+            }
+        }
+    }
+    Ok(joints)
+}
+
+/// The skin's joint numbers are moved to where its matrices are in the palette.
+fn read_influences(
     primitive: &gltf::Primitive<'_>,
-    buffers: &[gltf::buffer::Data],
-) -> Result<MeshData, String> {
-    use gltf::accessor::Dimensions::{Scalar, Vec3, Vec4};
+    buffers: &Buffers,
+    first: u16,
+    count: usize,
+) -> Result<Vec<SkinVertex>, String> {
+    use DataType::{F32, U16, U8};
+    let accessor = |semantic| {
+        primitive
+            .get(&semantic)
+            .ok_or("a skinned mesh has no joints or weights")
+    };
+    let four = [Dimensions::Vec4];
+    check(&accessor(Semantic::Joints(0))?, &[U8, U16], &four, buffers)?;
+    check(
+        &accessor(Semantic::Weights(0))?,
+        &[F32, U8, U16],
+        &four,
+        buffers,
+    )?;
+    let reader = primitive.reader(|b| buffers.get(b.index()).map(|d| &d[..]));
+    let joints = reader.read_joints(0).ok_or("unreadable joints")?.into_u16();
+    let weights = reader
+        .read_weights(0)
+        .ok_or("unreadable weights")?
+        .into_f32();
+    joints
+        .zip(weights)
+        .map(|(joints, weights)| {
+            let sum: f32 = weights.iter().sum();
+            if !(sum.is_finite() && sum > 0.0) || weights.iter().any(|w| *w < 0.0) {
+                return Err("a vertex has invalid joint weights".to_owned());
+            }
+            let mut out = SkinVertex::rigid(first);
+            for i in 0..4 {
+                out.weights[i] = weights[i] / sum;
+                if weights[i] > 0.0 {
+                    if usize::from(joints[i]) >= count {
+                        return Err("a vertex refers to a joint that does not exist".to_owned());
+                    }
+                    out.joints[i] = palette_index(usize::from(first) + usize::from(joints[i]))?;
+                }
+            }
+            Ok(out)
+        })
+        .collect()
+}
+
+fn read_clip(
+    animation: &gltf::Animation<'_>,
+    index: &HashMap<usize, usize>,
+    buffers: &Buffers,
+) -> Result<Clip, String> {
+    use gltf::animation::util::ReadOutputs;
+    use gltf::animation::Property;
+
+    let mut channels = Vec::new();
+    let mut duration = 0.0f32;
+    for channel in animation.channels() {
+        let sampler = channel.sampler();
+        let Some(node) = index.get(&channel.target().node().index()).copied() else {
+            continue; // Not in the scene.
+        };
+        let (types, dimensions): (&[DataType], _) = match channel.target().property() {
+            Property::Translation | Property::Scale => (&[DataType::F32], Dimensions::Vec3),
+            Property::Rotation => (
+                &[
+                    DataType::F32,
+                    DataType::I8,
+                    DataType::U8,
+                    DataType::I16,
+                    DataType::U16,
+                ],
+                Dimensions::Vec4,
+            ),
+            Property::MorphTargetWeights => continue,
+        };
+        check(
+            &sampler.input(),
+            &[DataType::F32],
+            &[Dimensions::Scalar],
+            buffers,
+        )?;
+        check(&sampler.output(), types, &[dimensions], buffers)?;
+        let reader = channel.reader(|b| buffers.get(b.index()).map(|d| &d[..]));
+        let times: Vec<f32> = reader.read_inputs().into_iter().flatten().collect();
+        if !times.iter().all(|t| t.is_finite() && *t >= 0.0)
+            || !times.windows(2).all(|w| w[0] < w[1])
+        {
+            return Err("animation times must increase".into());
+        }
+        duration = duration.max(times.last().copied().unwrap_or(0.0));
+        let interpolation = match sampler.interpolation() {
+            gltf::animation::Interpolation::Step => Interpolation::Step,
+            gltf::animation::Interpolation::Linear => Interpolation::Linear,
+            gltf::animation::Interpolation::CubicSpline => Interpolation::Cubic,
+        };
+        let vectors = |values: Vec<[f32; 3]>| {
+            let finite = values.iter().flatten().all(|v| v.is_finite());
+            let values = values.into_iter().map(glam::Vec3::from).collect();
+            make_track(&times, values, interpolation, finite)
+        };
+        let channel = match reader.read_outputs().ok_or("unreadable animation values")? {
+            ReadOutputs::Translations(v) => Channel::Translation(vectors(v.collect())?),
+            ReadOutputs::Scales(v) => Channel::Scale(vectors(v.collect())?),
+            ReadOutputs::Rotations(v) => {
+                let values: Vec<Quat> = v.into_f32().map(Quat::from_array).collect();
+                let finite = values.iter().all(|q| q.is_finite());
+                Channel::Rotation(make_track(&times, values, interpolation, finite)?)
+            }
+            ReadOutputs::MorphTargetWeights(_) => continue,
+        };
+        channels.push((node, channel));
+    }
+    Ok(Clip {
+        name: animation.name().unwrap_or_default().to_owned(),
+        duration,
+        channels,
+    })
+}
+
+fn make_track<T: Animated>(
+    times: &[f32],
+    values: Vec<T>,
+    interpolation: Interpolation,
+    finite: bool,
+) -> Result<Track<T>, String> {
+    let per_key = if interpolation == Interpolation::Cubic {
+        3
+    } else {
+        1
+    };
+    if times.is_empty() || values.len() != times.len() * per_key || !finite {
+        return Err("an animation has missing or invalid values".into());
+    }
+    Ok(Track {
+        times: times.to_vec(),
+        values,
+        interpolation,
+    })
+}
+
+struct Part {
+    mesh: MeshData,
+    /// For every vertex of `mesh`, the number of the vertex in the file it was
+    /// made from. They differ when vertices had to be split.
+    sources: Vec<u32>,
+}
+
+fn read_primitive(primitive: &gltf::Primitive<'_>, buffers: &Buffers) -> Result<Part, String> {
+    use DataType::{F32, U16, U32, U8};
+    use Dimensions::{Scalar, Vec3, Vec4};
 
     if primitive.mode() != gltf::mesh::Mode::Triangles {
         return Err(format!(
@@ -90,32 +412,14 @@ fn read_primitive(
         ));
     }
     for (semantic, accessor) in primitive.attributes() {
-        let float3 = accessor.data_type() == DataType::F32 && accessor.dimensions() == Vec3;
-        let ok = match semantic {
-            Semantic::Positions | Semantic::Normals => float3,
-            Semantic::Colors(0) => {
-                matches!(accessor.dimensions(), Vec3 | Vec4)
-                    && matches!(
-                        accessor.data_type(),
-                        DataType::F32 | DataType::U8 | DataType::U16
-                    )
-            }
-            _ => continue, // Not read.
-        };
-        if !ok {
-            return Err(format!("{semantic:?} has an invalid data type"));
+        match semantic {
+            Semantic::Positions | Semantic::Normals => check(&accessor, &[F32], &[Vec3], buffers)?,
+            Semantic::Colors(0) => check(&accessor, &[F32, U8, U16], &[Vec3, Vec4], buffers)?,
+            _ => {} // Checked where it is read, if at all.
         }
-        check_in_bounds(&accessor, buffers)?;
     }
     if let Some(accessor) = primitive.indices() {
-        let integer = matches!(
-            accessor.data_type(),
-            DataType::U8 | DataType::U16 | DataType::U32
-        );
-        if !integer || accessor.dimensions() != Scalar {
-            return Err("the indices have an invalid data type".into());
-        }
-        check_in_bounds(&accessor, buffers)?;
+        check(&accessor, &[U8, U16, U32], &[Scalar], buffers)?;
     }
 
     let reader = primitive.reader(|buffer| buffers.get(buffer.index()).map(|data| &data[..]));
@@ -127,59 +431,72 @@ fn read_primitive(
         Some(indices) => indices.into_u32().collect(),
         None => (0..positions.len() as u32).collect(),
     };
-    let base = primitive
-        .material()
-        .pbr_metallic_roughness()
-        .base_color_factor();
+    let material = primitive.material();
+    let base = material.pbr_metallic_roughness().base_color_factor();
+    let [er, eg, eb] = material.emissive_factor();
+    let glows = er.max(eg).max(eb) > 0.0;
     let colors: Option<Vec<[f32; 4]>> = reader
         .read_colors(0)
         .map(|colors| colors.into_rgba_f32().collect());
     let normals: Option<Vec<[f32; 3]>> = reader.read_normals().map(Iterator::collect);
 
-    let mut mesh = MeshData {
-        vertices: positions
-            .iter()
-            .enumerate()
-            .map(|(i, &position)| {
-                let color = colors.as_ref().and_then(|c| c.get(i)).unwrap_or(&[1.0; 4]);
-                Vertex {
-                    position,
-                    normal: normals
-                        .as_ref()
-                        .and_then(|n| n.get(i))
-                        .map_or([0.0, 1.0, 0.0], |&n| {
+    let mut part = Part {
+        sources: (0..positions.len() as u32).collect(),
+        mesh: MeshData {
+            vertices: positions
+                .iter()
+                .enumerate()
+                .map(|(i, &position)| {
+                    let color = colors.as_ref().and_then(|c| c.get(i)).unwrap_or(&[1.0; 4]);
+                    let normal = normals.as_ref().and_then(|n| n.get(i));
+                    Vertex {
+                        position,
+                        normal: normal.map_or([0.0, 1.0, 0.0], |&n| {
                             glam::Vec3::from(n).normalize_or(glam::Vec3::Y).to_array()
                         }),
-                    color: std::array::from_fn(|c| color[c] * base[c]),
-                }
-            })
-            .collect(),
-        indices,
+                        color: if glows {
+                            [er, eg, eb, 1.0]
+                        } else {
+                            std::array::from_fn(|c| color[c] * base[c])
+                        },
+                        glow: if glows { 1.0 } else { 0.0 },
+                    }
+                })
+                .collect(),
+            indices,
+        },
     };
-    mesh.validate().map_err(|e| e.to_string())?;
+    part.mesh.validate().map_err(|e| e.to_string())?;
     if normals.is_none() {
-        mesh = with_flat_normals(&mesh);
+        part = with_flat_normals(&part);
     }
-    if primitive.material().double_sided() {
-        let mut back = mesh.clone();
+    if material.double_sided() {
+        let mut back = part.mesh.clone();
         for v in &mut back.vertices {
             v.normal = v.normal.map(|c| -c);
         }
         for triangle in back.indices.as_chunks_mut::<3>().0 {
             triangle.swap(1, 2);
         }
-        mesh.append(&back);
+        part.mesh.append(&back);
+        part.sources.extend_from_within(..);
     }
-    Ok(mesh)
+    Ok(part)
 }
 
-/// The gltf crate panics or silently returns nothing for accessors that do not
-/// fit their data, so everything that is read gets checked first.
-fn check_in_bounds(
+/// The gltf crate panics or silently returns nothing for accessors of the
+/// wrong type or that do not fit their data, so everything that is read gets
+/// checked first.
+fn check(
     accessor: &gltf::Accessor<'_>,
-    buffers: &[gltf::buffer::Data],
+    types: &[DataType],
+    dimensions: &[Dimensions],
+    buffers: &Buffers,
 ) -> Result<(), String> {
     let index = accessor.index();
+    if !types.contains(&accessor.data_type()) || !dimensions.contains(&accessor.dimensions()) {
+        return Err(format!("accessor {index} has an invalid data type"));
+    }
     if accessor.sparse().is_some() {
         return Err(format!(
             "accessor {index} is sparse, which is not supported"
@@ -205,14 +522,19 @@ fn check_in_bounds(
 
 /// The glTF specification asks for flat shading when normals are missing.
 /// Expects a validated mesh.
-fn with_flat_normals(mesh: &MeshData) -> MeshData {
-    let mut flat = MeshData::default();
-    for triangle in mesh.indices.as_chunks::<3>().0 {
-        let corners = [0, 1, 2].map(|i| mesh.vertices[triangle[i] as usize]);
-        flat.push_triangle(corners.map(|v| glam::Vec3::from(v.position)));
-        for (new, old) in flat.vertices.iter_mut().rev().zip(corners.iter().rev()) {
+fn with_flat_normals(part: &Part) -> Part {
+    let old = &part.mesh;
+    let mut mesh = MeshData::default();
+    for triangle in old.indices.as_chunks::<3>().0 {
+        let corners = triangle.map(|i| old.vertices[i as usize]);
+        mesh.push_triangle(corners.map(|v| glam::Vec3::from(v.position)));
+        for (new, old) in mesh.vertices.iter_mut().rev().zip(corners.iter().rev()) {
             new.color = old.color;
+            new.glow = old.glow;
         }
     }
-    flat
+    Part {
+        mesh,
+        sources: old.indices.clone(),
+    }
 }

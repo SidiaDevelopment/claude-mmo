@@ -600,3 +600,245 @@ fn a_server_that_vanishes_is_noticed() {
         assert_eq!(event, Some(Event::Closed(CloseReason::TimedOut)));
     });
 }
+
+// --------------------------------------------------------------- social ---
+
+fn whisper(text: &str) -> SocialRequest {
+    SocialRequest::Chat {
+        channel: ChatChannel::Whisper { to: "Bob".into() },
+        text: text.into(),
+    }
+}
+
+fn said(text: String) -> SocialEvent {
+    SocialEvent::Chat {
+        scope: ChatScope::Global,
+        from: "Bob".into(),
+        text,
+    }
+}
+
+#[tokio::test]
+async fn the_first_social_request_opens_the_stream() {
+    let (_gateway, mut session) = session_with(|mut peer| async move {
+        let early = timeout(Duration::from_millis(300), peer.accept_social()).await;
+        assert!(early.is_err(), "a stream was opened without a request");
+        peer.write(&ServerMsg::Pong { nonce: 1 }).await;
+        let mut social = peer.accept_social().await.unwrap();
+        assert_eq!(social.read().await, Some(SocialRequest::Refresh));
+        assert_eq!(social.read().await, Some(whisper("hi")));
+        let state = SocialEvent::State(Box::default());
+        social.write(&state).await;
+        social.write(&said("hello".into())).await;
+        stay_open(peer).await;
+    })
+    .await;
+    assert_eq!(
+        next(&mut session).await,
+        Event::Msg(ServerMsg::Pong { nonce: 1 })
+    );
+    session.send_social(&SocialRequest::Refresh).unwrap();
+    session.send_social(&whisper("hi")).unwrap();
+    assert_eq!(
+        next(&mut session).await,
+        Event::Social(SocialEvent::State(Box::default()))
+    );
+    assert_eq!(
+        next(&mut session).await,
+        Event::Social(said("hello".into()))
+    );
+}
+
+#[tokio::test]
+async fn the_game_goes_on_when_the_social_stream_ends_and_the_next_request_reopens_it() {
+    let (_gateway, mut session) = session_with(|mut peer| async move {
+        for round in 0..3 {
+            let mut social = peer.accept_social().await.unwrap();
+            assert_eq!(
+                social.read().await,
+                Some(whisper(&round.to_string())),
+                "round {round}"
+            );
+            social.write(&said(round.to_string())).await;
+            if round == 1 {
+                // Abruptly; the other time politely, by dropping.
+                let _ = social.recv.stop(9u32.into());
+            }
+            let _ = social.send.finish();
+            let _ = social.send.stopped().await;
+            drop(social);
+            peer.write(&ServerMsg::Pong { nonce: round }).await;
+        }
+        stay_open(peer).await;
+    })
+    .await;
+    for round in 0..3 {
+        session.send_social(&whisper(&round.to_string())).unwrap();
+        let mut events = [next(&mut session).await, next(&mut session).await];
+        // The two streams have no order between them.
+        events.sort_by_key(|e| matches!(e, Event::Msg(_)));
+        assert_eq!(events[0], Event::Social(said(round.to_string())));
+        assert_eq!(events[1], Event::Msg(ServerMsg::Pong { nonce: round }));
+        // Give the client's side time to notice the end of the stream.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(session.close_reason(), None);
+}
+
+#[tokio::test]
+async fn refused_social_streams_do_not_cause_a_loop() {
+    let (_gateway, mut session) = session_with(|mut peer| async move {
+        let mut opened = 0;
+        while let Ok(Some(mut social)) =
+            timeout(Duration::from_millis(500), peer.accept_social()).await
+        {
+            opened += 1;
+            let _ = social.send.reset(5u32.into());
+            let _ = social.recv.stop(5u32.into());
+        }
+        peer.write(&ServerMsg::Pong { nonce: opened }).await;
+        stay_open(peer).await;
+    })
+    .await;
+    session.send_social(&SocialRequest::Refresh).unwrap();
+    let Event::Msg(ServerMsg::Pong { nonce }) = next(&mut session).await else {
+        panic!("expected only the count of streams");
+    };
+    assert!((1..=2).contains(&nonce), "{nonce} streams for one request");
+}
+
+#[tokio::test]
+async fn unread_chat_never_holds_up_the_game() {
+    const COUNT: u32 = 2000; // Far more than the queue of social events.
+    let (_gateway, mut session) = session_with(|mut peer| async move {
+        let mut social = peer.accept_social().await.unwrap();
+        tokio::spawn(async move {
+            for n in 0..COUNT {
+                social.write(&said(n.to_string())).await;
+            }
+            std::future::pending::<()>().await;
+        });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        for nonce in 0..500 {
+            peer.write(&ServerMsg::Pong { nonce }).await;
+        }
+        stay_open(peer).await;
+    })
+    .await;
+    session.send_social(&SocialRequest::Refresh).unwrap();
+    // Nothing is read for a while, so the social queue is full.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let (mut texts, mut pongs, mut chat_before_last_pong) = (Vec::new(), 0, 0);
+    while texts.len() < COUNT as usize {
+        match next(&mut session).await {
+            Event::Social(SocialEvent::Chat { text, .. }) => texts.push(text),
+            Event::Msg(ServerMsg::Pong { nonce }) => {
+                assert_eq!(nonce, pongs);
+                pongs += 1;
+                chat_before_last_pong = texts.len();
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    assert_eq!(pongs, 500);
+    assert!(
+        chat_before_last_pong < 1000,
+        "the game waited for {chat_before_last_pong} chat messages"
+    );
+    assert!(texts.iter().map(String::as_str).eq((0..COUNT)
+        .map(|n| n.to_string())
+        .collect::<Vec<_>>()
+        .iter()
+        .map(String::as_str)));
+}
+
+#[tokio::test]
+async fn too_large_social_requests_are_not_sent() {
+    let (_gateway, session) = session_with(stay_open).await;
+    let max = MAX_SOCIAL_FRAME;
+    assert!(matches!(
+        session.send_social(&whisper(&"x".repeat(max))),
+        Err(SendError::TooLarge { max: m, .. }) if m == max
+    ));
+}
+
+#[tokio::test]
+async fn malformed_social_data_closes_with_a_clear_reason() {
+    let (_gateway, mut session) = session_with(|peer| async move {
+        let mut social = peer.accept_social().await.unwrap();
+        // One frame whose body is no SocialEvent.
+        let _ = social.send.write_all(&[1, 0, 0, 0, 0xff]).await;
+        stay_open(peer).await;
+    })
+    .await;
+    session.send_social(&SocialRequest::Refresh).unwrap();
+    let (events, reason) = until_closed(&mut session).await;
+    assert!(events.is_empty());
+    assert!(
+        matches!(&reason, CloseReason::BadServerData(what) if what.starts_with("social event")),
+        "{reason:?}"
+    );
+    assert_eq!(
+        session.send_social(&SocialRequest::Refresh),
+        Err(SendError::Closed)
+    );
+}
+
+// ----------------------------------------------------------- map change ---
+
+fn entered(map: &str, next_input_seq: u32) -> ServerMsg {
+    ServerMsg::EnteredWorld(Box::new(EnteredWorld {
+        character_id: uuid::Uuid::from_u128(1),
+        map: map.into(),
+        you: EntityId(next_input_seq),
+        position: Vec3::new(0.0, 0.0, 8.0),
+        yaw: 0.0,
+        stats: SelfStats {
+            hp: 1,
+            max_hp: 100,
+            mana: 0,
+            max_mana: 50,
+            attack: 5,
+            defense: 0,
+            level: 1,
+            xp: 0,
+            xp_next: 100,
+            gold: 0,
+        },
+        dead: false,
+        items: Vec::new(),
+        next_input_seq,
+    }))
+}
+
+/// A portal is a second `EnteredWorld` without `LeftWorld`, after which input
+/// numbers start again. The session must stay out of the way: same
+/// connection, same social stream, lower numbers accepted.
+#[tokio::test]
+async fn a_map_change_keeps_the_session_and_restarts_the_inputs() {
+    let (_gateway, mut session) = session_with(|mut peer| async move {
+        let mut social = peer.accept_social().await.unwrap();
+        for (map, first_seq) in [("town", 70), ("meadow", 1)] {
+            assert_eq!(social.read().await, Some(whisper(map)));
+            peer.write(&entered(map, first_seq)).await;
+            let bytes = peer.conn.read_datagram().await.unwrap();
+            let ClientDatagram::Move(moves) = decode(&bytes).unwrap();
+            assert_eq!(moves.inputs[0].seq, first_seq);
+        }
+        social.write(&said("still here".into())).await;
+        stay_open(peer).await;
+    })
+    .await;
+    for (map, first_seq) in [("town", 70), ("meadow", 1)] {
+        session.send_social(&whisper(map)).unwrap();
+        assert_eq!(
+            next(&mut session).await,
+            Event::Msg(entered(map, first_seq))
+        );
+        session.send_moves(&[input(first_seq)]).unwrap();
+    }
+    assert_eq!(
+        next(&mut session).await,
+        Event::Social(said("still here".into()))
+    );
+}

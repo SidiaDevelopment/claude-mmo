@@ -1,0 +1,12 @@
+syntax = "proto3";
+package mmo.chat.v1;
+
+import "edge.proto";
+
+// Every call must carry the shared secret (see docs/architecture.md).
+
+// Called by gateways. Receives only SocialRequest::Chat; answers with
+// SocialEvent::Chat and SocialEvent::ChatRejected.
+service ChatLink {
+  rpc Link(stream mmo.edge.v1.GatewayToEdge) returns (stream mmo.edge.v1.EdgeToGateway);
+}

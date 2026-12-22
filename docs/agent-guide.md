@@ -28,10 +28,15 @@ paths.
 
 ## Environment (Windows 11, PowerShell or Git Bash)
 
+* **Phase 2 work happens in `D:/MMO-phase2`** (git branch `phase2`). The
+  folder `D:/MMO` is the MVP being stabilised: do not edit anything there.
+* Never use common file names in the shared scratchpad; keep temporary
+  files in a folder named after your agent.
+
 * Rust 1.99.1 (pinned in `rust-toolchain.toml`). `protoc` is configured
   through `.cargo/config.toml`; you do not need to do anything.
 * **Use your own build directory** so parallel agents do not block each
-  other: set `CARGO_TARGET_DIR=D:/MMO/target-<your agent name>` for every
+  other: set `CARGO_TARGET_DIR=D:/MMO-phase2/target-<your agent name>` for every
   cargo command (the name is in your brief).
 * Library versions on this machine are newer than you may remember. Before
   using an API you are not sure of, read the real source under
@@ -39,7 +44,7 @@ paths.
   the crate's docs. Prefer the newest stable release; do not use
   pre-releases unless a required library forces it.
 * PostgreSQL 17 runs in Docker on `127.0.0.1:5432`, user `mmo`, password in
-  `D:/MMO/.env` (`POSTGRES_PASSWORD`). **Do not use the database `mmo`**; it
+  `D:/MMO-phase2/.env` (`POSTGRES_PASSWORD`). **Do not use the database `mmo`**; it
   holds development data. Use your own test database
   `mmo_test_<your agent name>`: 
   `DATABASE_URL=postgres://mmo:<password>@127.0.0.1:5432/mmo_test_<name> cargo run -p migrate`
@@ -63,7 +68,8 @@ paths.
   parameters, never the `query!` macros and never string-built SQL.
 * Services log with `tracing`, read configuration through `svc_common`, and
   start `main` with `svc_common::maybe_run_healthcheck(port)`.
-* Nothing for phase 2: no stubs, no placeholder types, no TODO features.
+* Build only what your brief asks for: no stubs or placeholders for other
+  agents' parts.
 * `cargo clippy --all-targets -- -D warnings` clean for your crates, and
   `cargo fmt`.
 * Keep modules small and named for what they do; comment the *why* of

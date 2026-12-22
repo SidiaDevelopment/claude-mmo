@@ -3,9 +3,33 @@
 
 use std::future::Future;
 use std::net::SocketAddr;
+use std::sync::{Arc, Barrier};
+use std::time::Duration;
 
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 use tokio::runtime::Runtime;
+use tokio::sync::{Semaphore, SemaphorePermit};
+
+/// How long a test waits for something that must happen. Only a limit: tests
+/// go on as soon as it has happened, so a busy machine makes them slower, not
+/// wrong.
+pub const PATIENCE: Duration = Duration::from_secs(60);
+
+/// After this long without a heartbeat world takes a core for dead. Like the
+/// other limits in these tests it is the real one: with shorter ones a busy
+/// machine would look like a broken service.
+pub const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(6);
+
+/// Each environment needs up to about ten database connections, and
+/// PostgreSQL allows 100 for everybody who uses it.
+static ENVIRONMENTS: Semaphore = Semaphore::const_new(6);
+
+pub async fn environment_permit() -> SemaphorePermit<'static> {
+    crate::database_trouble::explain_failures();
+    ENVIRONMENTS.acquire().await.expect("never closed")
+}
+
+const WORKERS: usize = 2;
 
 pub struct Isolated {
     runtime: Option<Runtime>,
@@ -14,7 +38,7 @@ pub struct Isolated {
 impl Isolated {
     pub fn new() -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
+            .worker_threads(WORKERS)
             .enable_all()
             .build()
             .unwrap();
@@ -39,9 +63,27 @@ impl Isolated {
         self.runtime.as_ref().expect("still running").spawn(work);
     }
 
+    #[allow(dead_code)] // The gateway's tests share this file.
+    /// Nothing on this runtime runs for a while, like in a paused container.
+    pub async fn stall(&self, time: Duration) {
+        let everyone = Arc::new(Barrier::new(WORKERS));
+        let block = || {
+            let everyone = everyone.clone();
+            self.run(async move {
+                everyone.wait();
+                std::thread::sleep(time);
+            })
+        };
+        // One for each of the WORKERS threads.
+        tokio::join!(block(), block());
+    }
+
     pub fn kill(&mut self) {
         if let Some(runtime) = self.runtime.take() {
-            runtime.shutdown_background();
+            // Returns when everything is gone, so that the ports are free
+            // again. On a thread, because this blocks.
+            let stop = move || runtime.shutdown_timeout(Duration::from_secs(10));
+            let _ = std::thread::spawn(stop).join();
         }
     }
 }
@@ -56,6 +98,7 @@ impl Drop for Isolated {
 pub fn small_pool(options: &PgConnectOptions) -> PgPool {
     PgPoolOptions::new()
         .max_connections(3)
+        .idle_timeout(Duration::from_secs(1))
         .connect_lazy_with(options.clone())
 }
 
@@ -75,8 +118,9 @@ impl WorldProcess {
             grpc_addr: SocketAddr::from(([127, 0, 0, 1], 0)),
             data_dir: concat!(env!("CARGO_MANIFEST_DIR"), "/../../data").into(),
             internal_secret: SECRET.into(),
-            heartbeat_timeout: std::time::Duration::from_secs(1),
-            core_call_timeout: std::time::Duration::from_secs(2),
+            heartbeat_timeout: HEARTBEAT_TIMEOUT,
+            core_call_timeout: Duration::from_secs(5),
+            evict_timeout: Duration::from_secs(12),
         };
         let mut world = Self {
             addr: config.grpc_addr,
@@ -111,6 +155,17 @@ impl WorldProcess {
 
     pub fn kill(&mut self) {
         self.host.kill();
+    }
+
+    #[allow(dead_code)] // The gateway's tests share this file.
+    pub async fn stall(&self, time: Duration) {
+        self.host.stall(time).await;
+    }
+
+    /// From the next restart on.
+    #[allow(dead_code)] // The gateway's tests share this file.
+    pub fn set_heartbeat_timeout(&mut self, timeout: Duration) {
+        self.config.heartbeat_timeout = timeout;
     }
 
     pub async fn restart(&mut self) {

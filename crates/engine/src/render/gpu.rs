@@ -25,6 +25,12 @@ impl Gpu {
         let info = adapter.get_info();
         tracing::info!(adapter = %info.name, backend = ?info.backend, driver = %info.driver_info, "graphics adapter");
 
+        // Every Vulkan and Direct3D 12 driver has these, OpenGL ones do not.
+        let needed = wgpu::DownlevelFlags::VIEW_FORMATS | wgpu::DownlevelFlags::VERTEX_STORAGE;
+        if !adapter.get_downlevel_capabilities().flags.contains(needed) {
+            return Err(EngineError::AdapterTooOld { adapter: info.name });
+        }
+
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
                 label: Some("engine"),

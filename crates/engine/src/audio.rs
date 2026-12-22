@@ -1,0 +1,457 @@
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use glam::Vec3;
+use kira::backend::Backend;
+use kira::sound::static_sound::{StaticSoundData, StaticSoundHandle};
+use kira::sound::PlaybackState;
+use kira::{AudioManager, AudioManagerSettings, Decibels, DefaultBackend, Panning, Tween};
+
+use crate::SoundError;
+
+/// Positional sounds have their full volume up to this distance.
+const FULL_VOLUME_DISTANCE: f32 = 4.0;
+/// Positional sounds are silent from this distance on.
+const SILENT_DISTANCE: f32 = 45.0;
+/// A sound exactly to one side still reaches the other ear a little.
+const MAX_PANNING: f32 = 0.75;
+/// Fast enough to seem immediate, slow enough not to click.
+const SMOOTH: Duration = Duration::from_millis(40);
+
+/// A sound file in memory. Load it once with
+/// [`Context::load_sound`](crate::Context::load_sound) and play it any number
+/// of times. Cloning is cheap.
+#[derive(Debug, Clone)]
+pub struct Sound(StaticSoundData);
+
+impl Sound {
+    /// Reads a `.wav` file with PCM samples.
+    pub fn load(path: impl AsRef<Path>) -> Result<Self, SoundError> {
+        let path = path.as_ref();
+        let error = |reason: String| SoundError {
+            path: path.to_owned(),
+            reason,
+        };
+        let sound = StaticSoundData::from_file(path).map_err(|e| error(e.to_string()))?;
+        if sound.frames.is_empty() {
+            return Err(error("the file contains no sound".into()));
+        }
+        Ok(Self(sound))
+    }
+
+    /// Length in seconds.
+    pub fn duration(&self) -> f32 {
+        self.0.duration().as_secs_f32()
+    }
+
+    fn same_as(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0.frames, &other.0.frames)
+    }
+}
+
+/// Plays sounds; get it from [`Context::audio`](crate::Context::audio).
+///
+/// Volumes are factors: 0 is silent, 1 as recorded, values above 1 amplify.
+///
+/// If the computer has no usable audio device, everything here does nothing.
+/// The game does not have to check for that.
+pub struct Audio<B: Backend = DefaultBackend> {
+    /// `None` without an audio device.
+    manager: Option<AudioManager<B>>,
+    listener: Listener,
+    positional: Vec<Positional>,
+    music: Option<Music>,
+    master_volume: f32,
+    muted: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Listener {
+    position: Vec3,
+    /// Unit vector towards the right ear.
+    right: Vec3,
+}
+
+struct Positional {
+    handle: StaticSoundHandle,
+    position: Vec3,
+    volume: f32,
+}
+
+struct Music {
+    sound: Sound,
+    handle: StaticSoundHandle,
+}
+
+impl<B: Backend> Audio<B>
+where
+    B::Settings: Default,
+    B::Error: std::fmt::Display,
+{
+    pub(crate) fn open() -> Self {
+        let manager = match AudioManager::new(AudioManagerSettings::default()) {
+            Ok(manager) => Some(manager),
+            Err(error) => {
+                tracing::warn!(%error, "no audio device; continuing without sound");
+                None
+            }
+        };
+        Self {
+            manager,
+            listener: Listener {
+                position: Vec3::ZERO,
+                right: Vec3::X,
+            },
+            positional: Vec::new(),
+            music: None,
+            master_volume: 1.0,
+            muted: false,
+        }
+    }
+}
+
+impl<B: Backend> Audio<B> {
+    /// There is an audio device. Only of interest for a settings screen.
+    pub fn is_available(&self) -> bool {
+        self.manager.is_some()
+    }
+
+    /// Plays a sound once, equally on both sides: UI, the player's own actions.
+    pub fn play(&mut self, sound: &Sound, volume: f32) {
+        self.start(sound.0.volume(decibels(volume)));
+    }
+
+    /// Plays a sound once at a place in the world. It is quieter the further
+    /// away the listener is and comes from the matching side, also while the
+    /// listener moves. Inaudible beyond 45 m, so distant events can be passed
+    /// in without checking.
+    pub fn play_at(&mut self, sound: &Sound, position: Vec3, volume: f32) {
+        let gain = volume * attenuation(self.listener.position.distance(position));
+        if gain <= 0.0 {
+            return;
+        }
+        let data = sound
+            .0
+            .volume(decibels(gain))
+            .panning(self.listener.panning(position));
+        if let Some(handle) = self.start(data) {
+            self.positional.push(Positional {
+                handle,
+                position,
+                volume,
+            });
+        }
+    }
+
+    /// Where positional sounds are heard from; call it every frame. In a
+    /// third-person game use the character's position, so that what happens to
+    /// the character is loud, and the camera's viewing direction, so that left
+    /// and right match the screen.
+    pub fn set_listener(&mut self, position: Vec3, forward: Vec3) {
+        let right = forward.cross(Vec3::Y).try_normalize();
+        let listener = Listener {
+            position,
+            // Looking straight up or down: keep the previous direction.
+            right: right.unwrap_or(self.listener.right),
+        };
+        self.positional
+            .retain(|p| p.handle.state() != PlaybackState::Stopped);
+        if listener == self.listener {
+            return;
+        }
+        self.listener = listener;
+        for p in &mut self.positional {
+            let gain = p.volume * attenuation(listener.position.distance(p.position));
+            p.handle.set_volume(decibels(gain), tween(SMOOTH));
+            p.handle
+                .set_panning(listener.panning(p.position), tween(SMOOTH));
+        }
+    }
+
+    /// Loops a background track, fading over from the previous one within
+    /// `fade` seconds. Does nothing but adjust the volume if the track is
+    /// already playing, so it can be called whenever the map changes.
+    pub fn play_music(&mut self, track: &Sound, volume: f32, fade: f32) {
+        if let Some(music) = &mut self.music {
+            if music.sound.same_as(track) {
+                music.handle.set_volume(decibels(volume), tween(SMOOTH));
+                return;
+            }
+        }
+        self.stop_music(fade);
+        let data = track
+            .0
+            .volume(decibels(volume))
+            .loop_region(0.0..)
+            .fade_in_tween(tween(seconds(fade)));
+        self.music = self.start(data).map(|handle| Music {
+            sound: track.clone(),
+            handle,
+        });
+    }
+
+    /// Ends the background track within `fade` seconds.
+    pub fn stop_music(&mut self, fade: f32) {
+        if let Some(mut music) = self.music.take() {
+            music.handle.stop(tween(seconds(fade)));
+        }
+    }
+
+    /// Volume of everything, 0 to 1. Kept while muted.
+    pub fn set_master_volume(&mut self, volume: f32) {
+        self.master_volume = volume;
+        self.apply_master_volume();
+    }
+
+    pub fn master_volume(&self) -> f32 {
+        self.master_volume
+    }
+
+    pub fn set_muted(&mut self, muted: bool) {
+        self.muted = muted;
+        self.apply_master_volume();
+    }
+
+    pub fn is_muted(&self) -> bool {
+        self.muted
+    }
+
+    fn apply_master_volume(&mut self) {
+        let volume = if self.muted { 0.0 } else { self.master_volume };
+        if let Some(manager) = &mut self.manager {
+            manager
+                .main_track()
+                .set_volume(decibels(volume), tween(SMOOTH));
+        }
+    }
+
+    fn start(&mut self, data: StaticSoundData) -> Option<StaticSoundHandle> {
+        match self.manager.as_mut()?.play(data) {
+            Ok(handle) => Some(handle),
+            Err(error) => {
+                // Too many sounds at once: nobody misses one more.
+                tracing::debug!(%error, "sound not played");
+                None
+            }
+        }
+    }
+}
+
+impl Listener {
+    /// -1 left to 1 right.
+    fn panning(&self, position: Vec3) -> Panning {
+        let offset = position - self.position;
+        // Close by, small movements would throw the sound from side to side.
+        let distance = offset.length().max(FULL_VOLUME_DISTANCE);
+        Panning(offset.dot(self.right) / distance * MAX_PANNING)
+    }
+}
+
+/// Volume factor of a positional sound: 1 nearby, 0 from `SILENT_DISTANCE` on.
+/// Falls with the distance like real sound does, minus what would be left at
+/// the end of the range, so that sounds do not cut out there.
+fn attenuation(distance: f32) -> f32 {
+    let left = FULL_VOLUME_DISTANCE / distance.max(FULL_VOLUME_DISTANCE);
+    const AT_END: f32 = FULL_VOLUME_DISTANCE / SILENT_DISTANCE;
+    ((left - AT_END) / (1.0 - AT_END)).max(0.0)
+}
+
+fn decibels(volume: f32) -> Decibels {
+    if volume > 0.0 {
+        Decibels((20.0 * volume.log10()).max(Decibels::SILENCE.0))
+    } else {
+        Decibels::SILENCE // Also for NaN.
+    }
+}
+
+fn seconds(seconds: f32) -> Duration {
+    Duration::try_from_secs_f32(seconds).unwrap_or_default()
+}
+
+fn tween(duration: Duration) -> Tween {
+    Tween {
+        duration,
+        ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kira::backend::mock::MockBackend;
+    use kira::backend::Renderer;
+    use kira::Frame;
+
+    /// A computer without an audio device.
+    struct NoDevice;
+
+    impl Backend for NoDevice {
+        type Settings = ();
+        type Error = kira::backend::cpal::Error;
+
+        fn setup((): (), _: usize) -> Result<(Self, u32), Self::Error> {
+            Err(kira::backend::cpal::Error::NoDefaultOutputDevice)
+        }
+
+        fn start(&mut self, _: Renderer) -> Result<(), Self::Error> {
+            unreachable!("setup failed")
+        }
+    }
+
+    fn beep() -> Sound {
+        Sound(StaticSoundData {
+            sample_rate: 100,
+            frames: vec![Frame::from_mono(0.5); 50].into(),
+            settings: Default::default(),
+            slice: None,
+        })
+    }
+
+    fn use_everything<B: Backend>(audio: &mut Audio<B>) {
+        let (sound, other) = (beep(), beep());
+        audio.play(&sound, 0.5);
+        audio.play_at(&sound, Vec3::X * 10.0, 1.0);
+        audio.set_listener(Vec3::ZERO, Vec3::Z);
+        audio.set_listener(Vec3::Y, Vec3::Y);
+        audio.play_music(&sound, 0.3, 1.0);
+        audio.play_music(&other, 0.3, 1.0);
+        audio.set_master_volume(0.7);
+        audio.set_muted(true);
+        audio.stop_music(f32::NAN);
+    }
+
+    #[test]
+    fn without_a_device_everything_is_a_silent_no_op() {
+        let mut audio = Audio::<NoDevice>::open();
+        assert!(!audio.is_available());
+        use_everything(&mut audio);
+        assert_eq!(audio.master_volume(), 0.7, "settings are still remembered");
+        assert!(audio.is_muted());
+        assert!(audio.positional.is_empty());
+    }
+
+    fn mock() -> Audio<MockBackend> {
+        Audio {
+            manager: AudioManager::new(AudioManagerSettings::default()).ok(),
+            listener: Listener {
+                position: Vec3::ZERO,
+                right: Vec3::NEG_X,
+            },
+            positional: Vec::new(),
+            music: None,
+            master_volume: 1.0,
+            muted: false,
+        }
+    }
+
+    #[test]
+    fn plays_and_forgets_finished_sounds() {
+        let mut audio = mock();
+        use_everything(&mut audio);
+        assert_eq!(audio.positional.len(), 1);
+        audio.play_at(&beep(), Vec3::X * 100.0, 1.0);
+        assert_eq!(audio.positional.len(), 1, "out of earshot is not played");
+    }
+
+    #[test]
+    fn the_same_track_is_not_restarted() {
+        let mut audio = mock();
+        let (field, town) = (beep(), beep());
+        audio.play_music(&field, 0.3, 0.0);
+        audio.play_music(&field.clone(), 0.6, 0.0);
+        assert!(audio.music.as_ref().unwrap().sound.same_as(&field));
+        audio.play_music(&town, 0.3, 0.0);
+        assert!(audio.music.as_ref().unwrap().sound.same_as(&town));
+        audio.stop_music(0.0);
+        assert!(audio.music.is_none());
+    }
+
+    #[test]
+    fn more_sounds_than_channels_are_dropped_quietly() {
+        let mut audio = mock();
+        for _ in 0..1000 {
+            audio.play_at(&beep(), Vec3::ZERO, 1.0);
+        }
+        assert!(audio.positional.len() < 1000);
+    }
+
+    #[test]
+    fn attenuation_falls_with_distance() {
+        assert_eq!(attenuation(0.0), 1.0);
+        assert_eq!(attenuation(FULL_VOLUME_DISTANCE), 1.0);
+        assert_eq!(attenuation(SILENT_DISTANCE), 0.0);
+        assert_eq!(attenuation(1e9), 0.0);
+        // (4/12 - 4/45) / (1 - 4/45)
+        assert!((attenuation(12.0) - 0.26829).abs() < 1e-4);
+        let mut last = 1.0;
+        for d in 5..45 {
+            let now = attenuation(d as f32);
+            assert!(now < last, "at {d} m");
+            last = now;
+        }
+    }
+
+    #[test]
+    fn sounds_come_from_the_matching_side() {
+        let mut audio = mock();
+        // Looking along +Z, right is -X.
+        audio.set_listener(Vec3::ZERO, Vec3::Z);
+        assert!(audio.listener.panning(Vec3::X * -20.0).0 > 0.7);
+        assert!(audio.listener.panning(Vec3::X * 20.0).0 < -0.7);
+        assert!(audio.listener.panning(Vec3::Z * 20.0).0.abs() < 1e-6);
+        assert!(audio.listener.panning(Vec3::X * -0.4).0 < 0.1);
+    }
+
+    /// Plays every generated file, muted, on the real device of this machine
+    /// and checks that playback moves on. Without a device there is nothing to
+    /// check but that loading works.
+    #[test]
+    fn the_generated_sounds_play_on_this_machine() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/sounds");
+        let mut sounds = Vec::new();
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            sounds.push((Sound::load(&path).unwrap_or_else(|e| panic!("{e}")), path));
+        }
+        assert_eq!(sounds.len(), 11);
+
+        let mut audio = Audio::<DefaultBackend>::open();
+        audio.set_muted(true);
+        println!("audio device: {}", audio.is_available());
+        if !audio.is_available() {
+            return;
+        }
+        let playing: Vec<_> = sounds
+            .iter()
+            .map(|(sound, path)| (audio.start(sound.0.clone()).unwrap(), path))
+            .collect();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        for (handle, path) in &playing {
+            while handle.position() == 0.0 && handle.state() == PlaybackState::Playing {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "{path:?} stands still"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+
+    #[test]
+    fn missing_and_broken_files_are_errors() {
+        let error = Sound::load("no/such.wav").unwrap_err().to_string();
+        assert!(error.contains("such.wav"), "{error}");
+        assert!(Sound::load(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")).is_err());
+    }
+
+    #[test]
+    fn volumes_become_decibels() {
+        assert_eq!(decibels(1.0), Decibels(0.0));
+        assert!((decibels(0.5).0 + 6.0206).abs() < 1e-3);
+        assert_eq!(decibels(0.0), Decibels::SILENCE);
+        assert_eq!(decibels(1e-9), Decibels::SILENCE);
+        assert_eq!(decibels(-1.0), Decibels::SILENCE);
+        assert_eq!(decibels(f32::NAN), Decibels::SILENCE);
+    }
+}
