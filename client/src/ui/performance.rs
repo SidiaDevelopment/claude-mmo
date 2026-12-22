@@ -158,6 +158,18 @@ impl PerformanceWindow {
         self.row("instances", split(|p| p.instances as u64));
         self.row("triangles", split(|p| p.triangles));
         self.row("vertices", split(|p| p.vertices));
+        if stats.grass.draw_calls > 0 {
+            let grass = &stats.grass;
+            self.row(
+                "+ grass",
+                format!(
+                    "{} draws, {} plants, {} triangles",
+                    grass.draw_calls,
+                    short(grass.instances as u64),
+                    short(grass.triangles)
+                ),
+            );
+        }
         self.row(
             "in view",
             format!("{}, culled {}", stats.scene.instances, stats.culled),

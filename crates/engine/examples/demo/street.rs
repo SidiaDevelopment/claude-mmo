@@ -2,9 +2,9 @@
 //! the shadows of the sun near and far, and for plants in the wind.
 
 use engine::{
-    AnimatedModel, Animator, Camera, Color, Context, GrassLight, GrassPatch, GrassPlant,
-    GrassStyle, GrassView, Light, Mat4, Mesh, MeshData, ModelError, PlayMode, Sway, SwayParts,
-    Vec2, Vec3, Wind,
+    AnimatedModel, Animator, Camera, Color, Context, Emitter, GrassLight, GrassPatch, GrassPlant,
+    GrassStyle, GrassView, Light, Mat4, Mesh, MeshData, ModelError, ParticleStyle, PlayMode, Sway,
+    SwayParts, Vec2, Vec3, Wind,
 };
 
 use crate::options::Options;
@@ -19,6 +19,9 @@ pub struct Street {
     ground: Mesh,
     figures: Vec<(AnimatedModel, Animator, Mat4)>,
     patches: Vec<GrassPatch>,
+    /// Tops of the chimneys that smoke.
+    chimneys: Vec<Mat4>,
+    smoke: Vec<Emitter>,
     options: Options,
 }
 
@@ -114,12 +117,23 @@ impl Street {
         });
         // The crown of a tree with a trunk of its own only touches it.
         let (trunks, crowns) = (oaks.clone(), oaks);
+        let house = load("house")?;
+        let (mut lamps, mut chimneys) = (Vec::new(), Vec::new());
+        if options.lamps {
+            for i in 0..11 {
+                let side = if i % 2 == 0 { -1.0 } else { 1.0 };
+                lamps.push(place(side * 2.6, -1.0 - 12.0 * i as f32, 0.0, 1.0));
+            }
+            let top = Vec3::new(2.9, house.bounds().1.y, -1.2);
+            chimneys.extend(houses.iter().map(|at| *at * Mat4::from_translation(top)));
+        }
         Ok(Self {
             things: vec![
+                (load("lamp_post")?, lamps),
                 (load("tree_oak_trunk")?, trunks),
                 (plant("tree_oak_crown", 0.12, 0.02)?, crowns),
                 (plant("tree_conifer", 0.08, 0.015)?, conifers),
-                (load("house")?, houses),
+                (house, houses),
                 (load("house_stone")?, stone_houses),
                 (plant("bush", 0.25, 0.015)?, bushes),
                 (plant("flowers_red", 0.5, 0.01)?, red),
@@ -133,6 +147,8 @@ impl Street {
             } else {
                 Vec::new()
             },
+            chimneys,
+            smoke: Vec::new(),
             options: options.clone(),
         })
     }
@@ -190,10 +206,8 @@ impl Scene for Street {
         let (up, level) = options.pitch.to_radians().sin_cos();
         let offset = Vec3::new(sin * level, up, cos * level) * options.distance;
         ctx.set_camera(Camera::look_at(target + offset, target));
-        let (up, level) = options.sun.0.to_radians().sin_cos();
-        let (sin, cos) = options.sun.1.to_radians().sin_cos();
         ctx.set_light(Light {
-            direction: -Vec3::new(sin * level, up, cos * level),
+            direction: options.sunbeam(),
             ..Light::default()
         });
         ctx.set_wind(Wind {
@@ -208,6 +222,16 @@ impl Scene for Street {
             occlusion: options.grass_occlusion,
             ..GrassView::default()
         });
+
+        if self.smoke.is_empty() && !self.chimneys.is_empty() {
+            ctx.set_particle_time(options.time.map(f64::from));
+            let style = ParticleStyle::smoke();
+            let smoke = self
+                .chimneys
+                .iter()
+                .map(|at| ctx.create_emitter(&style, *at));
+            self.smoke = smoke.collect();
+        }
 
         ctx.draw(&self.ground, Mat4::IDENTITY, Color::WHITE);
         for (mesh, places) in &self.things {

@@ -142,6 +142,12 @@ def slots(path):
             problems.append(f"{m['name']}: normal map or tangents")
         if ("metallicRoughnessTexture" in m["pbrMetallicRoughness"]) != (bumpy and m["name"] not in kit.EVEN):
             problems.append(f"{m['name']}: roughness")
+        if m["name"] in ("iron", "dark_iron"):
+            shine = part.arrays["COLOR_0"][:, :3] / 65535 * painters.METAL
+            light = shine @ (0.2126, 0.7152, 0.0722)  # As bright as it looks.
+            print(f"CHECK   {m['name']} of {os.path.basename(path)[:-5]}: reflects {light.min():.2f}..{light.max():.2f}", flush=True)
+            if light.min() < (0.5 if m["name"] == "iron" else 0.28):
+                problems.append("dark metal")
         if bumpy:
             t, n = part.arrays["TANGENT"].astype(float), part.arrays["NORMAL"]
             if np.abs(np.linalg.norm(t[:, :3], axis=1) - 1).max() > 1e-3 or np.abs((t[:, :3] * n).sum(1)).max() > 1e-3 \
@@ -202,7 +208,7 @@ def maps(name):
                 problems.append("bad normals")
         if end == "_orm":
             text.append(f"roughness {p[..., 1].min():.2f}..{p[..., 1].max():.2f}")
-            if p[..., 2].max() > 0:
+            if p[..., 2].max() > 0 and name != "prop_metal":
                 problems.append("metal")
         if end == "_h":
             text.append("height 5/50/95 %: " + "/".join(f"{v:.2f}" for v in np.percentile(p, (5, 50, 95))))

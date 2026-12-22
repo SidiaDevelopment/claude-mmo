@@ -293,17 +293,24 @@ fn shade(in: VertexOutput, base: vec3<f32>) -> vec3<f32> {
     } else if in.light_kind == LIT_BY_CUBE && globals.baked.x != 0.0 {
         ambient = in.ambient * openness(in, 1.0);
     } else {
-        ambient = hemisphere(normal.y) * openness(in, 1.0);
+        ambient = ambient_from(normal) * openness(in, 1.0);
     }
     let light = ambient + globals.light_color.rgb * (diffuse + sun_through(in));
-    return finish(in, in.color * base * mix(light, vec3<f32>(1.0), in.glow));
+    return finish(in, in.color * base * mix(light, vec3<f32>(glow_strength(in)), min(in.glow, 1.0)));
+}
+
+// More than 1 is brighter than white; `Vertex::glow` can add to it.
+fn glow_strength(in: VertexOutput) -> f32 {
+    return max(in.glow, 1.0) * globals.tone.w;
 }
 
 fn finish(in: VertexOutput, color: vec3<f32>) -> vec3<f32> {
-    // After the tone mapping, so that the colours of sky and fog appear as they
-    // were chosen.
+    // Light: the final pass does the tone mapping.
     let shown = show_cascade(color, in.world);
-    return with_fog(tone_map(shown), distance(in.world, globals.camera_position.xyz));
+    if has_sky() {
+        return with_sky_fog(shown, in.world);
+    }
+    return with_fog(shown, distance(in.world, globals.camera_position.xyz));
 }
 
 // What a detail map says about a place.
@@ -345,7 +352,7 @@ fn shade_detailed(in: VertexOutput, base: vec3<f32>, detail: Detail) -> vec3<f32
     } else if in.light_kind == LIT_BY_CUBE && globals.baked.x != 0.0 {
         ambient = cube_light(in.cube_xy, in.cube_z, normal) * openness(in, 1.0);
     } else {
-        ambient = hemisphere(normal.y) * openness(in, 1.0);
+        ambient = ambient_from(normal) * openness(in, 1.0);
     }
 
     let albedo = in.color * base;
@@ -367,7 +374,7 @@ fn shade_detailed(in: VertexOutput, base: vec3<f32>, detail: Detail) -> vec3<f32
     let mirror = reflecting + (1.0 - reflecting) * grazing;
     let highlight = globals.light_color.rgb * mirror * min(lobe * hidden, 50.0) * sun;
 
-    // There is no picture of the surroundings to reflect. Sky and ground with a
+    // Without a calculated sky there is no picture of the surroundings. Sky and ground with a
     // horizon that gets sharper on smooth surfaces take its place, as bright as
     // the ambient light here says. Without it metal would be black.
     let mirrored = reflect(-to_eye, normal);
@@ -378,14 +385,17 @@ fn shade_detailed(in: VertexOutput, base: vec3<f32>, detail: Detail) -> vec3<f32
         + vec4<f32>(1.0, 0.0425, 1.04, -0.04);
     let edge = min(r.x * r.x, exp2(-9.28 * n_v)) * r.x + r.y;
     let total = reflecting * (-1.04 * edge + r.z) + (1.04 * edge + r.w);
-    let surroundings = hemisphere(horizon) * here * total;
+    var surroundings = hemisphere(horizon) * here * total;
+    if has_sky() {
+        surroundings = sky_reflection(mirrored, detail.roughness, normal, ambient) * total;
+    }
 
     // Really matte things lose their highlights: a film of light over grass and
     // earth would only make their colours pale, and roughness 1 has to look like
     // a material without detail.
     let shiny = mix(1.0 - pow(detail.roughness, 4.0), 1.0, detail.metallic);
     let light = matte + (highlight + surroundings) * shiny;
-    return finish(in, mix(light, albedo, in.glow));
+    return finish(in, mix(light, albedo * glow_strength(in), min(in.glow, 1.0)));
 }
 
 struct SkyOutput {
@@ -407,7 +417,7 @@ fn fs_sky(in: SkyOutput) -> @location(0) vec4<f32> {
     // The horizon is what the fog leaves of everything far away.
     let haze = (1.0 - smoothstep(0.0, 0.3, height)) * globals.fog.z;
     let color = mix(globals.sky_color.rgb, globals.fog_color.rgb, haze);
-    return vec4<f32>(color, 1.0);
+    return vec4<f32>(shown_as(color), 1.0);
 }
 
 @fragment

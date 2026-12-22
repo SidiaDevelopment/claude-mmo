@@ -113,3 +113,17 @@ sizes of the window.
 
 The number of timestamps that the timer reserves changes the measured time of the
 grass by up to 10 %: only compare builds with the same number.
+
+Everything together, in the same scene and measured in the same way (graphics card
+in total at 1280x720 and 2560x1440, and rendering on the main thread):
+
+| | 1280x720 | 2560x1440 | Main thread |
+|---|---|---|---|
+| Nothing set | 1.50 | 2.34 | 0.70 |
+| `MEDIUM` and sway | 1.14 | 2.26 | 0.81 |
+| The same with a calculated sky | 1.13 | 2.42 | 0.81 |
+| The same with bloom, lanterns and smoke | 1.28 | 2.65 | 1.08 |
+| The same while the sun moves | 1.28 | 3.04 | 1.76 |
+
+To see it: `--street --lamps --sky --clouds 0.35,100 --bloom 0.3 --emissive 5
+--shadows medium`.

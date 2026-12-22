@@ -308,6 +308,7 @@ impl<A: App> Running<A> {
         let ctx = &mut self.ctx;
         ctx.frame_dt = elapsed.as_secs_f32();
         ctx.elapsed = (now - self.started).as_secs_f64();
+        ctx.scene.particles.begin_frame(ctx.elapsed);
         let window = ctx.window().clone();
 
         let pixels_per_point = ctx.pixels_per_point();
@@ -338,6 +339,7 @@ impl<A: App> Running<A> {
         ctx.scene.grass.clear();
         ctx.scene.grass.clock = ctx.elapsed;
         self.app.frame(ctx);
+        ctx.scene.particles.update();
         ctx.frame_input.clear_transient();
 
         let app_done = Instant::now();

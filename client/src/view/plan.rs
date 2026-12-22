@@ -4,13 +4,14 @@
 
 use std::collections::HashMap;
 
-use engine::{Mat4, Material, MeshData, ModelError, Vec2, Vec3};
+use engine::{Mat4, MeshData, ModelError, Vec2, Vec3};
 use gamedata::{MapDef, Obstacle};
 use serde::Serialize;
 
 use super::dressing::{self, Placed};
 use super::ground::Floor;
 use super::layout::{House, Layout, HOUSE_HALF};
+use super::masonry::Stones;
 use super::props::{Prop, Textures};
 use super::{forest, ground, masonry, unwrap};
 
@@ -100,6 +101,9 @@ pub struct Plan {
     pub objects: Vec<Object>,
     /// Where the grounds are, which come first in `built`.
     pub floors: Vec<Floor>,
+    /// Drawn while the player has switched off the grass. Not in the dump: they
+    /// are as thin as grass, and light does not notice them either.
+    pub tufts: Vec<Object>,
     pub built: Vec<Built>,
 }
 
@@ -155,11 +159,12 @@ impl Plan {
             });
             floors.push(part.floor);
         }
-        let mut build_stones = |name: String, mut mesh: MeshData, at: Vec3| {
+        let mut build_stones = |name: String, stones: Stones, at: Vec3| {
+            let mut mesh = stones.textured(&textures.stone, &textures.plain_stone);
             let metres = unwrap::unwrap(&mut mesh);
             built.push(Built {
                 name,
-                mesh: mesh.textured(Material::new(textures.stone.clone())),
+                mesh,
                 at,
                 lightmap_metres: Vec2::splat(metres),
             });
@@ -225,10 +230,13 @@ impl Plan {
         objects.add_placed(Role::Beyond, &rocks);
         objects.add_placed(Role::Forest, &forest::plant(map, &layout, SURROUNDINGS));
         let plants = dressing::plants(map, &layout, PLANTS_BEYOND);
-        objects.add_placed(Role::Plant, &plants);
+        objects.add_placed(Role::Plant, &plants.green);
+        let mut tufts = Objects::default();
+        tufts.add_placed(Role::Plant, &plants.tufts);
         Ok(Self {
             objects: objects.all,
             floors,
+            tufts: tufts.all,
             built,
         })
     }

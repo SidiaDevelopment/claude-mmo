@@ -197,7 +197,7 @@ fn things(ctx: &Context, stones: &Maps, bricks: &Maps) -> Result<Vec<(Mesh, Mat4
 }
 
 /// Around the origin; its texture goes around it twice.
-fn ball(radius: f32) -> MeshData {
+pub fn ball(radius: f32) -> MeshData {
     const AROUND: u32 = 64;
     const DOWN: u32 = 32;
     let mut mesh = MeshData::default();

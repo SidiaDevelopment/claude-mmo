@@ -6,7 +6,10 @@
 
 use std::collections::HashSet;
 
-use engine::{Color, Layer, Material, MeshData, ModelError, TextureData, Vec2, Vertex};
+use engine::{
+    Color, GroundLightmap, Layer, LightmapRect, Material, MeshData, ModelError, TextureData, Vec2,
+    Vertex,
+};
 use gamedata::MapDef;
 
 use super::layout::Layout;
@@ -56,7 +59,7 @@ pub type Block = (i32, i32);
 
 /// Where a part of the ground is. Its light map lies flat over it.
 pub struct Floor {
-    corner: Vec2,
+    pub corner: Vec2,
     pub size: Vec2,
     /// The squares with something else than grass.
     pub paved: Vec<Block>,
@@ -233,13 +236,33 @@ impl Part<'_> {
 }
 
 impl Floor {
+    pub fn contains(&self, at: Vec2) -> bool {
+        let inside = at - self.corner;
+        inside.cmpge(Vec2::ZERO).all() && inside.cmplt(self.size).all()
+    }
+
+    /// Where a place on the ground is in the light map.
+    fn lightmap_uv(&self, at: Vec2) -> Vec2 {
+        (at - self.corner) / self.size
+    }
+
+    /// The same for what stands on it.
+    pub fn lightmap(&self, rect: LightmapRect) -> GroundLightmap {
+        GroundLightmap {
+            at_origin: self.lightmap_uv(Vec2::ZERO),
+            per_x: Vec2::new(1.0 / self.size.x, 0.0),
+            per_z: Vec2::new(0.0, 1.0 / self.size.y),
+            rect,
+        }
+    }
+
     pub fn vertex(&self, at: Vec2, color: [f32; 4], layers: [f32; 2]) -> Vertex {
         Vertex {
             position: [at.x, 0.0, at.y],
             normal: [0.0, 1.0, 0.0],
             color,
             uv: uv(at).to_array(),
-            lightmap_uv: ((at - self.corner) / self.size).to_array(),
+            lightmap_uv: self.lightmap_uv(at).to_array(),
             layers,
             ..Default::default()
         }
@@ -297,6 +320,17 @@ fn shade(layout: &Layout, at: Vec2) -> Color {
     let light = 0.80 + 0.34 * light;
     let warm = (layout.noise(at, 23.0, 23) - 0.5) * 0.16;
     Color::linear(light * (1.0 + warm), light, light * (1.0 - warm))
+}
+
+/// The colour of a texture from far away.
+pub fn mean_color(texture: &TextureData) -> Color {
+    let pixels = Linear::new(texture, 1.0).pixels;
+    let mut sum = [0.0; 3];
+    for pixel in &pixels {
+        sum = [0, 1, 2].map(|i| sum[i] + f64::from(pixel[i]));
+    }
+    let [r, g, b] = sum.map(|c| (c / pixels.len().max(1) as f64) as f32);
+    Color::linear(r, g, b)
 }
 
 /// The surface colour of the ground from `corner` on over `size` metres, seen

@@ -1,0 +1,113 @@
+# The calculated sky
+
+A sky with a sun, haze and clouds for any height of the sun, and the ambient
+light, the reflections and the fog that belong to it. Code: `src/sky.rs`,
+`src/scattering.rs`, `src/render/sky.rs`, `src/render/sky*.wgsl`. To see it:
+
+```
+MMO_SILENT=1 cargo run -p engine --example demo -- --outdoors \
+    --clouds 0.4,100 --sun 5,200 --screenshot sky.png --frames 20
+```
+
+`--sky`, `--clouds` and `--haze` work with every scene of the demo.
+
+## Use
+
+```rust
+// Once for each map, after `set_atmosphere`.
+let sky = Sky {
+    haze: 1.0,
+    ground: Color::linear(0.16, 0.17, 0.10), // mean colour of the ground
+    clouds: Clouds { cover: 0.4, ..Clouds::default() },
+    fog: SkyFog { base: 0.0, falloff: 60.0, sun: 1.0 },
+    ..Sky::default()
+};
+ctx.set_sky(Some(sky));
+
+// The sun: its direction as always, and a colour that fits.
+ctx.set_light(Light {
+    direction,
+    color: sky.sunlight(direction),
+    ..light
+});
+```
+
+`ctx.set_sky(None)`, as at the start, is exactly the picture without all this.
+
+## What to set for each map
+
+| | |
+|---|---|
+| `Light::direction` | also the sun in the sky. May point upwards: then the sun has set |
+| `Light::color` | the game's choice; `Sky::sunlight` gives one that fits, black after sunset. The sky does not change it by itself |
+| `Sky::ground` | average of the ground texture in linear light, as for grass. Lights undersides and is what the lower half of metal reflects |
+| `Sky::haze` | 0.5 to 2 for fine weather, 5 for milky air |
+| `Clouds::cover` | 0.3 to 0.5 for a fine day. From 0.5 on the air gets grey too |
+| `Clouds::time` | `None` in the game; a fixed number for repeatable pictures |
+| `SkyFog::base` | height of the lowest ground that is walked on |
+| `Atmosphere::fog_start`, `fog_end`, `exposure`, `lightmap_occlusion` | as before |
+
+Not used any more while there is a sky: `Atmosphere::fog_color`,
+`set_sky_color`, and `sky_light` and `ground_light` of the `Atmosphere`.
+
+Maps inside of something (caves, cellars): better no sky, or reflections and fog
+have the colours of one.
+
+## Light
+
+- **Diffuse**: spherical harmonics with nine colours of the same sky, clouds and
+  ground, instead of a blurred cube; they are as good for this and need no
+  texture, so that grass can use them for each vertex. They keep half of the
+  colour of the sky: eyes take blue shade for grey.
+- **Baked light stays as it is**: light maps and ambient cubes are the diffuse
+  ambient light where there are any. They were baked for one sun and one sky, so a
+  map with other times of day needs other ones, or none.
+- **Reflections**: a cube of 64 x 64 pixels with five versions for roughness 0 to
+  1 (GGX, 512 samples each), multiplied with Karis' analytic fit of the split sum.
+  Everywhere, for materials that shine; see `TEXTURES.md`.
+- What hides the sky from a place hides it in reflections: the ambient light
+  there (baked, times the screen-space occlusion), compared with what an open
+  place would get, says how much. The rest of the reflection gets the colour of
+  the ambient light. So rooms need baked light to be dark in metal, too.
+- `Effects::sky_light` off: ambient light is `Light::ambient`, as before; sky,
+  reflections and fog stay.
+- The cube has the average of the clouds, not each single one, and no sun: the
+  highlight of the `Light` is the sun.
+
+## Fog
+
+- Its colour is that of the clear sky in the same direction, brighter towards the
+  sun, so far hills end in the sky without an edge.
+- `fog_start` and `fog_end` hold for a view along the ground at `SkyFog::base`.
+  Higher up there is less of it, below more (at most twice as much).
+- The last quarter before `fog_end` always becomes completely fog, at any height:
+  what is not drawn beyond is never missed.
+- It is mixed as light, unlike the fog without a sky, whose colour appears as it
+  was chosen. The sky is light as well: neither of them goes through `shown_as`
+  (see `POST.md`).
+
+## Bloom
+
+The sun's disc is up to 80 times as bright as a white surface, so with
+`set_bloom` it glows; the default `Bloom` fits. A low sun glows less visibly,
+because the sky around it is bright. Without tone mapping the sky around a low
+sun is cut off to plain yellow.
+
+## Time of day
+
+Turn `Light::direction` and set `Light::color` in each frame. Dusk is brighter
+than in reality: the light falls by a factor of about fifteen, not a thousand,
+before `Sky::night` is all that is left. There are no stars and no moon.
+
+## Cost
+
+- Nothing changes: one small upload in each frame. The clouds only move.
+- The sun moves: the light is calculated in parts, 4 of 48 rows in a frame, and
+  shown when it is complete, every 12 frames. About half a millisecond of the
+  main thread per frame.
+- Another sky, or a sun that jumps by more than two degrees: at once, 5 ms; with
+  another haze 13 ms, and the first time 22 ms. Set the sky while loading.
+- Whenever new light is shown, the graphics card fills the cube for reflections
+  again: 0.28 ms in that one frame (RTX 3090).
+- Graphics card otherwise: below 0.05 ms at 2560 x 1440 (GPU of the development computer).
+  Memory: 0.5 MB, also without a sky.

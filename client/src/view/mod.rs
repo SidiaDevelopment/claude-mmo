@@ -11,6 +11,7 @@ mod cobbles;
 mod dressing;
 pub mod dump;
 mod forest;
+pub mod grass;
 mod ground;
 mod layout;
 mod masonry;
@@ -21,6 +22,7 @@ pub mod props;
 pub mod raycast;
 pub mod scenery;
 mod surface;
+mod turf;
 mod unwrap;
 
 use std::f32::consts::TAU;

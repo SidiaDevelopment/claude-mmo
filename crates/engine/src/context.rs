@@ -8,14 +8,17 @@ use winit::window::{CursorGrabMode, Window};
 
 use crate::animation::Animator;
 use crate::audio::{Audio, Sound};
+use crate::particles::ParticleSystem;
+use crate::post::PostSettings;
 use crate::render::{DrawList, GrassList, Renderer, Scene, ScreenshotDone};
 use crate::time::FixedTimestep;
 use crate::ui_focus::UiFocus;
 use crate::{
-    load_animated_gltf, load_gltf, AnimatedModel, AnimatedModelData, Appearance, Atmosphere,
-    Camera, Color, CpuTimes, DisplayInfo, Effects, Grass, GrassLight, GrassPatch, GrassPlant,
-    GrassStyle, GrassView, Input, Light, Lightmap, LightmapData, Mesh, MeshData, ModelError,
-    Projected, Ray, RenderStats, ShadowQuality, SoundError, Wind,
+    load_animated_gltf, load_gltf, AnimatedModel, AnimatedModelData, Appearance, Atmosphere, Bloom,
+    Camera, Color, CpuTimes, DisplayInfo, Effects, Emitter, Grass, GrassLight, GrassPatch,
+    GrassPlant, GrassStyle, GrassView, Input, Light, Lightmap, LightmapData, Mesh, MeshData,
+    ModelError, ParticleStyle, PostTimes, Projected, Ray, RenderStats, ShadowQuality, Sky,
+    SoundError, Wind,
 };
 
 /// Default for [`Context::set_shadow_radius`].
@@ -65,6 +68,7 @@ impl Context {
                 camera: Camera::default(),
                 light: Light::default(),
                 sky: Color::hex(0x87b5d9),
+                calculated_sky: None,
                 atmosphere: Atmosphere::default(),
                 effects: Effects::default(),
                 lightmap: None,
@@ -74,6 +78,8 @@ impl Context {
                 shadow_radius: SHADOW_RADIUS,
                 shadow_quality: ShadowQuality::default(),
                 show_cascades: false,
+                post: PostSettings::default(),
+                particles: ParticleSystem::default(),
             },
             egui,
             frame_input: Input::default(),
@@ -357,6 +363,70 @@ impl Context {
         self.scene.atmosphere
     }
 
+    /// Glow around very bright things; `None`, as at the start, is without.
+    /// Stays in effect until changed. See `crates/engine/POST.md`.
+    pub fn set_bloom(&mut self, bloom: Option<Bloom>) {
+        self.scene.post.bloom = bloom.and_then(Bloom::checked);
+    }
+
+    pub fn bloom(&self) -> Option<Bloom> {
+        self.scene.post.bloom
+    }
+
+    /// How bright surfaces with [`Vertex::glow`](crate::Vertex::glow) are. 1, as
+    /// at the start, shows their colours as they are; 4 to 8 makes them glow
+    /// with [`set_bloom`](Self::set_bloom). Stays in effect until changed.
+    pub fn set_emissive_strength(&mut self, strength: f32) {
+        if strength.is_finite() && strength >= 0.0 {
+            self.scene.post.emissive = strength;
+        }
+    }
+
+    pub fn emissive_strength(&self) -> f32 {
+        self.scene.post.emissive
+    }
+
+    /// Starts something that emits particles all the time: a chimney, a torch,
+    /// a portal. `place` says where it is and what is up for it (its Y axis).
+    /// It emits until the [`Emitter`] is dropped. See
+    /// `crates/engine/PARTICLES.md`.
+    pub fn create_emitter(&mut self, style: &ParticleStyle, place: Mat4) -> Emitter {
+        self.scene.particles.create_emitter(style, place)
+    }
+
+    /// Moves an emitter, for example with the hand that holds the torch. What
+    /// it has emitted stays where it is.
+    pub fn place_emitter(&mut self, emitter: &Emitter, place: Mat4) {
+        self.scene.particles.place(emitter, place);
+    }
+
+    /// Pauses an emitter; what it has emitted lives on.
+    pub fn set_emitting(&mut self, emitter: &Emitter, emitting: bool) {
+        self.scene.particles.set_emitting(emitter, emitting);
+    }
+
+    /// This many particles at once: a hit, a spell that strikes. Call it once.
+    pub fn burst(&mut self, style: &ParticleStyle, place: Mat4, count: u32) {
+        self.scene.particles.burst(style, place, count);
+    }
+
+    /// Removes all particles at once, for another scene. Emitters begin anew.
+    pub fn clear_particles(&mut self) {
+        self.scene.particles.clear();
+    }
+
+    /// The time in seconds at which particles are shown, instead of
+    /// [`elapsed`](Self::elapsed): the same calls with the same times always
+    /// give the same picture. Set it before the first particles.
+    pub fn set_particle_time(&mut self, time: Option<f64>) {
+        self.scene.particles.set_time(time);
+    }
+
+    /// Alive at the moment, in view or not.
+    pub fn particle_count(&self) -> usize {
+        self.scene.particles.len()
+    }
+
     /// Uploads a light map. Do this once for each map, not every frame.
     pub fn create_lightmap(&self, data: &LightmapData) -> Result<Lightmap, ModelError> {
         self.renderer.create_lightmap(data)
@@ -418,6 +488,12 @@ impl Context {
         self.renderer.set_detailed_stats(detailed);
     }
 
+    /// The parts of [`GpuTimes::scene`](crate::GpuTimes::scene) that come after
+    /// the meshes, while [`set_detailed_stats`](Self::set_detailed_stats) is on.
+    pub fn post_times(&self) -> PostTimes {
+        self.renderer.post_times()
+    }
+
     /// Where the time of the previous frame went.
     pub fn cpu_times(&self) -> CpuTimes {
         self.cpu_times
@@ -436,6 +512,23 @@ impl Context {
     /// [`Atmosphere::fog_color`].
     pub fn set_sky_color(&mut self, color: Color) {
         self.scene.sky = color;
+    }
+
+    /// A calculated sky for the current scene. Ambient light (where none is
+    /// baked), reflections and the colour of the fog come from it, instead of
+    /// from [`set_sky_color`](Self::set_sky_color) and the colours of the
+    /// [`Atmosphere`]. `None`, as at the start, is the plain sky. Stays in
+    /// effect until changed. `crates/engine/SKY.md` describes how to use it.
+    ///
+    /// Setting the same one again costs nothing. A sun that moves slowly is
+    /// followed a few frames behind; any other change is calculated at once,
+    /// which takes some milliseconds.
+    pub fn set_sky(&mut self, sky: Option<Sky>) {
+        self.scene.calculated_sky = sky;
+    }
+
+    pub fn sky(&self) -> Option<Sky> {
+        self.scene.calculated_sky
     }
 
     /// Where a world position appears in the window.

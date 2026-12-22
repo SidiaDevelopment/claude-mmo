@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use engine::{AmbientOcclusion, Effects, ShadowQuality, SurfaceDetail};
+use engine::{AmbientOcclusion, Bloom, Effects, ShadowQuality, Sky, SurfaceDetail, Vec3};
 
 pub const USAGE: &str = "options:
   --screenshot <path>  save a PNG after --frames frames, then exit
@@ -41,16 +41,16 @@ pub const USAGE: &str = "options:
                        (default 35,55)
   --wind <strength>    with --grass: 0 to 1 (default 0.35); --time sets its
                        time
-  --look-at <m>        with --grass: height of the point the camera looks at
+  --look-at <m>        with --grass or --outdoors: height of the point the camera looks at
                        (default 1)
   --grass-shadows, --grass-occlusion   with --grass: more passes with grass
-  --sun <deg>,<deg>    with --surface, --grass or --street: how high the sun is and from where it
+  --sun <deg>,<deg>    with --surface, --grass, --outdoors, --street or --sky: how high the sun is and from where it
                        shines, as --angle (default 40,80)
   --relief <m>,<level> with --surface: height of the ground and which part of
                        it stays in place (default 0.04,0.6)
   --spacing <m>        with --surface: between its vertices (default 0.05)
   --fade <m>,<m>       with --surface: where it gets flat (default 7,10)
-  --street           instead of the scene: trees and houses along a street 150 m
+  --street             instead of the scene: trees and houses along a street 150 m
                        long, with bushes, flowers and grass; uses --sun, --wind,
                        --plants, --look-at and --time
   --shadows <quality>  single (default), low, medium, high, or
@@ -60,7 +60,27 @@ pub const USAGE: &str = "options:
   --sway <factor>      with --street: on how much plants move (default 1);
                        0: they are drawn as meshes that cannot
   --through <factor>   with --street: light through leaves (default 1)
+  --lamps              with --street: lanterns, and smoke from the chimneys
   --shift <x>,<z>      moves the camera and its target, in metres
+  --glow               instead of the scene: lamps and particles at dusk; also
+                       takes --look-at and --sun
+  --day                with --glow: in the usual light
+  --fog <m>,<m>        with --glow: where the fog begins and ends
+  --no-particles       with --glow: only what glows
+  --particles <n>      with --glow: this many clouds instead of everything else
+  --hard               with --glow: particles do not fade in front of things
+  --chimney <x>,<z>    with --glow: where the smoke comes from (default 6.4,-13.2)
+  --bloom <part>       glow around bright things, everywhere (default: none)
+  --bloom-from <n>     how bright they have to be (default 4)
+  --bloom-radius <n>   0 to 1 (default 0.7)
+  --emissive <n>       brightness of glowing surfaces (default 1)
+  --outdoors           instead of the scene: metal and rough things, sheds and
+                       hills, for the sky
+  --sky                a calculated sky, in every scene, with the light of its
+                       sun; for repeatable pictures also --clouds
+  --clouds <c>,<s>     with --sky: cover from 0 to 1, and stop them at this time
+  --haze <n>           with --sky: 0 is clear air, 1 a fine day, 5 milky
+  --moving-sun         with --sky: the sun moves a little in every frame
   --stress             instead of the scene: 5000 static and 300 animated
                        instances; prints frame times and exits
   --scale <n>          with --stress: that many times the instances";
@@ -77,6 +97,7 @@ pub struct Options {
     pub shadow_quality: ShadowQuality,
     pub show_cascades: bool,
     pub street: bool,
+    pub lamps: bool,
     pub sway: f32,
     pub through: f32,
     pub shift: (f32, f32),
@@ -94,6 +115,9 @@ pub struct Options {
     pub baked: bool,
     pub surface: bool,
     pub sun: (f32, f32),
+    pub outdoors: bool,
+    pub sky: Option<Sky>,
+    pub moving_sun: bool,
     pub grass: bool,
     pub plants: f32,
     pub blades: u32,
@@ -108,6 +132,15 @@ pub struct Options {
     pub relief: (f32, f32),
     pub spacing: f32,
     pub fade: (f32, f32),
+    pub glow: bool,
+    pub day: bool,
+    pub fog: Option<(f32, f32)>,
+    pub no_particles: bool,
+    pub hard: bool,
+    pub particles: Option<u32>,
+    pub chimney: (f32, f32),
+    pub bloom: Option<Bloom>,
+    pub emissive: f32,
     pub stress: bool,
     pub scale: u32,
 }
@@ -125,6 +158,7 @@ impl Options {
             shadow_quality: ShadowQuality::SINGLE,
             show_cascades: false,
             street: false,
+            lamps: false,
             sway: 1.0,
             through: 1.0,
             shift: (0.0, 0.0),
@@ -142,6 +176,9 @@ impl Options {
             baked: false,
             surface: false,
             sun: (40.0, 80.0),
+            outdoors: false,
+            sky: None,
+            moving_sun: false,
             grass: false,
             plants: 90.0,
             blades: 3,
@@ -156,6 +193,15 @@ impl Options {
             relief: (0.04, 0.6),
             spacing: 0.05,
             fade: (7.0, 10.0),
+            glow: false,
+            day: false,
+            fog: None,
+            no_particles: false,
+            hard: false,
+            particles: None,
+            chimney: (6.4, -13.2),
+            bloom: None,
+            emissive: 1.0,
             stress: false,
             scale: 1,
         };
@@ -195,6 +241,18 @@ impl Options {
                 "--look-at" => options.look_at = number(&arg, &value()?)?,
                 "--grass-shadows" => options.grass_shadows = true,
                 "--grass-occlusion" => options.grass_occlusion = true,
+                "--outdoors" => options.outdoors = true,
+                "--sky" => _ = options.sky.get_or_insert_default(),
+                "--clouds" => {
+                    let (cover, time) = pair(&arg, &value()?, ',')?;
+                    let clouds = &mut options.sky.get_or_insert_default().clouds;
+                    clouds.cover = cover;
+                    clouds.time = Some(f64::from(time));
+                }
+                "--haze" => {
+                    options.sky.get_or_insert_default().haze = number(&arg, &value()?)?;
+                }
+                "--moving-sun" => options.moving_sun = true,
                 "--surface" => options.surface = true,
                 "--sun" => options.sun = pair(&arg, &value()?, ',')?,
                 "--relief" => options.relief = pair(&arg, &value()?, ',')?,
@@ -202,17 +260,45 @@ impl Options {
                 "--fade" => options.fade = pair(&arg, &value()?, ',')?,
                 "--street" => options.street = true,
                 "--shadows" => options.shadow_quality = shadow_quality(&value()?)?,
+                "--lamps" => options.lamps = true,
                 "--show-cascades" => options.show_cascades = true,
                 "--no-reuse" => reuse = false,
                 "--sway" => options.sway = number(&arg, &value()?)?,
                 "--through" => options.through = number(&arg, &value()?)?,
                 "--shift" => options.shift = pair(&arg, &value()?, ',')?,
+                "--glow" => options.glow = true,
+                "--day" => options.day = true,
+                "--fog" => options.fog = Some(pair(&arg, &value()?, ',')?),
+                "--hard" => options.hard = true,
+                "--no-particles" => options.no_particles = true,
+                "--particles" => options.particles = Some(number(&arg, &value()?)?),
+                "--chimney" => options.chimney = pair(&arg, &value()?, ',')?,
+                "--bloom" => {
+                    let bloom = options.bloom.get_or_insert_default();
+                    bloom.intensity = number(&arg, &value()?)?;
+                }
+                "--bloom-from" => {
+                    let bloom = options.bloom.get_or_insert_default();
+                    bloom.threshold = number(&arg, &value()?)?;
+                }
+                "--bloom-radius" => {
+                    let bloom = options.bloom.get_or_insert_default();
+                    bloom.radius = number(&arg, &value()?)?;
+                }
+                "--emissive" => options.emissive = number(&arg, &value()?)?,
                 "--stress" => options.stress = true,
                 _ => return Err(format!("unknown option {arg}")),
             }
         }
         options.shadow_quality.reuse = reuse;
         Ok(options)
+    }
+
+    /// The direction that the light of the sun travels in.
+    pub fn sunbeam(&self) -> Vec3 {
+        let (up, level) = self.sun.0.to_radians().sin_cos();
+        let (sin, cos) = self.sun.1.to_radians().sin_cos();
+        -Vec3::new(sin * level, up, cos * level)
     }
 
     /// Nobody is watching: no window and no sound.

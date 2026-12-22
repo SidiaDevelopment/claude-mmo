@@ -1,5 +1,5 @@
 // What every shader of the scene needs. Put in front of the others when they are
-// compiled; see `shader_source`.
+// compiled, after `tone.wgsl`.
 
 // For `shadow.wgsl`.
 struct Cascade {
@@ -35,7 +35,8 @@ struct Globals {
     view_up: vec4<f32>,
     // Start in metres, 1 / (end - start), 1 if there is any.
     fog: vec4<f32>,
-    // Exposure, 1 if there is tone mapping, 1 if there is ambient occlusion.
+    // Exposure, 1 if there is tone mapping, 1 if there is ambient occlusion,
+    // strength of glowing surfaces.
     tone: vec4<f32>,
     // 1 if there is baked light, 1 if there is a light map as well, strength of
     // the ambient occlusion where it is used.
@@ -77,46 +78,38 @@ fn hemisphere(height: f32) -> vec3<f32> {
     return mix(globals.ground_light.rgb, globals.sky_light.rgb, 0.5 + 0.5 * height);
 }
 
-fn with_fog(color: vec3<f32>, distance: f32) -> vec3<f32> {
-    let part = smoothstep(0.0, 1.0, (distance - globals.fog.x) * globals.fog.y);
-    return mix(color, globals.fog_color.rgb, part * globals.fog.z);
+// How much of what lies at this distance is hidden by fog.
+fn fog_part(distance: f32) -> f32 {
+    return smoothstep(0.0, 1.0, (distance - globals.fog.x) * globals.fog.y) * globals.fog.z;
 }
 
-// Chosen so that at an exposure of 1 the middle tones stay about as bright and
-// as colourful as without tone mapping.
-const EXPOSURE: f32 = 1.25;
-const CONTRAST: f32 = 1.2;
-const SATURATION: f32 = 1.2;
+// Light in, light out. The fog's colour appears as it was chosen, and the two
+// are mixed the way the eye sees them: mixed as light, thin fog would already
+// hide everything dark.
+fn with_fog(color: vec3<f32>, distance: f32) -> vec3<f32> {
+    let part = fog_part(distance);
+    if part <= 0.0 {
+        return color;
+    }
+    // Lamps and fire are more than that and shine through: what they have on top
+    // is mixed as light.
+    let dimmed = min(color, vec3<f32>(2.0 / max(globals.tone.x, 1e-3)));
+    let mixed = mix(tone_map(dimmed), globals.fog_color.rgb, part);
+    return shown_as(mixed) + (color - dimmed) * (1.0 - part);
+}
 
-// The AgX film curve in the approximation by Benjamin Wrensch. Very bright
-// colours turn white instead of staying at full saturation, dark ones keep
-// their differences.
+// What the final pass will show for this light.
 fn tone_map(color: vec3<f32>) -> vec3<f32> {
     if globals.tone.y == 0.0 {
         return color;
     }
-    let to_film = mat3x3<f32>(
-        vec3<f32>(0.842479062, 0.042328242, 0.042375655),
-        vec3<f32>(0.078433600, 0.878468636, 0.078433600),
-        vec3<f32>(0.079223745, 0.079166127, 0.879142974),
-    );
-    let to_screen = mat3x3<f32>(
-        vec3<f32>(1.196879005, -0.052896852, -0.052971636),
-        vec3<f32>(-0.098020881, 1.151903130, -0.098043450),
-        vec3<f32>(-0.099029744, -0.098961177, 1.151073673),
-    );
-    // Darkest and brightest light of the film, as powers of two.
-    let darkest = -12.47393;
-    let brightest = 4.026069;
-    let light = to_film * max(color, vec3<f32>(0.0)) * globals.tone.x * EXPOSURE;
-    let x = saturate((log2(max(light, vec3<f32>(1e-10))) - darkest) / (brightest - darkest));
-    let x2 = x * x;
-    let x4 = x2 * x2;
-    var film = 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x
-        + 0.4298 * x2 + 0.1191 * x - 0.00232;
-    // The curve alone looks pale.
-    film = pow(max(film, vec3<f32>(0.0)), vec3<f32>(CONTRAST));
-    let grey = dot(film, vec3<f32>(0.2126, 0.7152, 0.0722));
-    film = grey + (film - grey) * SATURATION;
-    return pow(saturate(to_screen * film), vec3<f32>(2.2));
+    return film(color, globals.tone.x);
+}
+
+// The light for which the final pass will show this colour.
+fn shown_as(color: vec3<f32>) -> vec3<f32> {
+    if globals.tone.y == 0.0 {
+        return color;
+    }
+    return film_light(color, globals.tone.x);
 }

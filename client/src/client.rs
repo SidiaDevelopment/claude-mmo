@@ -38,6 +38,7 @@ use crate::view::actors::{Actors, Models};
 use crate::view::backdrop::Backdrop;
 use crate::view::baked::Loading;
 use crate::view::camera::{CameraOptions, OrbitCamera};
+use crate::view::grass::GrassOptions;
 use crate::view::nameplates::Nameplates;
 use crate::view::picking;
 use crate::view::props::Props;
@@ -83,6 +84,8 @@ pub struct Client {
     fps: FpsCounter,
     pub display: Display,
     pub graphics: Graphics,
+    /// See [`GrassOptions`].
+    pub wind_time: Option<f64>,
     graphics_in_use: GraphicsInUse,
     performance: Performance,
     performance_window: PerformanceWindow,
@@ -135,6 +138,7 @@ impl Client {
             fps: FpsCounter::default(),
             display: chosen.display,
             graphics: chosen.graphics,
+            wind_time: None,
             graphics_in_use: GraphicsInUse::new(chosen.graphics.interface, ctx.display_info()),
             performance: Performance::default(),
             performance_window: PerformanceWindow::default(),
@@ -206,6 +210,10 @@ impl Client {
             self.ui_time,
             &ctx.render_stats(),
         );
+        let grass = GrassOptions {
+            level: self.graphics.grass,
+            wind_time: self.wind_time,
+        };
         let ui_began;
         let egui = ctx.egui();
         let mut actions = Vec::new();
@@ -213,12 +221,12 @@ impl Client {
         let mut ears = None;
         match &mut self.screen {
             Screen::Login => {
-                self.backdrop.show(ctx);
+                self.backdrop.show(ctx, grass);
                 ui_began = Instant::now();
                 actions.extend(self.login.show(&egui, self.network.progress()));
             }
             Screen::Characters => {
-                self.backdrop.show(ctx);
+                self.backdrop.show(ctx, grass);
                 ui_began = Instant::now();
                 actions.extend(self.characters.show(&egui, &self.data));
             }
@@ -250,6 +258,7 @@ impl Client {
                     ctx,
                     &self.models,
                     &self.camera_options,
+                    grass,
                     &controls,
                     &mut actions,
                 );
@@ -635,6 +644,7 @@ impl InGame {
         ctx: &mut Context,
         models: &Models,
         options: &CameraOptions,
+        grass: GrassOptions,
         controls: &Controls,
         actions: &mut Vec<Action>,
     ) {
@@ -660,7 +670,7 @@ impl InGame {
             }
         }
 
-        self.scenery.draw(ctx, position);
+        self.scenery.draw(ctx, position, grass);
         self.actors
             .draw(ctx, models, &self.scenery, &self.world, position, now);
         self.nameplates.draw(ctx, models, &self.world, position);

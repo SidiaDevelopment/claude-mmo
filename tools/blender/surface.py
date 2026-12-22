@@ -192,7 +192,6 @@ def update(path, model, target):
     uv = np.array([c for t in model.triangles for c in t[2]], float).reshape(-1, 3, 2) * [1, -1] + [0, 1]
     color = np.array([c for t in model.triangles for c in t[3]], float).reshape(-1, 3, 3)
     names = np.array([t[1] for t in model.triangles])
-    pictures = np.array([str(kit.MATERIALS[n][0]) for n in names])
     # The middle and the size of a triangle tell which one it is.
     whole = lambda p, n: np.column_stack([p.mean(1), p.min(1), p.max(1), n.mean(1) * 0.05])
     have = whole(point, normal)
@@ -210,14 +209,15 @@ def update(path, model, target):
         rows = found[:, None]
         new_uv = uv[rows, corner]
         old_uv = p.arrays["TEXCOORD_0"][t]
-        same = (pictures[found] == str(kit.MATERIALS[p.material][0])) & (np.abs(new_uv - old_uv).max((1, 2)) < 2e-3)
+        same = np.abs(new_uv - old_uv).max((1, 2)) < 2e-3
         new_uv = np.where(same[:, None, None], old_uv, new_uv).astype(np.float32)
         moved += int((~same).sum())
         new_color = np.round(np.clip(color[rows, corner], 0, 1) * 65535).astype(np.uint16)
         old_color = p.arrays["COLOR_0"][t][:, :, :3]
-        near = np.abs(new_color.astype(int) - old_color).max(2, keepdims=True) <= 64  # Only rounded differently.
+        change = np.abs(new_color.astype(int) - old_color).max(2, keepdims=True)
+        near = change <= 64  # Only rounded differently.
         new_color = np.where(near, old_color, new_color).astype(np.uint16)
-        tinted += int((~near).any((1, 2)).sum())
+        tinted += int((change > 2000).any((1, 2)).sum())
         p.arrays.pop("TANGENT", None)
         for kind in sorted(set(names[found])):
             pick = names[found] == kind
@@ -236,7 +236,9 @@ def update(path, model, target):
     assert len(taken) == len(names), f"{path}: {len(taken)} triangles, the scripts build {len(names)}"
     twice = len(taken) - len(np.unique(taken))
     # Where two corner shades meet in one vertex, either will do.
-    if not moved and tinted < 0.05 * len(taken) and set(parts) == {p.material for p in primitives}:
+    shown = {image["uri"] for image in data.get("images", [])}
+    pictures = {f"textures/{kit.MATERIALS[k][0]}.png" for k in parts if kit.MATERIALS[k][0]}
+    if not moved and not tinted and set(parts) == {p.material for p in primitives} and pictures <= shown:
         if os.path.abspath(path) != os.path.abspath(target):
             for end in (".gltf", ".bin"):
                 shutil.copyfile(os.path.splitext(path)[0] + end, os.path.splitext(target)[0] + end)

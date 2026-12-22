@@ -1,7 +1,7 @@
 //! The sky, the light and the distance of each map. A new map gets its look
 //! here; until then it looks like the engine's default.
 
-use engine::{Atmosphere, Color, Context};
+use engine::{Atmosphere, Color, Context, Wind};
 
 /// Nothing is visible beyond this many metres from the camera. The ground ends
 /// 70 m outside the playable area, and nobody should see where.
@@ -12,6 +12,8 @@ pub struct Look {
     /// High above the horizon; everywhere if the player has switched off fog.
     sky: Color,
     air: Atmosphere,
+    /// Strength of the wind in the grass.
+    wind: f32,
 }
 
 impl Look {
@@ -30,6 +32,8 @@ impl Look {
                     exposure: 1.0,
                     lightmap_occlusion: 0.5,
                 },
+                // Between walls and houses.
+                wind: 0.16,
             },
             // Open grass: greener light from below, a little more haze.
             "meadow" => Self {
@@ -43,6 +47,7 @@ impl Look {
                     exposure: 1.05,
                     lightmap_occlusion: 0.5,
                 },
+                wind: 0.38,
             },
             _ => Self {
                 sky: Color::hex(0x87b5d9),
@@ -50,6 +55,7 @@ impl Look {
                     fog_end: HORIZON,
                     ..Atmosphere::default()
                 },
+                wind: 0.3,
             },
         }
     }
@@ -62,9 +68,15 @@ impl Look {
         &self.air
     }
 
-    pub fn apply(&self, ctx: &mut Context) {
+    /// `wind_time`: see [`GrassOptions`](super::grass::GrassOptions).
+    pub fn apply(&self, ctx: &mut Context, wind_time: Option<f64>) {
         ctx.set_sky_color(self.sky);
         ctx.set_atmosphere(self.air);
+        ctx.set_wind(Wind {
+            strength: self.wind,
+            time: wind_time,
+            ..Wind::default()
+        });
     }
 }
 

@@ -60,7 +60,7 @@ impl Wall {
 
 /// How far a solid thing reaches from its middle: to the wall behind it, and
 /// to the farthest side.
-fn reach(prop: Prop) -> (f32, f32) {
+pub fn reach(prop: Prop) -> (f32, f32) {
     match prop {
         Prop::MarketStall => (0.86, 1.45),
         Prop::Barrel => (0.36, 0.36),
@@ -393,15 +393,24 @@ pub fn fence(map: &MapDef, layout: &Layout) -> Vec<Placed> {
     fence
 }
 
+/// The plants of a map.
+#[derive(Debug, Default, PartialEq)]
+pub struct Plants {
+    /// Flowers and bushes.
+    pub green: Vec<Placed>,
+    /// Single tufts, for a ground without grass of its own.
+    pub tufts: Vec<Placed>,
+}
+
 /// Plants, everywhere but on stones, on paths and in walls. `beyond`: how far
 /// outside the playable area they grow as well.
-pub fn plants(map: &MapDef, layout: &Layout, beyond: f32) -> Vec<Placed> {
+pub fn plants(map: &MapDef, layout: &Layout, beyond: f32) -> Plants {
     /// One try for each square of this many metres.
     const STEP: f32 = 1.45;
     let mut random = layout.random(3);
     let (min, max) = (Vec2::from(map.min), Vec2::from(map.max));
     let count = ((max - min + 2.0 * beyond) / STEP).ceil();
-    let mut plants = Vec::new();
+    let mut plants = Plants::default();
     for ix in 0..count.x as u32 {
         for iz in 0..count.y as u32 {
             let jitter = Vec2::new(random.unit(), random.unit());
@@ -441,7 +450,11 @@ pub fn plants(map: &MapDef, layout: &Layout, beyond: f32) -> Vec<Placed> {
             } else {
                 (Prop::GrassTuft, 0.7 + 0.5 * size)
             };
-            plants.push(Placed {
+            let list = match prop {
+                Prop::GrassTuft | Prop::GrassTall => &mut plants.tufts,
+                _ => &mut plants.green,
+            };
+            list.push(Placed {
                 prop,
                 at,
                 lift: 0.0,
@@ -498,7 +511,7 @@ fn is_open(map: &MapDef, at: Vec2) -> bool {
 }
 
 /// Metres from a point to an obstacle, 0 or less inside.
-fn distance_to(obstacle: &Obstacle, at: Vec2) -> f32 {
+pub fn distance_to(obstacle: &Obstacle, at: Vec2) -> f32 {
     match obstacle {
         Obstacle::Box {
             center,
@@ -566,7 +579,8 @@ mod tests {
                 let layout = Layout::new(map);
                 let mut all = solid(map, &layout);
                 all.extend(fence(map, &layout));
-                all.extend(plants(map, &layout, 20.0));
+                let plants = plants(map, &layout, 20.0);
+                all.extend(plants.green.into_iter().chain(plants.tufts));
                 all.extend(rocks_beyond(map, &layout, 40.0));
                 all
             };
@@ -581,7 +595,8 @@ mod tests {
         let data = testing::data();
         for map in data.maps.values() {
             let layout = Layout::new(map);
-            for p in plants(map, &layout, 20.0) {
+            let plants = plants(map, &layout, 20.0);
+            for p in plants.green.into_iter().chain(plants.tufts) {
                 let (min, max) = (Vec2::from(map.min), Vec2::from(map.max));
                 let inside = (p.at - min).min(max - p.at).min_element() > 0.0;
                 assert!(!inside || p.prop != Prop::Bush || p.scale < 0.5, "{p:?}");
