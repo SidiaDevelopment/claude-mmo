@@ -55,6 +55,16 @@ pub struct Counters {
     clients: AtomicU64,
 }
 
+impl Counters {
+    /// Packets dropped on purpose: from clients to the server, and back.
+    pub fn lost(&self) -> (u64, u64) {
+        (
+            self.to_server.lost.load(Relaxed),
+            self.to_client.lost.load(Relaxed),
+        )
+    }
+}
+
 impl fmt::Display for Counters {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "clients {}", self.clients.load(Relaxed))?;

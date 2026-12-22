@@ -1,0 +1,272 @@
+//! Predicting this player's own movement, and steering around obstacles.
+
+use std::collections::VecDeque;
+
+use collision::{distance, CollisionWorld};
+use gamedata::PlayerConfig;
+use protocol::{MoveAck, MoveInput, Vec3, MAX_INPUTS_PER_DATAGRAM, TICK_DT};
+
+/// Unacknowledged inputs kept; more than a second of round trip.
+const MAX_UNACKED: usize = 200;
+
+/// Client-side prediction as in docs/architecture.md, section 7: inputs apply
+/// at once; each acknowledgement resets to the server's position and replays
+/// the inputs after it.
+#[derive(Debug)]
+pub struct Motion {
+    pub position: Vec3,
+    next_seq: u32,
+    /// Inputs not acknowledged yet, with the position predicted after each.
+    unacked: VecDeque<(MoveInput, Vec3)>,
+    recent: VecDeque<MoveInput>,
+    speed: f32,
+    radius: f32,
+    /// Distance between predicted and acknowledged position, for each
+    /// acknowledged step of walking. Standing still is easy to predict.
+    pub errors: Vec<f32>,
+}
+
+impl Motion {
+    pub fn new(position: Vec3, next_seq: u32, player: &PlayerConfig) -> Self {
+        Self {
+            position,
+            next_seq,
+            unacked: VecDeque::new(),
+            recent: VecDeque::new(),
+            speed: player.move_speed,
+            radius: player.radius,
+            errors: Vec::new(),
+        }
+    }
+
+    /// Predicts one tick of walking and returns the inputs to send.
+    pub fn step(&mut self, world: &CollisionWorld, dir: [f32; 2], yaw: f32) -> &[MoveInput] {
+        let input = MoveInput {
+            seq: self.next_seq,
+            dir,
+            yaw,
+        };
+        self.next_seq = self.next_seq.wrapping_add(1);
+        self.position = world.step(self.position, dir, self.speed, self.radius, TICK_DT);
+        if self.unacked.len() == MAX_UNACKED {
+            self.unacked.pop_front();
+        }
+        self.unacked.push_back((input, self.position));
+        if self.recent.len() == MAX_INPUTS_PER_DATAGRAM {
+            self.recent.pop_front();
+        }
+        self.recent.push_back(input);
+        self.recent.make_contiguous()
+    }
+
+    pub fn acknowledge(&mut self, world: &CollisionWorld, ack: MoveAck) {
+        let mut predicted = None;
+        while let Some((input, after)) = self.unacked.front() {
+            let ahead = input.seq.wrapping_sub(ack.input_seq);
+            if ahead != 0 && ahead <= u32::MAX / 2 {
+                break;
+            }
+            if ahead == 0 {
+                predicted = Some((*after, input.dir != [0.0, 0.0]));
+            }
+            self.unacked.pop_front();
+        }
+        let Some((predicted, walking)) = predicted else {
+            return;
+        };
+        let error = distance(predicted, ack.position);
+        if walking {
+            self.errors.push(error);
+        }
+        if error > 0.0 {
+            self.position = ack.position;
+            for (input, after) in &mut self.unacked {
+                self.position =
+                    world.step(self.position, input.dir, self.speed, self.radius, TICK_DT);
+                *after = self.position;
+            }
+        }
+    }
+
+    /// The server moved the player (respawn). Inputs under way were meant for
+    /// the old place and say nothing about the prediction.
+    pub fn teleport(&mut self, position: Vec3) {
+        self.position = position;
+        self.unacked.clear();
+    }
+
+    /// Sequence number of the last input made.
+    pub fn last_seq(&self) -> u32 {
+        self.next_seq.wrapping_sub(1)
+    }
+
+    pub fn radius(&self) -> f32 {
+        self.radius
+    }
+
+    pub fn step_length(&self) -> f32 {
+        self.speed * TICK_DT
+    }
+}
+
+/// Walks towards goals. Remembers on which side it is passing an obstacle, so
+/// that it does not turn back and forth in front of it.
+#[derive(Debug, Clone, Copy)]
+pub struct Steering {
+    side: f32,
+}
+
+impl Default for Steering {
+    fn default() -> Self {
+        Self { side: 1.0 }
+    }
+}
+
+impl Steering {
+    /// How far ahead obstacles are considered, metres.
+    const LOOK_AHEAD: f32 = 3.0;
+
+    /// The direction for the next tick; zero once within `near` of the goal.
+    pub fn toward(
+        &mut self,
+        world: &CollisionWorld,
+        motion: &Motion,
+        goal: Vec3,
+        near: f32,
+    ) -> [f32; 2] {
+        let from = motion.position;
+        let left = distance(from, goal);
+        if left <= near.max(0.02) {
+            return [0.0, 0.0];
+        }
+        let straight = [(goal.x - from.x) / left, (goal.z - from.z) / left];
+        let look = left.min(Self::LOOK_AHEAD);
+        let free = |dir: [f32; 2]| {
+            let to = Vec3::new(from.x + dir[0] * look, 0.0, from.z + dir[1] * look);
+            world.is_path_free(from, to, motion.radius())
+        };
+        let mut dir = straight;
+        if !free(straight) {
+            let turns =
+                |side: f32| (1..=9).map(move |k| side * (k as f32) * std::f32::consts::PI / 12.0);
+            let found = turns(self.side)
+                .chain(turns(-self.side))
+                .find(|angle| free(turned(straight, *angle)));
+            if let Some(angle) = found {
+                self.side = angle.signum();
+                dir = turned(straight, angle);
+            }
+        }
+        // Do not overshoot.
+        let scale = (left / motion.step_length()).min(1.0);
+        [dir[0] * scale, dir[1] * scale]
+    }
+
+    /// Tries the other way round, after getting stuck.
+    pub fn turn_around(&mut self) {
+        self.side = -self.side;
+    }
+}
+
+fn turned([x, z]: [f32; 2], angle: f32) -> [f32; 2] {
+    let (sin, cos) = angle.sin_cos();
+    [x * cos - z * sin, x * sin + z * cos]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gamedata::GameData;
+
+    fn meadow() -> (CollisionWorld, PlayerConfig) {
+        let data = GameData::load(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data")).unwrap();
+        (CollisionWorld::new(&data.maps["meadow"]), data.game.player)
+    }
+
+    #[test]
+    fn right_predictions_have_no_error_and_wrong_ones_are_corrected() {
+        let (world, player) = meadow();
+        let mut motion = Motion::new(Vec3::default(), 1, &player);
+        for _ in 0..5 {
+            motion.step(&world, [0.0, 1.0], 0.0);
+        }
+        // The server agrees about input 2, then ignored input 3.
+        motion.acknowledge(
+            &world,
+            MoveAck {
+                input_seq: 2,
+                position: Vec3::new(0.0, 0.0, 0.6),
+            },
+        );
+        assert!(motion.errors[0] < 1e-4, "{:?}", motion.errors);
+        motion.acknowledge(
+            &world,
+            MoveAck {
+                input_seq: 3,
+                position: Vec3::new(0.0, 0.0, 0.6),
+            },
+        );
+        assert!((motion.errors[1] - 0.3).abs() < 1e-4, "{:?}", motion.errors);
+        assert!(
+            (motion.position.z - 1.2).abs() < 1e-4,
+            "{:?}",
+            motion.position
+        );
+        // Old acknowledgements change nothing.
+        motion.acknowledge(
+            &world,
+            MoveAck {
+                input_seq: 1,
+                position: Vec3::default(),
+            },
+        );
+        assert_eq!(motion.errors.len(), 2);
+        assert_eq!(motion.last_seq(), 5);
+    }
+
+    #[test]
+    fn repeats_only_the_newest_inputs() {
+        let (world, player) = meadow();
+        let mut motion = Motion::new(Vec3::default(), 1, &player);
+        for _ in 0..9 {
+            motion.step(&world, [0.0, 0.0], 0.0);
+        }
+        let seqs: Vec<u32> = motion
+            .step(&world, [0.0, 0.0], 0.0)
+            .iter()
+            .map(|i| i.seq)
+            .collect();
+        assert_eq!(seqs, [7, 8, 9, 10]);
+    }
+
+    #[test]
+    fn finds_the_way_around_every_obstacle() {
+        let (world, player) = meadow();
+        // Straight through the obstacles of the map, both ways.
+        for (a, b) in [
+            ([2.0, -6.0], [14.0, -6.0]),
+            ([-12.0, 5.0], [-12.0, 15.0]),
+            ([-6.0, -20.0], [-6.0, -8.0]),
+        ] {
+            for (from, to) in [(a, b), (b, a)] {
+                let (from, to) = (
+                    Vec3::new(from[0], 0.0, from[1]),
+                    Vec3::new(to[0], 0.0, to[1]),
+                );
+                let mut motion = Motion::new(from, 1, &player);
+                let mut steering = Steering::default();
+                let mut ticks = 0;
+                while distance(motion.position, to) > 0.1 {
+                    let dir = steering.toward(&world, &motion, to, 0.05);
+                    motion.step(&world, dir, 0.0);
+                    ticks += 1;
+                    assert!(
+                        ticks < 200,
+                        "stuck at {:?} on the way from {from:?} to {to:?}",
+                        motion.position
+                    );
+                }
+            }
+        }
+    }
+}

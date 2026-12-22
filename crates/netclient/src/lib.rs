@@ -49,7 +49,7 @@ mod tls;
 
 pub use address::BadAddress;
 pub use login::{LoginClient, LoginError, Ticket};
-pub use session::{connect, CloseReason, ConnectError, Event, SendError, Session};
+pub use session::{connect, quic_config, CloseReason, ConnectError, Event, SendError, Session};
 pub use threaded::{NetClient, Pending};
 pub use tls::{CaError, TrustedCa};
 

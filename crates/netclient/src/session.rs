@@ -232,7 +232,10 @@ pub(crate) async fn connect_with_shutdown(
     })
 }
 
-fn quic_config(ca: &TrustedCa) -> Result<quinn::ClientConfig, ConnectError> {
+/// The QUIC settings [`connect`] uses. Only for tools that must break the
+/// rules of the session on purpose, such as hostile test clients; everything
+/// else uses [`connect`].
+pub fn quic_config(ca: &TrustedCa) -> Result<quinn::ClientConfig, ConnectError> {
     let tls = ca
         .client_config(Some(protocol::ALPN))
         .map_err(|e| ConnectError::Tls(e.to_string()))?;

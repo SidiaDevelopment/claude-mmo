@@ -3,16 +3,18 @@
 use std::time::Duration;
 
 use anyhow::{ensure, Context, Result};
+use collision::distance;
 use gamedata::{MapDef, Obstacle};
 use protocol::{Vec3, TICK_DT};
 
-use crate::bot::{Backend, Bot};
-use crate::view::{distance, WorldView};
+use crate::backend::Backend;
+use crate::bot::Bot;
+use crate::view::WorldView;
 
 const WALK_METRES: f32 = 6.0;
 const TOTAL_LIMIT: Duration = Duration::from_secs(60);
 
-pub async fn run(backend: &Backend) -> Result<()> {
+pub async fn run(backend: &'static Backend) -> Result<()> {
     tokio::time::timeout(TOTAL_LIMIT, scenario(backend))
         .await
         .with_context(|| format!("not finished after {} s", TOTAL_LIMIT.as_secs()))??;
@@ -20,7 +22,7 @@ pub async fn run(backend: &Backend) -> Result<()> {
     Ok(())
 }
 
-async fn scenario(backend: &Backend) -> Result<()> {
+async fn scenario(backend: &'static Backend) -> Result<()> {
     let (mut walker, mut watcher) = tokio::try_join!(enter(backend), enter(backend))?;
     println!(
         "{} and {} logged in and entered the world (round trip to the gateway {} ms)",
@@ -111,7 +113,7 @@ async fn scenario(backend: &Backend) -> Result<()> {
     Ok(())
 }
 
-async fn enter(backend: &Backend) -> Result<Bot> {
+async fn enter(backend: &'static Backend) -> Result<Bot> {
     let mut bot = Bot::join(backend).await?;
     let character = bot.create_character().await?;
     ensure!(
@@ -120,13 +122,13 @@ async fn enter(backend: &Backend) -> Result<Bot> {
         bot.name,
         character.name
     );
-    bot.enter_world(&character).await?;
+    bot.enter_world().await?;
     Ok(bot)
 }
 
 /// A direction in which a player can walk `length` metres in a straight line
 /// without touching an obstacle or the edge of the map.
-fn open_direction(map: &MapDef, from: Vec3, length: f32, radius: f32) -> Option<[f32; 2]> {
+pub fn open_direction(map: &MapDef, from: Vec3, length: f32, radius: f32) -> Option<[f32; 2]> {
     let margin = radius + 0.1;
     let free = |x: f32, z: f32| {
         let inside = x - margin > map.min[0]

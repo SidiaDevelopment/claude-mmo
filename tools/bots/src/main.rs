@@ -1,20 +1,32 @@
 //! Headless clients that check a running backend, and a network simulator to
 //! put between clients and the gateway. See `bots --help`.
 
+mod audit;
+mod backend;
+mod belongings;
 mod bot;
+mod checks;
+mod crew;
+mod docker;
+mod fighter;
+mod hostile;
+mod latency;
+mod load;
+mod nav;
 mod netsim;
+mod playthrough;
+mod suite;
 mod thin;
 mod view;
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
 use anyhow::Context;
-use clap::{Args, Parser, Subcommand};
-use gamedata::GameData;
-use netclient::TrustedCa;
+use clap::{Args, Parser, Subcommand, ValueEnum};
+
+use crate::backend::{Backend, BackendArgs};
 
 #[derive(Parser)]
 #[command(about = "Headless bots and a network simulator")]
@@ -31,40 +43,73 @@ enum Command {
     /// Relays UDP between clients and the gateway, adding delay and loss.
     /// Route a client through it by giving it the listen address as gateway.
     Netsim(NetsimArgs),
+    /// Checks that every item in the database has one owner, one place and an
+    /// unbroken history.
+    Audit(BackendArgs),
+    /// One bot plays the whole game loop, logs in again and finds everything
+    /// as it was, also after a restart of the whole (test) backend.
+    Loop(BackendArgs),
+    /// Many bots play; the core must keep its tick time and nobody may drop.
+    Load {
+        #[command(flatten)]
+        backend: BackendArgs,
+        #[command(flatten)]
+        load: LoadArgs,
+    },
+    /// The loop and a group fight over a slow, lossy connection.
+    Latency(BackendArgs),
+    /// Everything, one after the other, with a table at the end.
+    Suite {
+        #[command(flatten)]
+        backend: BackendArgs,
+        #[command(flatten)]
+        load: LoadArgs,
+    },
+    /// Runs one check against a backend.
+    Check {
+        name: Check,
+        #[command(flatten)]
+        backend: BackendArgs,
+        /// Repeats the random input of an earlier run of `malformed`.
+        #[arg(long)]
+        seed: Option<u64>,
+    },
 }
 
 #[derive(Args)]
-struct BackendArgs {
-    /// Login server. The certificate must be valid for the host in it.
-    #[arg(long, default_value = "https://localhost:8443")]
-    login_url: String,
-    /// The certificate authority to trust.
-    #[arg(long, default_value = "certs/ca.pem")]
-    ca: PathBuf,
-    /// Connect to this gateway (host:port) instead of the one login returns,
-    /// for example to go through netsim.
-    #[arg(long)]
-    gateway: Option<String>,
-    /// Game data directory [default: found like the client does]
-    #[arg(long)]
-    data: Option<PathBuf>,
+struct LoadArgs {
+    #[arg(long, default_value_t = 50)]
+    bots: usize,
+    /// How long all bots play together.
+    #[arg(long, default_value_t = 5.0, value_parser = minutes)]
+    minutes: f32,
 }
 
-impl BackendArgs {
-    fn load(self) -> anyhow::Result<bot::Backend> {
-        let ca = TrustedCa::from_file(&self.ca)?;
-        let dir = self
-            .data
-            .or_else(GameData::locate_dir)
-            .context("no data directory found; use --data")?;
-        let data = GameData::load(dir)?;
-        Ok(bot::Backend {
-            login_url: self.login_url,
-            ca,
-            gateway: self.gateway,
-            data,
-        })
+fn minutes(text: &str) -> Result<f32, String> {
+    match text.parse::<f32>() {
+        Ok(minutes) if (0.1..=1440.0).contains(&minutes) => Ok(minutes),
+        _ => Err("must be a number from 0.1 to 1440".into()),
     }
+}
+
+impl LoadArgs {
+    fn length(&self) -> Duration {
+        Duration::from_secs_f32(self.minutes * 60.0)
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Check {
+    /// A login ticket works once, even if used twice at the same moment.
+    ReusedTicket,
+    /// A second login takes over from the first; one character, one session.
+    DoubleLogin,
+    /// Nonsense and floods harm nobody but their sender.
+    Malformed,
+    /// The core is killed while a group loots; no item is lost or doubled.
+    CoreKillLoot,
+    /// Login, world and gateway go down one at a time and come back.
+    ServiceRestart,
 }
 
 #[derive(Args)]
@@ -99,7 +144,17 @@ async fn main() -> ExitCode {
         .init();
 
     let result = match Cli::parse().command {
-        Command::Thin(args) => run_thin(args).await,
+        Command::Thin(args) => run_thin(&args).await,
+        Command::Audit(args) => run_audit(&args).await,
+        Command::Loop(args) => run_loop(&args).await,
+        Command::Load { backend, load } => run_load(&backend, &load).await,
+        Command::Latency(args) => run_latency(&args).await,
+        Command::Suite { backend, load } => run_suite(&backend, &load).await,
+        Command::Check {
+            name,
+            backend,
+            seed,
+        } => run_check(name, &backend, seed).await,
         Command::Netsim(args) => run_netsim(args).await,
     };
     match result {
@@ -111,8 +166,50 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run_thin(args: BackendArgs) -> anyhow::Result<()> {
-    thin::run(&args.load()?).await
+async fn run_thin(args: &BackendArgs) -> anyhow::Result<()> {
+    thin::run(Backend::load(args)?).await
+}
+
+async fn run_audit(args: &BackendArgs) -> anyhow::Result<()> {
+    let backend = Backend::load(args)?;
+    audit::check(&backend.database()?, &backend.data).await?;
+    Ok(())
+}
+
+fn passed(summary: &str) {
+    println!("PASSED: {summary}");
+}
+
+async fn run_loop(args: &BackendArgs) -> anyhow::Result<()> {
+    passed(&playthrough::run(Backend::load(args)?).await?);
+    Ok(())
+}
+
+async fn run_load(args: &BackendArgs, load: &LoadArgs) -> anyhow::Result<()> {
+    passed(&load::run(Backend::load(args)?, load.bots, load.length()).await?);
+    Ok(())
+}
+
+async fn run_latency(args: &BackendArgs) -> anyhow::Result<()> {
+    passed(&latency::run(Backend::load(args)?).await?);
+    Ok(())
+}
+
+async fn run_suite(args: &BackendArgs, load: &LoadArgs) -> anyhow::Result<()> {
+    suite::run(Backend::load(args)?, load.bots, load.length()).await
+}
+
+async fn run_check(name: Check, args: &BackendArgs, seed: Option<u64>) -> anyhow::Result<()> {
+    let backend = Backend::load(args)?;
+    let summary = match name {
+        Check::ReusedTicket => checks::reused_ticket(backend).await,
+        Check::DoubleLogin => checks::double_login(backend).await,
+        Check::Malformed => checks::malformed(backend, seed).await,
+        Check::CoreKillLoot => checks::core_kill_loot(backend).await,
+        Check::ServiceRestart => checks::service_restart(backend).await,
+    }?;
+    passed(&summary);
+    Ok(())
 }
 
 async fn run_netsim(args: NetsimArgs) -> anyhow::Result<()> {
