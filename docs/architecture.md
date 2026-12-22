@@ -210,7 +210,9 @@ client connection stays open.
 ### Interest management
 
 A uniform grid per map. A player sees entities within
-`game.world.view_distance`. Entering view → `Spawn`; leaving → `Despawn`.
+`game.world.view_distance` (80 m). Entering view → `Spawn`; leaving → `Despawn`.
+An entity that is seen stays in view until it is 5 % farther away than that,
+so nobody flickers in and out at the edge.
 Combat events go to everyone who sees the attacker or the target. Loot drops
 are visible to everyone in view but `yours` is true only for the owner.
 

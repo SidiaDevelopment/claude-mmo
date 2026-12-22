@@ -11,6 +11,12 @@ use super::map::{weapon, MapState, Player};
 /// would leave the entity standing in the wrong place on that client.
 pub const SETTLE_TICKS: u32 = 5;
 
+/// An entity that is seen stays in view until it is this much farther away
+/// than the view distance (as a factor). Otherwise somebody moving about at
+/// the very edge would appear and disappear for everybody all the time, each
+/// time with reliable messages.
+const LOSE_SIGHT: f32 = 1.05;
+
 /// Who is told about an event.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Audience {
@@ -70,9 +76,12 @@ impl MapState {
                 continue;
             };
             near.clear();
+            let at = viewer.character.position;
             self.grid
-                .for_each_within(viewer.character.position, view_distance, |e| {
-                    if e.id != *viewer_id {
+                .for_each_within(at, view_distance * LOSE_SIGHT, |e| {
+                    let close = collision::distance_squared(at, e.position)
+                        <= view_distance * view_distance;
+                    if e.id != *viewer_id && (close || viewer.sees(e.id)) {
                         near.push(*e);
                     }
                 });

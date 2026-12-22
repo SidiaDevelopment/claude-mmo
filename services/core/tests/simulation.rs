@@ -150,7 +150,8 @@ fn view_distance_decides_who_is_seen() {
     );
     assert!(spawns(&events, "far").is_empty());
 
-    // Walk away until more than 48 m apart, then come back.
+    // Walk away until more than 48 m apart. What is seen already stays for
+    // another 5 % (until 50.4 m). Then come back.
     let mut seq = 1;
     let mut walk = |h: &mut Harness, dir: [f32; 2], steps: u32| {
         for _ in 0..steps {
@@ -160,9 +161,9 @@ fn view_distance_decides_who_is_seen() {
         }
         h.events(1)
     };
-    let events = walk(&mut h, [-1.0, 0.0], 26); // 47.8 m
+    let events = walk(&mut h, [-1.0, 0.0], 34); // 50.2 m
     assert!(despawns(&events, "a").is_empty());
-    let events = walk(&mut h, [-1.0, 0.0], 2); // 48.4 m
+    let events = walk(&mut h, [-1.0, 0.0], 1); // 50.5 m
     assert_eq!(
         (despawns(&events, "a").len(), despawns(&events, "b").len()),
         (1, 1)
@@ -172,7 +173,9 @@ fn view_distance_decides_who_is_seen() {
         .iter()
         .chain(&updates(&events, "far"))
         .all(|u| u.entities.is_empty()));
-    let events = walk(&mut h, EAST, 12);
+    let events = walk(&mut h, EAST, 18); // 48.1 m: not seen again yet
+    assert!(spawns(&events, "a").is_empty() && spawns(&events, "b").is_empty());
+    let events = walk(&mut h, EAST, 1);
     assert_eq!(
         (spawns(&events, "a").len(), spawns(&events, "b").len()),
         (1, 1)
@@ -317,7 +320,7 @@ fn a_periodic_save_under_way_never_replaces_the_final_one() {
 }
 
 /// Random players walking around: what each client was told must always
-/// match who is really within view distance.
+/// match who is really within view distance, or was and is hardly farther.
 #[test]
 fn views_match_reality_under_random_movement() {
     let mut h = Harness::new();
@@ -345,6 +348,7 @@ fn views_match_reality_under_random_movement() {
             );
         }
         h.tick();
+        let before = views.clone();
         let mut positions = HashMap::new();
         for event in h.events(1) {
             match event {
@@ -369,7 +373,11 @@ fn views_match_reality_under_random_movement() {
         for (s, p) in &positions {
             let expected: HashSet<EntityId> = positions
                 .iter()
-                .filter(|(o, q)| *o != s && collision::distance(*p, **q) <= 48.0)
+                .filter(|(o, q)| {
+                    let seen = before.get(s).is_some_and(|v| v.contains(&own[*o]));
+                    let limit = if seen { 48.0 * 1.05 } else { 48.0 };
+                    *o != s && collision::distance(*p, **q) <= limit
+                })
                 .map(|(o, _)| own[o])
                 .collect();
             assert_eq!(views[s], expected);

@@ -760,7 +760,7 @@ fn monsters_and_loot_respect_the_view_distance() {
         .iter()
         .any(|e| matches!(e, GameEvent::Attack { .. })));
     // Walking away makes loot disappear.
-    for seq in 1..=8 {
+    for seq in 1..=16 {
         a.h.send_inputs(start, "edge", vec![input(seq, [1.0, 0.0])]);
         a.h.tick();
     }
