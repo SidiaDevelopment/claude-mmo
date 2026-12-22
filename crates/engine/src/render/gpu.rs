@@ -5,6 +5,61 @@ use winit::window::Window;
 use super::surface::WindowSurface;
 use crate::EngineError;
 
+/// Set by whoever has a broken driver; wins over [`GraphicsInterface`].
+const BACKEND_VARIABLE: &str = "WGPU_BACKEND";
+
+/// How the graphics card is talked to.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum GraphicsInterface {
+    /// The best that the computer has.
+    #[default]
+    Automatic,
+    Vulkan,
+    /// Only exists on Windows.
+    Dx12,
+}
+
+impl GraphicsInterface {
+    /// What makes sense to offer on this system.
+    pub const OFFERED: &'static [Self] = if cfg!(windows) {
+        &[Self::Automatic, Self::Vulkan, Self::Dx12]
+    } else {
+        &[Self::Automatic, Self::Vulkan]
+    };
+
+    /// `None` leaves it to wgpu, which obeys the environment variable.
+    fn backends(self, overridden: bool) -> Option<wgpu::Backends> {
+        match self {
+            _ if overridden => None,
+            Self::Automatic => None,
+            Self::Vulkan => Some(wgpu::Backends::VULKAN),
+            Self::Dx12 => Some(wgpu::Backends::DX12),
+        }
+    }
+}
+
+/// The value of the environment variable that decides instead of
+/// [`GraphicsInterface`], if it is set.
+pub(super) fn interface_override() -> Option<String> {
+    std::env::var(BACKEND_VARIABLE).ok()
+}
+
+/// Opens what is wanted, and if that fails whatever works.
+fn open_or_fall_back<T>(
+    wanted: Option<wgpu::Backends>,
+    mut open: impl FnMut(Option<wgpu::Backends>) -> Result<T, EngineError>,
+) -> Result<T, EngineError> {
+    if wanted.is_some() {
+        match open(wanted) {
+            Ok(opened) => return Ok(opened),
+            Err(error) => {
+                tracing::warn!(?wanted, %error, "cannot use the chosen graphics interface; choosing automatically");
+            }
+        }
+    }
+    open(None)
+}
+
 /// The graphics device and what is needed to reattach it to the window.
 pub(super) struct Gpu {
     pub device: wgpu::Device,
@@ -19,13 +74,37 @@ pub(super) struct Gpu {
 impl Gpu {
     /// `WGPU_BACKEND` (`vulkan`, `dx12`) and similar wgpu variables are
     /// honoured, to work around a broken driver without a new build.
-    pub fn new(window: Arc<Window>, vsync: bool) -> Result<(Self, WindowSurface), EngineError> {
-        let instance = wgpu::Instance::new(
-            wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(window.clone())),
-        );
+    pub fn new(
+        window: Arc<Window>,
+        vsync: bool,
+        interface: GraphicsInterface,
+    ) -> Result<(Self, WindowSurface), EngineError> {
+        let wanted = interface.backends(interface_override().is_some());
+        open_or_fall_back(wanted, |backends| {
+            Self::open(window.clone(), vsync, backends)
+        })
+    }
+
+    /// `backends`: only these, and only a real graphics card.
+    fn open(
+        window: Arc<Window>,
+        vsync: bool,
+        backends: Option<wgpu::Backends>,
+    ) -> Result<(Self, WindowSurface), EngineError> {
+        let mut descriptor =
+            wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(window.clone()));
+        if let Some(backends) = backends {
+            descriptor.backends = backends;
+        }
+        let instance = wgpu::Instance::new(descriptor);
         let surface = instance.create_surface(window.clone())?;
         let adapter = request_adapter(&instance, &surface)?;
         let info = adapter.get_info();
+        // Windows always has a software renderer for Direct3D 12. Another
+        // interface to the real card is better than that.
+        if backends.is_some() && info.device_type == wgpu::DeviceType::Cpu {
+            return Err(EngineError::SoftwareAdapter { adapter: info.name });
+        }
         tracing::info!(adapter = %info.name, backend = ?info.backend, driver = %info.driver_info, "graphics adapter");
 
         // Every Vulkan and Direct3D 12 driver has these, OpenGL ones do not.
@@ -90,4 +169,42 @@ fn request_adapter(
     request(false)
         .or_else(|_| request(true))
         .map_err(EngineError::NoAdapter)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DX12: Option<wgpu::Backends> = Some(wgpu::Backends::DX12);
+
+    #[test]
+    fn the_environment_variable_wins_over_the_choice() {
+        use GraphicsInterface::{Automatic, Dx12, Vulkan};
+        assert_eq!(Automatic.backends(false), None);
+        assert_eq!(Vulkan.backends(false), Some(wgpu::Backends::VULKAN));
+        assert_eq!(Dx12.backends(false), DX12);
+        for choice in [Automatic, Vulkan, Dx12] {
+            assert_eq!(choice.backends(true), None);
+        }
+    }
+
+    #[test]
+    fn what_cannot_be_opened_is_chosen_automatically() {
+        let run = |wanted, works: fn(Option<wgpu::Backends>) -> bool| {
+            let mut tried = Vec::new();
+            let result = open_or_fall_back(wanted, |backends| {
+                tried.push(backends);
+                if works(backends) {
+                    Ok(())
+                } else {
+                    Err(EngineError::UnsupportedSurface)
+                }
+            });
+            (tried, result.is_ok())
+        };
+        assert_eq!(run(DX12, |_| true), (vec![DX12], true));
+        assert_eq!(run(DX12, |b| b.is_none()), (vec![DX12, None], true));
+        assert_eq!(run(DX12, |_| false), (vec![DX12, None], false));
+        assert_eq!(run(None, |_| false), (vec![None], false), "tried once");
+    }
 }

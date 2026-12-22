@@ -171,6 +171,7 @@ pub use gltf_load::{load_animated_gltf, load_gltf};
 pub use input::Input;
 pub use mesh_data::{MeshData, Vertex};
 pub use render::{
-    AnimatedModel, CpuTimes, DisplayInfo, GpuTimes, GpuTiming, Mesh, PassStats, RenderStats,
+    AnimatedModel, CpuTimes, DisplayInfo, GpuTimes, GpuTiming, GraphicsInterface, Mesh, PassStats,
+    RenderStats,
 };
 pub use time::FixedTimestep;

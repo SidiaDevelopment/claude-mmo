@@ -8,6 +8,7 @@ use std::io::Write;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
+use engine::GraphicsInterface;
 use serde_json::{Map, Value};
 
 use crate::fps::FrameLimit;
@@ -43,6 +44,26 @@ impl Default for Preferences {
 const UNLIMITED: &str = "unlimited";
 const FRAME_LIMIT: RangeInclusive<f32> = 30.0..=500.0;
 const VOLUME: RangeInclusive<f32> = 0.0..=1.0;
+
+/// In the file and in scripts.
+const INTERFACES: [(&str, GraphicsInterface); 3] = [
+    ("automatic", GraphicsInterface::Automatic),
+    ("vulkan", GraphicsInterface::Vulkan),
+    ("dx12", GraphicsInterface::Dx12),
+];
+
+/// `None` also for what does not exist on this system.
+pub fn interface_named(name: &str) -> Option<GraphicsInterface> {
+    let found = INTERFACES.iter().find(|(key, _)| *key == name);
+    found
+        .map(|(_, interface)| *interface)
+        .filter(|interface| GraphicsInterface::OFFERED.contains(interface))
+}
+
+fn interface_key(interface: GraphicsInterface) -> &'static str {
+    let found = INTERFACES.iter().find(|(_, i)| *i == interface);
+    found.map_or("automatic", |(key, _)| key)
+}
 
 /// To the steps of the sliders. Otherwise merely opening the options page,
 /// where the sliders round, would look like a change.
@@ -87,6 +108,7 @@ impl Preferences {
             performance: reader.flag("display", "performance_window", default.display.performance),
             vsync: reader.flag("display", "vsync", default.display.vsync),
             frame_limit: reader.frame_limit(),
+            interface: reader.interface(),
         };
         Self {
             muted: reader.flag("sound", "muted", default.muted),
@@ -118,6 +140,11 @@ impl Preferences {
                     FrameLimit::Fps(fps) => fps.into(),
                     FrameLimit::Unlimited => UNLIMITED.into(),
                 },
+            ),
+            (
+                "display",
+                "graphics_interface",
+                interface_key(self.display.interface).into(),
             ),
             ("camera", "look_at_height", number(self.camera.height)),
             ("camera", "field_of_view", number(self.camera.fov)),
@@ -163,6 +190,19 @@ impl Reader<'_> {
         self.problems
             .push(format!("{section}.{key} is not true or false"));
         default
+    }
+
+    fn interface(&mut self) -> GraphicsInterface {
+        let (section, key) = ("display", "graphics_interface");
+        let Some(value) = self.find(section, key) else {
+            return GraphicsInterface::Automatic;
+        };
+        if let Some(interface) = value.as_str().and_then(interface_named) {
+            return interface;
+        }
+        self.problems
+            .push(format!("{section}.{key} is not available here"));
+        GraphicsInterface::Automatic
     }
 
     fn frame_limit(&mut self) -> FrameLimit {
@@ -348,6 +388,7 @@ mod tests {
                 performance: true,
                 vsync: false,
                 frame_limit: FrameLimit::Fps(144),
+                interface: GraphicsInterface::Vulkan,
             },
             camera: CameraOptions {
                 height: 2.3,
@@ -475,6 +516,45 @@ mod tests {
             file.update(changed(), 0.0);
             file.save();
             assert_eq!(file.preferences(), changed());
+        }
+    }
+
+    #[test]
+    fn a_graphics_interface_is_one_that_exists_here() {
+        let dx12 = if cfg!(windows) {
+            (GraphicsInterface::Dx12, 0)
+        } else {
+            (GraphicsInterface::Automatic, 1)
+        };
+        for (stored, expected) in [
+            ("{}", (GraphicsInterface::Automatic, 0)),
+            (
+                r#"{"graphics_interface": "automatic"}"#,
+                (GraphicsInterface::Automatic, 0),
+            ),
+            (
+                r#"{"graphics_interface": "vulkan"}"#,
+                (GraphicsInterface::Vulkan, 0),
+            ),
+            (r#"{"graphics_interface": "dx12"}"#, dx12),
+            (
+                r#"{"graphics_interface": "glide"}"#,
+                (GraphicsInterface::Automatic, 1),
+            ),
+            (
+                r#"{"graphics_interface": 12}"#,
+                (GraphicsInterface::Automatic, 1),
+            ),
+        ] {
+            let document = serde_json::from_str(&format!(r#"{{"display": {stored}}}"#)).unwrap();
+            let mut problems = Vec::new();
+            let read = Preferences::read(&document, &mut problems)
+                .display
+                .interface;
+            assert_eq!((read, problems.len()), expected, "{stored}: {problems:?}");
+        }
+        for interface in GraphicsInterface::OFFERED {
+            assert_eq!(interface_named(interface_key(*interface)), Some(*interface));
         }
     }
 }

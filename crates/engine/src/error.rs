@@ -16,6 +16,8 @@ pub enum EngineError {
         "the graphics adapter {adapter} lacks features the game needs; update the graphics driver"
     )]
     AdapterTooOld { adapter: String },
+    #[error("there is no graphics card for it, only the software renderer {adapter}")]
+    SoftwareAdapter { adapter: String },
     #[error("the graphics adapter refused to create a device: {0}")]
     Device(#[from] wgpu::RequestDeviceError),
     #[error("the graphics adapter cannot draw to this window")]

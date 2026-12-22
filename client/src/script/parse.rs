@@ -6,10 +6,11 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{bail, ensure, Context, Result};
-use engine::KeyCode;
+use engine::{GraphicsInterface, KeyCode};
 
 use super::condition::{Condition, Number, TradeState};
 use crate::game::Destination;
+use crate::preferences::interface_named;
 use crate::ui::menu::Section;
 use crate::ui::social::Tab;
 use crate::ui::Dock;
@@ -101,6 +102,8 @@ pub enum Step {
     /// Opens one of the panels at the right, or closes it.
     Panel(Option<Dock>),
     PerformanceWindow,
+    /// Counts from the next start, as in the options.
+    GraphicsInterface(GraphicsInterface),
     SocialTab(Tab),
     Use(String),
     Shop(bool),
@@ -333,6 +336,13 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
                 CameraOptions::FOV
             );
             Step::CameraOptions(CameraOptions { height, fov })
+        }
+        "graphics_interface" => {
+            let name = args.word("automatic, vulkan or dx12")?;
+            match interface_named(name) {
+                Some(interface) => Step::GraphicsInterface(interface),
+                None => bail!("there is no graphics interface {name:?} here"),
+            }
         }
         "drag" => Step::Drag {
             right: args.number("movement to the right")?,
@@ -842,6 +852,7 @@ mod tests {
             ("camera_options 1 20", "the field of view"),
             ("menu save", "the menu has no"),
             ("panel sound", "no panel"),
+            ("graphics_interface glide", "no graphics interface"),
             ("friend eat Bob", "cannot friend"),
             ("skill 999", "too large"),
             ("wait_until trade lost", "never"),

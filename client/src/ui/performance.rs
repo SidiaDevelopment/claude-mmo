@@ -340,6 +340,7 @@ mod tests {
             refresh_rate: None,
             adapter: "Card".into(),
             backend: "Vulkan".into(),
+            backend_override: None,
         };
         let sources = Sources {
             stats: &RenderStats::default(),

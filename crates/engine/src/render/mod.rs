@@ -33,6 +33,7 @@ use winit::window::Window;
 
 pub(crate) use batch::DrawList;
 pub(crate) use capture::ScreenshotDone;
+pub use gpu::GraphicsInterface;
 pub use mesh::{AnimatedModel, Mesh};
 pub use stats::{CpuTimes, GpuTimes, GpuTiming, PassStats, RenderStats};
 
@@ -73,7 +74,11 @@ pub struct DisplayInfo {
     /// Of the monitor the window is on, in Hz, if the system tells.
     pub refresh_rate: Option<f32>,
     pub adapter: String,
+    /// The graphics interface in use: `Vulkan`, `Dx12`.
     pub backend: String,
+    /// Value of the environment variable `WGPU_BACKEND`, if it is set. It wins
+    /// over [`AppConfig::graphics_interface`](crate::AppConfig::graphics_interface).
+    pub backend_override: Option<String>,
 }
 
 /// Tessellated egui output for one frame.
@@ -101,8 +106,12 @@ pub(crate) struct Renderer {
 }
 
 impl Renderer {
-    pub fn new(window: Arc<Window>, vsync: bool) -> Result<Self, EngineError> {
-        let (gpu, surface) = Gpu::new(window, vsync)?;
+    pub fn new(
+        window: Arc<Window>,
+        vsync: bool,
+        interface: GraphicsInterface,
+    ) -> Result<Self, EngineError> {
+        let (gpu, surface) = Gpu::new(window, vsync, interface)?;
         let targets = Targets::new(&gpu.device, surface.size());
         let mesh_pass = MeshPass::new(&gpu.device);
         let egui = egui_wgpu::Renderer::new(
@@ -186,6 +195,7 @@ impl Renderer {
             refresh_rate,
             adapter: self.gpu.adapter.clone(),
             backend: format!("{:?}", self.gpu.backend),
+            backend_override: gpu::interface_override(),
         }
     }
 

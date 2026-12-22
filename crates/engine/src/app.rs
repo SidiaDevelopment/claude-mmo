@@ -11,7 +11,7 @@ use winit::window::{Window, WindowId};
 
 use crate::render::{CpuTimes, Renderer, UiFrame};
 use crate::time::FixedTimestep;
-use crate::{Context, EngineError, ScreenshotError};
+use crate::{Context, EngineError, GraphicsInterface, ScreenshotError};
 
 /// Frame interval while the window cannot be drawn to (hidden, minimized, covered) and
 /// vsync therefore does not limit the loop.
@@ -91,6 +91,10 @@ pub struct AppConfig {
     pub max_fixed_steps: u32,
     /// Can be changed later with [`Context::set_vsync`].
     pub vsync: bool,
+    /// If it cannot be used, the engine chooses another one and logs a
+    /// warning. The environment variable `WGPU_BACKEND` (`vulkan`, `dx12`)
+    /// wins over this.
+    pub graphics_interface: GraphicsInterface,
     /// `false` never opens the audio device, so that nothing can be heard. For
     /// automated runs. The environment variable `MMO_SILENT=1` does the same
     /// from outside.
@@ -109,6 +113,7 @@ impl Default for AppConfig {
             fixed_hz: 20.0,
             max_fixed_steps: 5,
             vsync: true,
+            graphics_interface: GraphicsInterface::Automatic,
             sound: true,
         }
     }
@@ -182,7 +187,7 @@ where
             attributes = attributes.with_position(PhysicalPosition::new(x, y));
         }
         let window = Arc::new(event_loop.create_window(attributes)?);
-        let mut renderer = Renderer::new(window.clone(), config.vsync)?;
+        let mut renderer = Renderer::new(window.clone(), config.vsync, config.graphics_interface)?;
         renderer.set_presenting(config.visible);
         let max_texture_side = renderer.max_texture_side();
         let timestep = FixedTimestep::new(config.fixed_hz, config.max_fixed_steps);

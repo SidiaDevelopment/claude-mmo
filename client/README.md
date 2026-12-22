@@ -59,12 +59,16 @@ another file.
 ```json
 {
   "camera": { "field_of_view": 60.0, "look_at_height": 1.5 },
-  "display": { "frame_limit": 500, "performance_window": false, "show_fps": true, "vsync": true },
+  "display": { "frame_limit": 500, "graphics_interface": "automatic", "performance_window": false, "show_fps": true, "vsync": true },
   "sound": { "effects": 0.7, "music": 0.7, "muted": false }
 }
 ```
 
 `frame_limit` is 30, 60, 120, 144, 240, 500 or `"unlimited"`.
+`graphics_interface` is `"automatic"`, `"vulkan"` or, on Windows, `"dx12"`. It
+is read once, at the start. If the chosen one cannot be used, the client starts
+with another one and logs a warning. The environment variable `WGPU_BACKEND`
+(`vulkan`, `dx12`) wins over it.
 
 It is written half a second after the last change, and when the client closes.
 A missing file means the defaults. Values that cannot be used get their
@@ -109,7 +113,8 @@ Everything but moving also has a button. Walk into a portal to change the map.
   (averaged over half a second, with the time per frame) is shown at the top
   right, next to the ping. Vertical sync and a frame rate limit count at once;
   with vertical sync the monitor limits the frame rate as well. "Unlimited"
-  stops at 1000. Under Camera: how
+  stops at 1000. The graphics interface counts from the next start; the page
+  says which one is in use. Under Camera: how
   high above the feet the point is that the camera looks at and turns around
   (0 to 4 m, 1.5 at first), and the vertical field of view (40 to 100 degrees,
   60 at first); the world behind the page shows the change. All of it is
@@ -237,6 +242,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `camera YAW [PITCH [DISTANCE]]` | set; yaw 0 looks along +Z, 90 along +X |
 | `camera_behind` | the camera is behind the character |
 | `camera_options HEIGHT [FOV]` | at once; look-at height in metres and field of view in degrees (60), as in the options |
+| `graphics_interface automatic\|vulkan\|dx12` | at once; stored with `--settings` and used from the next start on, as in the options |
 | `drag RIGHT DOWN`, `scroll STEPS` | the camera was turned / zoomed as with the mouse |
 | `target nearest [KEY]`, `target tab`, `target player NAME`, `target clear` | selected |
 | `click nearest [KEY]`, `click player NAME` | a click on the body selected them; turns the camera if they are out of sight |

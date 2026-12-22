@@ -2,6 +2,7 @@
 //! an online game and cannot be paused.
 
 use engine::egui::{self, vec2, Button, Color32, RichText, Slider, Ui, UiBuilder};
+use engine::{DisplayInfo, GraphicsInterface};
 
 use super::{theme, Action};
 use crate::fps::FrameLimit;
@@ -41,6 +42,7 @@ pub struct Settings<'a> {
     pub sounds: &'a mut Sounds,
     pub display: &'a mut Display,
     pub camera: &'a mut CameraOptions,
+    pub graphics: &'a GraphicsInUse,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -49,6 +51,57 @@ pub struct Display {
     pub performance: bool,
     pub vsync: bool,
     pub frame_limit: FrameLimit,
+    /// Used from the next start on.
+    pub interface: GraphicsInterface,
+}
+
+/// How the graphics card is talked to since the client started. This cannot
+/// change while it runs.
+pub struct GraphicsInUse {
+    /// What the player had chosen when the client started.
+    chosen: GraphicsInterface,
+    /// The engine's name for what it uses.
+    backend: String,
+    /// Set outside the game instead of the player's choice.
+    overridden: Option<String>,
+}
+
+impl GraphicsInUse {
+    pub fn new(chosen: GraphicsInterface, info: DisplayInfo) -> Self {
+        Self {
+            chosen,
+            backend: info.backend,
+            overridden: info.backend_override,
+        }
+    }
+
+    fn notes(&self) -> Vec<String> {
+        let name = match self.backend.as_str() {
+            "Dx12" => interface_title(GraphicsInterface::Dx12),
+            other => other,
+        };
+        let mut notes = vec![format!(
+            "In use now: {name}. A change takes effect after restarting the game."
+        )];
+        let chosen = interface_title(self.chosen);
+        if let Some(value) = &self.overridden {
+            notes.push(format!(
+                "The environment variable WGPU_BACKEND is set to \"{value}\" and is used \
+                 instead of this choice."
+            ));
+        } else if self.chosen != GraphicsInterface::Automatic && chosen != name {
+            notes.push(format!("{chosen} could not be used on this computer."));
+        }
+        notes
+    }
+}
+
+fn interface_title(interface: GraphicsInterface) -> &'static str {
+    match interface {
+        GraphicsInterface::Automatic => "Automatic",
+        GraphicsInterface::Vulkan => "Vulkan",
+        GraphicsInterface::Dx12 => "DirectX 12",
+    }
 }
 
 impl Default for Display {
@@ -58,6 +111,7 @@ impl Default for Display {
             performance: false,
             vsync: true,
             frame_limit: FrameLimit::default(),
+            interface: GraphicsInterface::default(),
         }
     }
 }
@@ -77,7 +131,7 @@ impl Section {
         match self {
             Self::Sound => sound(ui, settings.sounds),
             Self::Camera => camera(ui, settings.camera),
-            Self::Display => display(ui, settings.display),
+            Self::Display => display(ui, settings.display, settings.graphics),
         }
     }
 }
@@ -159,7 +213,7 @@ fn sound(ui: &mut Ui, sounds: &mut Sounds) {
     });
 }
 
-fn display(ui: &mut Ui, options: &mut Display) {
+fn display(ui: &mut Ui, options: &mut Display, graphics: &GraphicsInUse) {
     ui.checkbox(&mut options.show_fps, "Show the frame rate (fps)");
     ui.checkbox(&mut options.performance, "Performance window (F3)");
     ui.checkbox(&mut options.vsync, "Vertical sync");
@@ -177,6 +231,20 @@ fn display(ui: &mut Ui, options: &mut Display) {
         ui,
         "With vertical sync the monitor limits the frame rate as well.",
     );
+    ui.label(RichText::new("Graphics interface").color(theme::MUTED));
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().button_padding.x = 9.0;
+        for interface in GraphicsInterface::OFFERED {
+            let button = Button::new(interface_title(*interface));
+            let button = button.selected(*interface == options.interface);
+            if ui.add(button).clicked() {
+                options.interface = *interface;
+            }
+        }
+    });
+    for note in graphics.notes() {
+        theme::note(ui, &note);
+    }
 }
 
 fn camera(ui: &mut Ui, options: &mut CameraOptions) {
@@ -210,4 +278,32 @@ fn volume(ui: &mut Ui, name: &str, volume: &mut f32) {
             .suffix(" %"),
     );
     *volume = percent / 100.0;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_says_which_interface_is_in_use_and_why() {
+        let notes = |chosen, backend: &str, overridden: Option<&str>| {
+            GraphicsInUse {
+                chosen,
+                backend: backend.into(),
+                overridden: overridden.map(Into::into),
+            }
+            .notes()
+        };
+        use GraphicsInterface::{Automatic, Dx12, Vulkan};
+        let fine = notes(Dx12, "Dx12", None);
+        assert!(
+            fine.len() == 1 && fine[0].contains("now: DirectX 12."),
+            "{fine:?}"
+        );
+        assert_eq!(notes(Automatic, "Vulkan", None).len(), 1);
+        let failed = notes(Dx12, "Vulkan", None);
+        assert!(failed[1].starts_with("DirectX 12 could not"), "{failed:?}");
+        let overridden = notes(Vulkan, "Dx12", Some("dx12"));
+        assert!(overridden[1].contains("WGPU_BACKEND") && overridden.len() == 2);
+    }
 }

@@ -270,6 +270,10 @@ impl Runner {
                 client.camera_options = *options;
                 Ok(Progress::Done)
             }
+            Step::GraphicsInterface(interface) => {
+                client.display.interface = *interface;
+                Ok(Progress::Done)
+            }
             Step::Wait(time) => done_if(elapsed >= time.as_secs_f64()),
             Step::WaitUntil(condition) => done_if(check(client, condition)?),
             Step::Expect(condition) => {

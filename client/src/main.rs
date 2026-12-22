@@ -203,6 +203,7 @@ fn run(options: Options) -> anyhow::Result<()> {
     let data = options.data.clone().or_else(GameData::locate_dir);
     let data = data.context("cannot find the data directory; use --data")?;
     let preferences = PreferencesFile::open(options.settings_file(&data));
+    let graphics_interface = preferences.preferences().display.interface;
     let data = Arc::new(GameData::load(data)?);
     let assets = options.assets.or_else(|| locate("assets"));
     let assets = assets.context("cannot find the assets directory; use --assets")?;
@@ -232,6 +233,7 @@ fn run(options: Options) -> anyhow::Result<()> {
         visible,
         // Not even muted: a script must never be heard, also with --show.
         sound: script.is_none(),
+        graphics_interface,
         fixed_hz: f64::from(protocol::TICK_HZ),
         ..Default::default()
     };
