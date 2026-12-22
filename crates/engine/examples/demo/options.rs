@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use engine::{
-    AmbientOcclusion, Bloom, Effects, LocalLighting, Night, NightLook, ShadowQuality, Sky,
-    SurfaceDetail, Vec3,
+    AmbientOcclusion, Bloom, CloudQuality, Cloudscape, Effects, LocalLighting, Night, NightLook,
+    ShadowQuality, Sky, SurfaceDetail, Vec3,
 };
 
 pub const USAGE: &str = "options:
@@ -83,6 +83,11 @@ pub const USAGE: &str = "options:
                        sun; for repeatable pictures also --clouds
   --clouds <c>,<s>     with --sky: cover from 0 to 1, and stop them at this time
   --haze <n>           with --sky: 0 is clear air, 1 a fine day, 5 milky
+  --volume <quality>   with --sky: clouds with a thickness: low, medium, high
+  --cloud-heights <m>,<m>  where they begin and end (default 900,2600)
+  --cloud-shadows <n>  how dark their shadows are (default 0.75)
+  --spin <n>,<deg>     from this frame on the camera looks this much further
+                       to the right
   --moving-sun         with --sky: the sun moves a little in every frame
   --night <h>,<age>    with --sky: sun, moon and stars at this hour, instead of
                        --sun; age of the moon from 0 (new) to 1, 0.5 is full
@@ -142,6 +147,9 @@ pub struct Options {
     pub outdoors: bool,
     pub sky: Option<Sky>,
     pub moving_sun: bool,
+    pub cloudscape: Option<Cloudscape>,
+    /// From a frame on, by an angle.
+    pub spin: Option<(u64, f32)>,
     /// Hour and age of the moon.
     pub night: Option<(f32, f32)>,
     pub latitude: f32,
@@ -215,6 +223,8 @@ impl Options {
             outdoors: false,
             sky: None,
             moving_sun: false,
+            cloudscape: None,
+            spin: None,
             night: None,
             latitude: 45.0,
             night_light: 1.0,
@@ -298,6 +308,26 @@ impl Options {
                 }
                 "--haze" => {
                     options.sky.get_or_insert_default().haze = number(&arg, &value()?)?;
+                }
+                "--volume" => {
+                    options.cloudscape.get_or_insert_default().quality = match &*value()? {
+                        "low" => CloudQuality::Low,
+                        "medium" => CloudQuality::Medium,
+                        "high" => CloudQuality::High,
+                        other => return Err(format!("unknown cloud quality {other}")),
+                    };
+                }
+                "--cloud-heights" => {
+                    let clouds = options.cloudscape.get_or_insert_default();
+                    (clouds.base, clouds.top) = pair(&arg, &value()?, ',')?;
+                }
+                "--cloud-shadows" => {
+                    let clouds = options.cloudscape.get_or_insert_default();
+                    clouds.shadows = number(&arg, &value()?)?;
+                }
+                "--spin" => {
+                    let (frame, degrees) = pair::<f32>(&arg, &value()?, ',')?;
+                    options.spin = Some((frame as u64, degrees));
                 }
                 "--moving-sun" => options.moving_sun = true,
                 "--night" => options.night = Some(pair(&arg, &value()?, ',')?),

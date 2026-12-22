@@ -27,6 +27,7 @@
 
 mod batch;
 mod capture;
+mod clouds;
 mod detail;
 mod gpu;
 mod gpu_timer;
@@ -67,8 +68,9 @@ use crate::lights::LightSystem;
 use crate::particles::ParticleSystem;
 use crate::post::PostSettings;
 use crate::{
-    Atmosphere, Camera, Color, Effects, EngineError, GrassLight, GrassPlant, GrassStyle, Light,
-    LightmapData, LocalLightStats, MeshData, ModelError, Night, ShadowQuality, Sky,
+    Atmosphere, Camera, Cloudscape, Color, Effects, EngineError, GrassLight, GrassPlant,
+    GrassStyle, Light, LightmapData, LocalLightStats, MeshData, ModelError, Night, ShadowQuality,
+    Sky,
 };
 use capture::Capturer;
 use gpu::Gpu;
@@ -87,6 +89,7 @@ pub(crate) struct Scene {
     /// Instead of the plain colour.
     pub calculated_sky: Option<Sky>,
     pub night: Option<Night>,
+    pub cloudscape: Option<Cloudscape>,
     pub atmosphere: Atmosphere,
     pub effects: Effects,
     pub lightmap: Option<Lightmap>,
@@ -253,6 +256,10 @@ impl Renderer {
 
     pub fn light_stats(&self) -> LocalLightStats {
         self.mesh_pass.light_stats
+    }
+
+    pub fn cloud_time(&self) -> std::time::Duration {
+        self.timer.clouds()
     }
 
     pub fn post_times(&self) -> PostTimes {

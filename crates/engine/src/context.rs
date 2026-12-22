@@ -16,10 +16,11 @@ use crate::time::FixedTimestep;
 use crate::ui_focus::UiFocus;
 use crate::{
     load_animated_gltf, load_gltf, AnimatedModel, AnimatedModelData, Appearance, Atmosphere, Bloom,
-    Camera, Color, CpuTimes, DisplayInfo, Effects, Emitter, Grass, GrassLight, GrassPatch,
-    GrassPlant, GrassStyle, GrassView, Input, Light, Lightmap, LightmapData, LocalLight,
-    LocalLightStats, LocalLighting, Mesh, MeshData, ModelError, Night, NightLook, ParticleStyle,
-    PointLight, PostTimes, Projected, Ray, RenderStats, ShadowQuality, Sky, SoundError, Wind,
+    Camera, Cloudscape, Color, CpuTimes, DisplayInfo, Effects, Emitter, Grass, GrassLight,
+    GrassPatch, GrassPlant, GrassStyle, GrassView, Input, Light, Lightmap, LightmapData,
+    LocalLight, LocalLightStats, LocalLighting, Mesh, MeshData, ModelError, Night, NightLook,
+    ParticleStyle, PointLight, PostTimes, Projected, Ray, RenderStats, ShadowQuality, Sky,
+    SoundError, Wind,
 };
 
 /// Default for [`Context::set_shadow_radius`].
@@ -71,6 +72,7 @@ impl Context {
                 sky: Color::hex(0x87b5d9),
                 calculated_sky: None,
                 night: None,
+                cloudscape: None,
                 atmosphere: Atmosphere::default(),
                 effects: Effects::default(),
                 lightmap: None,
@@ -599,6 +601,26 @@ impl Context {
     /// [`Night::main_light`].
     pub fn set_night(&mut self, night: Option<Night>) {
         self.scene.night = night;
+    }
+
+    /// Clouds with a thickness for the calculated sky, instead of a flat layer,
+    /// and their shadows on the ground; it does nothing without a
+    /// [`set_sky`](Self::set_sky), whose [`Clouds`](crate::Clouds) say how many
+    /// there are. `None`, as at the start, is the flat layer. Stays in effect until
+    /// changed. The first time takes some milliseconds: set it while loading.
+    pub fn set_cloudscape(&mut self, cloudscape: Option<Cloudscape>) {
+        self.scene.cloudscape = cloudscape;
+    }
+
+    pub fn cloudscape(&self) -> Option<Cloudscape> {
+        self.scene.cloudscape
+    }
+
+    /// How long the graphics device calculated clouds in one of the last frames:
+    /// a part of [`GpuTimes::scene`](crate::GpuTimes::scene). Zero without
+    /// [`set_detailed_stats`](Self::set_detailed_stats).
+    pub fn cloud_time(&self) -> std::time::Duration {
+        self.renderer.cloud_time()
     }
 
     /// How dark tones look while there is a [`set_night`](Self::set_night): paler

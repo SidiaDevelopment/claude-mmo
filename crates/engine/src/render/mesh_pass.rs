@@ -653,6 +653,15 @@ impl MeshPass {
             effects.sky_light,
             scene.grass.clock,
         );
+        self.calculated_sky.prepare_clouds(
+            device,
+            queue,
+            encoder,
+            scene,
+            targets.size(),
+            (&self.globals_layout, &self.globals_bind_group),
+            timer,
+        );
 
         // All cascades of the frame are measured as one.
         let drawn = shadow_calls.iter().flatten().count();
@@ -1216,6 +1225,7 @@ mod tests {
             sky: Color::WHITE,
             calculated_sky: None,
             night: None,
+            cloudscape: None,
             atmosphere: Atmosphere::default(),
             effects: Effects::NONE,
             lightmap: None,

@@ -1,4 +1,4 @@
-// The shadows of the sun. Behind `common.wgsl` in every shader that is lit; see
+// The shadows of the sun. Behind `common.wgsl` and `sky.wgsl` in every shader that is lit; see
 // `shadow.rs`.
 
 @group(2) @binding(0) var shadow_map: texture_depth_2d_array;
@@ -105,22 +105,22 @@ fn sun_at(world: vec3<f32>, offset: vec3<f32>, lift: f32, soft: bool) -> f32 {
 // For a surface; `facing` is the cosine of the angle to the light.
 fn light_visibility(world: vec3<f32>, normal: vec3<f32>, facing: f32) -> f32 {
     if globals.cascades.numbers.x == 0.0 || facing <= 0.0 {
-        return 1.0;
+        return below_clouds(world);
     }
     // The filter reads up to 2.5 texels away. On a surface at an angle to the
     // light those lie at another depth; looking up a point that far above the
     // surface keeps it from shadowing itself.
     let slope = sqrt(max(1.0 - facing * facing, 0.0));
-    return sun_at(world, normal * (0.5 + 3.0 * slope), 1.0, true);
+    return sun_at(world, normal * (0.5 + 3.0 * slope), 1.0, true) * below_clouds(world);
 }
 
 // From fewer samples, for what has no smooth surface: nobody sees the edge of a
 // shadow on grass and leaves.
 fn thin_visibility(world: vec3<f32>) -> f32 {
     if globals.cascades.numbers.x == 0.0 {
-        return 1.0;
+        return below_clouds(world);
     }
-    return sun_at(world, -globals.light_direction.xyz * 2.0, 0.0, false);
+    return sun_at(world, -globals.light_direction.xyz * 2.0, 0.0, false) * below_clouds(world);
 }
 
 // Colours the cascades, for looking for their borders. A single map is not

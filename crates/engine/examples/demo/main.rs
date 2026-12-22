@@ -55,6 +55,7 @@ struct Demo {
     post_times: Vec<PostTimes>,
     /// The most of any frame for the shadow maps, otherwise of the last one.
     lights: LocalLightStats,
+    cloud_times: Vec<std::time::Duration>,
     light_times: Vec<std::time::Duration>,
     /// Alive, and in view.
     particles: (usize, usize),
@@ -108,6 +109,7 @@ impl Demo {
             gpu_times: Vec::new(),
             post_times: Vec::new(),
             lights: Default::default(),
+            cloud_times: Vec::new(),
             light_times: Vec::new(),
             particles: (0, 0),
         })
@@ -132,6 +134,7 @@ impl App for Demo {
         if let GpuTiming::Measured(times) = ctx.render_stats().gpu {
             self.gpu_times.push(times);
             self.post_times.push(ctx.post_times());
+            self.cloud_times.push(ctx.cloud_time());
             self.light_times.push(ctx.local_light_stats().shadow_time);
         }
         let maps = self.lights.shadow_maps;
@@ -151,11 +154,21 @@ impl App for Demo {
             }
             ctx.set_sky(Some(sky));
             ctx.set_night(night);
+            ctx.set_cloudscape(self.options.cloudscape);
             ctx.set_light(Light {
                 direction,
                 color,
                 ..Light::default()
             });
+        }
+        if let Some((frame, degrees)) = self.options.spin {
+            if self.frames >= frame {
+                let mut camera = *ctx.camera();
+                let ahead = camera.target - camera.position;
+                let turned = Quat::from_rotation_y(-degrees.to_radians()) * ahead;
+                camera.target = camera.position + turned;
+                ctx.set_camera(camera);
+            }
         }
         if ctx.input().key_pressed(KeyCode::Escape) && !ctx.ui_wants_keyboard() {
             ctx.exit();
@@ -265,6 +278,10 @@ fn main() -> ExitCode {
         println!("{:?}", demo.lights);
     }
     print_gpu_times(&demo.gpu_times, &demo.post_times);
+    if demo.options.cloudscape.is_some() && !demo.cloud_times.is_empty() {
+        let first = (demo.cloud_times.len() / 4).min(60);
+        print_times("of it clouds", &demo.cloud_times[first..], |t| *t);
+    }
     if demo.lights.lights > 0 && !demo.light_times.is_empty() {
         let first = (demo.light_times.len() / 4).min(60);
         print_times("of it local shadows", &demo.light_times[first..], |t| *t);
