@@ -12,7 +12,7 @@ use super::condition::{Condition, Number, TradeState};
 use crate::game::Destination;
 use crate::preferences::{
     clouds_named, detail_named, grass_named, interface_named, occlusion_named, shadows_named,
-    time_named,
+    time_named, view_named,
 };
 use crate::ui::menu::{Graphics, Section};
 use crate::ui::social::Tab;
@@ -20,7 +20,7 @@ use crate::ui::Dock;
 use crate::view::camera::CameraOptions;
 use crate::view::clock::TimeOfDay;
 use crate::view::grass::GrassLevel;
-use crate::view::scene_options::{SceneOptions, ShadowLevel};
+use crate::view::scene_options::{SceneOptions, ShadowLevel, ViewDistance};
 use protocol::{ChatChannel, SocialRequest};
 
 const DEFAULT_STEP_TIMEOUT: Duration = Duration::from_secs(20);
@@ -40,6 +40,7 @@ pub enum Effect {
     Particles(bool),
     LightShadows(u32),
     Clouds(CloudQuality),
+    View(ViewDistance),
     NightBrightness(u32),
     ToneMapping(bool),
     BakedLight(bool),
@@ -61,6 +62,7 @@ impl Effect {
             Self::Glow(on) => graphics.scene.glow = on,
             Self::Particles(on) => graphics.scene.particles = on,
             Self::NightBrightness(percent) => graphics.scene.night_brightness = percent,
+            Self::View(view) => graphics.scene.view = view,
             Self::Clouds(quality) => graphics.scene.clouds = quality,
             Self::LightShadows(count) => graphics.scene.light_shadows = count,
             Self::ToneMapping(on) => effects.tone_mapping = on,
@@ -91,6 +93,11 @@ fn effect(name: &str, value: &str) -> Result<Effect> {
         let level = shadows_named(value);
         let level = level.with_context(|| format!("{value:?} is not old, low, medium or high"))?;
         return Ok(Effect::Shadows(level));
+    }
+    if name == "view_distance" {
+        let view = view_named(value);
+        let view = view.with_context(|| format!("{value:?} is not near, normal or far"))?;
+        return Ok(Effect::View(view));
     }
     if name == "clouds" {
         let quality = clouds_named(value);
@@ -995,6 +1002,7 @@ mod tests {
             ("time teatime", "not noon, dusk"),
             ("time hour 25", "from 0 to 24"),
             ("effect night_brightness 101", "from 0 to 100"),
+            ("effect view_distance 80", "near, normal or far"),
             ("effect clouds flat", "off, low, medium or high"),
             ("effect light_shadows 3", "0, 2 or 4"),
             ("effect shadows off", "old, low, medium or"),

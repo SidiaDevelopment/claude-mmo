@@ -17,10 +17,12 @@ use super::clock::Clock;
 use super::cobbles::Cobbles;
 use super::grass::{Field, GrassOptions};
 use super::lamps::{self, Lamps, Lantern};
+use super::layout::Layout;
 use super::plan::{Class, Object, Plan, Role, OAK_ROOTS};
 use super::props::{Prop, Props};
+use super::scene_options::ViewDistance;
 use super::smoke::Chimneys;
-use super::{forest, ground, raycast};
+use super::{beyond, forest, ground, raycast};
 
 /// Plants are drawn up to this distance and shrink away from the first on.
 /// The ground texture has grass of its own farther out.
@@ -62,6 +64,8 @@ pub struct Scenery {
     /// Flat, and how its parts are lit.
     ground: Vec<Mesh>,
     ground_looks: Vec<Appearance>,
+    /// Around both, for those who see far.
+    ground_beyond: Option<(Mesh, Appearance)>,
     /// Takes the place of `ground` if stones are to stand out of it.
     cobbles: Option<Cobbles>,
     /// The wall around a town, ruins.
@@ -189,6 +193,19 @@ impl Scenery {
                 }
             }
         }
+        let layout = Layout::new(map);
+        forest.extend(beyond::trees(map, &layout).into_iter().map(|tree| {
+            let look = lit(&tree);
+            (tree, look)
+        }));
+        let ground_beyond = match (plan.floors.last(), ambient.last()) {
+            (Some(floor), Some(ambient)) => {
+                let mut mesh = beyond::ground(&props.textures, map, &layout, floor);
+                props.surfaces.apply(&props.textures, &mut mesh);
+                Some((ctx.create_mesh(&mesh)?, Color::WHITE.lit_by(*ambient)))
+            }
+            _ => None,
+        };
         let (mut flat, mut ground_looks) = (Vec::new(), Vec::new());
         let (mut built, mut grounds) = (Vec::new(), Vec::new());
         let mut floors = plan.floors.into_iter();
@@ -223,6 +240,7 @@ impl Scenery {
             props: props.clone(),
             ground: flat,
             ground_looks,
+            ground_beyond,
             cobbles,
             built,
             baked,
@@ -304,6 +322,9 @@ impl Scenery {
                 }
             }
         }
+        if let Some((mesh, look)) = &self.ground_beyond {
+            ctx.draw(mesh, Mat4::IDENTITY, *look);
+        }
         for (mesh, transform, look) in &self.built {
             ctx.draw(mesh, *transform, *look);
         }
@@ -329,17 +350,17 @@ impl Scenery {
             self.props.mesh(Prop::OakCrown),
             crowns.map(|c| (c.transform, c.look)),
         );
-        self.draw_forest(ctx, &sight, distance);
-        self.draw_plants(ctx, eye, &self.patches);
-        if !self.grass.draw(ctx, grass.level) {
-            self.draw_plants(ctx, eye, &self.tufts);
+        self.draw_forest(ctx, &sight, distance, scene.view);
+        self.draw_plants(ctx, eye, &self.patches, scene.view);
+        if !self.grass.draw(ctx, &grass) {
+            self.draw_plants(ctx, eye, &self.tufts, scene.view);
         }
     }
 
-    fn draw_forest(&self, ctx: &mut Context, sight: &Ray, distance: f32) {
+    fn draw_forest(&self, ctx: &mut Context, sight: &Ray, distance: f32, view: ViewDistance) {
         // Without fog one sees to the end of the world.
         let farthest = if ctx.effects().fog {
-            HORIZON + 8.0
+            HORIZON * view.fog() + 8.0
         } else {
             f32::INFINITY
         };
@@ -357,8 +378,9 @@ impl Scenery {
         }
     }
 
-    fn draw_plants(&self, ctx: &mut Context, eye: Vec3, patches: &[Patch]) {
+    fn draw_plants(&self, ctx: &mut Context, eye: Vec3, patches: &[Patch], view: ViewDistance) {
         let (from, to) = PLANTS_FADE;
+        let (from, to) = (from * view.plants(), to * view.plants());
         // Half the diagonal of a patch.
         let near = |p: &&Patch| p.middle.distance(eye) < to + PATCH * 0.71;
         let near: Vec<&Patch> = patches.iter().filter(near).collect();

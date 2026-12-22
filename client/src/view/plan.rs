@@ -16,7 +16,7 @@ use super::props::{Prop, Textures};
 use super::{forest, ground, masonry, unwrap};
 
 /// Ground and forest continue this far outside the playable area.
-const SURROUNDINGS: f32 = 70.0;
+pub const SURROUNDINGS: f32 = 70.0;
 /// How far outside the playable area plants grow.
 const PLANTS_BEYOND: f32 = 28.0;
 /// Radius of the oak's roots, as modelled.

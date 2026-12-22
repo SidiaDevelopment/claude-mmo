@@ -679,7 +679,8 @@ impl InGame {
         self.scenery.draw(ctx, position, grass);
         self.actors
             .draw(ctx, models, &self.scenery, &self.world, position, now);
-        self.nameplates.draw(ctx, models, &self.world, position);
+        self.nameplates
+            .draw(ctx, models, &self.world, position, grass.scene.view);
     }
 
     /// While a trade or a shop covers the middle of the window, the player and

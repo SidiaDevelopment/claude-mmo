@@ -180,8 +180,20 @@ impl Models {
     }
 }
 
+/// Whoever appears or disappears farther away than this comes into view or goes
+/// out of it; closer it is something that happens in the game, and at once.
+const FAR_AWAY: f32 = 30.0;
+/// How long that takes, in seconds: the engine cannot draw anything see-through,
+/// so they grow and shrink. At that distance they are small anyway.
+const ARRIVING: f64 = 0.6;
+
 /// A character's body from one frame to the next.
 struct Body {
+    kind: Kind,
+    yaw: f32,
+    dead: bool,
+    /// When it came into view far away.
+    arrived: Option<f64>,
     animator: Animator,
     playing: Playing,
     last: Vec3,
@@ -191,7 +203,7 @@ struct Body {
 
 impl Body {
     /// `lying`: it was dead already when it came into view.
-    fn new(figure: &Figure, at: Vec3, swings: u32, lying: bool) -> Self {
+    fn new(figure: &Figure, kind: &Kind, at: Vec3, swings: u32, lying: bool) -> Self {
         let mut animator = figure.model.animator();
         let mut playing = Playing::new(swings);
         animator.play(Clip::Idle.name(), PlayMode::Loop, 0.0);
@@ -210,6 +222,10 @@ impl Body {
             animator.seek(phase);
         }
         Self {
+            kind: kind.clone(),
+            yaw: 0.0,
+            dead: lying,
+            arrived: None,
             animator,
             playing,
             last: at,
@@ -224,6 +240,7 @@ impl Body {
             self.speed += (speed - self.speed) * (1.0 - (-15.0 * dt).exp());
         }
         self.last = at;
+        self.dead = dead;
         let moment = Moment {
             dead,
             speed: self.speed,
@@ -253,6 +270,8 @@ impl Body {
 #[derive(Default)]
 pub struct Actors {
     bodies: HashMap<EntityId, Body>,
+    /// Those who went out of view, and when.
+    leaving: HashMap<EntityId, (Body, f64)>,
     /// Facing of the player's own body.
     own_yaw: Option<f32>,
     sparks: Sparks,
@@ -280,7 +299,17 @@ impl Actors {
         let mut present: HashSet<EntityId> = world.entities.keys().copied().collect();
         present.insert(world.you);
         present.extend(world.effects.corpses.iter().map(|c| c.id));
-        self.bodies.retain(|id, _| present.contains(id));
+        let gone = self.bodies.extract_if(|id, _| !present.contains(id));
+        let leaving = gone
+            .filter(|(_, body)| !body.dead && ground_distance(body.last, own_position) > FAR_AWAY);
+        self.leaving
+            .extend(leaving.map(|(id, body)| (id, (body, now))));
+        self.leaving
+            .retain(|id, (_, start)| !present.contains(id) && now - *start < ARRIVING);
+        for (body, start) in self.leaving.values() {
+            let size = 1.0 - grown(*start, now);
+            draw_body(ctx, models, scenery, body, size, body.last, Color::WHITE);
+        }
 
         let turned = lerp_angle(
             self.own_yaw.unwrap_or(world.me.yaw()),
@@ -372,23 +401,53 @@ impl Actors {
             return;
         };
         let swings = world.effects.swing_count(id);
-        let body = self
-            .bodies
-            .entry(id)
-            .or_insert_with(|| Body::new(figure, pose.position, swings, pose.dead));
-        body.advance(figure, pose.position, pose.dead, swings, ctx.frame_dt());
-        let transform = Mat4::from_translation(pose.position)
-            * Mat4::from_rotation_y(pose.yaw)
-            * Mat4::from_scale(Vec3::splat(figure.scale));
-        // Never a colour for each player: the characters have one texture for
-        // skin and clothes, so it would change their faces.
-        let tint = flashed(figure.tint, world.effects.flash(id, now));
-        let light = scenery.light_at(pose.position + Vec3::Y * BODY_LIGHT);
-        let look = tint.lit_by(light);
-        ctx.draw_animated(&figure.model, &body.animator, transform, look);
-        if let (Some(weapon), Some(hand)) = (models.weapon(kind), body.animator.joint(HAND)) {
-            ctx.draw(weapon, transform * hand, Color::WHITE.lit_by(light));
+        let body = self.bodies.entry(id).or_insert_with(|| {
+            let mut body = Body::new(figure, kind, pose.position, swings, pose.dead);
+            let far = ground_distance(pose.position, world.own_drawn) > FAR_AWAY;
+            body.arrived = far.then_some(now);
+            body
+        });
+        if body.kind != *kind {
+            body.kind = kind.clone();
         }
+        body.yaw = pose.yaw;
+        body.advance(figure, pose.position, pose.dead, swings, ctx.frame_dt());
+        let size = body.arrived.map_or(1.0, |start| grown(start, now));
+        let flash = flashed(Color::WHITE, world.effects.flash(id, now));
+        draw_body(ctx, models, scenery, body, size, pose.position, flash);
+    }
+}
+
+/// From 0 to 1 in the time that arriving takes.
+fn grown(start: f64, now: f64) -> f32 {
+    let part = ((now - start) / ARRIVING).clamp(0.0, 1.0) as f32;
+    part * part * (3.0 - 2.0 * part)
+}
+
+/// `flash`: a factor on its colours.
+fn draw_body(
+    ctx: &mut Context,
+    models: &Models,
+    scenery: &Scenery,
+    body: &Body,
+    size: f32,
+    at: Vec3,
+    flash: Color,
+) {
+    let Some(figure) = models.figure(&body.kind).filter(|_| size > 0.01) else {
+        return;
+    };
+    let transform = Mat4::from_translation(at)
+        * Mat4::from_rotation_y(body.yaw)
+        * Mat4::from_scale(Vec3::splat(figure.scale * size));
+    // Never a colour for each player: the characters have one texture for
+    // skin and clothes, so it would change their faces.
+    let tint = figure.tint;
+    let tint = Color::linear(tint.r * flash.r, tint.g * flash.g, tint.b * flash.b);
+    let light = scenery.light_at(at + Vec3::Y * BODY_LIGHT);
+    ctx.draw_animated(&figure.model, &body.animator, transform, tint.lit_by(light));
+    if let (Some(weapon), Some(hand)) = (models.weapon(&body.kind), body.animator.joint(HAND)) {
+        ctx.draw(weapon, transform * hand, Color::WHITE.lit_by(light));
     }
 }
 

@@ -16,7 +16,7 @@ use crate::ui::menu::{Display, Graphics};
 use crate::view::camera::CameraOptions;
 use crate::view::clock::TimeOfDay;
 use crate::view::grass::GrassLevel;
-use crate::view::scene_options::{SceneOptions, ShadowLevel};
+use crate::view::scene_options::{SceneOptions, ShadowLevel, ViewDistance};
 
 /// Saved this long after the last change, not in every frame of a drag.
 const PAUSE: f64 = 0.5;
@@ -110,6 +110,22 @@ fn grass_key(level: GrassLevel) -> &'static str {
 }
 
 /// In the file and in scripts.
+const VIEWS: [(&str, ViewDistance); 3] = [
+    ("near", ViewDistance::Near),
+    ("normal", ViewDistance::Normal),
+    ("far", ViewDistance::Far),
+];
+
+pub fn view_named(name: &str) -> Option<ViewDistance> {
+    let found = VIEWS.iter().find(|(key, _)| *key == name);
+    found.map(|(_, view)| *view)
+}
+
+fn view_key(view: ViewDistance) -> &'static str {
+    let found = VIEWS.iter().find(|(_, v)| *v == view);
+    found.map_or("normal", |(key, _)| key)
+}
+
 const CLOUDS: [(&str, CloudQuality); 4] = [
     ("off", CloudQuality::Off),
     ("low", CloudQuality::Low),
@@ -237,6 +253,7 @@ impl Preferences {
                 shadows: reader.shadows(scene.shadows),
                 glow: reader.flag("graphics", "glow", scene.glow),
                 particles: reader.flag("graphics", "particles", scene.particles),
+                view: reader.view(scene.view),
                 clouds: reader.clouds(scene.clouds),
                 time: reader.time(scene.time),
                 day_minutes: reader.day_minutes(scene.day_minutes),
@@ -292,6 +309,7 @@ impl Preferences {
             ),
             ("graphics", "grass", grass_key(self.graphics.grass).into()),
             ("graphics", "sky", scene.sky.into()),
+            ("graphics", "view_distance", view_key(scene.view).into()),
             ("graphics", "clouds", clouds_key(scene.clouds).into()),
             ("graphics", "shadows", shadows_key(scene.shadows).into()),
             ("graphics", "glow", scene.glow.into()),
@@ -396,6 +414,19 @@ impl Reader<'_> {
         }
         self.problems
             .push(format!("{section}.{key} is not off, low, medium or high"));
+        default
+    }
+
+    fn view(&mut self, default: ViewDistance) -> ViewDistance {
+        let (section, key) = ("graphics", "view_distance");
+        let Some(value) = self.find(section, key) else {
+            return default;
+        };
+        if let Some(view) = value.as_str().and_then(view_named) {
+            return view;
+        }
+        self.problems
+            .push(format!("{section}.{key} is not near, normal or far"));
         default
     }
 
@@ -672,6 +703,7 @@ mod tests {
                     shadows: ShadowLevel::Old,
                     glow: false,
                     particles: false,
+                    view: ViewDistance::Far,
                     clouds: CloudQuality::Low,
                     time: TimeOfDay::Cycle,
                     day_minutes: 45,
