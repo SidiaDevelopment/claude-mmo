@@ -127,7 +127,8 @@
 //! where [`Color::lit_by`] says so: see [`Context::set_lightmap`],
 //! [`AmbientCube`] and `crates/engine/LIGHTMAPS.md`. Normal maps, highlights
 //! and ground with real bumps come from the [`Detail`] of a [`Material`]; see
-//! `crates/engine/TEXTURES.md`.
+//! `crates/engine/TEXTURES.md`. Fields of real grass have a path of their own:
+//! see [`Context::draw_grass`] and `crates/engine/GRASS.md`.
 //!
 //! # Conventions
 //!
@@ -155,6 +156,7 @@ mod color;
 mod context;
 mod error;
 mod gltf_load;
+mod grass;
 mod input;
 mod lighting;
 mod material;
@@ -179,6 +181,9 @@ pub use color::Color;
 pub use context::Context;
 pub use error::{EngineError, ModelError, ScreenshotError, SoundError};
 pub use gltf_load::{load_animated_gltf, load_gltf};
+pub use grass::{
+    GrassLight, GrassPlant, GrassStyle, GrassView, GroundLightmap, Wind, GRASS_PUSHERS,
+};
 pub use input::Input;
 pub use lighting::{AmbientOcclusion, Atmosphere, Effects, Light, SurfaceDetail};
 pub use material::{
@@ -186,7 +191,7 @@ pub use material::{
 };
 pub use mesh_data::{MeshData, Vertex};
 pub use render::{
-    AnimatedModel, CpuTimes, DisplayInfo, GpuTimes, GpuTiming, GraphicsInterface, Lightmap, Mesh,
-    PassStats, RenderStats,
+    AnimatedModel, CpuTimes, DisplayInfo, GpuTimes, GpuTiming, GraphicsInterface, Grass,
+    GrassPatch, Lightmap, Mesh, PassStats, RenderStats,
 };
 pub use time::FixedTimestep;

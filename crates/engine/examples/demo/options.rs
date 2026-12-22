@@ -31,7 +31,20 @@ pub const USAGE: &str = "options:
                        ground with layers, all made up
   --surface            instead of the scene: normal maps, highlights and
                        displaced ground
-  --sun <deg>,<deg>    with --surface: how high the sun is and from where it
+  --grass              instead of the scene: a field of real grass
+  --plants <n>         with --grass: per square metre (default 90)
+  --blades <n>         with --grass: per plant (default 3)
+  --blade <m>,<m>      with --grass: height and width (default 0.3,0.014)
+  --field <m>          with --grass: length of its sides (default 60)
+  --density <part>     with --grass: how many of the plants to draw (default 1)
+  --reach <m>,<m>      with --grass: where it begins and ends to fade
+                       (default 35,55)
+  --wind <strength>    with --grass: 0 to 1 (default 0.35); --time sets its
+                       time
+  --look-at <m>        with --grass: height of the point the camera looks at
+                       (default 1)
+  --grass-shadows, --grass-occlusion   with --grass: more passes with grass
+  --sun <deg>,<deg>    with --surface or --grass: how high the sun is and from where it
                        shines, as --angle (default 40,80)
   --relief <m>,<level> with --surface: height of the ground and which part of
                        it stays in place (default 0.04,0.6)
@@ -64,6 +77,17 @@ pub struct Options {
     pub baked: bool,
     pub surface: bool,
     pub sun: (f32, f32),
+    pub grass: bool,
+    pub plants: f32,
+    pub blades: u32,
+    pub blade: (f32, f32),
+    pub field: f32,
+    pub density: f32,
+    pub reach: (f32, f32),
+    pub wind: f32,
+    pub look_at: f32,
+    pub grass_shadows: bool,
+    pub grass_occlusion: bool,
     pub relief: (f32, f32),
     pub spacing: f32,
     pub fade: (f32, f32),
@@ -95,6 +119,17 @@ impl Options {
             baked: false,
             surface: false,
             sun: (40.0, 80.0),
+            grass: false,
+            plants: 90.0,
+            blades: 3,
+            blade: (0.3, 0.014),
+            field: 60.0,
+            density: 1.0,
+            reach: (35.0, 55.0),
+            wind: 0.35,
+            look_at: 1.0,
+            grass_shadows: false,
+            grass_occlusion: false,
             relief: (0.04, 0.6),
             spacing: 0.05,
             fade: (7.0, 10.0),
@@ -125,6 +160,17 @@ impl Options {
                 "--model" => options.model = Some(value()?.into()),
                 "--scale" => options.scale = number::<u32>(&arg, &value()?)?.max(1),
                 "--baked" => options.baked = true,
+                "--grass" => options.grass = true,
+                "--plants" => options.plants = number(&arg, &value()?)?,
+                "--blades" => options.blades = number(&arg, &value()?)?,
+                "--blade" => options.blade = pair(&arg, &value()?, ',')?,
+                "--field" => options.field = number(&arg, &value()?)?,
+                "--density" => options.density = number(&arg, &value()?)?,
+                "--reach" => options.reach = pair(&arg, &value()?, ',')?,
+                "--wind" => options.wind = number(&arg, &value()?)?,
+                "--look-at" => options.look_at = number(&arg, &value()?)?,
+                "--grass-shadows" => options.grass_shadows = true,
+                "--grass-occlusion" => options.grass_occlusion = true,
                 "--surface" => options.surface = true,
                 "--sun" => options.sun = pair(&arg, &value()?, ',')?,
                 "--relief" => options.relief = pair(&arg, &value()?, ',')?,

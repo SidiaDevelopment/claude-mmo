@@ -11,6 +11,10 @@ use super::batch::Call;
 pub struct RenderStats {
     /// What the camera sees.
     pub scene: PassStats,
+    /// The grass that the camera sees, which is not in `scene`; an instance is a
+    /// [`GrassPlant`](crate::GrassPlant). Its time is part of
+    /// [`GpuTimes::scene`].
+    pub grass: PassStats,
     /// The same world drawn into the shadow map.
     pub shadows: PassStats,
     /// The same world drawn once more for the ambient occlusion.

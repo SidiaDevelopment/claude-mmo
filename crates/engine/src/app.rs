@@ -335,6 +335,8 @@ impl<A: App> Running<A> {
         ctx.in_fixed_update = false;
 
         ctx.scene.draws.clear();
+        ctx.scene.grass.clear();
+        ctx.scene.grass.clock = ctx.elapsed;
         self.app.frame(ctx);
         ctx.frame_input.clear_transient();
 

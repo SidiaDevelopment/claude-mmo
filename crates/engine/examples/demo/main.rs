@@ -7,6 +7,7 @@
 //! Escape to quit.
 
 mod baked;
+mod grass;
 mod options;
 mod sheet;
 mod showcase;
@@ -34,6 +35,10 @@ struct Demo {
     frames: u64,
     seconds: f64,
     screenshot: Option<Result<(), ScreenshotError>>,
+    /// The grass of the last frame, and the work of the renderer on the
+    /// main thread in each.
+    grass: engine::PassStats,
+    render_times: Vec<std::time::Duration>,
     /// One for each frame that was measured.
     gpu_times: Vec<GpuTimes>,
 }
@@ -47,6 +52,8 @@ impl Demo {
             Box::new(stress::Stress::new(ctx, &options)?)
         } else if options.baked {
             Box::new(baked::Baked::new(ctx, &options)?)
+        } else if options.grass {
+            Box::new(grass::Field::new(ctx, &options)?)
         } else if options.surface {
             Box::new(surface::Surface::new(ctx, &options)?)
         } else if let Some(model) = &options.model {
@@ -62,6 +69,8 @@ impl Demo {
             frames: 0,
             seconds: 0.0,
             screenshot: None,
+            grass: Default::default(),
+            render_times: Vec::new(),
             gpu_times: Vec::new(),
         })
     }
@@ -75,6 +84,8 @@ impl App for Demo {
     fn frame(&mut self, ctx: &mut Context) {
         self.frames += 1;
         self.seconds = ctx.elapsed();
+        self.grass = ctx.render_stats().grass;
+        self.render_times.push(ctx.cpu_times().render);
         if let GpuTiming::Measured(times) = ctx.render_stats().gpu {
             self.gpu_times.push(times);
         }
@@ -157,6 +168,15 @@ fn main() -> ExitCode {
         }
     };
     println!("{} frames in {:.2} s", demo.frames, demo.seconds);
+    if demo.grass.instances > 0 {
+        println!("grass: {:?}", demo.grass);
+    }
+    let mut times = demo.render_times;
+    times.sort();
+    if let Some(median) = times.get(times.len() / 2) {
+        let ms = median.as_secs_f64() * 1000.0;
+        println!("main thread, render: {ms:.3} ms");
+    }
     print_gpu_times(&demo.gpu_times);
     match demo.screenshot {
         Some(Ok(())) => println!("screenshot written"),

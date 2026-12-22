@@ -8,13 +8,14 @@ use winit::window::{CursorGrabMode, Window};
 
 use crate::animation::Animator;
 use crate::audio::{Audio, Sound};
-use crate::render::{DrawList, Renderer, Scene, ScreenshotDone};
+use crate::render::{DrawList, GrassList, Renderer, Scene, ScreenshotDone};
 use crate::time::FixedTimestep;
 use crate::ui_focus::UiFocus;
 use crate::{
     load_animated_gltf, load_gltf, AnimatedModel, AnimatedModelData, Appearance, Atmosphere,
-    Camera, Color, CpuTimes, DisplayInfo, Effects, Input, Light, Lightmap, LightmapData, Mesh,
-    MeshData, ModelError, Projected, Ray, RenderStats, SoundError,
+    Camera, Color, CpuTimes, DisplayInfo, Effects, Grass, GrassLight, GrassPatch, GrassPlant,
+    GrassStyle, GrassView, Input, Light, Lightmap, LightmapData, Mesh, MeshData, ModelError,
+    Projected, Ray, RenderStats, SoundError, Wind,
 };
 
 /// Default for [`Context::set_shadow_radius`].
@@ -68,6 +69,7 @@ impl Context {
                 effects: Effects::default(),
                 lightmap: None,
                 draws: DrawList::default(),
+                grass: GrassList::default(),
                 shadows: true,
                 shadow_radius: SHADOW_RADIUS,
             },
@@ -266,6 +268,57 @@ impl Context {
         self.scene
             .draws
             .add_animated(model.mesh(), joints, transform, look.into());
+    }
+
+    /// Uploads a kind of grass. `crates/engine/GRASS.md` describes how to use
+    /// grass.
+    pub fn create_grass(&self, style: &GrassStyle) -> Result<Grass, ModelError> {
+        self.renderer.create_grass(style)
+    }
+
+    /// Uploads the grass of a piece of ground, about 8 by 8 metres. It stays on
+    /// the graphics device; do this once.
+    pub fn create_grass_patch(
+        &self,
+        grass: &Grass,
+        plants: &[GrassPlant],
+        light: &GrassLight,
+    ) -> Result<GrassPatch, ModelError> {
+        self.renderer.create_grass_patch(grass, plants, light)
+    }
+
+    /// Draws a patch in this frame, with this part of its plants (0 to 1).
+    /// Patches that are out of sight or too far away cost next to nothing.
+    pub fn draw_grass(&mut self, patch: &GrassPatch, density: f32) {
+        self.scene.grass.add(patch, density);
+    }
+
+    /// How far grass is drawn. Stays in effect until changed.
+    pub fn set_grass_view(&mut self, view: GrassView) {
+        self.scene.grass.view = view;
+    }
+
+    pub fn grass_view(&self) -> GrassView {
+        self.scene.grass.view
+    }
+
+    /// The wind in the grass. Stays in effect until changed.
+    pub fn set_wind(&mut self, wind: Wind) {
+        self.scene.grass.wind = wind;
+    }
+
+    pub fn wind(&self) -> Wind {
+        self.scene.grass.wind
+    }
+
+    /// Bodies that push grass aside: where they stand, and a radius in metres.
+    /// Of more than [`GRASS_PUSHERS`](crate::GRASS_PUSHERS) the closest to the
+    /// camera count. Stays in effect until changed, so call it every frame.
+    pub fn set_grass_pushers(&mut self, pushers: impl IntoIterator<Item = (Vec3, f32)>) {
+        let usable = |(at, radius): &(Vec3, f32)| at.is_finite() && *radius > 0.0;
+        self.scene.grass.pushers.clear();
+        let pushers = pushers.into_iter().filter(usable);
+        self.scene.grass.pushers.extend(pushers);
     }
 
     /// Stays in effect until changed. The projection helpers below use it, so

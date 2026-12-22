@@ -8,7 +8,8 @@
 //! 3. scene ([`mesh_pass`]): lit meshes and the sky, multisampled, resolved
 //!    into the frame. Fog and tone mapping happen in the same shader, before
 //!    the samples of a pixel are averaged; that keeps edges against a bright
-//!    background smooth and leaves the UI alone.
+//!    background smooth and leaves the UI alone. Grass ([`grass`]) is drawn here
+//!    too.
 //! 4. UI (egui): drawn on top of the frame
 //! 5. optional read-back of the frame for screenshots ([`capture`])
 //! 6. present ([`surface`]): copies the frame to the window
@@ -24,6 +25,7 @@ mod capture;
 mod detail;
 mod gpu;
 mod gpu_timer;
+mod grass;
 mod lightmap;
 mod mesh;
 mod mesh_pass;
@@ -43,13 +45,16 @@ use winit::window::Window;
 pub(crate) use batch::DrawList;
 pub(crate) use capture::ScreenshotDone;
 pub use gpu::GraphicsInterface;
+pub(crate) use grass::GrassList;
+pub use grass::{Grass, GrassPatch};
 pub use lightmap::Lightmap;
 pub use mesh::{AnimatedModel, Mesh};
 pub use stats::{CpuTimes, GpuTimes, GpuTiming, PassStats, RenderStats};
 
 use crate::animation::AnimatedModelData;
 use crate::{
-    Atmosphere, Camera, Color, Effects, EngineError, Light, LightmapData, MeshData, ModelError,
+    Atmosphere, Camera, Color, Effects, EngineError, GrassLight, GrassPlant, GrassStyle, Light,
+    LightmapData, MeshData, ModelError,
 };
 use capture::Capturer;
 use gpu::Gpu;
@@ -68,6 +73,7 @@ pub(crate) struct Scene {
     pub effects: Effects,
     pub lightmap: Option<Lightmap>,
     pub draws: DrawList,
+    pub grass: GrassList,
     pub shadows: bool,
     pub shadow_radius: f32,
 }
@@ -192,6 +198,20 @@ impl Renderer {
     pub fn create_lightmap(&self, data: &LightmapData) -> Result<Lightmap, ModelError> {
         let memory = self.uploader.textures.memory.clone();
         Lightmap::upload(&self.gpu.device, &self.gpu.queue, data, memory)
+    }
+
+    pub fn create_grass(&self, style: &GrassStyle) -> Result<Grass, ModelError> {
+        self.mesh_pass.grass.create_style(&self.gpu.device, style)
+    }
+
+    pub fn create_grass_patch(
+        &self,
+        grass: &Grass,
+        plants: &[GrassPlant],
+        light: &GrassLight,
+    ) -> Result<GrassPatch, ModelError> {
+        let pass = &self.mesh_pass.grass;
+        pass.create_patch(&self.gpu.device, grass, plants, light)
     }
 
     pub fn stats(&self) -> RenderStats {

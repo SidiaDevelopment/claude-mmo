@@ -3,6 +3,7 @@ use glam::{Mat4, Vec3};
 
 use super::batch::{Call, Frustum, Instance};
 use super::gpu_timer::{GpuTimer, Pass};
+use super::grass::GrassPass;
 use super::occlusion::Occlusion;
 use super::shadow::{ShadowMap, ShadowView};
 use super::stats::{distinct, PassStats, RenderStats};
@@ -81,6 +82,7 @@ const SKIN_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout 
 
 /// Draws lit meshes and, before that, their shadows.
 pub(super) struct MeshPass {
+    pub grass: GrassPass,
     lit: Pipelines,
     shadows: Pipelines,
     depth: Pipelines,
@@ -155,10 +157,11 @@ impl MeshPass {
         let palette = palette_buffer(device, 1024);
         let arriving_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("arriving light"),
+            // Grass is lit in the vertex shader.
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Depth,
                         view_dimension: wgpu::TextureViewDimension::D2,
@@ -168,7 +171,7 @@ impl MeshPass {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
                     count: None,
                 },
@@ -184,7 +187,7 @@ impl MeshPass {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
                         view_dimension: wgpu::TextureViewDimension::D2,
@@ -194,7 +197,7 @@ impl MeshPass {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 4,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
@@ -225,8 +228,14 @@ impl MeshPass {
             [&shadow_map.view, occlusion.result(), no_lightmap.view()],
             [&shadow_sampler, &lightmap_sampler],
         );
-        let shader = device.create_shader_module(wgpu::include_wgsl!("mesh.wgsl"));
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("mesh"),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(include_str!("common.wgsl"), include_str!("mesh.wgsl")).into(),
+            ),
+        });
         Self {
+            grass: GrassPass::new(device, &globals_layout, &arriving_layout),
             lit: Pipelines::new(
                 device,
                 &shader,
@@ -275,6 +284,7 @@ impl MeshPass {
             + self.instances.size()
             + self.palette.size()
             + self.occlusion.buffer_bytes()
+            + self.grass.buffer_bytes()
     }
 
     /// The shadow map and those of the ambient occlusion.
@@ -331,6 +341,16 @@ impl MeshPass {
             // colour.
             (light.ambient, light.ambient.scaled(0.5))
         };
+        let light_frustum = shadow.map(|s| Frustum::new(s.view_projection));
+        let grass = self.grass.prepare(
+            device,
+            queue,
+            &scene.grass,
+            camera,
+            &camera_frustum,
+            light_frustum.as_ref(),
+            targets.size().1,
+        );
         let switch = |on: bool| f32::from(u8::from(on));
         let forward = (camera.target - camera.position).normalize_or(Vec3::NEG_Z);
         let right = forward.cross(camera.up).normalize_or(Vec3::X);
@@ -422,6 +442,7 @@ impl MeshPass {
             });
             pass.set_bind_group(0, &self.globals_bind_group, &[]);
             self.draw(&mut pass, &self.shadows, &shadow_calls, true);
+            self.grass.draw_shadows(&mut pass, &grass.shadows);
         }
 
         if let Some(view) = self.occlusion.depth() {
@@ -433,6 +454,9 @@ impl MeshPass {
             });
             pass.set_bind_group(0, &self.globals_bind_group, &[]);
             self.draw(&mut pass, &self.depth, &calls, true);
+            if scene.grass.view.occlusion {
+                self.grass.draw_depth(&mut pass, &grass.seen);
+            }
             drop(pass);
             self.occlusion.record(queue, encoder, camera, timer);
         }
@@ -459,15 +483,19 @@ impl MeshPass {
         pass.set_bind_group(0, &self.globals_bind_group, &[]);
         pass.set_bind_group(2, &self.arriving_bind_group, &[]);
         self.draw(&mut pass, &self.lit, &calls, false);
+        // After what may hide it, before the sky that it hides.
+        self.grass.draw(&mut pass, &grass.seen);
         pass.set_pipeline(&self.sky);
         pass.draw(0..3, 0..1);
         drop(pass);
 
         RenderStats {
             scene: PassStats::of_calls(&calls, false),
-            shadows: PassStats::of_calls(&shadow_calls, true),
+            grass: grass.seen.stats(),
+            shadows: PassStats::of_calls(&shadow_calls, true) + grass.shadows.stats(),
             depth: if self.occlusion.depth().is_some() {
-                PassStats::of_calls(&calls, true)
+                let grass = scene.grass.view.occlusion.then(|| grass.seen.stats());
+                PassStats::of_calls(&calls, true) + grass.unwrap_or_default()
             } else {
                 PassStats::default()
             },
@@ -829,6 +857,7 @@ mod tests {
             effects: Effects::NONE,
             lightmap: None,
             draws,
+            grass: Default::default(),
             shadows: true,
             shadow_radius: 40.0,
         };
