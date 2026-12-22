@@ -44,7 +44,8 @@ public static class Os {
 }
 "@
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$common = @("--login-url", $LoginUrl, "--size", "900x640")
+# Shown, because Windows sends real input only to a window that is there.
+$common = @("--login-url", $LoginUrl, "--size", "900x640", "--show")
 $dummy = Start-Process $Exe -NoNewWindow -PassThru -ArgumentList ($common + @(
     "--title", "Dummy", "--position", "940,40", "--var", "me=OsDummy$Suffix", "--script", "$here\os-input-dummy.mmo"))
 $game = Start-Process $Exe -NoNewWindow -PassThru -ArgumentList ($common + @(

@@ -57,10 +57,13 @@ struct Options {
     position: Option<(i32, i32)>,
     #[arg(long, default_value = "MMO")]
     title: String,
-    /// Play this script instead of a person, without taking the focus. The
-    /// exit code is 0 only if every step worked.
+    /// Play this script instead of a person, in a hidden window. The exit code
+    /// is 0 only if every step worked.
     #[arg(long)]
     script: Option<PathBuf>,
+    /// Show the window of a script, to watch it. It does not take the focus.
+    #[arg(long, requires = "script")]
+    show: bool,
     /// Show the game without any server: a pretend one inside the program
     /// answers. For looking at the client; nothing is saved.
     #[arg(long)]
@@ -68,6 +71,13 @@ struct Options {
     /// Sets a script variable.
     #[arg(long = "var", value_name = "NAME=VALUE", value_parser = parse_variable)]
     variables: Vec<(String, String)>,
+}
+
+impl Options {
+    /// A script works in the background unless somebody wants to watch.
+    fn window_visible(&self) -> bool {
+        self.script.is_none() || self.show
+    }
 }
 
 fn parse_size(text: &str) -> Result<(u32, u32), String> {
@@ -158,6 +168,7 @@ fn load_script(options: &Options) -> anyhow::Result<Option<Script>> {
 
 fn run(options: Options) -> anyhow::Result<()> {
     let script = load_script(&options)?;
+    let visible = options.window_visible();
     let data = options.data.or_else(GameData::locate_dir);
     let data = data.context("cannot find the data directory; use --data")?;
     let data = Arc::new(GameData::load(data)?);
@@ -186,6 +197,7 @@ fn run(options: Options) -> anyhow::Result<()> {
         position: options.position,
         size: options.size,
         take_focus: script.is_none(),
+        visible,
         fixed_hz: f64::from(protocol::TICK_HZ),
         ..Default::default()
     };
@@ -219,5 +231,17 @@ mod tests {
         assert_eq!(variable, ("name".into(), "a=b".into()));
         use clap::CommandFactory;
         Options::command().debug_assert();
+    }
+
+    #[test]
+    fn only_scripts_hide_the_window() {
+        let visible = |arguments: &[&str]| {
+            let all = ["mmo-client"].iter().chain(arguments);
+            Options::try_parse_from(all).unwrap().window_visible()
+        };
+        assert!(visible(&[]) && visible(&["--showcase"]));
+        assert!(!visible(&["--script", "a.mmo"]));
+        assert!(!visible(&["--showcase", "--script", "a.mmo"]));
+        assert!(visible(&["--script", "a.mmo", "--show"]));
     }
 }

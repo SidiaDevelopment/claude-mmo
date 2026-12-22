@@ -13,6 +13,7 @@ pub(super) struct WindowSurface {
     config: wgpu::SurfaceConfiguration,
     needs_configure: bool,
     minimized: bool,
+    enabled: bool,
     pipeline: wgpu::RenderPipeline,
     bind_group_layout: wgpu::BindGroupLayout,
     window: Arc<Window>,
@@ -68,6 +69,7 @@ impl WindowSurface {
             config,
             needs_configure: true,
             minimized: size.width == 0 || size.height == 0,
+            enabled: true,
             pipeline,
             bind_group_layout,
             window,
@@ -76,6 +78,10 @@ impl WindowSurface {
 
     pub fn size(&self) -> (u32, u32) {
         (self.config.width, self.config.height)
+    }
+
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -88,10 +94,10 @@ impl WindowSurface {
     }
 
     /// Shows the frame. `false` means the window cannot be drawn to right now
-    /// (minimized, covered, just resized); that is normal and retried with the
+    /// (never shown, minimized, covered, just resized); that is normal and retried with the
     /// next frame.
     pub fn present(&mut self, gpu: &Gpu, targets: &Targets) -> Result<bool, EngineError> {
-        if self.minimized {
+        if !self.enabled || self.minimized {
             return Ok(false);
         }
         if self.needs_configure {

@@ -18,7 +18,8 @@ cargo run -p client --bin mmo-client
 | `--size WxH` | `1280x720` |
 | `--position X,Y`, `--title TEXT` | chosen by Windows, `MMO` |
 | `--showcase` | play offline, without any backend |
-| `--script FILE` | play a script instead of a person; the sound is off |
+| `--script FILE` | play a script instead of a person, in a hidden window and without sound |
+| `--show` | show the window of a script, to watch it |
 | `--var NAME=VALUE` | set a script variable; can be repeated |
 
 `RUST_LOG=warn,mmo_client=debug` prints more about what happens.
@@ -102,8 +103,10 @@ mmo-client --script client/scripts/walk.mmo --var user=Alice
 ```
 
 The exit code is 0 only if every step worked. Otherwise the first failed step
-is printed with its line, the reason, and what was on the screen. The window
-does not take the focus. Scripts other than the showcase need a running backend.
+is printed with its line, the reason, and what was in the picture. The window
+stays hidden, on the desktop and in the taskbar, and screenshots work as usual;
+with `--show` it can be watched, and still does not take the focus. Scripts
+other than the showcase need a running backend.
 
 One step per line; `#` starts a comment. `${name}` is replaced by a variable.
 Words in `[ ]` may be left out. Positions are map metres, angles degrees.

@@ -13,7 +13,7 @@ use crate::render::{Renderer, UiFrame};
 use crate::time::FixedTimestep;
 use crate::{Context, EngineError, ScreenshotError};
 
-/// Frame interval while the window cannot be drawn to (minimized, covered) and
+/// Frame interval while the window cannot be drawn to (hidden, minimized, covered) and
 /// vsync therefore does not limit the loop.
 const HIDDEN_FRAME: Duration = Duration::from_millis(16);
 /// Upper limit of 500 frames per second, for when vsync is off or ignored.
@@ -82,6 +82,10 @@ pub struct AppConfig {
     /// `false` opens the window without taking keyboard focus from the
     /// program in use; for automated runs.
     pub take_focus: bool,
+    /// `false` never shows the window: nothing on the desktop, nothing in the
+    /// taskbar, no focus. Everything else, screenshots included, works as
+    /// usual, at about 60 frames per second. For automated runs.
+    pub visible: bool,
     /// Rate of [`App::fixed_update`] per second.
     pub fixed_hz: f64,
     /// At most this many fixed updates per frame; the rest of a long stall is
@@ -98,6 +102,7 @@ impl Default for AppConfig {
             position: None,
             resizable: true,
             take_focus: true,
+            visible: true,
             fixed_hz: 20.0,
             max_fixed_steps: 5,
             vsync: true,
@@ -173,7 +178,8 @@ where
             attributes = attributes.with_position(PhysicalPosition::new(x, y));
         }
         let window = Arc::new(event_loop.create_window(attributes)?);
-        let renderer = Renderer::new(window.clone(), config.vsync)?;
+        let mut renderer = Renderer::new(window.clone(), config.vsync)?;
+        renderer.set_presenting(config.visible);
         let max_texture_side = renderer.max_texture_side();
         let timestep = FixedTimestep::new(config.fixed_hz, config.max_fixed_steps);
         let mut ctx = Context::new(window.clone(), renderer, timestep);
@@ -194,7 +200,8 @@ where
             started: now,
             last_frame: now,
             next_frame: now,
-            shown: false,
+            // A window that stays hidden counts as dealt with.
+            shown: !config.visible,
             resized: false,
         })
     }

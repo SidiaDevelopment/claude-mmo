@@ -113,6 +113,12 @@ impl Renderer {
         self.surface.resize(width.min(max), height.min(max));
     }
 
+    /// `false`: frames are drawn, and can be captured, but not copied to the
+    /// window. For a window that is never shown.
+    pub fn set_presenting(&mut self, presenting: bool) {
+        self.surface.set_enabled(presenting);
+    }
+
     pub fn max_texture_side(&self) -> usize {
         self.gpu.device.limits().max_texture_dimension_2d as usize
     }
