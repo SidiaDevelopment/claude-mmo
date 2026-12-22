@@ -9,7 +9,7 @@ that light on the relief comes from the game and not from the colours:
 
     NAME.png      colour
     NAME_n.png    normal map, tangent space, X right, Y up (glTF)
-    NAME_orm.png  green: roughness, blue: metal (none), red: not used
+    NAME_orm.png  green: roughness, blue: metal (only prop_metal), red: not used
     NAME_h.png    height, only for some; HEIGHTS below
 """
 
@@ -23,6 +23,7 @@ from paint import (Canvas, blur, cells, mix, neutral, noise, normals, painterly,
                    save_height, save_png, scattered, smooth, times, to_linear, to_srgb, warp)
 
 NEUTRAL = 0.50
+METAL = 0.88  # The same for prop_metal: metal must be light, see STYLE.md.
 TAU = 2 * np.pi
 GOLDEN = 0.618034
 VEIL = 0.014
@@ -34,9 +35,9 @@ class Surface:
     steeper than real the normal map is. mean: linear brightness of the
     colours, None = as painted."""
 
-    def __init__(self, color, height, metres, rough, strength=1.0, mean=None):
+    def __init__(self, color, height, metres, rough, strength=1.0, mean=None, metal=0.0):
         self.color, self.height, self.metres, self.rough = color, height, metres, rough
-        self.strength = strength
+        self.strength, self.metal = strength, metal
         if mean:
             linear = to_linear(np.clip(color, 0, 1))
             # Rough surfaces reflect a little of the sky, which pales them.
@@ -301,6 +302,17 @@ def paint_mottled(n=256):
                    0.66 - 0.12 * t)
 
 
+def metal(n=256):
+    """Light, tinted. Forged and worn: soft hammer marks, duller stains."""
+    dents, fine = noise(n, 151, 7, 2.0), noise(n, 152, 24, 1.4)
+    stain = smooth(0.50, 0.72, noise(n, 153, 4, 1.6))
+    linear = 0.93 - 0.13 * stain - 0.06 * (fine - 0.5)
+    linear = linear * METAL / linear.mean()
+    color = to_srgb(np.clip(linear, 0, 1))[..., None] * np.ones(3)
+    return Surface(painterly(color, 2), 0.0035 * blur(dents, 2.0) + 0.0004 * blur(fine, 1.0), 1.0,
+                   0.44 + 0.16 * stain + 0.08 * (fine - 0.5), metal=1.0)
+
+
 # --- nature ------------------------------------------------------------------
 
 def rock(n=1024):
@@ -473,6 +485,7 @@ ALL = {
     "prop_thatch": thatch,
     "prop_cloth": cloth,
     "prop_paint": paint_mottled,
+    "prop_metal": metal,
     "prop_rock": rock,
     "prop_bark": bark,
     "prop_leaves": leaves,
@@ -495,7 +508,7 @@ def write(folder, name, made):
     save_png(path("_n"), normals(made.height, made.metres, made.strength), color=False)
     depth = np.ptp(made.height)
     rough = np.broadcast_to(made.rough, made.height.shape)
-    save_png(path("_orm"), np.dstack([np.ones_like(rough), rough, np.zeros_like(rough)]), color=False)
+    save_png(path("_orm"), np.dstack([np.ones_like(rough), rough, np.full_like(rough, made.metal)]), color=False)
     files = [path(""), path("_n"), path("_orm")]
     if name in HEIGHTS:
         save_height(path("_h"), (made.height - made.height.min()) / depth)

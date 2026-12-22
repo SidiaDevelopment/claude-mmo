@@ -26,19 +26,6 @@
      "index": 0
     },
     "metallicFactor": 1.0,
-    "roughnessFactor": 0.45
-   },
-   "normalTexture": {
-    "index": 1
-   }
-  },
-  {
-   "name": "paint",
-   "pbrMetallicRoughness": {
-    "baseColorTexture": {
-     "index": 0
-    },
-    "metallicFactor": 1.0,
     "roughnessFactor": 1.0,
     "metallicRoughnessTexture": {
      "index": 2
@@ -49,7 +36,7 @@
    }
   },
   {
-   "name": "block",
+   "name": "paint",
    "pbrMetallicRoughness": {
     "baseColorTexture": {
      "index": 3
@@ -65,7 +52,7 @@
    }
   },
   {
-   "name": "roof",
+   "name": "block",
    "pbrMetallicRoughness": {
     "baseColorTexture": {
      "index": 6
@@ -81,7 +68,7 @@
    }
   },
   {
-   "name": "stone",
+   "name": "roof",
    "pbrMetallicRoughness": {
     "baseColorTexture": {
      "index": 9
@@ -97,7 +84,7 @@
    }
   },
   {
-   "name": "wood",
+   "name": "stone",
    "pbrMetallicRoughness": {
     "baseColorTexture": {
      "index": 12
@@ -110,6 +97,22 @@
    },
    "normalTexture": {
     "index": 13
+   }
+  },
+  {
+   "name": "wood",
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 15
+    },
+    "metallicFactor": 1.0,
+    "roughnessFactor": 1.0,
+    "metallicRoughnessTexture": {
+     "index": 17
+    }
+   },
+   "normalTexture": {
+    "index": 16
    }
   }
  ],
@@ -775,6 +778,21 @@
  "images": [
   {
    "mimeType": "image/png",
+   "name": "prop_metal",
+   "uri": "textures/prop_metal.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_metal_n",
+   "uri": "textures/prop_metal_n.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_metal_orm",
+   "uri": "textures/prop_metal_orm.png"
+  },
+  {
+   "mimeType": "image/png",
    "name": "prop_paint",
    "uri": "textures/prop_paint.png"
   },
@@ -909,6 +927,18 @@
   {
    "sampler": 0,
    "source": 14
+  },
+  {
+   "sampler": 0,
+   "source": 15
+  },
+  {
+   "sampler": 0,
+   "source": 16
+  },
+  {
+   "sampler": 0,
+   "source": 17
   }
  ],
  "samplers": [

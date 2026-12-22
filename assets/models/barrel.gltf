@@ -26,7 +26,10 @@
      "index": 0
     },
     "metallicFactor": 1.0,
-    "roughnessFactor": 0.45
+    "roughnessFactor": 1.0,
+    "metallicRoughnessTexture": {
+     "index": 2
+    }
    },
    "normalTexture": {
     "index": 1
@@ -36,16 +39,16 @@
    "name": "wood",
    "pbrMetallicRoughness": {
     "baseColorTexture": {
-     "index": 2
+     "index": 3
     },
     "metallicFactor": 1.0,
     "roughnessFactor": 1.0,
     "metallicRoughnessTexture": {
-     "index": 4
+     "index": 5
     }
    },
    "normalTexture": {
-    "index": 3
+    "index": 4
    }
   }
  ],
@@ -283,13 +286,18 @@
  "images": [
   {
    "mimeType": "image/png",
-   "name": "prop_paint",
-   "uri": "textures/prop_paint.png"
+   "name": "prop_metal",
+   "uri": "textures/prop_metal.png"
   },
   {
    "mimeType": "image/png",
-   "name": "prop_paint_n",
-   "uri": "textures/prop_paint_n.png"
+   "name": "prop_metal_n",
+   "uri": "textures/prop_metal_n.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_metal_orm",
+   "uri": "textures/prop_metal_orm.png"
   },
   {
    "mimeType": "image/png",
@@ -327,6 +335,10 @@
   {
    "sampler": 0,
    "source": 4
+  },
+  {
+   "sampler": 0,
+   "source": 5
   }
  ],
  "samplers": [

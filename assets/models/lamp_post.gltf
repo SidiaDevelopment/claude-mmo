@@ -38,13 +38,13 @@
    ]
   },
   {
-   "name": "iron",
+   "name": "dark_iron",
    "pbrMetallicRoughness": {
     "baseColorTexture": {
      "index": 0
     },
     "metallicFactor": 1.0,
-    "roughnessFactor": 0.45
+    "roughnessFactor": 0.65
    },
    "normalTexture": {
     "index": 1
@@ -518,13 +518,13 @@
  "images": [
   {
    "mimeType": "image/png",
-   "name": "prop_paint",
-   "uri": "textures/prop_paint.png"
+   "name": "prop_metal",
+   "uri": "textures/prop_metal.png"
   },
   {
    "mimeType": "image/png",
-   "name": "prop_paint_n",
-   "uri": "textures/prop_paint_n.png"
+   "name": "prop_metal_n",
+   "uri": "textures/prop_metal_n.png"
   },
   {
    "mimeType": "image/png",

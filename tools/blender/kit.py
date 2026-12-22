@@ -21,7 +21,7 @@ from mathutils import Euler, Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
 import surface
-from textures import NEUTRAL
+from textures import METAL, NEUTRAL
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 MODELS = os.path.join(ROOT, "assets", "models")
@@ -41,7 +41,8 @@ MATERIALS = {
     "plaster": ("prop_plaster", 2.5, True, False),
     "wood": ("prop_wood", 1.3, True, False),
     "paint": ("prop_paint", 1.0, True, False),
-    "iron": ("prop_paint", 1.0, True, False),
+    "iron": ("prop_metal", 1.0, True, False),
+    "dark_iron": ("prop_metal", 1.0, True, False),  # Blackened, for lanterns; see STYLE.md.
     "rock": ("prop_rock", 2.4, True, False),
     "thatch": ("prop_thatch", 1.4, False, False),
     "cloth": ("prop_cloth", 1.6, False, False),
@@ -53,9 +54,8 @@ MATERIALS = {
 }
 GLOW = (1.0, 0.62, 0.22)
 # metal and roughness of materials that are the same all over; all others have
-# the maps NAME_n.png and NAME_orm.png. Iron has the normal map of paint, and as
-# a metal a lighter colour than it seems: that of its reflections.
-EVEN = {"iron": (1.0, 0.45), "leaves": (0.0, 1.0), "needles": (0.0, 1.0), "plants": (0.0, 1.0), "glow": (0.0, 1.0)}
+# the maps NAME_n.png and NAME_orm.png.
+EVEN = {"dark_iron": (1.0, 0.65), "leaves": (0.0, 1.0), "needles": (0.0, 1.0), "plants": (0.0, 1.0), "glow": (0.0, 1.0)}
 
 
 def linear(value):
@@ -104,7 +104,7 @@ class Model:
         for textures with their own colours it is a factor (0xffffff = as is)."""
         c = linear(color) if isinstance(color, int) else color
         if MATERIALS[material][2]:
-            c = [v / NEUTRAL for v in c]
+            c = [v / (METAL if material in ("iron", "dark_iron") else NEUTRAL) for v in c]
         f = 1.0 + self.random.uniform(-vary, vary)
         return [min(1.0, v * f) for v in c]
 

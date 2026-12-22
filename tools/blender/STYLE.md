@@ -79,6 +79,7 @@ texture, never from both: two patterns that do not line up look broken.
 | Plaster | 9 mm, very soft | 1.3 | 0.87-0.92 |
 | Cloth | 12 mm folds | 0.5 | 0.90 |
 | Paint | 3 mm | 1.0 | 0.54-0.66 |
+| Metal | 3 mm, soft | 1.0 | 0.42-0.62, metallic 1 |
 | Cobble | 42 mm | 1.25 | 0.74-0.94 |
 | Dirt | 25 mm | 2.2 | 0.80-0.94 |
 | Grass | 18 mm | 1.4 | 0.86-0.92 |
@@ -86,9 +87,13 @@ texture, never from both: two patterns that do not line up look broken.
 - Height maps: black is the lowest point, white the highest, the depth above
   lies between them.
 - Leaves, needles and plants have no maps and no shine.
-- Metal is its own material (`iron`: metallic 1, roughness 0.45). Its colour is
-  what it reflects, so it must be lighter than the palette: iron `6E7078`,
-  bands `8E9098`, brass `D9B45C`. It takes on the colour of the ground.
+- Metal is its own material (`iron`, picture `prop_metal`). Its colour is what
+  it reflects, not how dark it looks: 0.5 to 0.9 in linear light, much lighter
+  than the palette. Iron `C8CBD0` (reflects about 0.6), brass `F0C96A`. Old or
+  dark iron gets more roughness, never a dark colour. `check.py` tests it.
+- The one exception is `dark_iron` (`9C9EA2`, reflects about 0.34, roughness
+  0.65): frames, roofs and hangers of lanterns, which must stand out against
+  the light glass. Nothing else uses it.
 - Rough surfaces also reflect some sky and get paler. The colours are a little
   darker for that; slate is tinted `5E6F87` to look like the palette.
 

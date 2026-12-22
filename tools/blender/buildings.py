@@ -22,7 +22,10 @@ TIMBER = 0x5E3E26
 OLD_TIMBER = 0x75563A
 BOARDS = 0x8A5D36
 STONE = 0xA09685
-IRON = 0x6E7078
+# Metal: the colour of its reflections, 0.5 to 0.9 in linear light.
+IRON = 0xC8CBD0
+DARK_IRON = 0x9C9EA2
+BRASS = 0xF0C96A
 RED_TILES = 0xA45A44
 SLATE = 0x5E6F87
 SHUTTER_GREEN = 0x4F7F62
@@ -210,11 +213,11 @@ def door(m, x, width=1.15, height=2.55, sill=0.16, surround="stone", color=BOARD
     for z in (sill + 0.42, height - 0.75):
         m.box("iron", IRON, (width * 0.86, 0.03, 0.085), move(-width * 0.05, 0.018, z), bevel=0.008)
         for k in range(4):
-            m.box("iron", 0x86888F, (0.05, 0.03, 0.05), move(-w * 0.80 + k * width * 0.22, 0.0, z + 0.018), bevel=0.012)
+            m.box("iron", 0xCED1D5, (0.05, 0.03, 0.05), move(-w * 0.80 + k * width * 0.22, 0.0, z + 0.018), bevel=0.012)
     ring = [(w * 0.62 + 0.07 * math.sin(a), -0.02 - 0.012 * math.cos(a), 1.28 + 0.07 * math.cos(a) - 0.07)
             for a in [i * math.pi / 4 for i in range(9)]]
-    m.tube(ring, [0.014] * 9, "iron", 0xD9B45C, sides=4, caps=(False, False))
-    m.box("iron", 0xD9B45C, (0.09, 0.03, 0.13), move(w * 0.62, 0.015, 1.24), bevel=0.01)
+    m.tube(ring, [0.014] * 9, "iron", BRASS, sides=4, caps=(False, False))
+    m.box("iron", BRASS, (0.09, 0.03, 0.13), move(w * 0.62, 0.015, 1.24), bevel=0.01)
     # The frame.
     if surround == "stone":
         z, i = 0.0, 0
@@ -246,13 +249,13 @@ def lantern(m, x, z):
     """A small lamp on a hook beside a door."""
     keep = m.at
     m.at = keep @ move(x, 0, z)
-    m.beam((0, 0.08, 0.36), (0, -0.30, 0.42), 0.035, 0.035, IRON, material="iron", bevel=0)
+    m.beam((0, 0.08, 0.36), (0, -0.30, 0.42), 0.035, 0.035, DARK_IRON, material="dark_iron", bevel=0)
     m.box("glow", 0xFFFFFF, (0.12, 0.12, 0.18), move(0, -0.26, 0.10), bevel=0, corner=False)
-    m.box("iron", IRON, (0.19, 0.19, 0.09), move(0, -0.26, 0.28), taper=(0.25, 0.25), bevel=0)
-    m.box("iron", IRON, (0.17, 0.17, 0.035), move(0, -0.26, 0.07), bevel=0)
+    m.box("dark_iron", DARK_IRON, (0.19, 0.19, 0.09), move(0, -0.26, 0.28), taper=(0.25, 0.25), bevel=0)
+    m.box("dark_iron", DARK_IRON, (0.17, 0.17, 0.035), move(0, -0.26, 0.07), bevel=0)
     for a in (-1, 1):
         for b in (-1, 1):
-            m.box("iron", IRON, (0.022, 0.022, 0.18), move(a * 0.066, -0.26 + b * 0.066, 0.10), bevel=0)
+            m.box("dark_iron", DARK_IRON, (0.022, 0.022, 0.18), move(a * 0.066, -0.26 + b * 0.066, 0.10), bevel=0)
     m.at = keep
 
 
@@ -602,9 +605,9 @@ def bucket(m, place):
     points = [(r * math.cos(k * math.pi / 5), r * math.sin(k * math.pi / 5), 0.27) for r in (0.155, 0.138) for k in range(10)]
     m.mesh(points, [(k, (k + 1) % 10, 10 + (k + 1) % 10, 10 + k) for k in range(10)], "wood", BOARDS)
     for z, r in ((0.055, 0.128), (0.195, 0.150)):
-        m.tube([(0, 0, z), (0, 0, z + 0.03)], [r, r + 0.004], "iron", 0x8E9098, sides=10, caps=(False, False))
+        m.tube([(0, 0, z), (0, 0, z + 0.03)], [r, r + 0.004], "iron", IRON, sides=10, caps=(False, False))
     arch = [(0.15 * math.cos(a), 0, 0.25 + 0.14 * math.sin(a)) for a in [i * math.pi / 6 for i in range(7)]]
-    m.tube(arch, [0.010] * 7, "iron", 0x8E9098, sides=4, caps=(False, False))
+    m.tube(arch, [0.010] * 7, "iron", IRON, sides=4, caps=(False, False))
     m.at = keep
 
 
