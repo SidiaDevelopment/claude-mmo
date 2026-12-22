@@ -14,6 +14,7 @@ use serde_json::{Map, Value};
 use crate::fps::FrameLimit;
 use crate::ui::menu::{Display, Graphics};
 use crate::view::camera::CameraOptions;
+use crate::view::clock::TimeOfDay;
 use crate::view::grass::GrassLevel;
 use crate::view::scene_options::{SceneOptions, ShadowLevel};
 
@@ -126,6 +127,25 @@ fn shadows_key(level: ShadowLevel) -> &'static str {
     found.map_or("medium", |(key, _)| key)
 }
 
+/// In the file and in scripts.
+const TIMES: [(&str, TimeOfDay); 4] = [
+    ("noon", TimeOfDay::Noon),
+    ("dusk", TimeOfDay::Dusk),
+    ("night", TimeOfDay::Night),
+    ("cycle", TimeOfDay::Cycle),
+];
+
+pub fn time_named(name: &str) -> Option<TimeOfDay> {
+    let found = TIMES.iter().find(|(key, _)| *key == name);
+    found.map(|(_, time)| *time)
+}
+
+/// The hours of scripts are not options and become noon.
+fn time_key(time: TimeOfDay) -> &'static str {
+    let found = TIMES.iter().find(|(_, t)| *t == time);
+    found.map_or("noon", |(key, _)| key)
+}
+
 /// `None` also for what does not exist on this system.
 pub fn interface_named(name: &str) -> Option<GraphicsInterface> {
     let found = INTERFACES.iter().find(|(key, _)| *key == name);
@@ -200,6 +220,9 @@ impl Preferences {
                 shadows: reader.shadows(scene.shadows),
                 glow: reader.flag("graphics", "glow", scene.glow),
                 particles: reader.flag("graphics", "particles", scene.particles),
+                time: reader.time(scene.time),
+                day_minutes: reader.day_minutes(scene.day_minutes),
+                light_shadows: reader.light_shadows(scene.light_shadows),
             },
             interface: reader.interface(),
         };
@@ -253,6 +276,9 @@ impl Preferences {
             ("graphics", "shadows", shadows_key(scene.shadows).into()),
             ("graphics", "glow", scene.glow.into()),
             ("graphics", "particles", scene.particles.into()),
+            ("graphics", "time_of_day", time_key(scene.time).into()),
+            ("graphics", "day_minutes", scene.day_minutes.into()),
+            ("graphics", "light_shadows", scene.light_shadows.into()),
             ("graphics", "tone_mapping", lighting.tone_mapping.into()),
             ("graphics", "fog", lighting.fog.into()),
             ("graphics", "baked_light", lighting.baked_light.into()),
@@ -359,6 +385,34 @@ impl Reader<'_> {
         self.problems
             .push(format!("{section}.{key} is not old, low, medium or high"));
         default
+    }
+
+    fn time(&mut self, default: TimeOfDay) -> TimeOfDay {
+        let (section, key) = ("graphics", "time_of_day");
+        let Some(value) = self.find(section, key) else {
+            return default;
+        };
+        if let Some(time) = value.as_str().and_then(time_named) {
+            return time;
+        }
+        self.problems
+            .push(format!("{section}.{key} is not noon, dusk, night or cycle"));
+        default
+    }
+
+    fn day_minutes(&mut self, default: u32) -> u32 {
+        let range = *SceneOptions::DAY.start() as f32..=*SceneOptions::DAY.end() as f32;
+        let minutes = self.number("graphics", "day_minutes", range, default as f32);
+        minutes.round() as u32
+    }
+
+    /// The largest number on offer that is not larger.
+    fn light_shadows(&mut self, default: u32) -> u32 {
+        let offered = SceneOptions::LIGHT_SHADOWS;
+        let most = offered.iter().copied().max().unwrap_or(0) as f32;
+        let number = self.number("graphics", "light_shadows", 0.0..=most, default as f32);
+        let fitting = offered.into_iter().filter(|n| *n as f32 <= number);
+        fitting.max().unwrap_or(default)
     }
 
     fn interface(&mut self) -> GraphicsInterface {
@@ -573,6 +627,9 @@ mod tests {
                     shadows: ShadowLevel::Old,
                     glow: false,
                     particles: false,
+                    time: TimeOfDay::Cycle,
+                    day_minutes: 45,
+                    light_shadows: 4,
                 },
                 interface: GraphicsInterface::Vulkan,
             },

@@ -1,7 +1,9 @@
 //! Which of the costlier effects the scene is drawn with, besides those that
 //! are [`engine::Effects`].
 
-use engine::{Bloom, Context, ShadowQuality};
+use engine::{Bloom, Context, LocalLighting, ShadowQuality};
+
+use super::clock::TimeOfDay;
 
 /// How bright glowing surfaces are while glow is on, compared with a white
 /// surface in the sun. From 4 on they get a glow around them.
@@ -35,6 +37,12 @@ pub struct SceneOptions {
     pub shadows: ShadowLevel,
     pub glow: bool,
     pub particles: bool,
+    /// Needs the calculated sky.
+    pub time: TimeOfDay,
+    /// Length of a day of the day cycle.
+    pub day_minutes: u32,
+    /// How many lanterns throw shadows at the same time.
+    pub light_shadows: u32,
 }
 
 impl Default for SceneOptions {
@@ -44,11 +52,18 @@ impl Default for SceneOptions {
             shadows: ShadowLevel::default(),
             glow: true,
             particles: true,
+            time: TimeOfDay::default(),
+            day_minutes: 20,
+            light_shadows: 2,
         }
     }
 }
 
 impl SceneOptions {
+    /// In minutes.
+    pub const DAY: std::ops::RangeInclusive<u32> = 2..=120;
+    pub const LIGHT_SHADOWS: [u32; 3] = [0, 2, 4];
+
     /// Without tone mapping the bright sky would be cut off to plain white, so
     /// the old one is shown then.
     pub fn calculated_sky(&self, ctx: &Context) -> bool {
@@ -59,6 +74,10 @@ impl SceneOptions {
     /// if it differs from the last frame.
     pub fn apply(&self, ctx: &mut Context) {
         ctx.set_shadow_quality(self.shadows.quality());
+        ctx.set_local_lighting(LocalLighting {
+            shadows: self.light_shadows,
+            ..LocalLighting::default()
+        });
         ctx.set_bloom(self.glow.then(Bloom::default));
         ctx.set_emissive_strength(if self.glow { GLOWING } else { 1.0 });
     }

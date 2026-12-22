@@ -13,8 +13,10 @@ use gamedata::MapDef;
 
 use super::atmosphere::{Look, HORIZON};
 use super::baked::{Baked, Loading, Problem};
+use super::clock::Clock;
 use super::cobbles::Cobbles;
 use super::grass::{Field, GrassOptions};
+use super::lamps::{self, Lamps, Lantern};
 use super::plan::{Class, Object, Plan, Role, OAK_ROOTS};
 use super::props::{Prop, Props};
 use super::smoke::Chimneys;
@@ -73,16 +75,28 @@ pub struct Scenery {
     grass: Field,
     /// Where smoke rises.
     chimney_tops: Vec<Vec3>,
-    chimneys: Rc<Chimneys>,
+    /// Where the light of lanterns comes from.
+    lanterns: Vec<Lantern>,
+    shared: Rc<Shared>,
     /// Whether there are to be particles, as of the last time it was drawn.
     particles: Cell<bool>,
+    /// How dark it is, from 0 to 1; see [`Moment::lamps`](super::clock::Moment::lamps).
+    dark: Cell<f32>,
+}
+
+/// What goes on from one map to the next.
+#[derive(Default)]
+struct Shared {
+    chimneys: Chimneys,
+    clock: Clock,
+    lamps: Lamps,
 }
 
 /// The sceneries of the maps seen so far. Building one takes a moment, so a
 /// player who comes back does not wait again.
 pub struct Sceneries {
     props: Rc<Props>,
-    chimneys: Rc<Chimneys>,
+    shared: Rc<Shared>,
     baked: Loading,
     known: HashMap<String, Rc<Scenery>>,
 }
@@ -91,7 +105,7 @@ impl Sceneries {
     pub fn new(props: Props, baked: Loading) -> Self {
         Self {
             props: Rc::new(props),
-            chimneys: Rc::default(),
+            shared: Rc::default(),
             baked,
             known: HashMap::new(),
         }
@@ -105,7 +119,7 @@ impl Sceneries {
         let scenery = Rc::new(Scenery::new(
             ctx,
             &self.props,
-            &self.chimneys,
+            &self.shared,
             &mut self.baked,
             map,
         )?);
@@ -119,7 +133,7 @@ impl Scenery {
     fn new(
         ctx: &Context,
         props: &Rc<Props>,
-        chimneys: &Rc<Chimneys>,
+        shared: &Rc<Shared>,
         baked: &mut Loading,
         map: &MapDef,
     ) -> Result<Self, ModelError> {
@@ -151,7 +165,7 @@ impl Scenery {
         let tufts = patches(&tufts.collect::<Vec<_>>());
         let mut models: HashMap<Prop, Vec<(Mat4, Appearance)>> = HashMap::new();
         let mut crowns = Vec::new();
-        let mut chimney_tops = Vec::new();
+        let (mut chimney_tops, mut lanterns) = (Vec::new(), Vec::new());
         let (mut forest, mut plants) = (Vec::new(), Vec::new());
         for object in plan.objects {
             let look = lit(&object);
@@ -168,6 +182,8 @@ impl Scenery {
                 Role::Building | Role::Trunk | Role::Dressing | Role::Beyond => {
                     let top = props.chimney(object.prop);
                     chimney_tops.extend(top.map(|top| object.transform.transform_point3(top)));
+                    let glass = props.glass(object.prop);
+                    lanterns.extend(glass.map(|g| g.lantern(&object.transform)));
                     let places = models.entry(object.prop).or_default();
                     places.push((object.transform, look));
                 }
@@ -217,8 +233,10 @@ impl Scenery {
             tufts,
             grass,
             chimney_tops,
-            chimneys: chimneys.clone(),
+            lanterns,
+            shared: shared.clone(),
             particles: Cell::new(false),
+            dark: Cell::new(0.0),
         })
     }
 
@@ -243,14 +261,33 @@ impl Scenery {
         self.particles.get()
     }
 
+    /// See [`Self::dark`](field@Self::dark).
+    pub fn dark(&self) -> f32 {
+        self.dark.get()
+    }
+
     /// `subject` is what the camera looks at and must stay visible.
     pub fn draw(&self, ctx: &mut Context, subject: Vec3, grass: GrassOptions) {
         // Every frame: this way the login screen gets its own back as well.
-        self.look.apply(ctx, self.ground_color, &grass);
-        grass.scene.apply(ctx);
-        self.particles.set(grass.scene.particles);
-        self.chimneys
-            .show(ctx, &self.map, &self.chimney_tops, grass.scene.particles);
+        let scene = grass.scene;
+        let shared = &self.shared;
+        // Scripts stand still in time.
+        let passed = grass.wind_time.map_or(ctx.frame_dt(), |_| 0.0);
+        let moment = shared.clock.show(scene.time, scene.day_minutes, passed);
+        let moment = moment.filter(|_| scene.calculated_sky(ctx));
+        self.look
+            .apply(ctx, self.ground_color, &grass, moment.as_ref());
+        scene.apply(ctx);
+        let lamps = moment.map(|m| m.lamps());
+        ctx.set_light_time(grass.wind_time);
+        self.dark.set(lamps.unwrap_or(0.0));
+        shared
+            .lamps
+            .show(ctx, &self.map, &self.lanterns, self.dark());
+        self.particles.set(scene.particles);
+        shared
+            .chimneys
+            .show(ctx, &self.map, &self.chimney_tops, scene.particles);
         ctx.set_grass_pushers([]);
         ctx.set_lightmap(self.baked.as_ref().ok().map(|b| &b.lightmap));
         let raised = ctx.effects().surface_detail == SurfaceDetail::Displacement;
@@ -270,6 +307,10 @@ impl Scenery {
         }
         for (prop, places) in &self.models {
             ctx.draw_instanced(self.props.mesh(*prop), places.iter().copied());
+            if let Some(glass) = self.props.glass(*prop) {
+                let look = lamps::glass_look(ctx, lamps);
+                ctx.draw_instanced(&glass.mesh, places.iter().map(|(at, _)| (*at, look)));
+            }
         }
         let eye = ctx.camera().position;
         let to_subject = subject + Vec3::Y - eye;

@@ -10,6 +10,7 @@ use anyhow::{bail, Context as _};
 use engine::{load_gltf, Context, Grass, Mesh, ModelError, Sway, TextureData, Vec3};
 
 use super::grass;
+use super::lamps::{self, Glass};
 use super::smoke::chimney;
 use super::surface::Surfaces;
 
@@ -130,6 +131,8 @@ pub struct Props {
     meshes: Vec<Mesh>,
     /// Where smoke leaves each kind of house.
     chimneys: Vec<(Prop, Vec3)>,
+    /// What glows of a model, which is not in its mesh.
+    glasses: Vec<(Prop, Glass)>,
     pub textures: Textures,
     pub surfaces: Surfaces,
     pub grass: Grass,
@@ -181,11 +184,16 @@ impl Textures {
 
 impl Props {
     pub fn load(ctx: &Context, assets: &Path) -> anyhow::Result<Self> {
-        let mut chimneys = Vec::new();
+        let (mut chimneys, mut glasses) = (Vec::new(), Vec::new());
         let mut model = |prop: Prop| {
-            let data = load_gltf(prop.path(assets))?;
+            let mut data = load_gltf(prop.path(assets))?;
             let top = chimney(&data).filter(|_| prop.is_house());
             chimneys.extend(top.map(|top| (prop, top)));
+            if let Some(glass) = lamps::split_glass(&mut data) {
+                let mesh = ctx.create_mesh(&glass)?;
+                let middle = lamps::middle(&glass);
+                glasses.push((prop, Glass::new(mesh, middle, prop.is_house())));
+            }
             let mesh = ctx.create_mesh(&data)?;
             Ok(prop
                 .sway()
@@ -197,6 +205,7 @@ impl Props {
         Ok(Self {
             meshes,
             chimneys,
+            glasses,
             grass: ctx.create_grass(&grass::style(&textures))?,
             textures,
             surfaces: Surfaces::load(assets),
@@ -205,6 +214,11 @@ impl Props {
 
     pub fn mesh(&self, prop: Prop) -> &Mesh {
         &self.meshes[prop as usize]
+    }
+
+    pub fn glass(&self, prop: Prop) -> Option<&Glass> {
+        let found = self.glasses.iter().find(|(lamp, _)| *lamp == prop);
+        found.map(|(_, glass)| glass)
     }
 
     pub fn chimney(&self, prop: Prop) -> Option<Vec3> {

@@ -60,7 +60,7 @@ another file.
 {
   "camera": { "field_of_view": 60.0, "look_at_height": 1.5 },
   "display": { "frame_limit": 500, "graphics_interface": "automatic", "performance_window": false, "show_fps": true, "vsync": true },
-  "graphics": { "ambient_occlusion": "high", "baked_light": true, "fog": true, "glow": true, "grass": "high", "particles": true, "shadows": "medium", "sky": true, "sky_light": true, "surface_detail": "displacement", "tone_mapping": true },
+  "graphics": { "ambient_occlusion": "high", "baked_light": true, "day_minutes": 20, "fog": true, "glow": true, "grass": "high", "light_shadows": 2, "particles": true, "shadows": "medium", "sky": true, "sky_light": true, "surface_detail": "displacement", "time_of_day": "noon", "tone_mapping": true },
   "sound": { "effects": 0.7, "music": 0.7, "muted": false }
 }
 ```
@@ -120,7 +120,9 @@ Everything but moving also has a button. Walk into a portal to change the map.
   stops at 1000. Under Graphics: shadows (how sharp and
   how far; Old has one shadow map around the player), sky (the calculated one with
   clouds, its light and its fog; without tone mapping the plain one is shown all
-  the same), glow, particles, grass (how
+  the same), glow, particles, the time of day (noon, dusk, night or a day cycle;
+  only on this screen, the server knows no time of day), how many lanterns throw
+  shadows, grass (how
   much of it and how far; Off has single tufts instead), ambient occlusion, surface
   detail, sky light, tone mapping, baked light and fog count at once; the graphics interface counts from the next start, and the
   page says which one is in use. Under Camera: how
@@ -194,7 +196,7 @@ window and saves 42 pictures to `client/screenshots/showcase/`.
 | `sound.rs` | which file belongs to which event, volumes of music and effects, ambience per map |
 | `game/` | game state without drawing: `World` (server events in, requests out), prediction, interpolation, targeting, inventory, skills, shop, trade, progress, effects, log |
 | `social/` | chat, friends, party, guild |
-| `view/` | camera, scenery, the sky, light, fog and wind of each map (`atmosphere.rs`), where grass grows (`turf.rs`) and how it is drawn (`grass.rs`), smoke from chimneys (`smoke.rs`), particles of fights, skills and portals (`sparks.rs`), which of the costlier effects are on (`scene_options.rs`), characters, animation choice, name plates, clicking |
+| `view/` | camera, scenery, the sky, light, fog and wind of each map (`atmosphere.rs`), where grass grows (`turf.rs`) and how it is drawn (`grass.rs`), smoke from chimneys (`smoke.rs`), particles of fights, skills and portals (`sparks.rs`), the light these throw (`spell_light.rs`), the time of day and what follows from it (`clock.rs`), the lanterns of lamp posts and houses, found by the glowing part of their models (`lamps.rs`), which of the costlier effects are on (`scene_options.rs`), characters, animation choice, name plates, clicking |
 | `view/scenery.rs` | draws a map; `plan.rs` puts it together (without a window), `props.rs` loads the models and textures, `layout.rs` decides where square, paths and houses are, `ground.rs` lays the ground (one material that mixes grass, dirt and stones), `surface.rs` gives it and the masonry their normal, roughness and height maps, `cobbles.rs` lays fine ground with raised stones over it near the camera (nothing of these two is in the dump), `masonry.rs` builds the town wall and ruins, `dressing.rs` places stalls, barrels, plants and so on, `forest.rs` the trees outside. All of it follows from the map file and the map's name, so every player sees the same. The server knows nothing about dressing: solid things may only stand against obstacles or the map's edge (a test checks this). `dump.rs` (`--dump-layout FOLDER`) writes all of it to files for the light computation in Blender, see [LAYOUT.md](LAYOUT.md); `baked.rs` reads the result and gives everything its share of it. **After changing maps, placement or models: dump and bake again**, or the map loses its baked light |
 | `performance.rs`, `ui/performance.rs` | the numbers of the performance window, and the window |
 | `ui/` | one module per panel; panels produce `Action`s |
@@ -253,7 +255,8 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `camera YAW [PITCH [DISTANCE]]` | set; yaw 0 looks along +Z, 90 along +X |
 | `camera_behind` | the camera is behind the character |
 | `camera_options HEIGHT [FOV]` | at once; look-at height in metres and field of view in degrees (60), as in the options |
-| `effect sky_light\|tone_mapping\|fog\|baked_light\|all on\|off`, `effect ambient_occlusion off\|low\|high`, `effect surface_detail off\|normal_maps\|displacement`, `effect grass off\|low\|medium\|high`, `effect shadows old\|low\|medium\|high`, `effect sky\|glow\|particles on\|off` | at once, as in the options; `all` leaves these last two groups and the grass as they are |
+| `effect sky_light\|tone_mapping\|fog\|baked_light\|all on\|off`, `effect ambient_occlusion off\|low\|high`, `effect surface_detail off\|normal_maps\|displacement`, `effect grass off\|low\|medium\|high`, `effect shadows old\|low\|medium\|high`, `effect sky\|glow\|particles on\|off`, `effect light_shadows 0\|2\|4` | at once, as in the options; `all` leaves these last three groups and the grass as they are |
+| `time noon\|dusk\|night\|cycle`, `time hour HOUR [MOON]` | the time of day. The hour is from 0 to 24, the age of the moon from 0 to 1 (0.5 is full, and the default). The day cycle stands still in scripts, like flickering lights and stars |
 | `graphics_interface automatic\|vulkan\|dx12` | at once; stored with `--settings` and used from the next start on, as in the options |
 | `drag RIGHT DOWN`, `scroll STEPS` | the camera was turned / zoomed as with the mouse |
 | `target nearest [KEY]`, `target tab`, `target player NAME`, `target clear` | selected |

@@ -11,14 +11,15 @@ use engine::{AmbientOcclusion, Effects, GraphicsInterface, KeyCode, SurfaceDetai
 use super::condition::{Condition, Number, TradeState};
 use crate::game::Destination;
 use crate::preferences::{
-    detail_named, grass_named, interface_named, occlusion_named, shadows_named,
+    detail_named, grass_named, interface_named, occlusion_named, shadows_named, time_named,
 };
 use crate::ui::menu::{Graphics, Section};
 use crate::ui::social::Tab;
 use crate::ui::Dock;
 use crate::view::camera::CameraOptions;
+use crate::view::clock::TimeOfDay;
 use crate::view::grass::GrassLevel;
-use crate::view::scene_options::ShadowLevel;
+use crate::view::scene_options::{SceneOptions, ShadowLevel};
 use protocol::{ChatChannel, SocialRequest};
 
 const DEFAULT_STEP_TIMEOUT: Duration = Duration::from_secs(20);
@@ -36,6 +37,7 @@ pub enum Effect {
     Shadows(ShadowLevel),
     Glow(bool),
     Particles(bool),
+    LightShadows(u32),
     ToneMapping(bool),
     BakedLight(bool),
     Fog(bool),
@@ -55,6 +57,7 @@ impl Effect {
             Self::Shadows(level) => graphics.scene.shadows = level,
             Self::Glow(on) => graphics.scene.glow = on,
             Self::Particles(on) => graphics.scene.particles = on,
+            Self::LightShadows(count) => graphics.scene.light_shadows = count,
             Self::ToneMapping(on) => effects.tone_mapping = on,
             Self::BakedLight(on) => effects.baked_light = on,
             Self::Fog(on) => effects.fog = on,
@@ -83,6 +86,12 @@ fn effect(name: &str, value: &str) -> Result<Effect> {
         let level = shadows_named(value);
         let level = level.with_context(|| format!("{value:?} is not old, low, medium or high"))?;
         return Ok(Effect::Shadows(level));
+    }
+    if name == "light_shadows" {
+        let count = value.parse().ok();
+        let count = count.filter(|n| SceneOptions::LIGHT_SHADOWS.contains(n));
+        let count = count.with_context(|| format!("{value:?} is not 0, 2 or 4"))?;
+        return Ok(Effect::LightShadows(count));
     }
     let on = match value {
         "on" => true,
@@ -187,6 +196,7 @@ pub enum Step {
     /// Counts from the next start, as in the options.
     GraphicsInterface(GraphicsInterface),
     Effect(Effect),
+    Time(TimeOfDay),
     SocialTab(Tab),
     Use(String),
     Shop(bool),
@@ -425,6 +435,25 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
             let name = args.word("an effect or all")?;
             Step::Effect(effect(name, args.word("on, off, low or high")?)?)
         }
+        "time" => match args.word("noon, dusk, night, cycle or hour")? {
+            "hour" => {
+                let hour = args.number("an hour")?;
+                let moon = args.optional_number("the age of the moon, 0.5 is full")?;
+                let moon = moon.unwrap_or(0.5);
+                ensure!(
+                    (0.0..=24.0).contains(&hour) && (0.0..=1.0).contains(&moon),
+                    "the hour is from 0 to 24, the age of the moon from 0 to 1"
+                );
+                Step::Time(TimeOfDay::At {
+                    minute: (hour * 60.0).round() as u16,
+                    moon: (moon * 100.0).round() as u8,
+                })
+            }
+            name => Step::Time(
+                time_named(name)
+                    .with_context(|| format!("{name:?} is not noon, dusk, night, cycle or hour"))?,
+            ),
+        },
         "graphics_interface" => {
             let name = args.word("automatic, vulkan or dx12")?;
             match interface_named(name) {
@@ -805,7 +834,6 @@ impl<'a> Args<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::view::scene_options::SceneOptions;
 
     fn steps(text: &str) -> Vec<Step> {
         let script = parse(text, &HashMap::new()).unwrap();
@@ -947,6 +975,9 @@ mod tests {
             ("effect ambient_occlusion on", "off, low or high"),
             ("effect surface_detail on", "off, normal_maps or"),
             ("effect grass on", "off, low, medium or"),
+            ("time teatime", "not noon, dusk"),
+            ("time hour 25", "from 0 to 24"),
+            ("effect light_shadows 3", "0, 2 or 4"),
             ("effect shadows off", "old, low, medium or"),
             ("friend eat Bob", "cannot friend"),
             ("skill 999", "too large"),
@@ -998,6 +1029,7 @@ mod tests {
             shadows: ShadowLevel::Old,
             glow: false,
             particles: false,
+            ..SceneOptions::default()
         };
         assert_eq!(graphics.scene, old);
     }
