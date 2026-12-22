@@ -77,7 +77,7 @@ pub async fn run(backend: &'static Backend, bots: usize, length: Duration) -> Re
         samples.push((start.elapsed(), sample));
     }
     let logs = crew.logs();
-    judge_bots(backend, &crew, &logs)?;
+    judge_bots(backend, &crew, &logs, length)?;
     docker.ensure_undisturbed(&run_before).await?;
     let summary = report(backend, bots, &samples, rtts, &before, &Totals::of(&logs))?;
     // Requests under way may finish before the books are checked.
@@ -120,7 +120,21 @@ impl Totals {
     }
 }
 
-fn judge_bots(backend: &Backend, crew: &Crew, logs: &[Log]) -> Result<()> {
+/// How many monsters the spawners can deliver in this time.
+fn monsters_in(backend: &Backend, length: Duration) -> usize {
+    let data = &backend.data;
+    let spawners = data.maps.values().flat_map(|m| &m.spawner);
+    let each = spawners.map(|s| {
+        let respawn = data
+            .monsters
+            .get(&s.monster)
+            .map_or(u32::MAX, |m| m.respawn_secs);
+        s.count as usize * (1 + (length.as_secs() / u64::from(respawn.max(1))) as usize)
+    });
+    each.sum()
+}
+
+fn judge_bots(backend: &Backend, crew: &Crew, logs: &[Log], length: Duration) -> Result<()> {
     let longest = crew.ensure_undisturbed(0, SILENCE)?;
     for (member, log) in crew.members.iter().zip(logs) {
         let idle = log.longest_idle;
@@ -144,10 +158,12 @@ fn judge_bots(backend: &Backend, crew: &Crew, logs: &[Log]) -> Result<()> {
     );
     if !backend.movement_only {
         let hitters = logs.iter().filter(|l| l.counters.hits_dealt > 0).count();
+        // Many bots share few monsters, so not everybody can get one soon.
+        let wanted = logs.len().min(monsters_in(backend, length)) / 2;
+        println!("{hitters} of {} bots hit a monster", logs.len());
         ensure!(
-            hitters * 2 >= logs.len(),
-            "only {hitters} of {} bots ever hit a monster",
-            logs.len()
+            hitters > 0 && hitters >= wanted,
+            "at least {wanted} bots should have hit a monster"
         );
     }
     let gave_up: u32 = logs.iter().map(|l| l.times_stuck).sum();

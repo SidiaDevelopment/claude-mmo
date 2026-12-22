@@ -15,6 +15,7 @@ use crate::backend::Backend;
 use crate::bot::{Bot, Interruption};
 use crate::docker::{CORE, GATEWAY, LOGIN, POSTGRES, WORLD};
 use crate::fighter::{play_frame, Fighter, Style};
+use crate::view::Counters;
 
 /// Loot is random, so gathering can take a while.
 const GATHERING: Duration = Duration::from_secs(900);
@@ -194,7 +195,27 @@ async fn ensure_stored(bot: &Bot) -> Result<()> {
     Ok(())
 }
 
-/// Fights until there is a weapon and enough other loot.
+/// What a bot that has gathered enough has not done yet. Other players may
+/// finish its monsters, or finish them for it: loot goes to whoever did the
+/// most damage, the kill to whoever hit last. So having loot does not imply
+/// a kill, and the bot goes on until it has done everything itself.
+fn still_to_do(c: &Counters, items: usize, has_weapon: bool) -> Option<&'static str> {
+    if c.kills == 0 {
+        Some("a kill of its own")
+    } else if c.hits_dealt <= c.skill_hits {
+        Some("a hit by automatic attack")
+    } else if c.skill_hits == 0 {
+        Some("a hit with the skill")
+    } else if !has_weapon {
+        Some("a weapon")
+    } else if items < ITEMS_WANTED {
+        Some("more loot")
+    } else {
+        None
+    }
+}
+
+/// Fights until everything has been done and there is enough loot.
 async fn gather(bot: &mut Bot) -> Result<()> {
     let style = Style {
         keep_items: true,
@@ -202,28 +223,31 @@ async fn gather(bot: &mut Bot) -> Result<()> {
     };
     let mut fighter = Fighter::at_spawner(&bot.backend().data, &bot.me()?.map, 0, style);
     let deadline = Instant::now() + GATHERING;
-    let has_weapon = |bot: &Bot| bot.belongings.bag().any(|i| is_weapon(bot, i));
-    while !(has_weapon(bot)
-        && bot.belongings.items.len() >= ITEMS_WANTED
-        && bot.view.counters.skill_hits > 0)
-    {
+    loop {
+        let has_weapon = bot.belongings.bag().any(|i| is_weapon(bot, i));
         let c = &bot.view.counters;
-        if Instant::now() > deadline {
-            bail!(
-                "no weapon and {ITEMS_WANTED} items after {} s: {c:?}",
-                GATHERING.as_secs()
-            );
-        }
+        let Some(missing) = still_to_do(c, bot.belongings.items.len(), has_weapon) else {
+            break;
+        };
+        ensure!(
+            Instant::now() < deadline,
+            "after {} s still without {missing}: {c:?}",
+            GATHERING.as_secs()
+        );
         play_frame(bot, &mut fighter).await?;
     }
     let c = &bot.view.counters;
-    ensure!(
-        c.kills > 0 && c.hits_dealt > c.skill_hits,
-        "no kill, or no automatic attack: {c:?}"
-    );
     println!(
-        "fought: {} kills with {} hits ({} with the skill), {} hits taken, {} deaths and {} respawns; looted {} items",
-        c.kills, c.hits_dealt, c.skill_hits, c.hits_taken, c.deaths, c.respawns, c.items_looted
+        "fought: {} kills with {} hits ({} with the skill), {} more monsters finished by others, {} hits taken, \
+         {} deaths and {} respawns; looted {} items",
+        c.kills,
+        c.hits_dealt,
+        c.skill_hits,
+        c.kills_by_others,
+        c.hits_taken,
+        c.deaths,
+        c.respawns,
+        c.items_looted
     );
     Ok(())
 }
@@ -444,6 +468,24 @@ async fn stop_everything(backend: &'static Backend, bot: &mut Bot) -> Result<Sta
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loot_from_a_monster_somebody_else_finished_is_not_enough() {
+        // Seen in a real run: three items, but the last hit was another's.
+        let mut c = Counters {
+            hits_dealt: 5,
+            skill_hits: 1,
+            items_looted: 3,
+            ..Counters::default()
+        };
+        assert_eq!(still_to_do(&c, 3, true), Some("a kill of its own"));
+        c.kills = 1;
+        assert_eq!(still_to_do(&c, 3, true), None);
+        assert_eq!(still_to_do(&c, 3, false), Some("a weapon"));
+        assert_eq!(still_to_do(&c, 2, true), Some("more loot"));
+        c.skill_hits = 5;
+        assert_eq!(still_to_do(&c, 3, true), Some("a hit by automatic attack"));
+    }
 
     #[test]
     fn every_difference_is_found() {

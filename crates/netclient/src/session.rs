@@ -436,6 +436,11 @@ impl Session {
         self.conn.rtt()
     }
 
+    /// Packet counts, losses and the state of the path, for diagnosis.
+    pub fn stats(&self) -> quinn::ConnectionStats {
+        self.conn.stats()
+    }
+
     /// Movement updates discarded because the application read too slowly.
     pub fn moves_dropped(&self) -> u64 {
         self.shared.lock().moves_dropped
