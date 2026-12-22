@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::login_limits::LoginLimits;
 use crate::password::{Overloaded, Passwords};
 use crate::rate_limit::{ip_key, RateLimiter};
 use crate::tickets;
@@ -28,7 +29,8 @@ pub struct App {
     gateway_addr: String,
     ticket_lifetime: std::time::Duration,
     per_ip: RateLimiter,
-    per_username: RateLimiter,
+    registrations: RateLimiter,
+    logins: LoginLimits,
 }
 
 impl App {
@@ -38,8 +40,19 @@ impl App {
             passwords,
             gateway_addr: config.public_gateway_addr.clone(),
             ticket_lifetime: config.ticket_lifetime,
-            per_ip: RateLimiter::per_minute(config.requests_per_ip_per_minute),
-            per_username: RateLimiter::per_minute(config.requests_per_username_per_minute),
+            per_ip: RateLimiter::per_minute(
+                config.requests_per_ip_per_minute,
+                config.max_tracked_keys,
+            ),
+            registrations: RateLimiter::per_minute(
+                config.registrations_per_username_per_minute,
+                config.max_tracked_keys,
+            ),
+            logins: LoginLimits::new(
+                config.failed_logins_per_source_per_minute,
+                config.failed_logins_per_username_per_minute,
+                config.max_tracked_keys,
+            ),
         }
     }
 }
@@ -108,33 +121,21 @@ impl From<Overloaded> for ApiError {
     }
 }
 
-/// Applies the rate limits and parses the body. The address is checked before
-/// anything else so that a flood costs as little as possible.
+/// Applies the limit per address and parses the body. The address is checked
+/// before anything else so that a flood costs as little as possible.
 fn accept(
     app: &App,
     ip: ClientIp,
     body: Result<Bytes, BytesRejection>,
 ) -> Result<Credentials, ApiError> {
-    let now = Instant::now();
-    if !app.per_ip.allow(&ip_key(ip.0), now) {
+    if !app.per_ip.allow(&ip_key(ip.0), Instant::now()) {
         return Err(ApiError::RateLimited);
     }
     let body = body.map_err(|e| match e.status() {
         StatusCode::PAYLOAD_TOO_LARGE => ApiError::BodyTooLarge,
         _ => ApiError::InvalidRequest,
     })?;
-    let credentials: Credentials =
-        serde_json::from_slice(&body).map_err(|_| ApiError::InvalidRequest)?;
-    // Only well-formed names are tracked: no account can have another one,
-    // and it keeps the limiter's keys short.
-    if protocol::is_valid_name(&credentials.username)
-        && !app
-            .per_username
-            .allow(&credentials.username.to_ascii_lowercase(), now)
-    {
-        return Err(ApiError::RateLimited);
-    }
-    Ok(credentials)
+    serde_json::from_slice(&body).map_err(|_| ApiError::InvalidRequest)
 }
 
 async fn register(
@@ -145,6 +146,12 @@ async fn register(
     let Credentials { username, password } = accept(&app, ip, body)?;
     if !protocol::is_valid_name(&username) {
         return Err(ApiError::InvalidUsername);
+    }
+    if !app
+        .registrations
+        .allow(&username.to_ascii_lowercase(), Instant::now())
+    {
+        return Err(ApiError::RateLimited);
     }
     if !(8..=128).contains(&password.chars().count()) {
         return Err(ApiError::InvalidPassword);
@@ -180,21 +187,27 @@ async fn login(
     body: Result<Bytes, BytesRejection>,
 ) -> Result<Response, ApiError> {
     let Credentials { username, password } = accept(&app, ip, body)?;
-    let account: Option<(Uuid, String)> = if protocol::is_valid_name(&username) {
-        sqlx::query_as("SELECT id, password_hash FROM accounts WHERE username_lower = lower($1)")
-            .bind(&username)
-            .fetch_optional(&app.pool)
-            .await?
-    } else {
-        None
+    if !protocol::is_valid_name(&username) {
+        // No account can have such a name, so there is nothing to protect
+        // and nothing to keep in the limiter's tables. Takes the usual time.
+        app.passwords.verify(password, None).await?;
+        return Err(ApiError::InvalidCredentials);
+    }
+    let attempt = app
+        .logins
+        .begin(&username, ip.0, Instant::now())
+        .ok_or(ApiError::RateLimited)?;
+    let account = match check_password(&app, &username, password).await {
+        Ok(Some(account)) => {
+            app.logins.succeeded(attempt, Instant::now());
+            account
+        }
+        Ok(None) => return Err(ApiError::InvalidCredentials),
+        Err(e) => {
+            app.logins.undecided(attempt);
+            return Err(e);
+        }
     };
-    let (account, hash) = account.unzip();
-    // Without an account this verifies against a dummy hash, so the response
-    // time does not reveal which usernames exist.
-    let correct = app.passwords.verify(password, hash).await?;
-    let account = account
-        .filter(|_| correct)
-        .ok_or(ApiError::InvalidCredentials)?;
 
     let ticket = tickets::issue(&app.pool, account, app.ticket_lifetime)
         .await
@@ -209,4 +222,22 @@ async fn login(
         expires_in_secs: app.ticket_lifetime.as_secs(),
     };
     Ok(Json(reply).into_response())
+}
+
+/// The account, if it exists and the password is correct.
+async fn check_password(
+    app: &App,
+    username: &str,
+    password: String,
+) -> Result<Option<Uuid>, ApiError> {
+    let account: Option<(Uuid, String)> =
+        sqlx::query_as("SELECT id, password_hash FROM accounts WHERE username_lower = lower($1)")
+            .bind(username)
+            .fetch_optional(&app.pool)
+            .await?;
+    let (account, hash) = account.unzip();
+    // Without an account this verifies against a dummy hash, so the response
+    // time does not reveal which usernames exist.
+    let correct = app.passwords.verify(password, hash).await?;
+    Ok(account.filter(|_| correct))
 }

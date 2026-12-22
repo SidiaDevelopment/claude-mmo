@@ -21,12 +21,27 @@ pub struct Config {
     pub ticket_cleanup_interval: Duration,
     /// Requests per minute (and burst) for one client address.
     pub requests_per_ip_per_minute: u32,
-    /// Requests per minute (and burst) for one username, whoever sends them.
-    pub requests_per_username_per_minute: u32,
+    /// Registration requests per minute (and burst) for one username,
+    /// whoever sends them.
+    pub registrations_per_username_per_minute: u32,
+    /// Wrong passwords per minute (and burst) for one username from one
+    /// client address. See the `login_limits` module for the reasoning.
+    pub failed_logins_per_source_per_minute: u32,
+    /// Wrong passwords per minute (and burst) for one username from all
+    /// addresses together, except those it has logged in from before.
+    pub failed_logins_per_username_per_minute: u32,
+    /// Bound on memory: entries in each of the five tables behind the limits
+    /// (about 15 MB per table at the default of 100 000).
+    pub max_tracked_keys: usize,
 }
 
 impl Config {
     pub fn from_env() -> anyhow::Result<Self> {
+        let per_username = env_parse("LOGIN_RATE_PER_USERNAME_PER_MINUTE", 10u32)?;
+        let total = env_parse("LOGIN_RATE_PER_USERNAME_TOTAL_PER_MINUTE", 100u32)?;
+        // With a smaller total, a single address could use it up and lock
+        // the owner out everywhere.
+        let total = total.max(per_username.saturating_mul(2));
         Ok(Self {
             https_addr: env_parse("LOGIN_HTTPS_ADDR", SocketAddr::from(([0, 0, 0, 0], 8443)))?,
             grpc_addr: env_parse("LOGIN_GRPC_ADDR", DEFAULT_GRPC_ADDR.parse()?)?,
@@ -37,7 +52,10 @@ impl Config {
             ticket_lifetime: Duration::from_secs(30),
             ticket_cleanup_interval: Duration::from_secs(30),
             requests_per_ip_per_minute: env_parse("LOGIN_RATE_PER_IP_PER_MINUTE", 60)?,
-            requests_per_username_per_minute: env_parse("LOGIN_RATE_PER_USERNAME_PER_MINUTE", 10)?,
+            registrations_per_username_per_minute: per_username,
+            failed_logins_per_source_per_minute: per_username,
+            failed_logins_per_username_per_minute: total,
+            max_tracked_keys: 100_000,
         })
     }
 }
