@@ -16,7 +16,9 @@ pub struct Vertex {
     /// Linear RGBA, multiplied by the tint given when drawing.
     pub color: [f32; 4],
     /// 0: lit by the scene's light. 1: always shows its colour as it is (lamps,
-    /// magic, eyes in the dark). It does not light anything else.
+    /// magic, eyes in the dark). It does not light anything else. More than 1
+    /// is that many times brighter, on top of
+    /// [`Context::set_emissive_strength`](crate::Context::set_emissive_strength).
     pub glow: f32,
     /// Position in the texture; (0, 0) is its top left corner.
     pub uv: [f32; 2],

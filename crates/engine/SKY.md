@@ -82,9 +82,16 @@ have the colours of one.
   Higher up there is less of it, below more (at most twice as much).
 - The last quarter before `fog_end` always becomes completely fog, at any height:
   what is not drawn beyond is never missed.
-- It is mixed in before the tone mapping, unlike the fog without a sky. The sky
-  is light as well and goes through the tone mapping; the sun's disc is far
-  brighter than 1.
+- It is mixed as light, unlike the fog without a sky, whose colour appears as it
+  was chosen. The sky is light as well: neither of them goes through `shown_as`
+  (see `POST.md`).
+
+## Bloom
+
+The sun's disc is up to 80 times as bright as a white surface, so with
+`set_bloom` it glows; the default `Bloom` fits. A low sun glows less visibly,
+because the sky around it is bright. Without tone mapping the sky around a low
+sun is cut off to plain yellow.
 
 ## Time of day
 

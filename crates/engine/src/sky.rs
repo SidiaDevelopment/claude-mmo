@@ -128,8 +128,10 @@ const AS_LIGHT: f32 = 1.15;
 const AT_DUSK: f32 = 2.5;
 /// How much of its colour the light keeps: eyes take blue shade for grey.
 const LIGHT_COLOR: f32 = 0.5;
-/// Brightness of the disc, compared with a white surface in the sun.
-const DISC: f32 = 30.0;
+/// Brightness of the disc, compared with a white surface in the sun. It looks white
+/// from about 15 on; the rest is for bloom. The light that `fs_model_sky` adds
+/// around the disc is a part of this.
+const DISC: f32 = 80.0;
 /// Kilometres. Clouds still have sun when the ground has none.
 const CLOUDS: f32 = 3.0;
 

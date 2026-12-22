@@ -328,16 +328,20 @@ fn shade(in: VertexOutput, base: vec3<f32>) -> vec3<f32> {
         ambient = ambient_from(normal) * openness(in, 1.0);
     }
     let light = ambient + globals.light_color.rgb * diffuse;
-    return finish(in, in.color * base * mix(light, vec3<f32>(1.0), in.glow));
+    return finish(in, in.color * base * mix(light, vec3<f32>(glow_strength(in)), min(in.glow, 1.0)));
+}
+
+// More than 1 is brighter than white; `Vertex::glow` can add to it.
+fn glow_strength(in: VertexOutput) -> f32 {
+    return max(in.glow, 1.0) * globals.tone.w;
 }
 
 fn finish(in: VertexOutput, color: vec3<f32>) -> vec3<f32> {
+    // Light: the final pass does the tone mapping.
     if has_sky() {
-        return tone_map(with_sky_fog(color, in.world));
+        return with_sky_fog(color, in.world);
     }
-    // After the tone mapping, so that the colours of sky and fog appear as they
-    // were chosen.
-    return with_fog(tone_map(color), distance(in.world, globals.camera_position.xyz));
+    return with_fog(color, distance(in.world, globals.camera_position.xyz));
 }
 
 // What a detail map says about a place.
@@ -422,7 +426,7 @@ fn shade_detailed(in: VertexOutput, base: vec3<f32>, detail: Detail) -> vec3<f32
     // a material without detail.
     let shiny = mix(1.0 - pow(detail.roughness, 4.0), 1.0, detail.metallic);
     let light = matte + (highlight + surroundings) * shiny;
-    return finish(in, mix(light, albedo, in.glow));
+    return finish(in, mix(light, albedo * glow_strength(in), min(in.glow, 1.0)));
 }
 
 struct SkyOutput {
@@ -444,7 +448,7 @@ fn fs_sky(in: SkyOutput) -> @location(0) vec4<f32> {
     // The horizon is what the fog leaves of everything far away.
     let haze = (1.0 - smoothstep(0.0, 0.3, height)) * globals.fog.z;
     let color = mix(globals.sky_color.rgb, globals.fog_color.rgb, haze);
-    return vec4<f32>(color, 1.0);
+    return vec4<f32>(shown_as(color), 1.0);
 }
 
 @fragment

@@ -360,6 +360,7 @@ impl GrassPass {
             label: Some("grass"),
             source: wgpu::ShaderSource::Wgsl(
                 concat!(
+                    include_str!("tone.wgsl"),
                     include_str!("common.wgsl"),
                     include_str!("sky.wgsl"),
                     include_str!("grass.wgsl")

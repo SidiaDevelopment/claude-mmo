@@ -20,6 +20,8 @@ pub struct RenderStats {
     /// The same world drawn once more for the ambient occlusion.
     pub depth: PassStats,
     pub ui: PassStats,
+    /// The particles in view; an instance is one of them.
+    pub particles: PassStats,
     /// Mesh instances the game drew that are outside the camera's view. Those
     /// in view are `scene.instances`.
     pub culled: usize,
@@ -69,6 +71,14 @@ impl PassStats {
                 call.mesh.vertices(),
                 call.instances.len() as u32,
             );
+        }
+        stats
+    }
+
+    pub(super) fn of_particles(count: usize) -> Self {
+        let mut stats = Self::default();
+        if count > 0 {
+            stats.add(1, 2, 6, count as u32);
         }
         stats
     }
@@ -140,8 +150,9 @@ pub struct GpuTimes {
     pub depth: Duration,
     /// Calculating and smoothing the ambient occlusion.
     pub ambient_occlusion: Duration,
-    /// Includes the sky, the fog and the tone mapping, which are not passes of
-    /// their own.
+    /// Everything from the meshes to the picture without the UI: includes the
+    /// sky and the fog, and also particles, bloom and tone mapping, which
+    /// [`Context::post_times`](crate::Context::post_times) has separately.
     pub scene: Duration,
     pub ui: Duration,
 }
@@ -149,6 +160,23 @@ pub struct GpuTimes {
 impl GpuTimes {
     pub fn total(&self) -> Duration {
         self.shadows + self.depth + self.ambient_occlusion + self.scene + self.ui
+    }
+}
+
+/// How long the graphics device worked on the last passes over the scene. All of
+/// it is part of [`GpuTimes::scene`]; see
+/// [`Context::post_times`](crate::Context::post_times).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PostTimes {
+    pub particles: Duration,
+    pub bloom: Duration,
+    /// Smoothing the edges, exposure and tone mapping.
+    pub finish: Duration,
+}
+
+impl PostTimes {
+    pub fn total(&self) -> Duration {
+        self.particles + self.bloom + self.finish
     }
 }
 

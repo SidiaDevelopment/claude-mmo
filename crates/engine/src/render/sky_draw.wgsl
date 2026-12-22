@@ -40,7 +40,7 @@ fn fs_model_sky(in: SkyOutput) -> @location(0) vec4<f32> {
     let soft = max(fwidth(from_middle), 0.05);
     let disc = (1.0 - smoothstep(1.0 - soft, 1.0 + soft, from_middle))
         * sqrt(max(1.0 - 0.6 * from_middle, 0.1));
-    let shine = 0.012 / (1.0 + max(from_middle - 1.0, 0.0) * 0.6)
+    let shine = 0.0045 / (1.0 + max(from_middle - 1.0, 0.0) * 0.6)
         * (1.0 - smoothstep(0.0, 220.0, from_middle));
     let has_disc = select(0.0, 1.0, edge > 0.0);
     let sun = sky.disc.rgb * (disc + shine) * above * has_disc;
@@ -56,5 +56,6 @@ fn fs_model_sky(in: SkyOutput) -> @location(0) vec4<f32> {
     let cloud = sky.cloud_shade.rgb + sky.cloud_lit.rgb * (0.25 + 0.9 * lit + 0.9 * through);
 
     color = mix(color + sun, cloud, share);
-    return vec4<f32>(tone_map(color), 1.0);
+    // Light, as it is: not `shown_as`, which is for colours that were chosen.
+    return vec4<f32>(color, 1.0);
 }
