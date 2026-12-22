@@ -25,3 +25,12 @@ A small 3D MMORPG in Rust. Start with [README.md](README.md),
   Do not pass `--show`, and do not run `client\scripts\os-input.ps1` (it
   opens two visible windows and sends real mouse and keyboard input),
   unless the user asks for it.
+
+## Sound
+
+- Nothing an agent starts may make a sound on the user's PC. Set
+  `MMO_SILENT=1` in the environment for every run of the client, the engine
+  demo and the tests (the engine then never opens an audio device).
+  Scripted client runs are silent by themselves; do not rely on that alone.
+- Never start the client or the showcase without `--script` (that is the
+  normal, audible, visible game) unless the user asks for it.
