@@ -1,3 +1,206 @@
-//! Skeleton. See docs/architecture.md for what belongs here.
+//! The game client. `mmo-client --help` lists the options; `README.md`
+//! describes controls and scripts.
 
-fn main() {}
+mod client;
+mod controls;
+mod game;
+mod net;
+mod script;
+mod text;
+mod ui;
+mod view;
+mod window;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use anyhow::Context as _;
+use clap::Parser;
+use engine::{App, AppConfig, Context, ScreenshotError};
+use gamedata::GameData;
+use netclient::TrustedCa;
+
+use client::Client;
+use net::{Network, Servers};
+use script::{Runner, Script};
+
+#[derive(Parser)]
+#[command(about = "The game client")]
+struct Options {
+    /// Login server.
+    #[arg(long, default_value = "https://localhost:8443")]
+    login_url: String,
+    /// Certificate authority to trust [default: certs/ca.pem, found like the
+    /// data directory]
+    #[arg(long)]
+    ca: Option<PathBuf>,
+    /// Connect to this gateway (host:port) instead of the one the login
+    /// server names, for example to go through a network simulator.
+    #[arg(long)]
+    gateway: Option<String>,
+    /// Game data directory [default: `data` in the working directory, next
+    /// to the program or up to three folders above it]
+    #[arg(long)]
+    data: Option<PathBuf>,
+    /// Models directory [default: `assets`, found like the data directory]
+    #[arg(long)]
+    assets: Option<PathBuf>,
+    /// Window size in pixels.
+    #[arg(long, value_name = "WIDTHxHEIGHT", default_value = "1280x720", value_parser = parse_size)]
+    size: (u32, u32),
+    /// Window position on the desktop in pixels.
+    #[arg(long, value_name = "X,Y", value_parser = parse_position, allow_hyphen_values = true)]
+    position: Option<(i32, i32)>,
+    #[arg(long, default_value = "MMO")]
+    title: String,
+    /// Play this script instead of a person, without taking the focus. The
+    /// exit code is 0 only if every step worked.
+    #[arg(long)]
+    script: Option<PathBuf>,
+    /// Sets a script variable.
+    #[arg(long = "var", value_name = "NAME=VALUE", value_parser = parse_variable)]
+    variables: Vec<(String, String)>,
+}
+
+fn parse_size(text: &str) -> Result<(u32, u32), String> {
+    let (w, h) = text.split_once('x').ok_or("expected WIDTHxHEIGHT")?;
+    let side = |s: &str| match s.parse() {
+        Ok(n @ 200..=16_384) => Ok(n),
+        _ => Err("width and height must be 200 to 16384".to_owned()),
+    };
+    Ok((side(w)?, side(h)?))
+}
+
+fn parse_position(text: &str) -> Result<(i32, i32), String> {
+    let (x, y) = text.split_once(',').ok_or("expected X,Y")?;
+    let number = |s: &str| s.trim().parse().map_err(|_| format!("bad number {s:?}"));
+    Ok((number(x)?, number(y)?))
+}
+
+fn parse_variable(text: &str) -> Result<(String, String), String> {
+    let (name, value) = text.split_once('=').ok_or("expected NAME=VALUE")?;
+    Ok((name.to_owned(), value.to_owned()))
+}
+
+/// Finds a file or folder of the installation: in the working directory, next
+/// to the program, or up to three folders above it.
+fn locate(relative: &str) -> Option<PathBuf> {
+    let mut candidates = vec![PathBuf::from(relative)];
+    if let Ok(exe) = std::env::current_exe() {
+        candidates.extend(exe.ancestors().skip(1).take(4).map(|d| d.join(relative)));
+    }
+    candidates.into_iter().find(|c| c.exists())
+}
+
+struct Game {
+    client: Client,
+    runner: Option<Runner>,
+}
+
+impl App for Game {
+    fn fixed_update(&mut self, ctx: &mut Context) {
+        self.client.fixed_update(ctx);
+    }
+
+    fn frame(&mut self, ctx: &mut Context) {
+        if let Some(runner) = &mut self.runner {
+            runner.frame(&mut self.client, ctx);
+        }
+        self.client.frame(ctx);
+    }
+
+    fn screenshot_saved(
+        &mut self,
+        _: &mut Context,
+        path: &Path,
+        result: Result<(), ScreenshotError>,
+    ) {
+        if let Some(runner) = &mut self.runner {
+            runner.screenshot_saved(path, result.map_err(|e| e.to_string()));
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "warn,mmo_client=info".into()),
+        )
+        .with_writer(std::io::stderr)
+        .init();
+    match run(Options::parse()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("FAILED: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn load_script(options: &Options) -> anyhow::Result<Option<Script>> {
+    let Some(path) = &options.script else {
+        return Ok(None);
+    };
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("cannot read the script {}", path.display()))?;
+    let variables: HashMap<_, _> = options.variables.iter().cloned().collect();
+    script::parse(&text, &variables).map(Some)
+}
+
+fn run(options: Options) -> anyhow::Result<()> {
+    let script = load_script(&options)?;
+    let data = options.data.or_else(GameData::locate_dir);
+    let data = data.context("cannot find the data directory; use --data")?;
+    let data = Arc::new(GameData::load(data)?);
+    let assets = options.assets.or_else(|| locate("assets"));
+    let assets = assets.context("cannot find the assets directory; use --assets")?;
+    let ca = options.ca.or_else(|| locate("certs/ca.pem"));
+    let ca = ca.context("cannot find certs/ca.pem; use --ca")?;
+    let servers = Servers {
+        login_url: options.login_url,
+        gateway: options.gateway,
+    };
+    let network = Network::new(TrustedCa::from_file(ca)?, servers)?;
+
+    let config = AppConfig {
+        title: options.title.clone(),
+        size: options.size,
+        take_focus: script.is_none(),
+        fixed_hz: f64::from(protocol::TICK_HZ),
+        ..Default::default()
+    };
+    let game = engine::run(config, |ctx| {
+        if let Some(position) = options.position {
+            window::place(ctx, &options.title, position);
+        }
+        Ok(Game {
+            client: Client::new(ctx, data, assets, network)?,
+            runner: script.map(Runner::new),
+        })
+    })?;
+    match game.runner.as_ref().map(Runner::result) {
+        None | Some(Some(Ok(()))) => Ok(()),
+        Some(Some(Err(error))) => anyhow::bail!("{error}"),
+        Some(None) => anyhow::bail!("the window was closed before the script was over"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn options() {
+        assert_eq!(parse_size("800x600"), Ok((800, 600)));
+        assert!(parse_size("0x600").is_err() && parse_size("800").is_err());
+        assert_eq!(parse_position("-1900,40"), Ok((-1900, 40)));
+        assert!(parse_position("left").is_err());
+        let variable = parse_variable("name=a=b").unwrap();
+        assert_eq!(variable, ("name".into(), "a=b".into()));
+        use clap::CommandFactory;
+        Options::command().debug_assert();
+    }
+}

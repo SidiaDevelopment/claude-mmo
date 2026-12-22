@@ -1,0 +1,26 @@
+# Checks real window input. Run by os-input.ps1, which sends the window
+# messages; this script waits for their effect. Needs a second player ${other}
+# standing at 0 6 (os-input-dummy.mmo).
+set me OsInput
+set other OsDummy
+set out client/screenshots
+login ${me} ${me}-password
+character ${me}
+enter
+help close
+walk_to 0 -2
+timeout 40
+wait_until player ${other} 8.3
+camera 0 25 10
+expect not has_target
+wait 1
+screenshot ${out}/os-0-before.png
+wait_until has_target
+wait 1
+screenshot ${out}/os-1-clicked-player.png
+wait_until not near 0 -2 1
+wait 1.5
+screenshot ${out}/os-2-key-w-and-inventory-button.png
+wait_until not has_target
+wait 4
+screenshot ${out}/os-3-camera-drag.png

@@ -1,0 +1,12 @@
+# Run after walk.mmo, with the same user: the character is where it was left.
+set user Walker
+set out client/screenshots
+login ${user} ${user}-password
+character ${user}
+enter
+expect near -6 6 0.5
+camera 0 25 9
+wait 1
+screenshot ${out}/return-1.png
+walk_to -12 7.5
+expect near -12 7.5 0.5

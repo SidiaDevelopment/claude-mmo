@@ -1,0 +1,21 @@
+# With pair-watcher.mmo at the same time: this one walks.
+set me PairWalker
+set other PairWatcher
+set out client/screenshots
+login ${me} ${me}-password
+character ${me}
+enter
+help close
+walk_to 0 6
+timeout 60
+wait_until player ${other} 12
+camera 180 25 10
+wait 2
+screenshot ${out}/pair-walker-1.png
+walk_to 4 0
+walk_to -5 2
+walk_to_player ${other} 2.5
+target player ${other}
+wait 1
+screenshot ${out}/pair-walker-2.png
+wait 3

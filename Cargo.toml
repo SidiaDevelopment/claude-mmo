@@ -20,6 +20,8 @@ members = [
     "tools/assetgen",
 ]
 
+exclude = ["redteam"]
+
 [workspace.package]
 version = "0.1.0"
 edition = "2021"

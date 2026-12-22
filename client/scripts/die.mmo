@@ -1,0 +1,29 @@
+# Get killed by the monsters without fighting back, respawn, fight on.
+set user Victim
+set out client/screenshots
+overall_timeout 400
+login ${user} ${user}-password
+character ${user}
+enter
+help close
+timeout 120
+# Others may kill the monster that is hurting us: find the next one.
+repeat_until hp_below 60
+  walk_to_monster 1.5
+  attack
+  wait 1
+  stop_attack
+end
+camera 30 25 8
+screenshot ${out}/die-1-hurt.png
+wait_until dead
+wait 1
+screenshot ${out}/die-2-dead.png
+respawn
+expect not dead
+expect hp_above 50
+wait 1
+screenshot ${out}/die-3-respawned.png
+walk_to 0 0
+leave
+screenshot ${out}/die-4-left.png

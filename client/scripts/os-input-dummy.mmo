@@ -1,0 +1,7 @@
+# Stands at 0 6 for os-input.mmo.
+set me OsDummy
+login ${me} ${me}-password
+character ${me}
+enter
+walk_to 0 6
+wait 45

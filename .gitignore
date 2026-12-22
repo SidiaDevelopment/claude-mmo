@@ -9,3 +9,4 @@
 /logs/
 *.pdb
 /.cargo/config.toml
+/redteam/target

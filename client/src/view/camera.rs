@@ -1,0 +1,161 @@
+//! Third-person camera that orbits the player.
+
+use engine::{Camera, Ray, Vec2, Vec3};
+use gamedata::Obstacle;
+
+use super::raycast;
+
+const MIN_DISTANCE: f32 = 3.0;
+const MAX_DISTANCE: f32 = 25.0;
+/// Height above the ground from almost level to almost straight down.
+const PITCH: (f32, f32) = (0.05, 1.45);
+/// The camera looks at this height of the character.
+const LOOK_AT_HEIGHT: f32 = 1.5;
+/// Space kept between the camera and what blocks its view.
+const CLEARANCE: f32 = 0.35;
+
+pub struct OrbitCamera {
+    /// Horizontal direction the camera looks in, in the protocol's yaw
+    /// convention: 0 looks along +Z.
+    pub yaw: f32,
+    /// How far the camera looks down, radians.
+    pub pitch: f32,
+    pub distance: f32,
+    /// Shorter than `distance` while an obstacle is in the way.
+    actual: f32,
+}
+
+impl OrbitCamera {
+    pub fn new(yaw: f32) -> Self {
+        Self {
+            yaw,
+            pitch: 0.42,
+            distance: 9.0,
+            actual: 9.0,
+        }
+    }
+
+    pub fn set(&mut self, yaw: f32, pitch: Option<f32>, distance: Option<f32>) {
+        self.yaw = yaw;
+        self.pitch = pitch.unwrap_or(self.pitch).clamp(PITCH.0, PITCH.1);
+        let wanted = distance.unwrap_or(self.distance);
+        self.distance = wanted.clamp(MIN_DISTANCE, MAX_DISTANCE);
+    }
+
+    /// `orbit`: mouse movement right and down as angles. Right turns the view
+    /// to the right, down tilts it down. `scroll`: positive zooms in.
+    pub fn control(&mut self, orbit: Vec2, scroll: f32) {
+        self.yaw = (self.yaw - orbit.x).rem_euclid(std::f32::consts::TAU);
+        self.pitch = (self.pitch + orbit.y).clamp(PITCH.0, PITCH.1);
+        self.distance = (self.distance * 0.88f32.powf(scroll)).clamp(MIN_DISTANCE, MAX_DISTANCE);
+    }
+
+    /// World direction (x, z) of a movement given as (right, forward).
+    pub fn to_world(&self, movement: Vec2) -> [f32; 2] {
+        let (sin, cos) = self.yaw.sin_cos();
+        // Facing +Z with Y up, right is -X.
+        [
+            sin * movement.y - cos * movement.x,
+            cos * movement.y + sin * movement.x,
+        ]
+    }
+
+    /// The camera for a character standing at `feet`.
+    pub fn place(&mut self, feet: Vec3, obstacles: &[Obstacle], dt: f32) -> Camera {
+        let target = feet + Vec3::Y * LOOK_AT_HEIGHT;
+        let (sin, cos) = self.yaw.sin_cos();
+        let level = self.pitch.cos();
+        let back = Vec3::new(-sin * level, self.pitch.sin(), -cos * level);
+        let ray = Ray {
+            origin: target,
+            direction: back,
+        };
+        let free = raycast::first_obstacle(&ray, obstacles)
+            .map_or(f32::INFINITY, |d| (d - CLEARANCE).max(0.6));
+        let wanted = self.distance.min(free);
+        // Closer at once, so nothing is ever seen from inside; back smoothly.
+        self.actual = if wanted < self.actual {
+            let zooming = self.actual <= free;
+            if zooming {
+                approach(self.actual, wanted, dt)
+            } else {
+                wanted
+            }
+        } else {
+            approach(self.actual, wanted, dt)
+        };
+        Camera::look_at(target + back * self.actual, target)
+    }
+}
+
+fn approach(from: f32, to: f32, dt: f32) -> f32 {
+    from + (to - from) * (1.0 - (-14.0 * dt).exp())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::f32::consts::FRAC_PI_2;
+
+    fn close(a: [f32; 2], b: [f32; 2]) -> bool {
+        (a[0] - b[0]).abs() < 1e-5 && (a[1] - b[1]).abs() < 1e-5
+    }
+
+    #[test]
+    fn movement_follows_the_view() {
+        let forward = Vec2::new(0.0, 1.0);
+        let right = Vec2::new(1.0, 0.0);
+        let mut camera = OrbitCamera::new(0.0);
+        assert!(close(camera.to_world(forward), [0.0, 1.0]));
+        assert!(close(camera.to_world(right), [-1.0, 0.0]));
+        camera.yaw = FRAC_PI_2;
+        assert!(close(camera.to_world(forward), [1.0, 0.0]));
+        assert!(close(camera.to_world(right), [0.0, 1.0]));
+    }
+
+    #[test]
+    fn right_on_the_keyboard_is_right_on_the_screen() {
+        for yaw in [0.0, 1.0, 2.5, 4.0] {
+            let mut orbit = OrbitCamera::new(yaw);
+            let camera = orbit.place(Vec3::ZERO, &[], 1.0);
+            let [x, z] = orbit.to_world(Vec2::new(1.0, 0.0));
+            let size = Vec2::new(800.0, 600.0);
+            let here = camera.world_to_screen(Vec3::ZERO, size).visible().unwrap();
+            let there = camera.world_to_screen(Vec3::new(x, 0.0, z), size);
+            assert!(there.visible().unwrap().x > here.x + 10.0);
+        }
+    }
+
+    #[test]
+    fn camera_is_behind_the_view_direction_and_above_ground() {
+        let mut orbit = OrbitCamera::new(0.0);
+        orbit.control(Vec2::new(0.0, -9.0), 0.0);
+        let camera = orbit.place(Vec3::ZERO, &[], 1.0);
+        assert!(camera.position.z < 0.0 && camera.position.y > 0.0);
+    }
+
+    #[test]
+    fn an_obstacle_behind_pulls_the_camera_in() {
+        let wall = Obstacle::Box {
+            center: [0.0, -4.0],
+            half_extents: [5.0, 1.0],
+            height: 10.0,
+        };
+        let mut orbit = OrbitCamera::new(0.0);
+        let camera = orbit.place(Vec3::ZERO, &[wall], 0.016);
+        assert!(camera.position.z > -3.0, "{}", camera.position);
+        for _ in 0..200 {
+            orbit.place(Vec3::ZERO, &[], 0.016);
+        }
+        assert!((orbit.actual - orbit.distance).abs() < 0.01);
+    }
+
+    #[test]
+    fn zoom_is_limited() {
+        let mut orbit = OrbitCamera::new(0.0);
+        orbit.control(Vec2::ZERO, 100.0);
+        assert_eq!(orbit.distance, MIN_DISTANCE);
+        orbit.control(Vec2::ZERO, -100.0);
+        assert_eq!(orbit.distance, MAX_DISTANCE);
+    }
+}

@@ -1,0 +1,41 @@
+# Register, create a character, walk around an obstacle, take screenshots.
+#   --var user=NAME   account and character name (created if new)
+#   --var out=FOLDER  where the screenshots go
+set user Walker
+set out client/screenshots
+try_login ${user} wrongpassword
+screenshot ${out}/walk-0-login-error.png
+login ${user} ${user}-password
+character ${user}
+screenshot ${out}/walk-1-characters.png
+enter
+walk_to 2 2
+camera 140 20 9
+wait 0.7
+screenshot ${out}/walk-2-start.png
+help close
+# The box obstacle at (8, -6) is between these two points.
+walk_to 4 -6
+camera_behind
+wait 1
+screenshot ${out}/walk-3-before-obstacle.png
+walk_to 13 -6
+expect near 13 -6 0.5
+camera_behind
+wait 1
+screenshot ${out}/walk-4-behind-obstacle.png
+# The movement keys, relative to the camera.
+camera 0 25 9
+hold w,d 1.2
+screenshot ${out}/walk-5-keys.png
+drag 300 -60
+scroll 3
+wait 0.5
+screenshot ${out}/walk-6-camera-dragged.png
+walk_to -9 -11
+camera 45 25 10
+wait 1
+screenshot ${out}/walk-7-tree.png
+walk_to -6 6
+leave
+exit

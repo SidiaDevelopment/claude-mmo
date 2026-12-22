@@ -1,0 +1,153 @@
+//! Keyboard and mouse as the game sees them: the real ones plus what a script
+//! injects. Scripted keys, clicks and drags take exactly the path of real
+//! ones from here on.
+
+use std::collections::HashSet;
+
+use engine::{egui, Context, KeyCode, MouseButton, Vec2};
+
+/// Radians of camera turn per mouse count.
+const ORBIT_SPEED: f32 = 0.005;
+
+/// Input added by a script. Presses, clicks and drags last one frame.
+#[derive(Debug, Default)]
+pub struct Injected {
+    pub held: HashSet<KeyCode>,
+    pub pressed: HashSet<KeyCode>,
+    /// Left click at a window position in UI points.
+    pub click: Option<Vec2>,
+    /// Mouse movement with the right button down, in mouse counts.
+    pub drag: Vec2,
+    pub scroll: f32,
+}
+
+/// The input of one frame that is meant for the world, not for the UI.
+#[derive(Debug, Default)]
+pub struct Controls {
+    held: HashSet<KeyCode>,
+    pressed: HashSet<KeyCode>,
+    /// Left click into the world, in UI points.
+    pub click: Option<Vec2>,
+    /// Camera turn in radians: right, down.
+    pub orbit: Vec2,
+    pub scroll: f32,
+}
+
+const KEYS: [KeyCode; 21] = [
+    KeyCode::KeyW,
+    KeyCode::KeyA,
+    KeyCode::KeyS,
+    KeyCode::KeyD,
+    KeyCode::ArrowUp,
+    KeyCode::ArrowLeft,
+    KeyCode::ArrowDown,
+    KeyCode::ArrowRight,
+    KeyCode::Tab,
+    KeyCode::Escape,
+    KeyCode::KeyF,
+    KeyCode::KeyE,
+    KeyCode::KeyI,
+    KeyCode::KeyH,
+    KeyCode::KeyR,
+    KeyCode::Digit1,
+    KeyCode::Digit2,
+    KeyCode::Digit3,
+    KeyCode::Digit4,
+    KeyCode::Digit5,
+    KeyCode::Digit6,
+];
+
+/// Where the left button went down in this frame. Not simply the mouse
+/// position: a fast mouse is somewhere else by the time the frame is built,
+/// or has already left the window.
+fn press_position(ctx: &Context) -> Option<Vec2> {
+    let pressed_at = ctx.egui().input(|input| {
+        input.events.iter().find_map(|event| match event {
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                ..
+            } => Some(Vec2::new(pos.x, pos.y)),
+            _ => None,
+        })
+    });
+    pressed_at.or(ctx.input().mouse_position())
+}
+
+impl Controls {
+    /// Reads the input of this frame and takes the injected one. Also hides
+    /// and holds the cursor while the camera is being turned.
+    pub fn read(ctx: &mut Context, injected: &mut Injected) -> Self {
+        let mut controls = Self {
+            held: injected.held.clone(),
+            pressed: std::mem::take(&mut injected.pressed),
+            click: injected.click.take(),
+            orbit: std::mem::take(&mut injected.drag) * ORBIT_SPEED,
+            scroll: std::mem::take(&mut injected.scroll),
+        };
+        if !ctx.ui_wants_keyboard() {
+            for key in KEYS {
+                if ctx.input().key_held(key) {
+                    controls.held.insert(key);
+                }
+                if ctx.input().key_pressed(key) {
+                    controls.pressed.insert(key);
+                }
+            }
+        }
+        let world_has_mouse = !ctx.ui_wants_pointer();
+        let turning = world_has_mouse && ctx.input().mouse_held(MouseButton::Right);
+        ctx.set_cursor_captured(turning);
+        if turning {
+            controls.orbit += ctx.input().mouse_delta() * ORBIT_SPEED;
+        }
+        if world_has_mouse {
+            controls.scroll += ctx.input().scroll();
+            if ctx.input().mouse_pressed(MouseButton::Left) {
+                controls.click = press_position(ctx).or(controls.click);
+            }
+        }
+        controls
+    }
+
+    pub fn pressed(&self, key: KeyCode) -> bool {
+        self.pressed.contains(&key)
+    }
+
+    /// Wanted movement: (to the right, forward), length up to 1.
+    pub fn movement(&self) -> Vec2 {
+        let held = |a, b| f32::from(self.held.contains(&a) || self.held.contains(&b));
+        Vec2::new(
+            held(KeyCode::KeyD, KeyCode::ArrowRight) - held(KeyCode::KeyA, KeyCode::ArrowLeft),
+            held(KeyCode::KeyW, KeyCode::ArrowUp) - held(KeyCode::KeyS, KeyCode::ArrowDown),
+        )
+        .clamp_length_max(1.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn holding(keys: &[KeyCode]) -> Controls {
+        Controls {
+            held: keys.iter().copied().collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn diagonal_is_not_faster_and_opposites_cancel() {
+        let v = holding(&[KeyCode::KeyW, KeyCode::KeyD]).movement();
+        assert!((v.length() - 1.0).abs() < 1e-6 && v.x > 0.0 && v.y > 0.0);
+        assert_eq!(
+            holding(&[KeyCode::KeyA, KeyCode::KeyD]).movement(),
+            Vec2::ZERO
+        );
+        assert_eq!(
+            holding(&[KeyCode::KeyS, KeyCode::ArrowDown]).movement(),
+            Vec2::new(0.0, -1.0)
+        );
+    }
+}
