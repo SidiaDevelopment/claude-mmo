@@ -36,30 +36,36 @@ def fit(sizes, step=128, largest=4096):
 
 def fill(image, good, places, sizes):
     """Continues the good texels into all others, inside each rectangle and
-    its padding, never from one object into another."""
+    its padding, never from one object into another. Ring by ring; only the
+    texels of the current ring are looked at."""
     for name, (x, y) in places.items():
         area = (slice(y - PADDING, y + sizes[name] + PADDING), slice(x - PADDING, x + sizes[name] + PADDING))
-        color, have = image[area].copy(), good[area].copy()
+        have = np.pad(good[area], 1)
         if not have.any():
             print(f"BAKE nothing visible of {name}", flush=True)
-            color[:] = 0.0
-            image[area] = color
+            image[area] = 0.0
             continue
-        while not have.all():
-            total = np.zeros_like(color)
-            weight = np.zeros(have.shape)
-            padded = np.pad(np.where(have[..., None], color, 0), ((1, 1), (1, 1), (0, 0)))
-            count = np.pad(have.astype(float), 1)
-            h, w = have.shape
-            for dy in (0, 1, 2):
-                for dx in (0, 1, 2):
-                    f = 1.0 if 1 in (dy, dx) else 0.7
-                    total += padded[dy : dy + h, dx : dx + w] * f
-                    weight += count[dy : dy + h, dx : dx + w] * f
-            new = ~have & (weight > 0)
-            color[new] = total[new] / weight[new][:, None]
-            have |= new
-        image[area] = color
+        h, w = have.shape
+        color = np.pad(image[area], ((1, 1), (1, 1), (0, 0))).reshape(-1, 3)
+        missing = np.pad(~good[area], 1).ravel()  # Not the border of 1 that was added.
+        have = have.ravel()
+        steps = [(dy * w + dx, 1.0 if 0 in (dy, dx) else 0.7) for dy in (-1, 0, 1) for dx in (-1, 0, 1)]
+        beside = np.zeros_like(have)
+        for step, _ in steps:
+            beside |= np.roll(have, -step)
+        ring = np.flatnonzero(missing & beside)
+        while len(ring):
+            total = np.zeros((len(ring), 3), image.dtype)
+            weight = np.zeros(len(ring))
+            for step, f in steps:
+                known = have[ring + step]
+                total += np.where(known[:, None], color[ring + step], 0) * f
+                weight += known * f
+            color[ring] = total / weight[:, None]
+            have[ring], missing[ring] = True, False
+            around = np.concatenate([ring + step for step, _ in steps])
+            ring = np.unique(around[missing[around]])
+        image[area] = color.reshape(h, w, 3)[1:-1, 1:-1]
 
 
 def sample(image, u, v):

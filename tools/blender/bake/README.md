@@ -14,6 +14,12 @@ Bake again whenever maps, placement or models change: ids in the layout are
 running numbers. `--samples N` (default 512) trades time for noise,
 `--pictures FOLDER` also saves the light map as a PNG to look at.
 
+For quicker or partial bakes: `--adaptive 0.01` stops early at texels with little
+noise, `--probe-samples N` sets the probes apart (they are few and are not
+denoised), `--density F` scales the texels per metre, `--only lightmap` or
+`--only probes` bakes one of the two, `--parts FOLDER` also saves sky light and
+bounced sun apart for a look. Without them nothing changes.
+
 | File | Purpose |
 |---|---|
 | `bake.py` | entry: densities, atlas, probes, output files |

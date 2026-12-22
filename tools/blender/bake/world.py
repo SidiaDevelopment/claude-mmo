@@ -7,6 +7,7 @@ already are positions in the atlas, so a pass is one bake of one object.
 import json
 import math
 import os
+import time
 
 import bpy
 import numpy as np
@@ -68,7 +69,7 @@ class Layout:
 
 # --- Blender -----------------------------------------------------------------
 
-def reset(samples):
+def reset(samples, adaptive=0.0):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
@@ -87,7 +88,9 @@ def reset(samples):
             break
     c = scene.cycles
     c.samples = samples
-    c.use_adaptive_sampling = False
+    c.use_adaptive_sampling = adaptive > 0
+    if adaptive > 0:  # Blender's own minimum would be 64 samples or more.
+        c.adaptive_threshold, c.adaptive_min_samples = adaptive, min(16, samples)
     c.use_denoising = False
     c.max_bounces = c.diffuse_bounces = BOUNCES
     c.glossy_bounces = c.transmission_bounces = c.volume_bounces = 0
@@ -374,21 +377,31 @@ def bake(scene, thing, materials, width, height, passes):
     return out.reshape(height, width, 4)[::-1, :, :3].copy()
 
 
-def bake_light(scene, thing, materials, light, width, height):
+def bake_light(scene, thing, materials, light, width, height, apart=None):
     """Baked light as LIGHTMAPS.md defines it, what is covered, and how much
-    of what each texel sees is the inside of something (0..1)."""
+    of what each texel sees is the inside of something (0..1). `apart`, a
+    dictionary, also gets the two kinds of light on their own."""
+    times = [time.time()]
     materials.mode("light")
     lights(scene, light, sky=True, sun=False)
     total = bake(scene, thing, materials, width, height, {"DIRECT", "INDIRECT"})
+    times.append(time.time())
     covered = total[..., 0] != UNTOUCHED
     lights(scene, light, sky=False, sun=True)
-    total += bake(scene, thing, materials, width, height, {"INDIRECT"})
+    bounced = bake(scene, thing, materials, width, height, {"INDIRECT"})
+    times.append(time.time())
+    if apart is not None:
+        apart.update(sky=np.where(covered[..., None], total, 0.0), sun=np.where(covered[..., None], bounced, 0.0))
+    total += bounced
     materials.mode("inside")
     lights(scene, light, sky=False, sun=False)
-    samples, bounces = scene.cycles.samples, scene.cycles.max_bounces
-    scene.cycles.samples, scene.cycles.max_bounces = 128, 0
+    c = scene.cycles
+    before = c.samples, c.max_bounces, c.use_adaptive_sampling
+    c.samples, c.max_bounces, c.use_adaptive_sampling = 128, 0, False
     inside = bake(scene, thing, materials, width, height, {"DIRECT", "INDIRECT"})[..., 0]
-    scene.cycles.samples, scene.cycles.max_bounces = samples, bounces
+    c.samples, c.max_bounces, c.use_adaptive_sampling = before
     materials.mode("light")
+    times.append(time.time())
+    print("BAKE {}: sky {:.1f} s, bounced sun {:.1f} s, inside {:.1f} s".format(thing.name, *np.diff(times)), flush=True)
     total[~covered] = 0.0
     return np.maximum(total, 0.0), covered, np.where(covered, inside, 1.0)
