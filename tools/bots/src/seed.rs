@@ -1,7 +1,8 @@
 //! Gives new characters of a test backend something to trade or to lose,
 //! without hours of play. It is written like the core writes loot, with its
 //! audit entries, while no core owns the character. The checks that prove
-//! where items and gold come from (`play2`, `loop`) do not use it.
+//! where items and gold come from (`play2`, `loop`) only get gold to begin
+//! with.
 
 use anyhow::{ensure, Context, Result};
 use protocol::Vec3;

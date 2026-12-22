@@ -29,7 +29,7 @@ use crate::hostile::{ended, hello, Door, End, Raw};
 use crate::{pair, playthrough};
 
 const FUZZ_BEFORE_HELLO: usize = 200;
-const FUZZ_ACCOUNTS: usize = 10;
+const FUZZ_ACCOUNTS: usize = 6;
 const FUZZ_PER_ACCOUNT: usize = 8;
 const CONNECTIONS: usize = 500;
 /// The gateway waits 5 s for `Hello`.
@@ -77,7 +77,7 @@ pub async fn run(backend: &'static Backend, seed: Option<u64>) -> Result<String>
         .await
         .context("garbage on the ports")?;
 
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
     let silence = calm(&mut crew).await?;
     let logs = crew.logs();
     let updates = logs

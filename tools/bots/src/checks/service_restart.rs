@@ -10,7 +10,7 @@ use netclient::{CloseReason, LoginError};
 use protocol::{KickReason, WorldError};
 use tokio::time::Instant;
 
-use super::edge_kill::{unavailable, works_again};
+use super::edge_kill::{chat_without_social, unavailable, works_again};
 use super::social::{introduce, join_party};
 use crate::audit;
 use crate::backend::Backend;
@@ -20,7 +20,10 @@ use crate::docker::{all_but, CHAT, GATEWAY, LOGIN, SOCIAL, WORLD};
 use crate::fighter::Style;
 
 const PLAYERS: usize = 6;
-const OUTAGE: Duration = Duration::from_secs(5);
+const OUTAGE: Duration = Duration::from_secs(3);
+/// Cores and gateways have registered again this long after world started, or
+/// it has given up on them (docs/architecture.md: 6 s).
+const REGISTERED: Duration = Duration::from_secs(9);
 /// Longest pause without news from the server that counts as undisturbed.
 const PAUSE: Duration = Duration::from_secs(1);
 const RECOVERY: Duration = Duration::from_secs(60);
@@ -144,11 +147,15 @@ async fn edges_down(backend: &'static Backend, crew: &mut Crew) -> Result<()> {
     introduce(&mut speaker).await?;
     introduce(&mut listener).await?;
     join_party(&mut speaker, &mut listener).await?;
+    works_again(&mut speaker, &mut listener).await?;
     for service in [SOCIAL, CHAT] {
         let others = docker.runs(&all_but(&[service])).await?;
         let watch = Watch::start(crew).await?;
         docker.stop(service).await?;
         unavailable(&mut speaker, service).await?;
+        if service == SOCIAL {
+            chat_without_social(&mut speaker, &mut listener).await?;
+        }
         tokio::time::sleep(OUTAGE).await;
         let unnoticed = watch
             .ensure_unnoticed(crew)
@@ -203,9 +210,9 @@ async fn world_down(backend: &'static Backend, crew: &mut Crew) -> Result<Durati
         .await
         .context("entering the world on the old connection")?;
     let back = start.elapsed();
-    // Longer than cores and gateways need to register again.
+    let rest = REGISTERED.saturating_sub(start.elapsed());
     veteran
-        .idle(Duration::from_secs(8))
+        .idle(rest.max(Duration::from_secs(1)))
         .await
         .context("a bot in the world, after world came back")?;
     watch.ensure_unnoticed(crew).await?;

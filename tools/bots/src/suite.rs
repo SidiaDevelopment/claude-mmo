@@ -59,7 +59,9 @@ pub async fn run(backend: &'static Backend, bots: usize, length: Duration) -> Re
                 println!("cannot restore the test backend: {error:#}");
             }
         }
-        table.push((name, start.elapsed(), result));
+        let took = start.elapsed();
+        println!("=== {name} took {}", minutes(took));
+        table.push((name, took, result));
     }
 
     println!(
@@ -67,6 +69,7 @@ pub async fn run(backend: &'static Backend, bots: usize, length: Duration) -> Re
         "check", "result", "time"
     );
     let mut failed = 0;
+    let total = table.iter().map(|(_, time, _)| *time).sum();
     for (name, time, result) in &table {
         let (word, text) = match result {
             Ok(summary) => ("passed", summary.clone()),
@@ -77,6 +80,13 @@ pub async fn run(backend: &'static Backend, bots: usize, length: Duration) -> Re
         };
         println!("{name:<16} {word:<7} {:>4} s  {text}", time.as_secs());
     }
+    println!(
+        "{:<16} {:<7} {:>4} s  = {}",
+        "total",
+        "",
+        Duration::as_secs(&total),
+        minutes(total)
+    );
     if backend.movement_only {
         println!("(movement only: fighting, loot and items were NOT checked)");
     }
@@ -86,10 +96,26 @@ pub async fn run(backend: &'static Backend, bots: usize, length: Duration) -> Re
     Ok(())
 }
 
+fn minutes(time: Duration) -> String {
+    let secs = time.as_secs();
+    format!("{} min {:02} s", secs / 60, secs % 60)
+}
+
 async fn books(backend: &'static Backend) -> Result<String> {
     let audit = audit::check(&backend.database()?, &backend.data).await?;
     Ok(format!(
         "{} characters, {} items, {} audit entries, no problems",
         audit.characters, audit.items, audit.audit_entries
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn durations_are_readable() {
+        assert_eq!(minutes(Duration::from_secs(2105)), "35 min 05 s");
+        assert_eq!(minutes(Duration::from_millis(900)), "0 min 00 s");
+    }
 }

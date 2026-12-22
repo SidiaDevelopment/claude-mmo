@@ -36,7 +36,7 @@ reachable from this computer only.
 | `scripts\mmo.ps1 reset-db` | delete all game data (asks first, saves a backup) |
 | `scripts\mmo.ps1 dev-run` | faster development mode: only PostgreSQL in Docker, services run natively |
 | `scripts\mmo.ps1 check` | quick check, about 3 minutes, no Docker: format, compile, lint, fast tests |
-| `scripts\mmo.ps1 check-full` | full diagnostic on a separate test backend (under an hour); run it only on purpose |
+| `scripts\mmo.ps1 check-full` | full diagnostic on a separate test backend (about 30 minutes); run it only on purpose |
 
 Stopping never deletes data. The tests use their own backend (`mmo-test`,
 other ports, its own database).

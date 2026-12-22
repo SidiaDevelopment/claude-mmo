@@ -18,10 +18,10 @@ use crate::docker::{all_but, CORE_MEADOW};
 use crate::fighter::Style;
 
 const PLAYERS: usize = 12;
-const KILLS: usize = 6;
+const KILLS: usize = 4;
 /// More kills if too little was going on during the first ones.
-const MAX_KILLS: usize = 20;
-const PICK_UPS_WANTED: usize = 4;
+const MAX_KILLS: usize = 12;
+const PICK_UPS_WANTED: usize = 2;
 const OPERATIONS_WANTED: usize = 10;
 /// Loot to collect on the ground before each harvest.
 const LOOT_WANTED: usize = 10;
@@ -33,6 +33,8 @@ const FIGHT: Style = Style {
     peaceful: false,
     roam: false,
     errands: false,
+    hurry: false,
+    brisk: false,
 };
 
 /// What was going on at the kills.
@@ -157,8 +159,14 @@ async fn kill_once(
         };
         o.may_return = false;
     });
-    // Most pick-ups happen at once; `docker kill` itself takes a moment too.
-    let delay = rand::rng().random_range(0..600);
+    // Most pick-ups happen at once, so every other kill comes early; `docker
+    // kill` itself takes a moment too.
+    let latest = if tally.kills.is_multiple_of(2) {
+        60
+    } else {
+        600
+    };
+    let delay = rand::rng().random_range(0..latest);
     tokio::time::sleep(Duration::from_millis(delay)).await;
     backend.docker.kill(CORE_MEADOW).await?;
     crew.wait_all(

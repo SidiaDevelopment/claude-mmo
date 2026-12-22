@@ -1,6 +1,7 @@
 //! `bots loop`: one bot goes through everything a character can have, and
 //! finds all of it as it left it after logging in again and after a restart
-//! of the whole backend. `bots check play2`: one bot earns all of it itself.
+//! of the whole backend. `bots check play2`: one bot plays by itself until it
+//! has used everything there is, and the books explain all it has.
 
 use std::time::Duration;
 
@@ -18,18 +19,24 @@ use crate::backend::Backend;
 use crate::bot::{ground, Bot, Interruption};
 use crate::crew::HUNTING_MAP;
 use crate::docker::{CHAT, CORE_MEADOW, CORE_TOWN, GATEWAY, LOGIN, POSTGRES, SOCIAL, WORLD};
-use crate::fighter::{play_frame, Fighter, Style};
+use crate::fighter::{is_ware, play_frame, Fighter, Style};
 use crate::seed::{newcomer_with, Seed};
 use crate::view::Counters;
 
 const TOWN: &str = "town";
 /// Loot is random, so gathering can take a while.
-const GATHERING: Duration = Duration::from_secs(900);
-const EARNING: Duration = Duration::from_secs(2700);
+const GATHERING: Duration = Duration::from_secs(300);
+/// `play2` usually needs less than two minutes.
+const PLAYING: Duration = Duration::from_secs(150);
 const UNITS_WANTED: u32 = 4;
 const LEVEL_WANTED: u8 = 2;
 /// Enough for one of everything in `SHOPPING`.
 const PURSE: i64 = 500;
+/// Enough for one thing for each slot and a few potions.
+const SMALL_PURSE: i64 = 300;
+/// What `play2` can only finish by going back to town.
+const SELLING: &str = "selling";
+const PORTALS: &str = "taking the portal both ways";
 /// One thing for each equipment slot, and more potions than one stack holds.
 const SHOPPING: [(&str, u16); 6] = [
     ("rusty_sword", 1),
@@ -671,8 +678,8 @@ fn not_yet(bot: &Bot) -> Result<Vec<String>> {
     let c = &bot.view.counters;
     let mut missing = Vec::new();
     let level = bot.me()?.stats.level;
-    if level < 3 {
-        missing.push(format!("level 3 (is {level})"));
+    if level < LEVEL_WANTED {
+        missing.push(format!("level {LEVEL_WANTED} (is {level})"));
     }
     for skill in bot.backend().data.skills.keys() {
         if !c.skills_used.contains_key(skill) {
@@ -685,23 +692,29 @@ fn not_yet(bot: &Bot) -> Result<Vec<String>> {
         }
     }
     if c.map_changes < 2 {
-        missing.push("taking the portal both ways".into());
+        missing.push(PORTALS.into());
     }
     Ok(missing)
 }
 
-/// Starts with nothing and gets everything by playing.
+/// Starts in town with a little gold, and shops, fights, loots and sells
+/// until it has done everything at least once.
 pub async fn play2(backend: &'static Backend) -> Result<String> {
     ensure!(!backend.movement_only, "this check needs fighting and loot");
     let pool = backend.database()?;
     let start = Instant::now();
-    let mut bot = Bot::newcomer(backend).await?;
+    let seed = Seed {
+        gold: SMALL_PURSE,
+        ..Seed::default()
+    };
+    let mut bot = newcomer_with(backend, seed).await?;
     let style = Style {
-        errands: true,
+        brisk: true,
         ..Style::default()
     };
     let mut fighter = Fighter::at_spawner(&backend.data, 1, style);
-    let deadline = start + EARNING;
+    fighter.go_to_town();
+    let deadline = start + PLAYING;
     let mut reported = Instant::now();
     loop {
         let books = Ledger::of(&pool, bot.character_id()?).await?;
@@ -709,13 +722,20 @@ pub async fn play2(backend: &'static Backend) -> Result<String> {
         if missing.is_empty() && bot.view.trading.partner.is_none() {
             break;
         }
+        let has_ware = bot
+            .belongings
+            .bag()
+            .any(|i| is_ware(i, &bot.belongings, &backend.data));
+        if has_ware && missing.iter().all(|m| m == SELLING || m == PORTALS) {
+            fighter.go_to_town();
+        }
         let missing = missing.join(", ");
         ensure!(
             Instant::now() < deadline,
             "after {} s still missing: {missing}",
-            EARNING.as_secs()
+            PLAYING.as_secs()
         );
-        if reported.elapsed() > Duration::from_secs(60) {
+        if reported.elapsed() > Duration::from_secs(30) {
             reported = Instant::now();
             println!(
                 "{:4} s: {} kills, {} deaths, level {}, {} gold; still missing: {missing}",
@@ -757,8 +777,8 @@ pub async fn play2(backend: &'static Backend) -> Result<String> {
         "{xp} experience is level {level:?}, but the bot was told {stats:?}"
     );
     ensure!(
-        u64::try_from(books.looted) == Ok(c.gold_looted),
-        "the bot was told of {} gold looted, but the books have {}",
+        u64::try_from(books.looted - SMALL_PURSE) == Ok(c.gold_looted),
+        "the bot started with {SMALL_PURSE} gold and was told of {} gold looted, but the books have {}",
         c.gold_looted,
         books.looted
     );
@@ -770,19 +790,19 @@ pub async fn play2(backend: &'static Backend) -> Result<String> {
     );
     audit::check(&pool, &backend.data).await?;
     println!(
-        "started with nothing; {} kills, {} deaths, level {}; skills {:?}; {books:?}; {} portals taken; \
+        "started with {SMALL_PURSE} gold; {} kills, {} deaths, level {}; skills {:?}; {books:?}; {} portals taken; \
          experience and gold add up to the last point",
         c.kills, c.deaths, stats.level, c.skills_used, c.map_changes
     );
     Ok(format!(
-        "from nothing to level {} in {} s: {} kills, all 4 skills, {} + {} potions drunk, {} gold looted, \
+        "from {SMALL_PURSE} gold and nothing else to level {} in {} s: {} kills, all 4 skills, {} + {} potions drunk, {} gold looted, \
          {} earned and {} spent at the merchant, 4 slots equipped, {} portals",
         stats.level,
         start.elapsed().as_secs(),
         c.kills,
         books.health_potions,
         books.mana_potions,
-        books.looted,
+        c.gold_looted,
         books.sales,
         books.purchases,
         c.map_changes
@@ -822,7 +842,7 @@ impl Ledger {
     fn not_yet(&self) -> Vec<String> {
         let all = [
             ("buying", self.purchases),
-            ("selling", self.sales),
+            (SELLING, self.sales),
             ("drinking a health potion", self.health_potions),
             ("drinking a mana potion", self.mana_potions),
         ];

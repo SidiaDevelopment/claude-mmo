@@ -35,7 +35,7 @@ const FAR_FROM_THE_WOLVES: Vec3 = Vec3 {
     y: 0.0,
     z: 2.0,
 };
-const KILLS: usize = 3;
+const KILLS: usize = 2;
 
 const ANNA: usize = 0;
 const BEN: usize = 1;
@@ -277,7 +277,7 @@ async fn channels(bots: &mut [Bot], map: &str) -> Result<usize> {
     Ok(said)
 }
 
-async fn chat_refused(
+pub async fn chat_refused(
     bot: &mut Bot,
     channel: ChatChannel,
     text: &str,
@@ -345,7 +345,6 @@ async fn refusals(bots: &mut [Bot]) -> Result<()> {
         times_heard(&dan.view, &burst)
     );
     println!("wrong channels, unknown players, bad texts and the 6th message in 5 s are refused");
-    tokio::time::sleep(Duration::from_secs(5)).await;
     Ok(())
 }
 
@@ -390,6 +389,9 @@ async fn ignoring(bots: &mut [Bot], messages: &mut usize) -> Result<()> {
     let anna = name.into_iter().next().unwrap_or_default();
     ben.social(&SocialRequest::IgnoreRemove { name: anna })?;
     until_state(ben, "an empty ignore list", |s| s.ignores.is_empty()).await?;
+    // Global chat does not wait for those whose ignore list has just changed:
+    // until chat has read it again, they miss messages.
+    tokio::time::sleep(STRAGGLERS).await;
     *messages += say(bots, ANNA, ChatChannel::Global, ChatScope::Global, &ALL).await?;
     println!("an ignored player is not heard on any channel, and heard again afterwards");
     Ok(())

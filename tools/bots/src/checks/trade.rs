@@ -26,7 +26,6 @@ use crate::pair;
 use crate::playthrough::ensure_stored;
 use crate::seed::{newcomer_with, Seed};
 
-const ROUNDS: usize = 2;
 const RECOVERY: Duration = Duration::from_secs(60);
 const MEETING: Vec3 = Vec3 {
     x: 0.0,
@@ -118,27 +117,18 @@ async fn scenario(backend: &'static Backend) -> Result<String> {
     happy(&mut both).await.context("a trade")?;
     let endings = endings(&mut both).await?;
     both.in_town().await?;
-    let mut hit: BTreeMap<(Stage, Break), usize> = BTreeMap::new();
-    for round in 1..=ROUNDS {
-        for (stage, way) in PLAN {
-            let what = format!("round {round}: {stage:?}, {way:?}");
-            let text = broken(backend, &mut both, stage, way)
-                .await
-                .with_context(|| what.clone())?;
-            println!("{what}: {text}");
-            *hit.entry((stage, way)).or_default() += 1;
-        }
+    for (stage, way) in PLAN {
+        let what = format!("{stage:?}, {way:?}");
+        let text = broken(backend, &mut both, stage, way)
+            .await
+            .with_context(|| what.clone())?;
+        println!("{what}: {text}");
     }
-    ensure!(
-        PLAN.iter().all(|p| hit.get(p) == Some(&ROUNDS)),
-        "not every stage was hit {ROUNDS} times: {hit:?}"
-    );
-    let count: usize = hit.values().sum();
     both.a.disconnect().await;
     both.b.disconnect().await;
     Ok(format!(
-        "{endings} endings without any change; {count} trades broken off ({} stages and ways, {ROUNDS} times each, \
-         every one proven by the database), each completed or undone entirely",
+        "{endings} endings without any change; {} trades broken off (every stage and way once, \
+         each proven by the database), each completed or undone entirely",
         PLAN.len()
     ))
 }

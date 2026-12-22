@@ -40,6 +40,8 @@ const PLAY: Style = Style {
     peaceful: false,
     roam: true,
     errands: true,
+    hurry: false,
+    brisk: false,
 };
 
 pub async fn run(backend: &'static Backend, bots: usize, length: Duration) -> Result<String> {

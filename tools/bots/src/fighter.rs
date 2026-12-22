@@ -40,6 +40,11 @@ pub struct Style {
     pub roam: bool,
     /// Go to town now and then: sell, buy, trade with other players.
     pub errands: bool,
+    /// Does so after seconds of hunting instead of minutes.
+    pub hurry: bool,
+    /// Heals and drinks at the first scratch, and leaves town as soon as
+    /// there is nothing left to buy or sell.
+    pub brisk: bool,
 }
 
 /// What to do in one frame.
@@ -137,6 +142,11 @@ impl Fighter {
             Some((map, spawner)) => Self::new(map, ground(spawner.center), style),
             None => Self::new(&data.game.world.start_map, Vec3::default(), style),
         }
+    }
+
+    /// Goes shopping now.
+    pub fn go_to_town(&mut self) {
+        self.errand.get_or_insert(Errand { done_since: None });
     }
 
     /// Entity ids mean something else after entering the world again, also
@@ -303,9 +313,15 @@ impl Fighter {
         intent: &mut Intent,
     ) {
         let stats = &me.stats;
+        // Percent of health to heal at, of health and of mana to drink at.
+        let (heal_at, health_at, mana_at) = if self.style.brisk {
+            (90, 90, 90)
+        } else {
+            (60, 45, 30)
+        };
         let heal = data.skills.values().find(|s| s.effect == SkillEffect::Heal);
         if let Some(heal) = heal {
-            if stats.hp * 100 < stats.max_hp * 60 {
+            if stats.hp * 100 < stats.max_hp * heal_at {
                 self.use_skill(me, &heal.key, None, data, now, intent);
             }
         }
@@ -320,13 +336,13 @@ impl Fighter {
                 .bag()
                 .find(|i| data.items.get(&i.template).is_some_and(wanted))
         };
-        let potion = if stats.hp * 100 < stats.max_hp * 45 {
-            drink(|d| d.kind == ItemKind::Consumable && d.heal > 0)
-        } else if stats.mana * 100 < stats.max_mana * 30 {
-            drink(|d| d.kind == ItemKind::Consumable && d.restore_mana > 0)
-        } else {
-            None
-        };
+        let mut potion = None;
+        if stats.hp * 100 < stats.max_hp * health_at {
+            potion = drink(|d| d.kind == ItemKind::Consumable && d.heal > 0);
+        }
+        if potion.is_none() && stats.mana * 100 < stats.max_mana * mana_at {
+            potion = drink(|d| d.kind == ItemKind::Consumable && d.restore_mana > 0);
+        }
         if let Some(potion) = potion {
             let cooldown = u64::from(data.game.economy.potion_cooldown_ms) + 200;
             self.potion_ready = Some(now + Duration::from_millis(cooldown));
@@ -366,7 +382,8 @@ impl Fighter {
         if self.errand.is_some() {
             return;
         }
-        let secs = rand::rng().random_range(60..180);
+        let wait = if self.style.hurry { 5..30 } else { 60..180 };
+        let secs = rand::rng().random_range(wait);
         let next = *self
             .next_errand
             .get_or_insert(now + Duration::from_secs(secs));
@@ -424,9 +441,14 @@ impl Fighter {
             }
         }
         self.errand = Some(errand);
+        let stay = if self.style.brisk {
+            Duration::ZERO
+        } else {
+            MINGLING
+        };
         let done = errand
             .done_since
-            .is_some_and(|since| now.duration_since(since) > MINGLING);
+            .is_some_and(|since| now.duration_since(since) > stay);
         if done && !self.dealer.is_busy() {
             self.errand = None;
             self.next_errand = None;
@@ -630,7 +652,7 @@ pub fn better_equipment(belongings: &Belongings, data: &GameData) -> Option<Uuid
 }
 
 /// Something to sell: materials, and equipment no better than what is worn.
-fn is_ware(item: &ItemView, belongings: &Belongings, data: &GameData) -> bool {
+pub fn is_ware(item: &ItemView, belongings: &Belongings, data: &GameData) -> bool {
     let Some(def) = data.items.get(&item.template) else {
         return false;
     };
@@ -915,6 +937,51 @@ mod tests {
         assert_eq!(intent.item, Some(ItemRequest::Use { item: potion }));
         assert_eq!(s.decide_after(5000).item, None, "potions share a cooldown");
         assert!(s.decide_after(4000).item.is_some());
+    }
+
+    #[test]
+    fn a_brisk_one_drinks_at_the_first_scratch() {
+        let brisk = Style {
+            brisk: true,
+            ..Style::default()
+        };
+        for (style, drinks) in [(Style::default(), false), (brisk, true)] {
+            let mut s = Scene::new(style);
+            let mana = s.has("mana_potion", ItemLocation::Bag, 0);
+            let health = s.has("health_potion", ItemLocation::Bag, 1);
+            s.view.me.as_mut().unwrap().stats.mana = 40;
+            let first = drinks.then_some(ItemRequest::Use { item: mana });
+            assert_eq!(s.decide_after(0).item, first);
+            s.view.me.as_mut().unwrap().stats.hp = 85;
+            let second = drinks.then_some(ItemRequest::Use { item: health });
+            assert_eq!(s.decide_after(9000).item, second);
+        }
+    }
+
+    #[test]
+    fn goes_shopping_when_told_to_and_hurries_back() {
+        let brisk = Style {
+            brisk: true,
+            ..Style::default()
+        };
+        let mut s = Scene::new(brisk);
+        s.view.me.as_mut().unwrap().map = "town".into();
+        s.fighter.go_to_town();
+        let merchant = s.data.maps["town"].npc[0].position;
+        s.spawn(
+            7,
+            1.0,
+            EntityKind::Npc {
+                npc: "merchant".into(),
+            },
+        );
+        let goal = s.decide_after(0).goal.unwrap().0;
+        assert_eq!(goal, ground(merchant));
+        // Without gold or wares there is nothing to do.
+        s.decide_after(400);
+        assert_eq!(s.fighter.errands_done, 1);
+        let portal = ground(s.data.maps["town"].portal[0].center);
+        assert_eq!(s.decide_after(400).goal.unwrap().0, portal);
     }
 
     #[test]

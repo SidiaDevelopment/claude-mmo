@@ -24,7 +24,7 @@ const LOST_WANTED: u64 = 200;
 /// Portals the group has to take, besides those of the loop.
 const PORTALS_WANTED: u32 = 12;
 const AT_LEAST: Duration = Duration::from_secs(60);
-const AT_MOST: Duration = Duration::from_secs(1200);
+const AT_MOST: Duration = Duration::from_secs(400);
 /// One step of walking, which the server skips if its input came too late.
 const USUAL_ERROR: f32 = 0.31;
 const WORST_ERROR: f32 = 3.0;
@@ -70,6 +70,7 @@ pub async fn run(direct: &'static Backend) -> Result<String> {
     // They also go to town, shop, trade and chat.
     let style = Style {
         errands: true,
+        hurry: true,
         ..Style::default()
     };
     let mut crew = Crew::assemble(backend, GROUP, style).await?;

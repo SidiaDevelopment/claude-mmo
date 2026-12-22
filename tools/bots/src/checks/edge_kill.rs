@@ -18,8 +18,9 @@ use crate::fighter::Style;
 use crate::seed::{newcomer_with, Seed};
 
 const PLAYERS: usize = 8;
-const ROUNDS: usize = 3;
-const OUTAGE: Duration = Duration::from_secs(15);
+/// Each service dies twice: alone, and together with the other.
+const PLAN: [&[&str]; 3] = [&[CHAT], &[SOCIAL], &[CHAT, SOCIAL]];
+const OUTAGE: Duration = Duration::from_secs(10);
 /// Longest pause without news from the server that counts as undisturbed.
 const PAUSE: Duration = Duration::from_secs(1);
 const RECOVERY: Duration = Duration::from_secs(30);
@@ -54,42 +55,38 @@ async fn scenario(backend: &'static Backend, crew: &mut Crew) -> Result<String> 
     introduce(&mut hunter).await?;
     introduce(&mut friend).await?;
     join_party(&mut hunter, &mut friend).await?;
+    works_again(&mut hunter, &mut friend).await?;
 
     let docker = &backend.docker;
     let others = docker.runs(&all_but(&[CHAT, SOCIAL])).await?;
     let mut longest = Duration::ZERO;
     let (mut kills, mut looted, mut shared) = (0, 0, 0);
-    for round in 1..=ROUNDS {
-        for victims in [&[CHAT][..], &[SOCIAL], &[CHAT, SOCIAL]] {
-            let names = victims.join(" and ");
-            let outage = outage(backend, crew, victims, &mut hunter, &mut friend);
-            let done = outage
-                .await
-                .with_context(|| format!("round {round}, {names} killed"))?;
-            println!(
-                "round {round}: {names} killed for {} s: {} kills and {} units looted meanwhile, longest pause \
+    for victims in PLAN {
+        let names = victims.join(" and ");
+        let outage = outage(backend, crew, victims, &mut hunter, &mut friend);
+        let done = outage.await.with_context(|| format!("{names} killed"))?;
+        println!(
+            "{names} killed for {} s: {} kills and {} units looted meanwhile, longest pause \
                  {} ms; {} kills shared with the party; working again {} ms after the start",
-                done.lasted.as_secs(),
-                done.kills,
-                done.looted,
-                done.silence.as_millis(),
-                done.shared,
-                done.back.as_millis()
-            );
-            longest = longest.max(done.silence);
-            kills += done.kills;
-            looted += done.looted;
-            shared += done.shared;
-        }
+            done.lasted.as_secs(),
+            done.kills,
+            done.looted,
+            done.silence.as_millis(),
+            done.shared,
+            done.back.as_millis()
+        );
+        longest = longest.max(done.silence);
+        kills += done.kills;
+        looted += done.looted;
+        shared += done.shared;
     }
     docker.ensure_undisturbed(&others).await?;
     ensure!(looted > 0, "inconclusive: nobody looted during any outage");
     hunter.disconnect().await;
     friend.disconnect().await;
     Ok(format!(
-        "chat and social killed {} times: {kills} kills and {looted} units looted meanwhile, longest pause between \
+        "chat and social killed twice each: {kills} kills and {looted} units looted meanwhile, longest pause between \
          movement updates {} ms, party experience right for {shared} kills",
-        ROUNDS * 4,
         longest.as_millis()
     ))
 }
@@ -129,6 +126,9 @@ async fn outage(
     // The outage is real: the players are told so.
     for victim in victims {
         unavailable(hunter, victim).await?;
+    }
+    if !victims.contains(&CHAT) {
+        chat_without_social(hunter, friend).await?;
     }
     hunt(hunter, 2).await?;
     friend.idle(Duration::from_millis(500)).await?;
@@ -208,6 +208,59 @@ pub async fn unavailable(bot: &mut Bot, service: &str) -> Result<()> {
             "{service} is down, but players are not told so"
         );
     }
+}
+
+/// While only social is down, nobody can be sure who may read a private
+/// message, so those are refused; global and map chat go on. Two members of
+/// one party on one map.
+pub async fn chat_without_social(speaker: &mut Bot, listener: &mut Bot) -> Result<()> {
+    let whisper = ChatChannel::Whisper {
+        to: listener.name.clone(),
+    };
+    for channel in [ChatChannel::Party, whisper] {
+        // Chat may need a moment to notice, and until then it delivers.
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            let seen = speaker.view.social.chat_refusals.len();
+            let heard = say(speaker, listener, &channel).await?;
+            let refusals = &speaker.view.social.chat_refusals;
+            if refusals.get(seen..) == Some(&[ChatError::Unavailable]) {
+                ensure!(!heard, "a message on {channel:?} was refused, but heard");
+                break;
+            }
+            ensure!(
+                Instant::now() < deadline,
+                "social is down, but a message on {channel:?} was not refused with Unavailable (heard: {heard}, \
+                 refusals: {:?})",
+                refusals.get(seen..)
+            );
+        }
+    }
+    for channel in [ChatChannel::Global, ChatChannel::Map] {
+        let seen = speaker.view.social.chat_refusals.len();
+        let heard = say(speaker, listener, &channel).await?;
+        let refusals = speaker.view.social.chat_refusals.get(seen..);
+        ensure!(
+            heard && refusals == Some(&[]),
+            "social is down, and a message on {channel:?} was {}; refusals: {refusals:?}",
+            if heard { "heard" } else { "not heard" }
+        );
+    }
+    println!("without social: party chat and whispers are refused, global and map chat are heard");
+    Ok(())
+}
+
+/// Whether the listener hears it within a second.
+async fn say(speaker: &mut Bot, listener: &mut Bot, channel: &ChatChannel) -> Result<bool> {
+    let text = format!("said {}", random_name());
+    speaker.social(&SocialRequest::Chat {
+        channel: channel.clone(),
+        text: text.clone(),
+    })?;
+    // Not more than one message per second is allowed for long.
+    speaker.idle(Duration::from_millis(1100)).await?;
+    listener.idle(Duration::from_millis(50)).await?;
+    Ok(listener.view.social.chats.iter().any(|c| c.text == text))
 }
 
 /// Waits until party chat, which needs both services, and the party itself

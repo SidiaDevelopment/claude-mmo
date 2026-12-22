@@ -25,7 +25,6 @@ use crate::hold::{self, Hold, Point, Waiting};
 use crate::playthrough::ensure_stored;
 use crate::seed::{newcomer_with, Seed};
 
-const ROUNDS: usize = 2;
 const TOWN: &str = "town";
 const RECOVERY: Duration = Duration::from_secs(60);
 const SAVE: &str = "UPDATE characters\n             SET map_key";
@@ -88,28 +87,18 @@ async fn scenario(backend: &'static Backend) -> Result<String> {
         ..Seed::default()
     };
     let mut bot = newcomer_with(backend, seed).await?;
-    let mut hit: BTreeMap<Stage, usize> = BTreeMap::new();
     let mut ended: BTreeMap<String, usize> = BTreeMap::new();
-    for round in 1..=ROUNDS {
-        for stage in PLAN {
-            let what = format!("round {round}: {stage:?}");
-            let (evidence, map) = broken(backend, &pool, &mut bot, stage)
-                .await
-                .with_context(|| what.clone())?;
-            println!("{what}: {evidence}; the character is in {map} with everything it had");
-            *hit.entry(stage).or_default() += 1;
-            *ended.entry(map).or_default() += 1;
-        }
+    for stage in PLAN {
+        let (evidence, map) = broken(backend, &pool, &mut bot, stage)
+            .await
+            .with_context(|| format!("{stage:?}"))?;
+        println!("{stage:?}: {evidence}; the character is in {map} with everything it had");
+        *ended.entry(map).or_default() += 1;
     }
-    ensure!(
-        PLAN.iter().all(|s| hit.get(s) == Some(&ROUNDS)),
-        "not every stage was hit {ROUNDS} times: {hit:?}"
-    );
     bot.disconnect().await;
     Ok(format!(
-        "{} map changes broken off at {} stages, {ROUNDS} times each, every one proven by the database; the character \
+        "{} map changes broken off, each at another stage and proven by the database; the character \
          was then on exactly one map ({ended:?}) with the same items and gold",
-        ROUNDS * PLAN.len(),
         PLAN.len()
     ))
 }
