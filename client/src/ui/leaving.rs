@@ -1,28 +1,18 @@
 //! The countdown before the character leaves the world, in front of a sheet
 //! that keeps the mouse from everything else.
 
-use engine::egui::{self, vec2, Rect, RichText, UiBuilder};
+use engine::egui::{self, vec2, RichText};
 
 use super::{theme, Action};
 use crate::game::{Destination, Leaving};
 
-/// From the middle of the window to the top of the notice: below the notice of
-/// death, which may be there at the same time.
-const OFFSET: egui::Vec2 = vec2(-40.0, 100.0);
 const WIDTH: f32 = 300.0;
 
 /// `stays`: seconds that a character without a client stays in the world.
 pub fn show(ctx: &egui::Context, leaving: Leaving, stays: u8, now: f64, actions: &mut Vec<Action>) {
     theme::sheet(ctx, "leaving", theme::SHADE, |ui, window| {
-        let top = window.center() + OFFSET;
-        let place = Rect::from_min_max(
-            top - vec2(WIDTH, 0.0),
-            egui::pos2(top.x + WIDTH, window.max.y),
-        );
-        ui.scope_builder(UiBuilder::new().max_rect(place), |ui| {
-            ui.vertical_centered(|ui| {
-                theme::panel().show(ui, |ui| notice(ui, leaving, stays, now, actions));
-            });
+        theme::centered(ui, window, WIDTH, |ui| {
+            notice(ui, leaving, stays, now, actions);
         });
     });
 }
@@ -40,40 +30,36 @@ fn title(leaving: Leaving, now: f64) -> String {
 }
 
 fn notice(ui: &mut egui::Ui, leaving: Leaving, stays: u8, now: f64, actions: &mut Vec<Action>) {
-    ui.set_width(WIDTH);
-    ui.vertical_centered(|ui| {
-        let title = RichText::new(title(leaving, now)).size(22.0);
-        ui.label(title.color(theme::GOLD));
-        theme::note(ui, "Until then you can still be attacked.");
-        if theme::main_button(ui, "Cancel (Esc)", true).clicked() {
-            actions.push(Action::StayInWorld);
+    let title = RichText::new(title(leaving, now)).size(22.0);
+    ui.label(title.color(theme::GOLD));
+    theme::note(ui, "Until then you can still be attacked.");
+    if theme::main_button(ui, "Cancel (Esc)", true).clicked() {
+        actions.push(Action::StayInWorld);
+    }
+    if leaving.to == Destination::Desktop {
+        let button = egui::Button::new("Quit now").min_size(vec2(120.0, 32.0));
+        if ui.add(button).clicked() {
+            actions.push(Action::QuitNow);
         }
-        if leaving.to == Destination::Desktop {
-            let button = egui::Button::new("Quit now").min_size(vec2(120.0, 32.0));
-            if ui.add(button).clicked() {
-                actions.push(Action::QuitNow);
-            }
-            let warning = format!(
-                "Quit now closes the game at once, but your character stays in the world \
+        let warning = format!(
+            "Quit now closes the game at once, but your character stays in the world \
                  for {stays} seconds."
-            );
-            theme::note(ui, &warning);
-        }
-    });
+        );
+        theme::note(ui, &warning);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::{pos2, Event, Id, Pos2};
+    use egui::{pos2, Event, Id, Pos2, Rect};
 
-    const WINDOW: egui::Vec2 = vec2(900.0, 640.0);
     /// On the button of the window below.
     const BELOW: Pos2 = pos2(100.0, 100.0);
 
     /// A window with a button and a list, and the countdown above it.
-    #[derive(Default)]
     struct Screen {
+        window: egui::Vec2,
         ctx: egui::Context,
         time: f64,
         leaving: Option<Destination>,
@@ -83,10 +69,37 @@ mod tests {
     }
 
     impl Screen {
+        fn new(leaving: Option<Destination>) -> Self {
+            let mut screen = Self {
+                window: vec2(900.0, 640.0),
+                ctx: egui::Context::default(),
+                time: 0.0,
+                leaving,
+                clicks: 0,
+                hovered: false,
+                scrolled: 0.0,
+            };
+            screen.settle();
+            screen
+        }
+
+        /// New windows need some frames to find their place.
+        fn settle(&mut self) {
+            for _ in 0..3 {
+                self.frame(vec![]);
+            }
+        }
+
+        /// Where the notice is.
+        fn notice(&self) -> Rect {
+            let id = theme::centered_id(Id::unique("leaving"));
+            self.ctx.data(|d| d.get_temp(id)).unwrap()
+        }
+
         fn frame(&mut self, events: Vec<Event>) -> Vec<Action> {
             self.time += 0.016;
             let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, WINDOW)),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.window)),
                 time: Some(self.time),
                 events,
                 ..Default::default()
@@ -144,17 +157,12 @@ mod tests {
 
     #[test]
     fn only_cancel_can_be_clicked() {
-        let mut screen = Screen::default();
-        for _ in 0..3 {
-            screen.frame(vec![]);
-        }
+        let mut screen = Screen::new(None);
         screen.click(BELOW);
         assert!(screen.clicks == 1 && screen.hovered, "without a countdown");
 
         screen.leaving = Some(Destination::Characters);
-        for _ in 0..3 {
-            screen.frame(vec![]);
-        }
+        screen.settle();
         assert!(!screen.hovered, "no highlight");
         // Twice: the first click must not change what lies in front.
         for _ in 0..2 {
@@ -166,14 +174,11 @@ mod tests {
             screen.ctx.egui_wants_pointer_input(),
             "the world gets nothing"
         );
-        // Below the title and the note.
-        let cancel = (WINDOW * 0.5).to_pos2() + OFFSET + vec2(0.0, 75.0);
+        let cancel = screen.notice().center_bottom() - vec2(0.0, 26.0);
         assert_eq!(screen.click(cancel), [Action::StayInWorld]);
 
         screen.leaving = None;
-        for _ in 0..3 {
-            screen.frame(vec![]);
-        }
+        screen.settle();
         screen.click(BELOW);
         screen.wheel();
         assert!(screen.clicks == 2 && screen.scrolled > 0.0, "free again");
@@ -181,20 +186,32 @@ mod tests {
 
     /// What the buttons of the notice do, from top to bottom.
     fn buttons(to: Destination) -> Vec<Action> {
-        let mut screen = Screen {
-            leaving: Some(to),
-            ..Screen::default()
-        };
-        for _ in 0..3 {
-            screen.frame(vec![]);
-        }
-        let top = (WINDOW * 0.5).to_pos2() + OFFSET;
+        let mut screen = Screen::new(Some(to));
+        let mut at = screen.notice().center_top();
         let mut found = Vec::new();
-        for y in (0..220).step_by(8) {
-            found.extend(screen.click(top + vec2(0.0, y as f32)));
+        while at.y < screen.notice().bottom() {
+            found.extend(screen.click(at));
+            at.y += 8.0;
         }
         found.dedup();
         found
+    }
+
+    #[test]
+    fn the_notice_is_in_the_middle_of_every_window() {
+        for to in [Destination::Characters, Destination::Desktop] {
+            let mut screen = Screen::new(Some(to));
+            for window in [
+                vec2(1280.0, 720.0),
+                vec2(1920.0, 1080.0),
+                vec2(641.0, 403.0),
+            ] {
+                screen.window = window;
+                screen.settle();
+                let off = screen.notice().center() - (window * 0.5).to_pos2();
+                assert!(off.abs().max_elem() <= 0.5, "{window}: {off}");
+            }
+        }
     }
 
     #[test]

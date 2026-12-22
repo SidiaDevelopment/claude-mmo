@@ -14,6 +14,7 @@ use protocol::{ChatChannel, ClientMsg, EnteredWorld, EntityId, LeaveReason, Serv
 
 use crate::account::SavedAccount;
 use crate::controls::{Controls, Injected, IN_MENU, WHILE_LEAVING};
+use crate::fps::FpsCounter;
 use crate::game::cues::{Cue, Sound};
 use crate::game::entities::Kind;
 use crate::game::inventory::Potion;
@@ -26,10 +27,11 @@ use crate::text;
 use crate::ui::characters::{CharacterScreen, Waiting};
 use crate::ui::hud::{self, Status};
 use crate::ui::login::LoginScreen;
+use crate::ui::menu::{Display, Settings};
 use crate::ui::{self, theme, Action, Dock, Panels};
 use crate::view::actors::{Actors, Models};
 use crate::view::backdrop::Backdrop;
-use crate::view::camera::OrbitCamera;
+use crate::view::camera::{CameraOptions, OrbitCamera};
 use crate::view::nameplates::Nameplates;
 use crate::view::picking;
 use crate::view::scenery::Scenery;
@@ -71,6 +73,9 @@ pub struct Client {
     pub quitting: bool,
     /// Character of a saved login, to enter with when the list first arrives.
     enter_as: Option<String>,
+    fps: FpsCounter,
+    display: Display,
+    pub camera_options: CameraOptions,
     backdrop: Backdrop,
     assets: PathBuf,
 }
@@ -98,6 +103,9 @@ impl Client {
             typing: false,
             quitting: false,
             enter_as: None,
+            fps: FpsCounter::default(),
+            display: Display::default(),
+            camera_options: CameraOptions::default(),
             assets,
         })
     }
@@ -151,6 +159,7 @@ impl Client {
     pub fn frame(&mut self, ctx: &mut Context) {
         self.receive(ctx);
         let now = ctx.elapsed();
+        self.fps.frame(now);
         let egui = ctx.egui();
         let mut actions = Vec::new();
         let mut cues = Vec::new();
@@ -188,17 +197,30 @@ impl Client {
                     game.world.log.add(Tone::Info, line, now);
                 }
                 self.social.expire(now);
-                game.frame(ctx, &self.models, &controls, &mut actions);
+                game.frame(
+                    ctx,
+                    &self.models,
+                    &self.camera_options,
+                    &controls,
+                    &mut actions,
+                );
                 let status = Status {
                     dock: game.panels.dock,
                     ping: self.network.ping(),
+                    fps: self.fps.average().filter(|_| self.display.show_fps),
                 };
-                hud::show(&egui, &game.world, &self.social, &status, now, &mut actions);
+                if !game.panels.only_options(&game.world) {
+                    hud::show(&egui, &game.world, &self.social, &status, now, &mut actions);
+                }
                 game.panels.draw(
                     &egui,
                     &game.world,
                     &self.social,
-                    &mut self.sounds,
+                    &mut Settings {
+                        sounds: &mut self.sounds,
+                        display: &mut self.display,
+                        camera: &mut self.camera_options,
+                    },
                     now,
                     &mut actions,
                 );
@@ -512,6 +534,7 @@ impl InGame {
         &mut self,
         ctx: &mut Context,
         models: &Models,
+        options: &CameraOptions,
         controls: &Controls,
         actions: &mut Vec<Action>,
     ) {
@@ -523,11 +546,11 @@ impl InGame {
         self.camera.control(controls.orbit, controls.scroll);
         let position = self.world.me.drawn_position(ctx.alpha());
         self.world.own_drawn = position;
-        let (off, aside) = self.room_for_windows(ctx, position, now);
+        let (off, aside) = self.room_for_windows(ctx, options, position, now);
         self.camera.make_room(off, aside, ctx.frame_dt());
         let camera = self
             .camera
-            .place(position, &self.world.map.obstacle, ctx.frame_dt());
+            .place(position, options, &self.world.map.obstacle, ctx.frame_dt());
         ctx.set_camera(camera);
         if let Some(click) = controls.click {
             let hit = picking::entity_at(ctx, models, &self.world, click, now);
@@ -545,7 +568,13 @@ impl InGame {
     /// While a trade or a shop covers the middle of the window, the player and
     /// whom they deal with belong into the free part at the left: how far from
     /// the player to look, and how far to turn the view aside.
-    fn room_for_windows(&self, ctx: &Context, position: Vec3, now: f64) -> (Vec3, f32) {
+    fn room_for_windows(
+        &self,
+        ctx: &Context,
+        options: &CameraOptions,
+        position: Vec3,
+        now: f64,
+    ) -> (Vec3, f32) {
         let world = &self.world;
         let trade = world.trade.open.as_ref();
         let partner = match (trade, &world.shop) {
@@ -557,7 +586,7 @@ impl InGame {
         let off = partner.map_or(Vec3::ZERO, |e| (world.drawn(e, now).0 - position) * 0.5);
         let window = ctx.viewport();
         let part = ui::free_middle(window.x);
-        let half_view = (engine::Camera::default().fov_y * 0.5).tan() * window.x / window.y;
+        let half_view = (options.fov.to_radians() * 0.5).tan() * window.x / window.y;
         (off, (part * half_view).atan())
     }
 

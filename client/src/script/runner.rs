@@ -18,7 +18,7 @@ use crate::game::skills::Readiness;
 use crate::game::trade::ConfirmState;
 use crate::game::{ground_distance, Destination, World};
 use crate::net::Mode;
-use crate::ui::menu::{Page, Section};
+use crate::ui::menu::Page;
 use crate::ui::Action;
 use crate::view::picking;
 
@@ -258,12 +258,16 @@ impl Runner {
                 let action = match choice {
                     MenuStep::Open => Action::Menu(Some(Page::Main)),
                     MenuStep::Continue => Action::Menu(None),
-                    MenuStep::Options => Action::Menu(Some(Page::Options(Section::Sound))),
+                    MenuStep::Options(section) => Action::Menu(Some(Page::Options(*section))),
                     MenuStep::Leave(to) => Action::Leave(*to),
                     MenuStep::QuitNow if quitting => Action::QuitNow,
                     MenuStep::QuitNow => return Err("`menu quit` comes first".into()),
                 };
                 client.perform(action, now);
+                Ok(Progress::Done)
+            }
+            Step::CameraOptions(options) => {
+                client.camera_options = *options;
                 Ok(Progress::Done)
             }
             Step::Wait(time) => done_if(elapsed >= time.as_secs_f64()),

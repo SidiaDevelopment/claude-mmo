@@ -145,6 +145,9 @@ screenshot ${out}/22-menu.png
 menu options
 wait 0.3
 screenshot ${out}/22b-options.png
+menu options display
+wait 0.3
+screenshot ${out}/22c-options-display.png
 press esc
 wait 0.1
 menu continue
@@ -152,6 +155,17 @@ menu continue
 # --- Through the portal
 walk_to 0 -26
 target clear
+camera 180 75 20
+wait 0.6
+screenshot ${out}/22d-from-above.png
+camera_options 3.5 85
+wait 0.2
+screenshot ${out}/22e-from-above-high-wide.png
+menu options camera
+wait 0.3
+screenshot ${out}/22f-options-camera.png
+menu continue
+camera_options 1.5 60
 camera 180 14 9
 wait 0.6
 screenshot ${out}/23-portal.png

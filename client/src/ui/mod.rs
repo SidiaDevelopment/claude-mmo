@@ -25,7 +25,6 @@ use crate::game::inventory::Potion;
 use crate::game::{Destination, World};
 use crate::net::Mode;
 use crate::social::Social;
-use crate::sound::Sounds;
 
 /// What the player wants, from a button, a key or a script.
 #[derive(Debug, Clone, PartialEq)]
@@ -185,15 +184,29 @@ impl Panels {
         self.dock.take().is_some()
     }
 
+    /// The options page fills the window. Nothing else is drawn with it, except
+    /// a countdown, which is in front of everything.
+    pub fn only_options(&self, world: &World) -> bool {
+        matches!(self.menu, Some(menu::Page::Options(_))) && world.leaving.is_none()
+    }
+
     pub fn draw(
         &mut self,
         ctx: &egui::Context,
         world: &World,
         social: &Social,
-        sounds: &mut Sounds,
+        settings: &mut menu::Settings,
         now: f64,
         actions: &mut Vec<Action>,
     ) {
+        // A countdown may begin behind the menu: one that was asked for before
+        // the last portal.
+        if let Some(page) = self.menu.filter(|_| world.leaving.is_none()) {
+            menu::show(ctx, page, settings, actions);
+        }
+        if self.only_options(world) {
+            return;
+        }
         match self.dock {
             Some(Dock::Help) => help::show(ctx, world.data.game.logout.seconds, actions),
             Some(Dock::Inventory) => self.inventory.show(ctx, world, actions),
@@ -204,11 +217,6 @@ impl Panels {
         self.shop.show(ctx, world, actions);
         prompts::show(ctx, world, social, now, actions);
         self.chat.show(ctx, social, actions);
-        // A countdown may begin behind the menu: one that was asked for before
-        // the last portal.
-        if let Some(page) = self.menu.filter(|_| world.leaving.is_none()) {
-            menu::show(ctx, page, sounds, actions);
-        }
     }
 }
 

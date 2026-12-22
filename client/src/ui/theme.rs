@@ -29,8 +29,9 @@ const BORDER: Color32 = Color32::from_rgb(92, 80, 58);
 pub const ACCENT: Color32 = Color32::from_rgb(142, 104, 44);
 /// Over the world while it cannot be used: black at 20 %.
 pub const SHADE: Color32 = Color32::from_black_alpha(51);
-/// Behind a page that fills the window.
-pub const PAGE: Color32 = Color32::from_rgb(21, 23, 27);
+/// Behind a page that fills the window. The world shines through, to see what
+/// an option does.
+pub const PAGE: Color32 = Color32::from_rgba_premultiplied(14, 15, 17, 165);
 
 pub fn apply(ctx: &egui::Context) {
     ctx.set_visuals(egui::Visuals::dark());
@@ -105,6 +106,35 @@ pub fn sheet(ctx: &egui::Context, id: &str, fill: Color32, add: impl FnOnce(&mut
             ui.painter().rect_filled(window, 0.0, fill);
             add(ui, window);
         });
+}
+
+/// A panel of a fixed width exactly in the middle of a [`sheet`]. Its height
+/// is only known once it is drawn, so its place comes from the frame before.
+/// The first frame of a sheet is invisible, so nobody sees it jump.
+pub fn centered(ui: &mut Ui, window: Rect, width: f32, add: impl FnOnce(&mut Ui)) {
+    let id = centered_id(ui.layer_id().id);
+    let last = ui.data(|d| d.get_temp::<Rect>(id));
+    let size = last.map_or(egui::vec2(width, 0.0), |rect| rect.size());
+    let place = Rect::from_min_size(window.center() - size * 0.5, window.size());
+    let drawn = ui
+        .scope_builder(egui::UiBuilder::new().max_rect(place), |ui| {
+            panel().show(ui, |ui| {
+                ui.set_width(width);
+                ui.vertical_centered(add);
+            })
+        })
+        .inner
+        .response
+        .rect;
+    ui.data_mut(|d| d.insert_temp(id, drawn));
+    if last.is_none_or(|rect| (rect.size() - drawn.size()).length() > 0.5) {
+        ui.ctx().request_repaint();
+    }
+}
+
+/// Where the panel of a sheet was drawn last is remembered under this.
+pub fn centered_id(sheet: egui::Id) -> egui::Id {
+    sheet.with("centered")
 }
 
 /// A panel in the middle of the window.

@@ -10,8 +10,10 @@ use engine::KeyCode;
 
 use super::condition::{Condition, Number, TradeState};
 use crate::game::Destination;
+use crate::ui::menu::Section;
 use crate::ui::social::Tab;
 use crate::ui::Dock;
+use crate::view::camera::CameraOptions;
 use protocol::{ChatChannel, SocialRequest};
 
 const DEFAULT_STEP_TIMEOUT: Duration = Duration::from_secs(20);
@@ -76,6 +78,8 @@ pub enum Step {
         distance: Option<f32>,
     },
     CameraBehind,
+    /// As in the options page.
+    CameraOptions(CameraOptions),
     Drag {
         right: f32,
         down: f32,
@@ -149,7 +153,7 @@ pub enum Step {
 pub enum MenuStep {
     Open,
     Continue,
-    Options,
+    Options(Section),
     Leave(Destination),
     /// In the countdown of quitting.
     QuitNow,
@@ -272,7 +276,12 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
         "menu" => Step::Menu(match args.word("a menu point")? {
             "open" => MenuStep::Open,
             "continue" => MenuStep::Continue,
-            "options" => MenuStep::Options,
+            "options" => MenuStep::Options(match args.next() {
+                None | Some("sound") => Section::Sound,
+                Some("display") => Section::Display,
+                Some("camera") => Section::Camera,
+                Some(other) => bail!("there are no options {other:?}"),
+            }),
             "logout" => MenuStep::Leave(Destination::Login),
             "characters" => MenuStep::Leave(Destination::Characters),
             "quit" => MenuStep::Leave(Destination::Desktop),
@@ -312,6 +321,18 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
             distance: args.optional_number("a distance")?,
         },
         "camera_behind" => Step::CameraBehind,
+        "camera_options" => {
+            let height = args.number("a look-at height")?;
+            let fov = args.optional_number("a field of view in degrees")?;
+            let fov = fov.unwrap_or(CameraOptions::default().fov);
+            ensure!(
+                CameraOptions::HEIGHT.contains(&height) && CameraOptions::FOV.contains(&fov),
+                "the height is {:?} m, the field of view {:?} degrees",
+                CameraOptions::HEIGHT,
+                CameraOptions::FOV
+            );
+            Step::CameraOptions(CameraOptions { height, fov })
+        }
         "drag" => Step::Drag {
             right: args.number("movement to the right")?,
             down: args.number("movement down")?,
@@ -814,6 +835,8 @@ mod tests {
             ("wait_until rain", "unknown condition"),
             ("hold q 1", "unknown key"),
             ("trade eat", "cannot trade"),
+            ("camera_options 9", "the height is"),
+            ("camera_options 1 20", "the field of view"),
             ("menu save", "the menu has no"),
             ("panel sound", "no panel"),
             ("friend eat Bob", "cannot friend"),

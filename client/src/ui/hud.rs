@@ -32,6 +32,8 @@ pub struct Status {
     pub dock: Option<Dock>,
     /// Round trip to the server.
     pub ping: Option<Duration>,
+    /// Pictures per second, if they are to be shown.
+    pub fps: Option<u32>,
 }
 
 pub fn show(
@@ -51,7 +53,8 @@ pub fn show(
     messages(ctx, world, now);
     action_bar(ctx, world, status, now, actions);
     banner(ctx, world, now);
-    if world.dead {
+    // The countdown takes its place in the middle, and blocks its button.
+    if world.dead && world.leaving.is_none() {
         death_notice(ctx, actions);
     }
     if let Some(state) = world.leaving {
@@ -239,6 +242,9 @@ fn menu(ctx: &egui::Context, world: &World, status: &Status, actions: &mut Vec<A
                     ui.label(RichText::new(&world.map.name).strong());
                     if let Some(ping) = status.ping {
                         theme::note(ui, &format!("{} ms", ping.as_millis()));
+                    }
+                    if let Some(fps) = status.fps {
+                        theme::note(ui, &format!("{fps} fps"));
                     }
                 });
             let help = egui::Button::new("Help (H)").selected(status.dock == Some(Dock::Help));

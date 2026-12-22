@@ -1,11 +1,12 @@
 //! The main menu and its options page. The game goes on behind them: this is
 //! an online game and cannot be paused.
 
-use engine::egui::{self, vec2, Button, Rect, RichText, Slider, Ui, UiBuilder};
+use engine::egui::{self, vec2, Button, Color32, RichText, Slider, Ui, UiBuilder};
 
 use super::{theme, Action};
 use crate::game::Destination;
 use crate::sound::Sounds;
+use crate::view::camera::CameraOptions;
 
 /// What of the menu is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,20 +30,46 @@ impl Page {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Sound,
+    Display,
+    Camera,
+}
+
+/// What the player can change here. Nothing of it is saved.
+pub struct Settings<'a> {
+    pub sounds: &'a mut Sounds,
+    pub display: &'a mut Display,
+    pub camera: &'a mut CameraOptions,
+}
+
+pub struct Display {
+    pub show_fps: bool,
+}
+
+impl Default for Display {
+    fn default() -> Self {
+        Self { show_fps: true }
+    }
 }
 
 impl Section {
-    const ALL: [Self; 1] = [Self::Sound];
+    const ALL: [Self; 3] = [Self::Sound, Self::Display, Self::Camera];
 
     fn title(self) -> &'static str {
         match self {
             Self::Sound => "Sound",
+            Self::Display => "Display",
+            Self::Camera => "Camera",
         }
     }
 
-    fn show(self, ui: &mut Ui, sounds: &mut Sounds) {
+    fn show(self, ui: &mut Ui, settings: &mut Settings) {
         match self {
-            Self::Sound => sound(ui, sounds),
+            Self::Sound => sound(ui, settings.sounds),
+            Self::Camera => camera(ui, settings.camera),
+            Self::Display => {
+                let fps = &mut settings.display.show_fps;
+                ui.checkbox(fps, "Show the frame rate (fps)");
+            }
         }
     }
 }
@@ -58,36 +85,28 @@ const POINT: egui::Vec2 = vec2(240.0, 38.0);
 const SECTIONS_WIDTH: f32 = 180.0;
 const OPTIONS_WIDTH: f32 = 420.0;
 
-pub fn show(ctx: &egui::Context, page: Page, sounds: &mut Sounds, actions: &mut Vec<Action>) {
+pub fn show(ctx: &egui::Context, page: Page, settings: &mut Settings, actions: &mut Vec<Action>) {
     match page {
         Page::Main => main(ctx, actions),
-        Page::Options(section) => options(ctx, section, sounds, actions),
+        Page::Options(section) => options(ctx, section, settings, actions),
     }
 }
 
 fn main(ctx: &egui::Context, actions: &mut Vec<Action>) {
     theme::sheet(ctx, "main menu", theme::SHADE, |ui, window| {
-        // As high as it gets with the title, to be in the middle.
-        let height = (POINT.y + 7.0) * POINTS.len() as f32 + 70.0;
-        let place = Rect::from_center_size(window.center(), vec2(POINT.x + 60.0, height));
-        ui.scope_builder(UiBuilder::new().max_rect(place), |ui| {
-            theme::panel()
-                .inner_margin(egui::Margin::same(18))
-                .show(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        ui.heading(RichText::new("Menu").color(theme::GOLD));
-                        for (name, action) in POINTS {
-                            if ui.add_sized(POINT, Button::new(name)).clicked() {
-                                actions.push(action);
-                            }
-                        }
-                    });
-                });
+        theme::centered(ui, window, POINT.x + 16.0, |ui| {
+            ui.heading(RichText::new("Menu").color(theme::GOLD));
+            for (name, action) in POINTS {
+                if ui.add_sized(POINT, Button::new(name)).clicked() {
+                    actions.push(action);
+                }
+            }
+            ui.add_space(4.0);
         });
     });
 }
 
-fn options(ctx: &egui::Context, open: Section, sounds: &mut Sounds, actions: &mut Vec<Action>) {
+fn options(ctx: &egui::Context, open: Section, settings: &mut Settings, actions: &mut Vec<Action>) {
     theme::sheet(ctx, "options", theme::PAGE, |ui, window| {
         let place = UiBuilder::new().max_rect(window.shrink2(vec2(48.0, 32.0)));
         ui.scope_builder(place, |ui| {
@@ -114,7 +133,9 @@ fn options(ctx: &egui::Context, open: Section, sounds: &mut Sounds, actions: &mu
                 ui.vertical(|ui| {
                     ui.set_width(OPTIONS_WIDTH);
                     ui.heading(open.title());
-                    open.show(ui, sounds);
+                    // The rails of the sliders must stand out from the world.
+                    ui.visuals_mut().widgets.inactive.bg_fill = Color32::from_gray(110);
+                    open.show(ui, settings);
                 });
             });
         });
@@ -128,6 +149,28 @@ fn sound(ui: &mut Ui, sounds: &mut Sounds) {
         volume(ui, "Music", &mut sounds.music);
         volume(ui, "Sound effects", &mut sounds.effects);
     });
+}
+
+fn camera(ui: &mut Ui, options: &mut CameraOptions) {
+    ui.spacing_mut().slider_width = 300.0;
+    ui.label(RichText::new("Look-at height above the feet").color(theme::MUTED));
+    ui.add(
+        Slider::new(&mut options.height, CameraOptions::HEIGHT)
+            .step_by(0.1)
+            .fixed_decimals(1)
+            .suffix(" m"),
+    );
+    ui.label(RichText::new("Field of view").color(theme::MUTED));
+    ui.add(
+        Slider::new(&mut options.fov, CameraOptions::FOV)
+            .step_by(1.0)
+            .fixed_decimals(0)
+            .suffix("\u{b0}"),
+    );
+    ui.add_space(6.0);
+    if ui.button("Reset to defaults").clicked() {
+        *options = CameraOptions::default();
+    }
 }
 
 fn volume(ui: &mut Ui, name: &str, volume: &mut f32) {

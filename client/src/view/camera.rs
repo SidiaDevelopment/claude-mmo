@@ -1,5 +1,7 @@
 //! Third-person camera that orbits the player.
 
+use std::ops::RangeInclusive;
+
 use engine::{Camera, Ray, Vec2, Vec3};
 use gamedata::Obstacle;
 
@@ -9,17 +11,33 @@ const MIN_DISTANCE: f32 = 3.0;
 const MAX_DISTANCE: f32 = 25.0;
 /// Height above the ground from almost level to almost straight down.
 const PITCH: (f32, f32) = (0.05, 1.45);
-/// The camera looks at this height of the character.
-const LOOK_AT_HEIGHT: f32 = 1.5;
-/// A high camera is tilted up from the line to the character, who then stands
-/// below the middle of the screen: it sees over the character's head and still
-/// shows the distance. A low one is not, or what is near would be under the
-/// buttons at the bottom.
-const TILT_UP: f32 = 0.18;
-/// Pitch at which the tilt begins and where it is complete.
-const TILT_PITCH: (f32, f32) = (0.45, 0.78);
 /// Space kept between the camera and what blocks its view.
 const CLEARANCE: f32 = 0.35;
+
+/// What the player can choose about the view.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CameraOptions {
+    /// The camera looks at the point this many metres above the character's
+    /// feet and turns around it: it is the middle of the picture from every
+    /// side.
+    pub height: f32,
+    /// Vertical field of view in degrees.
+    pub fov: f32,
+}
+
+impl CameraOptions {
+    pub const HEIGHT: RangeInclusive<f32> = 0.0..=4.0;
+    pub const FOV: RangeInclusive<f32> = 40.0..=100.0;
+}
+
+impl Default for CameraOptions {
+    fn default() -> Self {
+        Self {
+            height: 1.5,
+            fov: 60.0,
+        }
+    }
+}
 
 pub struct OrbitCamera {
     /// Horizontal direction the camera looks in, in the protocol's yaw
@@ -83,8 +101,14 @@ impl OrbitCamera {
     }
 
     /// The camera for a character standing at `feet`.
-    pub fn place(&mut self, feet: Vec3, obstacles: &[Obstacle], dt: f32) -> Camera {
-        let target = feet + self.off + Vec3::Y * LOOK_AT_HEIGHT;
+    pub fn place(
+        &mut self,
+        feet: Vec3,
+        options: &CameraOptions,
+        obstacles: &[Obstacle],
+        dt: f32,
+    ) -> Camera {
+        let target = feet + self.off + Vec3::Y * options.height;
         let (sin, cos) = self.yaw.sin_cos();
         let level = self.pitch.cos();
         let back = Vec3::new(-sin * level, self.pitch.sin(), -cos * level);
@@ -107,11 +131,12 @@ impl OrbitCamera {
             approach(self.actual, wanted, dt)
         };
         let position = target + back * self.actual;
-        let high = (self.pitch - TILT_PITCH.0) / (TILT_PITCH.1 - TILT_PITCH.0);
-        let down = self.pitch - TILT_UP * high.clamp(0.0, 1.0);
         let (sin, cos) = (self.yaw - self.aside).sin_cos();
-        let ahead = Vec3::new(sin * down.cos(), -down.sin(), cos * down.cos());
-        Camera::look_at(position, position + ahead * self.actual)
+        let ahead = Vec3::new(sin * level, -self.pitch.sin(), cos * level);
+        Camera {
+            fov_y: options.fov.to_radians(),
+            ..Camera::look_at(position, position + ahead * self.actual)
+        }
     }
 }
 
@@ -144,7 +169,7 @@ mod tests {
     fn right_on_the_keyboard_is_right_on_the_screen() {
         for yaw in [0.0, 1.0, 2.5, 4.0] {
             let mut orbit = OrbitCamera::new(yaw);
-            let camera = orbit.place(Vec3::ZERO, &[], 1.0);
+            let camera = orbit.place(Vec3::ZERO, &CameraOptions::default(), &[], 1.0);
             let [x, z] = orbit.to_world(Vec2::new(1.0, 0.0));
             let size = Vec2::new(800.0, 600.0);
             let here = camera.world_to_screen(Vec3::ZERO, size).visible().unwrap();
@@ -154,12 +179,34 @@ mod tests {
     }
 
     #[test]
+    fn the_chosen_height_stays_in_the_middle() {
+        let size = Vec2::new(1280.0, 720.0);
+        let feet = Vec3::new(12.0, 0.0, -7.0);
+        for yaw in [0.0, 2.0, 5.0] {
+            for pitch in [PITCH.0, 0.4, 0.78, 1.2, PITCH.1] {
+                for distance in [MIN_DISTANCE, 10.0, MAX_DISTANCE] {
+                    for (height, fov) in [(0.0, 40.0), (1.5, 60.0), (4.0, 100.0)] {
+                        let mut orbit = OrbitCamera::new(0.0);
+                        orbit.set(yaw, Some(pitch), Some(distance));
+                        let options = CameraOptions { height, fov };
+                        let camera = orbit.place(feet, &options, &[], 1.0);
+                        let target = feet + Vec3::Y * height;
+                        let at = camera.world_to_screen(target, size).visible().unwrap();
+                        let off = (at - size * 0.5).length();
+                        assert!(off < 0.5, "{yaw} {pitch} {distance} {height}: {at}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn room_for_windows_is_made_at_the_right() {
         let size = Vec2::new(1280.0, 720.0);
         for yaw in [0.0, 2.0, 5.0] {
             let mut orbit = OrbitCamera::new(yaw);
             orbit.make_room(Vec3::ZERO, 0.35, 10.0);
-            let camera = orbit.place(Vec3::ZERO, &[], 1.0);
+            let camera = orbit.place(Vec3::ZERO, &CameraOptions::default(), &[], 1.0);
             let at = camera.world_to_screen(Vec3::Y, size).visible().unwrap();
             assert!((150.0..500.0).contains(&at.x), "{at}");
         }
@@ -169,13 +216,13 @@ mod tests {
     fn camera_is_behind_the_view_direction_and_above_ground() {
         let mut orbit = OrbitCamera::new(0.0);
         orbit.control(Vec2::new(0.0, -9.0), 0.0);
-        let camera = orbit.place(Vec3::ZERO, &[], 1.0);
+        let camera = orbit.place(Vec3::ZERO, &CameraOptions::default(), &[], 1.0);
         assert!(camera.position.z < 0.0 && camera.position.y > 0.0);
     }
 
     #[test]
     fn a_monster_close_in_front_is_seen_over_the_head() {
-        let camera = OrbitCamera::new(0.0).place(Vec3::ZERO, &[], 1.0);
+        let camera = OrbitCamera::new(0.0).place(Vec3::ZERO, &CameraOptions::default(), &[], 1.0);
         let head = Vec3::Y * 1.9;
         let to = head - camera.position;
         // Where the line of sight over the head is 2 m farther on.
@@ -191,12 +238,25 @@ mod tests {
             height: 10.0,
         };
         let mut orbit = OrbitCamera::new(0.0);
-        let camera = orbit.place(Vec3::ZERO, &[wall], 0.016);
+        let camera = orbit.place(Vec3::ZERO, &CameraOptions::default(), &[wall], 0.016);
         assert!(camera.position.z > -3.0, "{}", camera.position);
         for _ in 0..200 {
-            orbit.place(Vec3::ZERO, &[], 0.016);
+            orbit.place(Vec3::ZERO, &CameraOptions::default(), &[], 0.016);
         }
         assert!((orbit.actual - orbit.distance).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_wider_field_of_view_shows_more() {
+        let size = Vec2::new(1280.0, 720.0);
+        let from_middle = |fov| {
+            let options = CameraOptions { height: 0.0, fov };
+            let camera = OrbitCamera::new(0.0).place(Vec3::ZERO, &options, &[], 1.0);
+            let at = camera.world_to_screen(Vec3::X, size).visible().unwrap();
+            (at.x - 640.0).abs()
+        };
+        assert!(from_middle(40.0) > from_middle(60.0));
+        assert!(from_middle(60.0) > from_middle(100.0));
     }
 
     #[test]

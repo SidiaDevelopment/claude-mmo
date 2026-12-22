@@ -79,8 +79,11 @@ Everything but moving also has a button. Walk into a portal to change the map.
   goes on behind it. Keys other than Esc and M, and the mouse outside the menu,
   do nothing while it is open; an attack that is under way continues.
 - **Options** fills the window. So far it has the volumes of music (the sound
-  of the place) and of sound effects, and mute (also M). They are not saved. A
-  new group of options is a new `Section` in `ui/menu.rs`.
+  of the place) and of sound effects, mute (also M), and whether the frame rate
+  (averaged over half a second) is shown at the top right. Under Camera: how
+  high above the feet the point is that the camera looks at and turns around
+  (0 to 4 m, 1.5 at first), and the vertical field of view (40 to 100 degrees,
+  60 at first); the world behind the page shows the change. Nothing is saved. A new group of options is a new `Section` in `ui/menu.rs`.
 - **Leaving**: Logout (to the login screen), Character select and Quit (closes
   the client) all start the server's countdown, `[logout] seconds` in
   `data/game.toml`. Cancel or Esc stops it. Until then everything else is
@@ -107,7 +110,7 @@ mmo-client --showcase --script client/scripts/showcase.mmo
 `--showcase` needs no backend: a small pretend server inside the client
 (`showcase/`) feeds the real client code with the protocol's own messages. Its
 rules are only good enough for looking at the windows. The script opens every
-window and saves 37 pictures to `client/screenshots/showcase/`.
+window and saves 41 pictures to `client/screenshots/showcase/`.
 
 ## Where things are
 
@@ -117,6 +120,7 @@ window and saves 37 pictures to `client/screenshots/showcase/`.
 | `client.rs` | screens; connects network, game, view and UI; `Client::perform` carries out every action |
 | `net.rs` | login and connection steps, polled; the real network or the showcase |
 | `account.rs` | the saved login of `--account` |
+| `fps.rs` | the frame rate |
 | `controls.rs` | keyboard and mouse, real or injected by a script |
 | `text.rs` | all error texts |
 | `sound.rs` | which file belongs to which event, volumes of music and effects, ambience per map |
@@ -164,7 +168,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `enter` | in the world |
 | `leave` | back at character selection, after the countdown; the same as Character select in the menu; fails if combat prevents or interrupts it |
 | `leave start`, `leave cancel` | at once; asks to leave, takes it back. In between only waiting, conditions, `screenshot`, `cue`, `press esc`, `menu quit_now` and `exit` work; other steps fail |
-| `menu open\|continue\|options` | at once |
+| `menu open\|continue`, `menu options [sound\|display\|camera]` | at once |
 | `menu logout\|characters\|quit` | at once; the countdown starts. Wait for the end with `wait_until at_login` or `at_characters` |
 | `menu quit_now` | at once; only after `menu quit`. When the client quits, the script ends: well if this was its last step (after `menu quit`, a long enough `wait`), else it has failed |
 | `wait SECONDS` | the time is over |
@@ -178,6 +182,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `press KEY` | pressed: `w a s d f e i o m h r 1`-`6` `tab esc enter` |
 | `camera YAW [PITCH [DISTANCE]]` | set; yaw 0 looks along +Z, 90 along +X |
 | `camera_behind` | the camera is behind the character |
+| `camera_options HEIGHT [FOV]` | at once; look-at height in metres and field of view in degrees (60), as in the options |
 | `drag RIGHT DOWN`, `scroll STEPS` | the camera was turned / zoomed as with the mouse |
 | `target nearest [KEY]`, `target tab`, `target player NAME`, `target clear` | selected |
 | `click nearest [KEY]`, `click player NAME` | a click on the body selected them; turns the camera if they are out of sight |

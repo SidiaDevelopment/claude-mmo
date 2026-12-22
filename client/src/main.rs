@@ -4,6 +4,7 @@
 mod account;
 mod client;
 mod controls;
+mod fps;
 mod game;
 mod net;
 mod script;
