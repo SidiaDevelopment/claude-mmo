@@ -7,7 +7,8 @@
 //!    much of the sky each pixel sees
 //! 3. scene ([`mesh_pass`]): lit meshes and the sky, multisampled,
 //!    as linear light that can be brighter than white. Fog happens in the same
-//!    shader. Grass ([`grass`]) is drawn here too.
+//!    shader. Grass ([`grass`]) is drawn here too. A calculated sky ([`sky`])
+//!    prepares its light before that.
 //! 4. particles ([`particle_pass`]): blended over that, if there are any
 //! 5. bloom, exposure and tone mapping ([`post`]): the frame. The tone mapping
 //!    comes before the samples of a pixel are averaged; that keeps edges
@@ -35,6 +36,7 @@ mod occlusion;
 mod particle_pass;
 mod post;
 mod shadow;
+mod sky;
 mod sprites;
 mod stats;
 mod surface;
@@ -61,7 +63,7 @@ use crate::particles::ParticleSystem;
 use crate::post::PostSettings;
 use crate::{
     Atmosphere, Camera, Color, Effects, EngineError, GrassLight, GrassPlant, GrassStyle, Light,
-    LightmapData, MeshData, ModelError,
+    LightmapData, MeshData, ModelError, Sky,
 };
 use capture::Capturer;
 use gpu::Gpu;
@@ -77,6 +79,8 @@ pub(crate) struct Scene {
     pub camera: Camera,
     pub light: Light,
     pub sky: Color,
+    /// Instead of the plain colour.
+    pub calculated_sky: Option<Sky>,
     pub atmosphere: Atmosphere,
     pub effects: Effects,
     pub lightmap: Option<Lightmap>,

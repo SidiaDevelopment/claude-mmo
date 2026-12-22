@@ -28,6 +28,13 @@ const HAND: &str = "hand_r";
 /// Where bodies and portals get their ambient light, above the ground.
 const BODY_LIGHT: f32 = 1.0;
 const LOOT_LIGHT: f32 = 0.3;
+/// Within which grass gives way.
+const PERSON_IN_GRASS: f32 = 0.75;
+const LOOT_IN_GRASS: f32 = 0.95;
+/// The same for the ring around the target, as a factor on its radius.
+const RING_IN_GRASS: f32 = 1.6;
+/// How much higher rings are that may lie on grass which has given way.
+const ABOVE_GRASS: f32 = 0.05;
 /// The server reports a blow when it lands; the picture catches up a little.
 const ATTACK_SPEED: f32 = 1.3;
 /// What bandits hold: the thing they drop.
@@ -121,6 +128,23 @@ impl Models {
             Kind::Monster { key, .. } => self.monsters.get(key),
             Kind::Npc { key, .. } => self.npcs.get(key),
             Kind::Loot { .. } | Kind::Portal { .. } => None,
+        }
+    }
+
+    /// How far from its middle a body reaches, along the ground.
+    fn length(&self, monster: &str) -> f32 {
+        self.monsters.get(monster).map_or(0.5, |f| {
+            let (lo, hi) = f.model.bounds();
+            hi.max(-lo).with_y(0.0).max_element() * f.scale
+        })
+    }
+
+    /// Within which grass gives way to someone. Blades at the edge of it hardly
+    /// move, so it is larger than the body.
+    fn radius_in_grass(&self, kind: &Kind) -> f32 {
+        match kind {
+            Kind::Monster { key, .. } => (self.length(key) * 1.3).max(PERSON_IN_GRASS),
+            _ => PERSON_IN_GRASS,
         }
     }
 
@@ -260,6 +284,8 @@ impl Actors {
             level: world.stats.level,
         };
         self.character(ctx, models, scenery, world, world.you, &me, &own, now);
+        // Whoever stands in the grass, and what lies in it, has to be seen.
+        let mut in_grass = vec![(own_position, PERSON_IN_GRASS)];
 
         for (id, entity) in &world.entities {
             let (position, yaw) = world.drawn(entity, now);
@@ -267,6 +293,7 @@ impl Actors {
                 Kind::Loot { yours, .. } => {
                     let light = scenery.light_at(position + Vec3::Y * LOOT_LIGHT);
                     draw_loot(ctx, models, light, position, yaw, *yours, now);
+                    in_grass.push((position, LOOT_IN_GRASS));
                 }
                 Kind::Portal { .. } => {
                     let light = scenery.light_at(position + Vec3::Y * BODY_LIGHT);
@@ -279,6 +306,7 @@ impl Actors {
                         dead: entity.dead,
                     };
                     self.character(ctx, models, scenery, world, *id, kind, &pose, now);
+                    in_grass.push((position, models.radius_in_grass(kind)));
                 }
             }
         }
@@ -296,8 +324,12 @@ impl Actors {
                 elite: false,
             };
             self.character(ctx, models, scenery, world, corpse.id, &kind, &pose, now);
+            in_grass.push((corpse.position, models.radius_in_grass(&kind)));
         }
-        draw_target_ring(ctx, models, world, now);
+        if let Some((position, radius)) = draw_target_ring(ctx, models, world, now) {
+            in_grass.push((position, radius * RING_IN_GRASS));
+        }
+        ctx.set_grass_pushers(in_grass);
         for (flare, start) in &world.effects.flares {
             let part = ((now - start) / flare.seconds()).clamp(0.0, 1.0) as f32;
             draw_flare(ctx, models, flare, part);
@@ -346,29 +378,31 @@ fn flashed(tint: Color, flash: f32) -> Color {
     Color::linear(tint.r + 1.4 * flash, tint.g * less, tint.b * less)
 }
 
-fn draw_target_ring(ctx: &mut Context, models: &Models, world: &World, now: f64) {
-    let Some(target) = world.target_entity() else {
-        return;
-    };
+/// Returns where the ring is and its radius.
+fn draw_target_ring(
+    ctx: &mut Context,
+    models: &Models,
+    world: &World,
+    now: f64,
+) -> Option<(Vec3, f32)> {
+    let target = world.target_entity()?;
     let (radius, color) = match &target.kind {
         Kind::Monster { key, .. } => {
             // Around the whole body, which is longer than it is wide.
-            let body = models.monsters.get(key).map_or(0.5, |f| {
-                let (lo, hi) = f.model.bounds();
-                hi.max(-lo).with_y(0.0).max_element() * f.scale
-            });
             let color = if world.attacking() {
                 0xff3020
             } else {
                 0xffa020
             };
-            (body + 0.2, color)
+            (models.length(key) + 0.2, color)
         }
         Kind::Npc { .. } => (PLAYER_RING, 0xffd84a),
         _ => (PLAYER_RING, 0x40a0ff),
     };
     let (position, _) = world.drawn(target, now);
-    ring(ctx, models, position, radius, Color::hex(color).scaled(1.3));
+    let above = position + Vec3::Y * ABOVE_GRASS;
+    ring(ctx, models, above, radius, Color::hex(color).scaled(1.3));
+    Some((position, radius))
 }
 
 fn draw_loot(
@@ -388,7 +422,8 @@ fn draw_loot(
             Color::WHITE.scaled(1.2).lit_by(light),
         );
         let pulse = 0.62 + 0.08 * (now * 4.0).sin() as f32;
-        ring(ctx, models, at, pulse, Color::hex(0xffd84a).scaled(1.4));
+        let above = at + Vec3::Y * ABOVE_GRASS;
+        ring(ctx, models, above, pulse, Color::hex(0xffd84a).scaled(1.4));
     } else {
         let size = Mat4::from_scale(Vec3::splat(0.8));
         let grey = Color::linear(0.45, 0.5, 0.6);
@@ -465,9 +500,15 @@ fn draw_flare(ctx: &mut Context, models: &Models, flare: &Flare, part: f32) {
         Flare::Burst { center, radius } => {
             let grown = radius * (1.0 - (1.0 - part).powi(2));
             let color = Color::hex(0xffb347).scaled(1.8 * (1.0 - part) + 0.3);
-            // Close to the ground: rings in the air throw odd shadows.
+            // No higher: rings in the air throw odd shadows.
             for size in [1.0, 0.86, 0.7] {
-                wave(ctx, models, center + Vec3::Y * 0.02, grown * size, color);
+                wave(
+                    ctx,
+                    models,
+                    center + Vec3::Y * (ABOVE_GRASS + 0.02),
+                    grown * size,
+                    color,
+                );
             }
         }
         Flare::Bolt { from, to } => {

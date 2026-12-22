@@ -250,6 +250,8 @@ fn run(options: Options) -> anyhow::Result<()> {
         if let Some(account) = account {
             client.use_account(account);
         }
+        // Any time will do, if it is always the same.
+        client.wind_time = script.is_some().then_some(10.0);
         Ok(Game {
             client,
             runner: script.map(Runner::new),

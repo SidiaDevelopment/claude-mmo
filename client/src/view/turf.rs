@@ -1,0 +1,378 @@
+//! Where grass grows on a map and how it looks there: every plant follows from
+//! the map file, so it is the same on every client. Drawing it is up to
+//! [`super::grass`].
+
+use engine::{Color, GrassPlant, Vec2, Vec3};
+use gamedata::{MapDef, Obstacle};
+
+use super::dressing;
+use super::ground::{self, Floor, BLOCK};
+use super::layout::Layout;
+use super::plan::{Object, Role};
+use super::props::Prop;
+use super::Scatter;
+
+/// The grass is made and drawn in squares of this many metres.
+pub const SQUARE: f32 = 8.0;
+/// Plants along one side of a square: 100 for each square metre.
+const PLANTS: u32 = 80;
+/// How far outside the playable area it grows, ever thinner.
+const BEYOND: f32 = 42.0;
+/// Above this one sees less of what lies on the ground. Only next to things
+/// that nobody can walk through it gets higher.
+const WALKABLE: f32 = 0.30;
+/// Metres from something that blocks which no character's middle reaches.
+const UNREACHED: f32 = 0.4;
+/// The wall around a town with its cover stones, from the edge outwards.
+const TOWN_WALL: std::ops::Range<f32> = -0.04..0.84;
+/// Blades stand up to this far from the middle of a plant.
+pub const PLANT_RADIUS: f32 = 0.05;
+
+/// The grass on one square, on one of the two grounds.
+pub struct Sward {
+    /// Index of the ground.
+    pub floor: usize,
+    pub plants: Vec<GrassPlant>,
+}
+
+/// How grass grows at a place.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Growth {
+    /// Part of all possible plants.
+    share: f32,
+    /// Metres.
+    height: f32,
+    tint: Color,
+}
+
+pub struct Turf<'a> {
+    map: &'a MapDef,
+    layout: &'a Layout,
+    near: &'a Floor,
+    /// Middle and radius of what stands around without being an obstacle.
+    things: Vec<(Vec2, f32)>,
+    /// Middle and radius of where many feet have been.
+    trodden: Vec<(Vec2, f32)>,
+}
+
+impl<'a> Turf<'a> {
+    /// `near`: the ground around the playable area; the other one lies around it.
+    pub fn new(
+        map: &'a MapDef,
+        layout: &'a Layout,
+        near: &'a Floor,
+        objects: &'a [Object],
+    ) -> Self {
+        Self {
+            map,
+            layout,
+            near,
+            things: objects.iter().filter_map(footprint).collect(),
+            trodden: trodden(map, layout),
+        }
+    }
+
+    /// The corners of all squares on which something may grow.
+    pub fn squares(&self) -> Vec<Vec2> {
+        // Side by side with the blocks of the near ground.
+        let from = self.near.corner;
+        let first = ((Vec2::from(self.map.min) - BEYOND - from) / SQUARE).floor();
+        let last = ((Vec2::from(self.map.max) + BEYOND - from) / SQUARE).ceil();
+        let along_z = move |x| (first.y as i32..last.y as i32).map(move |z| (x, z));
+        let all = (first.x as i32..last.x as i32).flat_map(along_z);
+        all.map(|(x, z)| from + Vec2::new(x as f32, z as f32) * SQUARE)
+            .collect()
+    }
+
+    pub fn grow(&self, corner: Vec2) -> Vec<Sward> {
+        const STEP: f32 = SQUARE / PLANTS as f32;
+        let middle = corner + SQUARE / 2.0;
+        let mut things = self.things.clone();
+        things.retain(|(at, radius)| at.distance(middle) < SQUARE * 0.71 + radius + 1.0);
+        // Close numbers must not give similar plants.
+        let salt = (corner.x as i32 as u32)
+            .wrapping_mul(0x9e37_79b1)
+            .rotate_left(13)
+            ^ (corner.y as i32 as u32).wrapping_mul(0x85eb_ca77);
+        let mut random = self.layout.random(salt | 1);
+        let shades = Shades::new(self.layout, corner);
+        let mut swards = [0, 1].map(|floor| Sward {
+            floor,
+            plants: Vec::new(),
+        });
+        for i in 0..PLANTS * PLANTS {
+            let place = Vec2::new((i % PLANTS) as f32, (i / PLANTS) as f32);
+            let at = corner + (place + Vec2::new(random.unit(), random.unit())) * STEP;
+            let Some(growth) = self.growth(at, &things, &shades) else {
+                continue;
+            };
+            if random.unit() < growth.share {
+                let floor = usize::from(!self.near.contains(at));
+                swards[floor].plants.push(plant(at, &growth, &mut random));
+            }
+        }
+        let grown = swards.into_iter().filter(|s| !s.plants.is_empty());
+        grown.collect()
+    }
+
+    fn growth(&self, at: Vec2, things: &[(Vec2, f32)], shades: &Shades) -> Option<Growth> {
+        let outside = (Vec2::from(self.map.min) - at)
+            .max(at - Vec2::from(self.map.max))
+            .max_element();
+        if outside > BEYOND || (self.map.safe && TOWN_WALL.contains(&outside)) {
+            return None;
+        }
+        // Between the stones of the square a few blades still find a place;
+        // dirt has none.
+        let (square, path) = self.layout.depths(at);
+        let on_way = smooth(-0.95, 0.35, square).max(smooth(-1.05, 0.12, path));
+        let in_portal = |p: &gamedata::Portal| Vec2::from(p.center).distance(at) < p.radius;
+        if on_way >= 1.0 || self.map.portal.iter().any(in_portal) {
+            return None;
+        }
+        let obstacles = self.map.obstacle.iter();
+        let blocked = obstacles.map(|o| dressing::distance_to(o, at));
+        let blocked = blocked.fold(f32::INFINITY, f32::min);
+        let things = things.iter().map(|(p, radius)| p.distance(at) - radius);
+        let free = things.fold(blocked, f32::min);
+        if free < PLANT_RADIUS {
+            return None;
+        }
+
+        // Nobody cuts it beside a wall, a fence, a stone or a tree.
+        let wild = 1.0 - smooth(0.05, 0.9, free.min(outside.abs()));
+        let tread = |(middle, radius): &(Vec2, f32)| 1.0 - middle.distance(at) / radius;
+        let trodden = self.trodden.iter().map(tread).fold(0.0, f32::max);
+        let trodden = smooth(0.0, 0.6, trodden) * (1.0 - wild);
+        let beside_way = smooth(-2.2, 0.0, square.max(path));
+
+        let noise = |size, salt| self.layout.noise(at, size, salt);
+        let wide = noise(15.0, 41) * 0.5 + noise(5.0, 42) * 0.5;
+        // Tufts of an arm's length, each a little higher in its middle.
+        let fine = smooth(0.15, 0.85, noise(0.9, 43));
+        let base = if self.map.safe { 0.235 } else { 0.31 };
+        let forest = smooth(0.5, 6.0, outside);
+        let mut height =
+            base * (0.42 + 0.7 * wide + 0.45 * fine) + 0.12 * wild + 0.12 * forest * (0.4 + fine);
+        height *= (1.0 - 0.45 * trodden) * (1.0 - 0.5 * beside_way);
+        let reachable = smooth(0.0, UNREACHED, blocked.min(-outside));
+        height = height.min(WALKABLE + (1.0 - reachable) * 0.2);
+
+        let thin = (0.7 + 0.6 * fine).min(1.0) * (1.0 - 0.3 * trodden);
+        // Seen from afar only, and between trees.
+        let far = 1.0 - 0.6 * smooth(1.0, 16.0, outside) - 0.4 * smooth(16.0, BEYOND, outside);
+        let warm = noise(7.0, 44) * 0.55 - 0.2;
+        let light = 0.78 + noise(3.2, 45) * 0.24 + fine * 0.2;
+        Some(Growth {
+            share: thin * far * (1.0 - on_way),
+            height,
+            tint: tinted(shades.at(at), light, warm),
+        })
+    }
+}
+
+/// `warm`: towards straw, or below 0 towards a cold green.
+fn tinted(color: Color, light: f32, warm: f32) -> Color {
+    Color::linear(
+        color.r * light * (1.0 + warm),
+        color.g * light,
+        color.b * light * (1.0 - warm),
+    )
+}
+
+fn plant(at: Vec2, growth: &Growth, random: &mut Scatter) -> GrassPlant {
+    GrassPlant {
+        position: Vec3::new(at.x, 0.0, at.y),
+        rotation: random.angle(),
+        height: growth.height * random.range(0.7, 1.0),
+        width: random.range(0.014, 0.021),
+        tint: tinted(
+            growth.tint,
+            random.range(0.78, 1.22),
+            random.range(-0.1, 0.1),
+        ),
+    }
+}
+
+/// The colours of the ground on one square, which the grass has as well: at its
+/// far end nobody shall see where it stops.
+struct Shades {
+    corner: Vec2,
+    blocks: [[Color; 4]; 4],
+}
+
+impl Shades {
+    fn new(layout: &Layout, corner: Vec2) -> Self {
+        let block = |i: u32| corner + Vec2::new((i % 2) as f32, (i / 2) as f32) * BLOCK;
+        Self {
+            corner,
+            blocks: [0, 1, 2, 3].map(|i| ground::shades(layout, block(i))),
+        }
+    }
+
+    fn at(&self, at: Vec2) -> Color {
+        let place = (at - self.corner) / BLOCK;
+        let block = place.floor().clamp(Vec2::ZERO, Vec2::ONE);
+        let index = block.x as usize + 2 * block.y as usize;
+        let [r, g, b, _] = ground::blend(&self.blocks[index], place - block);
+        Color::linear(r, g, b)
+    }
+}
+
+/// Where grass cannot grow because of a thing that is no obstacle.
+fn footprint(object: &Object) -> Option<(Vec2, f32)> {
+    let part = match (object.role, object.prop) {
+        // One grows through the boards, the other spreads above the ground.
+        (Role::Dressing, Prop::Fence | Prop::Bush) => return None,
+        // It lies on something else.
+        (Role::Dressing, _) if object.transform.w_axis.y > 0.1 => return None,
+        // Stones are half in the ground; a blade in front of them looks right.
+        (Role::Dressing, Prop::Rock | Prop::RockFlat | Prop::RockTall) | (Role::Beyond, _) => 0.7,
+        (Role::Dressing, _) => 0.9,
+        (Role::Forest, _) => return Some((object.at, 0.22 * object.scale)),
+        // Obstacles, what hangs above, what is as thin as grass.
+        (Role::Building | Role::Trunk | Role::Crown | Role::Plant, _) => return None,
+    };
+    let radius = dressing::reach(object.prop).1 * object.scale * part;
+    Some((object.at, radius))
+}
+
+fn trodden(map: &MapDef, layout: &Layout) -> Vec<(Vec2, f32)> {
+    let mut places = vec![(Vec2::from(map.spawn), map.spawn_radius + 4.0)];
+    let doors = layout.houses.iter().map(|h| (h.door() + h.front(), 3.5));
+    places.extend(doors);
+    places.extend(map.npc.iter().map(|n| (Vec2::from(n.position), 3.5)));
+    let portals = map.portal.iter();
+    places.extend(portals.map(|p| (Vec2::from(p.center), p.radius + 3.0)));
+    for obstacle in &map.obstacle {
+        // Everybody gets water at the well.
+        if let Obstacle::Cylinder {
+            center,
+            radius,
+            height,
+        } = obstacle
+        {
+            if *height < 2.0 {
+                places.push(((*center).into(), radius + 3.5));
+            }
+        }
+    }
+    places
+}
+
+/// 0 up to `from`, 1 from `to` on, smooth in between.
+fn smooth(from: f32, to: f32, x: f32) -> f32 {
+    let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+#[cfg(test)]
+mod tests {
+    use engine::glam::Vec3Swizzles;
+
+    use super::super::plan::Plan;
+    use super::super::props::Textures;
+    use super::*;
+    use crate::game::testing;
+
+    /// Calls `check` with the turf of each map.
+    fn on_each_map(check: impl Fn(&Turf, &Plan)) {
+        let data = testing::data();
+        let textures = Textures::load(&testing::assets()).unwrap();
+        for map in data.maps.values() {
+            let plan = Plan::new(map, &textures, |_| (Vec3::ZERO, Vec3::ONE)).unwrap();
+            let layout = Layout::new(map);
+            check(
+                &Turf::new(map, &layout, &plan.floors[0], &plan.objects),
+                &plan,
+            );
+        }
+    }
+
+    /// Squares with something special: paths, houses, portals, walls.
+    fn some_squares(turf: &Turf) -> Vec<Vec2> {
+        let squares = turf.squares().into_iter().enumerate();
+        let special = |at: Vec2| {
+            let to = |p: Vec2| (at + SQUARE / 2.0).distance(p) < SQUARE;
+            turf.map.obstacle.iter().any(|o| match o {
+                Obstacle::Box { center, .. } | Obstacle::Cylinder { center, .. } => {
+                    to((*center).into())
+                }
+            }) || turf.map.portal.iter().any(|p| to(p.center.into()))
+        };
+        let chosen = squares.filter(|(i, at)| i % 13 == 0 || special(*at));
+        chosen.map(|(_, at)| at).collect()
+    }
+
+    #[test]
+    fn it_grows_on_grass_and_in_nothing() {
+        on_each_map(|turf, _| {
+            let mut count = 0;
+            for corner in some_squares(turf) {
+                for plant in turf.grow(corner).iter().flat_map(|s| &s.plants) {
+                    count += 1;
+                    let at = Vec2::new(plant.position.x, plant.position.z);
+                    let (square, path) = turf.layout.depths(at);
+                    assert!(square < 0.35 && path < 0.12, "{at} is on a way");
+                    let obstacles = turf.map.obstacle.iter();
+                    let mut distances = obstacles.map(|o| dressing::distance_to(o, at));
+                    assert!(distances.all(|d| d > 0.0), "{at} is in an obstacle");
+                    let mut things = turf.things.iter();
+                    assert!(things.all(|(p, r)| p.distance(at) > *r), "{at}");
+                    let mut portals = turf.map.portal.iter();
+                    let clear = portals.all(|p| at.distance(p.center.into()) >= p.radius);
+                    assert!(clear, "{at} is in a portal");
+                }
+            }
+            assert!(count > 50_000, "{}: {count}", turf.map.key);
+        });
+    }
+
+    #[test]
+    fn it_stays_low_where_players_walk() {
+        on_each_map(|turf, _| {
+            for corner in some_squares(turf) {
+                for plant in turf.grow(corner).iter().flat_map(|s| &s.plants) {
+                    let at = Vec2::new(plant.position.x, plant.position.z);
+                    let (min, max) = (Vec2::from(turf.map.min), Vec2::from(turf.map.max));
+                    let edge = (at - min).min(max - at).min_element();
+                    let obstacles = turf.map.obstacle.iter();
+                    let blocked = obstacles.map(|o| dressing::distance_to(o, at));
+                    let reached = blocked.fold(edge, f32::min) >= UNREACHED;
+                    let highest = if reached { WALKABLE } else { 0.5 };
+                    assert!(plant.height <= highest + 1e-4, "{plant:?}");
+                    assert!(plant.height > 0.03, "{plant:?}");
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn a_square_belongs_to_one_ground() {
+        on_each_map(|turf, plan| {
+            for corner in some_squares(turf) {
+                for sward in turf.grow(corner) {
+                    let near = |p: &GrassPlant| plan.floors[0].contains(p.position.xz());
+                    assert!(sward.plants.iter().all(|p| near(p) == (sward.floor == 0)));
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn the_same_on_every_client_and_nowhere_else() {
+        on_each_map(|turf, _| {
+            let squares = turf.squares();
+            let middle = squares.len() / 2 + 2;
+            let grow = |i: usize| turf.grow(squares[i]).remove(0).plants;
+            let (first, second) = (grow(middle), grow(middle + 1));
+            assert!(first == grow(middle));
+            let offset = |p: &GrassPlant, i: usize| p.position.xz() - squares[i];
+            let same = first
+                .iter()
+                .zip(&second)
+                .filter(|(a, b)| offset(a, middle).distance(offset(b, middle + 1)) < 1e-3);
+            assert!(same.count() < 10);
+        });
+    }
+}

@@ -59,8 +59,12 @@ RTX 3090, other programs running, short samples, so only roughly:
 - `shown_as(color)` gives the light that the final pass will show as exactly this
   colour; `tone_map` is its opposite. Sky and fog colours go through `shown_as`
   because the game chooses them as they should appear. A bright sky is about 2, a
-  white one 13, which glows. A sky that is calculated as light must not go through
-  it.
-- The film curve is in `tone.wgsl`, which is compiled in front of `common.wgsl`.
+  white one 13, which glows. The calculated sky (`SKY.md`) is light and does not
+  go through it.
+- With a calculated sky, fog is `with_sky_fog(light, world)` instead: `if
+  has_sky()`. Ambient light is `ambient_from(normal)` in both cases.
+- The film curve is in `tone.wgsl`, which is compiled in front of `common.wgsl`;
+  `sky.wgsl` comes after that and needs its bind group as group 3. A pipeline
+  that does not use a group before it needs `SkyPass::nothing` there.
 - The picture of the scene is only averaged in the final pass (`post.wgsl`). A
   pass in between can read `Targets::color_msaa`, or blend into it.

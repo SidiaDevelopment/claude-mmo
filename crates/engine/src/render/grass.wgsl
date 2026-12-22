@@ -178,13 +178,14 @@ fn grass_ambient(root: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
     if grass.form.w * globals.baked.x != 0.0 {
         return cube_light(grass.cube_xy, grass.cube_z.xy, normal);
     }
-    return hemisphere(normal.y);
+    return ambient_from(normal);
 }
 
 struct GrassOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) color: vec3<f32>,
     @location(1) distance: f32,
+    @location(2) world: vec3<f32>,
 }
 
 @vertex
@@ -224,11 +225,15 @@ fn vs_grass(in: GrassInput) -> GrassOutput {
     out.clip_position = globals.view_projection * vec4<f32>(blade.world, 1.0);
     out.color = color * light;
     out.distance = distance;
+    out.world = blade.world;
     return out;
 }
 
 @fragment
 fn fs_grass(in: GrassOutput) -> @location(0) vec4<f32> {
+    if has_sky() {
+        return vec4<f32>(with_sky_fog(in.color, in.world), 1.0);
+    }
     return vec4<f32>(with_fog(in.color, in.distance), 1.0);
 }
 

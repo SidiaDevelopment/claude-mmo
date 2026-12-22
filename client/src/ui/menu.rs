@@ -9,6 +9,7 @@ use crate::fps::FrameLimit;
 use crate::game::Destination;
 use crate::sound::Sounds;
 use crate::view::camera::CameraOptions;
+use crate::view::grass::GrassLevel;
 
 /// What of the menu is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +59,7 @@ pub struct Display {
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Graphics {
     pub effects: Effects,
+    pub grass: GrassLevel,
     /// Used from the next start on.
     pub interface: GraphicsInterface,
 }
@@ -242,6 +244,25 @@ fn display(ui: &mut Ui, options: &mut Display) {
 }
 
 fn graphics(ui: &mut Ui, options: &mut Graphics, in_use: &GraphicsInUse) {
+    ui.label(RichText::new("Grass").color(theme::MUTED));
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().button_padding.x = 9.0;
+        for (name, level) in [
+            ("Off", GrassLevel::Off),
+            ("Low", GrassLevel::Low),
+            ("Medium", GrassLevel::Medium),
+            ("High", GrassLevel::High),
+        ] {
+            let button = Button::new(name).selected(level == options.grass);
+            if ui.add(button).clicked() {
+                options.grass = level;
+            }
+        }
+    });
+    theme::note(
+        ui,
+        "Blades that move in the wind: how many, and how far away they are still drawn.",
+    );
     let effects = &mut options.effects;
     ui.label(RichText::new("Ambient occlusion").color(theme::MUTED));
     ui.horizontal_wrapped(|ui| {

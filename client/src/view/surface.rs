@@ -64,7 +64,7 @@ impl Surfaces {
                 ..Detail::default()
             }
         };
-        let reliefs = [Some(GRASS), Some(DIRT), Some(COBBLE), None];
+        let reliefs = [Some(GRASS), Some(DIRT), Some(COBBLE), None, None];
         let mut details = [const { None }; Textures::FILES.len()];
         std::thread::scope(|scope| {
             let files = Textures::FILES.into_iter().zip(reliefs);
@@ -113,8 +113,10 @@ mod tests {
         let ground = surfaces.of(&textures, &textures.cobble);
         assert!(ground.normal.is_some() && ground.metallic_roughness.is_some());
         assert_eq!(ground.height.unwrap().metres, COBBLE.metres);
-        let wall = surfaces.of(&textures, &textures.stone);
-        assert!(wall.normal.is_some() && wall.height.is_none());
+        for stone in [&textures.stone, &textures.plain_stone] {
+            let wall = surfaces.of(&textures, stone);
+            assert!(wall.normal.is_some() && wall.height.is_none());
+        }
         assert_eq!(
             surfaces.of(&textures, &TextureData::white()),
             Detail::default()

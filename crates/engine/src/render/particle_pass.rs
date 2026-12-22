@@ -7,6 +7,7 @@ use bytemuck::{Pod, Zeroable};
 
 use super::batch::Frustum;
 use super::gpu_timer::{GpuTimer, Pass};
+use super::sky::SkyPass;
 use super::sprites;
 use super::stats::texture_bytes;
 use super::targets::{Targets, DEPTH_FORMAT, SAMPLES, SCENE_FORMAT};
@@ -41,6 +42,7 @@ impl ParticlePass {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         globals: &wgpu::BindGroupLayout,
+        sky: &SkyPass,
     ) -> Self {
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
@@ -81,6 +83,7 @@ impl ParticlePass {
                 concat!(
                     include_str!("tone.wgsl"),
                     include_str!("common.wgsl"),
+                    include_str!("sky.wgsl"),
                     include_str!("particles.wgsl")
                 )
                 .into(),
@@ -88,7 +91,12 @@ impl ParticlePass {
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("particles"),
-            bind_group_layouts: &[Some(globals), Some(&layout)],
+            bind_group_layouts: &[
+                Some(globals),
+                Some(&layout),
+                Some(sky.nothing_layout()),
+                Some(sky.layout()),
+            ],
             immediate_size: 0,
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -236,6 +244,7 @@ impl ParticlePass {
         encoder: &mut wgpu::CommandEncoder,
         targets: &Targets,
         globals: &wgpu::BindGroup,
+        sky: &SkyPass,
         timer: &GpuTimer,
     ) {
         let (Some(instances), Some((_, bind_group)), false) =
@@ -266,6 +275,8 @@ impl ParticlePass {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, globals, &[]);
         pass.set_bind_group(1, bind_group, &[]);
+        pass.set_bind_group(2, sky.nothing(), &[]);
+        pass.set_bind_group(3, sky.bind_group(), &[]);
         pass.set_vertex_buffer(0, instances.slice(..));
         pass.draw(0..6, 0..self.staging.len() as u32);
     }

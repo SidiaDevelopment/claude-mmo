@@ -20,7 +20,7 @@ struct Settings {
 
 const SAMPLES: i32 = 4;
 // A single glaring point must not fill the screen.
-const BRIGHTEST_GLOW: f32 = 64.0;
+const BRIGHTEST_GLOW: f32 = 128.0;
 
 struct Pixel {
     @builtin(position) at: vec4<f32>,

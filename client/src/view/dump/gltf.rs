@@ -1,6 +1,7 @@
 //! Writes a mesh as glTF: a text file, its numbers in a `.bin` beside it, and
 //! pictures as PNG.
 
+use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::Path;
@@ -77,10 +78,11 @@ pub fn write(
     for (i, part) in mesh.textured.iter().enumerate() {
         let indices = &mesh.indices[part.indices.start as usize..part.indices.end as usize];
         // Only the vertices that this part uses, in their old order.
-        let first = indices.iter().copied().min().unwrap_or(0);
-        let last = indices.iter().copied().max().unwrap_or(0);
-        let vertices = &mesh.vertices[first as usize..=last as usize];
-        let indices: Vec<u32> = indices.iter().map(|i| i - first).collect();
+        let used: BTreeSet<u32> = indices.iter().copied().collect();
+        let places: HashMap<u32, u32> = used.iter().copied().zip(0..).collect();
+        let vertices: Vec<Vertex> = used.iter().map(|i| mesh.vertices[*i as usize]).collect();
+        let vertices = vertices.as_slice();
+        let indices: Vec<u32> = indices.iter().map(|i| places[i]).collect();
         primitives.push(json!({
             "attributes": {
                 "POSITION": numbers.floats(vertices, |v| v.position, true),

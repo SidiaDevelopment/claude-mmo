@@ -13,6 +13,7 @@ use gamedata::MapDef;
 use super::atmosphere::{Look, HORIZON};
 use super::baked::{Baked, Loading, Problem};
 use super::cobbles::Cobbles;
+use super::grass::{Field, GrassOptions};
 use super::plan::{Class, Object, Plan, Role, OAK_ROOTS};
 use super::props::{Prop, Props};
 use super::{forest, ground, raycast};
@@ -61,6 +62,9 @@ pub struct Scenery {
     crowns: Vec<Crown>,
     forest: Vec<(Object, Appearance)>,
     patches: Vec<Patch>,
+    /// Drawn instead of the grass if there is to be none.
+    tufts: Vec<Patch>,
+    grass: Field,
 }
 
 /// The sceneries of the maps seen so far. Building one takes a moment, so a
@@ -105,12 +109,31 @@ impl Scenery {
             tracing::warn!(map = map.key, "no baked light: {problem}");
         }
         let baked_light = baked.as_ref().ok();
+        let lit = |object: &Object| {
+            let light = baked_light.map_or(AmbientLight::Scene, |b| light_of(b, object));
+            Color::WHITE.scaled(object.light).lit_by(light)
+        };
+        let place = |name: &str| baked_light.map_or(AmbientLight::Scene, |l| l.place(name));
+        let grounds = plan.built.iter().zip(&plan.floors);
+        let ambient: Vec<AmbientLight> = grounds.map(|(b, _)| place(&b.name)).collect();
+        let grass = Field::new(
+            ctx,
+            &props.grass,
+            map,
+            &plan.floors,
+            &plan.objects,
+            &ambient,
+        )?;
+        let tufts = plan.tufts.into_iter().map(|t| {
+            let look = lit(&t);
+            (t, look)
+        });
+        let tufts = patches(&tufts.collect::<Vec<_>>());
         let mut models: HashMap<Prop, Vec<(Mat4, Appearance)>> = HashMap::new();
         let mut crowns = Vec::new();
         let (mut forest, mut plants) = (Vec::new(), Vec::new());
         for object in plan.objects {
-            let light = baked_light.map_or(AmbientLight::Scene, |b| light_of(b, &object));
-            let look = Color::WHITE.scaled(object.light).lit_by(light);
+            let look = lit(&object);
             match object.role {
                 Role::Crown => crowns.push(Crown {
                     transform: object.transform,
@@ -132,8 +155,7 @@ impl Scenery {
         let mut floors = plan.floors.into_iter();
         for mut thing in plan.built {
             props.surfaces.apply(&props.textures, &mut thing.mesh);
-            let light = baked_light.map_or(AmbientLight::Scene, |l| l.place(&thing.name));
-            let look = Color::WHITE.lit_by(light);
+            let look = Color::WHITE.lit_by(place(&thing.name));
             let floor = floors.next();
             if floor.is_some() {
                 let vertices = thing.mesh.vertices.iter_mut();
@@ -161,6 +183,8 @@ impl Scenery {
             crowns,
             forest,
             patches: patches(&plants),
+            tufts,
+            grass,
         })
     }
 
@@ -181,9 +205,10 @@ impl Scenery {
     }
 
     /// `subject` is what the camera looks at and must stay visible.
-    pub fn draw(&self, ctx: &mut Context, subject: Vec3) {
+    pub fn draw(&self, ctx: &mut Context, subject: Vec3, grass: GrassOptions) {
         // Every frame: this way the login screen gets its own back as well.
-        self.look.apply(ctx);
+        self.look.apply(ctx, grass.wind_time);
+        ctx.set_grass_pushers([]);
         ctx.set_lightmap(self.baked.as_ref().ok().map(|b| &b.lightmap));
         let raised = ctx.effects().surface_detail == SurfaceDetail::Displacement;
         match &self.cobbles {
@@ -219,7 +244,10 @@ impl Scenery {
             crowns.map(|c| (c.transform, c.look)),
         );
         self.draw_forest(ctx, &sight, distance);
-        self.draw_plants(ctx, eye);
+        self.draw_plants(ctx, eye, &self.patches);
+        if !self.grass.draw(ctx, grass.level) {
+            self.draw_plants(ctx, eye, &self.tufts);
+        }
     }
 
     fn draw_forest(&self, ctx: &mut Context, sight: &Ray, distance: f32) {
@@ -243,11 +271,11 @@ impl Scenery {
         }
     }
 
-    fn draw_plants(&self, ctx: &mut Context, eye: Vec3) {
+    fn draw_plants(&self, ctx: &mut Context, eye: Vec3, patches: &[Patch]) {
         let (from, to) = PLANTS_FADE;
         // Half the diagonal of a patch.
         let near = |p: &&Patch| p.middle.distance(eye) < to + PATCH * 0.71;
-        let near: Vec<&Patch> = self.patches.iter().filter(near).collect();
+        let near: Vec<&Patch> = patches.iter().filter(near).collect();
         for kind in [
             Prop::GrassTuft,
             Prop::GrassTall,
@@ -316,6 +344,7 @@ mod tests {
         let plan = Plan::new(map, &textures, |_| (Vec3::ZERO, Vec3::ONE)).unwrap();
         let mut plants = plan.objects;
         plants.retain(|o| o.role == Role::Plant);
+        plants.extend(plan.tufts);
         let look = Appearance::from(Color::WHITE);
         let plants: Vec<_> = plants.into_iter().map(|o| (o, look)).collect();
         let patches = patches(&plants);

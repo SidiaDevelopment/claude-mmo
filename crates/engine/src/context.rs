@@ -17,7 +17,7 @@ use crate::{
     load_animated_gltf, load_gltf, AnimatedModel, AnimatedModelData, Appearance, Atmosphere, Bloom,
     Camera, Color, CpuTimes, DisplayInfo, Effects, Emitter, Grass, GrassLight, GrassPatch,
     GrassPlant, GrassStyle, GrassView, Input, Light, Lightmap, LightmapData, Mesh, MeshData,
-    ModelError, ParticleStyle, PostTimes, Projected, Ray, RenderStats, SoundError, Wind,
+    ModelError, ParticleStyle, PostTimes, Projected, Ray, RenderStats, Sky, SoundError, Wind,
 };
 
 /// Default for [`Context::set_shadow_radius`].
@@ -67,6 +67,7 @@ impl Context {
                 camera: Camera::default(),
                 light: Light::default(),
                 sky: Color::hex(0x87b5d9),
+                calculated_sky: None,
                 atmosphere: Atmosphere::default(),
                 effects: Effects::default(),
                 lightmap: None,
@@ -490,6 +491,23 @@ impl Context {
     /// [`Atmosphere::fog_color`].
     pub fn set_sky_color(&mut self, color: Color) {
         self.scene.sky = color;
+    }
+
+    /// A calculated sky for the current scene. Ambient light (where none is
+    /// baked), reflections and the colour of the fog come from it, instead of
+    /// from [`set_sky_color`](Self::set_sky_color) and the colours of the
+    /// [`Atmosphere`]. `None`, as at the start, is the plain sky. Stays in
+    /// effect until changed. `crates/engine/SKY.md` describes how to use it.
+    ///
+    /// Setting the same one again costs nothing. A sun that moves slowly is
+    /// followed a few frames behind; any other change is calculated at once,
+    /// which takes some milliseconds.
+    pub fn set_sky(&mut self, sky: Option<Sky>) {
+        self.scene.calculated_sky = sky;
+    }
+
+    pub fn sky(&self) -> Option<Sky> {
+        self.scene.calculated_sky
     }
 
     /// Where a world position appears in the window.

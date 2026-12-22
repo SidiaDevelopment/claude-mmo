@@ -275,7 +275,7 @@ impl Runner {
                 Ok(Progress::Done)
             }
             Step::Effect(effect) => {
-                effect.apply(&mut client.graphics.effects);
+                effect.apply(&mut client.graphics);
                 Ok(Progress::Done)
             }
             Step::Wait(time) => done_if(elapsed >= time.as_secs_f64()),

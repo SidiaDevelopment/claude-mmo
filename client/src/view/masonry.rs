@@ -2,13 +2,17 @@
 //! around a town and the ruins in the wild. There is no model for them because
 //! they take the size of the obstacle.
 
-use engine::{Color, MeshData, Vec2, Vec3, Vertex};
+use std::sync::Arc;
+
+use engine::{Color, Material, MeshData, TextureData, TexturedPart, Vec2, Vec3, Vertex};
 use gamedata::MapDef;
 
 use super::Scatter;
 
-/// One repetition of the texture in metres.
+/// One repetition of the texture with many stones in metres, and of the one
+/// that is the surface of a single stone.
 const REPEAT: f32 = 2.0;
+const PLAIN_REPEAT: f32 = 1.2;
 const WARM: u32 = 0xf2ebdf;
 
 #[derive(Clone, Copy)]
@@ -20,16 +24,83 @@ enum Side {
     Top,
 }
 
-/// Adds a box without its bottom.
-fn push_box(mesh: &mut MeshData, lo: Vec3, hi: Vec3, light: f32) {
-    for side in [Side::PosZ, Side::NegZ, Side::PosX, Side::NegX, Side::Top] {
-        push_side(mesh, side, lo, hi, lo.y, light);
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Surface {
+    /// Rows of stones.
+    Masonry,
+    /// One stone, or where the rows are seen from above.
+    Plain,
+}
+
+/// Rectangles of stone.
+#[derive(Default)]
+pub struct Stones {
+    /// Four vertices and six indices for each rectangle.
+    mesh: MeshData,
+    /// Of each rectangle.
+    surfaces: Vec<Surface>,
+}
+
+impl Stones {
+    /// The mesh with one part for each texture. The vertices keep their order:
+    /// their places in the light map depend on it.
+    pub fn textured(self, masonry: &Arc<TextureData>, plain: &Arc<TextureData>) -> MeshData {
+        let mut mesh = self.mesh;
+        let sides = mesh.indices.as_chunks::<6>().0.iter().zip(&self.surfaces);
+        let mut indices = Vec::with_capacity(mesh.indices.len());
+        for (surface, texture) in [(Surface::Masonry, masonry), (Surface::Plain, plain)] {
+            let start = indices.len() as u32;
+            let sides = sides.clone().filter(|(_, s)| **s == surface);
+            indices.extend(sides.flat_map(|(side, _)| side));
+            let end = indices.len() as u32;
+            if start < end {
+                mesh.textured.push(TexturedPart {
+                    indices: start..end,
+                    material: Material::new(texture.clone()),
+                });
+            }
+        }
+        mesh.indices = indices;
+        mesh
+    }
+
+    /// Adds a box without its bottom.
+    fn push_box(&mut self, surface: Surface, lo: Vec3, hi: Vec3, light: f32) {
+        for side in [Side::PosZ, Side::NegZ, Side::PosX, Side::NegX, Side::Top] {
+            self.push_side(surface, side, lo, hi, lo.y, light);
+        }
+    }
+
+    /// Adds one side of a box, from the height `from` on.
+    fn push_side(
+        &mut self,
+        surface: Surface,
+        side: Side,
+        lo: Vec3,
+        hi: Vec3,
+        from: f32,
+        light: f32,
+    ) {
+        let repeat = match surface {
+            Surface::Masonry => REPEAT,
+            Surface::Plain => PLAIN_REPEAT,
+        };
+        push_side(&mut self.mesh, side, lo, hi, from, light, repeat);
+        self.surfaces.push(surface);
     }
 }
 
 /// Adds one side of a box, from the height `from` on. Walls get darker towards
 /// the ground.
-fn push_side(mesh: &mut MeshData, side: Side, lo: Vec3, hi: Vec3, from: f32, light: f32) {
+fn push_side(
+    mesh: &mut MeshData,
+    side: Side,
+    lo: Vec3,
+    hi: Vec3,
+    from: f32,
+    light: f32,
+    repeat: f32,
+) {
     // From the lower left corner, counter-clockwise from outside.
     let (normal, corners) = match side {
         Side::PosZ => (
@@ -94,7 +165,7 @@ fn push_side(mesh: &mut MeshData, side: Side, lo: Vec3, hi: Vec3, from: f32, lig
             position: [x, y, z],
             normal: normal.to_array(),
             color: Color::hex(WARM).scaled(light * shade).to_array(),
-            uv: (uv / REPEAT).to_array(),
+            uv: (uv / repeat).to_array(),
             ..Default::default()
         });
     }
@@ -102,7 +173,7 @@ fn push_side(mesh: &mut MeshData, side: Side, lo: Vec3, hi: Vec3, from: f32, lig
 }
 
 /// A low wall with pillars just outside the playable rectangle.
-pub fn border(map: &MapDef, random: &mut Scatter) -> MeshData {
+pub fn border(map: &MapDef, random: &mut Scatter) -> Stones {
     const THICKNESS: f32 = 0.7;
     const HEIGHT: f32 = 1.0;
     /// Where the cover stones begin.
@@ -112,7 +183,7 @@ pub fn border(map: &MapDef, random: &mut Scatter) -> MeshData {
     /// How far cover stones and pillars stand out, away from the players.
     const LEDGE: f32 = 0.1;
     let (min, max) = (Vec2::from(map.min), Vec2::from(map.max));
-    let mut mesh = MeshData::default();
+    let mut stones = Stones::default();
     for (from, to, out) in [
         (min, Vec2::new(max.x, min.y), Vec2::NEG_Y),
         (Vec2::new(min.x, max.y), max, Vec2::Y),
@@ -124,8 +195,14 @@ pub fn border(map: &MapDef, random: &mut Scatter) -> MeshData {
         let mut piece = |start: f32, end: f32, thick: f32, low: f32, high: f32, light: f32| {
             let (a, b) = (from + along * start, from + along * end + out * thick);
             let (lo, hi) = (a.min(b), a.max(b));
-            push_box(
-                &mut mesh,
+            // What stands on the ground is built, what lies on it is one stone.
+            let surface = if low > 0.0 {
+                Surface::Plain
+            } else {
+                Surface::Masonry
+            };
+            stones.push_box(
+                surface,
                 Vec3::new(lo.x, low, lo.y),
                 Vec3::new(hi.x, high, hi.y),
                 light,
@@ -189,13 +266,13 @@ pub fn border(map: &MapDef, random: &mut Scatter) -> MeshData {
             );
         }
     }
-    mesh
+    stones
 }
 
 /// What is left of a building: broken walls around a floor of rubble, never
 /// larger than `size`, with every side of the obstacle where it blocks. It
 /// stands on the origin.
-pub fn ruin(size: Vec3, random: &mut Scatter) -> MeshData {
+pub fn ruin(size: Vec3, random: &mut Scatter) -> Stones {
     const WALL: f32 = 0.75;
     let cells = |length: f32| (length / 0.5).round().max(1.0) as u32;
     let (nx, nz) = (cells(size.x), cells(size.z));
@@ -231,7 +308,7 @@ pub fn ruin(size: Vec3, random: &mut Scatter) -> MeshData {
             0.0
         }
     };
-    let mut mesh = MeshData::default();
+    let mut stones = Stones::default();
     for ix in 0..nx {
         for iz in 0..nz {
             let (height, light) = columns[(ix * nz + iz) as usize];
@@ -246,17 +323,20 @@ pub fn ruin(size: Vec3, random: &mut Scatter) -> MeshData {
                 (Side::NegX, -1, 0),
                 (Side::Top, 0, 0),
             ] {
-                let from = match side {
-                    Side::Top => 0.0,
-                    _ => height_at(i64::from(ix) + dx, i64::from(iz) + dz),
+                let (surface, from) = match side {
+                    Side::Top => (Surface::Plain, 0.0),
+                    _ => {
+                        let next = height_at(i64::from(ix) + dx, i64::from(iz) + dz);
+                        (Surface::Masonry, next)
+                    }
                 };
                 if from < height - 1e-3 {
-                    push_side(&mut mesh, side, lo, hi, from, light);
+                    stones.push_side(surface, side, lo, hi, from, light);
                 }
             }
         }
     }
-    mesh
+    stones
 }
 
 #[cfg(test)]
@@ -267,7 +347,7 @@ mod tests {
     #[test]
     fn ruins_fill_their_obstacle_and_not_more() {
         for size in [Vec3::new(4.0, 3.0, 6.0), Vec3::new(8.0, 2.0, 2.0)] {
-            let (lo, hi) = ruin(size, &mut Scatter(7)).bounds().unwrap();
+            let (lo, hi) = ruin(size, &mut Scatter(7)).mesh.bounds().unwrap();
             assert!((lo + Vec3::new(size.x, 0.0, size.z) * 0.5).length() < 1e-4);
             assert!((hi.x - size.x * 0.5).abs() < 1e-4);
             assert!((hi.z - size.z * 0.5).abs() < 1e-4);
@@ -279,7 +359,7 @@ mod tests {
     fn the_border_starts_where_the_playable_area_ends() {
         let data = crate::game::testing::data();
         let map = &data.maps["town"];
-        for v in &border(map, &mut Scatter(7)).vertices {
+        for v in &border(map, &mut Scatter(7)).mesh.vertices {
             let [x, _, z] = v.position;
             let inside = x > map.min[0] + 1e-3
                 && x < map.max[0] - 1e-3
@@ -292,8 +372,8 @@ mod tests {
     #[test]
     fn light_maps_of_walls_do_not_overlap() {
         let data = crate::game::testing::data();
-        let mut wall = border(&data.maps["town"], &mut Scatter(7));
-        let mut ruin = ruin(Vec3::new(4.0, 3.0, 6.0), &mut Scatter(7));
+        let mut wall = border(&data.maps["town"], &mut Scatter(7)).mesh;
+        let mut ruin = ruin(Vec3::new(4.0, 3.0, 6.0), &mut Scatter(7)).mesh;
         for mesh in [&mut wall, &mut ruin] {
             unwrap(mesh);
             assert_no_overlap(mesh);
@@ -301,9 +381,36 @@ mod tests {
     }
 
     #[test]
+    fn plain_stones_change_the_picture_and_nothing_else() {
+        let data = crate::game::testing::data();
+        let [rows, plain] = [TextureData::white(), TextureData::white()];
+        for stones in [
+            border(&data.maps["town"], &mut Scatter(7)),
+            ruin(Vec3::new(4.0, 3.0, 6.0), &mut Scatter(7)),
+        ] {
+            let before = stones.mesh.clone();
+            let mesh = stones.textured(&rows, &plain);
+            assert!(mesh.vertices == before.vertices);
+            let sorted = |mesh: &MeshData| {
+                let mut sides = mesh.indices.as_chunks::<6>().0.to_vec();
+                sides.sort_unstable();
+                sides
+            };
+            assert_eq!(sorted(&mesh), sorted(&before));
+            let [walls, tops] = &mesh.textured[..] else {
+                panic!("{} parts", mesh.textured.len());
+            };
+            assert_eq!(walls.indices.end, tops.indices.start);
+            assert_eq!(tops.indices.end as usize, mesh.indices.len());
+        }
+    }
+
+    #[test]
     fn faces_look_outwards() {
-        let mut mesh = MeshData::default();
-        push_box(&mut mesh, Vec3::splat(-1.0), Vec3::splat(1.0), 1.0);
+        let mut stones = Stones::default();
+        let (lo, hi) = (Vec3::splat(-1.0), Vec3::splat(1.0));
+        stones.push_box(Surface::Masonry, lo, hi, 1.0);
+        let mesh = stones.mesh;
         for t in mesh.indices.as_chunks::<3>().0 {
             let [a, b, c] = t.map(|i| Vec3::from(mesh.vertices[i as usize].position));
             let normal = Vec3::from(mesh.vertices[t[0] as usize].normal);

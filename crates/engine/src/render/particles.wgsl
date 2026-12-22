@@ -1,5 +1,5 @@
 // Particles: squares that face the camera, blended over the finished scene.
-// Compiled after `tone.wgsl` and `common.wgsl`.
+// Compiled after `tone.wgsl`, `common.wgsl` and `sky.wgsl`.
 
 struct ParticleSettings {
     // Of the camera, in metres.
@@ -35,6 +35,8 @@ struct ParticleOutput {
     // Metres along the line of sight's axis, and from the camera.
     @location(3) @interpolate(flat) distances: vec2<f32>,
     @location(4) @interpolate(flat) kind: vec3<f32>,
+    // The middle, in the world.
+    @location(5) @interpolate(flat) middle: vec3<f32>,
 }
 
 @vertex
@@ -72,6 +74,7 @@ fn vs_particle(@builtin(vertex_index) index: u32, in: ParticleInput) -> Particle
     out.color = vec4<f32>(in.color.rgb, in.color.a * faint);
     out.distances = vec2<f32>(depth, length(from_camera));
     out.kind = in.kind.yzw;
+    out.middle = in.place.xyz;
     return out;
 }
 
@@ -84,7 +87,7 @@ fn particle_light(across: vec2<f32>) -> vec3<f32> {
     );
     // Light gets through, so that the dark side is not dark.
     let sun = saturate(dot(normal, -globals.light_direction.xyz) * 0.5 + 0.5);
-    return hemisphere(normal.y) + globals.light_color.rgb * sun * 0.8;
+    return ambient_from(normal) + globals.light_color.rgb * sun * 0.8;
 }
 
 @fragment
@@ -108,7 +111,14 @@ fn fs_particle(in: ParticleOutput) -> @location(0) vec4<f32> {
     }
     if in.kind.y > 0.5 {
         // The fog hides its light, but has no light of its own to add here.
-        return vec4<f32>(color * alpha * (1.0 - fog_part(in.distances.y)), 0.0);
+        var hidden = fog_part(in.distances.y);
+        if has_sky() {
+            hidden = sky_fog_share(in.middle, in.distances.y);
+        }
+        return vec4<f32>(color * alpha * (1.0 - hidden), 0.0);
+    }
+    if has_sky() {
+        return vec4<f32>(with_sky_fog(color, in.middle) * alpha, alpha);
     }
     return vec4<f32>(with_fog(color, in.distances.y) * alpha, alpha);
 }

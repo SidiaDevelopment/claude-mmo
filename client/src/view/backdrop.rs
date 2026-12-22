@@ -7,6 +7,7 @@ use engine::egui::{self, Align2, Color32, FontId};
 use engine::{Camera, Context, ModelError, Vec3};
 use gamedata::GameData;
 
+use super::grass::GrassOptions;
 use super::scenery::{Sceneries, Scenery};
 
 /// Radians per second.
@@ -31,12 +32,12 @@ impl Backdrop {
         })
     }
 
-    pub fn show(&self, ctx: &mut Context) {
+    pub fn show(&self, ctx: &mut Context, grass: GrassOptions) {
         let angle = (0.6 + ctx.elapsed() * TURN).rem_euclid(std::f64::consts::TAU) as f32;
         let offset = Vec3::new(angle.sin() * 26.0, 9.0, angle.cos() * 26.0);
         ctx.set_camera(Camera::look_at(self.center + offset, self.center));
         if let Some(scenery) = &self.scenery {
-            scenery.draw(ctx, self.center);
+            scenery.draw(ctx, self.center, grass);
         }
         let size = ctx.viewport();
         let egui = ctx.egui();
