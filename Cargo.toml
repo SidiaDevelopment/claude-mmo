@@ -17,6 +17,7 @@ members = [
     "tools/bots",
     "tools/migrate",
     "tools/devcert",
+    "tools/assetgen",
 ]
 
 [workspace.package]
