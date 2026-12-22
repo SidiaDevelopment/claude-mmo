@@ -112,9 +112,7 @@ impl Client {
             quitting: false,
             enter_as: None,
             fps: FpsCounter::default(),
-            display: Display {
-                show_fps: chosen.show_fps,
-            },
+            display: chosen.display,
             camera_options: chosen.camera,
             preferences,
             assets,
@@ -264,10 +262,12 @@ impl Client {
             muted: self.sounds.muted,
             music: self.sounds.music,
             effects: self.sounds.effects,
-            show_fps: self.display.show_fps,
+            display: self.display,
             camera: self.camera_options,
         };
         self.preferences.update(chosen, now);
+        ctx.set_vsync(self.display.vsync);
+        ctx.set_frame_interval(self.display.frame_limit.interval());
         if self.quitting {
             ctx.exit();
         }

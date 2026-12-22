@@ -119,6 +119,10 @@ impl Renderer {
         self.surface.set_enabled(presenting);
     }
 
+    pub fn set_vsync(&mut self, vsync: bool) {
+        self.surface.set_vsync(vsync);
+    }
+
     pub fn max_texture_side(&self) -> usize {
         self.gpu.device.limits().max_texture_dimension_2d as usize
     }

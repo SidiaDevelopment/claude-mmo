@@ -33,7 +33,7 @@ pub struct Status {
     /// Round trip to the server.
     pub ping: Option<Duration>,
     /// Pictures per second, if they are to be shown.
-    pub fps: Option<u32>,
+    pub fps: Option<f64>,
 }
 
 pub fn show(
@@ -241,10 +241,11 @@ fn menu(ctx: &egui::Context, world: &World, status: &Status, actions: &mut Vec<A
                 .show(ui, |ui| {
                     ui.label(RichText::new(&world.map.name).strong());
                     if let Some(ping) = status.ping {
-                        theme::note(ui, &format!("{} ms", ping.as_millis()));
+                        theme::note(ui, &format!("ping {} ms", ping.as_millis()));
                     }
                     if let Some(fps) = status.fps {
-                        theme::note(ui, &format!("{fps} fps"));
+                        let text = format!("{fps:.0} fps {:.1} ms", 1000.0 / fps);
+                        theme::note(ui, &text);
                     }
                 });
             let help = egui::Button::new("Help (H)").selected(status.dock == Some(Dock::Help));

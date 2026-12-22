@@ -16,8 +16,6 @@ use crate::{Context, EngineError, ScreenshotError};
 /// Frame interval while the window cannot be drawn to (hidden, minimized, covered) and
 /// vsync therefore does not limit the loop.
 const HIDDEN_FRAME: Duration = Duration::from_millis(16);
-/// Upper limit of 500 frames per second, for when vsync is off or ignored.
-const MIN_FRAME: Duration = Duration::from_millis(2);
 /// How long to wait for unfinished screenshots at exit.
 const EXIT_SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -91,7 +89,12 @@ pub struct AppConfig {
     /// At most this many fixed updates per frame; the rest of a long stall is
     /// skipped.
     pub max_fixed_steps: u32,
+    /// Can be changed later with [`Context::set_vsync`].
     pub vsync: bool,
+    /// `false` never opens the audio device, so that nothing can be heard. For
+    /// automated runs. The environment variable `MMO_SILENT=1` does the same
+    /// from outside.
+    pub sound: bool,
 }
 
 impl Default for AppConfig {
@@ -106,6 +109,7 @@ impl Default for AppConfig {
             fixed_hz: 20.0,
             max_fixed_steps: 5,
             vsync: true,
+            sound: true,
         }
     }
 }
@@ -182,7 +186,7 @@ where
         renderer.set_presenting(config.visible);
         let max_texture_side = renderer.max_texture_side();
         let timestep = FixedTimestep::new(config.fixed_hz, config.max_fixed_steps);
-        let mut ctx = Context::new(window.clone(), renderer, timestep);
+        let mut ctx = Context::new(window.clone(), renderer, timestep, config.sound);
         let egui_winit = egui_winit::State::new(
             ctx.egui.clone(),
             egui::ViewportId::ROOT,
@@ -283,6 +287,14 @@ where
     }
 }
 
+/// When to start the frame after the one that was due at `due` and has started
+/// at `now`. Counted from when it was due, because the system always wakes the
+/// loop a little late: counted from the start, those delays would add up to a
+/// clearly lower frame rate than asked for. What is missed is not caught up.
+fn next_frame(due: Instant, now: Instant, interval: Duration) -> Instant {
+    (due.min(now) + interval).max(now)
+}
+
 impl<A: App> Running<A> {
     fn frame(&mut self) -> Result<(), EngineError> {
         let now = Instant::now();
@@ -338,13 +350,18 @@ impl<A: App> Running<A> {
         if !std::mem::replace(&mut self.shown, true) {
             window.set_visible(true);
         }
-        let interval = if presented { MIN_FRAME } else { HIDDEN_FRAME };
-        self.next_frame = now + interval;
+        let limit = self.ctx.frame_interval;
+        let interval = if presented {
+            limit
+        } else {
+            limit.max(HIDDEN_FRAME)
+        };
+        self.next_frame = next_frame(self.next_frame, now, interval);
         // While the user drags or resizes the window, Windows runs its own
         // event loop that delivers redraws but never reaches `about_to_wait`.
         // Requesting a redraw keeps the game running there. Not when frames
         // are faster than the limit: that would bypass it.
-        if presented && now.elapsed() >= MIN_FRAME {
+        if presented && now.elapsed() >= limit {
             window.request_redraw();
         }
         Ok(())
@@ -368,5 +385,31 @@ impl<A: App> Running<A> {
             std::thread::sleep(Duration::from_millis(2));
             self.report_screenshots();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waking_up_late_does_not_lower_the_frame_rate() {
+        let start = Instant::now();
+        let interval = Duration::from_millis(2);
+        let mut due = start;
+        for _ in 0..500 {
+            due = next_frame(due, due + Duration::from_micros(400), interval);
+        }
+        assert_eq!(due - start, Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_long_frame_is_not_caught_up_and_an_early_one_counts_from_its_start() {
+        let due = Instant::now() + Duration::from_secs(1);
+        let interval = Duration::from_millis(2);
+        let late = due + Duration::from_millis(50);
+        assert_eq!(next_frame(due, late, interval), late);
+        let early = due - Duration::from_millis(1);
+        assert_eq!(next_frame(due, early, interval), early + interval);
     }
 }

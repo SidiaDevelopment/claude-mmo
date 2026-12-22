@@ -20,11 +20,12 @@ cargo run -p client --bin mmo-client
 | `--size WxH` | `1280x720` |
 | `--position X,Y`, `--title TEXT` | chosen by Windows, `MMO` |
 | `--showcase` | play offline, without any backend |
-| `--script FILE` | play a script instead of a person, in a hidden window and without sound |
+| `--script FILE` | play a script instead of a person, in a hidden window; the audio device is not opened |
 | `--show` | show the window of a script, to watch it |
 | `--var NAME=VALUE` | set a script variable; can be repeated |
 
-`RUST_LOG=warn,mmo_client=debug` prints more about what happens.
+`RUST_LOG=warn,mmo_client=debug` prints more about what happens. With the
+environment variable `MMO_SILENT=1` the client never opens the audio device.
 
 ### Saved login
 
@@ -58,10 +59,12 @@ another file.
 ```json
 {
   "camera": { "field_of_view": 60.0, "look_at_height": 1.5 },
-  "display": { "show_fps": true },
+  "display": { "frame_limit": 500, "show_fps": true, "vsync": true },
   "sound": { "effects": 0.7, "music": 0.7, "muted": false }
 }
 ```
+
+`frame_limit` is 30, 60, 120, 144, 240, 500 or `"unlimited"`.
 
 It is written half a second after the last change, and when the client closes.
 A missing file means the defaults. Values that cannot be used get their
@@ -102,7 +105,10 @@ Everything but moving also has a button. Walk into a portal to change the map.
   do nothing while it is open; an attack that is under way continues.
 - **Options** fills the window. So far it has the volumes of music (the sound
   of the place) and of sound effects, mute (also M), and whether the frame rate
-  (averaged over half a second) is shown at the top right. Under Camera: how
+  (averaged over half a second, with the time per frame) is shown at the top
+  right, next to the ping. Vertical sync and a frame rate limit count at once;
+  with vertical sync the monitor limits the frame rate as well. "Unlimited"
+  stops at 1000. Under Camera: how
   high above the feet the point is that the camera looks at and turns around
   (0 to 4 m, 1.5 at first), and the vertical field of view (40 to 100 degrees,
   60 at first); the world behind the page shows the change. All of it is
@@ -144,7 +150,7 @@ window and saves 41 pictures to `client/screenshots/showcase/`.
 | `client.rs` | screens; connects network, game, view and UI; `Client::perform` carries out every action |
 | `net.rs` | login and connection steps, polled; the real network or the showcase |
 | `account.rs` | the saved login of `--account` |
-| `fps.rs` | the frame rate |
+| `fps.rs` | the frame rate and its limit |
 | `preferences.rs` | `settings.json`: the stored options |
 | `controls.rs` | keyboard and mouse, real or injected by a script |
 | `text.rs` | all error texts |

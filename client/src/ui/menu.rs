@@ -4,6 +4,7 @@
 use engine::egui::{self, vec2, Button, Color32, RichText, Slider, Ui, UiBuilder};
 
 use super::{theme, Action};
+use crate::fps::FrameLimit;
 use crate::game::Destination;
 use crate::sound::Sounds;
 use crate::view::camera::CameraOptions;
@@ -42,8 +43,21 @@ pub struct Settings<'a> {
     pub camera: &'a mut CameraOptions,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Display {
     pub show_fps: bool,
+    pub vsync: bool,
+    pub frame_limit: FrameLimit,
+}
+
+impl Default for Display {
+    fn default() -> Self {
+        Self {
+            show_fps: true,
+            vsync: true,
+            frame_limit: FrameLimit::default(),
+        }
+    }
 }
 
 impl Section {
@@ -61,10 +75,7 @@ impl Section {
         match self {
             Self::Sound => sound(ui, settings.sounds),
             Self::Camera => camera(ui, settings.camera),
-            Self::Display => {
-                let fps = &mut settings.display.show_fps;
-                ui.checkbox(fps, "Show the frame rate (fps)");
-            }
+            Self::Display => display(ui, settings.display),
         }
     }
 }
@@ -144,6 +155,25 @@ fn sound(ui: &mut Ui, sounds: &mut Sounds) {
         volume(ui, "Music", &mut sounds.music);
         volume(ui, "Sound effects", &mut sounds.effects);
     });
+}
+
+fn display(ui: &mut Ui, options: &mut Display) {
+    ui.checkbox(&mut options.show_fps, "Show the frame rate (fps)");
+    ui.checkbox(&mut options.vsync, "Vertical sync");
+    ui.label(RichText::new("Frame rate limit").color(theme::MUTED));
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().button_padding.x = 9.0;
+        for limit in FrameLimit::ALL {
+            let button = Button::new(limit.to_string()).selected(limit == options.frame_limit);
+            if ui.add(button).clicked() {
+                options.frame_limit = limit;
+            }
+        }
+    });
+    theme::note(
+        ui,
+        "With vertical sync the monitor limits the frame rate as well.",
+    );
 }
 
 fn camera(ui: &mut Ui, options: &mut CameraOptions) {

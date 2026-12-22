@@ -42,11 +42,7 @@ impl WindowSurface {
         }) {
             config.format = *format;
         }
-        config.present_mode = if vsync {
-            wgpu::PresentMode::AutoVsync
-        } else {
-            wgpu::PresentMode::AutoNoVsync
-        };
+        config.present_mode = present_mode(vsync);
 
         let bind_group_layout =
             gpu.device
@@ -82,6 +78,15 @@ impl WindowSurface {
 
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
+    }
+
+    /// Takes effect with the next frame.
+    pub fn set_vsync(&mut self, vsync: bool) {
+        let mode = present_mode(vsync);
+        if mode != self.config.present_mode {
+            self.config.present_mode = mode;
+            self.needs_configure = true;
+        }
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -164,6 +169,14 @@ impl WindowSurface {
         self.window.pre_present_notify();
         gpu.queue.present(texture);
         Ok(true)
+    }
+}
+
+fn present_mode(vsync: bool) -> wgpu::PresentMode {
+    if vsync {
+        wgpu::PresentMode::AutoVsync
+    } else {
+        wgpu::PresentMode::AutoNoVsync
     }
 }
 

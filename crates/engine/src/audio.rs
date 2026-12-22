@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -6,9 +7,21 @@ use glam::Vec3;
 use kira::backend::Backend;
 use kira::sound::static_sound::{StaticSoundData, StaticSoundHandle};
 use kira::sound::PlaybackState;
-use kira::{AudioManager, AudioManagerSettings, Decibels, DefaultBackend, Panning, Tween};
+use kira::{AudioManager, AudioManagerSettings, Decibels, Panning, Tween};
 
 use crate::SoundError;
+
+/// The computer's audio device. The engine's own tests do not even know it, so
+/// that no test can ever be heard.
+#[cfg(test)]
+use kira::backend::mock::MockBackend as Device;
+#[cfg(not(test))]
+use kira::DefaultBackend as Device;
+
+/// If this environment variable is set, to anything but `0`, nothing the
+/// engine runs opens the audio device. For automated runs on a computer that
+/// somebody is using.
+const SILENT_VARIABLE: &str = "MMO_SILENT";
 
 /// Positional sounds have their full volume up to this distance.
 const FULL_VOLUME_DISTANCE: f32 = 4.0;
@@ -54,9 +67,11 @@ impl Sound {
 ///
 /// Volumes are factors: 0 is silent, 1 as recorded, values above 1 amplify.
 ///
-/// If the computer has no usable audio device, everything here does nothing.
-/// The game does not have to check for that.
-pub struct Audio<B: Backend = DefaultBackend> {
+/// Without an audio device everything here does nothing: if the computer has
+/// none, if [`AppConfig::sound`](crate::AppConfig::sound) is off, or if the
+/// environment variable `MMO_SILENT` is set. The game does not have to check
+/// for that.
+pub struct Audio<B: Backend = Device> {
     /// `None` without an audio device.
     manager: Option<AudioManager<B>>,
     listener: Listener,
@@ -84,12 +99,31 @@ struct Music {
     handle: StaticSoundHandle,
 }
 
+fn silenced(variable: Option<&OsStr>) -> bool {
+    variable.is_some_and(|value| !value.is_empty() && value != "0")
+}
+
+impl Audio {
+    /// The only way to the real device.
+    pub(crate) fn open(sound: bool) -> Self {
+        let variable = std::env::var_os(SILENT_VARIABLE);
+        if !sound || silenced(variable.as_deref()) {
+            tracing::debug!("sound is off; the audio device stays closed");
+            return Self::with(None);
+        }
+        #[cfg(test)]
+        return Self::with(None);
+        #[cfg(not(test))]
+        Self::on_device()
+    }
+}
+
 impl<B: Backend> Audio<B>
 where
     B::Settings: Default,
     B::Error: std::fmt::Display,
 {
-    pub(crate) fn open() -> Self {
+    fn on_device() -> Self {
         let manager = match AudioManager::new(AudioManagerSettings::default()) {
             Ok(manager) => Some(manager),
             Err(error) => {
@@ -97,6 +131,12 @@ where
                 None
             }
         };
+        Self::with(manager)
+    }
+}
+
+impl<B: Backend> Audio<B> {
+    fn with(manager: Option<AudioManager<B>>) -> Self {
         Self {
             manager,
             listener: Listener {
@@ -109,9 +149,7 @@ where
             muted: false,
         }
     }
-}
 
-impl<B: Backend> Audio<B> {
     /// There is an audio device. Only of interest for a settings screen.
     pub fn is_available(&self) -> bool {
         self.manager.is_some()
@@ -323,7 +361,7 @@ mod tests {
 
     #[test]
     fn without_a_device_everything_is_a_silent_no_op() {
-        let mut audio = Audio::<NoDevice>::open();
+        let mut audio = Audio::<NoDevice>::on_device();
         assert!(!audio.is_available());
         use_everything(&mut audio);
         assert_eq!(audio.master_volume(), 0.7, "settings are still remembered");
@@ -331,18 +369,21 @@ mod tests {
         assert!(audio.positional.is_empty());
     }
 
-    fn mock() -> Audio<MockBackend> {
-        Audio {
-            manager: AudioManager::new(AudioManagerSettings::default()).ok(),
-            listener: Listener {
-                position: Vec3::ZERO,
-                right: Vec3::NEG_X,
-            },
-            positional: Vec::new(),
-            music: None,
-            master_volume: 1.0,
-            muted: false,
+    #[test]
+    fn tests_and_silent_runs_have_no_device() {
+        for sound in [true, false] {
+            let mut audio = Audio::open(sound);
+            assert!(!audio.is_available());
+            use_everything(&mut audio);
         }
+        for (value, expected) in [("", false), ("0", false), ("1", true), ("no", true)] {
+            assert_eq!(silenced(Some(OsStr::new(value))), expected, "{value:?}");
+        }
+        assert!(!silenced(None));
+    }
+
+    fn mock() -> Audio<MockBackend> {
+        Audio::with(AudioManager::new(AudioManagerSettings::default()).ok())
     }
 
     #[test]
@@ -403,38 +444,26 @@ mod tests {
         assert!(audio.listener.panning(Vec3::X * -0.4).0 < 0.1);
     }
 
-    /// Plays every generated file, muted, on the real device of this machine
-    /// and checks that playback moves on. Without a device there is nothing to
-    /// check but that loading works.
+    /// On the pretend device, which nobody hears.
     #[test]
-    fn the_generated_sounds_play_on_this_machine() {
+    fn the_generated_sounds_can_be_played() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/sounds");
-        let mut sounds = Vec::new();
+        let mut audio = mock();
+        let mut playing = Vec::new();
         for entry in std::fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();
-            sounds.push((Sound::load(&path).unwrap_or_else(|e| panic!("{e}")), path));
+            let sound = Sound::load(&path).unwrap_or_else(|e| panic!("{e}"));
+            playing.push((audio.start(sound.0).unwrap(), path));
         }
-        assert_eq!(sounds.len(), 11);
-
-        let mut audio = Audio::<DefaultBackend>::open();
-        audio.set_muted(true);
-        println!("audio device: {}", audio.is_available());
-        if !audio.is_available() {
-            return;
+        assert_eq!(playing.len(), 11);
+        let device = audio.manager.as_mut().unwrap().backend_mut();
+        device.set_sample_rate(44_100);
+        for _ in 0..4 {
+            device.on_start_processing();
+            device.process();
         }
-        let playing: Vec<_> = sounds
-            .iter()
-            .map(|(sound, path)| (audio.start(sound.0.clone()).unwrap(), path))
-            .collect();
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
         for (handle, path) in &playing {
-            while handle.position() == 0.0 && handle.state() == PlaybackState::Playing {
-                assert!(
-                    std::time::Instant::now() < deadline,
-                    "{path:?} stands still"
-                );
-                std::thread::sleep(Duration::from_millis(5));
-            }
+            assert!(handle.position() > 0.0, "{path:?} stands still");
         }
     }
 

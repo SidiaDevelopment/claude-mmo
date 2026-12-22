@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
+use crate::fps::FrameLimit;
+use crate::ui::menu::Display;
 use crate::view::camera::CameraOptions;
 
 /// Saved this long after the last change, not in every frame of a drag.
@@ -21,7 +23,7 @@ pub struct Preferences {
     /// Volumes, 0..=1.
     pub music: f32,
     pub effects: f32,
-    pub show_fps: bool,
+    pub display: Display,
     pub camera: CameraOptions,
 }
 
@@ -31,12 +33,15 @@ impl Default for Preferences {
             muted: false,
             music: 0.7,
             effects: 0.7,
-            show_fps: true,
+            display: Display::default(),
             camera: CameraOptions::default(),
         }
     }
 }
 
+/// As a frame rate limit in the file, instead of a number.
+const UNLIMITED: &str = "unlimited";
+const FRAME_LIMIT: RangeInclusive<f32> = 30.0..=500.0;
 const VOLUME: RangeInclusive<f32> = 0.0..=1.0;
 
 /// To the steps of the sliders. Otherwise merely opening the options page,
@@ -77,11 +82,16 @@ impl Preferences {
                 1.0,
             ),
         };
+        let display = Display {
+            show_fps: reader.flag("display", "show_fps", default.display.show_fps),
+            vsync: reader.flag("display", "vsync", default.display.vsync),
+            frame_limit: reader.frame_limit(),
+        };
         Self {
             muted: reader.flag("sound", "muted", default.muted),
             music,
             effects,
-            show_fps: reader.flag("display", "show_fps", default.show_fps),
+            display,
             camera,
         }
     }
@@ -93,7 +103,16 @@ impl Preferences {
             ("sound", "muted", self.muted.into()),
             ("sound", "music", number(self.music)),
             ("sound", "effects", number(self.effects)),
-            ("display", "show_fps", self.show_fps.into()),
+            ("display", "show_fps", self.display.show_fps.into()),
+            ("display", "vsync", self.display.vsync.into()),
+            (
+                "display",
+                "frame_limit",
+                match self.display.frame_limit {
+                    FrameLimit::Fps(fps) => fps.into(),
+                    FrameLimit::Unlimited => UNLIMITED.into(),
+                },
+            ),
             ("camera", "look_at_height", number(self.camera.height)),
             ("camera", "field_of_view", number(self.camera.fov)),
         ] {
@@ -138,6 +157,15 @@ impl Reader<'_> {
         self.problems
             .push(format!("{section}.{key} is not true or false"));
         default
+    }
+
+    fn frame_limit(&mut self) -> FrameLimit {
+        let (section, key) = ("display", "frame_limit");
+        let unlimited = Value::from(UNLIMITED);
+        if self.find(section, key).is_some_and(|v| *v == unlimited) {
+            return FrameLimit::Unlimited;
+        }
+        FrameLimit::nearest(self.number(section, key, FRAME_LIMIT, 500.0))
     }
 
     fn number(
@@ -309,7 +337,11 @@ mod tests {
             muted: true,
             music: 0.35,
             effects: 0.0,
-            show_fps: false,
+            display: Display {
+                show_fps: false,
+                vsync: false,
+                frame_limit: FrameLimit::Fps(144),
+            },
             camera: CameraOptions {
                 height: 2.3,
                 fov: 85.0,
@@ -374,6 +406,27 @@ mod tests {
         };
         assert_eq!(read, expected);
         assert_eq!(problems.len(), 4, "{problems:?}");
+    }
+
+    #[test]
+    fn a_frame_limit_is_a_number_on_offer_or_unlimited() {
+        for (stored, expected, problems) in [
+            ("60", FrameLimit::Fps(60), 0),
+            ("100", FrameLimit::Fps(120), 0),
+            ("\"unlimited\"", FrameLimit::Unlimited, 0),
+            ("0", FrameLimit::Fps(30), 1),
+            ("9999", FrameLimit::Fps(500), 1),
+            ("\"fast\"", FrameLimit::Fps(500), 1),
+        ] {
+            let text = format!("{{\"display\": {{\"frame_limit\": {stored}}}}}");
+            let mut document = serde_json::from_str(&text).unwrap();
+            let mut found = Vec::new();
+            let read = Preferences::read(&document, &mut found);
+            assert_eq!(read.display.frame_limit, expected, "{stored}");
+            assert_eq!(found.len(), problems, "{stored}: {found:?}");
+            read.write(&mut document);
+            assert_eq!(Preferences::read(&document, &mut Vec::new()), read);
+        }
     }
 
     #[test]

@@ -40,7 +40,6 @@ struct Demo {
 impl Demo {
     fn new(ctx: &mut Context, options: Options) -> Result<Self, Box<dyn Error + Send + Sync>> {
         ctx.set_shadows(options.shadows);
-        ctx.audio().set_muted(options.unattended());
         let scene: Box<dyn Scene> = if options.stress {
             Box::new(stress::Stress::new(ctx, &options)?)
         } else if let Some(model) = &options.sheet {
@@ -109,6 +108,7 @@ fn main() -> ExitCode {
         position: options.position,
         take_focus: options.focus,
         vsync: options.vsync && !options.stress,
+        sound: !options.unattended(),
         ..Default::default()
     };
     let demo = match run(config, |ctx| Demo::new(ctx, options)) {

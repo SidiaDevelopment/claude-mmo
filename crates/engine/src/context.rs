@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use glam::{Mat4, Vec2, Vec3};
 use winit::dpi::PhysicalSize;
@@ -17,6 +18,11 @@ use crate::{
 
 /// Default for [`Context::set_shadow_radius`].
 const SHADOW_RADIUS: f32 = 40.0;
+
+/// Default for [`Context::set_frame_interval`]: 500 frames per second.
+const FRAME_INTERVAL: Duration = Duration::from_millis(2);
+/// More than 1000 frames per second only heat the room.
+const SHORTEST_FRAME_INTERVAL: Duration = Duration::from_millis(1);
 
 /// The scene's one directional light plus ambient light.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -52,6 +58,7 @@ pub struct Context {
     pub(crate) timestep: FixedTimestep,
     pub(crate) frame_dt: f32,
     pub(crate) elapsed: f64,
+    pub(crate) frame_interval: Duration,
     pub(crate) screenshots: Vec<PathBuf>,
     pub(crate) exit: bool,
     audio: Audio,
@@ -60,7 +67,12 @@ pub struct Context {
 }
 
 impl Context {
-    pub(crate) fn new(window: Arc<Window>, renderer: Renderer, timestep: FixedTimestep) -> Self {
+    pub(crate) fn new(
+        window: Arc<Window>,
+        renderer: Renderer,
+        timestep: FixedTimestep,
+        sound: bool,
+    ) -> Self {
         let egui = egui::Context::default();
         // Otherwise Ctrl and +/- silently resize the whole game UI.
         egui.options_mut(|options| options.zoom_with_keyboard = false);
@@ -82,9 +94,10 @@ impl Context {
             timestep,
             frame_dt: 0.0,
             elapsed: 0.0,
+            frame_interval: FRAME_INTERVAL,
             screenshots: Vec::new(),
             exit: false,
-            audio: Audio::open(),
+            audio: Audio::open(sound),
             ui_focus: UiFocus::default(),
             cursor_captured: false,
         }
@@ -111,6 +124,19 @@ impl Context {
     /// Seconds since start, as of the beginning of this frame.
     pub fn elapsed(&self) -> f64 {
         self.elapsed
+    }
+
+    /// Waits for the monitor before showing a frame, which limits the frame
+    /// rate to its refresh rate and avoids torn pictures. Starts as
+    /// [`AppConfig::vsync`](crate::AppConfig::vsync).
+    pub fn set_vsync(&mut self, vsync: bool) {
+        self.renderer.set_vsync(vsync);
+    }
+
+    /// Shortest time from one frame to the next, with and without vsync; 2 ms
+    /// at the start. Less than 1 ms counts as 1 ms.
+    pub fn set_frame_interval(&mut self, interval: Duration) {
+        self.frame_interval = interval.max(SHORTEST_FRAME_INTERVAL);
     }
 
     // --- Input ------------------------------------------------------------

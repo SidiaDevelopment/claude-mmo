@@ -229,12 +229,13 @@ fn run(options: Options) -> anyhow::Result<()> {
         size: options.size,
         take_focus: script.is_none(),
         visible,
+        // Not even muted: a script must never be heard, also with --show.
+        sound: script.is_none(),
         fixed_hz: f64::from(protocol::TICK_HZ),
         ..Default::default()
     };
     let mut game = engine::run(config, |ctx| {
         let mut client = Client::new(ctx, data, assets, network, preferences)?;
-        client.sounds.silent = script.is_some();
         if let Some(account) = account {
             client.use_account(account);
         }
