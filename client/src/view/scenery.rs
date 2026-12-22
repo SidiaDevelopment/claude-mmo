@@ -274,7 +274,9 @@ impl Scenery {
         // Scripts stand still in time.
         let passed = grass.wind_time.map_or(ctx.frame_dt(), |_| 0.0);
         let moment = shared.clock.show(scene.time, scene.day_minutes, passed);
-        let moment = moment.filter(|_| scene.calculated_sky(ctx));
+        let moment = moment
+            .filter(|_| scene.calculated_sky(ctx))
+            .map(|m| m.with_night_brightness(scene.night_brightness));
         self.look
             .apply(ctx, self.ground_color, &grass, moment.as_ref());
         scene.apply(ctx);

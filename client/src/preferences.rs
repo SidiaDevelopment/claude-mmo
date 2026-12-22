@@ -222,6 +222,7 @@ impl Preferences {
                 particles: reader.flag("graphics", "particles", scene.particles),
                 time: reader.time(scene.time),
                 day_minutes: reader.day_minutes(scene.day_minutes),
+                night_brightness: reader.night_brightness(scene.night_brightness),
                 light_shadows: reader.light_shadows(scene.light_shadows),
             },
             interface: reader.interface(),
@@ -278,6 +279,11 @@ impl Preferences {
             ("graphics", "particles", scene.particles.into()),
             ("graphics", "time_of_day", time_key(scene.time).into()),
             ("graphics", "day_minutes", scene.day_minutes.into()),
+            (
+                "graphics",
+                "night_brightness",
+                scene.night_brightness.into(),
+            ),
             ("graphics", "light_shadows", scene.light_shadows.into()),
             ("graphics", "tone_mapping", lighting.tone_mapping.into()),
             ("graphics", "fog", lighting.fog.into()),
@@ -401,9 +407,16 @@ impl Reader<'_> {
     }
 
     fn day_minutes(&mut self, default: u32) -> u32 {
-        let range = *SceneOptions::DAY.start() as f32..=*SceneOptions::DAY.end() as f32;
-        let minutes = self.number("graphics", "day_minutes", range, default as f32);
-        minutes.round() as u32
+        self.whole("day_minutes", SceneOptions::DAY, default)
+    }
+
+    fn night_brightness(&mut self, default: u32) -> u32 {
+        self.whole("night_brightness", SceneOptions::NIGHT_BRIGHTNESS, default)
+    }
+
+    fn whole(&mut self, key: &str, range: RangeInclusive<u32>, default: u32) -> u32 {
+        let range = *range.start() as f32..=*range.end() as f32;
+        self.number("graphics", key, range, default as f32).round() as u32
     }
 
     /// The largest number on offer that is not larger.
@@ -629,6 +642,7 @@ mod tests {
                     particles: false,
                     time: TimeOfDay::Cycle,
                     day_minutes: 45,
+                    night_brightness: 80,
                     light_shadows: 4,
                 },
                 interface: GraphicsInterface::Vulkan,
