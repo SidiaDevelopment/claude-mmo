@@ -337,6 +337,7 @@ impl GrassPass {
         device: &wgpu::Device,
         globals: &wgpu::BindGroupLayout,
         arriving: &wgpu::BindGroupLayout,
+        sky: &wgpu::BindGroupLayout,
     ) -> Self {
         let entry = |binding, dynamic, size| wgpu::BindGroupLayoutEntry {
             binding,
@@ -358,7 +359,12 @@ impl GrassPass {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("grass"),
             source: wgpu::ShaderSource::Wgsl(
-                concat!(include_str!("common.wgsl"), include_str!("grass.wgsl")).into(),
+                concat!(
+                    include_str!("common.wgsl"),
+                    include_str!("sky.wgsl"),
+                    include_str!("grass.wgsl")
+                )
+                .into(),
             ),
         });
         let only_shape = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -368,7 +374,7 @@ impl GrassPass {
         });
         let with_light = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("grass"),
-            bind_group_layouts: &[Some(globals), Some(&layout), Some(arriving)],
+            bind_group_layouts: &[Some(globals), Some(&layout), Some(arriving), Some(sky)],
             immediate_size: 0,
         });
         let color_targets = [Some(SCENE_FORMAT.into())];

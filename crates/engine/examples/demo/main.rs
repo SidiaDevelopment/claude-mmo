@@ -9,6 +9,7 @@
 mod baked;
 mod grass;
 mod options;
+mod outdoors;
 mod sheet;
 mod showcase;
 mod stress;
@@ -19,7 +20,9 @@ use std::error::Error;
 use std::path::Path;
 use std::process::ExitCode;
 
-use engine::{run, App, AppConfig, Context, GpuTimes, GpuTiming, KeyCode, ScreenshotError};
+use engine::{
+    run, App, AppConfig, Context, GpuTimes, GpuTiming, KeyCode, Light, Quat, ScreenshotError,
+};
 
 use options::{Options, USAGE};
 
@@ -54,6 +57,8 @@ impl Demo {
             Box::new(baked::Baked::new(ctx, &options)?)
         } else if options.grass {
             Box::new(grass::Field::new(ctx, &options)?)
+        } else if options.outdoors {
+            Box::new(outdoors::Outdoors::new(ctx, &options)?)
         } else if options.surface {
             Box::new(surface::Surface::new(ctx, &options)?)
         } else if let Some(model) = &options.model {
@@ -90,6 +95,18 @@ impl App for Demo {
             self.gpu_times.push(times);
         }
         self.scene.frame(ctx);
+        if let Some(sky) = self.options.sky {
+            let mut direction = self.options.sunbeam();
+            if self.options.moving_sun {
+                direction = Quat::from_rotation_x(self.frames as f32 * 2e-4) * direction;
+            }
+            ctx.set_sky(Some(sky));
+            ctx.set_light(Light {
+                direction,
+                color: sky.sunlight(direction),
+                ..Light::default()
+            });
+        }
         if ctx.input().key_pressed(KeyCode::Escape) && !ctx.ui_wants_keyboard() {
             ctx.exit();
         }

@@ -325,13 +325,16 @@ fn shade(in: VertexOutput, base: vec3<f32>) -> vec3<f32> {
     } else if in.light_kind == LIT_BY_CUBE && globals.baked.x != 0.0 {
         ambient = in.ambient * openness(in, 1.0);
     } else {
-        ambient = hemisphere(normal.y) * openness(in, 1.0);
+        ambient = ambient_from(normal) * openness(in, 1.0);
     }
     let light = ambient + globals.light_color.rgb * diffuse;
     return finish(in, in.color * base * mix(light, vec3<f32>(1.0), in.glow));
 }
 
 fn finish(in: VertexOutput, color: vec3<f32>) -> vec3<f32> {
+    if has_sky() {
+        return tone_map(with_sky_fog(color, in.world));
+    }
     // After the tone mapping, so that the colours of sky and fog appear as they
     // were chosen.
     return with_fog(tone_map(color), distance(in.world, globals.camera_position.xyz));
@@ -376,7 +379,7 @@ fn shade_detailed(in: VertexOutput, base: vec3<f32>, detail: Detail) -> vec3<f32
     } else if in.light_kind == LIT_BY_CUBE && globals.baked.x != 0.0 {
         ambient = cube_light(in.cube_xy, in.cube_z, normal) * openness(in, 1.0);
     } else {
-        ambient = hemisphere(normal.y) * openness(in, 1.0);
+        ambient = ambient_from(normal) * openness(in, 1.0);
     }
 
     let albedo = in.color * base;
@@ -398,7 +401,7 @@ fn shade_detailed(in: VertexOutput, base: vec3<f32>, detail: Detail) -> vec3<f32
     let mirror = reflecting + (1.0 - reflecting) * grazing;
     let highlight = globals.light_color.rgb * mirror * min(lobe * hidden, 50.0) * sun;
 
-    // There is no picture of the surroundings to reflect. Sky and ground with a
+    // Without a calculated sky there is no picture of the surroundings. Sky and ground with a
     // horizon that gets sharper on smooth surfaces take its place, as bright as
     // the ambient light here says. Without it metal would be black.
     let mirrored = reflect(-to_eye, normal);
@@ -409,7 +412,10 @@ fn shade_detailed(in: VertexOutput, base: vec3<f32>, detail: Detail) -> vec3<f32
         + vec4<f32>(1.0, 0.0425, 1.04, -0.04);
     let edge = min(r.x * r.x, exp2(-9.28 * n_v)) * r.x + r.y;
     let total = reflecting * (-1.04 * edge + r.z) + (1.04 * edge + r.w);
-    let surroundings = hemisphere(horizon) * here * total;
+    var surroundings = hemisphere(horizon) * here * total;
+    if has_sky() {
+        surroundings = sky_reflection(mirrored, detail.roughness, normal, ambient) * total;
+    }
 
     // Really matte things lose their highlights: a film of light over grass and
     // earth would only make their colours pale, and roughness 1 has to look like

@@ -6,6 +6,7 @@ use super::gpu_timer::{GpuTimer, Pass};
 use super::grass::GrassPass;
 use super::occlusion::Occlusion;
 use super::shadow::{ShadowMap, ShadowView};
+use super::sky::SkyPass;
 use super::stats::{distinct, PassStats, RenderStats};
 use super::targets::{Targets, DEPTH_FORMAT, SAMPLES, SCENE_FORMAT};
 use super::texture::{Surface, Textures};
@@ -87,6 +88,7 @@ pub(super) struct MeshPass {
     shadows: Pipelines,
     depth: Pipelines,
     sky: wgpu::RenderPipeline,
+    calculated_sky: SkyPass,
     globals: wgpu::Buffer,
     globals_layout: wgpu::BindGroupLayout,
     globals_bind_group: wgpu::BindGroup,
@@ -231,17 +233,24 @@ impl MeshPass {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("mesh"),
             source: wgpu::ShaderSource::Wgsl(
-                concat!(include_str!("common.wgsl"), include_str!("mesh.wgsl")).into(),
+                concat!(
+                    include_str!("common.wgsl"),
+                    include_str!("sky.wgsl"),
+                    include_str!("mesh.wgsl")
+                )
+                .into(),
             ),
         });
+        let calculated_sky = SkyPass::new(device, &globals_layout);
+        let sky_layout = calculated_sky.layout();
         Self {
-            grass: GrassPass::new(device, &globals_layout, &arriving_layout),
+            grass: GrassPass::new(device, &globals_layout, &arriving_layout, sky_layout),
             lit: Pipelines::new(
                 device,
                 &shader,
                 &globals_layout,
                 textures,
-                Some(&arriving_layout),
+                Some([&arriving_layout, sky_layout]),
                 Purpose::Lit,
             ),
             shadows: Pipelines::new(
@@ -261,6 +270,7 @@ impl MeshPass {
                 Purpose::Depth,
             ),
             sky: sky_pipeline(device, &shader, &globals_layout),
+            calculated_sky,
             globals_bind_group: globals_bind_group(device, &globals_layout, &globals, &palette),
             globals,
             globals_layout,
@@ -285,15 +295,16 @@ impl MeshPass {
             + self.palette.size()
             + self.occlusion.buffer_bytes()
             + self.grass.buffer_bytes()
+            + self.calculated_sky.buffer_bytes()
     }
 
-    /// The shadow map and those of the ambient occlusion.
+    /// The shadow map, those of the ambient occlusion and of the sky.
     pub fn texture_count(&self) -> usize {
-        1 + self.occlusion.textures().0
+        1 + self.occlusion.textures().0 + self.calculated_sky.textures().0
     }
 
     pub fn texture_bytes(&self) -> u64 {
-        self.shadow_map.bytes + self.occlusion.textures().1
+        self.shadow_map.bytes + self.occlusion.textures().1 + self.calculated_sky.textures().1
     }
 
     /// Returns what it knows of the statistics. `detailed`: also what takes
@@ -430,6 +441,15 @@ impl MeshPass {
             );
         }
 
+        self.calculated_sky.prepare(
+            queue,
+            encoder,
+            scene.calculated_sky.as_ref(),
+            light,
+            effects.sky_light,
+            scene.grass.clock,
+        );
+
         if shadow.is_some() {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadows"),
@@ -482,11 +502,14 @@ impl MeshPass {
         });
         pass.set_bind_group(0, &self.globals_bind_group, &[]);
         pass.set_bind_group(2, &self.arriving_bind_group, &[]);
+        pass.set_bind_group(3, self.calculated_sky.bind_group(), &[]);
         self.draw(&mut pass, &self.lit, &calls, false);
         // After what may hide it, before the sky that it hides.
         self.grass.draw(&mut pass, &grass.seen);
-        pass.set_pipeline(&self.sky);
-        pass.draw(0..3, 0..1);
+        if !self.calculated_sky.draw(&mut pass) {
+            pass.set_pipeline(&self.sky);
+            pass.draw(0..3, 0..1);
+        }
         drop(pass);
 
         RenderStats {
@@ -557,15 +580,16 @@ impl Pipelines {
         shader: &wgpu::ShaderModule,
         globals: &wgpu::BindGroupLayout,
         textures: &Textures,
-        arriving: Option<&wgpu::BindGroupLayout>,
+        arriving: Option<[&wgpu::BindGroupLayout; 2]>,
         purpose: Purpose,
     ) -> Self {
         let layout = |surface| {
             let material = textures.layout(surface);
-            let groups = [Some(globals), Some(material), arriving];
+            let [light, sky] = [arriving.map(|a| a[0]), arriving.map(|a| a[1])];
+            let groups = [Some(globals), Some(material), light, sky];
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("mesh"),
-                bind_group_layouts: &groups[..2 + usize::from(arriving.is_some())],
+                bind_group_layouts: &groups[..if arriving.is_some() { 4 } else { 2 }],
                 immediate_size: 0,
             })
         };
@@ -853,6 +877,7 @@ mod tests {
             camera: Camera::look_at(Vec3::new(0.0, 3.0, 10.0), Vec3::ZERO),
             light: Light::default(),
             sky: Color::WHITE,
+            calculated_sky: None,
             atmosphere: Atmosphere::default(),
             effects: Effects::NONE,
             lightmap: None,
@@ -904,6 +929,8 @@ mod tests {
         let stats = record(&scene, false);
         assert_eq!((stats.scene, stats.shadows), (seen, PassStats::default()));
         assert_eq!(stats.meshes_drawn, 0, "not asked for");
+        scene.calculated_sky = Some(Default::default());
+        assert_eq!(record(&scene, false).scene, seen, "with a sky");
     }
 
     #[test]

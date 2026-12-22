@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use engine::{AmbientOcclusion, Effects, SurfaceDetail};
+use engine::{AmbientOcclusion, Effects, Sky, SurfaceDetail, Vec3};
 
 pub const USAGE: &str = "options:
   --screenshot <path>  save a PNG after --frames frames, then exit
@@ -41,15 +41,22 @@ pub const USAGE: &str = "options:
                        (default 35,55)
   --wind <strength>    with --grass: 0 to 1 (default 0.35); --time sets its
                        time
-  --look-at <m>        with --grass: height of the point the camera looks at
+  --look-at <m>        with --grass or --outdoors: height of the point the camera looks at
                        (default 1)
   --grass-shadows, --grass-occlusion   with --grass: more passes with grass
-  --sun <deg>,<deg>    with --surface or --grass: how high the sun is and from where it
+  --sun <deg>,<deg>    with --surface, --grass, --outdoors or --sky: how high the sun is and from where it
                        shines, as --angle (default 40,80)
   --relief <m>,<level> with --surface: height of the ground and which part of
                        it stays in place (default 0.04,0.6)
   --spacing <m>        with --surface: between its vertices (default 0.05)
   --fade <m>,<m>       with --surface: where it gets flat (default 7,10)
+  --outdoors           instead of the scene: metal and rough things, sheds and
+                       hills, for the sky
+  --sky                a calculated sky, in every scene, with the light of its
+                       sun; for repeatable pictures also --clouds
+  --clouds <c>,<s>     with --sky: cover from 0 to 1, and stop them at this time
+  --haze <n>           with --sky: 0 is clear air, 1 a fine day, 5 milky
+  --moving-sun         with --sky: the sun moves a little in every frame
   --stress             instead of the scene: 5000 static and 300 animated
                        instances; prints frame times and exits
   --scale <n>          with --stress: that many times the instances";
@@ -77,6 +84,9 @@ pub struct Options {
     pub baked: bool,
     pub surface: bool,
     pub sun: (f32, f32),
+    pub outdoors: bool,
+    pub sky: Option<Sky>,
+    pub moving_sun: bool,
     pub grass: bool,
     pub plants: f32,
     pub blades: u32,
@@ -119,6 +129,9 @@ impl Options {
             baked: false,
             surface: false,
             sun: (40.0, 80.0),
+            outdoors: false,
+            sky: None,
+            moving_sun: false,
             grass: false,
             plants: 90.0,
             blades: 3,
@@ -171,6 +184,18 @@ impl Options {
                 "--look-at" => options.look_at = number(&arg, &value()?)?,
                 "--grass-shadows" => options.grass_shadows = true,
                 "--grass-occlusion" => options.grass_occlusion = true,
+                "--outdoors" => options.outdoors = true,
+                "--sky" => _ = options.sky.get_or_insert_default(),
+                "--clouds" => {
+                    let (cover, time) = pair(&arg, &value()?, ',')?;
+                    let clouds = &mut options.sky.get_or_insert_default().clouds;
+                    clouds.cover = cover;
+                    clouds.time = Some(f64::from(time));
+                }
+                "--haze" => {
+                    options.sky.get_or_insert_default().haze = number(&arg, &value()?)?;
+                }
+                "--moving-sun" => options.moving_sun = true,
                 "--surface" => options.surface = true,
                 "--sun" => options.sun = pair(&arg, &value()?, ',')?,
                 "--relief" => options.relief = pair(&arg, &value()?, ',')?,
@@ -181,6 +206,13 @@ impl Options {
             }
         }
         Ok(options)
+    }
+
+    /// The direction that the light of the sun travels in.
+    pub fn sunbeam(&self) -> Vec3 {
+        let (up, level) = self.sun.0.to_radians().sin_cos();
+        let (sin, cos) = self.sun.1.to_radians().sin_cos();
+        -Vec3::new(sin * level, up, cos * level)
     }
 
     /// Nobody is watching: no window and no sound.
