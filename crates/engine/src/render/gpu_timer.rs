@@ -21,6 +21,8 @@ pub(super) enum Pass {
     LocalShadows,
     Depth,
     AmbientOcclusion,
+    /// Of the sky, before the scene.
+    Clouds,
     Scene,
     Particles,
     Bloom,
@@ -65,6 +67,8 @@ pub(super) struct GpuTimer {
     latest: Option<(GpuTimes, PostTimes)>,
     /// The part of `GpuTimes::shadows` that is for local lights.
     local_shadows: Duration,
+    /// The part of `GpuTimes::scene` that is for clouds.
+    clouds: Duration,
 }
 
 impl GpuTimer {
@@ -105,6 +109,7 @@ impl GpuTimer {
             recorded: RefCell::default(),
             latest: None,
             local_shadows: Duration::ZERO,
+            clouds: Duration::ZERO,
         }
     }
 
@@ -126,12 +131,14 @@ impl GpuTimer {
         for slot in &queries.slots {
             if slot.state.load(Ordering::Acquire) == READY {
                 let times = slot.read(queries.period);
-                let local = slot.read_local(queries.period);
+                let local = slot.read_one(Pass::LocalShadows, queries.period);
+                let clouds = slot.read_one(Pass::Clouds, queries.period);
                 slot.buffer.unmap();
                 slot.state.store(FREE, Ordering::Release);
                 if self.on && times.is_some() {
                     self.latest = times;
                     self.local_shadows = local;
+                    self.clouds = clouds;
                 }
             }
         }
@@ -228,6 +235,11 @@ impl GpuTimer {
     pub fn local_shadows(&self) -> Duration {
         self.latest.map_or(Duration::ZERO, |_| self.local_shadows)
     }
+
+    /// Zero while nothing is measured.
+    pub fn clouds(&self) -> Duration {
+        self.latest.map_or(Duration::ZERO, |_| self.clouds)
+    }
 }
 
 impl Slot {
@@ -241,8 +253,8 @@ impl Slot {
         ))
     }
 
-    fn read_local(&self, period: f32) -> Duration {
-        let Some(place) = self.passes.iter().position(|p| *p == Pass::LocalShadows) else {
+    fn read_one(&self, pass: Pass, period: f32) -> Duration {
+        let Some(place) = self.passes.iter().position(|p| *p == pass) else {
             return Duration::ZERO;
         };
         let Ok(bytes) = self.buffer.get_mapped_range(..) else {
@@ -277,7 +289,7 @@ fn times(stamp: impl Fn(usize) -> u64, period: f32, passes: &[Pass]) -> (GpuTime
             Pass::Shadows | Pass::LocalShadows => &mut times.shadows,
             Pass::Depth => &mut times.depth,
             Pass::AmbientOcclusion => &mut times.ambient_occlusion,
-            Pass::Scene => &mut times.scene,
+            Pass::Clouds | Pass::Scene => &mut times.scene,
             Pass::Particles => &mut post.particles,
             Pass::Bloom => &mut post.bloom,
             Pass::Finish => &mut post.finish,

@@ -34,6 +34,12 @@ struct SkyModel {
     // The axes of the stars in the world. Brightness of the stars; where in its
     // time the twinkling is.
     to_stars: array<vec4<f32>, 3>,
+    // The shadows of clouds on the map: their middle, 1 / their size in metres, 1
+    // if there are any.
+    cloud_shadow: vec4<f32>,
+    // How far along x and z a beam of light gets for a metre up; the height that
+    // the picture of the shadows is for.
+    cloud_slope: vec4<f32>,
 }
 
 @group(3) @binding(0) var<uniform> sky: SkyModel;
@@ -44,6 +50,22 @@ struct SkyModel {
 @group(3) @binding(3) var sky_cube: texture_cube<f32>;
 @group(3) @binding(4) var cloud_noise: texture_2d<f32>;
 @group(3) @binding(5) var cloud_sampler: sampler;
+
+// How much light of the sun or moon the clouds let through.
+@group(3) @binding(6) var cloud_shadow: texture_2d<f32>;
+
+// The same at a place in the world.
+fn below_clouds(world: vec3<f32>) -> f32 {
+    if sky.cloud_shadow.w == 0.0 {
+        return 1.0;
+    }
+    let at = world.xz + sky.cloud_slope.xy * (sky.cloud_slope.z - world.y);
+    let uv = (at - sky.cloud_shadow.xy) * sky.cloud_shadow.z + 0.5;
+    // The picture ends somewhere.
+    let aside = max(abs(uv.x - 0.5), abs(uv.y - 0.5));
+    let left = textureSampleLevel(cloud_shadow, sky_sampler, uv, 0.0).r;
+    return mix(left, 1.0, smoothstep(0.4, 0.49, aside));
+}
 
 fn has_sky() -> bool {
     return sky.disc.w != 0.0;

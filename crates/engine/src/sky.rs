@@ -46,7 +46,8 @@ impl Default for Sky {
     }
 }
 
-/// The clouds of a [`Sky`]. They cast no shadows.
+/// The clouds of a [`Sky`]: a flat layer without shadows, or with a
+/// [`Cloudscape`](crate::Cloudscape) clouds that have a thickness.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Clouds {
     /// How much of the sky they cover, from 0 to 1.

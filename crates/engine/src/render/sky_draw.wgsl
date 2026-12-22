@@ -27,23 +27,28 @@ fn cloud_at(at: vec2<f32>) -> f32 {
     return smoothstep(least, least + 0.45, large + (small - 0.5) * 0.7);
 }
 
-@fragment
-fn fs_model_sky(in: SkyOutput) -> @location(0) vec4<f32> {
-    let direction = normalize(in.direction);
+// Light of the sun itself. `above`: 0 below the horizon.
+fn sun_at(direction: vec3<f32>, above: f32) -> vec3<f32> {
     let cos_sun = dot(direction, sky.to_sun.xyz);
-    var color = haze_color(direction);
-
     // The disc is darker towards its edge, and air scatters some light around it.
     let edge = 1.0 - sky.to_sun.w;
     let from_middle = (1.0 - cos_sun) / max(edge, 1e-9);
-    let above = smoothstep(-0.004, 0.004, direction.y);
     let soft = max(fwidth(from_middle), 0.05);
     let disc = (1.0 - smoothstep(1.0 - soft, 1.0 + soft, from_middle))
         * sqrt(max(1.0 - 0.6 * from_middle, 0.1));
     let shine = 0.0045 / (1.0 + max(from_middle - 1.0, 0.0) * 0.6)
         * (1.0 - smoothstep(0.0, 220.0, from_middle));
     let has_disc = select(0.0, 1.0, edge > 0.0);
-    let sun = sky.disc.rgb * (disc + shine) * above * has_disc;
+    return sky.disc.rgb * (disc + shine) * above * has_disc;
+}
+
+@fragment
+fn fs_model_sky(in: SkyOutput) -> @location(0) vec4<f32> {
+    let direction = normalize(in.direction);
+    let cos_sun = dot(direction, sky.to_sun.xyz);
+    var color = haze_color(direction);
+    let above = smoothstep(-0.004, 0.004, direction.y);
+    let sun = sun_at(direction, above);
 
     // A flat layer, seen a little less flat near the horizon.
     let at = direction.xz / (max(direction.y, 0.0) + 0.07) * 2200.0;
