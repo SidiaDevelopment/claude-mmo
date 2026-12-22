@@ -8,9 +8,21 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+edge-link = { path = "../social/edge-link" }
 svc-common.workspace = true
 rpc.workspace = true
 protocol.workspace = true
+tokio.workspace = true
+tonic.workspace = true
+uuid.workspace = true
+tracing.workspace = true
+anyhow.workspace = true
+futures-util = "0.3"
+
+[dev-dependencies]
+edge-link = { path = "../social/edge-link", features = ["fake-gateway"] }
+social-service = { path = "../social" }
+sqlx.workspace = true
 
 [[bin]]
 name = "chat"

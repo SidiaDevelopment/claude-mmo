@@ -555,7 +555,8 @@ and lives in memory.
   (`MAX_FRIENDS`, `MAX_IGNORES`). Friends see each other's presence only if
   listed; a friend coming online or going offline produces a `Notice`.
 * Parties (persisted, max `MAX_PARTY_SIZE`): invite by name (target online,
-  not in a party, not ignoring the inviter), accept/decline, leave, kick
+  not in a party; if the target ignores the inviter the invitation is
+  silently dropped, with no error, so ignoring cannot be detected), accept/decline, leave, kick
   (leader). The first invite creates the party when accepted. If the leader
   leaves, the longest-standing member leads; a party of one is dissolved.
   Invitations live in memory for 60 seconds.
