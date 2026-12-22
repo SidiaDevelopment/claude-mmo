@@ -189,6 +189,7 @@ window and saves 42 pictures to `client/screenshots/showcase/`.
 | `game/` | game state without drawing: `World` (server events in, requests out), prediction, interpolation, targeting, inventory, skills, shop, trade, progress, effects, log |
 | `social/` | chat, friends, party, guild |
 | `view/` | camera, scenery, the sky, light and fog of each map (`atmosphere.rs`), characters, animation choice, name plates, clicking |
+| `view/scenery.rs` | puts a map together and draws it; `props.rs` loads the models and textures, `layout.rs` decides where square, paths and houses are, `ground.rs` paints the ground, `masonry.rs` builds the town wall and ruins, `dressing.rs` places stalls, barrels, plants and so on, `forest.rs` the trees outside. All of it follows from the map file and the map's name, so every player sees the same. The server knows nothing about dressing: solid things may only stand against obstacles or the map's edge (a test checks this) |
 | `performance.rs`, `ui/performance.rs` | the numbers of the performance window, and the window |
 | `ui/` | one module per panel; panels produce `Action`s |
 | `showcase/` | the pretend server |

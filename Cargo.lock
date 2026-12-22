@@ -743,6 +743,7 @@ dependencies = [
  "engine",
  "gamedata",
  "netclient",
+ "png",
  "protocol",
  "rules",
  "serde_json",

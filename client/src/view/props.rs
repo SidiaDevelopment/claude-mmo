@@ -1,0 +1,175 @@
+//! The models and textures the world is built from. Loaded once and shared by
+//! all maps, so that walking through a portal does not read them again.
+
+use std::fs::File;
+use std::io::BufReader;
+use std::path::Path;
+use std::sync::Arc;
+
+use anyhow::{bail, Context as _};
+use engine::{Context, Mesh, TextureData, Vec3};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Prop {
+    House,
+    HouseStone,
+    HouseThatched,
+    Well,
+    Conifer,
+    Broadleaf,
+    Oak,
+    OakTrunk,
+    OakCrown,
+    Rock,
+    RockFlat,
+    RockTall,
+    Bush,
+    GrassTuft,
+    GrassTall,
+    FlowersRed,
+    FlowersBlue,
+    Fence,
+    MarketStall,
+    Barrel,
+    Crate,
+    LampPost,
+    Signpost,
+    HayBale,
+}
+
+impl Prop {
+    pub const ALL: [Self; 24] = [
+        Self::House,
+        Self::HouseStone,
+        Self::HouseThatched,
+        Self::Well,
+        Self::Conifer,
+        Self::Broadleaf,
+        Self::Oak,
+        Self::OakTrunk,
+        Self::OakCrown,
+        Self::Rock,
+        Self::RockFlat,
+        Self::RockTall,
+        Self::Bush,
+        Self::GrassTuft,
+        Self::GrassTall,
+        Self::FlowersRed,
+        Self::FlowersBlue,
+        Self::Fence,
+        Self::MarketStall,
+        Self::Barrel,
+        Self::Crate,
+        Self::LampPost,
+        Self::Signpost,
+        Self::HayBale,
+    ];
+
+    fn file(self) -> &'static str {
+        match self {
+            Self::House => "house",
+            Self::HouseStone => "house_stone",
+            Self::HouseThatched => "house_thatched",
+            Self::Well => "well",
+            Self::Conifer => "tree_conifer",
+            Self::Broadleaf => "tree",
+            Self::Oak => "tree_oak",
+            Self::OakTrunk => "tree_oak_trunk",
+            Self::OakCrown => "tree_oak_crown",
+            Self::Rock => "rock",
+            Self::RockFlat => "rock_flat",
+            Self::RockTall => "rock_tall",
+            Self::Bush => "bush",
+            Self::GrassTuft => "grass_tuft",
+            Self::GrassTall => "grass_tall",
+            Self::FlowersRed => "flowers_red",
+            Self::FlowersBlue => "flowers_blue",
+            Self::Fence => "fence",
+            Self::MarketStall => "market_stall",
+            Self::Barrel => "barrel",
+            Self::Crate => "crate",
+            Self::LampPost => "lamp_post",
+            Self::Signpost => "signpost",
+            Self::HayBale => "hay_bale",
+        }
+    }
+}
+
+pub struct Props {
+    /// In the order of [`Prop::ALL`].
+    meshes: Vec<Mesh>,
+    pub grass: Arc<TextureData>,
+    pub dirt: Arc<TextureData>,
+    pub cobble: Arc<TextureData>,
+    /// Masonry; one repetition is 2 m.
+    pub stone: Arc<TextureData>,
+}
+
+impl Props {
+    pub fn load(ctx: &Context, assets: &Path) -> anyhow::Result<Self> {
+        let models = assets.join("models");
+        let model = |prop: Prop| ctx.load_model(models.join(format!("{}.gltf", prop.file())));
+        let texture = |name: &str| read_png(&models.join("textures").join(name));
+        Ok(Self {
+            meshes: Prop::ALL.into_iter().map(model).collect::<Result<_, _>>()?,
+            grass: texture("ground_grass.png")?,
+            dirt: texture("ground_dirt.png")?,
+            cobble: texture("ground_cobble.png")?,
+            stone: texture("prop_stone_wall.png")?,
+        })
+    }
+
+    pub fn mesh(&self, prop: Prop) -> &Mesh {
+        &self.meshes[prop as usize]
+    }
+
+    pub fn bounds(&self, prop: Prop) -> (Vec3, Vec3) {
+        self.mesh(prop).bounds()
+    }
+}
+
+fn read_png(path: &Path) -> anyhow::Result<Arc<TextureData>> {
+    let read = || -> anyhow::Result<TextureData> {
+        let mut decoder = png::Decoder::new(BufReader::new(File::open(path)?));
+        decoder.set_transformations(png::Transformations::normalize_to_color8());
+        let mut reader = decoder.read_info()?;
+        let size = reader.output_buffer_size().context("too large")?;
+        let mut data = vec![0; size];
+        let info = reader.next_frame(&mut data)?;
+        data.truncate(info.buffer_size());
+        let pixels = match info.color_type {
+            png::ColorType::Rgba => data,
+            png::ColorType::Rgb => {
+                let pixels = data.as_chunks::<3>().0.iter();
+                pixels.flat_map(|[r, g, b]| [*r, *g, *b, 255]).collect()
+            }
+            other => bail!("{other:?} instead of RGB"),
+        };
+        Ok(TextureData::new(info.width, info.height, pixels)?)
+    };
+    let texture = read().with_context(|| format!("cannot read {}", path.display()))?;
+    Ok(Arc::new(texture))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_list_is_complete_and_the_files_exist() {
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/models");
+        for (i, prop) in Prop::ALL.into_iter().enumerate() {
+            assert_eq!(prop as usize, i, "{prop:?}");
+            let file = assets.join(format!("{}.gltf", prop.file()));
+            assert!(file.is_file(), "{}", file.display());
+        }
+    }
+
+    #[test]
+    fn ground_textures_are_readable() {
+        let textures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/models/textures");
+        let grass = read_png(&textures.join("ground_grass.png")).unwrap();
+        assert_eq!(grass.size(), (1024, 1024));
+        assert!(read_png(&textures.join("no such file.png")).is_err());
+    }
+}

@@ -238,7 +238,7 @@ fn run(options: Options) -> anyhow::Result<()> {
         ..Default::default()
     };
     let mut game = engine::run(config, |ctx| {
-        let mut client = Client::new(ctx, data, assets, network, preferences)?;
+        let mut client = Client::new(ctx, data, &assets, network, preferences)?;
         if let Some(account) = account {
             client.use_account(account);
         }

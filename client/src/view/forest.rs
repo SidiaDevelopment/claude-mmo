@@ -1,0 +1,100 @@
+//! The trees outside the border: the world visibly ends there.
+
+use engine::{Vec2, Vec3};
+use gamedata::MapDef;
+
+use super::dressing::Placed;
+use super::layout::Layout;
+use super::props::Prop;
+
+const COUNT: usize = 420;
+/// The first trees stand this far from the border.
+const FROM: f32 = 7.0;
+
+pub fn plant(map: &MapDef, layout: &Layout, surroundings: f32) -> Vec<Placed> {
+    let mut random = layout.random(5);
+    let (min, max) = (Vec2::from(map.min), Vec2::from(map.max));
+    let mut trees: Vec<Placed> = Vec::new();
+    // A map without room for that many still gets done.
+    for _ in 0..COUNT * 40 {
+        if trees.len() == COUNT {
+            break;
+        }
+        let at = Vec2::new(
+            random.range(min.x - surroundings, max.x + surroundings),
+            random.range(min.y - surroundings, max.y + surroundings),
+        );
+        let [keep, what, size] = [0; 3].map(|_| random.unit());
+        let (yaw, light) = (random.angle(), random.range(0.82, 1.1));
+        let outside = (min - at).max(at - max).max_element();
+        // Dense near the border, sparse far away.
+        if outside < FROM || keep < outside / surroundings * 0.8 {
+            continue;
+        }
+        // Firs keep to themselves; oaks are rare and stand anywhere.
+        let firs = layout.noise(at, 28.0, 51) + (what - 0.5) * 0.5;
+        let (prop, scale) = if what > 0.86 {
+            (Prop::Oak, 0.95 + 0.4 * size)
+        } else if firs > 0.45 {
+            (Prop::Conifer, 1.0 + 0.8 * size)
+        } else {
+            (Prop::Broadleaf, 1.0 + 0.6 * size)
+        };
+        let close = |other: &Placed| other.at.distance(at) < 1.3 * (other.scale + scale);
+        if layout.on_way(at) > -2.5 || trees.iter().any(close) {
+            continue;
+        }
+        trees.push(Placed {
+            prop,
+            at,
+            lift: 0.0,
+            yaw,
+            scale,
+            light,
+        });
+    }
+    trees
+}
+
+/// Radius and height of what a tree covers, for a scale of 1.
+pub fn extent(prop: Prop) -> (f32, f32) {
+    match prop {
+        Prop::Conifer => (2.0, 6.0),
+        Prop::Oak => (3.0, 6.5),
+        _ => (1.9, 5.0),
+    }
+}
+
+/// Whether a tree hides the point `subject` from `eye`, or the camera is in it.
+pub fn covers(tree: &Placed, sight: &engine::Ray, distance: f32) -> bool {
+    let (radius, height) = extent(tree.prop);
+    let base = Vec3::new(tree.at.x, 0.0, tree.at.y);
+    super::raycast::cylinder(sight, base, radius * tree.scale, height * tree.scale)
+        .is_some_and(|d| d < distance)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mixed_forest_outside_the_border() {
+        let data = crate::game::testing::data();
+        for map in data.maps.values() {
+            let layout = Layout::new(map);
+            let trees = plant(map, &layout, 70.0);
+            assert_eq!(trees.len(), COUNT);
+            for kind in [Prop::Conifer, Prop::Broadleaf, Prop::Oak] {
+                let share = trees.iter().filter(|t| t.prop == kind).count();
+                assert!(share > COUNT / 12, "{kind:?}: {share} on {}", map.key);
+            }
+            for tree in &trees {
+                let outside = (Vec2::from(map.min) - tree.at)
+                    .max(tree.at - Vec2::from(map.max))
+                    .max_element();
+                // Crowns stay outside as well.
+                assert!(outside > extent(tree.prop).0 * tree.scale, "{tree:?}");
+            }
+        }
+    }
+}

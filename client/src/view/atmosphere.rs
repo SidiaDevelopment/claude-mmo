@@ -5,7 +5,7 @@ use engine::{Atmosphere, Color, Context};
 
 /// Nothing is visible beyond this many metres from the camera. The ground ends
 /// 70 m outside the playable area, and nobody should see where.
-const HORIZON: f32 = 97.0;
+pub const HORIZON: f32 = 97.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Look {

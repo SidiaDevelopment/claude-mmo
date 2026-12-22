@@ -6,8 +6,14 @@ mod animation;
 mod atmosphere;
 pub mod backdrop;
 pub mod camera;
+mod dressing;
+mod forest;
+mod ground;
+mod layout;
+mod masonry;
 pub mod nameplates;
 pub mod picking;
+pub mod props;
 pub mod raycast;
 pub mod scenery;
 

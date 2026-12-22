@@ -3,7 +3,8 @@
 //! through [`Client::perform`], whether it comes from a button, a key or a
 //! script.
 
-use std::path::PathBuf;
+use std::path::Path;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -38,14 +39,15 @@ use crate::view::backdrop::Backdrop;
 use crate::view::camera::{CameraOptions, OrbitCamera};
 use crate::view::nameplates::Nameplates;
 use crate::view::picking;
-use crate::view::scenery::Scenery;
+use crate::view::props::Props;
+use crate::view::scenery::{Sceneries, Scenery};
 
 /// Everything that exists only while a character is in the world.
 pub struct InGame {
     pub world: World,
     pub camera: OrbitCamera,
     pub panels: Panels,
-    scenery: Scenery,
+    scenery: Rc<Scenery>,
     actors: Actors,
     nameplates: Nameplates,
     /// Movement keys of the last frame, applied in the fixed steps.
@@ -88,27 +90,34 @@ pub struct Client {
     pub camera_options: CameraOptions,
     preferences: PreferencesFile,
     backdrop: Backdrop,
-    assets: PathBuf,
+    sceneries: Sceneries,
 }
 
 impl Client {
     pub fn new(
         ctx: &Context,
         data: Arc<GameData>,
-        assets: PathBuf,
+        assets: &Path,
         network: Network,
         preferences: PreferencesFile,
     ) -> anyhow::Result<Self> {
         theme::apply(&ctx.egui());
         let chosen = preferences.preferences();
-        let mut sounds = Sounds::load(ctx, &assets).context("loading the sounds")?;
+        let mut sounds = Sounds::load(ctx, assets).context("loading the sounds")?;
         sounds.muted = chosen.muted;
         sounds.music = chosen.music;
         sounds.effects = chosen.effects;
+        let props = Props::load(ctx, assets).context("loading the world")?;
+        let mut sceneries = Sceneries::new(props);
+        let backdrop = Backdrop::new(ctx, &mut sceneries, &data)?;
+        // Now rather than when somebody walks through a portal.
+        for map in data.maps.values() {
+            sceneries.get(ctx, map)?;
+        }
         Ok(Self {
-            models: Models::load(ctx, &assets, &data).context("loading the models")?,
+            models: Models::load(ctx, assets, &data).context("loading the models")?,
             sounds,
-            backdrop: Backdrop::new(ctx, &assets, &data)?,
+            backdrop,
             data,
             network,
             screen: Screen::Login,
@@ -129,7 +138,7 @@ impl Client {
             ui_time: Duration::ZERO,
             camera_options: chosen.camera,
             preferences,
-            assets,
+            sceneries,
         })
     }
 
@@ -509,7 +518,7 @@ impl Client {
         let name = listed(entered.character_id).map_or_else(|| "You".into(), |c| c.name.clone());
         let yaw = entered.yaw;
         let game = World::new(self.data.clone(), name, entered)
-            .and_then(|world| Ok((Scenery::new(ctx, &self.assets, &world.map)?, world)));
+            .and_then(|world| Ok((self.sceneries.get(ctx, &world.map)?, world)));
         let (scenery, world) = match game {
             Ok(game) => game,
             Err(error) => {
