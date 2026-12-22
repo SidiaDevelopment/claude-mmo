@@ -141,6 +141,44 @@ def ground_cobble(n=1024):
     return Surface(c.color, blur(high, 0.8), 4.0, mix(0.94, 0.82 - 0.08 * worn * top, stone), 1.25, mean=0.2837)
 
 
+def ground_sand(n=1024):
+    """Dry sand with ripples along U. Wet sand is the same with less roughness
+    and a darker colour, which the game mixes in; see README.md."""
+    rng = np.random.default_rng(15)
+    y, _ = np.mgrid[0:n, 0:n] / n
+    broad, mid, fine = noise(n, 161, 2.5, 2.2), noise(n, 162, 7, 1.8), noise(n, 163, 60, 0.8)
+    # Crests that wander, and fork where the shift changes quickly.
+    shift = 2.4 * (noise(n, 164, 2.5, 3.0) - 0.5) + 0.8 * (noise(n, 165, 7, 2.6, (0.7, 1.6)) - 0.5)
+    phase = (y * 18 + shift) % 1.0
+    crest = np.where(phase < 0.64, phase / 0.64, (1 - phase) / 0.36)  # Steeper on one side.
+    crest = blur(smooth(0.0, 1.0, crest), 2.0)
+    strong = 0.12 + 0.88 * smooth(0.40, 0.70, noise(n, 166, 3, 2.4))
+    ripple = crest * strong
+    t = 0.42 * broad + 0.28 * mid + 0.22 * ripple + 0.08 * fine
+    image = ramp(0.5 + 1.5 * (t - 0.42), 0xB99C70, 0xCBAF82, 0xD9BF92, 0xE3CDA3)
+    image = painterly(times(image, 0.97 + 0.06 * ripple), 3)
+    c = Canvas(n, image)
+    for _ in range(420):  # Coarse grains and crumbs of shell.
+        x, q = rng.uniform(0, n, 2)
+        color = rgb((0x9A8060, 0xEADBBB, 0xB08E68)[rng.integers(3)])
+        c.stroke(x, q, rng.uniform(0, TAU), rng.uniform(3, 6), rng.uniform(3, 5), color, shape="dab", opacity=0.6)
+    high = 0.012 * ripple + 0.010 * broad + 0.0012 * blur(fine, 1.0)
+    return Surface(c.color, high, 4.0, 0.95 - 0.05 * fine, 1.2, mean=0.36)
+
+
+def ground_turf_edge(n=1024):
+    """The picture of ground_grass, closed at the top and in ragged tongues of
+    blades towards the bottom. It continues sideways only."""
+    color = ground_grass(n).color
+    y, x = np.mgrid[0:n, 0:n] / n
+    tongues, clumps = noise(n, 171, 3, 1.8), noise(n, 172, 14, 1.5)
+    blades = noise(n, 173, 34, 0.9, (1.0, 0.28))
+    blades = np.roll(blades, n // 3, 1)
+    t = 1.32 - 1.45 * y + 0.80 * (tongues - 0.5) + 0.55 * (clumps - 0.5) + 0.42 * (blades - 0.5)
+    alpha = np.where(y < 0.30, 1.0, smooth(0.47, 0.53, t)) * (y < 0.965)
+    return np.dstack([color, alpha])
+
+
 # --- buildings ---------------------------------------------------------------
 
 def stone_wall(n=1024):
@@ -473,10 +511,59 @@ def plants(n=1024):
     return out
 
 
+def net(n=512, cells_=8):
+    """Fishing net with square meshes, seen on the diagonal; 1 m."""
+    y, x = np.mgrid[0:n, 0:n] / n
+    wave = 0.010 * (noise(n, 181, 4, 2.0) - 0.5)
+    a, b = ((x + y + wave) * cells_) % 1.0, ((x - y + wave) * cells_) % 1.0
+    a, b = np.minimum(a, 1 - a), np.minimum(b, 1 - b)
+    line = np.minimum(a, b)
+    knot = np.hypot(a, b)
+    alpha = np.maximum(smooth(0.150, 0.125, line), smooth(0.26, 0.23, knot))
+    twist = np.sin((x * 5 + y * 3) * cells_ * TAU)
+    image = ramp(0.5 + 0.25 * twist + 0.6 * (noise(n, 182, 5) - 0.5), 0x6E5A3C, 0x8F7A54, 0xA99468)
+    image = mix(image, np.broadcast_to(rgb(0x6A5638), (n, n, 3)), smooth(0.22, 0.12, knot) * 0.6)
+    return np.dstack([image, alpha])
+
+
+def seaweed(n=512):
+    """Left half: wrack growing from the bottom edge. Right half: a washed-up
+    tangle seen from above."""
+    out = np.zeros((n, n, 4))
+    half = n // 2
+    colors = (0x33401F, 0x47522A, 0x5E6032, 0x6B5630)
+    rng = np.random.default_rng(16)
+    c = Canvas(n, wrap=False)
+    for i in range(44):
+        x = half * (0.5 + rng.normal(0, 0.15))
+        lean = np.clip(rng.normal(0, 0.16) + (x / half - 0.5) * 0.5, -0.32, 0.32)
+        color = ramp(np.array([0.75 * rng.random()]), *colors)[0]
+        length = n * rng.uniform(0.45, 0.95)
+        c.stroke(x, n + 2, np.pi / 2 - lean, length, rng.uniform(11, 19), color * 0.75, color * 1.2,
+                 shape="leaf", rib=0.12, bend=rng.normal(0, 0.12))
+    left = c.cutout()
+    c = Canvas(n, wrap=False)
+    middle = half * 1.5
+    for i in range(80):
+        a, r = rng.uniform(0, TAU), half * 0.24 * np.sqrt(rng.random())
+        x, y = middle + r * np.cos(a), n * 0.5 + 1.7 * r * np.sin(a)
+        color = ramp(np.array([rng.random()]), *colors)[0]
+        c.stroke(x, y, a + rng.normal(0, 0.9), rng.uniform(60, 105), rng.uniform(11, 20), color * 0.75, color * 1.15,
+                 shape="leaf", rib=0.12, bend=rng.normal(0, 0.35))
+    right = c.cutout()
+    out[:, :half], out[:, half:] = left[:, :half], right[:, half:]
+    for edge in (slice(0, 3), slice(half - 3, half + 3), slice(n - 3, n)):
+        out[:, edge, 3] = 0
+    out[:3, :, 3] = 0
+    return out
+
+
 ALL = {
     "ground_grass": ground_grass,
     "ground_dirt": ground_dirt,
     "ground_cobble": ground_cobble,
+    "ground_sand": ground_sand,
+    "ground_turf_edge": ground_turf_edge,
     "prop_stone_wall": stone_wall,
     "prop_stone_plain": stone_plain,
     "prop_roof_tiles": roof_tiles,
@@ -491,12 +578,14 @@ ALL = {
     "prop_leaves": leaves,
     "prop_needles": needles,
     "prop_plants": plants,
+    "prop_net": net,
+    "prop_seaweed": seaweed,
 }
 
 
 # Also as a height map: 0 is the lowest point, 1 the highest. How far apart they
 # are in metres is printed, and written down in STYLE.md.
-HEIGHTS = ("ground_grass", "ground_dirt", "ground_cobble", "prop_stone_wall", "prop_roof_tiles", "prop_thatch")
+HEIGHTS = ("ground_grass", "ground_dirt", "ground_cobble", "ground_sand", "prop_stone_wall", "prop_roof_tiles", "prop_thatch")
 
 
 def write(folder, name, made):

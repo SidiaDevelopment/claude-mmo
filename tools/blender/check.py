@@ -52,9 +52,38 @@ EXPECTED = {
     "lamp_post": (1500, (0.98, 2.96, 0.46)),
     "signpost": (1500, (1.65, 2.35, 0.49)),
     "hay_bale": (1500, (1.16, 1.32, 1.37)),
+    "beach_west": (5000, (40.00, 6.91, 76.00)),
+    "beach_middle": (5000, (40.00, 6.89, 76.00)),
+    "beach_east": (5000, (40.00, 6.87, 76.00)),
+    "beach_outer": (1500, (60.00, 6.57, 76.00)),
+    "pier": (17000, (3.72, 5.06, 21.99)),
+    "boat": (4000, (1.66, 0.98, 4.69)),
+    "boat_sail": (4000, (1.66, 3.28, 4.69)),
+    "boat_upturned": (3000, (2.08, 0.94, 4.69)),
+    "rope_coil": (1700, (0.93, 0.16, 0.90)),
+    "fishing_net": (1500, (1.35, 0.39, 1.41)),
+    "fish_crate": (1500, (0.84, 0.27, 0.56)),
+    "net_rack": (2500, (3.90, 1.99, 1.31)),
+    "shore_posts": (1500, (2.11, 2.71, 0.83)),
+    "sea_rock": (1500, (2.89, 1.79, 1.88)),
+    "sea_rock_flat": (1500, (2.91, 1.09, 1.84)),
+    "breakwater": (9000, (6.64, 3.46, 6.75)),
+    "beach_pebbles": (1500, (1.44, 0.10, 1.07)),
+    "beach_shells": (1500, (1.33, 0.07, 0.86)),
+    "driftwood": (1500, (2.82, 0.58, 1.03)),
+    "seaweed": (100, (0.63, 0.85, 0.60)),
+    "seaweed_washed": (100, (1.30, 0.10, 1.11)),
+    "grass_dune": (100, (0.64, 0.74, 0.62)),
 }
-FOLIAGE = {"leaves", "needles", "plants"}
-FLOATS = {"tree_oak_crown"}
+FOLIAGE = {"leaves", "needles", "plants", "net", "seaweed", "turf"}
+FLOATS = {"tree_oak_crown", "seaweed_washed"}
+# Reach below 0, which is the water line, the deck or the ground of the town.
+SINKS = {"beach_west", "beach_middle", "beach_east", "beach_outer", "pier", "boat", "boat_sail", "shore_posts", "sea_rock",
+         "sea_rock_flat", "breakwater"}
+# Empty nodes that the game looks for.
+FLOAT_MARKS = {"float_fl", "float_fr", "float_bl", "float_br", "moor"}
+MARKS = {"boat": FLOAT_MARKS, "boat_sail": FLOAT_MARKS,
+         "pier": {"lantern_1", "lantern_2", "moor_1", "moor_2", "moor_3", "moor_4"}}
 
 
 def overlap(uv, n=2048):
@@ -86,6 +115,9 @@ def check(name):
         if ":" in uri or uri.startswith("/") or not os.path.exists(os.path.join(kit.MODELS, uri)):
             problems.append(f"bad path {uri}")
     problems += slots(path)
+    marks = {n["name"] for n in data["nodes"] if "mesh" not in n}
+    if marks != MARKS.get(name, set()):
+        problems.append(f"empty nodes {sorted(marks)}")
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.gltf(filepath=path)
     things = [o for o in bpy.data.objects if o.type == "MESH"]
@@ -113,7 +145,7 @@ def check(name):
     size = (high - low)[[0, 2, 1]]
     if np.abs(size - wanted).max() > 0.05:
         problems.append(f"size {size.round(2)} instead of {wanted}")
-    if abs(low[2]) > 0.002 and name not in FLOATS:
+    if abs(low[2]) > 0.002 and name not in FLOATS | SINKS:
         problems.append(f"stands at {low[2]:.3f}")
     if triangles > limit:
         problems.append(f"{triangles} triangles")

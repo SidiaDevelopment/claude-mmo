@@ -3,6 +3,7 @@
     blender -b --factory-startup --python tools/blender/build.py [-- OPTIONS]
 
 --only NAME,NAME   only these models (and no textures)
+--shore            only the shore: beach.py, shore.py and their textures
 --textures         only the textures
 --world            textures and world models, but not humanoids/ and animals/
 """
@@ -24,21 +25,31 @@ import textures  # noqa: E402
 def main(arguments):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     only = arguments[arguments.index("--only") + 1].split(",") if "--only" in arguments else None
+    if "--shore" in arguments:
+        import beach
+        import shore
+        textures.build(kit.TEXTURES, [t for t in textures.ALL if t in ("ground_sand", "ground_turf_edge", "prop_net", "prop_seaweed")])
+        only = [make.__name__ for make in beach.ALL + shore.ALL]
     if not only:
         textures.build(kit.TEXTURES)
     if "--textures" in arguments:
         return
+    import beach
     import buildings
     import nature
+    import shore
     import town
 
-    makers = {make.__name__: make for module in (nature, buildings, town) for make in module.ALL}
+    makers = {make.__name__: make for module in (nature, buildings, town, beach, shore) for make in module.ALL}
     unknown = set(only or ()) - set(makers)
     if unknown:
         raise SystemExit(f"unknown: {sorted(unknown)}; known: {sorted(makers)}")
     for name, make in makers.items():
         if not only or name in only:
             make().export()
+    if not only or any(name.startswith("beach_") for name in only):
+        beach.save_height_map()
+        beach.save_layout()
 
 
 def others():
