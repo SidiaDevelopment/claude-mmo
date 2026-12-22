@@ -271,7 +271,11 @@ impl Runner {
                 Ok(Progress::Done)
             }
             Step::GraphicsInterface(interface) => {
-                client.display.interface = *interface;
+                client.graphics.interface = *interface;
+                Ok(Progress::Done)
+            }
+            Step::Effect(effect) => {
+                effect.apply(&mut client.graphics.effects);
                 Ok(Progress::Done)
             }
             Step::Wait(time) => done_if(elapsed >= time.as_secs_f64()),

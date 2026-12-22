@@ -60,11 +60,13 @@ another file.
 {
   "camera": { "field_of_view": 60.0, "look_at_height": 1.5 },
   "display": { "frame_limit": 500, "graphics_interface": "automatic", "performance_window": false, "show_fps": true, "vsync": true },
+  "graphics": { "ambient_occlusion": "high", "fog": true, "sky_light": true, "tone_mapping": true },
   "sound": { "effects": 0.7, "music": 0.7, "muted": false }
 }
 ```
 
 `frame_limit` is 30, 60, 120, 144, 240, 500 or `"unlimited"`.
+`ambient_occlusion` is `"off"`, `"low"` or `"high"`.
 `graphics_interface` is `"automatic"`, `"vulkan"` or, on Windows, `"dx12"`. It
 is read once, at the start. If the chosen one cannot be used, the client starts
 with another one and logs a warning. The environment variable `WGPU_BACKEND`
@@ -113,8 +115,9 @@ Everything but moving also has a button. Walk into a portal to change the map.
   (averaged over half a second, with the time per frame) is shown at the top
   right, next to the ping. Vertical sync and a frame rate limit count at once;
   with vertical sync the monitor limits the frame rate as well. "Unlimited"
-  stops at 1000. The graphics interface counts from the next start; the page
-  says which one is in use. Under Camera: how
+  stops at 1000. Under Graphics: ambient occlusion, sky light, tone mapping and
+  fog count at once; the graphics interface counts from the next start, and the
+  page says which one is in use. Under Camera: how
   high above the feet the point is that the camera looks at and turns around
   (0 to 4 m, 1.5 at first), and the vertical field of view (40 to 100 degrees,
   60 at first); the world behind the page shows the change. All of it is
@@ -131,9 +134,10 @@ Everything but moving also has a button. Walk into a portal to change the map.
   - *Graphics card*: measured by the card itself, without copying the finished
     picture to the window. "Not supported" if it cannot. Only measured while
     the window is open.
-  - *Scene*: what was submitted, not what ended up visible. Models have
-    colours instead of textures; the textures are those a frame is drawn into,
-    the shadow map and the UI's fonts and icons. Memory is an estimate from
+  - *Scene*: what was submitted, not what ended up visible. "Depth" is the
+    world drawn once more for the ambient occlusion. The textures are those of
+    the models, those a frame is drawn into, the shadow map and the UI's fonts
+    and icons. Memory is an estimate from
     their sizes, without the window's own images and the UI's buffers.
   - *Window*: "vsync" is what the graphics interface does, which can differ
     from the option. A setting in the graphics driver is not seen.
@@ -167,7 +171,7 @@ mmo-client --showcase --script client/scripts/showcase.mmo
 `--showcase` needs no backend: a small pretend server inside the client
 (`showcase/`) feeds the real client code with the protocol's own messages. Its
 rules are only good enough for looking at the windows. The script opens every
-window and saves 41 pictures to `client/screenshots/showcase/`.
+window and saves 42 pictures to `client/screenshots/showcase/`.
 
 ## Where things are
 
@@ -184,7 +188,7 @@ window and saves 41 pictures to `client/screenshots/showcase/`.
 | `sound.rs` | which file belongs to which event, volumes of music and effects, ambience per map |
 | `game/` | game state without drawing: `World` (server events in, requests out), prediction, interpolation, targeting, inventory, skills, shop, trade, progress, effects, log |
 | `social/` | chat, friends, party, guild |
-| `view/` | camera, scenery, characters, animation choice, name plates, clicking |
+| `view/` | camera, scenery, the sky, light and fog of each map (`atmosphere.rs`), characters, animation choice, name plates, clicking |
 | `performance.rs`, `ui/performance.rs` | the numbers of the performance window, and the window |
 | `ui/` | one module per panel; panels produce `Action`s |
 | `showcase/` | the pretend server |
@@ -227,7 +231,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `enter` | in the world |
 | `leave` | back at character selection, after the countdown; the same as Character select in the menu; fails if combat prevents or interrupts it |
 | `leave start`, `leave cancel` | at once; asks to leave, takes it back. In between only waiting, conditions, `screenshot`, `cue`, `press esc`, `menu quit_now` and `exit` work; other steps fail |
-| `menu open\|continue`, `menu options [sound\|display\|camera]` | at once |
+| `menu open\|continue`, `menu options [sound\|display\|graphics\|camera]` | at once |
 | `menu logout\|characters\|quit` | at once; the countdown starts. Wait for the end with `wait_until at_login` or `at_characters` |
 | `menu quit_now` | at once; only after `menu quit`. When the client quits, the script ends: well if this was its last step (after `menu quit`, a long enough `wait`), else it has failed |
 | `wait SECONDS` | the time is over |
@@ -242,6 +246,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `camera YAW [PITCH [DISTANCE]]` | set; yaw 0 looks along +Z, 90 along +X |
 | `camera_behind` | the camera is behind the character |
 | `camera_options HEIGHT [FOV]` | at once; look-at height in metres and field of view in degrees (60), as in the options |
+| `effect sky_light\|tone_mapping\|fog\|all on\|off`, `effect ambient_occlusion off\|low\|high` | at once, as in the options |
 | `graphics_interface automatic\|vulkan\|dx12` | at once; stored with `--settings` and used from the next start on, as in the options |
 | `drag RIGHT DOWN`, `scroll STEPS` | the camera was turned / zoomed as with the mouse |
 | `target nearest [KEY]`, `target tab`, `target player NAME`, `target clear` | selected |

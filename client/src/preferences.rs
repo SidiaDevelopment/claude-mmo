@@ -8,11 +8,11 @@ use std::io::Write;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
-use engine::GraphicsInterface;
+use engine::{AmbientOcclusion, Effects, GraphicsInterface};
 use serde_json::{Map, Value};
 
 use crate::fps::FrameLimit;
-use crate::ui::menu::Display;
+use crate::ui::menu::{Display, Graphics};
 use crate::view::camera::CameraOptions;
 
 /// Saved this long after the last change, not in every frame of a drag.
@@ -25,6 +25,7 @@ pub struct Preferences {
     pub music: f32,
     pub effects: f32,
     pub display: Display,
+    pub graphics: Graphics,
     pub camera: CameraOptions,
 }
 
@@ -35,6 +36,7 @@ impl Default for Preferences {
             music: 0.7,
             effects: 0.7,
             display: Display::default(),
+            graphics: Graphics::default(),
             camera: CameraOptions::default(),
         }
     }
@@ -51,6 +53,23 @@ const INTERFACES: [(&str, GraphicsInterface); 3] = [
     ("vulkan", GraphicsInterface::Vulkan),
     ("dx12", GraphicsInterface::Dx12),
 ];
+
+/// In the file and in scripts.
+const OCCLUSION: [(&str, AmbientOcclusion); 3] = [
+    ("off", AmbientOcclusion::Off),
+    ("low", AmbientOcclusion::Low),
+    ("high", AmbientOcclusion::High),
+];
+
+pub fn occlusion_named(name: &str) -> Option<AmbientOcclusion> {
+    let found = OCCLUSION.iter().find(|(key, _)| *key == name);
+    found.map(|(_, quality)| *quality)
+}
+
+fn occlusion_key(quality: AmbientOcclusion) -> &'static str {
+    let found = OCCLUSION.iter().find(|(_, q)| *q == quality);
+    found.map_or("high", |(key, _)| key)
+}
 
 /// `None` also for what does not exist on this system.
 pub fn interface_named(name: &str) -> Option<GraphicsInterface> {
@@ -108,6 +127,15 @@ impl Preferences {
             performance: reader.flag("display", "performance_window", default.display.performance),
             vsync: reader.flag("display", "vsync", default.display.vsync),
             frame_limit: reader.frame_limit(),
+        };
+        let on = default.graphics.effects;
+        let graphics = Graphics {
+            effects: Effects {
+                sky_light: reader.flag("graphics", "sky_light", on.sky_light),
+                ambient_occlusion: reader.occlusion(on.ambient_occlusion),
+                tone_mapping: reader.flag("graphics", "tone_mapping", on.tone_mapping),
+                fog: reader.flag("graphics", "fog", on.fog),
+            },
             interface: reader.interface(),
         };
         Self {
@@ -115,6 +143,7 @@ impl Preferences {
             music,
             effects,
             display,
+            graphics,
             camera,
         }
     }
@@ -122,6 +151,7 @@ impl Preferences {
     fn write(&self, document: &mut Map<String, Value>) {
         // Without the digits that only exist in the wider type.
         let number = |value: f32| Value::from((f64::from(value) * 100.0).round() / 100.0);
+        let lighting = self.graphics.effects;
         for (section, key, value) in [
             ("sound", "muted", self.muted.into()),
             ("sound", "music", number(self.music)),
@@ -141,10 +171,19 @@ impl Preferences {
                     FrameLimit::Unlimited => UNLIMITED.into(),
                 },
             ),
+            ("graphics", "sky_light", lighting.sky_light.into()),
+            (
+                "graphics",
+                "ambient_occlusion",
+                occlusion_key(lighting.ambient_occlusion).into(),
+            ),
+            ("graphics", "tone_mapping", lighting.tone_mapping.into()),
+            ("graphics", "fog", lighting.fog.into()),
+            // Older than the section it is shown in.
             (
                 "display",
                 "graphics_interface",
-                interface_key(self.display.interface).into(),
+                interface_key(self.graphics.interface).into(),
             ),
             ("camera", "look_at_height", number(self.camera.height)),
             ("camera", "field_of_view", number(self.camera.fov)),
@@ -189,6 +228,19 @@ impl Reader<'_> {
         }
         self.problems
             .push(format!("{section}.{key} is not true or false"));
+        default
+    }
+
+    fn occlusion(&mut self, default: AmbientOcclusion) -> AmbientOcclusion {
+        let (section, key) = ("graphics", "ambient_occlusion");
+        let Some(value) = self.find(section, key) else {
+            return default;
+        };
+        if let Some(quality) = value.as_str().and_then(occlusion_named) {
+            return quality;
+        }
+        self.problems
+            .push(format!("{section}.{key} is not off, low or high"));
         default
     }
 
@@ -388,6 +440,14 @@ mod tests {
                 performance: true,
                 vsync: false,
                 frame_limit: FrameLimit::Fps(144),
+            },
+            graphics: Graphics {
+                effects: Effects {
+                    sky_light: false,
+                    ambient_occlusion: AmbientOcclusion::Low,
+                    tone_mapping: false,
+                    fog: false,
+                },
                 interface: GraphicsInterface::Vulkan,
             },
             camera: CameraOptions {
@@ -549,12 +609,38 @@ mod tests {
             let document = serde_json::from_str(&format!(r#"{{"display": {stored}}}"#)).unwrap();
             let mut problems = Vec::new();
             let read = Preferences::read(&document, &mut problems)
-                .display
+                .graphics
                 .interface;
             assert_eq!((read, problems.len()), expected, "{stored}: {problems:?}");
         }
         for interface in GraphicsInterface::OFFERED {
             assert_eq!(interface_named(interface_key(*interface)), Some(*interface));
+        }
+    }
+
+    #[test]
+    fn effects_are_on_unless_the_file_says_otherwise() {
+        let read = |graphics: &str| {
+            let document = format!(r#"{{"graphics": {graphics}}}"#);
+            let document = serde_json::from_str(&document).unwrap();
+            let mut problems = Vec::new();
+            let read = Preferences::read(&document, &mut problems);
+            (read.graphics.effects, problems.len())
+        };
+        assert_eq!(read("{}"), (Effects::ALL, 0));
+        let odd = r#"{"ambient_occlusion": "ultra", "fog": 1, "sky_light": null}"#;
+        assert_eq!(read(odd), (Effects::ALL, 3));
+        let none = r#"{"ambient_occlusion": "off", "fog": false, "sky_light": false,
+            "tone_mapping": false}"#;
+        assert_eq!(read(none), (Effects::NONE, 0));
+        for (key, quality) in OCCLUSION {
+            assert_eq!(occlusion_named(occlusion_key(quality)), Some(quality));
+            let expected = Effects {
+                ambient_occlusion: quality,
+                ..Effects::ALL
+            };
+            let stored = format!(r#"{{"ambient_occlusion": "{key}"}}"#);
+            assert_eq!(read(&stored), (expected, 0));
         }
     }
 }

@@ -30,7 +30,7 @@ use crate::text;
 use crate::ui::characters::{CharacterScreen, Waiting};
 use crate::ui::hud::{self, Status};
 use crate::ui::login::LoginScreen;
-use crate::ui::menu::{Display, GraphicsInUse, Settings};
+use crate::ui::menu::{Display, Graphics, GraphicsInUse, Settings};
 use crate::ui::performance::{PerformanceWindow, Sources};
 use crate::ui::{self, theme, Action, Dock, Panels};
 use crate::view::actors::{Actors, Models};
@@ -79,7 +79,8 @@ pub struct Client {
     enter_as: Option<String>,
     fps: FpsCounter,
     pub display: Display,
-    graphics: GraphicsInUse,
+    pub graphics: Graphics,
+    graphics_in_use: GraphicsInUse,
     performance: Performance,
     performance_window: PerformanceWindow,
     /// Spent on the user interface in the last frame.
@@ -121,7 +122,8 @@ impl Client {
             enter_as: None,
             fps: FpsCounter::default(),
             display: chosen.display,
-            graphics: GraphicsInUse::new(chosen.display.interface, ctx.display_info()),
+            graphics: chosen.graphics,
+            graphics_in_use: GraphicsInUse::new(chosen.graphics.interface, ctx.display_info()),
             performance: Performance::default(),
             performance_window: PerformanceWindow::default(),
             ui_time: Duration::ZERO,
@@ -259,7 +261,8 @@ impl Client {
                         sounds: &mut self.sounds,
                         display: &mut self.display,
                         camera: &mut self.camera_options,
-                        graphics: &self.graphics,
+                        graphics: &mut self.graphics,
+                        graphics_in_use: &self.graphics_in_use,
                     },
                     now,
                     &mut actions,
@@ -294,9 +297,11 @@ impl Client {
             music: self.sounds.music,
             effects: self.sounds.effects,
             display: self.display,
+            graphics: self.graphics,
             camera: self.camera_options,
         };
         self.preferences.update(chosen, now);
+        ctx.set_effects(self.graphics.effects);
         ctx.set_vsync(self.display.vsync);
         ctx.set_frame_interval(self.display.frame_limit.interval());
         if self.quitting {

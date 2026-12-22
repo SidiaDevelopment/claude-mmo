@@ -3,6 +3,7 @@
 
 pub mod actors;
 mod animation;
+mod atmosphere;
 pub mod backdrop;
 pub mod camera;
 pub mod nameplates;

@@ -12,7 +12,7 @@ use crate::performance::{
     FrameSummary, FrameTimes, Performance, Rate, Report, BARS, GRAPH_SECONDS,
 };
 
-const WIDTH: f32 = 318.0;
+const WIDTH: f32 = 352.0;
 const LABEL_WIDTH: usize = 11;
 const TEXT: f32 = 11.0;
 const GRAPH_HEIGHT: f32 = 36.0;
@@ -128,6 +128,8 @@ impl PerformanceWindow {
             GpuTiming::Measured(gpu) => {
                 self.row("total", millis(gpu.total()));
                 self.row("shadows", millis(gpu.shadows));
+                self.row("depth", millis(gpu.depth));
+                self.row("occlusion", millis(gpu.ambient_occlusion));
                 self.row("scene", millis(gpu.scene));
                 self.row("UI", millis(gpu.ui));
             }
@@ -137,12 +139,15 @@ impl PerformanceWindow {
     }
 
     fn scene(&mut self, stats: &RenderStats) {
-        self.title("SCENE      all: world + shadows + UI");
-        let passes = [stats.scene, stats.shadows, stats.ui];
-        let all = stats.scene + stats.shadows + stats.ui;
+        self.title("SCENE      all: world + shadows + depth + UI");
+        let passes = [stats.scene, stats.shadows, stats.depth, stats.ui];
+        let all = stats.scene + stats.shadows + stats.depth + stats.ui;
         let split = |count: fn(&engine::PassStats) -> u64| {
-            let [scene, shadows, ui] = passes.each_ref().map(|p| short(count(p)));
-            format!("{}: {scene} + {shadows} + {ui}", short(count(&all)))
+            let [scene, shadows, depth, ui] = passes.each_ref().map(|p| short(count(p)));
+            format!(
+                "{}: {scene} + {shadows} + {depth} + {ui}",
+                short(count(&all))
+            )
         };
         self.row("draw calls", split(|p| p.draw_calls as u64));
         self.row("instances", split(|p| p.instances as u64));

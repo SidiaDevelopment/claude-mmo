@@ -148,6 +148,9 @@ screenshot ${out}/22b-options.png
 menu options display
 wait 0.3
 screenshot ${out}/22c-options-display.png
+menu options graphics
+wait 0.3
+screenshot ${out}/22d-options-graphics.png
 press esc
 wait 0.1
 menu continue

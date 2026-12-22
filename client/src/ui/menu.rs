@@ -2,7 +2,7 @@
 //! an online game and cannot be paused.
 
 use engine::egui::{self, vec2, Button, Color32, RichText, Slider, Ui, UiBuilder};
-use engine::{DisplayInfo, GraphicsInterface};
+use engine::{AmbientOcclusion, DisplayInfo, Effects, GraphicsInterface};
 
 use super::{theme, Action};
 use crate::fps::FrameLimit;
@@ -34,6 +34,7 @@ impl Page {
 pub enum Section {
     Sound,
     Display,
+    Graphics,
     Camera,
 }
 
@@ -41,8 +42,9 @@ pub enum Section {
 pub struct Settings<'a> {
     pub sounds: &'a mut Sounds,
     pub display: &'a mut Display,
+    pub graphics: &'a mut Graphics,
+    pub graphics_in_use: &'a GraphicsInUse,
     pub camera: &'a mut CameraOptions,
-    pub graphics: &'a GraphicsInUse,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -51,6 +53,11 @@ pub struct Display {
     pub performance: bool,
     pub vsync: bool,
     pub frame_limit: FrameLimit,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Graphics {
+    pub effects: Effects,
     /// Used from the next start on.
     pub interface: GraphicsInterface,
 }
@@ -111,18 +118,18 @@ impl Default for Display {
             performance: false,
             vsync: true,
             frame_limit: FrameLimit::default(),
-            interface: GraphicsInterface::default(),
         }
     }
 }
 
 impl Section {
-    const ALL: [Self; 3] = [Self::Sound, Self::Display, Self::Camera];
+    const ALL: [Self; 4] = [Self::Sound, Self::Display, Self::Graphics, Self::Camera];
 
     fn title(self) -> &'static str {
         match self {
             Self::Sound => "Sound",
             Self::Display => "Display",
+            Self::Graphics => "Graphics",
             Self::Camera => "Camera",
         }
     }
@@ -130,8 +137,9 @@ impl Section {
     fn show(self, ui: &mut Ui, settings: &mut Settings) {
         match self {
             Self::Sound => sound(ui, settings.sounds),
+            Self::Graphics => graphics(ui, settings.graphics, settings.graphics_in_use),
             Self::Camera => camera(ui, settings.camera),
-            Self::Display => display(ui, settings.display, settings.graphics),
+            Self::Display => display(ui, settings.display),
         }
     }
 }
@@ -213,7 +221,7 @@ fn sound(ui: &mut Ui, sounds: &mut Sounds) {
     });
 }
 
-fn display(ui: &mut Ui, options: &mut Display, graphics: &GraphicsInUse) {
+fn display(ui: &mut Ui, options: &mut Display) {
     ui.checkbox(&mut options.show_fps, "Show the frame rate (fps)");
     ui.checkbox(&mut options.performance, "Performance window (F3)");
     ui.checkbox(&mut options.vsync, "Vertical sync");
@@ -231,6 +239,44 @@ fn display(ui: &mut Ui, options: &mut Display, graphics: &GraphicsInUse) {
         ui,
         "With vertical sync the monitor limits the frame rate as well.",
     );
+}
+
+fn graphics(ui: &mut Ui, options: &mut Graphics, in_use: &GraphicsInUse) {
+    let effects = &mut options.effects;
+    ui.label(RichText::new("Ambient occlusion").color(theme::MUTED));
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().button_padding.x = 9.0;
+        for (name, quality) in [
+            ("Off", AmbientOcclusion::Off),
+            ("Low", AmbientOcclusion::Low),
+            ("High", AmbientOcclusion::High),
+        ] {
+            let button = Button::new(name).selected(quality == effects.ambient_occlusion);
+            if ui.add(button).clicked() {
+                effects.ambient_occlusion = quality;
+            }
+        }
+    });
+    theme::note(
+        ui,
+        "Soft shadows in corners and under objects. The costliest of these effects.",
+    );
+    for (on, name, note) in [
+        (
+            &mut effects.sky_light,
+            "Sky light",
+            "Blue light from above, and light from the ground below.",
+        ),
+        (
+            &mut effects.tone_mapping,
+            "Tone mapping",
+            "Bright places keep their colour and detail.",
+        ),
+        (&mut effects.fog, "Fog", "The distance fades into the sky."),
+    ] {
+        ui.checkbox(on, name);
+        theme::note(ui, note);
+    }
     ui.label(RichText::new("Graphics interface").color(theme::MUTED));
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().button_padding.x = 9.0;
@@ -242,7 +288,7 @@ fn display(ui: &mut Ui, options: &mut Display, graphics: &GraphicsInUse) {
             }
         }
     });
-    for note in graphics.notes() {
+    for note in in_use.notes() {
         theme::note(ui, &note);
     }
 }

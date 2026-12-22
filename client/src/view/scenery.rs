@@ -7,6 +7,7 @@ use std::path::Path;
 use engine::{Color, Context, Mat4, Mesh, MeshData, ModelError, Ray, Vec3};
 use gamedata::{MapDef, Obstacle};
 
+use super::atmosphere::Look;
 use super::{raycast, Scatter};
 
 /// Ground and forest continue this far outside the playable area.
@@ -23,6 +24,7 @@ struct Crown {
 }
 
 pub struct Scenery {
+    look: Look,
     /// Merged ground, border, walls, trunks and grass.
     solid: Mesh,
     crowns: Vec<Crown>,
@@ -91,6 +93,7 @@ impl Scenery {
             }
         }
         Ok(Self {
+            look: Look::of(&map.key),
             solid: ctx.create_mesh(&solid)?,
             crowns,
             models: vec![(house, houses), (well, wells)],
@@ -101,6 +104,8 @@ impl Scenery {
 
     /// `subject` is what the camera looks at and must stay visible.
     pub fn draw(&self, ctx: &mut Context, subject: Vec3) {
+        // Every frame: this way the login screen gets its own back as well.
+        self.look.apply(ctx);
         ctx.draw(&self.solid, Mat4::IDENTITY, Color::WHITE);
         for (model, places) in &self.models {
             ctx.draw_instanced(model, places.iter().copied());

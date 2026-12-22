@@ -6,11 +6,11 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{bail, ensure, Context, Result};
-use engine::{GraphicsInterface, KeyCode};
+use engine::{AmbientOcclusion, Effects, GraphicsInterface, KeyCode};
 
 use super::condition::{Condition, Number, TradeState};
 use crate::game::Destination;
-use crate::preferences::interface_named;
+use crate::preferences::{interface_named, occlusion_named};
 use crate::ui::menu::Section;
 use crate::ui::social::Tab;
 use crate::ui::Dock;
@@ -19,6 +19,50 @@ use protocol::{ChatChannel, SocialRequest};
 
 const DEFAULT_STEP_TIMEOUT: Duration = Duration::from_secs(20);
 const DEFAULT_OVERALL_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// A lighting effect of the options, and what it is set to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effect {
+    All(bool),
+    SkyLight(bool),
+    AmbientOcclusion(AmbientOcclusion),
+    ToneMapping(bool),
+    Fog(bool),
+}
+
+impl Effect {
+    pub fn apply(self, effects: &mut Effects) {
+        match self {
+            Self::All(true) => *effects = Effects::ALL,
+            Self::All(false) => *effects = Effects::NONE,
+            Self::SkyLight(on) => effects.sky_light = on,
+            Self::AmbientOcclusion(quality) => effects.ambient_occlusion = quality,
+            Self::ToneMapping(on) => effects.tone_mapping = on,
+            Self::Fog(on) => effects.fog = on,
+        }
+    }
+}
+
+fn effect(name: &str, value: &str) -> Result<Effect> {
+    if name == "ambient_occlusion" {
+        let quality = occlusion_named(value);
+        let quality =
+            quality.with_context(|| format!("expected off, low or high, not {value:?}"))?;
+        return Ok(Effect::AmbientOcclusion(quality));
+    }
+    let on = match value {
+        "on" => true,
+        "off" => false,
+        other => bail!("expected on or off, not {other:?}"),
+    };
+    Ok(match name {
+        "all" => Effect::All(on),
+        "sky_light" => Effect::SkyLight(on),
+        "tone_mapping" => Effect::ToneMapping(on),
+        "fog" => Effect::Fog(on),
+        other => bail!("there is no effect {other:?}"),
+    })
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Who {
@@ -104,6 +148,7 @@ pub enum Step {
     PerformanceWindow,
     /// Counts from the next start, as in the options.
     GraphicsInterface(GraphicsInterface),
+    Effect(Effect),
     SocialTab(Tab),
     Use(String),
     Shop(bool),
@@ -283,6 +328,7 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
             "options" => MenuStep::Options(match args.next() {
                 None | Some("sound") => Section::Sound,
                 Some("display") => Section::Display,
+                Some("graphics") => Section::Graphics,
                 Some("camera") => Section::Camera,
                 Some(other) => bail!("there are no options {other:?}"),
             }),
@@ -336,6 +382,10 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
                 CameraOptions::FOV
             );
             Step::CameraOptions(CameraOptions { height, fov })
+        }
+        "effect" => {
+            let name = args.word("an effect or all")?;
+            Step::Effect(effect(name, args.word("on, off, low or high")?)?)
         }
         "graphics_interface" => {
             let name = args.word("automatic, vulkan or dx12")?;
@@ -853,6 +903,9 @@ mod tests {
             ("menu save", "the menu has no"),
             ("panel sound", "no panel"),
             ("graphics_interface glide", "no graphics interface"),
+            ("effect bloom on", "no effect"),
+            ("effect fog high", "on or off"),
+            ("effect ambient_occlusion on", "off, low or high"),
             ("friend eat Bob", "cannot friend"),
             ("skill 999", "too large"),
             ("wait_until trade lost", "never"),
@@ -863,5 +916,25 @@ mod tests {
             let error = error(text);
             assert!(error.contains(expected), "{text}: {error}");
         }
+    }
+
+    #[test]
+    fn effects_are_switched_one_by_one_or_all_at_once() {
+        let mut effects = Effects::ALL;
+        for (name, value) in [
+            ("sky_light", "off"),
+            ("ambient_occlusion", "off"),
+            ("tone_mapping", "off"),
+            ("fog", "off"),
+        ] {
+            assert_ne!(effects, Effects::NONE);
+            effect(name, value).unwrap().apply(&mut effects);
+        }
+        assert_eq!(effects, Effects::NONE);
+        effect("all", "on").unwrap().apply(&mut effects);
+        assert_eq!(effects, Effects::ALL);
+        let low = effect("ambient_occlusion", "low").unwrap();
+        low.apply(&mut effects);
+        assert_eq!(effects.ambient_occlusion, AmbientOcclusion::Low);
     }
 }

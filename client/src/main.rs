@@ -203,7 +203,7 @@ fn run(options: Options) -> anyhow::Result<()> {
     let data = options.data.clone().or_else(GameData::locate_dir);
     let data = data.context("cannot find the data directory; use --data")?;
     let preferences = PreferencesFile::open(options.settings_file(&data));
-    let graphics_interface = preferences.preferences().display.interface;
+    let graphics_interface = preferences.preferences().graphics.interface;
     let data = Arc::new(GameData::load(data)?);
     let assets = options.assets.or_else(|| locate("assets"));
     let assets = assets.context("cannot find the assets directory; use --assets")?;
