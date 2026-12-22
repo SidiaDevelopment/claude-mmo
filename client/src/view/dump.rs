@@ -8,21 +8,25 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::Context as _;
-use engine::{load_gltf, Color, Light, Mat4, Vec3};
+use engine::{load_gltf, Color, Light, Mat4, Material, MeshData, Vec2, Vec3};
 use gamedata::{GameData, MapDef};
 use serde::Serialize;
 use serde_json::json;
 
 use super::actors::portal_transform;
 use super::atmosphere::Look;
-use super::plan::{Object, Plan, Role};
+use super::layout::Layout;
+use super::plan::{Built, Object, Plan, Role};
 use super::props::{Prop, Textures};
-use super::unwrap;
+use super::{ground, unwrap};
 
 /// Increased when a reader has to change.
 const VERSION: u32 = 1;
+/// Width and height of the pictures of the ground.
+const GROUND_PIXELS: u32 = 1024;
 /// Moving things reach up to this height.
 const PROBE_HEIGHT: f32 = 3.0;
 
@@ -177,11 +181,20 @@ fn dump_map(
     let mut everything = Bounds::NOTHING;
     let mut counts: BTreeMap<Class, usize> = BTreeMap::new();
 
-    let mut pictures = gltf::Pictures::new(&map.key, textures);
+    let mut pictures = gltf::Pictures::new(textures);
     let mut generated = Vec::new();
     for built in &plan.built {
         let name = format!("{}.{}", map.key, built.name);
-        gltf::write(folder, &name, &built.mesh, &mut pictures)?;
+        let mut parts = built.mesh.textured.iter();
+        let layered = parts.any(|p| !p.material.layers.is_empty());
+        if layered {
+            let mesh = with_picture(map, textures, built)?;
+            let picture = &mesh.textured[0].material.texture;
+            pictures.add(folder, picture, &name)?;
+            gltf::write(folder, &name, &mesh, &pictures)?;
+        } else {
+            gltf::write(folder, &name, &built.mesh, &pictures)?;
+        }
         let transform = Mat4::from_translation(built.at);
         everything = everything.with(built.mesh.bounds().unwrap_or_default(), transform);
         let masonry = !built.name.starts_with("ground");
@@ -281,6 +294,28 @@ fn one_per_line<T: Serialize>(list: &[T]) -> anyhow::Result<String> {
     Ok(format!("[\n{}\n]", lines?.join(",\n")))
 }
 
+/// The ground with one picture instead of layers, which only our engine has.
+/// The picture lies as the light map does.
+fn with_picture(map: &MapDef, textures: &Textures, built: &Built) -> anyhow::Result<MeshData> {
+    let corner = built.mesh.bounds().unwrap_or_default().0;
+    let picture = ground::picture(
+        textures,
+        &Layout::new(map),
+        Vec2::new(corner.x, corner.z),
+        built.lightmap_metres,
+        GROUND_PIXELS,
+    )?;
+    let mut mesh = built
+        .mesh
+        .clone()
+        .textured(Material::new(Arc::new(picture)));
+    for vertex in &mut mesh.vertices {
+        vertex.uv = vertex.lightmap_uv;
+        vertex.layers = [0.0; 2];
+    }
+    Ok(mesh)
+}
+
 fn conventions() -> serde_json::Value {
     json!({
         "units": "metres",
@@ -325,8 +360,6 @@ fn light(look: &Look) -> anyhow::Result<String> {
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
-
-    use engine::{MeshData, Vec2};
 
     use super::*;
     use crate::game::testing;
@@ -416,14 +449,19 @@ mod tests {
             let file = folder.0.join(format!("meadow.{}.gltf", built.name));
             let read = load_gltf(file).unwrap();
             assert!(lightmap_fits(&read), "{}", built.name);
+            let written = if built.name.starts_with("ground") {
+                with_picture(map, &textures, built).unwrap()
+            } else {
+                built.mesh.clone()
+            };
             // The file has one list of vertices for each texture.
             let corners = |mesh: &MeshData| -> Vec<engine::Vertex> {
                 let indices = mesh.indices.iter();
                 indices.map(|i| mesh.vertices[*i as usize]).collect()
             };
-            assert!(corners(&read) == corners(&built.mesh), "{}", built.name);
-            assert_eq!(read.textured.len(), built.mesh.textured.len());
-            for (a, b) in read.textured.iter().zip(&built.mesh.textured) {
+            assert!(corners(&read) == corners(&written), "{}", built.name);
+            assert_eq!(read.textured.len(), written.textured.len());
+            for (a, b) in read.textured.iter().zip(&written.textured) {
                 assert!(a.indices == b.indices && a.material == b.material);
             }
         }

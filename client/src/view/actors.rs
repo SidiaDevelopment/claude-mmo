@@ -315,32 +315,14 @@ impl Actors {
         let transform = Mat4::from_translation(pose.position)
             * Mat4::from_rotation_y(pose.yaw)
             * Mat4::from_scale(Vec3::splat(figure.scale));
-        let tint = match (kind, world.entities.get(&id)) {
-            // Everybody wears the same clothes; the shade tells them apart.
-            (Kind::Player { .. }, Some(other)) => shade_of(&other.name),
-            _ => figure.tint,
-        };
-        let tint = flashed(tint, world.effects.flash(id, now));
+        // Never a colour for each player: the characters have one texture for
+        // skin and clothes, so it would change their faces.
+        let tint = flashed(figure.tint, world.effects.flash(id, now));
         ctx.draw_animated(&figure.model, &body.animator, transform, tint);
         if let (Some(weapon), Some(hand)) = (models.weapon(kind), body.animator.joint(HAND)) {
             ctx.draw(weapon, transform * hand, Color::WHITE);
         }
     }
-}
-
-/// A light tint that is always the same for a name.
-fn shade_of(name: &str) -> Color {
-    const SHADES: [(f32, f32, f32); 6] = [
-        (1.5, 0.8, 0.55),
-        (0.75, 1.25, 0.6),
-        (1.25, 0.75, 1.1),
-        (1.35, 1.15, 0.5),
-        (0.65, 1.1, 1.05),
-        (0.7, 0.7, 0.75),
-    ];
-    let sum: usize = name.bytes().map(usize::from).sum();
-    let (r, g, b) = SHADES[sum % SHADES.len()];
-    Color::linear(r, g, b)
 }
 
 /// Red for a moment after a hit.

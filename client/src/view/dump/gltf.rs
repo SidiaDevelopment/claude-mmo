@@ -13,29 +13,35 @@ use serde_json::{json, Value};
 use super::Textures;
 
 /// The pictures of one map and their files, relative to the dump's folder.
-pub struct Pictures<'a> {
-    map: &'a str,
+pub struct Pictures {
     known: Vec<(Arc<TextureData>, String)>,
 }
 
-impl<'a> Pictures<'a> {
+impl Pictures {
     /// Knows the pictures that are copied from the assets.
-    pub fn new(map: &'a str, textures: &Textures) -> Self {
+    pub fn new(textures: &Textures) -> Self {
         let files = Textures::FILES.iter().map(|f| format!("textures/{f}"));
         let known = textures.all().into_iter().cloned().zip(files).collect();
-        Self { map, known }
+        Self { known }
     }
 
-    /// The file of a picture. One that the client painted is written now.
-    fn file(&mut self, folder: &Path, picture: &Arc<TextureData>) -> anyhow::Result<String> {
-        if let Some((_, file)) = self.known.iter().find(|(p, _)| Arc::ptr_eq(p, picture)) {
-            return Ok(file.clone());
-        }
-        let painted = self.known.len() - Textures::FILES.len();
-        let file = format!("textures/{}_painted_{painted}.png", self.map);
+    /// Writes a picture that the client has painted.
+    pub fn add(
+        &mut self,
+        folder: &Path,
+        picture: &Arc<TextureData>,
+        name: &str,
+    ) -> anyhow::Result<()> {
+        let file = format!("textures/{name}.png");
         write_png(&folder.join(&file), picture)?;
-        self.known.push((picture.clone(), file.clone()));
-        Ok(file)
+        self.known.push((picture.clone(), file));
+        Ok(())
+    }
+
+    fn file(&self, picture: &Arc<TextureData>) -> Option<&str> {
+        let known = self.known.iter();
+        let mut known = known.filter(|(p, _)| Arc::ptr_eq(p, picture));
+        known.next().map(|(_, file)| file.as_str())
     }
 }
 
@@ -59,7 +65,7 @@ pub fn write(
     folder: &Path,
     name: &str,
     mesh: &MeshData,
-    pictures: &mut Pictures<'_>,
+    pictures: &Pictures,
 ) -> anyhow::Result<()> {
     let mut numbers = Numbers::default();
     let (mut primitives, mut materials, mut images) = (Vec::new(), Vec::new(), Vec::new());
@@ -89,7 +95,8 @@ pub fn write(
         // glTF knows neither layers nor holes without an alpha channel.
         let simple = part.material.layers.is_empty() && part.material.alpha_cutoff.is_none();
         anyhow::ensure!(simple, "{name}: a material that cannot be written");
-        let file = pictures.file(folder, &part.material.texture)?;
+        let file = pictures.file(&part.material.texture);
+        let file = file.with_context(|| format!("{name}: an unknown picture"))?;
         let title = file
             .trim_start_matches("textures/")
             .trim_end_matches(".png");

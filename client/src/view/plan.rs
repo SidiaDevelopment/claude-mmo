@@ -109,7 +109,7 @@ impl Plan {
             map,
             &layout,
             SURROUNDINGS,
-        )?) {
+        )) {
             built.push(Built {
                 name: name.into(),
                 mesh: part.mesh,

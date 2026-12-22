@@ -18,7 +18,7 @@ have changed.
 |---|---|
 | `<map>.layout.json` | everything below |
 | `<map>.<id>.gltf`, `.bin` | a mesh the client builds itself |
-| `textures/*.png` | the pictures of those meshes: copies from `assets/models/textures`, and the painted transitions of the ground (`<map>_painted_0.png`) |
+| `textures/*.png` | the pictures of those meshes: copies from `assets/models/textures`, and one painted picture for each part of the ground (`<map>.ground.png`, `<map>.ground_outer.png`). The copies `ground_*.png` are not used by any mesh |
 
 ## Conventions
 
@@ -83,8 +83,18 @@ linear, may be above 1).
 | `town_wall` | the wall around a town |
 | `ruin_0` ... | ruins in the wild |
 
-All of them have a texture (`TEXCOORD_0`, repeating) and `COLOR_0`, which
-multiplies it (linear, up to about 1.2).
+All of them have one material with a texture (`TEXCOORD_0`; repeating on the
+masonry) and `COLOR_0`, which multiplies it (linear, up to about 1.2).
+
+The game mixes the ground from three textures with `Vertex::layers`, which glTF
+cannot say. The dump therefore has a picture of the result from above, 1024 x
+1024 pixels for the whole mesh, and `TEXCOORD_0` equals `TEXCOORD_1`. It is
+coarse (9 to 27 cm for each pixel), meant for the colour of reflected light and
+not for looking at.
+
+`TEXCOORD_1` of the ground depends only on the position, so a light map stays
+valid when the ground gets other triangles: `(x, z)` minus the smallest corner
+of the mesh, divided by `lightmap_metres`.
 
 ### Light
 
