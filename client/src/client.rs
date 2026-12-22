@@ -346,6 +346,7 @@ impl Client {
                 display: &ctx.display_info(),
                 post: ctx.post_times(),
                 particles: ctx.particle_count(),
+                lights: ctx.local_light_stats(),
                 baked_light: self
                     .in_game()
                     .map(|game| (game.world.map.key.clone(), game.scenery.baked_light())),

@@ -2,9 +2,10 @@
 
 use engine::egui::scroll_area::ScrollBarVisibility;
 use engine::egui::style::ScrollStyle;
-use engine::egui::{Button, RichText, ScrollArea, Ui};
+use engine::egui::{Button, ScrollArea, Slider, Ui};
 
 use super::theme;
+use crate::view::clock::TimeOfDay;
 use crate::view::scene_options::{SceneOptions, ShadowLevel};
 
 /// For a page that can be higher than the window.
@@ -20,9 +21,10 @@ pub fn scrolling(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
 }
 
 pub fn show(ui: &mut Ui, options: &mut SceneOptions) {
-    ui.label(RichText::new("Shadows").color(theme::MUTED));
+    time(ui, options);
+    theme::caption(ui, "Shadows");
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().button_padding.x = 9.0;
+        ui.spacing_mut().button_padding.x = 13.0;
         for (name, level) in [
             ("Old", ShadowLevel::Old),
             ("Low", ShadowLevel::Low),
@@ -38,6 +40,25 @@ pub fn show(ui: &mut Ui, options: &mut SceneOptions) {
     theme::note(
         ui,
         "How sharp they are and how far they reach. Old: only around your character.",
+    );
+    theme::caption(ui, "Light shadows");
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().button_padding.x = 13.0;
+        for count in SceneOptions::LIGHT_SHADOWS {
+            let name = if count == 0 {
+                "Off".into()
+            } else {
+                count.to_string()
+            };
+            let button = Button::new(name).selected(count == options.light_shadows);
+            if ui.add(button).clicked() {
+                options.light_shadows = count;
+            }
+        }
+    });
+    theme::note(
+        ui,
+        "How many of the nearest lanterns throw shadows at night.",
     );
     for (on, name, note) in [
         (
@@ -60,4 +81,31 @@ pub fn show(ui: &mut Ui, options: &mut SceneOptions) {
         ui.checkbox(on, name);
         theme::note(ui, note);
     }
+}
+
+fn time(ui: &mut Ui, options: &mut SceneOptions) {
+    theme::caption(ui, "Time of day");
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().button_padding.x = 13.0;
+        for (name, time) in [
+            ("Noon", TimeOfDay::Noon),
+            ("Dusk", TimeOfDay::Dusk),
+            ("Night", TimeOfDay::Night),
+            ("Day cycle", TimeOfDay::Cycle),
+        ] {
+            let button = Button::new(name).selected(time == options.time);
+            if ui.add(button).clicked() {
+                options.time = time;
+            }
+        }
+    });
+    if options.time == TimeOfDay::Cycle {
+        ui.spacing_mut().slider_width = 440.0;
+        let length = Slider::new(&mut options.day_minutes, SceneOptions::DAY);
+        ui.add(length.suffix(" min for a day"));
+    }
+    theme::note(
+        ui,
+        "Only on your screen: other players see the time that they have chosen. Needs Sky.",
+    );
 }

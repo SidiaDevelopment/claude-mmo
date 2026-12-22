@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use engine::egui::{self, pos2, vec2, Align2, Color32, Rect, RichText, Sense, Ui};
-use engine::{DisplayInfo, GpuTiming, PostTimes, RenderStats};
+use engine::{DisplayInfo, GpuTiming, LocalLightStats, PostTimes, RenderStats};
 
 use super::theme;
 use crate::game::prediction::Corrections;
@@ -47,6 +47,7 @@ pub struct Sources<'a> {
     pub post: PostTimes,
     /// Alive, in view or not.
     pub particles: usize,
+    pub lights: LocalLightStats,
     /// The map and whether it has baked light. `None` outside the world.
     pub baked_light: Option<(String, &'static str)>,
     /// `None` outside the world.
@@ -74,6 +75,7 @@ impl PerformanceWindow {
         self.post(&sources.post);
         self.scene(sources.stats);
         self.particles(sources);
+        self.lights(&sources.lights);
         if let Some((map, state)) = &sources.baked_light {
             self.row("light", format!("{map}: baked light {state}"));
         }
@@ -157,6 +159,19 @@ impl PerformanceWindow {
         );
         self.row(" glow", format!("{} of scene", millis(times.bloom)));
         self.row(" finish", format!("{} of scene", millis(times.finish)));
+    }
+
+    fn lights(&mut self, lights: &LocalLightStats) {
+        self.row(
+            "lights",
+            format!(
+                "{} of {} in view, {} with shadows ({})",
+                lights.seen,
+                lights.lights,
+                lights.shadowed,
+                millis(lights.shadow_time)
+            ),
+        );
     }
 
     fn particles(&mut self, sources: &Sources) {
@@ -392,6 +407,7 @@ mod tests {
             stats: &RenderStats::default(),
             post: PostTimes::default(),
             particles: 0,
+            lights: LocalLightStats::default(),
             display: &display,
             baked_light: Some(("town".into(), "ok")),
             corrections: None,
