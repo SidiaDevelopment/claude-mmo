@@ -24,7 +24,8 @@ struct Settings {
 }
 
 pub(super) struct ParticlePass {
-    pipeline: wgpu::RenderPipeline,
+    /// Without and with local lights.
+    pipelines: [wgpu::RenderPipeline; 2],
     settings: wgpu::Buffer,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
@@ -42,6 +43,7 @@ impl ParticlePass {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         globals: &wgpu::BindGroupLayout,
+        arriving: &wgpu::BindGroupLayout,
         sky: &SkyPass,
     ) -> Self {
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
@@ -84,6 +86,8 @@ impl ParticlePass {
                     include_str!("tone.wgsl"),
                     include_str!("common.wgsl"),
                     include_str!("sky.wgsl"),
+                    include_str!("shadow.wgsl"),
+                    include_str!("lights.wgsl"),
                     include_str!("particles.wgsl")
                 )
                 .into(),
@@ -94,55 +98,61 @@ impl ParticlePass {
             bind_group_layouts: &[
                 Some(globals),
                 Some(&layout),
-                Some(sky.nothing_layout()),
+                Some(arriving),
                 Some(sky.layout()),
             ],
             immediate_size: 0,
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("particles"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_particle"),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: size_of::<ParticleInstance>() as u64,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &wgpu::vertex_attr_array![
-                        0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4
-                    ],
-                })],
-            },
-            primitive: Default::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: wgpu::MultisampleState {
-                count: SAMPLES,
+        let pipeline = |constants: &[(&str, f64)]| {
+            let options = wgpu::PipelineCompilationOptions {
+                constants,
                 ..Default::default()
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_particle"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    // The shader decides for each particle whether it hides
-                    // (alpha) or only adds (no alpha), so that both kinds can be
-                    // drawn in one go and in the right order.
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    ..SCENE_FORMAT.into()
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+            };
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("particles"),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_particle"),
+                    compilation_options: options.clone(),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: size_of::<ParticleInstance>() as u64,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &wgpu::vertex_attr_array![
+                            0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4
+                        ],
+                    })],
+                },
+                primitive: Default::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(wgpu::CompareFunction::Less),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: wgpu::MultisampleState {
+                    count: SAMPLES,
+                    ..Default::default()
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_particle"),
+                    compilation_options: options.clone(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        // The shader decides for each particle whether it hides
+                        // (alpha) or only adds (no alpha), so that both kinds can be
+                        // drawn in one go and in the right order.
+                        blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                        ..SCENE_FORMAT.into()
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
         Self {
-            pipeline,
+            pipelines: [pipeline(&[]), pipeline(&[("LAMPS", 1.0)])],
             settings: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("particles"),
                 size: size_of::<Settings>() as u64,
@@ -243,8 +253,9 @@ impl ParticlePass {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         targets: &Targets,
-        globals: &wgpu::BindGroup,
+        [globals, arriving]: [&wgpu::BindGroup; 2],
         sky: &SkyPass,
+        lamps: bool,
         timer: &GpuTimer,
     ) {
         let (Some(instances), Some((_, bind_group)), false) =
@@ -272,10 +283,10 @@ impl ParticlePass {
             timestamp_writes: timer.writes(Pass::Particles),
             ..Default::default()
         });
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(&self.pipelines[usize::from(lamps)]);
         pass.set_bind_group(0, globals, &[]);
         pass.set_bind_group(1, bind_group, &[]);
-        pass.set_bind_group(2, sky.nothing(), &[]);
+        pass.set_bind_group(2, arriving, &[]);
         pass.set_bind_group(3, sky.bind_group(), &[]);
         pass.set_vertex_buffer(0, instances.slice(..));
         pass.draw(0..6, 0..self.staging.len() as u32);

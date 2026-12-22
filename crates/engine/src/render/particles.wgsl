@@ -15,6 +15,9 @@ struct ParticleSettings {
 @group(1) @binding(2) var sprites: texture_2d<f32>;
 @group(1) @binding(3) var sprite_sampler: sampler;
 
+// Whether the pipeline is for a frame with local lights.
+override LAMPS: bool = false;
+
 const COLUMNS: f32 = 4.0;
 const ROWS: f32 = 2.0;
 
@@ -37,6 +40,8 @@ struct ParticleOutput {
     @location(4) @interpolate(flat) kind: vec3<f32>,
     // The middle, in the world.
     @location(5) @interpolate(flat) middle: vec3<f32>,
+    // Of local lights.
+    @location(6) lamps: vec3<f32>,
 }
 
 @vertex
@@ -75,6 +80,14 @@ fn vs_particle(@builtin(vertex_index) index: u32, in: ParticleInput) -> Particle
     out.distances = vec2<f32>(depth, length(from_camera));
     out.kind = in.kind.yzw;
     out.middle = in.place.xyz;
+    // For each corner: enough for something without a clear shape.
+    if in.kind.y > 0.0 && LAMPS {
+        let normal = normalize(
+            (right * out.across.x + up * out.across.y) * 0.8 - globals.view_forward.xyz,
+        );
+        let corner = in.place.xyz + (right * offset.x + up * offset.y) * 0.6;
+        out.lamps = local_light_soft(corner, in.place.xyz, normal, 0.5, false);
+    }
     return out;
 }
 
@@ -107,7 +120,12 @@ fn fs_particle(in: ParticleOutput) -> @location(0) vec4<f32> {
     }
     var color = in.color.rgb;
     if in.kind.x > 0.0 {
-        color *= mix(vec3<f32>(1.0), particle_light(in.across), in.kind.x);
+        if LAMPS {
+            let light = particle_light(in.across) + in.lamps;
+            color *= mix(vec3<f32>(1.0), light, in.kind.x);
+        } else {
+            color *= mix(vec3<f32>(1.0), particle_light(in.across), in.kind.x);
+        }
     }
     if in.kind.y > 0.5 {
         // The fog hides its light, but has no light of its own to add here.

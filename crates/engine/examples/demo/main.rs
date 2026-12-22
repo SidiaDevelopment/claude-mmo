@@ -9,6 +9,7 @@
 mod baked;
 mod glow;
 mod grass;
+mod night;
 mod options;
 mod outdoors;
 mod sheet;
@@ -23,8 +24,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use engine::{
-    run, App, AppConfig, Context, GpuTimes, GpuTiming, KeyCode, Light, PostTimes, Quat,
-    ScreenshotError,
+    run, App, AppConfig, Context, GpuTimes, GpuTiming, KeyCode, Light, LocalLightStats, PostTimes,
+    Quat, ScreenshotError,
 };
 
 use options::{Options, USAGE};
@@ -52,6 +53,9 @@ struct Demo {
     /// One for each frame that was measured.
     gpu_times: Vec<GpuTimes>,
     post_times: Vec<PostTimes>,
+    /// The most of any frame for the shadow maps, otherwise of the last one.
+    lights: LocalLightStats,
+    light_times: Vec<std::time::Duration>,
     /// Alive, and in view.
     particles: (usize, usize),
 }
@@ -64,6 +68,7 @@ impl Demo {
         ctx.set_effects(options.effects);
         ctx.set_detailed_stats(options.gpu_times);
         ctx.set_bloom(options.bloom);
+        ctx.set_local_lighting(options.local);
         ctx.set_emissive_strength(options.emissive);
         let scene: Box<dyn Scene> = if options.glow {
             Box::new(glow::Glow::new(ctx, &options)?)
@@ -75,6 +80,8 @@ impl Demo {
             Box::new(grass::Field::new(ctx, &options)?)
         } else if options.street {
             Box::new(street::Street::new(ctx, &options)?)
+        } else if options.night.is_some() {
+            Box::new(night::Night::new(ctx, &options)?)
         } else if options.outdoors {
             Box::new(outdoors::Outdoors::new(ctx, &options)?)
         } else if options.surface {
@@ -98,6 +105,8 @@ impl Demo {
             app_times: Vec::new(),
             gpu_times: Vec::new(),
             post_times: Vec::new(),
+            lights: Default::default(),
+            light_times: Vec::new(),
             particles: (0, 0),
         })
     }
@@ -121,7 +130,11 @@ impl App for Demo {
         if let GpuTiming::Measured(times) = ctx.render_stats().gpu {
             self.gpu_times.push(times);
             self.post_times.push(ctx.post_times());
+            self.light_times.push(ctx.local_light_stats().shadow_time);
         }
+        let maps = self.lights.shadow_maps;
+        self.lights = ctx.local_light_stats();
+        self.lights.shadow_maps = maps.max(self.lights.shadow_maps);
         self.particles = (ctx.particle_count(), ctx.render_stats().particles.instances);
         self.scene.frame(ctx);
         if let Some(sky) = self.options.sky {
@@ -240,7 +253,14 @@ fn main() -> ExitCode {
         let (alive, seen) = demo.particles;
         println!("particles: {alive} alive, {seen} in view");
     }
+    if demo.lights.lights > 0 {
+        println!("{:?}", demo.lights);
+    }
     print_gpu_times(&demo.gpu_times, &demo.post_times);
+    if demo.lights.lights > 0 && !demo.light_times.is_empty() {
+        let first = (demo.light_times.len() / 4).min(60);
+        print_times("of it local shadows", &demo.light_times[first..], |t| *t);
+    }
     match demo.screenshot {
         Some(Ok(())) => println!("screenshot written"),
         Some(Err(error)) => {

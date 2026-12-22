@@ -3,6 +3,8 @@
 //!
 //! 1. shadows ([`mesh_pass`]): depth of the scene as seen from the light, into
 //!    the shadow map ([`shadow`])
+//!    Then those of local lights ([`local_shadow`]), as far as something has
+//!    changed; which lights reach what is in [`lights`]
 //! 2. ambient occlusion ([`occlusion`]): the scene's depth, and from that how
 //!    much of the sky each pixel sees
 //! 3. scene ([`mesh_pass`]): lit meshes and the sky, multisampled,
@@ -30,12 +32,17 @@ mod gpu;
 mod gpu_timer;
 mod grass;
 mod lightmap;
+mod lights;
+mod local_shadow;
 mod mesh;
 mod mesh_pass;
 mod occlusion;
 mod particle_pass;
 mod post;
 mod shadow;
+// `SkyPass::nothing`, for a shader without group 1 or 2, has no user outside of it
+// at the moment.
+#[allow(dead_code)]
 mod sky;
 mod sprites;
 mod stats;
@@ -59,11 +66,12 @@ pub use mesh::{AnimatedModel, Mesh};
 pub use stats::{CpuTimes, GpuTimes, GpuTiming, PassStats, PostTimes, RenderStats};
 
 use crate::animation::AnimatedModelData;
+use crate::lights::LightSystem;
 use crate::particles::ParticleSystem;
 use crate::post::PostSettings;
 use crate::{
     Atmosphere, Camera, Color, Effects, EngineError, GrassLight, GrassPlant, GrassStyle, Light,
-    LightmapData, MeshData, ModelError, ShadowQuality, Sky,
+    LightmapData, LocalLightStats, MeshData, ModelError, ShadowQuality, Sky,
 };
 use capture::Capturer;
 use gpu::Gpu;
@@ -93,6 +101,7 @@ pub(crate) struct Scene {
     pub show_cascades: bool,
     pub post: PostSettings,
     pub particles: ParticleSystem,
+    pub lights: LightSystem,
 }
 
 /// The window and the graphics device behind it.
@@ -236,6 +245,10 @@ impl Renderer {
 
     pub fn stats(&self) -> RenderStats {
         self.stats
+    }
+
+    pub fn light_stats(&self) -> LocalLightStats {
+        self.mesh_pass.light_stats
     }
 
     pub fn post_times(&self) -> PostTimes {

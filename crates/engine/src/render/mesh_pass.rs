@@ -4,6 +4,8 @@ use glam::{Mat4, Vec3};
 use super::batch::{Call, Frustum, Instance};
 use super::gpu_timer::{GpuTimer, Pass};
 use super::grass::{wind_settings, GrassPass};
+use super::lights::{lights_in_view, LightBuffers};
+use super::local_shadow::LocalShadows;
 use super::occlusion::Occlusion;
 use super::particle_pass::ParticlePass;
 use super::shadow::{Cascade, Cascades, ShadowMap, ShadowSettings};
@@ -15,7 +17,7 @@ use super::{Lightmap, Scene};
 use crate::animation::SkinVertex;
 use crate::mesh_data::Vertex;
 use crate::shadow_quality::MOST_CASCADES;
-use crate::{AmbientOcclusion, LightmapData, ShadowQuality, SurfaceDetail};
+use crate::{AmbientOcclusion, LightmapData, LocalLightStats, ShadowQuality, SurfaceDetail};
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -41,7 +43,7 @@ struct Globals {
     /// strength of glowing surfaces.
     tone: [f32; 4],
     /// 1 if there is baked light, 1 if there is a light map as well, strength
-    /// of the ambient occlusion where it is used.
+    /// of the ambient occlusion where it is used, 1 if there are local lights.
     baked: [f32; 4],
     /// 1 if materials have detail, 1 if ground is displaced.
     detail: [f32; 4],
@@ -103,6 +105,12 @@ pub(super) struct MeshPass {
     shadow_map: ShadowMap,
     cascades: Cascades,
     shadow_sampler: wgpu::Sampler,
+    lights: LightBuffers,
+    local_shadows: LocalShadows,
+    /// Like `cascade_globals`, for the shadow maps of local lights that are
+    /// drawn in one frame.
+    local_globals: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
+    pub light_stats: LocalLightStats,
     occlusion: Occlusion,
     /// Used while the scene has none.
     no_lightmap: Lightmap,
@@ -224,8 +232,31 @@ impl MeshPass {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                // The local lights and their cells.
+                buffer_entry(
+                    5,
+                    wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    wgpu::BufferBindingType::Storage { read_only: true },
+                ),
+                buffer_entry(
+                    6,
+                    wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    wgpu::BufferBindingType::Storage { read_only: true },
+                ),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
+        let lights = LightBuffers::new(device);
+        let local_shadows = LocalShadows::new(device);
         let shadow_map = ShadowMap::new(device, &ShadowQuality::default());
         let cascade_globals = (1..MOST_CASCADES)
             .map(|_| {
@@ -257,6 +288,7 @@ impl MeshPass {
             &arriving_layout,
             [&shadow_map.view, occlusion.result(), no_lightmap.view()],
             [&shadow_sampler, &lightmap_sampler],
+            (&lights, &local_shadows.map.view),
         );
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("mesh"),
@@ -266,6 +298,7 @@ impl MeshPass {
                     include_str!("common.wgsl"),
                     include_str!("sky.wgsl"),
                     include_str!("shadow.wgsl"),
+                    include_str!("lights.wgsl"),
                     include_str!("wind.wgsl"),
                     include_str!("mesh.wgsl"),
                     include_str!("sway.wgsl")
@@ -277,7 +310,13 @@ impl MeshPass {
         let sky_layout = calculated_sky.layout();
         Self {
             grass: GrassPass::new(device, &globals_layout, &arriving_layout, sky_layout),
-            particles: ParticlePass::new(device, queue, &globals_layout, &calculated_sky),
+            particles: ParticlePass::new(
+                device,
+                queue,
+                &globals_layout,
+                &arriving_layout,
+                &calculated_sky,
+            ),
             lit: Pipelines::new(
                 device,
                 &shader,
@@ -311,6 +350,10 @@ impl MeshPass {
             shadow_map,
             cascades: Cascades::default(),
             shadow_sampler,
+            lights,
+            local_shadows,
+            local_globals: Vec::new(),
+            light_stats: LocalLightStats::default(),
             occlusion,
             bound_lightmap: no_lightmap.id(),
             no_lightmap,
@@ -325,7 +368,8 @@ impl MeshPass {
 
     /// Without the meshes.
     pub fn buffer_bytes(&self) -> u64 {
-        self.globals.size() * (1 + self.cascade_globals.len() as u64)
+        self.globals.size() * (1 + self.cascade_globals.len() + self.local_globals.len()) as u64
+            + self.lights.bytes()
             + self.instances.size()
             + self.palette.size()
             + self.occlusion.buffer_bytes()
@@ -337,11 +381,14 @@ impl MeshPass {
     /// The shadow map, the sprites, those of the ambient occlusion and of the
     /// sky.
     pub fn texture_count(&self) -> usize {
-        2 + self.occlusion.textures().0 + self.calculated_sky.textures().0
+        2 + self.occlusion.textures().0
+            + self.calculated_sky.textures().0
+            + usize::from(self.local_shadows.used)
     }
 
     pub fn texture_bytes(&self) -> u64 {
         self.shadow_map.bytes
+            + self.local_shadows.map.bytes
             + self.particles.texture_bytes()
             + self.occlusion.textures().1
             + self.calculated_sky.textures().1
@@ -411,6 +458,46 @@ impl MeshPass {
             })
             .collect();
 
+        // Local lights: which of them are in view, and their shadows.
+        let settings_of_lights = &scene.lights.settings;
+        let lights = lights_in_view(scene.lights.shining(), &scene.camera, &camera_frustum);
+        // About where the player is, or what they look at from close by.
+        let middle = {
+            let ahead = scene.camera.target - scene.camera.position;
+            scene.camera.position + ahead.clamp_length_max(20.0)
+        };
+        let (new_local_map, local_sides) = self.local_shadows.prepare(
+            device,
+            settings_of_lights,
+            &lights,
+            middle,
+            scene.lights.clock(),
+            &scene.draws,
+            &mut self.staging,
+        );
+        let new_lights = self.lights.upload(
+            device,
+            queue,
+            &scene.camera,
+            targets.aspect(),
+            &lights,
+            self.local_shadows.settings(),
+            |id| self.local_shadows.slot(id),
+            settings_of_lights.daylight,
+        ) || new_local_map;
+        self.light_stats = LocalLightStats {
+            lights: scene.lights.len(),
+            seen: lights.len(),
+            entries: self.lights.entries(),
+            shadowed: self.local_shadows.shadowed(),
+            shadow_maps: local_sides.len(),
+            shadow_draw_calls: local_sides
+                .iter()
+                .map(|side| PassStats::of_calls(&side.calls, true).draw_calls)
+                .sum(),
+            shadow_time: timer.local_shadows(),
+        };
+
         let Scene {
             camera,
             effects,
@@ -472,7 +559,7 @@ impl MeshPass {
                 switch(effects.baked_light),
                 switch(effects.baked_light && lightmap.is_some()),
                 atmosphere.lightmap_occlusion.clamp(0.0, 1.0),
-                0.0,
+                switch(!lights.is_empty()),
             ],
             detail: [
                 switch(effects.surface_detail != SurfaceDetail::Off),
@@ -496,6 +583,19 @@ impl MeshPass {
             }
         }
 
+        while self.local_globals.len() < local_sides.len() {
+            let buffer = globals_buffer(device, "local shadow globals");
+            let group = globals_bind_group(device, &self.globals_layout, &buffer, &self.palette);
+            self.local_globals.push((buffer, group));
+        }
+        for (side, (buffer, _)) in local_sides.iter().zip(&self.local_globals) {
+            let globals = Globals {
+                light_view_projection: side.view,
+                ..globals
+            };
+            queue.write_buffer(buffer, 0, bytemuck::bytes_of(&globals));
+        }
+
         let bytes: &[u8] = bytemuck::cast_slice(&self.staging);
         if bytes.len() as u64 > self.instances.size() {
             self.instances = instance_buffer(device, self.staging.len().next_power_of_two());
@@ -508,7 +608,8 @@ impl MeshPass {
             self.palette = palette_buffer(device, palette.len().next_power_of_two());
             self.globals_bind_group =
                 globals_bind_group(device, &self.globals_layout, &self.globals, &self.palette);
-            for (globals, group) in &mut self.cascade_globals {
+            let others = self.cascade_globals.iter_mut();
+            for (globals, group) in others.chain(&mut self.local_globals) {
                 *group = globals_bind_group(device, &self.globals_layout, globals, &self.palette);
             }
         }
@@ -524,7 +625,11 @@ impl MeshPass {
         let quality = effects.ambient_occlusion;
         let new_occlusion = self.occlusion.prepare(device, targets.size(), quality);
         let used_lightmap = lightmap.as_ref().unwrap_or(&self.no_lightmap);
-        if new_occlusion || new_shadow_map || used_lightmap.id() != self.bound_lightmap {
+        if new_occlusion
+            || new_shadow_map
+            || new_lights
+            || used_lightmap.id() != self.bound_lightmap
+        {
             self.bound_lightmap = used_lightmap.id();
             self.arriving_bind_group = arriving_bind_group(
                 device,
@@ -535,6 +640,7 @@ impl MeshPass {
                     used_lightmap.view(),
                 ],
                 [&self.shadow_sampler, &self.lightmap_sampler],
+                (&self.lights, &self.local_shadows.map.view),
             );
         }
 
@@ -581,6 +687,28 @@ impl MeshPass {
             self.draw(&mut pass, &self.shadows, calls, true);
             if i < 2 {
                 self.grass.draw_shadows(&mut pass, &grass.shadows);
+            }
+        }
+
+        if let Some(last) = local_sides.len().checked_sub(1) {
+            let mut times = if last == 0 {
+                [timer.writes(Pass::LocalShadows), None]
+            } else {
+                timer.span(Pass::LocalShadows).into()
+            };
+            for (i, (side, (_, globals))) in local_sides.iter().zip(&self.local_globals).enumerate()
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("local shadows"),
+                    depth_stencil_attachment: Some(depth_attachment(
+                        &self.local_shadows.map.layers[side.layer],
+                        wgpu::StoreOp::Store,
+                    )),
+                    timestamp_writes: times[usize::from(i > 0 && i == last)].take(),
+                    ..Default::default()
+                });
+                pass.set_bind_group(0, globals, &[]);
+                self.draw_calm(&mut pass, &side.calls);
             }
         }
 
@@ -644,8 +772,10 @@ impl MeshPass {
         }
         drop(pass);
         let sky = &self.calculated_sky;
+        let groups = [&self.globals_bind_group, &self.arriving_bind_group];
+        let lamps = !lights.is_empty();
         self.particles
-            .record(encoder, targets, &self.globals_bind_group, sky, timer);
+            .record(encoder, targets, groups, sky, lamps, timer);
 
         let grass_shadows = (0..shadow_calls.len().min(2)).map(|_| grass.shadows.stats());
         let shadow_calls: Vec<Call> = shadow_calls.into_iter().flatten().flatten().collect();
@@ -682,6 +812,34 @@ impl MeshPass {
                 0
             },
             ..Default::default()
+        }
+    }
+
+    /// Into the shadow map of a local light. Plants stand still in it: a map that
+    /// moves with the wind would have to be drawn in every frame.
+    fn draw_calm(&self, pass: &mut wgpu::RenderPass<'_>, calls: &[Call<'_>]) {
+        pass.set_vertex_buffer(1, self.instances.slice(..));
+        for (motion, surface, pipeline) in &self.shadows.0 {
+            if *motion == Motion::Swaying {
+                continue;
+            }
+            let skinned = *motion == Motion::Skinned;
+            let mut chosen = false;
+            for call in calls.iter().filter(|c| c.mesh.is_skinned() == skinned) {
+                let parts = call.mesh.parts(true).iter();
+                let mut parts = parts.filter(|p| p.texture.surface == *surface).peekable();
+                if parts.peek().is_none() {
+                    continue;
+                }
+                if !std::mem::replace(&mut chosen, true) {
+                    pass.set_pipeline(pipeline);
+                }
+                call.mesh.bind(pass);
+                for part in parts {
+                    pass.set_bind_group(1, &part.texture.bind_group, &[]);
+                    pass.draw_indexed(part.indices.clone(), 0, call.instances.clone());
+                }
+            }
         }
     }
 
@@ -878,11 +1036,21 @@ fn sky_pipeline(
     })
 }
 
+fn globals_buffer(device: &wgpu::Device, label: &str) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: size_of::<Globals>() as u64,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
 fn arriving_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     [shadow_map, occlusion, lightmap]: [&wgpu::TextureView; 3],
     [shadow_sampler, lightmap_sampler]: [&wgpu::Sampler; 2],
+    (lights, local_shadow_map): (&LightBuffers, &wgpu::TextureView),
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("arriving light"),
@@ -907,6 +1075,18 @@ fn arriving_bind_group(
             wgpu::BindGroupEntry {
                 binding: 4,
                 resource: wgpu::BindingResource::Sampler(lightmap_sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: lights.lights.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: lights.cells.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: wgpu::BindingResource::TextureView(local_shadow_map),
             },
         ],
     })
@@ -975,7 +1155,7 @@ mod tests {
     use crate::render::{DrawList, Mesh};
     use crate::{
         Atmosphere, Camera, Color, Detail, Displacement, Effects, HeightMap, Layer, Light,
-        Material, MeshData, Sway, SwayParts, TextureData,
+        Material, MeshData, PointLight, Sway, SwayParts, TextureData,
     };
 
     /// The offsets come from the order in the layouts.
@@ -1045,6 +1225,7 @@ mod tests {
             show_cascades: false,
             post: Default::default(),
             particles: Default::default(),
+            lights: Default::default(),
         };
         let targets = Targets::new(&device, (64, 64));
         let timer = GpuTimer::new(&device, &queue);
@@ -1106,6 +1287,27 @@ mod tests {
 
         scene.calculated_sky = Some(Default::default());
         assert_eq!(record(&scene, false).scene, seen, "with a sky");
+
+        let _light = scene.lights.create(PointLight::campfire(Vec3::Y * 2.0));
+        assert_eq!(record(&scene, false).scene, seen, "with a local light");
+        assert_eq!(pass.light_stats.shadow_maps, 6);
+        assert!(pass.light_stats.shadow_draw_calls > 0);
+        let mut record = |scene: &Scene| {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            pass.record(
+                &device,
+                &queue,
+                &mut encoder,
+                &targets,
+                scene,
+                &timer,
+                false,
+            );
+            pass.light_stats
+        };
+        let stats = record(&scene);
+        assert_eq!((stats.seen, stats.shadowed, stats.shadow_maps), (1, 1, 0));
+        assert!(stats.entries > 0);
     }
 
     #[test]

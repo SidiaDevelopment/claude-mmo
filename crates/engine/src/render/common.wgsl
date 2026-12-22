@@ -39,7 +39,7 @@ struct Globals {
     // strength of glowing surfaces.
     tone: vec4<f32>,
     // 1 if there is baked light, 1 if there is a light map as well, strength of
-    // the ambient occlusion where it is used.
+    // the ambient occlusion where it is used, 1 if there are local lights.
     baked: vec4<f32>,
     // 1 if materials have detail, 1 if ground is displaced.
     detail: vec4<f32>,

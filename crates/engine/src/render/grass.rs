@@ -364,6 +364,7 @@ impl GrassPass {
                     include_str!("common.wgsl"),
                     include_str!("sky.wgsl"),
                     include_str!("shadow.wgsl"),
+                    include_str!("lights.wgsl"),
                     include_str!("wind.wgsl"),
                     include_str!("grass.wgsl")
                 )

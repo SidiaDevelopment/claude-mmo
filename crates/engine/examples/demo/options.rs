@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use engine::{AmbientOcclusion, Bloom, Effects, ShadowQuality, Sky, SurfaceDetail, Vec3};
+use engine::{
+    AmbientOcclusion, Bloom, Effects, LocalLighting, ShadowQuality, Sky, SurfaceDetail, Vec3,
+};
 
 pub const USAGE: &str = "options:
   --screenshot <path>  save a PNG after --frames frames, then exit
@@ -81,6 +83,18 @@ pub const USAGE: &str = "options:
   --clouds <c>,<s>     with --sky: cover from 0 to 1, and stop them at this time
   --haze <n>           with --sky: 0 is clear air, 1 a fine day, 5 milky
   --moving-sun         with --sky: the sun moves a little in every frame
+  --night <what>       instead of the scene: local lights with a fire, a wall that
+                       spells fly along, a portal, a spot, or many; goes with
+                       --sky --sun -20,80
+  --lights <n>         with --night many: how many (default 200); with --street:
+                       this many of the lanterns, and more behind them, have
+                       light (default 0); with --glow: 1 for light of the lamp,
+                       torch and portal; 0 everywhere: none
+  --flash <s>          with --night wall: the spell struck this long ago
+  --light-shadows <n>  how many local lights have shadows (default 2)
+  --light-updates <n>  how many of their shadow maps are drawn in a frame
+                       (default 8)
+  --light-texels <n>   along the side of each (default 512)
   --stress             instead of the scene: 5000 static and 300 animated
                        instances; prints frame times and exits
   --scale <n>          with --stress: that many times the instances";
@@ -141,6 +155,10 @@ pub struct Options {
     pub chimney: (f32, f32),
     pub bloom: Option<Bloom>,
     pub emissive: f32,
+    pub night: Option<String>,
+    pub lights: Option<u32>,
+    pub flash: Option<f32>,
+    pub local: LocalLighting,
     pub stress: bool,
     pub scale: u32,
 }
@@ -202,6 +220,10 @@ impl Options {
             chimney: (6.4, -13.2),
             bloom: None,
             emissive: 1.0,
+            night: None,
+            lights: None,
+            flash: None,
+            local: LocalLighting::default(),
             stress: false,
             scale: 1,
         };
@@ -286,6 +308,12 @@ impl Options {
                     bloom.radius = number(&arg, &value()?)?;
                 }
                 "--emissive" => options.emissive = number(&arg, &value()?)?,
+                "--night" => options.night = Some(value()?),
+                "--lights" => options.lights = Some(number(&arg, &value()?)?),
+                "--flash" => options.flash = Some(number(&arg, &value()?)?),
+                "--light-shadows" => options.local.shadows = number(&arg, &value()?)?,
+                "--light-updates" => options.local.shadow_updates = number(&arg, &value()?)?,
+                "--light-texels" => options.local.shadow_resolution = number(&arg, &value()?)?,
                 "--stress" => options.stress = true,
                 _ => return Err(format!("unknown option {arg}")),
             }

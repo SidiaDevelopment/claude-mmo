@@ -3,8 +3,8 @@
 
 use engine::{
     AnimatedModel, Animator, Camera, Color, Context, Emitter, GrassLight, GrassPatch, GrassPlant,
-    GrassStyle, GrassView, Light, Mat4, Mesh, MeshData, ModelError, ParticleStyle, PlayMode, Sway,
-    SwayParts, Vec2, Vec3, Wind,
+    GrassStyle, GrassView, Light, LocalLight, Mat4, Mesh, MeshData, ModelError, ParticleStyle,
+    PlayMode, PointLight, Sway, SwayParts, Vec2, Vec3, Wind,
 };
 
 use crate::options::Options;
@@ -12,6 +12,8 @@ use crate::Scene;
 
 /// Metres along one side of a patch of grass.
 const PATCH: f32 = 8.0;
+/// In the model of the lamp post.
+const FLAME: Vec3 = Vec3::new(0.58, 2.1, 0.0);
 
 pub struct Street {
     /// With where they stand.
@@ -22,6 +24,8 @@ pub struct Street {
     /// Tops of the chimneys that smoke.
     chimneys: Vec<Mat4>,
     smoke: Vec<Emitter>,
+    lamps: Vec<Vec3>,
+    lights: Vec<LocalLight>,
     options: Options,
 }
 
@@ -127,6 +131,8 @@ impl Street {
             let top = Vec3::new(2.9, house.bounds().1.y, -1.2);
             chimneys.extend(houses.iter().map(|at| *at * Mat4::from_translation(top)));
         }
+        // In the middle of the glass of the lantern.
+        let flames = lamps.iter().map(|at| at.transform_point3(FLAME)).collect();
         Ok(Self {
             things: vec![
                 (load("lamp_post")?, lamps),
@@ -147,6 +153,8 @@ impl Street {
             } else {
                 Vec::new()
             },
+            lamps: flames,
+            lights: Vec::new(),
             chimneys,
             smoke: Vec::new(),
             options: options.clone(),
@@ -233,6 +241,22 @@ impl Scene for Street {
             self.smoke = smoke.collect();
         }
 
+        if self.lights.is_empty() {
+            ctx.set_light_time(options.time.map(f64::from));
+            let more = (0..).map(|i| {
+                // Between the trees, like windows and lanterns further away.
+                let side = if i % 2 == 0 { -1.0 } else { 1.0 };
+                let row = (i / 2 % 40) as f32;
+                Vec3::new(side * (9.0 + 9.0 * (i / 80) as f32), 2.1, 2.0 - 4.0 * row)
+            });
+            for place in self.lamps.iter().copied().chain(more) {
+                if self.lights.len() >= options.lights.unwrap_or(0) as usize {
+                    break;
+                }
+                self.lights
+                    .push(ctx.create_light(PointLight::lantern(place)));
+            }
+        }
         ctx.draw(&self.ground, Mat4::IDENTITY, Color::WHITE);
         for (mesh, places) in &self.things {
             ctx.draw_instanced(mesh, places.iter().map(|at| (*at, Color::WHITE)));

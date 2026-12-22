@@ -32,7 +32,8 @@ With `threshold: 0.0` all light is spread, like in a misty lens: intensity 0.03 
 visibly paler in the middle; that is the film curve. By day 5 looks like a lamp
 that is switched on; use 1 to 2 for "off". For one mesh alone, a
 `Vertex::glow` above 1 multiplies the strength (`glow: 2.0` is twice as bright).
-A glowing surface does not light anything around it.
+A glowing surface does not light anything around it; put a light there
+(`LIGHTS.md`).
 
 `Effects::tone_mapping` off: bloom still works, and what is brighter than white
 is cut off. `Atmosphere::exposure` has no effect then, as before.

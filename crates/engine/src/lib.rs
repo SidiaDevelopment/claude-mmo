@@ -136,7 +136,8 @@
 //! [`Context::set_bloom`] (`crates/engine/POST.md`).
 //! Sharper shadows that reach further ([`Context::set_shadow_quality`]) and trees
 //! that move in the wind ([`Mesh::swaying`]) are described in
-//! `crates/engine/SHADOWS.md`.
+//! `crates/engine/SHADOWS.md`. Lanterns, fires and spells light what is around them
+//! with [`Context::create_light`]; see `crates/engine/LIGHTS.md`.
 //!
 //! # Conventions
 //!
@@ -167,6 +168,7 @@ mod gltf_load;
 mod grass;
 mod input;
 mod lighting;
+mod lights;
 mod material;
 mod mesh_data;
 mod particles;
@@ -200,6 +202,7 @@ pub use grass::{
 };
 pub use input::Input;
 pub use lighting::{AmbientOcclusion, Atmosphere, Effects, Light, SurfaceDetail};
+pub use lights::{Cone, Flicker, LocalLight, LocalLightStats, LocalLighting, PointLight};
 pub use material::{
     Detail, Displacement, HeightMap, Layer, Material, NormalMap, TextureData, TexturedPart,
 };
