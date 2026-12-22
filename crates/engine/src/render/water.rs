@@ -23,10 +23,17 @@ use crate::Camera;
 
 const DISTANCE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 const SHORE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-/// Cells along one side of a block; the same is in the shader.
-const BLOCK: i32 = 32;
+/// Cells along one side of a block. Far away the triangles are flat slivers whose
+/// edges cost more than the waves: more of them is only for the best quality.
+fn cells(quality: WaterQuality) -> i32 {
+    match quality {
+        WaterQuality::High => 32,
+        _ => 16,
+    }
+}
+
 /// Rings around the camera, each with cells twice as large as the one inside.
-/// The last one ends after 8 kilometres.
+/// The last one ends after 4 or 8 kilometres.
 const RINGS: i32 = 10;
 /// Metres along a cell of the first one.
 const CELL: f32 = 0.25;
@@ -119,6 +126,11 @@ impl Settings {
     }
 }
 
+/// Of a block with this many cells along its sides.
+fn index_count(side: u32) -> u32 {
+    side * side * 6
+}
+
 /// A part of the net, `WaterInput` in the shader.
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 #[repr(C)]
@@ -128,7 +140,7 @@ struct Block {
 }
 
 /// The blocks that are in view and may have water in them.
-fn blocks(camera: &Camera, aspect: f32, waves: &Waves, out: &mut Vec<Block>) {
+fn blocks(camera: &Camera, aspect: f32, waves: &Waves, side: i32, out: &mut Vec<Block>) {
     out.clear();
     let far = Camera {
         far: HORIZON,
@@ -155,9 +167,9 @@ fn blocks(camera: &Camera, aspect: f32, waves: &Waves, out: &mut Vec<Block>) {
             if hole && (-1..=0).contains(&x) && (-1..=0).contains(&z) {
                 continue;
             }
-            let first = Vec2::new((x * BLOCK) as f32, (z * BLOCK) as f32);
+            let first = Vec2::new((x * side) as f32, (z * side) as f32);
             let low = center + (first - 1.0) * size - reach;
-            let high = center + (first + BLOCK as f32 + 1.0) * size + reach;
+            let high = center + (first + side as f32 + 1.0) * size + reach;
             if !shows_water(&seen, waves, low, high) {
                 continue;
             }
@@ -219,6 +231,7 @@ struct Copies {
     size: (u32, u32),
     color: wgpu::TextureView,
     distance: wgpu::TextureView,
+    sky: wgpu::TextureView,
     /// To make them.
     input: wgpu::BindGroup,
     /// To read them.
@@ -230,6 +243,7 @@ struct Copies {
 struct Parts {
     copy_layout: wgpu::BindGroupLayout,
     copy: wgpu::RenderPipeline,
+    copy_sky: wgpu::RenderPipeline,
     copy_settings: wgpu::Buffer,
     layout: wgpu::BindGroupLayout,
     settings: wgpu::Buffer,
@@ -294,7 +308,14 @@ impl WaterPass {
         }
         self.upload_model(queue, sky, WaterModel::new(&waves, time));
 
-        blocks(&scene.camera, targets.aspect(), &waves, &mut self.blocks);
+        let side = cells(water.quality);
+        blocks(
+            &scene.camera,
+            targets.aspect(),
+            &waves,
+            side,
+            &mut self.blocks,
+        );
         if self.blocks.is_empty() {
             return false;
         }
@@ -368,6 +389,16 @@ impl WaterPass {
             pass.set_bind_group(0, &copies.input, &[]);
             pass.draw(0..3, 0..1);
         }
+        if self.quality != WaterQuality::Low {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("sky for water"),
+                color_attachments: &[whole(&copies.sky)],
+                ..Default::default()
+            });
+            pass.set_pipeline(&parts.copy_sky);
+            pass.set_bind_group(0, &copies.input, &[]);
+            pass.draw(0..3, 0..1);
+        }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("water"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -407,9 +438,13 @@ impl WaterPass {
         pass.set_bind_group(3, sky, &[]);
         pass.set_vertex_buffer(0, parts.instances.slice(..));
         pass.set_index_buffer(parts.indices.slice(..), wgpu::IndexFormat::Uint16);
+        let (many, all) = (index_count(32), index_count(32) + index_count(16));
+        let range = match cells(self.quality) {
+            32 => 0..many,
+            _ => many..all,
+        };
         // Those close to the camera first: they hide others.
-        let count = (BLOCK * BLOCK * 6) as u32;
-        pass.draw_indexed(0..count, 0, 0..self.blocks.len() as u32);
+        pass.draw_indexed(range, 0, 0..self.blocks.len() as u32);
     }
 
     pub fn buffer_bytes(&self) -> u64 {
@@ -434,7 +469,7 @@ impl WaterPass {
             count += 1;
             bytes += texture_bytes(&parts.pattern) * 4 / 3;
             if let Some(copies) = &parts.copies {
-                count += 2;
+                count += 3;
                 bytes += copies.bytes;
             }
         }
@@ -484,6 +519,7 @@ impl Parts {
                     4,
                     wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 ),
+                entry(5, texture(float(true), false)),
             ],
         });
         let buffer = |label, size: usize, usage| {
@@ -494,15 +530,15 @@ impl Parts {
                 mapped_at_creation: false,
             })
         };
-        let row = BLOCK as u16 + 1;
-        let indices: Vec<u16> = (0..BLOCK as u16 * BLOCK as u16)
-            .flat_map(|i| {
-                let first = i / BLOCK as u16 * row + i % BLOCK as u16;
-                let (right, down) = (first + 1, first + row);
+        let block = |side: u16| {
+            (0..side * side).flat_map(move |i| {
+                let first = i / side * (side + 1) + i % side;
+                let (right, down) = (first + 1, first + side + 1);
                 // Counter-clockwise from above.
                 [down, down + 1, right, down, right, first]
             })
-            .collect();
+        };
+        let indices: Vec<u16> = block(32).chain(block(16)).collect();
         let index_buffer = buffer(
             "water net",
             size_of_val(&indices[..]),
@@ -511,7 +547,13 @@ impl Parts {
         queue.write_buffer(&index_buffer, 0, bytemuck::cast_slice(&indices));
         let most = 16 * RINGS as usize * size_of::<Block>();
         Self {
-            copy: copy_pipeline(device, &copy_layout),
+            copy: copy_pipeline(
+                device,
+                &copy_layout,
+                "fs_copy",
+                &[SCENE_FORMAT, DISTANCE_FORMAT],
+            ),
+            copy_sky: copy_pipeline(device, &copy_layout, "fs_sky", &[SCENE_FORMAT]),
             copy_layout,
             copy_settings: buffer("copy for water", 16, wgpu::BufferUsages::UNIFORM),
             settings: buffer("water", size_of::<Settings>(), wgpu::BufferUsages::UNIFORM),
@@ -524,7 +566,7 @@ impl Parts {
                 min_filter: wgpu::FilterMode::Linear,
                 mipmap_filter: wgpu::MipmapFilterMode::Linear,
                 // Water is mostly seen at a flat angle.
-                anisotropy_clamp: 4,
+                anisotropy_clamp: 2,
                 ..Default::default()
             }),
             shader: device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -563,16 +605,20 @@ impl Parts {
         }
         let steps = match quality {
             WaterQuality::Off | WaterQuality::Low => 0.0,
-            WaterQuality::Medium => 12.0,
-            WaterQuality::High => 28.0,
+            WaterQuality::Medium => 10.0,
+            WaterQuality::High => 24.0,
         };
+        let constants = [("STEPS", steps), ("CELLS", f64::from(cells(quality)))];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("water"),
             layout: Some(&self.pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &self.shader,
                 entry_point: Some("vs_water"),
-                compilation_options: Default::default(),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: &constants,
+                    ..Default::default()
+                },
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: size_of::<Block>() as u64,
                     step_mode: wgpu::VertexStepMode::Instance,
@@ -592,7 +638,7 @@ impl Parts {
                 module: &self.shader,
                 entry_point: Some("fs_water"),
                 compilation_options: wgpu::PipelineCompilationOptions {
-                    constants: &[("STEPS", steps)],
+                    constants: &constants,
                     ..Default::default()
                 },
                 targets: &[Some(SCENE_FORMAT.into())],
@@ -609,12 +655,12 @@ impl Parts {
         if self.copies.as_ref().is_some_and(|c| c.size == size) {
             return;
         }
-        let texture = |label, format| {
+        let texture = |label, format, part: u32| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d {
-                    width: size.0,
-                    height: size.1,
+                    width: size.0.div_ceil(part),
+                    height: size.1.div_ceil(part),
                     depth_or_array_layers: 1,
                 },
                 mip_level_count: 1,
@@ -626,9 +672,11 @@ impl Parts {
                 view_formats: &[],
             })
         };
-        let color = texture("scene for water", SCENE_FORMAT);
-        let distance = texture("distances for water", DISTANCE_FORMAT);
-        let bytes = texture_bytes(&color) + texture_bytes(&distance);
+        let color = texture("scene for water", SCENE_FORMAT, 1);
+        let distance = texture("distances for water", DISTANCE_FORMAT, 1);
+        let sky = texture("sky for water", SCENE_FORMAT, 8);
+        let bytes = texture_bytes(&color) + texture_bytes(&distance) + texture_bytes(&sky);
+        let sky = sky.create_view(&Default::default());
         let color = color.create_view(&Default::default());
         let distance = distance.create_view(&Default::default());
         let pattern = self.pattern.create_view(&Default::default());
@@ -667,10 +715,12 @@ impl Parts {
                     TextureView(&distance),
                     TextureView(&pattern),
                     Sampler(&self.pattern_sampler),
+                    TextureView(&sky),
                 ],
             ),
             color,
             distance,
+            sky,
             bytes,
         });
     }
@@ -752,7 +802,13 @@ fn water_depth() -> wgpu::DepthStencilState {
     }
 }
 
-fn copy_pipeline(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> wgpu::RenderPipeline {
+fn copy_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    entry: &str,
+    formats: &[wgpu::TextureFormat],
+) -> wgpu::RenderPipeline {
+    let targets: Vec<_> = formats.iter().map(|f| Some((*f).into())).collect();
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("copy for water"),
         source: wgpu::ShaderSource::Wgsl(include_str!("water_copy.wgsl").into()),
@@ -776,9 +832,9 @@ fn copy_pipeline(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> wgpu:
         multisample: Default::default(),
         fragment: Some(wgpu::FragmentState {
             module: &shader,
-            entry_point: Some("fs_copy"),
+            entry_point: Some(entry),
             compilation_options: Default::default(),
-            targets: &[Some(SCENE_FORMAT.into()), Some(DISTANCE_FORMAT.into())],
+            targets: &targets,
         }),
         multiview_mask: None,
         cache: None,
@@ -898,13 +954,14 @@ mod tests {
     fn the_net_has_no_holes() {
         let water = Water::default();
         let waves = water.waves(Vec2::X);
-        for step in 0..60 {
+        for (step, side) in (0..60).flat_map(|step| [(step, 16), (step, 32)]) {
+            let half = side as f32;
             let eye = Vec3::new(step as f32 * 0.73 - 9.0, 3000.0, step as f32 * -1.37);
             let mut camera = Camera::look_at(eye, eye - Vec3::Y);
             camera.up = Vec3::Z;
             camera.fov_y = 2.9;
             let mut net = Vec::new();
-            blocks(&camera, 1.0, &waves, &mut net);
+            blocks(&camera, 1.0, &waves, side, &mut net);
             let rings: Vec<_> = (0..RINGS)
                 .map(|ring| {
                     let size = CELL * (1 << ring) as f32;
@@ -917,12 +974,12 @@ mod tests {
                     let shift = outer.block[2 + axis];
                     assert!(shift == 0.0 || shift == 1.0, "{shift}");
                     for side in [-1.0, 1.0] {
-                        let end = inner.ring[axis] + side * 64.0 * inner.ring[2];
-                        let hole = outer.ring[axis] + (side * 32.0 + shift) * outer.ring[2];
+                        let end = inner.ring[axis] + side * 2.0 * half * inner.ring[2];
+                        let hole = outer.ring[axis] + (side * half + shift) * outer.ring[2];
                         assert_eq!(end, hole);
                         // The last vertices have turned into those of the next ring.
                         let eye = [eye.x, eye.z][axis];
-                        assert!((end - eye).abs() / inner.ring[2] >= 59.0);
+                        assert!((end - eye).abs() / inner.ring[2] / half >= 1.8);
                     }
                 }
             }
@@ -940,7 +997,13 @@ mod tests {
         let count = |target: Vec3, waves: &Waves| {
             let eye = Vec3::new(0.0, 6.0, 30.0);
             let mut net = Vec::new();
-            blocks(&Camera::look_at(eye, eye + target), 1.8, waves, &mut net);
+            blocks(
+                &Camera::look_at(eye, eye + target),
+                1.8,
+                waves,
+                16,
+                &mut net,
+            );
             net.len()
         };
         let (sea, land) = (

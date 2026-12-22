@@ -22,14 +22,16 @@ struct WaterSettings {
 // the slope (in 1 / 32).
 @group(1) @binding(3) var pattern: texture_2d<f32>;
 @group(1) @binding(4) var pattern_sampler: sampler;
+// The sky on the screen, small and blurred, times the share of it in each pixel.
+@group(1) @binding(5) var small_sky: texture_2d<f32>;
 
 // Steps on the way of a reflected ray over the screen; 0: only the sky is
 // reflected.
 override STEPS: i32 = 0;
 
-const BLOCK: u32 = 33u;
-// Cells from the middle of a ring to its edge.
-const HALF_RING: f32 = 64.0;
+// Cells along one side of a block. A ring has two of them from its middle to its
+// edge.
+override CELLS: u32 = 32u;
 
 struct WaterInput {
     // Middle of the ring, size of its cells, 1 if there is a smaller one inside.
@@ -49,10 +51,10 @@ struct WaterOutput {
 
 @vertex
 fn vs_water(@builtin(vertex_index) index: u32, in: WaterInput) -> WaterOutput {
-    var cell = in.block.xy + vec2<f32>(f32(index % BLOCK), f32(index / BLOCK));
+    var cell = in.block.xy + vec2<f32>(f32(index % (CELLS + 1u)), f32(index / (CELLS + 1u)));
     // The smaller ring is not always in the middle: the edge of the hole goes along
     // with it.
-    if in.ring.w != 0.0 && max(abs(cell.x), abs(cell.y)) == HALF_RING * 0.5 {
+    if in.ring.w != 0.0 && max(abs(cell.x), abs(cell.y)) == f32(CELLS) {
         cell += in.block.zw;
     }
     let size = in.ring.z;
@@ -63,10 +65,10 @@ fn vs_water(@builtin(vertex_index) index: u32, in: WaterInput) -> WaterOutput {
     let away = abs(rest - globals.camera_position.xz);
     let ring = max(away.x, away.y) / size;
     let odd = fract(cell * 0.5) * 2.0;
-    rest -= odd * size * saturate((ring - 44.0) / 15.0);
+    rest -= odd * size * saturate((ring / f32(CELLS) - 1.4) / 0.4);
 
     let coast = coast_at(rest);
-    let spacing = max(length(rest - globals.camera_position.xz) / 32.0, 0.25);
+    let spacing = max(length(rest - globals.camera_position.xz) / f32(CELLS), 0.25);
     let swell = swell_at(rest, coast.depth, spacing);
     let incoming = incoming_wave(coast, rest);
     var out: WaterOutput;
@@ -127,9 +129,11 @@ fn on_screen(world: vec3<f32>) -> OnScreen {
 
 // What is on the screen, where the ray meets something of it; elsewhere the sky.
 // `rough`: how much the ray really is a bundle.
-fn reflection(world: vec3<f32>, ray: vec3<f32>, distance: f32, rough: f32) -> vec3<f32> {
+fn reflection(world: vec3<f32>, ray: vec3<f32>, distance: f32, rough: f32, mirror: f32) -> vec3<f32> {
     var seen = sky_above(ray);
-    if STEPS == 0 {
+    // What is hardly seen is not worth a search.
+    let worth = smoothstep(0.03, 0.06, mirror) * (1.0 - smoothstep(90.0, 140.0, distance));
+    if STEPS == 0 || worth <= 0.0 {
         return seen;
     }
     // The picture of the sky itself, with its clouds. The sun in it would be there
@@ -137,10 +141,15 @@ fn reflection(world: vec3<f32>, ray: vec3<f32>, distance: f32, rough: f32) -> ve
     let end = globals.view_projection * vec4<f32>(ray, 0.0);
     if end.w > 0.0 {
         let uv = end.xy / end.w * vec2<f32>(0.5, -0.5) + 0.5;
-        let share = inside(uv) * (1.0 - smoothstep(0.10, 0.30, rough));
-        if share > 0.0 && distance_at(uv) > 1e5 {
-            let there = textureSampleLevel(scene_color, sky_sampler, uv, 0.0).rgb;
-            seen = mix(seen, min(there, seen * 3.0 + 0.05), share);
+        // Waves that face the eye reflect what is above the picture: over a small
+        // slope from one to the other, so it needs a wide border.
+        let border = min(uv, 1.0 - uv);
+        let share = smoothstep(0.0, 0.15, border.x) * smoothstep(0.0, 0.45, uv.y)
+            * step(uv.y, 1.0) * (1.0 - smoothstep(0.15, 0.40, rough));
+        if share > 0.0 {
+            let there = textureSampleLevel(small_sky, sky_sampler, uv, 0.0);
+            let bright = min(there.rgb, (seen * 3.0 + 0.05) * there.a);
+            seen = mix(seen, bright + seen * (1.0 - there.a), share);
         }
     }
 
@@ -179,7 +188,7 @@ fn reflection(world: vec3<f32>, ray: vec3<f32>, distance: f32, rough: f32) -> ve
     let place = on_screen(world + ray * after);
     let miss = abs(place.distance - distance_at(place.uv));
     let share = inside(place.uv) * (1.0 - smoothstep(0.2, 0.6, miss / (1.0 + 0.02 * distance)));
-    return mix(seen, textureSampleLevel(scene_color, sky_sampler, place.uv, 0.0).rgb, share);
+    return mix(seen, textureSampleLevel(scene_color, sky_sampler, place.uv, 0.0).rgb, share * worth);
 }
 
 // How much foam covers a place: `amount` from 0 to more than 1, in the shape of the
@@ -264,7 +273,9 @@ fn fs_water(in: WaterOutput) -> @location(0) vec4<f32> {
     let through = max(below - depth, 0.0) * distance / depth;
     let deep = through * max(-view.y, 0.0);
     var ground = textureSampleLevel(scene_color, sky_sampler, below_uv, 0.0).rgb;
-    if STEPS > 0 {
+    // To the ground and back up to the eye.
+    let clear = exp(-settings.absorption.rgb * (through + deep));
+    if STEPS > 0 && clear.g > 0.02 {
         // Water is never entirely clear.
         let blur = min(through * 0.006, 0.06) / depth / length(globals.view_up.xyz);
         let wide = vec2<f32>(blur * globals_aspect(), blur);
@@ -283,8 +294,6 @@ fn fs_water(in: WaterOutput) -> @location(0) vec4<f32> {
         let lit = sky_brightness(sun) * max(facing, 0.0) / max(sky_brightness(arriving), 1e-4);
         ground *= 1.0 + lit * (lines * 2.2 - 0.45) * smoothstep(0.05, 0.5, deep) * exp(-deep * 0.5);
     }
-    // To the ground and back up to the eye.
-    let clear = exp(-settings.absorption.rgb * (through + deep));
     // A crest with the sun behind it lets light through.
     let behind_crest = pow(saturate(dot(view, to_light) * 0.5 + 0.5), 4.0)
         * saturate(in.height / 0.8) * saturate(length(s) * 2.0);
@@ -302,7 +311,7 @@ fn fs_water(in: WaterOutput) -> @location(0) vec4<f32> {
     // higher.
     ray.y = abs(ray.y) + slopes * 0.8;
     ray = normalize(ray);
-    let reflected = reflection(in.world, ray, distance, rough);
+    let reflected = reflection(in.world, ray, distance, rough, mirror);
 
     // The highlight of the sun or moon, as in `shade_detailed`.
     let alpha = max(rough, 0.03);
@@ -344,7 +353,11 @@ fn fs_water(in: WaterOutput) -> @location(0) vec4<f32> {
     var color = mix(below_light, reflected, mirror) + glitter + lamps.highlight;
     if foam > 0.01 {
         // It goes to and fro with the water.
-        let moved = rest - coast.slowness * incoming.height * 1.5;
+        // The ripples pull its web out of shape.
+        let moved = rest - coast.slowness * incoming.height * 1.5
+            + 0.5 * vec2<f32>(water_noise(rest * 0.9, 11u), water_noise(rest * 0.9, 12u));
+        // Thicker here, thinner there.
+        foam *= 0.55 + 0.6 * water_noise(rest * 0.45, 13u) + 0.3 * water_noise(rest * 1.7, 14u);
         let coarse = textureSampleGrad(pattern, pattern_sampler, moved / 1.9 + settings.drift[1].zw,
             step_x / 1.9, step_y / 1.9).b;
         let fine = textureSampleGrad(pattern, pattern_sampler, moved.yx / 0.67 + settings.drift[1].zw,
