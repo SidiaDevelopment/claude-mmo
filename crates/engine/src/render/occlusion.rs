@@ -18,8 +18,9 @@ const RADIUS: f32 = 1.1;
 /// More than 1 exaggerates.
 const STRENGTH: f32 = 1.5;
 /// Pixels of the frame for one that is calculated, along each side. It is all
-/// smoothed afterwards at the full size, along the edges of things, so that
-/// calculating every pixel shows no difference but takes twice as long.
+/// smoothed afterwards at the full size, along the edges of things. Calculating
+/// every pixel takes twice as long and only changes the shade between leaves and
+/// in narrow corners a little.
 const STEP: u32 = 2;
 /// Limits the radius on the screen, as a share of its height: close to the
 /// camera the samples would lie too far apart.

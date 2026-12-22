@@ -93,7 +93,7 @@ pub enum SurfaceDetail {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum AmbientOcclusion {
     Off,
-    /// Half the resolution and fewer samples.
+    /// Fewer samples. Both are calculated at half the resolution.
     Low,
     #[default]
     High,
