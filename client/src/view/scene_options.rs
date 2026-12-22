@@ -41,6 +41,8 @@ pub struct SceneOptions {
     pub time: TimeOfDay,
     /// Length of a day of the day cycle.
     pub day_minutes: u32,
+    /// From 0, the darkest, to 100.
+    pub night_brightness: u32,
     /// How many lanterns throw shadows at the same time.
     pub light_shadows: u32,
 }
@@ -54,6 +56,7 @@ impl Default for SceneOptions {
             particles: true,
             time: TimeOfDay::default(),
             day_minutes: 20,
+            night_brightness: 60,
             light_shadows: 2,
         }
     }
@@ -62,6 +65,7 @@ impl Default for SceneOptions {
 impl SceneOptions {
     /// In minutes.
     pub const DAY: std::ops::RangeInclusive<u32> = 2..=120;
+    pub const NIGHT_BRIGHTNESS: std::ops::RangeInclusive<u32> = 0..=100;
     pub const LIGHT_SHADOWS: [u32; 3] = [0, 2, 4];
 
     /// Without tone mapping the bright sky would be cut off to plain white, so

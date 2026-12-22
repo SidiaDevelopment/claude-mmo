@@ -38,6 +38,7 @@ pub enum Effect {
     Glow(bool),
     Particles(bool),
     LightShadows(u32),
+    NightBrightness(u32),
     ToneMapping(bool),
     BakedLight(bool),
     Fog(bool),
@@ -57,6 +58,7 @@ impl Effect {
             Self::Shadows(level) => graphics.scene.shadows = level,
             Self::Glow(on) => graphics.scene.glow = on,
             Self::Particles(on) => graphics.scene.particles = on,
+            Self::NightBrightness(percent) => graphics.scene.night_brightness = percent,
             Self::LightShadows(count) => graphics.scene.light_shadows = count,
             Self::ToneMapping(on) => effects.tone_mapping = on,
             Self::BakedLight(on) => effects.baked_light = on,
@@ -86,6 +88,12 @@ fn effect(name: &str, value: &str) -> Result<Effect> {
         let level = shadows_named(value);
         let level = level.with_context(|| format!("{value:?} is not old, low, medium or high"))?;
         return Ok(Effect::Shadows(level));
+    }
+    if name == "night_brightness" {
+        let percent = value.parse().ok();
+        let percent = percent.filter(|n| SceneOptions::NIGHT_BRIGHTNESS.contains(n));
+        let percent = percent.with_context(|| format!("{value:?} is not from 0 to 100"))?;
+        return Ok(Effect::NightBrightness(percent));
     }
     if name == "light_shadows" {
         let count = value.parse().ok();
@@ -977,6 +985,7 @@ mod tests {
             ("effect grass on", "off, low, medium or"),
             ("time teatime", "not noon, dusk"),
             ("time hour 25", "from 0 to 24"),
+            ("effect night_brightness 101", "from 0 to 100"),
             ("effect light_shadows 3", "0, 2 or 4"),
             ("effect shadows off", "old, low, medium or"),
             ("friend eat Bob", "cannot friend"),

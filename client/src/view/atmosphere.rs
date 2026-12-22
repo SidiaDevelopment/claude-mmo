@@ -147,6 +147,7 @@ impl Look {
             time: options.wind_time,
             ..m.night
         }));
+        ctx.set_night_look(moment.map(Moment::colours).unwrap_or_default());
         ctx.set_baked_brightness(moment.map_or(1.0, Moment::baked));
         ctx.set_light(light);
         ctx.set_sky(sky);

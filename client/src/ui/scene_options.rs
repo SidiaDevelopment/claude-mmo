@@ -108,4 +108,15 @@ fn time(ui: &mut Ui, options: &mut SceneOptions) {
         ui,
         "Only on your screen: other players see the time that they have chosen. Needs Sky.",
     );
+    theme::caption(ui, "Night brightness");
+    ui.spacing_mut().slider_width = 440.0;
+    let brightness = Slider::new(
+        &mut options.night_brightness,
+        SceneOptions::NIGHT_BRIGHTNESS,
+    );
+    ui.add(brightness.suffix(" %"));
+    theme::note(
+        ui,
+        "Further left is darker. Lamps and spells stay as bright.",
+    );
 }

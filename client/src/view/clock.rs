@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::f32::consts::FRAC_PI_2;
 
-use engine::{Light, Night, Quat};
+use engine::{Light, Night, NightLook, Quat};
 
 /// What the player has chosen.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -52,10 +52,18 @@ const SKYLIGHT: [(f32, f32); 9] = [
     (20.0, 0.90),
     (45.0, 1.0),
 ];
-/// The same at night: without a moon, and what a full one high up adds. The
-/// engine advises about half, which is too dark to play in.
+/// The same at the brightest night on offer: without a moon, and what a full one
+/// high up adds.
 const DARK: f32 = 0.26;
 const MOONLIT: f32 = 0.10;
+
+/// Added while a full moon is so low that it hardly lights the ground: the
+/// evening would be darker than midnight. Gone when the sine of its height is
+/// the second number.
+const LOW_MOON: (f32, f32) = (0.35, 0.6);
+
+/// Light of the darkest night on offer, compared with the brightest.
+const DARKEST: f32 = 0.22;
 
 /// A time, and everything that follows from it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -63,6 +71,8 @@ pub struct Moment {
     pub night: Night,
     /// Degrees above the horizon.
     sun: f32,
+    /// Light of the night, compared with the brightest on offer.
+    light: f32,
 }
 
 impl Moment {
@@ -81,7 +91,40 @@ impl Moment {
             ..night
         };
         let sun = (-night.sun.y).clamp(-1.0, 1.0).asin().to_degrees();
-        Self { night, sun }
+        Self {
+            night,
+            sun,
+            light: 1.0,
+        }
+    }
+
+    /// `percent`: from the darkest night on offer to the brightest. In equal
+    /// steps for the eye.
+    pub fn with_night_brightness(self, percent: u32) -> Self {
+        let light = DARKEST.powf(1.0 - percent.min(100) as f32 / 100.0);
+        let night = Night {
+            brightness: light,
+            // The darker the night, the more stars.
+            stars: light.powf(-0.5),
+            ..self.night
+        };
+        Self {
+            night,
+            light,
+            ..self
+        }
+    }
+
+    /// The darker the night, the less is left of the green of the grass. What
+    /// lamps light keeps its colours.
+    pub fn colours(&self) -> NightLook {
+        let usual = NightLook::default();
+        let dark = 1.0 - self.light;
+        NightLook {
+            desaturation: usual.desaturation + (0.85 - usual.desaturation) * dark,
+            blue: usual.blue + (1.0 - usual.blue) * dark,
+            ..usual
+        }
     }
 
     /// 0 by day, 1 at night: how far lanterns are turned up.
@@ -101,9 +144,17 @@ impl Moment {
             (None, _) => 0.0,
             (Some(_), None) => 1.0,
         };
-        let moon = self.night.moon_phase() * (-self.night.moon.y * 2.0).clamp(0.0, 1.0);
+        let (phase, height) = (self.night.moon_phase(), -self.night.moon.y);
+        let moon = phase * (height * 2.0).clamp(0.0, 1.0);
+        let (most, gone) = LOW_MOON;
+        // Comes with the moon, not at once.
+        let risen = (height * 10.0).clamp(0.0, 1.0);
+        let low = phase * most * risen * (1.0 - height / gone).max(0.0);
+        // Down to the night in steps with it, but still brighter.
+        let deep = (-self.sun / 8.0).clamp(0.0, 1.0);
+        let sky = sky * (1.0 - deep * (1.0 - self.light.sqrt()));
         // More than either of them, but at noon not more than 1.
-        sky.max(DARK + MOONLIT * moon)
+        sky.max((DARK + MOONLIT * moon + low) * self.light)
     }
 }
 
@@ -165,6 +216,15 @@ mod tests {
             }
         }
         assert!(Moment::new(0.0, 0.5).baked() > Moment::new(0.0, 0.0).baked() + 0.05);
+    }
+
+    #[test]
+    fn the_brightness_of_the_night_changes_only_the_night() {
+        let at = |hour, percent| Moment::new(hour, 0.5).with_night_brightness(percent);
+        assert_eq!(at(22.0, 100), Moment::new(22.0, 0.5));
+        assert_eq!(at(12.0, 0).baked(), 1.0);
+        let baked = [0, 25, 50, 75, 100].map(|percent| at(22.0, percent).baked());
+        assert!(baked.is_sorted_by(|a, b| a < b), "{baked:?}");
     }
 
     #[test]
