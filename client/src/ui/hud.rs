@@ -54,6 +54,9 @@ pub fn show(
     if world.dead {
         death_notice(ctx, actions);
     }
+    if let Some(end) = world.leaving {
+        leaving_notice(ctx, end - now, actions);
+    }
 }
 
 fn area(id: &str, anchor: Align2, offset: [f32; 2]) -> egui::Area {
@@ -540,6 +543,26 @@ fn sweep(painter: &egui::Painter, rect: Rect, left: f32) {
         }
     }
     painter.add(egui::Shape::mesh(mesh));
+}
+
+/// Below the notice of death, which may be there at the same time.
+fn leaving_notice(ctx: &egui::Context, seconds: f64, actions: &mut Vec<Action>) {
+    area("leaving", Align2::CENTER_CENTER, [-40.0, 150.0])
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            theme::panel().show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.set_width(300.0);
+                    let left = seconds.ceil().max(0.0);
+                    let title = format!("Leaving in {left:.0} s");
+                    ui.label(RichText::new(title).size(22.0).color(theme::GOLD));
+                    theme::note(ui, "Until then you can still be attacked.");
+                    if theme::main_button(ui, "Cancel (Esc)", true).clicked() {
+                        actions.push(Action::StayInWorld);
+                    }
+                });
+            });
+        });
 }
 
 fn death_notice(ctx: &egui::Context, actions: &mut Vec<Action>) {

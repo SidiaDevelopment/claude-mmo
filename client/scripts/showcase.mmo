@@ -178,6 +178,8 @@ skill 2
 wait 0.15
 screenshot ${out}/28-whirlwind.png
 skill 1
+# Or the next bite would kill.
+cue calm
 cue low_mana
 cue low_health
 wait 0.2
@@ -186,6 +188,10 @@ stop_attack
 use health_potion
 wait 0.2
 screenshot ${out}/30-potion.png
+leave start
+wait 0.2
+expect refused during combat
+screenshot ${out}/30b-no-leaving-in-combat.png
 cue calm
 cue almost_level
 wait_until skill_ready 1
@@ -210,4 +216,12 @@ screenshot ${out}/33-death.png
 respawn
 wait 0.5
 screenshot ${out}/34-respawned.png
+cue calm
+wait 5
+leave start
+wait_until leaving
+wait 0.5
+screenshot ${out}/35-leaving.png
+press esc
+wait_until not leaving
 leave

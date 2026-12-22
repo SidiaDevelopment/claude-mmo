@@ -38,7 +38,9 @@ pub enum Action {
     Disconnect,
     CreateCharacter(String),
     EnterWorld(Uuid),
+    /// Starts the countdown; the server decides when it is over.
     LeaveWorld,
+    StayInWorld,
     ToggleAttack,
     UseSkill(usize),
     /// Pick up loot, or open or close the shop.

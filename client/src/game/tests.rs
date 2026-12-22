@@ -3,8 +3,8 @@ use super::*;
 use effects::HitKind;
 use inventory::Potion;
 use protocol::{
-    ActionError, ActionKind, EntityMove, GameEvent, ItemError, MoveAck, MoveUpdate, ShopError,
-    TradeEvent, TradeRequest,
+    ActionError, ActionKind, EntityMove, GameEvent, ItemError, LogoutCancel, LogoutEvent, MoveAck,
+    MoveUpdate, ShopError, TradeEvent, TradeRequest,
 };
 
 fn attack(attacker: u32, target: u32, damage: u32, target_hp: u32) -> GameEvent {
@@ -318,6 +318,34 @@ fn a_portal_blocks_skills_and_potions_for_their_full_time() {
     }
     let total = f64::from(new.data.game.economy.potion_cooldown_ms) / 1000.0;
     assert!((new.potion_ready - 10.0 - total).abs() < 1e-6);
+}
+
+#[test]
+fn leaving_takes_time_and_can_be_stopped() {
+    let mut w = world();
+    let say = |w: &mut World, event, now| w.on_event(GameEvent::Logout(event), now);
+    assert!(!w.stay(), "nothing to stop");
+    w.leave();
+    assert_eq!(w.take_requests(), [GameRequest::Logout]);
+    assert!(w.leaving.is_none(), "only the server starts the countdown");
+    say(&mut w, LogoutEvent::Started { seconds: 10 }, 5.0);
+    assert_eq!(w.leaving, Some(15.0));
+    w.leave();
+    assert!(w.take_requests().is_empty(), "it runs already");
+    assert!(w.stay());
+    assert_eq!(w.take_requests(), [GameRequest::CancelLogout]);
+    assert!(w.leaving.is_some(), "until the server has stopped it");
+    let cancelled = |reason| LogoutEvent::Cancelled { reason };
+    for quiet in [LogoutCancel::Requested, LogoutCancel::MapChange] {
+        say(&mut w, LogoutEvent::Started { seconds: 10 }, 6.0);
+        say(&mut w, cancelled(quiet), 7.0);
+        assert!(w.leaving.is_none() && w.refused.is_none());
+    }
+    say(&mut w, LogoutEvent::Started { seconds: 10 }, 6.0);
+    say(&mut w, cancelled(LogoutCancel::Combat), 7.0);
+    assert!(w.leaving.is_none() && w.refused.take().unwrap().contains("interrupted"));
+    say(&mut w, LogoutEvent::InCombat { seconds_left: 4 }, 8.0);
+    assert!(w.leaving.is_none() && w.refused.take().unwrap().contains("(4 s)"));
 }
 
 #[test]

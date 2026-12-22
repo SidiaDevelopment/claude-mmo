@@ -18,13 +18,14 @@ const KEYS: [(&str, &str); 14] = [
     ("O", "Friends, party, guild"),
     ("Enter", "Chat"),
     ("M", "Sound on / off"),
-    ("Esc", "Close a window, clear target"),
+    ("Esc", "Stop leaving, close, deselect"),
 ];
 
-const TIPS: [&str; 3] = [
+const TIPS: [&str; 4] = [
     "Walk into a blue portal to reach the next place. Monsters live outside the town.",
     "Sell what they drop to the merchant in town and buy potions there.",
     "Click another player to trade, to form a party or to whisper.",
+    "Close the game, and your character stays in the world for 10 seconds and can be attacked.",
 ];
 
 pub fn show(ctx: &egui::Context, actions: &mut Vec<Action>) {

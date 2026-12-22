@@ -41,7 +41,10 @@ pub struct Sounds {
     files: HashMap<Sound, engine::Sound>,
     town: engine::Sound,
     field: engine::Sound,
-    pub volume: f32,
+    /// Of the sound of the place, 0..=1.
+    pub music: f32,
+    /// Of everything else, 0..=1.
+    pub effects: f32,
     pub muted: bool,
 }
 
@@ -56,14 +59,14 @@ impl Sounds {
             files,
             town: load("ambient_town")?,
             field: load("ambient_field")?,
-            volume: 0.7,
+            music: 0.7,
+            effects: 0.7,
             muted: false,
         })
     }
 
     /// `ears`: where the player stands and which way the camera looks.
     pub fn play(&self, ctx: &mut Context, cues: &[Cue], ears: Option<(Vec3, Vec3)>) {
-        ctx.audio().set_master_volume(self.volume);
         ctx.audio().set_muted(self.muted);
         if let Some((position, forward)) = ears {
             ctx.audio().set_listener(position, forward);
@@ -72,7 +75,7 @@ impl Sounds {
             let Some(sound) = self.files.get(&cue.sound) else {
                 continue;
             };
-            let volume = file(cue.sound).1;
+            let volume = file(cue.sound).1 * self.effects;
             match cue.at {
                 Some(at) => ctx.audio().play_at(sound, at, volume),
                 None => ctx.audio().play(sound, volume),
@@ -80,11 +83,12 @@ impl Sounds {
         }
     }
 
-    /// `None` outside the world.
+    /// `None` outside the world. Call every frame: a new volume counts at once.
     pub fn ambient(&self, ctx: &mut Context, safe_place: Option<bool>) {
+        let volume = AMBIENT_VOLUME * self.music;
         match safe_place {
-            Some(true) => ctx.audio().play_music(&self.town, AMBIENT_VOLUME, FADE),
-            Some(false) => ctx.audio().play_music(&self.field, AMBIENT_VOLUME, FADE),
+            Some(true) => ctx.audio().play_music(&self.town, volume, FADE),
+            Some(false) => ctx.audio().play_music(&self.field, volume, FADE),
             None => ctx.audio().stop_music(FADE),
         }
     }

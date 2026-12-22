@@ -171,6 +171,7 @@ impl FakeServer {
         mob.hp = mob.hp.saturating_sub(damage);
         mob.angry = true;
         let target_hp = mob.hp;
+        self.in_combat();
         self.event(GameEvent::Attack {
             attacker: ME,
             target,
@@ -325,6 +326,7 @@ impl FakeServer {
 
     fn bite(&mut self, attacker: EntityId, def: &MonsterDef) {
         let damage = def.attack.saturating_sub(self.stats().defense).max(1);
+        self.in_combat();
         self.hp = self.hp.saturating_sub(damage);
         self.event(GameEvent::Attack {
             attacker,

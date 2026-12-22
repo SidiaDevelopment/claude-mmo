@@ -2,7 +2,8 @@
 //! the game.
 
 use protocol::{
-    ActionKind, EntityId, GameEvent, ItemRequest, MoveUpdate, SelfStats, TradeClosed, TradeEvent,
+    ActionKind, EntityId, GameEvent, ItemRequest, LogoutEvent, MoveUpdate, SelfStats, TradeClosed,
+    TradeEvent,
 };
 
 use super::cues::{Cue, Sound};
@@ -131,6 +132,17 @@ impl World {
                 }
             }
             GameEvent::Trade(event) => self.on_trade(&event, now),
+            GameEvent::Logout(event) => self.on_logout(&event, now),
+        }
+    }
+
+    fn on_logout(&mut self, event: &LogoutEvent, now: f64) {
+        self.leaving = match event {
+            LogoutEvent::Started { seconds } => Some(now + f64::from(*seconds)),
+            LogoutEvent::Cancelled { .. } | LogoutEvent::InCombat { .. } => None,
+        };
+        if let Some(why) = text::logout_problem(event) {
+            self.refuse(why, now);
         }
     }
 

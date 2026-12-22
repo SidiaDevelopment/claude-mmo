@@ -3,9 +3,10 @@
 
 use netclient::{CloseReason, ConnectError, LoginError};
 use protocol::{
-    ActionError, ActionKind, ChatError, HelloReject, ItemError, KickReason, LeaveReason, ShopError,
-    SocialError, SocialNotice, TradeClosed, TradeError, WorldError, MAX_CHARACTERS_PER_ACCOUNT,
-    MAX_CHAT_LEN, MAX_GUILD_NAME_LEN, MAX_NAME_LEN, MIN_GUILD_NAME_LEN, MIN_NAME_LEN,
+    ActionError, ActionKind, ChatError, HelloReject, ItemError, KickReason, LeaveReason,
+    LogoutCancel, LogoutEvent, ShopError, SocialError, SocialNotice, TradeClosed, TradeError,
+    WorldError, MAX_CHARACTERS_PER_ACCOUNT, MAX_CHAT_LEN, MAX_GUILD_NAME_LEN, MAX_NAME_LEN,
+    MIN_GUILD_NAME_LEN, MIN_NAME_LEN,
 };
 
 const NAME_RULE_HINT: &str = "letters and digits only, starting with a letter";
@@ -318,6 +319,23 @@ pub fn notice(notice: &SocialNotice, me: &str) -> String {
         SocialNotice::GuildInviteDeclined { name } => {
             format!("{name} does not want to join your guild.")
         }
+    }
+}
+
+/// Why the player cannot leave the world, or not any more. `None` if it is
+/// what the player wanted or explains itself.
+pub fn logout_problem(event: &LogoutEvent) -> Option<String> {
+    match event {
+        LogoutEvent::InCombat { seconds_left } => Some(format!(
+            "You cannot leave during combat ({seconds_left} s)."
+        )),
+        LogoutEvent::Cancelled {
+            reason: LogoutCancel::Combat,
+        } => Some("Leaving was interrupted: you are in combat.".to_owned()),
+        LogoutEvent::Cancelled {
+            reason: LogoutCancel::Requested | LogoutCancel::MapChange,
+        }
+        | LogoutEvent::Started { .. } => None,
     }
 }
 

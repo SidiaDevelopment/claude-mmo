@@ -162,6 +162,22 @@ impl World {
             .push(GameRequest::UseSkill { skill: key, target });
     }
 
+    /// Asks to leave the world; the server counts down before it lets go.
+    pub fn leave(&mut self) {
+        if self.leaving.is_none() {
+            self.requests.push(GameRequest::Logout);
+        }
+    }
+
+    /// Asks to stay after all. The countdown is shown until the server has
+    /// stopped it. False if none is running.
+    pub fn stay(&mut self) -> bool {
+        if self.leaving.is_some() {
+            self.requests.push(GameRequest::CancelLogout);
+        }
+        self.leaving.is_some()
+    }
+
     pub fn respawn(&mut self) {
         if self.dead {
             self.requests.push(GameRequest::Respawn);

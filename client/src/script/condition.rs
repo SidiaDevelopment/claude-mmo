@@ -24,6 +24,8 @@ pub enum Condition {
     HasTarget,
     TargetDead,
     Attacking,
+    /// The countdown runs.
+    Leaving,
     Dead,
     Item(String),
     /// At least this many units in the bag.
@@ -160,6 +162,7 @@ impl Condition {
             Self::HasTarget => world.target().is_some(),
             Self::TargetDead => world.target_died,
             Self::Attacking => world.attacking(),
+            Self::Leaving => world.leaving.is_some(),
             Self::Dead => world.dead,
             Self::Item(t) => world.inventory.first_in_bag(&world.data, t).is_some(),
             Self::Count(t, n) => world.inventory.count(&world.data, t) >= *n,

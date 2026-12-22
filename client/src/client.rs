@@ -210,7 +210,6 @@ impl Client {
             Action::EnterWorld(character_id) => {
                 self.request(&ClientMsg::EnterWorld { character_id }, Waiting::Enter);
             }
-            Action::LeaveWorld => self.send(&ClientMsg::LeaveWorld),
             Action::Social(request) => {
                 let result = self.social.ask(request, now);
                 self.explain(result, now);
@@ -410,6 +409,10 @@ impl InGame {
             }
             Action::UsePotion(potion) => world.use_potion(potion, now),
             Action::Respawn => world.respawn(),
+            Action::LeaveWorld => world.leave(),
+            Action::StayInWorld => {
+                world.stay();
+            }
             Action::Item(op) => world.item(op),
             Action::OpenShop(npc) => {
                 world.open_shop(npc, now);
@@ -431,7 +434,6 @@ impl InGame {
             | Action::Disconnect
             | Action::CreateCharacter(_)
             | Action::EnterWorld(_)
-            | Action::LeaveWorld
             | Action::Social(_)
             | Action::Say(_)
             | Action::SetChannel(_) => {}
@@ -500,7 +502,10 @@ impl InGame {
 
     fn keys(&mut self, controls: &Controls, now: f64, actions: &mut Vec<Action>) {
         self.movement = controls.movement();
-        if controls.pressed(KeyCode::Escape) && !self.panels.close_one(&mut self.world) {
+        if controls.pressed(KeyCode::Escape)
+            && !self.world.stay()
+            && !self.panels.close_one(&mut self.world)
+        {
             self.world.select(None);
         }
         if controls.pressed(KeyCode::Tab) {

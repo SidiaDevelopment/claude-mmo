@@ -99,6 +99,8 @@ pub struct World {
     /// Open shop window; closed when the merchant is out of reach.
     pub shop: Option<OpenShop>,
     pub trade: Trade,
+    /// While the logout countdown runs: when it is over.
+    pub leaving: Option<f64>,
     /// A big announcement: reaching a level or a map.
     pub banner: Option<Banner>,
     /// The last thing that was refused, by the server or before asking it.
@@ -161,6 +163,7 @@ impl World {
             tab: TabCycle::default(),
             shop: None,
             trade: Trade::default(),
+            leaving: None,
             banner: None,
             refused: None,
             potion_ready: 0.0,

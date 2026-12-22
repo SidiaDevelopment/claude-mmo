@@ -203,11 +203,25 @@ impl Runner {
                 if matches!(client.screen, Screen::Characters) {
                     return done_if(client.characters.waiting.is_none());
                 }
-                game(client)?;
-                if !std::mem::replace(&mut memory.acted, true) {
+                if std::mem::replace(&mut memory.acted, true) {
+                    // In combat, or attacked during the countdown.
+                    not_refused(&game(client)?.world)?;
+                } else {
+                    game_mut(client)?.world.refused = None;
                     client.perform(Action::LeaveWorld, now);
                 }
                 Ok(Progress::Running)
+            }
+            Step::StartLeaving | Step::StopLeaving => {
+                game_mut(client)?.world.refused = None;
+                let start = matches!(step, Step::StartLeaving);
+                let action = if start {
+                    Action::LeaveWorld
+                } else {
+                    Action::StayInWorld
+                };
+                client.perform(action, now);
+                Ok(Progress::Done)
             }
             Step::Wait(time) => done_if(elapsed >= time.as_secs_f64()),
             Step::WaitUntil(condition) => done_if(check(client, condition)?),

@@ -39,6 +39,9 @@ pub enum Step {
     Character(String),
     Enter,
     Leave,
+    /// Asks to leave, or takes it back, without waiting for the end.
+    StartLeaving,
+    StopLeaving,
     Wait(Duration),
     WaitUntil(Condition),
     Expect(Condition),
@@ -240,7 +243,12 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
             Step::Character(name.to_owned())
         }
         "enter" => Step::Enter,
-        "leave" => Step::Leave,
+        "leave" => match args.next() {
+            None => Step::Leave,
+            Some("start") => Step::StartLeaving,
+            Some("cancel") => Step::StopLeaving,
+            Some(other) => bail!("expected start, cancel or nothing, not {other:?}"),
+        },
         "wait" => Step::Wait(args.seconds()?),
         "wait_until" => Step::WaitUntil(condition(args)?),
         "expect" => Step::Expect(condition(args)?),
@@ -462,6 +470,7 @@ fn condition(args: &mut Args) -> Result<Condition> {
         "has_target" => Condition::HasTarget,
         "target_dead" => Condition::TargetDead,
         "attacking" => Condition::Attacking,
+        "leaving" => Condition::Leaving,
         "dead" => Condition::Dead,
         "item" => Condition::Item(args.word("an item template")?.to_owned()),
         "equipped" => Condition::Equipped(args.word("an item template")?.to_owned()),

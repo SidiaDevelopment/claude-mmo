@@ -40,7 +40,7 @@ cargo run -p client --bin mmo-client
 | Enter | write in the chat; Enter again sends, Esc leaves the line |
 | M | sound on / off |
 | H | show / hide the help |
-| Esc | close what is open, then clear the target |
+| Esc | stop leaving the world, else close what is open, then clear the target |
 | R | respawn when dead |
 
 Everything but moving also has a button. Walk into a portal to change the map.
@@ -50,6 +50,12 @@ Everything but moving also has a button. Walk into a portal to change the map.
   first. During a trade a click offers the item or takes it back.
 - **Another player**: click them; the frame at the top has Trade, Whisper,
   Party and Guild.
+- **Leave world** starts a countdown of 10 seconds, which Cancel or Esc stops.
+  It cannot start during combat, and combat or a portal ends it. If the window
+  is closed instead, the character stays in the world for 10 seconds and can
+  be attacked.
+- **Sound** has separate volumes for music (the sound of the place) and for
+  sound effects; M mutes both. They are not saved.
 - **Trade**: nothing changes hands until both have confirmed the same offers.
   Any change clears both confirmations, and Confirm stays off for a moment
   after the partner changed something.
@@ -67,7 +73,7 @@ mmo-client --showcase --script client/scripts/showcase.mmo
 `--showcase` needs no backend: a small pretend server inside the client
 (`showcase/`) feeds the real client code with the protocol's own messages. Its
 rules are only good enough for looking at the windows. The script opens every
-window and saves 34 pictures to `client/screenshots/showcase/`.
+window and saves 36 pictures to `client/screenshots/showcase/`.
 
 ## Where things are
 
@@ -78,7 +84,7 @@ window and saves 34 pictures to `client/screenshots/showcase/`.
 | `net.rs` | login and connection steps, polled; the real network or the showcase |
 | `controls.rs` | keyboard and mouse, real or injected by a script |
 | `text.rs` | all error texts |
-| `sound.rs` | which file belongs to which event, volume, ambience per map |
+| `sound.rs` | which file belongs to which event, volumes of music and effects, ambience per map |
 | `game/` | game state without drawing: `World` (server events in, requests out), prediction, interpolation, targeting, inventory, skills, shop, trade, progress, effects, log |
 | `social/` | chat, friends, party, guild |
 | `view/` | camera, scenery, characters, animation choice, name plates, clicking |
@@ -118,7 +124,9 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `try_login USER PASSWORD` | the server has answered, whatever the answer |
 | `logout` | at once |
 | `character NAME` | the character is selected; creates it if there is none |
-| `enter`, `leave` | in the world, back at character selection |
+| `enter` | in the world |
+| `leave` | back at character selection, after the countdown (10 s); fails if combat prevents or interrupts it |
+| `leave start`, `leave cancel` | at once; asks to leave, takes it back |
 | `wait SECONDS` | the time is over |
 | `wait_until CONDITION` | the condition holds |
 | `expect CONDITION` | at once; fails if the condition does not hold |
@@ -168,7 +176,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 
 `in_world`, `at_login`, `at_characters`, `player NAME [DISTANCE]`,
 `monster [KEY]`, `loot` (own, in view), `has_target`, `target_dead` (the last
-selected target died), `attacking`, `dead`, `item TEMPLATE` (in the bag),
+selected target died), `attacking`, `leaving`, `dead`, `item TEMPLATE` (in the bag),
 `equipped TEMPLATE`, `near X Z [RADIUS]`, `count TEMPLATE N`, `level N`, `skill_ready N`,
 `map KEY`, `npc [KEY]`, `portal`, `shop_open`, `friend NAME`,
 `friend_online NAME`, `ignored NAME`, `party [NAME]`, `guild [NAME]`,

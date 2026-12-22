@@ -29,5 +29,7 @@ expect hp_above 50
 wait 1
 screenshot ${out}/die-3-respawned.png
 walk_to 0 0
+# Nobody can leave during combat.
+wait 5
 leave
 screenshot ${out}/die-4-left.png

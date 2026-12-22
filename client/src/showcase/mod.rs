@@ -19,8 +19,8 @@ use gamedata::{GameData, MapDef};
 use netclient::Event;
 use protocol::{
     CharacterSummary, ClientMsg, EnteredWorld, EntityId, EntityKind, EntityMove, EntitySpawn,
-    GameEvent, GameRequest, LeaveReason, MoveAck, MoveInput, MoveUpdate, ServerMsg, SocialEvent,
-    Vec3, WorldError, TICK_DT,
+    GameEvent, GameRequest, LeaveReason, LogoutCancel, LogoutEvent, MoveAck, MoveInput, MoveUpdate,
+    ServerMsg, SocialEvent, Vec3, WorldError, TICK_DT, TICK_HZ,
 };
 use uuid::Uuid;
 
@@ -32,6 +32,9 @@ use talk::Circle;
 const ME: EntityId = EntityId(1);
 pub const HERO: &str = "Mira";
 pub const PARTNER: &str = "Brenna";
+/// Shorter than in the real game: nobody wants to wait here.
+const LOGOUT_SECONDS: u8 = 2;
+const COMBAT_SECONDS: u32 = 5;
 
 pub struct FakeServer {
     data: Arc<GameData>,
@@ -61,6 +64,9 @@ pub struct FakeServer {
     deal: Option<Deal>,
     partner: Option<EntityId>,
     circle: Circle,
+    /// Tick at which the player may leave; in combat until `combat_end`.
+    logout: Option<u32>,
+    combat_end: u32,
     random: u32,
 }
 
@@ -94,6 +100,8 @@ impl FakeServer {
             deal: None,
             partner: None,
             circle: Circle::new(),
+            logout: None,
+            combat_end: 0,
             random: 0x2f6e_2b1d,
             data,
         };
@@ -134,10 +142,10 @@ impl FakeServer {
                 self.reply(ServerMsg::WorldRequestFailed { error });
             }
             ClientMsg::EnterWorld { .. } => self.enter(),
+            ClientMsg::LeaveWorld if self.in_world => self.start_logout(),
             ClientMsg::LeaveWorld => {
-                self.in_world = false;
-                let reason = LeaveReason::Requested;
-                self.reply(ServerMsg::LeftWorld { reason });
+                let error = WorldError::NotInWorld;
+                self.reply(ServerMsg::WorldRequestFailed { error });
             }
             ClientMsg::Game(request) if self.in_world => self.request(request),
             ClientMsg::Hello { .. } | ClientMsg::Ping { .. } | ClientMsg::Game(_) => {}
@@ -154,6 +162,43 @@ impl FakeServer {
             GameRequest::Respawn => self.respawn(),
             GameRequest::Shop { req, op } => self.shop_request(*req, op),
             GameRequest::Trade(request) => self.trade_request(request),
+            GameRequest::Logout => self.start_logout(),
+            GameRequest::CancelLogout => self.cancel_logout(LogoutCancel::Requested),
+        }
+    }
+
+    // --- Leaving --------------------------------------------------------------------
+
+    fn start_logout(&mut self) {
+        let combat = self.combat_end.saturating_sub(self.tick);
+        if combat > 0 {
+            let seconds_left = combat.div_ceil(TICK_HZ) as u8;
+            self.event(GameEvent::Logout(LogoutEvent::InCombat { seconds_left }));
+        } else if self.logout.is_none() {
+            self.logout = Some(self.tick + u32::from(LOGOUT_SECONDS) * TICK_HZ);
+            let seconds = LOGOUT_SECONDS;
+            self.event(GameEvent::Logout(LogoutEvent::Started { seconds }));
+        }
+    }
+
+    fn cancel_logout(&mut self, reason: LogoutCancel) {
+        if self.logout.take().is_some() {
+            self.event(GameEvent::Logout(LogoutEvent::Cancelled { reason }));
+        }
+    }
+
+    /// The player has hit something or was hit.
+    fn in_combat(&mut self) {
+        self.combat_end = self.tick + COMBAT_SECONDS * TICK_HZ;
+        self.cancel_logout(LogoutCancel::Combat);
+    }
+
+    fn finish_logout(&mut self) {
+        if self.logout.is_some_and(|end| end <= self.tick) {
+            self.logout = None;
+            self.in_world = false;
+            let reason = LeaveReason::Requested;
+            self.reply(ServerMsg::LeftWorld { reason });
         }
     }
 
@@ -189,6 +234,7 @@ impl FakeServer {
         let Some(map) = self.data.maps.get(map).cloned() else {
             return;
         };
+        self.cancel_logout(LogoutCancel::MapChange);
         self.collision = CollisionWorld::new(&map);
         self.map = map;
         self.position = Vec3::new(at[0], 0.0, at[1]);
@@ -310,6 +356,7 @@ impl FakeServer {
             entities,
         }));
         self.use_portal();
+        self.finish_logout();
     }
 
     fn move_player(&mut self) {
@@ -425,6 +472,31 @@ mod tests {
         assert!(events.contains(&done), "{events:?}");
         assert!(s.gold >= gold - 10);
         assert!(s.deal.is_none());
+    }
+
+    #[test]
+    fn leaving_waits_and_a_fight_stops_it() {
+        let mut s = server();
+        let left = |s: &mut FakeServer| {
+            std::iter::from_fn(|| s.poll())
+                .any(|e| matches!(e, Event::Msg(ServerMsg::LeftWorld { .. })))
+        };
+        s.request(&GameRequest::Logout);
+        s.in_combat();
+        let news = events(&mut s);
+        let reason = LogoutCancel::Combat;
+        let stopped = GameEvent::Logout(LogoutEvent::Cancelled { reason });
+        assert!(news.contains(&stopped), "{news:?}");
+        s.request(&GameRequest::Logout);
+        assert!(s.logout.is_none(), "still in combat");
+        s.combat_end = 0;
+        s.send(&ClientMsg::LeaveWorld);
+        s.step();
+        assert!(!left(&mut s));
+        for _ in 0..u32::from(LOGOUT_SECONDS) * TICK_HZ {
+            s.step();
+        }
+        assert!(left(&mut s) && !s.in_world);
     }
 
     #[test]
