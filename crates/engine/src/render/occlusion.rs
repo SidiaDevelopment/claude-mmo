@@ -17,6 +17,10 @@ use crate::{AmbientOcclusion, Camera};
 const RADIUS: f32 = 1.1;
 /// More than 1 exaggerates.
 const STRENGTH: f32 = 1.5;
+/// Pixels of the frame for one that is calculated, along each side. It is all
+/// smoothed afterwards at the full size, along the edges of things, so that
+/// calculating every pixel shows no difference but takes twice as long.
+const STEP: u32 = 2;
 /// Limits the radius on the screen, as a share of its height: close to the
 /// camera the samples would lie too far apart.
 const LARGEST_REACH: f32 = 0.16;
@@ -154,8 +158,7 @@ impl Occlusion {
         if self.targets.as_ref().is_some_and(current) {
             return false;
         }
-        let step = step(quality);
-        let reduced = (size.0.div_ceil(step), size.1.div_ceil(step));
+        let reduced = (size.0.div_ceil(STEP), size.1.div_ceil(STEP));
         let depth = attachment(device, "depth before the scene", DEPTH_FORMAT, size);
         let noisy = attachment(device, "noisy ambient occlusion", FORMAT, reduced);
         let result = attachment(device, "ambient occlusion", FORMAT, size);
@@ -239,7 +242,7 @@ impl Occlusion {
             radius: RADIUS,
             strength: STRENGTH,
             largest_reach: LARGEST_REACH,
-            step: step(targets.quality),
+            step: STEP,
             slices,
             samples,
         };
@@ -279,13 +282,6 @@ impl Occlusion {
     }
 }
 
-fn step(quality: AmbientOcclusion) -> u32 {
-    match quality {
-        AmbientOcclusion::High => 1,
-        _ => 2,
-    }
-}
-
 fn attachment(
     device: &wgpu::Device,
     label: &str,
@@ -321,7 +317,7 @@ mod tests {
         assert_eq!(occlusion.textures(), (0, 0));
         assert!(occlusion.prepare(&device, (101, 50), High));
         assert!(!occlusion.prepare(&device, (101, 50), High), "kept");
-        assert_eq!(occlusion.textures(), (3, 101 * 50 * 6));
+        assert_eq!(occlusion.textures(), (3, 101 * 50 * 5 + 51 * 25));
         assert!(occlusion.prepare(&device, (101, 50), Low));
         assert_eq!(occlusion.textures(), (3, 101 * 50 * 5 + 51 * 25));
         assert!(occlusion.prepare(&device, (64, 64), Low), "another size");
