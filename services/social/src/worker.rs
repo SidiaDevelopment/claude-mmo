@@ -120,11 +120,15 @@ impl Worker {
             SocialRequest::FriendAdd { name } => self.list_add(&FRIENDS, &name).await,
             SocialRequest::FriendRemove { name } => self.list_remove(&FRIENDS, &name).await,
             SocialRequest::IgnoreAdd { name } => {
+                // Chat must look again even if the outcome is unknown.
+                touched.movers = vec![self.character];
                 self.list_add(&IGNORES, &name).await?;
                 self.app.directory.context_changed([self.character]);
                 Ok(())
             }
             SocialRequest::IgnoreRemove { name } => {
+                // Chat must look again even if the outcome is unknown.
+                touched.movers = vec![self.character];
                 self.list_remove(&IGNORES, &name).await?;
                 self.app.directory.context_changed([self.character]);
                 Ok(())
@@ -298,17 +302,26 @@ impl Worker {
     }
 
     async fn guild_accept(&self, guild: &str, touched: &mut Touched) -> Outcome {
-        let invite = self.app.invites.guild(self.character, guild);
-        let invite = invite.ok_or(SocialError::NoInvite)?;
-        let What::Guild { id, .. } = &invite.what else {
-            return Err(SocialError::NoInvite.into());
-        };
-        let members = groups::join_guild(&self.app.pool, *id, self.character, touched).await?;
-        self.app.invites.close(self.character, &invite);
-        let name = self.name.clone();
-        self.notify(&members, SocialNotice::GuildJoined { name });
-        self.publish(touched);
-        Ok(())
+        loop {
+            let invite = self.app.invites.guild(self.character, guild);
+            let invite = invite.ok_or(SocialError::NoInvite)?;
+            let What::Guild { id, .. } = &invite.what else {
+                return Err(SocialError::NoInvite.into());
+            };
+            let pool = &self.app.pool;
+            let joined = groups::join_guild(pool, *id, invite.from, self.character, touched).await;
+            if let Err(Failure::Refused(SocialError::NoInvite)) = joined {
+                // Void. The new leader may have sent another one.
+                self.app.invites.close(self.character, &invite);
+                continue;
+            }
+            let members = joined?;
+            self.app.invites.close(self.character, &invite);
+            let name = self.name.clone();
+            self.notify(&members, SocialNotice::GuildJoined { name });
+            self.publish(touched);
+            return Ok(());
+        }
     }
 
     async fn guild_create(&self, name: &str, touched: &mut Touched) -> Outcome {

@@ -73,9 +73,11 @@ Choices that fill gaps in the brief or depart from it, with the reason.
 16. **An invitation to someone who ignores you is dropped silently.** Reason:
     the sender must not learn who ignores them.
 
-17. **Chat keeps working when social is down**, with the last parties,
-    guilds and ignore lists it knew, and refreshes them when social returns.
-    Reason: one failing service should take as little with it as possible.
+17. **Chat fails closed when social is down.** Global and map chat keep
+    working; party, guild and whisper chat are refused until social is back.
+    Reason: the adversarial review showed that with outdated group or ignore
+    data a kicked member could still read party chat and an ignored player
+    could still whisper. Privacy was chosen over availability.
 
 18. **The Kani proof covers the trade state machine in `crates/rules`**, not
     the database code around it. The database side is covered by the checks

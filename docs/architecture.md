@@ -596,9 +596,15 @@ its `ChatContext` from social (fetched when it comes online, refreshed on
   whisper to someone who ignores the sender answers `NoSuchPlayer`.
 * Rate limit per character: 5 messages per 5 seconds, plus text rules
   (`protocol::is_valid_chat_text`). Refusals → `ChatRejected`.
-* Social unreachable: global, map and whisper keep working with the last
-  known ignore lists; party and guild chat answer `Unavailable` for
-  characters whose context was never fetched.
+* Chat fails closed. A party, guild or whisper message is delivered only on
+  group and ignore data that chat has read from social and that is certain
+  to be current: no reported change is still unread, and chat is receiving
+  change reports from social. Otherwise the message waits briefly (about 4 s
+  at most) and is then refused with `Unavailable`. While social is
+  unreachable, party, guild and whisper chat are therefore refused, because
+  a kick or an ignore could go unseen. Global and map chat continue with the
+  last known ignore lists; a player whose ignore list is unknown, or known
+  to have changed but unreadable, receives only their own messages.
 * Nothing is stored.
 
 ## 17. Database additions

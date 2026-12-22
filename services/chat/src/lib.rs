@@ -3,8 +3,8 @@
 //!
 //! * [`room`]: who hears what. Works on memory only and never waits.
 //! * [`contexts`]: keeps what the room knows about parties, guilds and
-//!   ignore lists up to date with the social service. When social is away,
-//!   the room goes on with what it last knew.
+//!   ignore lists up to date with the social service. While social is
+//!   away, only global and map chat go on, with the last known ignore lists.
 //! * [`limiter`]: the rate limit per character.
 
 mod config;

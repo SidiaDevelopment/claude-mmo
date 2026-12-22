@@ -21,7 +21,7 @@ use crate::room::{Context, Room};
 pub type Directory = SocialDirectoryClient<InterceptedService<Channel, AttachSecret>>;
 
 const CALLS_AT_ONCE: usize = 16;
-/// Limit for one round of fetching. Party and guild messages may be held
+/// Limit for one round of fetching. Private messages may be held
 /// back for a round, so this also limits how long.
 const ROUND_TIMEOUT: Duration = Duration::from_secs(2);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -109,14 +109,15 @@ pub async fn watch(mut social: Directory, hub: Hub<Room>) {
                 tracing::info!("following changes from social");
                 delay = FIRST_DELAY;
                 // Only now: from here on no change is missed.
-                hub.with(|players, room| room.mark_all_stale(players));
+                hub.with(|players, room| room.following(players));
                 let mut changes = stream.into_inner();
                 while let Ok(Some(change)) = changes.message().await {
                     if let Ok(character) = change.character_id.parse() {
-                        hub.with(|players, room| room.mark_stale(players, character));
+                        hub.with(|players, room| room.context_changed(players, character));
                     }
                 }
-                tracing::warn!("lost the connection to social; using what is known");
+                hub.with(|players, room| room.not_following(players));
+                tracing::warn!("lost the connection to social; no party, guild or whisper chat");
             }
             Ok(Err(status)) => tracing::warn!("social is not reachable: {status}"),
             Err(_) => tracing::warn!("social does not answer"),

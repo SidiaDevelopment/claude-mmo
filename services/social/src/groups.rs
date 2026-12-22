@@ -306,19 +306,22 @@ async fn create_party(db: &mut PgConnection, leader: Uuid, second: Uuid) -> sqlx
     Ok(())
 }
 
-/// `who` joins an existing guild. Returns all members.
+/// `who` joins an existing guild, which `inviter` must (still) lead. Returns
+/// all members.
 pub async fn join_guild(
     pool: &PgPool,
     guild: Uuid,
+    inviter: Uuid,
     who: Uuid,
     touched: &mut Touched,
 ) -> Result<Vec<Uuid>, Failure> {
-    retry!(try_join_guild(pool, guild, who, touched))
+    retry!(try_join_guild(pool, guild, inviter, who, touched))
 }
 
 async fn try_join_guild(
     pool: &PgPool,
     guild: Uuid,
+    inviter: Uuid,
     who: Uuid,
     touched: &mut Touched,
 ) -> Result<Vec<Uuid>, Failure> {
@@ -328,6 +331,9 @@ async fn try_join_guild(
     }
     let locked = GUILD.lock(&mut tx, guild).await?;
     let locked = locked.ok_or(SocialError::NoInvite)?;
+    if locked.leader != inviter {
+        return Err(SocialError::NoInvite.into());
+    }
     touched.movers = vec![who];
     let members = GUILD.add(&mut tx, guild, locked, who).await?;
     touched.viewers.clone_from(&members);

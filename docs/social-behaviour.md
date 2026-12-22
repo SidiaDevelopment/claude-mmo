@@ -27,7 +27,8 @@ and architecture section 16; this file adds what the services actually do.
 - Invitations last 60 s. Re-inviting within 10 s is accepted silently without notifying
   again. At most 10 open invitations per player (`ListFull` to the inviter). They end
   when the target goes offline or ignores the inviter, when the inviter sends
-  `PartyLeave` (party only), and when social restarts.
+  `PartyLeave` (party only), and when social restarts. Accepting answers `NoInvite` if
+  the inviter does not lead the party / guild any more.
 - Accept: every member including joiner and inviter gets `PartyJoined` /
   `GuildJoined{joiner}`, then `State`. After `GroupFull` / `AlreadyInGroup` /
   `AlreadyInGuild` the invitation stays open.
@@ -58,10 +59,21 @@ Error order:
 - Rate limit: 5 messages in any 5 s per character; re-entering the world does not reset it.
 - Whisper: the target gets `Whisper`, the sender `WhisperTo{stored name}`. Unknown,
   offline and ignoring all answer `NoSuchPlayer`. Whispering yourself is allowed.
-- Party and guild messages may wait briefly (normally milliseconds, at most about 2 s)
-  while a membership change is fetched. Global, map and whisper never wait.
-- Social down: chat keeps the last known groups and ignore lists and refreshes
-  everything after reconnecting.
+- **In doubt, chat does not deliver.** Party, guild and whisper messages are delivered
+  only on group and ignore data that chat has read from social and that is certain to be
+  current. They may wait briefly (normally milliseconds, about 4 s at most) while a
+  reported change is read, then they are delivered or refused with `Unavailable`:
+  - Party/guild: refused if the data of the sender or of any online member is not certain.
+    A member that chat does not know of yet misses the message.
+  - Whisper: refused if the target's data is not certain. `NoSuchPlayer` otherwise as above.
+- Social down (or chat has just started and is not connected to it): party, guild and every
+  whisper answer `Unavailable` at once, because a kick or an ignore could go unseen. This
+  ends by itself, at most about 10 s after social is back.
+- Global and map never wait and work without social, with the last known ignore lists. A
+  player whose ignore list is unknown, or changed but not readable, receives no global or
+  map messages except its own (normally only for milliseconds after its first login). The
+  sender is not told. If chat starts while social is
+  down, nobody hears anybody until social is back.
 
 ## Test help
 `services/social/edge-link` has a `fake-gateway` feature: a scripted gateway for tests.
@@ -107,3 +119,9 @@ answer `Unavailable` until a core for that map is running).
   frozen old copy is still loaded. `AdmitCharacter` can also arrive while an outdated
   copy is loaded: replace that copy.
 - World answers with an error for non-finite positions or an unknown character.
+- A stall of world itself (paused container, frozen host; more than 2 s without running)
+  does not count as silence of the cores. As after a restart of world, each core has 6 s to
+  be heard again; until then `EnterWorld` for its characters answers `Unavailable` and
+  transfers to its maps are refused (`still_owner`). A core with the same `boot_id` keeps
+  its characters, whether it sends a heartbeat or registers again, even after the 6 s,
+  except for characters that have entered another core meanwhile.

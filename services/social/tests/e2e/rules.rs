@@ -633,3 +633,33 @@ async fn sessions(pool: PgPool) {
     env.refused(&newer, SocialRequest::Refresh, NotInWorld)
         .await;
 }
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_guild_invitation_ends_with_the_rights_of_the_inviter(pool: PgPool) {
+    let env = Env::new(pool).await;
+    let (a, b, c) = (
+        env.player("Anna").await,
+        env.player("Bert").await,
+        env.player("Cleo").await,
+    );
+    env.found_guild(&a, "Owls").await;
+    env.recruit(&a, &b, "Owls").await;
+    env.ask(&a, guild_invite(&c)).await;
+    env.gateway.next(&c).await;
+    env.ask(&a, SocialRequest::GuildLeave).await;
+    env.state(&a, |s| s.guild.is_none()).await;
+    let accept = SocialRequest::GuildAccept {
+        guild: "Owls".into(),
+    };
+    env.refused(&c, accept, NoInvite).await;
+    let members = "SELECT count(*) FROM guild_members";
+    assert_eq!(env.count(members).await, 1);
+    // The new leader can invite, also while a void invitation is still open.
+    env.recruit(&b, &a, "Owls").await;
+    env.ask(&b, guild_invite(&c)).await;
+    env.gateway.next(&c).await;
+    env.ask(&b, SocialRequest::GuildLeave).await;
+    env.state(&b, |s| s.guild.is_none()).await;
+    env.recruit(&a, &c, "Owls").await;
+    assert_eq!(env.count(members).await, 2);
+}
