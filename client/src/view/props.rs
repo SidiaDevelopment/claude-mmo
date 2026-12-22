@@ -9,6 +9,8 @@ use std::sync::Arc;
 use anyhow::{bail, Context as _};
 use engine::{Context, Mesh, TextureData, Vec3};
 
+use super::surface::Surfaces;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Prop {
     House,
@@ -104,6 +106,7 @@ pub struct Props {
     /// In the order of [`Prop::ALL`].
     meshes: Vec<Mesh>,
     pub textures: Textures,
+    pub surfaces: Surfaces,
 }
 
 /// Textures of what the client builds itself.
@@ -146,6 +149,7 @@ impl Props {
         Ok(Self {
             meshes: Prop::ALL.into_iter().map(model).collect::<Result<_, _>>()?,
             textures: Textures::load(assets)?,
+            surfaces: Surfaces::load(assets),
         })
     }
 
@@ -158,7 +162,7 @@ impl Props {
     }
 }
 
-fn read_png(path: &Path) -> anyhow::Result<Arc<TextureData>> {
+pub fn read_png(path: &Path) -> anyhow::Result<Arc<TextureData>> {
     let read = || -> anyhow::Result<TextureData> {
         let mut decoder = png::Decoder::new(BufReader::new(File::open(path)?));
         decoder.set_transformations(png::Transformations::normalize_to_color8());
@@ -173,7 +177,8 @@ fn read_png(path: &Path) -> anyhow::Result<Arc<TextureData>> {
                 let pixels = data.as_chunks::<3>().0.iter();
                 pixels.flat_map(|[r, g, b]| [*r, *g, *b, 255]).collect()
             }
-            other => bail!("{other:?} instead of RGB"),
+            png::ColorType::Grayscale => data.iter().flat_map(|c| [*c, *c, *c, 255]).collect(),
+            other => bail!("{other:?} instead of RGB or grey"),
         };
         Ok(TextureData::new(info.width, info.height, pixels)?)
     };

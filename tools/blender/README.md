@@ -23,8 +23,10 @@ models, then `humanoids\build.py` and `animals\build.py` if they exist.
 & $blender -b --factory-startup --python tools\blender\preview.py -- screenshots\blender house back:house village
 ```
 
-`check.py` loads every exported file again and checks sizes, triangles, UV sets
-and textures, and prints a table. `preview.py` renders pictures in light like
+`check.py` loads every exported file again and checks sizes, triangles, UV sets,
+tangents, textures and their maps, and prints a table. With a folder of older
+models after `--` it also makes sure that positions, normals and UVs are the
+same, which baked light maps rely on. `preview.py` renders pictures in light like
 the game's.
 
 | File | Contents |
@@ -33,6 +35,8 @@ the game's.
 | `textures.py` | every texture |
 | `kit.py` | building pieces, shading, light map UVs, glTF export |
 | `nature.py`, `buildings.py`, `town.py` | the models |
+| `surface.py` | tangents, normal maps and roughness in the exported files; run by itself with a folder of older models it changes only colours and materials |
+| `surface_preview.py` | old and new surfaces side by side |
 | `STYLE.md` | colours and rules shared with the characters and animals |
 
 ## Conventions
@@ -42,7 +46,8 @@ the game's.
 - `TEXCOORD_0` is for the texture (tiles, or an atlas for plants),
   `TEXCOORD_1` is a separate place for every face, for light maps.
 - `COLOR_0` holds the tint of neutral textures and slightly darkened corners.
-  Set `CORNER_SHADE = 0` in `kit.py` and rebuild if light maps are to do that.
+  `CORNER_SHADE` in `kit.py` says how much (0.12; it was 0.55 before there
+  were light maps).
 - `house*` stand on exactly 10 x 8 m and are 6.32 m high, because the client
   scales them by these numbers. The largest x of `well` must stay 1.53 m for
   the same reason.

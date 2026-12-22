@@ -6,11 +6,11 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{bail, ensure, Context, Result};
-use engine::{AmbientOcclusion, Effects, GraphicsInterface, KeyCode};
+use engine::{AmbientOcclusion, Effects, GraphicsInterface, KeyCode, SurfaceDetail};
 
 use super::condition::{Condition, Number, TradeState};
 use crate::game::Destination;
-use crate::preferences::{interface_named, occlusion_named};
+use crate::preferences::{detail_named, interface_named, occlusion_named};
 use crate::ui::menu::Section;
 use crate::ui::social::Tab;
 use crate::ui::Dock;
@@ -26,6 +26,7 @@ pub enum Effect {
     All(bool),
     SkyLight(bool),
     AmbientOcclusion(AmbientOcclusion),
+    SurfaceDetail(SurfaceDetail),
     ToneMapping(bool),
     BakedLight(bool),
     Fog(bool),
@@ -38,6 +39,7 @@ impl Effect {
             Self::All(false) => *effects = Effects::NONE,
             Self::SkyLight(on) => effects.sky_light = on,
             Self::AmbientOcclusion(quality) => effects.ambient_occlusion = quality,
+            Self::SurfaceDetail(detail) => effects.surface_detail = detail,
             Self::ToneMapping(on) => effects.tone_mapping = on,
             Self::BakedLight(on) => effects.baked_light = on,
             Self::Fog(on) => effects.fog = on,
@@ -51,6 +53,11 @@ fn effect(name: &str, value: &str) -> Result<Effect> {
         let quality =
             quality.with_context(|| format!("expected off, low or high, not {value:?}"))?;
         return Ok(Effect::AmbientOcclusion(quality));
+    }
+    if name == "surface_detail" {
+        let detail = detail_named(value)
+            .with_context(|| format!("expected off, normal_maps or displacement, not {value:?}"))?;
+        return Ok(Effect::SurfaceDetail(detail));
     }
     let on = match value {
         "on" => true,
@@ -909,6 +916,7 @@ mod tests {
             ("effect bloom on", "no effect"),
             ("effect fog high", "on or off"),
             ("effect ambient_occlusion on", "off, low or high"),
+            ("effect surface_detail on", "off, normal_maps or"),
             ("friend eat Bob", "cannot friend"),
             ("skill 999", "too large"),
             ("wait_until trade lost", "never"),
@@ -927,6 +935,7 @@ mod tests {
         for (name, value) in [
             ("sky_light", "off"),
             ("ambient_occlusion", "off"),
+            ("surface_detail", "off"),
             ("tone_mapping", "off"),
             ("baked_light", "off"),
             ("fog", "off"),
@@ -940,5 +949,8 @@ mod tests {
         let low = effect("ambient_occlusion", "low").unwrap();
         low.apply(&mut effects);
         assert_eq!(effects.ambient_occlusion, AmbientOcclusion::Low);
+        let flat = effect("surface_detail", "normal_maps").unwrap();
+        flat.apply(&mut effects);
+        assert_eq!(effects.surface_detail, SurfaceDetail::NormalMaps);
     }
 }

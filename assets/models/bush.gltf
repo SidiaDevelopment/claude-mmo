@@ -25,8 +25,8 @@
     "baseColorTexture": {
      "index": 0
     },
-    "metallicFactor": 0,
-    "roughnessFactor": 1
+    "metallicFactor": 0.0,
+    "roughnessFactor": 1.0
    },
    "alphaMode": "MASK",
    "alphaCutoff": 0.5
@@ -50,35 +50,22 @@
    ]
   }
  ],
- "textures": [
-  {
-   "sampler": 0,
-   "source": 0
-  }
- ],
- "images": [
-  {
-   "mimeType": "image/png",
-   "name": "prop_leaves.png",
-   "uri": "textures/prop_leaves.png"
-  }
- ],
  "accessors": [
   {
    "bufferView": 0,
    "componentType": 5126,
    "count": 442,
+   "type": "VEC3",
+   "min": [
+    -0.9133157134056091,
+    0.0,
+    -0.6952073574066162
+   ],
    "max": [
     0.945945680141449,
     1.1612104177474976,
     0.8635348677635193
-   ],
-   "min": [
-    -0.9133157134056091,
-    0,
-    -0.6952073574066162
-   ],
-   "type": "VEC3"
+   ]
   },
   {
    "bufferView": 1,
@@ -102,8 +89,8 @@
    "bufferView": 4,
    "componentType": 5123,
    "count": 442,
-   "normalized": true,
-   "type": "VEC4"
+   "type": "VEC4",
+   "normalized": true
   },
   {
    "bufferView": 5,
@@ -115,51 +102,64 @@
  "bufferViews": [
   {
    "buffer": 0,
-   "byteLength": 5304,
    "byteOffset": 0,
-   "target": 34962
-  },
-  {
-   "buffer": 0,
    "byteLength": 5304,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
    "byteOffset": 5304,
+   "byteLength": 5304,
    "target": 34962
   },
   {
    "buffer": 0,
-   "byteLength": 3536,
    "byteOffset": 10608,
+   "byteLength": 3536,
    "target": 34962
   },
   {
    "buffer": 0,
-   "byteLength": 3536,
    "byteOffset": 14144,
-   "target": 34962
-  },
-  {
-   "buffer": 0,
    "byteLength": 3536,
-   "byteOffset": 17680,
    "target": 34962
   },
   {
    "buffer": 0,
-   "byteLength": 1296,
-   "byteOffset": 21216,
-   "target": 34963
-  }
- ],
- "samplers": [
+   "byteOffset": 17680,
+   "byteLength": 3536,
+   "target": 34962
+  },
   {
-   "magFilter": 9729,
-   "minFilter": 9987
+   "buffer": 0,
+   "byteOffset": 21216,
+   "byteLength": 1296,
+   "target": 34963
   }
  ],
  "buffers": [
   {
    "byteLength": 22512,
    "uri": "bush.bin"
+  }
+ ],
+ "images": [
+  {
+   "mimeType": "image/png",
+   "name": "prop_leaves",
+   "uri": "textures/prop_leaves.png"
+  }
+ ],
+ "textures": [
+  {
+   "sampler": 0,
+   "source": 0
+  }
+ ],
+ "samplers": [
+  {
+   "magFilter": 9729,
+   "minFilter": 9987
   }
  ]
 }

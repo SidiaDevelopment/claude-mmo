@@ -38,10 +38,41 @@ Reference: `screenshots/blender/style-reference.png` (made by `preview.py`).
   512-1024 pixels) for this; importing it is welcome.
 - Contrast inside one material is low to medium: brightness varies by about
   +-12 %; only joints, seams and cracks go down to -40 %.
-- Light painted into the texture stays weak (about 15 %, from above): the game
-  adds the real light. There are no normal maps and no shine; metal is shown
-  by light edges and a soft gradient.
+- World textures have no light painted in: no light upper edges, no shadows
+  under tiles. The normal map does that. What stays in the colour is material:
+  a different tone per stone or board, dirt and moss in joints, and at most
+  5-25 % darker in hollows. (Characters and animals without maps still need
+  weak painted light, about 15 %, from above.)
 - About 400-500 pixels per metre on props. Features smaller than 1 cm are lost.
+
+## Relief and shine (world textures)
+
+`textures.py` makes all maps of a texture from one height pattern in metres:
+`_n` (normals, green up), `_orm` (green roughness, blue metal), `_h` (height).
+
+| | Depth | Strength in `_n` | Roughness |
+|---|---|---|---|
+| Stone wall | 30 mm | 1.15 | 0.82-0.95 |
+| Roof tiles | 36 mm | 1.0 | 0.66-0.72, gaps 0.92 |
+| Thatch | 22 mm | 0.75 | 0.90 |
+| Bark | 24 mm | 1.0 | 0.86-0.92 |
+| Rock | 57 mm | 1.0 | 0.78-0.88 |
+| Wood | 4 mm | 2.0 | 0.62-0.80 |
+| Plaster | 9 mm, very soft | 1.3 | 0.87-0.92 |
+| Cloth | 12 mm folds | 0.5 | 0.90 |
+| Paint | 3 mm | 1.0 | 0.54-0.66 |
+| Cobble | 42 mm | 1.25 | 0.74-0.94 |
+| Dirt | 25 mm | 2.2 | 0.80-0.94 |
+| Grass | 18 mm | 1.4 | 0.86-0.92 |
+
+- Height maps: black is the lowest point, white the highest, the depth above
+  lies between them.
+- Leaves, needles and plants have no maps and no shine.
+- Metal is its own material (`iron`: metallic 1, roughness 0.45). Its colour is
+  what it reflects, so it must be lighter than the palette: iron `6E7078`,
+  bands `8E9098`, brass `D9B45C`. It takes on the colour of the ground.
+- Rough surfaces also reflect some sky and get paler. The colours are a little
+  darker for that; slate is tinted `5E6F87` to look like the palette.
 
 ## Shapes
 
@@ -51,4 +82,5 @@ Reference: `screenshots/blender/style-reference.png` (made by `preview.py`).
   faces stay flat and only the edge catches light.
 - Nothing perfectly straight or repeated: beams are off by 1-2 cm, neighbouring
   boards and stones differ by 5-15 % in brightness.
-- Corners and undersides are darkened in the vertex colours (up to about 45 %).
+- Corners and undersides are darkened in the vertex colours only a little (up to
+  about 10 %): baked light and ambient occlusion do the rest.

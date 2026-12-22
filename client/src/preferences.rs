@@ -8,7 +8,7 @@ use std::io::Write;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
-use engine::{AmbientOcclusion, Effects, GraphicsInterface};
+use engine::{AmbientOcclusion, Effects, GraphicsInterface, SurfaceDetail};
 use serde_json::{Map, Value};
 
 use crate::fps::FrameLimit;
@@ -69,6 +69,23 @@ pub fn occlusion_named(name: &str) -> Option<AmbientOcclusion> {
 fn occlusion_key(quality: AmbientOcclusion) -> &'static str {
     let found = OCCLUSION.iter().find(|(_, q)| *q == quality);
     found.map_or("high", |(key, _)| key)
+}
+
+/// In the file and in scripts.
+const DETAIL: [(&str, SurfaceDetail); 3] = [
+    ("off", SurfaceDetail::Off),
+    ("normal_maps", SurfaceDetail::NormalMaps),
+    ("displacement", SurfaceDetail::Displacement),
+];
+
+pub fn detail_named(name: &str) -> Option<SurfaceDetail> {
+    let found = DETAIL.iter().find(|(key, _)| *key == name);
+    found.map(|(_, detail)| *detail)
+}
+
+fn detail_key(detail: SurfaceDetail) -> &'static str {
+    let found = DETAIL.iter().find(|(_, d)| *d == detail);
+    found.map_or("displacement", |(key, _)| key)
 }
 
 /// `None` also for what does not exist on this system.
@@ -136,7 +153,7 @@ impl Preferences {
                 tone_mapping: reader.flag("graphics", "tone_mapping", on.tone_mapping),
                 fog: reader.flag("graphics", "fog", on.fog),
                 baked_light: reader.flag("graphics", "baked_light", on.baked_light),
-                surface_detail: on.surface_detail,
+                surface_detail: reader.detail(on.surface_detail),
             },
             interface: reader.interface(),
         };
@@ -178,6 +195,11 @@ impl Preferences {
                 "graphics",
                 "ambient_occlusion",
                 occlusion_key(lighting.ambient_occlusion).into(),
+            ),
+            (
+                "graphics",
+                "surface_detail",
+                detail_key(lighting.surface_detail).into(),
             ),
             ("graphics", "tone_mapping", lighting.tone_mapping.into()),
             ("graphics", "fog", lighting.fog.into()),
@@ -244,6 +266,20 @@ impl Reader<'_> {
         }
         self.problems
             .push(format!("{section}.{key} is not off, low or high"));
+        default
+    }
+
+    fn detail(&mut self, default: SurfaceDetail) -> SurfaceDetail {
+        let (section, key) = ("graphics", "surface_detail");
+        let Some(value) = self.find(section, key) else {
+            return default;
+        };
+        if let Some(detail) = value.as_str().and_then(detail_named) {
+            return detail;
+        }
+        self.problems.push(format!(
+            "{section}.{key} is not off, normal_maps or displacement"
+        ));
         default
     }
 
@@ -451,7 +487,7 @@ mod tests {
                     tone_mapping: false,
                     fog: false,
                     baked_light: false,
-                    surface_detail: Effects::ALL.surface_detail,
+                    surface_detail: SurfaceDetail::NormalMaps,
                 },
                 interface: GraphicsInterface::Vulkan,
             },
@@ -636,7 +672,7 @@ mod tests {
         let odd = r#"{"ambient_occlusion": "ultra", "fog": 1, "sky_light": null}"#;
         assert_eq!(read(odd), (Effects::ALL, 3));
         let none = r#"{"ambient_occlusion": "off", "fog": false, "sky_light": false,
-            "tone_mapping": false, "baked_light": false}"#;
+            "tone_mapping": false, "baked_light": false, "surface_detail": "off"}"#;
         assert_eq!(read(none), (Effects::NONE, 0));
         for (key, quality) in OCCLUSION {
             assert_eq!(occlusion_named(occlusion_key(quality)), Some(quality));
@@ -645,6 +681,16 @@ mod tests {
                 ..Effects::ALL
             };
             let stored = format!(r#"{{"ambient_occlusion": "{key}"}}"#);
+            assert_eq!(read(&stored), (expected, 0));
+        }
+        assert_eq!(read(r#"{"surface_detail": "tiles"}"#), (Effects::ALL, 1));
+        for (key, detail) in DETAIL {
+            assert_eq!(detail_named(detail_key(detail)), Some(detail));
+            let expected = Effects {
+                surface_detail: detail,
+                ..Effects::ALL
+            };
+            let stored = format!(r#"{{"surface_detail": "{key}"}}"#);
             assert_eq!(read(&stored), (expected, 0));
         }
     }

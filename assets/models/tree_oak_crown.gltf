@@ -25,8 +25,8 @@
     "baseColorTexture": {
      "index": 0
     },
-    "metallicFactor": 0,
-    "roughnessFactor": 1
+    "metallicFactor": 0.0,
+    "roughnessFactor": 1.0
    },
    "alphaMode": "MASK",
    "alphaCutoff": 0.5
@@ -50,35 +50,22 @@
    ]
   }
  ],
- "textures": [
-  {
-   "sampler": 0,
-   "source": 0
-  }
- ],
- "images": [
-  {
-   "mimeType": "image/png",
-   "name": "prop_leaves.png",
-   "uri": "textures/prop_leaves.png"
-  }
- ],
  "accessors": [
   {
    "bufferView": 0,
    "componentType": 5126,
    "count": 1509,
-   "max": [
-    3.0590665340423584,
-    6.482973098754883,
-    3.2086596488952637
-   ],
+   "type": "VEC3",
    "min": [
     -2.9839019775390625,
     2.2125492095947266,
     -3.1004183292388916
    ],
-   "type": "VEC3"
+   "max": [
+    3.0590665340423584,
+    6.482973098754883,
+    3.2086596488952637
+   ]
   },
   {
    "bufferView": 1,
@@ -102,8 +89,8 @@
    "bufferView": 4,
    "componentType": 5123,
    "count": 1509,
-   "normalized": true,
-   "type": "VEC4"
+   "type": "VEC4",
+   "normalized": true
   },
   {
    "bufferView": 5,
@@ -115,51 +102,64 @@
  "bufferViews": [
   {
    "buffer": 0,
-   "byteLength": 18108,
    "byteOffset": 0,
-   "target": 34962
-  },
-  {
-   "buffer": 0,
    "byteLength": 18108,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
    "byteOffset": 18108,
+   "byteLength": 18108,
    "target": 34962
   },
   {
    "buffer": 0,
-   "byteLength": 12072,
    "byteOffset": 36216,
+   "byteLength": 12072,
    "target": 34962
   },
   {
    "buffer": 0,
-   "byteLength": 12072,
    "byteOffset": 48288,
-   "target": 34962
-  },
-  {
-   "buffer": 0,
    "byteLength": 12072,
-   "byteOffset": 60360,
    "target": 34962
   },
   {
    "buffer": 0,
-   "byteLength": 4512,
-   "byteOffset": 72432,
-   "target": 34963
-  }
- ],
- "samplers": [
+   "byteOffset": 60360,
+   "byteLength": 12072,
+   "target": 34962
+  },
   {
-   "magFilter": 9729,
-   "minFilter": 9987
+   "buffer": 0,
+   "byteOffset": 72432,
+   "byteLength": 4512,
+   "target": 34963
   }
  ],
  "buffers": [
   {
    "byteLength": 76944,
    "uri": "tree_oak_crown.bin"
+  }
+ ],
+ "images": [
+  {
+   "mimeType": "image/png",
+   "name": "prop_leaves",
+   "uri": "textures/prop_leaves.png"
+  }
+ ],
+ "textures": [
+  {
+   "sampler": 0,
+   "source": 0
+  }
+ ],
+ "samplers": [
+  {
+   "magFilter": 9729,
+   "minFilter": 9987
   }
  ]
 }

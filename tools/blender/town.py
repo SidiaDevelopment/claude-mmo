@@ -38,10 +38,10 @@ def staves(m, profile, color, sides=12, hoops=()):
     faces.append(tuple(range(2 * n, 3 * n)))
     m.mesh(points, faces, "wood", color, vary=0.0)
     for z, q in hoops:
-        m.tube([(0, 0, z - 0.03), (0, 0, z + 0.03)], [q, q], "paint", 0x505258, sides=sides, caps=(False, False),
+        m.tube([(0, 0, z - 0.03), (0, 0, z + 0.03)], [q, q], "iron", 0x8A8C93, sides=sides, caps=(False, False),
                corner=True)
         points = ring(q, z + 0.03) + ring(q - 0.03, z + 0.03)
-        m.mesh(points, [(k, (k + 1) % n, n + (k + 1) % n, n + k) for k in range(n)], "paint", 0x505258)
+        m.mesh(points, [(k, (k + 1) % n, n + (k + 1) % n, n + k) for k in range(n)], "iron", 0x8A8C93)
 
 
 def barrel():
@@ -150,16 +150,16 @@ def lamp_post():
     m.box("wood", TIMBER, (0.86, 0.10, 0.11), move(0.27, 0, 2.58), bevel=0.02)
     m.beam((0.05, 0, 2.18), (0.44, 0, 2.58), 0.08, 0.09, TIMBER)
     x = 0.58
-    m.tube([(x, 0, 2.60), (x, 0, 2.40)], [0.014, 0.014], "paint", IRON, sides=4)
-    m.box("paint", IRON, (0.33, 0.33, 0.14), move(x, 0, 2.28), bevel=0, taper=(0.18, 0.18))
-    m.box("paint", IRON, (0.29, 0.29, 0.04), move(x, 0, 2.25), bevel=0.008)
+    m.tube([(x, 0, 2.60), (x, 0, 2.40)], [0.014, 0.014], "iron", IRON, sides=4)
+    m.box("iron", IRON, (0.33, 0.33, 0.14), move(x, 0, 2.28), bevel=0, taper=(0.18, 0.18))
+    m.box("iron", IRON, (0.29, 0.29, 0.04), move(x, 0, 2.25), bevel=0.008)
     m.box("glow", 0xFFFFFF, (0.19, 0.19, 0.30), move(x, 0, 1.95), bevel=0, taper=(1.15, 1.15), corner=False)
     for a in (-1, 1):
         for b in (-1, 1):
-            m.beam((x + a * 0.105, b * 0.105, 1.94), (x + a * 0.122, b * 0.122, 2.26), 0.026, 0.026, IRON, material="paint",
+            m.beam((x + a * 0.105, b * 0.105, 1.94), (x + a * 0.122, b * 0.122, 2.26), 0.026, 0.026, IRON, material="iron",
                    bevel=0)
-    m.box("paint", IRON, (0.26, 0.26, 0.045), move(x, 0, 1.91), bevel=0.008)
-    m.box("paint", IRON, (0.10, 0.10, 0.04), move(x, 0, 1.87), bevel=0)
+    m.box("iron", IRON, (0.26, 0.26, 0.045), move(x, 0, 1.91), bevel=0.008)
+    m.box("iron", IRON, (0.10, 0.10, 0.04), move(x, 0, 1.87), bevel=0)
     return m
 
 
@@ -175,7 +175,7 @@ def signpost():
         place = move(0.03, -0.13, z) @ turn(y=tilt, z=angle)
         m.prism(outline, 0.05, "wood", 0xB08652, place, bevel=0.014, vary=0.1)
         for x in (-0.03, 0.03):
-            m.box("paint", IRON, (0.03, 0.02, 0.03), place @ move(x, -0.008, 0.14), bevel=0)
+            m.box("iron", IRON, (0.03, 0.02, 0.03), place @ move(x, -0.008, 0.14), bevel=0)
     for x, y, r in ((0.17, -0.10, 0.13), (-0.15, -0.08, 0.15), (0.0, 0.17, 0.14)):  # Stones that hold it.
         m.blob("rock", 0x9A958C, (r, r * 0.9, r * 0.8), move(x, y, r * 0.35), detail=1, rough=0.12, soft=0)
     return m

@@ -9,6 +9,7 @@ use gamedata::{MapDef, Obstacle};
 use serde::Serialize;
 
 use super::dressing::{self, Placed};
+use super::ground::Floor;
 use super::layout::{House, Layout, HOUSE_HALF};
 use super::props::{Prop, Textures};
 use super::{forest, ground, masonry, unwrap};
@@ -97,6 +98,8 @@ pub struct Lightmapped {
 
 pub struct Plan {
     pub objects: Vec<Object>,
+    /// Where the grounds are, which come first in `built`.
+    pub floors: Vec<Floor>,
     pub built: Vec<Built>,
 }
 
@@ -137,7 +140,7 @@ impl Plan {
     ) -> Result<Self, ModelError> {
         let layout = Layout::new(map);
         let mut objects = Objects::default();
-        let mut built = Vec::new();
+        let (mut built, mut floors) = (Vec::new(), Vec::new());
         for (name, part) in ["ground", "ground_outer"].into_iter().zip(ground::create(
             textures,
             map,
@@ -148,8 +151,9 @@ impl Plan {
                 name: name.into(),
                 mesh: part.mesh,
                 at: Vec3::ZERO,
-                lightmap_metres: part.size,
+                lightmap_metres: part.floor.size,
             });
+            floors.push(part.floor);
         }
         let mut build_stones = |name: String, mut mesh: MeshData, at: Vec3| {
             let metres = unwrap::unwrap(&mut mesh);
@@ -224,6 +228,7 @@ impl Plan {
         objects.add_placed(Role::Plant, &plants);
         Ok(Self {
             objects: objects.all,
+            floors,
             built,
         })
     }

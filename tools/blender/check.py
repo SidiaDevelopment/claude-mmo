@@ -3,8 +3,13 @@
     blender -b --factory-startup --python tools/blender/check.py
 
 Size and pivot, triangles, both UV sets, overlaps in the light map set, faces
-seen from the wrong side, textures and their paths. Ends with an error if
-something is wrong.
+seen from the wrong side, textures and their paths, material slots, tangents;
+then the texture maps. Ends with an error if something is wrong.
+
+    ... check.py -- OLD_FOLDER
+
+also makes sure that positions, normals and both UV sets are still those of the
+models in OLD_FOLDER, which baked light maps rely on.
 """
 
 import json
@@ -18,6 +23,8 @@ import bpy  # noqa: E402
 import numpy as np  # noqa: E402
 
 import kit  # noqa: E402
+import surface  # noqa: E402
+import textures as painters  # noqa: E402
 
 # Largest triangle count and the size in the game's axes (x, up, z), +-5 cm.
 EXPECTED = {
@@ -78,6 +85,7 @@ def check(name):
     for uri in textures + [b["uri"] for b in data["buffers"]]:
         if ":" in uri or uri.startswith("/") or not os.path.exists(os.path.join(kit.MODELS, uri)):
             problems.append(f"bad path {uri}")
+    problems += slots(path)
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.gltf(filepath=path)
     things = [o for o in bpy.data.objects if o.type == "MESH"]
@@ -116,13 +124,102 @@ def check(name):
         problems.append(f"light map overlaps {double:.2%}")
     # Bounds in the game's axes: z is Blender's -y.
     bounds = f"x {low[0]:+.2f}..{high[0]:+.2f}  y {low[2]:+.2f}..{high[2]:+.2f}  z {-high[1]:+.2f}..{-low[1]:+.2f}"
-    names = ", ".join(sorted(os.path.basename(t)[5:-4] for t in textures))
+    names = ", ".join(sorted(os.path.basename(t)[5:-4] for t in textures if not t.endswith(("_n.png", "_orm.png"))))
     print(f"CHECK {name:15} {triangles:6} tris  {bounds}  light map {used:.0%}  [{names}]"
           + ("  WRONG: " + "; ".join(problems) if problems else ""), flush=True)
     return not problems
 
 
+def slots(path):
+    """Material slots and tangents."""
+    problems = []
+    data, primitives = surface.read(path)
+    for p, part in zip(data["meshes"][0]["primitives"], primitives):
+        m = data["materials"][p["material"]]
+        picture, _, _, cutout = kit.MATERIALS[m["name"]]
+        bumpy = bool(picture) and not cutout
+        if ("normalTexture" in m) != bumpy or ("TANGENT" in p["attributes"]) != bumpy:
+            problems.append(f"{m['name']}: normal map or tangents")
+        if ("metallicRoughnessTexture" in m["pbrMetallicRoughness"]) != (bumpy and m["name"] not in kit.EVEN):
+            problems.append(f"{m['name']}: roughness")
+        if bumpy:
+            t, n = part.arrays["TANGENT"].astype(float), part.arrays["NORMAL"]
+            if np.abs(np.linalg.norm(t[:, :3], axis=1) - 1).max() > 1e-3 or np.abs((t[:, :3] * n).sum(1)).max() > 1e-3 \
+                    or not np.isin(t[:, 3], (-1, 1)).all():
+                problems.append(f"{m['name']}: bad tangents")
+    return problems
+
+
+def unchanged(name, old):
+    """The same triangles with the same corners in the same order; a material
+    may have been split into two."""
+    was, now = (surface.read(os.path.join(f, name + ".gltf"))[1] for f in (old, kit.MODELS))
+    worst = {}
+    for p in was:
+        picture = kit.MATERIALS[p.material][0]
+        parts = [q for q in now if kit.MATERIALS[q.material][0] == picture]
+        for key in ("POSITION", "NORMAL", "TEXCOORD_0", "TEXCOORD_1"):
+            a = p.arrays[key][p.indices].reshape(len(p.indices) // 3, -1)
+            b = np.concatenate([q.arrays[key][q.indices].reshape(len(q.indices) // 3, -1) for q in parts])
+            assert a.shape == b.shape, f"{name} {p.material}: {len(a)} triangles became {len(b)}"
+            if len(parts) > 1:  # Split: find each triangle by its place in the light map.
+                keys = [np.concatenate([q.arrays["TEXCOORD_1"][q.indices].reshape(-1, 6) for q in g]) for g in ([p], parts)]
+                a, b = a[np.lexsort(keys[0].T)], b[np.lexsort(keys[1].T)]
+            worst[key] = max(worst.get(key, 0.0), float(np.abs(a - b).max()))
+    same = max(worst.values()) == 0
+    print(f"CHECK {name:15} largest change since the old model: "
+          + ", ".join(f"{k} {v:g}" for k, v in worst.items()) + ("" if same else "  WRONG"), flush=True)
+    return same
+
+
+def pixels(name):
+    image = bpy.data.images.load(os.path.join(kit.TEXTURES, name + ".png"))
+    image.colorspace_settings.name = "Non-Color"
+    w, h = image.size
+    out = np.empty(w * h * 4, np.float32)
+    image.pixels.foreach_get(out)
+    return out.reshape(h, w, 4)[::-1, :, :3]
+
+
+def maps(name):
+    """Sizes, unit length, range, and whether the edges continue on the other
+    side: the step across them must not be larger than all others."""
+    problems, sizes, text = [], set(), []
+    for end in ("", "_n", "_orm") + (("_h",) if name in painters.HEIGHTS else ()):
+        p = pixels(name + end)
+        sizes.add(p.shape)
+        for axis in (0, 1):
+            step = np.abs(np.roll(p, -1, axis) - p).mean((1 - axis, 2))
+            if step[-1] > max(step[:-1].max() * 1.15, 0.004):
+                problems.append(f"{end or 'colour'} does not continue at the edge: {step[-1]:.3f}")
+        if end == "_n":
+            n = (p * 255 - 128) / 127
+            length = np.linalg.norm(n, axis=2)
+            mean = n.mean((0, 1))
+            text.append(f"length {length.min():.3f}..{length.max():.3f}, mean {mean.round(3).tolist()}")
+            if np.abs(length - 1).max() > 0.012 or np.abs(mean[:2]).max() > 0.035:  # Steep ends of tiles do not cancel out.
+                problems.append("bad normals")
+        if end == "_orm":
+            text.append(f"roughness {p[..., 1].min():.2f}..{p[..., 1].max():.2f}")
+            if p[..., 2].max() > 0:
+                problems.append("metal")
+        if end == "_h":
+            text.append("height 5/50/95 %: " + "/".join(f"{v:.2f}" for v in np.percentile(p, (5, 50, 95))))
+            if p.min() > 0 or p.max() < 1:
+                problems.append("height does not use its range")
+    if len(sizes) > 1:
+        problems.append(f"sizes {sizes}")
+    print(f"CHECK {name:15} {'; '.join(text)}" + ("  WRONG: " + "; ".join(problems) if problems else ""), flush=True)
+    return not problems
+
+
 if __name__ == "__main__":
+    old = sys.argv[sys.argv.index("--") + 1] if "--" in sys.argv else None
     good = [check(name) for name in EXPECTED]
     print(f"CHECK {sum(good)} of {len(good)} good")
+    flat = {t for t, _, _, cutout in kit.MATERIALS.values() if cutout}
+    good += [maps(name) for name in painters.ALL if name not in flat]
+    if old:
+        good += [unchanged(name, os.path.abspath(old)) for name in EXPECTED]
+    print(f"CHECK {'everything good' if all(good) else 'SOMETHING IS WRONG'}")
     sys.exit(0 if all(good) else 1)

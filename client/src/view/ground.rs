@@ -13,10 +13,10 @@ use super::layout::Layout;
 use super::props::Textures;
 
 /// The ground is laid in squares of this many metres.
-const BLOCK: f32 = 4.0;
+pub const BLOCK: f32 = 4.0;
 /// Squares with an edge of path or paving have this many smaller ones on each
 /// side, so that the edge can bend.
-const FINE: u32 = 10;
+pub const FINE: u32 = 10;
 /// One repetition of the textures in metres.
 const GRASS: f32 = 5.0;
 const PAVED: f32 = 4.0;
@@ -51,11 +51,20 @@ impl Edge {
     }
 }
 
-/// A part of the ground. Its light map lies flat over `size` metres from its
-/// smallest corner on.
+/// A square of the ground: how many come before it along x and z.
+pub type Block = (i32, i32);
+
+/// Where a part of the ground is. Its light map lies flat over it.
+pub struct Floor {
+    corner: Vec2,
+    pub size: Vec2,
+    /// The squares with something else than grass.
+    pub paved: Vec<Block>,
+}
+
 pub struct Ground {
     pub mesh: MeshData,
-    pub size: Vec2,
+    pub floor: Floor,
 }
 
 /// The ground near the playable area, and what lies farther out. The two are
@@ -85,29 +94,35 @@ pub fn create(
     // The same for both parts, so that it is stored once.
     let material = material(textures);
     let build = |wanted: bool, from: Vec2, to: Vec2| {
-        let size = (to - from) * BLOCK;
         let mut part = Part {
             mesh: MeshData::default(),
             layout,
-            corner: from * BLOCK,
-            size,
+            floor: Floor {
+                corner: from * BLOCK,
+                size: (to - from) * BLOCK,
+                paved: Vec::new(),
+            },
         };
         for block in &blocks {
             let at = corner_of(*block) / BLOCK;
             let is_near = at.cmpge(near[0]).all() && at.cmplt(near[1]).all();
             if is_near == wanted {
                 part.push(*block, &fine);
+                let middle = covers(layout, corner_of(*block) + BLOCK / 2.0);
+                if fine.contains(block) || middle.iter().any(|cover| *cover > 0.0) {
+                    part.floor.paved.push(*block);
+                }
             }
         }
         Ground {
             mesh: part.mesh.textured(material.clone()),
-            size,
+            floor: part.floor,
         }
     };
     [build(true, near[0], near[1]), build(false, first, last)]
 }
 
-fn material(textures: &Textures) -> Material {
+pub fn material(textures: &Textures) -> Material {
     let layer = |texture: &_, relief| Layer {
         texture: std::sync::Arc::clone(texture),
         scale: GRASS / PAVED,
@@ -123,7 +138,7 @@ fn material(textures: &Textures) -> Material {
     }
 }
 
-fn corner_of((ix, iz): (i32, i32)) -> Vec2 {
+pub fn corner_of((ix, iz): (i32, i32)) -> Vec2 {
     Vec2::new(ix as f32, iz as f32) * BLOCK
 }
 
@@ -155,16 +170,13 @@ fn has_edge(layout: &Layout, corner: Vec2) -> bool {
 struct Part<'a> {
     mesh: MeshData,
     layout: &'a Layout,
-    corner: Vec2,
-    size: Vec2,
+    floor: Floor,
 }
 
 impl Part<'_> {
-    fn push(&mut self, block: (i32, i32), fine: &HashSet<(i32, i32)>) {
+    fn push(&mut self, block: Block, fine: &HashSet<Block>) {
         let corner = corner_of(block);
-        // Interpolated inside, or the finer squares would have finer spots.
-        let shades = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]
-            .map(|(x, z)| shade(self.layout, corner + Vec2::new(x, z) * BLOCK));
+        let shades = shades(self.layout, corner);
         let base = self.mesh.vertices.len() as u32;
         if fine.contains(&block) {
             for iz in 0..=FINE {
@@ -177,7 +189,7 @@ impl Part<'_> {
                 for ix in 0..FINE {
                     let a = base + iz * (FINE + 1) + ix;
                     let (b, c, d) = (a + 1, a + FINE + 1, a + FINE + 2);
-                    self.mesh.indices.extend([c, d, b, c, b, a]);
+                    self.mesh.indices.extend(two_triangles(a, b, c, d));
                 }
             }
             return;
@@ -214,32 +226,67 @@ impl Part<'_> {
     /// `part`: 0 to 1 within the block.
     fn push_vertex(&mut self, block: Vec2, part: Vec2, shades: &[Color; 4]) {
         let at = block + part * BLOCK;
-        let weights = [
-            (1.0 - part.x) * (1.0 - part.y),
-            part.x * (1.0 - part.y),
-            (1.0 - part.x) * part.y,
-            part.x * part.y,
-        ];
-        let mut color = [0.0, 0.0, 0.0, 1.0];
-        for (shade, weight) in shades.iter().zip(weights) {
-            color[0] += shade.r * weight;
-            color[1] += shade.g * weight;
-            color[2] += shade.b * weight;
-        }
-        self.mesh.vertices.push(Vertex {
-            position: [at.x, 0.0, at.y],
-            normal: [0.0, 1.0, 0.0],
-            color,
-            uv: (at / GRASS).to_array(),
-            lightmap_uv: ((at - self.corner) / self.size).to_array(),
-            layers: covers(self.layout, at),
-            ..Default::default()
-        });
+        let layers = covers(self.layout, at);
+        let vertex = self.floor.vertex(at, blend(shades, part), layers);
+        self.mesh.vertices.push(vertex);
     }
 }
 
+impl Floor {
+    pub fn vertex(&self, at: Vec2, color: [f32; 4], layers: [f32; 2]) -> Vertex {
+        Vertex {
+            position: [at.x, 0.0, at.y],
+            normal: [0.0, 1.0, 0.0],
+            color,
+            uv: uv(at).to_array(),
+            lightmap_uv: ((at - self.corner) / self.size).to_array(),
+            layers,
+            ..Default::default()
+        }
+    }
+}
+
+/// [`Vertex::tangent`] everywhere on the ground. The engine could calculate it,
+/// but that takes longer than making a tile.
+pub const TANGENT: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
+
+/// [`Vertex::uv`] at a place.
+pub fn uv(at: Vec2) -> Vec2 {
+    at / GRASS
+}
+
+/// Seen from above. `a` is the corner with the smallest coordinates, `b` the
+/// next along x and `c` the next along z.
+pub fn two_triangles(a: u32, b: u32, c: u32, d: u32) -> [u32; 6] {
+    [c, d, b, c, b, a]
+}
+
+/// The colours at the corners of a block. In it they are [`blend`]ed, or finer
+/// squares would have finer spots.
+pub fn shades(layout: &Layout, corner: Vec2) -> [Color; 4] {
+    [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]
+        .map(|(x, z)| shade(layout, corner + Vec2::new(x, z) * BLOCK))
+}
+
+/// `part`: 0 to 1 within the block.
+pub fn blend(shades: &[Color; 4], part: Vec2) -> [f32; 4] {
+    let weights = [
+        (1.0 - part.x) * (1.0 - part.y),
+        part.x * (1.0 - part.y),
+        (1.0 - part.x) * part.y,
+        part.x * part.y,
+    ];
+    let mut color = [0.0, 0.0, 0.0, 1.0];
+    for (shade, weight) in shades.iter().zip(weights) {
+        color[0] += shade.r * weight;
+        color[1] += shade.g * weight;
+        color[2] += shade.b * weight;
+    }
+    color
+}
+
 /// [`Vertex::layers`] at a place: dirt, and stones on top of it.
-fn covers(layout: &Layout, at: Vec2) -> [f32; 2] {
+pub fn covers(layout: &Layout, at: Vec2) -> [f32; 2] {
     let (square, path) = layout.depths(at);
     [DIRT.cover(path), COBBLE.cover(square)]
 }
@@ -405,13 +452,13 @@ mod tests {
             // Every inner edge of a triangle is used once in each direction.
             let mut edges: HashMap<_, i32> = HashMap::new();
             let mut area = 0.0f64;
-            for Ground { mesh, size } in &parts {
+            for Ground { mesh, floor } in &parts {
                 let lo = Vec2::new(mesh.bounds().unwrap().0.x, mesh.bounds().unwrap().0.z);
                 for triangle in mesh.indices.as_chunks::<3>().0 {
                     let corners = triangle.map(|i| {
                         let v = &mesh.vertices[i as usize];
                         let at = Vec2::new(v.position[0], v.position[2]);
-                        let uv = (at - lo) / *size;
+                        let uv = (at - lo) / floor.size;
                         assert!((uv - Vec2::from(v.lightmap_uv)).length() < 1e-5);
                         at
                     });
@@ -425,7 +472,7 @@ mod tests {
                     }
                 }
             }
-            let whole = parts[1].size;
+            let whole = parts[1].floor.size;
             assert!((area - f64::from(whole.x * whole.y)).abs() < 1.0, "{area}");
             let lonely = edges.keys().filter(|(a, b)| !edges.contains_key(&(*b, *a)));
             let around = 2.0 * (whole.x + whole.y) / BLOCK;

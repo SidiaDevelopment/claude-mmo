@@ -2,7 +2,7 @@
 //! an online game and cannot be paused.
 
 use engine::egui::{self, vec2, Button, Color32, RichText, Slider, Ui, UiBuilder};
-use engine::{AmbientOcclusion, DisplayInfo, Effects, GraphicsInterface};
+use engine::{AmbientOcclusion, DisplayInfo, Effects, GraphicsInterface, SurfaceDetail};
 
 use super::{theme, Action};
 use crate::fps::FrameLimit;
@@ -260,6 +260,25 @@ fn graphics(ui: &mut Ui, options: &mut Graphics, in_use: &GraphicsInUse) {
     theme::note(
         ui,
         "Soft shadows in corners and under objects. The costliest of these effects.",
+    );
+    ui.label(RichText::new("Surface detail").color(theme::MUTED));
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().button_padding.x = 9.0;
+        for (name, detail) in [
+            ("Off", SurfaceDetail::Off),
+            ("Normal maps", SurfaceDetail::NormalMaps),
+            ("Normal maps + displacement", SurfaceDetail::Displacement),
+        ] {
+            let button = Button::new(name).selected(detail == effects.surface_detail);
+            if ui.add(button).clicked() {
+                effects.surface_detail = detail;
+            }
+        }
+    });
+    theme::note(
+        ui,
+        "Bumps and shine that react to the light; with displacement, stones near \
+         the camera also stand out.",
     );
     for (on, name, note) in [
         (

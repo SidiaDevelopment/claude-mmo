@@ -7,6 +7,7 @@ mod atmosphere;
 pub mod backdrop;
 pub mod baked;
 pub mod camera;
+mod cobbles;
 mod dressing;
 pub mod dump;
 mod forest;
@@ -19,6 +20,7 @@ mod plan;
 pub mod props;
 pub mod raycast;
 pub mod scenery;
+mod surface;
 mod unwrap;
 
 use std::f32::consts::TAU;

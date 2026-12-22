@@ -5,14 +5,17 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use engine::{AmbientLight, Appearance, Color, Context, Mat4, Mesh, ModelError, Ray, Vec3};
+use engine::{
+    AmbientLight, Appearance, Color, Context, Mat4, Mesh, ModelError, Ray, SurfaceDetail, Vec3,
+};
 use gamedata::MapDef;
 
 use super::atmosphere::{Look, HORIZON};
 use super::baked::{Baked, Loading, Problem};
+use super::cobbles::Cobbles;
 use super::plan::{Class, Object, Plan, Role, OAK_ROOTS};
 use super::props::{Prop, Props};
-use super::{forest, raycast};
+use super::{forest, ground, raycast};
 
 /// Plants are drawn up to this distance and shrink away from the first on.
 /// The ground texture has grass of its own farther out.
@@ -47,7 +50,12 @@ pub struct Scenery {
     look: Look,
     props: Rc<Props>,
     baked: Result<Baked, Problem>,
-    /// Ground, the wall around a town, ruins.
+    /// Flat, and how its parts are lit.
+    ground: Vec<Mesh>,
+    ground_looks: Vec<Appearance>,
+    /// Takes the place of `ground` if stones are to stand out of it.
+    cobbles: Option<Cobbles>,
+    /// The wall around a town, ruins.
     built: Vec<(Mesh, Mat4, Appearance)>,
     models: Vec<(Prop, Vec<(Mat4, Appearance)>)>,
     crowns: Vec<Crown>,
@@ -119,20 +127,34 @@ impl Scenery {
                 }
             }
         }
-        let built = plan.built.iter();
-        let built = built.map(|b| {
-            let light = baked_light.map_or(AmbientLight::Scene, |l| l.place(&b.name));
+        let (mut flat, mut ground_looks) = (Vec::new(), Vec::new());
+        let (mut built, mut grounds) = (Vec::new(), Vec::new());
+        let mut floors = plan.floors.into_iter();
+        for mut thing in plan.built {
+            props.surfaces.apply(&props.textures, &mut thing.mesh);
+            let light = baked_light.map_or(AmbientLight::Scene, |l| l.place(&thing.name));
             let look = Color::WHITE.lit_by(light);
-            Ok((
-                ctx.create_mesh(&b.mesh)?,
-                Mat4::from_translation(b.at),
-                look,
-            ))
-        });
-        let built = built.collect::<Result<_, ModelError>>()?;
+            let floor = floors.next();
+            if floor.is_some() {
+                let vertices = thing.mesh.vertices.iter_mut();
+                vertices.for_each(|v| v.tangent = ground::TANGENT);
+            }
+            let mesh = ctx.create_mesh(&thing.mesh)?;
+            if let Some(floor) = floor {
+                flat.push(mesh);
+                ground_looks.push(look);
+                grounds.push((thing.mesh, floor));
+            } else {
+                built.push((mesh, Mat4::from_translation(thing.at), look));
+            }
+        }
+        let cobbles = Cobbles::new(ctx, map, grounds)?;
         Ok(Self {
             look: Look::of(&map.key),
             props: props.clone(),
+            ground: flat,
+            ground_looks,
+            cobbles,
             built,
             baked,
             models: models.into_iter().collect(),
@@ -163,6 +185,18 @@ impl Scenery {
         // Every frame: this way the login screen gets its own back as well.
         self.look.apply(ctx);
         ctx.set_lightmap(self.baked.as_ref().ok().map(|b| &b.lightmap));
+        let raised = ctx.effects().surface_detail == SurfaceDetail::Displacement;
+        match &self.cobbles {
+            Some(cobbles) if raised => cobbles.draw(ctx, &self.ground_looks),
+            cobbles => {
+                if let Some(cobbles) = cobbles {
+                    cobbles.clear();
+                }
+                for (mesh, look) in self.ground.iter().zip(&self.ground_looks) {
+                    ctx.draw(mesh, Mat4::IDENTITY, *look);
+                }
+            }
+        }
         for (mesh, transform, look) in &self.built {
             ctx.draw(mesh, *transform, *look);
         }

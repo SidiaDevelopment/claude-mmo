@@ -25,8 +25,14 @@
     "baseColorTexture": {
      "index": 0
     },
-    "metallicFactor": 0,
-    "roughnessFactor": 1
+    "metallicFactor": 1.0,
+    "roughnessFactor": 1.0,
+    "metallicRoughnessTexture": {
+     "index": 2
+    }
+   },
+   "normalTexture": {
+    "index": 1
    }
   }
  ],
@@ -38,27 +44,15 @@
      "attributes": {
       "POSITION": 0,
       "NORMAL": 1,
-      "TEXCOORD_0": 2,
-      "TEXCOORD_1": 3,
-      "COLOR_0": 4
+      "TANGENT": 2,
+      "TEXCOORD_0": 3,
+      "TEXCOORD_1": 4,
+      "COLOR_0": 5
      },
-     "indices": 5,
+     "indices": 6,
      "material": 0
     }
    ]
-  }
- ],
- "textures": [
-  {
-   "sampler": 0,
-   "source": 0
-  }
- ],
- "images": [
-  {
-   "mimeType": "image/png",
-   "name": "prop_rock.png",
-   "uri": "textures/prop_rock.png"
   }
  ],
  "accessors": [
@@ -66,17 +60,17 @@
    "bufferView": 0,
    "componentType": 5126,
    "count": 280,
+   "type": "VEC3",
+   "min": [
+    -0.9130735993385315,
+    0.0,
+    -0.7622643113136292
+   ],
    "max": [
     0.8752636313438416,
     1.0989739894866943,
     0.6849163174629211
-   ],
-   "min": [
-    -0.9130735993385315,
-    0,
-    -0.7622643113136292
-   ],
-   "type": "VEC3"
+   ]
   },
   {
    "bufferView": 1,
@@ -88,7 +82,7 @@
    "bufferView": 2,
    "componentType": 5126,
    "count": 280,
-   "type": "VEC2"
+   "type": "VEC4"
   },
   {
    "bufferView": 3,
@@ -98,13 +92,19 @@
   },
   {
    "bufferView": 4,
-   "componentType": 5123,
+   "componentType": 5126,
    "count": 280,
-   "normalized": true,
-   "type": "VEC4"
+   "type": "VEC2"
   },
   {
    "bufferView": 5,
+   "componentType": 5123,
+   "count": 280,
+   "type": "VEC4",
+   "normalized": true
+  },
+  {
+   "bufferView": 6,
    "componentType": 5123,
    "count": 432,
    "type": "SCALAR"
@@ -113,51 +113,88 @@
  "bufferViews": [
   {
    "buffer": 0,
-   "byteLength": 3360,
    "byteOffset": 0,
-   "target": 34962
-  },
-  {
-   "buffer": 0,
    "byteLength": 3360,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
    "byteOffset": 3360,
+   "byteLength": 3360,
    "target": 34962
   },
   {
    "buffer": 0,
-   "byteLength": 2240,
    "byteOffset": 6720,
+   "byteLength": 4480,
    "target": 34962
   },
   {
    "buffer": 0,
-   "byteLength": 2240,
-   "byteOffset": 8960,
-   "target": 34962
-  },
-  {
-   "buffer": 0,
-   "byteLength": 2240,
    "byteOffset": 11200,
+   "byteLength": 2240,
    "target": 34962
   },
   {
    "buffer": 0,
-   "byteLength": 864,
    "byteOffset": 13440,
+   "byteLength": 2240,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 15680,
+   "byteLength": 2240,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 17920,
+   "byteLength": 864,
    "target": 34963
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 18784,
+   "uri": "rock.bin"
+  }
+ ],
+ "images": [
+  {
+   "mimeType": "image/png",
+   "name": "prop_rock",
+   "uri": "textures/prop_rock.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_rock_n",
+   "uri": "textures/prop_rock_n.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_rock_orm",
+   "uri": "textures/prop_rock_orm.png"
+  }
+ ],
+ "textures": [
+  {
+   "sampler": 0,
+   "source": 0
+  },
+  {
+   "sampler": 0,
+   "source": 1
+  },
+  {
+   "sampler": 0,
+   "source": 2
   }
  ],
  "samplers": [
   {
    "magFilter": 9729,
    "minFilter": 9987
-  }
- ],
- "buffers": [
-  {
-   "byteLength": 14304,
-   "uri": "rock.bin"
   }
  ]
 }

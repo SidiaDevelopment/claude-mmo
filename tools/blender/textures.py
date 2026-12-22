@@ -3,6 +3,14 @@
 Textures marked "neutral" are light and nearly grey: the models tint them with
 vertex colours, so one picture serves dark beams, green shutters and so on.
 Their mean linear brightness is NEUTRAL, which kit.py divides out again.
+
+Every painter also says how high its surface is, from the same patterns, so
+that light on the relief comes from the game and not from the colours:
+
+    NAME.png      colour
+    NAME_n.png    normal map, tangent space, X right, Y up (glTF)
+    NAME_orm.png  green: roughness, blue: metal (none), red: not used
+    NAME_h.png    height, only for some; HEIGHTS below
 """
 
 import os
@@ -11,11 +19,31 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from paint import (Canvas, blur, cells, mix, neutral, noise, painterly, ramp, relief, rgb,
-                   save_png, scattered, smooth, times, warp)
+from paint import (Canvas, blur, cells, mix, neutral, noise, normals, painterly, ramp, relief, rgb,
+                   save_height, save_png, scattered, smooth, times, to_linear, to_srgb, warp)
 
 NEUTRAL = 0.50
 TAU = 2 * np.pi
+GOLDEN = 0.618034
+VEIL = 0.014
+WARM = np.array([1.02, 1.0, 0.90])  # Against the same veil, for tinted textures.
+
+
+class Surface:
+    """height: metres, on a picture that covers `metres`. strength: how much
+    steeper than real the normal map is. mean: linear brightness of the
+    colours, None = as painted."""
+
+    def __init__(self, color, height, metres, rough, strength=1.0, mean=None):
+        self.color, self.height, self.metres, self.rough = color, height, metres, rough
+        self.strength = strength
+        if mean:
+            linear = to_linear(np.clip(color, 0, 1))
+            # Rough surfaces reflect a little of the sky, which pales them.
+            linear = np.maximum(linear - VEIL, linear * 0.4)
+            for _ in range(4):
+                linear = np.clip(linear * mean / linear.mean(), 0, 1)
+            self.color = to_srgb(linear)
 
 
 # --- ground ------------------------------------------------------------------
@@ -25,7 +53,7 @@ def ground_grass(n=1024):
     broad = noise(n, 11, 3, 2.2)
     patch = noise(n, 12, 9, 1.8)
     base = ramp(0.25 + 0.5 * broad, 0x55753A, 0x628343, 0x6F8D4A)
-    c = Canvas(n, times(base, 0.86 + 0.2 * patch))
+    c = Canvas(n, times(base, 0.93 + 0.1 * patch))
     dark, mid, light, dry = rgb(0x577A3D), rgb(0x6C924D), rgb(0x87A95A), rgb(0xA9AB66)
     for i in range(15000):
         x, y = rng.uniform(0, n, 2)
@@ -35,16 +63,18 @@ def ground_grass(n=1024):
         if rng.random() < 0.03:
             color = mix(color, dry, 0.6)
         angle = np.pi / 2 + rng.normal(0, 0.75)
-        c.stroke(x, y, angle, rng.uniform(20, 46), rng.uniform(4, 7.5), color * 0.9, color * 1.08,
-                 bend=rng.normal(0, 0.25), dark_base=0.22)
+        c.stroke(x, y, angle, rng.uniform(20, 46), rng.uniform(4, 7.5), color * 0.92, color * 1.07,
+                 bend=rng.normal(0, 0.25), dark_base=0.18, height=0.5 * (i * GOLDEN % 1) + 0.5 * i / 15000, dome=0.35)
     # Clover, a little lighter, to break up the blades.
     for _ in range(90):
         x, y = rng.uniform(0, n, 2)
         turn = rng.uniform(0, TAU)
         color = mix(rgb(0x6A924B), rgb(0x7DA257), rng.random())
         for k in range(3):
-            c.stroke(x, y, turn + k * TAU / 3, 11, 10, color, color * 1.1, shape="leaf", rib=0.12)
-    return painterly(c.color, 1)
+            c.stroke(x, y, turn + k * TAU / 3, 11, 10, color, color * 1.1, shape="leaf", rib=0.06, height=1.1, dome=0.3)
+    blades = blur(c.height, 1.2)
+    height = 0.006 * blades + 0.010 * broad
+    return Surface(painterly(c.color, 1), height, 5.0, 0.92 - 0.04 * blades, 1.4, mean=0.1276)
 
 
 def ground_dirt(n=1024):
@@ -52,7 +82,7 @@ def ground_dirt(n=1024):
     broad, fine = noise(n, 21, 3, 2.0), noise(n, 22, 14, 1.3)
     height = broad * 0.6 + fine * 0.4
     image = ramp(0.15 + 0.7 * height, 0x7A5C3E, 0x937150, 0xA98762, 0xB99A73)
-    image = times(image, relief(height, 0.9, 0.5))
+    image = times(image, relief(height, 0.0, 0.25))
     image = painterly(image, 4)
     # Trodden-in pebbles.
     points = scattered(26, 26, 23, 0.28)
@@ -64,8 +94,8 @@ def ground_dirt(n=1024):
     shade = rng.uniform(0.84, 1.1, len(points))[owner]
     dome = np.minimum(np.maximum(inner, 0) * 60, 0.35) * shown
     color = mix(rgb(0x9C8B74), rgb(0xB0A48F), rng.random(len(points))[owner])
-    color = times(times(color, shade), relief(dome, 1.6, 0.0))
-    shadow = blur(np.roll(stone, (4, 3), (0, 1)), 3) * 0.32 * (1 - stone)
+    color = times(color, shade)
+    shadow = blur(stone, 3) * 0.12 * (1 - stone)
     image = mix(times(image, 1 - shadow), color, stone * 0.92)
     # A few tufts of straw and dead grass.
     c = Canvas(n, image)
@@ -73,7 +103,9 @@ def ground_dirt(n=1024):
         x, y = rng.uniform(0, n, 2)
         color = mix(rgb(0xB79E6C), rgb(0x8C7A4C), rng.random())
         c.stroke(x, y, rng.uniform(0, TAU), rng.uniform(12, 30), 3, color, bend=rng.normal(0, 0.3), opacity=0.7)
-    return c.color
+    ground = 0.012 * broad + 0.007 * blur(fine, 1.5)
+    up = blur(np.sqrt(np.clip(np.maximum(inner, 0) / 0.010, 0, 1)) * shown, 1.0)
+    return Surface(c.color, ground + 0.009 * up, 4.0, 0.94 - 0.14 * stone, 2.2, mean=0.2185)
 
 
 def ground_cobble(n=1024):
@@ -90,7 +122,7 @@ def ground_cobble(n=1024):
     warm = rng.random(len(points))[owner]
     color = mix(color, color * np.array([1.04, 0.98, 0.91]), (warm > 0.6) * 0.8)
     color = mix(color, color * np.array([0.92, 0.98, 1.05]), (warm < 0.25) * 0.6)
-    color = times(color, relief(height, 0.55, 0.35, 26))
+    color = times(color, relief(height, 0.0, 0.10, 26))
     color = painterly(color, 4)
     moss = noise(n, 35, 4, 1.8)
     joint = mix(ramp(top, 0x5B4D3B, 0x74624A), ramp(top, 0x4C6331, 0x6B8443), smooth(0.45, 0.62, moss))
@@ -101,8 +133,11 @@ def ground_cobble(n=1024):
         i, j = int(y), int(x)
         if border[i, j] < 0.006 and moss[i, j] > 0.52:
             color = mix(rgb(0x55773A), rgb(0x7FA352), rng.random())
-            c.stroke(x, y, np.pi / 2 + rng.normal(0, 0.8), rng.uniform(9, 20), 4, color * 0.85, color)
-    return c.color
+            c.stroke(x, y, np.pi / 2 + rng.normal(0, 0.8), rng.uniform(9, 20), 4, color * 0.92, color)
+    worn = np.sin(np.clip((border - 0.003) / 0.030, 0, 1) * np.pi / 2)
+    lies = np.random.default_rng(36).uniform(-0.004, 0.004, len(points))[owner]
+    high = worn * (0.032 + lies) + 0.007 * (blur(top, 2) - 0.5) + 0.004 * smooth(0.45, 0.62, moss) * (1 - stone)
+    return Surface(c.color, blur(high, 0.8), 4.0, mix(0.94, 0.82 - 0.08 * worn * top, stone), 1.25, mean=0.2837)
 
 
 # --- buildings ---------------------------------------------------------------
@@ -135,10 +170,13 @@ def stone_wall(n=1024):
     height = smooth(0.002, 0.030, edge) * 0.9 + 0.35 * (surface - 0.5)
     color = ramp(tone * 0.75 + surface * 0.25, 0x8C8880, 0xA5A097, 0xBCB6AB, 0xCFC9BC)
     color = mix(color, color * np.array([1.05, 0.98, 0.88]), warm * 0.9)
-    color = times(color, relief(height, 0.6, 0.30, 20))
+    color = times(color, relief(height, 0.0, 0.10, 20))
     color = painterly(color, 4)
     mortar = times(ramp(noise(n, 46, 20, 1.2), 0x6F675C, 0x857C6E), 0.95)
-    return neutral(mix(mortar, color, stone), NEUTRAL)
+    worn = np.sin(np.clip((edge - 0.002) / 0.026, 0, 1) * np.pi / 2)
+    high = 0.022 * worn * (0.85 + 0.3 * tone) + 0.012 * (blur(surface, 3.5) - 0.5) * stone
+    return Surface(neutral(mix(mortar, color, stone), NEUTRAL), blur(high, 0.8), 2.0,
+                   mix(0.95, 0.90 - 0.08 * surface, stone), 1.15)
 
 
 def roof_tiles(n=1024, rows=6, columns=8):
@@ -162,11 +200,14 @@ def roof_tiles(n=1024, rows=6, columns=8):
     color = ramp(tone * 0.7 + grain * 0.3, 0x9C948E, 0xB8AFA8, 0xCFC6BE, 0xE0D8CF)
     color = mix(color, color * np.array([1.08, 0.96, 0.84]), warm * 0.8)
     rounded = 1 - np.abs(s) ** 4 * 0.20
-    # The row above throws a shadow on the top of each tile; the end is worn.
-    light = (0.60 + 0.40 * smooth(0.0, 0.30, f)) * rounded + 0.14 * smooth(0.16, 0.02, np.abs(end - f - 0.05))
+    # A little dirt collects under the row above; the end is worn.
+    light = (0.82 + 0.18 * smooth(0.0, 0.20, f)) * mix(1.0, rounded, 0.35) + 0.07 * smooth(0.16, 0.02, np.abs(end - f - 0.05))
     color = painterly(times(color, light * (0.94 + 0.12 * grain)), 3)
     gap = times(np.broadcast_to(rgb(0x6B625C), (n, n, 3)), 0.75 + 0.3 * grain)
-    return neutral(mix(gap, color, tile), NEUTRAL)
+    # Each tile leans on the row below: its end lies highest.
+    arch = 1 - np.abs(s) ** 2.6
+    high = tile * (0.006 + 0.016 * f + 0.014 * arch + 0.0025 * (blur(grain, 1.5) - 0.5))
+    return Surface(neutral(mix(gap, color, tile), NEUTRAL), blur(high, 1.0), 2.0, mix(0.92, 0.72 - 0.06 * grain, tile), 1.0)
 
 
 def plaster(n=512):
@@ -174,8 +215,8 @@ def plaster(n=512):
     broad, dabs = noise(n, 61, 3, 2.0), noise(n, 62, 6, 1.9, (1, 1.6))
     height = broad * 0.4 + dabs * 0.6
     image = ramp(0.2 + 0.6 * height, 0xB9AF9F, 0xCBC2B2, 0xDAD2C4)
-    image = painterly(times(image, relief(height, 0.30, 0.16)), 5)
-    return neutral(image, NEUTRAL)
+    image = painterly(times(image, relief(height, 0.0, 0.05)), 5)
+    return Surface(neutral(image, NEUTRAL), 0.010 * blur(height, 2.0), 2.5, 0.92 - 0.05 * dabs, 1.3)
 
 
 def wood(n=512):
@@ -196,10 +237,12 @@ def wood(n=512):
         ring = np.maximum(ring, smooth(0.026, 0.012, d))
     grain = warp(grain, 0 * bend, bend * n)
     image = ramp(grain, 0x9A8F84, 0xB3A799, 0xC4B9AA, 0xD0C6B8)
-    image = times(image, relief(grain, 0.35, 0.5))
+    image = times(image, relief(grain, 0.0, 0.25))
     cracks = smooth(0.30, 0.22, warp(noise(n, 74, 12, 1.4, (14, 1)), 0 * bend, bend * n))
-    image = times(image, (1 - 0.38 * cracks) * (1 - 0.42 * ring))
-    return neutral(painterly(image, 2), NEUTRAL)
+    image = times(image, (1 - 0.26 * cracks) * (1 - 0.30 * ring))
+    high = 0.0022 * blur(grain, 1.0) - 0.0020 * blur(cracks, 0.8) + 0.0012 * ring
+    # The raised grain is worn smooth.
+    return Surface(neutral(painterly(image * WARM, 2), NEUTRAL), high, 1.3, 0.80 - 0.18 * smooth(0.35, 0.75, grain), 2.0)
 
 
 def thatch(n=512):
@@ -207,15 +250,17 @@ def thatch(n=512):
     rng = np.random.default_rng(8)
     c = Canvas(n, np.broadcast_to(rgb(0x7C6233), (n, n, 3)))
     broad = noise(n, 82, 5, 1.6, (1, 2))
-    for _ in range(4600):
+    for i in range(4600):
         x, y = rng.uniform(0, n, 2)
         t = 0.7 * rng.random() + 0.3 * broad[int(y), int(x)]
         color = mix(rgb(0x9A7C42), rgb(0xE6C982), t)
         if rng.random() < 0.12:
             color = mix(color, rgb(0x8C8258), 0.6)
         c.stroke(x, y, -np.pi / 2 + rng.normal(0, 0.09), rng.uniform(90, 150), rng.uniform(4, 7.5),
-                 color * 0.82, color * 1.06, bend=rng.normal(0, 0.05), shape="line")
-    return painterly(c.color, 1)
+                 color * 0.86, color * 1.05, bend=rng.normal(0, 0.05), shape="line",
+                 height=i * GOLDEN % 1, dome=0.6)
+    high = 0.010 * blur(c.height, 1.3) + 0.012 * broad
+    return Surface(painterly(c.color, 1), high, 1.4, np.full((n, n), 0.90), 0.75, mean=0.2948)
 
 
 def cloth(n=512):
@@ -227,14 +272,15 @@ def cloth(n=512):
     folds = noise(n, 92, 5, 1.8, (1, 4))
     image = mix(np.broadcast_to(rgb(0xEADFC3), (n, n, 3)), np.broadcast_to(rgb(0xB5402F), (n, n, 3)), red)
     weave = noise(n, 93, 40, 0.8)
-    image = times(image, (0.86 + 0.24 * folds) * (0.95 + 0.10 * weave))
-    return painterly(image, 2)
+    image = times(image, (0.94 + 0.12 * folds) * (0.96 + 0.08 * weave))
+    return Surface(painterly(image, 2), 0.012 * folds + 0.0006 * blur(weave, 0.8), 1.6, np.full((n, n), 0.90), 0.5, mean=0.4265)
 
 
 def paint_mottled(n=256):
     """Neutral. Brushed paint, metal and glass: only slight variation."""
     t = noise(n, 95, 4, 1.7, (2, 1)) * 0.6 + noise(n, 96, 14, 1.4) * 0.4
-    return neutral(painterly(ramp(t, 0xB4B4B4, 0xCBCBCB, 0xDDDDDD), 3), NEUTRAL)
+    return Surface(neutral(painterly(ramp(t, 0xBEBEBE, 0xCBCBCB, 0xD6D6D6), 3), NEUTRAL), 0.003 * blur(t, 1.0), 1.0,
+                   0.66 - 0.12 * t)
 
 
 # --- nature ------------------------------------------------------------------
@@ -247,10 +293,11 @@ def rock(n=1024):
     plane = np.random.default_rng(10).uniform(-0.12, 0.12, 16)[owner]
     crack = smooth(0.010, 0.001, border) * smooth(0.40, 0.60, noise(n, 106, 5))
     image = ramp(0.15 + 0.7 * height + plane, 0x8A8782, 0xA9A59E, 0xC2BEB5, 0xD6D1C6)
-    image = times(image, relief(height, 0.9, 0.45, 20) * (1 - 0.35 * crack))
+    image = times(image, relief(height, 0.0, 0.12, 20) * (1 - 0.18 * crack))
     lichen = smooth(0.62, 0.72, noise(n, 107, 10, 1.4)) * 0.35
     image = mix(image, np.broadcast_to(rgb(0xBFC19A), (n, n, 3)), lichen)
-    return neutral(painterly(image, 7), NEUTRAL)
+    high = 0.050 * height + 0.05 * plane - 0.009 * blur(crack, 3.0) + 0.003 * noise(n, 108, 22, 2.0)
+    return Surface(neutral(painterly(image, 7), NEUTRAL), blur(high, 1.5), 2.4, 0.86 - 0.08 * mid + 0.06 * lichen, 1.0)
 
 
 def bark(n=512):
@@ -261,11 +308,11 @@ def bark(n=512):
     plate = smooth(0.0, 0.028, border)
     height = plate * 0.7 + ridges * 0.5
     tone = np.random.default_rng(11).random(len(points))[owner]
-    image = ramp(height * 0.65 + tone * 0.22, 0x453222, 0x6A4E36, 0x8A6A4B, 0xA58561)
-    image = times(image, relief(height, 0.5, 0.35))
+    image = ramp(0.17 + height * 0.42 + tone * 0.24, 0x453222, 0x6A4E36, 0x8A6A4B, 0xA58561)
     moss = smooth(0.60, 0.75, noise(n, 115, 4, 1.7)) * 0.35
     image = mix(image, np.broadcast_to(rgb(0x6F7D45), (n, n, 3)), moss * plate)
-    return painterly(image, 3)
+    high = 0.018 * np.sqrt(blur(plate, 2.2).clip(0, 1)) + 0.012 * blur(ridges, 1.6)
+    return Surface(painterly(image, 3), high, 1.2, 0.92 - 0.06 * ridges, 1.0, mean=0.1470)
 
 
 LEAF_COLORS = (0x4F7A38, 0x669345, 0x7FAA54, 0xA0C06A)
@@ -415,14 +462,39 @@ ALL = {
 }
 
 
+# Also as a height map: 0 is the lowest point, 1 the highest. How far apart they
+# are in metres is printed, and written down in STYLE.md.
+HEIGHTS = ("ground_grass", "ground_dirt", "ground_cobble", "prop_stone_wall", "prop_roof_tiles", "prop_thatch")
+
+
+def write(folder, name, made):
+    path = lambda end: os.path.join(folder, name + end + ".png")
+    if not isinstance(made, Surface):
+        save_png(path(""), made)  # Leaves and plants: only colours.
+        return [path("")]
+    save_png(path(""), made.color)
+    save_png(path("_n"), normals(made.height, made.metres, made.strength), color=False)
+    depth = np.ptp(made.height)
+    rough = np.broadcast_to(made.rough, made.height.shape)
+    save_png(path("_orm"), np.dstack([np.ones_like(rough), rough, np.zeros_like(rough)]), color=False)
+    files = [path(""), path("_n"), path("_orm")]
+    if name in HEIGHTS:
+        save_height(path("_h"), (made.height - made.height.min()) / depth)
+        files.append(path("_h"))
+    up = (normals(made.height, made.metres, made.strength)[..., 2] * 255 - 128) / 127
+    slope = np.degrees(np.arccos(np.clip(up, -1, 1)))
+    print(f"surface {name}: {depth * 1000:.1f} mm deep, leaning {np.sqrt((slope**2).mean()):.1f} degrees on average, "
+          f"95 % below {np.percentile(slope, 95):.0f}; colours {to_linear(made.color).mean():.3f}", flush=True)
+    return files
+
+
 def build(folder, only=None):
     os.makedirs(folder, exist_ok=True)
     for name, make in ALL.items():
         if only and name not in only:
             continue
-        path = os.path.join(folder, name + ".png")
-        save_png(path, make())
-        print(f"texture {name}: {os.path.getsize(path) // 1024} KB", flush=True)
+        files = write(folder, name, make())
+        print(f"texture {name}: {', '.join(str(os.path.getsize(f) // 1024) for f in files)} KB", flush=True)
 
 
 if __name__ == "__main__":

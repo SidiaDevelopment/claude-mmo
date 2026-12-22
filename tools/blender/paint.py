@@ -125,8 +125,8 @@ def ramp(t, *colors):
 
 
 def mix(a, b, t):
-    if np.ndim(t) == 2:
-        t = t[..., None]
+    if np.ndim(t) == 2 and not {np.ndim(a), np.ndim(b)} <= {0, 2}:
+        t = t[..., None]  # Colours, not single numbers.
     return a * (1 - t) + b * t
 
 
@@ -203,11 +203,12 @@ class Canvas:
         self.height = np.zeros((n, n))
 
     def stroke(self, x, y, angle, length, width, color, tip=None, shape="blade", bend=0.0,
-               rib=0.0, height=1.0, dark_base=0.0, opacity=1.0):
+               rib=0.0, height=1.0, dome=0.0, dark_base=0.0, opacity=1.0):
         """From (x, y) in pixels towards `angle` (0 = right, 90 degrees = up).
 
         shape: "blade" tapers to the end, "leaf" is widest before the middle,
-        "dab" is an ellipse, "line" keeps its width."""
+        "dab" is an ellipse, "line" keeps its width. `height` is how high the
+        stroke lies, `dome` how much its middle stands out."""
         n = self.n
         reach = length + width + abs(bend) * length + 2
         c, s = np.cos(angle), -np.sin(angle)
@@ -245,11 +246,14 @@ class Canvas:
             paint = paint * side[..., None] * (1 + rib * line[..., None])
         if dark_base:
             paint = paint * (1 - dark_base * (1 - a[..., None]) ** 2)
+        lies = height
+        if dome:
+            lies = height + dome * np.sqrt(np.clip(1 - (across / np.maximum(half, 0.5)) ** 2, 0, 1))
         index = np.ix_(rows % n, cols % n)
         cover = inside[..., None]
         self.color[index] = self.color[index] * (1 - cover) + paint * cover
         self.alpha[index] = np.maximum(self.alpha[index], inside)
-        self.height[index] = self.height[index] * (1 - inside) + height * inside
+        self.height[index] = self.height[index] * (1 - inside) + lies * inside
 
     def cutout(self, spread=24):
         """RGBA with the colours continued outside the painted part, so that
@@ -271,8 +275,26 @@ class Canvas:
 
 # --- files -------------------------------------------------------------------
 
-def save_png(path, image):
-    """8 bits per channel, RGB or RGBA; the same input gives the same file."""
+def normals(height, metres, strength=1.0):
+    """Normal map (as colours) of a height in metres on a picture that covers
+    `metres`. X to the right, Y UP in the picture (glTF, OpenGL)."""
+    step = 2 * metres / height.shape[0]
+    x = (np.roll(height, 1, 1) - np.roll(height, -1, 1)) / step * strength
+    y = (np.roll(height, -1, 0) - np.roll(height, 1, 0)) / step * strength
+    n = np.dstack([x, y, np.ones_like(x)])
+    return n / np.linalg.norm(n, axis=2, keepdims=True) * (127 / 255) + 128 / 255
+
+
+def save_height(path, height):
+    """Grey, 8 bits, linear."""
+    data = (np.clip(height, 0, 1) * 255 + 0.5).astype(np.uint8)
+    lines = data.astype(np.int16)
+    up = (lines - np.pad(lines, ((1, 0), (0, 0)))[: len(lines)]) & 255
+    _write(path, data.shape[1], data.shape[0], 8, 0, b"".join(b"\2" + row.astype(np.uint8).tobytes() for row in up), b"")
+
+
+def save_png(path, image, color=True):
+    """color: False for numbers that are not colours. 8 bits per channel, RGB or RGBA; the same input gives the same file."""
     data = (np.clip(image, 0, 1) * 255 + 0.5).astype(np.uint8)
     h, w, channels = data.shape
     rows = data.reshape(h, w * channels).astype(np.int16)
@@ -289,9 +311,13 @@ def save_png(path, image):
     for r in range(h):
         out.append((1, 2, 4)[pick[r]])
         out += choices[pick[r], r].astype(np.uint8).tobytes()
-    def chunk(kind, body):
-        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
-    header = struct.pack(">IIBBBBB", w, h, 8, {3: 2, 4: 6}[channels], 0, 0, 0)
+    _write(path, w, h, 8, {3: 2, 4: 6}[channels], bytes(out), b"\0" if color else b"")
+
+
+def _write(path, w, h, bits, kind, body, srgb):
+    def chunk(name, content):
+        return struct.pack(">I", len(content)) + name + content + struct.pack(">I", zlib.crc32(name + content))
+    header = struct.pack(">IIBBBBB", w, h, bits, kind, 0, 0, 0)
     with open(path, "wb") as f:
-        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"sRGB", b"\0")
-                + chunk(b"IDAT", zlib.compress(bytes(out), 9)) + chunk(b"IEND", b""))
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + (chunk(b"sRGB", srgb) if srgb else b"")
+                + chunk(b"IDAT", zlib.compress(body, 9)) + chunk(b"IEND", b""))

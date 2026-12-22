@@ -25,8 +25,14 @@
     "baseColorTexture": {
      "index": 0
     },
-    "metallicFactor": 0,
-    "roughnessFactor": 1
+    "metallicFactor": 1.0,
+    "roughnessFactor": 1.0,
+    "metallicRoughnessTexture": {
+     "index": 2
+    }
+   },
+   "normalTexture": {
+    "index": 1
    }
   }
  ],
@@ -38,27 +44,15 @@
      "attributes": {
       "POSITION": 0,
       "NORMAL": 1,
-      "TEXCOORD_0": 2,
-      "TEXCOORD_1": 3,
-      "COLOR_0": 4
+      "TANGENT": 2,
+      "TEXCOORD_0": 3,
+      "TEXCOORD_1": 4,
+      "COLOR_0": 5
      },
-     "indices": 5,
+     "indices": 6,
      "material": 0
     }
    ]
-  }
- ],
- "textures": [
-  {
-   "sampler": 0,
-   "source": 0
-  }
- ],
- "images": [
-  {
-   "mimeType": "image/png",
-   "name": "prop_wood.png",
-   "uri": "textures/prop_wood.png"
   }
  ],
  "accessors": [
@@ -66,17 +60,17 @@
    "bufferView": 0,
    "componentType": 5126,
    "count": 613,
-   "max": [
-    1,
-    0.9900887608528137,
-    0.14000000059604645
-   ],
+   "type": "VEC3",
    "min": [
-    -1,
-    0,
+    -1.0,
+    0.0,
     -0.07093614339828491
    ],
-   "type": "VEC3"
+   "max": [
+    1.0,
+    0.9900887608528137,
+    0.14000000059604645
+   ]
   },
   {
    "bufferView": 1,
@@ -88,7 +82,7 @@
    "bufferView": 2,
    "componentType": 5126,
    "count": 613,
-   "type": "VEC2"
+   "type": "VEC4"
   },
   {
    "bufferView": 3,
@@ -98,13 +92,19 @@
   },
   {
    "bufferView": 4,
-   "componentType": 5123,
+   "componentType": 5126,
    "count": 613,
-   "normalized": true,
-   "type": "VEC4"
+   "type": "VEC2"
   },
   {
    "bufferView": 5,
+   "componentType": 5123,
+   "count": 613,
+   "type": "VEC4",
+   "normalized": true
+  },
+  {
+   "bufferView": 6,
    "componentType": 5123,
    "count": 900,
    "type": "SCALAR"
@@ -113,51 +113,88 @@
  "bufferViews": [
   {
    "buffer": 0,
-   "byteLength": 7356,
    "byteOffset": 0,
-   "target": 34962
-  },
-  {
-   "buffer": 0,
    "byteLength": 7356,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
    "byteOffset": 7356,
+   "byteLength": 7356,
    "target": 34962
   },
   {
    "buffer": 0,
-   "byteLength": 4904,
    "byteOffset": 14712,
+   "byteLength": 9808,
    "target": 34962
   },
   {
    "buffer": 0,
-   "byteLength": 4904,
-   "byteOffset": 19616,
-   "target": 34962
-  },
-  {
-   "buffer": 0,
-   "byteLength": 4904,
    "byteOffset": 24520,
+   "byteLength": 4904,
    "target": 34962
   },
   {
    "buffer": 0,
-   "byteLength": 1800,
    "byteOffset": 29424,
+   "byteLength": 4904,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 34328,
+   "byteLength": 4904,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 39232,
+   "byteLength": 1800,
    "target": 34963
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 41032,
+   "uri": "fence.bin"
+  }
+ ],
+ "images": [
+  {
+   "mimeType": "image/png",
+   "name": "prop_wood",
+   "uri": "textures/prop_wood.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_wood_n",
+   "uri": "textures/prop_wood_n.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_wood_orm",
+   "uri": "textures/prop_wood_orm.png"
+  }
+ ],
+ "textures": [
+  {
+   "sampler": 0,
+   "source": 0
+  },
+  {
+   "sampler": 0,
+   "source": 1
+  },
+  {
+   "sampler": 0,
+   "source": 2
   }
  ],
  "samplers": [
   {
    "magFilter": 9729,
    "minFilter": 9987
-  }
- ],
- "buffers": [
-  {
-   "byteLength": 31224,
-   "uri": "fence.bin"
   }
  ]
 }

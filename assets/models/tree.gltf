@@ -25,18 +25,24 @@
     "baseColorTexture": {
      "index": 0
     },
-    "metallicFactor": 0,
-    "roughnessFactor": 1
+    "metallicFactor": 1.0,
+    "roughnessFactor": 1.0,
+    "metallicRoughnessTexture": {
+     "index": 2
+    }
+   },
+   "normalTexture": {
+    "index": 1
    }
   },
   {
    "name": "leaves",
    "pbrMetallicRoughness": {
     "baseColorTexture": {
-     "index": 1
+     "index": 3
     },
-    "metallicFactor": 0,
-    "roughnessFactor": 1
+    "metallicFactor": 0.0,
+    "roughnessFactor": 1.0
    },
    "alphaMode": "MASK",
    "alphaCutoff": 0.5
@@ -50,47 +56,26 @@
      "attributes": {
       "POSITION": 0,
       "NORMAL": 1,
-      "TEXCOORD_0": 2,
-      "TEXCOORD_1": 3,
-      "COLOR_0": 4
+      "TANGENT": 2,
+      "TEXCOORD_0": 3,
+      "TEXCOORD_1": 4,
+      "COLOR_0": 5
      },
-     "indices": 5,
+     "indices": 6,
      "material": 0
     },
     {
      "attributes": {
-      "POSITION": 6,
-      "NORMAL": 7,
-      "TEXCOORD_0": 8,
-      "TEXCOORD_1": 9,
-      "COLOR_0": 10
+      "POSITION": 7,
+      "NORMAL": 8,
+      "TEXCOORD_0": 9,
+      "TEXCOORD_1": 10,
+      "COLOR_0": 11
      },
-     "indices": 11,
+     "indices": 12,
      "material": 1
     }
    ]
-  }
- ],
- "textures": [
-  {
-   "sampler": 0,
-   "source": 0
-  },
-  {
-   "sampler": 0,
-   "source": 1
-  }
- ],
- "images": [
-  {
-   "mimeType": "image/png",
-   "name": "prop_bark.png",
-   "uri": "textures/prop_bark.png"
-  },
-  {
-   "mimeType": "image/png",
-   "name": "prop_leaves.png",
-   "uri": "textures/prop_leaves.png"
   }
  ],
  "accessors": [
@@ -98,17 +83,17 @@
    "bufferView": 0,
    "componentType": 5126,
    "count": 205,
+   "type": "VEC3",
+   "min": [
+    -0.78401118516922,
+    0.0,
+    -0.7343488931655884
+   ],
    "max": [
     0.7885652780532837,
     2.704977512359619,
     0.297452837228775
-   ],
-   "min": [
-    -0.78401118516922,
-    0,
-    -0.7343488931655884
-   ],
-   "type": "VEC3"
+   ]
   },
   {
    "bufferView": 1,
@@ -120,7 +105,7 @@
    "bufferView": 2,
    "componentType": 5126,
    "count": 205,
-   "type": "VEC2"
+   "type": "VEC4"
   },
   {
    "bufferView": 3,
@@ -130,44 +115,44 @@
   },
   {
    "bufferView": 4,
-   "componentType": 5123,
+   "componentType": 5126,
    "count": 205,
-   "normalized": true,
-   "type": "VEC4"
+   "type": "VEC2"
   },
   {
    "bufferView": 5,
+   "componentType": 5123,
+   "count": 205,
+   "type": "VEC4",
+   "normalized": true
+  },
+  {
+   "bufferView": 6,
    "componentType": 5123,
    "count": 420,
    "type": "SCALAR"
   },
   {
-   "bufferView": 6,
+   "bufferView": 7,
    "componentType": 5126,
    "count": 988,
-   "max": [
-    2.0058090686798096,
-    4.959682464599609,
-    1.8411705493927002
-   ],
+   "type": "VEC3",
    "min": [
     -1.926208257675171,
     1.5004055500030518,
     -1.8101969957351685
    ],
-   "type": "VEC3"
-  },
-  {
-   "bufferView": 7,
-   "componentType": 5126,
-   "count": 988,
-   "type": "VEC3"
+   "max": [
+    2.0058090686798096,
+    4.959682464599609,
+    1.8411705493927002
+   ]
   },
   {
    "bufferView": 8,
    "componentType": 5126,
    "count": 988,
-   "type": "VEC2"
+   "type": "VEC3"
   },
   {
    "bufferView": 9,
@@ -177,13 +162,19 @@
   },
   {
    "bufferView": 10,
-   "componentType": 5123,
+   "componentType": 5126,
    "count": 988,
-   "normalized": true,
-   "type": "VEC4"
+   "type": "VEC2"
   },
   {
    "bufferView": 11,
+   "componentType": 5123,
+   "count": 988,
+   "type": "VEC4",
+   "normalized": true
+  },
+  {
+   "bufferView": 12,
    "componentType": 5123,
    "count": 1428,
    "type": "SCALAR"
@@ -192,87 +183,133 @@
  "bufferViews": [
   {
    "buffer": 0,
-   "byteLength": 2460,
    "byteOffset": 0,
-   "target": 34962
-  },
-  {
-   "buffer": 0,
    "byteLength": 2460,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
    "byteOffset": 2460,
+   "byteLength": 2460,
    "target": 34962
   },
   {
    "buffer": 0,
-   "byteLength": 1640,
    "byteOffset": 4920,
+   "byteLength": 3280,
    "target": 34962
   },
   {
    "buffer": 0,
-   "byteLength": 1640,
-   "byteOffset": 6560,
-   "target": 34962
-  },
-  {
-   "buffer": 0,
-   "byteLength": 1640,
    "byteOffset": 8200,
+   "byteLength": 1640,
    "target": 34962
   },
   {
    "buffer": 0,
-   "byteLength": 840,
    "byteOffset": 9840,
+   "byteLength": 1640,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 11480,
+   "byteLength": 1640,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 13120,
+   "byteLength": 840,
    "target": 34963
   },
   {
    "buffer": 0,
+   "byteOffset": 13960,
    "byteLength": 11856,
-   "byteOffset": 10680,
    "target": 34962
   },
   {
    "buffer": 0,
+   "byteOffset": 25816,
    "byteLength": 11856,
-   "byteOffset": 22536,
    "target": 34962
   },
   {
    "buffer": 0,
+   "byteOffset": 37672,
    "byteLength": 7904,
-   "byteOffset": 34392,
    "target": 34962
   },
   {
    "buffer": 0,
+   "byteOffset": 45576,
    "byteLength": 7904,
-   "byteOffset": 42296,
    "target": 34962
   },
   {
    "buffer": 0,
+   "byteOffset": 53480,
    "byteLength": 7904,
-   "byteOffset": 50200,
    "target": 34962
   },
   {
    "buffer": 0,
+   "byteOffset": 61384,
    "byteLength": 2856,
-   "byteOffset": 58104,
    "target": 34963
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 64240,
+   "uri": "tree.bin"
+  }
+ ],
+ "images": [
+  {
+   "mimeType": "image/png",
+   "name": "prop_bark",
+   "uri": "textures/prop_bark.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_bark_n",
+   "uri": "textures/prop_bark_n.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_bark_orm",
+   "uri": "textures/prop_bark_orm.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_leaves",
+   "uri": "textures/prop_leaves.png"
+  }
+ ],
+ "textures": [
+  {
+   "sampler": 0,
+   "source": 0
+  },
+  {
+   "sampler": 0,
+   "source": 1
+  },
+  {
+   "sampler": 0,
+   "source": 2
+  },
+  {
+   "sampler": 0,
+   "source": 3
   }
  ],
  "samplers": [
   {
    "magFilter": 9729,
    "minFilter": 9987
-  }
- ],
- "buffers": [
-  {
-   "byteLength": 60960,
-   "uri": "tree.bin"
   }
  ]
 }

@@ -20,15 +20,17 @@ import numpy as np
 from mathutils import Euler, Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
+import surface
 from textures import NEUTRAL
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 MODELS = os.path.join(ROOT, "assets", "models")
 TEXTURES = os.path.join(MODELS, "textures")
 
-# How much corners are darkened in the vertex colours: 0 = not at all. Set it
-# to 0 and rebuild if light maps are to provide all of this.
-CORNER_SHADE = 0.55
+# How much corners are darkened in the vertex colours: 0 = not at all. Light
+# maps do most of it (it was 0.55 before them); the rest is for gaps smaller
+# than their texels and for models that have none.
+CORNER_SHADE = 0.12
 CORNER_REACH = 1.1  # metres
 
 # name: (texture, metres per repeat, tinted by vertex colours, alpha cutout)
@@ -38,6 +40,7 @@ MATERIALS = {
     "plaster": ("prop_plaster", 2.5, True, False),
     "wood": ("prop_wood", 1.3, True, False),
     "paint": ("prop_paint", 1.0, True, False),
+    "iron": ("prop_paint", 1.0, True, False),
     "rock": ("prop_rock", 2.4, True, False),
     "thatch": ("prop_thatch", 1.4, False, False),
     "cloth": ("prop_cloth", 1.6, False, False),
@@ -48,6 +51,10 @@ MATERIALS = {
     "glow": (None, 1.0, False, False),
 }
 GLOW = (1.0, 0.62, 0.22)
+# metal and roughness of materials that are the same all over; all others have
+# the maps NAME_n.png and NAME_orm.png. Iron has the normal map of paint, and as
+# a metal a lighter colour than it seems: that of its reflections.
+EVEN = {"iron": (1.0, 0.45), "leaves": (0.0, 1.0), "needles": (0.0, 1.0), "plants": (0.0, 1.0), "glow": (0.0, 1.0)}
 
 
 def linear(value):
@@ -397,6 +404,7 @@ class Model:
             export_animations=False, export_skins=False, export_morph=False, export_cameras=False,
             export_lights=False, export_extras=False)
         _tidy(path)
+        surface.finish(path)
         size = [f"{h - l:.2f}" for l, h in zip(low, high)]
         print(f"MODEL {self.name}: {len(self.triangles)} triangles, {size[0]} x {size[1]} x {size[2]} m (x, depth, up)",
               flush=True)
@@ -469,19 +477,8 @@ def _tidy(path):
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
     for m in data["materials"]:
-        name = m["name"]
-        texture, _, _, cutout = MATERIALS[name]
-        m.pop("doubleSided", None)
-        m.pop("extensions", None)
-        m.pop("alphaMode", None)
-        m.pop("alphaCutoff", None)
-        pbr = m.setdefault("pbrMetallicRoughness", {})
-        pbr["metallicFactor"], pbr["roughnessFactor"] = 0, 1
-        if texture:
-            assert "baseColorTexture" in pbr, f"{path}: {name} lost its texture"
-            m.pop("emissiveFactor", None)
-        if cutout:
-            m["alphaMode"], m["alphaCutoff"] = "MASK", 0.5
+        texture = MATERIALS[m["name"]][0]
+        assert not texture or "baseColorTexture" in m["pbrMetallicRoughness"], f"{path}: {m['name']} lost its texture"
     for image in data.get("images", []):
         image["uri"] = "textures/" + os.path.basename(image["uri"].replace("\\", "/"))
         assert os.path.exists(os.path.join(MODELS, image["uri"])), image["uri"]
