@@ -10,6 +10,7 @@ use crate::game::Destination;
 use crate::sound::Sounds;
 use crate::view::camera::CameraOptions;
 use crate::view::grass::GrassLevel;
+use crate::view::scene_options::SceneOptions;
 
 /// What of the menu is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +61,7 @@ pub struct Display {
 pub struct Graphics {
     pub effects: Effects,
     pub grass: GrassLevel,
+    pub scene: SceneOptions,
     /// Used from the next start on.
     pub interface: GraphicsInterface,
 }
@@ -139,7 +141,9 @@ impl Section {
     fn show(self, ui: &mut Ui, settings: &mut Settings) {
         match self {
             Self::Sound => sound(ui, settings.sounds),
-            Self::Graphics => graphics(ui, settings.graphics, settings.graphics_in_use),
+            Self::Graphics => super::scene_options::scrolling(ui, |ui| {
+                graphics(ui, settings.graphics, settings.graphics_in_use);
+            }),
             Self::Camera => camera(ui, settings.camera),
             Self::Display => display(ui, settings.display),
         }
@@ -244,6 +248,7 @@ fn display(ui: &mut Ui, options: &mut Display) {
 }
 
 fn graphics(ui: &mut Ui, options: &mut Graphics, in_use: &GraphicsInUse) {
+    super::scene_options::show(ui, &mut options.scene);
     ui.label(RichText::new("Grass").color(theme::MUTED));
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().button_padding.x = 9.0;

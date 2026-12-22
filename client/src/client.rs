@@ -213,6 +213,7 @@ impl Client {
         let grass = GrassOptions {
             level: self.graphics.grass,
             wind_time: self.wind_time,
+            scene: self.graphics.scene,
         };
         let ui_began;
         let egui = ctx.egui();
@@ -342,6 +343,8 @@ impl Client {
             let sources = Sources {
                 stats: &ctx.render_stats(),
                 display: &ctx.display_info(),
+                post: ctx.post_times(),
+                particles: ctx.particle_count(),
                 baked_light: self
                     .in_game()
                     .map(|game| (game.world.map.key.clone(), game.scenery.baked_light())),
