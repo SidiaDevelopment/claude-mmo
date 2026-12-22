@@ -204,28 +204,16 @@ impl Runner {
                 Ok(Progress::Running)
             }
             Step::Wait(time) => done_if(elapsed >= time.as_secs_f64()),
-            Step::WaitUntil(condition) => {
-                let holds = condition.holds(&place(client));
-                if !holds && !may_be_offline(condition) {
-                    if let (Screen::Login, None, Some(why)) = (
-                        &client.screen,
-                        client.network.progress(),
-                        &client.login.message,
-                    ) {
-                        return Err(why.clone());
-                    }
-                }
-                done_if(holds)
-            }
+            Step::WaitUntil(condition) => done_if(check(client, condition)?),
             Step::Expect(condition) => {
-                if condition.holds(&place(client)) {
+                if check(client, condition)? {
                     Ok(Progress::Done)
                 } else {
                     Err("it is not so".into())
                 }
             }
             Step::RepeatUntil { condition, end } => {
-                if condition.holds(&place(client)) {
+                if check(client, condition)? {
                     Ok(Progress::Jump(end + 1))
                 } else {
                     Ok(Progress::Done)
@@ -449,9 +437,19 @@ fn place(client: &Client) -> Place<'_> {
     }
 }
 
-/// Whether being logged out may be what the script waits for.
-fn may_be_offline(condition: &Condition) -> bool {
-    matches!(condition, Condition::AtLogin | Condition::Not(_))
+/// Whether a condition holds. An error if it cannot come true any more
+/// because the client has left the world or lost the connection.
+fn check(client: &Client, condition: &Condition) -> Result<bool, String> {
+    let place = place(client);
+    if condition.needs_world() && !matches!(place, Place::World(_)) {
+        return Err("the client is no longer in the world".into());
+    }
+    let holds = condition.holds(&place);
+    let entering = client.network.progress().is_some() || client.characters.waiting.is_some();
+    if !holds && *condition == Condition::InWorld && !entering {
+        return Err("the client is not in the world and not entering it".into());
+    }
+    Ok(holds)
 }
 
 fn find<'a>(world: &'a World, who: &Who) -> Option<(EntityId, &'a Entity)> {

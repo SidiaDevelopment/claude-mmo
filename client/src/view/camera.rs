@@ -11,6 +11,13 @@ const MAX_DISTANCE: f32 = 25.0;
 const PITCH: (f32, f32) = (0.05, 1.45);
 /// The camera looks at this height of the character.
 const LOOK_AT_HEIGHT: f32 = 1.5;
+/// A high camera is tilted up from the line to the character, who then stands
+/// below the middle of the screen: it sees over the character's head and still
+/// shows the distance. A low one is not, or what is near would be under the
+/// buttons at the bottom.
+const TILT_UP: f32 = 0.18;
+/// Pitch at which the tilt begins and where it is complete.
+const TILT_PITCH: (f32, f32) = (0.45, 0.78);
 /// Space kept between the camera and what blocks its view.
 const CLEARANCE: f32 = 0.35;
 
@@ -29,9 +36,10 @@ impl OrbitCamera {
     pub fn new(yaw: f32) -> Self {
         Self {
             yaw,
-            pitch: 0.42,
-            distance: 9.0,
-            actual: 9.0,
+            // High enough to see a monster close in front of the character.
+            pitch: 0.78,
+            distance: 10.0,
+            actual: 10.0,
         }
     }
 
@@ -84,7 +92,11 @@ impl OrbitCamera {
         } else {
             approach(self.actual, wanted, dt)
         };
-        Camera::look_at(target + back * self.actual, target)
+        let position = target + back * self.actual;
+        let high = (self.pitch - TILT_PITCH.0) / (TILT_PITCH.1 - TILT_PITCH.0);
+        let down = self.pitch - TILT_UP * high.clamp(0.0, 1.0);
+        let ahead = Vec3::new(sin * down.cos(), -down.sin(), cos * down.cos());
+        Camera::look_at(position, position + ahead * self.actual)
     }
 }
 
@@ -132,6 +144,16 @@ mod tests {
         orbit.control(Vec2::new(0.0, -9.0), 0.0);
         let camera = orbit.place(Vec3::ZERO, &[], 1.0);
         assert!(camera.position.z < 0.0 && camera.position.y > 0.0);
+    }
+
+    #[test]
+    fn a_monster_close_in_front_is_seen_over_the_head() {
+        let camera = OrbitCamera::new(0.0).place(Vec3::ZERO, &[], 1.0);
+        let head = Vec3::Y * 1.9;
+        let to = head - camera.position;
+        // Where the line of sight over the head is 2 m farther on.
+        let height = head.y + to.y / to.z * 2.0;
+        assert!(height < 0.2, "{height}");
     }
 
     #[test]

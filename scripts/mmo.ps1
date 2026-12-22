@@ -11,6 +11,8 @@ Backend control. Run from anywhere:  scripts\mmo.ps1 <command>
   restore <file>  Replace the database contents with a backup (asks first).
   reset-db        Delete ALL accounts, characters and items (asks first).
   cert [host..]   (Re)create the development certificate, optionally for extra host names or IPs.
+  play            Start a game client.
+  check           Run all automated checks on the separate test backend (about 20 minutes).
   test-up         Start a second, separate backend for automated tests (own data, own ports).
   test-down       Stop the test backend and delete its data.
 #>
@@ -187,5 +189,15 @@ switch ($Command) {
         # -v is safe here: this is the throwaway test project, never the real data.
         Invoke-Compose ".env.test" @("down", "-v")
     }
-    default { Get-Help $PSCommandPath }
+    "play" {
+        # Starts one game client (build takes a few minutes the first time).
+        cargo run --release -p client --bin mmo-client -- @Rest
+    }
+    "check" {
+        # Runs every automated MVP check against the separate test backend.
+        & $PSCommandPath test-up
+        cargo run --release -p bots -- suite --test --bots 50 --minutes 5
+        if ($LASTEXITCODE -ne 0) { throw "checks failed" }
+    }
+    default { (Get-Content $PSCommandPath -Raw) -match "(?s)<#(.*?)#>" | Out-Null; Write-Host $Matches[1] }
 }

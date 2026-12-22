@@ -23,8 +23,9 @@ use crate::ui::{help, theme, Action};
 use crate::view::actors::{Actors, Models};
 use crate::view::backdrop::Backdrop;
 use crate::view::camera::OrbitCamera;
+use crate::view::nameplates::Nameplates;
+use crate::view::picking;
 use crate::view::scenery::Scenery;
-use crate::view::{nameplates, picking};
 
 /// Everything that exists only while a character is in the world.
 pub struct InGame {
@@ -33,6 +34,7 @@ pub struct InGame {
     pub inventory: InventoryWindow,
     scenery: Scenery,
     actors: Actors,
+    nameplates: Nameplates,
     /// Movement keys of the last frame, applied in the fixed steps.
     movement: Vec2,
 }
@@ -287,6 +289,7 @@ impl Client {
                 camera: OrbitCamera::new(yaw),
                 inventory: InventoryWindow::default(),
                 actors: Actors::default(),
+                nameplates: Nameplates::default(),
                 movement: Vec2::ZERO,
                 world,
             })
@@ -331,6 +334,7 @@ impl InGame {
 
         self.camera.control(controls.orbit, controls.scroll);
         let position = self.world.me.drawn_position(ctx.alpha());
+        self.world.own_drawn = position;
         let camera = self
             .camera
             .place(position, &self.world.map.obstacle, ctx.frame_dt());
@@ -339,9 +343,9 @@ impl InGame {
             self.click(ctx, models, click, now);
         }
 
-        self.scenery.draw(ctx, camera.target);
+        self.scenery.draw(ctx, position);
         self.actors.draw(ctx, models, &self.world, position, now);
-        nameplates::draw(ctx, models, &self.world, position, now);
+        self.nameplates.draw(ctx, models, &self.world, position);
     }
 
     fn keys(&mut self, controls: &Controls, now: f64, actions: &mut Vec<Action>) {

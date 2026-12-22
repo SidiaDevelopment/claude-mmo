@@ -126,6 +126,10 @@ selected target died), `attacking`, `dead`, `item TEMPLATE` (in the bag),
 `equipped TEMPLATE`, `hp_below N`, `hp_above N`, `attack_above N`,
 `near X Z [RADIUS]`. `not` before any of them turns it around.
 
+All but `at_login`, `at_characters` and `in_world` are about the game: with
+them, also after `not`, a step fails at once if the client is no longer in the
+world.
+
 ### Supplied scripts
 
 | File | What it does |
@@ -134,6 +138,7 @@ selected target died), `attacking`, `dead`, `item TEMPLATE` (in the bag),
 | `pair.ps1` | two clients side by side that see each other (`pair-walker.mmo`, `pair-watcher.mmo`) |
 | `fight.mmo` | kill, loot, equip, unequip, move and destroy items |
 | `die.mmo` | be killed, respawn, leave the world |
+| `melee.mmo` | fight in the middle of the wolves, seen from behind |
 | `os-input.ps1` | sends real window messages for clicks and keys |
 
 They save screenshots to `client/screenshots/` (`--var out=FOLDER`).

@@ -1,0 +1,24 @@
+# Fight in the middle of the wolves with the default camera, from behind:
+# are the target, the name plates and the damage numbers readable?
+set user Brawler
+set out client/screenshots
+login ${user} ${user}-password
+character ${user}
+enter
+help close
+timeout 60
+walk_to -30 -22
+walk_to_monster 1.8
+attack
+wait 1.5
+camera_behind
+screenshot ${out}/melee-1.png
+skill
+wait 0.3
+screenshot ${out}/melee-2.png
+wait 1.2
+camera_behind
+wait 0.2
+screenshot ${out}/melee-3.png
+wait 1.5
+screenshot ${out}/melee-4.png

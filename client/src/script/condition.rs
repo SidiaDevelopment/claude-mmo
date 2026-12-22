@@ -39,6 +39,16 @@ pub enum Place<'a> {
 }
 
 impl Condition {
+    /// It says something about the game, so it means nothing (and can never
+    /// come true) outside the world. That goes for its opposite too.
+    pub fn needs_world(&self) -> bool {
+        match self {
+            Self::Not(inner) => inner.needs_world(),
+            Self::AtLogin | Self::AtCharacters | Self::InWorld => false,
+            _ => true,
+        }
+    }
+
     pub fn holds(&self, place: &Place) -> bool {
         let world = match (self, place) {
             (Self::Not(inner), _) => return !inner.holds(place),
@@ -147,5 +157,14 @@ mod tests {
         assert!(!Condition::InWorld.holds(&Place::Characters));
         assert!(!Condition::HpBelow(500).holds(&Place::Login));
         assert!(Condition::Not(Box::new(Condition::InWorld)).holds(&Place::Login));
+    }
+
+    #[test]
+    fn game_conditions_and_their_opposites_need_the_world() {
+        let not = |c| Condition::Not(Box::new(c));
+        assert!(Condition::HpBelow(5).needs_world());
+        assert!(not(Condition::Dead).needs_world());
+        assert!(!not(Condition::InWorld).needs_world());
+        assert!(!Condition::AtLogin.needs_world());
     }
 }

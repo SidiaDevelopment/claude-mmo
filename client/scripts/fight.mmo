@@ -47,7 +47,9 @@ repeat_until item wolf_pelt
   pickup_all
 end
 screenshot ${out}/fight-8-pelt.png
-destroy wolf_pelt
-expect not item wolf_pelt
+# There may be more than one by now.
+repeat_until not item wolf_pelt
+  destroy wolf_pelt
+end
 screenshot ${out}/fight-9-destroyed.png
 inventory close

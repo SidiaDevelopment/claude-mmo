@@ -60,6 +60,9 @@ pub fn yaw_towards(from: Vec3, to: Vec3) -> Option<f32> {
     (dx.hypot(dz) > 1e-3).then(|| dx.atan2(dz))
 }
 
+/// Monsters are drawn at least this far from the player, centre to centre.
+const MONSTER_SPACE: f32 = 2.0;
+
 pub struct World {
     pub data: Arc<GameData>,
     pub map: MapDef,
@@ -67,6 +70,8 @@ pub struct World {
     pub name: String,
     pub you: EntityId,
     pub me: Predictor,
+    /// Where the player's own body is drawn in this frame.
+    pub own_drawn: Vec3,
     pub stats: SelfStats,
     pub dead: bool,
     /// Template of the weapon in hand comes from the inventory.
@@ -107,6 +112,7 @@ impl World {
                 player.move_speed,
                 player.radius,
             ),
+            own_drawn: to_glam(entered.position),
             stats: entered.stats,
             dead: entered.dead,
             inventory: Inventory::new(entered.items),
@@ -139,9 +145,28 @@ impl World {
         self.attacking
     }
 
-    /// Where another entity is drawn now.
+    /// Where another entity is drawn now. The server lets a monster stand so
+    /// close that it would be drawn inside the player's body, and hidden by it;
+    /// the picture keeps some space. Nothing but the picture uses this.
     pub fn drawn(&self, entity: &Entity, now: f64) -> (Vec3, f32) {
-        entity.track.at(self.clock.draw_time(now))
+        let (position, yaw) = entity.track.at(self.clock.draw_time(now));
+        let attacker = matches!(entity.kind, entities::Kind::Monster { .. });
+        if !attacker || self.dead {
+            return (position, yaw);
+        }
+        let away = (position - self.own_drawn).with_y(0.0);
+        let distance = away.length();
+        if distance >= MONSTER_SPACE {
+            return (position, yaw);
+        }
+        let direction = if distance > 0.05 {
+            away / distance
+        } else {
+            // On the same spot: it looks at the player from in front.
+            -Vec3::new(yaw.sin(), 0.0, yaw.cos())
+        };
+        let apart = self.own_drawn + direction * MONSTER_SPACE;
+        (apart.with_y(position.y), yaw)
     }
 
     pub fn distance_to(&self, entity: &Entity) -> f32 {
@@ -620,6 +645,20 @@ mod tests {
                 yaw: 0.0,
             }],
         }
+    }
+
+    #[test]
+    fn a_close_monster_is_drawn_in_front_of_the_player_not_inside() {
+        let mut w = world();
+        w.on_event(wolf(7, 1.0), 0.0);
+        w.on_event(wolf(8, 5.0), 0.0);
+        let at = |w: &World, id| w.drawn(&w.entities[&EntityId(id)], 0.0).0;
+        assert!((at(&w, 7).x - MONSTER_SPACE).abs() < 1e-4);
+        assert!((at(&w, 8).x - 5.0).abs() < 1e-4);
+        let real = w.distance_to(&w.entities[&EntityId(7)]);
+        assert!((real - 1.0).abs() < 1e-4, "only the picture changes");
+        w.own_drawn = Vec3::X;
+        assert!(at(&w, 7).is_finite(), "on the same spot");
     }
 
     #[test]

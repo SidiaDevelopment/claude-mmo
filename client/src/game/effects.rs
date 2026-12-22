@@ -29,8 +29,8 @@ pub struct DamageNumber {
     pub amount: u32,
     pub kind: HitKind,
     pub start: f64,
-    /// Numbers that appear close together get different columns.
-    pub column: u8,
+    /// Different for each number, for the view to remember where it put it.
+    pub id: u64,
 }
 
 /// A monster that died and is no longer an entity.
@@ -48,6 +48,7 @@ pub struct Effects {
     pub corpses: Vec<Corpse>,
     hits: HashMap<EntityId, f64>,
     lunges: HashMap<EntityId, f64>,
+    next_number: u64,
 }
 
 impl Effects {
@@ -57,15 +58,13 @@ impl Effects {
     }
 
     pub fn add_number(&mut self, at: Vec3, amount: u32, kind: HitKind, now: f64) {
-        let near = |n: &&DamageNumber| now - n.start < 0.7 && n.at.distance(at) < 2.5;
-        let taken: Vec<u8> = self.numbers.iter().filter(near).map(|n| n.column).collect();
-        let column = (0..5).find(|c| !taken.contains(c)).unwrap_or(0);
+        self.next_number += 1;
         self.numbers.push(DamageNumber {
             at,
             amount,
             kind,
             start: now,
-            column,
+            id: self.next_number,
         });
     }
 
@@ -92,20 +91,4 @@ fn fade(start: Option<&f64>, seconds: f64, now: f64) -> f32 {
     start.map_or(0.0, |start| {
         (1.0 - (now - start) / seconds).clamp(0.0, 1.0) as f32
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn simultaneous_numbers_do_not_cover_each_other() {
-        let mut effects = Effects::default();
-        let columns = |e: &Effects| e.numbers.iter().map(|n| n.column).collect::<Vec<_>>();
-        effects.add_number(Vec3::ZERO, 5, HitKind::Dealt, 0.0);
-        effects.add_number(Vec3::ZERO, 14, HitKind::DealtSkill, 0.1);
-        effects.add_number(Vec3::X * 20.0, 5, HitKind::Dealt, 0.1);
-        effects.add_number(Vec3::ZERO, 5, HitKind::Dealt, 1.0);
-        assert_eq!(columns(&effects), [0, 1, 0, 0]);
-    }
 }

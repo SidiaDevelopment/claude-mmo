@@ -56,10 +56,6 @@ impl Models {
     pub fn height(&self, kind: &Kind) -> f32 {
         self.of(kind).map_or(1.0, |m| m.bounds().1.y)
     }
-
-    pub fn player_height(&self) -> f32 {
-        self.player.bounds().1.y
-    }
 }
 
 /// Upright, the grip at the origin; tinted by weapon.
