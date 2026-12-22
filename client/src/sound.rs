@@ -46,6 +46,8 @@ pub struct Sounds {
     /// Of everything else, 0..=1.
     pub effects: f32,
     pub muted: bool,
+    /// Nobody listens to a script. Not a choice of the player like `muted`.
+    pub silent: bool,
 }
 
 impl Sounds {
@@ -59,15 +61,16 @@ impl Sounds {
             files,
             town: load("ambient_town")?,
             field: load("ambient_field")?,
-            music: 0.7,
-            effects: 0.7,
+            music: 1.0,
+            effects: 1.0,
             muted: false,
+            silent: false,
         })
     }
 
     /// `ears`: where the player stands and which way the camera looks.
     pub fn play(&self, ctx: &mut Context, cues: &[Cue], ears: Option<(Vec3, Vec3)>) {
-        ctx.audio().set_muted(self.muted);
+        ctx.audio().set_muted(self.muted || self.silent);
         if let Some((position, forward)) = ears {
             ctx.audio().set_listener(position, forward);
         }

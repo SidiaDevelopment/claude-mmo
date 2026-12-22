@@ -21,6 +21,7 @@ use crate::game::inventory::Potion;
 use crate::game::log::Tone;
 use crate::game::{Destination, World};
 use crate::net::{Mode, NetEvent, Network};
+use crate::preferences::{Preferences, PreferencesFile};
 use crate::social::{Channel, Social};
 use crate::sound::Sounds;
 use crate::text;
@@ -76,6 +77,7 @@ pub struct Client {
     fps: FpsCounter,
     display: Display,
     pub camera_options: CameraOptions,
+    preferences: PreferencesFile,
     backdrop: Backdrop,
     assets: PathBuf,
 }
@@ -86,11 +88,17 @@ impl Client {
         data: Arc<GameData>,
         assets: PathBuf,
         network: Network,
+        preferences: PreferencesFile,
     ) -> anyhow::Result<Self> {
         theme::apply(&ctx.egui());
+        let chosen = preferences.preferences();
+        let mut sounds = Sounds::load(ctx, &assets).context("loading the sounds")?;
+        sounds.muted = chosen.muted;
+        sounds.music = chosen.music;
+        sounds.effects = chosen.effects;
         Ok(Self {
             models: Models::load(ctx, &assets, &data).context("loading the models")?,
-            sounds: Sounds::load(ctx, &assets).context("loading the sounds")?,
+            sounds,
             backdrop: Backdrop::new(ctx, &assets, &data)?,
             data,
             network,
@@ -104,10 +112,18 @@ impl Client {
             quitting: false,
             enter_as: None,
             fps: FpsCounter::default(),
-            display: Display::default(),
-            camera_options: CameraOptions::default(),
+            display: Display {
+                show_fps: chosen.show_fps,
+            },
+            camera_options: chosen.camera,
+            preferences,
             assets,
         })
+    }
+
+    /// Call when the client has closed, for a change of the last moment.
+    pub fn save_preferences(&mut self) {
+        self.preferences.save();
     }
 
     /// Logs in with a saved login. This happens only once: after that the player
@@ -244,6 +260,14 @@ impl Client {
         let safe_place = self.in_game().map(|game| game.world.map.safe);
         self.sounds.ambient(ctx, safe_place);
         self.send_requests(now);
+        let chosen = Preferences {
+            muted: self.sounds.muted,
+            music: self.sounds.music,
+            effects: self.sounds.effects,
+            show_fps: self.display.show_fps,
+            camera: self.camera_options,
+        };
+        self.preferences.update(chosen, now);
         if self.quitting {
             ctx.exit();
         }

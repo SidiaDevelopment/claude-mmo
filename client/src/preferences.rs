@@ -1,0 +1,420 @@
+//! What the player has chosen on the options page, kept in `settings.json`.
+//!
+//! The file has one object per section of the page. To store a new option, add
+//! it to [`Preferences`], [`Preferences::read`] and [`Preferences::write`].
+//! What this version does not know stays in the file.
+
+use std::io::Write;
+use std::ops::RangeInclusive;
+use std::path::{Path, PathBuf};
+
+use serde_json::{Map, Value};
+
+use crate::view::camera::CameraOptions;
+
+/// Saved this long after the last change, not in every frame of a drag.
+const PAUSE: f64 = 0.5;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Preferences {
+    pub muted: bool,
+    /// Volumes, 0..=1.
+    pub music: f32,
+    pub effects: f32,
+    pub show_fps: bool,
+    pub camera: CameraOptions,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            muted: false,
+            music: 0.7,
+            effects: 0.7,
+            show_fps: true,
+            camera: CameraOptions::default(),
+        }
+    }
+}
+
+const VOLUME: RangeInclusive<f32> = 0.0..=1.0;
+
+/// To the steps of the sliders. Otherwise merely opening the options page,
+/// where the sliders round, would look like a change.
+fn round(value: f32, steps: f32) -> f32 {
+    (value * steps).round() / steps
+}
+
+impl Preferences {
+    fn read(document: &Map<String, Value>, problems: &mut Vec<String>) -> Self {
+        let default = Self::default();
+        let mut reader = Reader { document, problems };
+        let mut volume = |key, default| {
+            let volume = reader.number("sound", key, VOLUME, default);
+            round(volume, 100.0)
+        };
+        let (music, effects) = (
+            volume("music", default.music),
+            volume("effects", default.effects),
+        );
+        let camera = CameraOptions {
+            height: round(
+                reader.number(
+                    "camera",
+                    "look_at_height",
+                    CameraOptions::HEIGHT,
+                    default.camera.height,
+                ),
+                10.0,
+            ),
+            fov: round(
+                reader.number(
+                    "camera",
+                    "field_of_view",
+                    CameraOptions::FOV,
+                    default.camera.fov,
+                ),
+                1.0,
+            ),
+        };
+        Self {
+            muted: reader.flag("sound", "muted", default.muted),
+            music,
+            effects,
+            show_fps: reader.flag("display", "show_fps", default.show_fps),
+            camera,
+        }
+    }
+
+    fn write(&self, document: &mut Map<String, Value>) {
+        // Without the digits that only exist in the wider type.
+        let number = |value: f32| Value::from((f64::from(value) * 100.0).round() / 100.0);
+        for (section, key, value) in [
+            ("sound", "muted", self.muted.into()),
+            ("sound", "music", number(self.music)),
+            ("sound", "effects", number(self.effects)),
+            ("display", "show_fps", self.show_fps.into()),
+            ("camera", "look_at_height", number(self.camera.height)),
+            ("camera", "field_of_view", number(self.camera.fov)),
+        ] {
+            let section = document.entry(section).or_insert(Value::Null);
+            if !section.is_object() {
+                *section = Value::Object(Map::new());
+            }
+            if let Value::Object(section) = section {
+                section.insert(key.into(), value);
+            }
+        }
+    }
+}
+
+/// Finds values; what cannot be used becomes the default and a problem.
+struct Reader<'a> {
+    document: &'a Map<String, Value>,
+    problems: &'a mut Vec<String>,
+}
+
+impl Reader<'_> {
+    fn find(&mut self, section: &str, key: &str) -> Option<&Value> {
+        match self.document.get(section)? {
+            Value::Object(section) => section.get(key),
+            _ => {
+                let problem = format!("\"{section}\" is not an object");
+                if !self.problems.contains(&problem) {
+                    self.problems.push(problem);
+                }
+                None
+            }
+        }
+    }
+
+    fn flag(&mut self, section: &str, key: &str, default: bool) -> bool {
+        let Some(value) = self.find(section, key) else {
+            return default;
+        };
+        if let Some(flag) = value.as_bool() {
+            return flag;
+        }
+        self.problems
+            .push(format!("{section}.{key} is not true or false"));
+        default
+    }
+
+    fn number(
+        &mut self,
+        section: &str,
+        key: &str,
+        range: RangeInclusive<f32>,
+        default: f32,
+    ) -> f32 {
+        let Some(value) = self.find(section, key) else {
+            return default;
+        };
+        let Some(number) = value.as_f64() else {
+            self.problems.push(format!("{section}.{key} is no number"));
+            return default;
+        };
+        let number = number as f32;
+        if !range.contains(&number) {
+            let (low, high) = (range.start(), range.end());
+            self.problems
+                .push(format!("{section}.{key} is not between {low} and {high}"));
+        }
+        number.clamp(*range.start(), *range.end())
+    }
+}
+
+/// Where the preferences are kept, and whether they have to be saved.
+pub struct PreferencesFile {
+    /// `None`: nothing is read or written.
+    path: Option<PathBuf>,
+    /// The whole file, with what this version does not know.
+    document: Map<String, Value>,
+    /// As they were in the last frame.
+    current: Preferences,
+    changed_at: Option<f64>,
+}
+
+impl PreferencesFile {
+    /// Never fails: what cannot be read gets its default, with one warning.
+    /// The file stays as it is until the player changes something.
+    pub fn open(path: Option<PathBuf>) -> Self {
+        let mut problems = Vec::new();
+        let document = path.as_deref().map(|path| {
+            read_document(path).unwrap_or_else(|problem| {
+                problems.push(problem);
+                Map::new()
+            })
+        });
+        let document = document.unwrap_or_default();
+        let current = Preferences::read(&document, &mut problems);
+        if let (Some(path), false) = (&path, problems.is_empty()) {
+            let problems = problems.join("; ");
+            tracing::warn!("settings in {}: {problems}", path.display());
+        }
+        Self {
+            path,
+            document,
+            current,
+            changed_at: None,
+        }
+    }
+
+    pub fn preferences(&self) -> Preferences {
+        self.current
+    }
+
+    /// Call every frame with what is chosen now.
+    pub fn update(&mut self, chosen: Preferences, now: f64) {
+        if chosen != self.current {
+            self.current = chosen;
+            self.changed_at = Some(now);
+        } else if self.changed_at.is_some_and(|at| now - at >= PAUSE) {
+            self.save();
+        }
+    }
+
+    /// Saves a change that is still waiting. Call before the program ends.
+    pub fn save(&mut self) {
+        // Also after a failure: the next change tries again, not every frame.
+        if self.changed_at.take().is_none() {
+            return;
+        }
+        let Some(path) = &self.path else {
+            return;
+        };
+        self.current.write(&mut self.document);
+        if let Err(error) = write_document(path, &self.document) {
+            tracing::warn!("cannot save the settings in {}: {error}", path.display());
+        }
+    }
+}
+
+/// A missing file is an empty one.
+fn read_document(path: &Path) -> Result<Map<String, Value>, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Map::new()),
+        Err(error) => return Err(format!("cannot be read: {error}")),
+    };
+    // Some Windows editors put a mark in front of the text.
+    match serde_json::from_str(text.trim_start_matches('\u{feff}')) {
+        Ok(Value::Object(document)) => Ok(document),
+        Ok(_) => Err("the file is not a JSON object".into()),
+        Err(error) => Err(format!("not valid JSON: {error}")),
+    }
+}
+
+/// Through a second file, so that there is always a complete one.
+fn write_document(path: &Path, document: &Map<String, Value>) -> std::io::Result<()> {
+    let mut text = serde_json::to_string_pretty(document)?;
+    text.push('\n');
+    let mut name = path.file_name().unwrap_or_default().to_owned();
+    // Two clients may save at the same time.
+    name.push(format!(".{}.tmp", std::process::id()));
+    let temporary = path.with_file_name(name);
+    let written = std::fs::File::create(&temporary)
+        .and_then(|mut file| {
+            file.write_all(text.as_bytes())?;
+            file.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&temporary, path));
+    if written.is_err() {
+        // It may not even exist; the first error is the one that matters.
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A folder of its own for each test, removed at the end.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let name = format!("mmo-preferences-{name}-{}", std::process::id());
+            let folder = std::env::temp_dir().join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            Self(folder)
+        }
+
+        fn file(&self) -> PathBuf {
+            self.0.join("settings.json")
+        }
+
+        fn write(&self, text: &str) {
+            std::fs::write(self.file(), text).unwrap();
+        }
+
+        fn text(&self) -> String {
+            std::fs::read_to_string(self.file()).unwrap()
+        }
+
+        fn open(&self) -> PreferencesFile {
+            PreferencesFile::open(Some(self.file()))
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn changed() -> Preferences {
+        Preferences {
+            muted: true,
+            music: 0.35,
+            effects: 0.0,
+            show_fps: false,
+            camera: CameraOptions {
+                height: 2.3,
+                fov: 85.0,
+            },
+        }
+    }
+
+    #[test]
+    fn everything_comes_back() {
+        let folder = Folder::new("back");
+        let mut file = folder.open();
+        assert_eq!(file.preferences(), Preferences::default(), "no file yet");
+        file.update(changed(), 0.0);
+        file.save();
+        assert_eq!(folder.open().preferences(), changed());
+        let text = folder.text();
+        assert!(text.contains("\"look_at_height\": 2.3"), "{text}");
+        let files = std::fs::read_dir(&folder.0).unwrap().count();
+        assert_eq!(files, 1, "no temporary file is left");
+    }
+
+    #[test]
+    fn it_is_saved_once_after_a_pause() {
+        let folder = Folder::new("pause");
+        let mut file = folder.open();
+        file.update(Preferences::default(), 0.0);
+        file.update(Preferences::default(), 9.0);
+        file.save();
+        assert!(!folder.file().exists(), "nothing has changed");
+        let mut chosen = Preferences::default();
+        for i in 0..20 {
+            chosen.music = i as f32 / 100.0;
+            file.update(chosen, 10.0 + f64::from(i) * 0.1);
+        }
+        assert!(!folder.file().exists(), "still being dragged");
+        file.update(chosen, 12.0);
+        file.update(chosen, 12.5);
+        assert_eq!(folder.open().preferences(), chosen);
+        std::fs::remove_file(folder.file()).unwrap();
+        file.update(chosen, 20.0);
+        assert!(!folder.file().exists(), "saved already");
+    }
+
+    #[test]
+    fn bad_values_are_replaced_one_by_one() {
+        let text = r#"{
+            "sound": {"muted": "yes", "music": 7, "effects": 0.254},
+            "display": 3,
+            "camera": {"look_at_height": -1, "field_of_view": 85, "roll": 1}
+        }"#;
+        let document = serde_json::from_str(text).unwrap();
+        let mut problems = Vec::new();
+        let read = Preferences::read(&document, &mut problems);
+        let expected = Preferences {
+            music: 1.0,
+            effects: 0.25,
+            camera: CameraOptions {
+                height: 0.0,
+                fov: 85.0,
+            },
+            ..Preferences::default()
+        };
+        assert_eq!(read, expected);
+        assert_eq!(problems.len(), 4, "{problems:?}");
+    }
+
+    #[test]
+    fn a_broken_file_stays_until_something_changes() {
+        let folder = Folder::new("broken");
+        for broken in ["", "{\"sound\": ", "[1]"] {
+            folder.write(broken);
+            let mut file = folder.open();
+            assert_eq!(file.preferences(), Preferences::default());
+            file.update(Preferences::default(), 9.0);
+            file.save();
+            assert_eq!(folder.text(), broken);
+            file.update(changed(), 10.0);
+            file.save();
+            assert_eq!(folder.open().preferences(), changed());
+        }
+    }
+
+    #[test]
+    fn what_a_newer_client_has_written_is_kept() {
+        let folder = Folder::new("newer");
+        folder.write(r#"{"keys": {"jump": "Space"}, "sound": {"voice": 0.5}}"#);
+        let mut file = folder.open();
+        file.update(changed(), 0.0);
+        file.save();
+        let text = folder.text();
+        assert!(text.contains("\"jump\": \"Space\"") && text.contains("\"voice\": 0.5"));
+        assert_eq!(folder.open().preferences(), changed());
+    }
+
+    #[test]
+    fn a_place_that_cannot_be_used_stops_nothing() {
+        let folder = Folder::new("place");
+        // The folder itself, a folder that does not exist, and no file at all.
+        let missing = folder.0.join("missing").join("settings.json");
+        for path in [Some(folder.0.clone()), Some(missing), None] {
+            let mut file = PreferencesFile::open(path);
+            assert_eq!(file.preferences(), Preferences::default());
+            file.update(changed(), 0.0);
+            file.save();
+            assert_eq!(file.preferences(), changed());
+        }
+    }
+}

@@ -26,7 +26,8 @@ impl Page {
 }
 
 /// A group of options, listed at the left of the page. To add one, add it here,
-/// to [`Section::ALL`] and to its two matches.
+/// to [`Section::ALL`] and to its two matches, and store its options in
+/// `crate::preferences`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Sound,
@@ -34,7 +35,7 @@ pub enum Section {
     Camera,
 }
 
-/// What the player can change here. Nothing of it is saved.
+/// What the player can change here. `crate::preferences` saves it.
 pub struct Settings<'a> {
     pub sounds: &'a mut Sounds,
     pub display: &'a mut Display,
@@ -43,12 +44,6 @@ pub struct Settings<'a> {
 
 pub struct Display {
     pub show_fps: bool,
-}
-
-impl Default for Display {
-    fn default() -> Self {
-        Self { show_fps: true }
-    }
 }
 
 impl Section {

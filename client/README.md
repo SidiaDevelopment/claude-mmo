@@ -15,6 +15,7 @@ cargo run -p client --bin mmo-client
 | `--ca FILE` | `certs/ca.pem`, looked for in the working directory, next to the program and up to three folders above it |
 | `--gateway HOST:PORT` | the address the login server names; set it to go through `bots netsim` |
 | `--data DIR`, `--assets DIR` | `data`, `assets`, found like the CA file |
+| `--settings FILE` | `settings.json` next to the data directory, see below; with `--script` none |
 | `--account FILE` | log in at once with a saved login, see below |
 | `--size WxH` | `1280x720` |
 | `--position X,Y`, `--title TEXT` | chosen by Windows, `MMO` |
@@ -46,6 +47,27 @@ If the login fails, the fields stay filled in, to correct them. After a logout
 it does not log in again by itself. A mistake in the file is explained on the
 login screen. A relative path starts at the working directory. With `--script`
 the file is used only if the script has no `login` or `try_login`.
+
+### Stored options
+
+What is chosen on the options page is kept in `settings.json`, in the folder
+that holds the data directory in use (`--data`, else `MMO_DATA_DIR`, else the
+`data` folder found): in the repository its root. `--settings FILE` names
+another file.
+
+```json
+{
+  "camera": { "field_of_view": 60.0, "look_at_height": 1.5 },
+  "display": { "show_fps": true },
+  "sound": { "effects": 0.7, "music": 0.7, "muted": false }
+}
+```
+
+It is written half a second after the last change, and when the client closes.
+A missing file means the defaults. Values that cannot be used get their
+default, or the nearest allowed value, with one warning in the log; the file
+itself stays as it is until an option is changed. Unknown keys are kept. With
+`--script` nothing is read or written unless `--settings` is given.
 
 ## Controls
 
@@ -83,7 +105,9 @@ Everything but moving also has a button. Walk into a portal to change the map.
   (averaged over half a second) is shown at the top right. Under Camera: how
   high above the feet the point is that the camera looks at and turns around
   (0 to 4 m, 1.5 at first), and the vertical field of view (40 to 100 degrees,
-  60 at first); the world behind the page shows the change. Nothing is saved. A new group of options is a new `Section` in `ui/menu.rs`.
+  60 at first); the world behind the page shows the change. All of it is
+  stored (see above). A new group of options is a new `Section` in
+  `ui/menu.rs`, and is stored by `preferences.rs`.
 - **Leaving**: Logout (to the login screen), Character select and Quit (closes
   the client) all start the server's countdown, `[logout] seconds` in
   `data/game.toml`. Cancel or Esc stops it. Until then everything else is
@@ -121,6 +145,7 @@ window and saves 41 pictures to `client/screenshots/showcase/`.
 | `net.rs` | login and connection steps, polled; the real network or the showcase |
 | `account.rs` | the saved login of `--account` |
 | `fps.rs` | the frame rate |
+| `preferences.rs` | `settings.json`: the stored options |
 | `controls.rs` | keyboard and mouse, real or injected by a script |
 | `text.rs` | all error texts |
 | `sound.rs` | which file belongs to which event, volumes of music and effects, ambience per map |

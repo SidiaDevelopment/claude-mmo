@@ -7,6 +7,7 @@ mod controls;
 mod fps;
 mod game;
 mod net;
+mod preferences;
 mod script;
 mod showcase;
 mod social;
@@ -29,6 +30,7 @@ use netclient::TrustedCa;
 use account::SavedAccount;
 use client::Client;
 use net::{Network, Servers};
+use preferences::PreferencesFile;
 use script::{Runner, Script};
 
 #[derive(Parser)]
@@ -56,6 +58,10 @@ struct Options {
     /// logs in itself, the file is not used.
     #[arg(long, value_name = "FILE")]
     account: Option<PathBuf>,
+    /// File for what is chosen on the options page [default: `settings.json`
+    /// next to the data directory; with --script none]
+    #[arg(long, value_name = "FILE")]
+    settings: Option<PathBuf>,
     /// Window size in pixels.
     #[arg(long, value_name = "WIDTHxHEIGHT", default_value = "1280x720", value_parser = parse_size)]
     size: (u32, u32),
@@ -84,6 +90,17 @@ impl Options {
     /// A script works in the background unless somebody wants to watch.
     fn window_visible(&self) -> bool {
         self.script.is_none() || self.show
+    }
+
+    /// Where the options page is stored. A script must work the same for
+    /// everybody and leave the player's file alone, unless it is given one.
+    fn settings_file(&self, data: &Path) -> Option<PathBuf> {
+        if self.settings.is_some() || self.script.is_some() {
+            return self.settings.clone();
+        }
+        // Absolute, because `data` alone has no parent to speak of.
+        let data = std::path::absolute(data).unwrap_or_else(|_| data.to_owned());
+        Some(data.with_file_name("settings.json"))
     }
 }
 
@@ -180,10 +197,11 @@ fn run(options: Options) -> anyhow::Result<()> {
     let script = load_script(&options)?;
     let visible = options.window_visible();
     let script_logs_in = script.as_ref().is_some_and(Script::logs_in);
-    let account = options.account.filter(|_| !script_logs_in);
-    let account = account.map(|path| SavedAccount::load(&path));
-    let data = options.data.or_else(GameData::locate_dir);
+    let account = options.account.as_ref().filter(|_| !script_logs_in);
+    let account = account.map(|path| SavedAccount::load(path));
+    let data = options.data.clone().or_else(GameData::locate_dir);
     let data = data.context("cannot find the data directory; use --data")?;
+    let preferences = PreferencesFile::open(options.settings_file(&data));
     let data = Arc::new(GameData::load(data)?);
     let assets = options.assets.or_else(|| locate("assets"));
     let assets = assets.context("cannot find the assets directory; use --assets")?;
@@ -214,10 +232,9 @@ fn run(options: Options) -> anyhow::Result<()> {
         fixed_hz: f64::from(protocol::TICK_HZ),
         ..Default::default()
     };
-    let game = engine::run(config, |ctx| {
-        let mut client = Client::new(ctx, data, assets, network)?;
-        // Nobody listens to a script.
-        client.sounds.muted = script.is_some();
+    let mut game = engine::run(config, |ctx| {
+        let mut client = Client::new(ctx, data, assets, network, preferences)?;
+        client.sounds.silent = script.is_some();
         if let Some(account) = account {
             client.use_account(account);
         }
@@ -226,6 +243,7 @@ fn run(options: Options) -> anyhow::Result<()> {
             runner: script.map(Runner::new),
         })
     })?;
+    game.client.save_preferences();
     match game.runner.as_ref().map(Runner::result) {
         None | Some(Some(Ok(()))) => Ok(()),
         Some(Some(Err(error))) => anyhow::bail!("{error}"),
@@ -259,5 +277,24 @@ mod tests {
         assert!(!visible(&["--script", "a.mmo"]));
         assert!(!visible(&["--showcase", "--script", "a.mmo"]));
         assert!(visible(&["--script", "a.mmo", "--show"]));
+    }
+
+    #[test]
+    fn scripts_leave_the_settings_of_the_player_alone() {
+        let folder = std::env::current_dir().unwrap();
+        let file = |arguments: &[&str], data: &str| {
+            let all = ["mmo-client"].iter().chain(arguments);
+            Options::try_parse_from(all)
+                .unwrap()
+                .settings_file(Path::new(data))
+        };
+        let beside = Some(folder.join("settings.json"));
+        assert_eq!(file(&[], "data"), beside);
+        assert_eq!(file(&["--showcase"], "./data/"), beside);
+        assert_eq!(file(&["--script", "a.mmo"], "data"), None);
+        let given = Some(PathBuf::from("b.json"));
+        let arguments = ["--script", "a.mmo", "--settings", "b.json"];
+        assert_eq!(file(&arguments, "data"), given);
+        assert_eq!(file(&["--settings", "b.json"], "data"), given);
     }
 }
