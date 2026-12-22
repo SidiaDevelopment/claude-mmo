@@ -21,7 +21,6 @@ struct Settings {
 @group(0) @binding(2) var source: texture_2d<f32>;
 @group(0) @binding(3) var smooth_sampler: sampler;
 
-const SAMPLES: i32 = 4;
 // A single glaring point must not fill the screen.
 const BRIGHTEST_GLOW: f32 = 128.0;
 
@@ -62,11 +61,9 @@ fn fs_bright(in: Pixel) -> @location(0) vec4<f32> {
     var weights = 0.0;
     for (var i = 0; i < 4; i++) {
         let pixel = min(corner + vec2<i32>(i & 1, i >> 1u), last);
-        var light = vec3<f32>(0.0);
-        for (var s = 0; s < SAMPLES; s++) {
-            light += bright_part(textureLoad(scene, pixel, s).rgb);
-        }
-        light /= f32(SAMPLES);
+        // One sample of each pixel, another one in each of the four: all of it gets
+        // blurred, and reading 16 takes longer than the rest of the bloom.
+        let light = bright_part(textureLoad(scene, pixel, i).rgb);
         let weight = 1.0 / (1.0 + largest(light) * settings.exposure);
         sum += light * weight;
         weights += weight;

@@ -14,8 +14,9 @@ use crate::time::FixedTimestep;
 use crate::{Context, EngineError, GraphicsInterface, ScreenshotError};
 
 /// Frame interval while the window cannot be drawn to (hidden, minimized, covered) and
-/// vsync therefore does not limit the loop.
-const HIDDEN_FRAME: Duration = Duration::from_millis(16);
+/// vsync therefore does not limit the loop. Default for
+/// [`Context::set_hidden_frame_interval`].
+pub(crate) const HIDDEN_FRAME: Duration = Duration::from_millis(16);
 /// How long to wait for unfinished screenshots at exit.
 const EXIT_SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -286,8 +287,13 @@ where
     /// Windows sends no redraws to a minimized window.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         match &self.running {
-            Some(running) if Instant::now() >= running.next_frame => self.run_frame(event_loop),
-            _ => {}
+            Some(running) if Instant::now() < running.next_frame => {}
+            Some(running) if running.ctx.renderer.is_behind() => {
+                let soon = Instant::now() + Duration::from_millis(1);
+                event_loop.set_control_flow(ControlFlow::WaitUntil(soon));
+            }
+            Some(_) => self.run_frame(event_loop),
+            None => {}
         }
     }
 }
@@ -375,7 +381,7 @@ impl<A: App> Running<A> {
         let interval = if presented {
             limit
         } else {
-            limit.max(HIDDEN_FRAME)
+            limit.max(self.ctx.hidden_interval)
         };
         self.next_frame = next_frame(self.next_frame, now, interval);
         // While the user drags or resizes the window, Windows runs its own

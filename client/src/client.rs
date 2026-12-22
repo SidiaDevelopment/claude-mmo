@@ -84,6 +84,8 @@ pub struct Client {
     fps: FpsCounter,
     pub display: Display,
     pub graphics: Graphics,
+    /// Every pass is timed, as with the performance window, but without showing it.
+    pub measuring: bool,
     /// See [`GrassOptions`].
     pub wind_time: Option<f64>,
     graphics_in_use: GraphicsInUse,
@@ -138,6 +140,7 @@ impl Client {
             fps: FpsCounter::default(),
             display: chosen.display,
             graphics: chosen.graphics,
+            measuring: false,
             wind_time: None,
             graphics_in_use: GraphicsInUse::new(chosen.graphics.interface, ctx.display_info()),
             performance: Performance::default(),
@@ -335,7 +338,7 @@ impl Client {
     fn show_performance(&mut self, ctx: &mut Context, now: f64) {
         let renewed = self.performance.renew(now, || self.network.traffic());
         let open = self.display.performance;
-        ctx.set_detailed_stats(open);
+        ctx.set_detailed_stats(open || self.measuring);
         if !open {
             self.performance_window.clear();
             return;

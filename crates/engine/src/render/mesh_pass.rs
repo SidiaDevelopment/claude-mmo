@@ -452,9 +452,15 @@ impl MeshPass {
                     (i == 0 || !cascade.too_small(radius))
                         && cascade.wants(&camera_frustum, &light, center, radius)
                 };
-                cascade
-                    .draw
-                    .then(|| scene.draws.chosen(wants, &mut self.staging))
+                cascade.draw.then(|| {
+                    let mut calls = scene.draws.chosen(wants, &mut self.staging);
+                    // Hundreds of thousands of triangles for the shadows of single
+                    // stones, which are only seen from close by.
+                    if i > 0 {
+                        calls.retain(|call| !call.mesh.is_displaced());
+                    }
+                    calls
+                })
             })
             .collect();
 
@@ -694,7 +700,7 @@ impl MeshPass {
                 _ => &self.cascade_globals[i - 1].1,
             };
             pass.set_bind_group(0, globals, &[]);
-            self.draw(&mut pass, &self.shadows, calls, true);
+            self.draw(&mut pass, &self.shadows, calls, true, |_| true);
             if i < 2 {
                 self.grass.draw_shadows(&mut pass, &grass.shadows);
             }
@@ -730,7 +736,7 @@ impl MeshPass {
                 ..Default::default()
             });
             pass.set_bind_group(0, &self.globals_bind_group, &[]);
-            self.draw(&mut pass, &self.depth, &calls, true);
+            self.draw(&mut pass, &self.depth, &calls, true, |_| true);
             if scene.grass.view.occlusion {
                 self.grass.draw_depth(&mut pass, &grass.seen);
             }
@@ -773,9 +779,14 @@ impl MeshPass {
         pass.set_bind_group(0, &self.globals_bind_group, &[]);
         pass.set_bind_group(2, &self.arriving_bind_group, &[]);
         pass.set_bind_group(3, self.calculated_sky.bind_group(), &[]);
-        self.draw(&mut pass, &self.lit, &calls, false);
-        // After what may hide it, before the sky that it hides.
+        // What hides something before what it hides, which is then not shaded. The
+        // ground costs the most for each pixel and hides next to nothing. Where it
+        // is displaced it lies on top of the flat one.
+        self.draw(&mut pass, &self.lit, &calls, false, |s| !s.is_ground());
         self.grass.draw(&mut pass, &grass.seen);
+        for ground in [Surface::Displaced, Surface::Layered] {
+            self.draw(&mut pass, &self.lit, &calls, false, |s| s == ground);
+        }
         if !self.calculated_sky.draw(&mut pass) {
             pass.set_pipeline(&self.sky);
             pass.draw(0..3, 0..1);
@@ -853,15 +864,17 @@ impl MeshPass {
         }
     }
 
+    /// Only the surfaces that are wanted.
     fn draw(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         pipelines: &Pipelines,
         calls: &[Call<'_>],
         shape_only: bool,
+        wanted: impl Fn(Surface) -> bool,
     ) {
         pass.set_vertex_buffer(1, self.instances.slice(..));
-        for (motion, surface, pipeline) in &pipelines.0 {
+        for (motion, surface, pipeline) in pipelines.0.iter().filter(|p| wanted(p.1)) {
             let (skinned, sways) = (*motion == Motion::Skinned, *motion == Motion::Swaying);
             let mut chosen = false;
             for call in calls.iter().filter(|c| c.mesh.is_skinned() == skinned) {
