@@ -51,11 +51,15 @@ impl Shared {
         let request = EvictCharacterRequest {
             character_id: character.to_string(),
         };
+        let awake_since = self.registry.awake_since();
         match self
             .call_core(self.evict_timeout, core.client.evict_character(request))
             .await
         {
             Ok(_) => Ok(Eviction::Done),
+            Err(_) if self.registry.awake_since() != awake_since => Err(Status::unavailable(
+                "world stalled while the core was asked to evict",
+            )),
             Err(e)
                 // Only errors of the connection have a source. Without one the
                 // core itself has answered, whatever the code: a core whose

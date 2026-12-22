@@ -354,6 +354,47 @@ async fn core_restart_clears_ownership(pool: PgPool) {
     );
 }
 
+/// World's container was paused, or its machine froze. The cores ran on and
+/// tried to send heartbeats all the time: their players must not notice.
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_stall_of_world_costs_no_core_its_characters(pool: PgPool) {
+    let env = Env::new(pool).await;
+    let core = env.core("core-1", &["town"]).await;
+    let (account, session, character) = env.player("Alice").await;
+    env.enter(account, session, character).await.unwrap();
+    env.world.stall(HEARTBEAT_TIMEOUT * 3 / 2).await;
+    // The core has been heard again as soon as somebody else can enter there.
+    let (bob, _, bobs) = env.player("Bob").await;
+    env.enter_eventually(bob, bobs).await;
+    assert_eq!(env.owner(character).await, owned_by("core-1", 1));
+    assert!(core.holds(character, 1));
+    // And a new login still takes the character from it properly.
+    env.enter_eventually(account, character).await;
+    let evicted = Event::Evict {
+        character,
+        was_loaded: true,
+    };
+    assert!(core.events().contains(&evicted), "{:?}", core.events());
+    assert_eq!(core.violations(), Vec::<String>::new());
+}
+
+/// The time limit for an eviction passes while world does not run: that says
+/// nothing about the core, so the character must stay with it.
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_stall_of_world_during_an_eviction(pool: PgPool) {
+    let env = Env::new(pool).await;
+    let core = env.core("core-1", &["town"]).await;
+    let (account, session, character) = env.player("Alice").await;
+    env.enter(account, session, character).await.unwrap();
+    core.set_evict(Behaviour::Hang);
+    let (entering, ()) = tokio::join!(env.enter(account, session, character), async {
+        wait_until("the core is asked", async || core.evict_calls() > 0).await;
+        env.world.stall(Duration::from_secs(13)).await;
+    });
+    assert_eq!(entering.unwrap_err().code(), Code::Unavailable);
+    assert_eq!(env.owner(character).await, owned_by("core-1", 1));
+}
+
 #[sqlx::test(migrations = "../../migrations")]
 async fn silent_core_is_down_until_it_registers_again(pool: PgPool) {
     let env = Env::new(pool).await;

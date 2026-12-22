@@ -3,6 +3,7 @@
 
 use std::future::Future;
 use std::net::SocketAddr;
+use std::sync::{Arc, Barrier};
 use std::time::Duration;
 
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
@@ -28,6 +29,8 @@ pub async fn environment_permit() -> SemaphorePermit<'static> {
     ENVIRONMENTS.acquire().await.expect("never closed")
 }
 
+const WORKERS: usize = 2;
+
 pub struct Isolated {
     runtime: Option<Runtime>,
 }
@@ -35,7 +38,7 @@ pub struct Isolated {
 impl Isolated {
     pub fn new() -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
+            .worker_threads(WORKERS)
             .enable_all()
             .build()
             .unwrap();
@@ -58,6 +61,21 @@ impl Isolated {
 
     pub fn spawn(&self, work: impl Future<Output = ()> + Send + 'static) {
         self.runtime.as_ref().expect("still running").spawn(work);
+    }
+
+    #[allow(dead_code)] // The gateway's tests share this file.
+    /// Nothing on this runtime runs for a while, like in a paused container.
+    pub async fn stall(&self, time: Duration) {
+        let everyone = Arc::new(Barrier::new(WORKERS));
+        let block = || {
+            let everyone = everyone.clone();
+            self.run(async move {
+                everyone.wait();
+                std::thread::sleep(time);
+            })
+        };
+        // One for each of the WORKERS threads.
+        tokio::join!(block(), block());
     }
 
     pub fn kill(&mut self) {
@@ -137,6 +155,11 @@ impl WorldProcess {
 
     pub fn kill(&mut self) {
         self.host.kill();
+    }
+
+    #[allow(dead_code)] // The gateway's tests share this file.
+    pub async fn stall(&self, time: Duration) {
+        self.host.stall(time).await;
     }
 
     /// From the next restart on.

@@ -150,6 +150,16 @@ a known `core_id` register with a new `boot_id`, or declares a core dead
 after 6 seconds without heartbeat and it later re-registers, it clears every
 ownership still pointing at that core (epoch + 1 each).
 
+Only time in which world itself was running counts as silence. If world did
+not run for more than 2 seconds (paused container, frozen host), it treats
+its cores as after its own restart: each has 6 seconds to be heard again.
+Until then `EnterWorld` for its characters answers `UNAVAILABLE` and
+transfers to its maps are refused. A core that returns with the same
+`boot_id` keeps its characters, even after the 6 seconds; one with a new
+`boot_id` is cleared. A core already declared dead before the stall stays
+dead. An eviction whose time limit passed during a stall leaves the
+ownership unchanged and answers `UNAVAILABLE`.
+
 **Fencing rule for cores.** Every transaction a core runs that writes a
 character's state or items must first lock and check ownership:
 

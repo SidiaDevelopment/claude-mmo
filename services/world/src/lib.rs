@@ -123,7 +123,9 @@ impl World {
                     },
                 ),
         );
+        let registry = &self.shared.registry;
         tokio::select! {
+            () = registry.keep_pulse() => unreachable!("never ends"),
             () = shutdown => tracing::info!("world is stopping"),
             r = &mut server => anyhow::bail!("gRPC server ended unexpectedly: {r:?}"),
         }
