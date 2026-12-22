@@ -112,6 +112,7 @@ fn material(textures: &Textures) -> Material {
         texture: std::sync::Arc::clone(texture),
         scale: GRASS / PAVED,
         relief,
+        detail: engine::Detail::default(),
     };
     Material {
         layers: vec![

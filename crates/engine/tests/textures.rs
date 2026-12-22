@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use engine::{load_animated_gltf, load_gltf, MeshData};
+use engine::{load_animated_gltf, load_gltf, Detail, MeshData};
 
 struct TempDir(PathBuf);
 
@@ -237,4 +237,73 @@ fn a_broken_picture_leaves_the_plain_colour() {
         assert!(mesh.textured.is_empty(), "{image}");
         assert_eq!(mesh.vertices[0].color, [0.5, 1.0, 1.0, 1.0], "{image}");
     }
+}
+
+const IMAGE: &str = r#""bufferView": 3, "mimeType": "image/png""#;
+
+#[test]
+fn maps_and_factors() {
+    let dir = TempDir::new("maps");
+    let detail = |material: &str| {
+        let mesh = dir.load(IMAGE, material);
+        let detail = mesh.textured.first().map(|p| p.material.detail.clone());
+        detail.unwrap_or_default()
+    };
+    let all = detail(
+        r#""normalTexture": { "index": 0, "scale": 0.5 }, "pbrMetallicRoughness": {
+            "baseColorTexture": { "index": 0 }, "metallicFactor": 0.25, "roughnessFactor": 0.75,
+            "metallicRoughnessTexture": { "index": 0 } }"#,
+    );
+    let normal = all.normal.expect("a normal map");
+    assert_eq!((normal.scale, normal.texture.pixels()), (0.5, &PIXELS[..]));
+    assert_eq!((all.metallic, all.roughness), (0.25, 0.75));
+    assert_eq!(all.metallic_roughness.unwrap().pixels(), PIXELS);
+
+    // No colour texture is needed.
+    let bumps = detail(r#""normalTexture": { "index": 0 }"#);
+    assert!(bumps.normal.is_some());
+    assert_eq!((bumps.metallic, bumps.roughness), (0.0, 1.0), "not given");
+    let factors = |metallic: f32, roughness: f32| {
+        detail(&format!(
+            r#""pbrMetallicRoughness": {{ "metallicFactor": {metallic}, "roughnessFactor": {roughness} }}"#
+        ))
+    };
+    let steel = factors(1.0, 0.3);
+    assert_eq!((steel.metallic, steel.roughness), (1.0, 0.3));
+    assert_eq!(factors(0.0, 0.5).roughness, 0.5);
+}
+
+#[test]
+fn without_maps_nothing_shines() {
+    let dir = TempDir::new("matte");
+    for factors in [
+        "",
+        r#""metallicFactor": 0,"#,
+        r#""metallicFactor": 0, "roughnessFactor": 0.9,"#,
+        r#""metallicFactor": 1, "roughnessFactor": 1,"#,
+    ] {
+        let material = format!(
+            r#""pbrMetallicRoughness": {{ {factors} "baseColorTexture": {{ "index": 0 }} }}"#
+        );
+        let mesh = dir.load(IMAGE, &material);
+        assert_eq!(mesh.textured[0].material.detail, Detail::default());
+    }
+    // Glowing things ignore all light.
+    let lamp = r#""emissiveFactor": [1, 1, 1], "emissiveTexture": { "index": 0 },
+        "normalTexture": { "index": 0 },
+        "pbrMetallicRoughness": { "metallicFactor": 0, "roughnessFactor": 0.2 }"#;
+    let mesh = dir.load(IMAGE, lamp);
+    assert_eq!(mesh.textured[0].material.detail, Detail::default());
+}
+
+#[test]
+fn a_map_with_other_coordinates_is_left_out() {
+    let dir = TempDir::new("other-set");
+    let mesh = dir.load(
+        IMAGE,
+        r#""normalTexture": { "index": 0, "texCoord": 1 }, "pbrMetallicRoughness": {
+            "baseColorTexture": { "index": 0 }, "metallicFactor": 0 }"#,
+    );
+    assert_eq!(mesh.vertices[1].uv, [3.0, 1.0]);
+    assert_eq!(mesh.textured[0].material.detail, Detail::default());
 }

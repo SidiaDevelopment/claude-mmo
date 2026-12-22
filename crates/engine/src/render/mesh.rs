@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -6,7 +7,7 @@ use glam::Vec3;
 use wgpu::util::DeviceExt;
 
 use super::stats::Memory;
-use super::texture::{GpuTexture, Surface, Textures};
+use super::texture::{GpuTexture, Textures};
 use crate::animation::{AnimatedModelData, Animator, Rig, SkinVertex};
 use crate::{Material, MeshData, ModelError};
 
@@ -27,12 +28,15 @@ struct GpuMesh {
     indices: wgpu::Buffer,
     vertex_count: u64,
     index_count: u32,
-    /// One for each texture, those with holes last.
+    /// One for each texture; those that change the shape (holes, displacement)
+    /// last.
     parts: Vec<Part>,
-    /// The same with everything that has no holes as one part: for passes that
+    /// The same with everything else as one part: for passes that
     /// only want the shape.
     shape: Vec<Part>,
     bounds: (Vec3, Vec3),
+    /// How far, in metres, displacement can move something out of the bounds.
+    reach: f32,
     /// Of all buffers.
     bytes: u64,
     memory: Arc<Memory>,
@@ -66,7 +70,7 @@ impl Uploader {
     /// Sorts the triangles by texture. Returns the indices in their new order
     /// and what is where in them.
     fn parts(&self, data: &MeshData, skinned: bool) -> (Vec<u32>, Vec<Part>) {
-        let upload = |m: &Material| self.textures.upload(&self.device, &self.queue, m, !skinned);
+        let upload = |m: &Material| self.textures.upload(&self.device, &self.queue, m, skinned);
         let mut lists: Vec<(Arc<GpuTexture>, Vec<Range<u32>>)> =
             vec![(self.textures.white.clone(), Vec::new())];
         // Uploading is only cheap the first time.
@@ -79,6 +83,8 @@ impl Uploader {
                 Arc::ptr_eq(&m.texture, &part.material.texture)
                     && m.alpha_cutoff == part.material.alpha_cutoff
                     && m.layers == part.material.layers
+                    && m.detail == part.material.detail
+                    && m.displacement == part.material.displacement
             };
             let texture = match seen.iter().find(|(m, _)| same(m)) {
                 Some((_, texture)) => texture.clone(),
@@ -95,7 +101,7 @@ impl Uploader {
             }
         }
         lists[0].1.push(end..data.indices.len() as u32);
-        lists.sort_by_key(|(texture, _)| texture.surface == Surface::Masked);
+        lists.sort_by_key(|(texture, _)| !texture.surface.has_plain_shape());
 
         let mut indices = Vec::with_capacity(data.indices.len());
         let mut parts = Vec::new();
@@ -117,15 +123,15 @@ impl Uploader {
 
     /// See [`GpuMesh::shape`].
     fn shape(&self, parts: &[Part]) -> Vec<Part> {
-        let masked = parts
+        let other = parts
             .iter()
-            .position(|p| p.texture.surface == Surface::Masked);
-        let (solid, masked) = parts.split_at(masked.unwrap_or(parts.len()));
-        let solid = solid.last().map(|last| Part {
+            .position(|p| !p.texture.surface.has_plain_shape());
+        let (plain, other) = parts.split_at(other.unwrap_or(parts.len()));
+        let plain = plain.last().map(|last| Part {
             indices: 0..last.indices.end,
             texture: self.textures.white.clone(),
         });
-        solid.into_iter().chain(masked.iter().cloned()).collect()
+        plain.into_iter().chain(other.iter().cloned()).collect()
     }
 }
 
@@ -151,6 +157,25 @@ impl Mesh {
 
         let (device, memory) = (&uploader.device, &uploader.meshes);
         data.validate()?;
+        let bumpy = |m: &Material| {
+            let details = std::iter::once(&m.detail).chain(m.layers.iter().map(|l| &l.detail));
+            details.into_iter().any(|d| d.normal.is_some())
+        };
+        let bumpy = data.textured.iter().filter(|p| bumpy(&p.material));
+        let without = |i: &u32| data.vertices[*i as usize].tangent == [0.0; 4];
+        let incomplete: Vec<Range<u32>> = bumpy
+            .map(|part| part.indices.clone())
+            .filter(|range| {
+                data.indices[range.start as usize..range.end as usize]
+                    .iter()
+                    .any(without)
+            })
+            .collect();
+        let mut data = Cow::Borrowed(data);
+        if !incomplete.is_empty() {
+            data.to_mut().add_tangents(incomplete.into_iter());
+        }
+        let data = &*data;
         let vertices: &[u8] = bytemuck::cast_slice(&data.vertices);
         let (indices, parts) = uploader.parts(data, skin.is_some());
         let indices: &[u8] = bytemuck::cast_slice(&indices);
@@ -178,6 +203,7 @@ impl Mesh {
             skin,
             indices: buffer("mesh indices", indices, wgpu::BufferUsages::INDEX),
             shape: uploader.shape(&parts),
+            reach: parts.iter().fold(0.0, |r, p| p.texture.reach.max(r)),
             parts,
             index_count: data.indices.len() as u32,
             vertex_count: data.vertices.len() as u64,
@@ -185,6 +211,10 @@ impl Mesh {
             memory: memory.clone(),
             bounds: data.bounds().unwrap_or_default(),
         })))
+    }
+
+    pub(super) fn reach(&self) -> f32 {
+        self.0.reach
     }
 
     pub(super) fn id(&self) -> u64 {

@@ -136,6 +136,7 @@ impl Preferences {
                 tone_mapping: reader.flag("graphics", "tone_mapping", on.tone_mapping),
                 fog: reader.flag("graphics", "fog", on.fog),
                 baked_light: reader.flag("graphics", "baked_light", on.baked_light),
+                surface_detail: on.surface_detail,
             },
             interface: reader.interface(),
         };
@@ -450,6 +451,7 @@ mod tests {
                     tone_mapping: false,
                     fog: false,
                     baked_light: false,
+                    surface_detail: Effects::ALL.surface_detail,
                 },
                 interface: GraphicsInterface::Vulkan,
             },

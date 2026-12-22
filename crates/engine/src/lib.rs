@@ -125,7 +125,9 @@
 //! [`Context::set_atmosphere`] gives a place its light and fog.
 //! Light that was calculated beforehand takes the place of the ambient light
 //! where [`Color::lit_by`] says so: see [`Context::set_lightmap`],
-//! [`AmbientCube`] and `crates/engine/LIGHTMAPS.md`.
+//! [`AmbientCube`] and `crates/engine/LIGHTMAPS.md`. Normal maps, highlights
+//! and ground with real bumps come from the [`Detail`] of a [`Material`]; see
+//! `crates/engine/TEXTURES.md`.
 //!
 //! # Conventions
 //!
@@ -178,8 +180,10 @@ pub use context::Context;
 pub use error::{EngineError, ModelError, ScreenshotError, SoundError};
 pub use gltf_load::{load_animated_gltf, load_gltf};
 pub use input::Input;
-pub use lighting::{AmbientOcclusion, Atmosphere, Effects, Light};
-pub use material::{Layer, Material, TextureData, TexturedPart};
+pub use lighting::{AmbientOcclusion, Atmosphere, Effects, Light, SurfaceDetail};
+pub use material::{
+    Detail, Displacement, HeightMap, Layer, Material, NormalMap, TextureData, TexturedPart,
+};
 pub use mesh_data::{MeshData, Vertex};
 pub use render::{
     AnimatedModel, CpuTimes, DisplayInfo, GpuTimes, GpuTiming, GraphicsInterface, Lightmap, Mesh,

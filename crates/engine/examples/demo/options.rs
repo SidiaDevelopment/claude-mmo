@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use engine::{AmbientOcclusion, Effects};
+use engine::{AmbientOcclusion, Effects, SurfaceDetail};
 
 pub const USAGE: &str = "options:
   --screenshot <path>  save a PNG after --frames frames, then exit
@@ -12,8 +12,9 @@ pub const USAGE: &str = "options:
   --no-vsync           render as fast as possible
   --no-shadows         start with shadows switched off
   --effects <list>     the lighting effects to start with: all (default), none,
-                       or some of sky,ao,ao-low,tone,fog,baked; no-baked
-                       takes baked light away again
+                       or some of sky,ao,ao-low,tone,fog,baked,bumps (normal
+                       maps), displaced (and displacement); no-baked and flat
+                       take them away again
   --gpu-times          print the median time of each pass on the graphics card
                        at the end
   --assets <dir>       where models and sounds are (default: the repository's)
@@ -28,6 +29,14 @@ pub const USAGE: &str = "options:
   --model <file>       instead of the scene: this glTF file on the ground
   --baked              instead of the scene: light maps, ambient cubes and
                        ground with layers, all made up
+  --surface            instead of the scene: normal maps, highlights and
+                       displaced ground
+  --sun <deg>,<deg>    with --surface: how high the sun is and from where it
+                       shines, as --angle (default 40,80)
+  --relief <m>,<level> with --surface: height of the ground and which part of
+                       it stays in place (default 0.04,0.6)
+  --spacing <m>        with --surface: between its vertices (default 0.05)
+  --fade <m>,<m>       with --surface: where it gets flat (default 7,10)
   --stress             instead of the scene: 5000 static and 300 animated
                        instances; prints frame times and exits
   --scale <n>          with --stress: that many times the instances";
@@ -53,6 +62,11 @@ pub struct Options {
     pub sheet: Option<String>,
     pub model: Option<PathBuf>,
     pub baked: bool,
+    pub surface: bool,
+    pub sun: (f32, f32),
+    pub relief: (f32, f32),
+    pub spacing: f32,
+    pub fade: (f32, f32),
     pub stress: bool,
     pub scale: u32,
 }
@@ -79,6 +93,11 @@ impl Options {
             sheet: None,
             model: None,
             baked: false,
+            surface: false,
+            sun: (40.0, 80.0),
+            relief: (0.04, 0.6),
+            spacing: 0.05,
+            fade: (7.0, 10.0),
             stress: false,
             scale: 1,
         };
@@ -106,6 +125,11 @@ impl Options {
                 "--model" => options.model = Some(value()?.into()),
                 "--scale" => options.scale = number::<u32>(&arg, &value()?)?.max(1),
                 "--baked" => options.baked = true,
+                "--surface" => options.surface = true,
+                "--sun" => options.sun = pair(&arg, &value()?, ',')?,
+                "--relief" => options.relief = pair(&arg, &value()?, ',')?,
+                "--spacing" => options.spacing = number::<f32>(&arg, &value()?)?.clamp(0.01, 4.0),
+                "--fade" => options.fade = pair(&arg, &value()?, ',')?,
                 "--stress" => options.stress = true,
                 _ => return Err(format!("unknown option {arg}")),
             }
@@ -132,6 +156,9 @@ fn effects(list: &str) -> Result<Effects, String> {
             "fog" => effects.fog = true,
             "baked" => effects.baked_light = true,
             "no-baked" => effects.baked_light = false,
+            "bumps" => effects.surface_detail = SurfaceDetail::NormalMaps,
+            "displaced" => effects.surface_detail = SurfaceDetail::Displacement,
+            "flat" => effects.surface_detail = SurfaceDetail::Off,
             _ => return Err(format!("unknown effect {name}")),
         }
     }

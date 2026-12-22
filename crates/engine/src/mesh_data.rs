@@ -1,3 +1,6 @@
+use std::collections::HashMap;
+use std::ops::Range;
+
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Mat4, Vec3};
 
@@ -20,6 +23,11 @@ pub struct Vertex {
     /// Position in the object's part of the light map, (0, 0) at the top left;
     /// see [`LightmapRect`](crate::LightmapRect).
     pub lightmap_uv: [f32; 2],
+    /// For normal maps: direction in which `uv[0]` grows along the surface, and
+    /// 1 or -1 so that `cross(normal, tangent) * tangent[3]` points up in the
+    /// texture, as in glTF. All zero: calculated when the mesh is uploaded, if a
+    /// normal map needs it.
+    pub tangent: [f32; 4],
     /// How much the [`Material::layers`] cover here, the first one and the
     /// second one on top of it: 0 not at all, 1 completely. May go beyond both,
     /// for a border that is narrower than a triangle.
@@ -265,6 +273,12 @@ impl MeshData {
             v.normal = (normals * Vec3::from(v.normal))
                 .normalize_or(Vec3::Y)
                 .to_array();
+            let [x, y, z, side] = v.tangent;
+            let along = transform.transform_vector3(Vec3::new(x, y, z));
+            v.tangent = along
+                .normalize_or_zero()
+                .extend(side * transform.determinant().signum())
+                .to_array();
         }
         if transform.determinant() < 0.0 {
             for triangle in self.indices.as_chunks_mut::<3>().0 {
@@ -285,6 +299,50 @@ impl MeshData {
                 material: part.material.clone(),
             }));
         self.indices.extend(other.indices.iter().map(|i| base + i));
+    }
+
+    /// Calculates [`Vertex::tangent`] from the texture coordinates for all
+    /// triangles in these parts of the indices whose vertices have none.
+    pub(crate) fn add_tangents(&mut self, parts: impl Iterator<Item = Range<u32>>) {
+        let mut sums: HashMap<u32, (Vec3, Vec3)> = HashMap::new();
+        for part in parts {
+            let indices = &self.indices[part.start as usize..part.end as usize];
+            for triangle in indices.as_chunks::<3>().0 {
+                let [a, b, c] = triangle.map(|i| self.vertices[i as usize]);
+                let edge = |v: Vertex| Vec3::from(v.position) - Vec3::from(a.position);
+                let across = |v: Vertex| (v.uv[0] - a.uv[0], v.uv[1] - a.uv[1]);
+                let ((e1, e2), ((u1, v1), (u2, v2))) = ((edge(b), edge(c)), (across(b), across(c)));
+                let area = u1 * v2 - u2 * v1;
+                // Without the division larger triangles count more, but the
+                // directions still need its sign.
+                let sign = if area == 0.0 { 0.0 } else { area.signum() };
+                let right = (e1 * v2 - e2 * v1) * sign;
+                // V runs down in the texture.
+                let up = (e1 * u2 - e2 * u1) * sign;
+                for i in triangle {
+                    if self.vertices[*i as usize].tangent == [0.0; 4] {
+                        let sum = sums.entry(*i).or_default();
+                        *sum = (sum.0 + right, sum.1 + up);
+                    }
+                }
+            }
+        }
+        for (i, (right, up)) in sums {
+            let vertex = &mut self.vertices[i as usize];
+            let normal = Vec3::from(vertex.normal);
+            let tangent = (right - normal * normal.dot(right)).normalize_or_zero();
+            let tangent = if tangent == Vec3::ZERO {
+                normal.any_orthogonal_vector().normalize_or(Vec3::X)
+            } else {
+                tangent
+            };
+            let side = if normal.cross(tangent).dot(up) < 0.0 {
+                -1.0
+            } else {
+                1.0
+            };
+            vertex.tangent = tangent.extend(side).to_array();
+        }
     }
 
     /// Smallest and largest corner, or `None` for an empty mesh.
@@ -355,6 +413,48 @@ mod tests {
             ("sphere", MeshData::sphere(1.0, 16)),
             ("capsule", MeshData::capsule(0.4, 1.8, 12)),
         ]
+    }
+
+    #[test]
+    fn tangents_follow_the_texture() {
+        // Two triangles in the xy plane whose texture is upright; V runs down.
+        let mut mesh = MeshData::default();
+        mesh.push_quad([Vec3::ZERO, Vec3::X, Vec3::X + Vec3::Y, Vec3::Y]);
+        for vertex in &mut mesh.vertices {
+            vertex.uv = [vertex.position[0], -vertex.position[1]];
+        }
+        let up_of = |v: &Vertex| {
+            let [x, y, z, side] = v.tangent;
+            Vec3::from(v.normal).cross(Vec3::new(x, y, z)) * side
+        };
+        let calculate = |mesh: &MeshData| {
+            let mut mesh = mesh.clone();
+            let all = 0..mesh.indices.len() as u32;
+            mesh.add_tangents(std::iter::once(all));
+            mesh
+        };
+        let upright = calculate(&mesh);
+        for v in &upright.vertices {
+            assert_eq!((v.tangent, up_of(v)), ([1.0, 0.0, 0.0, 1.0], Vec3::Y));
+        }
+        // A mirrored texture.
+        let mut other = mesh.clone();
+        other.vertices.iter_mut().for_each(|v| v.uv[0] *= -1.0);
+        for v in &calculate(&other).vertices {
+            assert_eq!((v.tangent, up_of(v)), ([-1.0, 0.0, 0.0, -1.0], Vec3::Y));
+        }
+        // A mirrored mesh: the texture is mirrored with it.
+        let mirror = Mat4::from_scale(Vec3::new(-1.0, 2.0, 1.0));
+        for v in &upright.clone().transformed(mirror).vertices {
+            assert_eq!((v.tangent, up_of(v)), ([-1.0, 0.0, 0.0, -1.0], Vec3::Y));
+        }
+        // Those that are there are kept.
+        assert_eq!(calculate(&upright), upright);
+        // Without texture coordinates there is no right answer, but there is one.
+        mesh.vertices.iter_mut().for_each(|v| v.uv = [0.0; 2]);
+        for v in &calculate(&mesh).vertices {
+            assert!(up_of(v).is_normalized());
+        }
     }
 
     fn corners(mesh: &MeshData, triangle: &[u32]) -> [Vec3; 3] {

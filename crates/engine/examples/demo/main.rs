@@ -11,6 +11,7 @@ mod options;
 mod sheet;
 mod showcase;
 mod stress;
+mod surface;
 mod viewer;
 
 use std::error::Error;
@@ -46,6 +47,8 @@ impl Demo {
             Box::new(stress::Stress::new(ctx, &options)?)
         } else if options.baked {
             Box::new(baked::Baked::new(ctx, &options)?)
+        } else if options.surface {
+            Box::new(surface::Surface::new(ctx, &options)?)
         } else if let Some(model) = &options.model {
             Box::new(viewer::Viewer::new(ctx, model, &options)?)
         } else if let Some(model) = &options.sheet {

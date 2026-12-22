@@ -2,12 +2,13 @@
 
 use std::fmt;
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use crate::ModelError;
 
-/// A picture in main memory: 8 bit RGBA, colours in sRGB, rows from the top.
-#[derive(Clone, PartialEq)]
+/// A picture in main memory: 8 bit RGBA, rows from the top. Colours are in sRGB;
+/// the maps of a [`Detail`] are plain numbers.
+#[derive(Clone, PartialEq, Eq)]
 pub struct TextureData {
     size: (u32, u32),
     pixels: Vec<u8>,
@@ -27,6 +28,17 @@ impl TextureData {
             size: (width, height),
             pixels,
         })
+    }
+
+    /// One white pixel, for a [`Material`] that has only a [`Detail`].
+    pub fn white() -> Arc<Self> {
+        static WHITE: LazyLock<Arc<TextureData>> = LazyLock::new(|| {
+            Arc::new(TextureData {
+                size: (1, 1),
+                pixels: vec![255; 4],
+            })
+        });
+        WHITE.clone()
     }
 
     pub fn size(&self) -> (u32, u32) {
@@ -57,15 +69,22 @@ pub struct Material {
     /// where. Not for materials with holes or models with a skeleton, which
     /// show only the first texture.
     pub layers: Vec<Layer>,
+    /// What light does on the first texture.
+    pub detail: Detail,
+    /// Moves the mesh by the height maps of all layers; for ground that is made
+    /// of small enough triangles.
+    pub displacement: Option<Displacement>,
 }
 
 impl Material {
-    /// Without holes and layers.
+    /// Matte, without holes and layers.
     pub fn new(texture: Arc<TextureData>) -> Self {
         Self {
             texture,
             alpha_cutoff: None,
             layers: Vec::new(),
+            detail: Detail::default(),
+            displacement: None,
         }
     }
 }
@@ -81,6 +100,73 @@ pub struct Layer {
     /// begins, from 0 (it fades in evenly) to about 1 (stones end one by one,
     /// and what is below fills their joints first).
     pub relief: f32,
+    /// Its `metallic` is not used.
+    pub detail: Detail,
+}
+
+/// What light does on a surface, apart from its colour. The default is matte
+/// and smooth. `crates/engine/TEXTURES.md` describes the pictures.
+///
+/// Only visible with [`Effects::surface_detail`](crate::Effects::surface_detail).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Detail {
+    /// Bumps that are only seen in the light.
+    pub normal: Option<NormalMap>,
+    /// From 0 (a mirror) to 1 (matte).
+    pub roughness: f32,
+    /// 1 for bare metal, else 0.
+    pub metallic: f32,
+    /// Factors on the two for each place, as glTF has them: green is the
+    /// roughness, blue the metallic part.
+    pub metallic_roughness: Option<Arc<TextureData>>,
+    /// Only used for ground: by [`Layer::relief`] and [`Material::displacement`].
+    pub height: Option<HeightMap>,
+}
+
+impl Default for Detail {
+    fn default() -> Self {
+        Self {
+            normal: None,
+            roughness: 1.0,
+            metallic: 0.0,
+            metallic_roughness: None,
+            height: None,
+        }
+    }
+}
+
+/// Which way a surface faces at each place, in the directions of its texture:
+/// red to the right, green up, blue away from it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NormalMap {
+    pub texture: Arc<TextureData>,
+    /// 1 as it is, 0 flat.
+    pub scale: f32,
+}
+
+/// How high a surface is at each place, in the red channel. White is highest.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeightMap {
+    pub texture: Arc<TextureData>,
+    /// From black to white.
+    pub metres: f32,
+    /// The height, from 0 to 1, that stays where the mesh is.
+    pub level: f32,
+}
+
+/// Moves the vertices of a [`Material`] along their normals by its height maps,
+/// so that it gets a real outline. Shadows and ambient occlusion follow. For
+/// bounds and picking the mesh stays as it was made.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Displacement {
+    /// Distance between neighbouring vertices, in the unit of
+    /// [`Vertex::uv`](crate::Vertex::uv). Anything finer in the height maps is
+    /// left out, or it would flicker.
+    pub spacing: f32,
+    /// Metres from the camera to where it begins to get less...
+    pub fade_start: f32,
+    /// ...and from where on the mesh is exactly as it was made.
+    pub fade_end: f32,
 }
 
 /// The triangles of a [`MeshData`](crate::MeshData) that have a texture.

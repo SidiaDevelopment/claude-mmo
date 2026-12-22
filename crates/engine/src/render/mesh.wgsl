@@ -22,8 +22,24 @@ struct Globals {
     // 1 if there is baked light, 1 if there is a light map as well, strength of
     // the ambient occlusion where it is used.
     baked: vec4<f32>,
+    // 1 if materials have detail, 1 if ground is displaced.
+    detail: vec4<f32>,
     // Texel size in metres, texels per side, 1 / depth range, 1 if enabled.
     shadow: vec4<f32>,
+}
+
+// Each has a number for the first texture and the two layers.
+struct GroundSettings {
+    // Scale and relief of the first layer and of the second one.
+    layers: vec4<f32>,
+    // Height from black to white in metres; 1 if there is any detail.
+    metres: vec4<f32>,
+    // The height that stays where the mesh is.
+    level: vec4<f32>,
+    // The smaller version of the detail that a vertex reads.
+    mip: vec4<f32>,
+    // Distance at which the displacement begins to fade, 1 / (end - start).
+    fade: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -31,10 +47,15 @@ struct Globals {
 @group(0) @binding(1) var<storage, read> palette: array<mat4x4<f32>>;
 @group(1) @binding(0) var base_color: texture_2d<f32>;
 @group(1) @binding(1) var base_color_sampler: sampler;
-// Only for materials with layers. Scale and relief of both.
-@group(1) @binding(2) var layer_1: texture_2d<f32>;
-@group(1) @binding(3) var layer_2: texture_2d<f32>;
-@group(1) @binding(4) var<uniform> layer_settings: vec4<f32>;
+// Only for materials with detail: direction to the right and up, roughness, and
+// how metallic it is, or for ground its height. See `detail.rs`.
+@group(1) @binding(2) var detail_map: texture_2d<f32>;
+// Only for ground.
+@group(1) @binding(3) var layer_1: texture_2d<f32>;
+@group(1) @binding(4) var layer_2: texture_2d<f32>;
+@group(1) @binding(5) var layer_1_detail: texture_2d<f32>;
+@group(1) @binding(6) var layer_2_detail: texture_2d<f32>;
+@group(1) @binding(7) var<uniform> ground: GroundSettings;
 @group(2) @binding(0) var shadow_map: texture_depth_2d;
 @group(2) @binding(1) var shadow_sampler: sampler_comparison;
 // How much ambient light arrives at each pixel.
@@ -53,6 +74,7 @@ struct VertexInput {
     @location(3) glow: f32,
     @location(12) uv: vec2<f32>,
     @location(13) lightmap_uv: vec2<f32>,
+    @location(15) tangent: vec4<f32>,
 }
 
 struct InstanceInput {
@@ -86,6 +108,10 @@ struct VertexOutput {
     @location(6) ambient: vec3<f32>,
     @location(7) @interpolate(flat) light_kind: u32,
     @location(8) layers: vec2<f32>,
+    @location(9) tangent: vec4<f32>,
+    // The ambient cube itself, for normal maps.
+    @location(10) @interpolate(flat) cube_xy: vec4<u32>,
+    @location(11) @interpolate(flat) cube_z: vec2<u32>,
 }
 
 struct ShadowOutput {
@@ -110,13 +136,15 @@ fn unpack_color(packed: u32) -> vec3<f32> {
     return vec3<f32>(digits) * exp2(f32(packed >> 27u) - 24.0);
 }
 
-// What a surface receives from the instance's ambient cube.
-fn cube_light(instance: InstanceInput, normal: vec3<f32>) -> vec3<f32> {
-    let x = select(instance.light.x, instance.light.y, normal.x < 0.0);
-    let y = select(instance.light.z, instance.light.w, normal.y < 0.0);
-    let z = select(instance.numbers.z, instance.numbers.w, normal.z < 0.0);
+// What a surface receives from an ambient cube.
+fn cube_light(xy: vec4<u32>, z: vec2<u32>, normal: vec3<f32>) -> vec3<f32> {
+    let facing_x = select(xy.x, xy.y, normal.x < 0.0);
+    let facing_y = select(xy.z, xy.w, normal.y < 0.0);
+    let facing_z = select(z.x, z.y, normal.z < 0.0);
     let part = normal * normal;
-    return unpack_color(x) * part.x + unpack_color(y) * part.y + unpack_color(z) * part.z;
+    return unpack_color(facing_x) * part.x
+        + unpack_color(facing_y) * part.y
+        + unpack_color(facing_z) * part.z;
 }
 
 fn shade_vertex(vertex: VertexInput, instance: InstanceInput, model: mat4x4<f32>) -> VertexOutput {
@@ -141,8 +169,17 @@ fn shade_vertex(vertex: VertexInput, instance: InstanceInput, model: mat4x4<f32>
         out.lightmap_uv = place.xy + vertex.lightmap_uv * place.zw;
     }
     if out.light_kind == LIT_BY_CUBE {
-        out.ambient = cube_light(instance, out.normal);
+        out.cube_xy = instance.light;
+        out.cube_z = instance.numbers.zw;
+        out.ambient = cube_light(out.cube_xy, out.cube_z, out.normal);
     }
+    // Mirroring the model must not mirror what is up in the texture.
+    let mirrored = sign(dot(normals[0], model[0].xyz));
+    let along = model * vec4<f32>(vertex.tangent.xyz, 0.0);
+    out.tangent = vec4<f32>(
+        along.xyz / max(length(along.xyz), 1e-6),
+        vertex.tangent.w * mirrored,
+    );
     return out;
 }
 
@@ -160,6 +197,68 @@ fn vs_layered(
     var out = shade_vertex(vertex, instance, model_matrix(instance));
     out.layers = layers;
     return out;
+}
+
+// How far the ground at a vertex is from the mesh, in metres. Every pass has to
+// get the same, or shadows would not fit.
+fn displacement(uv: vec2<f32>, layers: vec2<f32>, world: vec3<f32>) -> f32 {
+    let distance = distance(world, globals.camera_position.xyz);
+    let amount = globals.detail.y
+        * (1.0 - smoothstep(0.0, 1.0, (distance - ground.fade.x) * ground.fade.y));
+    if amount <= 0.0 {
+        return 0.0;
+    }
+    let at_1 = uv * ground.layers.x;
+    let at_2 = uv * ground.layers.z;
+    let height = vec3<f32>(
+        textureSampleLevel(detail_map, base_color_sampler, uv, ground.mip.x).a,
+        textureSampleLevel(layer_1_detail, base_color_sampler, at_1, ground.mip.y).a,
+        textureSampleLevel(layer_2_detail, base_color_sampler, at_2, ground.mip.z).a,
+    );
+    let moved = (height - ground.level.xyz) * ground.metres.xyz;
+    let first = mix(moved.x, moved.y, height_share(height.y, layers.x, ground.layers.y));
+    let second = mix(first, moved.z, height_share(height.z, layers.y, ground.layers.w));
+    return second * amount;
+}
+
+@vertex
+fn vs_displaced(
+    vertex: VertexInput,
+    instance: InstanceInput,
+    @location(10) layers: vec2<f32>,
+) -> VertexOutput {
+    var out = shade_vertex(vertex, instance, model_matrix(instance));
+    out.layers = layers;
+    out.world += out.normal * displacement(vertex.uv, layers, out.world);
+    out.clip_position = globals.view_projection * vec4<f32>(out.world, 1.0);
+    return out;
+}
+
+// For the passes that only want the shape.
+fn displaced_world(vertex: VertexInput, instance: InstanceInput, layers: vec2<f32>) -> vec4<f32> {
+    let full = shade_vertex(vertex, instance, model_matrix(instance));
+    let moved = full.normal * displacement(vertex.uv, layers, full.world);
+    return vec4<f32>(full.world + moved, 1.0);
+}
+
+@vertex
+fn vs_displaced_shadow(
+    vertex: VertexInput,
+    instance: InstanceInput,
+    @location(10) layers: vec2<f32>,
+) -> ShadowOutput {
+    let world = displaced_world(vertex, instance, layers);
+    return ShadowOutput(globals.light_view_projection * world, vertex.uv);
+}
+
+@vertex
+fn vs_displaced_depth(
+    vertex: VertexInput,
+    instance: InstanceInput,
+    @location(10) layers: vec2<f32>,
+) -> ShadowOutput {
+    let world = displaced_world(vertex, instance, layers);
+    return ShadowOutput(globals.view_projection * world, vertex.uv);
 }
 
 @vertex
@@ -258,27 +357,130 @@ fn light_visibility(world: vec3<f32>, normal: vec3<f32>, facing: f32) -> f32 {
     return mix(sum / 144.0, 1.0, smoothstep(0.8, 1.0, edge));
 }
 
+// Light of the sky and of the ground, for a surface that faces this high.
+fn hemisphere(height: f32) -> vec3<f32> {
+    return mix(globals.ground_light.rgb, globals.sky_light.rgb, 0.5 + 0.5 * height);
+}
+
+// How much of the ambient light arrives.
+fn openness(in: VertexOutput, strength: f32) -> f32 {
+    if globals.tone.z == 0.0 {
+        return 1.0;
+    }
+    return mix(1.0, textureLoad(occlusion, vec2<i32>(in.clip_position.xy), 0).r, strength);
+}
+
+fn has_lightmap(in: VertexOutput) -> bool {
+    return in.light_kind == LIT_BY_LIGHTMAP && globals.baked.y != 0.0;
+}
+
+fn lightmap_light(in: VertexOutput) -> vec3<f32> {
+    return textureSampleLevel(lightmap, lightmap_sampler, in.lightmap_uv, 0.0).rgb
+        * openness(in, globals.baked.z);
+}
+
 fn shade(in: VertexOutput, base: vec3<f32>) -> vec3<f32> {
     let normal = normalize(in.normal);
     let facing = dot(normal, -globals.light_direction.xyz);
     let diffuse = max(facing, 0.0) * light_visibility(in.world, normal, facing);
-    var ambient = mix(globals.ground_light.rgb, globals.sky_light.rgb, 0.5 + 0.5 * normal.y);
-    var occluded = 1.0;
-    if in.light_kind == LIT_BY_LIGHTMAP && globals.baked.y != 0.0 {
-        ambient = textureSampleLevel(lightmap, lightmap_sampler, in.lightmap_uv, 0.0).rgb;
-        occluded = globals.baked.z;
+    var ambient: vec3<f32>;
+    if has_lightmap(in) {
+        ambient = lightmap_light(in);
     } else if in.light_kind == LIT_BY_CUBE && globals.baked.x != 0.0 {
-        ambient = in.ambient;
-    }
-    if globals.tone.z != 0.0 {
-        let open = textureLoad(occlusion, vec2<i32>(in.clip_position.xy), 0).r;
-        ambient *= mix(1.0, open, occluded);
+        ambient = in.ambient * openness(in, 1.0);
+    } else {
+        ambient = hemisphere(normal.y) * openness(in, 1.0);
     }
     let light = ambient + globals.light_color.rgb * diffuse;
-    let color = in.color * base * mix(light, vec3<f32>(1.0), in.glow);
+    return finish(in, in.color * base * mix(light, vec3<f32>(1.0), in.glow));
+}
+
+fn finish(in: VertexOutput, color: vec3<f32>) -> vec3<f32> {
     // After the tone mapping, so that the colours of sky and fog appear as they
     // were chosen.
     return with_fog(tone_map(color), distance(in.world, globals.camera_position.xyz));
+}
+
+// What a detail map says about a place.
+struct Detail {
+    // To the right and up in the texture.
+    lean: vec2<f32>,
+    roughness: f32,
+    metallic: f32,
+}
+
+fn detail_of(texel: vec4<f32>) -> Detail {
+    return Detail((texel.xy * 255.0 - 128.0) / 127.0, texel.z, texel.w);
+}
+
+fn brightness(color: vec3<f32>) -> f32 {
+    return dot(color, vec3<f32>(0.2126, 0.7152, 0.0722));
+}
+
+// Like `shade`, with bumps and highlights.
+fn shade_detailed(in: VertexOutput, base: vec3<f32>, detail: Detail) -> vec3<f32> {
+    let smooth_normal = normalize(in.normal);
+    let up = cross(in.normal, in.tangent.xyz) * in.tangent.w;
+    let out = sqrt(max(1.0 - dot(detail.lean, detail.lean), 0.0));
+    let bumpy = in.tangent.xyz * detail.lean.x + up * detail.lean.y + smooth_normal * out;
+    let normal = normalize(bumpy);
+    let to_light = -globals.light_direction.xyz;
+    let to_eye = normalize(globals.camera_position.xyz - in.world);
+
+    // A bump may face the sun on a side that the sun does not reach.
+    let facing = dot(smooth_normal, to_light);
+    let sun = max(dot(normal, to_light), 0.0)
+        * saturate(facing * 10.0)
+        * light_visibility(in.world, smooth_normal, facing);
+
+    // A light map knows only the surface without bumps.
+    var ambient: vec3<f32>;
+    if has_lightmap(in) {
+        ambient = lightmap_light(in);
+    } else if in.light_kind == LIT_BY_CUBE && globals.baked.x != 0.0 {
+        ambient = cube_light(in.cube_xy, in.cube_z, normal) * openness(in, 1.0);
+    } else {
+        ambient = hemisphere(normal.y) * openness(in, 1.0);
+    }
+
+    let albedo = in.color * base;
+    let matte = albedo * (1.0 - detail.metallic) * (ambient + globals.light_color.rgb * sun);
+
+    // Highlight of the sun: GGX with the approximations of Hammon and Schlick.
+    // In the unit of the lights a white matte surface has the brightness of
+    // the light, so there is no pi.
+    let reflecting = mix(vec3<f32>(0.04), albedo, detail.metallic);
+    let a = detail.roughness * detail.roughness;
+    let half_way = normalize(to_light + to_eye);
+    let n_h = saturate(dot(normal, half_way));
+    let n_l = saturate(dot(normal, to_light));
+    let n_v = max(dot(normal, to_eye), 1e-3);
+    let spread = n_h * n_h * (a * a - 1.0) + 1.0;
+    let lobe = a * a / (spread * spread);
+    let hidden = 0.5 / max(mix(2.0 * n_l * n_v, n_l + n_v, a), 1e-3);
+    let grazing = pow(1.0 - saturate(dot(to_light, half_way)), 5.0);
+    let mirror = reflecting + (1.0 - reflecting) * grazing;
+    let highlight = globals.light_color.rgb * mirror * min(lobe * hidden, 50.0) * sun;
+
+    // There is no picture of the surroundings to reflect. Sky and ground with a
+    // horizon that gets sharper on smooth surfaces take its place, as bright as
+    // the ambient light here says. Without it metal would be black.
+    let mirrored = reflect(-to_eye, normal);
+    let horizon = clamp(mirrored.y * mix(4.0, 1.0, detail.roughness), -1.0, 1.0);
+    let here = brightness(ambient) / max(brightness(hemisphere(normal.y)), 1e-3);
+    // How much a surface reflects in total (Karis 2014).
+    let r = detail.roughness * vec4<f32>(-1.0, -0.0275, -0.572, 0.022)
+        + vec4<f32>(1.0, 0.0425, 1.04, -0.04);
+    let edge = min(r.x * r.x, exp2(-9.28 * n_v)) * r.x + r.y;
+    let total = reflecting * (-1.04 * edge + r.z) + (1.04 * edge + r.w);
+    let surroundings = hemisphere(horizon) * here * total;
+
+    // Really matte things lose their highlights: a film of light over grass and
+    // earth would only make their colours pale, and roughness 1 has to look like
+    // a material without detail.
+    let shiny = mix(1.0 - pow(detail.roughness, 4.0), 1.0, detail.metallic);
+    let light = matte + (highlight + surroundings) * shiny;
+    return finish(in, mix(light, albedo, in.glow));
 }
 
 fn with_fog(color: vec3<f32>, distance: f32) -> vec3<f32> {
@@ -353,33 +555,78 @@ fn fs_solid(in: VertexOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(shade(in, base.rgb), 1.0);
 }
 
-// How much of a layer is seen. Its bright parts are ahead of the dark ones, but
-// at 0 there is nothing of it and at 1 nothing else.
-fn layer_share(color: vec3<f32>, cover: f32, relief: f32) -> f32 {
-    let height = sqrt(dot(color, vec3<f32>(0.3, 0.6, 0.1)));
+@fragment
+fn fs_detailed(in: VertexOutput) -> @location(0) vec4<f32> {
+    let base = textureSample(base_color, base_color_sampler, in.uv);
+    if globals.detail.x == 0.0 {
+        return vec4<f32>(shade(in, base.rgb), 1.0);
+    }
+    let detail = detail_of(textureSample(detail_map, base_color_sampler, in.uv));
+    return vec4<f32>(shade_detailed(in, base.rgb, detail), 1.0);
+}
+
+// How much of a layer is seen. Its high parts are ahead of the low ones, but at
+// 0 there is nothing of it and at 1 nothing else.
+fn height_share(height: f32, cover: f32, relief: f32) -> f32 {
     return smoothstep(0.0, 1.0, cover * (1.0 + 2.0 * relief) + (height * 2.0 - 2.0) * relief);
+}
+
+// Bright parts count as high.
+fn layer_share(color: vec3<f32>, cover: f32, relief: f32) -> f32 {
+    return height_share(sqrt(dot(color, vec3<f32>(0.3, 0.6, 0.1))), cover, relief);
 }
 
 @fragment
 fn fs_layered(in: VertexOutput) -> @location(0) vec4<f32> {
     var base = textureSample(base_color, base_color_sampler, in.uv).rgb;
-    let settings = layer_settings;
-    let first = textureSample(layer_1, base_color_sampler, in.uv * settings.x).rgb;
-    let second = textureSample(layer_2, base_color_sampler, in.uv * settings.z).rgb;
-    base = mix(base, first, layer_share(first, in.layers.x, settings.y));
-    base = mix(base, second, layer_share(second, in.layers.y, settings.w));
-    return vec4<f32>(shade(in, base), 1.0);
+    let settings = ground.layers;
+    let at_1 = in.uv * settings.x;
+    let at_2 = in.uv * settings.z;
+    let first = textureSample(layer_1, base_color_sampler, at_1).rgb;
+    let second = textureSample(layer_2, base_color_sampler, at_2).rgb;
+    if globals.detail.x * ground.metres.w == 0.0 {
+        base = mix(base, first, layer_share(first, in.layers.x, settings.y));
+        base = mix(base, second, layer_share(second, in.layers.y, settings.w));
+        return vec4<f32>(shade(in, base), 1.0);
+    }
+    let texel_0 = textureSample(detail_map, base_color_sampler, in.uv);
+    let texel_1 = textureSample(layer_1_detail, base_color_sampler, at_1);
+    let texel_2 = textureSample(layer_2_detail, base_color_sampler, at_2);
+    let share_1 = height_share(texel_1.w, in.layers.x, settings.y);
+    let share_2 = height_share(texel_2.w, in.layers.y, settings.w);
+    base = mix(mix(base, first, share_1), second, share_2);
+    let texel = mix(mix(texel_0, texel_1, share_1), texel_2, share_2);
+    // The last number is a height here.
+    return vec4<f32>(shade_detailed(in, base, detail_of(vec4<f32>(texel.xyz, 0.0))), 1.0);
+}
+
+// The alpha becomes the share of the pixel's samples that are drawn. Making its
+// slope one pixel wide gives a smooth but not a blurry edge.
+fn coverage_of(alpha: f32) -> f32 {
+    let slope = max(fwidth(alpha), 1e-4);
+    return saturate((alpha - 0.5) / slope + 0.5);
 }
 
 @fragment
 fn fs_masked(in: VertexOutput) -> @location(0) vec4<f32> {
     let base = textureSample(base_color, base_color_sampler, in.uv);
-    // The alpha becomes the share of the pixel's samples that are drawn.
-    // Making its slope one pixel wide gives a smooth but not a blurry edge.
-    let slope = max(fwidth(base.a), 1e-4);
-    let coverage = saturate((base.a - 0.5) / slope + 0.5);
+    let coverage = coverage_of(base.a);
     if coverage <= 0.0 {
         discard;
     }
     return vec4<f32>(shade(in, base.rgb), coverage);
+}
+
+@fragment
+fn fs_detailed_masked(in: VertexOutput) -> @location(0) vec4<f32> {
+    let base = textureSample(base_color, base_color_sampler, in.uv);
+    let detail = detail_of(textureSample(detail_map, base_color_sampler, in.uv));
+    let coverage = coverage_of(base.a);
+    if coverage <= 0.0 {
+        discard;
+    }
+    if globals.detail.x == 0.0 {
+        return vec4<f32>(shade(in, base.rgb), coverage);
+    }
+    return vec4<f32>(shade_detailed(in, base.rgb, detail), coverage);
 }

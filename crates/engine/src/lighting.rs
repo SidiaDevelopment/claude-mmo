@@ -47,6 +47,9 @@ pub struct Effects {
     /// Light maps and ambient cubes replace the ambient light where the game
     /// has them; see [`Color::lit_by`]. Costs next to nothing.
     pub baked_light: bool,
+    /// Bumps, shine and height of materials that have a
+    /// [`Detail`](crate::Detail).
+    pub surface_detail: SurfaceDetail,
 }
 
 impl Effects {
@@ -56,6 +59,7 @@ impl Effects {
         tone_mapping: true,
         fog: true,
         baked_light: true,
+        surface_detail: SurfaceDetail::Displacement,
     };
     pub const NONE: Self = Self {
         sky_light: false,
@@ -63,6 +67,7 @@ impl Effects {
         tone_mapping: false,
         fog: false,
         baked_light: false,
+        surface_detail: SurfaceDetail::Off,
     };
 }
 
@@ -70,6 +75,18 @@ impl Default for Effects {
     fn default() -> Self {
         Self::ALL
     }
+}
+
+/// How much of a [`Detail`](crate::Detail) is shown.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SurfaceDetail {
+    /// Only colours: everything is matte and smooth.
+    Off,
+    /// Bumps and shine in the light.
+    NormalMaps,
+    /// Also moves ground that has a [`Displacement`](crate::Displacement).
+    #[default]
+    Displacement,
 }
 
 /// Quality of the ambient occlusion.

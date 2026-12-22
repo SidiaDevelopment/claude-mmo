@@ -11,7 +11,7 @@ use super::texture::{Surface, Textures};
 use super::{Lightmap, Scene};
 use crate::animation::SkinVertex;
 use crate::mesh_data::Vertex;
-use crate::{AmbientOcclusion, LightmapData};
+use crate::{AmbientOcclusion, LightmapData, SurfaceDetail};
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -38,6 +38,8 @@ struct Globals {
     /// 1 if there is baked light, 1 if there is a light map as well, strength
     /// of the ambient occlusion where it is used.
     baked: [f32; 4],
+    /// 1 if materials have detail, 1 if ground is displaced.
+    detail: [f32; 4],
     /// Texel size in metres, texels per side, 1 / depth range in metres,
     /// 1 if there are shadows.
     shadow: [f32; 4],
@@ -48,7 +50,7 @@ const VERTEX_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayou
     step_mode: wgpu::VertexStepMode::Vertex,
     attributes: &wgpu::vertex_attr_array![
         0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32, 12 => Float32x2,
-        13 => Float32x2,
+        13 => Float32x2, 15 => Float32x4,
     ],
 };
 
@@ -66,7 +68,7 @@ const INSTANCE_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLay
 const LAYERED_VERTEX_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
     attributes: &wgpu::vertex_attr_array![
         0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32, 12 => Float32x2,
-        13 => Float32x2, 10 => Float32x2,
+        13 => Float32x2, 15 => Float32x4, 10 => Float32x2,
     ],
     ..VERTEX_LAYOUT
 };
@@ -364,6 +366,12 @@ impl MeshPass {
                 atmosphere.lightmap_occlusion.clamp(0.0, 1.0),
                 0.0,
             ],
+            detail: [
+                switch(effects.surface_detail != SurfaceDetail::Off),
+                switch(effects.surface_detail == SurfaceDetail::Displacement),
+                0.0,
+                0.0,
+            ],
             shadow: shadow.map_or([0.0; 4], |s| {
                 [s.texel, resolution as f32, 1.0 / s.depth, 1.0]
             }),
@@ -477,7 +485,7 @@ impl MeshPass {
                         calls
                             .iter()
                             .flat_map(|c| c.mesh.parts(false))
-                            .map(|part| part.texture.id),
+                            .flat_map(|part| part.texture.picture_ids()),
                     )
             } else {
                 0
@@ -524,7 +532,8 @@ impl Pipelines {
         arriving: Option<&wgpu::BindGroupLayout>,
         purpose: Purpose,
     ) -> Self {
-        let layout = |material| {
+        let layout = |surface| {
+            let material = textures.layout(surface);
             let groups = [Some(globals), Some(material), arriving];
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("mesh"),
@@ -532,14 +541,16 @@ impl Pipelines {
                 immediate_size: 0,
             })
         };
-        let (plain, layered) = (layout(&textures.layout), layout(&textures.layered_layout));
         let lit = purpose == Purpose::Lit;
         let color_targets = [Some(SCENE_FORMAT.into())];
         let color_targets = if lit { &color_targets[..] } else { &[] };
         let pipeline = |skinned: bool, surface: Surface| {
-            let masked = surface == Surface::Masked;
+            let masked = surface.is_masked();
             let vertex_entry = match (purpose, skinned) {
                 (Purpose::Lit, _) if surface == Surface::Layered => "vs_layered",
+                (Purpose::Lit, _) if surface == Surface::Displaced => "vs_displaced",
+                (Purpose::Shadow, _) if surface == Surface::Displaced => "vs_displaced_shadow",
+                (Purpose::Depth, _) if surface == Surface::Displaced => "vs_displaced_depth",
                 (Purpose::Lit, false) => "vs_fixed",
                 (Purpose::Lit, true) => "vs_skinned",
                 (Purpose::Shadow, false) => "vs_fixed_shadow",
@@ -549,25 +560,22 @@ impl Pipelines {
             };
             let fragment_entry = match (lit, surface) {
                 (true, Surface::Solid) => Some("fs_solid"),
-                (true, Surface::Layered) => Some("fs_layered"),
+                (true, Surface::Detailed) => Some("fs_detailed"),
+                (true, Surface::Layered | Surface::Displaced) => Some("fs_layered"),
                 (true, Surface::Masked) => Some("fs_masked"),
-                (false, Surface::Masked) => Some("fs_holes"),
-                (false, _) => None,
+                (true, Surface::DetailedMasked) => Some("fs_detailed_masked"),
+                (false, _) => masked.then_some("fs_holes"),
             };
             let mut buffers = vec![Some(VERTEX_LAYOUT), Some(INSTANCE_LAYOUT)];
             if skinned {
                 buffers.push(Some(SKIN_LAYOUT));
             }
-            if surface == Surface::Layered {
+            if surface.is_ground() {
                 buffers[0] = Some(LAYERED_VERTEX_LAYOUT);
             }
             let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(vertex_entry),
-                layout: Some(if surface == Surface::Layered {
-                    &layered
-                } else {
-                    &plain
-                }),
+                layout: Some(&layout(surface)),
                 vertex: wgpu::VertexState {
                     module: shader,
                     entry_point: Some(vertex_entry),
@@ -603,15 +611,16 @@ impl Pipelines {
             });
             (skinned, surface, pipeline)
         };
-        let mut pipelines = vec![
-            pipeline(false, Surface::Solid),
-            pipeline(true, Surface::Solid),
-            pipeline(false, Surface::Masked),
-            pipeline(true, Surface::Masked),
-        ];
-        // For the other passes these are solid; see `Mesh::parts`.
-        if lit {
-            pipelines.push(pipeline(false, Surface::Layered));
+        let mut pipelines = Vec::new();
+        for surface in Surface::ALL {
+            // For the other passes these are plain; see `Mesh::parts`.
+            if !lit && surface.has_plain_shape() && surface != Surface::Solid {
+                continue;
+            }
+            pipelines.push(pipeline(false, surface));
+            if !surface.is_ground() {
+                pipelines.push(pipeline(true, surface));
+            }
         }
         Self(pipelines)
     }
@@ -756,7 +765,35 @@ mod tests {
     use super::*;
     use crate::render::mesh::Uploader;
     use crate::render::{DrawList, Mesh};
-    use crate::{Atmosphere, Camera, Color, Effects, Light, Material, MeshData, TextureData};
+    use crate::{
+        Atmosphere, Camera, Color, Detail, Displacement, Effects, HeightMap, Layer, Light,
+        Material, MeshData, TextureData,
+    };
+
+    /// The offsets come from the order in the layouts.
+    #[test]
+    fn the_layouts_fit_the_vertex() {
+        use std::mem::offset_of;
+        let layout = LAYERED_VERTEX_LAYOUT.attributes;
+        let offset = |location: u32| {
+            let attribute = layout.iter().find(|a| a.shader_location == location);
+            attribute.unwrap().offset as usize
+        };
+        for (location, expected) in [
+            (0, offset_of!(Vertex, position)),
+            (1, offset_of!(Vertex, normal)),
+            (2, offset_of!(Vertex, color)),
+            (3, offset_of!(Vertex, glow)),
+            (12, offset_of!(Vertex, uv)),
+            (13, offset_of!(Vertex, lightmap_uv)),
+            (15, offset_of!(Vertex, tangent)),
+            (10, offset_of!(Vertex, layers)),
+        ] {
+            assert_eq!(offset(location), expected, "location {location}");
+        }
+        let plain = VERTEX_LAYOUT.attributes;
+        assert_eq!(plain, &layout[..plain.len()]);
+    }
 
     /// On a pretend device.
     #[test]
@@ -846,10 +883,11 @@ mod tests {
         let uploader = Uploader::new(&device, &queue);
         let texture = |shade: u8| Arc::new(TextureData::new(1, 1, vec![shade; 4]).unwrap());
         let mut ground = Material::new(texture(1));
-        ground.layers = vec![crate::Layer {
+        ground.layers = vec![Layer {
             texture: texture(2),
             scale: 1.0,
             relief: 0.0,
+            detail: Detail::default(),
         }];
         let data = MeshData::plane(1.0).textured(ground);
         let mesh = Mesh::upload(&uploader, &data, None).unwrap();
@@ -861,13 +899,57 @@ mod tests {
     }
 
     #[test]
+    fn displaced_ground_has_its_own_shadow() {
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let uploader = Uploader::new(&device, &queue);
+        let texture = |shade: u8| Arc::new(TextureData::new(1, 1, vec![shade; 4]).unwrap());
+        let flat = Material {
+            detail: Detail {
+                height: Some(HeightMap {
+                    texture: texture(200),
+                    metres: 0.25,
+                    level: 0.5,
+                }),
+                ..Detail::default()
+            },
+            ..Material::new(texture(1))
+        };
+        let displaced = Material {
+            displacement: Some(Displacement {
+                spacing: 0.1,
+                fade_start: 5.0,
+                fade_end: 9.0,
+            }),
+            ..flat.clone()
+        };
+        let mut data = MeshData::plane(1.0).textured(flat);
+        data.append(&MeshData::plane(1.0).textured(displaced));
+        data.append(&MeshData::plane(1.0));
+        let mesh = Mesh::upload(&uploader, &data, None).unwrap();
+        let surfaces = |shape_only| {
+            let parts = mesh.parts(shape_only).iter();
+            parts.map(|p| p.texture.surface).collect::<Vec<_>>()
+        };
+        use Surface::{Detailed, Displaced, Solid};
+        assert_eq!(surfaces(false), [Solid, Detailed, Displaced]);
+        assert_eq!(surfaces(true), [Solid, Displaced]);
+        assert_eq!(mesh.reach(), 0.25);
+        let pass = MeshPass::new(&device, &queue, &uploader.textures);
+        for pipelines in [&pass.lit, &pass.shadows, &pass.depth] {
+            assert!(pipelines.0.iter().any(|p| p.1 == Displaced));
+        }
+        // The colour is shared, the height is not: plain materials do not keep
+        // it.
+        assert_eq!(uploader.textures.memory.count(), 3);
+    }
+
+    #[test]
     fn each_texture_is_a_draw_call_but_the_shape_is_not_split() {
         let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
         let uploader = Uploader::new(&device, &queue);
         let material = |shade: u8, alpha_cutoff| Material {
-            texture: Arc::new(TextureData::new(1, 1, vec![shade; 4]).unwrap()),
             alpha_cutoff,
-            layers: Vec::new(),
+            ..Material::new(Arc::new(TextureData::new(1, 1, vec![shade; 4]).unwrap()))
         };
         let (wood, leaves) = (material(90, None), material(200, Some(0.5)));
         let cube = MeshData::cuboid(Vec3::ONE);

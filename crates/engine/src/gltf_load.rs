@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -12,7 +12,7 @@ use crate::animation::{
     SkinJoint, SkinVertex, Track, Trs,
 };
 use crate::mesh_data::{MeshData, Vertex};
-use crate::{Material, ModelError, TextureData};
+use crate::{Detail, Material, ModelError, NormalMap, TextureData};
 
 /// Deeper node trees than this are refused (a cyclic file would never end).
 const MAX_NODE_DEPTH: u32 = 64;
@@ -86,6 +86,7 @@ struct File {
     buffers: Vec<gltf::buffer::Data>,
     /// Pictures by their number in the file; `None` if they are broken.
     images: RefCell<HashMap<usize, Option<Arc<TextureData>>>>,
+    warned_of_tangents: Cell<bool>,
 }
 
 impl File {
@@ -106,6 +107,7 @@ impl File {
             document,
             buffers,
             images: RefCell::default(),
+            warned_of_tangents: Cell::default(),
         })
     }
 
@@ -154,15 +156,42 @@ impl File {
         TextureData::new(data.width, data.height, rgba8(&data)).map_err(|e| e.to_string())
     }
 
-    /// The texture of a primitive and where on it the vertices are.
+    /// The textures of a primitive and where on them the vertices are. `None`
+    /// if a colour is all it has.
     fn surface(&self, primitive: &gltf::Primitive<'_>) -> Option<(Material, Vec<[f32; 2]>)> {
         let material = primitive.material();
-        let info = if glows(&material) {
+        let pbr = material.pbr_metallic_roughness();
+        let glows = glows(&material);
+        let colors = if glows {
             material.emissive_texture()
         } else {
-            material.pbr_metallic_roughness().base_color_texture()
-        }?;
-        let uv = match self.texture_coordinates(primitive, info.tex_coord()) {
+            pbr.base_color_texture()
+        };
+        let normal = material.normal_texture().filter(|_| !glows);
+        let shine = pbr.metallic_roughness_texture().filter(|_| !glows);
+        let sets = [
+            colors.as_ref().map(gltf::texture::Info::tex_coord),
+            normal
+                .as_ref()
+                .map(gltf::material::NormalTexture::tex_coord),
+            shine.as_ref().map(gltf::texture::Info::tex_coord),
+        ];
+        let shiny = !glows && shines(pbr.metallic_factor(), pbr.roughness_factor());
+        let Some(set) = sets.into_iter().flatten().next() else {
+            // The shape is all that these highlights need.
+            return shiny.then(|| {
+                let material = Material {
+                    detail: Detail {
+                        roughness: pbr.roughness_factor(),
+                        metallic: pbr.metallic_factor(),
+                        ..Detail::default()
+                    },
+                    ..Material::new(TextureData::white())
+                };
+                (material, Vec::new())
+            });
+        };
+        let uv = match self.texture_coordinates(primitive, set) {
             Ok(Some(uv)) => uv,
             missing => {
                 let model = self.path.display();
@@ -174,15 +203,80 @@ impl File {
             }
         };
         let alpha_cutoff = (material.alpha_mode() == gltf::material::AlphaMode::Mask).then(|| {
-            let alpha = material.pbr_metallic_roughness().base_color_factor()[3];
+            let alpha = pbr.base_color_factor()[3];
             material.alpha_cutoff().unwrap_or(0.5) / alpha.max(1e-3)
         });
-        let texture = self.image(&info.texture().source())?;
+        let map = |own_set: u32, texture: gltf::Texture<'_>| {
+            if own_set != set {
+                let model = self.path.display();
+                tracing::warn!(%model, "a map uses other texture coordinates than the rest of its material; drawing without it");
+                return None;
+            }
+            self.image(&texture.source())
+        };
+        let normal = normal.and_then(|n| {
+            let texture = map(n.tex_coord(), n.texture())?;
+            Some(NormalMap {
+                texture,
+                scale: n.scale(),
+            })
+        });
+        let has_shine = shine.is_some();
+        let shine = shine.and_then(|s| map(s.tex_coord(), s.texture()));
+        let detail = if normal.is_none() && !has_shine && !shiny {
+            Detail::default()
+        } else {
+            let given = has_shine || !both_missing(&pbr);
+            Detail {
+                normal,
+                roughness: if given { pbr.roughness_factor() } else { 1.0 },
+                // Without its map a metallic part would be metal all over.
+                metallic: if given && (shine.is_some() || !has_shine) {
+                    pbr.metallic_factor()
+                } else {
+                    0.0
+                },
+                metallic_roughness: shine,
+                height: None,
+            }
+        };
+        let texture = colors.and_then(|info| self.image(&info.texture().source()));
+        let texture = match texture {
+            Some(texture) => texture,
+            None if detail != Detail::default() => TextureData::white(),
+            None => return None,
+        };
         let material = Material {
             alpha_cutoff,
+            detail,
             ..Material::new(texture)
         };
         Some((material, uv))
+    }
+
+    /// Of [`Vertex::tangent`]; empty if there are none that can be used.
+    fn tangents(&self, primitive: &gltf::Primitive<'_>) -> Result<Vec<[f32; 4]>, String> {
+        let Some(accessor) = primitive.get(&Semantic::Tangents) else {
+            return Ok(Vec::new());
+        };
+        check(
+            &accessor,
+            &[DataType::F32],
+            &[Dimensions::Vec4],
+            &self.buffers,
+        )?;
+        let reader = primitive.reader(|b| self.buffers.get(b.index()).map(|d| &d[..]));
+        let tangents = reader.read_tangents().ok_or("unreadable tangents")?;
+        // Zero means that it has to be calculated.
+        let usable = |[x, y, z, side]: [f32; 4]| {
+            let along = glam::Vec3::new(x, y, z).normalize_or_zero();
+            if along == glam::Vec3::ZERO {
+                [0.0; 4]
+            } else {
+                along.extend(if side < 0.0 { -1.0 } else { 1.0 }).to_array()
+            }
+        };
+        Ok(tangents.map(usable).collect())
     }
 
     /// `None` if the primitive does not have this set.
@@ -558,6 +652,19 @@ fn rgba8(image: &gltf::image::Data) -> Vec<u8> {
         .collect()
 }
 
+/// Whether the factors alone ask for highlights. Exporters write a roughness of
+/// 0.9 or 1 for everything that was never thought about; that stays matte. So
+/// does metal without any roughness, which is what glTF assumes if a file says
+/// nothing.
+fn shines(metallic: f32, roughness: f32) -> bool {
+    (metallic, roughness) != (1.0, 1.0) && (metallic > 0.0 || roughness < 0.85)
+}
+
+/// See [`shines`].
+fn both_missing(pbr: &gltf::material::PbrMetallicRoughness<'_>) -> bool {
+    (pbr.metallic_factor(), pbr.roughness_factor()) == (1.0, 1.0)
+}
+
 fn read_primitive(primitive: &gltf::Primitive<'_>, file: &File) -> Result<Part, String> {
     use DataType::{F32, U16, U32, U8};
     use Dimensions::{Scalar, Vec3, Vec4};
@@ -600,6 +707,18 @@ fn read_primitive(primitive: &gltf::Primitive<'_>, file: &File) -> Result<Part, 
 
     let surface = file.surface(primitive);
     let lightmap = file.texture_coordinates(primitive, 1)?;
+    let bumpy = surface
+        .as_ref()
+        .is_some_and(|(material, _)| material.detail.normal.is_some());
+    let tangents = if bumpy {
+        file.tangents(primitive)?
+    } else {
+        Vec::new()
+    };
+    if bumpy && tangents.is_empty() && !file.warned_of_tangents.replace(true) {
+        let model = file.path.display();
+        tracing::info!(%model, "a normal map without tangents; calculating them");
+    }
 
     let mut part = Part {
         sources: (0..positions.len() as u32).collect(),
@@ -626,6 +745,7 @@ fn read_primitive(primitive: &gltf::Primitive<'_>, file: &File) -> Result<Part, 
                             .and_then(|(_, uv)| uv.get(i).copied())
                             .unwrap_or_default(),
                         layers: [0.0; 2],
+                        tangent: tangents.get(i).copied().unwrap_or_default(),
                         lightmap_uv: lightmap
                             .as_ref()
                             .and_then(|uv| uv.get(i).copied())
@@ -648,6 +768,8 @@ fn read_primitive(primitive: &gltf::Primitive<'_>, file: &File) -> Result<Part, 
         let mut back = part.mesh.clone();
         for v in &mut back.vertices {
             v.normal = v.normal.map(|c| -c);
+            // Up in the texture stays the same.
+            v.tangent[3] = -v.tangent[3];
         }
         for triangle in back.indices.as_chunks_mut::<3>().0 {
             triangle.swap(1, 2);

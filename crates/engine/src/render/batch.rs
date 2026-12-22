@@ -153,7 +153,10 @@ impl DrawList {
                 let scale = [model.x_axis, model.y_axis, model.z_axis]
                     .map(|axis| axis.xyz().length_squared());
                 let scale = scale[0].max(scale[1]).max(scale[2]).sqrt();
-                frustum.touches(model.transform_point3(center), radius * scale)
+                frustum.touches(
+                    model.transform_point3(center),
+                    radius * scale + mesh.reach(),
+                )
             }));
             let end = out.len() as u32;
             if end > first {

@@ -21,6 +21,7 @@
 
 mod batch;
 mod capture;
+mod detail;
 mod gpu;
 mod gpu_timer;
 mod lightmap;

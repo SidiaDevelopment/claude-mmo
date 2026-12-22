@@ -5,9 +5,9 @@
 use std::sync::Arc;
 
 use engine::{
-    AmbientCube, AnimatedModel, Animator, Camera, Color, Context, Layer, Lightmap, LightmapData,
-    LightmapRect, Mat4, Material, Mesh, MeshData, ModelError, PlayMode, TextureData, Vec2, Vec3,
-    Vertex,
+    AmbientCube, AnimatedModel, Animator, Camera, Color, Context, Detail, Layer, Lightmap,
+    LightmapData, LightmapRect, Mat4, Material, Mesh, MeshData, ModelError, PlayMode, TextureData,
+    Vec2, Vec3, Vertex,
 };
 
 use crate::options::Options;
@@ -158,11 +158,13 @@ fn ground() -> Result<MeshData, ModelError> {
                 texture: earth,
                 scale: 1.0,
                 relief: 0.3,
+                detail: Detail::default(),
             },
             Layer {
                 texture: stones,
                 scale: 0.5,
                 relief: 0.8,
+                detail: Detail::default(),
             },
         ],
         ..Material::new(grass)
