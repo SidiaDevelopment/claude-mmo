@@ -216,6 +216,7 @@ impl Client {
         };
         let ui_began;
         let egui = ctx.egui();
+        theme::fit(&egui);
         let mut actions = Vec::new();
         let mut cues = Vec::new();
         let mut ears = None;

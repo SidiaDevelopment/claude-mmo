@@ -70,13 +70,14 @@ pub fn item(
         None => pen.dot(0.5, 0.5, 0.2, 0x807a70),
     }
     if let Some(label) = stack_label(quantity) {
-        let at = rect.max - egui::vec2(4.0, 1.0);
+        let at = rect.max - egui::vec2(5.0, 2.0);
         for (offset, color) in [(1.0, Color32::BLACK), (0.0, Color32::WHITE)] {
             painter.text(
                 at + egui::vec2(offset, offset),
                 Align2::RIGHT_BOTTOM,
                 &label,
-                FontId::proportional(13.0),
+                // Sizes are for a slot of 62 points.
+                FontId::proportional((rect.width() * 0.27).clamp(12.0, 17.0)),
                 color.gamma_multiply(opacity),
             );
         }
@@ -205,9 +206,134 @@ fn metal_or_leather(defense: u32, iron: u32) -> (u32, u32) {
 /// A row with picture, name and number, as in shops and offers.
 pub fn inline(ui: &mut egui::Ui, data: &GameData, template: &str, quantity: u16, size: f32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
-    ui.painter()
-        .rect_filled(rect, 3.0, Color32::from_rgb(34, 33, 32));
-    item(ui.painter(), rect, data, template, 1, 1.0);
+    theme::slot(ui.painter(), rect, false, false);
+    item(ui.painter(), rect.shrink(2.0), data, template, 1, 1.0);
     let name = crate::game::inventory::stack_name(data, template, u32::from(quantity));
-    ui.label(egui::RichText::new(name).size(14.0).color(theme::TEXT));
+    ui.label(egui::RichText::new(name).size(17.0).color(theme::TEXT));
+}
+
+/// What a button of the action bar does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Glyph {
+    Attack,
+    /// A blow from close by.
+    Strike,
+    /// Something thrown from afar.
+    Bolt,
+    /// A blow all around.
+    Whirl,
+    Heal,
+    Bag,
+    People,
+}
+
+/// The colour behind a glyph, at the bottom of its slot.
+pub fn glyph_tint(glyph: Glyph) -> Color32 {
+    let [_, r, g, b] = match glyph {
+        Glyph::Attack => 0x5a2a22_u32,
+        Glyph::Strike => 0x3a4658,
+        Glyph::Bolt => 0x6a3414,
+        Glyph::Whirl => 0x1f5350,
+        Glyph::Heal => 0x24552c,
+        Glyph::Bag | Glyph::People => 0x40382c,
+    }
+    .to_be_bytes();
+    Color32::from_rgb(r, g, b)
+}
+
+/// A sword from the pommel at `from` to the point at `to`.
+fn sword(pen: &Pen, from: (f32, f32), to: (f32, f32), blade: u32) {
+    let along = (to.0 - from.0, to.1 - from.1);
+    let on = |part: f32| (from.0 + along.0 * part, from.1 + along.1 * part);
+    let across = (-along.1 * 0.16, along.0 * 0.16);
+    let guard = on(0.26);
+    pen.line(on(0.26), to, 5.0, blade);
+    pen.line(from, on(0.26), 4.0, 0x6e4a2e);
+    pen.line(
+        (guard.0 - across.0, guard.1 - across.1),
+        (guard.0 + across.0, guard.1 + across.1),
+        3.5,
+        0xc8a046,
+    );
+}
+
+pub fn glyph(painter: &Painter, rect: Rect, glyph: Glyph, opacity: f32) {
+    let pen = Pen {
+        painter,
+        rect,
+        opacity,
+    };
+    match glyph {
+        Glyph::Attack => {
+            sword(&pen, (0.2, 0.82), (0.8, 0.18), 0xcdd4de);
+            sword(&pen, (0.8, 0.82), (0.2, 0.18), 0xe4e9f0);
+        }
+        Glyph::Strike => {
+            // The arc the blade has cut.
+            let arc = [
+                (0.14, 0.52),
+                (0.24, 0.3),
+                (0.44, 0.17),
+                (0.66, 0.16),
+                (0.5, 0.26),
+                (0.34, 0.38),
+            ];
+            pen.shape((0.36, 0.3), &arc, 0xf2d27a);
+            sword(&pen, (0.26, 0.86), (0.8, 0.22), 0xe4e9f0);
+        }
+        Glyph::Bolt => {
+            let tail = [(0.1, 0.9), (0.42, 0.44), (0.6, 0.6)];
+            pen.shape((0.4, 0.62), &tail, 0xc8481a);
+            let inner = [(0.22, 0.8), (0.47, 0.5), (0.55, 0.57)];
+            pen.shape((0.43, 0.6), &inner, 0xf59a2a);
+            pen.dot(0.63, 0.38, 0.21, 0xe8641e);
+            pen.dot(0.64, 0.37, 0.15, 0xf9a932);
+            pen.dot(0.66, 0.35, 0.08, 0xfff0b0);
+        }
+        Glyph::Whirl => {
+            for (turn, tone) in [(0.0_f32, 0xe6f4f1), (0.333, 0xa9dcd4), (0.667, 0x6fc0b6)] {
+                let at = |part: f32, radius: f32| {
+                    let angle = (turn + part) * std::f32::consts::TAU;
+                    (0.5 + angle.cos() * radius, 0.5 + angle.sin() * radius)
+                };
+                let blade = [
+                    at(0.0, 0.12),
+                    at(0.06, 0.3),
+                    at(0.16, 0.4),
+                    at(0.27, 0.38),
+                    at(0.17, 0.3),
+                    at(0.1, 0.18),
+                ];
+                pen.shape(at(0.1, 0.27), &blade, tone);
+            }
+            pen.dot(0.5, 0.5, 0.07, 0xe6f4f1);
+        }
+        Glyph::Heal => {
+            pen.dot(0.5, 0.5, 0.36, 0x2f7a3a);
+            pen.line((0.5, 0.24), (0.5, 0.76), 9.0, 0xd8ffd0);
+            pen.line((0.24, 0.5), (0.76, 0.5), 9.0, 0xd8ffd0);
+            pen.dot(0.7, 0.26, 0.04, 0xffffff);
+        }
+        Glyph::Bag => {
+            pen.dot(0.5, 0.62, 0.27, 0x8a5a34);
+            pen.dot(0.44, 0.58, 0.2, 0x9c6a3e);
+            let neck = [(0.3, 0.16), (0.7, 0.16), (0.6, 0.42), (0.4, 0.42)];
+            pen.shape((0.5, 0.3), &neck, 0x9c6a3e);
+            pen.line((0.36, 0.4), (0.64, 0.4), 3.5, 0xe0c060);
+            pen.line((0.5, 0.56), (0.5, 0.72), 3.0, 0x6e4a2e);
+        }
+        Glyph::People => {
+            for (x, y, size, tone) in [(0.66, 0.3, 0.8, 0x8f8672), (0.4, 0.36, 1.0, 0xd8ccae)] {
+                pen.dot(x, y, 0.13 * size, tone);
+                let body = [
+                    (x - 0.24 * size, 0.84),
+                    (x - 0.2 * size, y + 0.26 * size),
+                    (x, y + 0.17 * size),
+                    (x + 0.2 * size, y + 0.26 * size),
+                    (x + 0.24 * size, 0.84),
+                ];
+                pen.shape((x, 0.74), &body, tone);
+            }
+        }
+    }
 }

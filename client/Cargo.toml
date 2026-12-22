@@ -14,6 +14,7 @@ workspace = true
 
 [dependencies]
 engine.workspace = true
+interface = { path = "../crates/interface" }
 netclient.workspace = true
 protocol.workspace = true
 gamedata.workspace = true

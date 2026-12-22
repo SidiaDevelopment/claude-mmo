@@ -1,0 +1,121 @@
+//! A screen in a file, read again whenever the file changes: what the editor
+//! saves shows in the running game at once.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+use crate::screen::Screen;
+
+/// How often the file is looked at.
+const INTERVAL: Duration = Duration::from_millis(400);
+
+pub struct ScreenFile {
+    path: Option<PathBuf>,
+    screen: Screen,
+    changed: Option<SystemTime>,
+    looked: Instant,
+    /// Why the file could not be used the last time, if so.
+    pub problem: Option<String>,
+}
+
+impl ScreenFile {
+    /// `path` is the file if there is one; without it, or as long as it
+    /// cannot be read, the screen is `built_in`.
+    pub fn open(path: Option<PathBuf>, built_in: Screen) -> Self {
+        let mut file = Self {
+            path,
+            screen: built_in,
+            changed: None,
+            looked: Instant::now(),
+            problem: None,
+        };
+        file.read();
+        file
+    }
+
+    pub fn screen(&self) -> &Screen {
+        &self.screen
+    }
+
+    /// Reads the file again if it has changed. Cheap; call every frame.
+    pub fn refresh(&mut self) {
+        if self.looked.elapsed() < INTERVAL {
+            return;
+        }
+        self.looked = Instant::now();
+        let Some(path) = &self.path else {
+            return;
+        };
+        let changed = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+        if changed.is_some() && changed != self.changed {
+            self.read();
+        }
+    }
+
+    fn read(&mut self) {
+        let Some(path) = &self.path else {
+            return;
+        };
+        self.changed = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+        self.problem = match load(path) {
+            Ok(screen) => {
+                self.screen = screen;
+                None
+            }
+            Err(problem) => Some(problem),
+        };
+    }
+}
+
+/// Reads a screen and refuses one that is not sound.
+pub fn load(path: &Path) -> Result<Screen, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    let screen = Screen::parse(&text)
+        .map_err(|error| format!("{} is not a screen: {error}", path.display()))?;
+    match screen.problems().first() {
+        Some(problem) => Err(format!("{}: {problem}", path.display())),
+        None => Ok(screen),
+    }
+}
+
+/// Finds a file or folder of the game: in the working directory, next to the
+/// program or up to three folders above it.
+pub fn locate(relative: &str) -> Option<PathBuf> {
+    let mut candidates = vec![PathBuf::from(relative)];
+    if let Ok(exe) = std::env::current_exe() {
+        candidates.extend(exe.ancestors().skip(1).take(4).map(|d| d.join(relative)));
+    }
+    candidates.into_iter().find(|c| c.exists())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hud;
+
+    #[test]
+    fn a_saved_file_is_read_again() {
+        let folder = std::env::temp_dir().join(format!("mmo-screen-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("hud.json");
+        let mut screen = hud::built_in();
+        std::fs::write(&path, screen.to_text()).unwrap();
+        let mut file = ScreenFile::open(Some(path.clone()), hud::built_in());
+        assert_eq!(file.screen(), &screen);
+
+        screen.find_mut("own").unwrap().offset = [300.0, 200.0];
+        std::thread::sleep(INTERVAL + Duration::from_millis(100));
+        std::fs::write(&path, screen.to_text()).unwrap();
+        file.refresh();
+        assert_eq!(file.screen().find("own").unwrap().offset, [300.0, 200.0]);
+
+        // A broken file keeps the last good screen and says why.
+        std::thread::sleep(INTERVAL + Duration::from_millis(100));
+        std::fs::write(&path, "{").unwrap();
+        file.refresh();
+        assert_eq!(file.screen(), &screen);
+        assert!(file.problem.is_some());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+}

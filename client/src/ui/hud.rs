@@ -2,14 +2,18 @@
 //! party, the target, the action bar, messages, big announcements and the
 //! death notice.
 
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use engine::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Response, RichText, Sense, Stroke,
-    StrokeKind, Ui,
+    self, pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Rect, Response, RichText, Sense,
+    Stroke, StrokeKind, Ui,
 };
+use gamedata::SkillEffect;
+use interface::{Placed, Screen, ScreenFile};
 
 use super::chat;
+use super::icons::Glyph;
 use super::menu::Page;
 use super::social::whereabouts;
 use super::{icons, leaving, theme, Action, Dock};
@@ -25,8 +29,14 @@ use protocol::{EntityId, SocialRequest};
 
 const MESSAGE_SECONDS: f64 = 9.0;
 const MAX_MESSAGES: usize = 6;
-const BUTTON: egui::Vec2 = egui::vec2(68.0, 56.0);
-const OWN_WIDTH: f32 = 216.0;
+/// A button of the action bar.
+const SLOT: f32 = 64.0;
+const SLOT_GAP: f32 = 6.0;
+const BAR_MARGIN: i8 = 10;
+const EXPERIENCE_HEIGHT: f32 = 10.0;
+/// What the action bar takes of the window's height, with the gap below it.
+pub const ACTION_BAR_HEIGHT: f32 =
+    SLOT + SLOT_GAP + EXPERIENCE_HEIGHT + 2.0 * BAR_MARGIN as f32 + theme::EDGE_GAP;
 
 pub struct Status {
     pub dock: Option<Dock>,
@@ -44,15 +54,36 @@ pub fn show(
     now: f64,
     actions: &mut Vec<Action>,
 ) {
-    own_frame(ctx, world, social);
-    // The windows need its place.
-    if world.shop.is_none() && world.trade.open.is_none() && world.trade.ended.is_none() {
-        target_frame(ctx, world, social, actions);
+    let screen = screen(ctx);
+    let live = Live {
+        world,
+        social,
+        status,
+    };
+    let drawn = interface::live(ctx, &screen, &live);
+    for action in &drawn.actions {
+        match action.as_str() {
+            "help" => actions.push(Action::Toggle(Dock::Help)),
+            "menu" => actions.push(Action::Menu(Some(Page::Main))),
+            unknown => tracing::warn!(action = unknown, "the screen asks for an unknown action"),
+        }
     }
-    menu(ctx, world, status, actions);
+    if let Some(place) = drawn.component("party") {
+        party(ctx, world, social, place);
+    }
+    // The windows need its place.
+    let free = world.shop.is_none() && world.trade.open.is_none() && world.trade.ended.is_none();
+    if let Some(place) = drawn.component("target").filter(|_| free) {
+        target_frame(ctx, world, social, place, actions);
+    }
     messages(ctx, world, now);
-    action_bar(ctx, world, status, now, actions);
-    banner(ctx, world, now);
+    if let Some(place) = drawn.component("action_bar") {
+        action_bar(ctx, world, status, place, now, actions);
+    }
+    if let Some(place) = drawn.component("banner") {
+        // The band of the banner is a little below its words.
+        banner(ctx, world, now, place.rect.center() - vec2(0.0, 20.0));
+    }
     // The countdown takes its place in the middle, and blocks its button.
     if world.dead && world.leaving.is_none() {
         death_notice(ctx, actions);
@@ -63,53 +94,105 @@ pub fn show(
     }
 }
 
+/// The screen as the editor last saved it; the one that comes with the
+/// program where there is no file. The file is read again when it changes.
+fn screen(ctx: &egui::Context) -> Screen {
+    let id = egui::Id::unique("screen of the world");
+    let file = ctx.data_mut(|data| {
+        data.get_temp_mut_or_insert_with(id, || {
+            let path = interface::file::locate(interface::hud::FILE);
+            let file = ScreenFile::open(path, interface::hud::built_in());
+            if let Some(problem) = &file.problem {
+                tracing::warn!(%problem, "the screen of the world cannot be used");
+            }
+            Arc::new(Mutex::new(file))
+        })
+        .clone()
+    });
+    let mut file = file.lock().unwrap_or_else(PoisonError::into_inner);
+    file.refresh();
+    file.screen().clone()
+}
+
+/// The values of [`interface::hud::VALUES`], from the game.
+struct Live<'a> {
+    world: &'a World,
+    social: &'a Social,
+    status: &'a Status,
+}
+
+impl interface::Source for Live<'_> {
+    fn text(&self, key: &str) -> Option<String> {
+        let stats = &self.world.stats;
+        Some(match key {
+            "player.name" => self.world.name.clone(),
+            "player.level" => stats.level.to_string(),
+            "player.gold" => {
+                let gold = theme::gold(stats.gold);
+                gold.trim_end_matches(" gold").to_owned()
+            }
+            "player.health" => stats.hp.to_string(),
+            "player.health.max" => stats.max_hp.to_string(),
+            "player.mana" => stats.mana.to_string(),
+            "player.mana.max" => stats.max_mana.to_string(),
+            "player.attack" => stats.attack.to_string(),
+            "player.defense" => stats.defense.to_string(),
+            "place.name" => self.world.map.name.clone(),
+            "connection" => {
+                let mut numbers = Vec::new();
+                if let Some(ping) = self.status.ping {
+                    numbers.push(format!("{} ms", ping.as_millis()));
+                }
+                if let Some(fps) = self.status.fps {
+                    numbers.push(format!("{fps:.0} fps  {:.1} ms", 1000.0 / fps));
+                }
+                numbers.join("   ")
+            }
+            _ => return None,
+        })
+    }
+
+    fn part(&self, key: &str) -> Option<f32> {
+        let stats = &self.world.stats;
+        Some(match key {
+            "player.health.part" => stats.hp as f32 / stats.max_hp.max(1) as f32,
+            "player.mana.part" => stats.mana as f32 / stats.max_mana.max(1) as f32,
+            "player.experience.part" => xp_fraction(stats),
+            _ => return None,
+        })
+    }
+
+    fn flag(&self, key: &str) -> Option<bool> {
+        Some(match key {
+            "player.dead" => self.world.dead,
+            "player.in_party" => self.social.state.party.is_some(),
+            "help.open" => self.status.dock == Some(Dock::Help),
+            _ => return None,
+        })
+    }
+}
+
 fn area(id: &str, anchor: Align2, offset: [f32; 2]) -> egui::Area {
     egui::Area::new(egui::Id::unique(id)).anchor(anchor, offset)
 }
 
-fn own_frame(ctx: &egui::Context, world: &World, social: &Social) {
-    let stats = &world.stats;
-    area("own", Align2::LEFT_TOP, [12.0, 12.0]).show(ctx, |ui| {
-        theme::panel().show(ui, |ui| {
-            ui.set_width(OWN_WIDTH);
-            ui.spacing_mut().item_spacing.y = 4.0;
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(&world.name).strong().color(theme::OWN_NAME));
-                let level = RichText::new(format!("Level {}", stats.level)).strong();
-                theme::right(ui, |ui| ui.label(level.color(theme::GOLD)));
+fn party(ctx: &egui::Context, world: &World, social: &Social, place: &Placed) {
+    let Some(party) = &social.state.party else {
+        return;
+    };
+    place.area("party").show(ctx, |ui| {
+        theme::panel()
+            .inner_margin(egui::Margin::symmetric(14, 10))
+            .show(ui, |ui| {
+                ui.set_width(place.rect.width() - 28.0);
+                ui.spacing_mut().item_spacing.y = 4.0;
+                theme::caption(ui, "Party");
+                let me = social.me();
+                let others = party.members.iter();
+                for member in others.filter(|m| !m.name.eq_ignore_ascii_case(me)) {
+                    party_member(ui, world, member, member.name == party.leader);
+                }
             });
-            theme::health_row(ui, OWN_WIDTH, stats.hp, stats.max_hp, theme::HEALTH)
-                .on_hover_text("Health");
-            let mana = format!("{} / {}", stats.mana, stats.max_mana);
-            let part = stats.mana as f32 / stats.max_mana.max(1) as f32;
-            let size = egui::vec2(OWN_WIDTH, 16.0);
-            theme::bar_row(ui, size, part, &mana, theme::MANA)
-                .on_hover_text("Mana, for skills. It comes back slowly.");
-            let size = egui::vec2(OWN_WIDTH, 14.0);
-            let text = xp_text(stats);
-            theme::bar_row(ui, size, xp_fraction(stats), &text, theme::EXPERIENCE)
-                .on_hover_text("Experience. Killing monsters fills it; then you gain a level.");
-            ui.horizontal(|ui| {
-                let gold = RichText::new(theme::gold(stats.gold)).size(14.0);
-                ui.label(gold.color(theme::GOLD));
-                let text = format!("Atk {}  Def {}", stats.attack, stats.defense);
-                theme::right(ui, |ui| theme::note(ui, &text));
-            });
-        });
-        if let Some(party) = &social.state.party {
-            theme::panel()
-                .inner_margin(egui::Margin::symmetric(10, 6))
-                .show(ui, |ui| {
-                    ui.set_width(OWN_WIDTH);
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.label(RichText::new("Party").size(12.0).color(theme::MUTED));
-                    let me = social.me();
-                    let others = party.members.iter();
-                    for member in others.filter(|m| !m.name.eq_ignore_ascii_case(me)) {
-                        party_member(ui, world, member, member.name == party.leader);
-                    }
-                });
-        }
     });
 }
 
@@ -125,7 +208,7 @@ fn party_member(ui: &mut Ui, world: &World, member: &protocol::MemberView, leads
         } else {
             member.name.clone()
         };
-        let label = ui.label(RichText::new(name).size(14.0).color(color));
+        let label = ui.label(RichText::new(name).size(17.0).color(color));
         if leads {
             label.on_hover_text("Leads the party");
         }
@@ -134,11 +217,10 @@ fn party_member(ui: &mut Ui, world: &World, member: &protocol::MemberView, leads
             match world.player_named(&member.name) {
                 Some((_, seen)) if member.online => {
                     let part = seen.hp as f32 / seen.max_hp.max(1) as f32;
-                    let size = egui::vec2(90.0, 9.0);
-                    theme::bar_row(ui, size, part, "", theme::HEALTH);
+                    theme::bar_row(ui, vec2(140.0, 11.0), part, "", theme::HEALTH);
                 }
                 _ => {
-                    let place = RichText::new(whereabouts(world, member)).size(12.0);
+                    let place = RichText::new(whereabouts(world, member)).size(theme::TINY);
                     ui.label(place.color(theme::MUTED));
                 }
             }
@@ -146,53 +228,73 @@ fn party_member(ui: &mut Ui, world: &World, member: &protocol::MemberView, leads
     });
 }
 
-fn target_frame(ctx: &egui::Context, world: &World, social: &Social, actions: &mut Vec<Action>) {
+fn target_frame(
+    ctx: &egui::Context,
+    world: &World,
+    social: &Social,
+    place: &Placed,
+    actions: &mut Vec<Action>,
+) {
     let (Some(id), Some(target)) = (world.target(), world.target_entity()) else {
         return;
     };
-    area("target", Align2::CENTER_TOP, [-40.0, 12.0]).show(ctx, |ui| {
+    place.area("target").show(ctx, |ui| {
         theme::panel().show(ui, |ui| {
-            ui.set_width(if target.is_player() { 330.0 } else { 240.0 });
-            let width = ui.available_width();
+            ui.set_width(if target.is_player() { 500.0 } else { 380.0 });
             ui.horizontal(|ui| {
-                let color = crate::view::nameplates::name_color(&target.kind);
-                ui.label(RichText::new(&target.name).strong().color(color));
                 if target.level() > 0 {
-                    theme::note(ui, &format!("Level {}", target.level()));
+                    let (badge, _) = ui.allocate_exact_size(vec2(50.0, 50.0), Sense::hover());
+                    let level = target.level().to_string();
+                    theme::medallion(ui.painter(), badge.center(), 23.0, &level, None);
                 }
-                if let Kind::Monster { elite: true, .. } = target.kind {
-                    ui.label(RichText::new("Elite").size(13.0).color(theme::GOLD));
-                }
-                theme::right(ui, |ui| {
-                    let distance = world.distance_to(target);
-                    let too_far = distance > world.data.game.player.attack_range;
-                    let note = if target.dead {
-                        RichText::new("Dead").color(theme::MUTED)
-                    } else if world.attacking() && too_far {
-                        RichText::new("Too far to hit").color(theme::PROBLEM)
-                    } else {
-                        RichText::new(format!("{distance:.0} m")).color(theme::MUTED)
-                    };
-                    ui.label(note.size(13.0));
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 5.0;
+                    target_title(ui, world, target);
+                    if target.max_hp > 0 {
+                        let color = theme::health_color(target);
+                        let width = ui.available_width();
+                        theme::health_row(ui, width, target.hp, target.max_hp, color);
+                    }
                 });
             });
-            if target.max_hp > 0 {
-                let color = theme::health_color(target);
-                theme::health_row(ui, width, target.hp, target.max_hp, color);
-            }
             if target.is_player() {
                 player_buttons(ui, id, target, social, actions);
             } else if target.is_shop() {
                 let near = world.distance_to(target) <= world.data.game.economy.shop_range;
-                let button = egui::Button::new("Buy and sell");
-                let response = ui.add_enabled(near, button);
-                if response.clicked() {
-                    actions.push(Action::OpenShop(id));
-                }
-                if !near {
-                    theme::note(ui, "Walk closer to trade.");
-                }
+                ui.horizontal(|ui| {
+                    let button = egui::Button::new("Buy and sell");
+                    if ui.add_enabled(near, button).clicked() {
+                        actions.push(Action::OpenShop(id));
+                    }
+                    if !near {
+                        theme::note(ui, "Walk closer to trade.");
+                    }
+                });
             }
+        });
+    });
+}
+
+/// Name, rank and distance of the target.
+fn target_title(ui: &mut Ui, world: &World, target: &Entity) {
+    ui.horizontal(|ui| {
+        let color = crate::view::nameplates::name_color(&target.kind);
+        let font = theme::display(ui.ctx(), 20.0);
+        ui.label(RichText::new(&target.name).font(font).color(color));
+        if let Kind::Monster { elite: true, .. } = target.kind {
+            ui.label(RichText::new("Elite").size(theme::SMALL).color(theme::GOLD));
+        }
+        theme::right(ui, |ui| {
+            let distance = world.distance_to(target);
+            let too_far = distance > world.data.game.player.attack_range;
+            let note = if target.dead {
+                RichText::new("Dead").color(theme::MUTED)
+            } else if world.attacking() && too_far {
+                RichText::new("Too far to hit").color(theme::PROBLEM)
+            } else {
+                RichText::new(format!("{distance:.0} m")).color(theme::MUTED)
+            };
+            ui.label(note.size(theme::SMALL));
         });
     });
 }
@@ -206,8 +308,8 @@ fn player_buttons(
     actions: &mut Vec<Action>,
 ) {
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        ui.spacing_mut().button_padding = egui::vec2(8.0, 4.0);
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.spacing_mut().button_padding = vec2(11.0, 5.0);
         let name = || target.name.clone();
         if ui.button("Trade").clicked() {
             actions.push(Action::TradeInvite(id));
@@ -231,36 +333,8 @@ fn player_buttons(
     });
 }
 
-fn menu(ctx: &egui::Context, world: &World, status: &Status, actions: &mut Vec<Action>) {
-    area("menu", Align2::RIGHT_TOP, [-12.0, 12.0]).show(ctx, |ui| {
-        ui.horizontal(|ui| {
-            egui::Frame::new()
-                .fill(Color32::from_black_alpha(150))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(egui::Margin::symmetric(8, 6))
-                .show(ui, |ui| {
-                    ui.label(RichText::new(&world.map.name).strong());
-                    if let Some(ping) = status.ping {
-                        theme::note(ui, &format!("ping {} ms", ping.as_millis()));
-                    }
-                    if let Some(fps) = status.fps {
-                        let text = format!("{fps:.0} fps {:.1} ms", 1000.0 / fps);
-                        theme::note(ui, &text);
-                    }
-                });
-            let help = egui::Button::new("Help (H)").selected(status.dock == Some(Dock::Help));
-            if ui.add(help).clicked() {
-                actions.push(Action::Toggle(Dock::Help));
-            }
-            if ui.button("Menu").clicked() {
-                actions.push(Action::Menu(Some(Page::Main)));
-            }
-        });
-    });
-}
-
 /// Fades in and out in the upper half of the window.
-fn banner(ctx: &egui::Context, world: &World, now: f64) {
+fn banner(ctx: &egui::Context, world: &World, now: f64, at: Pos2) {
     let Some(banner) = world.banner.as_ref().filter(|_| !world.dead) else {
         return;
     };
@@ -269,115 +343,176 @@ fn banner(ctx: &egui::Context, world: &World, now: f64) {
         .min((BANNER_SECONDS - age) * 1.5)
         .clamp(0.0, 1.0) as f32;
     let painter = ctx.layer_painter(egui::LayerId::background());
-    let screen = ctx.content_rect();
-    let at = egui::pos2(screen.center().x - 40.0, screen.height() * 0.3);
-    // Labels of the world may be behind it.
-    let shade = egui::Rect::from_center_size(at + egui::vec2(0.0, 12.0), egui::vec2(480.0, 84.0));
-    painter.rect_filled(
-        shade,
-        8.0,
-        Color32::from_black_alpha(170).gamma_multiply(fade),
-    );
-    for (text, size, down, color) in [
-        (&banner.title, 40.0, 0.0, theme::GOLD),
-        (&banner.text, 17.0, 34.0, Color32::WHITE),
+    // Labels of the world may be behind it: a band that fades out sideways.
+    let dark = Color32::from_black_alpha((150.0 * fade) as u8);
+    let band = Rect::from_center_size(at + vec2(0.0, 20.0), vec2(900.0, 136.0));
+    let mut mesh = egui::Mesh::default();
+    for (part, color) in [
+        (0.0, Color32::TRANSPARENT),
+        (0.3, dark),
+        (0.7, dark),
+        (1.0, Color32::TRANSPARENT),
     ] {
-        for (offset, color) in [(2.0, Color32::from_black_alpha(200)), (0.0, color)] {
-            painter.text(
-                at + egui::vec2(offset, down + offset),
-                Align2::CENTER_CENTER,
-                text,
-                FontId::proportional(size),
-                color.gamma_multiply(fade),
-            );
-        }
+        let x = band.left() + band.width() * part;
+        mesh.colored_vertex(pos2(x, band.top()), color);
+        mesh.colored_vertex(pos2(x, band.bottom()), color);
     }
+    for i in 0..3 {
+        mesh.add_triangle(i * 2, i * 2 + 1, i * 2 + 2);
+        mesh.add_triangle(i * 2 + 1, i * 2 + 2, i * 2 + 3);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+    let title = theme::display(ctx, 56.0);
+    let color = theme::GOLD.gamma_multiply(fade);
+    theme::shadowed(
+        &painter,
+        at,
+        Align2::CENTER_CENTER,
+        &banner.title,
+        title,
+        color,
+    );
+    theme::ornament(&painter, at + vec2(0.0, 40.0), 520.0, fade);
+    let color = Color32::WHITE.gamma_multiply(fade);
+    let font = FontId::proportional(22.0);
+    let below = at + vec2(0.0, 64.0);
+    theme::shadowed(
+        &painter,
+        below,
+        Align2::CENTER_CENTER,
+        &banner.text,
+        font,
+        color,
+    );
 }
 
 fn messages(ctx: &egui::Context, world: &World, now: f64) {
     let above_chat = chat::bottom(ctx) - chat::HEIGHT;
-    area("messages", Align2::LEFT_BOTTOM, [14.0, above_chat])
-        .interactable(false)
-        .show(ctx, |ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            for line in world.log.recent(now, MESSAGE_SECONDS, MAX_MESSAGES) {
-                let left = ((MESSAGE_SECONDS - (now - line.time)) as f32).clamp(0.0, 1.0);
-                let color = match line.tone {
-                    Tone::Info => theme::TEXT,
-                    Tone::Gain => theme::GAIN,
-                    Tone::Problem => theme::PROBLEM,
-                };
-                let mut text = line.text.clone();
-                if line.count > 1 {
-                    text += &format!(" (x{})", line.count);
-                }
-                egui::Frame::new()
-                    .fill(Color32::from_black_alpha(150))
-                    .corner_radius(CornerRadius::same(3))
-                    .inner_margin(egui::Margin::symmetric(7, 3))
-                    .multiply_with_opacity(left)
-                    .show(ui, |ui| {
-                        ui.set_max_width(320.0);
-                        let color = color.gamma_multiply(left);
-                        ui.label(RichText::new(text).size(14.0).color(color));
-                    });
+    area(
+        "messages",
+        Align2::LEFT_BOTTOM,
+        [theme::EDGE_GAP, above_chat],
+    )
+    .interactable(false)
+    .show(ctx, |ui| {
+        ui.spacing_mut().item_spacing.y = 3.0;
+        for line in world.log.recent(now, MESSAGE_SECONDS, MAX_MESSAGES) {
+            let left = ((MESSAGE_SECONDS - (now - line.time)) as f32).clamp(0.0, 1.0);
+            let color = match line.tone {
+                Tone::Info => theme::TEXT,
+                Tone::Gain => theme::GAIN,
+                Tone::Problem => theme::PROBLEM,
+            };
+            let mut text = line.text.clone();
+            if line.count > 1 {
+                text += &format!(" (x{})", line.count);
             }
-        });
+            let font = FontId::proportional(16.5);
+            let words = ui.painter().layout(text, font, color, 440.0);
+            let size = words.size() + vec2(24.0, 9.0);
+            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+            let painter = ui.painter();
+            theme::plate(painter, rect, left);
+            let strip = rect.with_max_x(rect.left() + 3.0);
+            painter.rect_filled(strip, 0.0, color.gamma_multiply(left));
+            let at = rect.min + vec2(14.0, 4.0);
+            painter.galley_with_override_text_color(at, words, color.gamma_multiply(left));
+        }
+    });
 }
 
 fn action_bar(
     ctx: &egui::Context,
     world: &World,
     status: &Status,
+    place: &Placed,
     now: f64,
     actions: &mut Vec<Action>,
 ) {
-    // Beside the chat where there is room for both.
-    let aside = if chat::bottom(ctx) > -20.0 {
-        (chat::WIDTH * 0.5 - 100.0).max(0.0)
-    } else {
-        0.0
-    };
-    area("actions", Align2::CENTER_BOTTOM, [aside, -12.0]).show(ctx, |ui| {
+    place.area("actions").show(ctx, |ui| {
         ui.vertical_centered(|ui| {
             if let Some(hint) = interaction(world) {
-                let button = egui::Button::new(RichText::new(hint).color(theme::GOLD));
-                if ui.add(button).clicked() {
+                if key_hint(ui, "E", &hint).clicked() {
                     actions.push(Action::Interact);
                 }
             }
             theme::panel()
-                .inner_margin(egui::Margin::same(6))
+                .inner_margin(egui::Margin::same(BAR_MARGIN))
                 .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 5.0;
+                    ui.spacing_mut().item_spacing = vec2(SLOT_GAP, SLOT_GAP);
+                    let row = ui.horizontal(|ui| {
                         let look = Look {
+                            glyph: Some(Glyph::Attack),
                             active: world.attacking(),
                             dim: world.dead || world.map.safe,
                             ..Look::default()
                         };
-                        let attack = bar_button(ui, "F", "Attack", look);
+                        let attack = bar_button(ui, "F", look);
                         if attack.clicked() {
                             actions.push(Action::ToggleAttack);
                         }
-                        attack.on_hover_text("Hit the target again and again, on / off");
+                        attack.on_hover_text("Attack\nHit the target again and again, on / off");
                         skill_buttons(ui, world, now, actions);
                         potion_buttons(ui, world, now, actions);
-                        for (key, label, dock) in
-                            [("I", "Bag", Dock::Inventory), ("O", "Social", Dock::Social)]
-                        {
+                        for (key, glyph, hint, dock) in [
+                            ("I", Glyph::Bag, "Inventory", Dock::Inventory),
+                            ("O", Glyph::People, "Friends, party, guild", Dock::Social),
+                        ] {
                             let look = Look {
+                                glyph: Some(glyph),
                                 open: status.dock == Some(dock),
                                 ..Look::default()
                             };
-                            if bar_button(ui, key, label, look).clicked() {
+                            let button = bar_button(ui, key, look);
+                            if button.clicked() {
                                 actions.push(Action::Toggle(dock));
                             }
+                            button.on_hover_text(hint);
                         }
                     });
+                    experience(ui, world, row.response.rect.width());
                 });
         });
     });
+}
+
+/// The way to the next level, in ten parts.
+fn experience(ui: &mut Ui, world: &World, width: f32) {
+    let stats = &world.stats;
+    let size = vec2(width, EXPERIENCE_HEIGHT);
+    let part = xp_fraction(stats);
+    let bar = theme::bar_row(ui, size, part, "", theme::EXPERIENCE);
+    let rect = bar.rect;
+    for i in 1..10 {
+        let x = rect.left() + rect.width() * i as f32 / 10.0;
+        let notch = Stroke::new(1.0, Color32::from_black_alpha(150));
+        ui.painter().vline(x.round() + 0.5, rect.y_range(), notch);
+    }
+    let text = format!(
+        "Experience: {}\nKilling monsters fills it; then you gain a level.",
+        xp_text(stats)
+    );
+    bar.on_hover_text(text);
+}
+
+/// A key and what it would do now, to click as well.
+fn key_hint(ui: &mut Ui, key: &str, text: &str) -> Response {
+    let font = FontId::proportional(theme::BODY);
+    let words = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, theme::GOLD);
+    let size = vec2(words.size().x + 78.0, 44.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let painter = ui.painter();
+    painter.extend(theme::panel_shapes(rect));
+    if response.hovered() {
+        painter.rect_filled(rect.shrink(2.0), 2.0, Color32::from_white_alpha(14));
+    }
+    let cap = Rect::from_center_size(rect.left_center() + vec2(30.0, 0.0), vec2(28.0, 28.0));
+    theme::keycap(painter, cap, key);
+    let at = pos2(cap.right() + 12.0, rect.center().y - words.size().y * 0.5);
+    painter.galley(at, words, theme::GOLD);
+    response
 }
 
 /// What the E key would do now.
@@ -386,16 +521,24 @@ fn interaction(world: &World) -> Option<String> {
         return None;
     }
     if let Some((_, loot)) = world.loot_in_reach() {
-        return Some(format!("E  Pick up {}", loot.name));
+        return Some(format!("Pick up {}", loot.name));
     }
     let (_, npc) = world.shop_in_reach().filter(|_| world.shop.is_none())?;
-    Some(format!("E  Buy and sell: {}", npc.name))
+    Some(format!("Buy and sell: {}", npc.name))
 }
 
 fn skill_buttons(ui: &mut Ui, world: &World, now: f64, actions: &mut Vec<Action>) {
     for (i, skill) in world.skills.0.iter().enumerate() {
         let no_mana = skill.readiness(world.stats.mana, now) == Readiness::NoMana;
+        let glyph = match skill.def.effect {
+            // From farther away than a blade reaches.
+            SkillEffect::Damage if skill.def.range > 5.0 => Glyph::Bolt,
+            SkillEffect::Damage => Glyph::Strike,
+            SkillEffect::AreaDamage => Glyph::Whirl,
+            SkillEffect::Heal => Glyph::Heal,
+        };
         let look = Look {
+            glyph: Some(glyph),
             dim: world.dead || (skill.harms() && world.map.safe),
             cooldown: skill.remaining_fraction(now),
             seconds: skill.remaining(now),
@@ -404,11 +547,16 @@ fn skill_buttons(ui: &mut Ui, world: &World, now: f64, actions: &mut Vec<Action>
             ..Look::default()
         };
         let key = skill.def.hotkey.to_string();
-        let button = bar_button(ui, &key, &skill.def.name, look);
+        let button = bar_button(ui, &key, look);
         if button.clicked() {
             actions.push(Action::UseSkill(i));
         }
-        let text = format!("{}\n{}", skill.def.name, skill.description());
+        let text = format!(
+            "{}  ({} mana)\n{}",
+            skill.def.name,
+            skill.def.mana_cost,
+            skill.description()
+        );
         button.on_hover_text(text);
     }
 }
@@ -425,16 +573,13 @@ fn potion_buttons(ui: &mut Ui, world: &World, now: f64, actions: &mut Vec<Action
             dim: world.dead || count == 0,
             cooldown: if count > 0 { cooldown } else { 0.0 },
             seconds: if count > 0 { seconds } else { 0.0 },
+            count: Some(count),
             ..Look::default()
         };
-        let button = bar_button(ui, key, &format!("x {count}"), look);
-        if seconds <= 0.0 || count == 0 {
-            let template = found.map_or(template, |(item, _)| item.template.as_str());
-            let center = button.rect.center_top() + egui::vec2(4.0, 21.0);
-            let picture = Rect::from_center_size(center, egui::vec2(34.0, 34.0));
-            let opacity = if count > 0 { 1.0 } else { 0.35 };
-            icons::item(ui.painter(), picture, &world.data, template, 1, opacity);
-        }
+        let template = found.map_or(template, |(item, _)| item.template.as_str());
+        let button = bar_button_with(ui, key, look, |painter, rect, opacity| {
+            icons::item(painter, rect, &world.data, template, 1, opacity);
+        });
         if button.clicked() {
             actions.push(Action::UsePotion(potion));
         }
@@ -445,6 +590,7 @@ fn potion_buttons(ui: &mut Ui, world: &World, now: f64, actions: &mut Vec<Action
 
 #[derive(Default)]
 struct Look {
+    glyph: Option<Glyph>,
     /// Fighting: a warning red.
     active: bool,
     /// Its window is open.
@@ -457,68 +603,102 @@ struct Look {
     mana: Option<(u32, bool)>,
     /// Ready but for the mana.
     missing: bool,
+    /// How many there are of it.
+    count: Option<u32>,
 }
 
-/// A button of the action bar: key and mana cost in the corners, name below,
-/// cooldown as a dark clock hand sweeping away.
-fn bar_button(ui: &mut Ui, key: &str, label: &str, look: Look) -> Response {
-    let (rect, response) = ui.allocate_exact_size(BUTTON, Sense::click());
-    let painter = ui.painter().with_clip_rect(rect.expand(2.0));
-    let fill = match () {
-        () if look.active => Color32::from_rgb(134, 44, 32),
-        () if look.open => theme::ACCENT,
-        () if look.missing => Color32::from_rgb(34, 38, 58),
-        () if response.is_pointer_button_down_on() => Color32::from_rgb(96, 82, 58),
-        () if response.hovered() => Color32::from_rgb(78, 70, 56),
-        () => Color32::from_rgb(54, 50, 44),
-    };
-    let edge = if look.active {
-        Color32::from_rgb(255, 150, 90)
-    } else {
-        Color32::from_rgb(110, 98, 74)
-    };
-    painter.rect_filled(rect, 4.0, fill);
-    if look.cooldown > 0.0 {
-        sweep(&ui.painter().with_clip_rect(rect), rect, look.cooldown);
+fn bar_button(ui: &mut Ui, key: &str, look: Look) -> Response {
+    let glyph = look.glyph;
+    bar_button_with(ui, key, look, |painter, rect, opacity| {
+        if let Some(glyph) = glyph {
+            icons::glyph(painter, rect, glyph, opacity);
+        }
+    })
+}
+
+/// A button of the action bar: its picture, key and cost in the corners, and
+/// the cooldown as a dark clock hand sweeping away. `picture` gets the place
+/// and the opacity to draw with.
+fn bar_button_with(
+    ui: &mut Ui,
+    key: &str,
+    look: Look,
+    picture: impl FnOnce(&Painter, Rect, f32),
+) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(SLOT, SLOT), Sense::click());
+    let painter = ui.painter().with_clip_rect(rect);
+    theme::slot(&painter, rect, response.hovered(), false);
+    let faded = look.dim || look.missing;
+    let opacity = if faded { 0.38 } else { 1.0 };
+    let inside = rect.shrink(2.5);
+    if let Some(glyph) = look.glyph {
+        let tint = icons::glyph_tint(glyph).gamma_multiply(opacity);
+        painter.add(theme::gradient(inside, Color32::TRANSPARENT, tint));
     }
-    painter.rect_stroke(rect, 4.0, Stroke::new(1.5, edge), StrokeKind::Inside);
-    let faded = look.dim || look.missing || look.cooldown > 0.0;
-    let color = if faded { theme::MUTED } else { theme::TEXT };
-    painter.text(
-        rect.min + egui::vec2(7.0, 4.0),
+    if look.active {
+        let glow = Color32::from_rgba_unmultiplied(220, 60, 30, 90);
+        painter.rect_filled(inside, 2.0, glow);
+    }
+    if look.missing {
+        let cold = Color32::from_rgba_unmultiplied(40, 60, 140, 70);
+        painter.rect_filled(inside, 2.0, cold);
+    }
+    picture(&painter, rect.shrink(9.0), opacity);
+    if response.is_pointer_button_down_on() {
+        painter.rect_filled(inside, 2.0, Color32::from_black_alpha(70));
+    }
+    if look.cooldown > 0.0 {
+        sweep(&painter.with_clip_rect(inside), rect, look.cooldown);
+    }
+    let edge = match () {
+        () if look.active => Stroke::new(2.5, Color32::from_rgb(255, 150, 90)),
+        () if look.open => Stroke::new(2.0, theme::GOLD),
+        () if response.hovered() => Stroke::new(1.5, theme::TRIM_LIGHT),
+        () => Stroke::new(1.0, theme::TRIM),
+    };
+    painter.rect_stroke(rect.shrink(0.5), 4.0, edge, StrokeKind::Inside);
+
+    let small = FontId::proportional(14.5);
+    let at = rect.min + vec2(6.0, 3.0);
+    theme::shadowed(
+        &painter,
+        at,
         Align2::LEFT_TOP,
         key,
-        FontId::proportional(14.0),
+        small.clone(),
         theme::GOLD,
-    );
-    painter.text(
-        rect.center_bottom() - egui::vec2(0.0, 6.0),
-        Align2::CENTER_BOTTOM,
-        label,
-        // Long names must fit too.
-        FontId::proportional(if label.len() > 10 { 10.5 } else { 12.0 }),
-        color,
     );
     if let Some((cost, missing)) = look.mana {
         let color = if missing {
             Color32::from_rgb(255, 120, 110)
         } else {
-            Color32::from_rgb(130, 180, 255)
+            Color32::from_rgb(140, 190, 255)
         };
-        painter.text(
-            egui::pos2(rect.max.x - 6.0, rect.min.y + 5.0),
-            Align2::RIGHT_TOP,
-            cost.to_string(),
-            FontId::proportional(12.0),
-            color,
-        );
+        let at = pos2(rect.right() - 6.0, rect.top() + 3.0);
+        let cost = cost.to_string();
+        theme::shadowed(&painter, at, Align2::RIGHT_TOP, &cost, small.clone(), color);
+    }
+    if let Some(count) = look.count {
+        let color = if count > 0 {
+            Color32::WHITE
+        } else {
+            theme::MUTED
+        };
+        let at = rect.max - vec2(6.0, 3.0);
+        let count = count.to_string();
+        let font = FontId::proportional(16.0);
+        theme::shadowed(&painter, at, Align2::RIGHT_BOTTOM, &count, font, color);
     }
     if look.seconds > 0.0 {
-        painter.text(
-            rect.center_top() + egui::vec2(0.0, 14.0),
-            Align2::CENTER_TOP,
-            format!("{:.1}", look.seconds),
-            FontId::proportional(19.0),
+        let font = theme::display(ui.ctx(), 24.0);
+        let text = format!("{:.1}", look.seconds);
+        let at = rect.center();
+        theme::shadowed(
+            &painter,
+            at,
+            Align2::CENTER_CENTER,
+            &text,
+            font,
             Color32::WHITE,
         );
     }
@@ -557,15 +737,17 @@ fn death_notice(ctx: &egui::Context, actions: &mut Vec<Action>) {
         0.0,
         Color32::from_rgba_unmultiplied(60, 0, 0, 90),
     );
-    area("dead", Align2::CENTER_CENTER, [0.0, -60.0]).show(ctx, |ui| {
+    area("dead", Align2::CENTER_CENTER, [0.0, -110.0]).show(ctx, |ui| {
         theme::panel()
-            .inner_margin(egui::Margin::same(20))
+            .inner_margin(egui::Margin::same(26))
             .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
-                    ui.set_width(240.0);
-                    ui.label(RichText::new("You died").size(30.0).color(theme::PROBLEM));
+                    ui.set_width(340.0);
+                    let font = theme::display(ui.ctx(), 44.0);
+                    ui.label(RichText::new("You died").font(font).color(theme::PROBLEM));
+                    theme::divider(ui);
                     ui.label("You keep everything you own.");
-                    ui.add_space(4.0);
+                    ui.add_space(8.0);
                     if theme::main_button(ui, "Respawn (R)", true).clicked() {
                         actions.push(Action::Respawn);
                     }

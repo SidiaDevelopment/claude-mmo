@@ -9,9 +9,9 @@ use crate::game::inventory::{item_stats, stack_name};
 use crate::game::shop::{buy_price, goods, sell_price, OpenShop, MAX_QUANTITY};
 use crate::game::World;
 
-const WIDTH: f32 = 390.0;
-const LIST_HEIGHT: f32 = 330.0;
-const PICTURE: f32 = 30.0;
+const WIDTH: f32 = 540.0;
+const LIST_HEIGHT: f32 = 470.0;
+const PICTURE: f32 = 46.0;
 
 #[derive(Default)]
 pub struct ShopWindow {
@@ -54,8 +54,10 @@ impl ShopWindow {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.selling, false, "Buy");
                 ui.selectable_value(&mut self.selling, true, "Sell");
-                let gold = RichText::new(format!("You have {}", theme::gold(world.stats.gold)));
-                theme::right(ui, |ui| ui.label(gold.color(theme::GOLD)));
+                theme::right(ui, |ui| {
+                    theme::gold_label(ui, world.stats.gold, theme::BODY);
+                    theme::note(ui, "You have");
+                });
             });
             ui.separator();
             if self.selling {
@@ -68,7 +70,7 @@ impl ShopWindow {
 
     fn buy_list(&mut self, ui: &mut Ui, world: &World, shop: &OpenShop, out: &mut Vec<Action>) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("How many").size(13.0).color(theme::MUTED));
+            theme::note(ui, "How many");
             for n in [1, 5, 10] {
                 ui.selectable_value(&mut self.quantity.0, n, format!("{n}"));
             }
@@ -115,14 +117,22 @@ fn row(ui: &mut Ui, world: &World, def: &ItemDef, quantity: u16, buttons: impl F
     ui.horizontal(|ui| {
         let size = egui::vec2(PICTURE, PICTURE);
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-        icons::item(ui.painter(), rect, &world.data, &def.key, 1, 1.0);
+        theme::slot(ui.painter(), rect, false, false);
+        icons::item(
+            ui.painter(),
+            rect.shrink(3.0),
+            &world.data,
+            &def.key,
+            1,
+            1.0,
+        );
         ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.spacing_mut().item_spacing.y = 1.0;
             let name = stack_name(&world.data, &def.key, quantity.into());
-            ui.label(RichText::new(name).size(14.0));
+            ui.label(RichText::new(name).size(theme::BODY));
             ui.label(
                 RichText::new(item_stats(def))
-                    .size(11.0)
+                    .size(theme::TINY)
                     .color(theme::MUTED),
             );
         });

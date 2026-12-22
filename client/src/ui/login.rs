@@ -24,19 +24,17 @@ impl LoginScreen {
     /// `progress`: what is being waited for, if a login is under way.
     pub fn show(&mut self, ctx: &egui::Context, progress: Option<&str>) -> Option<Action> {
         let mut action = None;
-        theme::centered_dialog(ctx, "login", |ui| {
-            let title = if self.registering {
-                "Create an account"
-            } else {
-                "Log in"
-            };
-            ui.heading(title);
-            ui.add_space(4.0);
+        let title = if self.registering {
+            "Create an account"
+        } else {
+            "Log in"
+        };
+        theme::centered_dialog(ctx, "login", title, |ui| {
             ui.add_enabled_ui(progress.is_none(), |ui| self.fields(ui));
             if let Some(message) = &self.message {
                 theme::problem(ui, message);
             }
-            ui.add_space(4.0);
+            ui.add_space(8.0);
             if let Some(progress) = progress {
                 ui.horizontal(|ui| {
                     ui.spinner();
@@ -71,13 +69,13 @@ impl LoginScreen {
 
     fn fields(&mut self, ui: &mut egui::Ui) {
         let field = |ui: &mut egui::Ui, name: &str, value: &mut String, secret: bool| {
-            ui.label(RichText::new(name).color(theme::MUTED));
+            theme::caption(ui, name);
             ui.add(
                 TextEdit::singleline(value)
                     .id_salt(name)
                     .password(secret)
                     .desired_width(f32::INFINITY)
-                    .margin(egui::Margin::symmetric(8, 6)),
+                    .margin(egui::Margin::symmetric(10, 8)),
             )
         };
         let first = field(ui, "User name", &mut self.username, false);

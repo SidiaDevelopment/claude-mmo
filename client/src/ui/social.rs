@@ -9,7 +9,7 @@ use crate::game::World;
 use crate::social::Social;
 use crate::text;
 
-const LIST_HEIGHT: f32 = 250.0;
+const LIST_HEIGHT: f32 = 380.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tab {
@@ -104,11 +104,11 @@ impl SocialWindow {
             }
             if !social.state.ignores.is_empty() {
                 ui.add_space(6.0);
-                ui.label(RichText::new("Ignored").strong());
+                theme::caption(ui, "Ignored");
             }
             for name in &social.state.ignores {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(name).size(14.0).color(theme::MUTED));
+                    ui.label(RichText::new(name).size(17.0).color(theme::MUTED));
                     theme::right(ui, |ui| {
                         if small(ui, "Stop ignoring") {
                             let name = name.clone();
@@ -167,7 +167,8 @@ impl SocialWindow {
             theme::note(ui, &format!("Names have {}.", text::guild_name_rule()));
             return;
         };
-        ui.label(RichText::new(&guild.name).size(17.0).color(theme::GAIN));
+        let font = theme::display(ui.ctx(), 21.0);
+        ui.label(RichText::new(&guild.name).font(font).color(theme::GAIN));
         if social.leads(guild) {
             invite_row(ui, &mut self.guild, out, |name| {
                 SocialRequest::GuildInvite { name }
@@ -220,7 +221,7 @@ fn name_row(
             .id_salt(hint)
             .hint_text(hint)
             .char_limit(32)
-            .desired_width(140.0);
+            .desired_width(190.0);
         ui.add(field);
         let name = typed.trim().to_owned();
         let used = ui
@@ -273,7 +274,7 @@ fn list(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
 }
 
 fn small(ui: &mut Ui, text: &str) -> bool {
-    let button = Button::new(RichText::new(text).size(12.0)).small();
+    let button = Button::new(RichText::new(text).size(theme::TINY)).small();
     ui.add(button).clicked()
 }
 
@@ -285,15 +286,15 @@ fn who(ui: &mut Ui, world: &World, member: &MemberView, leads: bool) {
         theme::MUTED
     };
     ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.spacing_mut().item_spacing.y = 1.0;
         let name = if leads {
             format!("{} (leader)", member.name)
         } else {
             member.name.clone()
         };
-        ui.label(RichText::new(name).size(14.0).color(color));
+        ui.label(RichText::new(name).size(17.0).color(color));
         let place = whereabouts(world, member);
-        ui.label(RichText::new(place).size(11.0).color(theme::MUTED));
+        ui.label(RichText::new(place).size(theme::TINY).color(theme::MUTED));
     });
 }
 

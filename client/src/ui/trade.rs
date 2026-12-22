@@ -11,9 +11,9 @@ use crate::game::trade::{ConfirmState, Ended, OpenTrade, Side};
 use crate::game::World;
 use crate::text;
 
-const WIDTH: f32 = 390.0;
+const WIDTH: f32 = 540.0;
 /// Room for this many items before a side scrolls.
-const LIST_HEIGHT: f32 = 168.0;
+const LIST_HEIGHT: f32 = 240.0;
 
 #[derive(Default)]
 pub struct TradeWindow {
@@ -52,7 +52,8 @@ impl TradeWindow {
         actions: &mut Vec<Action>,
     ) {
         let title = format!("Trade with {}", trade.name);
-        ui.label(RichText::new(title).size(18.0).strong());
+        ui.label(theme::title_text(ui, &title));
+        theme::divider(ui);
         let view = &trade.view;
         ui.columns(2, |columns| {
             let [mine, theirs] = columns else {
@@ -89,7 +90,7 @@ impl TradeWindow {
             };
             let button = Button::new(RichText::new(label).strong())
                 .fill(theme::GREEN_BUTTON)
-                .min_size(egui::vec2(180.0, 34.0));
+                .min_size(egui::vec2(250.0, 44.0));
             if ui
                 .add_enabled(state == ConfirmState::Ready, button)
                 .clicked()
@@ -114,7 +115,7 @@ impl TradeWindow {
             let field = TextEdit::singleline(&mut self.gold)
                 .id_salt("offered gold")
                 .hint_text("Gold")
-                .desired_width(62.0);
+                .desired_width(96.0);
             let enter = ui.add(field).lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             self.gold.retain(|c| c.is_ascii_digit());
             self.gold.truncate(12);
@@ -131,32 +132,31 @@ impl TradeWindow {
 
 /// One side of the trade.
 fn offer(ui: &mut Ui, world: &World, title: &str, offer: &TradeOffer, confirmed: bool, who: &str) {
-    ui.label(RichText::new(title).strong());
+    theme::caption(ui, title);
     let edge = if confirmed {
         Color32::from_rgb(110, 210, 110)
     } else {
-        Color32::from_rgb(74, 68, 58)
+        theme::TRIM_DARK
     };
     egui::Frame::new()
-        .fill(Color32::from_rgb(30, 30, 30))
+        .fill(Color32::from_rgb(15, 13, 11))
         .stroke(egui::Stroke::new(if confirmed { 2.0 } else { 1.0 }, edge))
-        .corner_radius(CornerRadius::same(4))
-        .inner_margin(Margin::same(6))
+        .corner_radius(CornerRadius::same(3))
+        .inner_margin(Margin::same(9))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.set_height(LIST_HEIGHT);
             egui::ScrollArea::vertical()
                 .id_salt(title)
-                .max_height(LIST_HEIGHT - 24.0)
-                .min_scrolled_height(LIST_HEIGHT - 24.0)
+                .max_height(LIST_HEIGHT - 32.0)
+                .min_scrolled_height(LIST_HEIGHT - 32.0)
                 .auto_shrink([false, false])
                 .show(ui, |ui| things(ui, world, &offer.items));
-            let gold = RichText::new(theme::gold(offer.gold)).strong();
-            ui.label(gold.color(if offer.gold > 0 {
-                theme::GOLD
+            if offer.gold > 0 {
+                theme::gold_label(ui, offer.gold, theme::BODY);
             } else {
-                theme::MUTED
-            }));
+                ui.label(RichText::new("No gold").color(theme::MUTED));
+            }
         });
     let (text, color) = if confirmed {
         let verb = if who == "You" { "have" } else { "has" };
@@ -164,7 +164,7 @@ fn offer(ui: &mut Ui, world: &World, title: &str, offer: &TradeOffer, confirmed:
     } else {
         ("Not confirmed".to_owned(), theme::MUTED)
     };
-    ui.label(RichText::new(text).size(13.0).color(color));
+    ui.label(RichText::new(text).size(theme::SMALL).color(color));
 }
 
 fn things(ui: &mut Ui, world: &World, items: &[ItemView]) {
@@ -173,7 +173,7 @@ fn things(ui: &mut Ui, world: &World, items: &[ItemView]) {
     }
     for item in items {
         let row = ui.horizontal(|ui| {
-            icons::inline(ui, &world.data, &item.template, item.quantity, 26.0);
+            icons::inline(ui, &world.data, &item.template, item.quantity, 36.0);
         });
         super::inventory::tooltip(&row.response, &world.data, item);
     }
@@ -211,21 +211,22 @@ fn notice(ui: &mut Ui, world: &World, trade: &OpenTrade, now: f64) {
     let fill = if warning {
         Color32::from_rgb(104, 62, 14)
     } else {
-        Color32::from_rgb(40, 40, 40)
+        Color32::from_rgb(15, 13, 11)
     };
     egui::Frame::new()
         .fill(fill)
-        .corner_radius(CornerRadius::same(4))
-        .inner_margin(Margin::symmetric(8, 5))
+        .stroke(egui::Stroke::new(1.0, theme::TRIM_DARK))
+        .corner_radius(CornerRadius::same(3))
+        .inner_margin(Margin::symmetric(11, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.set_min_height(50.0);
+            ui.set_min_height(62.0);
             let color = if warning {
                 Color32::from_rgb(255, 224, 160)
             } else {
                 theme::TEXT
             };
-            ui.label(RichText::new(text).size(13.0).color(color));
+            ui.label(RichText::new(text).size(theme::SMALL).color(color));
         });
 }
 
@@ -256,7 +257,8 @@ fn summary(ui: &mut Ui, world: &World, ended: &Ended, actions: &mut Vec<Action>)
     let done = ended.reason == TradeClosed::Completed;
     let title = if done { "Trade completed" } else { "No trade" };
     let color = if done { theme::GAIN } else { theme::PROBLEM };
-    ui.label(RichText::new(title).size(20.0).strong().color(color));
+    ui.label(theme::title_text(ui, title).color(color));
+    theme::divider(ui);
     ui.label(text::trade_closed(ended.reason, Some(&ended.name)));
     if done {
         ui.columns(2, |columns| {
@@ -265,7 +267,7 @@ fn summary(ui: &mut Ui, world: &World, ended: &Ended, actions: &mut Vec<Action>)
                 ("You received", &ended.got, ended.got_gold),
             ];
             for (ui, (title, items, gold)) in columns.iter_mut().zip(sides) {
-                ui.label(RichText::new(title).strong());
+                theme::caption(ui, title);
                 if items.is_empty() && gold == 0 {
                     theme::note(ui, "Nothing");
                 }
@@ -273,12 +275,12 @@ fn summary(ui: &mut Ui, world: &World, ended: &Ended, actions: &mut Vec<Action>)
                     things(ui, world, items);
                 }
                 if gold > 0 {
-                    ui.label(RichText::new(theme::gold(gold)).color(theme::GOLD));
+                    theme::gold_label(ui, gold, theme::BODY);
                 }
             }
         });
     }
-    ui.add_space(4.0);
+    ui.add_space(8.0);
     let ok = ui.vertical_centered(|ui| theme::main_button(ui, "OK", true));
     if ok.inner.clicked() {
         actions.push(Action::TradeDismiss);

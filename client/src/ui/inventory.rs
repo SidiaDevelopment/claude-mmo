@@ -5,9 +5,7 @@
 //! click puts an item into the offer or takes it out. Nothing changes on the
 //! screen until the server has confirmed it.
 
-use engine::egui::{
-    self, Color32, CornerRadius, Id, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui,
-};
+use engine::egui::{self, Id, Rect, Response, RichText, Sense, Ui};
 use gamedata::{GameData, ItemKind};
 use protocol::{ItemLocation, ItemRequest, ItemView, BAG_SLOTS, EQUIP_SLOTS};
 use uuid::Uuid;
@@ -16,9 +14,9 @@ use super::{icons, theme, Action, Dock};
 use crate::game::inventory::{item_name, item_stats, slot_name, stack_name, Inventory};
 use crate::game::{shop, World};
 
-const SLOT: f32 = 46.0;
+const SLOT: f32 = 62.0;
 const COLUMNS: u16 = 6;
-const GAP: f32 = 4.0;
+const GAP: f32 = 6.0;
 
 #[derive(Default)]
 pub struct InventoryWindow {
@@ -56,12 +54,13 @@ impl InventoryWindow {
             self.worn(ui, world, &mut requests);
             ui.horizontal(|ui| {
                 let count = format!("Bag {} / {BAG_SLOTS}", inventory.bag_count());
-                ui.label(RichText::new(count).size(13.0).color(theme::MUTED));
-                let gold = RichText::new(theme::gold(world.stats.gold));
-                theme::right(ui, |ui| ui.label(gold.strong().color(theme::GOLD)));
+                theme::caption(ui, &count);
+                theme::right(ui, |ui| {
+                    theme::gold_label(ui, world.stats.gold, theme::BODY)
+                });
             });
             self.bag(ui, world, &mut requests);
-            ui.separator();
+            theme::divider(ui);
             self.details(ui, world, &mut requests);
         });
         drag_picture(ctx, world);
@@ -74,26 +73,28 @@ impl InventoryWindow {
     /// The equipment slots with their names, and what they add up to.
     fn worn(&mut self, ui: &mut Ui, world: &World, requests: &mut Vec<Action>) {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = GAP * 2.0;
+            ui.spacing_mut().item_spacing.x = GAP * 2.5;
             for slot in 0..EQUIP_SLOTS {
                 ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 1.0;
+                    ui.spacing_mut().item_spacing.y = 2.0;
                     self.slot(ui, world, Place::Worn(slot), requests);
-                    ui.allocate_ui(egui::vec2(SLOT, 14.0), |ui| {
+                    ui.allocate_ui(egui::vec2(SLOT, 18.0), |ui| {
                         ui.set_width(SLOT);
-                        let name = RichText::new(slot_name(slot)).size(11.0);
+                        let name = RichText::new(slot_name(slot)).size(theme::TINY);
                         ui.vertical_centered(|ui| ui.label(name.color(theme::MUTED)));
                     });
                 });
             }
             ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 3.0;
+                ui.spacing_mut().item_spacing.y = 5.0;
                 for (what, amount) in [
                     ("Attack", world.stats.attack),
                     ("Defense", world.stats.defense),
                 ] {
-                    let text = format!("{what} {amount}");
-                    ui.label(RichText::new(text).size(13.0).color(theme::GOLD));
+                    theme::note(ui, what);
+                    let font = theme::display(ui.ctx(), 20.0);
+                    let amount = RichText::new(amount.to_string()).font(font);
+                    ui.label(amount.color(theme::GOLD));
                 }
             });
         });
@@ -129,13 +130,20 @@ impl InventoryWindow {
             let faint = dragged == Some(item.id) || offered;
             let opacity = if faint { 0.35 } else { 1.0 };
             let (template, quantity) = (&item.template, item.quantity);
-            icons::item(ui.painter(), rect, &world.data, template, quantity, opacity);
+            icons::item(
+                ui.painter(),
+                rect.shrink(4.0),
+                &world.data,
+                template,
+                quantity,
+                opacity,
+            );
             if offered {
                 ui.painter().text(
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
                     "OFFER",
-                    egui::FontId::proportional(11.0),
+                    egui::FontId::proportional(theme::TINY),
                     theme::GOLD,
                 );
             }
@@ -167,7 +175,7 @@ impl InventoryWindow {
 
     fn details(&mut self, ui: &mut Ui, world: &World, requests: &mut Vec<Action>) {
         // Always the same height, so that nothing jumps when selecting.
-        let size = egui::vec2(ui.available_width(), 74.0);
+        let size = egui::vec2(ui.available_width(), 104.0);
         ui.allocate_ui(size, |ui| {
             ui.set_min_size(size);
             let item = self.selected.and_then(|id| world.inventory.get(id));
@@ -178,15 +186,17 @@ impl InventoryWindow {
                     "Click an item for more. Drag it, or click another slot, to move it. \
                      Double click to wear it, take it off or drink it."
                 };
-                ui.label(RichText::new(hint).size(13.0).color(theme::MUTED));
+                theme::note(ui, hint);
                 return;
             };
             ui.horizontal(|ui| {
-                ui.label(RichText::new(item_name(&world.data, &item.template)).strong());
+                let font = theme::display(ui.ctx(), 20.0);
+                let name = RichText::new(item_name(&world.data, &item.template));
+                ui.label(name.font(font).color(theme::TITLE));
             });
             ui.horizontal(|ui| {
                 if let Some(def) = world.data.items.get(&item.template) {
-                    let stats = RichText::new(item_stats(def)).size(13.0);
+                    let stats = RichText::new(item_stats(def)).size(theme::SMALL);
                     ui.label(stats.color(theme::MUTED));
                 }
             });
@@ -219,26 +229,29 @@ impl InventoryWindow {
         let Some(item) = world.inventory.get(id) else {
             return;
         };
+        let frame = theme::panel().inner_margin(egui::Margin::same(24));
         let modal = egui::Modal::new(Id::unique("destroy"))
-            .frame(theme::panel().inner_margin(egui::Margin::same(18)))
+            .frame(egui::Frame::NONE)
             .show(ctx, |ui| {
-                ui.set_width(280.0);
-                let count = u32::from(item.quantity);
-                let name = stack_name(&world.data, &item.template, count);
-                let question = RichText::new(format!("Destroy {name}?")).size(18.0);
-                ui.label(question.strong());
-                ui.label("It is gone for good. This cannot be undone.");
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    let button = egui::Button::new("Destroy").fill(theme::RED_BUTTON);
-                    if ui.add(button).clicked() {
-                        requests.push(Action::Item(ItemRequest::Destroy { item: id }));
-                        self.selected = None;
-                        self.confirming = None;
-                    }
-                    if ui.button("Keep it").clicked() {
-                        self.confirming = None;
-                    }
+                frame.show(ui, |ui| {
+                    ui.set_width(400.0);
+                    let count = u32::from(item.quantity);
+                    let name = stack_name(&world.data, &item.template, count);
+                    ui.label(theme::title_text(ui, &format!("Destroy {name}?")));
+                    theme::divider(ui);
+                    ui.label("It is gone for good. This cannot be undone.");
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        let button = egui::Button::new("Destroy").fill(theme::RED_BUTTON);
+                        if ui.add(button).clicked() {
+                            requests.push(Action::Item(ItemRequest::Destroy { item: id }));
+                            self.selected = None;
+                            self.confirming = None;
+                        }
+                        if ui.button("Keep it").clicked() {
+                            self.confirming = None;
+                        }
+                    });
                 });
             });
         if modal.backdrop_response.clicked() {
@@ -257,7 +270,7 @@ fn drag_picture(ctx: &egui::Context, world: &World) {
         let painter = ctx.layer_painter(layer);
         icons::item(
             &painter,
-            rect,
+            rect.shrink(4.0),
             &world.data,
             &item.template,
             item.quantity,
@@ -296,12 +309,14 @@ fn wear(data: &GameData, item: &ItemView) -> Option<ItemRequest> {
 
 pub fn tooltip(response: &Response, data: &GameData, item: &ItemView) {
     let show = |ui: &mut Ui| {
-        ui.label(RichText::new(item_name(data, &item.template)).strong());
+        let font = theme::display(ui.ctx(), 19.0);
+        let name = RichText::new(item_name(data, &item.template)).font(font);
+        ui.label(name.color(theme::TITLE));
         if let Some(def) = data.items.get(&item.template) {
             ui.label(RichText::new(item_stats(def)).color(theme::MUTED));
             if let Some(price) = shop::sell_price(data, def, 1) {
                 let text = format!("The merchant pays {} each.", theme::gold(price));
-                ui.label(RichText::new(text).size(13.0).color(theme::MUTED));
+                theme::note(ui, &text);
             }
         }
     };
@@ -309,19 +324,8 @@ pub fn tooltip(response: &Response, data: &GameData, item: &ItemView) {
 }
 
 fn paint_slot(ui: &Ui, rect: Rect, response: &Response, selected: bool, drop: bool) {
-    let round = CornerRadius::same(4);
-    let fill = if response.hovered() || drop {
-        Color32::from_rgb(58, 54, 48)
-    } else {
-        Color32::from_rgb(34, 33, 32)
-    };
-    let edge = if selected || drop {
-        Stroke::new(2.0, theme::GOLD)
-    } else {
-        Stroke::new(1.0, Color32::from_rgb(74, 68, 58))
-    };
-    ui.painter()
-        .rect(rect, round, fill, edge, StrokeKind::Inside);
+    let hovered = response.hovered() || drop;
+    theme::slot(ui.painter(), rect, hovered, selected || drop);
 }
 
 #[cfg(test)]
@@ -406,8 +410,8 @@ mod tests {
     }
 
     /// Centres of the bag slots 5 and 13 in a window of 900 x 640.
-    const SLOT_5: Pos2 = Pos2::new(854.0, 214.0);
-    const SLOT_13: Pos2 = Pos2::new(654.0, 314.0);
+    const SLOT_5: Pos2 = Pos2::new(839.0, 217.0);
+    const SLOT_13: Pos2 = Pos2::new(567.0, 353.0);
 
     #[test]
     fn dragging_moves_an_item_and_clicks_work_afterwards() {

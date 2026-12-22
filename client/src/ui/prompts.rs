@@ -8,9 +8,9 @@ use super::{theme, Action};
 use crate::game::World;
 use crate::social::Social;
 
-const WIDTH: f32 = 300.0;
+const WIDTH: f32 = 420.0;
 /// Below the target's frame.
-const TOP: f32 = 124.0;
+const TOP: f32 = 176.0;
 /// More would cover the view.
 const MAX_CARDS: usize = 3;
 
@@ -36,7 +36,7 @@ pub fn show(
         return;
     }
     egui::Area::new(egui::Id::unique("prompts"))
-        .anchor(Align2::CENTER_TOP, [-40.0, TOP])
+        .anchor(Align2::CENTER_TOP, [-56.0, TOP])
         .show(ctx, |ui| {
             if let Some(asked) = asked {
                 theme::panel().show(ui, |ui| {

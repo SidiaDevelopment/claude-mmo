@@ -1,0 +1,294 @@
+{
+  "name": "hud",
+  "elements": [
+    {
+      "name": "own",
+      "anchor": "top_left",
+      "offset": [
+        16.0,
+        16.0
+      ],
+      "size": [
+        396.0,
+        120.0
+      ],
+      "type": "frame",
+      "style": "panel",
+      "children": [
+        {
+          "name": "level",
+          "anchor": "left",
+          "offset": [
+            16.0,
+            0.0
+          ],
+          "size": [
+            92.0,
+            92.0
+          ],
+          "type": "badge",
+          "text": "{player.level}",
+          "caption": "LEVEL"
+        },
+        {
+          "name": "name",
+          "anchor": "top_left",
+          "offset": [
+            122.0,
+            12.0
+          ],
+          "size": [
+            170.0,
+            26.0
+          ],
+          "type": "text",
+          "text": "{player.name}",
+          "text_size": 21.0,
+          "color": "own_name",
+          "font": "display",
+          "align": "top_left",
+          "shadow": true
+        },
+        {
+          "name": "coin",
+          "anchor": "top_right",
+          "offset": [
+            -16.0,
+            18.0
+          ],
+          "size": [
+            15.0,
+            15.0
+          ],
+          "type": "icon",
+          "icon": "coin"
+        },
+        {
+          "name": "gold",
+          "anchor": "top_right",
+          "offset": [
+            -37.0,
+            14.0
+          ],
+          "size": [
+            90.0,
+            22.0
+          ],
+          "type": "text",
+          "text": "{player.gold}",
+          "text_size": 16.5,
+          "color": "gold",
+          "font": "body",
+          "align": "right",
+          "shadow": false
+        },
+        {
+          "name": "health",
+          "anchor": "top_left",
+          "offset": [
+            122.0,
+            45.0
+          ],
+          "size": [
+            258.0,
+            22.0
+          ],
+          "hint": "Health",
+          "type": "bar",
+          "value": "player.health.part",
+          "text": "{player.health} / {player.health.max}",
+          "color": "health"
+        },
+        {
+          "name": "mana",
+          "anchor": "top_left",
+          "offset": [
+            122.0,
+            73.0
+          ],
+          "size": [
+            258.0,
+            17.0
+          ],
+          "hint": "Mana, for skills. It comes back slowly.",
+          "type": "bar",
+          "value": "player.mana.part",
+          "text": "{player.mana} / {player.mana.max}",
+          "color": "mana"
+        },
+        {
+          "name": "stats",
+          "anchor": "top_left",
+          "offset": [
+            122.0,
+            96.0
+          ],
+          "size": [
+            258.0,
+            16.0
+          ],
+          "type": "text",
+          "text": "Attack {player.attack}    Defense {player.defense}",
+          "text_size": 13.5,
+          "color": "muted",
+          "font": "body",
+          "align": "top_left",
+          "shadow": false
+        }
+      ]
+    },
+    {
+      "name": "party",
+      "anchor": "top_left",
+      "attach": {
+        "element": "own",
+        "point": "bottom_left"
+      },
+      "offset": [
+        0.0,
+        8.0
+      ],
+      "size": [
+        396.0,
+        120.0
+      ],
+      "type": "component",
+      "component": "party"
+    },
+    {
+      "name": "target",
+      "anchor": "top",
+      "offset": [
+        -56.0,
+        16.0
+      ],
+      "size": [
+        380.0,
+        86.0
+      ],
+      "type": "component",
+      "component": "target"
+    },
+    {
+      "name": "place",
+      "anchor": "top_right",
+      "offset": [
+        -16.0,
+        16.0
+      ],
+      "size": [
+        250.0,
+        58.0
+      ],
+      "type": "frame",
+      "style": "panel",
+      "children": [
+        {
+          "name": "name",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            5.0
+          ],
+          "size": [
+            230.0,
+            28.0
+          ],
+          "type": "text",
+          "text": "{place.name}",
+          "text_size": 22.0,
+          "color": "title",
+          "font": "display",
+          "align": "center",
+          "shadow": false
+        },
+        {
+          "name": "connection",
+          "anchor": "bottom",
+          "offset": [
+            0.0,
+            -8.0
+          ],
+          "size": [
+            230.0,
+            16.0
+          ],
+          "type": "text",
+          "text": "{connection}",
+          "text_size": 13.5,
+          "color": "muted",
+          "font": "body",
+          "align": "center",
+          "shadow": false
+        }
+      ]
+    },
+    {
+      "name": "menu",
+      "anchor": "top_right",
+      "attach": {
+        "element": "place",
+        "point": "top_left"
+      },
+      "offset": [
+        -10.0,
+        11.0
+      ],
+      "size": [
+        84.0,
+        36.0
+      ],
+      "type": "button",
+      "text": "Menu",
+      "action": "menu"
+    },
+    {
+      "name": "help",
+      "anchor": "top_right",
+      "attach": {
+        "element": "menu",
+        "point": "top_left"
+      },
+      "offset": [
+        -10.0,
+        0.0
+      ],
+      "size": [
+        112.0,
+        36.0
+      ],
+      "type": "button",
+      "text": "Help (H)",
+      "action": "help",
+      "selected": "help.open"
+    },
+    {
+      "name": "banner",
+      "anchor": "top",
+      "offset": [
+        -56.0,
+        341.0
+      ],
+      "size": [
+        900.0,
+        136.0
+      ],
+      "type": "component",
+      "component": "banner"
+    },
+    {
+      "name": "action_bar",
+      "anchor": "bottom",
+      "offset": [
+        0.0,
+        -16.0
+      ],
+      "size": [
+        640.0,
+        110.0
+      ],
+      "type": "component",
+      "component": "action_bar"
+    }
+  ]
+}

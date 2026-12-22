@@ -1,0 +1,15 @@
+[package]
+name = "interface"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Screens of the game as data: their format, their look and how they are drawn. Shared by the client and the editor."
+
+[lints]
+workspace = true
+
+[dependencies]
+engine.workspace = true
+serde.workspace = true
+serde_json = "1"
+thiserror.workspace = true
