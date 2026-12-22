@@ -16,25 +16,25 @@ use crate::{Camera, CloudQuality, Cloudscape, Night, Sky};
 
 /// Of the pictures with three dimensions, along each side.
 const SHAPE_SIDE: u32 = 128;
-const DETAIL_SIDE: u32 = 32;
+const DETAIL_SIDE: u32 = 64;
 const NOISE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const DISTANCE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 const KNOWN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 /// Metres after which each repeats; the same is in the shader.
-const MAP_LARGE: f64 = 15000.0;
-const MAP_SMALL: f64 = 5300.0;
-const SHAPE: f64 = 3700.0;
-const DETAIL: f64 = 560.0;
+const MAP_LARGE: f64 = 26000.0;
+const MAP_SMALL: f64 = 9400.0;
+const SHAPE: f64 = 3900.0;
+const DETAIL: f64 = 640.0;
 /// The picture of the shadows: pixels along a side (also in the shader), and
 /// metres.
-const SHADOW_SIDE: u32 = 256;
-const SHADOW_SIZE: f32 = 3000.0;
+const SHADOW_SIDE: u32 = 512;
+const SHADOW_SIZE: f32 = 2000.0;
 /// How much light a metre of the thickest cloud takes away. Less than in reality,
 /// where nothing at all shines through a small cumulus.
 const TAKEN: f32 = 0.030;
 /// How much of an old pixel a new one replaces at least while something moves.
-const REPLACED: f32 = 0.12;
+const REPLACED: f32 = 0.1;
 /// If the clouds moved further than this between two frames, in metres, it is
 /// another time.
 const JUMP: f64 = 60.0;
@@ -167,8 +167,8 @@ fn level(quality: CloudQuality) -> Option<Level> {
     match quality {
         CloudQuality::Off => None,
         CloudQuality::Low => level(0.5, 40.0, 4.0),
-        CloudQuality::Medium => level(2.0 / 3.0, 64.0, 5.0),
-        CloudQuality::High => level(1.0, 96.0, 6.0),
+        CloudQuality::Medium => level(2.0 / 3.0, 64.0, 4.0),
+        CloudQuality::High => level(1.0, 96.0, 5.0),
     }
 }
 
@@ -477,6 +477,7 @@ impl Clouds {
                 include_str!("common.wgsl"),
                 include_str!("sky.wgsl"),
                 include_str!("clouds.wgsl"),
+                include_str!("cloud_sharp.wgsl"),
                 include_str!("clouds_join.wgsl")
             ),
         );
@@ -752,7 +753,9 @@ impl Clouds {
         // Only the part of the way within a picture, which repeats: 32 bits are
         // not enough for all of it.
         let drift = self.drift.metres;
-        let along = |way: f64, metres: f64| -(way / metres).rem_euclid(1.0) as f32;
+        let scale = number(settings.scale, 0.1, 10.0);
+        let along =
+            |way: f64, metres: f64| -(way / (metres * f64::from(scale))).rem_euclid(1.0) as f32;
         let base = number(settings.base, -1e4, 1e5);
         let top = number(settings.top, base + 50.0, base + 2e4);
         // They change by sinking through the noise.
@@ -782,7 +785,7 @@ impl Clouds {
                 along(drift.y, DETAIL),
                 0.0,
             ],
-            to_light: to_light.extend(0.0).to_array(),
+            to_light: below(to_light).extend(0.0).to_array(),
             light: light.extend(0.0).to_array(),
             sizes: [
                 pictures.size.0 as f32,
@@ -799,7 +802,7 @@ impl Clouds {
                 0.0,
             ],
             shadow: [middle.x, middle.y, SHADOW_SIZE, shadows],
-            slope: [slope.x, slope.y, view.position.y, 0.0],
+            slope: [slope.x, slope.y, view.position.y, scale],
             moved: (view.position - last.position - Vec3::new(shift.x as f32, 0.0, shift.y as f32))
                 .extend(0.0)
                 .to_array(),
@@ -815,6 +818,7 @@ impl Clouds {
             if still { 0.0 } else { REPLACED },
         ];
         model.steps[3] = between;
+        model.light[3] = ((self.frames / 4) as f64 * 0.754_877_666).fract() as f32;
         model
     }
 
@@ -829,6 +833,12 @@ impl Clouds {
         pass.draw(0..3, 0..1);
         true
     }
+}
+
+/// Clouds are so high that a low sun shines at them from a little below.
+fn below(to_light: Vec3) -> Vec3 {
+    let low = (1.0 - to_light.y / 0.25).clamp(0.0, 1.0);
+    (to_light - Vec3::Y * 0.09 * low).normalize_or(Vec3::Y)
 }
 
 /// `SkyLight::cloud_lit` and `cloud_moonlit` are for the flat layer.
@@ -938,6 +948,7 @@ mod tests {
             density: f32::INFINITY,
             evolution: f32::NAN,
             shadows: 7.0,
+            scale: f32::NAN,
             velocity: Some(Vec2::NAN),
             ..usual
         };

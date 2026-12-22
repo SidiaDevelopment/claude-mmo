@@ -154,11 +154,12 @@ It needs a `set_sky`, and stays in effect until changed. What the game sets:
 | `Sky::clouds.cover` | as for the flat layer; 0.3 to 0.5 has single clouds, from 0.8 it is closed |
 | `Sky::clouds.velocity` | only the speed. The direction is that of `set_wind`, or say both in `velocity` |
 | `base`, `top` | heights in the world. The camera must stay below `base`: from inside or above there are no clouds |
+| `scale` | how large the clouds are; 1: masses of one to three kilometres, in groups |
 | `density`, `evolution` | thinner or thicker; how fast they change |
-| `shadows` | how much of the sun or moon a thick cloud takes from the ground; 0 is none |
+| `shadows` | how much of the sun or moon a thick cloud takes from the ground; the default is 0.95, 0 is none |
 
 `ctx.cloud_time()` is their time on the graphics card; `GpuTimes::scene` has it too.
-In the demo: `--volume medium --clouds 0.45,100 --cloud-shadows 0.75`.
+In the demo: `--volume medium --clouds 0.45,100 --cloud-scale 1 --cloud-shadows 0.95`.
 
 - **Drawing**: `clouds.wgsl` walks through the layer, with the map of the flat clouds
   for where they are and two small pictures with three dimensions for their shape.
@@ -167,15 +168,23 @@ In the demo: `--volume medium --clouds 0.45,100 --cloud-shadows 0.75`.
   the result behind everything, sample by sample; it knows nothing of the scene, so
   trees and roofs have no bright edges.
 - **Standing still**: with a fixed `Clouds::time`, still light and a still camera the
-  picture is finished after 64 frames and does not change any more. Frame 20 differs
-  from it by up to 6 of 255. The same frame number is always the same picture.
+  picture is finished after 128 frames and does not change any more. Frame 20 differs
+  from it at the edges of clouds. The same frame number is always the same picture.
 - **Turning quickly**: what was not in the last frame is not taken from it; for a few
   frames it is a little coarser there. A jump of the time, the light or the settings
   starts anew.
-- **Shadows** are one picture of 3 x 3 km around the camera for all scene shaders
+- **Moving**: the old pixels are read with a sharp filter (`cloud_sharp.wgsl`). A
+  plain one blurs them again in each frame, which only shows when clouds move: judge
+  sharpness without a fixed time.
+- **Undersides**: light from the sky gets weaker the more cloud there is above, and
+  what hangs down gets more from the ground and the sides. A low sun shines from a
+  little below.
+- **Shadows** are one picture of 2 x 2 km around the camera for all scene shaders
   (`below_clouds` in `sky.wgsl`). They fade out for a sun lower than 9 degrees, and
-  towards a cover of 1, for which `Sky::light` is weak already. They are soft and
-  large: mostly it gets darker for a while.
+  towards a cover of 1, for which `Sky::light` is weak already. They have the
+  shape of the clouds between there and the sun, with an edge some metres wide. In fog
+  that ends after 100 m an edge crosses the view in some seconds, then it is dark or
+  bright for a minute or more; faster clouds make that more frequent.
 - Ambient light, reflections and fog still have the average of the clouds.
 - The first frame with them makes the noise and the shaders (see below): set them
   while the game loads.
@@ -202,11 +211,11 @@ card:
 
 | | 1280x720 | 2560x1440 |
 |---|---|---|
-| `Low` | 0.10 | 0.19 |
-| `Medium` | 0.20 | 0.41 |
-| `High` | 0.42 | 1.06 |
+| `Low` | 0.13 | 0.22 |
+| `Medium` | 0.21 | 0.39 |
+| `High` | 0.38 | 0.94 |
 
-The noise takes about 10 to 20 ms once (100 ms the first time after the start of the
+The noise takes about 15 to 20 ms once (50 to 100 ms the first time after the start of the
 program, with its shaders), all pipelines of the sky together about 0.4 s when the
 driver has not seen them. `cargo test -p engine --release how_long_the_noise_takes --
 --ignored --nocapture` measures it.

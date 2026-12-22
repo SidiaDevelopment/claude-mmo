@@ -14,7 +14,19 @@ struct Joined {
     @location(1) known: vec4<f32>,
 }
 
-const COUNTED: f32 = 16.0;
+const COUNTED: f32 = 32.0;
+
+// After how many times a pixel does without its neighbours.
+const ALONE: f32 = 6.0;
+
+// The mean of sixteen new pixels: a single one is only a few places in a cloud.
+fn smoothed(place: vec2<f32>) -> vec4<f32> {
+    let step = 1.0 / clouds.sizes.zw;
+    return 0.25 * (textureSampleLevel(new_color, smoothly, place + step * vec2<f32>(-1.0, -1.0), 0.0)
+        + textureSampleLevel(new_color, smoothly, place + step * vec2<f32>(1.0, -1.0), 0.0)
+        + textureSampleLevel(new_color, smoothly, place + step * vec2<f32>(-1.0, 1.0), 0.0)
+        + textureSampleLevel(new_color, smoothly, place + step, 0.0));
+}
 
 @fragment
 fn fs_join(in: FullOutput) -> Joined {
@@ -41,7 +53,7 @@ fn fs_join(in: FullOutput) -> Joined {
     let old_uv = side * 0.5 + 0.5;
     if clouds.now.z == 0.0 || ahead <= 0.0 || any(old_uv < vec2<f32>(0.0)) || any(old_uv > vec2<f32>(1.0)) {
         // It was not in the picture.
-        return Joined(between, vec4<f32>(select(0.0, 1.0 / COUNTED, is_new)));
+        return Joined(smoothed(place), vec4<f32>(select(0.0, 1.0 / COUNTED, is_new)));
     }
     var old = textureLoad(old_color, vec2<i32>(pixel), 0);
     var known = textureLoad(old_known, vec2<i32>(pixel), 0).r;
@@ -49,7 +61,7 @@ fn fs_join(in: FullOutput) -> Joined {
     // Not for less than that: reading between pixels again and again would blur a
     // picture that stands still.
     if max(shift.x, shift.y) > 0.02 {
-        old = textureSampleLevel(old_color, smoothly, old_uv, 0.0);
+        old = sharp_read(old_color, smoothly, old_uv);
         known = textureSampleLevel(old_known, smoothly, old_uv, 0.0).r;
     }
     if is_new {
@@ -63,8 +75,15 @@ fn fs_join(in: FullOutput) -> Joined {
         } else if count >= COUNTED {
             share = 0.0;
         }
-        return Joined(mix(old, fresh, share), vec4<f32>((count + 1.0) / COUNTED));
+        var latest = fresh;
+        if count < ALONE {
+            latest = mix(smoothed(place), fresh, count / ALONE);
+        }
+        return Joined(mix(old, latest, share), vec4<f32>((count + 1.0) / COUNTED));
     }
     // What was only a guess is guessed again.
+    if known * COUNTED < 1.0 {
+        between = smoothed(place);
+    }
     return Joined(mix(between, old, saturate(known * COUNTED)), vec4<f32>(known));
 }

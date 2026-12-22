@@ -84,8 +84,9 @@ pub const USAGE: &str = "options:
   --clouds <c>,<s>     with --sky: cover from 0 to 1, and stop them at this time
   --haze <n>           with --sky: 0 is clear air, 1 a fine day, 5 milky
   --volume <quality>   with --sky: clouds with a thickness: low, medium, high
-  --cloud-heights <m>,<m>  where they begin and end (default 900,2600)
-  --cloud-shadows <n>  how dark their shadows are (default 0.75)
+  --cloud-heights <m>,<m>  where they begin and end (default 900,3000)
+  --cloud-scale <n>    how large they are (default 1)
+  --cloud-shadows <n>  how dark their shadows are (default 0.95)
   --spin <n>,<deg>     from this frame on the camera looks this much further
                        to the right
   --moving-sun         with --sky: the sun moves a little in every frame
@@ -320,6 +321,10 @@ impl Options {
                 "--cloud-heights" => {
                     let clouds = options.cloudscape.get_or_insert_default();
                     (clouds.base, clouds.top) = pair(&arg, &value()?, ',')?;
+                }
+                "--cloud-scale" => {
+                    let clouds = options.cloudscape.get_or_insert_default();
+                    clouds.scale = number(&arg, &value()?)?;
                 }
                 "--cloud-shadows" => {
                     let clouds = options.cloudscape.get_or_insert_default();
