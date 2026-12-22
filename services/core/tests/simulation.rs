@@ -7,201 +7,16 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use common::{data_dir, input, timings, Event};
+use common::harness::*;
+use common::{input, Event};
 use core_service::persistence::{Job, JobResult};
-use core_service::sim::map::SETTLE_TICKS;
-use core_service::sim::{Control, FromLink, Outputs, Sim};
-use core_service::store::StoredCharacter;
+use core_service::sim::view::SETTLE_TICKS;
+use core_service::sim::{Control, FromLink};
 use core_service::world::Release;
-use gamedata::{GameData, MapDef};
-use protocol::{EntityId, GameEvent, MoveInput, MoveUpdate, ServerMsg, Vec3};
-use rpc::core::{core_to_gateway, CoreToGateway, DropReason};
-use tokio::sync::{mpsc, oneshot};
-use tonic::Status;
+use protocol::{EntityId, GameEvent, MoveInput, ServerMsg, Vec3};
+use rpc::core::DropReason;
+use tokio::sync::oneshot;
 use uuid::Uuid;
-
-type LinkReceiver = mpsc::Receiver<Result<CoreToGateway, Status>>;
-
-struct Harness {
-    sim: Sim,
-    now: Instant,
-    jobs: mpsc::UnboundedReceiver<Job>,
-    releases: mpsc::UnboundedReceiver<Release>,
-    links: HashMap<u64, (LinkReceiver, oneshot::Receiver<()>)>,
-    positions: HashMap<Uuid, (Vec3, i32)>,
-}
-
-impl Harness {
-    fn new() -> Self {
-        let mut data = GameData::load(data_dir()).unwrap();
-        let meadow = data.maps.remove("meadow").unwrap();
-        // A second, long and empty map for view distance tests.
-        let field = MapDef {
-            key: "field".into(),
-            min: [0.0, 0.0],
-            max: [400.0, 50.0],
-            spawn: [10.0; 2],
-            ..meadow.clone()
-        };
-        data.maps.insert(
-            "field".into(),
-            MapDef {
-                obstacle: vec![],
-                ..field
-            },
-        );
-        data.maps.insert("meadow".into(), meadow);
-        let (jobs_out, jobs) = mpsc::unbounded_channel();
-        let (releases_out, releases) = mpsc::unbounded_channel();
-        let outputs = Outputs {
-            jobs: jobs_out,
-            releases: releases_out,
-        };
-        let sim = Sim::new(
-            &data,
-            &["field".into(), "meadow".into()],
-            timings(),
-            outputs,
-        )
-        .unwrap();
-        Self {
-            sim,
-            now: Instant::now(),
-            jobs,
-            releases,
-            links: HashMap::new(),
-            positions: HashMap::new(),
-        }
-    }
-
-    fn open_link(&mut self, link: u64, capacity: usize) {
-        let (sender, receiver) = mpsc::channel(capacity);
-        let (open, closed) = oneshot::channel();
-        self.links.insert(link, (receiver, closed));
-        self.sim
-            .handle_link(FromLink::Opened { link, sender, open }, self.now);
-    }
-
-    fn tick(&mut self) {
-        self.now += Duration::from_millis(50);
-        assert!(self.sim.tick(self.now));
-    }
-
-    /// Loads a character standing at (x, z) on the field and attaches it.
-    fn enter(&mut self, link: u64, session: &str, x: f32, z: f32, hp: i32) -> Uuid {
-        let character = Uuid::new_v4();
-        self.positions.insert(character, (Vec3::new(x, 0.0, z), hp));
-        let (reply, mut answer) = oneshot::channel();
-        self.sim.handle_control(
-            Control::Admit {
-                character,
-                epoch: 1,
-                reply,
-            },
-            self.now,
-        );
-        self.run_jobs();
-        assert_eq!(answer.try_recv().unwrap().unwrap(), "field");
-        self.sim.handle_link(
-            FromLink::Attach {
-                link,
-                character,
-                epoch: 1,
-                session: session.into(),
-            },
-            self.now,
-        );
-        character
-    }
-
-    /// Answers all database jobs successfully.
-    fn run_jobs(&mut self) {
-        while let Ok(job) = self.jobs.try_recv() {
-            let result = match job {
-                Job::Load {
-                    instance,
-                    character,
-                    ..
-                } => {
-                    let (position, hp) = self.positions[&character];
-                    let stored = StoredCharacter {
-                        name: "Somebody".into(),
-                        map_key: "field".into(),
-                        position,
-                        yaw: 0.0,
-                        hp,
-                    };
-                    JobResult::Loaded {
-                        instance,
-                        character,
-                        result: Ok(stored),
-                    }
-                }
-                Job::Save { instance, save } => JobResult::Saved {
-                    instance,
-                    character: save.character,
-                    result: Ok(()),
-                },
-            };
-            self.sim.handle_control(Control::Job(result), self.now);
-        }
-    }
-
-    fn send_inputs(&mut self, character: Uuid, session: &str, inputs: Vec<MoveInput>) {
-        self.sim.handle_link(
-            FromLink::Move {
-                character,
-                session: session.into(),
-                inputs,
-            },
-            self.now,
-        );
-    }
-
-    fn events(&mut self, link: u64) -> Vec<Event> {
-        let receiver = &mut self.links.get_mut(&link).unwrap().0;
-        std::iter::from_fn(|| receiver.try_recv().ok())
-            .map(|m| match m.unwrap().msg.unwrap() {
-                core_to_gateway::Msg::ToClient(m) => {
-                    Event::Message(m.session_id, protocol::decode(&m.payload).unwrap())
-                }
-                core_to_gateway::Msg::Move(m) => {
-                    Event::Move(m.session_id, protocol::decode(&m.payload).unwrap())
-                }
-                core_to_gateway::Msg::Dropped(d) => {
-                    let reason = d.reason();
-                    Event::Dropped(d.session_id, d.character_id.parse().unwrap(), reason)
-                }
-            })
-            .collect()
-    }
-}
-
-fn updates(events: &[Event], session: &str) -> Vec<MoveUpdate> {
-    let pick = |e: &Event| match e {
-        Event::Move(s, m) if s == session => Some(m.clone()),
-        _ => None,
-    };
-    events.iter().filter_map(pick).collect()
-}
-
-fn spawns(events: &[Event], session: &str) -> Vec<EntityId> {
-    let pick = |e: &Event| match e {
-        Event::Message(s, ServerMsg::Game(GameEvent::Spawn(spawn))) if s == session => {
-            Some(spawn.id)
-        }
-        _ => None,
-    };
-    events.iter().filter_map(pick).collect()
-}
-
-fn despawns(events: &[Event], session: &str) -> Vec<EntityId> {
-    let pick = |e: &Event| match e {
-        Event::Message(s, ServerMsg::Game(GameEvent::Despawn { id })) if s == session => Some(*id),
-        _ => None,
-    };
-    events.iter().filter_map(pick).collect()
-}
 
 const EAST: [f32; 2] = [1.0, 0.0];
 
@@ -440,8 +255,7 @@ fn a_newer_admission_replaces_an_outdated_one() {
 fn evicting_while_loading_cancels_the_admission() {
     let mut h = Harness::new();
     let character = Uuid::new_v4();
-    h.positions
-        .insert(character, (Vec3::new(5.0, 0.0, 5.0), 100));
+    h.db.insert(character, "field", Vec3::new(5.0, 0.0, 5.0), 100);
     let (reply, mut admitted) = oneshot::channel();
     h.sim.handle_control(
         Control::Admit {

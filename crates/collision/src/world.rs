@@ -184,6 +184,24 @@ impl CollisionWorld {
             .map(to_vec3)
     }
 
+    /// Whether a circle can go from one free position straight to another
+    /// without touching an obstacle or leaving the map.
+    pub fn is_path_free(&self, from: Vec3, to: Vec3, radius: f32) -> bool {
+        let radius = usable_radius(radius);
+        let (from, to) = (Vector::new(from.x, from.z), Vector::new(to.x, to.z));
+        // The map is convex: free ends mean the border is not crossed.
+        if !self.free(from, radius) || !self.free(to, radius) {
+            return false;
+        }
+        let (center, half) = ((from + to) * 0.5, (to - from).abs() * 0.5);
+        let margin = Vector::new(radius + self.skin, radius + self.skin);
+        let area = Aabb::from_half_extents(center, half + margin);
+        let clear = self
+            .solids_in(&area)
+            .all(|s| passes(s, from, to - from, radius));
+        clear
+    }
+
     /// The displacement asked for, never longer than the map's diagonal.
     fn wanted_motion(&self, dir: [f32; 2], speed: f32, dt: f32) -> Vector {
         let valid = dir[0].is_finite() && dir[1].is_finite() && speed.is_finite() && dt.is_finite();
@@ -352,6 +370,29 @@ impl CollisionWorld {
         }
         None
     }
+}
+
+/// Whether a circle moving by `motion` keeps clear of one obstacle. Advances
+/// to the separating line of the nearest point, like `slide`.
+fn passes(solid: &Solid, from: Vector, motion: Vector, radius: f32) -> bool {
+    let mut travelled = 0.0f32;
+    for _ in 0..MAX_ITERATIONS {
+        let contact = solid.contact(from + motion * travelled);
+        let gap = contact.distance - radius;
+        let approach = -motion.dot(contact.normal);
+        if gap < 0.0 {
+            return false;
+        }
+        // Moving away from a convex obstacle, or arriving before touching.
+        if approach <= 0.0 || gap >= approach * (1.0 - travelled) {
+            return true;
+        }
+        if gap < 1e-4 {
+            return false;
+        }
+        travelled += gap / approach;
+    }
+    false
 }
 
 fn usable_radius(radius: f32) -> f32 {

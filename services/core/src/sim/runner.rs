@@ -54,7 +54,7 @@ fn run(
             sim.handle_link(message, start);
         }
         let running = sim.tick(start);
-        stats.set_players(sim.character_count());
+        stats.set_counts(sim.character_count(), sim.monster_count());
         // The work of the tick, without the sleep below.
         stats.record_tick(start.elapsed());
         if !running {

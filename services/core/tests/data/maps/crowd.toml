@@ -1,0 +1,25 @@
+# For load tests: everybody fights in one place.
+key = "crowd"
+name = "Crowd"
+min = [-64.0, -64.0]
+max = [64.0, 64.0]
+spawn = [0.0, 0.0]
+spawn_radius = 15.0
+
+[[obstacle]]
+shape = "box"
+center = [8.0, -6.0]
+half_extents = [2.0, 3.0]
+height = 3.0
+
+[[obstacle]]
+shape = "cylinder"
+center = [-6.0, -10.0]
+radius = 1.5
+height = 6.0
+
+[[spawner]]
+monster = "sparring"
+center = [0.0, 0.0]
+radius = 20.0
+count = 60

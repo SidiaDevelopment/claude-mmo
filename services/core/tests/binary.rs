@@ -19,14 +19,6 @@ use tokio::net::TcpListener;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// `DATABASE_URL` with the name of this test's own database.
-fn database_url(pool: &PgPool) -> String {
-    let url = std::env::var("DATABASE_URL").unwrap();
-    let database = pool.connect_options().get_database().unwrap().to_owned();
-    let (server, _) = url.rsplit_once('/').unwrap();
-    format!("{server}/{database}")
-}
-
 fn core(database_url: &str, address: &str, world_url: &str) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_core"));
     command
@@ -37,7 +29,7 @@ fn core(database_url: &str, address: &str, world_url: &str) -> Command {
         .env("WORLD_GRPC_URL", world_url)
         .env("DATABASE_URL", database_url)
         .env("INTERNAL_SECRET", SECRET)
-        .env("MMO_DATA_DIR", data_dir())
+        .env("MMO_DATA_DIR", real_data_dir())
         .env("LOG_LEVEL", "info");
     #[cfg(windows)]
     {
@@ -118,7 +110,7 @@ async fn the_binary_serves_and_stops_cleanly(pool: PgPool) {
     let free = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = free.local_addr().unwrap();
     drop(free);
-    let database = database_url(&pool);
+    let database = database_url(&pool).0;
     let command = |args: &[&str]| -> Command {
         let mut command = core(&database, &address.to_string(), &world_url);
         command.args(args);

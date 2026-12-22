@@ -1,0 +1,74 @@
+# Stands still, hardly hurts, always drops two items.
+[[monster]]
+key = "dummy"
+name = "Dummy"
+model = "none"
+max_hp = 12
+attack = 1
+attack_interval_ms = 60000
+attack_range = 0.1
+move_speed = 0.0001
+radius = 0.5
+aggro_radius = 0.1
+leash_radius = 1000.0
+respawn_secs = 2
+
+[[monster.loot]]
+item = "wolf_pelt"
+chance = 1.0
+
+[[monster.loot]]
+item = "rusty_sword"
+chance = 1.0
+
+[[monster]]
+key = "wolf"
+name = "Wolf"
+model = "none"
+max_hp = 40
+attack = 6
+attack_interval_ms = 1500
+attack_range = 1.8
+move_speed = 4.5
+radius = 0.5
+aggro_radius = 9.0
+leash_radius = 25.0
+respawn_secs = 15
+
+# Kills a player in two hits and cannot be killed.
+[[monster]]
+key = "ogre"
+name = "Ogre"
+model = "none"
+max_hp = 1000000
+attack = 60
+attack_interval_ms = 500
+attack_range = 2.0
+move_speed = 4.5
+radius = 0.5
+aggro_radius = 9.0
+leash_radius = 25.0
+respawn_secs = 15
+
+# For load tests: fights for a long time without killing anybody.
+[[monster]]
+key = "sparring"
+name = "Sparring partner"
+model = "none"
+max_hp = 60
+attack = 1
+attack_interval_ms = 1500
+attack_range = 1.8
+move_speed = 4.5
+radius = 0.5
+aggro_radius = 9.0
+leash_radius = 25.0
+respawn_secs = 1
+
+[[monster.loot]]
+item = "wolf_pelt"
+chance = 0.6
+
+[[monster.loot]]
+item = "rusty_sword"
+chance = 0.35

@@ -342,6 +342,31 @@ proptest! {
         prop_assert!(hostile_radius.is_finite());
     }
 
+    /// A path reported free can be walked in a straight line, and one that is
+    /// not touches an obstacle somewhere.
+    #[test]
+    fn free_paths_match_dense_sampling(
+        map in random_map(),
+        ends in prop::array::uniform4(0f32..1.0),
+        radius in 0.1f32..1.0,
+    ) {
+        let world = CollisionWorld::new(&map);
+        let point = |x: f32, z: f32| at(
+            map.min[0] + (map.max[0] - map.min[0]) * x,
+            map.min[1] + (map.max[1] - map.min[1]) * z,
+        );
+        let (from, to) = (point(ends[0], ends[1]), point(ends[2], ends[3]));
+        let closest = (0..=4000).map(|i| {
+            let t = i as f32 / 4000.0;
+            let p = at(from.x + (to.x - from.x) * t, from.z + (to.z - from.z) * t);
+            let border = (p.x - map.min[0]).min(map.max[0] - p.x).min(p.z - map.min[1]).min(map.max[1] - p.z);
+            map.obstacle.iter().map(|o| clearance(o, p)).fold(border, f32::min)
+        }).fold(f32::MAX, f32::min);
+        // Too close to call for the samples.
+        prop_assume!((closest - radius).abs() > 0.05);
+        prop_assert_eq!(world.is_path_free(from, to, radius), closest > radius);
+    }
+
     /// Pressing diagonally against a long wall keeps the full tangential speed.
     #[test]
     fn sliding_never_sticks(offset in -3f32..3.0, angle in 0.1f32..1.4, side in any::<bool>()) {

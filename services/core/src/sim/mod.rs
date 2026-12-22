@@ -5,18 +5,25 @@
 //! and messages leave through channels.
 //!
 //! This file is about *characters*: loading, attaching to a gateway session,
-//! saving, and leaving. What happens on a map is in [`map`].
+//! saving, and leaving. Their items are in [`items`], what happens on a map is
+//! in [`map`].
 //!
 //! ```text
 //!  admit ─▶ Loading ─▶ Waiting ─attach─▶ Active ─▶ Leaving ─saved─▶ (gone, released)
 //!                         └───── nobody attached ─────▲
 //! ```
 
+mod combat;
 pub mod grid;
 pub mod input;
+pub mod items;
+mod loot;
 pub mod map;
+mod monsters;
 pub mod outbox;
+mod path;
 pub mod runner;
+pub mod view;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -24,7 +31,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use gamedata::GameData;
-use protocol::{EntityId, MoveInput};
+use protocol::{EntityId, GameRequest, MoveInput};
 use rpc::core::DropReason;
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
@@ -33,6 +40,7 @@ use crate::config::Timings;
 use crate::persistence::{Job, JobResult};
 use crate::store::{CharacterSave, StoreError, StoredCharacter};
 use crate::world::Release;
+use items::CharacterItems;
 use map::{Character, MapState};
 use outbox::{Link, LinkId, LinkSender, Session};
 
@@ -102,6 +110,11 @@ pub enum FromLink {
         session: Arc<str>,
         inputs: Vec<MoveInput>,
     },
+    Game {
+        character: Uuid,
+        session: Arc<str>,
+        request: GameRequest,
+    },
 }
 
 /// Channels through which the simulation acts on the outside.
@@ -160,7 +173,7 @@ struct Leaving {
 }
 
 pub struct Sim {
-    max_hp: u32,
+    data: Arc<GameData>,
     timings: Timings,
     maps: Vec<MapState>,
     stays: HashMap<Uuid, Stay>,
@@ -180,6 +193,7 @@ impl Sim {
         outputs: Outputs,
     ) -> anyhow::Result<Self> {
         anyhow::ensure!(!map_keys.is_empty(), "CORE_MAPS names no map");
+        let data = Arc::new(data.clone());
         let maps = map_keys
             .iter()
             .map(|key| {
@@ -187,11 +201,11 @@ impl Sim {
                     .maps
                     .get(key)
                     .with_context(|| format!("CORE_MAPS: map {key:?} does not exist"))?;
-                MapState::new(def.clone(), data.game.player.clone(), &data.game.world)
+                MapState::new(def.clone(), data.clone())
             })
             .collect::<anyhow::Result<_>>()?;
         Ok(Self {
-            max_hp: data.game.player.max_hp,
+            data,
             timings,
             maps,
             stays: HashMap::new(),
@@ -206,6 +220,10 @@ impl Sim {
     /// Characters this core is responsible for.
     pub fn character_count(&self) -> usize {
         self.stays.len()
+    }
+
+    pub fn monster_count(&self) -> usize {
+        self.maps.iter().map(MapState::monster_count).sum()
     }
 
     pub fn handle_control(&mut self, message: Control, now: Instant) {
@@ -226,6 +244,17 @@ impl Sim {
                 character,
                 result,
             }) => self.saved(instance, character, result, now),
+            Control::Job(JobResult::ItemsWritten {
+                instance,
+                character,
+                drop,
+                result,
+            }) => self.items_written(instance, character, drop, result, now),
+            Control::Job(JobResult::ItemsLoaded {
+                instance,
+                character,
+                result,
+            }) => self.items_loaded(instance, character, result, now),
             Control::Shutdown => self.shut_down(now),
         }
     }
@@ -246,6 +275,15 @@ impl Sim {
             FromLink::Detach { character, session } => {
                 if self.find_active(character, &session).is_some() {
                     self.leave(character, now);
+                }
+            }
+            FromLink::Game {
+                character,
+                session,
+                request,
+            } => {
+                if let Some((map, entity)) = self.find_active(character, &session) {
+                    self.request(character, map, entity, request);
                 }
             }
             FromLink::Move {
@@ -270,6 +308,7 @@ impl Sim {
         self.close_broken_links(now);
         self.expire(now);
         self.start_due_saves(now);
+        self.start_item_checks(now);
         self.stop_by
             .is_none_or(|stop_by| !self.finish_shutdown(now >= stop_by))
     }
@@ -352,37 +391,48 @@ impl Sim {
             .map_err(|e| match e {
                 StoreError::NotFound => AdmitError::NotFound,
                 StoreError::NotOwner => AdmitError::NotOwner,
-                StoreError::Unavailable(e) => AdmitError::LoadFailed(e),
+                error => AdmitError::LoadFailed(error.to_string()),
             })
-            .and_then(
-                |stored| match self.maps.iter().position(|m| *m.key == *stored.map_key) {
-                    Some(map) => Ok((map, stored)),
-                    None => Err(AdmitError::MapNotHosted(stored.map_key)),
-                },
-            );
-        match outcome {
-            Ok((map, stored)) => {
-                let state = &self.maps[map];
+            .and_then(|stored| {
+                let map = self.maps.iter().position(|m| *m.key == *stored.map_key);
+                let map = map.ok_or(AdmitError::MapNotHosted(stored.map_key))?;
+                // Never play with items that are not certain: refuse instead.
+                let items = CharacterItems::new(stored.items)
+                    .map_err(|e| AdmitError::LoadFailed(e.to_string()))?;
+                let position = self.maps[map].entry_position(stored.position);
                 let yaw = if stored.yaw.is_finite() {
                     stored.yaw
                 } else {
                     0.0
                 };
-                stay.phase = Phase::Waiting {
-                    character: Character {
+                let hp = u32::try_from(stored.hp)
+                    .unwrap_or(0)
+                    .min(self.data.game.player.max_hp);
+                Ok((
+                    map,
+                    Character {
                         id: character,
                         name: stored.name,
-                        position: state.entry_position(stored.position),
+                        position,
                         yaw,
-                        hp: u32::try_from(stored.hp).unwrap_or(0).min(self.max_hp),
+                        hp,
+                        items,
                     },
+                ))
+            });
+        match outcome {
+            Ok((map, loaded)) => {
+                let key = &self.maps[map].key;
+                let deadline = now + self.timings.attach_timeout;
+                stay.phase = Phase::Waiting {
+                    character: loaded,
                     map,
-                    deadline: now + self.timings.attach_timeout,
+                    deadline,
                 };
                 for reply in replies {
-                    let _ = reply.send(Ok(state.key.to_string()));
+                    let _ = reply.send(Ok(key.to_string()));
                 }
-                tracing::info!(%character, epoch = stay.epoch, map = %state.key, "character admitted");
+                tracing::info!(%character, epoch = stay.epoch, map = %key, "character admitted");
             }
             Err(error) => {
                 tracing::warn!(%character, epoch = stay.epoch, %error, "character not admitted");
@@ -420,9 +470,17 @@ impl Sim {
             return refuse();
         };
         let (map, entity) = match &mut stay.phase {
-            Phase::Waiting { character, map, .. } => {
-                let map = *map;
-                let entity = self.maps[map].insert_player(character.clone(), self.tick);
+            Phase::Waiting { .. } => {
+                let taken = std::mem::replace(
+                    &mut stay.phase,
+                    Phase::Loading {
+                        replies: Vec::new(),
+                    },
+                );
+                let Phase::Waiting { character, map, .. } = taken else {
+                    return;
+                };
+                let entity = self.maps[map].insert_player(character);
                 stay.phase = Phase::Active {
                     map,
                     entity,
@@ -488,16 +546,21 @@ impl Sim {
     /// session that was attached. Does nothing if it is already leaving.
     fn leave(&mut self, character: Uuid, now: Instant) -> Option<Session> {
         let stay = self.stays.get_mut(&character)?;
-        let (state, map, session) = match &stay.phase {
-            Phase::Waiting { character, map, .. } => (character.clone(), *map, None),
+        let (save, session) = match &stay.phase {
+            Phase::Waiting { character, map, .. } => {
+                (snapshot(character, stay.epoch, &self.maps[*map]), None)
+            }
             Phase::Active { map, entity, .. } => {
                 let player = self.maps[*map].remove_player(*entity)?;
-                (player.character, *map, player.session)
+                (
+                    snapshot(&player.character, stay.epoch, &self.maps[*map]),
+                    player.session,
+                )
             }
             Phase::Loading { .. } | Phase::Leaving(_) => return None,
         };
         stay.phase = Phase::Leaving(Leaving {
-            save: snapshot(&state, stay.epoch, &self.maps[map]),
+            save,
             submitted: false,
             evictions: Vec::new(),
             farewell: None,
@@ -669,7 +732,7 @@ impl Sim {
                 tracing::warn!(%character, epoch = stay.epoch, "save rejected: no longer the owner; unloading");
                 self.discard(character, DropReason::NotOwner);
             }
-            Err(StoreError::Unavailable(error)) => {
+            Err(error) => {
                 let delay =
                     (RETRY_FIRST * 2u32.pow(stay.saving.failures.min(8))).min(RETRY_LONGEST);
                 stay.saving.failures = stay.saving.failures.saturating_add(1);

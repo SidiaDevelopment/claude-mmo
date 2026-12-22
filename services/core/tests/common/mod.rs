@@ -2,6 +2,9 @@
 //! gateway around it. Everything talks real gRPC on loopback.
 #![allow(dead_code)]
 
+pub mod harness;
+
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -10,14 +13,19 @@ use std::time::Duration;
 
 use core_service::config::{Config, Timings};
 use core_service::service;
-use core_service::store::{BoxFuture, CharacterSave, PgStore, Store, StoreError, StoredCharacter};
-use protocol::{EnteredWorld, MoveInput, MoveInputs, MoveUpdate, ServerMsg, Vec3};
+use core_service::store::{
+    BoxFuture, CharacterSave, ItemWrite, PgStore, Store, StoreError, StoredCharacter,
+};
+use protocol::{
+    EnteredWorld, GameEvent, GameRequest, MoveInput, MoveInputs, MoveUpdate, ServerMsg, Vec3,
+};
 use rpc::core::core_control_client::CoreControlClient;
 use rpc::core::core_link_client::CoreLinkClient;
 use rpc::core::gateway_to_core::Msg;
 use rpc::core::*;
 use rpc::world::world_registry_server::{WorldRegistry, WorldRegistryServer};
 use rpc::world::*;
+use rules::{Item, Place};
 use sqlx::PgPool;
 use svc_common::{AttachSecret, RequireSecret};
 use tokio::net::TcpListener;
@@ -34,7 +42,13 @@ pub const SECRET: &str = "a-secret-for-tests-only";
 pub const CORE_ID: &str = "core-test";
 pub const WAIT: Duration = Duration::from_secs(10);
 
+/// Data made for the tests: fixed monsters in known places.
 pub fn data_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data")
+}
+
+/// The data the game is played with.
+pub fn real_data_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data")
 }
 
@@ -105,8 +119,13 @@ pub async fn start_world(listener: TcpListener) -> Arc<WorldLog> {
 #[derive(Clone, Copy, PartialEq)]
 pub enum Fault {
     None,
+    /// Nothing is written, and the core is told so.
     Fail,
     Hang,
+    /// Item writes happen, but the answer gets lost.
+    LoseAnswer,
+    /// Item writes do not happen, and the core cannot tell.
+    LoseWrite,
 }
 
 /// The real store with a switch to break it.
@@ -117,6 +136,18 @@ pub struct TestStore {
 }
 
 impl TestStore {
+    pub fn new(pool: &PgPool) -> Self {
+        Self::around(PgStore::new(pool.clone(), CORE_ID))
+    }
+
+    pub fn around(inner: PgStore) -> Self {
+        Self {
+            inner,
+            fault: Mutex::new(Fault::None),
+            saves_started: AtomicUsize::new(0),
+        }
+    }
+
     pub fn set(&self, fault: Fault) {
         *self.fault.lock().unwrap() = fault;
     }
@@ -124,7 +155,7 @@ impl TestStore {
     async fn trip(&self) -> Result<(), StoreError> {
         let fault = *self.fault.lock().unwrap();
         match fault {
-            Fault::None => Ok(()),
+            Fault::None | Fault::LoseAnswer | Fault::LoseWrite => Ok(()),
             Fault::Fail => Err(StoreError::Unavailable("injected".into())),
             Fault::Hang => std::future::pending().await,
         }
@@ -147,6 +178,30 @@ impl Store for TestStore {
             self.saves_started.fetch_add(1, Ordering::SeqCst);
             self.trip().await?;
             self.inner.save(save).await
+        })
+    }
+    fn write_items(&self, write: ItemWrite) -> BoxFuture<'_, Result<(), StoreError>> {
+        Box::pin(async move {
+            self.trip().await?;
+            let fault = *self.fault.lock().unwrap();
+            if fault == Fault::LoseWrite {
+                return Err(StoreError::Uncertain("injected".into()));
+            }
+            self.inner.write_items(write).await?;
+            match fault {
+                Fault::LoseAnswer => Err(StoreError::Uncertain("injected".into())),
+                _ => Ok(()),
+            }
+        })
+    }
+    fn load_items(
+        &self,
+        character: Uuid,
+        epoch: i64,
+    ) -> BoxFuture<'_, Result<Vec<Item>, StoreError>> {
+        Box::pin(async move {
+            self.trip().await?;
+            self.inner.load_items(character, epoch).await
         })
     }
 }
@@ -185,16 +240,20 @@ impl TestCore {
         world_url: String,
         world: Arc<WorldLog>,
     ) -> Self {
+        Self::start_with(Arc::new(TestStore::new(pool)), timings, world_url, world).await
+    }
+
+    pub async fn start_with(
+        store: Arc<TestStore>,
+        timings: Timings,
+        world_url: String,
+        world: Arc<WorldLog>,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let store = Arc::new(TestStore {
-            inner: PgStore::new(pool.clone(), CORE_ID),
-            fault: Mutex::new(Fault::None),
-            saves_started: AtomicUsize::new(0),
-        });
         let config = Config {
             core_id: CORE_ID.into(),
-            maps: vec!["meadow".into()],
+            maps: vec!["meadow".into(), "arena".into(), "crowd".into()],
             advertise_url: format!("http://{address}"),
             world_url,
             database_url: String::new(),
@@ -359,6 +418,25 @@ impl Gateway {
         self.send(Msg::Move(msg)).await;
     }
 
+    pub async fn request(&self, character: Uuid, session: &str, request: GameRequest) {
+        self.send_game_bytes(character, session, protocol::encode(&request).unwrap())
+            .await;
+    }
+
+    /// Waits for a game event of a session that `pick` accepts.
+    pub async fn game<T>(
+        &mut self,
+        what: &str,
+        session: &str,
+        mut pick: impl FnMut(GameEvent) -> Option<T>,
+    ) -> T {
+        self.until(what, |e| match e {
+            Event::Message(s, ServerMsg::Game(event)) if s == session => pick(event),
+            _ => None,
+        })
+        .await
+    }
+
     pub async fn send_game_bytes(&self, character: Uuid, session: &str, payload: Vec<u8>) {
         let msg = ClientGame {
             character_id: character.to_string(),
@@ -436,6 +514,55 @@ pub fn input(seq: u32, dir: [f32; 2]) -> MoveInput {
     MoveInput { seq, dir, yaw: 0.5 }
 }
 
+// ------------------------------------------------- database connection ---
+
+/// Stands between a core and PostgreSQL and can cut all connections.
+pub struct Proxy {
+    pub address: SocketAddr,
+    open: Arc<tokio::sync::watch::Sender<bool>>,
+}
+
+impl Proxy {
+    pub async fn start(server: String) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let open = Arc::new(tokio::sync::watch::channel(true).0);
+        let gate = open.clone();
+        tokio::spawn(async move {
+            while let Ok((mut client, _)) = listener.accept().await {
+                let mut gate = gate.subscribe();
+                let server = server.clone();
+                tokio::spawn(async move {
+                    if !*gate.borrow_and_update() {
+                        return;
+                    }
+                    let Ok(mut upstream) = tokio::net::TcpStream::connect(server).await else {
+                        return;
+                    };
+                    tokio::select! {
+                        _ = tokio::io::copy_bidirectional(&mut client, &mut upstream) => {}
+                        _ = gate.wait_for(|open| !open) => {}
+                    }
+                });
+            }
+        });
+        Self { address, open }
+    }
+
+    pub fn set_open(&self, open: bool) {
+        self.open.send_replace(open);
+    }
+}
+
+/// `DATABASE_URL` with the name of the test's own database, and its server.
+pub fn database_url(pool: &PgPool) -> (String, String) {
+    let url = std::env::var("DATABASE_URL").unwrap();
+    let database = pool.connect_options().get_database().unwrap().to_owned();
+    let (base, _) = url.rsplit_once('/').unwrap();
+    let server = base.rsplit_once('@').unwrap().1.to_owned();
+    (format!("{base}/{database}"), server)
+}
+
 // ------------------------------------------------------------- database ---
 
 /// Creates an account with one character owned by the test core at `epoch`.
@@ -461,6 +588,78 @@ pub async fn create_character(pool: &PgPool, name: &str, position: Vec3, epoch: 
     .fetch_one(pool)
     .await
     .unwrap()
+}
+
+/// Gives a character an item with a proper audit trail.
+pub async fn give_item(pool: &PgPool, character: Uuid, template: &str, place: Place) -> Uuid {
+    let id = Uuid::new_v4();
+    let (location, slot) = match place {
+        Place::Bag(slot) => ("bag", slot as i16),
+        Place::Equipped(slot) => ("equipped", slot as i16),
+    };
+    sqlx::query(
+        "WITH item AS (
+             INSERT INTO items (id, template_key, owner_character_id, location, slot, minted_from)
+             VALUES ($1, $2, $3, $4, $5, $1))
+         INSERT INTO item_audit (item_id, template_key, action, reason, character_id, to_location, to_slot, core_id,
+             owner_epoch)
+         VALUES ($1, $2, 'mint', 'loot', $3, $4, $5, 'test', 0)",
+    )
+    .bind(id)
+    .bind(template)
+    .bind(character)
+    .bind(location)
+    .bind(slot)
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
+/// The item rows of a character: id, template and place.
+pub async fn item_rows(pool: &PgPool, character: Uuid) -> HashMap<Uuid, (String, Place)> {
+    let rows: Vec<(Uuid, String, String, i16)> = sqlx::query_as(
+        "SELECT id, template_key, location, slot FROM items WHERE owner_character_id = $1",
+    )
+    .bind(character)
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    rows.into_iter()
+        .map(|(id, template, location, slot)| {
+            let place = if location == "bag" {
+                Place::Bag(slot as u16)
+            } else {
+                Place::Equipped(slot as u16)
+            };
+            (id, (template, place))
+        })
+        .collect()
+}
+
+/// The two consistency views must always be empty.
+pub async fn assert_audit_clean(pool: &PgPool) {
+    let mismatches: i64 = sqlx::query_scalar("SELECT count(*) FROM item_audit_mismatches")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let breaks: i64 = sqlx::query_scalar("SELECT count(*) FROM item_audit_chain_breaks")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!((mismatches, breaks), (0, 0));
+}
+
+/// Moves a character to a place on a map before it enters.
+pub async fn place_on(pool: &PgPool, character: Uuid, map: &str, x: f32, z: f32) {
+    sqlx::query("UPDATE characters SET map_key = $2, pos_x = $3, pos_z = $4 WHERE id = $1")
+        .bind(character)
+        .bind(map)
+        .bind(x)
+        .bind(z)
+        .execute(pool)
+        .await
+        .unwrap();
 }
 
 /// Saved position and whether it was written after the row was created.

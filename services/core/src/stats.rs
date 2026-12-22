@@ -18,6 +18,7 @@ pub struct Stats {
     /// simulation and for a memory copy by readers.
     ticks: Mutex<VecDeque<u32>>,
     players: AtomicU32,
+    monsters: AtomicU32,
     pending_jobs: AtomicU32,
 }
 
@@ -28,6 +29,7 @@ impl Stats {
             started: Instant::now(),
             ticks: Mutex::new(VecDeque::with_capacity(MAX_WINDOW)),
             players: AtomicU32::new(0),
+            monsters: AtomicU32::new(0),
             pending_jobs: AtomicU32::new(0),
         }
     }
@@ -40,9 +42,15 @@ impl Stats {
         ticks.push_back(u32::try_from(work.as_micros()).unwrap_or(u32::MAX));
     }
 
-    pub fn set_players(&self, count: usize) {
-        self.players
-            .store(u32::try_from(count).unwrap_or(u32::MAX), Ordering::Relaxed);
+    pub fn set_counts(&self, players: usize, monsters: usize) {
+        self.players.store(
+            u32::try_from(players).unwrap_or(u32::MAX),
+            Ordering::Relaxed,
+        );
+        self.monsters.store(
+            u32::try_from(monsters).unwrap_or(u32::MAX),
+            Ordering::Relaxed,
+        );
     }
 
     pub fn players(&self) -> u32 {
@@ -76,7 +84,7 @@ impl Stats {
             tick_max_micros: ticks.last().copied().unwrap_or(0),
             overrun_ticks: ticks.iter().filter(|t| **t > OVERRUN_MICROS).count() as u32,
             players: self.players(),
-            monsters: 0,
+            monsters: self.monsters.load(Ordering::Relaxed),
             memory_rss_bytes: memory_stats::memory_stats().map_or(0, |m| m.physical_mem as u64),
             pending_db_jobs: self.pending_jobs.load(Ordering::Relaxed),
         }

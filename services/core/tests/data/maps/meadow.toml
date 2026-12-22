@@ -1,0 +1,45 @@
+# A map. The file name must be <key>.toml. Which core hosts it is set by that
+# core's CORE_MAPS setting, not here.
+#
+# Coordinates are metres on the ground plane, written [x, z]. The ground is
+# flat at height 0. Players cannot leave the rectangle min..max.
+
+key = "meadow"
+name = "Meadow"
+min = [-64.0, -64.0]
+max = [64.0, 64.0]
+spawn = [0.0, 0.0]          # where players appear and respawn
+spawn_radius = 3.0          # players are scattered this far around `spawn`
+
+# Solid obstacles. shape = "box" (center, half_extents, height) or
+# shape = "cylinder" (center, radius, height).
+[[obstacle]]
+shape = "box"
+center = [8.0, -6.0]
+half_extents = [2.0, 3.0]
+height = 3.0
+
+[[obstacle]]
+shape = "box"
+center = [-12.0, 10.0]
+half_extents = [4.0, 1.0]
+height = 2.0
+
+[[obstacle]]
+shape = "cylinder"
+center = [-6.0, -14.0]
+radius = 1.5
+height = 6.0
+
+[[obstacle]]
+shape = "cylinder"
+center = [18.0, 14.0]
+radius = 1.2
+height = 5.0
+
+[[obstacle]]
+shape = "cylinder"
+center = [30.0, -8.0]
+radius = 1.4
+height = 6.0
+

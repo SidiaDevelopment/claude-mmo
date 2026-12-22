@@ -1,33 +1,38 @@
-//! State and per-tick work of one map: movement and interest management.
+//! State of one map and the order of its tick. The parts live in their own
+//! files as further `impl MapState` blocks: [`super::view`] (who sees what),
+//! [`super::combat`], [`super::monsters`] and [`super::loot`].
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use collision::CollisionWorld;
-use gamedata::{MapDef, PlayerConfig, WorldConfig};
+use collision::{CollisionWorld, GROUND_Y};
+use gamedata::{GameData, MapDef};
 use protocol::{
-    EnteredWorld, EntityId, EntityKind, EntityMove, EntitySpawn, GameEvent, MoveAck, MoveInput,
-    MoveUpdate, SelfStats, ServerMsg, Vec3, TICK_DT,
+    EnteredWorld, EntityId, ItemLocation, ItemView, MoveInput, SelfStats, ServerMsg, Vec3,
+    EQUIP_SLOT_WEAPON, TICK_DT,
 };
+use rules::{Item, Place};
 use uuid::Uuid;
 
+use super::combat::Fighter;
 use super::grid::{Grid, GridEntry};
 use super::input::InputQueue;
+use super::items::CharacterItems;
+use super::loot::Drop;
+use super::monsters::{Monster, Respawn, Spawner};
 use super::outbox::Session;
-
-/// An entity that stopped stays in the movement updates for this many more
-/// ticks. Updates are unreliable: without the repeats, losing the last one
-/// would leave the entity standing in the wrong place on that client.
-pub const SETTLE_TICKS: u32 = 5;
+use super::path::PathFinder;
+use super::view::{Broadcast, SETTLE_TICKS};
 
 /// What a character is while loaded, whether or not it stands on the map.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
 pub struct Character {
     pub id: Uuid,
     pub name: String,
     pub position: Vec3,
     pub yaw: f32,
     pub hp: u32,
+    pub items: CharacterItems,
 }
 
 /// A character that stands on the map.
@@ -35,56 +40,87 @@ pub struct Player {
     pub character: Character,
     /// None while its gateway link is broken.
     pub session: Option<Session>,
-    input: InputQueue,
+    pub(super) input: InputQueue,
+    pub(super) fighter: Fighter,
     /// Entities this player has been sent a `Spawn` for; sorted.
-    view: Vec<EntityId>,
+    pub(super) view: Vec<EntityId>,
 }
 
 impl Player {
-    fn is_dead(&self) -> bool {
+    pub fn is_dead(&self) -> bool {
         self.character.hp == 0
+    }
+
+    pub fn sees(&self, id: EntityId) -> bool {
+        self.view.binary_search(&id).is_ok()
+    }
+
+    pub fn send(&self, msg: &ServerMsg) {
+        if let Some(session) = &self.session {
+            session.send(msg);
+        }
     }
 }
 
 /// Buffers reused by every tick to avoid allocating.
 #[derive(Default)]
-struct Scratch {
-    inputs: Vec<MoveInput>,
-    viewers: Vec<EntityId>,
-    near: Vec<GridEntry>,
+pub(super) struct Scratch {
+    pub inputs: Vec<MoveInput>,
+    pub viewers: Vec<EntityId>,
+    pub near: Vec<GridEntry>,
+    pub gone: Vec<EntityId>,
 }
 
 pub struct MapState {
     pub key: Arc<str>,
-    def: MapDef,
-    rules: PlayerConfig,
-    view_distance: f32,
-    collision: CollisionWorld,
-    grid: Grid,
-    players: HashMap<EntityId, Player>,
+    pub(super) data: Arc<GameData>,
+    pub(super) def: MapDef,
+    pub(super) collision: CollisionWorld,
+    pub(super) grid: Grid,
+    pub(super) tick: u32,
+    pub(super) players: HashMap<EntityId, Player>,
+    pub(super) monsters: HashMap<EntityId, Monster>,
+    pub(super) drops: HashMap<EntityId, Drop>,
+    pub(super) spawners: Vec<Spawner>,
+    pub(super) respawns: Vec<Respawn>,
+    pub(super) paths: PathFinder,
+    /// What happened since clients were last updated.
+    pub(super) broadcasts: Vec<Broadcast>,
+    pub(super) scratch: Scratch,
     last_entity: u32,
-    scratch: Scratch,
 }
 
 impl MapState {
-    /// Fails if the map has no room for a player.
-    pub fn new(def: MapDef, rules: PlayerConfig, world: &WorldConfig) -> anyhow::Result<Self> {
+    /// Fails if the map has no room for a player or for one of its monsters.
+    pub fn new(def: MapDef, data: Arc<GameData>) -> anyhow::Result<Self> {
         let collision = CollisionWorld::new(&def);
-        let spawn = Vec3::new(def.spawn[0], collision::GROUND_Y, def.spawn[1]);
-        if collision.nearest_free(spawn, rules.radius).is_none() {
+        let spawn = Vec3::new(def.spawn[0], GROUND_Y, def.spawn[1]);
+        if collision
+            .nearest_free(spawn, data.game.player.radius)
+            .is_none()
+        {
             anyhow::bail!("map {}: there is no free place for a player", def.key);
         }
-        Ok(Self {
+        let spawners = Spawner::load(&def, &data, &collision)?;
+        let mut map = Self {
             key: def.key.as_str().into(),
-            grid: Grid::new(def.min, def.max, world.view_distance),
-            view_distance: world.view_distance,
+            grid: Grid::new(def.min, def.max, data.game.world.view_distance),
+            data,
             def,
-            rules,
             collision,
+            tick: 0,
             players: HashMap::new(),
-            last_entity: 0,
+            monsters: HashMap::new(),
+            drops: HashMap::new(),
+            spawners,
+            respawns: Vec::new(),
+            paths: PathFinder::default(),
+            broadcasts: Vec::new(),
             scratch: Scratch::default(),
-        })
+            last_entity: 0,
+        };
+        map.populate();
+        Ok(map)
     }
 
     pub fn player(&self, id: EntityId) -> Option<&Player> {
@@ -95,12 +131,30 @@ impl MapState {
         self.players.get_mut(&id)
     }
 
+    pub fn monster_count(&self) -> usize {
+        self.monsters.len()
+    }
+
+    /// One step of everything on the map.
+    pub fn tick(&mut self, tick: u32) {
+        self.tick = tick;
+        self.move_players();
+        self.auto_attack();
+        self.move_monsters();
+        self.regenerate();
+        self.expire_drops();
+        self.respawn_monsters();
+        self.update_clients();
+    }
+
+    // ----------------------------------------------------------- players
+
     /// Where a character saved at `saved` enters the map: there if the place
     /// is free, otherwise at the map's spawn.
     pub fn entry_position(&self, saved: Vec3) -> Vec3 {
-        if self.collision.is_free(saved, self.rules.radius) {
+        if self.collision.is_free(saved, self.data.game.player.radius) {
             return Vec3 {
-                y: collision::GROUND_Y,
+                y: GROUND_Y,
                 ..saved
             };
         }
@@ -108,42 +162,47 @@ impl MapState {
     }
 
     /// A free position scattered around the map's spawn.
-    fn spawn_position(&self) -> Vec3 {
-        let center = Vec3::new(self.def.spawn[0], collision::GROUND_Y, self.def.spawn[1]);
+    pub(super) fn spawn_position(&self) -> Vec3 {
+        // `new` checked that there is a free one.
+        self.scatter(
+            self.def.spawn,
+            self.def.spawn_radius,
+            self.data.game.player.radius,
+        )
+        .unwrap_or(Vec3::new(self.def.spawn[0], GROUND_Y, self.def.spawn[1]))
+    }
+
+    /// A random free position within `distance` of `center`, or the nearest
+    /// free one if there is hardly any room.
+    pub(super) fn scatter(&self, center: [f32; 2], distance: f32, radius: f32) -> Option<Vec3> {
+        let center = Vec3::new(center[0], GROUND_Y, center[1]);
         for _ in 0..16 {
             let angle = fastrand::f32() * std::f32::consts::TAU;
             // The square root spreads the points evenly over the disc.
-            let distance = fastrand::f32().sqrt() * self.def.spawn_radius;
+            let distance = fastrand::f32().sqrt() * distance;
             let p = Vec3::new(
                 center.x + angle.cos() * distance,
-                center.y,
+                GROUND_Y,
                 center.z + angle.sin() * distance,
             );
-            if self.collision.is_free(p, self.rules.radius) {
-                return p;
+            if self.collision.is_free(p, radius) {
+                return Some(p);
             }
         }
-        // `new` checked that there is one.
-        self.collision
-            .nearest_free(center, self.rules.radius)
-            .unwrap_or(center)
+        self.collision.nearest_free(center, radius)
     }
 
     /// Puts a character on the map. Others see it from the next tick on.
-    pub fn insert_player(&mut self, character: Character, tick: u32) -> EntityId {
+    pub fn insert_player(&mut self, character: Character) -> EntityId {
         let id = self.new_entity_id();
-        self.grid.insert(GridEntry {
-            id,
-            position: character.position,
-            yaw: character.yaw,
-            moved_tick: tick,
-        });
+        self.show(id, character.position, character.yaw, true);
         self.players.insert(
             id,
             Player {
                 character,
                 session: None,
                 input: InputQueue::default(),
+                fighter: Fighter::new(self.tick),
                 view: Vec::new(),
             },
         );
@@ -151,8 +210,11 @@ impl MapState {
     }
 
     pub fn remove_player(&mut self, id: EntityId) -> Option<Player> {
-        let player = self.players.remove(&id)?;
+        let mut player = self.players.remove(&id)?;
         self.grid.remove(id, player.character.position);
+        for drop in player.character.items.abandon() {
+            self.free_drop(drop);
+        }
         Some(player)
     }
 
@@ -164,22 +226,33 @@ impl MapState {
         };
         player.view.clear();
         player.input.clear_pending();
-        session.send(&ServerMsg::EnteredWorld(Box::new(EnteredWorld {
+        player.fighter.target = None;
+        // Requests of an earlier session have nobody left to answer.
+        let freed = player.character.items.start_session();
+        player.session = Some(session);
+        for drop in freed {
+            self.free_drop(drop);
+        }
+        let Some(player) = self.players.get(&id) else {
+            return;
+        };
+        player.send(&ServerMsg::EnteredWorld(Box::new(EnteredWorld {
             character_id: player.character.id,
             map: self.key.to_string(),
             you: id,
             position: player.character.position,
             yaw: player.character.yaw,
-            stats: SelfStats {
-                hp: player.character.hp,
-                max_hp: self.rules.max_hp,
-                attack: self.rules.base_attack,
-            },
+            stats: self.stats(&player.character),
             dead: player.is_dead(),
-            items: Vec::new(),
+            items: player
+                .character
+                .items
+                .inventory()
+                .items()
+                .map(item_view)
+                .collect(),
             next_input_seq: player.input.next_seq(),
         })));
-        player.session = Some(session);
     }
 
     pub fn push_inputs(&mut self, id: EntityId, inputs: &[MoveInput]) {
@@ -188,12 +261,8 @@ impl MapState {
         }
     }
 
-    pub fn tick(&mut self, tick: u32) {
-        self.move_players(tick);
-        self.update_clients(tick);
-    }
-
-    fn move_players(&mut self, tick: u32) {
+    fn move_players(&mut self) {
+        let rules = &self.data.game.player;
         for (id, player) in &mut self.players {
             player.input.take(&mut self.scratch.inputs);
             if player.is_dead() {
@@ -204,8 +273,8 @@ impl MapState {
                 player.character.position = self.collision.step(
                     player.character.position,
                     input.dir,
-                    self.rules.move_speed,
-                    self.rules.radius,
+                    rules.move_speed,
+                    rules.radius,
                     TICK_DT,
                 );
                 if input.yaw.is_finite() {
@@ -218,115 +287,96 @@ impl MapState {
                     from,
                     GridEntry {
                         id: *id,
+                        is_player: true,
                         position,
                         yaw,
-                        moved_tick: tick,
+                        moved_tick: self.tick,
                     },
                 );
             }
         }
     }
 
-    /// Sends every attached player what appeared, disappeared and moved
-    /// around it, and its own acknowledged position.
-    fn update_clients(&mut self, tick: u32) {
-        let mut viewers = std::mem::take(&mut self.scratch.viewers);
-        let mut near = std::mem::take(&mut self.scratch.near);
-        viewers.clear();
-        viewers.extend(
-            self.players
-                .iter()
-                .filter(|(_, p)| p.session.is_some())
-                .map(|(id, _)| *id),
-        );
-
-        for viewer_id in &viewers {
-            let Some(viewer) = self.players.get(viewer_id) else {
-                continue;
-            };
-            let Some(session) = &viewer.session else {
-                continue;
-            };
-            near.clear();
-            self.grid
-                .for_each_within(viewer.character.position, self.view_distance, |e| {
-                    if e.id != *viewer_id {
-                        near.push(*e);
-                    }
-                });
-            near.sort_unstable_by_key(|e| e.id);
-
-            // Both lists are sorted: walk them side by side.
-            let mut entities = Vec::new();
-            let mut known = viewer.view.iter().copied().peekable();
-            let mut view_changed = false;
-            for entry in &near {
-                while let Some(gone) = known.next_if(|id| *id < entry.id) {
-                    session.send_event(GameEvent::Despawn { id: gone });
-                    view_changed = true;
-                }
-                if known.next_if_eq(&entry.id).is_none() {
-                    if let Some(spawn) = self.describe(entry) {
-                        session.send_event(GameEvent::Spawn(spawn));
-                    }
-                    view_changed = true;
-                } else if tick.wrapping_sub(entry.moved_tick) <= SETTLE_TICKS {
-                    entities.push(EntityMove {
-                        id: entry.id,
-                        position: entry.position,
-                        yaw: entry.yaw,
-                    });
-                }
-            }
-            for gone in known {
-                session.send_event(GameEvent::Despawn { id: gone });
-                view_changed = true;
-            }
-
-            let ack = MoveAck {
-                input_seq: viewer.input.last_seq(),
-                position: viewer.character.position,
-            };
-            session.send_moves(&MoveUpdate {
-                tick,
-                ack: Some(ack),
-                entities,
-            });
-
-            if view_changed {
-                if let Some(viewer) = self.players.get_mut(viewer_id) {
-                    viewer.view.clear();
-                    viewer.view.extend(near.iter().map(|e| e.id));
-                }
-            }
+    pub fn stats(&self, character: &Character) -> SelfStats {
+        SelfStats {
+            hp: character.hp,
+            max_hp: self.data.game.player.max_hp,
+            attack: self.attack_power(character),
         }
-        self.scratch.viewers = viewers;
-        self.scratch.near = near;
     }
 
-    fn describe(&self, entry: &GridEntry) -> Option<EntitySpawn> {
-        let player = self.players.get(&entry.id)?;
-        Some(EntitySpawn {
-            id: entry.id,
-            position: entry.position,
-            yaw: entry.yaw,
-            kind: EntityKind::Player {
-                name: player.character.name.clone(),
-                hp: player.character.hp,
-                max_hp: self.rules.max_hp,
-                dead: player.is_dead(),
-                weapon: None,
-            },
-        })
+    /// Base attack plus that of everything equipped.
+    pub fn attack_power(&self, character: &Character) -> u32 {
+        let equipped = character
+            .items
+            .inventory()
+            .items()
+            .filter(|i| matches!(i.place, Place::Equipped(_)));
+        equipped
+            .filter_map(|i| self.data.items.get(&i.template))
+            .fold(self.data.game.player.base_attack, |sum, item| {
+                sum.saturating_add(item.attack)
+            })
     }
 
-    fn new_entity_id(&mut self) -> EntityId {
+    // ---------------------------------------------------------- entities
+
+    pub(super) fn new_entity_id(&mut self) -> EntityId {
         loop {
             self.last_entity = self.last_entity.wrapping_add(1);
             let id = EntityId(self.last_entity);
-            if !self.players.contains_key(&id) {
+            let used = self.players.contains_key(&id)
+                || self.monsters.contains_key(&id)
+                || self.drops.contains_key(&id);
+            if !used {
                 return id;
             }
         }
     }
+
+    /// Adds an entity to the grid, not counted as having moved.
+    pub(super) fn show(&mut self, id: EntityId, position: Vec3, yaw: f32, is_player: bool) {
+        let moved_tick = self.tick.wrapping_sub(SETTLE_TICKS + 1);
+        self.grid.insert(GridEntry {
+            id,
+            is_player,
+            position,
+            yaw,
+            moved_tick,
+        });
+    }
+}
+
+/// Template key of the weapon others see.
+pub fn weapon(character: &Character) -> Option<String> {
+    character
+        .items
+        .inventory()
+        .at(Place::Equipped(EQUIP_SLOT_WEAPON))
+        .map(|i| i.template.clone())
+}
+
+pub fn item_view(item: &Item) -> ItemView {
+    let (location, slot) = match item.place {
+        Place::Bag(slot) => (ItemLocation::Bag, slot),
+        Place::Equipped(slot) => (ItemLocation::Equipped, slot),
+    };
+    ItemView {
+        id: item.id,
+        template: item.template.clone(),
+        location,
+        slot,
+    }
+}
+
+/// A duration in ticks, rounded up.
+pub fn ticks(ms: u32) -> u32 {
+    let tick_ms = 1000 / protocol::TICK_HZ;
+    ms.div_ceil(tick_ms).max(1)
+}
+
+/// The yaw that faces along (x, z), by the convention of `MoveInput::yaw`.
+pub fn facing(from: Vec3, to: Vec3) -> Option<f32> {
+    let (x, z) = (to.x - from.x, to.z - from.z);
+    (x * x + z * z > 1e-8).then(|| x.atan2(z))
 }

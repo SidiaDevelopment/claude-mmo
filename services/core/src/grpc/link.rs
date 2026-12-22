@@ -139,13 +139,11 @@ fn translate(link: LinkId, message: Msg, sender: &LinkSender) -> Option<FromLink
                 inputs,
             })
         }
-        Msg::Game(game) => {
-            // Combat and item requests have no effect in this version of
-            // the core.
-            let request = decode::<GameRequest>(&game.payload)?;
-            tracing::trace!(link, ?request, "game request ignored");
-            None
-        }
+        Msg::Game(game) => Some(FromLink::Game {
+            character: Uuid::parse_str(&game.character_id).ok()?,
+            session: game.session_id.into(),
+            request: decode::<GameRequest>(&game.payload)?,
+        }),
     }
 }
 

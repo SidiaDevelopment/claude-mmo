@@ -12,6 +12,8 @@ const MAX_CELLS_PER_AXIS: f32 = 256.0;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GridEntry {
     pub id: EntityId,
+    /// Whether it is a player (and so a possible victim for monsters).
+    pub is_player: bool,
     pub position: Vec3,
     pub yaw: f32,
     /// Tick in which position or facing last changed.
@@ -106,6 +108,7 @@ mod tests {
     fn entry(id: u32, x: f32, z: f32) -> GridEntry {
         GridEntry {
             id: EntityId(id),
+            is_player: true,
             position: Vec3::new(x, 0.0, z),
             yaw: 0.0,
             moved_tick: 0,

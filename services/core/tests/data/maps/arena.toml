@@ -1,0 +1,32 @@
+# One monster of each kind, too far apart to see each other.
+key = "arena"
+name = "Arena"
+min = [-100.0, -100.0]
+max = [100.0, 100.0]
+spawn = [0.0, 0.0]
+spawn_radius = 2.0
+
+# A wide wall in front of the wolf.
+[[obstacle]]
+shape = "box"
+center = [60.0, 55.0]
+half_extents = [5.0, 0.5]
+height = 3.0
+
+[[spawner]]
+monster = "dummy"
+center = [-60.0, -60.0]
+radius = 0.01
+count = 1
+
+[[spawner]]
+monster = "ogre"
+center = [60.0, -60.0]
+radius = 0.01
+count = 1
+
+[[spawner]]
+monster = "wolf"
+center = [60.0, 60.0]
+radius = 0.01
+count = 1

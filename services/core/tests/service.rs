@@ -684,7 +684,7 @@ async fn world_may_be_absent_restart_and_forget(pool: PgPool) {
     .await;
     let registrations = world.registrations.lock().unwrap().clone();
     assert_eq!(registrations[0], registrations[1], "same boot id");
-    assert_eq!(registrations[0].maps, ["meadow"]);
+    assert_eq!(registrations[0].maps, ["meadow", "arena", "crowd"]);
     assert_eq!(
         registrations[0].grpc_addr,
         format!("http://{}", core.address)
