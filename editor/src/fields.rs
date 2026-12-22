@@ -5,8 +5,9 @@ use engine::egui::{
     self, vec2, Color32, ComboBox, DragValue, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
 };
 use interface::catalogue::ValueKind;
-use interface::screen::{within, Anchor, Attach, Element, Font, FrameStyle, Icon, Kind, Tint};
-use interface::{skin, ButtonStyle, Catalogue};
+use interface::screen::{within, Anchor, Attach, Element, Font, Icon, Kind, Tint};
+use interface::style::{self, Sort};
+use interface::{skin, Catalogue};
 
 use crate::editing::{Editing, Tab};
 use crate::icons;
@@ -370,6 +371,37 @@ fn tint(ui: &mut Ui, id: &str, tint: &mut Tint) {
     });
 }
 
+/// Where the inspector asks for a style to be opened on the styles page.
+pub fn wanted_style() -> egui::Id {
+    egui::Id::unique("open this style")
+}
+
+/// Chooses the style of an element among those there are, and opens it.
+fn style_pick(ui: &mut Ui, sort: Sort, name: &mut String) {
+    let styles = style::current(ui.ctx());
+    ui.horizontal(|ui| {
+        let known = styles.has(sort, name);
+        let shown = if known {
+            name.clone()
+        } else {
+            format!("{name} (missing)")
+        };
+        ComboBox::from_id_salt(("style", sort.label()))
+            .selected_text(shown)
+            .width(170.0)
+            .show_ui(ui, |ui| {
+                for choice in styles.names(sort) {
+                    ui.selectable_value(name, choice.clone(), choice);
+                }
+            });
+        let hint = "Opens the style, to change how it looks everywhere";
+        if ui.small_button("Edit").on_hover_text(hint).clicked() {
+            let wanted = Some((sort, name.clone()));
+            ui.ctx().data_mut(|d| d.insert_temp(wanted_style(), wanted));
+        }
+    });
+}
+
 /// The fields that only one type of element has.
 fn kind_fields(ui: &mut Ui, element: &mut Element, catalogue: &Catalogue, focus: bool) {
     let mut new_size = None;
@@ -381,17 +413,14 @@ fn kind_fields(ui: &mut Ui, element: &mut Element, catalogue: &Catalogue, focus:
                 ui.weak("Holds other elements together;\nnothing of its own is drawn.");
                 ui.end_row();
             }
-            Kind::Divider => {
-                ui.weak("A line between two parts of a window.");
+            Kind::Divider { style } => {
+                ui.label("Style");
+                style_pick(ui, Sort::Divider, style);
                 ui.end_row();
             }
             Kind::Frame { style } => {
                 ui.label("Style");
-                ui.horizontal(|ui| {
-                    for choice in FrameStyle::ALL {
-                        ui.selectable_value(style, choice, format!("{choice:?}"));
-                    }
-                });
+                style_pick(ui, Sort::Frame, style);
                 ui.end_row();
             }
             Kind::Text {
@@ -433,7 +462,15 @@ fn kind_fields(ui: &mut Ui, element: &mut Element, catalogue: &Catalogue, focus:
                 });
                 ui.end_row();
             }
-            Kind::Bar { value, text, color } => {
+            Kind::Bar {
+                value,
+                text,
+                color,
+                style,
+            } => {
+                ui.label("Style");
+                style_pick(ui, Sort::Bar, style);
+                ui.end_row();
                 ui.label("Shows");
                 pick(
                     ui,
@@ -476,14 +513,7 @@ fn kind_fields(ui: &mut Ui, element: &mut Element, catalogue: &Catalogue, focus:
                 text_field(ui, text, catalogue, focus);
                 ui.end_row();
                 ui.label("Style");
-                ComboBox::from_id_salt("style")
-                    .selected_text(style.label())
-                    .width(230.0)
-                    .show_ui(ui, |ui| {
-                        for choice in ButtonStyle::ALL {
-                            ui.selectable_value(style, choice, choice.label());
-                        }
-                    });
+                style_pick(ui, Sort::Button, style);
                 ui.end_row();
                 ui.label("On click");
                 let shown = if action.is_empty() {

@@ -465,14 +465,21 @@ pub fn main_face(painter: &Painter, rect: Rect, text: &str, down: bool, hovered:
     painter.rect_stroke(face.shrink(1.0), 2.0, inner, StrokeKind::Inside);
     let color = Color32::from_rgb(255, 244, 214);
     let font = display(painter.ctx(), MAIN_BUTTON_TEXT);
-    shadowed(
-        painter,
-        rect.center(),
-        Align2::CENTER_CENTER,
-        text,
-        font,
-        color,
-    );
+    let at = rect.center() + vec2(0.0, middle_shift(painter, &font));
+    shadowed(painter, at, Align2::CENTER_CENTER, text, font, color);
+}
+
+/// How far down a line of text has to move for its capital letters to stand
+/// in the middle of a button. A line is centred by its whole height, and
+/// fonts leave different room above and below the letters (a serif much
+/// more below), so the words would sit too high or too low.
+pub fn middle_shift(painter: &Painter, font: &FontId) -> f32 {
+    let capital = painter.layout_no_wrap("H".to_owned(), font.clone(), Color32::WHITE);
+    let ink = capital.mesh_bounds;
+    if !ink.is_finite() || ink.height() <= 0.0 {
+        return 0.0;
+    }
+    capital.rect.center().y - ink.center().y
 }
 
 /// The face of the small button that closes a window.

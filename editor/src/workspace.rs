@@ -9,11 +9,14 @@ use engine::egui::{
     self, vec2, Align, Color32, ComboBox, Id, Key, LayerId, Layout, Modifiers, RichText, Ui,
     UiBuilder,
 };
-use interface::screen::{clean_name, Anchor, Element, Font, FrameStyle, Icon, Kind, Screen, Tint};
-use interface::{catalogue, file, hud, panels, skin, ButtonStyle, Catalogue};
+use interface::screen::{clean_name, Anchor, Element, Font, Icon, Kind, Screen, Tint};
+use interface::style::{self, Sort, Styles};
+use interface::{catalogue, file, hud, panels, skin, Catalogue};
 
 use crate::editing::Editing;
+use crate::fields;
 use crate::icons;
+use crate::styling::Styling;
 
 pub const CHOSEN: Color32 = Color32::from_rgb(255, 196, 64);
 /// The height every screen is laid out for.
@@ -77,6 +80,9 @@ pub struct Workspace {
     current: usize,
     pub shared: Shared,
     shortcuts_open: bool,
+    pub styling: Styling,
+    /// The styles page is shown instead of a screen.
+    pub styles_open: bool,
     /// The name of a panel that is about to be made.
     new_panel: Option<String>,
 }
@@ -90,7 +96,7 @@ pub fn templates(catalogue: &Catalogue) -> Vec<(&'static str, &'static str, [f32
             "frame",
             [320.0, 160.0],
             Kind::Frame {
-                style: FrameStyle::Panel,
+                style: style::PANEL.to_owned(),
             },
         ),
         (
@@ -115,7 +121,7 @@ pub fn templates(catalogue: &Catalogue) -> Vec<(&'static str, &'static str, [f32
                 text: "Button".to_owned(),
                 action: catalogue.actions.first().map_or("", |a| a.0).to_owned(),
                 selected: String::new(),
-                style: ButtonStyle::Plain,
+                style: style::PLAIN.to_owned(),
                 enabled: String::new(),
             },
         ),
@@ -127,6 +133,7 @@ pub fn templates(catalogue: &Catalogue) -> Vec<(&'static str, &'static str, [f32
                 value: String::new(),
                 text: String::new(),
                 color: Tint::Health,
+                style: style::DEFAULT.to_owned(),
             },
         ),
         (
@@ -144,7 +151,14 @@ pub fn templates(catalogue: &Catalogue) -> Vec<(&'static str, &'static str, [f32
             [24.0, 24.0],
             Kind::Icon { icon: Icon::Coin },
         ),
-        ("Divider", "line", [280.0, 10.0], Kind::Divider),
+        (
+            "Divider",
+            "line",
+            [280.0, 10.0],
+            Kind::Divider {
+                style: style::DEFAULT.to_owned(),
+            },
+        ),
         ("Group", "group", [320.0, 160.0], Kind::Group),
     ];
     if let Some(part) = catalogue.components.first() {
@@ -164,7 +178,10 @@ impl Workspace {
             ..Default::default()
         };
         skin::style(&mut style);
+        let (styling, problem) = Styling::open(folder.join("styles.json"));
         let mut workspace = Self {
+            styling,
+            styles_open: false,
             folder,
             entries: Vec::new(),
             current: 0,
@@ -181,6 +198,9 @@ impl Workspace {
             new_panel: None,
         };
         workspace.list();
+        if let Some(problem) = problem {
+            workspace.shared.note = problem;
+        }
         workspace
     }
 
@@ -248,7 +268,7 @@ impl Workspace {
 
     fn changed(&self) -> bool {
         let changed = |e: &Entry| e.editing.as_ref().is_some_and(|e| e.doc.changed());
-        self.entries.iter().any(changed)
+        self.entries.iter().any(changed) || self.styling.changed()
     }
 
     /// Writes every screen that has a file again as the editor saves it:
@@ -266,17 +286,36 @@ impl Workspace {
                 changed += 1;
             }
         }
+        // The styles get their file if they have none yet.
+        let before = std::fs::read_to_string(self.styling.path()).unwrap_or_default();
+        let styles = if before.is_empty() {
+            Styles::built_in()
+        } else {
+            Styles::parse(&before).map_err(std::io::Error::other)?
+        };
+        if styles.to_text() != before {
+            std::fs::write(self.styling.path(), styles.to_text())?;
+            changed += 1;
+        }
         Ok(changed)
     }
 
     pub fn title(&self) -> String {
         let mark = if self.changed() { " *" } else { "" };
-        let entry = &self.entries[self.current];
-        format!("MMO editor - {}{mark}", entry.path.display())
+        let path = if self.styles_open {
+            self.styling.path()
+        } else {
+            &self.entries[self.current].path
+        };
+        format!("MMO editor - {}{mark}", path.display())
     }
 
     /// Writes the open screen to its file.
     pub fn save(&mut self) {
+        if self.styles_open {
+            self.shared.note = self.styling.save();
+            return;
+        }
         let entry = &mut self.entries[self.current];
         let Some(editing) = &mut entry.editing else {
             return;
@@ -312,7 +351,7 @@ impl Workspace {
             "window",
             [420.0, 300.0],
             Kind::Frame {
-                style: FrameStyle::Panel,
+                style: style::PANEL.to_owned(),
             },
         );
         frame.anchor = Anchor::Center;
@@ -356,6 +395,14 @@ impl Workspace {
 
     /// One frame of the editor in the whole window.
     pub fn show(&mut self, ctx: &egui::Context) {
+        let wanted =
+            ctx.data_mut(|d| d.remove_temp::<Option<(Sort, String)>>(fields::wanted_style()));
+        if let Some((sort, name)) = wanted.flatten() {
+            self.styles_open = self.styling.choose(sort, &name);
+        }
+        // Everything drawn from here on has the styles as they are edited.
+        style::set(ctx, Arc::new(self.styling.styles.clone()));
+        let styles_before = self.styling.styles.clone();
         let before = self.editing().doc.screen.clone();
         let builder = UiBuilder::new()
             .layer_id(LayerId::background())
@@ -370,6 +417,10 @@ impl Workspace {
             .show(&mut root, |ui| {
                 self.screens(ui);
                 ui.separator();
+                if self.styles_open {
+                    self.styling.list(ui, &mut self.shared.note);
+                    return;
+                }
                 let Self {
                     entries,
                     current,
@@ -380,6 +431,21 @@ impl Workspace {
                     editing.tree(ui, shared);
                 }
             });
+        let busy = ctx.input(|i| i.pointer.any_down()) || ctx.egui_wants_keyboard_input();
+        if self.styles_open {
+            let Self {
+                styling, shared, ..
+            } = self;
+            egui::Panel::right("style fields")
+                .exact_size(400.0)
+                .show(&mut root, |ui| styling.side(ui, &mut shared.note));
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new())
+                .show(&mut root, |ui| styling.samples(ui, &shared.game_style));
+            styling.settle(styles_before, busy);
+            self.shortcuts(ctx);
+            return;
+        }
         let Self {
             entries,
             current,
@@ -393,7 +459,6 @@ impl Workspace {
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(Color32::from_rgb(24, 24, 27)))
                 .show(&mut root, |ui| editing.canvas(ui, shared));
-            let busy = ctx.input(|i| i.pointer.any_down()) || ctx.egui_wants_keyboard_input();
             editing.doc.settle(before, busy);
         }
         self.shortcuts(ctx);
@@ -405,6 +470,16 @@ impl Workspace {
             self.save();
         }
         if ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        if self.styles_open {
+            if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
+                || pressed(Modifiers::COMMAND, Key::Y)
+            {
+                self.styling.redo();
+            } else if pressed(Modifiers::COMMAND, Key::Z) {
+                self.styling.undo();
+            }
             return;
         }
         let (copy, cut, paste) = ctx.input(|input| {
@@ -527,7 +602,8 @@ impl Workspace {
                     let changed = entry.editing.as_ref().is_some_and(|e| e.doc.changed());
                     let kind = if index == 0 { "always shown" } else { "panel" };
                     ui.horizontal(|ui| {
-                        let label = ui.selectable_label(index == self.current, &entry.name);
+                        let chosen = index == self.current && !self.styles_open;
+                        let label = ui.selectable_label(chosen, &entry.name);
                         if label.on_hover_text(&entry.about).clicked() {
                             open = Some(entry.name.clone());
                         }
@@ -540,28 +616,66 @@ impl Workspace {
             });
         if let Some(name) = open {
             self.open(&name);
+            self.styles_open = false;
         }
+        ui.horizontal(|ui| {
+            let hint = "How frames, buttons, bars and dividers look, in all screens";
+            let label = ui.selectable_label(self.styles_open, "Styles");
+            if label.on_hover_text(hint).clicked() {
+                self.styles_open = true;
+            }
+            ui.weak("looks of all screens");
+            if self.styling.changed() {
+                ui.label(RichText::new("not saved").color(CHOSEN).small());
+            }
+        });
     }
 
     fn bar(&mut self, ui: &mut Ui) {
         ui.add_space(3.0);
         ui.horizontal_wrapped(|ui| {
+            let styles = self.styles_open;
             let editing = self.entries[self.current].editing.as_ref();
-            let changed = editing.is_some_and(|e| e.doc.changed());
-            let (can_undo, can_redo) =
-                editing.map_or((false, false), |e| (e.doc.can_undo(), e.doc.can_redo()));
+            let (changed, can_undo, can_redo) = if styles {
+                let styling = &self.styling;
+                (styling.changed(), styling.can_undo(), styling.can_redo())
+            } else {
+                let doc = editing.map(|e| &e.doc);
+                (
+                    doc.is_some_and(|d| d.changed()),
+                    doc.is_some_and(|d| d.can_undo()),
+                    doc.is_some_and(|d| d.can_redo()),
+                )
+            };
             let save = egui::Button::new(if changed { "Save *" } else { "Save" });
-            let hint = "Writes the screen to its file (Ctrl+S)";
+            let hint = if styles {
+                "Writes the styles to their file (Ctrl+S)"
+            } else {
+                "Writes the screen to its file (Ctrl+S)"
+            };
             if ui.add_enabled(changed, save).on_hover_text(hint).clicked() {
                 self.save();
             }
             let undo = ui.add_enabled(can_undo, egui::Button::new("Undo"));
             if undo.on_hover_text("Ctrl+Z").clicked() {
-                self.editing().doc.undo();
+                if styles {
+                    self.styling.undo();
+                } else {
+                    self.editing().doc.undo();
+                }
             }
             let redo = ui.add_enabled(can_redo, egui::Button::new("Redo"));
             if redo.on_hover_text("Ctrl+Y").clicked() {
-                self.editing().doc.redo();
+                if styles {
+                    self.styling.redo();
+                } else {
+                    self.editing().doc.redo();
+                }
+            }
+            if styles {
+                ui.separator();
+                ui.label("Styles are the looks that the elements of all screens name.");
+                return;
             }
             ui.separator();
             ui.label("Add");

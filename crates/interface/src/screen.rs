@@ -6,6 +6,7 @@ use engine::egui::{vec2, Align2, Color32, Pos2, Rect};
 use serde::{Deserialize, Serialize};
 
 use crate::skin;
+use crate::style;
 
 /// One screen of the game: everything on it, back to front.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -54,9 +55,10 @@ pub struct Attach {
 pub enum Kind {
     /// Nothing of its own: holds other elements together.
     Group,
+    /// `style` names a frame of the styles.
     Frame {
-        #[serde(default)]
-        style: FrameStyle,
+        #[serde(default = "usual_frame")]
+        style: String,
     },
     /// `text` may hold values of the game in braces: `{player.name}`.
     Text {
@@ -82,6 +84,8 @@ pub enum Kind {
         text: String,
         #[serde(default)]
         color: Tint,
+        #[serde(default = "usual", skip_serializing_if = "is_usual")]
+        style: String,
     },
     /// A round badge with a number.
     Badge {
@@ -99,15 +103,18 @@ pub enum Kind {
         action: String,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         selected: String,
-        #[serde(default, skip_serializing_if = "ButtonStyle::is_plain")]
-        style: ButtonStyle,
+        #[serde(default = "usual_button", skip_serializing_if = "is_plain")]
+        style: String,
         /// Names a yes-or-no value: the button only works while it is yes.
         /// Empty: always.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         enabled: String,
     },
     /// A fading line with a small diamond, between two parts of a window.
-    Divider,
+    Divider {
+        #[serde(default = "usual", skip_serializing_if = "is_usual")]
+        style: String,
+    },
     /// A part that the game draws itself, at this place.
     Component {
         component: String,
@@ -124,70 +131,34 @@ impl Kind {
             Kind::Badge { .. } => "Badge",
             Kind::Icon { .. } => "Icon",
             Kind::Button { .. } => "Button",
-            Kind::Divider => "Divider",
+            Kind::Divider { .. } => "Divider",
             Kind::Component { .. } => "Component",
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FrameStyle {
-    /// The frame of windows.
-    #[default]
-    Panel,
-    /// A dark plate without a rim.
-    Plate,
-    /// The hollow of an item.
-    Slot,
+fn usual_frame() -> String {
+    style::PANEL.to_owned()
 }
 
-impl FrameStyle {
-    pub const ALL: [Self; 3] = [Self::Panel, Self::Plate, Self::Slot];
+fn usual_button() -> String {
+    style::PLAIN.to_owned()
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ButtonStyle {
-    #[default]
-    Plain,
-    /// The golden button for what a window is there for.
-    Main,
-    /// Green: agrees to something.
-    Confirm,
-    /// Red: something that cannot be undone.
-    Danger,
-    /// A small square with a cross, that closes a window. Its text is not
-    /// shown.
-    Close,
+fn usual() -> String {
+    style::DEFAULT.to_owned()
+}
+
+fn is_plain(name: &String) -> bool {
+    name == style::PLAIN
+}
+
+fn is_usual(name: &String) -> bool {
+    name == style::DEFAULT
 }
 
 fn is_false(value: &bool) -> bool {
     !*value
-}
-
-impl ButtonStyle {
-    pub const ALL: [Self; 5] = [
-        Self::Plain,
-        Self::Main,
-        Self::Confirm,
-        Self::Danger,
-        Self::Close,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Plain => "Plain",
-            Self::Main => "Main (gold)",
-            Self::Confirm => "Confirm (green)",
-            Self::Danger => "Danger (red)",
-            Self::Close => "Close (cross)",
-        }
-    }
-
-    fn is_plain(&self) -> bool {
-        *self == Self::Plain
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -632,7 +603,7 @@ mod tests {
             name,
             size,
             Kind::Frame {
-                style: FrameStyle::Panel,
+                style: usual_frame(),
             },
         )
     }
@@ -647,6 +618,7 @@ mod tests {
                 value: "player.health.part".to_owned(),
                 text: String::new(),
                 color: Tint::Health,
+                style: usual(),
             },
         );
         bar.anchor = Anchor::BottomRight;

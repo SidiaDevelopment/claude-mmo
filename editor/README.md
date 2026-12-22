@@ -50,6 +50,24 @@ what cannot be undone, the cross that closes) and can be told when they work
 and when they are lit. A text can run over several lines. An element can be
 shown only while a yes-or-no value of the game is yes.
 
+## Styles
+
+How frames, buttons, bars and dividers look is in `assets/ui/styles.json`.
+An element names its style; "Styles" below the list of screens opens the
+page where the styles are changed: the list at the left, the colours, widths
+and fonts of the chosen one at the right, and samples in the middle (a
+button also under the mouse, pressed, chosen and switched off).
+
+* "New style" makes a copy of the chosen style under a new name. Elements
+  choose it under "Style" in their fields; "Edit" there opens the style.
+* The styles the game was built with (`panel`, `plain`, `main` and so on)
+  can be changed and put back, but not deleted. A file only changes them
+  and adds to them.
+* A running game reads the file again when it is saved.
+
+What the game draws itself (the places of the bag, the chat, the fields of
+lists) does not follow the styles yet.
+
 `mmo-editor --tidy` writes all files again as the editor saves them, after a
 file was changed by hand.
 

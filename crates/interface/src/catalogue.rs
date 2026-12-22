@@ -139,7 +139,7 @@ impl Catalogue {
                         unknown.push(format!("{reference}: the game has no part \"{component}\""));
                     }
                 }
-                Kind::Group | Kind::Frame { .. } | Kind::Icon { .. } | Kind::Divider => {}
+                Kind::Group | Kind::Frame { .. } | Kind::Icon { .. } | Kind::Divider { .. } => {}
             }
             self.walk(&element.children, &reference, unknown);
         }

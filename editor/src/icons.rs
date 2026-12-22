@@ -45,7 +45,7 @@ pub fn kind(painter: &Painter, rect: Rect, kind: &Kind, color: Color32) {
             let button = Rect::from_center_size(rect.center(), vec2(14.0, 9.0));
             painter.rect_filled(button, 4.0, color);
         }
-        Kind::Divider => {
+        Kind::Divider { .. } => {
             painter.hline(rect.x_range(), rect.center().y, line);
             painter.circle_filled(rect.center(), 2.5, color);
         }

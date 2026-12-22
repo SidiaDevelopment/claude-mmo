@@ -8,6 +8,7 @@ mod editing;
 mod fields;
 mod icons;
 mod preview;
+mod styling;
 mod tree;
 mod workspace;
 
@@ -17,6 +18,7 @@ use std::process::ExitCode;
 use anyhow::Context as _;
 use clap::Parser;
 use engine::{App, AppConfig, Context, ScreenshotError};
+use interface::style::Sort;
 use interface::{file, skin};
 
 use workspace::Workspace;
@@ -47,6 +49,10 @@ struct Options {
     /// of the screen: own/health
     #[arg(long, value_name = "REFERENCE")]
     select: Option<String>,
+    /// Start on the styles page with this style, as SORT/NAME: button/main,
+    /// frame/panel, bar/default, divider/default
+    #[arg(long, value_name = "SORT/NAME")]
+    style: Option<String>,
     /// Save a picture of the editor to this file and end, without ever
     /// showing a window. For automated checks.
     #[arg(long, value_name = "FILE")]
@@ -137,6 +143,21 @@ fn run(options: Options) -> anyhow::Result<()> {
             "the screen has no element \"{reference}\""
         );
         doc.selected = Some(reference);
+    }
+    if let Some(wanted) = options.style {
+        let (sort, name) = wanted.split_once('/').unwrap_or((&wanted, ""));
+        let sort = match sort {
+            "frame" => Sort::Frame,
+            "button" => Sort::Button,
+            "bar" => Sort::Bar,
+            "divider" => Sort::Divider,
+            _ => anyhow::bail!("\"{sort}\" is not frame, button, bar or divider"),
+        };
+        anyhow::ensure!(
+            workspace.styling.choose(sort, name),
+            "there is no style \"{wanted}\""
+        );
+        workspace.styles_open = true;
     }
     workspace.shared.outlines = options.outlines;
     let hidden = options.picture.is_some();

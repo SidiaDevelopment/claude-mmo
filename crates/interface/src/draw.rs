@@ -1,14 +1,11 @@
 //! Draws a screen: in the game, where buttons work, and in the editor, where
 //! nothing reacts.
 
-use engine::egui::{
-    self, Align2, Color32, FontId, Rect, Sense, Shape, Stroke, StrokeKind, TextStyle, Ui,
-};
+use engine::egui::{self, Align2, Color32, FontId, Rect, Sense, Shape, Stroke, Ui};
 
-use crate::screen::{
-    join, Anchor, ButtonStyle, Element, Font, FrameStyle, Icon, Kind, Layout, Screen,
-};
+use crate::screen::{join, Anchor, Element, Font, Icon, Kind, Layout, Screen};
 use crate::skin;
+use crate::style::{self, Pressing};
 
 /// The values of the game that a screen shows, by name.
 pub trait Source {
@@ -222,17 +219,12 @@ impl Pass<'_, '_> {
             return;
         };
         let painter = ui.painter().clone();
+        let styles = style::current(ui.ctx());
         let id = ui.scope_id().with(("element", &reference));
         let mut hint_given = false;
         match &element.kind {
             Kind::Group => {}
-            Kind::Frame { style } => match style {
-                FrameStyle::Panel => {
-                    painter.extend(skin::panel_shapes(rect));
-                }
-                FrameStyle::Plate => skin::plate(&painter, rect, 1.0),
-                FrameStyle::Slot => skin::slot(&painter, rect, false, false),
-            },
+            Kind::Frame { style } => style::frame(&painter, rect, styles.frame(style)),
             Kind::Text {
                 text,
                 text_size,
@@ -263,10 +255,16 @@ impl Pass<'_, '_> {
                     painter.text(at, align, text, font, color.color());
                 }
             }
-            Kind::Bar { value, text, color } => {
+            Kind::Bar {
+                value,
+                text,
+                color,
+                style,
+            } => {
                 let part = self.source.part(value).unwrap_or(0.0);
                 let text = fill(text, self.source);
-                skin::bar_at(&painter, rect, part, &text, color.color());
+                let look = styles.bar(style);
+                style::bar(&painter, rect, part, &text, color.color(), look);
             }
             Kind::Badge { text, caption } => {
                 let radius = rect.size().min_elem() * 0.5 - 3.0;
@@ -310,39 +308,14 @@ impl Pass<'_, '_> {
                 let down = response
                     .as_ref()
                     .is_some_and(egui::Response::is_pointer_button_down_on);
-                match style {
-                    ButtonStyle::Main => skin::main_face(&painter, rect, &text, down, hovered),
-                    ButtonStyle::Close => skin::close_face(&painter, rect, hovered),
-                    ButtonStyle::Plain | ButtonStyle::Confirm | ButtonStyle::Danger => {
-                        let visuals = match &response {
-                            Some(response) => ui.style().interact_selectable(response, selected),
-                            None if selected => ui.style().visuals.widgets.open,
-                            None => ui.style().visuals.widgets.inactive,
-                        };
-                        let fill = match style {
-                            ButtonStyle::Confirm => skin::GREEN_BUTTON,
-                            ButtonStyle::Danger => skin::RED_BUTTON,
-                            _ => visuals.weak_bg_fill,
-                        };
-                        let fill = if hovered && *style != ButtonStyle::Plain {
-                            skin::shade(fill, 1.25)
-                        } else {
-                            fill
-                        };
-                        painter.rect(
-                            rect,
-                            visuals.corner_radius,
-                            fill,
-                            visuals.bg_stroke,
-                            StrokeKind::Inside,
-                        );
-                        let font = TextStyle::Button.resolve(ui.style());
-                        let color = visuals.text_color();
-                        painter.text(rect.center(), Align2::CENTER_CENTER, text, font, color);
-                    }
-                }
+                let now = Pressing {
+                    hovered,
+                    down,
+                    chosen: selected,
+                };
+                style::button(&painter, rect, &text, styles.button(style), now);
             }
-            Kind::Divider => skin::ornament(&painter, rect.center(), rect.width(), 1.0),
+            Kind::Divider { style } => style::divider(&painter, rect, styles.divider(style)),
             Kind::Component { component } => {
                 if self.mode == Mode::Design {
                     outline(&painter, rect, component);

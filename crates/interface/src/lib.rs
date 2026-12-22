@@ -16,9 +16,11 @@ pub mod hud;
 pub mod panels;
 pub mod screen;
 pub mod skin;
+pub mod style;
 
 pub use catalogue::{Catalogue, Values};
 pub use draw::{design, live, live_in, live_with, Drawn, Placed, Show, Source};
 pub use file::ScreenFile;
 pub use panels::Library;
-pub use screen::{Anchor, ButtonStyle, Element, Font, FrameStyle, Icon, Kind, Screen, Tint};
+pub use screen::{Anchor, Element, Font, Icon, Kind, Screen, Tint};
+pub use style::Styles;

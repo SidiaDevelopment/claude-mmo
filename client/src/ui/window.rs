@@ -19,8 +19,16 @@ fn library(ctx: &egui::Context) -> Arc<Mutex<Library>> {
     })
 }
 
+/// Reads the styles again if the editor has saved them.
+fn styles(ctx: &egui::Context) {
+    if let Some(problem) = interface::style::refresh(ctx) {
+        tracing::warn!(problem, "cannot use the styles");
+    }
+}
+
 /// Forgets the panels that are no longer shown. Once a frame is enough.
 pub fn sweep(ctx: &egui::Context) {
+    styles(ctx);
     let library = library(ctx);
     let mut library = library.lock().unwrap_or_else(PoisonError::into_inner);
     library.sweep(ctx.cumulative_frame_nr());
@@ -28,6 +36,7 @@ pub fn sweep(ctx: &egui::Context) {
 
 /// The panel as it is now, for this frame.
 fn screen(ctx: &egui::Context, name: &str) -> Option<Screen> {
+    styles(ctx);
     let library = library(ctx);
     let mut library = library.lock().unwrap_or_else(PoisonError::into_inner);
     let frame = ctx.cumulative_frame_nr();
