@@ -45,7 +45,7 @@ async fn create_and_list(pool: PgPool) {
         };
         assert_eq!(
             (character.name.as_str(), character.map.as_str()),
-            (name, "meadow")
+            (name, "town")
         );
         created.push(character);
     }

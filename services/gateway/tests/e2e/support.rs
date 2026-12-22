@@ -11,6 +11,7 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use crate::fake_core::{FakeCore, Options};
+use crate::fake_edge::FakeEdge;
 use crate::https::{client_tls, post, repo_file};
 use crate::isolated::{small_pool, Isolated, WorldProcess, SECRET};
 
@@ -23,6 +24,8 @@ pub struct Env {
     pub login_addr: SocketAddr,
     pub login_grpc: SocketAddr,
     pub world: WorldProcess,
+    pub chat: FakeEdge,
+    pub social: FakeEdge,
     pub gateway: GatewayProcess,
 }
 
@@ -36,7 +39,7 @@ pub struct GatewayProcess {
 }
 
 impl GatewayProcess {
-    pub async fn start(id: &str, login: SocketAddr, world: String) -> Self {
+    pub async fn start(id: &str, login: SocketAddr, [world, chat, social]: [String; 3]) -> Self {
         let any = SocketAddr::from(([127, 0, 0, 1], 0));
         let config = gateway_service::Config {
             gateway_id: id.into(),
@@ -44,6 +47,8 @@ impl GatewayProcess {
             grpc_addr: any,
             login_grpc_url: format!("http://{login}"),
             world_grpc_url: world,
+            chat_grpc_url: chat,
+            social_grpc_url: social,
             tls_cert_path: repo_file("certs/server.pem"),
             tls_key_path: repo_file("certs/server.key"),
             internal_secret: SECRET.into(),
@@ -118,21 +123,38 @@ impl Env {
         let (login_addr, login_grpc) = (login.https_addr().unwrap(), login.grpc_addr().unwrap());
         login_host.spawn(async move { login.run(std::future::pending()).await.unwrap() });
         let world = WorldProcess::start(&pool.connect_options()).await;
-        let gateway = GatewayProcess::start("g1", login_grpc, world.url()).await;
+        let (chat, social) = (FakeEdge::start(0).await, FakeEdge::start(0).await);
+        let urls = [world.url(), chat.url(), social.url()];
+        let gateway = GatewayProcess::start("g1", login_grpc, urls).await;
         Self {
             pool,
             login: login_host,
             login_addr,
             login_grpc,
             world,
+            chat,
+            social,
             gateway,
         }
     }
 
     pub async fn with_core(pool: PgPool) -> (Self, FakeCore) {
         let env = Self::new(pool).await;
-        let core = env.core("core-1", &["meadow"], 0).await;
+        let core = env.core("core-1", &["town"], 0).await;
         (env, core)
+    }
+
+    /// The cores of the town and of the meadow.
+    pub async fn with_two_maps(pool: PgPool) -> (Self, FakeCore, FakeCore) {
+        let (env, town) = Self::with_core(pool).await;
+        let meadow = env.core("core-2", &["meadow"], 0).await;
+        (env, town, meadow)
+    }
+
+    /// Another gateway for the same services.
+    pub async fn gateway(&self, id: &str) -> GatewayProcess {
+        let urls = [self.world.url(), self.chat.url(), self.social.url()];
+        GatewayProcess::start(id, self.login_grpc, urls).await
     }
 
     pub async fn core(&self, id: &str, maps: &[&str], port: u16) -> FakeCore {
@@ -220,7 +242,15 @@ pub struct TestClient {
     pub tx: Option<quinn::SendStream>,
     rx: quinn::RecvStream,
     reader: FrameReader,
+    social: Option<SocialSide>,
     _endpoint: quinn::Endpoint,
+}
+
+/// The client's end of its social stream.
+pub struct SocialSide {
+    pub tx: quinn::SendStream,
+    rx: quinn::RecvStream,
+    reader: FrameReader,
 }
 
 pub async fn quic_connect(addr: SocketAddr) -> (quinn::Endpoint, quinn::Connection) {
@@ -246,6 +276,7 @@ impl TestClient {
             tx: Some(tx),
             rx,
             reader: FrameReader::new(MAX_SERVER_FRAME),
+            social: None,
             _endpoint: endpoint,
         }
     }
@@ -313,9 +344,59 @@ impl TestClient {
     }
 
     pub async fn enter(&mut self, character: Uuid) {
-        match self.request_enter(character).await {
-            ServerMsg::EnteredWorld(e) => assert_eq!(e.character_id, character),
+        self.send(&ClientMsg::EnterWorld {
+            character_id: character,
+        })
+        .await;
+        self.expect_entered(character).await;
+    }
+
+    pub async fn expect_entered(&mut self, character: Uuid) -> EnteredWorld {
+        match self.recv().await {
+            ServerMsg::EnteredWorld(e) => {
+                assert_eq!(e.character_id, character);
+                *e
+            }
             other => panic!("expected EnteredWorld, got {other:?}"),
+        }
+    }
+
+    /// Opens a (new) social stream. The gateway sees it with the first frame.
+    pub async fn open_social(&mut self) {
+        let opening = tokio::time::timeout(PATIENCE, self.conn.open_bi()).await;
+        let (tx, rx) = opening.expect("a stream is allowed").unwrap();
+        self.social = Some(SocialSide {
+            tx,
+            rx,
+            reader: FrameReader::new(MAX_SERVER_FRAME),
+        });
+    }
+
+    pub fn social(&mut self) -> &mut SocialSide {
+        self.social.as_mut().expect("open_social was called")
+    }
+
+    pub async fn try_social_send(
+        &mut self,
+        request: &SocialRequest,
+    ) -> Result<(), quinn::WriteError> {
+        let frame = encode_frame(request).unwrap();
+        self.social().tx.write_all(&frame).await
+    }
+
+    pub async fn social_send(&mut self, request: &SocialRequest) {
+        self.try_social_send(request).await.expect("stream is open");
+    }
+
+    pub async fn social_recv(&mut self) -> SocialEvent {
+        let social = self.social();
+        loop {
+            if let Some(frame) = social.reader.next_frame().unwrap() {
+                return decode(&frame).unwrap();
+            }
+            let chunk = tokio::time::timeout(PATIENCE, social.rx.read_chunk(65536, true)).await;
+            let chunk = chunk.expect("an event in time").unwrap();
+            social.reader.push(&chunk.expect("stream is open").bytes);
         }
     }
 

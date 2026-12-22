@@ -1,0 +1,221 @@
+//! The world service, its database and its callers.
+
+use std::time::Duration;
+
+use rpc::world::world_registry_client::WorldRegistryClient;
+use rpc::world::world_sessions_client::WorldSessionsClient;
+use rpc::world::*;
+use sqlx::PgPool;
+use svc_common::AttachSecret;
+use tonic::service::interceptor::InterceptedService;
+use tonic::transport::Channel;
+use tonic::{Code, Status};
+use uuid::Uuid;
+
+use crate::fake_core::{FakeCore, Options};
+use crate::isolated::{WorldProcess, SECRET};
+
+pub type Registry = WorldRegistryClient<InterceptedService<Channel, AttachSecret>>;
+
+/// Where the database says a character is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub map: String,
+    pub at: (f32, f32),
+    pub owner: Option<String>,
+    pub epoch: i64,
+}
+
+pub type Client = WorldSessionsClient<InterceptedService<Channel, AttachSecret>>;
+
+pub struct Env {
+    pub pool: PgPool,
+    pub world: WorldProcess,
+    pub client: Client,
+}
+
+impl Env {
+    pub async fn new(pool: PgPool) -> Self {
+        let world = WorldProcess::start(&pool.connect_options()).await;
+        let client = connect(&world.url());
+        Self {
+            pool,
+            world,
+            client,
+        }
+    }
+
+    pub async fn core(&self, id: &str, maps: &[&str]) -> FakeCore {
+        self.core_on_port(id, maps, 0).await
+    }
+
+    pub async fn core_on_port(&self, id: &str, maps: &[&str], port: u16) -> FakeCore {
+        FakeCore::start(Options {
+            id: id.into(),
+            maps: maps.iter().map(|m| m.to_string()).collect(),
+            port,
+            world_url: self.world.url(),
+            database: (*self.pool.connect_options()).clone(),
+        })
+        .await
+    }
+
+    pub async fn account(&self, name: &str) -> Uuid {
+        sqlx::query_scalar(
+            "INSERT INTO accounts (username, password_hash) VALUES ($1, 'x') RETURNING id",
+        )
+        .bind(name)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap()
+    }
+
+    pub async fn create(&self, account: Uuid, name: &str) -> Result<CharacterInfo, Status> {
+        let request = CreateCharacterRequest {
+            account_id: account.to_string(),
+            name: name.into(),
+        };
+        self.client
+            .clone()
+            .create_character(request)
+            .await
+            .map(|r| r.into_inner().character.unwrap())
+    }
+
+    pub async fn open(&self, gateway: &str, account: Uuid) -> Uuid {
+        let session = Uuid::new_v4();
+        let request = OpenSessionRequest {
+            gateway_id: gateway.into(),
+            session_id: session.to_string(),
+            account_id: account.to_string(),
+        };
+        self.client.clone().open_session(request).await.unwrap();
+        session
+    }
+
+    pub async fn enter(
+        &self,
+        account: Uuid,
+        session: Uuid,
+        character: Uuid,
+    ) -> Result<EnterWorldReply, Status> {
+        let request = EnterWorldRequest {
+            account_id: account.to_string(),
+            session_id: session.to_string(),
+            character_id: character.to_string(),
+        };
+        self.client
+            .clone()
+            .enter_world(request)
+            .await
+            .map(|r| r.into_inner())
+    }
+
+    pub async fn watch(&self, gateway: &str) -> tonic::Streaming<GatewayEvent> {
+        let request = WatchGatewayRequest {
+            gateway_id: gateway.into(),
+        };
+        self.client
+            .clone()
+            .watch_gateway(request)
+            .await
+            .unwrap()
+            .into_inner()
+    }
+
+    /// (owner_core, owner_epoch)
+    pub async fn owner(&self, character: Uuid) -> (Option<String>, i64) {
+        sqlx::query_as("SELECT owner_core, owner_epoch FROM characters WHERE id = $1")
+            .bind(character)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+
+    pub async fn row(&self, character: Uuid) -> Row {
+        let (map, x, z, owner, epoch) = sqlx::query_as(
+            "SELECT map_key, pos_x, pos_z, owner_core, owner_epoch FROM characters WHERE id = $1",
+        )
+        .bind(character)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap();
+        Row {
+            map,
+            at: (x, z),
+            owner,
+            epoch,
+        }
+    }
+
+    /// Tries with new sessions until the backend has recovered.
+    pub async fn enter_eventually(&self, account: Uuid, character: Uuid) -> EnterWorldReply {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            match open_and_enter(self.client.clone(), account, character).await {
+                Ok(reply) => return reply,
+                Err(e) => assert!(
+                    matches!(
+                        e.code(),
+                        Code::Unavailable | Code::Unknown | Code::Cancelled
+                    ),
+                    "{e}"
+                ),
+            }
+            assert!(tokio::time::Instant::now() < deadline, "never recovered");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    pub fn registry(&self) -> Registry {
+        WorldRegistryClient::with_interceptor(
+            svc_common::lazy_channel(&self.world.url()).unwrap(),
+            AttachSecret::new(SECRET).unwrap(),
+        )
+    }
+
+    /// An account with a session and one character.
+    pub async fn player(&self, name: &str) -> (Uuid, Uuid, Uuid) {
+        let account = self.account(name).await;
+        let character = self
+            .create(account, name)
+            .await
+            .unwrap()
+            .id
+            .parse()
+            .unwrap();
+        (account, self.open("g1", account).await, character)
+    }
+}
+
+pub fn connect(url: &str) -> Client {
+    WorldSessionsClient::with_interceptor(
+        svc_common::lazy_channel(url).unwrap(),
+        AttachSecret::new(SECRET).unwrap(),
+    )
+}
+
+pub fn owned_by(core: &str, epoch: i64) -> (Option<String>, i64) {
+    (Some(core.to_owned()), epoch)
+}
+
+/// A second login that goes straight into the world.
+pub async fn open_and_enter(
+    mut client: Client,
+    account: Uuid,
+    character: Uuid,
+) -> Result<EnterWorldReply, Status> {
+    let session_id = Uuid::new_v4().to_string();
+    let open = OpenSessionRequest {
+        gateway_id: "g1".into(),
+        session_id: session_id.clone(),
+        account_id: account.to_string(),
+    };
+    client.open_session(open).await?;
+    let enter = EnterWorldRequest {
+        account_id: account.to_string(),
+        session_id,
+        character_id: character.to_string(),
+    };
+    client.enter_world(enter).await.map(|r| r.into_inner())
+}

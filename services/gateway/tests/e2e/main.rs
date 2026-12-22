@@ -12,7 +12,10 @@ mod isolated;
 
 mod characters;
 mod failures;
+mod fake_edge;
 mod hostile;
 mod play;
 mod sessions;
+mod social;
 mod support;
+mod transfer;

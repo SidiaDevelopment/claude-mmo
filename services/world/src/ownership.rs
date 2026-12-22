@@ -113,44 +113,49 @@ impl Shared {
             else {
                 continue;
             };
-            return self.admit(core, account, character, epoch).await;
+            return match self.admit(core.clone(), account, character, epoch).await {
+                Ok(map_key) => {
+                    tracing::info!(%character, core = core.id, epoch, "character entered the world");
+                    Ok(EnterWorldReply {
+                        core_id: core.id,
+                        core_grpc_addr: core.grpc_addr,
+                        owner_epoch: epoch,
+                        map_key,
+                        character_name: row.name,
+                    })
+                }
+                Err(e) => {
+                    tracing::warn!(%character, core = core.id, epoch, "core did not admit the character: {e}");
+                    // If this fails too, the character stays assigned to a core
+                    // that does not have it; the next EnterWorld repairs that.
+                    if let Err(e) = db::release(&self.pool, character, &core.id, epoch).await {
+                        tracing::error!(%character, "cannot release after a failed admit: {e}");
+                    }
+                    Err(Status::unavailable("the core did not admit the character"))
+                }
+            };
         }
         Err(Status::aborted(
             "the ownership of the character changed concurrently",
         ))
     }
 
-    async fn admit(
+    /// Asks a core to load a character it has just been made the owner of.
+    /// Returns the map it is on.
+    pub async fn admit(
         &self,
         mut core: Core,
         account: Uuid,
         character: Uuid,
         epoch: i64,
-    ) -> Result<EnterWorldReply, Status> {
+    ) -> Result<String, Status> {
         let request = AdmitCharacterRequest {
             character_id: character.to_string(),
             owner_epoch: epoch,
             account_id: account.to_string(),
         };
-        match self.call_core(core.client.admit_character(request)).await {
-            Ok(reply) => {
-                tracing::info!(%character, core = core.id, epoch, "character entered the world");
-                Ok(EnterWorldReply {
-                    core_id: core.id,
-                    core_grpc_addr: core.grpc_addr,
-                    owner_epoch: epoch,
-                    map_key: reply.map_key,
-                })
-            }
-            Err(e) => {
-                tracing::warn!(%character, core = core.id, epoch, "core did not admit the character: {e}");
-                // If this fails too, the character stays assigned to a core
-                // that does not have it; the next EnterWorld repairs that.
-                if let Err(e) = db::release(&self.pool, character, &core.id, epoch).await {
-                    tracing::error!(%character, "cannot release after a failed admit: {e}");
-                }
-                Err(Status::unavailable("the core did not admit the character"))
-            }
-        }
+        self.call_core(core.client.admit_character(request))
+            .await
+            .map(|reply| reply.map_key)
     }
 }

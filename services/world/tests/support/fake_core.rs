@@ -17,14 +17,17 @@ use rpc::core::core_link_server::{CoreLink, CoreLinkServer};
 use rpc::core::{
     core_to_gateway, gateway_to_core, AdmitCharacterReply, AdmitCharacterRequest, CoreStats,
     CoreToGateway, DropReason, Dropped, EvictCharacterReply, EvictCharacterRequest, GatewayToCore,
-    GetStatsRequest, MoveToClient, ToClient,
+    GetStatsRequest, MoveToClient, ToClient, Transferred,
 };
 use rpc::world::world_registry_client::WorldRegistryClient;
-use rpc::world::{HeartbeatRequest, RegisterCoreRequest, ReleaseCharacterRequest};
+use rpc::world::{
+    HeartbeatRequest, RegisterCoreRequest, ReleaseCharacterRequest, TransferCharacterReply,
+    TransferCharacterRequest,
+};
 use sqlx::postgres::{PgConnectOptions, PgPool};
 use svc_common::{AttachSecret, RequireSecret};
 use tokio::net::TcpListener;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::service::interceptor::InterceptedService;
 use tonic::transport::server::TcpIncoming;
@@ -69,6 +72,84 @@ pub enum Behaviour {
     Normal,
     Refuse,
     Hang,
+    /// Does it, but the answer never arrives.
+    DoAndHang,
+}
+
+/// How a portal transfer ended for the source core.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome {
+    Moved(TransferCharacterReply),
+    /// Unfrozen where it stood.
+    Stayed,
+    /// Unloaded without saving; `Dropped(TRANSFER_FAILED)` was sent.
+    Lost,
+}
+
+type ToGateway = mpsc::Sender<Result<CoreToGateway, Status>>;
+
+/// The way to one attached client. Stays usable after the character has gone,
+/// for sending what a real core should not send any more.
+#[derive(Clone)]
+pub struct Line {
+    pub session: String,
+    pub character: Uuid,
+    tx: ToGateway,
+}
+
+impl Line {
+    pub async fn send(&self, msg: core_to_gateway::Msg) {
+        let _ = self.tx.send(Ok(CoreToGateway { msg: Some(msg) })).await;
+    }
+
+    pub async fn raw(&self, payload: Vec<u8>) {
+        let session_id = self.session.clone();
+        self.send(core_to_gateway::Msg::ToClient(ToClient {
+            session_id,
+            payload,
+        }))
+        .await;
+    }
+
+    pub async fn game(&self, event: GameEvent) {
+        self.raw(protocol::encode(&ServerMsg::Game(event)).unwrap())
+            .await;
+    }
+
+    pub async fn movement(&self, tick: u32) {
+        let update = MoveUpdate {
+            tick,
+            ack: None,
+            entities: vec![EntityMove {
+                id: EntityId(1),
+                position: Vec3::default(),
+                yaw: 0.0,
+            }],
+        };
+        self.send(core_to_gateway::Msg::Move(MoveToClient {
+            session_id: self.session.clone(),
+            payload: protocol::encode(&update).unwrap(),
+        }))
+        .await;
+    }
+
+    pub async fn dropped(&self, reason: DropReason) {
+        let _ = self
+            .tx
+            .send(Ok(dropped(&self.session, self.character, reason)))
+            .await;
+    }
+
+    pub async fn transferred(&self, addr: &str, epoch: i64, map: &str) {
+        self.send(core_to_gateway::Msg::Transferred(Transferred {
+            session_id: self.session.clone(),
+            character_id: self.character.to_string(),
+            core_grpc_addr: addr.into(),
+            owner_epoch: epoch,
+            map_key: map.into(),
+        }))
+        .await;
+    }
 }
 
 #[derive(Clone)]
@@ -83,7 +164,13 @@ pub struct Options {
 
 struct Loaded {
     epoch: i64,
-    link: Option<(String, mpsc::Sender<Result<CoreToGateway, Status>>)>,
+    map: String,
+    position: (f32, f32),
+    link: Option<(String, ToGateway)>,
+    /// In a portal transfer.
+    frozen: bool,
+    /// Admitted, but world never got the answer.
+    forgotten: bool,
 }
 
 struct State {
@@ -196,6 +283,12 @@ impl FakeCore {
         self.state.loaded.lock().unwrap().contains_key(&character)
     }
 
+    /// Whether it has the character at exactly this epoch.
+    pub fn holds(&self, character: Uuid, epoch: i64) -> bool {
+        let loaded = self.state.loaded.lock().unwrap();
+        loaded.get(&character).is_some_and(|l| l.epoch == epoch)
+    }
+
     pub fn set_admit(&self, behaviour: Behaviour) {
         *self.state.admit.lock().unwrap() = behaviour;
     }
@@ -217,20 +310,41 @@ impl FakeCore {
         *self.state.heartbeats.lock().unwrap() = on;
     }
 
+    pub fn line(&self, character: Uuid) -> Option<Line> {
+        let loaded = self.state.loaded.lock().unwrap();
+        let (session, tx) = loaded.get(&character)?.link.clone()?;
+        Some(Line {
+            session,
+            character,
+            tx,
+        })
+    }
+
     /// Sends raw bytes to the client of an attached character.
     pub async fn send_raw(&self, character: Uuid, payload: Vec<u8>) {
-        let (session, tx) = {
-            let loaded = self.state.loaded.lock().unwrap();
-            loaded
-                .get(&character)
-                .and_then(|l| l.link.clone())
-                .expect("attached")
-        };
-        let msg = core_to_gateway::Msg::ToClient(ToClient {
-            session_id: session,
-            payload,
+        self.line(character).expect("attached").raw(payload).await;
+    }
+
+    /// The character walks into a portal: everything a real core does then
+    /// (architecture section 15). No answer if the core is killed before.
+    pub fn start_transfer(
+        &self,
+        character: Uuid,
+        map: &str,
+        to: (f32, f32),
+    ) -> oneshot::Receiver<Outcome> {
+        let (tx, rx) = oneshot::channel();
+        let (state, map) = (self.state.clone(), map.to_owned());
+        self.host.spawn(async move {
+            let _ = tx.send(state.transfer(character, map, to).await);
         });
-        tx.send(Ok(CoreToGateway { msg: Some(msg) })).await.unwrap();
+        rx
+    }
+
+    pub async fn transfer(&self, character: Uuid, map: &str, to: (f32, f32)) -> Outcome {
+        self.start_transfer(character, map, to)
+            .await
+            .expect("the core is running")
     }
 }
 
@@ -283,6 +397,9 @@ impl State {
     /// The fenced save of architecture section 4. Moves the character a bit
     /// so tests can see that it happened.
     async fn save(&self, character: Uuid, epoch: i64) {
+        if let Some(l) = self.loaded.lock().unwrap().get_mut(&character) {
+            l.position.0 += 1.0;
+        }
         let saved = sqlx::query(
             "UPDATE characters SET pos_x = pos_x + 1, saved_at = now() \
              WHERE id = $1 AND owner_core = $2 AND owner_epoch = $3",
@@ -297,6 +414,89 @@ impl State {
             self.log(Event::Fenced { character });
         }
     }
+
+    async fn transfer(&self, character: Uuid, map: String, to: (f32, f32)) -> Outcome {
+        let epoch = match self.loaded.lock().unwrap().get_mut(&character) {
+            Some(l) if !l.frozen => {
+                l.frozen = true;
+                l.epoch
+            }
+            _ => return Outcome::Stayed,
+        };
+        self.save(character, epoch).await;
+        let (source_map, (source_x, source_z)) = {
+            let loaded = self.loaded.lock().unwrap();
+            let Some(l) = loaded.get(&character).filter(|l| l.epoch == epoch) else {
+                return Outcome::Lost;
+            };
+            (l.map.clone(), l.position)
+        };
+        let request = TransferCharacterRequest {
+            core_id: self.id.clone(),
+            character_id: character.to_string(),
+            owner_epoch: epoch,
+            target_map: map.clone(),
+            target_x: to.0,
+            target_z: to.1,
+            source_map,
+            source_x,
+            source_z,
+        };
+        let mut world = self.world.clone();
+        let call = world.transfer_character(request);
+        let reply = match tokio::time::timeout(Duration::from_secs(10), call).await {
+            Ok(Ok(reply)) => reply.into_inner(),
+            // No answer: the database knows.
+            _ => TransferCharacterReply {
+                still_owner: self.owns(character, epoch).await,
+                ..Default::default()
+            },
+        };
+        let link = {
+            let mut loaded = self.loaded.lock().unwrap();
+            // Evicted in the meantime, or admitted again by this very
+            // transfer because this core hosts the target map too.
+            let old = loaded.get_mut(&character).filter(|l| l.epoch == epoch);
+            match old {
+                Some(l) if !reply.moved && reply.still_owner => {
+                    l.frozen = false;
+                    return Outcome::Stayed;
+                }
+                Some(_) => loaded.remove(&character).and_then(|l| l.link),
+                None => loaded.get_mut(&character).and_then(|l| l.link.take()),
+            }
+        };
+        let line = link.map(|(session, tx)| Line {
+            session,
+            character,
+            tx,
+        });
+        if reply.moved {
+            if let Some(line) = line {
+                line.transferred(&reply.core_grpc_addr, reply.owner_epoch, &map)
+                    .await;
+            }
+            Outcome::Moved(reply)
+        } else {
+            if let Some(line) = line {
+                line.dropped(DropReason::TransferFailed).await;
+            }
+            Outcome::Lost
+        }
+    }
+
+    async fn owns(&self, character: Uuid, epoch: i64) -> bool {
+        sqlx::query_scalar(
+            "SELECT count(*) = 1 FROM characters \
+             WHERE id = $1 AND owner_core = $2 AND owner_epoch = $3",
+        )
+        .bind(character)
+        .bind(&self.id)
+        .bind(epoch)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap()
+    }
 }
 
 #[derive(Clone)]
@@ -307,7 +507,7 @@ struct Api {
 async fn behave(behaviour: &Mutex<Behaviour>) -> Result<(), Status> {
     let behaviour = *behaviour.lock().unwrap();
     match behaviour {
-        Behaviour::Normal => Ok(()),
+        Behaviour::Normal | Behaviour::DoAndHang => Ok(()),
         Behaviour::Refuse => Err(Status::internal("told to refuse")),
         Behaviour::Hang => std::future::pending().await,
     }
@@ -337,8 +537,8 @@ impl CoreControl for Api {
             epoch: request.owner_epoch,
         });
         behave(&self.state.admit).await?;
-        let map: Option<String> = sqlx::query_scalar(
-            "SELECT map_key FROM characters WHERE id = $1 AND owner_core = $2 AND owner_epoch = $3 AND account_id::text = $4",
+        let row: Option<(String, f32, f32)> = sqlx::query_as(
+            "SELECT map_key, pos_x, pos_z FROM characters WHERE id = $1 AND owner_core = $2 AND owner_epoch = $3 AND account_id::text = $4",
         )
         .bind(character)
         .bind(&self.state.id)
@@ -347,19 +547,38 @@ impl CoreControl for Api {
         .fetch_optional(&self.state.pool)
         .await
         .unwrap();
-        let map_key = map.ok_or_else(|| Status::failed_precondition("not the owner"))?;
-        let previous = self.state.loaded.lock().unwrap().insert(
-            character,
-            Loaded {
-                epoch: request.owner_epoch,
-                link: None,
-            },
-        );
+        let (map_key, x, z) = row.ok_or_else(|| Status::failed_precondition("not the owner"))?;
+        let unanswered = *self.state.admit.lock().unwrap() == Behaviour::DoAndHang;
+        let previous = {
+            let mut loaded = self.state.loaded.lock().unwrap();
+            let previous = loaded.remove(&character);
+            // A transfer between two maps of this core: the old copy's link
+            // is needed for the Transferred message.
+            let link = previous
+                .as_ref()
+                .filter(|p| p.frozen)
+                .and_then(|p| p.link.clone());
+            loaded.insert(
+                character,
+                Loaded {
+                    epoch: request.owner_epoch,
+                    map: map_key.clone(),
+                    position: (x, z),
+                    link,
+                    frozen: false,
+                    forgotten: unanswered,
+                },
+            );
+            previous.filter(|p| !p.frozen && !p.forgotten)
+        };
         if let Some(previous) = previous {
             self.state.violations.lock().unwrap().push(format!(
                 "{character} admitted at epoch {} while loaded at {}",
                 request.owner_epoch, previous.epoch
             ));
+        }
+        if unanswered {
+            std::future::pending::<()>().await;
         }
         Ok(Response::new(AdmitCharacterReply { map_key }))
     }
@@ -453,26 +672,33 @@ async fn handle(
             if *state.attach.lock().unwrap() != Behaviour::Normal {
                 return;
             }
-            let accepted = match state.loaded.lock().unwrap().get_mut(&character) {
+            let place = match state.loaded.lock().unwrap().get_mut(&character) {
                 Some(l) if l.epoch == attach.owner_epoch => {
                     l.link = Some((session.clone(), tx.clone()));
-                    true
+                    Some((l.map.clone(), l.position))
                 }
-                _ => false,
+                _ => None,
             };
-            let answer = if accepted {
+            let answer = if let Some((map, (x, z))) = place {
                 to_client(
                     &session,
                     &ServerMsg::EnteredWorld(Box::new(EnteredWorld {
                         character_id: character,
-                        map: "meadow".into(),
+                        map,
                         you: EntityId(1),
-                        position: Vec3::default(),
+                        position: Vec3::new(x, 0.0, z),
                         yaw: 0.0,
                         stats: SelfStats {
                             hp: 100,
                             max_hp: 100,
+                            mana: 50,
+                            max_mana: 50,
                             attack: 5,
+                            defense: 0,
+                            level: 1,
+                            xp: 0,
+                            xp_next: 100,
+                            gold: 0,
                         },
                         dead: false,
                         items: vec![],

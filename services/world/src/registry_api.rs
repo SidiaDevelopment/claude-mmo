@@ -5,7 +5,8 @@ use std::sync::Arc;
 use rpc::world::world_registry_server::WorldRegistry;
 use rpc::world::{
     HeartbeatReply, HeartbeatRequest, RegisterCoreReply, RegisterCoreRequest,
-    ReleaseCharacterReply, ReleaseCharacterRequest,
+    ReleaseCharacterReply, ReleaseCharacterRequest, TransferCharacterReply,
+    TransferCharacterRequest,
 };
 use tonic::{Request, Response, Status};
 
@@ -95,5 +96,16 @@ impl WorldRegistry for RegistryApi {
         .map_err(db_status)?;
         tracing::debug!(%character, core = request.core_id, epoch = request.owner_epoch, released, "release");
         Ok(Response::new(ReleaseCharacterReply {}))
+    }
+
+    async fn transfer_character(
+        &self,
+        request: Request<TransferCharacterRequest>,
+    ) -> Result<Response<TransferCharacterReply>, Status> {
+        let shared = self.shared.clone();
+        let request = request.into_inner();
+        detached(async move { shared.transfer(request).await })
+            .await
+            .map(Response::new)
     }
 }

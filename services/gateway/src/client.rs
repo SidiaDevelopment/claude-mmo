@@ -1,6 +1,9 @@
 //! One task per client connection. It owns everything about the player's
 //! session: the QUIC connection, where the player is (character selection,
-//! entering, in the world), and the limits.
+//! entering, in the world, between two maps), and the limits.
+//!
+//! Its handlers never wait. In particular nothing here waits for the social
+//! stream or the services behind it.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -9,20 +12,25 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use protocol::{
-    ClientDatagram, ClientMsg, FrameReader, HelloReject, KickReason, LeaveReason, MoveUpdate,
-    ServerMsg, WorldError, MAX_CLIENT_DATAGRAM, MAX_CLIENT_FRAME, MAX_INPUTS_PER_DATAGRAM,
+    ClientDatagram, ClientMsg, HelloReject, KickReason, LeaveReason, MoveUpdate, ServerMsg,
+    SocialRequest, WorldError, MAX_CLIENT_DATAGRAM, MAX_CLIENT_FRAME, MAX_INPUTS_PER_DATAGRAM,
     PROTOCOL_VERSION,
 };
-use quinn::{Connection, Incoming, RecvStream};
+use quinn::{Connection, ConnectionError, Incoming, RecvStream, SendStream};
+use rpc::edge::Online;
 use rpc::world::EnterWorldReply;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::backoff::Backoff;
 use crate::core_link::{Attachment, CoreEvent};
+use crate::edge_link::Service;
 use crate::flood::{FloodGuard, Verdict};
+use crate::frames::{FrameError, Frames};
+use crate::input_gate::InputGate;
 use crate::outbox::{Outbox, Stuck};
 use crate::sessions::{ClientEvent, Mailbox};
+use crate::social_stream::{self, SocialQueue, SocialStream};
 use crate::split::split;
 use crate::Shared;
 
@@ -42,44 +50,6 @@ const FAREWELL_TIMEOUT: Duration = Duration::from_secs(1);
 /// Longer strings cannot be tickets; login need not be bothered.
 const MAX_TICKET_LEN: usize = 128;
 
-/// Reads frames from the gameplay stream.
-struct Frames {
-    stream: RecvStream,
-    reader: FrameReader,
-}
-
-enum FrameError {
-    /// Oversized frame, or the stream ended inside one.
-    Malformed,
-    /// The client closed the stream or the connection.
-    Closed,
-}
-
-impl Frames {
-    fn new(stream: RecvStream) -> Self {
-        Self {
-            stream,
-            reader: FrameReader::new(MAX_CLIENT_FRAME),
-        }
-    }
-
-    /// Cancel-safe: received bytes are in `reader` before the next await.
-    async fn next(&mut self) -> Result<Vec<u8>, FrameError> {
-        loop {
-            match self.reader.next_frame() {
-                Ok(Some(frame)) => return Ok(frame),
-                Ok(None) => {}
-                Err(_) => return Err(FrameError::Malformed),
-            }
-            match self.stream.read_chunk(MAX_CLIENT_FRAME, true).await {
-                Ok(Some(chunk)) => self.reader.push(&chunk.bytes),
-                Ok(None) if self.reader.buffered() > 0 => return Err(FrameError::Malformed),
-                Ok(None) | Err(_) => return Err(FrameError::Closed),
-            }
-        }
-    }
-}
-
 /// Serves one connection from the first packet to the last.
 pub async fn serve(shared: Arc<Shared>, incoming: Incoming) {
     let peer = incoming.remote_address();
@@ -95,7 +65,7 @@ pub async fn serve(shared: Arc<Shared>, incoming: Incoming) {
     let welcome = async {
         let hello = async {
             let (send, recv) = connection.accept_bi().await.ok()?;
-            let mut frames = Frames::new(recv);
+            let mut frames = Frames::new(recv, MAX_CLIENT_FRAME);
             let first = frames.next().await;
             Some((Outbox::new(send), frames, first))
         };
@@ -160,7 +130,13 @@ pub async fn serve(shared: Arc<Shared>, incoming: Incoming) {
         world_request: None,
         messages: FloodGuard::new(30, 60, now),
         datagrams: FloodGuard::new(40, 80, now),
+        inputs: InputGate::default(),
         malformed_datagrams: 0,
+        character: None,
+        online: false,
+        social: None,
+        social_events: SocialQueue::default(),
+        social_requests: FloodGuard::new(10, 20, now),
     };
     let mut frames = frames;
     let end = match client.out.send(&ServerMsg::HelloOk) {
@@ -169,7 +145,11 @@ pub async fn serve(shared: Arc<Shared>, incoming: Incoming) {
     };
 
     // The character leaves the world first; the client may be slow.
-    if let Place::Entering { attachment, .. } | Place::InWorld(attachment) = client.place {
+    client.go_offline();
+    if let Place::Entering { attachment, .. }
+    | Place::Transferring { attachment, .. }
+    | Place::InWorld(attachment) = client.place
+    {
         attachment.detach();
     }
     shared.sessions.remove(session);
@@ -284,6 +264,12 @@ enum Place {
         leave: bool,
     },
     InWorld(Attachment),
+    /// Gone through a portal; waiting for the `EnteredWorld` of the core that
+    /// has the character now. For the client it is still in the world.
+    Transferring {
+        attachment: Attachment,
+        deadline: tokio::time::Instant,
+    },
 }
 
 /// Outcome of a request to the world service.
@@ -313,7 +299,17 @@ struct Client {
     world_request: Option<WorldRequest>,
     messages: FloodGuard,
     datagrams: FloodGuard,
+    inputs: InputGate,
     malformed_datagrams: u64,
+    /// The character that is in the world or entering it, as chat and social
+    /// need to know it.
+    character: Option<Online>,
+    /// Whether they have been told.
+    online: bool,
+    social: Option<SocialStream>,
+    social_events: SocialQueue,
+    /// Counts requests and also opened streams.
+    social_requests: FloodGuard,
 }
 
 /// `Err` ends the session.
@@ -325,8 +321,10 @@ impl Client {
         let stop = self.shared.stop.clone();
         loop {
             let attach_deadline = match &self.place {
-                Place::Entering { deadline, .. } => Some(*deadline),
-                _ => None,
+                Place::Entering { deadline, .. } | Place::Transferring { deadline, .. } => {
+                    Some(*deadline)
+                }
+                Place::Selection | Place::InWorld(_) => None,
             };
             let step = tokio::select! {
                 () = stop.cancelled() => Err(End::Kick(KickReason::ServerShutdown)),
@@ -341,6 +339,10 @@ impl Client {
                     Ok(datagram) => self.on_datagram(&datagram),
                     Err(_) => Err(End::Disconnected),
                 },
+                stream = connection.accept_bi(), if self.social.is_none() => {
+                    self.on_social_stream(stream)
+                }
+                frame = social_stream::next_frame(&mut self.social) => self.on_social_frame(frame),
                 () = tokio::time::sleep_until(attach_deadline.unwrap_or_else(tokio::time::Instant::now)),
                     if attach_deadline.is_some() => self.on_attach_timeout(),
             };
@@ -416,7 +418,7 @@ impl Client {
             ClientMsg::LeaveWorld => match &mut self.place {
                 Place::Selection => return self.fail(WorldError::NotInWorld),
                 Place::Entering { leave, .. } => *leave = true,
-                Place::InWorld(_) => return self.leave(),
+                Place::InWorld(_) | Place::Transferring { .. } => return self.leave(),
             },
             ClientMsg::Game(request) => {
                 if let Place::InWorld(attachment) = &self.place {
@@ -428,6 +430,66 @@ impl Client {
             }
         }
         Ok(())
+    }
+
+    fn on_social_stream(
+        &mut self,
+        stream: Result<(SendStream, RecvStream), ConnectionError>,
+    ) -> Step {
+        let Ok((send, recv)) = stream else {
+            return Err(End::Disconnected);
+        };
+        match self.social_requests.check(Instant::now()) {
+            Verdict::Accept => {
+                self.social = Some(SocialStream::new(send, recv, self.social_events.clone()));
+                Ok(())
+            }
+            Verdict::Ignore => Ok(()),
+            Verdict::Kick => Err(End::Kick(KickReason::RateLimited)),
+        }
+    }
+
+    fn on_social_frame(&mut self, frame: Result<Vec<u8>, FrameError>) -> Step {
+        let frame = match frame {
+            Ok(frame) => frame,
+            Err(FrameError::Malformed) => return Err(End::Kick(KickReason::ProtocolViolation)),
+            // Playing goes on without it, and the client may open another.
+            Err(FrameError::Closed) => {
+                self.social = None;
+                return Ok(());
+            }
+        };
+        match self.social_requests.check(Instant::now()) {
+            Verdict::Accept => {}
+            Verdict::Ignore => return Ok(()),
+            Verdict::Kick => return Err(End::Kick(KickReason::RateLimited)),
+        }
+        let service = match protocol::decode(&frame) {
+            Ok(SocialRequest::Chat { .. }) => Service::Chat,
+            Ok(_) => Service::Social,
+            Err(_) => return Err(End::Kick(KickReason::ProtocolViolation)),
+        };
+        if self.online {
+            self.shared.edges.request(service, self.session, frame);
+        } else {
+            self.social_events.push(&service.not_in_world());
+        }
+        Ok(())
+    }
+
+    /// Tells chat and social that the character is in the world, or on
+    /// another map than before.
+    fn go_online(&mut self) {
+        if let Some(character) = &self.character {
+            self.shared.edges.online(character, &self.social_events);
+            self.online = true;
+        }
+    }
+
+    fn go_offline(&mut self) {
+        if std::mem::take(&mut self.online) {
+            self.shared.edges.offline(self.session);
+        }
     }
 
     fn on_datagram(&mut self, datagram: &Bytes) -> Step {
@@ -448,6 +510,10 @@ impl Client {
                 return Ok(());
             }
         };
+        let newest = inputs.inputs.iter().map(|i| i.seq).max().unwrap_or(0);
+        if !self.inputs.admits(newest, Instant::now()) {
+            return Ok(());
+        }
         if let Place::InWorld(attachment) = &self.place {
             match protocol::encode(&inputs) {
                 Ok(payload) => attachment.movement(payload),
@@ -462,18 +528,15 @@ impl Client {
             WorldReply::Answer(message) => return self.say(message),
             WorldReply::Enter { character, reply } => (character, reply),
         };
-        self.attachments += 1;
-        let attached = self.shared.links.attach(
-            &reply.core_grpc_addr,
-            character,
-            reply.owner_epoch,
-            self.session,
-            self.attachments,
-            self.mailbox.clone(),
-        );
-        match attached {
-            Ok(attachment) => {
-                let deadline = tokio::time::Instant::now() + self.shared.config.attach_timeout;
+        self.character = Some(Online {
+            session_id: self.session.to_string(),
+            account_id: self.account.to_string(),
+            character_id: character.to_string(),
+            character_name: reply.character_name,
+            map_key: reply.map_key,
+        });
+        match self.attach(&reply.core_grpc_addr, character, reply.owner_epoch) {
+            Some((attachment, deadline)) => {
                 self.place = Place::Entering {
                     attachment,
                     deadline,
@@ -481,16 +544,67 @@ impl Client {
                 };
                 Ok(())
             }
-            Err(e) => {
-                tracing::error!(core = reply.core_id, "cannot use the core's address: {e}");
-                self.fail(WorldError::Unavailable)
+            None => self.fail(WorldError::Unavailable),
+        }
+    }
+
+    /// Asks a core to serve the character. Returns the time by which it must
+    /// have answered; `None` if the address is unusable.
+    fn attach(
+        &mut self,
+        core_grpc_addr: &str,
+        character: Uuid,
+        owner_epoch: i64,
+    ) -> Option<(Attachment, tokio::time::Instant)> {
+        self.attachments += 1;
+        let attached = self.shared.links.attach(
+            core_grpc_addr,
+            character,
+            owner_epoch,
+            self.session,
+            self.attachments,
+            self.mailbox.clone(),
+        );
+        match attached {
+            Ok(attachment) => {
+                let deadline = tokio::time::Instant::now() + self.shared.config.attach_timeout;
+                Some((attachment, deadline))
             }
+            Err(e) => {
+                tracing::error!(core_grpc_addr, "cannot use the core's address: {e}");
+                None
+            }
+        }
+    }
+
+    /// The character went through a portal. The client is not told until the
+    /// new core sends its `EnteredWorld`.
+    fn on_transferred(&mut self, core_grpc_addr: &str, owner_epoch: i64, map: String) -> Step {
+        let Place::InWorld(old) = &self.place else {
+            return Ok(());
+        };
+        let character = old.character;
+        if let Some(character) = &mut self.character {
+            character.map_key = map;
+        }
+        match self.attach(core_grpc_addr, character, owner_epoch) {
+            Some((attachment, deadline)) => {
+                self.place = Place::Transferring {
+                    attachment,
+                    deadline,
+                };
+                Ok(())
+            }
+            None => self.lose_place(LeaveReason::TransferFailed),
         }
     }
 
     /// Leaves the world at the client's request.
     fn leave(&mut self) -> Step {
-        if let Place::InWorld(attachment) = std::mem::replace(&mut self.place, Place::Selection) {
+        if let Place::InWorld(attachment) | Place::Transferring { attachment, .. } =
+            std::mem::replace(&mut self.place, Place::Selection)
+        {
+            self.go_offline();
             attachment.detach();
             self.say(ServerMsg::LeftWorld {
                 reason: LeaveReason::Requested,
@@ -500,13 +614,24 @@ impl Client {
     }
 
     fn on_attach_timeout(&mut self) -> Step {
-        if let Place::Entering { attachment, .. } =
-            std::mem::replace(&mut self.place, Place::Selection)
-        {
-            tracing::warn!(session = %self.session, "the core did not answer an attach");
-            attachment.detach();
+        tracing::warn!(session = %self.session, "the core did not answer an attach");
+        match std::mem::replace(&mut self.place, Place::Selection) {
+            Place::Entering { attachment, .. } => {
+                attachment.detach();
+                self.fail(WorldError::Unavailable)
+            }
+            Place::Transferring { attachment, .. } => {
+                attachment.detach();
+                self.go_offline();
+                self.say(ServerMsg::LeftWorld {
+                    reason: LeaveReason::TransferFailed,
+                })
+            }
+            other => {
+                self.place = other;
+                Ok(())
+            }
         }
-        self.fail(WorldError::Unavailable)
     }
 
     fn on_event(&mut self, event: ClientEvent) -> Step {
@@ -516,24 +641,35 @@ impl Client {
         };
         let current = match &self.place {
             Place::Selection => return Ok(()),
-            Place::Entering { attachment, .. } | Place::InWorld(attachment) => attachment.number,
+            Place::Entering { attachment, .. }
+            | Place::Transferring { attachment, .. }
+            | Place::InWorld(attachment) => attachment.number,
         };
         if attachment != current {
             return Ok(());
         }
         match event {
-            CoreEvent::Entered(message) => {
-                match std::mem::replace(&mut self.place, Place::Selection) {
+            CoreEvent::Entered {
+                message,
+                next_input_seq,
+            } => {
+                let (attachment, leave) = match std::mem::replace(&mut self.place, Place::Selection)
+                {
                     Place::Entering {
                         attachment, leave, ..
-                    } => {
-                        self.place = Place::InWorld(attachment);
-                        self.out.send_encoded(&message)?;
-                        if leave {
-                            self.leave()?;
-                        }
+                    } => (attachment, leave),
+                    Place::Transferring { attachment, .. } => (attachment, false),
+                    other => {
+                        self.place = other;
+                        return Ok(());
                     }
-                    other => self.place = other,
+                };
+                self.place = Place::InWorld(attachment);
+                self.inputs.restart(next_input_seq, Instant::now());
+                self.out.send_encoded(&message)?;
+                self.go_online();
+                if leave {
+                    self.leave()?;
                 }
                 Ok(())
             }
@@ -542,17 +678,27 @@ impl Client {
                 self.send_movement(&update);
                 Ok(())
             }
-            CoreEvent::Dropped => self.lose_place(LeaveReason::Removed),
+            CoreEvent::Transferred {
+                core_grpc_addr,
+                owner_epoch,
+                map,
+            } => self.on_transferred(&core_grpc_addr, owner_epoch, map),
+            CoreEvent::Dropped(reason) => self.lose_place(reason),
             CoreEvent::LinkLost => self.lose_place(LeaveReason::CoreUnavailable),
         }
     }
 
     /// The core no longer serves the player.
     fn lose_place(&mut self, reason: LeaveReason) -> Step {
+        self.go_offline();
         match std::mem::replace(&mut self.place, Place::Selection) {
             // The client is still waiting for the answer to `EnterWorld`.
             Place::Entering { .. } => self.fail(WorldError::Unavailable),
             Place::InWorld(_) => self.say(ServerMsg::LeftWorld { reason }),
+            // Whatever the reason, the new core did not take the character.
+            Place::Transferring { .. } => self.say(ServerMsg::LeftWorld {
+                reason: LeaveReason::TransferFailed,
+            }),
             Place::Selection => Ok(()),
         }
     }

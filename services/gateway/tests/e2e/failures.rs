@@ -57,7 +57,7 @@ async fn core_dies_and_comes_back(pool: PgPool) {
     }
     assert_eq!(alice.request_enter(hers).await, unavailable());
 
-    let new = env.core("core-1", &["meadow"], port).await;
+    let new = env.core("core-1", &["town"], port).await;
     assert_ne!(new.boot_id, core.boot_id);
     assert_eq!(
         env.owner(his).await.0,
@@ -136,7 +136,12 @@ async fn login_goes_down(pool: PgPool) {
 async fn gateway_runs_without_any_other_service() {
     // Nothing listens on this port.
     let nowhere = std::net::SocketAddr::from(([127, 0, 0, 1], 1));
-    let gateway = GatewayProcess::start("g1", nowhere, format!("http://{nowhere}")).await;
+    let gateway = GatewayProcess::start(
+        "g1",
+        nowhere,
+        std::array::from_fn(|_| format!("http://{nowhere}")),
+    )
+    .await;
     let health = format!("http://{}", gateway.grpc);
     assert!(svc_common::check_health(&health).await);
     let mut client = TestClient::connect(gateway.addr).await;

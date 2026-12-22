@@ -65,3 +65,45 @@ Error order:
 
 ## Test help
 `services/social/edge-link` has a `fake-gateway` feature: a scripted gateway for tests.
+
+## Gateway: social stream as the client sees it
+- Open it after `HelloOk` and send a frame at once (`Refresh` is fine); the gateway only
+  sees the stream after the client's first frame, and no events arrive before that.
+- Up to 256 events wait for a client that has not opened the stream or reads slowly;
+  beyond that the oldest are dropped.
+- Not in the world: `ChatRejected{NotInWorld}` / `RequestFailed{NotInWorld}`. Service
+  down: the same two with `Unavailable`. A service that accepts requests but never
+  answers leaves them unanswered.
+- 10 requests per second, burst 20; excess is ignored silently, sustained flooding ends
+  in `Kicked{RateLimited}`. A malformed frame or one over 1,024 bytes ends in
+  `Kicked{ProtocolViolation}` on the gameplay stream.
+- Only one social stream at a time; closing it does not end the game and a new one may
+  be opened.
+- Events from chat and from social have no fixed order between them.
+
+## Gateway: map change as the client sees it
+- A second `EnteredWorld` arrives with no `LeftWorld` before it. Forget all entities and
+  restart input numbers at `next_input_seq`. A movement datagram from the old map may
+  still arrive: ignore unknown entity ids.
+- Between the maps, game messages and movement are ignored, `EnterWorld` gets
+  `AlreadyInWorld`, `LeaveWorld` works at once; chat keeps working.
+
+| Failure | What the client sees |
+|---|---|
+| No live core for the map, or account busy | Nothing; the player stays where they are |
+| Destination refuses after the ownership change | `LeftWorld{TransferFailed}`, back on the old map |
+| New core refuses or does not answer the attach within 10 s | `LeftWorld{TransferFailed}`, already on the new map |
+| Source core dies during the transfer | `LeftWorld{CoreUnavailable}` |
+
+After any `LeftWorld` the connection stays open and `EnterWorld` works again (it may
+answer `Unavailable` until a core for that map is running).
+
+## World: notes for the core
+- Allow at least 12 s for `TransferCharacter` (milliseconds normally, about 6 s when the
+  destination hangs).
+- `still_owner = true` is also the answer when the account is busy for 0.5 s; keep
+  handling `EvictCharacter` while a transfer is pending.
+- If one core hosts both maps, `AdmitCharacter` arrives with the new epoch while the
+  frozen old copy is still loaded. `AdmitCharacter` can also arrive while an outdated
+  copy is loaded: replace that copy.
+- World answers with an error for non-finite positions or an unknown character.

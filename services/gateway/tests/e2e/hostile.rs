@@ -115,8 +115,9 @@ async fn unframed_garbage_and_extra_streams(pool: PgPool) {
     for stranger in &attackers {
         stranger.expect_closed().await;
     }
-    // Only one stream is allowed: opening more never succeeds.
+    // The gameplay stream and one other: opening more never succeeds.
     let (greedy, _) = env.player("Greedy").await;
+    let _second = greedy.conn.open_bi().await.unwrap();
     let more = tokio::time::timeout(Duration::from_millis(300), greedy.conn.open_bi()).await;
     assert!(more.is_err());
     let uni = tokio::time::timeout(Duration::from_millis(300), greedy.conn.open_uni()).await;

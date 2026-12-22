@@ -1,10 +1,14 @@
 //! All SQL of the world service. It is the only writer of `owner_core` and
-//! `owner_epoch`; every statement that changes one changes the other.
+//! `owner_epoch`; every statement that changes one changes the other. The
+//! map and position of a character belong to its core, except in the two
+//! statements of a transfer, which change them together with the owner.
 
 use anyhow::Context;
 use gamedata::GameData;
 use sqlx::PgPool;
 use uuid::Uuid;
+
+use crate::transfer::Spot;
 
 /// Initial state of every new character.
 pub struct NewCharacter {
@@ -41,6 +45,7 @@ pub struct CharacterRow {
 #[derive(sqlx::FromRow)]
 pub struct Ownership {
     pub id: Uuid,
+    pub name: String,
     pub map_key: String,
     pub owner_core: Option<String>,
     pub owner_epoch: i64,
@@ -91,7 +96,7 @@ pub async fn ownership(
     account: Uuid,
     character: Uuid,
 ) -> sqlx::Result<Option<Ownership>> {
-    sqlx::query_as("SELECT id, map_key, owner_core, owner_epoch FROM characters WHERE id = $1 AND account_id = $2")
+    sqlx::query_as("SELECT id, name, map_key, owner_core, owner_epoch FROM characters WHERE id = $1 AND account_id = $2")
         .bind(character)
         .bind(account)
         .fetch_optional(pool)
@@ -101,7 +106,7 @@ pub async fn ownership(
 /// The characters of an account that some core owns.
 pub async fn owned_characters(pool: &PgPool, account: Uuid) -> sqlx::Result<Vec<Ownership>> {
     sqlx::query_as(
-        "SELECT id, map_key, owner_core, owner_epoch FROM characters \
+        "SELECT id, name, map_key, owner_core, owner_epoch FROM characters \
          WHERE account_id = $1 AND owner_core IS NOT NULL",
     )
     .bind(account)
@@ -138,6 +143,68 @@ pub async fn release(pool: &PgPool, character: Uuid, core: &str, epoch: i64) -> 
     .bind(character)
     .bind(core)
     .bind(epoch)
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+pub async fn account_of(pool: &PgPool, character: Uuid) -> sqlx::Result<Option<Uuid>> {
+    sqlx::query_scalar("SELECT account_id FROM characters WHERE id = $1")
+        .bind(character)
+        .fetch_optional(pool)
+        .await
+}
+
+/// Hands a character from one core to another and puts it on another map, all
+/// in one statement (and so in one transaction). Returns the new epoch, or
+/// `None` if the owner is not exactly (`from_core`, `epoch`).
+pub async fn transfer(
+    pool: &PgPool,
+    character: Uuid,
+    from_core: &str,
+    epoch: i64,
+    to_core: &str,
+    to: &Spot,
+) -> sqlx::Result<Option<i64>> {
+    sqlx::query_scalar(
+        "UPDATE characters SET owner_core = $4, owner_epoch = owner_epoch + 1, \
+         map_key = $5, pos_x = $6, pos_z = $7 \
+         WHERE id = $1 AND owner_core = $2 AND owner_epoch = $3 RETURNING owner_epoch",
+    )
+    .bind(character)
+    .bind(from_core)
+    .bind(epoch)
+    .bind(to_core)
+    .bind(&to.map)
+    .bind(to.x)
+    .bind(to.z)
+    .fetch_optional(pool)
+    .await
+}
+
+/// Undoes a [`transfer`] whose destination `core` did not take the character:
+/// back where it was, without an owner. If the destination restarted in the
+/// meantime its registration has already cleared the owner, which is one
+/// epoch further. Returns false if anything else has happened.
+pub async fn put_back(
+    pool: &PgPool,
+    character: Uuid,
+    core: &str,
+    epoch: i64,
+    to: &Spot,
+) -> sqlx::Result<bool> {
+    let done = sqlx::query(
+        "UPDATE characters SET owner_core = NULL, owner_epoch = owner_epoch + 1, \
+         map_key = $4, pos_x = $5, pos_z = $6 \
+         WHERE id = $1 AND ((owner_core = $2 AND owner_epoch = $3) \
+         OR (owner_core IS NULL AND owner_epoch = $3 + 1))",
+    )
+    .bind(character)
+    .bind(core)
+    .bind(epoch)
+    .bind(&to.map)
+    .bind(to.x)
+    .bind(to.z)
     .execute(pool)
     .await?;
     Ok(done.rows_affected() > 0)

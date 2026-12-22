@@ -2,151 +2,27 @@
 //! fake core.
 
 #[allow(dead_code)]
-#[path = "support/fake_core.rs"]
+#[path = "../support/fake_core.rs"]
 mod fake_core;
-#[path = "support/isolated.rs"]
+#[path = "../support/isolated.rs"]
 mod isolated;
+
+mod env;
+mod interleavings;
+mod transfer;
 
 use std::time::Duration;
 
-use fake_core::{Behaviour, Event, FakeCore, Options};
-use isolated::{WorldProcess, SECRET};
+use env::{connect, owned_by, Env};
+use fake_core::{Behaviour, Event};
+use isolated::SECRET;
 use rpc::world::world_registry_client::WorldRegistryClient;
 use rpc::world::world_sessions_client::WorldSessionsClient;
 use rpc::world::*;
 use sqlx::PgPool;
 use svc_common::AttachSecret;
-use tonic::service::interceptor::InterceptedService;
-use tonic::transport::Channel;
 use tonic::{Code, Status};
 use uuid::Uuid;
-
-type Client = WorldSessionsClient<InterceptedService<Channel, AttachSecret>>;
-
-struct Env {
-    pool: PgPool,
-    world: WorldProcess,
-    client: Client,
-}
-
-impl Env {
-    async fn new(pool: PgPool) -> Self {
-        let world = WorldProcess::start(&pool.connect_options()).await;
-        let client = connect(&world.url());
-        Self {
-            pool,
-            world,
-            client,
-        }
-    }
-
-    async fn core(&self, id: &str, maps: &[&str]) -> FakeCore {
-        self.core_on_port(id, maps, 0).await
-    }
-
-    async fn core_on_port(&self, id: &str, maps: &[&str], port: u16) -> FakeCore {
-        FakeCore::start(Options {
-            id: id.into(),
-            maps: maps.iter().map(|m| m.to_string()).collect(),
-            port,
-            world_url: self.world.url(),
-            database: (*self.pool.connect_options()).clone(),
-        })
-        .await
-    }
-
-    async fn account(&self, name: &str) -> Uuid {
-        sqlx::query_scalar(
-            "INSERT INTO accounts (username, password_hash) VALUES ($1, 'x') RETURNING id",
-        )
-        .bind(name)
-        .fetch_one(&self.pool)
-        .await
-        .unwrap()
-    }
-
-    async fn create(&self, account: Uuid, name: &str) -> Result<CharacterInfo, Status> {
-        let request = CreateCharacterRequest {
-            account_id: account.to_string(),
-            name: name.into(),
-        };
-        self.client
-            .clone()
-            .create_character(request)
-            .await
-            .map(|r| r.into_inner().character.unwrap())
-    }
-
-    async fn open(&self, gateway: &str, account: Uuid) -> Uuid {
-        let session = Uuid::new_v4();
-        let request = OpenSessionRequest {
-            gateway_id: gateway.into(),
-            session_id: session.to_string(),
-            account_id: account.to_string(),
-        };
-        self.client.clone().open_session(request).await.unwrap();
-        session
-    }
-
-    async fn enter(
-        &self,
-        account: Uuid,
-        session: Uuid,
-        character: Uuid,
-    ) -> Result<EnterWorldReply, Status> {
-        let request = EnterWorldRequest {
-            account_id: account.to_string(),
-            session_id: session.to_string(),
-            character_id: character.to_string(),
-        };
-        self.client
-            .clone()
-            .enter_world(request)
-            .await
-            .map(|r| r.into_inner())
-    }
-
-    async fn watch(&self, gateway: &str) -> tonic::Streaming<GatewayEvent> {
-        let request = WatchGatewayRequest {
-            gateway_id: gateway.into(),
-        };
-        self.client
-            .clone()
-            .watch_gateway(request)
-            .await
-            .unwrap()
-            .into_inner()
-    }
-
-    /// (owner_core, owner_epoch)
-    async fn owner(&self, character: Uuid) -> (Option<String>, i64) {
-        sqlx::query_as("SELECT owner_core, owner_epoch FROM characters WHERE id = $1")
-            .bind(character)
-            .fetch_one(&self.pool)
-            .await
-            .unwrap()
-    }
-
-    /// An account with a session and one character.
-    async fn player(&self, name: &str) -> (Uuid, Uuid, Uuid) {
-        let account = self.account(name).await;
-        let character = self
-            .create(account, name)
-            .await
-            .unwrap()
-            .id
-            .parse()
-            .unwrap();
-        (account, self.open("g1", account).await, character)
-    }
-}
-
-fn connect(url: &str) -> Client {
-    WorldSessionsClient::with_interceptor(
-        svc_common::lazy_channel(url).unwrap(),
-        AttachSecret::new(SECRET).unwrap(),
-    )
-}
 
 async fn next_kick(events: &mut tonic::Streaming<GatewayEvent>) -> Uuid {
     let event = tokio::time::timeout(Duration::from_secs(5), events.message())
@@ -159,10 +35,6 @@ async fn next_kick(events: &mut tonic::Streaming<GatewayEvent>) -> Uuid {
     kick.session_id.parse().unwrap()
 }
 
-fn owned_by(core: &str, epoch: i64) -> (Option<String>, i64) {
-    (Some(core.to_owned()), epoch)
-}
-
 #[sqlx::test(migrations = "../../migrations")]
 async fn character_rules(pool: PgPool) {
     let env = Env::new(pool).await;
@@ -170,7 +42,7 @@ async fn character_rules(pool: PgPool) {
     let hero = env.create(alice, "Hero").await.unwrap();
     assert_eq!(
         (hero.name.as_str(), hero.map_key.as_str()),
-        ("Hero", "meadow")
+        ("Hero", "town")
     );
 
     for name in [
@@ -264,12 +136,13 @@ async fn character_rules(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn enter_world_assigns_and_release_clears(pool: PgPool) {
     let env = Env::new(pool).await;
-    let core = env.core("core-1", &["meadow"]).await;
+    let core = env.core("core-1", &["town"]).await;
     let (account, session, character) = env.player("Alice").await;
     let reply = env.enter(account, session, character).await.unwrap();
     assert_eq!(reply.core_id, "core-1");
     assert_eq!(reply.core_grpc_addr, format!("http://{}", core.addr));
-    assert_eq!((reply.owner_epoch, reply.map_key.as_str()), (1, "meadow"));
+    assert_eq!((reply.owner_epoch, reply.map_key.as_str()), (1, "town"));
+    assert_eq!(reply.character_name, "Alice");
     assert_eq!(env.owner(character).await, owned_by("core-1", 1));
     assert_eq!(
         core.events(),
@@ -343,7 +216,7 @@ async fn enter_world_refusals(pool: PgPool) {
     );
     assert_eq!(env.owner(hers).await, (None, 0));
 
-    let core = env.core("core-1", &["meadow"]).await;
+    let core = env.core("core-1", &["town"]).await;
     let code = |r: Result<EnterWorldReply, Status>| r.unwrap_err().code();
     assert_eq!(code(env.enter(alice, session, his).await), Code::NotFound);
     assert_eq!(
@@ -372,7 +245,7 @@ async fn enter_world_refusals(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn failed_admit_leaves_the_character_unowned(pool: PgPool) {
     let env = Env::new(pool).await;
-    let core = env.core("core-1", &["meadow"]).await;
+    let core = env.core("core-1", &["town"]).await;
     let (account, session, character) = env.player("Alice").await;
     for (i, behaviour) in [Behaviour::Refuse, Behaviour::Hang].into_iter().enumerate() {
         core.set_admit(behaviour);
@@ -398,7 +271,7 @@ async fn failed_admit_leaves_the_character_unowned(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn eviction_problems(pool: PgPool) {
     let env = Env::new(pool).await;
-    let core = env.core("core-1", &["meadow"]).await;
+    let core = env.core("core-1", &["town"]).await;
     let (account, session, character) = env.player("Alice").await;
     env.enter(account, session, character).await.unwrap();
 
@@ -427,7 +300,7 @@ async fn eviction_problems(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn evicted_without_a_host_for_the_map_is_released(pool: PgPool) {
     let env = Env::new(pool).await;
-    let _core = env.core("core-1", &["meadow"]).await;
+    let _core = env.core("core-1", &["town"]).await;
     let (account, session, character) = env.player("Alice").await;
     env.enter(account, session, character).await.unwrap();
     sqlx::query("UPDATE characters SET map_key = 'nowhere'")
@@ -447,7 +320,7 @@ async fn evicted_without_a_host_for_the_map_is_released(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn core_restart_clears_ownership(pool: PgPool) {
     let env = Env::new(pool).await;
-    let mut core = env.core("core-1", &["meadow"]).await;
+    let mut core = env.core("core-1", &["town"]).await;
     let _other = env.core("core-2", &["elsewhere"]).await;
     let (account, session, character) = env.player("Alice").await;
     let (_, _, untouched) = env.player("Bob").await;
@@ -461,7 +334,7 @@ async fn core_restart_clears_ownership(pool: PgPool) {
     // Restart faster than the heartbeat timeout: only the boot_id tells.
     let port = core.addr.port();
     core.kill();
-    let core = env.core_on_port("core-1", &["meadow"], port).await;
+    let core = env.core_on_port("core-1", &["town"], port).await;
     assert_eq!(env.owner(character).await, (None, 2));
     assert_eq!(env.owner(untouched).await, owned_by("core-2", 7));
     assert_eq!(
@@ -483,7 +356,7 @@ async fn core_restart_clears_ownership(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn silent_core_is_down_until_it_registers_again(pool: PgPool) {
     let env = Env::new(pool).await;
-    let core = env.core("core-1", &["meadow"]).await;
+    let core = env.core("core-1", &["town"]).await;
     let (account, session, character) = env.player("Alice").await;
     env.enter(account, session, character).await.unwrap();
     core.set_heartbeats(false);
@@ -515,11 +388,11 @@ async fn silent_core_is_down_until_it_registers_again(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn character_moves_to_another_core_when_its_core_is_gone(pool: PgPool) {
     let env = Env::new(pool).await;
-    let mut first = env.core("core-1", &["meadow"]).await;
+    let mut first = env.core("core-1", &["town"]).await;
     let (account, session, character) = env.player("Alice").await;
     env.enter(account, session, character).await.unwrap();
     first.kill();
-    let _second = env.core("core-2", &["meadow"]).await;
+    let _second = env.core("core-2", &["town"]).await;
     tokio::time::sleep(Duration::from_millis(1200)).await;
     let reply = env.enter(account, session, character).await.unwrap();
     assert_eq!((reply.core_id.as_str(), reply.owner_epoch), ("core-2", 2));
@@ -528,7 +401,7 @@ async fn character_moves_to_another_core_when_its_core_is_gone(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn newer_session_evicts_then_kicks(pool: PgPool) {
     let env = Env::new(pool).await;
-    let core = env.core("core-1", &["meadow"]).await;
+    let core = env.core("core-1", &["town"]).await;
     let mut events = env.watch("g1").await;
     let (account, first, character) = env.player("Alice").await;
     env.enter(account, first, character).await.unwrap();
@@ -574,7 +447,7 @@ async fn newer_session_evicts_then_kicks(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn simultaneous_sessions_and_entries_stay_consistent(pool: PgPool) {
     let env = Env::new(pool).await;
-    let core = env.core("core-1", &["meadow"]).await;
+    let core = env.core("core-1", &["town"]).await;
     let mut events = env.watch("g1").await;
     let (account, first, character) = env.player("Alice").await;
     let attempt = async || {
@@ -633,7 +506,7 @@ async fn simultaneous_sessions_and_entries_stay_consistent(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn cancelled_enter_world_still_completes(pool: PgPool) {
     let env = Env::new(pool).await;
-    let core = env.core("core-1", &["meadow"]).await;
+    let core = env.core("core-1", &["town"]).await;
     let (account, session, character) = env.player("Alice").await;
     core.set_admit(Behaviour::Hang);
     let hung_up = tokio::time::timeout(
@@ -651,7 +524,7 @@ async fn cancelled_enter_world_still_completes(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn restarted_world_is_rebuilt_without_touching_players(pool: PgPool) {
     let mut env = Env::new(pool).await;
-    let core = env.core("core-1", &["meadow"]).await;
+    let core = env.core("core-1", &["town"]).await;
     let (account, session, character) = env.player("Alice").await;
     env.enter(account, session, character).await.unwrap();
     env.world.restart().await;
@@ -747,8 +620,13 @@ async fn every_internal_call_needs_the_secret(pool: PgPool) {
             .await
             .unwrap_err()
             .code(),
+        registry
+            .transfer_character(TransferCharacterRequest::default())
+            .await
+            .unwrap_err()
+            .code(),
     ];
-    assert_eq!(codes, [Code::Unauthenticated; 10]);
+    assert_eq!(codes, [Code::Unauthenticated; 11]);
     // With the secret but malformed ids: an error, not a crash.
     let bad = env
         .client

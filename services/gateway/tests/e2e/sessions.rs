@@ -170,7 +170,7 @@ async fn second_login_replaces_the_first(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn second_login_through_another_gateway(pool: PgPool) {
     let (env, _core) = Env::with_core(pool).await;
-    let other = GatewayProcess::start("g2", env.login_grpc, env.world.url()).await;
+    let other = env.gateway("g2").await;
     let (mut first, character) = env.player_in_world("Alice").await;
     let mut second = TestClient::connect(other.addr).await;
     second.hello(env.ticket("Alice").await).await;

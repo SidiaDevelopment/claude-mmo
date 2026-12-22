@@ -58,7 +58,7 @@ async fn enter_play_and_leave(pool: PgPool) {
         },
         GameRequest::UseSkill {
             skill: "strike".into(),
-            target: EntityId(9),
+            target: Some(EntityId(9)),
         },
         GameRequest::Respawn,
     ];
@@ -117,17 +117,36 @@ async fn large_move_update_is_split(pool: PgPool) {
     let (env, core) = Env::with_core(pool).await;
     let (alice, _) = env.player_in_world("Alice").await;
     core.set_entities(400);
-    alice.send_move(7);
-    let mut ids = Vec::new();
-    let mut parts = 0;
-    while ids.len() < 400 {
-        let (update, size) = alice.recv_move().await;
-        assert!(size <= alice.conn.max_datagram_size().unwrap());
-        assert_eq!((update.tick, update.ack.unwrap().input_seq), (7, 7));
-        ids.extend(update.entities.iter().map(|e| e.id.0));
-        parts += 1;
-    }
-    assert_eq!(ids, (1000..1400).collect::<Vec<_>>());
+    // The burst of datagrams can overflow a busy socket's buffer; try again
+    // until all parts of one update have arrived.
+    let mut attempts = 0;
+    let parts = loop {
+        attempts += 1;
+        assert!(attempts <= 10, "never complete");
+        alice.send_move(attempts);
+        let mut ids = Vec::new();
+        let mut parts = 0;
+        let collect = async {
+            while ids.len() < 400 {
+                let (update, size) = alice.recv_move().await;
+                assert!(size <= alice.conn.max_datagram_size().unwrap());
+                if update.tick != attempts {
+                    continue;
+                }
+                assert_eq!(update.ack.unwrap().input_seq, attempts);
+                ids.extend(update.entities.iter().map(|e| e.id.0));
+                parts += 1;
+            }
+        };
+        if tokio::time::timeout(Duration::from_secs(1), collect)
+            .await
+            .is_ok()
+        {
+            ids.sort();
+            assert_eq!(ids, (1000..1400).collect::<Vec<_>>());
+            break parts;
+        }
+    };
     assert!(parts >= 4, "{parts} datagrams");
 }
 
@@ -183,19 +202,19 @@ async fn disconnecting_detaches_and_closes_the_session(pool: PgPool) {
 
 #[sqlx::test(migrations = "../../migrations")]
 async fn several_cores_and_players(pool: PgPool) {
-    let (env, meadow) = Env::with_core(pool).await;
-    let mut cave = env.core("core-2", &["cave"], 0).await;
+    let (env, town) = Env::with_core(pool).await;
+    let mut meadow = env.core("core-2", &["meadow"], 0).await;
     let (mut alice, hers) = env.player_in_world("Alice").await;
     let (mut bob, his) = env.player("Bob").await;
-    sqlx::query("UPDATE characters SET map_key = 'cave' WHERE id = $1")
+    sqlx::query("UPDATE characters SET map_key = 'meadow' WHERE id = $1")
         .bind(his)
         .execute(&env.pool)
         .await
         .unwrap();
     bob.enter(his).await;
     let (mut carol, _) = env.player_in_world("Carol").await;
-    assert!(meadow.is_loaded(hers) && cave.is_loaded(his));
-    let links = meadow
+    assert!(town.is_loaded(hers) && meadow.is_loaded(his));
+    let links = town
         .events()
         .iter()
         .filter(|e| matches!(e, Event::LinkHello { .. }))
@@ -207,7 +226,7 @@ async fn several_cores_and_players(pool: PgPool) {
         bob.check_playing(100 + i).await;
         carol.check_playing(200 + i).await;
     }
-    cave.kill();
+    meadow.kill();
     assert_eq!(
         bob.recv().await,
         ServerMsg::LeftWorld {
