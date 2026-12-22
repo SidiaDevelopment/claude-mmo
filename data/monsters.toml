@@ -1,0 +1,32 @@
+# Monster types. `key` is referenced by map spawners.
+# Each loot entry is rolled independently when the monster dies.
+
+[[monster]]
+key = "wolf"
+name = "Wolf"
+model = "models/wolf.gltf"
+max_hp = 40
+attack = 6
+attack_interval_ms = 1500
+attack_range = 1.8
+move_speed = 4.5
+radius = 0.5
+aggro_radius = 9.0        # starts chasing players that come this close
+leash_radius = 25.0       # gives up this far from its spawn point, walks back and heals
+respawn_secs = 15
+
+[[monster.loot]]
+item = "wolf_pelt"
+chance = 0.6
+
+[[monster.loot]]
+item = "rusty_sword"
+chance = 0.35
+
+[[monster.loot]]
+item = "iron_sword"
+chance = 0.12
+
+[[monster.loot]]
+item = "wolf_fang_blade"
+chance = 0.03

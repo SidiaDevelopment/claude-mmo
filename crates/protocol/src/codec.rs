@@ -1,0 +1,139 @@
+//! Encoding helpers. No I/O: callers own the sockets.
+//!
+//! Stream framing: `u32` little-endian body length, then the postcard body.
+//! Datagrams are a bare postcard body.
+
+use serde::{de::DeserializeOwned, Serialize};
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum CodecError {
+    #[error("message could not be encoded")]
+    Encode,
+    #[error("message could not be decoded")]
+    Decode,
+    #[error("message has {0} trailing bytes")]
+    TrailingBytes(usize),
+    #[error("frame of {len} bytes exceeds the limit of {max}")]
+    FrameTooLarge { len: usize, max: usize },
+}
+
+/// Encodes a message body (no length prefix). Use for datagrams and for
+/// payloads carried inside gRPC envelopes.
+pub fn encode<T: Serialize>(msg: &T) -> Result<Vec<u8>, CodecError> {
+    postcard::to_stdvec(msg).map_err(|_| CodecError::Encode)
+}
+
+/// Encodes a message as one stream frame (length prefix + body).
+pub fn encode_frame<T: Serialize>(msg: &T) -> Result<Vec<u8>, CodecError> {
+    let body = encode(msg)?;
+    let len = u32::try_from(body.len()).map_err(|_| CodecError::Encode)?;
+    let mut out = Vec::with_capacity(body.len() + 4);
+    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(&body);
+    Ok(out)
+}
+
+/// Decodes a message body. Never panics on hostile input. The whole slice
+/// must be consumed.
+pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, CodecError> {
+    let (value, rest) = postcard::take_from_bytes::<T>(bytes).map_err(|_| CodecError::Decode)?;
+    if rest.is_empty() {
+        Ok(value)
+    } else {
+        Err(CodecError::TrailingBytes(rest.len()))
+    }
+}
+
+/// Incremental splitter of a byte stream into frame bodies.
+///
+/// Feed it whatever the stream delivers with [`FrameReader::push`], then call
+/// [`FrameReader::next_frame`] until it returns `Ok(None)`. A frame whose
+/// declared length exceeds `max_frame` is an error; the caller must then close
+/// the connection (the reader does not resynchronise).
+#[derive(Debug)]
+pub struct FrameReader {
+    buf: Vec<u8>,
+    max_frame: usize,
+}
+
+impl FrameReader {
+    pub fn new(max_frame: usize) -> Self {
+        Self { buf: Vec::new(), max_frame }
+    }
+
+    pub fn push(&mut self, bytes: &[u8]) {
+        self.buf.extend_from_slice(bytes);
+    }
+
+    /// Bytes buffered but not yet returned as a frame.
+    pub fn buffered(&self) -> usize {
+        self.buf.len()
+    }
+
+    pub fn next_frame(&mut self) -> Result<Option<Vec<u8>>, CodecError> {
+        if self.buf.len() < 4 {
+            return Ok(None);
+        }
+        let len = u32::from_le_bytes([self.buf[0], self.buf[1], self.buf[2], self.buf[3]]) as usize;
+        if len > self.max_frame {
+            return Err(CodecError::FrameTooLarge { len, max: self.max_frame });
+        }
+        if self.buf.len() < 4 + len {
+            return Ok(None);
+        }
+        let frame = self.buf[4..4 + len].to_vec();
+        self.buf.drain(..4 + len);
+        Ok(Some(frame))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::*;
+    use proptest::prelude::*;
+
+    #[test]
+    fn frame_round_trip_split_across_reads() {
+        let msg = ClientMsg::CreateCharacter { name: "Alice".into() };
+        let frame = encode_frame(&msg).unwrap();
+        let mut reader = FrameReader::new(MAX_CLIENT_FRAME);
+        for b in &frame[..frame.len() - 1] {
+            reader.push(&[*b]);
+            assert_eq!(reader.next_frame().unwrap(), None);
+        }
+        reader.push(&frame[frame.len() - 1..]);
+        let body = reader.next_frame().unwrap().unwrap();
+        assert_eq!(decode::<ClientMsg>(&body).unwrap(), msg);
+        assert_eq!(reader.next_frame().unwrap(), None);
+    }
+
+    #[test]
+    fn oversized_frame_is_rejected() {
+        let mut reader = FrameReader::new(16);
+        reader.push(&1000u32.to_le_bytes());
+        assert!(matches!(reader.next_frame(), Err(CodecError::FrameTooLarge { .. })));
+    }
+
+    #[test]
+    fn trailing_bytes_are_rejected() {
+        let mut body = encode(&ClientMsg::ListCharacters).unwrap();
+        body.push(0);
+        assert_eq!(decode::<ClientMsg>(&body), Err(CodecError::TrailingBytes(1)));
+    }
+
+    proptest! {
+        #[test]
+        fn garbage_never_panics(bytes in proptest::collection::vec(any::<u8>(), 0..600)) {
+            let _ = decode::<ClientMsg>(&bytes);
+            let _ = decode::<ServerMsg>(&bytes);
+            let _ = decode::<ClientDatagram>(&bytes);
+            let _ = decode::<ServerDatagram>(&bytes);
+            let _ = decode::<GameRequest>(&bytes);
+            let _ = decode::<MoveUpdate>(&bytes);
+            let mut reader = FrameReader::new(MAX_CLIENT_FRAME);
+            reader.push(&bytes);
+            while let Ok(Some(_)) = reader.next_frame() {}
+        }
+    }
+}

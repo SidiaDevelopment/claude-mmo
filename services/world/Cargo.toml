@@ -1,0 +1,16 @@
+[package]
+name = "world-service"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+svc-common.workspace = true
+rpc.workspace = true
+
+[[bin]]
+name = "world"
+path = "src/main.rs"

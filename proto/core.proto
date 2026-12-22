@@ -1,0 +1,151 @@
+syntax = "proto3";
+package mmo.core.v1;
+
+// All ids are UUID strings unless stated otherwise.
+// Every call must carry the shared secret (see docs/architecture.md).
+
+// ---------------------------------------------------------------------------
+// Called by world.
+// ---------------------------------------------------------------------------
+service CoreControl {
+  // World has made this core the owner of the character at owner_epoch.
+  // The core loads the character and its items from the database and keeps
+  // it ready for a gateway to attach. Returns once loading has finished.
+  // If no gateway attaches within 15 seconds the core unloads it again and
+  // calls WorldRegistry.ReleaseCharacter.
+  // NOT_FOUND: character row missing. FAILED_PRECONDITION: the database
+  // says this core is not the owner at that epoch. UNAVAILABLE: shutting down.
+  rpc AdmitCharacter(AdmitCharacterRequest) returns (AdmitCharacterReply);
+
+  // Save the character and unload it, dropping any attached gateway session
+  // (the gateway receives Dropped). Succeeds with was_loaded = false if the
+  // core does not have the character. Returns after the save has committed.
+  rpc EvictCharacter(EvictCharacterRequest) returns (EvictCharacterReply);
+
+  // Tick timing and memory, for load tests and monitoring.
+  rpc GetStats(GetStatsRequest) returns (CoreStats);
+}
+
+message AdmitCharacterRequest {
+  string character_id = 1;
+  int64 owner_epoch = 2;
+  string account_id = 3;
+}
+message AdmitCharacterReply {
+  string map_key = 1;
+}
+
+message EvictCharacterRequest {
+  string character_id = 1;
+}
+message EvictCharacterReply {
+  bool was_loaded = 1;
+}
+
+message GetStatsRequest {
+  // If true, the tick-time window is cleared after it has been read.
+  bool reset = 1;
+}
+message CoreStats {
+  string core_id = 1;
+  uint64 uptime_secs = 2;
+  uint64 ticks = 3;            // ticks in the current window
+  uint32 tick_p50_micros = 4;
+  uint32 tick_p99_micros = 5;
+  uint32 tick_max_micros = 6;
+  uint32 overrun_ticks = 7;    // ticks that took longer than 50 ms
+  uint32 players = 8;
+  uint32 monsters = 9;
+  uint64 memory_rss_bytes = 10;
+  uint32 pending_db_jobs = 11;
+}
+
+// ---------------------------------------------------------------------------
+// Called by gateways. One long-lived stream per gateway per core carries the
+// traffic of every player that gateway has on this core.
+//
+// Payload fields hold postcard-encoded types from the `protocol` crate; the
+// core must treat them as untrusted input.
+// ---------------------------------------------------------------------------
+service CoreLink {
+  rpc Link(stream GatewayToCore) returns (stream CoreToGateway);
+}
+
+message GatewayToCore {
+  oneof msg {
+    LinkHello hello = 1;     // first message on the stream
+    Attach attach = 2;
+    Detach detach = 3;
+    ClientGame game = 4;
+    ClientMove move = 5;
+  }
+}
+
+message LinkHello {
+  string gateway_id = 1;
+}
+
+// Bind a client session to a character previously admitted by world.
+// The core answers with ToClient(ServerMsg::EnteredWorld) followed by the
+// spawns around the player, or with Dropped if it does not hold the
+// character at that epoch.
+message Attach {
+  string character_id = 1;
+  int64 owner_epoch = 2;
+  string session_id = 3;
+}
+
+// The client left (LeaveWorld or disconnect). The core saves the character,
+// unloads it and calls WorldRegistry.ReleaseCharacter. Ignored if session_id
+// is not the attached session.
+message Detach {
+  string character_id = 1;
+  string session_id = 2;
+}
+
+message ClientGame {
+  string character_id = 1;
+  string session_id = 2;
+  bytes payload = 3; // protocol::GameRequest
+}
+
+message ClientMove {
+  string character_id = 1;
+  string session_id = 2;
+  bytes payload = 3; // protocol::MoveInputs
+}
+
+message CoreToGateway {
+  oneof msg {
+    ToClient to_client = 1;
+    MoveToClient move = 2;
+    Dropped dropped = 3;
+  }
+}
+
+// Deliver on the client's reliable gameplay stream.
+message ToClient {
+  string session_id = 1;
+  bytes payload = 2; // protocol::ServerMsg
+}
+
+// Deliver as datagrams. The gateway splits the entity list so each datagram
+// fits the client connection's limit.
+message MoveToClient {
+  string session_id = 1;
+  bytes payload = 2; // protocol::MoveUpdate
+}
+
+// The core no longer serves this session's character. The gateway sends the
+// client ServerMsg::LeftWorld and returns it to character selection.
+message Dropped {
+  string session_id = 1;
+  string character_id = 2;
+  DropReason reason = 3;
+}
+enum DropReason {
+  DROP_REASON_UNSPECIFIED = 0;
+  DROP_REASON_NOT_OWNER = 1;   // Attach refused
+  DROP_REASON_EVICTED = 2;     // world asked for it
+  DROP_REASON_SHUTDOWN = 3;    // core is stopping
+}

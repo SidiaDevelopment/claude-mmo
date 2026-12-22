@@ -1,0 +1,157 @@
+syntax = "proto3";
+package mmo.world.v1;
+
+// All ids are UUID strings unless stated otherwise.
+// Every call must carry the shared secret (see docs/architecture.md).
+
+// ---------------------------------------------------------------------------
+// Called by cores.
+// ---------------------------------------------------------------------------
+service WorldRegistry {
+  // Announces a core and the maps it hosts. Called at start and again
+  // whenever Heartbeat answers known = false. A new boot_id for a known
+  // core_id means the core restarted: world then clears the ownership of
+  // every character still assigned to that core.
+  rpc RegisterCore(RegisterCoreRequest) returns (RegisterCoreReply);
+
+  // Sent every 2 seconds. A core that misses heartbeats for 6 seconds is
+  // treated as down.
+  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatReply);
+
+  // The core has saved and unloaded a character (logout, disconnect).
+  // World clears the ownership if (core_id, owner_epoch) is still current;
+  // otherwise this is a no-op. Idempotent.
+  rpc ReleaseCharacter(ReleaseCharacterRequest) returns (ReleaseCharacterReply);
+}
+
+message RegisterCoreRequest {
+  string core_id = 1;          // stable name, e.g. "core-1"
+  string boot_id = 2;          // random UUID chosen at process start
+  string grpc_addr = 3;        // how world and gateways reach it, e.g. "http://core-1:50053"
+  repeated string maps = 4;    // map keys
+}
+message RegisterCoreReply {}
+
+message HeartbeatRequest {
+  string core_id = 1;
+  string boot_id = 2;
+  uint32 players = 3;
+}
+message HeartbeatReply {
+  bool known = 1; // false: call RegisterCore again
+}
+
+message ReleaseCharacterRequest {
+  string core_id = 1;
+  string character_id = 2;
+  int64 owner_epoch = 3;
+}
+message ReleaseCharacterReply {}
+
+// ---------------------------------------------------------------------------
+// Called by gateways.
+// ---------------------------------------------------------------------------
+service WorldSessions {
+  // A client authenticated. If the account already has a session, the older
+  // one is kicked (its gateway receives a Kick event) and any character of
+  // the account that is in the world is evicted from its core first.
+  rpc OpenSession(OpenSessionRequest) returns (OpenSessionReply);
+
+  // The client connection ended. Idempotent.
+  rpc CloseSession(CloseSessionRequest) returns (CloseSessionReply);
+
+  // After the gateway (re)connects to world it reports every live session so
+  // a restarted world can rebuild its table. Sessions world knows for this
+  // gateway that are not in the list are dropped.
+  rpc SyncSessions(SyncSessionsRequest) returns (SyncSessionsReply);
+
+  // Long-lived stream of events for one gateway. The gateway reconnects with
+  // backoff when it breaks and then calls SyncSessions.
+  rpc WatchGateway(WatchGatewayRequest) returns (stream GatewayEvent);
+
+  rpc ListCharacters(ListCharactersRequest) returns (ListCharactersReply);
+
+  // INVALID_ARGUMENT: bad name. ALREADY_EXISTS: name taken.
+  // RESOURCE_EXHAUSTED: account has the maximum number of characters.
+  rpc CreateCharacter(CreateCharacterRequest) returns (CreateCharacterReply);
+
+  // Places a character on the core hosting its map and makes that core the
+  // owner (increments owner_epoch). On success the gateway attaches to the
+  // returned core over CoreLink.
+  // NOT_FOUND: no such character on this account.
+  // FAILED_PRECONDITION: session_id is not the account's current session.
+  // UNAVAILABLE: no live core hosts the map, or the core refused.
+  rpc EnterWorld(EnterWorldRequest) returns (EnterWorldReply);
+}
+
+message OpenSessionRequest {
+  string gateway_id = 1;
+  string session_id = 2;
+  string account_id = 3;
+}
+message OpenSessionReply {}
+
+message CloseSessionRequest {
+  string gateway_id = 1;
+  string session_id = 2;
+}
+message CloseSessionReply {}
+
+message SessionInfo {
+  string session_id = 1;
+  string account_id = 2;
+}
+message SyncSessionsRequest {
+  string gateway_id = 1;
+  repeated SessionInfo sessions = 2;
+}
+message SyncSessionsReply {}
+
+message WatchGatewayRequest {
+  string gateway_id = 1;
+}
+message GatewayEvent {
+  oneof event {
+    Kick kick = 1;
+  }
+}
+message Kick {
+  string session_id = 1;
+  KickReason reason = 2;
+}
+enum KickReason {
+  KICK_REASON_UNSPECIFIED = 0;
+  KICK_REASON_LOGGED_IN_ELSEWHERE = 1;
+}
+
+message CharacterInfo {
+  string id = 1;
+  string name = 2;
+  string map_key = 3;
+}
+message ListCharactersRequest {
+  string account_id = 1;
+}
+message ListCharactersReply {
+  repeated CharacterInfo characters = 1;
+}
+
+message CreateCharacterRequest {
+  string account_id = 1;
+  string name = 2;
+}
+message CreateCharacterReply {
+  CharacterInfo character = 1;
+}
+
+message EnterWorldRequest {
+  string account_id = 1;
+  string session_id = 2;
+  string character_id = 3;
+}
+message EnterWorldReply {
+  string core_id = 1;
+  string core_grpc_addr = 2;
+  int64 owner_epoch = 3;
+  string map_key = 4;
+}

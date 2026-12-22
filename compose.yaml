@@ -1,0 +1,111 @@
+# Whole backend. Start with `scripts\mmo.ps1 up` (creates .env and certs first).
+# Only login (HTTPS) and the gateway (UDP) are reachable from outside;
+# PostgreSQL is published on 127.0.0.1 only, for development tools.
+
+name: ${COMPOSE_PROJECT_NAME:-mmo}
+
+x-service: &service
+  restart: unless-stopped
+  networks: [internal]
+
+x-env: &env
+  INTERNAL_SECRET: ${INTERNAL_SECRET:?run scripts/mmo.ps1 up to create .env}
+  DATABASE_URL: postgres://mmo:${POSTGRES_PASSWORD:?run scripts/mmo.ps1 up to create .env}@postgres:5432/mmo
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+
+services:
+  postgres:
+    image: postgres:17.12@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a
+    restart: unless-stopped
+    networks: [internal]
+    environment:
+      POSTGRES_USER: mmo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: mmo
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mmo -d mmo"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # One-off: brings the schema up to date, then exits. Services wait for it.
+  migrate:
+    build: { context: ., dockerfile: docker/Dockerfile, target: migrate }
+    image: mmo/migrate:dev
+    networks: [internal]
+    restart: "no"
+    environment: *env
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  login:
+    <<: *service
+    build: { context: ., dockerfile: docker/Dockerfile, target: login }
+    image: mmo/login:dev
+    environment:
+      <<: *env
+      TLS_CERT_PATH: /certs/server.pem
+      TLS_KEY_PATH: /certs/server.key
+      PUBLIC_GATEWAY_ADDR: ${PUBLIC_GATEWAY_ADDR:-localhost:4433}
+    volumes:
+      - ./certs:/certs:ro
+    ports:
+      - "${LOGIN_PORT:-8443}:8443/tcp"
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  world:
+    <<: *service
+    build: { context: ., dockerfile: docker/Dockerfile, target: world }
+    image: mmo/world:dev
+    environment: *env
+    volumes:
+      - ./data:/app/data:ro
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  # Each core is its own container; CORE_MAPS decides which maps it hosts.
+  core-1:
+    <<: *service
+    build: { context: ., dockerfile: docker/Dockerfile, target: core }
+    image: mmo/core:dev
+    environment:
+      <<: *env
+      CORE_ID: core-1
+      CORE_MAPS: meadow
+      CORE_ADVERTISE_URL: http://core-1:50053
+      WORLD_GRPC_URL: http://world:50052
+    volumes:
+      - ./data:/app/data:ro
+    # Time for the core to save every character when asked to stop.
+    stop_grace_period: 60s
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  gateway:
+    <<: *service
+    build: { context: ., dockerfile: docker/Dockerfile, target: gateway }
+    image: mmo/gateway:dev
+    environment:
+      <<: *env
+      GATEWAY_ID: gateway-1
+      LOGIN_GRPC_URL: http://login:50051
+      WORLD_GRPC_URL: http://world:50052
+      TLS_CERT_PATH: /certs/server.pem
+      TLS_KEY_PATH: /certs/server.key
+    volumes:
+      - ./certs:/certs:ro
+    ports:
+      - "${GATEWAY_PORT:-4433}:4433/udp"
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+networks:
+  internal:
+
+volumes:
+  pgdata:

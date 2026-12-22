@@ -1,0 +1,26 @@
+# Item templates. `key` is permanent: it is stored in the database.
+# kind = "weapon"   -> can be equipped in the weapon slot; needs `attack`
+# kind = "material" -> cannot be equipped
+
+[[item]]
+key = "rusty_sword"
+name = "Rusty Sword"
+kind = "weapon"
+attack = 4
+
+[[item]]
+key = "iron_sword"
+name = "Iron Sword"
+kind = "weapon"
+attack = 9
+
+[[item]]
+key = "wolf_fang_blade"
+name = "Wolf Fang Blade"
+kind = "weapon"
+attack = 15
+
+[[item]]
+key = "wolf_pelt"
+name = "Wolf Pelt"
+kind = "material"

@@ -1,0 +1,69 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/protocol",
+    "crates/rpc",
+    "crates/gamedata",
+    "crates/svc-common",
+    "crates/rules",
+    "crates/collision",
+    "crates/engine",
+    "crates/netclient",
+    "services/login",
+    "services/gateway",
+    "services/world",
+    "services/core",
+    "client",
+    "tools/bots",
+    "tools/migrate",
+    "tools/devcert",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Shared versions. Only the lead edits this table; crates may add their own
+# private dependencies in their own Cargo.toml.
+[workspace.dependencies]
+protocol = { path = "crates/protocol" }
+rpc = { path = "crates/rpc" }
+gamedata = { path = "crates/gamedata" }
+svc-common = { path = "crates/svc-common" }
+rules = { path = "crates/rules" }
+collision = { path = "crates/collision" }
+engine = { path = "crates/engine" }
+netclient = { path = "crates/netclient" }
+
+serde = { version = "1", features = ["derive"] }
+postcard = { version = "1", features = ["use-std"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+thiserror = "2"
+anyhow = "1"
+toml = "0.8"
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tonic = "0.14"
+tonic-prost = "0.14"
+tonic-prost-build = "0.14"
+tonic-health = "0.14"
+prost = "0.14"
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "migrate", "macros"] }
+quinn = "0.11"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+proptest = "1"
+subtle = "2"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+debug = "line-tables-only"

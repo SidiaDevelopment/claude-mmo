@@ -1,0 +1,11 @@
+/target
+/target-*
+/.env
+/.env.test
+/certs/*
+!/certs/.gitkeep
+/backups/
+/screenshots/
+/logs/
+*.pdb
+/.cargo/config.toml

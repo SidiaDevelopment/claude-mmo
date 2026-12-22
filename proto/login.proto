@@ -1,0 +1,18 @@
+syntax = "proto3";
+package mmo.login.v1;
+
+// Internal API of the login service. Callers: gateway.
+// Every call must carry the shared secret (see docs/architecture.md).
+service LoginInternal {
+  // Consumes a session ticket. A ticket can be redeemed exactly once.
+  // NOT_FOUND: unknown, expired or already redeemed.
+  rpc RedeemTicket(RedeemTicketRequest) returns (RedeemTicketReply);
+}
+
+message RedeemTicketRequest {
+  string ticket = 1;
+}
+
+message RedeemTicketReply {
+  string account_id = 1; // UUID
+}
