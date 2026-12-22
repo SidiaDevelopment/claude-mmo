@@ -11,3 +11,6 @@
 /.cargo/config.toml
 /redteam/target
 .env.*
+# Saved logins hold a password: never commit them (client/example.login is the template).
+*.login
+!/client/example.login
