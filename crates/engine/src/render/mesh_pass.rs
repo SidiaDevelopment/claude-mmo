@@ -452,9 +452,15 @@ impl MeshPass {
                     (i == 0 || !cascade.too_small(radius))
                         && cascade.wants(&camera_frustum, &light, center, radius)
                 };
-                cascade
-                    .draw
-                    .then(|| scene.draws.chosen(wants, &mut self.staging))
+                cascade.draw.then(|| {
+                    let mut calls = scene.draws.chosen(wants, &mut self.staging);
+                    // Hundreds of thousands of triangles for the shadows of single
+                    // stones, which are only seen from close by.
+                    if i > 0 {
+                        calls.retain(|call| !call.mesh.is_displaced());
+                    }
+                    calls
+                })
             })
             .collect();
 
