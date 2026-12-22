@@ -14,3 +14,4 @@
 # Saved accounts hold a password: never commit them (accounts/example.json is the template).
 /accounts/*
 !/accounts/example.json
+/settings.json
