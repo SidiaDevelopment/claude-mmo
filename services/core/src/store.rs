@@ -90,8 +90,11 @@ pub trait Store: Send + Sync + 'static {
     ) -> BoxFuture<'_, Result<Vec<Item>, StoreError>>;
 }
 
-/// Limits for one item transaction before and during its commit. They end a
-/// write in a known state whenever that is possible.
+/// Limits for one item transaction: waiting for a connection, before its
+/// commit, and during it. They end a write in a known state whenever that is
+/// possible. Waiting has its own limit: if it counted as work, a slow database
+/// would be kept busy with transactions that are given up half way.
+const WAIT_LIMIT: Duration = Duration::from_secs(6);
 const PREPARE_LIMIT: Duration = Duration::from_secs(5);
 const COMMIT_LIMIT: Duration = Duration::from_secs(5);
 
@@ -162,7 +165,8 @@ impl PgStore {
     }
 
     async fn save_character(&self, save: CharacterSave) -> Result<(), StoreError> {
-        let mut tx = self.begin_owned(save.character, save.epoch).await?;
+        let mut tx = self.pool.begin().await?;
+        self.lock_owned(&mut tx, save.character, save.epoch).await?;
         sqlx::query(
             "UPDATE characters
              SET map_key = $2, pos_x = $3, pos_y = $4, pos_z = $5, yaw = $6, hp = $7, saved_at = now()
@@ -184,8 +188,12 @@ impl PgStore {
     async fn write_item_changes(&self, write: ItemWrite) -> Result<(), StoreError> {
         // Until COMMIT is sent nothing can become permanent, so whatever goes
         // wrong here is a clean failure.
-        let prepared = tokio::time::timeout(PREPARE_LIMIT, self.prepare_item_changes(&write)).await;
-        let tx = prepared.map_err(|_| StoreError::Unavailable("timed out".into()))??;
+        let timed_out = |_| StoreError::Unavailable("timed out".into());
+        let begun = tokio::time::timeout(WAIT_LIMIT, self.pool.begin()).await;
+        let mut tx = begun.map_err(timed_out)??;
+        let prepared = self.prepare_item_changes(&mut tx, &write);
+        let prepared = tokio::time::timeout(PREPARE_LIMIT, prepared).await;
+        prepared.map_err(timed_out)??;
         match tokio::time::timeout(COMMIT_LIMIT, tx.commit()).await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(e)) => Err(StoreError::Uncertain(format!("commit: {e}"))),
@@ -195,9 +203,10 @@ impl PgStore {
 
     async fn prepare_item_changes(
         &self,
+        tx: &mut Transaction<'static, Postgres>,
         write: &ItemWrite,
-    ) -> Result<Transaction<'static, Postgres>, StoreError> {
-        let mut tx = self.begin_owned(write.character, write.epoch).await?;
+    ) -> Result<(), StoreError> {
+        self.lock_owned(tx, write.character, write.epoch).await?;
         for change in &write.changes {
             let from = change.from.map(to_columns);
             let to = change.to.map(to_columns);
@@ -209,7 +218,7 @@ impl PgStore {
                         "SELECT EXISTS (SELECT 1 FROM item_audit WHERE item_id = $1)",
                     )
                     .bind(change.item)
-                    .fetch_one(&mut *tx)
+                    .fetch_one(&mut **tx)
                     .await?;
                     if known {
                         return Err(StoreError::AlreadyMinted);
@@ -223,7 +232,7 @@ impl PgStore {
                     .bind(write.character)
                     .bind(location)
                     .bind(slot)
-                    .execute(&mut *tx)
+                    .execute(&mut **tx)
                     .await;
                     match inserted {
                         Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
@@ -243,7 +252,7 @@ impl PgStore {
                     .bind(from_slot)
                     .bind(location)
                     .bind(slot)
-                    .execute(&mut *tx)
+                    .execute(&mut **tx)
                     .await?;
                     ("move", updated)
                 }
@@ -256,7 +265,7 @@ impl PgStore {
                     .bind(write.character)
                     .bind(from_location)
                     .bind(from_slot)
-                    .execute(&mut *tx)
+                    .execute(&mut **tx)
                     .await?;
                     ("destroy", deleted)
                 }
@@ -286,10 +295,10 @@ impl PgStore {
             .bind(to.map(|t| t.1))
             .bind(&self.core_id)
             .bind(write.epoch)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
         }
-        Ok(tx)
+        Ok(())
     }
 
     async fn load_committed_items(
@@ -316,27 +325,26 @@ impl PgStore {
         Ok(items)
     }
 
-    /// Starts a transaction that holds the ownership of a character: world
-    /// cannot change the owner until it ends. Every write starts with this.
-    async fn begin_owned(
+    /// Makes a transaction hold the ownership of a character: world cannot
+    /// change the owner until it ends. Every write starts with this.
+    async fn lock_owned(
         &self,
+        tx: &mut Transaction<'static, Postgres>,
         character: Uuid,
         epoch: i64,
-    ) -> Result<Transaction<'static, Postgres>, StoreError> {
-        let mut tx = self.pool.begin().await?;
+    ) -> Result<(), StoreError> {
         let owned: Option<i32> = sqlx::query_scalar(
             "SELECT 1 FROM characters WHERE id = $1 AND owner_core = $2 AND owner_epoch = $3 FOR SHARE",
         )
         .bind(character)
         .bind(&self.core_id)
         .bind(epoch)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut **tx)
         .await?;
         if owned.is_none() {
-            tx.rollback().await?;
             return Err(StoreError::NotOwner);
         }
-        Ok(tx)
+        Ok(())
     }
 }
 

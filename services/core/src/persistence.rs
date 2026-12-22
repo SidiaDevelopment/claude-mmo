@@ -25,7 +25,7 @@ const JOB_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// Item writes limit themselves so that their outcome is known; this is only
 /// a backstop, and what it cuts off is uncertain.
-const ITEM_TIMEOUT: Duration = Duration::from_secs(12);
+const ITEM_TIMEOUT: Duration = Duration::from_secs(18);
 
 /// The loot drop an item write takes the item from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

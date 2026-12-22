@@ -10,7 +10,7 @@ use std::time::Duration;
 use common::harness::*;
 use common::*;
 use core_service::sim::Control;
-use core_service::store::{Store, StoreError};
+use core_service::store::{ItemWrite, Store, StoreError};
 use gamedata::GameData;
 use protocol::{
     ActionError, ActionKind, EntityId, EntityKind, GameEvent, GameRequest, ItemError, ItemLocation,
@@ -504,4 +504,46 @@ async fn contradicting_rows_abort_and_the_truth_is_read_again(pool: PgPool) {
     assert_eq!(client.result(1), Some(Err(ItemError::Failed)));
     assert_eq!(client.items[&item].slot, 20);
     world.assert_consistent(&client).await;
+}
+
+/// With a slow database most of the time goes by waiting for a connection.
+/// That must not use up the time for the work itself: operations would be
+/// given up half way, and nearly nothing would get written any more.
+#[sqlx::test(migrations = "../../migrations")]
+async fn waiting_for_a_connection_does_not_use_up_the_time_to_write(pool: PgPool) {
+    let character = create_character(&pool, "Alice", protocol::Vec3::default(), 1).await;
+    let item = give_item(&pool, character, "wolf_pelt", Place::Bag(0)).await;
+    let single = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let store = TestStore::new(&single);
+    let busy = single.acquire().await.unwrap();
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE item_audit IN SHARE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let write = store.write_items(ItemWrite {
+        character,
+        epoch: 1,
+        changes: vec![rules::Change {
+            item,
+            template: "wolf_pelt".into(),
+            from: Some(Place::Bag(0)),
+            to: Some(Place::Bag(3)),
+            reason: rules::Reason::Rearrange,
+        }],
+    });
+    let slow_database = async {
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        drop(busy);
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        lock.commit().await.unwrap();
+    };
+    let (written, ()) = tokio::join!(write, slow_database);
+    written.unwrap();
+    assert_eq!(item_rows(&pool, character).await[&item].1, Place::Bag(3));
+    assert_audit_clean(&pool).await;
 }
