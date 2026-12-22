@@ -721,7 +721,9 @@ async fn absurd_deals(bot: &mut Bot, victim: &mut Bot, backend: &'static Backend
     }
     let trade = pair::state(bot)?;
     ensure!(
-        trade.version == 1 && !trade.my_confirmed && trade.mine.items.is_empty(),
+        Some(trade.version) == bot.view.trading.first_version
+            && !trade.my_confirmed
+            && trade.mine.items.is_empty(),
         "refused requests changed the trade: {trade:?}"
     );
     bot.trade_request(TradeRequest::Cancel)?;

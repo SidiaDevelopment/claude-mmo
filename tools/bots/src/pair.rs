@@ -24,6 +24,7 @@ pub async fn open(a: &mut Bot, b: &mut Bot) -> Result<()> {
         })
         .await?;
     b.trade_request(TradeRequest::Accept { from })?;
+    let mut versions = Vec::new();
     for bot in [&mut *a, &mut *b] {
         let version = bot
             .wait_until("the trade to open", |view| {
@@ -31,8 +32,12 @@ pub async fn open(a: &mut Bot, b: &mut Bot) -> Result<()> {
                 view.trading.now.as_ref().map(|t| t.version)
             })
             .await?;
-        ensure!(version == 1, "a new trade starts at version {version}");
+        versions.push(version);
     }
+    ensure!(
+        versions.first() == versions.last(),
+        "the two see the new trade at different versions: {versions:?}"
+    );
     Ok(())
 }
 

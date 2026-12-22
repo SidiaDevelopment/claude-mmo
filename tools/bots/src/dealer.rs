@@ -80,7 +80,9 @@ impl Dealer {
         }
         let state = trading.now.as_ref()?;
         // The second offer has arrived when the version has been raised twice.
-        let ready = self.offered && state.version >= 3 && !state.my_confirmed;
+        let first = trading.first_version?;
+        let offers = state.version.saturating_sub(first);
+        let ready = self.offered && offers >= 2 && !state.my_confirmed;
         if ready && self.confirmed != Some(state.version) {
             self.confirmed = Some(state.version);
             return Some(TradeRequest::Confirm {
@@ -203,20 +205,21 @@ mod tests {
                 name: "Other".into(),
             }),
         );
-        told(&mut view, updated(1, false));
+        told(&mut view, updated(41, false));
         let offer = decide(&view, 0);
         assert!(
             matches!(offer, Some(TradeRequest::SetOffer { gold: 0..=10, .. })),
             "{offer:?}"
         );
-        told(&mut view, updated(2, false));
+        told(&mut view, updated(42, false));
         assert_eq!(decide(&view, 0), None, "the other offer is missing");
-        told(&mut view, updated(3, false));
-        assert_eq!(decide(&view, 0), Some(TradeRequest::Confirm { version: 3 }));
+        told(&mut view, updated(43, false));
+        let confirm = |version| Some(TradeRequest::Confirm { version });
+        assert_eq!(decide(&view, 0), confirm(43));
         assert_eq!(decide(&view, 0), None);
         // The other one changed its mind.
-        told(&mut view, updated(4, false));
-        assert_eq!(decide(&view, 0), Some(TradeRequest::Confirm { version: 4 }));
+        told(&mut view, updated(44, false));
+        assert_eq!(decide(&view, 0), confirm(44));
         assert_eq!(decide(&view, 13), Some(TradeRequest::Cancel));
         assert_eq!(decide(&view, 1), None);
         told(
@@ -227,5 +230,23 @@ mod tests {
         );
         assert_eq!(view.trading.closed, [TradeClosed::Cancelled]);
         assert_eq!(decide(&view, 5), Some(TradeRequest::Invite { target }));
+
+        // The next trade starts above the last one and is counted afresh.
+        told(
+            &mut view,
+            GameEvent::Trade(TradeEvent::Opened {
+                with: target,
+                name: "Other".into(),
+            }),
+        );
+        told(&mut view, updated(45, false));
+        assert!(matches!(
+            decide(&view, 0),
+            Some(TradeRequest::SetOffer { .. })
+        ));
+        told(&mut view, updated(46, false));
+        assert_eq!(decide(&view, 0), None, "the other offer is missing");
+        told(&mut view, updated(47, false));
+        assert_eq!(decide(&view, 0), confirm(47));
     }
 }

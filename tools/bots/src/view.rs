@@ -92,6 +92,9 @@ pub struct Trading {
     pub partner: Option<(EntityId, String)>,
     /// The state of the open trade.
     pub now: Option<TradeView>,
+    /// The version it had when it opened. Versions go on from trade to trade;
+    /// only the difference tells how many offers there have been.
+    pub first_version: Option<u32>,
     /// How all invitations and trades ended, oldest first.
     pub closed: Vec<TradeClosed>,
     pub refused: Vec<TradeError>,
@@ -162,6 +165,7 @@ impl WorldView {
         self.trading.invitations.clear();
         self.trading.partner = None;
         self.trading.now = None;
+        self.trading.first_version = None;
     }
 
     pub fn apply_social(&mut self, event: &SocialEvent) {
@@ -201,7 +205,10 @@ impl WorldView {
                 trading.partner = Some((*with, name.clone()));
                 self.counters.trades_opened += 1;
             }
-            TradeEvent::Updated(view) => trading.now = Some(view.clone()),
+            TradeEvent::Updated(view) => {
+                trading.first_version.get_or_insert(view.version);
+                trading.now = Some(view.clone());
+            }
             TradeEvent::Closed { reason } => {
                 trading.closed.push(*reason);
                 self.counters.trades_completed += u32::from(*reason == TradeClosed::Completed);
