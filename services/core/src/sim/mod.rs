@@ -41,7 +41,7 @@ use crate::persistence::{Job, JobResult};
 use crate::store::{CharacterSave, StoreError, StoredCharacter};
 use crate::world::Release;
 use items::CharacterItems;
-use map::{Character, MapState};
+use map::{Character, MapState, Timers};
 use outbox::{Link, LinkId, LinkSender, Session};
 
 /// Requests from world, database results and the stop signal. Few, so their
@@ -177,6 +177,10 @@ pub struct Sim {
     timings: Timings,
     maps: Vec<MapState>,
     stays: HashMap<Uuid, Stay>,
+    /// Of characters that left a moment ago. An entry lives until its last
+    /// timer has run out, so there are never more than characters that left
+    /// within the longest cooldown.
+    departed: HashMap<Uuid, Timers>,
     links: HashMap<LinkId, Arc<Link>>,
     outputs: Outputs,
     last_instance: u64,
@@ -209,6 +213,7 @@ impl Sim {
             timings,
             maps,
             stays: HashMap::new(),
+            departed: HashMap::new(),
             links: HashMap::new(),
             outputs,
             last_instance: 0,
@@ -220,6 +225,11 @@ impl Sim {
     /// Characters this core is responsible for.
     pub fn character_count(&self) -> usize {
         self.stays.len()
+    }
+
+    /// Ticks since the start.
+    pub fn current_tick(&self) -> u32 {
+        self.tick
     }
 
     pub fn monster_count(&self) -> usize {
@@ -305,6 +315,8 @@ impl Sim {
         for map in &mut self.maps {
             map.tick(self.tick);
         }
+        self.departed
+            .retain(|_, timers| !timers.are_over(self.tick));
         self.close_broken_links(now);
         self.expire(now);
         self.start_due_saves(now);
@@ -477,10 +489,15 @@ impl Sim {
                         replies: Vec::new(),
                     },
                 );
-                let Phase::Waiting { character, map, .. } = taken else {
+                let Phase::Waiting {
+                    character: loaded,
+                    map,
+                    ..
+                } = taken
+                else {
                     return;
                 };
-                let entity = self.maps[map].insert_player(character);
+                let entity = self.maps[map].insert_player(loaded, self.departed.remove(&character));
                 stay.phase = Phase::Active {
                     map,
                     entity,
@@ -551,10 +568,11 @@ impl Sim {
                 (snapshot(character, stay.epoch, &self.maps[*map]), None)
             }
             Phase::Active { map, entity, .. } => {
-                let player = self.maps[*map].remove_player(*entity)?;
+                let departed = self.maps[*map].remove_player(*entity)?;
+                self.departed.insert(character, departed.timers);
                 (
-                    snapshot(&player.character, stay.epoch, &self.maps[*map]),
-                    player.session,
+                    snapshot(&departed.character, stay.epoch, &self.maps[*map]),
+                    departed.session,
                 )
             }
             Phase::Loading { .. } | Phase::Leaving(_) => return None,
@@ -583,9 +601,11 @@ impl Sim {
             }
             Phase::Waiting { .. } => {}
             Phase::Active { map, entity, .. } => {
-                let player = self.maps[map].remove_player(entity);
-                if let Some(session) = player.and_then(|p| p.session) {
-                    session.send_dropped(character, reason);
+                if let Some(departed) = self.maps[map].remove_player(entity) {
+                    self.departed.insert(character, departed.timers);
+                    if let Some(session) = departed.session {
+                        session.send_dropped(character, reason);
+                    }
                 }
             }
             Phase::Leaving(leaving) => {

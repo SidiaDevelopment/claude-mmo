@@ -509,3 +509,41 @@ async fn every_item_request_is_answered_exactly_once(pool: PgPool) {
     assert_eq!(item_rows(&pool, a).await[&item].1, Place::Bag(slot));
     assert_audit_clean(&pool).await;
 }
+
+/// Leaves and enters as fast as the real core allows, with the steps world
+/// does, using the whole movement bank each time.
+#[sqlx::test(migrations = "../../migrations")]
+async fn rapid_reentry_is_not_faster_than_walking(pool: PgPool) {
+    let core = TestCore::start(&pool, timings()).await;
+    let mut gateway = core.gateway().await;
+    let a = new_character(&pool, "Alice", (-30.0, 0.0)).await;
+    core.admit(a, 1).await.unwrap();
+    gateway.attach(a, 1, "s1").await;
+    let start = gateway.entered("s1").await.position;
+    let before = core.stats(false).await.ticks;
+    let (mut epoch, mut position, cycles) = (1, start, 20);
+    for _ in 0..cycles {
+        let session = format!("s{epoch}");
+        let steps: Vec<MoveInput> = (1..=8).map(|seq| input(seq, [1.0, 0.0])).collect();
+        for part in steps.chunks(4) {
+            gateway.send_move(a, &session, part.to_vec()).await;
+        }
+        gateway.ack(&session, 8).await;
+        gateway.detach(a, &session).await;
+        core.evict(a).await.unwrap();
+        epoch = next_epoch(&pool, a).await;
+        core.admit(a, epoch).await.unwrap();
+        gateway.attach(a, epoch, &format!("s{epoch}")).await;
+        position = gateway.entered(&format!("s{epoch}")).await.position;
+    }
+    let ticks = core.stats(false).await.ticks - before;
+    let (travelled, allowed) = (position.x - start.x, (ticks + 8) as f32 * 6.0 * 0.05);
+    println!(
+        "{travelled:.1} m in {ticks} ticks ({:.1} per cycle), allowed {allowed:.1}",
+        ticks as f32 / cycles as f32
+    );
+    assert!(
+        travelled <= allowed + 0.01,
+        "{travelled} m in {ticks} ticks, allowed {allowed}"
+    );
+}

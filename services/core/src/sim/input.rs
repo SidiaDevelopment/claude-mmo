@@ -46,6 +46,16 @@ impl InputQueue {
         self.last_seq.wrapping_add(1)
     }
 
+    /// For a new session of a character that had this queue `ticks` ago:
+    /// numbers start again, the bank is what it would be if the character had
+    /// stayed. Otherwise leaving and entering again would refill it.
+    pub fn resume(&self, ticks: u32) -> Self {
+        Self {
+            budget: self.budget.saturating_add(ticks).min(MAX_BURST),
+            ..Self::default()
+        }
+    }
+
     /// Forgets inputs that were received but not applied yet.
     pub fn clear_pending(&mut self) {
         self.pending.clear();
@@ -141,6 +151,19 @@ mod tests {
         assert_eq!(q.last_seq(), 20);
         q.push(&[input(21), input(22)]);
         assert_eq!(tick(&mut q), [21]);
+    }
+
+    #[test]
+    fn a_resumed_queue_has_the_bank_of_one_that_waited() {
+        let mut q = InputQueue::default();
+        q.push(&(1..=8).map(input).collect::<Vec<_>>());
+        assert_eq!(tick(&mut q).len(), 8);
+        for (waited, expected) in [(0, 1), (3, 4), (7, 8), (1000, 8), (u32::MAX, 8)] {
+            let mut resumed = q.resume(waited);
+            assert_eq!(resumed.next_seq(), 1);
+            resumed.push(&(1..=8).map(input).collect::<Vec<_>>());
+            assert_eq!(tick(&mut resumed).len(), expected, "after {waited} ticks");
+        }
     }
 
     proptest! {

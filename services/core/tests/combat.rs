@@ -6,12 +6,14 @@ mod common;
 use common::harness::*;
 use common::{data_dir, input, Event};
 use core_service::persistence::Job;
+use core_service::sim::Control;
 use gamedata::GameData;
 use protocol::{
-    ActionError, ActionKind, EntityId, EntityKind, GameEvent, GameRequest, ItemError, ItemRequest,
-    ServerMsg, Vec3,
+    ActionError, ActionKind, EnteredWorld, EntityId, EntityKind, GameEvent, GameRequest, ItemError,
+    ItemRequest, ServerMsg, Vec3,
 };
 use rules::Place;
+use tokio::sync::oneshot;
 use uuid::Uuid;
 
 const DUMMY: Vec3 = Vec3::new(-60.0, 0.0, -60.0);
@@ -891,4 +893,178 @@ fn equipping_changes_stats_and_what_others_see() {
     assert!(events.iter().any(
         |e| matches!(e, Event::Message(_, ServerMsg::Game(GameEvent::Stats(s))) if s.attack == 5)
     ));
+}
+
+impl Arena {
+    /// Leaves the world and enters again as fast as the core allows.
+    fn reenter(&mut self, character: Uuid, session: &str, epoch: i64) -> EnteredWorld {
+        self.h.detach(session, character);
+        self.h.run_jobs();
+        self.h.events(1);
+        self.h.join(1, session, character, epoch);
+        entered(&self.h.events(1), session)
+    }
+}
+
+#[test]
+fn reentering_shortens_neither_cooldown_nor_swing_timer() {
+    let mut a = Arena::with(tough);
+    let c = a.enter("a", near(DUMMY, 2.0), 100);
+    // Somebody else keeps the monster in the fight.
+    let friend = a.enter("b", near(DUMMY, -2.0), 100);
+    let start = a.run(1);
+    let dummy = monster(&start, "a");
+    a.attack(friend, "b", dummy);
+    a.attack(c, "a", dummy);
+    a.skill(c, "a", SKILL, dummy);
+    let me = entered(&start, "a").you;
+    assert_eq!(attacks(&a.run(1), "a", me).len(), 2, "one skill, one swing");
+
+    let (mut swings, mut skills) = (Vec::new(), Vec::new());
+    let mut me = me;
+    for tick in 1..=125 {
+        // Again and again, and once with a longer break.
+        if tick % 5 == 0 {
+            if tick == 50 {
+                a.h.detach("a", c);
+                a.run(4);
+            }
+            me = a.reenter(c, "a", i64::from(tick)).you;
+        }
+        let events = a.run(1);
+        let hits = game_events(&events, "a");
+        for event in &hits {
+            match event {
+                GameEvent::Attack {
+                    attacker, skill, ..
+                } if *attacker == me => {
+                    if skill.is_some() {
+                        skills.push(a.h.sim.current_tick())
+                    } else {
+                        swings.push(a.h.sim.current_tick())
+                    }
+                }
+                _ => {}
+            }
+        }
+        a.attack(c, "a", dummy);
+        a.skill(c, "a", SKILL, dummy);
+    }
+    // The first swing and skill were in tick 2 (handled after tick 1).
+    assert!(
+        swings[0] >= 26 && swings.windows(2).all(|w| w[1] - w[0] >= 24),
+        "{swings:?}"
+    );
+    assert!(swings.len() >= 4, "it does go on: {swings:?}");
+    assert!(skills.len() == 1 && skills[0] >= 121, "{skills:?}");
+}
+
+#[test]
+fn reentering_does_not_bring_regeneration_forward() {
+    let mut a = Arena::with(tough);
+    let c = a.enter("a", near(DUMMY, 2.0), 90);
+    let dummy = monster(&a.run(1), "a");
+    a.skill(c, "a", SKILL, dummy);
+    a.run(1);
+    let me = a.reenter(c, "a", 2).you;
+    let health =
+        |e: &GameEvent| matches!(e, GameEvent::Health { id, .. } if *id == me).then_some(());
+    assert_eq!(
+        a.until("a", 200, health).0,
+        159,
+        "8 seconds after the hit, as without leaving"
+    );
+}
+
+#[test]
+fn reentering_does_not_refill_the_movement_bank() {
+    let mut a = Arena::new();
+    let c = a.enter("a", Vec3::new(-20.0, 0.0, 0.0), 100);
+    let start = a.h.sim.current_tick();
+    let mut position = Vec3::new(-20.0, 0.0, 0.0);
+    for epoch in 2..42 {
+        let burst: Vec<_> = (1..=8).map(|seq| input(seq, [1.0, 0.0])).collect();
+        for part in burst.chunks(4) {
+            a.h.send_inputs(c, "a", part.to_vec());
+        }
+        a.run(1);
+        position = a.reenter(c, "a", epoch).position;
+    }
+    let ticks = a.h.sim.current_tick() - start;
+    let allowed = (ticks + 8) as f32 * 6.0 * 0.05;
+    let travelled = position.x + 20.0;
+    assert!(
+        travelled <= allowed + 0.01,
+        "{travelled} m in {ticks} ticks, allowed {allowed}"
+    );
+    assert!(
+        travelled > allowed * 0.9,
+        "and it is not slowed down: {travelled} of {allowed}"
+    );
+}
+
+/// Disconnecting in the very tick of a hit, while an older save is still on
+/// its way, saves the health after the hit; death included.
+#[test]
+fn leaving_does_not_undo_damage_death_or_movement() {
+    let mut a = Arena::new();
+    let c = a.enter("a", near(OGRE, 5.0), 100);
+    let start = a.run(1);
+    let (me, ogre) = (entered(&start, "a").you, monster(&start, "a"));
+    let mut epoch = 1;
+    let (mut me, mut hits) = (me, 0);
+    let mut seq = 0;
+    for _ in 0..400 {
+        // Keep an outdated save under way at all times.
+        let stale: Vec<Job> = std::iter::from_fn(|| a.h.jobs.try_recv().ok()).collect();
+        seq += 1;
+        a.h.send_inputs(c, "a", vec![input(seq, [0.1, 0.0])]);
+        a.h.tick();
+        let events = a.h.events(1);
+        let hit = game_events(&events, "a").into_iter().find_map(|e| match e {
+            GameEvent::Attack {
+                target, target_hp, ..
+            } if target == me => Some(target_hp),
+            _ => None,
+        });
+        let at = updates(&events, "a").last().unwrap().ack.unwrap().position;
+        let Some(hp) = hit else {
+            for job in stale {
+                let result = a.h.db.execute(job);
+                a.h.sim.handle_control(Control::Job(result), a.h.now);
+            }
+            continue;
+        };
+        hits += 1;
+        a.h.detach("a", c);
+        // World waits for this answer before it lets the character in again.
+        let (reply, mut evicted) = oneshot::channel();
+        a.h.sim.handle_control(
+            Control::Evict {
+                character: c,
+                reply,
+            },
+            a.h.now,
+        );
+        assert!(evicted.try_recv().is_err(), "not before the state is saved");
+        for job in stale {
+            let result = a.h.db.execute(job);
+            a.h.sim.handle_control(Control::Job(result), a.h.now);
+        }
+        a.h.run_jobs();
+        assert_eq!(evicted.try_recv(), Ok(true));
+        epoch += 1;
+        a.h.join(1, "a", c, epoch);
+        let again = entered(&a.h.events(1), "a");
+        assert_eq!(
+            (again.stats.hp, again.dead, again.position),
+            (hp, hp == 0, at)
+        );
+        (me, seq) = (again.you, 0);
+        if hp == 0 {
+            assert_eq!(hits, 2);
+            return;
+        }
+    }
+    panic!("the ogre {ogre:?} did not kill anybody");
 }

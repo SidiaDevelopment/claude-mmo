@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use super::combat::Fighter;
 use super::grid::{Grid, GridEntry};
-use super::input::InputQueue;
+use super::input::{InputQueue, MAX_BURST};
 use super::items::CharacterItems;
 use super::loot::Drop;
 use super::monsters::{Monster, Respawn, Spawner};
@@ -44,6 +44,31 @@ pub struct Player {
     pub(super) fighter: Fighter,
     /// Entities this player has been sent a `Spawn` for; sorted.
     pub(super) view: Vec<EntityId>,
+}
+
+/// What limits how fast a character acts. Kept for a while after it has left
+/// the map, so that leaving and entering again gains nothing.
+pub struct Timers {
+    fighter: Fighter,
+    input: InputQueue,
+    left: u32,
+}
+
+impl Timers {
+    /// Whether entering with these is no different from entering without.
+    pub fn are_over(&self, tick: u32) -> bool {
+        tick >= self
+            .fighter
+            .settled_at()
+            .max(self.left.saturating_add(MAX_BURST))
+    }
+}
+
+/// A character taken off the map.
+pub struct Departed {
+    pub character: Character,
+    pub session: Option<Session>,
+    pub timers: Timers,
 }
 
 impl Player {
@@ -193,29 +218,42 @@ impl MapState {
     }
 
     /// Puts a character on the map. Others see it from the next tick on.
-    pub fn insert_player(&mut self, character: Character) -> EntityId {
+    /// `timers` are those of its last stay, if that was recent.
+    pub fn insert_player(&mut self, character: Character, timers: Option<Timers>) -> EntityId {
         let id = self.new_entity_id();
         self.show(id, character.position, character.yaw, true);
+        let (fighter, input) = match timers.filter(|t| !t.are_over(self.tick)) {
+            Some(t) => (t.fighter, t.input.resume(self.tick.saturating_sub(t.left))),
+            None => (Fighter::new(self.tick), InputQueue::default()),
+        };
         self.players.insert(
             id,
             Player {
                 character,
                 session: None,
-                input: InputQueue::default(),
-                fighter: Fighter::new(self.tick),
+                input,
+                fighter,
                 view: Vec::new(),
             },
         );
         id
     }
 
-    pub fn remove_player(&mut self, id: EntityId) -> Option<Player> {
+    pub fn remove_player(&mut self, id: EntityId) -> Option<Departed> {
         let mut player = self.players.remove(&id)?;
         self.grid.remove(id, player.character.position);
         for drop in player.character.items.abandon() {
             self.free_drop(drop);
         }
-        Some(player)
+        Some(Departed {
+            character: player.character,
+            session: player.session,
+            timers: Timers {
+                fighter: player.fighter,
+                input: player.input,
+                left: self.tick,
+            },
+        })
     }
 
     /// Binds a session to a player and tells the client where it is. The

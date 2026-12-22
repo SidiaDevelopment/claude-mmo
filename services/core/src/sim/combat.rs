@@ -13,7 +13,8 @@ use super::monsters::State;
 const OUT_OF_COMBAT_TICKS: u32 = 8 * protocol::TICK_HZ;
 const REGENERATION_TICKS: u32 = 5 * protocol::TICK_HZ;
 
-/// The combat state of a player. Not saved: it starts afresh on entering.
+/// The combat state of a player. Not saved to the database, but it outlives
+/// a short absence (see [`super::map::Timers`]).
 pub(super) struct Fighter {
     pub target: Option<EntityId>,
     /// Survives stopping and changing targets, so neither speeds up attacks.
@@ -31,6 +32,15 @@ impl Fighter {
             ready: HashMap::new(),
             next_regeneration: tick + REGENERATION_TICKS,
         }
+    }
+
+    /// The tick from which on this is no different from a new one.
+    pub fn settled_at(&self) -> u32 {
+        let ready = self.ready.values().copied();
+        ready
+            .chain([self.next_attack, self.next_regeneration])
+            .max()
+            .unwrap_or(0)
     }
 }
 
