@@ -31,6 +31,10 @@ pub struct Cloudscape {
     pub base: f32,
     /// Where the highest ones end; most stay lower.
     pub top: f32,
+    /// How large everything about them is; 1: masses of one to three kilometres, in
+    /// groups with blue between them. Smaller ones also throw smaller shadows. Goes
+    /// well with other heights: at 0.5 a `top` that is lower.
+    pub scale: f32,
     /// How thick the fog in them is: 1 is a normal cloud, 0.3 a thin veil.
     pub density: f32,
     /// How fast they change their shape while they move; 0: not at all.
@@ -49,10 +53,11 @@ impl Default for Cloudscape {
         Self {
             quality: CloudQuality::Medium,
             base: 900.0,
-            top: 2600.0,
+            top: 3000.0,
+            scale: 1.0,
             density: 1.0,
             evolution: 1.0,
-            shadows: 0.75,
+            shadows: 0.95,
             velocity: None,
         }
     }

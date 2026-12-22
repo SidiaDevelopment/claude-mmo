@@ -613,6 +613,7 @@ fn draw_pipeline(
                 include_str!("sky.wgsl"),
                 include_str!("sky_night.wgsl"),
                 include_str!("sky_draw.wgsl"),
+                include_str!("cloud_sharp.wgsl"),
                 include_str!("sky_volume.wgsl")
             )
             .into(),

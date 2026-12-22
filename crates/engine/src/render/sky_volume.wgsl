@@ -1,28 +1,8 @@
-// The sky with clouds that have a thickness. After `sky_draw.wgsl`.
+// The sky with clouds that have a thickness. After `sky_draw.wgsl` and
+// `cloud_sharp.wgsl`.
 
 // Light of the clouds, and how much of the sky is seen through them.
 @group(1) @binding(0) var cloud_picture: texture_2d<f32>;
-
-// A smooth curve through the pixels of a smaller picture, from four reads.
-fn cloud_picture_at(uv: vec2<f32>) -> vec4<f32> {
-    let size = vec2<f32>(textureDimensions(cloud_picture));
-    let at = uv * size - 0.5;
-    let base = floor(at);
-    let f = at - base;
-    let g = 1.0 - f;
-    let w0 = g * g * g / 6.0;
-    let w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0;
-    let w3 = f * f * f / 6.0;
-    let w2 = 1.0 - w0 - w1 - w3;
-    let low = w0 + w1;
-    let high = w2 + w3;
-    let a = (base - 0.5 + w1 / low) / size;
-    let b = (base + 1.5 + w3 / high) / size;
-    return (textureSampleLevel(cloud_picture, sky_sampler, a, 0.0) * low.x
-        + textureSampleLevel(cloud_picture, sky_sampler, vec2<f32>(b.x, a.y), 0.0) * high.x) * low.y
-        + (textureSampleLevel(cloud_picture, sky_sampler, vec2<f32>(a.x, b.y), 0.0) * low.x
-        + textureSampleLevel(cloud_picture, sky_sampler, b, 0.0) * high.x) * high.y;
-}
 
 struct VolumeOutput {
     @builtin(position) clip_position: vec4<f32>,
@@ -45,7 +25,7 @@ fn fs_volume(in: VolumeOutput) -> @location(0) vec4<f32> {
     let above = smoothstep(-0.004, 0.004, direction.y);
     let sun = sun_at(direction, above);
     let pixel = max(length(dpdx(direction)), length(dpdy(direction)));
-    let clouds = cloud_picture_at(in.uv);
+    let clouds = sharp_read(cloud_picture, sky_sampler, in.uv);
     var color = haze_color(direction);
     if any(sky.to_moon.xyz != vec3<f32>(0.0)) {
         color = with_night(color, direction, pixel, above, 1.0 - clouds.a);

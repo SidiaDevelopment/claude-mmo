@@ -102,6 +102,6 @@ fn fs_shape(in: SliceOutput) -> @location(0) vec4<f32> {
 @fragment
 fn fs_detail(in: SliceOutput) -> @location(0) vec4<f32> {
     let at = vec3<f32>(in.clip_position.xy, f32(in.slice) + 0.5) / SIDE;
-    let all = lumps(at, 3, 100) * 0.55 + lumps(at, 6, 200) * 0.3 + lumps(at, 12, 300) * 0.15;
+    let all = lumps(at, 4, 100) * 0.55 + lumps(at, 8, 200) * 0.3 + lumps(at, 16, 300) * 0.15;
     return vec4<f32>(saturate(stretch(all, 0.25, 0.74, 0.0, 1.0)), 0.0, 0.0, 1.0);
 }
