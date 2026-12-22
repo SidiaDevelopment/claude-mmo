@@ -48,10 +48,10 @@ pub(super) struct Machine {
 }
 
 impl Machine {
-    pub fn new() -> Self {
+    pub fn starting_at(version: u32) -> Self {
         Self {
             status: TradeStatus::Open,
-            version: 1,
+            version,
             confirmed: [false; 2],
         }
     }
@@ -113,10 +113,7 @@ mod tests {
 
     #[test]
     fn a_version_is_never_used_again() {
-        let mut machine = Machine {
-            version: u32::MAX,
-            ..Machine::new()
-        };
+        let mut machine = Machine::starting_at(u32::MAX);
         machine.confirm(Side::A, u32::MAX).unwrap();
         let before = machine.clone();
         assert_eq!(machine.change_offer(), Err(TradeError::TooManyChanges));

@@ -92,8 +92,15 @@ impl Default for Trade {
 impl Trade {
     /// Two empty, unconfirmed offers at version 1.
     pub fn new() -> Self {
+        Self::starting_at(1)
+    }
+
+    /// Two empty, unconfirmed offers at this version. Whoever holds several
+    /// trades one after the other starts each above the versions of all
+    /// earlier ones; then a late confirmation of an earlier trade is stale.
+    pub fn starting_at(version: u32) -> Self {
         Self {
-            machine: Machine::new(),
+            machine: Machine::starting_at(version),
             offers: [Offer::default(), Offer::default()],
         }
     }

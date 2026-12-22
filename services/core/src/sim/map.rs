@@ -28,7 +28,7 @@ use super::outbox::Session;
 use super::path::PathFinder;
 use super::progress::{Earned, Kill};
 use super::timers::{Arrival, Timers};
-use super::trade::Deal;
+use super::trade::{Deal, OfferVersions};
 use super::view::{Broadcast, SETTLE_TICKS};
 use crate::social::Parties;
 
@@ -165,6 +165,7 @@ pub struct MapState {
     pub(super) fixtures: HashMap<EntityId, Fixture>,
     pub(super) deals: HashMap<u64, Deal>,
     pub(super) last_deal: u64,
+    pub(super) versions: OfferVersions,
     pub(super) spawners: Vec<Spawner>,
     pub(super) respawns: Vec<Respawn>,
     pub(super) paths: PathFinder,
@@ -181,7 +182,11 @@ pub struct MapState {
 
 impl MapState {
     /// Fails if the map has no room for a player or for one of its monsters.
-    pub fn new(def: MapDef, data: Arc<GameData>) -> anyhow::Result<Self> {
+    pub(super) fn new(
+        def: MapDef,
+        data: Arc<GameData>,
+        versions: OfferVersions,
+    ) -> anyhow::Result<Self> {
         let collision = CollisionWorld::new(&def);
         let spawn = Vec3::new(def.spawn[0], GROUND_Y, def.spawn[1]);
         if collision
@@ -204,6 +209,7 @@ impl MapState {
             fixtures: HashMap::new(),
             deals: HashMap::new(),
             last_deal: 0,
+            versions,
             spawners,
             respawns: Vec::new(),
             paths: PathFinder::default(),

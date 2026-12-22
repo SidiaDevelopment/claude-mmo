@@ -39,6 +39,8 @@ struct Bot {
     portals: Vec<Vec3>,
     invited_by: Option<EntityId>,
     trade: Option<u32>,
+    /// Whether something is offered in the open trade.
+    offers: bool,
 }
 
 #[derive(Debug, Default)]
@@ -72,6 +74,7 @@ impl Bot {
             portals: Vec::new(),
             invited_by: None,
             trade: None,
+            offers: false,
         }
     }
 
@@ -107,7 +110,10 @@ impl Bot {
                 GameEvent::ShopResult { result: Ok(()), .. } => seen.shopped += 1,
                 GameEvent::Trade(event) => match event {
                     TradeEvent::Invited { from, .. } => self.invited_by = Some(from),
-                    TradeEvent::Updated(view) => self.trade = Some(view.version),
+                    TradeEvent::Updated(view) => {
+                        self.trade = Some(view.version);
+                        self.offers = [&view.mine, &view.theirs].iter().any(|o| o.gold > 0);
+                    }
                     TradeEvent::Closed { reason } => {
                         (self.trade, self.invited_by) = (None, None);
                         seen.trades += u64::from(reason == TradeClosed::Completed);
@@ -196,10 +202,12 @@ impl Bot {
                     GameRequest::Trade(TradeRequest::Invite { target: *target })
                 }
             },
-            8 if self.trade == Some(1) => GameRequest::Trade(TradeRequest::SetOffer {
-                items: item.into_iter().collect(),
-                gold: 1,
-            }),
+            8 if self.trade.is_some() && !self.offers => {
+                GameRequest::Trade(TradeRequest::SetOffer {
+                    items: item.into_iter().collect(),
+                    gold: 1,
+                })
+            }
             10 => match self.trade {
                 Some(version) => GameRequest::Trade(TradeRequest::Confirm { version }),
                 None => return,

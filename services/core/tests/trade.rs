@@ -158,11 +158,13 @@ fn a_trade_from_the_invitation_to_the_end() {
     };
     assert_eq!(mine[0], opened(p.b.id, "Bob"));
     assert_eq!(theirs[0], opened(p.a.id, "Alice"));
+    let mut start = 0;
     for events in [&mine, &theirs] {
         let TradeEvent::Updated(view) = &events[1] else {
             panic!("{events:?}")
         };
-        assert!(view.version == 1 && !view.my_confirmed && !view.their_confirmed);
+        start = view.version;
+        assert!(!view.my_confirmed && !view.their_confirmed);
         assert!(view.mine.items.is_empty() && view.theirs.items.is_empty());
     }
 
@@ -172,7 +174,7 @@ fn a_trade_from_the_invitation_to_the_end() {
     };
     assert_eq!(
         (mine.mine.clone(), mine.version),
-        (theirs.theirs.clone(), 2)
+        (theirs.theirs.clone(), start + 1)
     );
     assert_eq!((mine.mine.gold, mine.mine.items[0].quantity), (30, 10));
 
@@ -527,9 +529,13 @@ fn a_full_bag_ends_the_trade_without_changes() {
 #[test]
 fn an_empty_trade_completes() {
     let mut p = Pair::new();
-    p.open();
-    p.view(p.a, TradeRequest::Confirm { version: 1 });
-    let events = p.both(p.b, TradeRequest::Confirm { version: 1 });
+    assert!(p.s.trade(p.a, INVITE(p.b.id)).is_empty());
+    let opened = p.s.trade(p.b, ACCEPT(p.a.id));
+    let TradeEvent::Updated(TradeView { version, .. }) = opened[1] else {
+        panic!("{opened:?}")
+    };
+    p.view(p.a, TradeRequest::Confirm { version });
+    let events = p.both(p.b, TradeRequest::Confirm { version });
     for events in events {
         assert_eq!(events.last(), Some(&closed(TradeClosed::Completed)));
     }
@@ -638,4 +644,83 @@ fn requests_for_a_trade_are_bounded() {
     p.s.h.run_jobs();
     let events: Vec<Event> = p.s.h.events(1);
     assert_eq!(trades(&game_events(&events, "b")).len(), 8);
+}
+
+/// The partner cancels while requests of the victim wait behind an item
+/// operation, and opens another trade in which the numbers would fit.
+#[test]
+fn queued_requests_do_not_reach_a_later_trade() {
+    let mut p = Pair::new();
+    p.open();
+    let version = p.view(p.a, offer(&[p.potions], 0)).version;
+    let op = ItemRequest::Equip { item: p.sword };
+    p.s.request(p.b, GameRequest::Item { req: 9, op });
+    let pending = p.s.h.jobs.try_recv().unwrap();
+    let confirm = |version| GameRequest::Trade(TradeRequest::Confirm { version });
+    p.s.request(p.b, GameRequest::Trade(offer(&[], 50)));
+    // Right for this trade, and for one that starts at version 1.
+    p.s.request(p.b, confirm(version + 1));
+
+    let ended = p.s.trade(p.a, TradeRequest::Cancel);
+    assert_eq!(ended, [closed(TradeClosed::Cancelled)]);
+    p.open();
+    let shown = p.view(p.a, offer(&[], 0));
+    p.s.h.events(1);
+    let result = p.s.h.db.execute(pending);
+    p.s.h.sim.handle_control(Control::Job(result), p.s.h.now);
+    let [partner, victim] = p.events();
+    assert!(partner.is_empty(), "{partner:?}");
+    let refused = rejected(TradeError::WrongState)[0].clone();
+    assert_eq!(victim, [refused.clone(), refused]);
+
+    // The later trade is as it was, and works.
+    let version = shown.version;
+    let view = p.view(p.a, TradeRequest::Confirm { version });
+    assert!(view.my_confirmed && !view.their_confirmed);
+    assert_eq!((view.version, view.theirs.gold), (version, 0));
+    assert!(p.s.h.jobs.is_empty());
+    p.assert_untouched();
+    assert!(p.view(p.b, offer(&[], 1)).version > version);
+}
+
+/// The victim's confirmation is still on its way when the next trade opens.
+#[test]
+fn a_late_confirmation_does_not_fit_a_later_trade() {
+    let mut p = Pair::new();
+    let mut last = 0;
+    for changes in [3, 1, 2] {
+        p.open();
+        let mut seen = Vec::new();
+        for gold in 0..changes {
+            let version = p.view(p.a, offer(&[], gold)).version;
+            assert!(version > last + 1, "{version} may have been in use");
+            for late in 0..=last {
+                let late = TradeRequest::Confirm { version: late };
+                assert_eq!(p.s.trade(p.b, late), rejected(TradeError::StaleVersion));
+            }
+            seen.push(version);
+        }
+        assert!(seen.is_sorted_by(|a, b| a < b), "{seen:?}");
+        last = seen[seen.len() - 1];
+        p.s.trade(p.a, TradeRequest::Cancel);
+    }
+    p.assert_untouched();
+}
+
+/// Players take a portal and trade there: all maps of a core count together.
+#[test]
+fn versions_do_not_repeat_on_another_map() {
+    let mut p = Pair::new();
+    p.open();
+    let last = p.view(p.a, offer(&[], 1)).version;
+    let c =
+        p.s.enter_as("c", "haven", near(Vec3::default(), 1.0), |_| {});
+    let d =
+        p.s.enter_as("d", "haven", near(Vec3::default(), 2.0), |_| {});
+    p.s.run(1);
+    assert!(p.s.trade(c, INVITE(d.id)).is_empty());
+    match &p.s.trade(d, ACCEPT(c.id))[..] {
+        [TradeEvent::Opened { .. }, TradeEvent::Updated(view)] => assert!(view.version > last),
+        other => panic!("{other:?}"),
+    }
 }

@@ -158,10 +158,19 @@ Where these differ from the sections above, these apply.
   already invited or trading). Success sends nothing to the inviter; the other gets
   `Invited`.
 - `Accept` needs 5 m again; `OutOfRange` leaves the invitation open. Both get `Opened`,
-  then `Updated` with version 1.
+  then `Updated` with the first version of this trade. Versions do not start at 1: every
+  trade starts above all versions that any trade of this core process has had so far, so
+  a player never sees a version of an earlier trade again. Clients only echo the version
+  of the latest `Updated`; they must not count or assume it.
 - `SetOffer` replaces the whole offer. Every accepted `SetOffer` raises the version and
   clears both confirmations; both get `Updated`.
-- `Confirm` must carry the current version, otherwise `StaleVersion`.
+- `Confirm` must carry the current version, otherwise `StaleVersion`. That is also the
+  answer to a `Confirm` for an earlier trade that arrives when the next one is open.
+- `SetOffer` and `Confirm` wait behind pending operations and belong to the trade that
+  was open when they arrived. If that trade has ended when their turn comes, the answer
+  is `WrongState`, even if another trade is open by then. The other requests never wait.
+- A `SetOffer` names no trade. One sent for an earlier trade that arrives when the next
+  is open changes the offer there; nothing is traded before a `Confirm` of that version.
 - When both have confirmed and neither has a pending operation, the trade is stored.
   Then each gets `InventoryChanged`, `Stats`, `Closed { Completed }`. From the second
   confirmation on it cannot be cancelled.

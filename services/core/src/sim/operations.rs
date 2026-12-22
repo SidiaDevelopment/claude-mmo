@@ -118,12 +118,12 @@ impl MapState {
                 gold: i64::from(*amount),
                 gold_reason: GoldReason::Loot,
             })),
-            Kind::Offer { items, gold } => self
-                .set_offer(entity, items, *gold)
+            Kind::Offer { deal, items, gold } => self
+                .set_offer(entity, *deal, items, *gold)
                 .map(|()| None)
                 .map_err(Refusal::Trade),
-            Kind::Confirm { version } => self
-                .confirm(entity, *version)
+            Kind::Confirm { deal, version } => self
+                .confirm(entity, *deal, *version)
                 .map(|()| None)
                 .map_err(Refusal::Trade),
             Kind::Trade => Ok(None),

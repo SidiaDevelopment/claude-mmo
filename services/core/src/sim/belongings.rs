@@ -44,12 +44,16 @@ pub(super) enum Kind {
         failures: u8,
     },
     /// The next two only change the open trade. They wait in the queue so
-    /// that they see the outcome of everything requested before.
+    /// that they see the outcome of everything requested before. `deal` is
+    /// the trade that was open when the request arrived; they must not run
+    /// in a later one.
     Offer {
+        deal: u64,
         items: Vec<Uuid>,
         gold: u64,
     },
     Confirm {
+        deal: u64,
         version: u32,
     },
     /// One side of a trade that both have confirmed. Never waits.

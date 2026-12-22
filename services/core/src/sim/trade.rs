@@ -12,6 +12,9 @@
 //! cancelled: it is the running operation of both players, so nothing else
 //! can happen to their belongings until its outcome is known.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
+
 use collision::distance;
 use protocol::{
     EntityId, GameEvent, ServerMsg, TradeClosed, TradeError, TradeEvent, TradeOffer, TradeRequest,
@@ -48,6 +51,28 @@ impl Deal {
     }
 }
 
+/// The highest offer version that any trade of this core has had, shared by
+/// all its maps. Every trade starts above it. So whatever version a player
+/// has seen in an earlier trade is stale in all later ones, and a `Confirm`
+/// that was still on its way when a trade ended cannot fit the next.
+#[derive(Clone, Default)]
+pub(super) struct OfferVersions(Arc<AtomicU32>);
+
+impl OfferVersions {
+    /// The version a new trade starts at; `None` if they are used up.
+    fn start(&self) -> Option<u32> {
+        let next = |highest: u32| highest.checked_add(1);
+        let before = self
+            .0
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, next);
+        before.ok().and_then(next)
+    }
+
+    fn reached(&self, version: u32) {
+        self.0.fetch_max(version, Ordering::Relaxed);
+    }
+}
+
 fn trade_error(error: rules::TradeError) -> TradeError {
     use rules::TradeError as E;
     match error {
@@ -79,8 +104,14 @@ impl MapState {
                 self.end_deal(deal, [Some(TradeClosed::Declined); 2]);
                 Ok(())
             }
-            TradeRequest::SetOffer { items, gold } => self.wait(id, Kind::Offer { items, gold }),
-            TradeRequest::Confirm { version } => self.wait(id, Kind::Confirm { version }),
+            TradeRequest::SetOffer { items, gold } => {
+                let (deal, ..) = self.open_trade(id)?;
+                self.wait(id, Kind::Offer { deal, items, gold })
+            }
+            TradeRequest::Confirm { version } => {
+                let (deal, ..) = self.open_trade(id)?;
+                self.wait(id, Kind::Confirm { deal, version })
+            }
             TradeRequest::Cancel => {
                 let deal = self.player(id).and_then(|p| p.deal);
                 let deal = deal.ok_or(TradeError::WrongState)?;
@@ -91,7 +122,6 @@ impl MapState {
     }
 
     fn wait(&mut self, id: EntityId, kind: Kind) -> Result<(), TradeError> {
-        self.open_trade(id)?;
         if self.enqueue(id, kind) {
             Ok(())
         } else {
@@ -165,6 +195,7 @@ impl MapState {
         if distance(player.character.position, other.character.position) > range {
             return Err(TradeError::OutOfRange);
         }
+        let version = self.versions.start().ok_or(TradeError::Busy)?;
         for (one, partner, partner_id) in [(player, other, from), (other, player, id)] {
             let event = TradeEvent::Opened {
                 with: partner_id,
@@ -173,7 +204,7 @@ impl MapState {
             one.send(&ServerMsg::Game(GameEvent::Trade(event)));
         }
         if let Some(deal) = self.deals.get_mut(&number) {
-            deal.stage = Stage::Open(Trade::new());
+            deal.stage = Stage::Open(Trade::starting_at(version));
         }
         self.show_trade(number);
         Ok(())
@@ -189,6 +220,14 @@ impl MapState {
         }
     }
 
+    /// Fails if this deal is not (or no longer) the open trade of the player.
+    fn check_deal(&self, id: EntityId, deal: u64) -> Result<(), TradeError> {
+        match self.open_trade(id)? {
+            (number, ..) if number == deal => Ok(()),
+            _ => Err(TradeError::WrongState),
+        }
+    }
+
     /// The gold a player offers in an open trade.
     pub(super) fn offered_gold(&self, id: EntityId) -> u64 {
         self.open_trade(id)
@@ -198,10 +237,11 @@ impl MapState {
     pub(super) fn set_offer(
         &mut self,
         id: EntityId,
+        number: u64,
         items: &[Uuid],
         gold: u64,
     ) -> Result<(), TradeError> {
-        let (number, ..) = self.open_trade(id)?;
+        self.check_deal(id, number)?;
         let (Some(deal), Some(player)) = (self.deals.get_mut(&number), self.players.get_mut(&id))
         else {
             return Err(TradeError::WrongState);
@@ -214,14 +254,20 @@ impl MapState {
         trade
             .set_offer(side, items, gold, &assets.inventory, assets.gold)
             .map_err(trade_error)?;
+        self.versions.reached(trade.version());
         // They exist: they have just been offered.
         let _ = assets.inventory.set_locked(trade.offered_items(side));
         self.show_trade(number);
         Ok(())
     }
 
-    pub(super) fn confirm(&mut self, id: EntityId, version: u32) -> Result<(), TradeError> {
-        let (number, ..) = self.open_trade(id)?;
+    pub(super) fn confirm(
+        &mut self,
+        id: EntityId,
+        number: u64,
+        version: u32,
+    ) -> Result<(), TradeError> {
+        self.check_deal(id, number)?;
         let deal = self.deals.get_mut(&number).ok_or(TradeError::WrongState)?;
         let side = deal.side(id);
         let Stage::Open(trade) = &mut deal.stage else {

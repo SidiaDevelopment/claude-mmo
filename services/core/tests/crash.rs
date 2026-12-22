@@ -226,10 +226,13 @@ impl Market {
             gold,
         };
         self.trade(first, offer).await;
+        let offered = items.len();
         self.trade(second, TradeRequest::SetOffer { items, gold: 0 })
             .await;
         let updated = |e| match e {
-            GameEvent::Trade(TradeEvent::Updated(v)) if v.mine.gold == gold && v.version == 3 => {
+            GameEvent::Trade(TradeEvent::Updated(v))
+                if v.mine.gold == gold && v.theirs.items.len() == offered =>
+            {
                 Some(v.version)
             }
             _ => None,

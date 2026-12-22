@@ -14,6 +14,8 @@ const STEPS: usize = 8;
 
 /// What an outside observer knows about a trade.
 struct Watch {
+    /// The version the trade started at.
+    first_version: u32,
     /// How many times an offer was changed.
     offers_seen: u32,
     /// `offers_seen` when each side last confirmed.
@@ -86,12 +88,15 @@ fn any_step(machine: &mut Machine, watch: &mut Watch) {
     );
 }
 
-/// Every sequence of up to `STEPS` transitions of a new trade.
+/// Every sequence of up to `STEPS` transitions of a new trade, whatever
+/// version it starts at.
 #[kani::proof]
 #[kani::unwind(9)]
 fn any_sequence_from_a_new_trade() {
-    let mut machine = Machine::new();
+    let first_version = kani::any();
+    let mut machine = Machine::starting_at(first_version);
     let mut watch = Watch {
+        first_version,
         offers_seen: 0,
         confirmed_at: [None; 2],
         completions: 0,
@@ -109,7 +114,7 @@ fn any_sequence_from_a_new_trade() {
 }
 
 /// The link between the machine and the observer: the version counts the offer
-/// changes, a flag means a confirmation of the current offers, and "completed"
+/// changes from the first version on, a flag means a confirmation of the current offers, and "completed"
 /// means completed once, by agreement.
 fn linked(machine: &Machine, watch: &Watch) -> bool {
     let flags_are_true = Side::BOTH.iter().all(|side| {
@@ -118,7 +123,7 @@ fn linked(machine: &Machine, watch: &Watch) -> bool {
     });
     let completed = machine.status == TradeStatus::Completed;
     let from_the_past = |at: &Option<u32>| at.is_none_or(|at| at <= watch.offers_seen);
-    watch.offers_seen.checked_add(1) == Some(machine.version)
+    watch.first_version.checked_add(watch.offers_seen) == Some(machine.version)
         && watch.confirmed_at.iter().all(from_the_past)
         && flags_are_true
         && watch.completions == u32::from(completed)
@@ -131,12 +136,14 @@ fn linked(machine: &Machine, watch: &Watch) -> bool {
 #[kani::proof]
 #[kani::unwind(3)]
 fn any_step_from_any_state() {
+    let first_version = kani::any();
     let new = Watch {
+        first_version,
         offers_seen: 0,
         confirmed_at: [None; 2],
         completions: 0,
     };
-    assert!(linked(&Machine::new(), &new));
+    assert!(linked(&Machine::starting_at(first_version), &new));
 
     let status = match kani::any::<u8>() {
         0 => TradeStatus::Open,
@@ -149,6 +156,7 @@ fn any_step_from_any_state() {
         confirmed: kani::any(),
     };
     let mut watch = Watch {
+        first_version: kani::any(),
         offers_seen: kani::any(),
         confirmed_at: kani::any(),
         completions: kani::any(),

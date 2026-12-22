@@ -53,6 +53,7 @@ use belongings::Belongings;
 use map::{Character, MapState};
 use outbox::{Link, LinkId, LinkSender, Session};
 use timers::{Arrival, Timers};
+use trade::OfferVersions;
 use transfer::{Handover, Transfer};
 
 /// Requests from world, database results and the stop signal. Few, so their
@@ -235,6 +236,7 @@ impl Sim {
     ) -> anyhow::Result<Self> {
         anyhow::ensure!(!map_keys.is_empty(), "CORE_MAPS names no map");
         let data = Arc::new(data.clone());
+        let versions = OfferVersions::default();
         let maps = map_keys
             .iter()
             .map(|key| {
@@ -242,7 +244,7 @@ impl Sim {
                     .maps
                     .get(key)
                     .with_context(|| format!("CORE_MAPS: map {key:?} does not exist"))?;
-                MapState::new(def.clone(), data.clone())
+                MapState::new(def.clone(), data.clone(), versions.clone())
             })
             .collect::<anyhow::Result<_>>()?;
         Ok(Self {
