@@ -45,3 +45,41 @@ Choices that fill gaps in the brief or depart from it, with the reason.
 10. **Destroying an item is part of the MVP** (not listed in the brief).
     Reason: without stacking, a 30-slot bag fills up during play and there
     would be no way to make room.
+
+## Phase 2
+
+11. **Chat and social reach the client over a second QUIC stream through the
+    gateway**, and the gateway talks to both over one generic gRPC link.
+    Reason: when chat or social is down the game stream is untouched, so
+    combat continues.
+
+12. **The world service performs a map change in one database statement**
+    (owner, map, position, version + 1), after the old core has saved and
+    frozen the character and before the new core admits it. Reason: at every
+    instant exactly one core owns the character; any failure leaves it on the
+    old map or on the new one, never both or neither.
+
+13. **Gold offered in a trade is reserved.** While it is offered it cannot be
+    spent in the shop. Reason: the trade can then never fail for lack of gold
+    after both confirmed.
+
+14. **After a map change, cooldowns are counted from the last save**, which
+    can make a skill available slightly later than it should be, never
+    earlier. Reason: a portal must not be a way to reset cooldowns.
+
+15. **Potions stack; other items do not.** A stack is one item row with a
+    quantity, and the audit records quantity changes.
+
+16. **An invitation to someone who ignores you is dropped silently.** Reason:
+    the sender must not learn who ignores them.
+
+17. **Chat keeps working when social is down**, with the last parties,
+    guilds and ignore lists it knew, and refreshes them when social returns.
+    Reason: one failing service should take as little with it as possible.
+
+18. **The Kani proof covers the trade state machine in `crates/rules`**, not
+    the database code around it. The database side is covered by the checks
+    that break trades off at every stage and compare totals with the audit.
+
+19. **Long checks run once, at the end of a phase**, on the user's
+    instruction during phase 2, instead of after every change.
