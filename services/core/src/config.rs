@@ -1,0 +1,94 @@
+//! Configuration of a core (docs/architecture.md, section 10).
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use anyhow::Context;
+use gamedata::GameData;
+
+pub struct Config {
+    pub core_id: String,
+    /// Keys of the maps this core hosts.
+    pub maps: Vec<String>,
+    /// How world and the gateways reach this core.
+    pub advertise_url: String,
+    pub world_url: String,
+    pub database_url: String,
+    pub secret: String,
+    pub data_dir: PathBuf,
+}
+
+impl Config {
+    pub fn from_env() -> anyhow::Result<Self> {
+        Ok(Self {
+            core_id: svc_common::env_or("CORE_ID", "core-1"),
+            maps: parse_maps(&svc_common::env_or("CORE_MAPS", "meadow")),
+            advertise_url: svc_common::env_or("CORE_ADVERTISE_URL", "http://127.0.0.1:50053"),
+            world_url: svc_common::env_or("WORLD_GRPC_URL", "http://127.0.0.1:50052"),
+            database_url: svc_common::env_required("DATABASE_URL")?,
+            secret: svc_common::internal_secret()?,
+            data_dir: GameData::locate_dir()
+                .context("the data directory was not found; set MMO_DATA_DIR")?,
+        })
+    }
+}
+
+/// Address the gRPC server listens on. Separate from [`Config`] because the
+/// `healthcheck` and `stats` commands need nothing else.
+pub fn grpc_addr() -> anyhow::Result<SocketAddr> {
+    svc_common::env_parse("CORE_GRPC_ADDR", SocketAddr::from(([0, 0, 0, 0], 50053)))
+}
+
+fn parse_maps(list: &str) -> Vec<String> {
+    let mut maps: Vec<String> = Vec::new();
+    for key in list.split(',').map(str::trim).filter(|k| !k.is_empty()) {
+        if !maps.iter().any(|m| m == key) {
+            maps.push(key.to_owned());
+        }
+    }
+    maps
+}
+
+/// Durations that the contracts fix. Tests shorten them.
+#[derive(Debug, Clone)]
+pub struct Timings {
+    /// An admitted character no gateway attached to is unloaded after this.
+    pub attach_timeout: Duration,
+    /// Characters attached through a broken link are unloaded after this.
+    pub link_grace: Duration,
+    /// Time between two periodic saves of one character.
+    pub save_interval: Duration,
+    /// Longest wait for a character to be saved before an eviction is
+    /// answered with an error (the save itself keeps being retried).
+    pub evict_timeout: Duration,
+    /// Longest time spent saving characters after a stop signal. Together
+    /// with the rest of the shutdown it must stay below the 60 seconds
+    /// Compose allows.
+    pub shutdown_save_limit: Duration,
+    pub heartbeat_interval: Duration,
+}
+
+impl Default for Timings {
+    fn default() -> Self {
+        Self {
+            attach_timeout: Duration::from_secs(15),
+            link_grace: Duration::from_secs(5),
+            save_interval: Duration::from_secs(15),
+            evict_timeout: Duration::from_secs(10),
+            shutdown_save_limit: Duration::from_secs(40),
+            heartbeat_interval: Duration::from_secs(2),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn map_list_is_trimmed_and_deduplicated() {
+        assert_eq!(parse_maps(" meadow, forest ,,meadow"), ["meadow", "forest"]);
+        assert!(parse_maps(" , ").is_empty());
+    }
+}

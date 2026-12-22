@@ -8,3 +8,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+gamedata.workspace = true
+protocol.workspace = true
+parry2d = "0.31.1"
+
+[dev-dependencies]
+proptest.workspace = true
