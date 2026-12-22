@@ -2,14 +2,15 @@
 
 A sky with a sun, haze and clouds for any height of the sun, and the ambient
 light, the reflections and the fog that belong to it. Code: `src/sky.rs`,
-`src/scattering.rs`, `src/render/sky.rs`, `src/render/sky*.wgsl`. To see it:
+`src/night.rs`, `src/scattering.rs`, `src/render/sky.rs`, `src/render/sky*.wgsl`. To see it:
 
 ```
 MMO_SILENT=1 cargo run -p engine --example demo -- --outdoors \
     --clouds 0.4,100 --sun 5,200 --screenshot sky.png --frames 20
 ```
 
-`--sky`, `--clouds` and `--haze` work with every scene of the demo.
+`--sky`, `--clouds`, `--haze` and `--night <hour>,<age of the moon>` work with every
+scene of the demo.
 
 ## Use
 
@@ -93,11 +94,48 @@ The sun's disc is up to 80 times as bright as a white surface, so with
 because the sky around it is bright. Without tone mapping the sky around a low
 sun is cut off to plain yellow.
 
-## Time of day
+## Night and time of day
 
-Turn `Light::direction` and set `Light::color` in each frame. Dusk is brighter
-than in reality: the light falls by a factor of about fifteen, not a thousand,
-before `Sky::night` is all that is left. There are no stars and no moon.
+```rust
+// In every frame, or in steps.
+let night = Night {
+    brightness: 1.0,
+    ..Night::at(hour, 45.0, moon_age) // hour 0 to 24, latitude, 0.5 is a full moon
+};
+let (direction, color) = night.main_light(&sky);
+ctx.set_sky(Some(sky));
+ctx.set_night(Some(night));
+ctx.set_light(Light { direction, color, ..light });
+```
+
+- With a `Night` the sun of the sky is at `Night::sun`, not where the `Light`
+  comes from. Without one everything is as before: no stars, no moon, and
+  `Sky::night` is all that is left after sunset.
+- `Night::at`: north is -Z, east +X. The sun rises at 6 and sets at 18, always.
+  For anything else set `sun`, `moon` and `turn` (of the stars) yourself.
+- `Night::main_light` is the sun, or the moon when the sun is 0.8 degrees below
+  the horizon. Both are black at that moment, so shadows change unseen. It is
+  made from `Sky::sunlight` and `Sky::moonlight`.
+- **`brightness` is the setting for how dark the night is**: moonlight, moonlit
+  air and clouds, and the light without a moon. Stars and disc keep theirs; stars
+  have `stars`. At 1, open ground gets about a quarter of the light of noon under a
+  full moon and an eighth without one. That is far more than in reality: one can
+  walk without a lamp, but a lamp is much brighter.
+- Eyes get used to the dark inside of `Sky` (the light falls by a factor of about
+  fifteen at sunset, not a thousand), so `Atmosphere::exposure` can stay.
+- **Stars**: about 25,000 over the whole sphere, half of them only just visible, from a rule and not from a
+  catalogue, so there are no known constellations. A star is a round spot that is
+  never smaller than 0.6 pixels (sigma), with less light for each pixel where
+  pixels are large, so it does not come and go while the camera turns. They pale
+  against a bright sky (dusk, near the moon), in haze and behind clouds.
+- **Moon**: lit from where the sun is. Its phase changes the moonlight as well,
+  less than in reality. By day it is pale. It lights the clouds around it.
+- The night is in the ambient light, the reflections and the fog, through the
+  same way as the day.
+- **Baked light does not know of the night.** Light maps, ambient cubes and the
+  `GrassLight` of a sunny day stay that bright: use others, or none
+  (`Effects::baked_light`).
+- For the shadows, a moving moon is the same as a moving sun; see `SHADOWS.md`.
 
 ## Cost
 
@@ -111,3 +149,6 @@ before `Sky::night` is all that is left. There are no stars and no moon.
   again: 0.28 ms in that one frame (RTX 3090).
 - Graphics card otherwise: below 0.05 ms at 2560 x 1440 (GPU of the development computer).
   Memory: 0.5 MB, also without a sky.
+- With a `Night`: 0.05 ms more at 1280 x 720 and 0.2 ms at 2560 x 1440 if stars
+  fill the whole picture, less where something stands in front of them; without
+  stars 0.01 ms. On the main thread not measurable.

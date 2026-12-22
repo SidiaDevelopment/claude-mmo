@@ -129,10 +129,16 @@ impl App for Demo {
             if self.options.moving_sun {
                 direction = Quat::from_rotation_x(self.frames as f32 * 2e-4) * direction;
             }
+            let mut color = sky.sunlight(direction);
+            let night = self.options.night(self.frames);
+            if let Some(night) = night {
+                (direction, color) = night.main_light(&sky);
+            }
             ctx.set_sky(Some(sky));
+            ctx.set_night(night);
             ctx.set_light(Light {
                 direction,
-                color: sky.sunlight(direction),
+                color,
                 ..Light::default()
             });
         }
