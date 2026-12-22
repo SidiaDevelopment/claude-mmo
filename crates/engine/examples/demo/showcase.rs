@@ -3,12 +3,12 @@
 use std::error::Error;
 
 use engine::{
-    egui, AnimatedModel, Animator, Camera, Color, Context, KeyCode, Mat4, Mesh, MeshData,
-    MouseButton, PlayMode, Sound, Vec3,
+    egui, AmbientOcclusion, AnimatedModel, Animator, Camera, Color, Context, KeyCode, Mat4, Mesh,
+    MeshData, MouseButton, PlayMode, Sound, Vec3,
 };
 
 use crate::options::Options;
-use crate::{assets, Scene};
+use crate::Scene;
 
 const CLIPS: [&str; 4] = ["idle", "walk", "attack", "death"];
 const FADE: f32 = 0.2;
@@ -74,7 +74,7 @@ pub struct Showcase {
 
 impl Showcase {
     pub fn new(ctx: &mut Context, options: &Options) -> Result<Self, Box<dyn Error + Send + Sync>> {
-        let models = assets().join("models");
+        let models = options.assets.join("models");
         let animated = |name: &str| ctx.load_animated_model(models.join(format!("{name}.gltf")));
         let fixed = |name: &str| ctx.load_model(models.join(format!("{name}.gltf")));
         let player = animated("player")?;
@@ -183,7 +183,8 @@ impl Showcase {
             yaw: 0.0,
         };
 
-        let load = |name: &str| ctx.load_sound(assets().join("sounds").join(format!("{name}.wav")));
+        let load =
+            |name: &str| ctx.load_sound(options.assets.join("sounds").join(format!("{name}.wav")));
         let mut sounds = Vec::new();
         for name in [
             "sword_hit",
@@ -362,6 +363,18 @@ impl Showcase {
                 if ui.checkbox(&mut shadows, "Shadows").changed() {
                     ctx.set_shadows(shadows);
                 }
+                let mut effects = ctx.effects();
+                ui.checkbox(&mut effects.sky_light, "Sky light");
+                ui.checkbox(&mut effects.tone_mapping, "Tone mapping");
+                ui.checkbox(&mut effects.fog, "Fog");
+                ui.horizontal(|ui| {
+                    ui.label("Ambient occlusion:");
+                    use AmbientOcclusion::{High, Low, Off};
+                    for (quality, name) in [(Off, "Off"), (Low, "Low"), (High, "High")] {
+                        ui.selectable_value(&mut effects.ambient_occlusion, quality, name);
+                    }
+                });
+                ctx.set_effects(effects);
                 ui.separator();
                 if !ctx.audio().is_available() {
                     ui.label("No audio device");

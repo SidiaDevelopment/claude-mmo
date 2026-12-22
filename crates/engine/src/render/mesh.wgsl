@@ -4,7 +4,21 @@ struct Globals {
     // Direction the light travels in, normalised.
     light_direction: vec4<f32>,
     light_color: vec4<f32>,
-    ambient: vec4<f32>,
+    // Ambient light from above and from below.
+    sky_light: vec4<f32>,
+    ground_light: vec4<f32>,
+    sky_color: vec4<f32>,
+    fog_color: vec4<f32>,
+    camera_position: vec4<f32>,
+    // From the camera to the middle of the view at a distance of 1, and from
+    // there to its right and upper edge.
+    view_forward: vec4<f32>,
+    view_right: vec4<f32>,
+    view_up: vec4<f32>,
+    // Start in metres, 1 / (end - start), 1 if there is any.
+    fog: vec4<f32>,
+    // Exposure, 1 if there is tone mapping, 1 if there is ambient occlusion.
+    tone: vec4<f32>,
     // Texel size in metres, texels per side, 1 / depth range, 1 if enabled.
     shadow: vec4<f32>,
 }
@@ -12,14 +26,19 @@ struct Globals {
 @group(0) @binding(0) var<uniform> globals: Globals;
 // Joint matrices of all animated instances.
 @group(0) @binding(1) var<storage, read> palette: array<mat4x4<f32>>;
-@group(1) @binding(0) var shadow_map: texture_depth_2d;
-@group(1) @binding(1) var shadow_sampler: sampler_comparison;
+@group(1) @binding(0) var base_color: texture_2d<f32>;
+@group(1) @binding(1) var base_color_sampler: sampler;
+@group(2) @binding(0) var shadow_map: texture_depth_2d;
+@group(2) @binding(1) var shadow_sampler: sampler_comparison;
+// How much ambient light arrives at each pixel.
+@group(2) @binding(2) var occlusion: texture_2d<f32>;
 
 struct VertexInput {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) color: vec4<f32>,
     @location(3) glow: f32,
+    @location(12) uv: vec2<f32>,
 }
 
 struct InstanceInput {
@@ -42,6 +61,12 @@ struct VertexOutput {
     @location(1) normal: vec3<f32>,
     @location(2) color: vec3<f32>,
     @location(3) glow: f32,
+    @location(4) uv: vec2<f32>,
+}
+
+struct ShadowOutput {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
 }
 
 fn model_matrix(instance: InstanceInput) -> mat4x4<f32> {
@@ -70,6 +95,7 @@ fn shade_vertex(vertex: VertexInput, tint: vec4<f32>, model: mat4x4<f32>) -> Ver
     out.normal = normalize(normals * vertex.normal);
     out.color = vertex.color.rgb * tint.rgb;
     out.glow = vertex.glow;
+    out.uv = vertex.uv;
     return out;
 }
 
@@ -85,8 +111,9 @@ fn vs_skinned(vertex: VertexInput, instance: InstanceInput, skin: SkinInput) -> 
 }
 
 @vertex
-fn vs_fixed_shadow(vertex: VertexInput, instance: InstanceInput) -> @builtin(position) vec4<f32> {
-    return globals.light_view_projection * model_matrix(instance) * vec4<f32>(vertex.position, 1.0);
+fn vs_fixed_shadow(vertex: VertexInput, instance: InstanceInput) -> ShadowOutput {
+    let world = model_matrix(instance) * vec4<f32>(vertex.position, 1.0);
+    return ShadowOutput(globals.light_view_projection * world, vertex.uv);
 }
 
 @vertex
@@ -94,9 +121,35 @@ fn vs_skinned_shadow(
     vertex: VertexInput,
     instance: InstanceInput,
     skin: SkinInput,
-) -> @builtin(position) vec4<f32> {
+) -> ShadowOutput {
     let model = model_matrix(instance) * skin_matrix(skin, instance.first_joint);
-    return globals.light_view_projection * model * vec4<f32>(vertex.position, 1.0);
+    let world = model * vec4<f32>(vertex.position, 1.0);
+    return ShadowOutput(globals.light_view_projection * world, vertex.uv);
+}
+
+@vertex
+fn vs_fixed_depth(vertex: VertexInput, instance: InstanceInput) -> ShadowOutput {
+    let world = model_matrix(instance) * vec4<f32>(vertex.position, 1.0);
+    return ShadowOutput(globals.view_projection * world, vertex.uv);
+}
+
+@vertex
+fn vs_skinned_depth(
+    vertex: VertexInput,
+    instance: InstanceInput,
+    skin: SkinInput,
+) -> ShadowOutput {
+    let model = model_matrix(instance) * skin_matrix(skin, instance.first_joint);
+    let world = model * vec4<f32>(vertex.position, 1.0);
+    return ShadowOutput(globals.view_projection * world, vertex.uv);
+}
+
+// Alpha below 0.5 is a hole; uploading a texture moves its cutoff there.
+@fragment
+fn fs_holes(in: ShadowOutput) {
+    if textureSample(base_color, base_color_sampler, in.uv).a < 0.5 {
+        discard;
+    }
 }
 
 fn lit_at(uv: vec2<f32>, depth: f32) -> f32 {
@@ -147,14 +200,102 @@ fn light_visibility(world: vec3<f32>, normal: vec3<f32>, facing: f32) -> f32 {
     return mix(sum / 144.0, 1.0, smoothstep(0.8, 1.0, edge));
 }
 
-@fragment
-fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+fn shade(in: VertexOutput, base: vec3<f32>) -> vec3<f32> {
     let normal = normalize(in.normal);
     let facing = dot(normal, -globals.light_direction.xyz);
     let diffuse = max(facing, 0.0) * light_visibility(in.world, normal, facing);
-    // Surfaces facing the sky get more ambient light than those facing the
-    // ground; otherwise everything in shadow is one flat colour.
-    let ambient = globals.ambient.rgb * (0.75 + 0.25 * normal.y);
+    var ambient = mix(globals.ground_light.rgb, globals.sky_light.rgb, 0.5 + 0.5 * normal.y);
+    if globals.tone.z != 0.0 {
+        ambient *= textureLoad(occlusion, vec2<i32>(in.clip_position.xy), 0).r;
+    }
     let light = ambient + globals.light_color.rgb * diffuse;
-    return vec4<f32>(in.color * mix(light, vec3<f32>(1.0), in.glow), 1.0);
+    let color = in.color * base * mix(light, vec3<f32>(1.0), in.glow);
+    // After the tone mapping, so that the colours of sky and fog appear as they
+    // were chosen.
+    return with_fog(tone_map(color), distance(in.world, globals.camera_position.xyz));
+}
+
+fn with_fog(color: vec3<f32>, distance: f32) -> vec3<f32> {
+    let part = smoothstep(0.0, 1.0, (distance - globals.fog.x) * globals.fog.y);
+    return mix(color, globals.fog_color.rgb, part * globals.fog.z);
+}
+
+// The AgX film curve in the approximation by Benjamin Wrensch. Very bright
+// colours turn white instead of staying at full saturation, dark ones keep
+// their differences.
+fn tone_map(color: vec3<f32>) -> vec3<f32> {
+    if globals.tone.y == 0.0 {
+        return color;
+    }
+    let to_film = mat3x3<f32>(
+        vec3<f32>(0.842479062, 0.042328242, 0.042375655),
+        vec3<f32>(0.078433600, 0.878468636, 0.078433600),
+        vec3<f32>(0.079223745, 0.079166127, 0.879142974),
+    );
+    let to_screen = mat3x3<f32>(
+        vec3<f32>(1.196879005, -0.052896852, -0.052971636),
+        vec3<f32>(-0.098020881, 1.151903130, -0.098043450),
+        vec3<f32>(-0.099029744, -0.098961177, 1.151073673),
+    );
+    // Darkest and brightest light of the film, as powers of two.
+    let darkest = -12.47393;
+    let brightest = 4.026069;
+    let light = to_film * max(color, vec3<f32>(0.0)) * globals.tone.x * EXPOSURE;
+    let x = saturate((log2(max(light, vec3<f32>(1e-10))) - darkest) / (brightest - darkest));
+    let x2 = x * x;
+    let x4 = x2 * x2;
+    var film = 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x
+        + 0.4298 * x2 + 0.1191 * x - 0.00232;
+    // The curve alone looks pale.
+    film = pow(max(film, vec3<f32>(0.0)), vec3<f32>(CONTRAST));
+    let grey = dot(film, vec3<f32>(0.2126, 0.7152, 0.0722));
+    film = grey + (film - grey) * SATURATION;
+    return pow(saturate(to_screen * film), vec3<f32>(2.2));
+}
+
+// Chosen so that at an exposure of 1 the middle tones stay about as bright and
+// as colourful as without tone mapping.
+const EXPOSURE: f32 = 1.25;
+const CONTRAST: f32 = 1.2;
+const SATURATION: f32 = 1.2;
+
+struct SkyOutput {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) direction: vec3<f32>,
+}
+
+@vertex
+fn vs_sky(@builtin(vertex_index) index: u32) -> SkyOutput {
+    let x = f32(i32(index & 1u) * 4 - 1);
+    let y = f32(i32(index >> 1u) * 4 - 1);
+    let direction = globals.view_forward + globals.view_right * x + globals.view_up * y;
+    return SkyOutput(vec4<f32>(x, y, 1.0, 1.0), direction.xyz);
+}
+
+@fragment
+fn fs_sky(in: SkyOutput) -> @location(0) vec4<f32> {
+    let height = normalize(in.direction).y;
+    // The horizon is what the fog leaves of everything far away.
+    let haze = (1.0 - smoothstep(0.0, 0.3, height)) * globals.fog.z;
+    let color = mix(globals.sky_color.rgb, globals.fog_color.rgb, haze);
+    return vec4<f32>(color, 1.0);
+}
+
+@fragment
+fn fs_solid(in: VertexOutput) -> @location(0) vec4<f32> {
+    let base = textureSample(base_color, base_color_sampler, in.uv);
+    return vec4<f32>(shade(in, base.rgb), 1.0);
+}
+
+@fragment
+fn fs_masked(in: VertexOutput) -> @location(0) vec4<f32> {
+    let base = textureSample(base_color, base_color_sampler, in.uv);
+    // The alpha becomes the share of the pixel's samples that are drawn.
+    // Making its slope one pixel wide gives a smooth but not a blurry edge.
+    let slope = max(fwidth(base.a), 1e-4);
+    let coverage = saturate((base.a - 0.5) / slope + 0.5);
+    if coverage <= 0.0 {
+        discard;
+    }
+    return vec4<f32>(shade(in, base.rgb), coverage);
 }

@@ -1,12 +1,14 @@
+use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use glam::Vec3;
 use wgpu::util::DeviceExt;
 
-use super::stats::MeshMemory;
+use super::stats::Memory;
+use super::texture::{GpuTexture, Textures};
 use crate::animation::{AnimatedModelData, Animator, Rig, SkinVertex};
-use crate::{MeshData, ModelError};
+use crate::{Material, MeshData, ModelError};
 
 /// A mesh on the graphics device, ready to draw. Cloning is cheap and shares
 /// the memory, which is freed when the last clone is dropped.
@@ -23,12 +25,105 @@ struct GpuMesh {
     /// Joint numbers and weights, for animated models.
     skin: Option<wgpu::Buffer>,
     indices: wgpu::Buffer,
-    index_count: u32,
     vertex_count: u64,
+    index_count: u32,
+    /// One for each texture, those with holes last.
+    parts: Vec<Part>,
+    /// The same with everything that has no holes as one part: for passes that
+    /// only want the shape.
+    shape: Vec<Part>,
     bounds: (Vec3, Vec3),
     /// Of all buffers.
     bytes: u64,
-    memory: Arc<MeshMemory>,
+    memory: Arc<Memory>,
+}
+
+/// Triangles that are drawn with one texture.
+#[derive(Debug, Clone)]
+pub(super) struct Part {
+    pub indices: Range<u32>,
+    pub texture: Arc<GpuTexture>,
+}
+
+/// Copies meshes and their textures to the graphics device.
+pub(super) struct Uploader {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    pub meshes: Arc<Memory>,
+    pub textures: Textures,
+}
+
+impl Uploader {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        Self {
+            device: device.clone(),
+            queue: queue.clone(),
+            meshes: Arc::default(),
+            textures: Textures::new(device, queue),
+        }
+    }
+
+    /// Sorts the triangles by texture. Returns the indices in their new order
+    /// and what is where in them.
+    fn parts(&self, data: &MeshData) -> (Vec<u32>, Vec<Part>) {
+        let upload = |m: &Material| self.textures.upload(&self.device, &self.queue, m);
+        let mut lists: Vec<(Arc<GpuTexture>, Vec<Range<u32>>)> =
+            vec![(self.textures.white.clone(), Vec::new())];
+        // Uploading is only cheap the first time.
+        let mut seen: Vec<(&Material, Arc<GpuTexture>)> = Vec::new();
+        let mut end = 0;
+        for part in &data.textured {
+            lists[0].1.push(end..part.indices.start);
+            end = part.indices.end;
+            let same = |m: &Material| {
+                Arc::ptr_eq(&m.texture, &part.material.texture)
+                    && m.alpha_cutoff == part.material.alpha_cutoff
+            };
+            let texture = match seen.iter().find(|(m, _)| same(m)) {
+                Some((_, texture)) => texture.clone(),
+                None => {
+                    let white = &self.textures.white;
+                    let new = upload(&part.material).unwrap_or_else(|| white.clone());
+                    seen.push((&part.material, new.clone()));
+                    new
+                }
+            };
+            match lists.iter_mut().find(|(t, _)| t.id == texture.id) {
+                Some((_, ranges)) => ranges.push(part.indices.clone()),
+                None => lists.push((texture, vec![part.indices.clone()])),
+            }
+        }
+        lists[0].1.push(end..data.indices.len() as u32);
+        lists.sort_by_key(|(texture, _)| texture.masked);
+
+        let mut indices = Vec::with_capacity(data.indices.len());
+        let mut parts = Vec::new();
+        for (texture, ranges) in lists {
+            let first = indices.len() as u32;
+            for range in ranges {
+                indices.extend_from_slice(&data.indices[range.start as usize..range.end as usize]);
+            }
+            let end = indices.len() as u32;
+            if end > first {
+                parts.push(Part {
+                    indices: first..end,
+                    texture,
+                });
+            }
+        }
+        (indices, parts)
+    }
+
+    /// See [`GpuMesh::shape`].
+    fn shape(&self, parts: &[Part]) -> Vec<Part> {
+        let masked = parts.iter().position(|p| p.texture.masked);
+        let (solid, masked) = parts.split_at(masked.unwrap_or(parts.len()));
+        let solid = solid.last().map(|last| Part {
+            indices: 0..last.indices.end,
+            texture: self.textures.white.clone(),
+        });
+        solid.into_iter().chain(masked.iter().cloned()).collect()
+    }
 }
 
 impl Drop for GpuMesh {
@@ -45,16 +140,17 @@ impl Mesh {
     }
 
     pub(super) fn upload(
-        device: &wgpu::Device,
-        memory: &Arc<MeshMemory>,
+        uploader: &Uploader,
         data: &MeshData,
         skin: Option<&[SkinVertex]>,
     ) -> Result<Self, ModelError> {
         static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
+        let (device, memory) = (&uploader.device, &uploader.meshes);
         data.validate()?;
         let vertices: &[u8] = bytemuck::cast_slice(&data.vertices);
-        let indices: &[u8] = bytemuck::cast_slice(&data.indices);
+        let (indices, parts) = uploader.parts(data);
+        let indices: &[u8] = bytemuck::cast_slice(&indices);
         let limit = device.limits().max_buffer_size;
         if vertices.len().max(indices.len()) as u64 > limit {
             return Err(ModelError::InvalidMesh(format!(
@@ -78,6 +174,8 @@ impl Mesh {
             vertices: buffer("mesh vertices", vertices, vertex),
             skin,
             indices: buffer("mesh indices", indices, wgpu::BufferUsages::INDEX),
+            shape: uploader.shape(&parts),
+            parts,
             index_count: data.indices.len() as u32,
             vertex_count: data.vertices.len() as u64,
             bytes,
@@ -94,6 +192,16 @@ impl Mesh {
         u64::from(self.0.index_count) / 3
     }
 
+    /// `shape_only`: without the difference between textures that only change
+    /// the colour.
+    pub(super) fn parts(&self, shape_only: bool) -> &[Part] {
+        if shape_only {
+            &self.0.shape
+        } else {
+            &self.0.parts
+        }
+    }
+
     pub(super) fn vertices(&self) -> u64 {
         self.0.vertex_count
     }
@@ -102,14 +210,13 @@ impl Mesh {
         self.0.skin.is_some()
     }
 
-    /// Draws a range of the bound instance buffer.
-    pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, instances: std::ops::Range<u32>) {
+    /// For [`Part::indices`].
+    pub(super) fn bind(&self, pass: &mut wgpu::RenderPass<'_>) {
         pass.set_vertex_buffer(0, self.0.vertices.slice(..));
         if let Some(skin) = &self.0.skin {
             pass.set_vertex_buffer(2, skin.slice(..));
         }
         pass.set_index_buffer(self.0.indices.slice(..), wgpu::IndexFormat::Uint32);
-        pass.draw_indexed(0..self.0.index_count, 0, instances);
     }
 }
 
@@ -125,12 +232,11 @@ pub struct AnimatedModel {
 
 impl AnimatedModel {
     pub(super) fn upload(
-        device: &wgpu::Device,
-        memory: &Arc<MeshMemory>,
+        uploader: &Uploader,
         data: &AnimatedModelData,
     ) -> Result<Self, ModelError> {
         Ok(Self {
-            mesh: Mesh::upload(device, memory, &data.mesh, Some(&data.skin))?,
+            mesh: Mesh::upload(uploader, &data.mesh, Some(&data.skin))?,
             rig: data.rig.clone(),
         })
     }

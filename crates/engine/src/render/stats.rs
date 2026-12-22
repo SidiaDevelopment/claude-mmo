@@ -13,6 +13,8 @@ pub struct RenderStats {
     pub scene: PassStats,
     /// The same world drawn into the shadow map.
     pub shadows: PassStats,
+    /// The same world drawn once more for the ambient occlusion.
+    pub depth: PassStats,
     pub ui: PassStats,
     /// Mesh instances the game drew that are outside the camera's view. Those
     /// in view are `scene.instances`.
@@ -22,8 +24,8 @@ pub struct RenderStats {
     /// Different meshes drawn in the frame. Only counted with
     /// [`Context::set_detailed_stats`](crate::Context::set_detailed_stats).
     pub meshes_drawn: usize,
-    /// Textures that exist: what the frame is drawn into, the shadow map, and
-    /// the UI's fonts and pictures. Meshes have none.
+    /// Textures that exist: those of the meshes, what the frame is drawn into,
+    /// the shadow map, and the UI's fonts and pictures.
     pub textures: usize,
     /// Different textures read by the frame. Only counted with
     /// [`Context::set_detailed_stats`](crate::Context::set_detailed_stats).
@@ -46,17 +48,19 @@ pub struct PassStats {
 }
 
 impl PassStats {
-    fn add(&mut self, triangles: u64, vertices: u64, instances: u32) {
-        self.draw_calls += 1;
+    /// `draw_calls`: textures that need a call of their own.
+    fn add(&mut self, draw_calls: usize, triangles: u64, vertices: u64, instances: u32) {
+        self.draw_calls += draw_calls;
         self.instances += instances as usize;
         self.triangles += triangles * u64::from(instances);
         self.vertices += vertices * u64::from(instances);
     }
 
-    pub(super) fn of_calls(calls: &[Call<'_>]) -> Self {
+    pub(super) fn of_calls(calls: &[Call<'_>], shape_only: bool) -> Self {
         let mut stats = Self::default();
         for call in calls {
             stats.add(
+                call.mesh.parts(shape_only).len(),
                 call.mesh.triangles(),
                 call.mesh.vertices(),
                 call.instances.len() as u32,
@@ -68,7 +72,12 @@ impl PassStats {
     pub(super) fn of_ui(primitives: &[egui::ClippedPrimitive]) -> Self {
         let mut stats = Self::default();
         for mesh in ui_meshes(primitives) {
-            stats.add(mesh.indices.len() as u64 / 3, mesh.vertices.len() as u64, 1);
+            stats.add(
+                1,
+                mesh.indices.len() as u64 / 3,
+                mesh.vertices.len() as u64,
+                1,
+            );
         }
         stats
     }
@@ -123,13 +132,19 @@ pub enum GpuTiming {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct GpuTimes {
     pub shadows: Duration,
+    /// Drawing the depth that the ambient occlusion needs.
+    pub depth: Duration,
+    /// Calculating and smoothing the ambient occlusion.
+    pub ambient_occlusion: Duration,
+    /// Includes the sky, the fog and the tone mapping, which are not passes of
+    /// their own.
     pub scene: Duration,
     pub ui: Duration,
 }
 
 impl GpuTimes {
     pub fn total(&self) -> Duration {
-        self.shadows + self.scene + self.ui
+        self.shadows + self.depth + self.ambient_occlusion + self.scene + self.ui
     }
 }
 
@@ -148,14 +163,14 @@ pub struct CpuTimes {
     pub present: Duration,
 }
 
-/// Counts the meshes that exist and their memory.
+/// Counts the meshes or textures that exist and their memory.
 #[derive(Debug, Default)]
-pub(super) struct MeshMemory {
+pub(super) struct Memory {
     count: AtomicUsize,
     bytes: AtomicU64,
 }
 
-impl MeshMemory {
+impl Memory {
     pub fn add(&self, bytes: u64) {
         self.count.fetch_add(1, Ordering::Relaxed);
         self.bytes.fetch_add(bytes, Ordering::Relaxed);

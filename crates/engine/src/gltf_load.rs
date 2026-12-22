@@ -1,5 +1,6 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use glam::{Mat4, Quat};
@@ -11,7 +12,7 @@ use crate::animation::{
     SkinJoint, SkinVertex, Track, Trs,
 };
 use crate::mesh_data::{MeshData, Vertex};
-use crate::ModelError;
+use crate::{Material, ModelError, TextureData};
 
 /// Deeper node trees than this are refused (a cyclic file would never end).
 const MAX_NODE_DEPTH: u32 = 64;
@@ -24,8 +25,13 @@ type Buffers = [gltf::buffer::Data];
 /// material base colours are multiplied into the vertex colours, so a model is
 /// one mesh and one draw. A material with an emissive colour glows: it shows
 /// that colour regardless of light and shadow. Animations are ignored: a
-/// skinned model appears in the pose it was bound in. Textures are ignored
-/// with a warning.
+/// skinned model appears in the pose it was bound in.
+///
+/// Buffers and pictures may be embedded or files next to the model. Of a
+/// material's textures the base colour is used (for a glowing material the
+/// emissive one), with `alphaMode` `MASK` for holes. A texture that cannot be
+/// read is left out with a warning. `crates/engine/TEXTURES.md` describes the
+/// details for whoever makes models.
 ///
 /// Needs no window or graphics device, so it can run on any thread.
 /// [`Context::load_model`](crate::Context::load_model) does this and uploads
@@ -41,7 +47,7 @@ pub fn load_gltf(path: impl AsRef<Path>) -> Result<MeshData, ModelError> {
             None => transform,
         };
         for primitive in node.mesh().iter().flat_map(|m| m.primitives()) {
-            let part = read_primitive(&primitive, &file.buffers)?.mesh;
+            let part = read_primitive(&primitive, &file)?.mesh;
             mesh.append(&part.transformed(transform));
         }
         Ok(())
@@ -75,8 +81,11 @@ fn unsupported(path: &Path, reason: String) -> ModelError {
 }
 
 struct File {
+    path: PathBuf,
     document: gltf::Document,
     buffers: Vec<gltf::buffer::Data>,
+    /// Pictures by their number in the file; `None` if they are broken.
+    images: RefCell<HashMap<usize, Option<Arc<TextureData>>>>,
 }
 
 impl File {
@@ -92,10 +101,116 @@ impl File {
             .map_err(|_| unsupported(path, "the file refers to data it does not contain".into()))?;
         let gltf::Gltf { document, blob } = parsed.map_err(gltf_error)?;
         let buffers = gltf::import_buffers(&document, path.parent(), blob).map_err(gltf_error)?;
-        if document.textures().len() > 0 {
-            tracing::warn!(path = %path.display(), "textures are not supported and were ignored");
+        Ok(Self {
+            path: path.to_owned(),
+            document,
+            buffers,
+            images: RefCell::default(),
+        })
+    }
+
+    /// A picture that cannot be read must not cost more than itself: the model
+    /// appears without it.
+    fn image(&self, image: &gltf::Image<'_>) -> Option<Arc<TextureData>> {
+        let mut images = self.images.borrow_mut();
+        let entry = images.entry(image.index());
+        let texture = entry.or_insert_with(|| {
+            let source = match image.source() {
+                gltf::image::Source::Uri { uri, .. } if !uri.starts_with("data:") => uri,
+                _ => "embedded",
+            };
+            match self.read_image(image) {
+                Ok(texture) => Some(Arc::new(texture)),
+                Err(reason) => {
+                    let model = self.path.display();
+                    tracing::warn!(%model, texture = source, reason, "cannot load a texture; drawing without it");
+                    None
+                }
+            }
+        });
+        texture.clone()
+    }
+
+    fn read_image(&self, image: &gltf::Image<'_>) -> Result<TextureData, String> {
+        // The gltf crate panics if the picture lies outside of its buffer.
+        if let gltf::image::Source::View { view, .. } = image.source() {
+            let end = view.offset().checked_add(view.length());
+            let available = self
+                .buffers
+                .get(view.buffer().index())
+                .map_or(0, |b| b.len());
+            if end.is_none_or(|end| end > available) {
+                return Err("the picture reaches past the end of its data".into());
+            }
         }
-        Ok(Self { document, buffers })
+        let base = Some(self.path.parent().unwrap_or(Path::new("")));
+        // It also panics on a file name that is not valid text.
+        let read = std::panic::AssertUnwindSafe(|| {
+            gltf::image::Data::from_source(image.source(), base, &self.buffers)
+        });
+        let data = std::panic::catch_unwind(read)
+            .map_err(|_| "the picture cannot be read".to_owned())?
+            .map_err(|e| e.to_string())?;
+        TextureData::new(data.width, data.height, rgba8(&data)).map_err(|e| e.to_string())
+    }
+
+    /// The texture of a primitive and where on it the vertices are.
+    fn surface(&self, primitive: &gltf::Primitive<'_>) -> Option<(Material, Vec<[f32; 2]>)> {
+        let material = primitive.material();
+        let info = if glows(&material) {
+            material.emissive_texture()
+        } else {
+            material.pbr_metallic_roughness().base_color_texture()
+        }?;
+        let uv = match self.texture_coordinates(primitive, info.tex_coord()) {
+            Ok(Some(uv)) => uv,
+            missing => {
+                let model = self.path.display();
+                let reason = missing
+                    .err()
+                    .unwrap_or("it has no texture coordinates".into());
+                tracing::warn!(%model, reason, "drawing a primitive without its texture");
+                return None;
+            }
+        };
+        let alpha_cutoff = (material.alpha_mode() == gltf::material::AlphaMode::Mask).then(|| {
+            let alpha = material.pbr_metallic_roughness().base_color_factor()[3];
+            material.alpha_cutoff().unwrap_or(0.5) / alpha.max(1e-3)
+        });
+        let texture = self.image(&info.texture().source())?;
+        let material = Material {
+            texture,
+            alpha_cutoff,
+        };
+        Some((material, uv))
+    }
+
+    /// `None` if the primitive does not have this set.
+    fn texture_coordinates(
+        &self,
+        primitive: &gltf::Primitive<'_>,
+        set: u32,
+    ) -> Result<Option<Vec<[f32; 2]>>, String> {
+        use DataType::{F32, U16, U8};
+        let Some(accessor) = primitive.get(&Semantic::TexCoords(set)) else {
+            return Ok(None);
+        };
+        check(
+            &accessor,
+            &[F32, U8, U16],
+            &[Dimensions::Vec2],
+            &self.buffers,
+        )?;
+        let reader = primitive.reader(|b| self.buffers.get(b.index()).map(|d| &d[..]));
+        let uv: Vec<[f32; 2]> = reader
+            .read_tex_coords(set)
+            .ok_or("unreadable texture coordinates")?
+            .into_f32()
+            .collect();
+        if !uv.iter().flatten().all(|c| c.is_finite()) {
+            return Err("a texture coordinate is not a finite number".into());
+        }
+        Ok(Some(uv))
     }
 
     /// Calls `visit` for every node of the scene, parents first, with the
@@ -178,7 +293,7 @@ fn read_animated(file: &File) -> Result<AnimatedModelData, String> {
             });
         }
         for primitive in node.mesh().iter().flat_map(|m| m.primitives()) {
-            let part = read_primitive(&primitive, buffers)?;
+            let part = read_primitive(&primitive, file)?;
             match skin {
                 Some((first, count)) => {
                     let influences = read_influences(&primitive, buffers, first, count)?;
@@ -401,10 +516,53 @@ struct Part {
     sources: Vec<u32>,
 }
 
-fn read_primitive(primitive: &gltf::Primitive<'_>, buffers: &Buffers) -> Result<Part, String> {
+fn glows(material: &gltf::Material<'_>) -> bool {
+    material.emissive_factor().iter().any(|c| *c > 0.0)
+}
+
+/// Greyscale pictures become grey, 16 bit ones lose their lower half.
+fn rgba8(image: &gltf::image::Data) -> Vec<u8> {
+    use gltf::image::Format;
+    let (channels, bytes) = match image.format {
+        Format::R8 => (1, 1),
+        Format::R8G8 => (2, 1),
+        Format::R8G8B8 => (3, 1),
+        Format::R8G8B8A8 => (4, 1),
+        Format::R16 => (1, 2),
+        Format::R16G16 => (2, 2),
+        Format::R16G16B16 => (3, 2),
+        Format::R16G16B16A16 => (4, 2),
+        Format::R32G32B32FLOAT => (3, 4),
+        Format::R32G32B32A32FLOAT => (4, 4),
+    };
+    let channel = |pixel: &[u8], i: usize| match bytes {
+        1 => pixel[i],
+        2 => u16::from_ne_bytes([pixel[i * 2], pixel[i * 2 + 1]]).to_be_bytes()[0],
+        _ => {
+            let at = i * 4;
+            let value = [pixel[at], pixel[at + 1], pixel[at + 2], pixel[at + 3]];
+            (f32::from_ne_bytes(value) * 255.0 + 0.5) as u8
+        }
+    };
+    let pixels = image.pixels.chunks_exact(channels * bytes);
+    pixels
+        .flat_map(|pixel| {
+            let c = |i| channel(pixel, i);
+            match channels {
+                1 => [c(0), c(0), c(0), 255],
+                2 => [c(0), c(0), c(0), c(1)],
+                3 => [c(0), c(1), c(2), 255],
+                _ => [c(0), c(1), c(2), c(3)],
+            }
+        })
+        .collect()
+}
+
+fn read_primitive(primitive: &gltf::Primitive<'_>, file: &File) -> Result<Part, String> {
     use DataType::{F32, U16, U32, U8};
     use Dimensions::{Scalar, Vec3, Vec4};
 
+    let buffers = &file.buffers;
     if primitive.mode() != gltf::mesh::Mode::Triangles {
         return Err(format!(
             "primitive mode {:?} (only Triangles is supported)",
@@ -434,11 +592,14 @@ fn read_primitive(primitive: &gltf::Primitive<'_>, buffers: &Buffers) -> Result<
     let material = primitive.material();
     let base = material.pbr_metallic_roughness().base_color_factor();
     let [er, eg, eb] = material.emissive_factor();
-    let glows = er.max(eg).max(eb) > 0.0;
+    let glows = glows(&material);
     let colors: Option<Vec<[f32; 4]>> = reader
         .read_colors(0)
         .map(|colors| colors.into_rgba_f32().collect());
     let normals: Option<Vec<[f32; 3]>> = reader.read_normals().map(Iterator::collect);
+
+    let surface = file.surface(primitive);
+    let lightmap = file.texture_coordinates(primitive, 1)?;
 
     let mut part = Part {
         sources: (0..positions.len() as u32).collect(),
@@ -460,12 +621,24 @@ fn read_primitive(primitive: &gltf::Primitive<'_>, buffers: &Buffers) -> Result<
                             std::array::from_fn(|c| color[c] * base[c])
                         },
                         glow: if glows { 1.0 } else { 0.0 },
+                        uv: surface
+                            .as_ref()
+                            .and_then(|(_, uv)| uv.get(i).copied())
+                            .unwrap_or_default(),
+                        lightmap_uv: lightmap
+                            .as_ref()
+                            .and_then(|uv| uv.get(i).copied())
+                            .unwrap_or_default(),
                     }
                 })
                 .collect(),
             indices,
+            textured: Vec::new(),
         },
     };
+    if let Some((material, _)) = surface {
+        part.mesh = part.mesh.textured(material);
+    }
     part.mesh.validate().map_err(|e| e.to_string())?;
     if normals.is_none() {
         part = with_flat_normals(&part);
@@ -529,10 +702,15 @@ fn with_flat_normals(part: &Part) -> Part {
         let corners = triangle.map(|i| old.vertices[i as usize]);
         mesh.push_triangle(corners.map(|v| glam::Vec3::from(v.position)));
         for (new, old) in mesh.vertices.iter_mut().rev().zip(corners.iter().rev()) {
-            new.color = old.color;
-            new.glow = old.glow;
+            *new = Vertex {
+                position: new.position,
+                normal: new.normal,
+                ..*old
+            };
         }
     }
+    // The same triangles in the same order.
+    mesh.textured.clone_from(&old.textured);
     Part {
         mesh,
         sources: old.indices.clone(),

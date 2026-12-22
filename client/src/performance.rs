@@ -228,6 +228,8 @@ impl Performance {
         sums.present += cpu.present;
         if let GpuTiming::Measured(times) = stats.gpu {
             sums.gpu.shadows += times.shadows;
+            sums.gpu.depth += times.depth;
+            sums.gpu.ambient_occlusion += times.ambient_occlusion;
             sums.gpu.scene += times.scene;
             sums.gpu.ui += times.ui;
             sums.gpu_frames += 1;
@@ -263,6 +265,8 @@ impl Performance {
             gpu: if sums.gpu_frames > 0 {
                 GpuTiming::Measured(GpuTimes {
                     shadows: sums.gpu.shadows / sums.gpu_frames,
+                    depth: sums.gpu.depth / sums.gpu_frames,
+                    ambient_occlusion: sums.gpu.ambient_occlusion / sums.gpu_frames,
                     scene: sums.gpu.scene / sums.gpu_frames,
                     ui: sums.gpu.ui / sums.gpu_frames,
                 })

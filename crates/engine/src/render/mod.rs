@@ -3,10 +3,15 @@
 //!
 //! 1. shadows ([`mesh_pass`]): depth of the scene as seen from the light, into
 //!    the shadow map ([`shadow`])
-//! 2. scene ([`mesh_pass`]): lit meshes, multisampled, resolved into the frame
-//! 3. UI (egui): drawn on top of the frame
-//! 4. optional read-back of the frame for screenshots ([`capture`])
-//! 5. present ([`surface`]): copies the frame to the window
+//! 2. ambient occlusion ([`occlusion`]): the scene's depth, and from that how
+//!    much of the sky each pixel sees
+//! 3. scene ([`mesh_pass`]): lit meshes and the sky, multisampled, resolved
+//!    into the frame. Fog and tone mapping happen in the same shader, before
+//!    the samples of a pixel are averaged; that keeps edges against a bright
+//!    background smooth and leaves the UI alone.
+//! 4. UI (egui): drawn on top of the frame
+//! 5. optional read-back of the frame for screenshots ([`capture`])
+//! 6. present ([`surface`]): copies the frame to the window
 //!
 //! What to draw is collected in a [`DrawList`] ([`batch`]).
 //!
@@ -20,10 +25,12 @@ mod gpu;
 mod gpu_timer;
 mod mesh;
 mod mesh_pass;
+mod occlusion;
 mod shadow;
 mod stats;
 mod surface;
 mod targets;
+mod texture;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -38,12 +45,12 @@ pub use mesh::{AnimatedModel, Mesh};
 pub use stats::{CpuTimes, GpuTimes, GpuTiming, PassStats, RenderStats};
 
 use crate::animation::AnimatedModelData;
-use crate::{Camera, Color, EngineError, Light, MeshData, ModelError};
+use crate::{Atmosphere, Camera, Color, Effects, EngineError, Light, MeshData, ModelError};
 use capture::Capturer;
 use gpu::Gpu;
 use gpu_timer::{GpuTimer, Pass};
+use mesh::Uploader;
 use mesh_pass::MeshPass;
-use stats::MeshMemory;
 use surface::WindowSurface;
 use targets::Targets;
 
@@ -52,6 +59,8 @@ pub(crate) struct Scene {
     pub camera: Camera,
     pub light: Light,
     pub sky: Color,
+    pub atmosphere: Atmosphere,
+    pub effects: Effects,
     pub draws: DrawList,
     pub shadows: bool,
     pub shadow_radius: f32,
@@ -98,7 +107,7 @@ pub(crate) struct Renderer {
     stats: RenderStats,
     detailed: bool,
     timer: GpuTimer,
-    mesh_memory: Arc<MeshMemory>,
+    uploader: Uploader,
     /// Bytes of each texture of the UI.
     ui_textures: HashMap<egui::TextureId, u64>,
     presented: bool,
@@ -113,7 +122,8 @@ impl Renderer {
     ) -> Result<Self, EngineError> {
         let (gpu, surface) = Gpu::new(window, vsync, interface)?;
         let targets = Targets::new(&gpu.device, surface.size());
-        let mesh_pass = MeshPass::new(&gpu.device);
+        let uploader = Uploader::new(&gpu.device, &gpu.queue);
+        let mesh_pass = MeshPass::new(&gpu.device, &uploader.textures.layout);
         let egui = egui_wgpu::Renderer::new(
             &gpu.device,
             targets::FRAME_FORMAT,
@@ -129,7 +139,7 @@ impl Renderer {
             stats: RenderStats::default(),
             detailed: false,
             timer,
-            mesh_memory: Arc::default(),
+            uploader,
             ui_textures: HashMap::new(),
             presented: false,
             gpu,
@@ -163,14 +173,14 @@ impl Renderer {
     }
 
     pub fn create_mesh(&self, data: &MeshData) -> Result<Mesh, ModelError> {
-        Mesh::upload(&self.gpu.device, &self.mesh_memory, data, None)
+        Mesh::upload(&self.uploader, data, None)
     }
 
     pub fn create_animated_model(
         &self,
         data: &AnimatedModelData,
     ) -> Result<AnimatedModel, ModelError> {
-        AnimatedModel::upload(&self.gpu.device, &self.mesh_memory, data)
+        AnimatedModel::upload(&self.uploader, data)
     }
 
     pub fn stats(&self) -> RenderStats {
@@ -267,7 +277,7 @@ impl Renderer {
                 .forget_lifetime();
             self.egui.render(&mut pass, &ui.primitives, &screen);
         }
-        self.timer.end_frame(&mut encoder, scene.shadows);
+        self.timer.end_frame(&mut encoder);
         let capture = (!screenshots.is_empty())
             .then(|| capture::copy_frame(device, &mut encoder, self.targets.frame(), screenshots));
 
@@ -284,11 +294,16 @@ impl Renderer {
         // egui asserts in debug builds that the changes were not forgotten.
         ui.textures.clear();
 
-        stats.meshes = self.mesh_memory.count();
-        stats.buffer_bytes = self.mesh_memory.bytes() + self.mesh_pass.buffer_bytes();
-        stats.textures = Targets::COUNT + 1 + self.ui_textures.len();
+        stats.meshes = self.uploader.meshes.count();
+        stats.buffer_bytes = self.uploader.meshes.bytes() + self.mesh_pass.buffer_bytes();
+        let textures = &self.uploader.textures.memory;
+        stats.textures = Targets::COUNT
+            + self.mesh_pass.texture_count()
+            + self.ui_textures.len()
+            + textures.count();
         stats.texture_bytes = self.targets.bytes()
-            + self.mesh_pass.shadow_map_bytes()
+            + self.mesh_pass.texture_bytes()
+            + textures.bytes()
             + self.ui_textures.values().sum::<u64>();
         stats.gpu = self.timer.timing();
         self.stats = stats;

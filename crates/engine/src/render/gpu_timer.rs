@@ -2,6 +2,7 @@
 //! time at the beginning and the end of a pass; the numbers can be read a few
 //! frames later.
 
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,17 +13,19 @@ use super::stats::{GpuTimes, GpuTiming};
 /// some frames are not measured.
 const SLOTS: usize = 4;
 
-/// The passes that are measured, with the number of their first timestamp.
-/// Shadows come last, because a frame may have none, and timestamps that were
-/// never written must not be read.
-#[derive(Debug, Clone, Copy)]
+/// The passes that are measured. Several passes of the same kind add up.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Pass {
-    Scene = 0,
-    Ui = 2,
-    Shadows = 4,
+    Shadows,
+    Depth,
+    AmbientOcclusion,
+    Scene,
+    Ui,
 }
 
-const TIMESTAMPS: u32 = 6;
+/// More than a frame ever has.
+const PASSES: usize = 8;
+const TIMESTAMPS: u32 = PASSES as u32 * 2;
 const BYTES: u64 = TIMESTAMPS as u64 * wgpu::QUERY_SIZE as u64;
 
 const FREE: u8 = 0;
@@ -32,7 +35,8 @@ const READY: u8 = 2;
 struct Slot {
     buffer: wgpu::Buffer,
     state: Arc<AtomicU8>,
-    shadows: bool,
+    /// What the timestamps belong to, two for each.
+    passes: Vec<Pass>,
 }
 
 struct Queries {
@@ -49,6 +53,10 @@ pub(super) struct GpuTimer {
     on: bool,
     /// Slot of the frame that is being recorded, if it is measured.
     current: Option<usize>,
+    /// The passes of that frame so far. Not every frame has the same ones, and
+    /// timestamps that were never written must not be read, so the timestamps
+    /// are handed out in the order in which they are asked for.
+    recorded: RefCell<Vec<Pass>>,
     latest: Option<GpuTimes>,
 }
 
@@ -79,7 +87,7 @@ impl GpuTimer {
                     wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
                 ),
                 state: Arc::new(AtomicU8::new(FREE)),
-                shadows: false,
+                passes: Vec::new(),
             }),
             period: queue.get_timestamp_period(),
         });
@@ -87,6 +95,7 @@ impl GpuTimer {
             queries,
             on: false,
             current: None,
+            recorded: RefCell::default(),
             latest: None,
         }
     }
@@ -102,6 +111,7 @@ impl GpuTimer {
     /// and decides whether this frame is measured.
     pub fn begin_frame(&mut self) {
         self.current = None;
+        self.recorded.get_mut().clear();
         let Some(queries) = &self.queries else {
             return;
         };
@@ -121,10 +131,16 @@ impl GpuTimer {
         }
     }
 
-    /// For the descriptor of a pass. `None` costs nothing.
+    /// For the descriptor of a pass that is certainly recorded. `None` costs
+    /// nothing.
     pub fn writes(&self, pass: Pass) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
         self.current?;
-        let first = pass as u32;
+        let mut recorded = self.recorded.borrow_mut();
+        if recorded.len() == PASSES {
+            return None;
+        }
+        let first = recorded.len() as u32 * 2;
+        recorded.push(pass);
         Some(wgpu::RenderPassTimestampWrites {
             query_set: &self.queries.as_ref()?.set,
             beginning_of_pass_write_index: Some(first),
@@ -132,19 +148,16 @@ impl GpuTimer {
         })
     }
 
-    /// Call after the last pass. `shadows`: there was a shadow pass.
-    pub fn end_frame(&mut self, encoder: &mut wgpu::CommandEncoder, shadows: bool) {
+    /// Call after the last pass.
+    pub fn end_frame(&mut self, encoder: &mut wgpu::CommandEncoder) {
         let (Some(queries), Some(slot)) = (&mut self.queries, self.current) else {
             return;
         };
-        let written = if shadows {
-            TIMESTAMPS
-        } else {
-            Pass::Shadows as u32
-        };
+        let recorded = self.recorded.get_mut();
+        let written = recorded.len() as u32 * 2;
         encoder.resolve_query_set(&queries.set, 0..written, &queries.resolved, 0);
         let slot = &mut queries.slots[slot];
-        slot.shadows = shadows;
+        slot.passes.clone_from(recorded);
         encoder.copy_buffer_to_buffer(&queries.resolved, 0, &slot.buffer, 0, BYTES);
     }
 
@@ -181,27 +194,32 @@ impl Slot {
         Some(times(
             |i| stamps.get(i).map_or(0, |s| u64::from_le_bytes(*s)),
             period,
-            self.shadows,
+            &self.passes,
         ))
     }
 }
 
-fn times(stamp: impl Fn(usize) -> u64, period: f32, shadows: bool) -> GpuTimes {
-    let time = |pass: Pass| {
-        let first = pass as usize;
+fn times(stamp: impl Fn(usize) -> u64, period: f32, passes: &[Pass]) -> GpuTimes {
+    let mut times = GpuTimes::default();
+    let mut previous_end = 0;
+    for (i, pass) in passes.iter().enumerate() {
+        let (begin, end) = (stamp(i * 2), stamp(i * 2 + 1));
+        // A pass counts as begun while it still waits for what the one before
+        // it draws. That time belongs to the other pass.
+        let begin = begin.max(previous_end);
+        previous_end = begin.max(end);
         // Some drivers restart their clock now and then.
-        let steps = stamp(first + 1).saturating_sub(stamp(first));
-        Duration::from_nanos((steps as f64 * f64::from(period)) as u64)
-    };
-    GpuTimes {
-        shadows: if shadows {
-            time(Pass::Shadows)
-        } else {
-            Duration::ZERO
-        },
-        scene: time(Pass::Scene),
-        ui: time(Pass::Ui),
+        let steps = end.saturating_sub(begin);
+        let time = Duration::from_nanos((steps as f64 * f64::from(period)) as u64);
+        *match pass {
+            Pass::Shadows => &mut times.shadows,
+            Pass::Depth => &mut times.depth,
+            Pass::AmbientOcclusion => &mut times.ambient_occlusion,
+            Pass::Scene => &mut times.scene,
+            Pass::Ui => &mut times.ui,
+        } += time;
     }
+    times
 }
 
 #[cfg(test)]
@@ -210,14 +228,24 @@ mod tests {
 
     #[test]
     fn timestamps_become_times() {
-        let stamps = [1_000, 3_000, 5_000, 4_000, 0, 500];
-        let measured = times(|i| stamps[i], 2.0, true);
-        assert_eq!(measured.scene, Duration::from_micros(4));
+        let stamps = [
+            1_000, 3_000, 3_000, 3_500, 3_200, 3_750, 4_000, 5_000, 900, 100,
+        ];
+        let passes = [
+            Pass::Shadows,
+            Pass::AmbientOcclusion,
+            Pass::AmbientOcclusion,
+            Pass::Scene,
+            Pass::Ui,
+        ];
+        let measured = times(|i| stamps[i], 2.0, &passes);
+        assert_eq!(measured.shadows, Duration::from_micros(4));
+        // The second pass waited for the first until 3500.
+        assert_eq!(measured.ambient_occlusion, Duration::from_nanos(1500));
+        assert_eq!(measured.scene, Duration::from_micros(2));
         assert_eq!(measured.ui, Duration::ZERO, "the clock went back");
-        assert_eq!(measured.shadows, Duration::from_micros(1));
-        assert_eq!(measured.total(), Duration::from_micros(5));
-        let without = times(|i| stamps[i], 2.0, false);
-        assert_eq!(without.shadows, Duration::ZERO, "left from an older frame");
+        assert_eq!(measured.depth, Duration::ZERO, "there was no such pass");
+        assert_eq!(measured.total(), Duration::from_nanos(7500));
     }
 
     #[test]
@@ -229,7 +257,7 @@ mod tests {
         timer.begin_frame();
         assert!(timer.writes(Pass::Scene).is_none());
         let mut encoder = device.create_command_encoder(&Default::default());
-        timer.end_frame(&mut encoder, true);
+        timer.end_frame(&mut encoder);
         timer.submitted();
         assert_eq!(timer.timing(), GpuTiming::Unsupported);
     }

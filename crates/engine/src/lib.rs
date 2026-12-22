@@ -120,7 +120,9 @@
 //! }
 //! ```
 //!
-//! Shadows are on from the start; see [`Context::set_shadows`].
+//! Shadows are on from the start; see [`Context::set_shadows`]. So are the
+//! other lighting effects; [`Context::set_effects`] switches them, and
+//! [`Context::set_atmosphere`] gives a place its light and fog.
 //!
 //! # Conventions
 //!
@@ -148,6 +150,8 @@ mod context;
 mod error;
 mod gltf_load;
 mod input;
+mod lighting;
+mod material;
 mod mesh_data;
 mod render;
 mod time;
@@ -165,10 +169,12 @@ pub use app::{run, App, AppConfig};
 pub use audio::{Audio, Sound};
 pub use camera::{Camera, Projected, Ray};
 pub use color::Color;
-pub use context::{Context, Light};
+pub use context::Context;
 pub use error::{EngineError, ModelError, ScreenshotError, SoundError};
 pub use gltf_load::{load_animated_gltf, load_gltf};
 pub use input::Input;
+pub use lighting::{AmbientOcclusion, Atmosphere, Effects, Light};
+pub use material::{Material, TextureData, TexturedPart};
 pub use mesh_data::{MeshData, Vertex};
 pub use render::{
     AnimatedModel, CpuTimes, DisplayInfo, GpuTimes, GpuTiming, GraphicsInterface, Mesh, PassStats,

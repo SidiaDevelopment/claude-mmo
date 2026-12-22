@@ -12,8 +12,9 @@ use crate::render::{DrawList, Renderer, Scene, ScreenshotDone};
 use crate::time::FixedTimestep;
 use crate::ui_focus::UiFocus;
 use crate::{
-    load_animated_gltf, load_gltf, AnimatedModel, AnimatedModelData, Camera, Color, CpuTimes,
-    DisplayInfo, Input, Mesh, MeshData, ModelError, Projected, Ray, RenderStats, SoundError,
+    load_animated_gltf, load_gltf, AnimatedModel, AnimatedModelData, Atmosphere, Camera, Color,
+    CpuTimes, DisplayInfo, Effects, Input, Light, Mesh, MeshData, ModelError, Projected, Ray,
+    RenderStats, SoundError,
 };
 
 /// Default for [`Context::set_shadow_radius`].
@@ -23,27 +24,6 @@ const SHADOW_RADIUS: f32 = 40.0;
 const FRAME_INTERVAL: Duration = Duration::from_millis(2);
 /// More than 1000 frames per second only heat the room.
 const SHORTEST_FRAME_INTERVAL: Duration = Duration::from_millis(1);
-
-/// The scene's one directional light plus ambient light.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Light {
-    /// Direction the light travels in (from the sun towards the scene). Any
-    /// length except zero.
-    pub direction: Vec3,
-    pub color: Color,
-    /// Light that reaches every surface, also those facing away.
-    pub ambient: Color,
-}
-
-impl Default for Light {
-    fn default() -> Self {
-        Self {
-            direction: Vec3::new(-0.5, -1.0, -0.6),
-            color: Color::linear(1.0, 0.95, 0.85).scaled(0.9),
-            ambient: Color::linear(0.30, 0.34, 0.42),
-        }
-    }
-}
 
 /// The engine as seen by the game: handed to every [`App`](crate::App)
 /// callback. Screen positions and sizes are in UI points, origin top left.
@@ -84,6 +64,8 @@ impl Context {
                 camera: Camera::default(),
                 light: Light::default(),
                 sky: Color::hex(0x87b5d9),
+                atmosphere: Atmosphere::default(),
+                effects: Effects::default(),
                 draws: DrawList::default(),
                 shadows: true,
                 shadow_radius: SHADOW_RADIUS,
@@ -298,6 +280,26 @@ impl Context {
         self.scene.light = light;
     }
 
+    /// Switches the lighting effects. Takes effect with the next frame and
+    /// stays until changed.
+    pub fn set_effects(&mut self, effects: Effects) {
+        self.scene.effects = effects;
+    }
+
+    pub fn effects(&self) -> Effects {
+        self.scene.effects
+    }
+
+    /// The light of the sky, the fog and the exposure of the current scene.
+    /// Stays in effect until changed.
+    pub fn set_atmosphere(&mut self, atmosphere: Atmosphere) {
+        self.scene.atmosphere = atmosphere;
+    }
+
+    pub fn atmosphere(&self) -> Atmosphere {
+        self.scene.atmosphere
+    }
+
     /// Whether the directional light casts shadows; on by default. Stays in
     /// effect until changed.
     pub fn set_shadows(&mut self, enabled: bool) {
@@ -343,6 +345,8 @@ impl Context {
             .display_info(rate.map(|millihertz| millihertz as f32 / 1000.0))
     }
 
+    /// Colour of the sky, with fog only high above the horizon; see
+    /// [`Atmosphere::fog_color`].
     pub fn set_sky_color(&mut self, color: Color) {
         self.scene.sky = color;
     }

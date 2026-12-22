@@ -1,4 +1,6 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use engine::{AmbientOcclusion, Effects};
 
 pub const USAGE: &str = "options:
   --screenshot <path>  save a PNG after --frames frames, then exit
@@ -9,6 +11,11 @@ pub const USAGE: &str = "options:
   --no-focus           do not take keyboard focus
   --no-vsync           render as fast as possible
   --no-shadows         start with shadows switched off
+  --effects <list>     the lighting effects to start with: all (default), none,
+                       or some of sky,ao,ao-low,tone,fog
+  --gpu-times          print the median time of each pass on the graphics card
+                       at the end
+  --assets <dir>       where models and sounds are (default: the repository's)
   --target <x>,<z>     the ground position the camera looks at (default 0,0)
   --distance <metres>  starting camera distance (default 13)
   --angle <degrees>    starting camera angle (default 25)
@@ -17,6 +24,7 @@ pub const USAGE: &str = "options:
   --time <seconds>     freeze all animations at this time
   --sheet <model>      instead of the scene: every clip of a model at eight
                        points in time
+  --model <file>       instead of the scene: this glTF file on the ground
   --stress             instead of the scene: 5000 static and 300 animated
                        instances; prints frame times and exits
   --scale <n>          with --stress: that many times the instances";
@@ -30,6 +38,9 @@ pub struct Options {
     pub focus: bool,
     pub vsync: bool,
     pub shadows: bool,
+    pub effects: Effects,
+    pub gpu_times: bool,
+    pub assets: PathBuf,
     pub target: (f32, f32),
     pub distance: f32,
     pub angle: f32,
@@ -37,6 +48,7 @@ pub struct Options {
     pub clip: String,
     pub time: Option<f32>,
     pub sheet: Option<String>,
+    pub model: Option<PathBuf>,
     pub stress: bool,
     pub scale: u32,
 }
@@ -51,6 +63,9 @@ impl Options {
             focus: true,
             vsync: true,
             shadows: true,
+            effects: Effects::ALL,
+            gpu_times: false,
+            assets: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"),
             target: (0.0, 0.0),
             distance: 13.0,
             angle: 25.0,
@@ -58,6 +73,7 @@ impl Options {
             clip: "idle".into(),
             time: None,
             sheet: None,
+            model: None,
             stress: false,
             scale: 1,
         };
@@ -72,6 +88,9 @@ impl Options {
                 "--no-focus" => options.focus = false,
                 "--no-vsync" => options.vsync = false,
                 "--no-shadows" => options.shadows = false,
+                "--effects" => options.effects = effects(&value()?)?,
+                "--gpu-times" => options.gpu_times = true,
+                "--assets" => options.assets = value()?.into(),
                 "--target" => options.target = pair(&arg, &value()?, ',')?,
                 "--distance" => options.distance = number(&arg, &value()?)?,
                 "--angle" => options.angle = number(&arg, &value()?)?,
@@ -79,6 +98,7 @@ impl Options {
                 "--clip" => options.clip = value()?,
                 "--time" => options.time = Some(number(&arg, &value()?)?),
                 "--sheet" => options.sheet = Some(value()?),
+                "--model" => options.model = Some(value()?.into()),
                 "--scale" => options.scale = number::<u32>(&arg, &value()?)?.max(1),
                 "--stress" => options.stress = true,
                 _ => return Err(format!("unknown option {arg}")),
@@ -87,10 +107,27 @@ impl Options {
         Ok(options)
     }
 
-    /// Nobody is watching: no sound, and the camera stays where it is.
+    /// Nobody is watching: no window and no sound.
     pub fn unattended(&self) -> bool {
         self.screenshot.is_some() || self.stress
     }
+}
+
+fn effects(list: &str) -> Result<Effects, String> {
+    let mut effects = Effects::NONE;
+    for name in list.split(',') {
+        match name {
+            "all" => effects = Effects::ALL,
+            "none" => effects = Effects::NONE,
+            "sky" => effects.sky_light = true,
+            "ao" => effects.ambient_occlusion = AmbientOcclusion::High,
+            "ao-low" => effects.ambient_occlusion = AmbientOcclusion::Low,
+            "tone" => effects.tone_mapping = true,
+            "fog" => effects.fog = true,
+            _ => return Err(format!("unknown effect {name}")),
+        }
+    }
+    Ok(effects)
 }
 
 fn number<T: std::str::FromStr>(arg: &str, value: &str) -> Result<T, String> {

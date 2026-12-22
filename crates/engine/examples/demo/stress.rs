@@ -6,7 +6,7 @@ use engine::{
 };
 
 use crate::options::Options;
-use crate::{assets, Scene};
+use crate::Scene;
 
 const STATIC: u32 = 5000;
 const ANIMATED: u32 = 300;
@@ -25,7 +25,7 @@ pub struct Stress {
 
 impl Stress {
     pub fn new(ctx: &Context, options: &Options) -> Result<Self, ModelError> {
-        let models = assets().join("models");
+        let models = options.assets.join("models");
         let model = |name: &str| ctx.load_animated_model(models.join(name));
         let kinds = [
             model("player.gltf")?,

@@ -43,7 +43,8 @@ fn generated_models_load_and_follow_the_conventions() {
             assert!((Vec3::from(v.normal).length() - 1.0).abs() < 1e-3);
         }
         let white = mesh.vertices.iter().all(|v| v.color == [1.0; 4]);
-        assert!(!white, "{name}: material colours are applied");
+        let plain = white && mesh.textured.is_empty();
+        assert!(!plain, "{name}: material colours are applied");
     }
 }
 
@@ -379,12 +380,16 @@ fn broken_files_are_errors_not_panics() {
     assert!(load_gltf(dir.0.join("missing.gltf")).is_err());
 }
 
-/// A generated model with one detail changed for the worse.
+/// A model with one detail changed for the worse. It is a copy of its own, not
+/// one of the game's models: the changes rely on its exact text.
 #[test]
 fn broken_skeletons_are_errors_not_panics() {
-    let models = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/models");
-    let wolf = std::fs::read_to_string(models.join("wolf.gltf")).unwrap();
+    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/skeleton.gltf");
+    let wolf = std::fs::read_to_string(model).unwrap();
     let dir = TempDir::new("skeleton");
+    let unchanged = dir.0.join("unchanged.gltf");
+    std::fs::write(&unchanged, &wolf).unwrap();
+    load_animated_gltf(&unchanged).expect("the model without a change");
     for (what, from, to) in [
         ("cyclic joints", r#""children":[3]"#, r#""children":[0]"#),
         ("missing joint", r#""joints":[0,1,"#, r#""joints":[99,1,"#),

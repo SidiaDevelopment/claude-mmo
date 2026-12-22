@@ -6,7 +6,7 @@ use engine::{
 };
 
 use crate::options::Options;
-use crate::{assets, Scene};
+use crate::Scene;
 
 const COLUMNS: usize = 8;
 const SPACING: Vec3 = Vec3::new(2.5, 0.0, 4.2);
@@ -24,7 +24,7 @@ pub struct Sheet {
 
 impl Sheet {
     pub fn new(ctx: &Context, name: &str, options: &Options) -> Result<Self, ModelError> {
-        let models = assets().join("models");
+        let models = options.assets.join("models");
         let model = ctx.load_animated_model(models.join(format!("{name}.gltf")))?;
         let mut poses = Vec::new();
         for clip in model.rig().clip_names() {

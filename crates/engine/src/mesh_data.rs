@@ -1,10 +1,10 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Mat4, Vec3};
 
-use crate::{Color, ModelError};
+use crate::{Color, Material, ModelError, TexturedPart};
 
 /// Vertex of a mesh.
-#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 pub struct Vertex {
     pub position: [f32; 3],
@@ -15,6 +15,10 @@ pub struct Vertex {
     /// 0: lit by the scene's light. 1: always shows its colour as it is (lamps,
     /// magic, eyes in the dark). It does not light anything else.
     pub glow: f32,
+    /// Position in the texture; (0, 0) is its top left corner.
+    pub uv: [f32; 2],
+    /// Position in a light map. Loaded and kept, but not used yet.
+    pub lightmap_uv: [f32; 2],
 }
 
 /// Triangle mesh in main memory: built by hand, by the primitive builders
@@ -30,6 +34,9 @@ pub struct Vertex {
 pub struct MeshData {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
+    /// The triangles that have a texture, in the order of `indices`. The others
+    /// only have their vertex colours.
+    pub textured: Vec<TexturedPart>,
 }
 
 /// Point of a [`MeshData::revolve`] outline.
@@ -179,7 +186,7 @@ impl MeshData {
             position: c.to_array(),
             normal: normal.to_array(),
             color: Color::WHITE.to_array(),
-            glow: 0.0,
+            ..Default::default()
         }));
         self.indices.extend(indices.iter().map(|i| base + i));
     }
@@ -199,7 +206,7 @@ impl MeshData {
                         position: [p.radius * sin, p.y, p.radius * cos],
                         normal: [p.normal.0 * sin, p.normal.1, p.normal.0 * cos],
                         color: Color::WHITE.to_array(),
-                        glow: 0.0,
+                        ..Default::default()
                     });
                 }
             }
@@ -234,6 +241,15 @@ impl MeshData {
         self
     }
 
+    /// Gives all triangles the same texture. Set [`Vertex::uv`] as well.
+    pub fn textured(mut self, material: Material) -> Self {
+        self.textured = vec![TexturedPart {
+            indices: 0..self.indices.len() as u32,
+            material,
+        }];
+        self
+    }
+
     /// Applies a transform to positions and normals. Mirroring is handled.
     pub fn transformed(mut self, transform: Mat4) -> Self {
         let normals = normal_matrix(transform);
@@ -256,7 +272,13 @@ impl MeshData {
     /// Adds another mesh to this one.
     pub fn append(&mut self, other: &Self) {
         let base = self.vertices.len() as u32;
+        let first = self.indices.len() as u32;
         self.vertices.extend_from_slice(&other.vertices);
+        self.textured
+            .extend(other.textured.iter().map(|part| TexturedPart {
+                indices: first + part.indices.start..first + part.indices.end,
+                material: part.material.clone(),
+            }));
         self.indices.extend(other.indices.iter().map(|i| base + i));
     }
 
@@ -287,6 +309,17 @@ impl MeshData {
             .any(|v| !v.position.iter().chain(&v.normal).all(|c| c.is_finite()))
         {
             return fail("a position or normal is not a finite number");
+        }
+        let mut end = 0;
+        for TexturedPart { indices, .. } in &self.textured {
+            let whole = indices.start.is_multiple_of(3) && indices.end.is_multiple_of(3);
+            if !whole || indices.start < end || indices.end < indices.start {
+                return fail("the textured parts overlap or cut triangles");
+            }
+            end = indices.end;
+        }
+        if end as usize > self.indices.len() {
+            return fail("a textured part reaches past the last index");
         }
         Ok(())
     }
@@ -398,6 +431,28 @@ mod tests {
         mesh.append(&MeshData::plane(2.0));
         mesh.validate().unwrap();
         assert_eq!(mesh.indices[6..], [4, 5, 6, 4, 6, 7]);
+    }
+
+    #[test]
+    fn textured_parts_move_with_their_triangles() {
+        let texture = crate::TextureData::new(1, 1, vec![255; 4]).unwrap();
+        let material = Material {
+            texture: std::sync::Arc::new(texture),
+            alpha_cutoff: None,
+        };
+        let mut mesh = MeshData::plane(1.0);
+        let textured = MeshData::plane(1.0).textured(material);
+        mesh.append(&textured);
+        mesh.append(&MeshData::plane(1.0));
+        mesh.append(&textured);
+        mesh.validate().unwrap();
+        let parts: Vec<_> = mesh.textured.iter().map(|p| p.indices.clone()).collect();
+        assert_eq!(parts, [6..12, 18..24]);
+        for broken in [6..13, 0..9, 18..27] {
+            let mut mesh = mesh.clone();
+            mesh.textured[1].indices = broken;
+            assert!(mesh.validate().is_err());
+        }
     }
 
     #[test]

@@ -10,18 +10,15 @@ mod options;
 mod sheet;
 mod showcase;
 mod stress;
+mod viewer;
 
 use std::error::Error;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 
-use engine::{run, App, AppConfig, Context, KeyCode, ScreenshotError};
+use engine::{run, App, AppConfig, Context, GpuTimes, GpuTiming, KeyCode, ScreenshotError};
 
 use options::{Options, USAGE};
-
-pub fn assets() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets")
-}
 
 /// What the window shows.
 trait Scene {
@@ -35,13 +32,19 @@ struct Demo {
     frames: u64,
     seconds: f64,
     screenshot: Option<Result<(), ScreenshotError>>,
+    /// One for each frame that was measured.
+    gpu_times: Vec<GpuTimes>,
 }
 
 impl Demo {
     fn new(ctx: &mut Context, options: Options) -> Result<Self, Box<dyn Error + Send + Sync>> {
         ctx.set_shadows(options.shadows);
+        ctx.set_effects(options.effects);
+        ctx.set_detailed_stats(options.gpu_times);
         let scene: Box<dyn Scene> = if options.stress {
             Box::new(stress::Stress::new(ctx, &options)?)
+        } else if let Some(model) = &options.model {
+            Box::new(viewer::Viewer::new(ctx, model, &options)?)
         } else if let Some(model) = &options.sheet {
             Box::new(sheet::Sheet::new(ctx, model, &options)?)
         } else {
@@ -53,6 +56,7 @@ impl Demo {
             frames: 0,
             seconds: 0.0,
             screenshot: None,
+            gpu_times: Vec::new(),
         })
     }
 }
@@ -65,6 +69,9 @@ impl App for Demo {
     fn frame(&mut self, ctx: &mut Context) {
         self.frames += 1;
         self.seconds = ctx.elapsed();
+        if let GpuTiming::Measured(times) = ctx.render_stats().gpu {
+            self.gpu_times.push(times);
+        }
         self.scene.frame(ctx);
         if ctx.input().key_pressed(KeyCode::Escape) && !ctx.ui_wants_keyboard() {
             ctx.exit();
@@ -85,6 +92,30 @@ impl App for Demo {
         self.screenshot = Some(result);
         ctx.exit();
     }
+}
+
+fn print_gpu_times(frames: &[GpuTimes]) {
+    // The first ones include creating everything.
+    let frames = &frames[(frames.len() / 4).min(60)..];
+    if frames.is_empty() {
+        return;
+    }
+    // Not the average: other programs that use the graphics card interrupt some
+    // frames for a long time.
+    let print = |name: &str, time: fn(&GpuTimes) -> std::time::Duration| {
+        let mut times: Vec<_> = frames.iter().map(time).collect();
+        times.sort();
+        let at = |part: usize| times[times.len() * part / 10].as_secs_f64() * 1000.0;
+        let (fast, median, slow) = (at(1), at(5), at(9));
+        println!("{name:>18} {median:.3} ms  (10%: {fast:.3}, 90%: {slow:.3})");
+    };
+    println!("graphics card, median of {} frames:", frames.len());
+    print("shadows", |t| t.shadows);
+    print("depth", |t| t.depth);
+    print("ambient occlusion", |t| t.ambient_occlusion);
+    print("scene", |t| t.scene);
+    print("ui", |t| t.ui);
+    print("total", GpuTimes::total);
 }
 
 fn main() -> ExitCode {
@@ -108,6 +139,7 @@ fn main() -> ExitCode {
         position: options.position,
         take_focus: options.focus,
         vsync: options.vsync && !options.stress,
+        visible: !options.unattended(),
         sound: !options.unattended(),
         ..Default::default()
     };
@@ -119,6 +151,7 @@ fn main() -> ExitCode {
         }
     };
     println!("{} frames in {:.2} s", demo.frames, demo.seconds);
+    print_gpu_times(&demo.gpu_times);
     match demo.screenshot {
         Some(Ok(())) => println!("screenshot written"),
         Some(Err(error)) => {
