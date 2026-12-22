@@ -46,7 +46,10 @@ where
     T::Err: std::fmt::Display,
 {
     match std::env::var(key) {
-        Ok(v) if !v.trim().is_empty() => v.trim().parse().map_err(|e| anyhow!("{key}={v:?} is invalid: {e}")),
+        Ok(v) if !v.trim().is_empty() => v
+            .trim()
+            .parse()
+            .map_err(|e| anyhow!("{key}={v:?} is invalid: {e}")),
         _ => Ok(default),
     }
 }
@@ -73,7 +76,9 @@ pub struct RequireSecret {
 
 impl RequireSecret {
     pub fn new(secret: &str) -> Self {
-        Self { secret: secret.as_bytes().into() }
+        Self {
+            secret: secret.as_bytes().into(),
+        }
     }
 }
 
@@ -104,7 +109,9 @@ pub struct AttachSecret {
 
 impl AttachSecret {
     pub fn new(secret: &str) -> anyhow::Result<Self> {
-        let mut value: MetadataValue<_> = secret.parse().context("INTERNAL_SECRET must be printable ASCII")?;
+        let mut value: MetadataValue<_> = secret
+            .parse()
+            .context("INTERNAL_SECRET must be printable ASCII")?;
         value.set_sensitive(true);
         Ok(Self { value })
     }
@@ -112,7 +119,9 @@ impl AttachSecret {
 
 impl Interceptor for AttachSecret {
     fn call(&mut self, mut request: Request<()>) -> Result<Request<()>, Status> {
-        request.metadata_mut().insert(rpc::SECRET_HEADER, self.value.clone());
+        request
+            .metadata_mut()
+            .insert(rpc::SECRET_HEADER, self.value.clone());
         Ok(request)
     }
 }
@@ -176,14 +185,25 @@ pub async fn check_health(uri: &str) -> bool {
     use tonic_health::pb::health_client::HealthClient;
     use tonic_health::pb::HealthCheckRequest;
 
-    let Ok(endpoint) = Endpoint::from_shared(uri.to_owned()) else { return false };
+    let Ok(endpoint) = Endpoint::from_shared(uri.to_owned()) else {
+        return false;
+    };
     let attempt = async {
-        let channel = endpoint.connect_timeout(Duration::from_secs(2)).connect().await.ok()?;
+        let channel = endpoint
+            .connect_timeout(Duration::from_secs(2))
+            .connect()
+            .await
+            .ok()?;
         let reply = HealthClient::new(channel)
-            .check(HealthCheckRequest { service: String::new() })
+            .check(HealthCheckRequest {
+                service: String::new(),
+            })
             .await
             .ok()?;
         Some(reply.into_inner().status == ServingStatus::Serving as i32)
     };
-    matches!(tokio::time::timeout(Duration::from_secs(3), attempt).await, Ok(Some(true)))
+    matches!(
+        tokio::time::timeout(Duration::from_secs(3), attempt).await,
+        Ok(Some(true))
+    )
 }

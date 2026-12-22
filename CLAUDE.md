@@ -1,0 +1,20 @@
+# MMO
+
+A small 3D MMORPG in Rust. Start with [README.md](README.md),
+[docs/architecture.md](docs/architecture.md) and, before delegating work,
+[docs/agent-guide.md](docs/agent-guide.md).
+
+## Testing
+
+- **Never run the full test suite unless the user explicitly asks for it.**
+  That means `scripts\mmo.ps1 check-full`, `bots suite`, long load runs
+  (for example 200 bots for 10 minutes) and `cargo test --workspace`.
+  This also applies to subagents: say so in every brief.
+- **Test the parts that changed instead.** Build and run the tests of the
+  crates that were touched (`cargo test -p <crate>`), and at most the single
+  bots check that covers the change (`bots check <name> --test`).
+- `scripts\mmo.ps1 check` is the quick check (format, compile, lint, fast
+  tests; a few minutes, no Docker). It is fine to run after a change.
+- Do not rerun a check only to see it pass again, and do not chase an
+  occasional failure with reruns: report it.
+- When something was not tested, say so plainly in the report.

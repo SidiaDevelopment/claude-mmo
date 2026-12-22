@@ -12,7 +12,9 @@ Backend control. Run from anywhere:  scripts\mmo.ps1 <command>
   reset-db        Delete ALL accounts, characters and items (asks first).
   cert [host..]   (Re)create the development certificate, optionally for extra host names or IPs.
   play            Start a game client.
-  check           Run all automated checks on the separate test backend (about an hour).
+  check           Quick check, a few minutes, no Docker: everything compiles, lint, fast tests.
+  check-full      Full diagnostic on the separate test backend (under an hour): failure
+                  checks, 200 bots for 10 minutes, audit of every item and all gold.
   test-up         Start a second, separate backend for automated tests (own data, own ports).
   test-down       Stop the test backend and delete its data.
 #>
@@ -208,7 +210,18 @@ switch ($Command) {
         cargo run --release -p client --bin mmo-client -- @Rest
     }
     "check" {
-        # Runs every automated check against the separate test backend.
+        # Quick: nothing here needs Docker or a database.
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        cargo fmt --all -- --check
+        if ($LASTEXITCODE -ne 0) { throw "formatting differs (run: cargo fmt --all)" }
+        cargo clippy --workspace --all-targets -- -D warnings
+        if ($LASTEXITCODE -ne 0) { throw "compile or lint errors" }
+        cargo test -q -p protocol -p gamedata -p rules -p collision -p netclient -p bots -p client
+        if ($LASTEXITCODE -ne 0) { throw "tests failed" }
+        Write-Host ("Quick check passed in {0:n0} s. For the full diagnostic: scripts\mmo.ps1 check-full" -f $sw.Elapsed.TotalSeconds)
+    }
+    "check-full" {
+        # Full: every automated check against the separate test backend.
         & $PSCommandPath test-up
         cargo run --release -p bots -- suite --test --bots 200 --minutes 10
         if ($LASTEXITCODE -ne 0) { throw "checks failed" }

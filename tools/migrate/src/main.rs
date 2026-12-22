@@ -13,7 +13,8 @@ static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let url = std::env::var("DATABASE_URL").map_err(|_| anyhow::anyhow!("DATABASE_URL is required"))?;
+    let url =
+        std::env::var("DATABASE_URL").map_err(|_| anyhow::anyhow!("DATABASE_URL is required"))?;
     let mut last_err = None;
     for _ in 0..60 {
         match try_migrate(&url).await {
@@ -34,7 +35,10 @@ async fn try_migrate(url: &str) -> anyhow::Result<()> {
     if !sqlx::Postgres::database_exists(url).await? {
         sqlx::Postgres::create_database(url).await?;
     }
-    let pool = sqlx::postgres::PgPoolOptions::new().max_connections(1).connect(url).await?;
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect(url)
+        .await?;
     MIGRATOR.run(&pool).await?;
     pool.close().await;
     Ok(())

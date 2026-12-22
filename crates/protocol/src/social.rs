@@ -45,35 +45,64 @@ pub fn is_valid_chat_text(text: &str) -> bool {
 pub enum SocialRequest {
     /// Say something. Delivered back to the sender too (as confirmation),
     /// except whispers, which come back as `ChatScope::WhisperTo`.
-    Chat { channel: ChatChannel, text: String },
+    Chat {
+        channel: ChatChannel,
+        text: String,
+    },
 
     /// Ask for a fresh `SocialEvent::State`.
     Refresh,
 
-    FriendAdd { name: String },
-    FriendRemove { name: String },
-    IgnoreAdd { name: String },
-    IgnoreRemove { name: String },
+    FriendAdd {
+        name: String,
+    },
+    FriendRemove {
+        name: String,
+    },
+    IgnoreAdd {
+        name: String,
+    },
+    IgnoreRemove {
+        name: String,
+    },
 
     /// Invite a player to this player's party (creating one if needed).
     /// Only the leader may invite once the party exists.
-    PartyInvite { name: String },
+    PartyInvite {
+        name: String,
+    },
     /// Answer the invitation from `from`.
-    PartyAccept { from: String },
-    PartyDecline { from: String },
+    PartyAccept {
+        from: String,
+    },
+    PartyDecline {
+        from: String,
+    },
     PartyLeave,
     /// Leader only.
-    PartyKick { name: String },
+    PartyKick {
+        name: String,
+    },
 
-    GuildCreate { name: String },
+    GuildCreate {
+        name: String,
+    },
     /// Leader only.
-    GuildInvite { name: String },
+    GuildInvite {
+        name: String,
+    },
     /// Answer the invitation to the guild named `guild`.
-    GuildAccept { guild: String },
-    GuildDecline { guild: String },
+    GuildAccept {
+        guild: String,
+    },
+    GuildDecline {
+        guild: String,
+    },
     GuildLeave,
     /// Leader only.
-    GuildKick { name: String },
+    GuildKick {
+        name: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,7 +114,9 @@ pub enum ChatChannel {
     Party,
     Guild,
     /// One online player, by character name.
-    Whisper { to: String },
+    Whisper {
+        to: String,
+    },
 }
 
 // ---------------------------------------------------------------------------
@@ -94,17 +125,30 @@ pub enum ChatChannel {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SocialEvent {
-    Chat { scope: ChatScope, from: String, text: String },
+    Chat {
+        scope: ChatScope,
+        from: String,
+        text: String,
+    },
     /// A chat message by this player was not delivered.
-    ChatRejected { reason: ChatError },
+    ChatRejected {
+        reason: ChatError,
+    },
     /// The complete social state of this player. Sent when the character
     /// enters the world, on `Refresh`, and whenever anything in it changes
     /// (including friends or members coming online or changing map).
     State(Box<SocialState>),
-    PartyInvited { from: String },
-    GuildInvited { guild: String, from: String },
+    PartyInvited {
+        from: String,
+    },
+    GuildInvited {
+        guild: String,
+        from: String,
+    },
     /// A social request by this player could not be done.
-    RequestFailed { error: SocialError },
+    RequestFailed {
+        error: SocialError,
+    },
     /// Something worth a line in the chat log.
     Notice(SocialNotice),
 }
@@ -118,7 +162,9 @@ pub enum ChatScope {
     /// A whisper received from `from`.
     Whisper,
     /// Confirmation of a whisper this player sent; `from` is this player.
-    WhisperTo { to: String },
+    WhisperTo {
+        to: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -17,6 +17,9 @@ fn map(obstacle: Vec<Obstacle>) -> MapDef {
         spawn_radius: 1.0,
         obstacle,
         spawner: vec![],
+        safe: false,
+        portal: vec![],
+        npc: vec![],
     }
 }
 
@@ -270,6 +273,9 @@ prop_compose! {
                 }
             }).collect(),
             spawner: vec![],
+            safe: false,
+            portal: vec![],
+            npc: vec![],
         }
     }
 }

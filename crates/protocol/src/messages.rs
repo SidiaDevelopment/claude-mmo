@@ -36,7 +36,10 @@ pub struct EntityId(pub u32);
 pub enum ClientMsg {
     /// Must be the first message on the stream. Answered with `HelloOk` or
     /// `HelloRejected` (after which the server closes the connection).
-    Hello { protocol_version: u16, ticket: String },
+    Hello {
+        protocol_version: u16,
+        ticket: String,
+    },
     /// Answered with `Characters`.
     ListCharacters,
     /// Answered with `CharacterCreated` or `WorldRequestFailed`.
@@ -56,29 +59,50 @@ pub enum ClientMsg {
 pub enum GameRequest {
     /// Start auto-attacking. Continues until `StopAttack`, the target dies or
     /// despawns, or the player dies.
-    StartAttack { target: EntityId },
+    StartAttack {
+        target: EntityId,
+    },
     StopAttack,
     /// `skill` is a key from data/skills.toml. `target` is required for
     /// skills that target an enemy and ignored for the others.
-    UseSkill { skill: String, target: Option<EntityId> },
+    UseSkill {
+        skill: String,
+        target: Option<EntityId>,
+    },
     /// Pick up a loot drop entity.
-    PickUp { drop: EntityId },
+    PickUp {
+        drop: EntityId,
+    },
     /// `req` is chosen by the client and echoed in `GameEvent::ItemResult`.
-    Item { req: u32, op: ItemRequest },
+    Item {
+        req: u32,
+        op: ItemRequest,
+    },
     /// Only valid while dead.
     Respawn,
     /// Buy from or sell to a shop NPC. `req` is echoed in
     /// `GameEvent::ShopResult`.
-    Shop { req: u32, op: ShopRequest },
+    Shop {
+        req: u32,
+        op: ShopRequest,
+    },
     Trade(TradeRequest),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ShopRequest {
     /// `item` is a key from data/items.toml that the NPC sells.
-    Buy { npc: EntityId, item: String, quantity: u16 },
+    Buy {
+        npc: EntityId,
+        item: String,
+        quantity: u16,
+    },
     /// Sell `quantity` units of a bag item (the whole stack or part of it).
-    Sell { npc: EntityId, item: Uuid, quantity: u16 },
+    Sell {
+        npc: EntityId,
+        item: Uuid,
+        quantity: u16,
+    },
 }
 
 /// Player-to-player trading. Both players must be alive, on the same map and
@@ -86,17 +110,28 @@ pub enum ShopRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum TradeRequest {
     /// Ask another player to trade. They receive `TradeEvent::Invited`.
-    Invite { target: EntityId },
+    Invite {
+        target: EntityId,
+    },
     /// Answer an invitation from `from`.
-    Accept { from: EntityId },
-    Decline { from: EntityId },
+    Accept {
+        from: EntityId,
+    },
+    Decline {
+        from: EntityId,
+    },
     /// Replace this player's whole offer. `items` are bag items (whole
     /// stacks). Any change clears BOTH confirmations and increases the trade
     /// version.
-    SetOffer { items: Vec<Uuid>, gold: u64 },
+    SetOffer {
+        items: Vec<Uuid>,
+        gold: u64,
+    },
     /// Confirm the trade exactly as shown at `version`. Ignored (with
     /// `TradeError::StaleVersion`) if the trade has changed since.
-    Confirm { version: u32 },
+    Confirm {
+        version: u32,
+    },
     /// Leave the trade (or withdraw an invitation). Nothing changes hands.
     Cancel,
 }
@@ -125,24 +160,40 @@ pub enum ItemRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ServerMsg {
     HelloOk,
-    HelloRejected { reason: HelloReject },
-    Characters { list: Vec<CharacterSummary> },
-    CharacterCreated { character: CharacterSummary },
+    HelloRejected {
+        reason: HelloReject,
+    },
+    Characters {
+        list: Vec<CharacterSummary>,
+    },
+    CharacterCreated {
+        character: CharacterSummary,
+    },
     /// A `CreateCharacter`, `EnterWorld` or `LeaveWorld` could not be done.
-    WorldRequestFailed { error: WorldError },
+    WorldRequestFailed {
+        error: WorldError,
+    },
     EnteredWorld(Box<EnteredWorld>),
     /// The player is no longer in the world and is back at character
     /// selection. The connection stays open.
-    LeftWorld { reason: LeaveReason },
+    LeftWorld {
+        reason: LeaveReason,
+    },
     /// The server is about to close the connection.
-    Kicked { reason: KickReason },
+    Kicked {
+        reason: KickReason,
+    },
     Game(GameEvent),
-    Pong { nonce: u32 },
+    Pong {
+        nonce: u32,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HelloReject {
-    VersionMismatch { server_version: u16 },
+    VersionMismatch {
+        server_version: u16,
+    },
     /// Unknown, expired or already used ticket.
     BadTicket,
     /// The backend cannot validate tickets right now.
@@ -260,39 +311,83 @@ pub enum GameEvent {
     /// An entity entered the player's area of interest.
     Spawn(EntitySpawn),
     /// An entity left the area of interest or ceased to exist.
-    Despawn { id: EntityId },
+    Despawn {
+        id: EntityId,
+    },
     /// One hit. `skill` is None for an auto-attack. Sent to everyone who sees
     /// the attacker or the target.
-    Attack { attacker: EntityId, target: EntityId, skill: Option<String>, damage: u32, target_hp: u32 },
+    Attack {
+        attacker: EntityId,
+        target: EntityId,
+        skill: Option<String>,
+        damage: u32,
+        target_hp: u32,
+    },
     /// Health changed for a reason other than a hit (regeneration, leash reset).
-    Health { id: EntityId, hp: u32, max_hp: u32 },
-    Died { id: EntityId, killer: Option<EntityId> },
+    Health {
+        id: EntityId,
+        hp: u32,
+        max_hp: u32,
+    },
+    Died {
+        id: EntityId,
+        killer: Option<EntityId>,
+    },
     /// A dead player came back to life.
-    Respawned { id: EntityId, position: Vec3, hp: u32 },
+    Respawned {
+        id: EntityId,
+        position: Vec3,
+        hp: u32,
+    },
     /// A request by this player was refused.
-    ActionRejected { action: ActionKind, reason: ActionError },
+    ActionRejected {
+        action: ActionKind,
+        reason: ActionError,
+    },
     /// This player's own stats changed (health aside, which arrives through
     /// `Attack` and `Health`): mana, equipment, level, experience, gold.
     Stats(SelfStats),
     /// Outcome of a `GameRequest::Item`.
-    ItemResult { req: u32, result: Result<(), ItemError> },
+    ItemResult {
+        req: u32,
+        result: Result<(), ItemError>,
+    },
     /// This player's inventory changed. Applied after the database commit.
-    InventoryChanged { upserts: Vec<ItemView>, removed: Vec<Uuid> },
+    InventoryChanged {
+        upserts: Vec<ItemView>,
+        removed: Vec<Uuid>,
+    },
     /// Another player's visible equipment changed.
-    Appearance { id: EntityId, weapon: Option<String> },
+    Appearance {
+        id: EntityId,
+        weapon: Option<String>,
+    },
     /// A skill was used successfully. Sent to everyone who sees the caster,
     /// including the caster (who starts the cooldown on it). Damage and
     /// healing it caused follow as `Attack` / `Health` events.
-    SkillUsed { caster: EntityId, skill: String },
+    SkillUsed {
+        caster: EntityId,
+        skill: String,
+    },
     /// This player gained experience (their share, if in a party).
-    XpGained { amount: u32 },
+    XpGained {
+        amount: u32,
+    },
     /// A player in view reached a new level.
-    LevelUp { id: EntityId, level: u8 },
+    LevelUp {
+        id: EntityId,
+        level: u8,
+    },
     /// This player's gold changed by looting (`amount` > 0). Shop and trade
     /// changes are reported by their own results; the new total is in `Stats`.
-    GoldLooted { amount: u32 },
+    GoldLooted {
+        amount: u32,
+    },
     /// Outcome of a `GameRequest::Shop`.
-    ShopResult { req: u32, result: Result<(), ShopError> },
+    ShopResult {
+        req: u32,
+        result: Result<(), ShopError>,
+    },
     Trade(TradeEvent),
 }
 

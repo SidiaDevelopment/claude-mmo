@@ -12,9 +12,15 @@ use serde::Deserialize;
 #[derive(Debug, thiserror::Error)]
 pub enum DataError {
     #[error("cannot read {path}: {source}")]
-    Io { path: PathBuf, source: std::io::Error },
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
     #[error("cannot parse {path}: {source}")]
-    Parse { path: PathBuf, source: Box<toml::de::Error> },
+    Parse {
+        path: PathBuf,
+        source: Box<toml::de::Error>,
+    },
     #[error("invalid game data: {0}")]
     Invalid(String),
 }
@@ -284,8 +290,16 @@ struct SkillsFile {
 #[serde(tag = "shape", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Obstacle {
     /// Axis-aligned box. `center` and `half_extents` are [x, z].
-    Box { center: [f32; 2], half_extents: [f32; 2], height: f32 },
-    Cylinder { center: [f32; 2], radius: f32, height: f32 },
+    Box {
+        center: [f32; 2],
+        half_extents: [f32; 2],
+        height: f32,
+    },
+    Cylinder {
+        center: [f32; 2],
+        radius: f32,
+        height: f32,
+    },
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -376,17 +390,32 @@ pub struct GameData {
 }
 
 fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, DataError> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|source| DataError::Io { path: path.to_owned(), source })?;
-    toml::from_str(&text).map_err(|source| DataError::Parse { path: path.to_owned(), source: Box::new(source) })
+    let text = std::fs::read_to_string(path).map_err(|source| DataError::Io {
+        path: path.to_owned(),
+        source,
+    })?;
+    toml::from_str(&text).map_err(|source| DataError::Parse {
+        path: path.to_owned(),
+        source: Box::new(source),
+    })
 }
 
-fn index<T>(what: &str, list: Vec<T>, key: impl Fn(&T) -> &str) -> Result<HashMap<String, T>, DataError> {
+fn index<T>(
+    what: &str,
+    list: Vec<T>,
+    key: impl Fn(&T) -> &str,
+) -> Result<HashMap<String, T>, DataError> {
     let mut map = HashMap::new();
     for entry in list {
         let k = key(&entry).to_owned();
-        if k.is_empty() || !k.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') {
-            return Err(DataError::Invalid(format!("{what} key {k:?} must be lowercase letters, digits or _")));
+        if k.is_empty()
+            || !k
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        {
+            return Err(DataError::Invalid(format!(
+                "{what} key {k:?} must be lowercase letters, digits or _"
+            )));
         }
         if map.insert(k.clone(), entry).is_some() {
             return Err(DataError::Invalid(format!("duplicate {what} key {k:?}")));
@@ -401,15 +430,31 @@ impl GameData {
     pub fn load(dir: impl AsRef<Path>) -> Result<Self, DataError> {
         let dir = dir.as_ref();
         let game: GameConfig = read(&dir.join("game.toml"))?;
-        let items = index("item", read::<ItemsFile>(&dir.join("items.toml"))?.item, |i| &i.key)?;
-        let monsters = index("monster", read::<MonstersFile>(&dir.join("monsters.toml"))?.monster, |m| &m.key)?;
-        let skills = index("skill", read::<SkillsFile>(&dir.join("skills.toml"))?.skill, |s| &s.key)?;
-        let npcs = index("npc", read::<NpcsFile>(&dir.join("npcs.toml"))?.npc, |n| &n.key)?;
+        let items = index(
+            "item",
+            read::<ItemsFile>(&dir.join("items.toml"))?.item,
+            |i| &i.key,
+        )?;
+        let monsters = index(
+            "monster",
+            read::<MonstersFile>(&dir.join("monsters.toml"))?.monster,
+            |m| &m.key,
+        )?;
+        let skills = index(
+            "skill",
+            read::<SkillsFile>(&dir.join("skills.toml"))?.skill,
+            |s| &s.key,
+        )?;
+        let npcs = index("npc", read::<NpcsFile>(&dir.join("npcs.toml"))?.npc, |n| {
+            &n.key
+        })?;
 
         let maps_dir = dir.join("maps");
         let mut map_list = Vec::new();
-        let entries = std::fs::read_dir(&maps_dir)
-            .map_err(|source| DataError::Io { path: maps_dir.clone(), source })?;
+        let entries = std::fs::read_dir(&maps_dir).map_err(|source| DataError::Io {
+            path: maps_dir.clone(),
+            source,
+        })?;
         let mut paths: Vec<PathBuf> = entries
             .filter_map(|e| e.ok().map(|e| e.path()))
             .filter(|p| p.extension().is_some_and(|x| x == "toml"))
@@ -417,15 +462,28 @@ impl GameData {
         paths.sort();
         for path in paths {
             let map: MapDef = read(&path)?;
-            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+            let stem = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default();
             if stem != map.key {
-                return Err(DataError::Invalid(format!("map file {path:?} must be named {}.toml", map.key)));
+                return Err(DataError::Invalid(format!(
+                    "map file {path:?} must be named {}.toml",
+                    map.key
+                )));
             }
             map_list.push(map);
         }
         let maps = index("map", map_list, |m| &m.key)?;
 
-        let data = Self { game, items, monsters, skills, npcs, maps };
+        let data = Self {
+            game,
+            items,
+            monsters,
+            skills,
+            npcs,
+            maps,
+        };
         data.validate()?;
         Ok(data)
     }
@@ -445,7 +503,9 @@ impl GameData {
                 dir = d.parent().map(Path::to_owned);
             }
         }
-        candidates.into_iter().find(|c| c.join("game.toml").is_file())
+        candidates
+            .into_iter()
+            .find(|c| c.join("game.toml").is_file())
     }
 
     fn validate(&self) -> Result<(), DataError> {
@@ -453,15 +513,27 @@ impl GameData {
         let pos = |v: f32| v.is_finite() && v > 0.0;
 
         let p = &self.game.player;
-        if p.max_hp == 0 || p.attack_interval_ms == 0 || !pos(p.attack_range) || !pos(p.move_speed) || !pos(p.radius) {
-            return bad("game.toml [player]: hp, interval, range, speed and radius must be positive".into());
+        if p.max_hp == 0
+            || p.attack_interval_ms == 0
+            || !pos(p.attack_range)
+            || !pos(p.move_speed)
+            || !pos(p.radius)
+        {
+            return bad(
+                "game.toml [player]: hp, interval, range, speed and radius must be positive".into(),
+            );
         }
         if !(1..=100).contains(&p.respawn_hp_percent) {
             return bad("game.toml [player]: respawn_hp_percent must be 1..=100".into());
         }
         let g = &self.game.progression;
-        if g.max_level < 1 || g.xp_to_next.len() != usize::from(g.max_level) - 1 || g.xp_to_next.contains(&0) {
-            return bad("game.toml [progression]: xp_to_next needs max_level - 1 positive entries".into());
+        if g.max_level < 1
+            || g.xp_to_next.len() != usize::from(g.max_level) - 1
+            || g.xp_to_next.contains(&0)
+        {
+            return bad(
+                "game.toml [progression]: xp_to_next needs max_level - 1 positive entries".into(),
+            );
         }
         let e = &self.game.economy;
         if !(e.sell_ratio > 0.0 && e.sell_ratio <= 1.0)
@@ -474,11 +546,17 @@ impl GameData {
         }
         let pt = &self.game.party;
         if !pos(pt.share_range) || !(pt.bonus_per_member >= 0.0 && pt.bonus_per_member <= 1.0) {
-            return bad("game.toml [party]: share_range must be positive and bonus_per_member in 0..=1".into());
+            return bad(
+                "game.toml [party]: share_range must be positive and bonus_per_member in 0..=1"
+                    .into(),
+            );
         }
         let w = &self.game.world;
         if !self.maps.contains_key(&w.start_map) {
-            return bad(format!("game.toml: start_map {:?} does not exist", w.start_map));
+            return bad(format!(
+                "game.toml: start_map {:?} does not exist",
+                w.start_map
+            ));
         }
         if !pos(w.view_distance) || !pos(w.loot_pickup_range) || w.loot_lifetime_secs == 0 {
             return bad("game.toml [world]: distances and lifetimes must be positive".into());
@@ -491,20 +569,34 @@ impl GameData {
             let equip_bonus = item.attack + item.defense + item.max_hp;
             let use_effect = item.heal + item.restore_mana;
             match item.kind {
-                ItemKind::Weapon if item.attack == 0 => return bad(format!("item {}: a weapon needs attack > 0", item.key)),
+                ItemKind::Weapon if item.attack == 0 => {
+                    return bad(format!("item {}: a weapon needs attack > 0", item.key))
+                }
                 ItemKind::Head | ItemKind::Chest | ItemKind::Ring if equip_bonus == 0 => {
-                    return bad(format!("item {}: equipment needs attack, defense or max_hp", item.key))
+                    return bad(format!(
+                        "item {}: equipment needs attack, defense or max_hp",
+                        item.key
+                    ))
                 }
                 ItemKind::Material if equip_bonus + use_effect != 0 => {
-                    return bad(format!("item {}: a material has no bonuses or effects", item.key))
+                    return bad(format!(
+                        "item {}: a material has no bonuses or effects",
+                        item.key
+                    ))
                 }
                 ItemKind::Consumable if use_effect == 0 || equip_bonus != 0 => {
-                    return bad(format!("item {}: a consumable needs heal or restore_mana, and nothing else", item.key))
+                    return bad(format!(
+                        "item {}: a consumable needs heal or restore_mana, and nothing else",
+                        item.key
+                    ))
                 }
                 _ => {}
             }
             if item.kind.equip_slot().is_some() && (use_effect != 0 || item.max_stack != 1) {
-                return bad(format!("item {}: equipment cannot stack or be used", item.key));
+                return bad(format!(
+                    "item {}: equipment cannot stack or be used",
+                    item.key
+                ));
             }
             if item.max_stack == 0 || item.max_stack > 999 {
                 return bad(format!("item {}: max_stack must be 1..=999", item.key));
@@ -513,30 +605,65 @@ impl GameData {
 
         for m in self.monsters.values() {
             if m.max_hp == 0 || m.attack_interval_ms == 0 || m.respawn_secs == 0 {
-                return bad(format!("monster {}: max_hp, attack_interval_ms and respawn_secs must be > 0", m.key));
+                return bad(format!(
+                    "monster {}: max_hp, attack_interval_ms and respawn_secs must be > 0",
+                    m.key
+                ));
             }
-            if ![m.attack_range, m.move_speed, m.radius, m.aggro_radius, m.leash_radius].iter().all(|v| pos(*v)) {
-                return bad(format!("monster {}: ranges, speed and radius must be positive", m.key));
+            if ![
+                m.attack_range,
+                m.move_speed,
+                m.radius,
+                m.aggro_radius,
+                m.leash_radius,
+            ]
+            .iter()
+            .all(|v| pos(*v))
+            {
+                return bad(format!(
+                    "monster {}: ranges, speed and radius must be positive",
+                    m.key
+                ));
             }
             if m.leash_radius < m.aggro_radius {
-                return bad(format!("monster {}: leash_radius must be at least aggro_radius", m.key));
+                return bad(format!(
+                    "monster {}: leash_radius must be at least aggro_radius",
+                    m.key
+                ));
             }
             if m.gold[0] > m.gold[1] || !pos(m.scale) {
-                return bad(format!("monster {}: gold must be [min, max] and scale positive", m.key));
+                return bad(format!(
+                    "monster {}: gold must be [min, max] and scale positive",
+                    m.key
+                ));
             }
-            if m.tint.is_some_and(|t| t.iter().any(|c| !(0.0..=1.0).contains(c))) {
-                return bad(format!("monster {}: tint components must be in 0..=1", m.key));
+            if m.tint
+                .is_some_and(|t| t.iter().any(|c| !(0.0..=1.0).contains(c)))
+            {
+                return bad(format!(
+                    "monster {}: tint components must be in 0..=1",
+                    m.key
+                ));
             }
             let mut seen = HashSet::new();
             for l in &m.loot {
                 if !self.items.contains_key(&l.item) {
-                    return bad(format!("monster {}: loot item {:?} does not exist", m.key, l.item));
+                    return bad(format!(
+                        "monster {}: loot item {:?} does not exist",
+                        m.key, l.item
+                    ));
                 }
                 if !(l.chance > 0.0 && l.chance <= 1.0) {
-                    return bad(format!("monster {}: loot chance for {} must be in (0, 1]", m.key, l.item));
+                    return bad(format!(
+                        "monster {}: loot chance for {} must be in (0, 1]",
+                        m.key, l.item
+                    ));
                 }
                 if !seen.insert(&l.item) {
-                    return bad(format!("monster {}: loot item {} listed twice", m.key, l.item));
+                    return bad(format!(
+                        "monster {}: loot item {} listed twice",
+                        m.key, l.item
+                    ));
                 }
             }
         }
@@ -544,11 +671,16 @@ impl GameData {
         let mut hotkeys = HashSet::new();
         for s in self.skills.values() {
             let ok = match s.effect {
-                SkillEffect::Damage | SkillEffect::AreaDamage => pos(s.damage_multiplier) && pos(s.range) && s.heal == 0,
+                SkillEffect::Damage | SkillEffect::AreaDamage => {
+                    pos(s.damage_multiplier) && pos(s.range) && s.heal == 0
+                }
                 SkillEffect::Heal => s.heal > 0 && s.damage_multiplier == 0.0,
             };
             if !ok || s.cooldown_ms == 0 {
-                return bad(format!("skill {}: fields do not fit its effect, or cooldown is 0", s.key));
+                return bad(format!(
+                    "skill {}: fields do not fit its effect, or cooldown is 0",
+                    s.key
+                ));
             }
             if !(1..=4).contains(&s.hotkey) || !hotkeys.insert(s.hotkey) {
                 return bad(format!("skill {}: hotkey must be 1..=4 and unique", s.key));
@@ -559,64 +691,118 @@ impl GameData {
             for item in &n.sells {
                 match self.items.get(item) {
                     Some(def) if def.value > 0 => {}
-                    Some(_) => return bad(format!("npc {}: item {item} has no value and cannot be sold", n.key)),
+                    Some(_) => {
+                        return bad(format!(
+                            "npc {}: item {item} has no value and cannot be sold",
+                            n.key
+                        ))
+                    }
                     None => return bad(format!("npc {}: item {item:?} does not exist", n.key)),
                 }
             }
         }
 
         for map in self.maps.values() {
-            let all = [map.min[0], map.min[1], map.max[0], map.max[1], map.spawn[0], map.spawn[1], map.spawn_radius];
-            if !all.iter().all(|v| v.is_finite()) || map.min[0] >= map.max[0] || map.min[1] >= map.max[1] {
+            let all = [
+                map.min[0],
+                map.min[1],
+                map.max[0],
+                map.max[1],
+                map.spawn[0],
+                map.spawn[1],
+                map.spawn_radius,
+            ];
+            if !all.iter().all(|v| v.is_finite())
+                || map.min[0] >= map.max[0]
+                || map.min[1] >= map.max[1]
+            {
                 return bad(format!("map {}: min must be below max", map.key));
             }
-            let inside = |p: [f32; 2]| p[0] > map.min[0] && p[0] < map.max[0] && p[1] > map.min[1] && p[1] < map.max[1];
+            let inside = |p: [f32; 2]| {
+                p[0] > map.min[0] && p[0] < map.max[0] && p[1] > map.min[1] && p[1] < map.max[1]
+            };
             if !inside(map.spawn) || map.spawn_radius < 0.0 {
                 return bad(format!("map {}: spawn must be inside the map", map.key));
             }
             for o in &map.obstacle {
                 let ok = match o {
-                    Obstacle::Box { center, half_extents, height } => {
-                        inside(*center) && pos(half_extents[0]) && pos(half_extents[1]) && pos(*height)
+                    Obstacle::Box {
+                        center,
+                        half_extents,
+                        height,
+                    } => {
+                        inside(*center)
+                            && pos(half_extents[0])
+                            && pos(half_extents[1])
+                            && pos(*height)
                     }
-                    Obstacle::Cylinder { center, radius, height } => inside(*center) && pos(*radius) && pos(*height),
+                    Obstacle::Cylinder {
+                        center,
+                        radius,
+                        height,
+                    } => inside(*center) && pos(*radius) && pos(*height),
                 };
                 if !ok {
-                    return bad(format!("map {}: obstacle {o:?} is invalid or outside the map", map.key));
+                    return bad(format!(
+                        "map {}: obstacle {o:?} is invalid or outside the map",
+                        map.key
+                    ));
                 }
             }
             for p in &map.portal {
                 let Some(target) = self.maps.get(&p.target_map) else {
-                    return bad(format!("map {}: portal target map {:?} does not exist", map.key, p.target_map));
+                    return bad(format!(
+                        "map {}: portal target map {:?} does not exist",
+                        map.key, p.target_map
+                    ));
                 };
                 let t = p.target_pos;
-                let target_inside =
-                    t[0] > target.min[0] && t[0] < target.max[0] && t[1] > target.min[1] && t[1] < target.max[1];
-                if !inside(p.center) || !pos(p.radius) || !target_inside || p.target_map == map.key {
+                let target_inside = t[0] > target.min[0]
+                    && t[0] < target.max[0]
+                    && t[1] > target.min[1]
+                    && t[1] < target.max[1];
+                if !inside(p.center) || !pos(p.radius) || !target_inside || p.target_map == map.key
+                {
                     return bad(format!("map {}: portal {:?} is invalid", map.key, p.name));
                 }
                 // Arriving must not put the character straight into a portal back.
                 for back in &target.portal {
-                    let d = ((back.center[0] - t[0]).powi(2) + (back.center[1] - t[1]).powi(2)).sqrt();
+                    let d =
+                        ((back.center[0] - t[0]).powi(2) + (back.center[1] - t[1]).powi(2)).sqrt();
                     if d < back.radius + 2.0 {
-                        return bad(format!("map {}: portal {:?} arrives inside a portal of {}", map.key, p.name, target.key));
+                        return bad(format!(
+                            "map {}: portal {:?} arrives inside a portal of {}",
+                            map.key, p.name, target.key
+                        ));
                     }
                 }
             }
             for n in &map.npc {
                 if !self.npcs.contains_key(&n.npc) || !inside(n.position) || !n.yaw.is_finite() {
-                    return bad(format!("map {}: npc {:?} is unknown or outside the map", map.key, n.npc));
+                    return bad(format!(
+                        "map {}: npc {:?} is unknown or outside the map",
+                        map.key, n.npc
+                    ));
                 }
             }
             if map.safe && !map.spawner.is_empty() {
-                return bad(format!("map {}: a safe map cannot have monster spawners", map.key));
+                return bad(format!(
+                    "map {}: a safe map cannot have monster spawners",
+                    map.key
+                ));
             }
             for s in &map.spawner {
                 if !self.monsters.contains_key(&s.monster) {
-                    return bad(format!("map {}: spawner monster {:?} does not exist", map.key, s.monster));
+                    return bad(format!(
+                        "map {}: spawner monster {:?} does not exist",
+                        map.key, s.monster
+                    ));
                 }
                 if !inside(s.center) || !pos(s.radius) || s.count == 0 {
-                    return bad(format!("map {}: spawner for {} is invalid", map.key, s.monster));
+                    return bad(format!(
+                        "map {}: spawner for {} is invalid",
+                        map.key, s.monster
+                    ));
                 }
             }
         }

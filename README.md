@@ -35,7 +35,8 @@ reachable from this computer only.
 | `scripts\mmo.ps1 restore <file>` | load a backup (asks first) |
 | `scripts\mmo.ps1 reset-db` | delete all game data (asks first, saves a backup) |
 | `scripts\mmo.ps1 dev-run` | faster development mode: only PostgreSQL in Docker, services run natively |
-| `scripts\mmo.ps1 check` | run every automated check on a separate test backend (about an hour) |
+| `scripts\mmo.ps1 check` | quick check, about 3 minutes, no Docker: format, compile, lint, fast tests |
+| `scripts\mmo.ps1 check-full` | full diagnostic on a separate test backend (under an hour); run it only on purpose |
 
 Stopping never deletes data. The tests use their own backend (`mmo-test`,
 other ports, its own database).
@@ -125,6 +126,13 @@ the core's log (`scripts\mmo.ps1 logs core-1`) with the file and the reason.
 
 ```powershell
 scripts\mmo.ps1 check
+```
+
+is the quick check: formatting, everything compiles, lint, and the tests that
+need no servers. About 3 minutes.
+
+```powershell
+scripts\mmo.ps1 check-full
 ```
 
 runs, against the test backend: the full game loop with a restart; reused

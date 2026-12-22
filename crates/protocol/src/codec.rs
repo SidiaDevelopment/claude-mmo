@@ -58,7 +58,10 @@ pub struct FrameReader {
 
 impl FrameReader {
     pub fn new(max_frame: usize) -> Self {
-        Self { buf: Vec::new(), max_frame }
+        Self {
+            buf: Vec::new(),
+            max_frame,
+        }
     }
 
     pub fn push(&mut self, bytes: &[u8]) {
@@ -76,7 +79,10 @@ impl FrameReader {
         }
         let len = u32::from_le_bytes([self.buf[0], self.buf[1], self.buf[2], self.buf[3]]) as usize;
         if len > self.max_frame {
-            return Err(CodecError::FrameTooLarge { len, max: self.max_frame });
+            return Err(CodecError::FrameTooLarge {
+                len,
+                max: self.max_frame,
+            });
         }
         if self.buf.len() < 4 + len {
             return Ok(None);
@@ -95,7 +101,9 @@ mod tests {
 
     #[test]
     fn frame_round_trip_split_across_reads() {
-        let msg = ClientMsg::CreateCharacter { name: "Alice".into() };
+        let msg = ClientMsg::CreateCharacter {
+            name: "Alice".into(),
+        };
         let frame = encode_frame(&msg).unwrap();
         let mut reader = FrameReader::new(MAX_CLIENT_FRAME);
         for b in &frame[..frame.len() - 1] {
@@ -112,14 +120,20 @@ mod tests {
     fn oversized_frame_is_rejected() {
         let mut reader = FrameReader::new(16);
         reader.push(&1000u32.to_le_bytes());
-        assert!(matches!(reader.next_frame(), Err(CodecError::FrameTooLarge { .. })));
+        assert!(matches!(
+            reader.next_frame(),
+            Err(CodecError::FrameTooLarge { .. })
+        ));
     }
 
     #[test]
     fn trailing_bytes_are_rejected() {
         let mut body = encode(&ClientMsg::ListCharacters).unwrap();
         body.push(0);
-        assert_eq!(decode::<ClientMsg>(&body), Err(CodecError::TrailingBytes(1)));
+        assert_eq!(
+            decode::<ClientMsg>(&body),
+            Err(CodecError::TrailingBytes(1))
+        );
     }
 
     proptest! {

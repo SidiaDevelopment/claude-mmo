@@ -9,7 +9,8 @@
 //! ```
 //! # let map: gamedata::MapDef = gamedata::MapDef {
 //! #     key: "m".into(), name: "M".into(), min: [-10.0; 2], max: [10.0; 2],
-//! #     spawn: [0.0; 2], spawn_radius: 1.0, obstacle: vec![], spawner: vec![] };
+//! #     spawn: [0.0; 2], spawn_radius: 1.0, obstacle: vec![], spawner: vec![],
+//! #     safe: false, portal: vec![], npc: vec![] };
 //! use collision::CollisionWorld;
 //! use protocol::{Vec3, TICK_DT};
 //!
