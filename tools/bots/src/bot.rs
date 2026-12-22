@@ -16,8 +16,8 @@ use netclient::{
 };
 use protocol::{
     CharacterSummary, ClientMsg, EntityKind, GameEvent, GameRequest, HelloReject, ItemRequest,
-    LeaveReason, MoveUpdate, ServerMsg, ShopRequest, SocialRequest, TradeRequest, Vec3, WorldError,
-    TICK_HZ,
+    LeaveReason, LogoutEvent, MoveUpdate, ServerMsg, ShopRequest, SocialRequest, TradeRequest,
+    Vec3, WorldError, TICK_HZ,
 };
 use tokio::time::{timeout_at, Instant};
 use uuid::Uuid;
@@ -34,6 +34,8 @@ pub const FRAME: Duration = Duration::from_millis(1000 / TICK_HZ as u64);
 const MAX_LAG: Duration = Duration::from_millis(400);
 /// For crossing a map, including a wait at a portal that is out of order.
 const TRAVEL_LIMIT: Duration = Duration::from_secs(90);
+/// For leaving the world, including getting out of a fight.
+const LEAVE_LIMIT: Duration = Duration::from_secs(60);
 /// How far bots stay away from portals they do not want to take.
 const PORTAL_MARGIN: f32 = 0.7;
 
@@ -118,6 +120,8 @@ pub struct Bot {
     news: Vec<GameEvent>,
     /// Steps of walking under way when the news of its last death came.
     pub steps_at_death: usize,
+    /// The last it was told about its character before it left the world.
+    left_as: Option<Me>,
     next_frame: Instant,
     next_req: u32,
 }
@@ -158,6 +162,7 @@ impl Bot {
             backend,
             news: Vec::new(),
             steps_at_death: 0,
+            left_as: None,
             next_frame: Instant::now(),
             next_req: 1,
         }
@@ -263,13 +268,46 @@ impl Bot {
         .await
     }
 
-    pub async fn leave_world(&mut self) -> Result<()> {
-        self.send(&ClientMsg::LeaveWorld)?;
-        // Leaving for another reason fails in `next`.
-        self.answer("leaving the world", |msg| {
-            matches!(msg, ServerMsg::LeftWorld { .. }).then_some(())
-        })
-        .await
+    /// Leaves the world for sure: stops fighting, gets away from monsters
+    /// and asks again until the countdown has run out. Returns the last the
+    /// bot was told about its character, which lives on during the countdown.
+    pub async fn leave_world(&mut self) -> Result<Me> {
+        let deadline = Instant::now() + LEAVE_LIMIT;
+        let mut attempt = Attempt {
+            flee: false,
+            ask_at: Instant::now(),
+        };
+        let mut heard = self.view.logouts.len();
+        self.me()?;
+        self.request(GameRequest::StopAttack)?;
+        // Leaving for another reason fails in `frame`.
+        while self.view.me.is_some() {
+            let now = Instant::now();
+            ensure!(
+                now < deadline,
+                "{} did not get out of the world in {} s; the last answer was {:?}",
+                self.name,
+                LEAVE_LIMIT.as_secs(),
+                self.view.logouts.last()
+            );
+            if now >= attempt.ask_at {
+                self.send(&ClientMsg::LeaveWorld)?;
+                attempt.ask_at = now + STEP_LIMIT;
+            }
+            if attempt.flee {
+                let safe = ground(self.map()?.spawn);
+                self.frame_toward(safe, 1.0).await?;
+            } else {
+                self.frame([0.0, 0.0]).await?;
+            }
+            for told in self.view.logouts.iter().skip(heard) {
+                attempt = Attempt::after(told, Instant::now());
+            }
+            heard = self.view.logouts.len();
+        }
+        self.left_as
+            .take()
+            .with_context(|| format!("{}: left the world without having been in it", self.name))
     }
 
     /// Sends a ping and waits for its answer, which proves that the server
@@ -283,6 +321,8 @@ impl Bot {
         .await
     }
 
+    /// Ends the connection. If the bot is in the world, its character stays
+    /// there for the logout time and can be attacked.
     pub async fn disconnect(self) {
         self.session.close().await;
     }
@@ -656,6 +696,9 @@ impl Bot {
             }
             Event::Msg(msg) => msg,
         };
+        if matches!(msg, ServerMsg::LeftWorld { .. }) {
+            self.left_as.clone_from(&self.view.me);
+        }
         self.view.apply_msg(msg);
         match msg {
             ServerMsg::EnteredWorld(entered) => {
@@ -722,6 +765,34 @@ impl Bot {
     pub fn loot_in_view(&self) -> usize {
         let own = |e: &&Entity| matches!(e.kind, EntityKind::Loot { yours: true, .. });
         self.view.entities.values().filter(own).count()
+    }
+}
+
+/// How a bot that wants to leave the world goes on.
+#[derive(Debug, PartialEq)]
+struct Attempt {
+    /// Away from the monsters, instead of standing still.
+    flee: bool,
+    ask_at: Instant,
+}
+
+impl Attempt {
+    fn after(told: &LogoutEvent, now: Instant) -> Self {
+        let secs = |s: u8| Duration::from_secs(u64::from(s));
+        match told {
+            LogoutEvent::Started { seconds } => Self {
+                flee: false,
+                ask_at: now + secs(*seconds) + STEP_LIMIT,
+            },
+            LogoutEvent::InCombat { seconds_left } => Self {
+                flee: true,
+                ask_at: now + secs((*seconds_left).max(1)),
+            },
+            LogoutEvent::Cancelled { .. } => Self {
+                flee: true,
+                ask_at: now + secs(1),
+            },
+        }
     }
 }
 
@@ -827,6 +898,21 @@ mod tests {
     use super::*;
     use gamedata::GameData;
     use protocol::{EnteredWorld, EntityId, MoveAck, SelfStats};
+
+    #[test]
+    fn asks_to_leave_again_only_when_it_makes_sense() {
+        let now = Instant::now();
+        let after = |told| {
+            let next = Attempt::after(&told, now);
+            (next.flee, (next.ask_at - now).as_secs())
+        };
+        let started = after(LogoutEvent::Started { seconds: 10 });
+        assert_eq!(started, (false, 10 + STEP_LIMIT.as_secs()));
+        assert_eq!(after(LogoutEvent::InCombat { seconds_left: 4 }), (true, 4));
+        assert_eq!(after(LogoutEvent::InCombat { seconds_left: 0 }), (true, 1));
+        let reason = protocol::LogoutCancel::Combat;
+        assert_eq!(after(LogoutEvent::Cancelled { reason }), (true, 1));
+    }
 
     #[test]
     fn only_outages_are_retried() {

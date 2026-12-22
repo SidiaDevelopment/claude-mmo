@@ -159,12 +159,25 @@ async fn play(mut peer: FakePeer, world: Arc<Mutex<World>>, fault: Fault) {
     let conn = peer.conn.clone();
     let (out, mut outgoing) = mpsc::unbounded_channel::<ServerMsg>();
     let mut me = None;
+    // As if a fight was just over: the first attempt to leave is refused.
+    let mut in_combat = true;
+    let mut leave_at = None;
     loop {
+        let countdown = leave_at.unwrap_or_else(tokio::time::Instant::now);
         // `read` keeps partial input inside `peer`, so it may be cancelled.
         let msg = tokio::select! {
             msg = peer.read() => msg,
             Some(msg) = outgoing.recv() => {
                 peer.write(&msg).await;
+                continue;
+            }
+            () = tokio::time::sleep_until(countdown), if leave_at.is_some() => {
+                leave_at = None;
+                leave(&mut lock(&world), me.take());
+                peer.write(&ServerMsg::LeftWorld {
+                    reason: LeaveReason::Requested,
+                })
+                .await;
                 continue;
             }
             Ok(bytes) = conn.read_datagram() => {
@@ -206,12 +219,16 @@ async fn play(mut peer: FakePeer, world: Arc<Mutex<World>>, fault: Fault) {
                 me = Some(id);
             }
             Some(ClientMsg::LeaveWorld) => {
-                leave(&mut lock(&world), me.take());
-                peer.write(&ServerMsg::LeftWorld {
-                    reason: LeaveReason::Requested,
-                })
-                .await;
+                let told = if std::mem::take(&mut in_combat) {
+                    LogoutEvent::InCombat { seconds_left: 1 }
+                } else {
+                    leave_at =
+                        Some(tokio::time::Instant::now() + std::time::Duration::from_secs(1));
+                    LogoutEvent::Started { seconds: 1 }
+                };
+                peer.write(&ServerMsg::Game(GameEvent::Logout(told))).await;
             }
+            Some(ClientMsg::Game(GameRequest::StopAttack)) => {}
             Some(other) => panic!("unexpected {other:?}"),
             None => return leave(&mut lock(&world), me.take()),
         }

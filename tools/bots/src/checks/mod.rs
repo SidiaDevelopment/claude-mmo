@@ -3,6 +3,7 @@
 mod core_kill_loot;
 mod double_login;
 mod edge_kill;
+mod leaving;
 mod malformed;
 mod reused_ticket;
 mod service_restart;

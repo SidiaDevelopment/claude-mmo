@@ -21,7 +21,7 @@ use crate::crew::HUNTING_MAP;
 use crate::docker::{CHAT, CORE_MEADOW, CORE_TOWN, GATEWAY, LOGIN, POSTGRES, SOCIAL, WORLD};
 use crate::fighter::{is_ware, play_frame, Fighter, Style};
 use crate::seed::{newcomer_with, Seed};
-use crate::view::Counters;
+use crate::view::{Counters, Me};
 
 const TOWN: &str = "town";
 /// Loot is random, so gathering can take a while.
@@ -61,14 +61,17 @@ pub struct State {
 impl State {
     /// What the server last confirmed to the bot.
     fn of(bot: &Bot) -> Result<Self> {
-        let me = bot.me()?;
-        Ok(Self {
+        Ok(Self::told(bot.me()?, bot))
+    }
+
+    fn told(me: &Me, bot: &Bot) -> Self {
+        Self {
             map: me.map.clone(),
             position: me.position,
             stats: me.stats,
             dead: me.dead,
             items: bot.belongings.items.values().cloned().collect(),
-        })
+        }
     }
 
     /// In words; empty if everything is the same.
@@ -226,8 +229,9 @@ pub async fn play(backend: &'static Backend) -> Result<(Bot, String)> {
     };
 
     rest(&mut bot).await?;
-    let before = State::of(&bot)?;
-    bot.leave_world().await?;
+    // Health may still come back during the countdown.
+    let last = bot.leave_world().await?;
+    let before = State::told(&last, &bot);
     let (character, account) = (bot.character.clone(), bot.account.clone());
     let errors = bot.prediction_errors();
     bot.disconnect().await;

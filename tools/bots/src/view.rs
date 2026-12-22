@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{Duration, Instant, SystemTime};
 
 use protocol::{
-    ChatError, ChatScope, EnteredWorld, EntityId, EntityKind, EntitySpawn, GameEvent, MoveAck,
-    MoveUpdate, SelfStats, ServerMsg, ShopError, SocialError, SocialEvent, SocialNotice,
+    ChatError, ChatScope, EnteredWorld, EntityId, EntityKind, EntitySpawn, GameEvent, LogoutEvent,
+    MoveAck, MoveUpdate, SelfStats, ServerMsg, ShopError, SocialError, SocialEvent, SocialNotice,
     SocialState, TradeClosed, TradeError, TradeEvent, TradeView, Vec3,
 };
 
@@ -133,6 +133,8 @@ pub struct WorldView {
     pub counters: Counters,
     pub trading: Trading,
     pub social: Social,
+    /// All answers about logging out, oldest first.
+    pub logouts: Vec<LogoutEvent>,
     /// Experience for each kill of its own or of its party.
     pub rewards: Vec<u32>,
     /// Outcomes of shop requests, by request number.
@@ -331,6 +333,7 @@ impl WorldView {
                 self.shop_results.insert(*req, *result);
             }
             GameEvent::Trade(event) => self.apply_trade(event),
+            GameEvent::Logout(event) => self.logouts.push(event.clone()),
             GameEvent::Appearance { id, weapon: new } => {
                 if let Some(EntityKind::Player { weapon, .. }) =
                     self.entities.get_mut(id).map(|e| &mut e.kind)

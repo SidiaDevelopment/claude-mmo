@@ -1,5 +1,6 @@
 //! `bots check double-login`: an account that logs in again takes over from
-//! its older session. One session survives, one character exists.
+//! its older session. One session survives, one character exists. Also: how
+//! characters leave the world.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -78,8 +79,15 @@ pub async fn run(backend: &'static Backend) -> Result<String> {
     for bot in witness.dismiss().await? {
         bot.disconnect().await;
     }
+    let leaving = if backend.movement_only {
+        "leaving in combat NOT checked".to_owned()
+    } else {
+        super::leaving::run(backend)
+            .await
+            .context("leaving the world")?
+    };
     Ok(format!(
-        "{SEQUENTIAL} takeovers, {SIMULTANEOUS} rounds of {AT_ONCE} at once ({overlapped} overlapping), {} appearances witnessed",
+        "{SEQUENTIAL} takeovers, {SIMULTANEOUS} rounds of {AT_ONCE} at once ({overlapped} overlapping), {} appearances witnessed; {leaving}",
         seen.players_appeared
     ))
 }

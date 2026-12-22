@@ -149,6 +149,9 @@ fn sample_messages() -> Vec<ClientMsg> {
         },
         ClientMsg::EnterWorld { character_id: id },
         ClientMsg::Ping { nonce: 5 },
+        ClientMsg::LeaveWorld,
+        ClientMsg::Game(GameRequest::Logout),
+        ClientMsg::Game(GameRequest::CancelLogout),
         ClientMsg::Game(GameRequest::StartAttack { target: entity }),
         ClientMsg::Game(GameRequest::UseSkill {
             skill: "power_strike".into(),
@@ -478,7 +481,12 @@ async fn absurd_requests(backend: &'static Backend) -> Result<usize> {
         let got = bot.enter_as(id).await;
         expect(what, got, WorldError::NoSuchCharacter)?;
     }
-    let got = bot.leave_world().await;
+    bot.send(&ClientMsg::LeaveWorld)?;
+    let got = bot
+        .answer("leaving from the selection", |msg| {
+            matches!(msg, ServerMsg::LeftWorld { .. }).then_some(())
+        })
+        .await;
     expect("leaving from the selection", got, WorldError::NotInWorld)?;
     bot.send(&ClientMsg::Game(GameRequest::Respawn))?;
     bot.ping().await?;
@@ -823,7 +831,9 @@ fn kind_of(request: &GameRequest) -> Option<ActionKind> {
         GameRequest::StopAttack
         | GameRequest::Item { .. }
         | GameRequest::Shop { .. }
-        | GameRequest::Trade(_) => None,
+        | GameRequest::Trade(_)
+        | GameRequest::Logout
+        | GameRequest::CancelLogout => None,
     }
 }
 

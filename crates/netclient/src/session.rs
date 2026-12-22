@@ -481,7 +481,9 @@ impl Session {
     }
 
     /// Starts closing the connection. Messages still in the send queue may be
-    /// lost. `Event::Closed(CloseReason::Local)` follows.
+    /// lost. `Event::Closed(CloseReason::Local)` follows. A character that is
+    /// in the world stays there for the logout time and can be attacked; send
+    /// `ClientMsg::LeaveWorld` first to leave properly.
     pub fn disconnect(&self) {
         self.shared.disconnect.notify_one();
     }
