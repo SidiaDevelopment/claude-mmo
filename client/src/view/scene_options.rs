@@ -1,0 +1,65 @@
+//! Which of the costlier effects the scene is drawn with, besides those that
+//! are [`engine::Effects`].
+
+use engine::{Bloom, Context, ShadowQuality};
+
+/// How bright glowing surfaces are while glow is on, compared with a white
+/// surface in the sun. From 4 on they get a glow around them.
+const GLOWING: f32 = 5.0;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ShadowLevel {
+    /// One map around the player; nothing far away has a shadow.
+    Old,
+    Low,
+    #[default]
+    Medium,
+    High,
+}
+
+impl ShadowLevel {
+    fn quality(self) -> ShadowQuality {
+        match self {
+            Self::Old => ShadowQuality::SINGLE,
+            Self::Low => ShadowQuality::LOW,
+            Self::Medium => ShadowQuality::MEDIUM,
+            Self::High => ShadowQuality::HIGH,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SceneOptions {
+    /// A calculated sky, which also lights the scene and colours the fog.
+    pub sky: bool,
+    pub shadows: ShadowLevel,
+    pub glow: bool,
+    pub particles: bool,
+}
+
+impl Default for SceneOptions {
+    fn default() -> Self {
+        Self {
+            sky: true,
+            shadows: ShadowLevel::default(),
+            glow: true,
+            particles: true,
+        }
+    }
+}
+
+impl SceneOptions {
+    /// Without tone mapping the bright sky would be cut off to plain white, so
+    /// the old one is shown then.
+    pub fn calculated_sky(&self, ctx: &Context) -> bool {
+        self.sky && ctx.effects().tone_mapping
+    }
+
+    /// What does not depend on the map. The engine only does something about it
+    /// if it differs from the last frame.
+    pub fn apply(&self, ctx: &mut Context) {
+        ctx.set_shadow_quality(self.shadows.quality());
+        ctx.set_bloom(self.glow.then(Bloom::default));
+        ctx.set_emissive_strength(if self.glow { GLOWING } else { 1.0 });
+    }
+}

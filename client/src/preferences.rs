@@ -15,6 +15,7 @@ use crate::fps::FrameLimit;
 use crate::ui::menu::{Display, Graphics};
 use crate::view::camera::CameraOptions;
 use crate::view::grass::GrassLevel;
+use crate::view::scene_options::{SceneOptions, ShadowLevel};
 
 /// Saved this long after the last change, not in every frame of a drag.
 const PAUSE: f64 = 0.5;
@@ -107,6 +108,24 @@ fn grass_key(level: GrassLevel) -> &'static str {
     found.map_or("high", |(key, _)| key)
 }
 
+/// In the file and in scripts.
+const SHADOWS: [(&str, ShadowLevel); 4] = [
+    ("old", ShadowLevel::Old),
+    ("low", ShadowLevel::Low),
+    ("medium", ShadowLevel::Medium),
+    ("high", ShadowLevel::High),
+];
+
+pub fn shadows_named(name: &str) -> Option<ShadowLevel> {
+    let found = SHADOWS.iter().find(|(key, _)| *key == name);
+    found.map(|(_, level)| *level)
+}
+
+fn shadows_key(level: ShadowLevel) -> &'static str {
+    let found = SHADOWS.iter().find(|(_, l)| *l == level);
+    found.map_or("medium", |(key, _)| key)
+}
+
 /// `None` also for what does not exist on this system.
 pub fn interface_named(name: &str) -> Option<GraphicsInterface> {
     let found = INTERFACES.iter().find(|(key, _)| *key == name);
@@ -165,6 +184,7 @@ impl Preferences {
             frame_limit: reader.frame_limit(),
         };
         let on = default.graphics.effects;
+        let scene = default.graphics.scene;
         let graphics = Graphics {
             effects: Effects {
                 sky_light: reader.flag("graphics", "sky_light", on.sky_light),
@@ -175,6 +195,12 @@ impl Preferences {
                 surface_detail: reader.detail(on.surface_detail),
             },
             grass: reader.grass(default.graphics.grass),
+            scene: SceneOptions {
+                sky: reader.flag("graphics", "sky", scene.sky),
+                shadows: reader.shadows(scene.shadows),
+                glow: reader.flag("graphics", "glow", scene.glow),
+                particles: reader.flag("graphics", "particles", scene.particles),
+            },
             interface: reader.interface(),
         };
         Self {
@@ -191,6 +217,7 @@ impl Preferences {
         // Without the digits that only exist in the wider type.
         let number = |value: f32| Value::from((f64::from(value) * 100.0).round() / 100.0);
         let lighting = self.graphics.effects;
+        let scene = self.graphics.scene;
         for (section, key, value) in [
             ("sound", "muted", self.muted.into()),
             ("sound", "music", number(self.music)),
@@ -222,6 +249,10 @@ impl Preferences {
                 detail_key(lighting.surface_detail).into(),
             ),
             ("graphics", "grass", grass_key(self.graphics.grass).into()),
+            ("graphics", "sky", scene.sky.into()),
+            ("graphics", "shadows", shadows_key(scene.shadows).into()),
+            ("graphics", "glow", scene.glow.into()),
+            ("graphics", "particles", scene.particles.into()),
             ("graphics", "tone_mapping", lighting.tone_mapping.into()),
             ("graphics", "fog", lighting.fog.into()),
             ("graphics", "baked_light", lighting.baked_light.into()),
@@ -314,6 +345,19 @@ impl Reader<'_> {
         }
         self.problems
             .push(format!("{section}.{key} is not off, low, medium or high"));
+        default
+    }
+
+    fn shadows(&mut self, default: ShadowLevel) -> ShadowLevel {
+        let (section, key) = ("graphics", "shadows");
+        let Some(value) = self.find(section, key) else {
+            return default;
+        };
+        if let Some(level) = value.as_str().and_then(shadows_named) {
+            return level;
+        }
+        self.problems
+            .push(format!("{section}.{key} is not old, low, medium or high"));
         default
     }
 
@@ -524,6 +568,12 @@ mod tests {
                     surface_detail: SurfaceDetail::NormalMaps,
                 },
                 grass: GrassLevel::Medium,
+                scene: SceneOptions {
+                    sky: false,
+                    shadows: ShadowLevel::Old,
+                    glow: false,
+                    particles: false,
+                },
                 interface: GraphicsInterface::Vulkan,
             },
             camera: CameraOptions {

@@ -10,12 +10,15 @@ use engine::{AmbientOcclusion, Effects, GraphicsInterface, KeyCode, SurfaceDetai
 
 use super::condition::{Condition, Number, TradeState};
 use crate::game::Destination;
-use crate::preferences::{detail_named, grass_named, interface_named, occlusion_named};
+use crate::preferences::{
+    detail_named, grass_named, interface_named, occlusion_named, shadows_named,
+};
 use crate::ui::menu::{Graphics, Section};
 use crate::ui::social::Tab;
 use crate::ui::Dock;
 use crate::view::camera::CameraOptions;
 use crate::view::grass::GrassLevel;
+use crate::view::scene_options::ShadowLevel;
 use protocol::{ChatChannel, SocialRequest};
 
 const DEFAULT_STEP_TIMEOUT: Duration = Duration::from_secs(20);
@@ -29,6 +32,10 @@ pub enum Effect {
     AmbientOcclusion(AmbientOcclusion),
     SurfaceDetail(SurfaceDetail),
     Grass(GrassLevel),
+    Sky(bool),
+    Shadows(ShadowLevel),
+    Glow(bool),
+    Particles(bool),
     ToneMapping(bool),
     BakedLight(bool),
     Fog(bool),
@@ -44,6 +51,10 @@ impl Effect {
             Self::AmbientOcclusion(quality) => effects.ambient_occlusion = quality,
             Self::SurfaceDetail(detail) => effects.surface_detail = detail,
             Self::Grass(level) => graphics.grass = level,
+            Self::Sky(on) => graphics.scene.sky = on,
+            Self::Shadows(level) => graphics.scene.shadows = level,
+            Self::Glow(on) => graphics.scene.glow = on,
+            Self::Particles(on) => graphics.scene.particles = on,
             Self::ToneMapping(on) => effects.tone_mapping = on,
             Self::BakedLight(on) => effects.baked_light = on,
             Self::Fog(on) => effects.fog = on,
@@ -68,6 +79,11 @@ fn effect(name: &str, value: &str) -> Result<Effect> {
         let level = level.with_context(|| format!("{value:?} is not off, low, medium or high"))?;
         return Ok(Effect::Grass(level));
     }
+    if name == "shadows" {
+        let level = shadows_named(value);
+        let level = level.with_context(|| format!("{value:?} is not old, low, medium or high"))?;
+        return Ok(Effect::Shadows(level));
+    }
     let on = match value {
         "on" => true,
         "off" => false,
@@ -76,6 +92,9 @@ fn effect(name: &str, value: &str) -> Result<Effect> {
     Ok(match name {
         "all" => Effect::All(on),
         "sky_light" => Effect::SkyLight(on),
+        "sky" => Effect::Sky(on),
+        "glow" => Effect::Glow(on),
+        "particles" => Effect::Particles(on),
         "tone_mapping" => Effect::ToneMapping(on),
         "baked_light" => Effect::BakedLight(on),
         "fog" => Effect::Fog(on),
@@ -786,6 +805,7 @@ impl<'a> Args<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::view::scene_options::SceneOptions;
 
     fn steps(text: &str) -> Vec<Step> {
         let script = parse(text, &HashMap::new()).unwrap();
@@ -927,6 +947,7 @@ mod tests {
             ("effect ambient_occlusion on", "off, low or high"),
             ("effect surface_detail on", "off, normal_maps or"),
             ("effect grass on", "off, low, medium or"),
+            ("effect shadows off", "old, low, medium or"),
             ("friend eat Bob", "cannot friend"),
             ("skill 999", "too large"),
             ("wait_until trade lost", "never"),
@@ -964,5 +985,20 @@ mod tests {
         assert_eq!(graphics.effects.surface_detail, SurfaceDetail::NormalMaps);
         effect("grass", "low").unwrap().apply(&mut graphics);
         assert_eq!(graphics.grass, GrassLevel::Low);
+        for (name, value) in [
+            ("sky", "off"),
+            ("shadows", "old"),
+            ("glow", "off"),
+            ("particles", "off"),
+        ] {
+            effect(name, value).unwrap().apply(&mut graphics);
+        }
+        let old = SceneOptions {
+            sky: false,
+            shadows: ShadowLevel::Old,
+            glow: false,
+            particles: false,
+        };
+        assert_eq!(graphics.scene, old);
     }
 }

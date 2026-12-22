@@ -10,6 +10,7 @@ use super::ground::{self, Floor};
 use super::layout::Layout;
 use super::plan::Object;
 use super::props::Textures;
+use super::scene_options::SceneOptions;
 use super::turf::{Sward, Turf, PLANT_RADIUS};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -41,13 +42,14 @@ impl GrassLevel {
     }
 }
 
-/// How the grass is to be drawn now.
+/// How the grass, and with it the rest of the scenery, is to be drawn now.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct GrassOptions {
     pub level: GrassLevel,
-    /// Where the wind stands still, in seconds. A script sets it, so that its
-    /// pictures are the same every time.
+    /// Where the wind and the clouds stand still, in seconds. A script sets it,
+    /// so that its pictures are the same every time.
     pub wind_time: Option<f64>,
+    pub scene: SceneOptions,
 }
 
 /// The grass of one map.

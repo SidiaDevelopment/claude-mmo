@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{bail, Context as _};
-use engine::{Context, Grass, Mesh, TextureData, Vec3};
+use engine::{load_gltf, Context, Grass, Mesh, ModelError, Sway, TextureData, Vec3};
 
 use super::grass;
+use super::smoke::chimney;
 use super::surface::Surfaces;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -101,11 +102,34 @@ impl Prop {
             Self::HayBale => "hay_bale",
         }
     }
+
+    /// How a plant moves in the wind. Trunks stand still, also those in one
+    /// model with their crown.
+    fn sway(self) -> Option<Sway> {
+        let (strength, flutter) = match self {
+            Self::GrassTuft | Self::GrassTall | Self::FlowersRed | Self::FlowersBlue => (0.5, 0.01),
+            Self::Bush => (0.25, 0.015),
+            Self::Broadleaf | Self::Oak | Self::OakCrown => (0.12, 0.02),
+            Self::Conifer => (0.08, 0.015),
+            _ => return None,
+        };
+        Some(Sway {
+            strength,
+            flutter,
+            ..Sway::default()
+        })
+    }
+
+    fn is_house(self) -> bool {
+        matches!(self, Self::House | Self::HouseStone | Self::HouseThatched)
+    }
 }
 
 pub struct Props {
     /// In the order of [`Prop::ALL`].
     meshes: Vec<Mesh>,
+    /// Where smoke leaves each kind of house.
+    chimneys: Vec<(Prop, Vec3)>,
     pub textures: Textures,
     pub surfaces: Surfaces,
     pub grass: Grass,
@@ -157,10 +181,22 @@ impl Textures {
 
 impl Props {
     pub fn load(ctx: &Context, assets: &Path) -> anyhow::Result<Self> {
-        let model = |prop: Prop| ctx.load_model(prop.path(assets));
+        let mut chimneys = Vec::new();
+        let mut model = |prop: Prop| {
+            let data = load_gltf(prop.path(assets))?;
+            let top = chimney(&data).filter(|_| prop.is_house());
+            chimneys.extend(top.map(|top| (prop, top)));
+            let mesh = ctx.create_mesh(&data)?;
+            Ok(prop
+                .sway()
+                .map_or_else(|| mesh.clone(), |s| mesh.swaying(s)))
+        };
+        let meshes = Prop::ALL.into_iter().map(&mut model);
+        let meshes = meshes.collect::<Result<_, ModelError>>()?;
         let textures = Textures::load(assets)?;
         Ok(Self {
-            meshes: Prop::ALL.into_iter().map(model).collect::<Result<_, _>>()?,
+            meshes,
+            chimneys,
             grass: ctx.create_grass(&grass::style(&textures))?,
             textures,
             surfaces: Surfaces::load(assets),
@@ -169,6 +205,11 @@ impl Props {
 
     pub fn mesh(&self, prop: Prop) -> &Mesh {
         &self.meshes[prop as usize]
+    }
+
+    pub fn chimney(&self, prop: Prop) -> Option<Vec3> {
+        let found = self.chimneys.iter().find(|(house, _)| *house == prop);
+        found.map(|(_, top)| *top)
     }
 
     pub fn bounds(&self, prop: Prop) -> (Vec3, Vec3) {
