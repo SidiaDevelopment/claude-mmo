@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use engine::egui::{self, pos2, vec2, Align2, Color32, Rect, RichText, Sense, Ui};
-use engine::{DisplayInfo, GpuTiming, RenderStats};
+use engine::{DisplayInfo, GpuTiming, PostTimes, RenderStats};
 
 use super::theme;
 use crate::game::prediction::Corrections;
@@ -43,6 +43,10 @@ pub struct PerformanceWindow {
 pub struct Sources<'a> {
     pub stats: &'a RenderStats,
     pub display: &'a DisplayInfo,
+    /// Parts of the time for the scene, in the last frame.
+    pub post: PostTimes,
+    /// Alive, in view or not.
+    pub particles: usize,
     /// The map and whether it has baked light. `None` outside the world.
     pub baked_light: Option<(String, &'static str)>,
     /// `None` outside the world.
@@ -67,7 +71,9 @@ impl PerformanceWindow {
         }
         self.graph(&performance.frames);
         self.costs(report);
+        self.post(&sources.post);
         self.scene(sources.stats);
+        self.particles(sources);
         if let Some((map, state)) = &sources.baked_light {
             self.row("light", format!("{map}: baked light {state}"));
         }
@@ -141,6 +147,24 @@ impl PerformanceWindow {
             GpuTiming::Unsupported => self.row("total", "not supported"),
             GpuTiming::Off | GpuTiming::Pending => self.row("total", "measuring..."),
         }
+    }
+
+    /// Follows the costs of the graphics card, which include it.
+    fn post(&mut self, times: &PostTimes) {
+        self.row(
+            " particles",
+            format!("{} of scene", millis(times.particles)),
+        );
+        self.row(" glow", format!("{} of scene", millis(times.bloom)));
+        self.row(" finish", format!("{} of scene", millis(times.finish)));
+    }
+
+    fn particles(&mut self, sources: &Sources) {
+        let drawn = sources.stats.particles.instances;
+        self.row(
+            "particles",
+            format!("{} alive, {drawn} in view", sources.particles),
+        );
     }
 
     fn scene(&mut self, stats: &RenderStats) {
@@ -366,6 +390,8 @@ mod tests {
         };
         let sources = Sources {
             stats: &RenderStats::default(),
+            post: PostTimes::default(),
+            particles: 0,
             display: &display,
             baked_light: Some(("town".into(), "ok")),
             corrections: None,

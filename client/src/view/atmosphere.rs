@@ -1,7 +1,9 @@
 //! The sky, the light and the distance of each map. A new map gets its look
 //! here; until then it looks like the engine's default.
 
-use engine::{Atmosphere, Color, Context, Wind};
+use engine::{Atmosphere, Clouds, Color, Context, Light, Sky, SkyFog, Vec2, Wind};
+
+use super::grass::GrassOptions;
 
 /// Nothing is visible beyond this many metres from the camera. The ground ends
 /// 70 m outside the playable area, and nobody should see where.
@@ -12,8 +14,33 @@ pub struct Look {
     /// High above the horizon; everywhere if the player has switched off fog.
     sky: Color,
     air: Atmosphere,
-    /// Strength of the wind in the grass.
+    /// Strength of the wind in the plants.
     wind: f32,
+    weather: Weather,
+}
+
+/// The calculated sky of a map, which takes the place of the colours above.
+/// The sun stands where the baked light was made for, on every map and all day.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Weather {
+    /// Factor on the light of the sky.
+    brightness: f32,
+    haze: f32,
+    clouds: f32,
+    /// Metres per second, along X and Z.
+    drift: Vec2,
+    /// In place of that of the air.
+    exposure: f32,
+}
+
+impl Weather {
+    const FAIR: Self = Self {
+        brightness: 1.0,
+        haze: 0.8,
+        clouds: 0.35,
+        drift: Vec2::new(9.0, 4.0),
+        exposure: 1.0,
+    };
 }
 
 impl Look {
@@ -34,6 +61,11 @@ impl Look {
                 },
                 // Between walls and houses.
                 wind: 0.16,
+                weather: Weather {
+                    clouds: 0.3,
+                    drift: Vec2::new(6.0, 3.0),
+                    ..Weather::FAIR
+                },
             },
             // Open grass: greener light from below, a little more haze.
             "meadow" => Self {
@@ -48,6 +80,13 @@ impl Look {
                     lightmap_occlusion: 0.5,
                 },
                 wind: 0.38,
+                weather: Weather {
+                    haze: 1.2,
+                    clouds: 0.36,
+                    drift: Vec2::new(13.0, 6.0),
+                    exposure: 1.05,
+                    ..Weather::FAIR
+                },
             },
             _ => Self {
                 sky: Color::hex(0x87b5d9),
@@ -56,6 +95,7 @@ impl Look {
                     ..Atmosphere::default()
                 },
                 wind: 0.3,
+                weather: Weather::FAIR,
             },
         }
     }
@@ -68,13 +108,36 @@ impl Look {
         &self.air
     }
 
-    /// `wind_time`: see [`GrassOptions`](super::grass::GrassOptions).
-    pub fn apply(&self, ctx: &mut Context, wind_time: Option<f64>) {
+    /// `ground`: mean colour of the ground, which the sky is reflected from.
+    pub fn apply(&self, ctx: &mut Context, ground: Color, options: &GrassOptions) {
+        let mut air = self.air;
+        let mut light = Light::default();
+        let sky = options.scene.calculated_sky(ctx).then(|| {
+            let weather = self.weather;
+            Sky {
+                brightness: weather.brightness,
+                haze: weather.haze,
+                ground,
+                clouds: Clouds {
+                    cover: weather.clouds,
+                    velocity: weather.drift,
+                    time: options.wind_time,
+                },
+                fog: SkyFog::default(),
+                ..Sky::default()
+            }
+        });
+        if let Some(sky) = &sky {
+            air.exposure = self.weather.exposure;
+            light.color = sky.sunlight(light.direction);
+        }
+        ctx.set_light(light);
+        ctx.set_sky(sky);
         ctx.set_sky_color(self.sky);
-        ctx.set_atmosphere(self.air);
+        ctx.set_atmosphere(air);
         ctx.set_wind(Wind {
             strength: self.wind,
-            time: wind_time,
+            time: options.wind_time,
             ..Wind::default()
         });
     }

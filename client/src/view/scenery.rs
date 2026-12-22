@@ -2,6 +2,7 @@
 //! large as their collision shape, so what you see is what blocks you; only
 //! tree crowns and roofs, high above the characters, are wider.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -16,6 +17,7 @@ use super::cobbles::Cobbles;
 use super::grass::{Field, GrassOptions};
 use super::plan::{Class, Object, Plan, Role, OAK_ROOTS};
 use super::props::{Prop, Props};
+use super::smoke::Chimneys;
 use super::{forest, ground, raycast};
 
 /// Plants are drawn up to this distance and shrink away from the first on.
@@ -48,7 +50,11 @@ struct Patch {
 }
 
 pub struct Scenery {
+    /// The key of its map.
+    map: String,
     look: Look,
+    /// Mean colour of the ground.
+    ground_color: Color,
     props: Rc<Props>,
     baked: Result<Baked, Problem>,
     /// Flat, and how its parts are lit.
@@ -65,12 +71,18 @@ pub struct Scenery {
     /// Drawn instead of the grass if there is to be none.
     tufts: Vec<Patch>,
     grass: Field,
+    /// Where smoke rises.
+    chimney_tops: Vec<Vec3>,
+    chimneys: Rc<Chimneys>,
+    /// Whether there are to be particles, as of the last time it was drawn.
+    particles: Cell<bool>,
 }
 
 /// The sceneries of the maps seen so far. Building one takes a moment, so a
 /// player who comes back does not wait again.
 pub struct Sceneries {
     props: Rc<Props>,
+    chimneys: Rc<Chimneys>,
     baked: Loading,
     known: HashMap<String, Rc<Scenery>>,
 }
@@ -79,6 +91,7 @@ impl Sceneries {
     pub fn new(props: Props, baked: Loading) -> Self {
         Self {
             props: Rc::new(props),
+            chimneys: Rc::default(),
             baked,
             known: HashMap::new(),
         }
@@ -89,7 +102,13 @@ impl Sceneries {
             return Ok(scenery.clone());
         }
         let start = std::time::Instant::now();
-        let scenery = Rc::new(Scenery::new(ctx, &self.props, &mut self.baked, map)?);
+        let scenery = Rc::new(Scenery::new(
+            ctx,
+            &self.props,
+            &self.chimneys,
+            &mut self.baked,
+            map,
+        )?);
         tracing::info!(map = map.key, took = ?start.elapsed(), "built the scenery");
         self.known.insert(map.key.clone(), scenery.clone());
         Ok(scenery)
@@ -100,6 +119,7 @@ impl Scenery {
     fn new(
         ctx: &Context,
         props: &Rc<Props>,
+        chimneys: &Rc<Chimneys>,
         baked: &mut Loading,
         map: &MapDef,
     ) -> Result<Self, ModelError> {
@@ -131,6 +151,7 @@ impl Scenery {
         let tufts = patches(&tufts.collect::<Vec<_>>());
         let mut models: HashMap<Prop, Vec<(Mat4, Appearance)>> = HashMap::new();
         let mut crowns = Vec::new();
+        let mut chimney_tops = Vec::new();
         let (mut forest, mut plants) = (Vec::new(), Vec::new());
         for object in plan.objects {
             let look = lit(&object);
@@ -145,6 +166,8 @@ impl Scenery {
                 Role::Forest => forest.push((object, look)),
                 Role::Plant => plants.push((object, look)),
                 Role::Building | Role::Trunk | Role::Dressing | Role::Beyond => {
+                    let top = props.chimney(object.prop);
+                    chimney_tops.extend(top.map(|top| object.transform.transform_point3(top)));
                     let places = models.entry(object.prop).or_default();
                     places.push((object.transform, look));
                 }
@@ -171,8 +194,16 @@ impl Scenery {
             }
         }
         let cobbles = Cobbles::new(ctx, map, grounds)?;
+        // Between houses there is more pavement than grass.
+        let ground_texture = if map.safe {
+            &props.textures.cobble
+        } else {
+            &props.textures.grass
+        };
         Ok(Self {
+            map: map.key.clone(),
             look: Look::of(&map.key),
+            ground_color: ground::mean_color(ground_texture),
             props: props.clone(),
             ground: flat,
             ground_looks,
@@ -185,6 +216,9 @@ impl Scenery {
             patches: patches(&plants),
             tufts,
             grass,
+            chimney_tops,
+            chimneys: chimneys.clone(),
+            particles: Cell::new(false),
         })
     }
 
@@ -204,10 +238,19 @@ impl Scenery {
         }
     }
 
+    /// See [`Self::particles`](field@Self::particles).
+    pub fn particles(&self) -> bool {
+        self.particles.get()
+    }
+
     /// `subject` is what the camera looks at and must stay visible.
     pub fn draw(&self, ctx: &mut Context, subject: Vec3, grass: GrassOptions) {
         // Every frame: this way the login screen gets its own back as well.
-        self.look.apply(ctx, grass.wind_time);
+        self.look.apply(ctx, self.ground_color, &grass);
+        grass.scene.apply(ctx);
+        self.particles.set(grass.scene.particles);
+        self.chimneys
+            .show(ctx, &self.map, &self.chimney_tops, grass.scene.particles);
         ctx.set_grass_pushers([]);
         ctx.set_lightmap(self.baked.as_ref().ok().map(|b| &b.lightmap));
         let raised = ctx.effects().surface_detail == SurfaceDetail::Displacement;

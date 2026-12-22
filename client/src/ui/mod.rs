@@ -13,6 +13,7 @@ pub mod login;
 pub mod menu;
 pub mod performance;
 pub mod prompts;
+pub mod scene_options;
 pub mod shop;
 pub mod social;
 pub mod theme;

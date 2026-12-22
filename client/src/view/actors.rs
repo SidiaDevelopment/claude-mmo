@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use engine::{
-    AmbientLight, AnimatedModel, Animator, Color, Context, Mat4, Mesh, MeshData, ModelError,
-    PlayMode, Ray, Vec3,
+    load_gltf, AmbientLight, AnimatedModel, Animator, Color, Context, Mat4, Mesh, MeshData,
+    ModelError, PlayMode, Ray, Vec3,
 };
 use gamedata::{GameData, MapDef};
 use protocol::EntityId;
@@ -14,6 +14,7 @@ use protocol::EntityId;
 use super::animation::{Clip, Moment, Playing};
 use super::raycast;
 use super::scenery::Scenery;
+use super::sparks::{Sparks, CHEST};
 use crate::game::effects::{Flare, CORPSE_SECONDS};
 use crate::game::entities::Kind;
 use crate::game::interpolation::lerp_angle;
@@ -37,6 +38,8 @@ const RING_IN_GRASS: f32 = 1.6;
 const ABOVE_GRASS: f32 = 0.05;
 /// The server reports a blow when it lands; the picture catches up a little.
 const ATTACK_SPEED: f32 = 1.3;
+/// How bright the light in a portal is while others glow at full strength.
+const PORTAL_IN_GLOW: f32 = 0.4;
 /// What bandits hold: the thing they drop.
 const BANDITS_WEAPON: (&str, &str) = ("bandit", "bandit_saber");
 
@@ -64,6 +67,9 @@ pub struct Models {
     weapons: HashMap<String, Mesh>,
     loot: Mesh,
     portal: Mesh,
+    /// The same with a darker light in it, for when the engine makes glowing
+    /// surfaces brighter: the swirl would be white.
+    portal_in_glow: Mesh,
     /// Outer radius 1.
     ring: Mesh,
     /// The same, thin and bright, for effects.
@@ -109,13 +115,15 @@ impl Models {
                 weapons.insert(item.key.clone(), still(model)?);
             }
         }
+        let portal = load_gltf(assets.join("models/portal.gltf"))?;
         Ok(Self {
             player: figure("models/player.gltf", 4.8)?,
             monsters,
             npcs,
             weapons,
             loot: still("models/loot.gltf")?,
-            portal: still("models/portal.gltf")?,
+            portal: ctx.create_mesh(&portal)?,
+            portal_in_glow: ctx.create_mesh(&dimmed(portal, PORTAL_IN_GLOW))?,
             ring: ctx.create_mesh(&MeshData::ring(0.86, 1.0, 48))?,
             wave: ctx.create_mesh(&MeshData::ring(0.95, 1.0, 64).glowing())?,
             ball: ctx.create_mesh(&MeshData::sphere(1.0, 14).colored(Color::WHITE).glowing())?,
@@ -243,6 +251,7 @@ pub struct Actors {
     bodies: HashMap<EntityId, Body>,
     /// Facing of the player's own body.
     own_yaw: Option<f32>,
+    sparks: Sparks,
 }
 
 struct Pose {
@@ -297,7 +306,8 @@ impl Actors {
                 }
                 Kind::Portal { .. } => {
                     let light = scenery.light_at(position + Vec3::Y * BODY_LIGHT);
-                    draw_portal(ctx, models, light, world, position, now);
+                    let sparks = scenery.particles().then_some(&mut self.sparks);
+                    draw_portal(ctx, models, light, world, (*id, position), now, sparks);
                 }
                 kind => {
                     let pose = Pose {
@@ -332,8 +342,11 @@ impl Actors {
         ctx.set_grass_pushers(in_grass);
         for (flare, start) in &world.effects.flares {
             let part = ((now - start) / flare.seconds()).clamp(0.0, 1.0) as f32;
-            draw_flare(ctx, models, flare, part);
+            draw_flare(ctx, models, flare, part, scenery.particles());
         }
+        let length = |monster: &str| models.length(monster);
+        self.sparks
+            .show(ctx, world, now, scenery.particles(), length);
     }
 
     #[allow(clippy::too_many_arguments)] // One call per character and frame.
@@ -370,6 +383,16 @@ impl Actors {
             ctx.draw(weapon, transform * hand, Color::WHITE.lit_by(light));
         }
     }
+}
+
+/// With darker colours where it glows.
+fn dimmed(mut mesh: MeshData, factor: f32) -> MeshData {
+    for vertex in mesh.vertices.iter_mut().filter(|v| v.glow > 0.0) {
+        for channel in &mut vertex.color[..3] {
+            *channel *= factor;
+        }
+    }
+    mesh
 }
 
 /// Red for a moment after a hit.
@@ -453,20 +476,26 @@ pub fn portal_transform(map: &MapDef, at: Vec3) -> Mat4 {
 }
 
 /// The arch, and light around it; the ring on the ground is where one
-/// has to step.
+/// has to step. `sparks`: `None` without particles.
 fn draw_portal(
     ctx: &mut Context,
     models: &Models,
     light: AmbientLight,
     world: &World,
-    at: Vec3,
+    (id, at): (EntityId, Vec3),
     now: f64,
+    sparks: Option<&mut Sparks>,
 ) {
     let map = &world.map;
     let transform = portal_transform(map, at);
     let covers = portal_covers_player(ctx, models, world, at);
     if !covers {
-        ctx.draw(&models.portal, transform, Color::WHITE.lit_by(light));
+        let arch = if ctx.emissive_strength() > 1.0 {
+            &models.portal_in_glow
+        } else {
+            &models.portal
+        };
+        ctx.draw(arch, transform, Color::WHITE.lit_by(light));
     }
     let radius = map
         .portal
@@ -478,6 +507,10 @@ fn draw_portal(
     let wave = (now * 0.6).rem_euclid(1.0) as f32;
     let fading = blue.scaled(1.4 * (1.0 - wave) + 0.2);
     ring(ctx, models, at, radius * (1.0 - wave * 0.9), fading);
+    if let Some(sparks) = sparks {
+        sparks.portal(ctx, id, transform, !covers);
+        return;
+    }
     // Sparks rising through the arch.
     for i in 0..if covers { 0 } else { 10 } {
         let i = i as f32;
@@ -495,7 +528,8 @@ fn draw_portal(
     }
 }
 
-fn draw_flare(ctx: &mut Context, models: &Models, flare: &Flare, part: f32) {
+/// `particles`: there is a trail of fire as well.
+fn draw_flare(ctx: &mut Context, models: &Models, flare: &Flare, part: f32, particles: bool) {
     match *flare {
         Flare::Burst { center, radius } => {
             let grown = radius * (1.0 - (1.0 - part).powi(2));
@@ -512,8 +546,13 @@ fn draw_flare(ctx: &mut Context, models: &Models, flare: &Flare, part: f32) {
             }
         }
         Flare::Bolt { from, to } => {
-            let at = from.lerp(to, part) + Vec3::Y * 1.1;
-            ball(ctx, models, at, 0.24, Color::hex(0xff7a1f).scaled(2.0));
+            let at = from.lerp(to, part) + Vec3::Y * CHEST;
+            // The heart of the fire around it, or all there is.
+            let size = if particles { 0.15 } else { 0.24 };
+            ball(ctx, models, at, size, Color::hex(0xff7a1f).scaled(2.0));
+            if particles {
+                return;
+            }
             let behind = (from - to).normalize_or_zero();
             for i in 1..5 {
                 let i = i as f32;
@@ -541,13 +580,23 @@ fn ring(ctx: &mut Context, models: &Models, at: Vec3, radius: f32, color: Color)
     ctx.draw(&models.ring, transform, color);
 }
 
+/// For meshes that glow by themselves. While the engine makes glowing surfaces
+/// brighter, for lamps, these are to be this much brighter than without: more
+/// would turn their colour into white.
+fn toned(ctx: &Context, color: Color, brighter: f32) -> Color {
+    let strength = ctx.emissive_strength();
+    color.scaled(brighter.min(strength) / strength.max(f32::MIN_POSITIVE))
+}
+
 fn wave(ctx: &mut Context, models: &Models, at: Vec3, radius: f32, color: Color) {
+    let color = toned(ctx, color, 1.5);
     let transform = Mat4::from_translation(at + Vec3::Y * 0.04)
         * Mat4::from_scale(Vec3::new(radius, 1.0, radius));
     ctx.draw(&models.wave, transform, color);
 }
 
 fn ball(ctx: &mut Context, models: &Models, at: Vec3, radius: f32, color: Color) {
+    let color = toned(ctx, color, 2.0);
     let transform = Mat4::from_translation(at) * Mat4::from_scale(Vec3::splat(radius));
     ctx.draw(&models.ball, transform, color);
 }
