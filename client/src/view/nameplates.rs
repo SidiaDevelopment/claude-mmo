@@ -35,8 +35,8 @@ const RISE: f32 = 46.0;
 #[derive(Default)]
 pub struct Nameplates {
     plates: HashMap<EntityId, Shown>,
-    /// Sideways position of each damage number.
-    numbers: HashMap<u64, f32>,
+    /// Where each damage number was moved to be readable.
+    numbers: HashMap<u64, egui::Vec2>,
 }
 
 #[derive(Clone, Copy)]
@@ -180,20 +180,14 @@ impl Nameplates {
             // Everything it still passes on its way up.
             let end = start - egui::vec2(0.0, RISE);
             let way = Rect::from_min_max(
-                egui::pos2(at.x - extent.x * 0.5, end.y - extent.y),
-                egui::pos2(at.x + extent.x * 0.5, at.y),
+                egui::pos2(at.x - extent.x * 0.5 - GAP, end.y - extent.y),
+                egui::pos2(at.x + extent.x * 0.5 + GAP, at.y),
             );
-            let side = free_side(way, &taken, self.numbers.get(&number.id).copied());
-            offsets.insert(number.id, side);
-            taken.push(way.translate(egui::vec2(side, 0.0)));
+            let moved = free_place(way, &taken, self.numbers.get(&number.id).copied());
+            offsets.insert(number.id, moved);
+            taken.push(way.translate(moved));
             let fade = ((1.0 - age) * 2.0).clamp(0.0, 1.0);
-            label(
-                painter,
-                at + egui::vec2(side, 0.0),
-                &text,
-                color.gamma_multiply(fade),
-                size,
-            );
+            label(painter, at + moved, &text, color.gamma_multiply(fade), size);
         }
         self.numbers = offsets;
     }
@@ -230,20 +224,25 @@ fn lifts(wanted: &[Rect]) -> Vec<Option<f32>> {
     wanted.iter().map(&mut place).collect()
 }
 
-/// How far to move something sideways to be clear of `taken`: where it was
-/// before if that is still free, else the nearest free place.
-fn free_side(rect: Rect, taken: &[Rect], before: Option<f32>) -> f32 {
-    let free = |side: &f32| {
-        let here = rect.translate(egui::vec2(*side, 0.0));
+/// How far to move something to be clear of `taken`: where it was before if
+/// that is still free, else the nearest free place, sideways or above.
+fn free_place(rect: Rect, taken: &[Rect], before: Option<egui::Vec2>) -> egui::Vec2 {
+    let free = |by: &egui::Vec2| {
+        let here = rect.translate(*by);
         !taken.iter().any(|t| overlap(t, &here))
     };
-    let steps = (0..=24).flat_map(|n| [n as f32 * 8.0, n as f32 * -8.0]);
-    before
-        .into_iter()
-        .chain(steps)
-        .find(free)
+    if let Some(before) = before.filter(free) {
+        return before;
+    }
+    let rows = (0..=8).map(|n| n as f32 * -20.0);
+    let places = rows.flat_map(|y| {
+        (0..=24).flat_map(move |n| [n as f32 * 8.0, n as f32 * -8.0].map(|x| egui::vec2(x, y)))
+    });
+    places
+        .filter(free)
+        .min_by(|a, b| a.length().total_cmp(&b.length()))
         .or(before)
-        .unwrap_or(0.0)
+        .unwrap_or_default()
 }
 
 fn overlap(a: &Rect, b: &Rect) -> bool {
@@ -397,10 +396,15 @@ mod tests {
     fn numbers_keep_clear_and_keep_their_place() {
         let number = Rect::from_center_size(egui::pos2(0.0, 0.0), egui::vec2(20.0, 60.0));
         let plates = [rect(0.0, 0.0)];
-        let side = free_side(number, &plates, None);
-        assert!(side.abs() >= 50.0 && side.abs() < 60.0, "{side}");
-        assert_eq!(free_side(number, &plates, Some(-80.0)), -80.0);
-        assert_eq!(free_side(number, &[], None), 0.0);
+        let moved = free_place(number, &plates, None);
+        assert!((43.0..60.0).contains(&moved.length()), "{moved:?}");
+        let before = egui::vec2(-80.0, 0.0);
+        assert_eq!(free_place(number, &plates, Some(before)), before);
+        assert_eq!(free_place(number, &[], None), egui::Vec2::ZERO);
+        // A whole row of names: above it, not on it.
+        let row: Vec<Rect> = (-5..=5).map(|n| rect(n as f32 * 80.0, 0.0)).collect();
+        let moved = free_place(number, &row, None);
+        assert!(!row.iter().any(|r| overlap(r, &number.translate(moved))));
     }
 
     #[test]

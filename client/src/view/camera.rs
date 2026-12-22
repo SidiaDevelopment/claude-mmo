@@ -28,6 +28,10 @@ pub struct OrbitCamera {
     /// How far the camera looks down, radians.
     pub pitch: f32,
     pub distance: f32,
+    /// Point looked at, from the character, and angle by which the view is
+    /// turned to the right of `yaw`; both to make room for windows.
+    off: Vec3,
+    aside: f32,
     /// Shorter than `distance` while an obstacle is in the way.
     actual: f32,
 }
@@ -39,6 +43,8 @@ impl OrbitCamera {
             // High enough to see a monster close in front of the character.
             pitch: 0.78,
             distance: 10.0,
+            off: Vec3::ZERO,
+            aside: 0.0,
             actual: 10.0,
         }
     }
@@ -68,9 +74,17 @@ impl OrbitCamera {
         ]
     }
 
+    /// Moves the picture to the left by the angle `aside`, and its centre from
+    /// the character by `off`. Movement keys and turning are not affected.
+    pub fn make_room(&mut self, off: Vec3, aside: f32, dt: f32) {
+        let part = 1.0 - (-8.0 * dt).exp();
+        self.off += (off - self.off) * part;
+        self.aside += (aside - self.aside) * part;
+    }
+
     /// The camera for a character standing at `feet`.
     pub fn place(&mut self, feet: Vec3, obstacles: &[Obstacle], dt: f32) -> Camera {
-        let target = feet + Vec3::Y * LOOK_AT_HEIGHT;
+        let target = feet + self.off + Vec3::Y * LOOK_AT_HEIGHT;
         let (sin, cos) = self.yaw.sin_cos();
         let level = self.pitch.cos();
         let back = Vec3::new(-sin * level, self.pitch.sin(), -cos * level);
@@ -95,6 +109,7 @@ impl OrbitCamera {
         let position = target + back * self.actual;
         let high = (self.pitch - TILT_PITCH.0) / (TILT_PITCH.1 - TILT_PITCH.0);
         let down = self.pitch - TILT_UP * high.clamp(0.0, 1.0);
+        let (sin, cos) = (self.yaw - self.aside).sin_cos();
         let ahead = Vec3::new(sin * down.cos(), -down.sin(), cos * down.cos());
         Camera::look_at(position, position + ahead * self.actual)
     }
@@ -135,6 +150,18 @@ mod tests {
             let here = camera.world_to_screen(Vec3::ZERO, size).visible().unwrap();
             let there = camera.world_to_screen(Vec3::new(x, 0.0, z), size);
             assert!(there.visible().unwrap().x > here.x + 10.0);
+        }
+    }
+
+    #[test]
+    fn room_for_windows_is_made_at_the_right() {
+        let size = Vec2::new(1280.0, 720.0);
+        for yaw in [0.0, 2.0, 5.0] {
+            let mut orbit = OrbitCamera::new(yaw);
+            orbit.make_room(Vec3::ZERO, 0.35, 10.0);
+            let camera = orbit.place(Vec3::ZERO, &[], 1.0);
+            let at = camera.world_to_screen(Vec3::Y, size).visible().unwrap();
+            assert!((150.0..500.0).contains(&at.x), "{at}");
         }
     }
 

@@ -150,7 +150,7 @@ pub fn action_error(action: ActionKind, error: ActionError) -> String {
         ActionError::OnCooldown => "it is not ready yet",
         ActionError::UnknownSkill => "the server does not know it",
         ActionError::WrongState if action == ActionKind::Respawn => "you are not dead",
-        ActionError::WrongState => "you are dead",
+        ActionError::WrongState => "you are dead or on your way to another place",
         ActionError::NotYours => "it belongs to someone else",
         ActionError::BagFull => "your bag is full",
         ActionError::Busy => "the server is busy, try again",
@@ -172,7 +172,7 @@ pub fn item_error(what: &str, error: ItemError) -> String {
         ItemError::Failed => "the server could not save the change; nothing was lost",
         ItemError::NotUsable => "it cannot be used",
         ItemError::OnCooldown => "you have to wait a moment after the last potion",
-        ItemError::WrongState => "you are dead",
+        ItemError::WrongState => "you are dead or on your way to another place",
     };
     format!("Could not {what}: {why}.")
 }
@@ -187,7 +187,7 @@ pub fn shop_error(what: &str, error: ShopError) -> String {
         ShopError::NotEnoughGold => "you do not have enough gold",
         ShopError::BagFull => "your bag is full",
         ShopError::InvalidItem => "you no longer have it in your bag",
-        ShopError::WrongState => "you are dead",
+        ShopError::WrongState => "you are dead or on your way to another place",
         ShopError::Busy => "it is part of a trade, or another change is still being saved",
         ShopError::Failed => "the server could not save it; you kept your gold and items",
     };

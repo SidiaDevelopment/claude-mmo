@@ -294,6 +294,9 @@ impl Runner {
             Step::Click(who) => click(client, ctx, memory, who, now),
             Step::ClickLoot => {
                 let world = &game(client)?.world;
+                if world.dead {
+                    return Ok(Progress::Done);
+                }
                 let loot = world.nearest(Entity::is_my_loot).map(|(id, _)| id);
                 pick_up(client, memory, loot, true, ctx, now)
             }
@@ -304,11 +307,17 @@ impl Runner {
             }
             Step::PickUp => {
                 let world = &game(client)?.world;
+                if world.dead {
+                    return Ok(Progress::Done);
+                }
                 let loot = world.nearest(Entity::is_my_loot).map(|(id, _)| id);
                 pick_up(client, memory, loot, false, ctx, now)
             }
             Step::PickUpAll => {
                 let world = &game(client)?.world;
+                if world.dead {
+                    return Ok(Progress::Done);
+                }
                 let loot = world.nearest(Entity::is_my_loot).map(|(id, _)| id);
                 if loot.is_none() && memory.drop.is_none() {
                     return Ok(Progress::Done);

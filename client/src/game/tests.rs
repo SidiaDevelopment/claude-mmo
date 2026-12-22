@@ -294,7 +294,7 @@ fn another_map_is_a_new_start_with_the_same_character() {
     let lines = old.log.recent(0.0, 9.0, 9).count();
     new.follow(old, 1.0);
     assert!(new.entities.is_empty() && new.target().is_none() && !new.attacking());
-    assert!(new.trade.asked.is_none() && new.skills.0[0].remaining(1.0) == 0.0);
+    assert!(new.trade.asked.is_none() && new.skills.0[0].remaining(1.0) > 0.0);
     assert_eq!(new.log.recent(1.0, 9.0, 9).count(), lines);
     assert_eq!(new.banner.as_ref().unwrap().title, new.map.name);
     assert_eq!(new.me.position(), Vec3::new(3.0, 0.0, 4.0));

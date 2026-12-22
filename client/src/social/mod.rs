@@ -2,7 +2,6 @@
 //! the character, not to a map: it goes on when the map changes.
 
 pub mod chat;
-pub mod link;
 
 use protocol::{
     ChatChannel, ChatScope, GroupView, SocialError, SocialEvent, SocialNotice, SocialRequest,

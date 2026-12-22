@@ -8,10 +8,9 @@ use gamedata::GameData;
 use netclient::{
     ConnectError, Event, LoginError, NetClient, Pending, SendError, Session, Ticket, TrustedCa,
 };
-use protocol::{ClientMsg, MoveInput, SocialEvent, SocialRequest};
+use protocol::{ClientMsg, MoveInput, SocialRequest};
 
 use crate::showcase::FakeServer;
-use crate::social::link::SocialLink;
 use crate::text;
 
 #[derive(Debug, Clone)]
@@ -41,7 +40,7 @@ enum Stage {
     Registering(Credentials, Pending<(), LoginError>),
     LoggingIn(Credentials, Pending<Ticket, LoginError>),
     Connecting(Pending<Session, ConnectError>),
-    Online(Session, SocialLink),
+    Online(Session),
     OpeningShowcase,
     /// No network at all: a pretend server inside the program.
     Showcase(Box<FakeServer>),
@@ -52,7 +51,6 @@ pub enum NetEvent {
     Failed(String),
     Connected,
     Session(Event),
-    Social(SocialEvent),
 }
 
 pub struct Network {
@@ -133,14 +131,14 @@ impl Network {
     /// Round trip to the server.
     pub fn ping(&self) -> Option<Duration> {
         match &self.stage {
-            Stage::Online(session, _) => Some(session.rtt()),
+            Stage::Online(session) => Some(session.rtt()),
             _ => None,
         }
     }
 
     pub fn send(&mut self, msg: &ClientMsg) -> Result<(), SendError> {
         match &mut self.stage {
-            Stage::Online(session, _) => session.send(msg),
+            Stage::Online(session) => session.send(msg),
             Stage::Showcase(server) => {
                 server.send(msg);
                 Ok(())
@@ -149,11 +147,14 @@ impl Network {
         }
     }
 
-    pub fn send_social(&mut self, request: &SocialRequest) {
+    pub fn send_social(&mut self, request: &SocialRequest) -> Result<(), SendError> {
         match &mut self.stage {
-            Stage::Online(_, link) => link.send(request),
-            Stage::Showcase(server) => server.send_social(request),
-            _ => {}
+            Stage::Online(session) => session.send_social(request),
+            Stage::Showcase(server) => {
+                server.send_social(request);
+                Ok(())
+            }
+            _ => Err(SendError::Closed),
         }
     }
 
@@ -161,7 +162,7 @@ impl Network {
     /// connection is reported by [`poll`](Self::poll).
     pub fn send_moves(&mut self, inputs: &[MoveInput]) {
         match &mut self.stage {
-            Stage::Online(session, _) => {
+            Stage::Online(session) => {
                 if let Err(error) = session.send_moves(inputs) {
                     tracing::debug!(%error, "movement not sent");
                 }
@@ -201,7 +202,7 @@ impl Network {
             }
             Stage::Connecting(pending) => match pending.poll()? {
                 Ok(session) => {
-                    self.stage = Stage::Online(session, SocialLink::default());
+                    self.stage = Stage::Online(session);
                     Some(NetEvent::Connected)
                 }
                 Err(error) => {
@@ -209,10 +210,7 @@ impl Network {
                     self.fail(text::connect_error(&error))
                 }
             },
-            Stage::Online(session, link) => {
-                if let Some(event) = link.poll() {
-                    return Some(NetEvent::Social(event));
-                }
+            Stage::Online(session) => {
                 let event = session.try_event()?;
                 if let Event::Closed(reason) = &event {
                     tracing::info!(%reason, "session closed");
@@ -232,7 +230,10 @@ impl Network {
             }
             Stage::Showcase(server) => match server.poll() {
                 Some(event) => Some(NetEvent::Session(event)),
-                None => server.poll_social().map(NetEvent::Social),
+                None => server
+                    .poll_social()
+                    .map(Event::Social)
+                    .map(NetEvent::Session),
             },
         }
     }

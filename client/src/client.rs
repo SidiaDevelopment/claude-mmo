@@ -24,7 +24,7 @@ use crate::text;
 use crate::ui::characters::{CharacterScreen, Waiting};
 use crate::ui::hud::{self, Status};
 use crate::ui::login::LoginScreen;
-use crate::ui::{theme, Action, Dock, Panels};
+use crate::ui::{self, theme, Action, Dock, Panels};
 use crate::view::actors::{Actors, Models};
 use crate::view::backdrop::Backdrop;
 use crate::view::camera::OrbitCamera;
@@ -187,7 +187,7 @@ impl Client {
         self.sounds.play(ctx, &cues, ears);
         let safe_place = self.in_game().map(|game| game.world.map.safe);
         self.sounds.ambient(ctx, safe_place);
-        self.send_requests();
+        self.send_requests(now);
     }
 
     pub fn perform(&mut self, action: Action, now: f64) {
@@ -253,7 +253,7 @@ impl Client {
         }
     }
 
-    fn send_requests(&mut self) {
+    fn send_requests(&mut self, now: f64) {
         let requests = self
             .in_game_mut()
             .map(|game| game.world.take_requests())
@@ -262,7 +262,12 @@ impl Client {
             self.send(&ClientMsg::Game(request));
         }
         for request in self.social.take_requests() {
-            self.network.send_social(&request);
+            // A closed connection is reported by `receive` with its reason.
+            if let Err(error) = self.network.send_social(&request) {
+                tracing::warn!(%error, "social request not sent");
+                let why = "That could not be sent. Try again in a moment.".to_owned();
+                self.explain(Err(why), now);
+            }
         }
     }
 
@@ -287,7 +292,7 @@ impl Client {
                     self.login.message = Some(text::close_reason(&reason));
                     self.screen = Screen::Login;
                 }
-                NetEvent::Social(event) => {
+                NetEvent::Session(Event::Social(event)) => {
                     let problem = self.social.on_event(event, now);
                     self.explain(problem.map_or(Ok(()), Err), now);
                 }
@@ -455,6 +460,8 @@ impl InGame {
         self.camera.control(controls.orbit, controls.scroll);
         let position = self.world.me.drawn_position(ctx.alpha());
         self.world.own_drawn = position;
+        let (off, aside) = self.room_for_windows(ctx, position, now);
+        self.camera.make_room(off, aside, ctx.frame_dt());
         let camera = self
             .camera
             .place(position, &self.world.map.obstacle, ctx.frame_dt());
@@ -470,6 +477,25 @@ impl InGame {
         self.scenery.draw(ctx, position);
         self.actors.draw(ctx, models, &self.world, position, now);
         self.nameplates.draw(ctx, models, &self.world, position);
+    }
+
+    /// While a trade or a shop covers the middle of the window, the player and
+    /// whom they deal with belong into the free part at the left: how far from
+    /// the player to look, and how far to turn the view aside.
+    fn room_for_windows(&self, ctx: &Context, position: Vec3, now: f64) -> (Vec3, f32) {
+        let world = &self.world;
+        let trade = world.trade.open.as_ref();
+        let partner = match (trade, &world.shop) {
+            (Some(trade), _) => world.player_named(&trade.name).map(|(_, e)| e),
+            (None, Some(shop)) => world.entities.get(&shop.npc),
+            (None, None) if world.trade.ended.is_some() => None,
+            _ => return (Vec3::ZERO, 0.0),
+        };
+        let off = partner.map_or(Vec3::ZERO, |e| (world.drawn(e, now).0 - position) * 0.5);
+        let window = ctx.viewport();
+        let part = ui::free_middle(window.x);
+        let half_view = (engine::Camera::default().fov_y * 0.5).tan() * window.x / window.y;
+        (off, (part * half_view).atan())
     }
 
     fn keys(&mut self, controls: &Controls, now: f64, actions: &mut Vec<Action>) {

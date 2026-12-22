@@ -173,10 +173,14 @@ impl World {
     }
 
     /// The same character on the next map: only what the player reads goes on.
-    /// Everything about the old map, its entities, cooldowns, an open shop or
-    /// trade, is over.
+    /// Everything about the old map, its entities, an open shop or trade, is
+    /// over. Cooldowns continue; the server may even start them anew, and then
+    /// says so when a skill is tried.
     pub fn follow(&mut self, before: World, now: f64) {
         self.log = before.log;
+        self.skills = before.skills;
+        self.skills.rejected();
+        self.potion_ready = before.potion_ready;
         self.announce_map(now);
         self.cues = before.cues;
         self.cues.push(Cue::here(Sound::Portal));

@@ -80,7 +80,7 @@ window and saves 34 pictures to `client/screenshots/showcase/`.
 | `text.rs` | all error texts |
 | `sound.rs` | which file belongs to which event, volume, ambience per map |
 | `game/` | game state without drawing: `World` (server events in, requests out), prediction, interpolation, targeting, inventory, skills, shop, trade, progress, effects, log |
-| `social/` | chat, friends, party, guild; `link.rs` is the only place that touches the social stream |
+| `social/` | chat, friends, party, guild |
 | `view/` | camera, scenery, characters, animation choice, name plates, clicking |
 | `ui/` | one module per panel; panels produce `Action`s |
 | `showcase/` | the pretend server |
@@ -193,6 +193,7 @@ world.
 | `die.mmo` | be killed, respawn, leave the world |
 | `melee.mmo` | fight in the middle of the wolves, seen from behind |
 | `os-input.ps1` | sends real window messages for clicks and keys |
+| `live.ps1` | two clients against a phase 2 backend: chat, party, portal, skills, loot, shop, trade (`live-a.mmo`, `live-b.mmo`) |
 | `showcase.mmo` | every window, offline (see above) |
 
 They save screenshots to `client/screenshots/` (`--var out=FOLDER`).
