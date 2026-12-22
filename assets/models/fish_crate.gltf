@@ -1,0 +1,350 @@
+{
+ "asset": {
+  "generator": "Khronos glTF Blender I/O v5.2.41",
+  "version": "2.0"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "name": "Scene",
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "mesh": 0,
+   "name": "fish_crate"
+  }
+ ],
+ "materials": [
+  {
+   "name": "paint",
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 1.0,
+    "roughnessFactor": 1.0,
+    "metallicRoughnessTexture": {
+     "index": 2
+    }
+   },
+   "normalTexture": {
+    "index": 1
+   }
+  },
+  {
+   "name": "wood",
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 3
+    },
+    "metallicFactor": 1.0,
+    "roughnessFactor": 1.0,
+    "metallicRoughnessTexture": {
+     "index": 5
+    }
+   },
+   "normalTexture": {
+    "index": 4
+   }
+  }
+ ],
+ "meshes": [
+  {
+   "name": "fish_crate",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TANGENT": 2,
+      "TEXCOORD_0": 3,
+      "TEXCOORD_1": 4,
+      "COLOR_0": 5
+     },
+     "indices": 6,
+     "material": 0
+    },
+    {
+     "attributes": {
+      "POSITION": 7,
+      "NORMAL": 8,
+      "TANGENT": 9,
+      "TEXCOORD_0": 10,
+      "TEXCOORD_1": 11,
+      "COLOR_0": 12
+     },
+     "indices": 13,
+     "material": 1
+    }
+   ]
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 1193,
+   "type": "VEC3",
+   "min": [
+    -0.35896414518356323,
+    0.03486515209078789,
+    -0.2640026807785034
+   ],
+   "max": [
+    0.3713308572769165,
+    0.25511449575424194,
+    0.240448996424675
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 1193,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 1193,
+   "type": "VEC4"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5126,
+   "count": 1193,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 1193,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5123,
+   "count": 1193,
+   "type": "VEC4",
+   "normalized": true
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5123,
+   "count": 2700,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 7,
+   "componentType": 5126,
+   "count": 878,
+   "type": "VEC3",
+   "min": [
+    -0.41750001907348633,
+    0.0,
+    -0.2775000035762787
+   ],
+   "max": [
+    0.41750001907348633,
+    0.26500001549720764,
+    0.2775000035762787
+   ]
+  },
+  {
+   "bufferView": 8,
+   "componentType": 5126,
+   "count": 878,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 9,
+   "componentType": 5126,
+   "count": 878,
+   "type": "VEC4"
+  },
+  {
+   "bufferView": 10,
+   "componentType": 5126,
+   "count": 878,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 11,
+   "componentType": 5126,
+   "count": 878,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 12,
+   "componentType": 5123,
+   "count": 878,
+   "type": "VEC4",
+   "normalized": true
+  },
+  {
+   "bufferView": 13,
+   "componentType": 5123,
+   "count": 1230,
+   "type": "SCALAR"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 14316,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 14316,
+   "byteLength": 14316,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 28632,
+   "byteLength": 19088,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 47720,
+   "byteLength": 9544,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 57264,
+   "byteLength": 9544,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 66808,
+   "byteLength": 9544,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 76352,
+   "byteLength": 5400,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 81752,
+   "byteLength": 10536,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 92288,
+   "byteLength": 10536,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 102824,
+   "byteLength": 14048,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 116872,
+   "byteLength": 7024,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 123896,
+   "byteLength": 7024,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 130920,
+   "byteLength": 7024,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 137944,
+   "byteLength": 2460,
+   "target": 34963
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 140404,
+   "uri": "fish_crate.bin"
+  }
+ ],
+ "images": [
+  {
+   "mimeType": "image/png",
+   "name": "prop_paint",
+   "uri": "textures/prop_paint.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_paint_n",
+   "uri": "textures/prop_paint_n.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_paint_orm",
+   "uri": "textures/prop_paint_orm.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_wood",
+   "uri": "textures/prop_wood.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_wood_n",
+   "uri": "textures/prop_wood_n.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_wood_orm",
+   "uri": "textures/prop_wood_orm.png"
+  }
+ ],
+ "textures": [
+  {
+   "sampler": 0,
+   "source": 0
+  },
+  {
+   "sampler": 0,
+   "source": 1
+  },
+  {
+   "sampler": 0,
+   "source": 2
+  },
+  {
+   "sampler": 0,
+   "source": 3
+  },
+  {
+   "sampler": 0,
+   "source": 4
+  },
+  {
+   "sampler": 0,
+   "source": 5
+  }
+ ],
+ "samplers": [
+  {
+   "magFilter": 9729,
+   "minFilter": 9987
+  }
+ ]
+}

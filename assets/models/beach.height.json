@@ -1,0 +1,26 @@
+{
+ "version": 1,
+ "image": "beach.height.png",
+ "size": [
+  481,
+  305
+ ],
+ "min": [
+  -60.0,
+  0.0
+ ],
+ "max": [
+  60.0,
+  76.0
+ ],
+ "axes": [
+  "x",
+  "z"
+ ],
+ "origin": "land edge of the beach: add the position of the beach models",
+ "samples": "on the corners: pixel (i, j) is at min + (i, j) / (size - 1) * (max - min); row 0 is the land",
+ "height_min": -6.5,
+ "height_max": 0.5,
+ "height": "height_min + value / 65535 * (height_max - height_min)",
+ "water_level": -0.6
+}

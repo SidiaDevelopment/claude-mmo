@@ -15,6 +15,7 @@ models, then `humanoids\build.py` and `animals\build.py` if they exist.
 | After `--` | |
 |---|---|
 | `--only house,rock` | only these models, with the textures as they are |
+| `--shore` | only the shore: its textures, models, height map and layout |
 | `--textures` | only the textures |
 | `--world` | textures and world models, without humanoids and animals |
 
@@ -35,6 +36,8 @@ the game's.
 | `textures.py` | every texture |
 | `kit.py` | building pieces, shading, light map UVs, glTF export |
 | `nature.py`, `buildings.py`, `town.py` | the models |
+| `beach.py` | sand and sea floor, their height map, `shore_layout.json` |
+| `shore.py` | pier, boats, rocks and dressing of the shore |
 | `surface.py` | tangents, normal maps and roughness in the exported files; run by itself with a folder of older models it changes only colours, materials and texture coordinates |
 | `surface_preview.py` | old and new surfaces side by side |
 | `STYLE.md` | colours and rules shared with the characters and animals |
@@ -51,3 +54,45 @@ the game's.
 - `house*` stand on exactly 10 x 8 m and are 6.32 m high, because the client
   scales them by these numbers. The largest x of `well` must stay 1.53 m for
   the same reason.
+
+## The shore
+
+`beach_west`, `beach_middle`, `beach_east`: 120 x 76 m of sand and sea floor.
+All three share one origin, the middle of the town's southern edge, on the
+ground of the town: placed at (0, 0, southern edge) they fit. Sea is towards +Z.
+
+- z 0-9 dune, up to 0.5 m high, with ragged grass over the sand (material
+  `turf`, a cutout with the picture of `ground_grass`: it continues a ground
+  whose texture repeats every 5 m from z = edge); then 1 in 12 down to z = 26,
+  steeper to -4 m at z = 40, about -6.3 m at z = 76.
+- Still water is at -0.6 m; the water line runs at z = 14 to 17.5.
+- At x = -60 and 60 the profile is plain. `beach_outer` (60 m wide, origin in
+  its middle) continues it at x = -90, 90, 150 ...
+- `sand` is dry sand. For wet sand use about 0.55 x colour and roughness 0.35.
+
+`beach.height.png` is the same shape without grass: 16 bit grey PNG, linear,
+481 x 305 samples 0.25 m apart, row 0 at the land, column 0 at x = -60.
+`beach.height.json` has rectangle, range and formula (`height_min + value /
+65535 * (height_max - height_min)`). Samples lie on the corners of the
+rectangle. Clamping x continues the shore as `beach_outer` does. Rocks,
+breakwater and pier are not in it. `beach.save_height_map` writes both files.
+
+`shore_layout.json` says where everything stands: model, x, y, z, degrees about
++Y, scale, in the coordinates above. `preview.py -- FOLDER shore` draws it.
+
+| Model | Origin | Size and nodes |
+|---|---|---|
+| `pier` | middle of the land end, top of the deck (= town ground); belongs at x = 8, z = 8, as its posts are cut to the sea floor there | deck x -1.5..1.5, z 0..22, flat; posts beside it to x = +-1.86. `lantern_1`, `lantern_2`: middle of the glass; `moor_1`..`moor_4`: rope on the mooring posts |
+| `boat`, `boat_sail` | centre of buoyancy at the water line, bow +Z | 4.7 x 1.66 m, 0.2 m draught, displaces 0.47 m3. `float_fl`, `float_fr`, `float_bl`, `float_br` on the water line (left is +X), `moor`: ring at the bow |
+| `sea_rock`, `sea_rock_flat`, `shore_posts` | on the water line | 1.2, 0.8, 1.6 m deep |
+| `breakwater` | on the water line | 6 m long along Z; one every 5.6 m, every second turned by 180 degrees |
+| all others | on the ground | |
+
+- The floor inside the boats is closed, 7.5 cm above the water line. Waves
+  higher than that relative to the boat would show inside it.
+- Both lanterns are in one mesh with one glowing material.
+- Things in water are cut at the tide line; below it they have the materials
+  `wet_wood` and `wet_rock` (`shore.tide`).
+- `Model.sinks` allows heights below 0, `Model.marks` adds empty nodes.
+- Do not rebuild the town's models with `build.py` while a baked light map is
+  in use: their light map UVs are older than the scripts' layout.
