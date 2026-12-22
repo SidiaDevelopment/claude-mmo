@@ -10,7 +10,7 @@ use super::log::Tone;
 use super::shop::{buy_price, OpenShop, MAX_QUANTITY};
 use super::skills::Readiness;
 use super::trade::Invite;
-use super::{yaw_towards, World};
+use super::{yaw_towards, Leaving, World};
 use crate::text;
 
 impl World {
@@ -21,12 +21,18 @@ impl World {
 
     // --- Moving ---------------------------------------------------------------
 
-    /// One fixed step. `dir` is the wanted direction (x, z). Returns the
-    /// inputs to send, none while dead.
+    /// One fixed step. `dir` is the wanted direction (x, z); whoever is
+    /// leaving the world stands still. Returns the inputs to send, none while
+    /// dead.
     pub fn step(&mut self, dir: [f32; 2]) -> Vec<MoveInput> {
         if self.dead {
             return Vec::new();
         }
+        let dir = if self.leaving.is_some() {
+            [0.0, 0.0]
+        } else {
+            dir
+        };
         let yaw = self.wanted_yaw(dir);
         self.me.step(&self.collision, dir, yaw);
         self.me.recent_inputs()
@@ -162,20 +168,29 @@ impl World {
             .push(GameRequest::UseSkill { skill: key, target });
     }
 
-    /// Asks to leave the world; the server counts down before it lets go.
+    /// Asks to leave the world; the server counts down before it lets go. The
+    /// character stops at once.
     pub fn leave(&mut self) {
         if self.leaving.is_none() {
+            self.stop_attack();
             self.requests.push(GameRequest::Logout);
+            self.leaving = Some(Leaving::Asked);
         }
     }
 
-    /// Asks to stay after all. The countdown is shown until the server has
-    /// stopped it. False if none is running.
+    /// Asks to stay after all. False if the character is not leaving. A running
+    /// countdown is over when the server says so. Before it has started there
+    /// may never be an answer (between two maps the servers drop both
+    /// requests), so then the player is free at once.
     pub fn stay(&mut self) -> bool {
-        if self.leaving.is_some() {
-            self.requests.push(GameRequest::CancelLogout);
+        let Some(leaving) = self.leaving else {
+            return false;
+        };
+        self.requests.push(GameRequest::CancelLogout);
+        if leaving == Leaving::Asked {
+            self.leaving = None;
         }
-        self.leaving.is_some()
+        true
     }
 
     pub fn respawn(&mut self) {

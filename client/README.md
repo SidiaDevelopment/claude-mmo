@@ -52,7 +52,9 @@ Everything but moving also has a button. Walk into a portal to change the map.
 - **Another player**: click them; the frame at the top has Trade, Whisper,
   Party and Guild.
 - **Leave world** starts a countdown of 10 seconds, which Cancel or Esc stops.
-  It cannot start during combat, and combat or a portal ends it. If the window
+  From the click on, everything else is blocked: the character stands still and
+  stops attacking, and keys, mouse, camera, chat and windows do nothing. It
+  cannot start during combat, and combat or a portal ends it. If the window
   is closed instead, the character stays in the world for 10 seconds and can
   be attacked.
 - **Sound** has separate volumes for music (the sound of the place) and for
@@ -129,7 +131,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `character NAME` | the character is selected; creates it if there is none |
 | `enter` | in the world |
 | `leave` | back at character selection, after the countdown (10 s); fails if combat prevents or interrupts it |
-| `leave start`, `leave cancel` | at once; asks to leave, takes it back |
+| `leave start`, `leave cancel` | at once; asks to leave, takes it back. In between only waiting, conditions, `screenshot`, `cue`, `press esc` and `exit` work; other steps fail |
 | `wait SECONDS` | the time is over |
 | `wait_until CONDITION` | the condition holds |
 | `expect CONDITION` | at once; fails if the condition does not hold |

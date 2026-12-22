@@ -8,6 +8,7 @@ pub mod help;
 pub mod hud;
 pub mod icons;
 pub mod inventory;
+pub mod leaving;
 pub mod login;
 pub mod prompts;
 pub mod shop;
@@ -76,6 +77,13 @@ pub enum Action {
     Say(String),
     SetChannel(ChatChannel),
     Toggle(Dock),
+}
+
+impl Action {
+    /// While the character is leaving the world, it can only stay after all.
+    pub fn allowed_while_leaving(&self) -> bool {
+        matches!(self, Self::StayInWorld)
+    }
 }
 
 /// What is shown at the right edge. One at a time.

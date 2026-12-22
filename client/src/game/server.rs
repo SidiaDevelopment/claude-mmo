@@ -11,7 +11,7 @@ use super::effects::{Corpse, Flare, HitKind};
 use super::entities::{Entity, Kind};
 use super::inventory::{describe, stack_name};
 use super::log::Tone;
-use super::{to_glam, Banner, World};
+use super::{to_glam, Banner, Leaving, World};
 use crate::text;
 use gamedata::SkillEffect;
 
@@ -138,7 +138,10 @@ impl World {
 
     fn on_logout(&mut self, event: &LogoutEvent, now: f64) {
         self.leaving = match event {
-            LogoutEvent::Started { seconds } => Some(now + f64::from(*seconds)),
+            LogoutEvent::Started { seconds } => {
+                self.stop_attack();
+                Some(Leaving::Until(now + f64::from(*seconds)))
+            }
             LogoutEvent::Cancelled { .. } | LogoutEvent::InCombat { .. } => None,
         };
         if let Some(why) = text::logout_problem(event) {

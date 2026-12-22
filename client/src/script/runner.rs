@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::time::Duration;
 
-use engine::{Context, Vec2, Vec3};
+use engine::{Context, KeyCode, Vec2, Vec3};
 use protocol::{ChatChannel, EntityId, ItemLocation, ItemRequest, SocialRequest};
 use uuid::Uuid;
 
@@ -178,6 +178,14 @@ impl Runner {
     ) -> Outcome {
         let now = ctx.elapsed();
         let memory = &mut self.memory;
+        let leaving = client.in_game().is_some_and(|g| g.world.leaving.is_some());
+        // A `leave` that has asked is waiting for the end of the countdown.
+        let waiting = matches!(step, Step::Leave) && memory.acted;
+        if leaving && !waiting && !allowed_while_leaving(step) {
+            return Err(
+                "the character is leaving the world; only `leave cancel` stops that".into(),
+            );
+        }
         match step {
             Step::Login { username, password } => log_in(
                 client,
@@ -1024,6 +1032,24 @@ fn kill(client: &mut Client, memory: &mut Memory, key: Option<&str>, now: f64) -
     Ok(Progress::Running)
 }
 
+/// The player can do nothing but stop the countdown. Waiting, looking and what
+/// the showcase's server does are not the player's doing.
+fn allowed_while_leaving(step: &Step) -> bool {
+    matches!(
+        step,
+        Step::StopLeaving
+            | Step::Press(KeyCode::Escape)
+            | Step::Wait(_)
+            | Step::WaitUntil(_)
+            | Step::Expect(_)
+            | Step::RepeatUntil { .. }
+            | Step::End { .. }
+            | Step::Screenshot(_)
+            | Step::Cue(_)
+            | Step::Exit
+    )
+}
+
 // --- Messages ---------------------------------------------------------------
 
 /// The step as printed: without the password.
@@ -1060,6 +1086,41 @@ fn situation(client: &Client, now: f64) -> String {
                 text += &format!(", last message: {}", line.text);
             }
             text + ")"
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[test]
+    fn whoever_leaves_can_only_wait_or_stay() {
+        let allowed = |line: &str| {
+            let script = super::super::parse::parse(line, &HashMap::new()).unwrap();
+            allowed_while_leaving(&script.steps[0].step)
+        };
+        for line in [
+            "leave cancel",
+            "press esc",
+            "wait 1",
+            "wait_until not leaving",
+            "expect leaving",
+            "screenshot a.png",
+        ] {
+            assert!(allowed(line), "{line}");
+        }
+        for line in [
+            "leave",
+            "leave start",
+            "logout",
+            "press f",
+            "attack",
+            "scroll 1",
+            "drag 1 1",
+        ] {
+            assert!(!allowed(line), "{line}");
         }
     }
 }

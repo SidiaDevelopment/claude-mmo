@@ -327,9 +327,11 @@ fn leaving_takes_time_and_can_be_stopped() {
     assert!(!w.stay(), "nothing to stop");
     w.leave();
     assert_eq!(w.take_requests(), [GameRequest::Logout]);
-    assert!(w.leaving.is_none(), "only the server starts the countdown");
+    assert_eq!(w.leaving, Some(Leaving::Asked), "blocked at once");
+    w.leave();
+    assert!(w.take_requests().is_empty(), "asked already");
     say(&mut w, LogoutEvent::Started { seconds: 10 }, 5.0);
-    assert_eq!(w.leaving, Some(15.0));
+    assert_eq!(w.leaving, Some(Leaving::Until(15.0)));
     w.leave();
     assert!(w.take_requests().is_empty(), "it runs already");
     assert!(w.stay());
@@ -346,6 +348,33 @@ fn leaving_takes_time_and_can_be_stopped() {
     assert!(w.leaving.is_none() && w.refused.take().unwrap().contains("interrupted"));
     say(&mut w, LogoutEvent::InCombat { seconds_left: 4 }, 8.0);
     assert!(w.leaving.is_none() && w.refused.take().unwrap().contains("(4 s)"));
+    w.leave();
+    assert!(w.stay() && w.leaving.is_none(), "there may be no answer");
+    assert_eq!(
+        w.take_requests(),
+        [GameRequest::Logout, GameRequest::CancelLogout]
+    );
+}
+
+#[test]
+fn whoever_leaves_stops_walking_and_fighting() {
+    let mut w = world();
+    w.on_event(wolf(7, 1.0), 0.0);
+    w.select(Some(EntityId(7)));
+    w.start_attack(0.0);
+    w.take_requests();
+    let wanted = |w: &mut World| w.step([1.0, 0.0]).last().unwrap().dir;
+    assert_eq!(wanted(&mut w), [1.0, 0.0]);
+    w.leave();
+    assert!(!w.attacking());
+    assert_eq!(
+        w.take_requests(),
+        [GameRequest::StopAttack, GameRequest::Logout]
+    );
+    assert_eq!(wanted(&mut w), [0.0, 0.0], "and the server is told");
+    let refused = LogoutEvent::InCombat { seconds_left: 4 };
+    w.on_event(GameEvent::Logout(refused), 1.0);
+    assert_eq!(wanted(&mut w), [1.0, 0.0], "free again");
 }
 
 #[test]

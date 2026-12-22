@@ -21,10 +21,11 @@ const KEYS: [(&str, &str); 14] = [
     ("Esc", "Stop leaving, close, deselect"),
 ];
 
-const TIPS: [&str; 4] = [
+const TIPS: [&str; 5] = [
     "Walk into a blue portal to reach the next place. Monsters live outside the town.",
     "Sell what they drop to the merchant in town and buy potions there.",
     "Click another player to trade, to form a party or to whisper.",
+    "Leave world takes 10 seconds. Until then you can only cancel it.",
     "Close the game, and your character stays in the world for 10 seconds and can be attacked.",
 ];
 

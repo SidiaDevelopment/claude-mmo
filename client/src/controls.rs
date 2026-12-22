@@ -81,8 +81,9 @@ fn press_position(ctx: &Context) -> Option<Vec2> {
 impl Controls {
     /// Reads the input of this frame and takes the injected one. Also hides
     /// and holds the cursor while the camera is being turned. `typing`: a text
-    /// field had the keyboard until now.
-    pub fn read(ctx: &mut Context, injected: &mut Injected, typing: bool) -> Self {
+    /// field had the keyboard until now. `leaving`: the character is leaving
+    /// the world, see [`Self::while_leaving`].
+    pub fn read(ctx: &mut Context, injected: &mut Injected, typing: bool, leaving: bool) -> Self {
         let mut controls = Self {
             held: injected.held.clone(),
             pressed: std::mem::take(&mut injected.pressed),
@@ -100,7 +101,8 @@ impl Controls {
                 }
             }
         }
-        let world_has_mouse = !ctx.ui_wants_pointer();
+        // A button that was already down keeps the mouse with the world.
+        let world_has_mouse = !leaving && !ctx.ui_wants_pointer();
         let turning = world_has_mouse && ctx.input().mouse_held(MouseButton::Right);
         ctx.set_cursor_captured(turning);
         if turning {
@@ -112,7 +114,22 @@ impl Controls {
                 controls.click = press_position(ctx).or(controls.click);
             }
         }
-        controls
+        if leaving {
+            controls.while_leaving()
+        } else {
+            controls
+        }
+    }
+
+    /// What is left of the input while the character is leaving the world: only
+    /// Esc, which stops that. No movement, no camera, no other key or click.
+    fn while_leaving(self) -> Self {
+        let mut pressed = self.pressed;
+        pressed.retain(|key| *key == KeyCode::Escape);
+        Self {
+            pressed,
+            ..Self::default()
+        }
     }
 
     pub fn pressed(&self, key: KeyCode) -> bool {
@@ -139,6 +156,23 @@ mod tests {
             held: keys.iter().copied().collect(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn whoever_leaves_can_only_press_escape() {
+        let everything = |pressed: &[KeyCode]| Controls {
+            pressed: pressed.iter().copied().collect(),
+            click: Some(Vec2::ONE),
+            orbit: Vec2::ONE,
+            scroll: 1.0,
+            ..holding(&KEYS)
+        };
+        let left = everything(&KEYS).while_leaving();
+        assert_eq!(left.pressed, HashSet::from([KeyCode::Escape]));
+        assert!(left.held.is_empty() && left.movement() == Vec2::ZERO);
+        assert!(left.click.is_none() && left.orbit == Vec2::ZERO && left.scroll == 0.0);
+        let left = everything(&[KeyCode::KeyF]).while_leaving();
+        assert!(left.pressed.is_empty(), "nothing is made up");
     }
 
     #[test]

@@ -99,8 +99,9 @@ pub struct World {
     /// Open shop window; closed when the merchant is out of reach.
     pub shop: Option<OpenShop>,
     pub trade: Trade,
-    /// While the logout countdown runs: when it is over.
-    pub leaving: Option<f64>,
+    /// From asking to leave the world until the end of the countdown. The
+    /// player can do nothing else in this time.
+    pub leaving: Option<Leaving>,
     /// A big announcement: reaching a level or a map.
     pub banner: Option<Banner>,
     /// The last thing that was refused, by the server or before asking it.
@@ -114,6 +115,14 @@ pub struct World {
     shop_requests: OpenRequests<(ShopRequest, Option<String>)>,
     requests: Vec<GameRequest>,
     cues: Vec<Cue>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Leaving {
+    /// The server has not answered yet.
+    Asked,
+    /// The countdown runs and is over at this time.
+    Until(f64),
 }
 
 #[derive(Debug, Clone, PartialEq)]

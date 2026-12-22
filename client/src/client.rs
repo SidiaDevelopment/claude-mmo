@@ -139,16 +139,18 @@ impl Client {
                 actions.extend(self.characters.show(&egui, &self.data));
             }
             Screen::InGame(game) => {
-                if !egui.text_edit_focused() {
+                let leaving = game.world.leaving.is_some();
+                if leaving || !egui.text_edit_focused() {
                     // Tab selects monsters here; it must not walk through
-                    // buttons.
+                    // buttons. And whoever is leaving writes nothing more.
                     egui.memory_mut(|m| {
                         if let Some(id) = m.focused() {
                             m.surrender_focus(id);
                         }
                     });
                 }
-                let controls = Controls::read(ctx, &mut self.injected, self.typing);
+                let controls =
+                    Controls::read(ctx, &mut self.injected, self.typing && !leaving, leaving);
                 if controls.pressed(KeyCode::KeyM) {
                     self.sounds.muted = !self.sounds.muted;
                 }
@@ -191,6 +193,10 @@ impl Client {
     }
 
     pub fn perform(&mut self, action: Action, now: f64) {
+        let leaving = self.in_game().is_some_and(|g| g.world.leaving.is_some());
+        if leaving && !action.allowed_while_leaving() {
+            return;
+        }
         match action {
             Action::LogIn {
                 username,
@@ -313,6 +319,7 @@ impl Client {
             ServerMsg::WorldRequestFailed { error } => {
                 self.characters.failed(&error);
                 if let Some(game) = self.in_game_mut() {
+                    game.world.leaving = None;
                     game.world.refuse(text::world_error(&error), now);
                 }
             }
