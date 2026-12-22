@@ -6,6 +6,7 @@ mod animation;
 mod atmosphere;
 pub mod backdrop;
 pub mod baked;
+mod beyond;
 pub mod camera;
 pub mod clock;
 mod cobbles;

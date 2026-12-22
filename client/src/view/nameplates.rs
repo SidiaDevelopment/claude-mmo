@@ -10,13 +10,19 @@ use protocol::EntityId;
 
 use super::actors::{portal_covers_player, Models};
 use super::raycast;
+use super::scene_options::ViewDistance;
 use crate::game::effects::{FloatingText, HitKind, NUMBER_SECONDS};
 use crate::game::entities::{Entity, Kind};
 use crate::game::World;
 use crate::ui::theme;
 
-/// Plates of monsters and loot farther away than this are not drawn.
-const MONSTER_RANGE: f32 = 32.0;
+/// Parts of the distance up to which monsters and loot have plates: from the
+/// first on plates get smaller, from the second on they fade, and those of
+/// unhurt monsters have no bar.
+const SMALLER_FROM: f32 = 0.4;
+const FADING_FROM: f32 = 0.7;
+/// Size of the smallest plate.
+const SMALLEST: f32 = 0.65;
 const BAR: egui::Vec2 = egui::vec2(104.0, 10.0);
 /// Space between two plates.
 const GAP: f32 = 5.0;
@@ -48,7 +54,7 @@ struct Shown {
 struct Plate<'a> {
     id: EntityId,
     entity: &'a Entity,
-    selected: bool,
+    style: Style,
     /// Bottom centre, before moving it out of the way.
     at: Pos2,
     rect: Rect,
@@ -57,14 +63,55 @@ struct Plate<'a> {
     distance: f32,
 }
 
+/// How much of a plate is shown.
+#[derive(Clone, Copy)]
+struct Style {
+    selected: bool,
+    /// 1 is the full size.
+    size: f32,
+    /// If there is a health to show.
+    bar: bool,
+}
+
+impl Style {
+    /// With the opacity. `fades`: whether the plate ends at that distance.
+    fn at(distance: f32, view: ViewDistance, selected: bool, fades: bool) -> (Self, f32) {
+        let part = distance / view.plates();
+        let full = Self {
+            selected,
+            size: 1.0,
+            bar: true,
+        };
+        if selected || view == ViewDistance::Near {
+            let gone = fades && !selected && part >= 1.0;
+            return (full, f32::from(u8::from(!gone)));
+        }
+        let along = |from: f32| ((part - from) / (1.0 - from)).clamp(0.0, 1.0);
+        let style = Self {
+            size: 1.0 - (1.0 - SMALLEST) * along(SMALLER_FROM),
+            bar: !fades || part < FADING_FROM,
+            ..full
+        };
+        let opacity = if fades { 1.0 - along(FADING_FROM) } else { 1.0 };
+        (style, opacity)
+    }
+}
+
 impl Nameplates {
-    pub fn draw(&mut self, ctx: &Context, models: &Models, world: &World, own_position: Vec3) {
+    pub fn draw(
+        &mut self,
+        ctx: &Context,
+        models: &Models,
+        world: &World,
+        own_position: Vec3,
+        view: ViewDistance,
+    ) {
         let now = ctx.elapsed();
         let painter = ctx.egui().layer_painter(egui::LayerId::background());
-        let mut plates = self.wanted(ctx, &painter, models, world, own_position, now);
+        let mut plates = self.wanted(ctx, &painter, models, world, (own_position, view), now);
         plates.sort_by(|a, b| {
-            b.selected
-                .cmp(&a.selected)
+            (b.style.selected)
+                .cmp(&a.style.selected)
                 .then(a.distance.total_cmp(&b.distance))
         });
         let wanted: Vec<Rect> = plates.iter().map(|p| p.rect).collect();
@@ -90,7 +137,7 @@ impl Nameplates {
                 let up = egui::vec2(0.0, -state.lift);
                 let mut painter = painter.clone();
                 painter.set_opacity(state.opacity);
-                draw_plate(&painter, plate.at + up, plate.entity, plate.selected);
+                draw_plate(&painter, plate.at + up, plate.entity, plate.style);
                 drawn.push(plate.rect.translate(up));
             }
         }
@@ -106,16 +153,18 @@ impl Nameplates {
         painter: &Painter,
         models: &Models,
         world: &'a World,
-        own_position: Vec3,
+        (own_position, view): (Vec3, ViewDistance),
         now: f64,
     ) -> Vec<Plate<'a>> {
         let eye = ctx.camera().position;
         let plate = |(id, entity): (&EntityId, &'a Entity)| {
             let selected = world.target() == Some(*id);
             let feet = world.drawn(entity, now).0;
-            let near = feet.distance(own_position) < MONSTER_RANGE;
             let known_from_afar = entity.is_player() || entity.is_portal() || entity.is_shop();
-            if !(near || selected || known_from_afar) {
+            let away = feet.distance(own_position);
+            let (mut style, clear) = Style::at(away, view, selected, !known_from_afar);
+            style.bar |= entity.hp < entity.max_hp;
+            if clear <= 0.0 {
                 return None;
             }
             if entity.is_portal() && portal_covers_player(ctx, models, world, feet) {
@@ -132,11 +181,11 @@ impl Nameplates {
             Some(Plate {
                 id: *id,
                 entity,
-                selected,
+                style,
                 at,
-                rect: plate_rect(painter, at, entity, selected),
+                rect: plate_rect(painter, at, entity, style),
                 opacity: match (hidden, selected) {
-                    (false, _) => 1.0,
+                    (false, _) => clear,
                     (true, true) => HIDDEN_TARGET,
                     (true, false) => 0.0,
                 },
@@ -284,8 +333,8 @@ pub fn name_color(kind: &Kind) -> Color32 {
     }
 }
 
-fn plate_text(entity: &Entity, selected: bool) -> (String, Color32, f32) {
-    let size = match (&entity.kind, selected) {
+fn plate_text(entity: &Entity, style: Style) -> (String, Color32, f32) {
+    let size = match (&entity.kind, style.selected) {
         (Kind::Loot { .. }, _) => 17.0,
         (Kind::Portal { .. }, _) | (_, true) => 22.0,
         (_, false) => 19.0,
@@ -296,21 +345,22 @@ fn plate_text(entity: &Entity, selected: bool) -> (String, Color32, f32) {
         Kind::Monster { elite: true, .. } => format!("{} (elite)", entity.name),
         _ => entity.name.clone(),
     };
-    (name, name_color(&entity.kind), size)
+    (name, name_color(&entity.kind), size * style.size)
 }
 
-fn has_bar(entity: &Entity) -> bool {
-    !entity.dead && entity.max_hp > 0
+fn has_bar(entity: &Entity, style: Style) -> bool {
+    style.bar && !entity.dead && entity.max_hp > 0
 }
 
 /// What a plate covers if its bottom centre is at `at`.
-fn plate_rect(painter: &Painter, at: Pos2, entity: &Entity, selected: bool) -> Rect {
-    let (name, color, size) = plate_text(entity, selected);
+fn plate_rect(painter: &Painter, at: Pos2, entity: &Entity, style: Style) -> Rect {
+    let (name, color, size) = plate_text(entity, style);
     let text = painter
         .layout_no_wrap(name, FontId::proportional(size), color)
         .size();
-    let (width, bar) = if has_bar(entity) {
-        (text.x.max(BAR.x + 4.0), BAR.y + 5.0)
+    let size = BAR * style.size;
+    let (width, bar) = if has_bar(entity, style) {
+        (text.x.max(size.x + 4.0), size.y + 5.0)
     } else {
         (text.x, 0.0)
     };
@@ -320,20 +370,21 @@ fn plate_rect(painter: &Painter, at: Pos2, entity: &Entity, selected: bool) -> R
     )
 }
 
-fn draw_plate(painter: &Painter, at: Pos2, entity: &Entity, selected: bool) {
-    let (name, color, size) = plate_text(entity, selected);
+fn draw_plate(painter: &Painter, at: Pos2, entity: &Entity, style: Style) {
+    let (name, color, size) = plate_text(entity, style);
     let font = FontId::proportional(size);
-    if !has_bar(entity) {
+    if !has_bar(entity, style) {
         label(painter, at, &name, color, font);
         return;
     }
-    let above = at - egui::vec2(0.0, BAR.y + 5.0);
+    let size = BAR * style.size;
+    let above = at - egui::vec2(0.0, size.y + 5.0);
     label(painter, above, &name, color, font);
-    let bar = Rect::from_center_size(at - egui::vec2(0.0, BAR.y * 0.5), BAR);
+    let bar = Rect::from_center_size(at - egui::vec2(0.0, size.y * 0.5), size);
     let fill = theme::health_color(entity);
     let part = entity.hp as f32 / entity.max_hp.max(1) as f32;
     self::bar(painter, bar, part, fill);
-    if selected {
+    if style.selected {
         let stroke = Stroke::new(1.0, Color32::WHITE);
         painter.rect_stroke(bar.expand(2.5), 3.0, stroke, egui::StrokeKind::Outside);
     }
@@ -365,6 +416,21 @@ mod tests {
 
     fn rect(x: f32, y: f32) -> Rect {
         Rect::from_center_size(egui::pos2(x, y), egui::vec2(80.0, 26.0))
+    }
+
+    #[test]
+    fn far_monsters_have_small_plates_and_then_none() {
+        let normal = ViewDistance::Normal;
+        let (near, clear) = Style::at(10.0, normal, false, true);
+        assert_eq!((near.size, near.bar, clear), (1.0, true, 1.0));
+        let (far, faint) = Style::at(45.0, normal, false, true);
+        assert!(far.size < 0.8 && !far.bar && faint < 0.5);
+        assert_eq!(Style::at(60.0, normal, false, true).1, 0.0);
+        // The target and players keep theirs.
+        let (target, clear) = Style::at(75.0, normal, true, true);
+        assert_eq!((target.size, clear), (1.0, 1.0));
+        let (player, clear) = Style::at(75.0, normal, false, false);
+        assert!((player.size - SMALLEST).abs() < 1e-6 && player.bar && clear == 1.0);
     }
 
     #[test]

@@ -30,8 +30,50 @@ impl ShadowLevel {
     }
 }
 
+/// How far one sees. All distances that this is about go together.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ViewDistance {
+    /// As it was made at first.
+    Near,
+    #[default]
+    Normal,
+    Far,
+}
+
+impl ViewDistance {
+    fn pick(self, near: f32, normal: f32, far: f32) -> f32 {
+        match self {
+            Self::Near => near,
+            Self::Normal => normal,
+            Self::Far => far,
+        }
+    }
+
+    /// Factor on where fog begins and ends.
+    pub fn fog(self) -> f32 {
+        self.pick(1.0, 1.6, 2.25)
+    }
+
+    /// Factor on how far shadows of the sun reach. At the first level they reach
+    /// farther than one can see.
+    fn shadows(self) -> f32 {
+        self.pick(1.0, 1.25, 1.5)
+    }
+
+    /// Factor on how far grass, flowers and bushes are drawn: they cost most.
+    pub fn plants(self) -> f32 {
+        self.pick(1.0, 1.3, 1.6)
+    }
+
+    /// Up to how many metres monsters have a plate.
+    pub fn plates(self) -> f32 {
+        self.pick(32.0, 50.0, 64.0)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SceneOptions {
+    pub view: ViewDistance,
     /// A calculated sky, which also lights the scene and colours the fog.
     pub sky: bool,
     /// Off: a flat layer. Need the calculated sky.
@@ -52,6 +94,7 @@ pub struct SceneOptions {
 impl Default for SceneOptions {
     fn default() -> Self {
         Self {
+            view: ViewDistance::default(),
             sky: true,
             clouds: CloudQuality::Medium,
             shadows: ShadowLevel::default(),
@@ -80,7 +123,11 @@ impl SceneOptions {
     /// What does not depend on the map. The engine only does something about it
     /// if it differs from the last frame.
     pub fn apply(&self, ctx: &mut Context) {
-        ctx.set_shadow_quality(self.shadows.quality());
+        let quality = self.shadows.quality();
+        ctx.set_shadow_quality(ShadowQuality {
+            distance: quality.distance * self.view.shadows(),
+            ..quality
+        });
         ctx.set_local_lighting(LocalLighting {
             shadows: self.light_shadows,
             ..LocalLighting::default()

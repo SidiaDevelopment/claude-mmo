@@ -25,7 +25,7 @@ pub enum GrassLevel {
 
 impl GrassLevel {
     /// Which part of all plants is drawn, and how far. `None`: no blades.
-    fn view(self) -> Option<(f32, GrassView)> {
+    fn view(self, farther: f32) -> Option<(f32, GrassView)> {
         let (density, full, fade_start, fade_end) = match self {
             Self::Off => return None,
             Self::Low => (0.35, 9.0, 18.0, 30.0),
@@ -34,8 +34,8 @@ impl GrassLevel {
         };
         let view = GrassView {
             full,
-            fade_start,
-            fade_end,
+            fade_start: fade_start * farther,
+            fade_end: fade_end * farther,
             ..GrassView::default()
         };
         Some((density, view))
@@ -114,8 +114,9 @@ impl Field {
 
     /// Whether there is grass at this level; otherwise something else has to
     /// make the ground look like a meadow.
-    pub fn draw(&self, ctx: &mut Context, level: GrassLevel) -> bool {
-        let Some((density, view)) = level.view() else {
+    pub fn draw(&self, ctx: &mut Context, options: &GrassOptions) -> bool {
+        let farther = options.scene.view.plants();
+        let Some((density, view)) = options.level.view(farther) else {
             return false;
         };
         ctx.set_grass_view(view);
@@ -160,8 +161,8 @@ mod tests {
 
     #[test]
     fn every_level_has_more_than_the_one_before() {
-        let views = [GrassLevel::Low, GrassLevel::Medium, GrassLevel::High].map(GrassLevel::view);
-        assert!(GrassLevel::Off.view().is_none());
+        let views = [GrassLevel::Low, GrassLevel::Medium, GrassLevel::High].map(|l| l.view(1.0));
+        assert!(GrassLevel::Off.view(1.0).is_none());
         for pair in views.windows(2) {
             let ((less, near), (more, far)) = (pair[0].unwrap(), pair[1].unwrap());
             assert!(less < more && near.full <= far.full);

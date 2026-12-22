@@ -7,7 +7,7 @@ use engine::CloudQuality;
 
 use super::theme;
 use crate::view::clock::TimeOfDay;
-use crate::view::scene_options::{SceneOptions, ShadowLevel};
+use crate::view::scene_options::{SceneOptions, ShadowLevel, ViewDistance};
 
 /// For a page that can be higher than the window.
 pub fn scrolling(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
@@ -22,6 +22,21 @@ pub fn scrolling(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
 }
 
 pub fn show(ui: &mut Ui, options: &mut SceneOptions) {
+    theme::caption(ui, "View distance");
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().button_padding.x = 13.0;
+        for (name, view) in [
+            ("Near", ViewDistance::Near),
+            ("Normal", ViewDistance::Normal),
+            ("Far", ViewDistance::Far),
+        ] {
+            let button = Button::new(name).selected(view == options.view);
+            if ui.add(button).clicked() {
+                options.view = view;
+            }
+        }
+    });
+    theme::note(ui, "How far fog, shadows, grass and names reach.");
     time(ui, options);
     theme::caption(ui, "Clouds");
     ui.horizontal_wrapped(|ui| {

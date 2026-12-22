@@ -375,6 +375,22 @@ impl FakeServer {
                     self.turned(id);
                 }
             }
+            // One wolf after the other, 40, 60 and 80 m in front of the player.
+            "far_wolves" => {
+                let (sin, cos) = self.yaw.sin_cos();
+                for (i, ahead) in [40.0, 60.0, 80.0].into_iter().enumerate() {
+                    let side = (i as f32 - 1.0) * 5.0;
+                    let at = [
+                        self.position.x + sin * ahead - cos * side,
+                        self.position.z + cos * ahead + sin * side,
+                    ];
+                    let id = self.spawn_monster("wolf", at, true);
+                    if let Some(mob) = self.mobs.get_mut(&id) {
+                        turn(mob, self.position);
+                        mob.home = mob.position;
+                    }
+                }
+            }
             "wake" => {
                 for mob in self.mobs.values_mut() {
                     mob.tame = false;

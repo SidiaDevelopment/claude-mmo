@@ -8,8 +8,8 @@ use engine::{
 use super::clock::Moment;
 use super::grass::GrassOptions;
 
-/// Nothing is visible beyond this many metres from the camera. The ground ends
-/// 70 m outside the playable area, and nobody should see where.
+/// Nothing is visible beyond this many metres from the camera, times
+/// [`ViewDistance::fog`](super::scene_options::ViewDistance::fog).
 pub const HORIZON: f32 = 97.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -129,6 +129,9 @@ impl Look {
         moment: Option<&Moment>,
     ) {
         let mut air = self.air;
+        let farther = options.scene.view.fog();
+        air.fog_start *= farther;
+        air.fog_end *= farther;
         let mut light = Light::default();
         let quality = options.scene.clouds;
         let thick = quality != CloudQuality::Off;

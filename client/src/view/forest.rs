@@ -32,14 +32,11 @@ pub fn plant(map: &MapDef, layout: &Layout, surroundings: f32) -> Vec<Placed> {
         if outside < FROM || keep < outside / surroundings * 0.8 {
             continue;
         }
-        // Firs keep to themselves; oaks are rare and stand anywhere.
-        let firs = layout.noise(at, 28.0, 51) + (what - 0.5) * 0.5;
-        let (prop, scale) = if what > 0.86 {
-            (Prop::Oak, 0.95 + 0.4 * size)
-        } else if firs > 0.45 {
-            (Prop::Conifer, 1.0 + 0.8 * size)
-        } else {
-            (Prop::Broadleaf, 1.0 + 0.6 * size)
+        let prop = kind(layout, at, what);
+        let scale = match prop {
+            Prop::Oak => 0.95 + 0.4 * size,
+            Prop::Conifer => 1.0 + 0.8 * size,
+            _ => 1.0 + 0.6 * size,
         };
         let close = |other: &Placed| other.at.distance(at) < 1.3 * (other.scale + scale);
         if layout.on_way(at) > -2.5 || trees.iter().any(close) {
@@ -55,6 +52,19 @@ pub fn plant(map: &MapDef, layout: &Layout, surroundings: f32) -> Vec<Placed> {
         });
     }
     trees
+}
+
+/// Firs keep to themselves; oaks are rare and stand anywhere. `what`: by chance,
+/// from 0 to 1.
+pub fn kind(layout: &Layout, at: Vec2, what: f32) -> Prop {
+    let firs = layout.noise(at, 28.0, 51) + (what - 0.5) * 0.5;
+    if what > 0.86 {
+        Prop::Oak
+    } else if firs > 0.45 {
+        Prop::Conifer
+    } else {
+        Prop::Broadleaf
+    }
 }
 
 /// Radius and height of what a tree covers, for a scale of 1.
