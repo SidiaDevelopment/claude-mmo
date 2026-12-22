@@ -9,7 +9,7 @@
 //!    into the frame. Fog and tone mapping happen in the same shader, before
 //!    the samples of a pixel are averaged; that keeps edges against a bright
 //!    background smooth and leaves the UI alone. Grass ([`grass`]) is drawn here
-//!    too.
+//!    too. A calculated sky ([`sky`]) prepares its light before that.
 //! 4. UI (egui): drawn on top of the frame
 //! 5. optional read-back of the frame for screenshots ([`capture`])
 //! 6. present ([`surface`]): copies the frame to the window
@@ -31,6 +31,7 @@ mod mesh;
 mod mesh_pass;
 mod occlusion;
 mod shadow;
+mod sky;
 mod stats;
 mod surface;
 mod targets;
@@ -54,7 +55,7 @@ pub use stats::{CpuTimes, GpuTimes, GpuTiming, PassStats, RenderStats};
 use crate::animation::AnimatedModelData;
 use crate::{
     Atmosphere, Camera, Color, Effects, EngineError, GrassLight, GrassPlant, GrassStyle, Light,
-    LightmapData, MeshData, ModelError,
+    LightmapData, MeshData, ModelError, Sky,
 };
 use capture::Capturer;
 use gpu::Gpu;
@@ -69,6 +70,8 @@ pub(crate) struct Scene {
     pub camera: Camera,
     pub light: Light,
     pub sky: Color,
+    /// Instead of the plain colour.
+    pub calculated_sky: Option<Sky>,
     pub atmosphere: Atmosphere,
     pub effects: Effects,
     pub lightmap: Option<Lightmap>,

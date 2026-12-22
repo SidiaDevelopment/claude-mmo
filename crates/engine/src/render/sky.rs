@@ -1,0 +1,606 @@
+//! The calculated sky on the graphics device: its picture, the cube of what
+//! surfaces reflect, and the pass that draws it. `crate::sky` calculates the
+//! light. Nothing of this happens while the game has not set a [`Sky`], and
+//! nearly nothing while neither the sky nor the sun changes.
+
+use bytemuck::{Pod, Zeroable};
+use glam::{Vec2, Vec3};
+use wgpu::util::DeviceExt;
+
+use super::stats::texture_bytes;
+use super::targets::{DEPTH_FORMAT, SAMPLES, SCENE_FORMAT};
+use crate::baked::pack;
+use crate::scattering::Air;
+use crate::sky::{cloud_noise, Calculation, Cause, SkyLight, AROUND, NOISE, UP};
+use crate::{Light, Sky};
+
+/// Pixels along one side of the cube, and how many versions of it there are.
+const CUBE: u32 = 64;
+const LEVELS: u32 = 5;
+const SIDES: u32 = 6;
+const CUBE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// Rows of the picture that are calculated in one frame while the sun moves.
+const ROWS_PER_FRAME: usize = 4;
+/// Metres that the clouds' noise covers; the same is in the shader.
+const LARGE: f64 = 13000.0;
+const SMALL: f64 = 3700.0;
+
+/// See `SkyModel` in the shader.
+#[derive(Clone, Copy, Default, Pod, Zeroable)]
+#[repr(C)]
+struct SkyModel {
+    to_sun: [f32; 4],
+    disc: [f32; 4],
+    ground: [f32; 4],
+    cloud_lit: [f32; 4],
+    cloud_shade: [f32; 4],
+    cloud_mean: [f32; 4],
+    cloud_offsets: [f32; 4],
+    fog: [f32; 4],
+    ambient: [[f32; 4]; 9],
+}
+
+pub(super) struct SkyPass {
+    layout: wgpu::BindGroupLayout,
+    bind_group: wgpu::BindGroup,
+    /// The same without the cube, for drawing into the cube.
+    cube_bind_group: wgpu::BindGroup,
+    model: wgpu::Buffer,
+    picture: wgpu::Texture,
+    cube: wgpu::Texture,
+    /// Each side of each version.
+    cube_views: Vec<wgpu::TextureView>,
+    noise: wgpu::Texture,
+    has_noise: bool,
+    /// For groups 1 and 2 of `draw`. If its layout just left them out, wgpu 30
+    /// would not notice that the graphics interface forgets group 3 on changing
+    /// from a pipeline that has them; everything in it would be 0.
+    nothing: wgpu::BindGroup,
+    draw: wgpu::RenderPipeline,
+    fill_cube: wgpu::RenderPipeline,
+    air: Option<Air>,
+    /// What is being calculated for a sun that moves.
+    next: Option<Calculation>,
+    /// What the picture and the cube show, and the light that belongs to it.
+    current: Option<(Cause, SkyLight)>,
+    on: bool,
+}
+
+impl SkyPass {
+    pub fn new(device: &wgpu::Device, globals: &wgpu::BindGroupLayout) -> Self {
+        let texture = |label, side: [u32; 3], levels, format, usage| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: side[0],
+                    height: side[1],
+                    depth_or_array_layers: side[2],
+                },
+                mip_level_count: levels,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | usage,
+                view_formats: &[],
+            })
+        };
+        use wgpu::TextureUsages as Usage;
+        let picture = texture(
+            "sky",
+            [AROUND as u32, UP as u32, 1],
+            1,
+            wgpu::TextureFormat::Rgb9e5Ufloat,
+            Usage::COPY_DST,
+        );
+        let cube = texture(
+            "sky cube",
+            [CUBE, CUBE, SIDES],
+            LEVELS,
+            CUBE_FORMAT,
+            Usage::RENDER_ATTACHMENT,
+        );
+        let noise = texture(
+            "cloud noise",
+            [NOISE as u32, NOISE as u32, 1],
+            NOISE.ilog2() + 1,
+            wgpu::TextureFormat::Rg8Unorm,
+            Usage::COPY_DST,
+        );
+        let no_cube = texture("no sky cube", [1, 1, SIDES], 1, CUBE_FORMAT, Usage::empty());
+        let cube_views = (0..LEVELS * SIDES)
+            .map(|i| {
+                cube.create_view(&wgpu::TextureViewDescriptor {
+                    dimension: Some(wgpu::TextureViewDimension::D2),
+                    base_mip_level: i / SIDES,
+                    mip_level_count: Some(1),
+                    base_array_layer: i % SIDES,
+                    array_layer_count: Some(1),
+                    ..Default::default()
+                })
+            })
+            .collect();
+        let model = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("sky"),
+            contents: bytemuck::bytes_of(&SkyModel::default()),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+
+        let sampler = |label, address_mode| {
+            device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some(label),
+                address_mode_u: address_mode,
+                address_mode_v: address_mode,
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                ..Default::default()
+            })
+        };
+        let sky_sampler = sampler("sky", wgpu::AddressMode::ClampToEdge);
+        let cloud_sampler = sampler("clouds", wgpu::AddressMode::Repeat);
+        let entry = |binding, visibility, ty| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility,
+            ty,
+            count: None,
+        };
+        let picture_type = |view_dimension| wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension,
+            multisampled: false,
+        };
+        let filtering = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
+        let fragment = wgpu::ShaderStages::FRAGMENT;
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("sky"),
+            entries: &[
+                entry(
+                    0,
+                    // Grass is lit in the vertex shader.
+                    wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(size_of::<SkyModel>() as u64),
+                    },
+                ),
+                entry(1, fragment, picture_type(wgpu::TextureViewDimension::D2)),
+                entry(2, fragment, filtering),
+                entry(3, fragment, picture_type(wgpu::TextureViewDimension::Cube)),
+                entry(4, fragment, picture_type(wgpu::TextureViewDimension::D2)),
+                entry(5, fragment, filtering),
+            ],
+        });
+        let picture_view = picture.create_view(&Default::default());
+        let noise_view = noise.create_view(&Default::default());
+        let bind_group = |cube: &wgpu::Texture| {
+            let cube = cube.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::Cube),
+                ..Default::default()
+            });
+            let resources = [
+                model.as_entire_binding(),
+                wgpu::BindingResource::TextureView(&picture_view),
+                wgpu::BindingResource::Sampler(&sky_sampler),
+                wgpu::BindingResource::TextureView(&cube),
+                wgpu::BindingResource::TextureView(&noise_view),
+                wgpu::BindingResource::Sampler(&cloud_sampler),
+            ];
+            let mut entries = Vec::new();
+            for (binding, resource) in (0..).zip(resources) {
+                entries.push(wgpu::BindGroupEntry { binding, resource });
+            }
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("sky"),
+                layout: &layout,
+                entries: &entries,
+            })
+        };
+        let no_entries = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("nothing"),
+            entries: &[],
+        });
+        Self {
+            nothing: device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("nothing"),
+                layout: &no_entries,
+                entries: &[],
+            }),
+            bind_group: bind_group(&cube),
+            cube_bind_group: bind_group(&no_cube),
+            draw: draw_pipeline(device, [globals, &no_entries, &no_entries, &layout]),
+            fill_cube: cube_pipeline(device, &layout),
+            layout,
+            model,
+            picture,
+            cube,
+            cube_views,
+            noise,
+            has_noise: false,
+            air: None,
+            next: None,
+            current: None,
+            on: false,
+        }
+    }
+
+    /// Of group 3 in the shaders.
+    pub fn layout(&self) -> &wgpu::BindGroupLayout {
+        &self.layout
+    }
+
+    pub fn bind_group(&self) -> &wgpu::BindGroup {
+        &self.bind_group
+    }
+
+    pub fn buffer_bytes(&self) -> u64 {
+        self.model.size()
+    }
+
+    /// Number and bytes.
+    pub fn textures(&self) -> (usize, u64) {
+        let all = [&self.picture, &self.cube, &self.noise];
+        (all.len(), all.into_iter().map(texture_bytes).sum())
+    }
+
+    /// Call before anything is drawn. `lights`: whether ambient light comes from
+    /// the sky; `clock`: seconds since start.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare(
+        &mut self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        sky: Option<&Sky>,
+        light: &Light,
+        lights: bool,
+        clock: f64,
+    ) {
+        let was_on = std::mem::replace(&mut self.on, sky.is_some());
+        let Some(sky) = sky else {
+            if was_on {
+                queue.write_buffer(&self.model, 0, bytemuck::bytes_of(&SkyModel::default()));
+                self.next = None;
+            }
+            return;
+        };
+        if !std::mem::replace(&mut self.has_noise, true) {
+            self.upload_noise(queue);
+        }
+        let to_sun = -light.direction.normalize_or(Vec3::NEG_Y);
+        let changed = self.advance(Cause::new(sky, to_sun, light.color));
+        let Some((_, seen)) = &self.current else {
+            return;
+        };
+        let model = model(sky, to_sun, seen, lights, clock);
+        queue.write_buffer(&self.model, 0, bytemuck::bytes_of(&model));
+        if changed {
+            let texels: Vec<u32> = seen.picture.iter().map(|c| pack(*c)).collect();
+            queue.write_texture(
+                self.picture.as_image_copy(),
+                bytemuck::cast_slice(&texels),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(AROUND as u32 * 4),
+                    rows_per_image: None,
+                },
+                self.picture.size(),
+            );
+            self.record_cube(encoder);
+        }
+    }
+
+    /// Calculates. Returns whether `current` is another one now.
+    fn advance(&mut self, wanted: Cause) -> bool {
+        if self.current.as_ref().is_some_and(|(c, _)| *c == wanted) {
+            self.next = None;
+            return false;
+        }
+        let close = |cause: &Cause| cause.is_close_to(&wanted);
+        let moves = self.current.as_ref().is_some_and(|(c, _)| close(c));
+        // What has begun is finished, although the sun is already a little
+        // further, or it would never be.
+        let mut next = match self.next.take().filter(|n| moves && close(&n.cause)) {
+            Some(next) => next,
+            None => Calculation::new(wanted),
+        };
+        let haze = wanted.haze();
+        if self.air.as_ref().is_none_or(|air| air.haze() != haze) {
+            self.air = Some(Air::new(haze));
+        }
+        let Some(air) = &self.air else {
+            return false;
+        };
+        let rows = if moves { ROWS_PER_FRAME } else { UP };
+        if next.go_on(air, rows) {
+            self.current = Some((next.cause, next.finish(air)));
+            return true;
+        }
+        self.next = Some(next);
+        false
+    }
+
+    fn upload_noise(&self, queue: &wgpu::Queue) {
+        let mut pixels = cloud_noise();
+        let mut side = NOISE;
+        for level in 0..self.noise.mip_level_count() {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    mip_level: level,
+                    ..self.noise.as_image_copy()
+                },
+                bytemuck::cast_slice(&pixels),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(side as u32 * 2),
+                    rows_per_image: None,
+                },
+                wgpu::Extent3d {
+                    width: side as u32,
+                    height: side as u32,
+                    depth_or_array_layers: 1,
+                },
+            );
+            pixels = halved(&pixels, side);
+            side /= 2;
+        }
+    }
+
+    fn record_cube(&self, encoder: &mut wgpu::CommandEncoder) {
+        for (i, view) in (0..).zip(&self.cube_views) {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("sky cube"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.fill_cube);
+            pass.set_bind_group(3, &self.cube_bind_group, &[]);
+            pass.draw(0..3, i..i + 1);
+        }
+    }
+
+    /// In the scene pass, after everything that hides the sky. Returns whether
+    /// there is one.
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) -> bool {
+        if self.on {
+            pass.set_pipeline(&self.draw);
+            pass.set_bind_group(1, &self.nothing, &[]);
+            pass.set_bind_group(2, &self.nothing, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        self.on
+    }
+}
+
+fn model(sky: &Sky, to_sun: Vec3, light: &SkyLight, lights: bool, clock: f64) -> SkyModel {
+    let with = |color: Vec3, last: f32| color.extend(last).to_array();
+    let number = |value: f32| if value.is_finite() { value } else { 0.0 };
+    let size = number(sky.sun_size).clamp(0.0, 20.0).to_radians();
+    let level = Vec2::new(to_sun.x, to_sun.z).normalize_or(Vec2::X);
+    let seconds = sky.clouds.time.unwrap_or(clock);
+    // Only the part within the noise, which repeats: 32 bits are not enough for
+    // the whole way. The small lumps are a little faster, so that clouds change.
+    let moved = |velocity: f32, metres: f64| {
+        -(f64::from(number(velocity)) * seconds / metres).rem_euclid(1.0) as f32
+    };
+    let velocity = sky.clouds.velocity;
+    SkyModel {
+        to_sun: with(to_sun, size.cos()),
+        disc: with(light.disc, 1.0),
+        ground: with(light.ground, f32::from(u8::from(lights))),
+        cloud_lit: with(light.cloud_lit, number(sky.clouds.cover).clamp(0.0, 1.0)),
+        cloud_shade: with(light.cloud_shade, light.cloud_share),
+        cloud_mean: with(light.cloud_mean, number(sky.fog.sun).clamp(0.0, 10.0)),
+        cloud_offsets: [
+            moved(velocity.x, LARGE),
+            moved(velocity.y, LARGE),
+            moved(velocity.x * 1.25, SMALL),
+            moved(velocity.y * 1.25, SMALL),
+        ],
+        fog: [
+            number(sky.fog.base),
+            if sky.fog.falloff > 0.0 {
+                1.0 / sky.fog.falloff.max(1.0)
+            } else {
+                0.0
+            },
+            level.x,
+            level.y,
+        ],
+        ambient: light.ambient.map(|c| with(c, 0.0)),
+    }
+}
+
+/// Four pixels become one.
+fn halved(pixels: &[[u8; 2]], side: usize) -> Vec<[u8; 2]> {
+    let half = side / 2;
+    (0..half * half)
+        .map(|i| {
+            let first = i / half * 2 * side + i % half * 2;
+            let four = [first, first + 1, first + side, first + side + 1];
+            [0, 1].map(|channel| {
+                let sum: u16 = four.iter().map(|i| u16::from(pixels[*i][channel])).sum();
+                ((sum + 2) / 4) as u8
+            })
+        })
+        .collect()
+}
+
+fn draw_pipeline(
+    device: &wgpu::Device,
+    groups: [&wgpu::BindGroupLayout; 4],
+) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("sky"),
+        source: wgpu::ShaderSource::Wgsl(
+            concat!(
+                include_str!("common.wgsl"),
+                include_str!("sky.wgsl"),
+                include_str!("sky_draw.wgsl")
+            )
+            .into(),
+        ),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("calculated sky"),
+        bind_group_layouts: &groups.map(Some),
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("calculated sky"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_model_sky"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: Default::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(false),
+            // It lies exactly at the depth that the pass starts with.
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: wgpu::MultisampleState {
+            count: SAMPLES,
+            ..Default::default()
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_model_sky"),
+            compilation_options: Default::default(),
+            targets: &[Some(SCENE_FORMAT.into())],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn cube_pipeline(device: &wgpu::Device, sky: &wgpu::BindGroupLayout) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("sky cube"),
+        source: wgpu::ShaderSource::Wgsl(
+            concat!(
+                include_str!("common.wgsl"),
+                include_str!("sky.wgsl"),
+                include_str!("sky_cube.wgsl")
+            )
+            .into(),
+        ),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("sky cube"),
+        bind_group_layouts: &[None, None, None, Some(sky)],
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("sky cube"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_cube"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_cube"),
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants: &[("LAST_LEVEL", f64::from(LEVELS - 1))],
+                ..Default::default()
+            },
+            targets: &[Some(CUBE_FORMAT.into())],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Color;
+
+    fn pass() -> SkyPass {
+        let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let globals = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        SkyPass::new(&device, &globals)
+    }
+
+    fn cause(sky: &Sky, degrees: f32) -> Cause {
+        let (up, level) = degrees.to_radians().sin_cos();
+        Cause::new(sky, Vec3::new(level, up, 0.0), Color::WHITE)
+    }
+
+    #[test]
+    fn a_new_sky_is_there_at_once_and_a_moving_sun_is_followed() {
+        let (mut pass, sky) = (pass(), Sky::default());
+        assert!(pass.advance(cause(&sky, 40.0)), "the first one");
+        assert!(!pass.advance(cause(&sky, 40.0)), "nothing to do");
+        // It moves in every frame, and still arrives again and again.
+        let frames = UP.div_ceil(ROWS_PER_FRAME);
+        let arrivals = (1..=frames * 3)
+            .filter(|i| pass.advance(cause(&sky, 40.0 + *i as f32 * 0.01)))
+            .count();
+        assert_eq!(arrivals, 3);
+        // When it stops, what is shown becomes exactly that.
+        let last = cause(&sky, 40.5);
+        for _ in 0..frames * 2 {
+            pass.advance(last);
+        }
+        let (shown, slowly) = pass.current.as_ref().unwrap();
+        assert!(*shown == last);
+        let slowly = slowly.ambient;
+        let mut other = self::pass();
+        other.advance(last);
+        assert_eq!(other.current.unwrap().1.ambient, slowly);
+
+        assert!(pass.advance(cause(&sky, 5.0)), "far away");
+        let hazy = Sky { haze: 4.0, ..sky };
+        assert!(pass.advance(cause(&hazy, 5.0)), "another place");
+    }
+
+    #[test]
+    fn clouds_move_without_new_light() {
+        let mut sky = Sky::default();
+        let before = cause(&sky, 40.0);
+        sky.clouds.time = Some(1e7);
+        assert!(cause(&sky, 40.0) == before);
+        let mut pass = pass();
+        pass.advance(before);
+        let light = &pass.current.as_ref().unwrap().1;
+        let offsets = |clock| model(&sky, Vec3::Y, light, true, clock).cloud_offsets;
+        assert_eq!(offsets(1.0), offsets(2.0), "a fixed time");
+        assert!(offsets(0.0).iter().all(|o| (0.0..=1.0).contains(&o.abs())));
+        let nothing = Sky {
+            sun_size: f32::NAN,
+            ..sky
+        };
+        assert_eq!(model(&nothing, Vec3::Y, light, true, 0.0).to_sun[3], 1.0);
+    }
+}

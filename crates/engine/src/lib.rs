@@ -128,7 +128,9 @@
 //! [`AmbientCube`] and `crates/engine/LIGHTMAPS.md`. Normal maps, highlights
 //! and ground with real bumps come from the [`Detail`] of a [`Material`]; see
 //! `crates/engine/TEXTURES.md`. Fields of real grass have a path of their own:
-//! see [`Context::draw_grass`] and `crates/engine/GRASS.md`.
+//! see [`Context::draw_grass`] and `crates/engine/GRASS.md`. A calculated sky
+//! with clouds, and light, reflections and fog that come from it, is switched on
+//! with [`Context::set_sky`]; see `crates/engine/SKY.md`.
 //!
 //! # Conventions
 //!
@@ -162,6 +164,8 @@ mod lighting;
 mod material;
 mod mesh_data;
 mod render;
+mod scattering;
+mod sky;
 mod time;
 mod ui_focus;
 
@@ -194,4 +198,5 @@ pub use render::{
     AnimatedModel, CpuTimes, DisplayInfo, GpuTimes, GpuTiming, GraphicsInterface, Grass,
     GrassPatch, Lightmap, Mesh, PassStats, RenderStats,
 };
+pub use sky::{Clouds, Sky, SkyFog};
 pub use time::FixedTimestep;

@@ -1,0 +1,60 @@
+// Fills what no mesh covers with the calculated sky. After `common.wgsl` and
+// `sky.wgsl`.
+
+struct SkyOutput {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) direction: vec3<f32>,
+}
+
+@vertex
+fn vs_model_sky(@builtin(vertex_index) index: u32) -> SkyOutput {
+    let x = f32(i32(index & 1u) * 4 - 1);
+    let y = f32(i32(index >> 1u) * 4 - 1);
+    let direction = globals.view_forward + globals.view_right * x + globals.view_up * y;
+    return SkyOutput(vec4<f32>(x, y, 1.0, 1.0), direction.xyz);
+}
+
+// Metres that the noise covers before it repeats. No common multiple, so that
+// both together do not repeat within sight.
+const LARGE: f32 = 13000.0;
+const SMALL: f32 = 3700.0;
+
+// 0 outside of the clouds, 1 where they are thick. `at`: metres on the map.
+fn cloud_at(at: vec2<f32>) -> f32 {
+    let large = textureSample(cloud_noise, cloud_sampler, at / LARGE + sky.cloud_offsets.xy).r;
+    let small = textureSample(cloud_noise, cloud_sampler, at / SMALL + sky.cloud_offsets.zw).g;
+    let least = 1.2 - 1.45 * sky.cloud_lit.w;
+    return smoothstep(least, least + 0.45, large + (small - 0.5) * 0.7);
+}
+
+@fragment
+fn fs_model_sky(in: SkyOutput) -> @location(0) vec4<f32> {
+    let direction = normalize(in.direction);
+    let cos_sun = dot(direction, sky.to_sun.xyz);
+    var color = haze_color(direction);
+
+    // The disc is darker towards its edge, and air scatters some light around it.
+    let edge = 1.0 - sky.to_sun.w;
+    let from_middle = (1.0 - cos_sun) / max(edge, 1e-9);
+    let above = smoothstep(-0.004, 0.004, direction.y);
+    let soft = max(fwidth(from_middle), 0.05);
+    let disc = (1.0 - smoothstep(1.0 - soft, 1.0 + soft, from_middle))
+        * sqrt(max(1.0 - 0.6 * from_middle, 0.1));
+    let shine = 0.012 / (1.0 + max(from_middle - 1.0, 0.0) * 0.6)
+        * (1.0 - smoothstep(0.0, 220.0, from_middle));
+    let has_disc = select(0.0, 1.0, edge > 0.0);
+    let sun = sky.disc.rgb * (disc + shine) * above * has_disc;
+
+    // A flat layer, seen a little less flat near the horizon.
+    let at = direction.xz / (max(direction.y, 0.0) + 0.07) * 2200.0;
+    let thick = cloud_at(at);
+    let towards_sun = cloud_at(at + sky.fog.zw * 380.0);
+    let share = (1.0 - exp(-3.0 * thick)) * cloud_fade(direction.y);
+    // Bright edges, darker where there is more cloud between here and the sun.
+    let lit = exp(-0.7 * thick - 1.1 * towards_sun);
+    let through = pow(saturate(cos_sun), 24.0) * (1.0 - thick);
+    let cloud = sky.cloud_shade.rgb + sky.cloud_lit.rgb * (0.25 + 0.9 * lit + 0.9 * through);
+
+    color = mix(color + sun, cloud, share);
+    return vec4<f32>(tone_map(color), 1.0);
+}

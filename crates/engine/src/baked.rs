@@ -196,7 +196,7 @@ const BRIGHTEST: f32 = 65408.0;
 
 /// Three numbers with 9 bits each and a common exponent of 5 bits: the graphics
 /// device's `Rgb9e5Ufloat`.
-fn pack(rgb: [f32; 3]) -> u32 {
+pub(crate) fn pack(rgb: [f32; 3]) -> u32 {
     // Written like this, what is not a number becomes 0.
     let rgb = rgb.map(|c| if c > 0.0 { c.min(BRIGHTEST) } else { 0.0 });
     let largest = rgb[0].max(rgb[1]).max(rgb[2]);

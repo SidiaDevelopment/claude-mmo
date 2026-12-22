@@ -1,0 +1,138 @@
+// What the calculated sky gives to everything else: ambient light, reflections
+// and the colour of the fog. Put between `common.wgsl` and the shaders that use
+// it; see `sky.rs`. Without such a sky all of it is as if this was not there.
+
+struct SkyModel {
+    // Direction to the sun; cosine of the edge of its disc.
+    to_sun: vec4<f32>,
+    // Colour of the disc; 1 if there is a calculated sky.
+    disc: vec4<f32>,
+    // Of the ground; 1 if the ambient light comes from the sky.
+    ground: vec4<f32>,
+    // Clouds in the sun; how much of the sky they cover.
+    cloud_lit: vec4<f32>,
+    // Clouds in the shade; how much of the sky they hide on average.
+    cloud_shade: vec4<f32>,
+    // Mean colour of the clouds; brightness of the haze towards the sun.
+    cloud_mean: vec4<f32>,
+    // Where the large and the small lumps of the clouds have moved to.
+    cloud_offsets: vec4<f32>,
+    // Height of the fog, 1 / metres in which it gets thinner, and the direction
+    // to the sun on the map.
+    fog: vec4<f32>,
+    // See `ambient` in `SkyLight`.
+    ambient: array<vec4<f32>, 9>,
+}
+
+@group(3) @binding(0) var<uniform> sky: SkyModel;
+// The clear sky, by angle and height.
+@group(3) @binding(1) var sky_picture: texture_2d<f32>;
+@group(3) @binding(2) var sky_sampler: sampler;
+// Sky and ground, blurred more in each smaller version.
+@group(3) @binding(3) var sky_cube: texture_cube<f32>;
+@group(3) @binding(4) var cloud_noise: texture_2d<f32>;
+@group(3) @binding(5) var cloud_sampler: sampler;
+
+fn has_sky() -> bool {
+    return sky.disc.w != 0.0;
+}
+
+fn sky_brightness(color: vec3<f32>) -> f32 {
+    return dot(color, vec3<f32>(0.2126, 0.7152, 0.0722));
+}
+
+// Ambient light on a surface that faces this way, where none was baked.
+fn ambient_from(normal: vec3<f32>) -> vec3<f32> {
+    if sky.ground.w == 0.0 {
+        return hemisphere(normal.y);
+    }
+    let n = normal;
+    let sum = sky.ambient[0].rgb
+        + sky.ambient[1].rgb * n.y
+        + sky.ambient[2].rgb * n.z
+        + sky.ambient[3].rgb * n.x
+        + sky.ambient[4].rgb * (n.x * n.y)
+        + sky.ambient[5].rgb * (n.y * n.z)
+        + sky.ambient[6].rgb * (3.0 * n.z * n.z - 1.0)
+        + sky.ambient[7].rgb * (n.x * n.z)
+        + sky.ambient[8].rgb * (n.x * n.x - n.y * n.y);
+    return max(sum, vec3<f32>(0.0));
+}
+
+// The clear sky without its sun, and what far things fade into. Below the
+// horizon it is the same as at the horizon.
+fn haze_color(direction: vec3<f32>) -> vec3<f32> {
+    let level = max(length(direction.xz), 1e-4);
+    let around = dot(direction.xz, sky.fog.zw) / level;
+    // The sky gets darker quickly in the last degree above the horizon, which
+    // would end in a line on everything lower than the camera.
+    let up = saturate(0.5 * (direction.y + sqrt(direction.y * direction.y + 0.0009)));
+    // As in `Calculation::seen`. The first and last values are in the middle of
+    // the pixels at the edges.
+    let size = vec2<f32>(textureDimensions(sky_picture));
+    let part = sqrt(saturate(vec2<f32>(0.5 - 0.5 * around, up)));
+    let place = (part * (size - 1.0) + 0.5) / size;
+    let clear = textureSampleLevel(sky_picture, sky_sampler, place, 0.0).rgb;
+    let to_sun = saturate(dot(direction, sky.to_sun.xyz));
+    let low = 1.0 - up;
+    let glow = pow(to_sun, 6.0) * low * low * low * sky.cloud_mean.w;
+    return clear * (1.0 + 0.6 * glow);
+}
+
+fn cloud_fade(up: f32) -> f32 {
+    return smoothstep(0.02, 0.22, up);
+}
+
+// The mean of the clouds instead of single ones, and the ground.
+fn surroundings_at(direction: vec3<f32>) -> vec3<f32> {
+    let share = sky.cloud_shade.w * cloud_fade(direction.y);
+    let seen = mix(haze_color(direction), sky.cloud_mean.rgb, share);
+    // With all of its colour, grey steel would look painted blue.
+    let above = mix(seen, vec3<f32>(sky_brightness(seen)), 0.4);
+    return mix(above, sky.ground.rgb, smoothstep(0.0, 0.12, -direction.y));
+}
+
+// What a surface reflects, before it is multiplied with how much that is.
+// `ambient`: the light that arrives here. Compared with what an open place would
+// get it says how much of the sky is hidden; what hides it is about as bright as
+// the light there.
+fn sky_reflection(
+    direction: vec3<f32>,
+    roughness: f32,
+    normal: vec3<f32>,
+    ambient: vec3<f32>,
+) -> vec3<f32> {
+    let level = roughness * f32(textureNumLevels(sky_cube) - 1u);
+    let seen = textureSampleLevel(sky_cube, sky_sampler, direction, level).rgb;
+    let open = sky_brightness(ambient) / max(sky_brightness(ambient_from(normal)), 1e-4);
+    return mix(ambient * 0.5, seen, saturate(open));
+}
+
+// How much of a thing is hidden by fog, which is thinner higher up.
+fn sky_fog_share(world: vec3<f32>, distance: f32) -> f32 {
+    let eye = globals.camera_position.y;
+    // The density at both ends and between them, relative to that at `fog.x`.
+    let a = (eye - sky.fog.x) * sky.fog.y;
+    let b = (world.y - sky.fog.x) * sky.fog.y;
+    let step = b - a;
+    var density = exp(-(a + b) * 0.5);
+    if abs(step) > 0.01 {
+        density = (exp(-a) - exp(-b)) / step;
+    }
+    let far = distance * min(density, 2.0);
+    let share = smoothstep(0.0, 1.0, (far - globals.fog.x) * globals.fog.y);
+    // The world has to end where the game says, on mountains as well.
+    let end = smoothstep(0.75, 1.0, (distance - globals.fog.x) * globals.fog.y);
+    return max(share, end) * globals.fog.z;
+}
+
+// For light, that is before the tone mapping.
+fn with_sky_fog(color: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+    let to_world = world - globals.camera_position.xyz;
+    let distance = length(to_world);
+    let share = sky_fog_share(world, distance);
+    if share <= 0.0 {
+        return color;
+    }
+    return mix(color, haze_color(to_world / max(distance, 1e-4)), share);
+}
