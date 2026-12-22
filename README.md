@@ -47,6 +47,28 @@ and are shown as they were saved.
 | ![Trading with another player in town](docs/screenshots/trade.png) Trade: nothing changes hands until both have confirmed the same offer. | ![The merchant's shop](docs/screenshots/shop.png) The merchant in Stonebridge, with the inventory. |
 | ![Level 5, facing the elite wolf](docs/screenshots/elite.png) A new level, and Greyfang the Alpha. | ![Arriving in town with the help open](docs/screenshots/town.png) Arriving in Stonebridge, the safe town. |
 
+## The interface editor
+
+The screens of the interface are data, not code: `assets/ui/hud.json` is a
+tree of named frames, texts, bars, icons and buttons, each placed from an
+anchor so that it holds in every window shape. `mmo-editor` edits these files,
+and draws them with the same code as the game (`crates/interface`).
+
+![The editor with the health bar of the game screen selected](docs/screenshots/editor.png)
+
+```powershell
+cargo run -p editor
+```
+
+On the left are the elements and the values the game offers
+(`{player.name}`, `player.health.part`, ...), in the middle the screen for a
+window of 2560 x 1440 with sample values, on the right the fields of the
+chosen element. Drag to move, pull a corner to resize. A running game reads
+the file again when it is saved. Every element has a reference such as
+`hud/own/health`, which is also how a person tells an agent what to change.
+The dashed boxes are parts the game still draws itself. More:
+[editor/README.md](editor/README.md).
+
 ## How it is built
 
 ```
@@ -237,9 +259,10 @@ on the development PostgreSQL).
 ## Layout
 
 ```
-crates/     protocol, rpc, gamedata, svc-common, rules, collision, engine, netclient
+crates/     protocol, rpc, gamedata, svc-common, rules, collision, engine, netclient, interface
 services/   login, gateway, world, core, social, chat
 client/     the game client
+editor/     the editor for the screens of the interface
 tools/      bots (checks), migrate, devcert, assetgen, blender (models, baked light)
 data/       game rules, items, monsters, skills, npcs, maps
 docs/       architecture, decisions, the guide for the agents
