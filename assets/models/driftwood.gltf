@@ -1,0 +1,200 @@
+{
+ "asset": {
+  "generator": "Khronos glTF Blender I/O v5.2.41",
+  "version": "2.0"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "name": "Scene",
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "mesh": 0,
+   "name": "driftwood"
+  }
+ ],
+ "materials": [
+  {
+   "name": "wood",
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 1.0,
+    "roughnessFactor": 1.0,
+    "metallicRoughnessTexture": {
+     "index": 2
+    }
+   },
+   "normalTexture": {
+    "index": 1
+   }
+  }
+ ],
+ "meshes": [
+  {
+   "name": "driftwood",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TANGENT": 2,
+      "TEXCOORD_0": 3,
+      "TEXCOORD_1": 4,
+      "COLOR_0": 5
+     },
+     "indices": 6,
+     "material": 0
+    }
+   ]
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 546,
+   "type": "VEC3",
+   "min": [
+    -1.3068474531173706,
+    0.0,
+    -0.680608868598938
+   ],
+   "max": [
+    1.5088536739349365,
+    0.5751778483390808,
+    0.34998902678489685
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 546,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 546,
+   "type": "VEC4"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5126,
+   "count": 546,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 546,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5123,
+   "count": 546,
+   "type": "VEC4",
+   "normalized": true
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5123,
+   "count": 948,
+   "type": "SCALAR"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 6552,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 6552,
+   "byteLength": 6552,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 13104,
+   "byteLength": 8736,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 21840,
+   "byteLength": 4368,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 26208,
+   "byteLength": 4368,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 30576,
+   "byteLength": 4368,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 34944,
+   "byteLength": 1896,
+   "target": 34963
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 36840,
+   "uri": "driftwood.bin"
+  }
+ ],
+ "images": [
+  {
+   "mimeType": "image/png",
+   "name": "prop_wood",
+   "uri": "textures/prop_wood.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_wood_n",
+   "uri": "textures/prop_wood_n.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_wood_orm",
+   "uri": "textures/prop_wood_orm.png"
+  }
+ ],
+ "textures": [
+  {
+   "sampler": 0,
+   "source": 0
+  },
+  {
+   "sampler": 0,
+   "source": 1
+  },
+  {
+   "sampler": 0,
+   "source": 2
+  }
+ ],
+ "samplers": [
+  {
+   "magFilter": 9729,
+   "minFilter": 9987
+  }
+ ]
+}

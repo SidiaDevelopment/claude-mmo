@@ -3,9 +3,10 @@
     blender -b --factory-startup --python tools/blender/preview.py -- OUT_FOLDER NAME...
 
 NAME is a model, `back:NAME` for its other side, or a scene:
-`village`, `village_front`, `village_street`, `style-reference`. The models are loaded from their glTF files.
+`village`, `village_front`, `village_street`, `style-reference`, `shore` (all views) or one of SHORE_VIEWS. The models are loaded from their glTF files.
 """
 
+import json
 import math
 import os
 import random
@@ -94,10 +95,10 @@ def culled(material):
     links.new(mix.outputs[0], out.inputs[0])
 
 
-def put(name, x=0.0, y=0.0, angle=0.0, scale=(1, 1, 1)):
+def put(name, x=0.0, y=0.0, angle=0.0, scale=(1, 1, 1), z=0.0):
     if isinstance(scale, (int, float)):
         scale = (scale,) * 3
-    place = Matrix.Translation((x, y, 0)) @ Matrix.Rotation(math.radians(angle), 4, "Z") @ Matrix.Diagonal((*scale, 1))
+    place = Matrix.Translation((x, y, z)) @ Matrix.Rotation(math.radians(angle), 4, "Z") @ Matrix.Diagonal((*scale, 1))
     for mesh, own in load(name):
         o = bpy.data.objects.new(name, mesh)
         o.matrix_world = place @ own
@@ -157,13 +158,71 @@ def single(folder, name):
                 for z in (min(v.co.z for v in mesh.vertices), max(v.co.z for v in mesh.vertices))]]
     low = Vector([min(c[i] for c in corners) for i in range(3)])
     high = Vector([max(c[i] for c in corners) for i in range(3)])
-    ground("ground_grass", square(60), 5.0)
+    wet = low.z < -0.15  # Stands in water: its 0 is the water line, except for the pier.
+    if wet:
+        ground("ground_sand", square(60), 4.0, low.z + 0.3 if low.z < -0.5 else low.z - 0.4)
+        water(-0.6 if model == "pier" else 0.0, square(60))
+    elif model in SHORE:
+        ground("ground_sand", square(60), 4.0)
+    else:
+        ground("ground_grass", square(60), 5.0)
     middle = (low + high) / 2
     if behind:
         middle.x, middle.y = -middle.x, -middle.y
     distance = (high - low).length * 0.5 / math.sin(math.radians(17)) * 0.92
     eye = middle + Vector((0.58, -0.75, 0.42)).normalized() * distance
     shoot(os.path.join(folder, model + ("_back" if behind else "") + ".png"), eye, middle, 34)
+
+
+SHORE = {"boat_upturned", "rope_coil", "fishing_net", "fish_crate", "net_rack", "beach_pebbles", "beach_shells", "driftwood",
+         "seaweed", "seaweed_washed", "grass_dune"}
+
+
+def water(z, corners):
+    """A plain, half clear, blue plane: it only shows where water will be."""
+    mesh = bpy.data.meshes.new("water")
+    mesh.from_pydata([(x, y, z) for x, y in corners], [], [tuple(range(len(corners)))])
+    m = bpy.data.materials.new("water")
+    m.use_nodes = True
+    nodes, links = m.node_tree.nodes, m.node_tree.links
+    flat, clear, mix = nodes.new("ShaderNodeBsdfDiffuse"), nodes.new("ShaderNodeBsdfTransparent"), nodes.new("ShaderNodeMixShader")
+    flat.inputs[0].default_value = (0.06, 0.22, 0.34, 1)
+    clear.inputs[0].default_value = (0.65, 0.88, 0.92, 1)
+    mix.inputs[0].default_value = 0.55
+    links.new(clear.outputs[0], mix.inputs[1])
+    links.new(flat.outputs[0], mix.inputs[2])
+    links.new(mix.outputs[0], next(n for n in nodes if n.type == "OUTPUT_MATERIAL").inputs[0])
+    mesh.materials.append(m)
+    bpy.context.scene.collection.objects.link(bpy.data.objects.new("water", mesh))
+
+
+def shore():
+    """Everything of shore_layout.json, with the edge of the town behind it."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "shore_layout.json"), encoding="utf-8") as f:
+        data = json.load(f)
+    for name, x, y, z, angle, scale in data["things"]:
+        put(name, x, -z, angle, scale, y)
+    water(-0.6, [(-400, -600), (400, -600), (400, 0), (-400, 0)])
+    ground("ground_grass", [(-120, 0), (120, 0), (120, 100), (-120, 100)], 5.0)
+    high = 6.32
+    put("house_thatched", -16, 28, 0, (6 / 5, 4 / 4, 5.0 / high))
+    put("house_stone", 16, 26, 0, (5 / 5, 5 / 4, 6.0 / high))
+    put("tree_oak", -6, 16, 20)
+    r = random.Random(4)
+    for _ in range(60):
+        put(r.choice(["grass_tuft", "grass_tall", "grass_tuft"]), r.uniform(-45, 45), r.uniform(0.5, 14), r.uniform(0, 360), r.uniform(0.8, 1.2))
+
+
+# Eye and target in Blender's axes: the sea is at -Y; and the field of view.
+SHORE_VIEWS = {
+    "shore_player": ((1.0, 5.5, 3.6), (6.5, -16.0, -0.6), 55),
+    "shore_beach": ((-24.0, -9.5, 2.2), (-6.0, -14.0, 0.0), 55),
+    "shore_pier": ((8.0, -5.0, 2.6), (8.0, -26.0, 0.2), 55),
+    "shore_back": ((8.6, -31.5, 2.4), (-4.0, -4.0, 0.2), 60),
+    "shore_water": ((17.0, -29.0, 0.9), (8.0, -20.0, 0.0), 50),
+    "shore_mole": ((40.0, -11.0, 2.2), (51.0, -26.0, -0.4), 55),
+    "shore_above": ((0.0, -78.0, 62.0), (0.0, -16.0, 0.0), 50),
+}
 
 
 def village():
@@ -232,12 +291,18 @@ def main(arguments):
     folder, names = os.path.abspath(arguments[0]), arguments[1:]
     os.makedirs(folder, exist_ok=True)
     for name in names:
-        if not name.startswith("village") and name != "style-reference":
+        if not name.startswith(("village", "shore_")) and name not in ("style-reference", "shore") or name == "shore_posts":
             single(folder, name)
     if "style-reference" in names:
         reset(1600, 900, 96)
         style_reference()
         shoot(os.path.join(folder, "style-reference.png"), (6.5, -19.0, 7.5), (0.3, -2.0, 1.6), 38)
+    wanted = [n for n in SHORE_VIEWS if n in names or "shore" in names]
+    if wanted:
+        reset(1600, 900, 64)
+        shore()
+        for name in wanted:
+            shoot(os.path.join(folder, name + ".png"), *SHORE_VIEWS[name])
     if any(n.startswith("village") for n in names):
         reset(1600, 900, 64)
         village()

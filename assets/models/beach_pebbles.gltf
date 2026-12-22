@@ -1,0 +1,200 @@
+{
+ "asset": {
+  "generator": "Khronos glTF Blender I/O v5.2.41",
+  "version": "2.0"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "name": "Scene",
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "mesh": 0,
+   "name": "beach_pebbles"
+  }
+ ],
+ "materials": [
+  {
+   "name": "rock",
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 1.0,
+    "roughnessFactor": 1.0,
+    "metallicRoughnessTexture": {
+     "index": 2
+    }
+   },
+   "normalTexture": {
+    "index": 1
+   }
+  }
+ ],
+ "meshes": [
+  {
+   "name": "beach_pebbles",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TANGENT": 2,
+      "TEXCOORD_0": 3,
+      "TEXCOORD_1": 4,
+      "COLOR_0": 5
+     },
+     "indices": 6,
+     "material": 0
+    }
+   ]
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 932,
+   "type": "VEC3",
+   "min": [
+    -0.7243117690086365,
+    0.0,
+    -0.5161261558532715
+   ],
+   "max": [
+    0.7156688570976257,
+    0.1035553440451622,
+    0.5509693026542664
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 932,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 932,
+   "type": "VEC4"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5126,
+   "count": 932,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 932,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5123,
+   "count": 932,
+   "type": "VEC4",
+   "normalized": true
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5123,
+   "count": 1020,
+   "type": "SCALAR"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 11184,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 11184,
+   "byteLength": 11184,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 22368,
+   "byteLength": 14912,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 37280,
+   "byteLength": 7456,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 44736,
+   "byteLength": 7456,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 52192,
+   "byteLength": 7456,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 59648,
+   "byteLength": 2040,
+   "target": 34963
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 61688,
+   "uri": "beach_pebbles.bin"
+  }
+ ],
+ "images": [
+  {
+   "mimeType": "image/png",
+   "name": "prop_rock",
+   "uri": "textures/prop_rock.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_rock_n",
+   "uri": "textures/prop_rock_n.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_rock_orm",
+   "uri": "textures/prop_rock_orm.png"
+  }
+ ],
+ "textures": [
+  {
+   "sampler": 0,
+   "source": 0
+  },
+  {
+   "sampler": 0,
+   "source": 1
+  },
+  {
+   "sampler": 0,
+   "source": 2
+  }
+ ],
+ "samplers": [
+  {
+   "magFilter": 9729,
+   "minFilter": 9987
+  }
+ ]
+}

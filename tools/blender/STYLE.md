@@ -83,10 +83,13 @@ texture, never from both: two patterns that do not line up look broken.
 | Cobble | 42 mm | 1.25 | 0.74-0.94 |
 | Dirt | 25 mm | 2.2 | 0.80-0.94 |
 | Grass | 18 mm | 1.4 | 0.86-0.92 |
+| Sand | 23 mm | 1.2 | 0.90-0.95 |
 
 - Height maps: black is the lowest point, white the highest, the depth above
   lies between them.
-- Leaves, needles and plants have no maps and no shine.
+- Wet wood and rock: the same pictures, roughness 0.38 and 0.34, about 0.6 x the
+  colour, green with algae 10 cm around the water line.
+- Leaves, needles, plants, nets and seaweed have no maps and no shine.
 - Metal is its own material (`iron`, picture `prop_metal`). Its colour is what
   it reflects, not how dark it looks: 0.5 to 0.9 in linear light, much lighter
   than the palette. Iron `C8CBD0` (reflects about 0.6), brass `F0C96A`. Old or

@@ -51,11 +51,18 @@ MATERIALS = {
     "needles": ("prop_needles", 1.0, False, True),
     "plants": ("prop_plants", 1.0, False, True),
     "glow": (None, 1.0, False, False),
+    "wet_wood": ("prop_wood", 1.3, True, False),  # Below the tide line; see shore.tide.
+    "wet_rock": ("prop_rock", 2.4, True, False),
+    "sand": ("ground_sand", 4.0, False, False),
+    "turf": ("ground_turf_edge", 5.0, False, True),  # Grass that ends raggedly on sand.
+    "net": ("prop_net", 1.0, False, True),
+    "seaweed": ("prop_seaweed", 1.0, False, True),
 }
 GLOW = (1.0, 0.62, 0.22)
 # metal and roughness of materials that are the same all over; all others have
 # the maps NAME_n.png and NAME_orm.png.
-EVEN = {"dark_iron": (1.0, 0.65), "leaves": (0.0, 1.0), "needles": (0.0, 1.0), "plants": (0.0, 1.0), "glow": (0.0, 1.0)}
+EVEN = {"dark_iron": (1.0, 0.65), "leaves": (0.0, 1.0), "needles": (0.0, 1.0), "plants": (0.0, 1.0), "glow": (0.0, 1.0),
+        "wet_wood": (0.0, 0.38), "wet_rock": (0.0, 0.34), "turf": (0.0, 1.0), "net": (0.0, 1.0), "seaweed": (0.0, 0.6)}
 
 
 def linear(value):
@@ -93,6 +100,8 @@ class Model:
         self.name = name
         self.random = random.Random(seed)
         self.floats = False  # Set if the model does not touch the ground.
+        self.sinks = False  # Set if parts below 0 are wanted: things in water.
+        self.marks = {}  # name: point; become empty nodes in the file.
         self.at = Matrix.Identity(4)  # Applied to everything that is added.
         self.points = []
         self.triangles = []  # (3 indices, material, 3 uvs, 3 colours, 3 normals, corner shade)
@@ -318,6 +327,8 @@ class Model:
 
     def _drop_hidden(self):
         """Removes what lies on the ground facing down."""
+        if self.sinks:
+            return
         self.triangles = [t for t in self.triangles
                           if not all(self.points[i].z < 0.004 for i in t[0])]
 
@@ -330,8 +341,8 @@ class Model:
         points = list(self.points)
         polygons = [t[0] for t in solid]
         low, high = self.bounds()
-        base = len(points)
-        points += [Vector((x, y, -0.001)) for x, y in
+        base, floor = len(points), low[2] - 0.001 if self.sinks else -0.001
+        points += [Vector((x, y, floor)) for x, y in
                    ((low[0] - 3, low[1] - 3), (high[0] + 3, low[1] - 3), (high[0] + 3, high[1] + 3),
                     (low[0] - 3, high[1] + 3))]
         polygons = polygons + [[base, base + 1, base + 2], [base, base + 2, base + 3]]
@@ -390,9 +401,10 @@ class Model:
 
     def export(self):
         # Nothing sticks into the ground.
-        self.points = [Vector((p.x, p.y, max(p.z, 0.0))) for p in self.points]
+        if not self.sinks:
+            self.points = [Vector((p.x, p.y, max(p.z, 0.0))) for p in self.points]
         low, high = self.bounds()
-        assert self.floats or abs(low[2]) < 0.002, f"{self.name} stands at {low[2]}"
+        assert self.floats or self.sinks or abs(low[2]) < 0.002, f"{self.name} stands at {low[2]}"
         thing = self.build()
         path = os.path.join(MODELS, self.name + ".gltf")
         bpy.ops.object.select_all(action="DESELECT")
@@ -406,6 +418,8 @@ class Model:
             export_lights=False, export_extras=False)
         _tidy(path)
         surface.finish(path)
+        if self.marks:
+            _mark(path, self.marks)
         size = [f"{h - l:.2f}" for l, h in zip(low, high)]
         print(f"MODEL {self.name}: {len(self.triangles)} triangles, {size[0]} x {size[1]} x {size[2]} m (x, depth, up)",
               flush=True)
@@ -471,6 +485,18 @@ def _light_map(thing):
     bpy.ops.uv.pack_islands(rotate=True, margin_method="FRACTION", margin=margin, shape_method="AABB")
     bpy.ops.object.mode_set(mode="OBJECT")
     mesh.uv_layers.active = mesh.uv_layers["Texture"]
+
+
+def _mark(path, marks):
+    """Adds empty nodes: places that the game looks up by name."""
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    for name, (x, y, z) in marks.items():
+        data["nodes"].append({"name": name, "translation": [round(v, 4) + 0.0 for v in (x, z, -y)]})
+        data["scenes"][0]["nodes"].append(len(data["nodes"]) - 1)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(data, f, indent=1)
+        f.write("\n")
 
 
 def _tidy(path):

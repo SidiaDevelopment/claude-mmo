@@ -1,0 +1,320 @@
+{
+ "asset": {
+  "generator": "Khronos glTF Blender I/O v5.2.41",
+  "version": "2.0"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "name": "Scene",
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "mesh": 0,
+   "name": "breakwater"
+  }
+ ],
+ "materials": [
+  {
+   "name": "rock",
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 1.0,
+    "roughnessFactor": 1.0,
+    "metallicRoughnessTexture": {
+     "index": 2
+    }
+   },
+   "normalTexture": {
+    "index": 1
+   }
+  },
+  {
+   "name": "wet_rock",
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 0.0,
+    "roughnessFactor": 0.34
+   },
+   "normalTexture": {
+    "index": 1
+   }
+  }
+ ],
+ "meshes": [
+  {
+   "name": "breakwater",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TANGENT": 2,
+      "TEXCOORD_0": 3,
+      "TEXCOORD_1": 4,
+      "COLOR_0": 5
+     },
+     "indices": 6,
+     "material": 0
+    },
+    {
+     "attributes": {
+      "POSITION": 7,
+      "NORMAL": 8,
+      "TANGENT": 9,
+      "TEXCOORD_0": 10,
+      "TEXCOORD_1": 11,
+      "COLOR_0": 12
+     },
+     "indices": 13,
+     "material": 1
+    }
+   ]
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 1902,
+   "type": "VEC3",
+   "min": [
+    -2.003498077392578,
+    0.25999996066093445,
+    -3.0637335777282715
+   ],
+   "max": [
+    1.6542097330093384,
+    1.0639032125473022,
+    3.3085708618164062
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 1902,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 1902,
+   "type": "VEC4"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5126,
+   "count": 1902,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 1902,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5123,
+   "count": 1902,
+   "type": "VEC4",
+   "normalized": true
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5123,
+   "count": 3159,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 7,
+   "componentType": 5126,
+   "count": 9530,
+   "type": "VEC3",
+   "min": [
+    -3.2866129875183105,
+    -2.4000000953674316,
+    -3.416043281555176
+   ],
+   "max": [
+    3.357996940612793,
+    0.2600000500679016,
+    3.336224317550659
+   ]
+  },
+  {
+   "bufferView": 8,
+   "componentType": 5126,
+   "count": 9530,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 9,
+   "componentType": 5126,
+   "count": 9530,
+   "type": "VEC4"
+  },
+  {
+   "bufferView": 10,
+   "componentType": 5126,
+   "count": 9530,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 11,
+   "componentType": 5126,
+   "count": 9530,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 12,
+   "componentType": 5123,
+   "count": 9530,
+   "type": "VEC4",
+   "normalized": true
+  },
+  {
+   "bufferView": 13,
+   "componentType": 5123,
+   "count": 21291,
+   "type": "SCALAR"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 22824,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 22824,
+   "byteLength": 22824,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 45648,
+   "byteLength": 30432,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 76080,
+   "byteLength": 15216,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 91296,
+   "byteLength": 15216,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 106512,
+   "byteLength": 15216,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 121728,
+   "byteLength": 6318,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 128048,
+   "byteLength": 114360,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 242408,
+   "byteLength": 114360,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 356768,
+   "byteLength": 152480,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 509248,
+   "byteLength": 76240,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 585488,
+   "byteLength": 76240,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 661728,
+   "byteLength": 76240,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 737968,
+   "byteLength": 42582,
+   "target": 34963
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 780550,
+   "uri": "breakwater.bin"
+  }
+ ],
+ "images": [
+  {
+   "mimeType": "image/png",
+   "name": "prop_rock",
+   "uri": "textures/prop_rock.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_rock_n",
+   "uri": "textures/prop_rock_n.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_rock_orm",
+   "uri": "textures/prop_rock_orm.png"
+  }
+ ],
+ "textures": [
+  {
+   "sampler": 0,
+   "source": 0
+  },
+  {
+   "sampler": 0,
+   "source": 1
+  },
+  {
+   "sampler": 0,
+   "source": 2
+  }
+ ],
+ "samplers": [
+  {
+   "magFilter": 9729,
+   "minFilter": 9987
+  }
+ ]
+}
