@@ -1,0 +1,280 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use glam::{Mat4, Vec2, Vec3};
+use winit::dpi::PhysicalSize;
+use winit::window::{CursorGrabMode, Window};
+
+use crate::render::{DrawItem, Renderer, Scene, ScreenshotDone};
+use crate::time::FixedTimestep;
+use crate::ui_focus::UiFocus;
+use crate::{load_gltf, Camera, Color, Input, Mesh, MeshData, ModelError, Projected, Ray};
+
+/// The scene's one directional light plus ambient light.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Light {
+    /// Direction the light travels in (from the sun towards the scene). Any
+    /// length except zero.
+    pub direction: Vec3,
+    pub color: Color,
+    /// Light that reaches every surface, also those facing away.
+    pub ambient: Color,
+}
+
+impl Default for Light {
+    fn default() -> Self {
+        Self {
+            direction: Vec3::new(-0.5, -1.0, -0.6),
+            color: Color::linear(1.0, 0.95, 0.85).scaled(0.9),
+            ambient: Color::linear(0.30, 0.34, 0.42),
+        }
+    }
+}
+
+/// The engine as seen by the game: handed to every [`App`](crate::App)
+/// callback. Screen positions and sizes are in UI points, origin top left.
+pub struct Context {
+    window: Arc<Window>,
+    pub(crate) renderer: Renderer,
+    pub(crate) scene: Scene,
+    pub(crate) egui: egui::Context,
+    pub(crate) frame_input: Input,
+    pub(crate) fixed_input: Input,
+    pub(crate) in_fixed_update: bool,
+    pub(crate) timestep: FixedTimestep,
+    pub(crate) frame_dt: f32,
+    pub(crate) elapsed: f64,
+    pub(crate) screenshots: Vec<PathBuf>,
+    pub(crate) exit: bool,
+    ui_focus: UiFocus,
+    cursor_captured: bool,
+}
+
+impl Context {
+    pub(crate) fn new(window: Arc<Window>, renderer: Renderer, timestep: FixedTimestep) -> Self {
+        let egui = egui::Context::default();
+        // Otherwise Ctrl and +/- silently resize the whole game UI.
+        egui.options_mut(|options| options.zoom_with_keyboard = false);
+        Self {
+            window,
+            renderer,
+            scene: Scene {
+                camera: Camera::default(),
+                light: Light::default(),
+                sky: Color::hex(0x87b5d9),
+                draws: Vec::new(),
+            },
+            egui,
+            frame_input: Input::default(),
+            fixed_input: Input::default(),
+            in_fixed_update: false,
+            timestep,
+            frame_dt: 0.0,
+            elapsed: 0.0,
+            screenshots: Vec::new(),
+            exit: false,
+            ui_focus: UiFocus::default(),
+            cursor_captured: false,
+        }
+    }
+
+    // --- Time -------------------------------------------------------------
+
+    /// Seconds between the previous frame and this one.
+    pub fn frame_dt(&self) -> f32 {
+        self.frame_dt
+    }
+
+    /// Seconds between two fixed updates (constant).
+    pub fn fixed_dt(&self) -> f32 {
+        self.timestep.step().as_secs_f32()
+    }
+
+    /// How far the present is between the last fixed update (0) and the next
+    /// one (1). In `frame`, draw at `previous.lerp(current, alpha)`.
+    pub fn alpha(&self) -> f32 {
+        self.timestep.alpha()
+    }
+
+    /// Seconds since start, as of the beginning of this frame.
+    pub fn elapsed(&self) -> f64 {
+        self.elapsed
+    }
+
+    // --- Input ------------------------------------------------------------
+
+    /// Keyboard and mouse as seen by the running callback; see [`Input`].
+    pub fn input(&self) -> &Input {
+        if self.in_fixed_update {
+            &self.fixed_input
+        } else {
+            &self.frame_input
+        }
+    }
+
+    /// The mouse belongs to the UI: it is over a window or a drag began on
+    /// one. Do not treat clicks as clicks into the world. A drag that began in
+    /// the world stays the game's even while it crosses a window.
+    ///
+    /// Constant during a frame, based on the UI drawn in the previous one.
+    /// Text painted with a painter (nameplates) does not count as UI.
+    pub fn ui_wants_pointer(&self) -> bool {
+        self.ui_focus.pointer
+    }
+
+    /// A text field has the keyboard: do not treat keys as game controls.
+    /// Constant during a frame, so the Enter that submits a text field is
+    /// still reported as belonging to the UI.
+    pub fn ui_wants_keyboard(&self) -> bool {
+        self.ui_focus.keyboard
+    }
+
+    /// Hides the cursor and holds it in place, for turning the camera with
+    /// [`Input::mouse_delta`]. Released automatically when focus is lost.
+    pub fn set_cursor_captured(&mut self, captured: bool) {
+        if self.cursor_captured == captured {
+            return;
+        }
+        let result = if captured {
+            self.window
+                .set_cursor_grab(CursorGrabMode::Locked)
+                .or_else(|_| self.window.set_cursor_grab(CursorGrabMode::Confined))
+        } else {
+            self.window.set_cursor_grab(CursorGrabMode::None)
+        };
+        if let Err(error) = result {
+            tracing::warn!(%error, "cannot change the cursor grab");
+        }
+        self.window.set_cursor_visible(!captured);
+        self.cursor_captured = captured;
+    }
+
+    pub fn cursor_captured(&self) -> bool {
+        self.cursor_captured
+    }
+
+    // --- UI ---------------------------------------------------------------
+
+    /// The egui context (a cheap handle, so it does not borrow `self`). Use it
+    /// inside `frame` only.
+    pub fn egui(&self) -> egui::Context {
+        self.egui.clone()
+    }
+
+    /// Window size in UI points.
+    pub fn viewport(&self) -> Vec2 {
+        let (width, height) = self.renderer.frame_size();
+        Vec2::new(width as f32, height as f32) / self.pixels_per_point()
+    }
+
+    /// Physical pixels per UI point: the system's display scaling times
+    /// egui's zoom factor.
+    pub fn pixels_per_point(&self) -> f32 {
+        egui_winit::pixels_per_point(&self.egui, &self.window)
+    }
+
+    // --- Scene ------------------------------------------------------------
+
+    /// Loads a `.gltf`/`.glb` file; see [`load_gltf`](crate::load_gltf) for
+    /// what is supported.
+    pub fn load_model(&self, path: impl AsRef<Path>) -> Result<Mesh, ModelError> {
+        self.create_mesh(&load_gltf(path)?)
+    }
+
+    /// Uploads a mesh. Do this once and keep the [`Mesh`], not every frame.
+    pub fn create_mesh(&self, data: &MeshData) -> Result<Mesh, ModelError> {
+        self.renderer.create_mesh(data)
+    }
+
+    /// Draws a mesh in this frame. Call from `frame`: the list starts empty
+    /// each frame. `tint` multiplies the mesh's own colours
+    /// ([`Color::WHITE`] leaves them as they are).
+    pub fn draw(&mut self, mesh: &Mesh, transform: Mat4, tint: Color) {
+        self.scene.draws.push(DrawItem {
+            mesh: mesh.clone(),
+            transform,
+            tint,
+        });
+    }
+
+    /// Stays in effect until changed. The projection helpers below use it, so
+    /// set the camera before calling them.
+    pub fn set_camera(&mut self, camera: Camera) {
+        self.scene.camera = camera;
+    }
+
+    pub fn camera(&self) -> &Camera {
+        &self.scene.camera
+    }
+
+    pub fn set_light(&mut self, light: Light) {
+        self.scene.light = light;
+    }
+
+    pub fn set_sky_color(&mut self, color: Color) {
+        self.scene.sky = color;
+    }
+
+    /// Where a world position appears in the window.
+    pub fn world_to_screen(&self, world: Vec3) -> Projected {
+        self.scene.camera.world_to_screen(world, self.viewport())
+    }
+
+    /// The ray from the camera through a position in the window.
+    pub fn screen_to_ray(&self, screen: Vec2) -> Ray {
+        self.scene.camera.screen_to_ray(screen, self.viewport())
+    }
+
+    /// The ray under the mouse, `None` while it is outside the window.
+    pub fn mouse_ray(&self) -> Option<Ray> {
+        self.input().mouse_position().map(|p| self.screen_to_ray(p))
+    }
+
+    // --- Window and application ---------------------------------------------
+
+    /// Saves the frame being built (or, outside `frame`, the next one),
+    /// including the UI, as a PNG. Missing directories are created. The result
+    /// arrives in [`App::screenshot_saved`](crate::App::screenshot_saved) a
+    /// few frames later. Works while the window is covered, unfocused or
+    /// minimized.
+    ///
+    /// egui needs one frame to measure a new window before showing it, so wait
+    /// at least two frames after opening one.
+    pub fn save_screenshot(&mut self, path: impl Into<PathBuf>) {
+        self.screenshots.push(path.into());
+    }
+
+    /// Ends the application after this frame. Screenshots already requested
+    /// are still written and reported first.
+    pub fn exit(&mut self) {
+        self.exit = true;
+    }
+
+    pub fn set_window_title(&self, title: &str) {
+        self.window.set_title(title);
+    }
+
+    /// Requests a new content size in physical pixels. Takes effect within a
+    /// few frames; the system may limit it to the size of the screen.
+    pub fn set_window_size(&self, width: u32, height: u32) {
+        let _ = self
+            .window
+            .request_inner_size(PhysicalSize::new(width.max(1), height.max(1)));
+    }
+
+    // --- Engine internals ---------------------------------------------------
+
+    pub(crate) fn window(&self) -> &Arc<Window> {
+        &self.window
+    }
+
+    pub(crate) fn finished_screenshots(&mut self) -> Vec<ScreenshotDone> {
+        self.renderer.finished_screenshots()
+    }
+
+    /// Call after egui has received the frame's input.
+    pub(crate) fn update_ui_focus(&mut self) {
+        self.ui_focus
+            .update(&self.egui, &self.frame_input, self.cursor_captured);
+    }
+}

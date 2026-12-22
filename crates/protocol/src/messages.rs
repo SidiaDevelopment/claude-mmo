@@ -313,7 +313,8 @@ pub struct MoveInput {
     /// Wanted direction on the ground plane as (x, z). Length 0 (stand still)
     /// to 1 (full speed). The server clamps it.
     pub dir: [f32; 2],
-    /// Facing, radians around Y.
+    /// Facing, radians around Y. Everywhere in the protocol: yaw 0 faces +Z
+    /// and a character moving along `dir` faces `atan2(dir.x, dir.z)`.
     pub yaw: f32,
 }
 

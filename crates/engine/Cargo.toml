@@ -3,8 +3,27 @@ name = "engine"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+description = "Small reusable 3D client engine (window, input, renderer, egui). No game knowledge."
 
 [lints]
 workspace = true
 
 [dependencies]
+# egui-wgpu 0.38 requires wgpu 30 and egui-winit 0.38 requires winit 0.30:
+# these five versions move together.
+egui = { version = "0.38.1", features = ["default_fonts", "monochrome_emoji_fonts"] }
+egui-wgpu = { version = "0.38.1", default-features = false }
+egui-winit = { version = "0.38.1", default-features = false, features = ["clipboard", "links", "x11", "wayland"] }
+wgpu = "30.0"
+winit = "0.30.13"
+
+bytemuck = { version = "1.25", features = ["derive"] }
+glam = { version = "0.34.4", features = ["bytemuck"] }
+gltf = { version = "1.4.1", default-features = false, features = ["utils", "names", "import"] }
+png = "0.18.1"
+pollster = "0.4"
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tracing-subscriber.workspace = true

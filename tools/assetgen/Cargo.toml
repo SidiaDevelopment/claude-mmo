@@ -3,8 +3,13 @@ name = "assetgen"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+description = "Generates the placeholder glTF models in assets/models"
 
 [lints]
 workspace = true
 
 [dependencies]
+engine.workspace = true
+anyhow.workspace = true
+base64 = "0.22"
+serde_json = "1"

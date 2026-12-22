@@ -12,3 +12,22 @@ netclient.workspace = true
 protocol.workspace = true
 gamedata.workspace = true
 collision.workspace = true
+anyhow.workspace = true
+tokio.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+clap = { version = "4", features = ["derive"] }
+rand = "0.10"
+socket2 = "0.6"
+
+[dev-dependencies]
+# Used by the fake backend shared with netclient's tests.
+bytes = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+quinn.workspace = true
+rcgen = "0.14"
+rustls.workspace = true
+serde_json = "1"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
