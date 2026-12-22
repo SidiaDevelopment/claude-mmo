@@ -9,6 +9,9 @@ struct Settings {
     intensity: f32,
     // Light as bright as this is spread entirely; 0: all light is.
     threshold: f32,
+    // For dark tones at night: how much colour they lose, how much bluer they
+    // get, and the brightness at which half of that is left.
+    dark: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> settings: Settings;
@@ -117,11 +120,25 @@ fn fs_larger(in: Pixel) -> @location(0) vec4<f32> {
     return vec4<f32>(larger(in.uv), 1.0);
 }
 
+// Eyes hardly see colours in the dark, red least of all, and what they see looks
+// blue. What a lamp lights keeps its colours.
+fn as_at_night(color: vec3<f32>) -> vec3<f32> {
+    let light = max(color, vec3<f32>(0.0));
+    let part = dot(light, vec3<f32>(0.2126, 0.7152, 0.0722)) * settings.exposure / settings.dark.z;
+    let amount = 1.0 / (1.0 + part * part);
+    let grey = dot(light, vec3<f32>(0.12, 0.70, 0.18));
+    let pale = mix(color, vec3<f32>(grey), settings.dark.x * amount);
+    return pale * mix(vec3<f32>(1.0), vec3<f32>(0.70, 0.98, 1.60), settings.dark.y * amount);
+}
+
 fn shown(light: vec3<f32>, glow: vec3<f32>) -> vec3<f32> {
     var color = light;
     if settings.intensity > 0.0 {
         // What is spread is missing where it came from.
         color += (glow - bright_part(light) * min(settings.intensity, 1.0));
+    }
+    if settings.dark.x + settings.dark.y > 0.0 {
+        color = as_at_night(color);
     }
     if settings.tone == 0.0 {
         return saturate(color);

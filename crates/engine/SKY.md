@@ -133,8 +133,11 @@ ctx.set_light(Light { direction, color, ..light });
 - The night is in the ambient light, the reflections and the fog, through the
   same way as the day.
 - **Baked light does not know of the night.** Light maps, ambient cubes and the
-  `GrassLight` of a sunny day stay that bright: use others, or none
-  (`Effects::baked_light`).
+  `GrassLight` of a sunny day stay that bright. Dim them:
+  `ctx.set_baked_brightness(0.25)` under a full moon, 0.12 without one, 1 by day,
+  and slowly from one to the other during dusk. It is only a factor: the colour
+  and the direction of the day stay in them.
+- Dark tones get paler and bluer in the final pass; see `POST.md`.
 - For the shadows, a moving moon is the same as a moving sun; see `SHADOWS.md`.
 
 ## Cost

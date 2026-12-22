@@ -57,6 +57,17 @@ impl Instance {
     }
 }
 
+/// Something that may throw a shadow in a local light.
+pub(super) struct Caster {
+    batch: usize,
+    instance: usize,
+    /// The sphere around it.
+    pub middle: Vec3,
+    pub radius: f32,
+    /// The same as long as its shadow is the same, apart from the wind.
+    pub contents: u64,
+}
+
 struct Batch {
     mesh: Mesh,
     instances: Vec<Instance>,
@@ -71,6 +82,8 @@ pub(crate) struct DrawList {
     palette: Vec<Mat4>,
     /// Where in `palette` the settings of meshes with [`Sway`](crate::Sway) are.
     sways: Vec<u32>,
+    /// Beginnings and lengths of the skeletons in `palette`.
+    skins: Vec<(u32, u32)>,
 }
 
 impl DrawList {
@@ -78,6 +91,7 @@ impl DrawList {
     pub fn clear(&mut self) {
         self.palette.clear();
         self.sways.clear();
+        self.skins.clear();
         self.batches.retain_mut(|batch| {
             let used = !batch.instances.is_empty();
             batch.instances.clear();
@@ -106,6 +120,8 @@ impl DrawList {
     ) {
         let first_joint = self.palette.len() as u32;
         self.palette.extend(joints);
+        let joints = self.palette.len() as u32 - first_joint;
+        self.skins.push((first_joint, joints));
         self.push(mesh, first_joint, [(transform, appearance)]);
     }
 
@@ -171,20 +187,11 @@ impl DrawList {
     ) -> Vec<Call<'a>> {
         let mut calls = Vec::new();
         for Batch { mesh, instances } in &self.batches {
-            let (lo, hi) = mesh.bounds();
-            let center = (lo + hi) * 0.5;
-            let reach = if mesh.is_skinned() { POSE_REACH } else { 1.0 };
-            let radius = (hi - lo).length() * 0.5 * reach;
+            let sphere = sphere_of(mesh);
             let first = out.len() as u32;
             out.extend(instances.iter().filter(|i| {
-                let model = Mat4::from_cols_array_2d(&i.model);
-                let scale = [model.x_axis, model.y_axis, model.z_axis]
-                    .map(|axis| axis.xyz().length_squared());
-                let scale = scale[0].max(scale[1]).max(scale[2]).sqrt();
-                wanted(
-                    model.transform_point3(center),
-                    (radius + mesh.sway_reach()) * scale + mesh.reach(),
-                )
+                let (center, radius) = sphere(i);
+                wanted(center, radius)
             }));
             let end = out.len() as u32;
             if end > first {
@@ -195,6 +202,98 @@ impl DrawList {
             }
         }
         calls
+    }
+
+    /// For each of these spheres what lies in it, sorted by mesh.
+    pub(super) fn near(&self, spheres: &[(Vec3, f32)]) -> Vec<Vec<Caster>> {
+        let mut near: Vec<_> = spheres.iter().map(|_| Vec::new()).collect();
+        for (batch, Batch { mesh, instances }) in self.batches.iter().enumerate() {
+            let sphere = sphere_of(mesh);
+            for (i, instance) in instances.iter().enumerate() {
+                let (middle, radius) = sphere(instance);
+                // Only calculated for what lies in one of them.
+                let mut contents = None;
+                for (list, (at, reach)) in near.iter_mut().zip(spheres) {
+                    let most = (reach + radius).max(0.0);
+                    if *reach < 0.0 || middle.distance_squared(*at) > most * most {
+                        continue;
+                    }
+                    list.push(Caster {
+                        batch,
+                        instance: i,
+                        middle,
+                        radius,
+                        contents: *contents.get_or_insert_with(|| self.contents(mesh, instance)),
+                    });
+                }
+            }
+        }
+        near
+    }
+
+    fn contents(&self, mesh: &Mesh, instance: &Instance) -> u64 {
+        let mut sum = mesh.id() ^ 0x517c_c1b7_2722_0a95;
+        let mut add = |numbers: &[f32]| {
+            for number in numbers {
+                sum = (sum.rotate_left(5) ^ u64::from(number.to_bits()))
+                    .wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            }
+        };
+        add(instance.model.as_flattened());
+        if mesh.is_skinned() {
+            let skins = &self.skins;
+            if let Ok(place) = skins.binary_search_by_key(&instance.first_joint, |s| s.0) {
+                let (first, count) = skins[place];
+                for joint in &self.palette[first as usize..(first + count) as usize] {
+                    add(&joint.to_cols_array());
+                }
+            }
+        }
+        sum
+    }
+
+    /// Draw calls for what [`near`](Self::near) has found, in its order. Writes
+    /// the instances to `out`.
+    pub(super) fn calls<'a, 'b>(
+        &'a self,
+        casters: impl Iterator<Item = &'b Caster>,
+        out: &mut Vec<Instance>,
+    ) -> Vec<Call<'a>> {
+        let mut calls: Vec<Call> = Vec::new();
+        let mut last = None;
+        for caster in casters {
+            let Batch { mesh, instances } = &self.batches[caster.batch];
+            let place = out.len() as u32;
+            out.push(instances[caster.instance]);
+            match calls.last_mut().filter(|_| last == Some(caster.batch)) {
+                Some(call) => call.instances.end = place + 1,
+                None => calls.push(Call {
+                    mesh,
+                    instances: place..place + 1,
+                }),
+            }
+            last = Some(caster.batch);
+        }
+        calls
+    }
+}
+
+/// Finds the sphere around an instance of a mesh.
+fn sphere_of(mesh: &Mesh) -> impl Fn(&Instance) -> (Vec3, f32) {
+    let (lo, hi) = mesh.bounds();
+    let center = (lo + hi) * 0.5;
+    let reach = if mesh.is_skinned() { POSE_REACH } else { 1.0 };
+    let radius = (hi - lo).length() * 0.5 * reach;
+    let (sway, reach) = (mesh.sway_reach(), mesh.reach());
+    move |instance| {
+        let model = Mat4::from_cols_array_2d(&instance.model);
+        let scale =
+            [model.x_axis, model.y_axis, model.z_axis].map(|axis| axis.xyz().length_squared());
+        let scale = scale[0].max(scale[1]).max(scale[2]).sqrt();
+        (
+            model.transform_point3(center),
+            (radius + sway) * scale + reach,
+        )
     }
 }
 

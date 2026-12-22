@@ -3,8 +3,8 @@
 //! picture is always the same.
 
 use engine::{
-    egui, Atmosphere, Camera, Color, Context, Emitter, Light, Mat4, Mesh, MeshData, ModelError,
-    ParticleStyle, SpawnArea, Vec3,
+    egui, Atmosphere, Camera, Color, Context, Emitter, Light, LocalLight, Mat4, Mesh, MeshData,
+    ModelError, ParticleStyle, PointLight, SpawnArea, Vec3,
 };
 
 use crate::options::Options;
@@ -21,6 +21,7 @@ pub struct Glow {
     options: Options,
     emitters: Vec<Emitter>,
     next_burst: f64,
+    lights: Vec<LocalLight>,
 }
 
 fn at(x: f32, y: f32, z: f32) -> Mat4 {
@@ -57,6 +58,7 @@ impl Glow {
             options: options.clone(),
             emitters: Vec::new(),
             next_burst: 0.0,
+            lights: Vec::new(),
         })
     }
 
@@ -158,6 +160,17 @@ impl Scene for Glow {
         ctx.draw(&self.ground, Mat4::IDENTITY, Color::WHITE);
         for (mesh, place) in &self.things {
             ctx.draw(mesh, *place, Color::WHITE);
+        }
+        if self.lights.is_empty() && self.options.lights.is_some_and(|n| n > 0) {
+            ctx.set_light_time(self.options.time.map(f64::from));
+            let blue = Color::linear(0.25, 0.70, 1.0);
+            for light in [
+                PointLight::lantern(Vec3::new(-4.2 + 0.58, 2.1, 0.0)),
+                PointLight::torch(TORCH + Vec3::Y * 0.3),
+                PointLight::portal(Vec3::new(0.0, 1.6, -1.8), blue),
+            ] {
+                self.lights.push(ctx.create_light(light));
+            }
         }
         if !self.options.no_particles {
             if self.emitters.is_empty() {

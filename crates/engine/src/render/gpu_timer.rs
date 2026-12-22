@@ -17,6 +17,8 @@ const SLOTS: usize = 4;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Pass {
     Shadows,
+    /// Of local lights.
+    LocalShadows,
     Depth,
     AmbientOcclusion,
     Scene,
@@ -61,6 +63,8 @@ pub(super) struct GpuTimer {
     /// are handed out in the order in which they are asked for.
     recorded: RefCell<Vec<Pass>>,
     latest: Option<(GpuTimes, PostTimes)>,
+    /// The part of `GpuTimes::shadows` that is for local lights.
+    local_shadows: Duration,
 }
 
 impl GpuTimer {
@@ -100,6 +104,7 @@ impl GpuTimer {
             current: None,
             recorded: RefCell::default(),
             latest: None,
+            local_shadows: Duration::ZERO,
         }
     }
 
@@ -121,10 +126,12 @@ impl GpuTimer {
         for slot in &queries.slots {
             if slot.state.load(Ordering::Acquire) == READY {
                 let times = slot.read(queries.period);
+                let local = slot.read_local(queries.period);
                 slot.buffer.unmap();
                 slot.state.store(FREE, Ordering::Release);
                 if self.on && times.is_some() {
                     self.latest = times;
+                    self.local_shadows = local;
                 }
             }
         }
@@ -216,6 +223,11 @@ impl GpuTimer {
     pub fn post_times(&self) -> PostTimes {
         self.latest.map(|(_, post)| post).unwrap_or_default()
     }
+
+    /// Zero while nothing is measured.
+    pub fn local_shadows(&self) -> Duration {
+        self.latest.map_or(Duration::ZERO, |_| self.local_shadows)
+    }
 }
 
 impl Slot {
@@ -227,6 +239,24 @@ impl Slot {
             period,
             &self.passes,
         ))
+    }
+
+    fn read_local(&self, period: f32) -> Duration {
+        let Some(place) = self.passes.iter().position(|p| *p == Pass::LocalShadows) else {
+            return Duration::ZERO;
+        };
+        let Ok(bytes) = self.buffer.get_mapped_range(..) else {
+            return Duration::ZERO;
+        };
+        let stamp = |i: usize| {
+            let stamp = bytes.as_chunks::<8>().0.get(i);
+            stamp.map_or(0, |s| u64::from_le_bytes(*s))
+        };
+        // As in `times`, without what it waits for the pass before it.
+        let before = place.checked_sub(1).map_or(0, |i| stamp(i * 2 + 1));
+        let begin = stamp(place * 2).max(before);
+        let steps = stamp(place * 2 + 1).saturating_sub(begin);
+        Duration::from_nanos((steps as f64 * f64::from(period)) as u64)
     }
 }
 
@@ -244,7 +274,7 @@ fn times(stamp: impl Fn(usize) -> u64, period: f32, passes: &[Pass]) -> (GpuTime
         let steps = end.saturating_sub(begin);
         let time = Duration::from_nanos((steps as f64 * f64::from(period)) as u64);
         *match pass {
-            Pass::Shadows => &mut times.shadows,
+            Pass::Shadows | Pass::LocalShadows => &mut times.shadows,
             Pass::Depth => &mut times.depth,
             Pass::AmbientOcclusion => &mut times.ambient_occlusion,
             Pass::Scene => &mut times.scene,

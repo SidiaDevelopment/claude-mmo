@@ -3,6 +3,8 @@
 //!
 //! 1. shadows ([`mesh_pass`]): depth of the scene as seen from the light, into
 //!    the shadow map ([`shadow`])
+//!    Then those of local lights ([`local_shadow`]), as far as something has
+//!    changed; which lights reach what is in [`lights`]
 //! 2. ambient occlusion ([`occlusion`]): the scene's depth, and from that how
 //!    much of the sky each pixel sees
 //! 3. scene ([`mesh_pass`]): lit meshes and the sky, multisampled,
@@ -30,6 +32,8 @@ mod gpu;
 mod gpu_timer;
 mod grass;
 mod lightmap;
+mod lights;
+mod local_shadow;
 mod mesh;
 mod mesh_pass;
 mod occlusion;
@@ -59,11 +63,12 @@ pub use mesh::{AnimatedModel, Mesh};
 pub use stats::{CpuTimes, GpuTimes, GpuTiming, PassStats, PostTimes, RenderStats};
 
 use crate::animation::AnimatedModelData;
+use crate::lights::LightSystem;
 use crate::particles::ParticleSystem;
 use crate::post::PostSettings;
 use crate::{
     Atmosphere, Camera, Color, Effects, EngineError, GrassLight, GrassPlant, GrassStyle, Light,
-    LightmapData, MeshData, ModelError, Night, ShadowQuality, Sky,
+    LightmapData, LocalLightStats, MeshData, ModelError, Night, ShadowQuality, Sky,
 };
 use capture::Capturer;
 use gpu::Gpu;
@@ -94,6 +99,13 @@ pub(crate) struct Scene {
     pub show_cascades: bool,
     pub post: PostSettings,
     pub particles: ParticleSystem,
+    pub lights: LightSystem,
+}
+
+/// What the final pass does to dark tones. Only a calculated sky has a night.
+fn dark_tones(scene: &Scene) -> [f32; 3] {
+    let night = scene.night.filter(|_| scene.calculated_sky.is_some());
+    scene.post.night.when(night.map_or(0.0, |n| n.dark()))
 }
 
 /// The window and the graphics device behind it.
@@ -239,6 +251,10 @@ impl Renderer {
         self.stats
     }
 
+    pub fn light_stats(&self) -> LocalLightStats {
+        self.mesh_pass.light_stats
+    }
+
     pub fn post_times(&self) -> PostTimes {
         self.timer.post_times()
     }
@@ -300,6 +316,7 @@ impl Renderer {
             &self.targets,
             (&scene.effects, &scene.atmosphere),
             scene.post.bloom,
+            dark_tones(scene),
             &self.timer,
         );
         stats.ui = PassStats::of_ui(&ui.primitives);

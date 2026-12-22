@@ -1,6 +1,9 @@
 use std::path::{Path, PathBuf};
 
-use engine::{AmbientOcclusion, Bloom, Effects, Night, ShadowQuality, Sky, SurfaceDetail, Vec3};
+use engine::{
+    AmbientOcclusion, Bloom, Effects, LocalLighting, Night, NightLook, ShadowQuality, Sky,
+    SurfaceDetail, Vec3,
+};
 
 pub const USAGE: &str = "options:
   --screenshot <path>  save a PNG after --frames frames, then exit
@@ -87,6 +90,21 @@ pub const USAGE: &str = "options:
   --night-light <n>    with --night: factor on its light (default 1)
   --hours <n>          with --night: pass in each frame
   --no-stars           with --night
+  --night-look <d>,<b> how much paler and bluer dark tones are at night
+                       (default 0.5,0.4)
+  --baked-light <n>    factor on baked light (default 1)
+  --lit <what>         instead of the scene: local lights with a fire, a wall that
+                       spells fly along, a portal, a spot, or many; goes with
+                       --sky --night 22,0.5
+  --lights <n>         with --lit many: how many (default 200); with --street:
+                       this many of the lanterns, and more behind them, have
+                       light (default 0); with --glow: 1 for light of the lamp,
+                       torch and portal; with --grass: 1 for a lantern; 0 everywhere: none
+  --flash <s>          with --lit wall: the spell struck this long ago
+  --light-shadows <n>  how many local lights have shadows (default 2)
+  --light-updates <n>  how many of their shadow maps are drawn in a frame
+                       (default 8)
+  --light-texels <n>   along the side of each (default 512)
   --stress             instead of the scene: 5000 static and 300 animated
                        instances; prints frame times and exits
   --scale <n>          with --stress: that many times the instances";
@@ -130,6 +148,8 @@ pub struct Options {
     pub night_light: f32,
     pub hours: f32,
     pub stars: bool,
+    pub night_look: NightLook,
+    pub baked_light: f32,
     pub grass: bool,
     pub plants: f32,
     pub blades: u32,
@@ -153,6 +173,10 @@ pub struct Options {
     pub chimney: (f32, f32),
     pub bloom: Option<Bloom>,
     pub emissive: f32,
+    pub lit: Option<String>,
+    pub lights: Option<u32>,
+    pub flash: Option<f32>,
+    pub local: LocalLighting,
     pub stress: bool,
     pub scale: u32,
 }
@@ -196,6 +220,8 @@ impl Options {
             night_light: 1.0,
             hours: 0.0,
             stars: true,
+            night_look: NightLook::default(),
+            baked_light: 1.0,
             grass: false,
             plants: 90.0,
             blades: 3,
@@ -219,6 +245,10 @@ impl Options {
             chimney: (6.4, -13.2),
             bloom: None,
             emissive: 1.0,
+            lit: None,
+            lights: None,
+            flash: None,
+            local: LocalLighting::default(),
             stress: false,
             scale: 1,
         };
@@ -275,6 +305,11 @@ impl Options {
                 "--night-light" => options.night_light = number(&arg, &value()?)?,
                 "--hours" => options.hours = number(&arg, &value()?)?,
                 "--no-stars" => options.stars = false,
+                "--night-look" => {
+                    let look = &mut options.night_look;
+                    (look.desaturation, look.blue) = pair(&arg, &value()?, ',')?;
+                }
+                "--baked-light" => options.baked_light = number(&arg, &value()?)?,
                 "--surface" => options.surface = true,
                 "--sun" => options.sun = pair(&arg, &value()?, ',')?,
                 "--relief" => options.relief = pair(&arg, &value()?, ',')?,
@@ -308,6 +343,12 @@ impl Options {
                     bloom.radius = number(&arg, &value()?)?;
                 }
                 "--emissive" => options.emissive = number(&arg, &value()?)?,
+                "--lit" => options.lit = Some(value()?),
+                "--lights" => options.lights = Some(number(&arg, &value()?)?),
+                "--flash" => options.flash = Some(number(&arg, &value()?)?),
+                "--light-shadows" => options.local.shadows = number(&arg, &value()?)?,
+                "--light-updates" => options.local.shadow_updates = number(&arg, &value()?)?,
+                "--light-texels" => options.local.shadow_resolution = number(&arg, &value()?)?,
                 "--stress" => options.stress = true,
                 _ => return Err(format!("unknown option {arg}")),
             }

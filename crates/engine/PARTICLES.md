@@ -44,7 +44,7 @@ Take the closest one and change it:
   `Context::set_bloom`. `set_emissive_strength` does not change particles.
 - **Smoke and dust** (`Alpha`, `lit` 1): the colour is that of the smoke in white
   light. Sun and sky light it, also a calculated one
-  (`SKY.md`), but not lamps, and it does not notice shadows.
+  (`SKY.md`), and local lights (`LIGHTS.md`); it does not notice shadows.
 - `wind` carries only what has `drag`. The wind of the grass is not used; set it
   here if they should agree.
 - `softness`: metres over which a particle fades in front of the ground or a wall.

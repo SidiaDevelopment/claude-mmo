@@ -7,8 +7,8 @@ use std::time::Instant;
 use engine::{
     AnimatedModel, Animator, Camera, Color, Context, Detail, Grass, GrassLight, GrassPatch,
     GrassPlant, GrassStyle, GrassView, GroundLightmap, Layer, Light, Lightmap, LightmapData,
-    LightmapRect, Mat4, Material, Mesh, MeshData, ModelError, PlayMode, TextureData, Vec2, Vec3,
-    Vertex, Wind,
+    LightmapRect, LocalLight, Mat4, Material, Mesh, MeshData, ModelError, PlayMode, PointLight,
+    TextureData, Vec2, Vec3, Vertex, Wind,
 };
 
 use crate::options::Options;
@@ -29,6 +29,8 @@ pub struct Field {
     patches: Vec<GrassPatch>,
     /// With where they stand.
     figures: Vec<(AnimatedModel, Animator, Vec3)>,
+    lamp: Mesh,
+    light: Option<LocalLight>,
     options: Options,
 }
 
@@ -80,6 +82,8 @@ impl Field {
             )?,
             lightmap: ctx.create_lightmap(&lightmap(options.field)?)?,
             patches,
+            lamp: ctx.load_model(options.assets.join("models/lamp_post.gltf"))?,
+            light: None,
             figures: figures.collect::<Result<_, ModelError>>()?,
             options: options.clone(),
         })
@@ -112,6 +116,16 @@ impl Scene for Field {
                 None => animator.update(ctx.frame_dt()),
             }
             ctx.draw_animated(model, animator, Mat4::from_translation(*at), Color::WHITE);
+        }
+
+        if options.lights.is_some_and(|n| n > 0) {
+            let post = Vec3::new(-1.6, 0.0, 1.0);
+            ctx.draw(&self.lamp, Mat4::from_translation(post), Color::WHITE);
+            if self.light.is_none() {
+                ctx.set_light_time(options.time.map(f64::from));
+                let light = PointLight::lantern(post + crate::street::FLAME);
+                self.light = Some(ctx.create_light(light));
+            }
         }
 
         ctx.set_wind(Wind {

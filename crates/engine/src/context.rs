@@ -8,6 +8,7 @@ use winit::window::{CursorGrabMode, Window};
 
 use crate::animation::Animator;
 use crate::audio::{Audio, Sound};
+use crate::lights::LightSystem;
 use crate::particles::ParticleSystem;
 use crate::post::PostSettings;
 use crate::render::{DrawList, GrassList, Renderer, Scene, ScreenshotDone};
@@ -16,9 +17,9 @@ use crate::ui_focus::UiFocus;
 use crate::{
     load_animated_gltf, load_gltf, AnimatedModel, AnimatedModelData, Appearance, Atmosphere, Bloom,
     Camera, Color, CpuTimes, DisplayInfo, Effects, Emitter, Grass, GrassLight, GrassPatch,
-    GrassPlant, GrassStyle, GrassView, Input, Light, Lightmap, LightmapData, Mesh, MeshData,
-    ModelError, Night, ParticleStyle, PostTimes, Projected, Ray, RenderStats, ShadowQuality, Sky,
-    SoundError, Wind,
+    GrassPlant, GrassStyle, GrassView, Input, Light, Lightmap, LightmapData, LocalLight,
+    LocalLightStats, LocalLighting, Mesh, MeshData, ModelError, Night, NightLook, ParticleStyle,
+    PointLight, PostTimes, Projected, Ray, RenderStats, ShadowQuality, Sky, SoundError, Wind,
 };
 
 /// Default for [`Context::set_shadow_radius`].
@@ -81,6 +82,7 @@ impl Context {
                 show_cascades: false,
                 post: PostSettings::default(),
                 particles: ParticleSystem::default(),
+                lights: LightSystem::default(),
             },
             egui,
             frame_input: Input::default(),
@@ -428,6 +430,64 @@ impl Context {
         self.scene.particles.len()
     }
 
+    /// A lantern, a fire, a portal: a light that shines until the
+    /// [`LocalLight`] is dropped. Several hundred may exist; only those near a
+    /// place cost something there. See `crates/engine/LIGHTS.md`.
+    pub fn create_light(&mut self, light: PointLight) -> LocalLight {
+        self.scene.lights.create(light)
+    }
+
+    /// Moves a light, for example with the hand that holds the torch.
+    pub fn place_light(&mut self, light: &LocalLight, position: Vec3) {
+        let place = |light: &mut PointLight| light.position = position;
+        self.scene.lights.change(light, place);
+    }
+
+    /// Changes everything about a light. It stays the same light: it keeps its
+    /// shadow and flickers on.
+    pub fn change_light(&mut self, light: &LocalLight, to: PointLight) {
+        self.scene.lights.change(light, |light| *light = to);
+    }
+
+    /// Switches a light off and on again.
+    pub fn set_light_on(&mut self, light: &LocalLight, on: bool) {
+        self.scene.lights.switch(light, on);
+    }
+
+    /// A light in this frame only, for what the game keeps a list of anyway,
+    /// such as spells in flight. It has no shadows. Call from `frame`.
+    pub fn draw_light(&mut self, light: PointLight) {
+        self.scene.lights.draw(light);
+    }
+
+    /// A light that is bright at once and fades within these seconds: a spell
+    /// that strikes. Call it once. It has no shadows.
+    pub fn flash(&mut self, light: PointLight, seconds: f32) {
+        self.scene.lights.flash(light, seconds);
+    }
+
+    /// Shadows of local lights, and how much daylight outshines them. Stays in
+    /// effect until changed.
+    pub fn set_local_lighting(&mut self, settings: LocalLighting) {
+        self.scene.lights.settings = settings.checked();
+    }
+
+    pub fn local_lighting(&self) -> LocalLighting {
+        self.scene.lights.settings
+    }
+
+    /// The time in seconds for the flicker and the flashes of local lights,
+    /// instead of [`elapsed`](Self::elapsed): the same time always gives the
+    /// same picture.
+    pub fn set_light_time(&mut self, time: Option<f64>) {
+        self.scene.lights.set_time(time);
+    }
+
+    /// What the local lights of the previous frame were.
+    pub fn local_light_stats(&self) -> LocalLightStats {
+        self.renderer.light_stats()
+    }
+
     /// Uploads a light map. Do this once for each map, not every frame.
     pub fn create_lightmap(&self, data: &LightmapData) -> Result<Lightmap, ModelError> {
         self.renderer.create_lightmap(data)
@@ -539,6 +599,31 @@ impl Context {
     /// [`Night::main_light`].
     pub fn set_night(&mut self, night: Option<Night>) {
         self.scene.night = night;
+    }
+
+    /// How dark tones look while there is a [`set_night`](Self::set_night): paler
+    /// and bluer, as at the start. [`NightLook::NONE`] switches it off. Stays in
+    /// effect until changed.
+    pub fn set_night_look(&mut self, look: NightLook) {
+        self.scene.post.night = look.checked();
+    }
+
+    pub fn night_look(&self) -> NightLook {
+        self.scene.post.night
+    }
+
+    /// Factor on baked light: light maps, ambient cubes and
+    /// [`GrassLight`](crate::GrassLight). 1, as at the start, is the light they
+    /// were baked with; at night about a quarter fits, see
+    /// `crates/engine/SKY.md`. Can change in every frame.
+    pub fn set_baked_brightness(&mut self, factor: f32) {
+        if factor.is_finite() {
+            self.scene.post.baked = factor.max(0.0);
+        }
+    }
+
+    pub fn baked_brightness(&self) -> f32 {
+        self.scene.post.baked
     }
 
     /// Where a world position appears in the window.

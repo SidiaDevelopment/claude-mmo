@@ -65,7 +65,6 @@ pub(super) struct SkyPass {
     /// would not notice that the graphics interface forgets group 3 on changing
     /// from a pipeline that has them; everything in it would be 0.
     nothing: wgpu::BindGroup,
-    no_entries: wgpu::BindGroupLayout,
     draw: wgpu::RenderPipeline,
     fill_cube: wgpu::RenderPipeline,
     air: Option<Air>,
@@ -220,7 +219,6 @@ impl SkyPass {
             cube_bind_group: bind_group(&no_cube),
             draw: draw_pipeline(device, [globals, &no_entries, &no_entries, &layout]),
             fill_cube: cube_pipeline(device, &layout),
-            no_entries,
             layout,
             model,
             picture,
@@ -242,16 +240,6 @@ impl SkyPass {
 
     pub fn bind_group(&self) -> &wgpu::BindGroup {
         &self.bind_group
-    }
-
-    /// For groups that a pipeline does not use, before group 3. Leaving them out
-    /// does not work; see `nothing`.
-    pub fn nothing_layout(&self) -> &wgpu::BindGroupLayout {
-        &self.no_entries
-    }
-
-    pub fn nothing(&self) -> &wgpu::BindGroup {
-        &self.nothing
     }
 
     pub fn buffer_bytes(&self) -> u64 {

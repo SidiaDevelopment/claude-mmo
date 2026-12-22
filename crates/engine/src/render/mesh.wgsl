@@ -280,7 +280,7 @@ fn has_lightmap(in: VertexOutput) -> bool {
 
 fn lightmap_light(in: VertexOutput) -> vec3<f32> {
     return textureSampleLevel(lightmap, lightmap_sampler, in.lightmap_uv, 0.0).rgb
-        * openness(in, globals.baked.z);
+        * (openness(in, globals.baked.z) * globals.detail.z);
 }
 
 fn shade(in: VertexOutput, base: vec3<f32>) -> vec3<f32> {
@@ -291,11 +291,14 @@ fn shade(in: VertexOutput, base: vec3<f32>) -> vec3<f32> {
     if has_lightmap(in) {
         ambient = lightmap_light(in);
     } else if in.light_kind == LIT_BY_CUBE && globals.baked.x != 0.0 {
-        ambient = in.ambient * openness(in, 1.0);
+        ambient = in.ambient * (openness(in, 1.0) * globals.detail.z);
     } else {
         ambient = ambient_from(normal) * openness(in, 1.0);
     }
-    let light = ambient + globals.light_color.rgb * (diffuse + sun_through(in));
+    var light = ambient + globals.light_color.rgb * (diffuse + sun_through(in));
+    if has_local_lights() {
+        light += local_light(in.world, normal);
+    }
     return finish(in, in.color * base * mix(light, vec3<f32>(glow_strength(in)), min(in.glow, 1.0)));
 }
 
@@ -350,7 +353,8 @@ fn shade_detailed(in: VertexOutput, base: vec3<f32>, detail: Detail) -> vec3<f32
     if has_lightmap(in) {
         ambient = lightmap_light(in);
     } else if in.light_kind == LIT_BY_CUBE && globals.baked.x != 0.0 {
-        ambient = cube_light(in.cube_xy, in.cube_z, normal) * openness(in, 1.0);
+        ambient = cube_light(in.cube_xy, in.cube_z, normal)
+            * (openness(in, 1.0) * globals.detail.z);
     } else {
         ambient = ambient_from(normal) * openness(in, 1.0);
     }
@@ -394,7 +398,18 @@ fn shade_detailed(in: VertexOutput, base: vec3<f32>, detail: Detail) -> vec3<f32
     // earth would only make their colours pale, and roughness 1 has to look like
     // a material without detail.
     let shiny = mix(1.0 - pow(detail.roughness, 4.0), 1.0, detail.metallic);
-    let light = matte + (highlight + surroundings) * shiny;
+    var light = matte + (highlight + surroundings) * shiny;
+    if has_local_lights() {
+        let lamps = local_light_detailed(
+            in.world,
+            smooth_normal,
+            normal,
+            to_eye,
+            reflecting,
+            detail.roughness,
+        );
+        light += albedo * (1.0 - detail.metallic) * lamps.matte + lamps.highlight * shiny;
+    }
     return finish(in, mix(light, albedo * glow_strength(in), min(in.glow, 1.0)));
 }
 

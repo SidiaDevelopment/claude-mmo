@@ -24,6 +24,9 @@ struct Settings {
     tone: f32,
     intensity: f32,
     threshold: f32,
+    /// For dark tones: how much colour they lose, how blue they get, and what
+    /// counts as dark.
+    dark: [f32; 4],
 }
 
 struct Level {
@@ -239,6 +242,7 @@ impl Post {
         targets: &Targets,
         (effects, atmosphere): (&Effects, &Atmosphere),
         bloom: Option<Bloom>,
+        dark: [f32; 3],
         timer: &GpuTimer,
     ) {
         self.prepare(device, targets, bloom.is_some());
@@ -252,6 +256,7 @@ impl Post {
             tone: f32::from(u8::from(effects.tone_mapping)),
             intensity: bloom.map_or(0.0, |b| b.intensity),
             threshold: bloom.map_or(0.0, |b| b.threshold),
+            dark: [dark[0], dark[1], dark[2], 0.0],
         };
         queue.write_buffer(&self.settings, 0, bytemuck::bytes_of(&settings));
         let Some((_, scene_input)) = &self.scene_input else {
@@ -365,7 +370,17 @@ mod tests {
         let mut record = |targets: &Targets, bloom| {
             let mut encoder = device.create_command_encoder(&Default::default());
             let look = (&Effects::ALL, &Atmosphere::default());
-            post.record(&device, &queue, &mut encoder, targets, look, bloom, &timer);
+            let dark = [0.5, 0.5, 0.1];
+            post.record(
+                &device,
+                &queue,
+                &mut encoder,
+                targets,
+                look,
+                bloom,
+                dark,
+                &timer,
+            );
             queue.submit([encoder.finish()]);
             post.textures()
         };

@@ -141,10 +141,10 @@ fn grass_ambient(root: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
     if grass.form.z * globals.baked.y != 0.0 {
         let at = root.xz - grass.origin.xz;
         let uv = grass.map.xy + grass.map.zw * at.x + grass.map_z.xy * at.y;
-        return textureSampleLevel(lightmap, lightmap_sampler, uv, 0.0).rgb;
+        return textureSampleLevel(lightmap, lightmap_sampler, uv, 0.0).rgb * globals.detail.z;
     }
     if grass.form.w * globals.baked.x != 0.0 {
-        return cube_light(grass.cube_xy, grass.cube_z.xy, normal);
+        return cube_light(grass.cube_xy, grass.cube_z.xy, normal) * globals.detail.z;
     }
     return ambient_from(normal);
 }
@@ -187,7 +187,10 @@ fn vs_grass(in: GrassInput) -> GrassOutput {
     let through = pow(saturate(dot(-to_eye / max(distance, 1e-3), to_light)), 4.0)
         * 0.6 * t * (1.0 - far);
     let direct = globals.light_color.rgb * (max(dot(normal, to_light), 0.0) + through) * sun;
-    let light = (grass_ambient(blade.root, normal) + direct) * open;
+    var light = (grass_ambient(blade.root, normal) + direct) * open;
+    if has_local_lights() {
+        light += local_light_soft(blade.calm, blade.world, normal, 0.2, true) * open;
+    }
 
     var out: GrassOutput;
     out.clip_position = globals.view_projection * vec4<f32>(blade.world, 1.0);
