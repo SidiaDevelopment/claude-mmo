@@ -25,6 +25,7 @@ import numpy as np  # noqa: E402
 import kit  # noqa: E402
 import surface  # noqa: E402
 import textures as painters  # noqa: E402
+import town_buildings  # noqa: E402
 
 # Largest triangle count and the size in the game's axes (x, up, z), +-5 cm.
 EXPECTED = {
@@ -86,6 +87,13 @@ SINKS = {"beach_west", "beach_middle", "beach_east", "beach_outer", "pier", "boa
 FLOAT_MARKS = {"float_fl", "float_fr", "float_bl", "float_br", "moor"}
 MARKS = {"boat": FLOAT_MARKS, "boat_sail": FLOAT_MARKS,
          "pier": {"lantern_1", "lantern_2", "moor_1", "moor_2", "moor_3", "moor_4"}}
+
+# town_buildings.py notes the sizes and marks of its models itself.
+for _name, _note in town_buildings.notes().items():
+    (_x0, _z0), (_x1, _z1) = _note["outline"]["min"], _note["outline"]["max"]
+    EXPECTED[_name] = (town_buildings.LIMITS[_name], (_x1 - _x0, _note["height"] - _note["below"], _z1 - _z0))
+    MARKS[_name] = set(_note["marks"])
+    (FLOATS if _name == "mill_sails" else SINKS).add(_name)
 
 
 def overlap(uv, n=2048):
