@@ -76,7 +76,8 @@ pub struct Audio<B: Backend = Device> {
     manager: Option<AudioManager<B>>,
     listener: Listener,
     positional: Vec<Positional>,
-    music: Option<Music>,
+    music: Option<Track>,
+    loops: Vec<Track>,
     master_volume: f32,
     muted: bool,
 }
@@ -94,9 +95,21 @@ struct Positional {
     volume: f32,
 }
 
-struct Music {
+/// Something that repeats.
+struct Track {
     sound: Sound,
     handle: StaticSoundHandle,
+}
+
+/// A sound that goes on, for [`Audio::set_loops`].
+#[derive(Debug, Clone, Copy)]
+pub struct Loop<'a> {
+    /// Its end has to fit its beginning.
+    pub sound: &'a Sound,
+    /// Not made quieter by any distance: the game decides how far it is heard.
+    pub volume: f32,
+    /// The side it comes from. `None`: from everywhere.
+    pub from: Option<Vec3>,
 }
 
 fn silenced(variable: Option<&OsStr>) -> bool {
@@ -145,6 +158,7 @@ impl<B: Backend> Audio<B> {
             },
             positional: Vec::new(),
             music: None,
+            loops: Vec::new(),
             master_volume: 1.0,
             muted: false,
         }
@@ -223,7 +237,7 @@ impl<B: Backend> Audio<B> {
             .volume(decibels(volume))
             .loop_region(0.0..)
             .fade_in_tween(tween(seconds(fade)));
-        self.music = self.start(data).map(|handle| Music {
+        self.music = self.start(data).map(|handle| Track {
             sound: track.clone(),
             handle,
         });
@@ -233,6 +247,41 @@ impl<B: Backend> Audio<B> {
     pub fn stop_music(&mut self, fade: f32) {
         if let Some(mut music) = self.music.take() {
             music.handle.stop(tween(seconds(fade)));
+        }
+    }
+
+    /// All that is to be heard without an end besides the music: surf, a
+    /// waterfall, rain. Call it every frame with every one of them, also those
+    /// that are silent at the moment, or they begin anew. What is new fades in
+    /// within `fade` seconds, what is missing fades out and ends. A sound can
+    /// only be in it once, so it never plays over itself.
+    pub fn set_loops(&mut self, loops: &[Loop], fade: f32) {
+        self.loops.retain_mut(|track| {
+            let wanted = loops.iter().any(|l| l.sound.same_as(&track.sound));
+            if !wanted {
+                track.handle.stop(tween(seconds(fade)));
+            }
+            wanted
+        });
+        for wanted in loops {
+            let volume = decibels(wanted.volume);
+            let panning = wanted.from.map(|from| self.listener.panning(from));
+            let panning = panning.unwrap_or(Panning::CENTER);
+            let playing = self.loops.iter_mut();
+            let mut playing = playing.filter(|t| t.sound.same_as(wanted.sound));
+            if let Some(track) = playing.next() {
+                track.handle.set_volume(volume, tween(SMOOTH));
+                track.handle.set_panning(panning, tween(SMOOTH));
+                continue;
+            }
+            let data = wanted.sound.0.volume(volume).panning(panning);
+            let data = data.loop_region(0.0..);
+            if let Some(handle) = self.start(data.fade_in_tween(tween(seconds(fade)))) {
+                self.loops.push(Track {
+                    sound: wanted.sound.clone(),
+                    handle,
+                });
+            }
         }
     }
 
@@ -354,6 +403,14 @@ mod tests {
         audio.set_listener(Vec3::Y, Vec3::Y);
         audio.play_music(&sound, 0.3, 1.0);
         audio.play_music(&other, 0.3, 1.0);
+        let surf = |volume, from| Loop {
+            sound: &sound,
+            volume,
+            from,
+        };
+        audio.set_loops(&[surf(0.5, None)], 1.0);
+        audio.set_loops(&[surf(f32::NAN, Some(Vec3::X))], f32::NAN);
+        audio.set_loops(&[], 1.0);
         audio.set_master_volume(0.7);
         audio.set_muted(true);
         audio.stop_music(f32::NAN);
@@ -409,6 +466,40 @@ mod tests {
     }
 
     #[test]
+    fn loops_never_play_twice_and_end_when_they_are_left_out() {
+        let mut audio = mock();
+        let (surf, sea) = (beep(), beep());
+        let both = [&surf, &sea].map(|sound| Loop {
+            sound,
+            volume: 0.0,
+            from: None,
+        });
+        for _ in 0..5 {
+            audio.set_loops(&both, 0.0);
+        }
+        assert_eq!(audio.loops.len(), 2);
+        audio.set_loops(&both[1..], 0.0);
+        assert_eq!(audio.loops.len(), 1);
+        assert!(audio.loops[0].sound.same_as(&sea));
+        // Also the same one again, a moment later.
+        for _ in 0..3 {
+            audio.set_loops(&[], 0.0);
+            audio.set_loops(&both, 0.0);
+        }
+        assert_eq!(audio.loops.len(), 2);
+        audio.set_loops(&[], 0.0);
+        assert!(audio.loops.is_empty());
+        // They are gone from the device too.
+        let device = audio.manager.as_mut().unwrap();
+        for _ in 0..4 {
+            device.backend_mut().on_start_processing();
+            device.backend_mut().process();
+        }
+        device.backend_mut().on_start_processing();
+        assert_eq!(device.main_track().num_sounds(), 0);
+    }
+
+    #[test]
     fn more_sounds_than_channels_are_dropped_quietly() {
         let mut audio = mock();
         for _ in 0..1000 {
@@ -455,7 +546,7 @@ mod tests {
             let sound = Sound::load(&path).unwrap_or_else(|e| panic!("{e}"));
             playing.push((audio.start(sound.0).unwrap(), path));
         }
-        assert_eq!(playing.len(), 11);
+        assert_eq!(playing.len(), 14);
         let device = audio.manager.as_mut().unwrap().backend_mut();
         device.set_sample_rate(44_100);
         for _ in 0..4 {

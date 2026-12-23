@@ -317,6 +317,11 @@ impl Client {
         self.sounds.play(ctx, &cues, ears);
         let safe_place = self.in_game().map(|game| game.world.map.safe);
         self.sounds.ambient(ctx, safe_place);
+        let sea = self.in_game().and_then(|game| {
+            let ears = game.world.own_drawn;
+            Some((game.scenery.at_sea(ears)?, ears))
+        });
+        self.sounds.sea(ctx, sea);
         self.send_requests(now);
         let chosen = Preferences {
             muted: self.sounds.muted,

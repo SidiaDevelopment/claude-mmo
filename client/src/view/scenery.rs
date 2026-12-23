@@ -25,6 +25,7 @@ use super::scene_options::ViewDistance;
 use super::shore::ShoreScene;
 use super::smoke::Chimneys;
 use super::{beyond, forest, ground, masonry, raycast};
+use crate::sea_sound::AtSea;
 
 /// Plants are drawn up to this distance and shrink away from the first on.
 /// The ground texture has grass of its own farther out.
@@ -299,6 +300,11 @@ impl Scenery {
     /// See [`Self::dark`](field@Self::dark).
     pub fn dark(&self) -> f32 {
         self.dark.get()
+    }
+
+    /// What of the sea is heard at a place; `None` on a map without one.
+    pub fn at_sea(&self, ears: Vec3) -> Option<AtSea> {
+        Some(self.shore.as_ref()?.heard(ears))
     }
 
     /// `subject` is what the camera looks at and must stay visible. `time`: that
