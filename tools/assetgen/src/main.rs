@@ -9,6 +9,9 @@
 //! are not made here but by the Blender scripts in `tools/blender`; this tool
 //! does not write those files. Of the props only `loot` and `portal` are left.
 //!
+//! The sounds of the sea (`ambient_surf`, `ambient_sea`, `ambient_lapping`) are
+//! recordings, see `assets/sounds/CREDITS.md`; this tool does not write them.
+//!
 //! The characters, animals and weapons also come from Blender now
 //! (`tools/blender/humanoids`, `tools/blender/animals`). The old block figures
 //! are only written with `--legacy-figures`, and then into `models/legacy/`,
@@ -19,7 +22,6 @@ mod humanoid;
 mod props;
 mod quadruped;
 mod rig;
-mod sea;
 mod shape;
 mod sounds;
 mod weapons;
@@ -50,7 +52,7 @@ fn main() -> anyhow::Result<()> {
     }
 
     let sounds = dir.join("sounds");
-    for (name, track) in sounds::all().into_iter().chain(sea::all()) {
+    for (name, track) in sounds::all() {
         let seconds = track.samples.len() as f32 / track.rate as f32;
         let detail = format!("{seconds:.2} s");
         write(&sounds, &format!("{name}.wav"), &track.to_wav(), &detail)?;
