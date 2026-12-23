@@ -125,6 +125,8 @@ def main():
     write_png(os.path.join(OUT, "ground.png"), tl.W, tl.H, 16, 0, b"".join(b"\0" + row.tobytes() for row in grey), b"")
 
     models = {}
+    # The game makes its own puddles, and only when it rains.
+    layout["things"] = [t for t in layout["things"] if t[0] != "puddle"]
     for t in layout["things"]:
         sway = SWAY.get(t[0])
         own = (tl.PROPS.get(t[0]) or {}).get("sway")
