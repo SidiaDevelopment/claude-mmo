@@ -71,12 +71,13 @@ impl FakeServer {
     pub fn new(data: Arc<GameData>) -> Result<Self, String> {
         let start = &data.game.world.start_map;
         let map = data.maps.get(start).cloned().ok_or("no start map")?;
+        let collision = CollisionWorld::new(&map);
         let mut server = Self {
             out: VecDeque::new(),
             social_out: VecDeque::new(),
             in_world: false,
-            collision: CollisionWorld::new(&map),
-            position: Vec3::new(map.spawn[0], 0.0, map.spawn[1]),
+            position: collision.ground_at(map.spawn),
+            collision,
             map,
             tick: 1,
             last_seq: 0,
@@ -234,7 +235,7 @@ impl FakeServer {
         self.cancel_logout(LogoutCancel::MapChange);
         self.collision = CollisionWorld::new(&map);
         self.map = map;
-        self.position = Vec3::new(at[0], 0.0, at[1]);
+        self.position = self.collision.ground_at(at);
         (self.target, self.deal) = (None, None);
         self.cooldowns.clear();
         self.enter();
@@ -316,7 +317,7 @@ impl FakeServer {
     fn spawn(&mut self, kind: EntityKind, at: [f32; 2], yaw: f32) -> EntityId {
         self.next_id += 1;
         let id = EntityId(self.next_id);
-        let position = Vec3::new(at[0], 0.0, at[1]);
+        let position = self.collision.ground_at(at);
         self.mobs.insert(id, Mob::new(position, yaw));
         self.event(GameEvent::Spawn(EntitySpawn {
             id,
@@ -378,7 +379,7 @@ impl FakeServer {
 
     fn use_portal(&mut self) {
         let inside = self.map.portal.iter().find(|p| {
-            let center = Vec3::new(p.center[0], 0.0, p.center[1]);
+            let center = self.collision.ground_at(p.center);
             collision::distance(center, self.position) <= p.radius
         });
         if let Some(portal) = inside.filter(|_| !self.dead).cloned() {
@@ -441,7 +442,7 @@ mod tests {
         let worn = worn.filter(|i| i.location == ItemLocation::Equipped);
         assert_eq!(worn.count(), 4);
         let portal = s.map.portal[0].clone();
-        s.position = Vec3::new(portal.center[0], 0.0, portal.center[1]);
+        s.position = s.collision.ground_at(portal.center);
         s.poll();
         s.step();
         assert_eq!(s.map.key, "meadow");

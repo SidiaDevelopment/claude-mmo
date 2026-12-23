@@ -195,9 +195,15 @@ fn check(baked: &BTreeMap<String, Rectangle>, present: &[Lightmapped]) -> Result
                 wrong.push(format!("{} was a {}", thing.id, then.model));
             }
             Some(then) => {
-                let off = (Vec3::from(then.at) - thing.at).abs();
                 // Not a number is not the same place either.
-                let same = off.cmple(Vec3::splat(SAME_PLACE)).all();
+                let is_at = |place: Vec3| {
+                    let off = (Vec3::from(then.at) - place).abs();
+                    off.cmple(Vec3::splat(SAME_PLACE)).all()
+                };
+                // Light computed while the map was still flat stays good
+                // enough: hills hardly shade anything, and what stands close
+                // together was lifted together.
+                let same = is_at(thing.at) || is_at(thing.at - Vec3::Y * thing.ground);
                 if !same {
                     wrong.push(format!("{} has moved", thing.id));
                 }
@@ -432,6 +438,7 @@ mod tests {
             id: id.into(),
             model: "crate.gltf".into(),
             at: Vec3::new(x, 0.0, 1.0),
+            ground: 0.0,
         };
         let present = vec![thing("crate-0", 1.2345), thing("crate-1", 4.0)];
         let baked = present.iter().map(|t| {
@@ -450,6 +457,10 @@ mod tests {
     fn a_bake_must_fit_the_map() {
         let (baked, present) = town();
         assert_eq!(check(&baked, &present), Ok(()));
+        // Hills came after the light was computed.
+        let mut lifted = present.clone();
+        (lifted[0].at.y, lifted[0].ground) = (1.5, 1.5);
+        assert_eq!(check(&baked, &lifted), Ok(()));
         let stale = |change: fn(&mut Vec<Lightmapped>)| {
             let mut present = present.clone();
             change(&mut present);
@@ -459,6 +470,7 @@ mod tests {
             }
         };
         assert_eq!(stale(|p| p[0].at.x += 0.01), "crate-0 has moved");
+        assert_eq!(stale(|p| p[0].at.y = 0.5), "crate-0 has moved");
         assert_eq!(stale(|p| p[0].at.x = f32::NAN), "crate-0 has moved");
         assert_eq!(
             stale(|p| p[1].model = "x".into()),

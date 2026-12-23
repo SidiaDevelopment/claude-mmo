@@ -691,12 +691,13 @@ impl InGame {
 
         self.camera.control(controls.orbit, controls.scroll);
         let position = self.world.me.drawn_position(ctx.alpha());
+        let position = self.world.on_ground(position);
         self.world.own_drawn = position;
         let (off, aside) = self.room_for_windows(ctx, options, position, now);
         self.camera.make_room(off, aside, ctx.frame_dt());
         let camera = self
             .camera
-            .place(position, options, &self.world.map.obstacle, ctx.frame_dt());
+            .place(position, options, &self.world.obstacles, ctx.frame_dt());
         ctx.set_camera(camera);
         if let Some(click) = controls.click {
             let hit = picking::entity_at(ctx, models, &self.world, click, now);

@@ -46,12 +46,19 @@ impl Default for GrassStyle {
     }
 }
 
+/// The largest part of a [`GrassPlant::slope`]; about 42 degrees.
+const STEEPEST: f32 = 0.9;
+
 /// One blade of grass, or several if [`GrassStyle::blades`] says so.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GrassPlant {
     pub position: Vec3,
     /// Around the vertical axis, in radians.
     pub rotation: f32,
+    /// By how much the ground there rises along X and Z in a metre, each
+    /// up to 0.9. The blades still grow upwards; their roots and their
+    /// light follow the ground.
+    pub slope: Vec2,
     /// Of the tallest blade, in metres.
     pub height: f32,
     /// At the bottom of a blade, in metres.
@@ -143,7 +150,7 @@ impl Default for Wind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Pod, Zeroable)]
 #[repr(C)]
 pub(crate) struct PackedPlant {
-    /// Position in the box of the patch, and the rotation.
+    /// Position in the box of the patch, and [`turn_and_slope`].
     pub place: [u16; 4],
     /// Height and width as parts of the largest ones, and two random numbers.
     pub form: [u8; 4],
@@ -166,7 +173,7 @@ impl PackedPatch {
     pub fn new(plants: &[GrassPlant]) -> Result<Self, ModelError> {
         let usable = |p: &GrassPlant| {
             let Color { r, g, b, .. } = p.tint;
-            let numbers = [p.rotation, r, g, b, p.dry];
+            let numbers = [p.rotation, p.slope.x, p.slope.y, r, g, b, p.dry];
             p.position.is_finite()
                 && numbers.iter().all(|n| n.is_finite())
                 && [p.height, p.width]
@@ -193,19 +200,14 @@ impl PackedPatch {
             .iter()
             .map(|plant| {
                 let at = plant.position - low;
-                let turn = (plant.rotation / std::f32::consts::TAU).rem_euclid(1.0);
-                let place = [
-                    part(at.x, size.x),
-                    part(at.y, size.y),
-                    part(at.z, size.z),
-                    turn,
-                ];
+                let place = [part(at.x, size.x), part(at.y, size.y), part(at.z, size.z)];
+                let [x, y, z] = place.map(|p| (p * 65535.0).round() as u16);
                 let noise = random.next();
                 let Color { r, g, b, .. } = plant.tint;
                 let [r, g, b] =
                     [r, g, b].map(|c| ((c * 0.5).clamp(0.0, 1.0).sqrt() * 255.0).round() as u8);
                 PackedPlant {
-                    place: place.map(|p| (p * 65535.0).round() as u16),
+                    place: [x, y, z, turn_and_slope(plant)],
                     form: [
                         (part(plant.height, height) * 255.0).round() as u8,
                         (part(plant.width, width) * 255.0).round() as u8,
@@ -227,6 +229,19 @@ impl PackedPatch {
             plants: packed,
         })
     }
+}
+
+/// 15 bits for the rotation on level ground. On a slope the highest bit is set,
+/// and then come 5 bits each for the rotation and the slope along X and Z.
+fn turn_and_slope(plant: &GrassPlant) -> u16 {
+    let turn = (plant.rotation / std::f32::consts::TAU).rem_euclid(1.0);
+    let steps = |count: f32| (turn * count) as u16 % count as u16;
+    let slope = (plant.slope / STEEPEST).clamp(Vec2::NEG_ONE, Vec2::ONE);
+    let [x, z] = slope.to_array().map(|s| (s * 15.0).round() as i32 + 15);
+    if (x, z) == (15, 15) {
+        return steps(32768.0);
+    }
+    0x8000 | steps(32.0) << 10 | (x as u16) << 5 | z as u16
 }
 
 /// xorshift64*: always the same sequence, so that a field looks the same every
@@ -255,6 +270,7 @@ mod tests {
         GrassPlant {
             position: Vec3::new(x, 0.1 * x, z),
             rotation: -1.0,
+            slope: Vec2::ZERO,
             height: 0.6 + 0.1 * x,
             width: 0.01,
             tint: Color::WHITE,
@@ -281,6 +297,29 @@ mod tests {
             assert!((tint - 1.0).abs() < 0.01);
             assert_eq!(packed.tint[3], 51);
         }
+    }
+
+    #[test]
+    fn a_slope_is_kept_beside_the_rotation() {
+        let packed = |rotation: f32, slope: Vec2| {
+            turn_and_slope(&GrassPlant {
+                rotation,
+                slope,
+                ..plant(0.0, 0.0)
+            })
+        };
+        assert_eq!(packed(0.0, Vec2::ZERO), 0);
+        assert_eq!(packed(std::f32::consts::PI, Vec2::ZERO), 0x4000);
+        assert_eq!(packed(-1e-9, Vec2::ZERO) & 0x8000, 0);
+        for slope in [Vec2::new(0.3, -0.62), Vec2::new(0.9, 0.0)] {
+            let bits = packed(std::f32::consts::PI, slope);
+            assert_eq!(bits >> 10, 0b11_0000);
+            // As in `slope_of` in the shader.
+            let part = |bits: u16| (f32::from(bits & 31) - 15.0) / 15.0 * STEEPEST;
+            let kept = Vec2::new(part(bits >> 5), part(bits));
+            assert!((kept - slope).abs().max_element() < 0.031, "{kept}");
+        }
+        assert_eq!(packed(1.0, Vec2::splat(9.0)), packed(1.0, Vec2::splat(0.9)));
     }
 
     #[test]

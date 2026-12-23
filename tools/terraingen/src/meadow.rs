@@ -27,16 +27,16 @@ struct Pad {
 /// Where something stands or appears.
 const PADS: [Pad; 9] = [
     // Spawn, the portal, the place where one arrives and most of the ruins.
-    pad([7.5, 4.0], [13.0, 17.0], 11.0),
+    pad([7.5, 4.0], [13.0, 17.0], 8.5),
     // The other ruins.
-    pad([-12.0, 10.0], [5.0, 2.5], 7.0),
+    pad([-12.0, 10.0], [4.5, 2.0], 4.0),
     pad([-6.0, -14.0], [2.5, 2.5], 6.0),
     pad([18.0, 14.0], [2.5, 2.5], 6.0),
-    pad([30.0, -8.0], [2.0, 2.0], 6.0),
+    pad([30.0, -8.0], [1.6, 1.6], 5.0),
     // Monsters that do not live on the top of a hill or in the hollow.
     pad([-30.0, -22.0], [3.0, 3.0], 8.0),
     pad([48.0, 6.0], [3.0, 3.0], 8.0),
-    pad([-50.0, 4.0], [2.0, 2.0], 6.0),
+    pad([-50.0, 4.0], [1.0, 1.0], 6.0),
     pad([50.0, 50.0], [4.0, 4.0], 7.0),
 ];
 
@@ -74,8 +74,8 @@ fn pad_height(pad: &Pad) -> f64 {
 fn hills(at: Point) -> f64 {
     let rolling = 1.1 * (noise(at, 19.0, 1) - 0.5) + 1.1 * (noise(at, 27.0, 2) - 0.35);
     // The two high ones, wolves on the first; the path goes over the third.
-    let knolls = hill(at, [36.0, -30.0], [25.0, 23.0], 4.0, 6.8)
-        + hill(at, [-32.0, 5.0], [18.0, 21.0], 1.0, 5.6)
+    let knolls = hill(at, [36.0, -30.0], [25.0, 21.5], 3.0, 6.5)
+        + hill(at, [-32.0, 5.0], [16.5, 21.0], 1.0, 5.4)
         + hill(at, [0.0, -28.0], [17.0, 13.0], 1.0, 2.3);
     let low = hill(at, [-28.0, 31.0], [16.0, 15.0], 4.0, 1.7)
         + hill(at, [28.0, 23.0], [14.0, 13.0], 4.0, 0.9);
@@ -83,7 +83,8 @@ fn hills(at: Point) -> f64 {
 }
 
 /// A hill with this height and a level top; `reach` is where it ends, along x
-/// and z. Its steepest part rises by about 1.5 times the average.
+/// and z. Its side is an even slope with
+/// round ends.
 fn hill(at: Point, middle: Point, reach: Point, top: f64, height: f64) -> f64 {
     let apart = [at[0] - middle[0], at[1] - middle[1]];
     let distance = length(apart);
@@ -94,7 +95,7 @@ fn hill(at: Point, middle: Point, reach: Point, top: f64, height: f64) -> f64 {
     } else {
         reach[0]
     };
-    height * (1.0 - smooth((distance - top) / (edge - top)))
+    height * (1.0 - even((distance - top) / (edge - top)))
 }
 
 /// Too steep to climb, seen from the path to the east of it. Behind the edge
@@ -103,8 +104,10 @@ fn bank(at: Point) -> f64 {
     const FOOT: f64 = -14.5;
     const MIDDLE: f64 = -44.0;
     let along = (at[1] - MIDDLE) / 11.0;
-    // A little curved.
-    let from_foot = FOOT - 2.0 * along * along - at[0];
+    // Curved, and here and there it juts out.
+    let bends =
+        3.4 * (noise([0.0, at[1]], 5.0, 3) - 0.5) + 1.2 * (noise([0.0, at[1]], 2.2, 4) - 0.5);
+    let from_foot = FOOT - 2.0 * along * along + bends - at[0];
     let ratio = length([along, from_foot.max(0.0) / 19.0]);
     2.9 * smooth(from_foot / 2.3) * (1.0 - smooth((ratio - 0.3) / 0.7))
 }
@@ -117,6 +120,20 @@ fn length(v: Point) -> f64 {
 fn smooth(part: f64) -> f64 {
     let t = part.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+/// The same, but straight between its ends: not steeper than 1.33.
+fn even(part: f64) -> f64 {
+    const ENDS: f64 = 0.25;
+    let t = part.clamp(0.0, 1.0);
+    let end = |t: f64| t * t / (2.0 * ENDS * (1.0 - ENDS));
+    if t < ENDS {
+        end(t)
+    } else if t > 1.0 - ENDS {
+        1.0 - end(1.0 - t)
+    } else {
+        (t - ENDS / 2.0) / (1.0 - ENDS)
+    }
 }
 
 /// 0 to 1, with hills and dips of about `size` metres.
@@ -186,6 +203,27 @@ mod tests {
         assert!(std::fs::read(file).unwrap() == height_file().unwrap());
     }
 
+    /// A comfortable walk everywhere, or grass gives way to earth.
+    #[test]
+    fn only_the_bank_is_steep() {
+        let mut steepest = (0.0, [0.0; 2]);
+        for i in 0..256 * 256 {
+            let at = [i % 256, i / 256].map(|v| f64::from(v) * 0.5 - 63.75);
+            if (at[0] + 15.0).abs() < 7.0 && (at[1] + 44.0).abs() < 13.0 {
+                continue;
+            }
+            let rise = |step: Point| {
+                height([at[0] + step[0], at[1] + step[1]])
+                    - height([at[0] - step[0], at[1] - step[1]])
+            };
+            let slope = length([rise([0.5, 0.0]), rise([0.0, 0.5])]);
+            if slope > steepest.0 {
+                steepest = (slope, at);
+            }
+        }
+        assert!(steepest.0 < 0.64, "{steepest:?}");
+    }
+
     #[test]
     fn the_edge_and_the_middle_are_at_height_0() {
         for i in -64..=64 {
@@ -194,7 +232,13 @@ mod tests {
                 assert_eq!(height(at), 0.0, "{at:?}");
             }
         }
-        for at in [[0.0, 0.0], [0.0, 8.0], [0.0, 14.0], [8.0, -6.0], [20.0, 0.0]] {
+        for at in [
+            [0.0, 0.0],
+            [0.0, 8.0],
+            [0.0, 14.0],
+            [8.0, -6.0],
+            [20.0, 0.0],
+        ] {
             assert_eq!(height(at), 0.0, "{at:?}");
         }
     }

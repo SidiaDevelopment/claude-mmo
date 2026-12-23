@@ -191,6 +191,7 @@ fn grass(
             plants.push(GrassPlant {
                 position,
                 rotation: random.part() * std::f32::consts::TAU,
+                slope: Vec2::ZERO,
                 height: options.blade.0 * (0.6 + 0.4 * random.part()),
                 width: options.blade.1,
                 tint: Color::linear(shade, shade, shade),

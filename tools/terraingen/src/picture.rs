@@ -97,8 +97,5 @@ fn mark(map: &MapDef, [x, z]: [f32; 2]) -> Option<Color> {
         } => (x - center[0]).abs() < half_extents[0] && (z - center[1]).abs() < half_extents[1],
         Obstacle::Cylinder { center, radius, .. } => distance(*center) < *radius,
     };
-    map.obstacle
-        .iter()
-        .any(solid)
-        .then_some([0.35, 0.35, 0.38])
+    map.obstacle.iter().any(solid).then_some([0.35, 0.35, 0.38])
 }

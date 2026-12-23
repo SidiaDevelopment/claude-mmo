@@ -19,6 +19,7 @@ use serde_json::json;
 use super::actors::portal_transform;
 use super::atmosphere::Look;
 use super::coast::Coast;
+use super::land::Land;
 use super::layout::Layout;
 use super::plan::{Built, Class, Plan};
 use super::props::{Prop, Textures};
@@ -214,7 +215,7 @@ fn dump_map(
     }
     // Drawn with the characters, but it never moves.
     for (i, portal) in map.portal.iter().enumerate() {
-        let at = Vec3::new(portal.center[0], 0.0, portal.center[1]);
+        let at = Land::of(map).on(portal.center.into());
         let transform = portal_transform(map, at);
         add(
             format!("portal-{i}"),

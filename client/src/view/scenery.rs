@@ -7,7 +7,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use engine::{
-    AmbientLight, Appearance, Color, Context, Mat4, Mesh, ModelError, Ray, SurfaceDetail, Vec3,
+    AmbientLight, Appearance, Color, Context, Mat4, Mesh, ModelError, Ray, SurfaceDetail, Vec2,
+    Vec3,
 };
 use gamedata::MapDef;
 
@@ -18,6 +19,7 @@ use super::coast::Coast;
 use super::cobbles::Cobbles;
 use super::grass::{Field, GrassOptions};
 use super::lamps::{self, Lamps, Lantern};
+use super::land::Land;
 use super::layout::Layout;
 use super::plan::{Class, Object, Plan, Role, OAK_ROOTS};
 use super::props::{Prop, Props};
@@ -60,6 +62,8 @@ pub struct Scenery {
     /// The key of its map.
     map: String,
     look: Look,
+    /// How high its ground is.
+    land: Land,
     /// Mean colour of the ground.
     ground_color: Color,
     props: Rc<Props>,
@@ -186,7 +190,8 @@ impl Scenery {
                 Role::Crown => crowns.push(Crown {
                     transform: object.transform,
                     look,
-                    base: Vec3::new(object.at.x, OAK_BRANCHES * object.scale, object.at.y),
+                    base: object.transform.w_axis.truncate()
+                        + Vec3::Y * (OAK_BRANCHES * object.scale),
                     radius: OAK_CROWN.0 * object.scale,
                     height: (OAK_CROWN.1 - OAK_BRANCHES) * object.scale,
                 }),
@@ -224,7 +229,8 @@ impl Scenery {
             let floor = floors.next();
             if floor.is_some() {
                 let vertices = thing.mesh.vertices.iter_mut();
-                vertices.for_each(|v| v.tangent = ground::TANGENT);
+                let level = vertices.filter(|v| v.tangent == [0.0; 4]);
+                level.for_each(|v| v.tangent = ground::TANGENT);
             }
             let mesh = ctx.create_mesh(&thing.mesh)?;
             if let Some(floor) = floor {
@@ -253,6 +259,7 @@ impl Scenery {
         Ok(Self {
             map: map.key.clone(),
             look: Look::of(&map.key),
+            land: layout.land.clone(),
             ground_color: ground::mean_color(ground_texture),
             props: props.clone(),
             ground: flat,
@@ -279,7 +286,14 @@ impl Scenery {
     /// The ambient light for something that is not part of the scenery.
     pub fn light_at(&self, place: Vec3) -> AmbientLight {
         let baked = self.baked.as_ref();
+        // The probes count from the ground, not from height 0.
+        let ground = self.land.height(Vec2::new(place.x, place.z));
+        let place = place - Vec3::Y * ground;
         baked.map_or(AmbientLight::Scene, |b| b.probes.at(place))
+    }
+
+    pub fn land(&self) -> &Land {
+        &self.land
     }
 
     /// Whether this map has baked light, in a word.
@@ -398,7 +412,7 @@ impl Scenery {
         };
         for kind in [Prop::Conifer, Prop::Broadleaf, Prop::Oak] {
             let trees = self.forest.iter().filter(|(tree, _)| {
-                let at = Vec3::new(tree.at.x, 0.0, tree.at.y);
+                let at = tree.transform.w_axis.truncate();
                 tree.prop == kind
                     && at.distance(sight.origin) < farthest
                     && !forest::covers(tree, sight, distance)
@@ -437,7 +451,8 @@ impl Scenery {
 }
 
 fn light_of(baked: &Baked, object: &Object) -> AmbientLight {
-    let at = object.transform.w_axis.truncate();
+    // The probes count from the ground.
+    let at = Vec3::new(object.at.x, object.lift, object.at.y);
     match object.role {
         _ if object.class() == Class::Lightmapped => baked.place(&object.id),
         // Trees take away the light from the probes that are in them.
@@ -458,13 +473,18 @@ fn patches(plants: &[(Object, Appearance)]) -> Vec<Patch> {
     for (plant, look) in plants {
         let square = (plant.at / PATCH).floor();
         let square = (square.x as i32, square.y as i32);
-        let at = Vec3::new(plant.at.x, 0.0, plant.at.y);
+        let at = plant.transform.w_axis.truncate();
         let entry = (plant.prop, at, plant.transform, *look);
         patches.entry(square).or_default().push(entry);
     }
-    let patch = |((x, z), plants): ((i32, i32), Vec<_>)| Patch {
-        middle: Vec3::new(x as f32 + 0.5, 0.0, z as f32 + 0.5) * PATCH,
-        plants,
+    let patch = |((x, z), plants): ((i32, i32), Vec<(Prop, Vec3, Mat4, Appearance)>)| {
+        let sum: f32 = plants.iter().map(|(_, at, ..)| at.y).sum();
+        let height = sum / plants.len().max(1) as f32;
+        let middle = Vec2::new(x as f32 + 0.5, z as f32 + 0.5) * PATCH;
+        Patch {
+            middle: Vec3::new(middle.x, height, middle.y),
+            plants,
+        }
     };
     patches.into_iter().map(patch).collect()
 }
