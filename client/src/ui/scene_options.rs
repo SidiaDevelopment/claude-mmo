@@ -181,7 +181,7 @@ pub fn time(ui: &mut Ui, options: &mut SceneOptions) {
     }
     theme::note(
         ui,
-        "Only on your screen: other players see the time that they have chosen. Needs Sky.",
+        "World is the time of the server, the same for everybody. The others are only on your screen. Needs Sky.",
     );
     theme::caption(ui, "Night brightness");
     ui.spacing_mut().slider_width = 440.0;
