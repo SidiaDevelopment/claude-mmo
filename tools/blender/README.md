@@ -145,8 +145,15 @@ ground of the town: placed at (0, 0, southern edge) they fit. Sea is towards +Z.
   z = 11). Change the list and rebuild; smaller swings are added to it.
   `from_line` keeps the slope across the line the same however it runs, and
   lets the lines of equal depth get smoother farther out.
-- Under water: a sand bar 13 m outside the water line, cut by channels in the
-  two bays and at the pier, and uneven ground farther out.
+- On that lies the relief. `beach_relief`: small dunes slanting to the coast, a
+  berm (the crest above the high water), cusps along the water line, the step
+  under the breaking waves, two gullies (`GULLIES`) and two tide pools
+  (`POOLS`). `sea_relief`: a bar 13 m outside the water line with banks and
+  saddles, cut by channels in the two bays and at the pier, a second bar in
+  pieces 44 m out, single banks (`BANKS`, among them off the point and off the
+  spit) and holes beside rocks, posts and the end of the mole (`HOLES`). No bank
+  comes nearer to the surface than about 0.35 m. `PLACES` stay even, for the
+  boat and the nets. The models have a point every 0.5 m out to z = 32.
 - The grass over the sand (material `turf`, a cutout with the picture of
   `ground_grass`: it continues a ground whose texture repeats every 5 m from
   z = edge) reaches 2 to 9 m (`turf_depth`).
@@ -156,7 +163,7 @@ ground of the town: placed at (0, 0, southern edge) they fit. Sea is towards +Z.
   origin in its middle) continues it at x = -90, 90, 150 ...
 - `sand` is dry sand. For wet sand use about 0.55 x colour and roughness 0.35.
 - After a change of the ground rebuild `pier` too: its posts are cut to it.
-  `build.py -- --shore` does all. The height range -6.5..0.5 m and the
+  `build.py -- --shore` does all. `layout` seats the dressing on the new ground. The height range -6.5..0.5 m and the
   rectangle are also written in the engine's demo.
 
 `beach.height.png` is the same shape without grass: 16 bit grey PNG, linear,
