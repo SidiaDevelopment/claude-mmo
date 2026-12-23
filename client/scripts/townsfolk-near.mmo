@@ -1,0 +1,146 @@
+# Townsfolk from close by, with a pretend server: names, the light under roofs, tools in
+# hands, and how they sit:
+#   mmo-client --showcase --size 2560x1440 --script client/scripts/townsfolk-near.mmo
+set out screenshots/gfx/townsfolk-fixes
+overall_timeout 600
+timeout 60
+login showcase showcase1
+character Mira
+enter
+expect map town
+panel none
+wait 4
+time hour 10
+cue townsfolk 10
+walk_to -10.5 -10.5
+wait 1
+eye -10.5 8.10 -8.5 -10.5 6.70 -15.5 55
+wait 0.5
+screenshot ${out}/names-market-day.png
+eye 3 9.50 -7 -6 6.50 -17 60
+wait 0.5
+screenshot ${out}/hall-day.png
+measure square 4
+eye -7.5 7.2 -13 -8 6.3 -21 60
+wait 0.5
+screenshot ${out}/hall-inside-day.png
+time hour 22
+wait 1
+screenshot ${out}/hall-inside-night.png
+time hour 10
+walk_to 3.2 -87.5
+wait 1
+eye 4.6 12.35 -89.5 -2.2 11.36 -91.8 50
+wait 0.5
+screenshot ${out}/forge-day.png
+measure forge 4
+eye -2.76 12.05 -93.75 -1.31 11.35 -90.89 50
+wait 0.5
+screenshot ${out}/smith-side-day.png
+
+time hour 22
+wait 1
+eye -2.76 12.05 -93.75 -1.31 11.35 -90.89 50
+wait 0.5
+screenshot ${out}/smith-side-night.png
+
+eye 4.6 12.35 -89.5 -2.2 11.36 -91.8 50
+wait 0.5
+screenshot ${out}/forge-night.png
+time hour 20
+cue townsfolk 20
+walk_to 15 -29.5
+wait 1
+eye 16 7.90 -28.2 18.6 6.43 -34 60
+wait 0.5
+screenshot ${out}/names-tavern-evening.png
+time hour 18
+cue townsfolk 18
+wait 1
+screenshot ${out}/tavern-18.png
+eye 16.34 6.53 -32.35 18.90 6.03 -31.90 45
+wait 0.5
+screenshot ${out}/seat-tavern.png
+
+time hour 10
+walk_to 2 -7.5
+cue townsfolk_crowd stand
+wait 1
+eye 2 8.70 -3.5 2 6.50 -13 60
+wait 0.5
+screenshot ${out}/names-crowd.png
+
+# --- Tools and seats
+time hour 10
+cue townsfolk 8.5
+wait 1.5
+eye -43.81 14.74 -27.24 -47.00 14.04 -28.40 50
+wait 0.5
+screenshot ${out}/tool-broom.png
+
+cue townsfolk 16.5
+wait 1.5
+eye 11.90 1.70 68.80 8.50 1.00 68.80 50
+wait 0.5
+screenshot ${out}/tool-rod.png
+
+cue townsfolk 11
+wait 1.5
+eye -26.70 12.53 -85.00 -23.59 11.83 -83.61 50
+wait 0.5
+screenshot ${out}/tool-saw.png
+
+cue townsfolk 8
+wait 1.5
+eye -22.83 12.53 -84.43 -19.72 11.83 -83.04 50
+wait 0.5
+screenshot ${out}/tool-axe.png
+
+cue townsfolk 6
+wait 1.5
+eye 51.26 11.54 -50.12 49.82 10.84 -47.04 50
+wait 0.5
+screenshot ${out}/tool-fork.png
+
+cue townsfolk 12.5
+wait 1.5
+eye 8.59 7.16 -37.14 9.75 6.46 -33.95 50
+wait 0.5
+screenshot ${out}/tool-cup.png
+
+cue townsfolk 10
+wait 1.5
+eye -2.64 12.05 -87.77 -1.31 11.35 -90.89 50
+wait 0.5
+screenshot ${out}/tool-hammer.png
+
+cue townsfolk 12.5
+wait 1.5
+eye 49.07 8.53 -23.89 48.77 8.13 -26.67 45
+wait 0.5
+screenshot ${out}/seat-farm_bench.png
+
+cue townsfolk 16
+wait 1.5
+eye -43.80 13.90 -19.00 -41.00 13.50 -19.00 45
+wait 0.5
+screenshot ${out}/seat-church_bench.png
+
+cue townsfolk 12.5
+wait 1.5
+eye 3.80 6.40 -16.60 6.60 6.00 -16.60 45
+wait 0.5
+screenshot ${out}/seat-fountain_bench.png
+
+cue townsfolk 19
+wait 1.5
+eye 4.80 4.30 1.60 2.00 3.90 1.60 45
+wait 0.5
+screenshot ${out}/seat-balcony_bench.png
+
+cue townsfolk 12
+wait 1.5
+eye -10.20 6.40 -18.00 -7.40 6.00 -18.00 45
+wait 0.5
+screenshot ${out}/seat-hall_bench_s.png
+

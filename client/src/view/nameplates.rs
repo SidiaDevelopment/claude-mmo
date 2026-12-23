@@ -4,10 +4,12 @@
 use std::collections::HashMap;
 
 use engine::egui::{self, Align2, Color32, FontId, Painter, Pos2, Rect, Stroke};
-use engine::{Context, Ray, Vec3};
+use engine::{Context, Ray, Vec2, Vec3};
+use gamedata::Obstacle;
 use protocol::EntityId;
 
 use super::actors::{portal_covers_player, Actors, Models};
+use super::dressing::distance_to;
 use super::raycast;
 use super::scene_options::ViewDistance;
 use super::townsfolk;
@@ -36,6 +38,14 @@ const GAP: f32 = 5.0;
 /// A plate that would have to move up farther than this is left out: it would
 /// no longer be clear whose it is.
 const MAX_LIFT: f32 = 150.0;
+/// Names of townsfolk move no farther than about one line: in a crowd only the nearest
+/// have one, close above their heads.
+const TOWNSFOLK_LIFT: f32 = 26.0;
+/// An obstacle whose middle is this close to an open thing is that thing.
+const SAME: f32 = 0.2;
+/// Whoever is this far inside the box of an obstacle, in metres, is not hidden by it: it
+/// is there for a terrace with tables, on which nobody can walk.
+const WITHIN: f32 = 0.05;
 /// Opacity of the target's plate while the target is behind an obstacle.
 const HIDDEN_TARGET: f32 = 0.3;
 /// Metres that a plate at its own place counts as nearer, so that two plates
@@ -111,7 +121,7 @@ impl Nameplates {
         &mut self,
         ctx: &Context,
         (models, actors): (&Models, &Actors),
-        world: &World,
+        (world, open): (&World, &[Vec2]),
         own_position: Vec3,
         view: ViewDistance,
     ) {
@@ -121,16 +131,22 @@ impl Nameplates {
             ctx,
             &painter,
             (models, actors),
-            world,
+            (world, open),
             (own_position, view),
             now,
         );
         plates.sort_by(|a, b| {
             (b.style.selected)
                 .cmp(&a.style.selected)
+                // Whom one has business with comes first.
+                .then(is_folk(a.entity).cmp(&is_folk(b.entity)))
                 .then(a.distance.total_cmp(&b.distance))
         });
-        let wanted: Vec<Rect> = plates.iter().map(|p| p.rect).collect();
+        let lift = |p: &Plate| match is_folk(p.entity) && !p.style.selected {
+            true => TOWNSFOLK_LIFT,
+            false => MAX_LIFT,
+        };
+        let wanted: Vec<_> = plates.iter().map(|p| (p.rect, lift(p))).collect();
         let blend = 1.0 - (-25.0 * ctx.frame_dt()).exp();
 
         let mut drawn = Vec::new();
@@ -158,7 +174,7 @@ impl Nameplates {
             }
         }
         self.plates = shown;
-        self.draw_numbers(ctx, &painter, world, &drawn, now);
+        self.draw_numbers(ctx, &painter, (world, open), &drawn, now);
     }
 
     /// The plates in view, each where it would be without the others. There
@@ -168,7 +184,7 @@ impl Nameplates {
         ctx: &Context,
         painter: &Painter,
         (models, actors): (&Models, &Actors),
-        world: &'a World,
+        (world, open): (&'a World, &[Vec2]),
         (own_position, view): (Vec3, ViewDistance),
         now: f64,
     ) -> Vec<Plate<'a>> {
@@ -176,7 +192,7 @@ impl Nameplates {
         let plate = |(id, entity): (&EntityId, &'a Entity)| {
             let selected = world.target() == Some(*id);
             let villager = actors.villager(*id);
-            let feet = villager.unwrap_or_else(|| world.drawn(entity, now).0);
+            let (feet, lower) = villager.unwrap_or_else(|| (world.drawn(entity, now).0, 0.0));
             let known_from_afar = entity.is_player() || entity.is_portal() || entity.is_shop();
             let away = feet.distance(own_position);
             let role = townsfolk::role(world, entity);
@@ -193,11 +209,14 @@ impl Nameplates {
             let height = if entity.dead {
                 0.5
             } else {
-                models.height(&entity.kind)
+                models.height(&entity.kind) - lower
             };
             let at = project(ctx, feet + Vec3::Y * (height + 0.25))?;
+            let stands = Vec2::new(feet.x, feet.z);
             let hidden = is_hidden(eye, feet, height, |ray, reach| {
-                raycast::first_opaque(ray, world, reach)
+                raycast::first_opaque(ray, world, reach, |obstacle| {
+                    is_open(obstacle, open) || distance_to(obstacle, stands) < -WITHIN
+                })
             });
             let at_its_place = self.plates.get(id).is_some_and(|s| s.lift < 1.0);
             Some(Plate {
@@ -226,7 +245,7 @@ impl Nameplates {
         &mut self,
         ctx: &Context,
         painter: &Painter,
-        world: &World,
+        (world, open): (&World, &[Vec2]),
         plates: &[Rect],
         now: f64,
     ) {
@@ -241,7 +260,7 @@ impl Nameplates {
         let mut offsets = HashMap::new();
         for number in &world.effects.numbers {
             if is_hidden(eye, number.at, 1.0, |ray, reach| {
-                raycast::first_opaque(ray, world, reach)
+                raycast::first_opaque(ray, world, reach, |o| is_open(o, open))
             }) {
                 continue;
             }
@@ -273,6 +292,18 @@ impl Nameplates {
     }
 }
 
+fn is_folk(entity: &Entity) -> bool {
+    matches!(entity.kind, Kind::Townsperson { .. })
+}
+
+/// Whether one sees through what the obstacle is there for. `open`: where such things
+/// stand.
+fn is_open(obstacle: &Obstacle, open: &[Vec2]) -> bool {
+    let (Obstacle::Box { center, .. } | Obstacle::Cylinder { center, .. }) = obstacle;
+    let middle = Vec2::from(*center);
+    open.iter().any(|at| at.distance(middle) < SAME)
+}
+
 fn number_style(number: &FloatingText) -> (Color32, f32) {
     match number.kind {
         HitKind::Dealt => (Color32::from_rgb(255, 240, 130), 34.0),
@@ -285,13 +316,13 @@ fn number_style(number: &FloatingText) -> (Color32, f32) {
 }
 
 /// How far each plate must move up to be clear of those before it in the
-/// list, or `None` if that is too far.
-fn lifts(wanted: &[Rect]) -> Vec<Option<f32>> {
+/// list, or `None` if that is farther than it may.
+fn lifts(wanted: &[(Rect, f32)]) -> Vec<Option<f32>> {
     let mut placed: Vec<Rect> = Vec::new();
-    let mut place = |rect: &Rect| {
+    let mut place = |(rect, most): &(Rect, f32)| {
         let mut lift = 0.0;
         // Each round moves it above one more plate.
-        while lift <= MAX_LIFT {
+        while lift <= *most {
             let here = rect.translate(egui::vec2(0.0, -lift));
             let Some(other) = placed.iter().find(|p| overlap(p, &here)) else {
                 placed.push(here);
@@ -496,7 +527,7 @@ mod tests {
             rect(-20.0, -4.0),
             rect(300.0, 0.0),
         ];
-        let lifts = lifts(&wanted);
+        let lifts = lifts(&wanted.map(|r| (r, MAX_LIFT)));
         assert_eq!((lifts[0], lifts[3]), (Some(0.0), Some(0.0)));
         let placed: Vec<Rect> = wanted
             .iter()
@@ -510,9 +541,29 @@ mod tests {
 
     #[test]
     fn a_crowd_does_not_become_a_tower() {
-        let lifts = lifts(&[rect(0.0, 0.0); 30]);
-        let shown = lifts.iter().flatten().count();
-        assert!((3..=5).contains(&shown), "{shown}");
+        let shown = |most| {
+            let lifts = lifts(&[(rect(0.0, 0.0), most); 30]);
+            lifts.iter().flatten().count()
+        };
+        assert!((3..=5).contains(&shown(MAX_LIFT)), "{}", shown(MAX_LIFT));
+        assert_eq!(
+            shown(TOWNSFOLK_LIFT),
+            1,
+            "only the nearest of the townsfolk"
+        );
+    }
+
+    #[test]
+    fn one_sees_through_a_stall_but_not_through_a_house() {
+        let boxed = |x: f32| Obstacle::Box {
+            center: [x, 5.0],
+            half_extents: [1.5, 0.8],
+            height: 2.55,
+            rotation: 0.0,
+        };
+        let stalls = [Vec2::new(4.02, 5.02)];
+        assert!(is_open(&boxed(4.0), &stalls));
+        assert!(!is_open(&boxed(7.0), &stalls));
     }
 
     #[test]

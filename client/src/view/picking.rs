@@ -38,7 +38,7 @@ pub fn entity_at(
         Some((*id, feet, radius, height))
     });
     let shapes = shapes.flatten();
-    let blocked = raycast::first_opaque(&ray, world, PICKED);
+    let blocked = raycast::first_opaque(&ray, world, PICKED, |_| false);
     nearest_hit(&ray, shapes, blocked)
 }
 

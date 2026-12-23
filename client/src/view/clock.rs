@@ -53,6 +53,8 @@ const LUNATION: f64 = 8.0;
 
 /// Heights of the sun in degrees between which lanterns are lit.
 const LAMPS: (f32, f32) = (6.0, 1.0);
+/// The same between which the day grows as bright as it gets.
+const DAYLIGHT: (f32, f32) = (1.0, 35.0);
 
 /// Light of the darkest night on offer, compared with the brightest.
 const DARKEST: f32 = 0.22;
@@ -135,8 +137,17 @@ impl Moment {
 
     /// 0 by day, 1 at night: how far lanterns are turned up.
     pub fn lamps(&self) -> f32 {
-        let (off, on) = LAMPS;
-        let part = ((self.sun - off) / (on - off)).clamp(0.0, 1.0);
+        self.between(LAMPS)
+    }
+
+    /// 0 at night, 1 while the sun is high.
+    pub fn daylight(&self) -> f32 {
+        self.between(DAYLIGHT)
+    }
+
+    /// From 0 to 1 while the sun goes from one height to the other.
+    fn between(&self, (from, to): (f32, f32)) -> f32 {
+        let part = ((self.sun - from) / (to - from)).clamp(0.0, 1.0);
         part * part * (3.0 - 2.0 * part)
     }
 }

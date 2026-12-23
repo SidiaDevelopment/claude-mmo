@@ -120,7 +120,7 @@ impl Client {
         sounds.music = chosen.music;
         sounds.effects = chosen.effects;
         let props = Props::load(ctx, assets).context("loading the world")?;
-        let mut sceneries = Sceneries::new(props);
+        let mut sceneries = Sceneries::new(props, &data);
         let backdrop = Backdrop::new(ctx, &mut sceneries, &data)?;
         // Now rather than when somebody walks through a portal.
         for map in data.maps.values() {
@@ -796,7 +796,7 @@ impl InGame {
         self.nameplates.draw(
             ctx,
             (models, &self.actors),
-            &self.world,
+            (&self.world, self.scenery.open()),
             position,
             grass.scene.view,
         );

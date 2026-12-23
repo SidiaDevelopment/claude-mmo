@@ -30,6 +30,7 @@ struct Stage {
     models: Townsfolk,
     world: World,
     villagers: Villagers,
+    seats: Vec<Seat>,
     now: f64,
     tick: u32,
 }
@@ -40,6 +41,7 @@ impl Stage {
             models: models(),
             world: testing::world_on("town"),
             villagers: Villagers::default(),
+            seats: Vec::new(),
             now: 10.0,
             tick: 100,
         };
@@ -51,7 +53,7 @@ impl Stage {
         for _ in 0..count {
             self.now += f64::from(FRAME);
             self.villagers
-                .advance(&self.models, &self.world, self.now, FRAME);
+                .advance(&self.models, &self.world, &self.seats, self.now, FRAME);
         }
     }
 
@@ -240,4 +242,82 @@ fn they_turn_smoothly_and_walk_on_bridges() {
     let villager = stage.villagers.here.get_mut(&SMITH).unwrap();
     villager.follow(villager.at, 3.0, FRAME);
     assert!((0.1..1.0).contains(&villager.yaw), "{}", villager.yaw);
+}
+
+/// Somebody at the speed that the server has for them: the foot on the ground stays
+/// where it is.
+#[test]
+fn feet_do_not_slide() {
+    let assets = testing::assets();
+    let looks = Looks::load(&assets).unwrap();
+    let data = testing::data();
+    let speeds = &data.game.townsfolk;
+    for (person, speed, foot) in [
+        ("smith", speeds.walk_speed, "toe_l"),
+        ("weaver", speeds.walk_speed, "toe_l"),
+        ("captain", speeds.walk_speed, "toe_l"),
+        ("nils", speeds.child_speed, "toe_l"),
+        ("pia", speeds.child_speed, "toe_l"),
+        ("mouser", speeds.cat_speed, "front_paw_l"),
+    ] {
+        let chosen = looks.model(person, |path| assets.join(path).is_file());
+        let model = load_animated_gltf(assets.join(&chosen.model)).unwrap();
+        let mut animator = Animator::new(&model.rig);
+        animator.play("walk", PlayMode::Loop, 0.0);
+        // As `Villager::animate` does it.
+        let rate = (speed / chosen.pace).min(2.5);
+        assert!(rate < 2.5, "{person} walks faster than the clip can");
+        animator.set_speed(rate);
+        const STEP: f32 = 0.005;
+        let places: Vec<Vec3> = (0..400)
+            .map(|_| {
+                animator.update(STEP);
+                animator.joint(foot).unwrap().w_axis.truncate() * chosen.scale
+            })
+            .collect();
+        let low = places.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
+        let high = places.iter().map(|p| p.y).fold(f32::NEG_INFINITY, f32::max);
+        let on_ground = |p: &Vec3| p.y < low + 0.12 * (high - low);
+        let mut slides: Vec<f32> = places
+            .iter()
+            .zip(places.iter().skip(1))
+            .filter(|(a, b)| on_ground(a) && on_ground(b))
+            .map(|(a, b)| (b.z - a.z) / STEP + speed)
+            .collect();
+        slides.sort_by(f32::total_cmp);
+        let slide = slides[slides.len() / 2];
+        println!("{person}: {speed} m/s, clip at {rate:.2}, foot slides {slide:.2} m/s");
+        assert!(slide.abs() < 0.12 * speed, "{person}: {slide}");
+    }
+}
+
+#[test]
+fn they_sit_as_high_as_their_seat() {
+    let mut stage = Stage::new();
+    let place = stage.world.data.people["town"].spots["seat_1"].places[0];
+    let ground = stage.world.collision.height_at(place[0], place[1]);
+    stage.seats = vec![Seat {
+        at: place.into(),
+        height: ground + 0.58,
+    }];
+    stage.spawn(place, "sit");
+    stage.frames(1);
+    // The player's model has no clip for it, and so stands.
+    assert_eq!(stage.smith().raised, 0.0);
+    let Stage {
+        villagers,
+        models,
+        seats,
+        ..
+    } = &mut stage;
+    let smith = villagers.here.get_mut(&SMITH).unwrap();
+    smith.clip = "sit_drink".to_owned();
+    smith.settle(models, seats, 1.0);
+    assert!((smith.raised - 0.13).abs() < 1e-3, "{}", smith.raised);
+    // And lower where there is a log; at a place without a seat as the clip has it.
+    seats[0].height = ground + 0.34;
+    smith.settle(models, seats, 1.0);
+    assert!((smith.raised + 0.11).abs() < 1e-3, "{}", smith.raised);
+    smith.settle(models, &[], 1.0);
+    assert_eq!((smith.raised, smith.seated), (0.0, 1.0));
 }
