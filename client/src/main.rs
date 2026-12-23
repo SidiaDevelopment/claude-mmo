@@ -35,6 +35,7 @@ use client::Client;
 use net::{Network, Servers};
 use preferences::PreferencesFile;
 use script::{Runner, Script};
+use view::clock::TimeOfDay;
 use weather::{Choice, State};
 
 #[derive(Parser)]
@@ -256,7 +257,11 @@ fn run(options: Options) -> anyhow::Result<()> {
         // Any time will do, if it is always the same.
         client.wind_time = script.is_some().then_some(10.0);
         if script.is_some() {
-            // And the weather the maps were made in, until the script says more.
+            // And the hour and weather the maps were made in, until the script says more.
+            let time = &mut client.graphics.scene.time;
+            if *time == TimeOfDay::World {
+                *time = TimeOfDay::Noon;
+            }
             client.graphics.scene.weather = Choice::Always(State::Fair);
             client.weather.frozen.time = Some(10.0);
             client.weather.instant = true;

@@ -1,0 +1,73 @@
+# The people of the town at work, walking and at their doors, by day and at night,
+# with a pretend server:
+#   mmo-client --showcase --size 2560x1440 --script client/scripts/townsfolk.mmo
+set out screenshots/gfx/townsfolk
+overall_timeout 400
+
+login showcase showcase1
+character Mira
+enter
+expect map town
+panel none
+
+# --- By day
+time hour 10
+cue townsfolk 10
+wait 1.5
+eye -10.5 8.10 -8.5 -10.5 6.70 -15.5 55
+wait 0.5
+screenshot ${out}/01-market-day.png
+eye 4.6 12.35 -89.5 -2.2 11.36 -91.8 50
+wait 0.5
+screenshot ${out}/02-forge-day.png
+eye 3 9.50 -7 -6 6.50 -17 60
+wait 0.5
+screenshot ${out}/03-square-day.png
+
+eye -6.3 6.40 -19.6 -7.2 5.80 -17.6 45
+wait 0.5
+screenshot ${out}/03-cat.png
+
+# --- On the way: the porter over the quay, side view
+cue townsfolk_walk porter crane_quay warehouse_door
+wait 2.5
+eye 21 2.38 38.6 20.5 1.70 33.5 45
+screenshot ${out}/04-walking.png
+wait 0.25
+screenshot ${out}/05-walking.png
+wait 0.25
+screenshot ${out}/06-walking.png
+
+# --- The smith goes home and comes out again
+cue townsfolk_gone
+eye 6.5 12.49 -81.5 0.8 11.31 -86.3 45
+cue townsfolk_walk smith home anvil
+wait 0.2
+screenshot ${out}/07-door.png
+wait 1.2
+screenshot ${out}/08-door.png
+
+# --- Everybody
+walk_to 2 -7.5
+cue townsfolk_crowd stand
+wait 1
+eye 2 8.70 -3.5 2 6.50 -13 60
+wait 0.5
+screenshot ${out}/09-everybody.png
+
+# --- In the evening and at night
+time hour 20
+cue townsfolk 20
+wait 1.5
+eye 16 7.90 -28.2 18.6 6.43 -34 60
+wait 0.5
+screenshot ${out}/10-tavern-evening.png
+time hour 22
+cue townsfolk 10
+wait 1.5
+eye -10.5 8.10 -8.5 -10.5 6.70 -15.5 55
+wait 0.5
+screenshot ${out}/11-market-night.png
+eye 4.6 12.35 -89.5 -2.2 11.36 -91.8 50
+wait 0.5
+screenshot ${out}/12-forge-night.png

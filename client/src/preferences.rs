@@ -209,7 +209,8 @@ fn shadows_key(level: ShadowLevel) -> &'static str {
 }
 
 /// In the file and in scripts.
-const TIMES: [(&str, TimeOfDay); 5] = [
+const TIMES: [(&str, TimeOfDay); 6] = [
+    ("world", TimeOfDay::World),
     ("noon", TimeOfDay::Noon),
     ("dusk", TimeOfDay::Dusk),
     ("night", TimeOfDay::Night),
@@ -222,10 +223,14 @@ pub fn time_named(name: &str) -> Option<TimeOfDay> {
     found.map(|(_, time)| *time)
 }
 
-/// The hours of scripts are not options and become noon.
+/// In the file: what wrote it knows the time of the world. In a file without it "noon"
+/// only is what the default used to be.
+const KNOWS_WORLD_TIME: &str = "knows_world_time";
+
+/// The hours of scripts are not options and become the default.
 fn time_key(time: TimeOfDay) -> &'static str {
     let found = TIMES.iter().find(|(_, t)| *t == time);
-    found.map_or("noon", |(key, _)| key)
+    found.map_or("world", |(key, _)| key)
 }
 
 /// In the file and in scripts.
@@ -435,6 +440,7 @@ impl Preferences {
             ("graphics", "glow", scene.glow.into()),
             ("graphics", "particles", scene.particles.into()),
             ("graphics", "time_of_day", time_key(scene.time).into()),
+            ("graphics", KNOWS_WORLD_TIME, true.into()),
             ("graphics", "day_minutes", scene.day_minutes.into()),
             (
                 "graphics",
@@ -632,10 +638,16 @@ impl Reader<'_> {
             return default;
         };
         if let Some(time) = value.as_str().and_then(time_named) {
-            return time;
+            let old = !self.flag(section, KNOWS_WORLD_TIME, false);
+            return if old && time == TimeOfDay::Noon {
+                default
+            } else {
+                time
+            };
         }
-        self.problems
-            .push(format!("{section}.{key} is not noon, dusk, night or cycle"));
+        self.problems.push(format!(
+            "{section}.{key} is not world, noon, dusk, night, midnight or cycle"
+        ));
         default
     }
 
@@ -1073,6 +1085,29 @@ mod tests {
         for interface in GraphicsInterface::OFFERED {
             assert_eq!(interface_named(interface_key(*interface)), Some(*interface));
         }
+    }
+
+    #[test]
+    fn the_old_default_time_becomes_that_of_the_world() {
+        let folder = Folder::new("time");
+        let time = |file: &PreferencesFile| file.preferences().graphics.scene.time;
+        for (stored, expected) in [
+            ("noon", TimeOfDay::World),
+            ("night", TimeOfDay::Night),
+            ("cycle", TimeOfDay::Cycle),
+        ] {
+            folder.write(&format!(r#"{{"graphics": {{"time_of_day": "{stored}"}}}}"#));
+            assert_eq!(time(&folder.open()), expected, "{stored}");
+        }
+        assert_eq!(Preferences::default().graphics.scene.time, TimeOfDay::World);
+        // Whoever wants noon from now on keeps it.
+        folder.write(r#"{"graphics": {"time_of_day": "noon"}}"#);
+        let mut file = folder.open();
+        let mut chosen = file.preferences();
+        chosen.graphics.scene.time = TimeOfDay::Noon;
+        file.update(chosen, 0.0);
+        file.save();
+        assert_eq!(time(&folder.open()), TimeOfDay::Noon);
     }
 
     #[test]

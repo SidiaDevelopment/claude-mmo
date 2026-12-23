@@ -100,6 +100,8 @@ pub struct World {
     clock: ServerClock,
     /// See `EnteredWorld::world_time_at_tick_zero`.
     world_time_at_tick_zero: f64,
+    /// World time at local time 0 as far as it can be told before the first update.
+    estimated: Option<f64>,
     tab: TabCycle,
     /// Open shop window; closed when the merchant is out of reach.
     pub shop: Option<OpenShop>,
@@ -202,6 +204,7 @@ impl World {
             attacking: false,
             clock: ServerClock::default(),
             world_time_at_tick_zero: entered.world_time_at_tick_zero,
+            estimated: None,
             tab: TabCycle::default(),
             shop: None,
             trade: Trade::default(),
@@ -224,6 +227,10 @@ impl World {
     /// the next core does. If one core hosts both maps they may be ready
     /// earlier, which the client cannot know.
     pub fn follow(&mut self, before: World, now: f64) {
+        if before.clock.is_known() {
+            // All servers have the same time.
+            self.estimate_time(before.server_time(now), now);
+        }
         self.log = before.log;
         self.destination = before.destination;
         if self.map.key == before.map.key {
@@ -272,10 +279,28 @@ impl World {
     }
 
     /// World time, a little in the past: seconds since 1970 on the clock of the
-    /// server. That of tick 0 until its tick is known. Far too big for an `f32`: what
+    /// server. Until its tick is known an estimate, without which it is that of tick 0,
+    /// perhaps hours ago. Far too big for an `f32`: what
     /// is calculated in one takes only differences or remainders of it.
     pub fn server_time(&self, now: f64) -> f64 {
-        self.world_time_at_tick_zero + self.clock.draw_time(now)
+        match self.estimated {
+            Some(start) if !self.clock.is_known() => start + now,
+            _ => self.world_time_at_tick_zero + self.clock.draw_time(now),
+        }
+    }
+
+    /// What world time probably is, for the moments before the server says it: else
+    /// the sky and the weather would be those of tick 0, and then jump.
+    pub fn estimate_time(&mut self, world_time: f64, now: f64) {
+        // Not for the pretend server, which has no real time, nor if it cannot be.
+        if self.has_world_time() && world_time >= self.world_time_at_tick_zero {
+            self.estimated = Some(world_time - now);
+        }
+    }
+
+    /// Whether the server has a time of its own. The pretend one begins at 0.
+    pub fn has_world_time(&self) -> bool {
+        self.world_time_at_tick_zero > 0.0
     }
 
     /// The same place, on the ground that is drawn there. Between two steps of

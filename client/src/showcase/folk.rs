@@ -1,0 +1,230 @@
+//! Townsfolk of the pretend server. They come only when a script asks for them:
+//!
+//! - `townsfolk HOUR`: everybody is where their day has them at that hour;
+//! - `townsfolk_walk PERSON FROM TO`: goes from one spot (or `home`) to another, and
+//!   does there what is done there; at `home` they are gone;
+//! - `townsfolk_crowd DOING`: all of them in rows before the player, doing that;
+//! - `townsfolk_gone`.
+
+use std::collections::{HashMap, VecDeque};
+
+use gamedata::HOME;
+use protocol::{EntityId, EntityKind, EntityMove, GameEvent, TICK_DT};
+
+use super::FakeServer;
+
+/// Metres per second.
+const PACE: f32 = 1.3;
+
+#[derive(Default)]
+pub struct Folk {
+    ids: HashMap<String, EntityId>,
+    /// On their way.
+    walks: Vec<Walk>,
+}
+
+struct Walk {
+    person: String,
+    line: VecDeque<[f32; 2]>,
+    to: String,
+}
+
+impl FakeServer {
+    pub(super) fn folk_cue(&mut self, cue: &str) -> bool {
+        let words: Vec<&str> = cue.split_whitespace().collect();
+        match words[..] {
+            ["townsfolk", hour] => {
+                let hour = hour.parse().ok();
+                hour.is_some_and(|hour: f64| self.folk_at(hour))
+            }
+            ["townsfolk_walk", person, from, to] => self.folk_walk(person, from, to),
+            ["townsfolk_crowd", doing] => self.folk_crowd(doing),
+            ["townsfolk_gone"] => {
+                self.folk_gone();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn folk_gone(&mut self) {
+        let folk = std::mem::take(&mut self.folk);
+        for id in folk.ids.into_values() {
+            self.remove(id);
+        }
+    }
+
+    fn folk_at(&mut self, hour: f64) -> bool {
+        self.folk_gone();
+        let data = self.data.clone();
+        let Some(people) = data.people.get(&self.map.key) else {
+            return false;
+        };
+        let mut taken: HashMap<&str, usize> = HashMap::new();
+        for person in &people.persons {
+            let Some(entry) = person.at(hour) else {
+                continue;
+            };
+            let Some(spot) = people.spots.get(&entry.spot) else {
+                continue;
+            };
+            let place = taken.entry(&spot.key).or_default();
+            let at = spot.places[*place % spot.places.len()];
+            *place += 1;
+            let yaw = spot.yaw_degrees.to_radians();
+            self.folk_spawn(&person.key, &entry.doing, at, yaw);
+        }
+        true
+    }
+
+    fn folk_spawn(&mut self, person: &str, doing: &str, at: [f32; 2], yaw: f32) -> EntityId {
+        let kind = EntityKind::Townsperson {
+            person: person.into(),
+            doing: doing.into(),
+        };
+        let id = self.spawn(kind, at, yaw);
+        self.folk.ids.insert(person.into(), id);
+        id
+    }
+
+    fn folk_walk(&mut self, person: &str, from: &str, to: &str) -> bool {
+        let data = self.data.clone();
+        let people = data.people.get(&self.map.key);
+        let found = people.and_then(|p| p.person(person));
+        let Some(line) = found.and_then(|p| p.way(from, to)) else {
+            return false;
+        };
+        let Some(start) = line.first() else {
+            return false;
+        };
+        self.folk.walks.retain(|walk| walk.person != person);
+        let doing = "walk".to_owned();
+        match self.folk.ids.get(person).copied() {
+            Some(id) => self.event(GameEvent::Doing { id, doing }),
+            None => {
+                self.folk_spawn(person, &doing, *start, 0.0);
+            }
+        }
+        self.folk.walks.push(Walk {
+            person: person.into(),
+            line: line.into(),
+            to: to.into(),
+        });
+        true
+    }
+
+    fn folk_crowd(&mut self, doing: &str) -> bool {
+        self.folk_gone();
+        let data = self.data.clone();
+        let Some(people) = data.people.get(&self.map.key) else {
+            return false;
+        };
+        for (i, person) in people.persons.iter().enumerate() {
+            let (column, row) = ((i % 7) as f32, (i / 7) as f32);
+            let at = [
+                self.position.x + (column - 3.0) * 1.3,
+                self.position.z - 3.0 - row * 1.5,
+            ];
+            self.folk_spawn(&person.key, doing, at, 0.0);
+        }
+        true
+    }
+
+    /// One tick of those who are on their way.
+    pub(super) fn move_folk(&mut self) -> Vec<EntityMove> {
+        let mut moved = Vec::new();
+        let mut arrived = Vec::new();
+        let mut walks = std::mem::take(&mut self.folk.walks);
+        walks.retain_mut(|walk| {
+            let Some(id) = self.folk.ids.get(&walk.person).copied() else {
+                return false;
+            };
+            let Some(mob) = self.mobs.get_mut(&id) else {
+                return false;
+            };
+            let mut left = PACE * TICK_DT;
+            while let Some(next) = walk.line.front().copied() {
+                let (x, z) = (next[0] - mob.position.x, next[1] - mob.position.z);
+                let far = x.hypot(z);
+                if far > 1e-3 {
+                    mob.yaw = x.atan2(z);
+                }
+                if far > left {
+                    let part = left / far;
+                    let at = [mob.position.x + x * part, mob.position.z + z * part];
+                    mob.position = self.collision.ground_at(at);
+                    break;
+                }
+                mob.position = self.collision.ground_at(next);
+                left -= far;
+                walk.line.pop_front();
+            }
+            moved.push(id);
+            if walk.line.is_empty() {
+                arrived.push((id, walk.person.clone(), walk.to.clone()));
+                return false;
+            }
+            true
+        });
+        self.folk.walks = walks;
+        for (id, person, to) in arrived {
+            if to == HOME {
+                self.folk.ids.remove(&person);
+                self.remove(id);
+                continue;
+            }
+            let data = self.data.clone();
+            let people = data.people.get(&self.map.key);
+            let spot = people.and_then(|p| p.spots.get(&to));
+            if let (Some(spot), Some(mob)) = (spot, self.mobs.get_mut(&id)) {
+                mob.position = self.collision.ground_at(spot.places[0]);
+                mob.yaw = spot.yaw_degrees.to_radians();
+                let doing = spot.doing.clone();
+                self.event(GameEvent::Doing { id, doing });
+            }
+        }
+        moved
+            .into_iter()
+            .filter_map(|id| self.move_of(id))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use netclient::Event;
+    use protocol::{ClientMsg, ServerMsg};
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::game::testing::data;
+
+    #[test]
+    fn they_stand_where_their_day_has_them_and_walk_when_told() {
+        let mut server = FakeServer::new(Arc::new(data())).unwrap();
+        server.send(&ClientMsg::EnterWorld {
+            character_id: Uuid::from_u128(1),
+        });
+        assert!(server.folk.ids.is_empty(), "only when asked for");
+        assert!(server.cue("townsfolk 10"));
+        assert!(server.folk.ids.contains_key("smith"));
+        assert!(!server.folk.ids.contains_key("watchman"), "asleep");
+        assert!(!server.cue("townsfolk noon"));
+        assert!(!server.cue("townsfolk_walk smith anvil nowhere"));
+
+        assert!(server.cue("townsfolk_walk smith anvil home"));
+        while server.poll().is_some() {}
+        let id = server.folk.ids["smith"];
+        let mut gone = false;
+        for _ in 0..600 {
+            server.step();
+            gone |= std::iter::from_fn(|| server.poll()).any(|event| {
+                let despawn = GameEvent::Despawn { id };
+                matches!(event, Event::Msg(ServerMsg::Game(e)) if e == despawn)
+            });
+        }
+        assert!(gone && server.folk.walks.is_empty());
+    }
+}
