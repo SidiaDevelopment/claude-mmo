@@ -15,6 +15,8 @@ struct WaterModel {
     waves: array<vec4<f32>, 8>,
     // Of high and low waves: direction times 2 pi / length, angle at this moment.
     groups: array<vec4<f32>, 4>,
+    // Of boats: middle and half of the line through it; then how wide it is beside that.
+    hulls: array<vec4<f32>, 8>,
 }
 
 @group(3) @binding(7) var<uniform> water: WaterModel;
@@ -260,6 +262,33 @@ fn wetness_at(world: vec3<f32>) -> vec2<f32> {
     return vec2<f32>(wet * (2.0 - wet), fresh) * beach;
 }
 
+// Posts, rocks and hulls in deeper water: a dark band as high as the waves get. 0 to 1.
+fn tide_line_at(world: vec3<f32>) -> f32 {
+    let above = world.y - water.place.x;
+    // Always a little, and more in a rough sea.
+    let high = 0.10 + 0.30 * water.place.w;
+    if above > high * 1.25 || above < -1.0 {
+        return 0.0;
+    }
+    let depth = coast_at(world.xz).depth;
+    if depth < 0.3 {
+        return 0.0;
+    }
+    // The inside of a boat stays dry.
+    for (var i = 0; i < 8; i += 2) {
+        let hull = water.hulls[i];
+        let away = world.xz - hull.xy;
+        let along = clamp(dot(away, hull.zw) / max(dot(hull.zw, hull.zw), 1e-4), -1.0, 1.0);
+        if length(away - hull.zw * along) < water.hulls[i + 1].x - 0.09 {
+            return 0.0;
+        }
+    }
+    let ragged = water_noise(vec2<f32>(world.x + world.z, world.y * 0.4) * 9.0, 23u);
+    // The ground of the sea is seen through water, and has no such line.
+    return (1.0 - smoothstep(high * 0.75, high, above + (ragged - 0.5) * high * 0.4))
+        * smoothstep(0.3, 0.8, depth) * smoothstep(-1.0, -0.5, above);
+}
+
 // Sand that a wave has left is darker, and shines as long as there is water on it.
 // `color`: the light that comes from the dry surface.
 fn with_wetness(color: vec3<f32>, world: vec3<f32>, smooth_normal: vec3<f32>) -> vec3<f32> {
@@ -267,10 +296,14 @@ fn with_wetness(color: vec3<f32>, world: vec3<f32>, smooth_normal: vec3<f32>) ->
         return color;
     }
     let above = world.y - water.place.x;
-    if above > water.place.z + 0.05 {
+    if above > max(water.place.z + 0.05, 0.13 + 0.38 * water.place.w) {
         return color;
     }
-    let wet = wetness_at(world);
+    var wet = vec2<f32>(0.0);
+    if above <= water.place.z + 0.05 {
+        wet = wetness_at(world);
+    }
+    wet.x = max(wet.x, tide_line_at(world));
     if wet.x <= 0.0 {
         return color;
     }

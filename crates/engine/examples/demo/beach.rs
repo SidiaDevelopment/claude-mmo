@@ -4,7 +4,7 @@
 use engine::{
     boat_rim, load_gltf, load_gltf_marks, Animator, Camera, Color, Context, Floating, Hull, Light,
     LocalLight, Mark, Mat4, Mesh, MeshData, Mooring, PlayMode, PointLight, Shore, Vec2, Vec3,
-    Water, WaterQuality, Wind,
+    Water, WaterObstacle, WaterQuality, Wind,
 };
 
 use crate::options::Options;
@@ -24,7 +24,20 @@ type Failure = Box<dyn std::error::Error + Send + Sync>;
 struct Boat {
     mesh: Mesh,
     rim: Vec<Vec3>,
+    outline: Option<WaterObstacle>,
     floating: Floating,
+}
+
+/// How much foam and spray there is at a model, if it stands in the water.
+fn hit_by_waves(name: &str) -> Option<(f32, f32)> {
+    match name {
+        "breakwater" | "rock" | "rock_flat" | "rock_ledge" | "sea_rock" | "sea_rock_flat" => {
+            Some((1.0, 1.0))
+        }
+        "beach_stones" => Some((0.6, 0.15)),
+        "pier" | "shore_posts" => Some((0.9, 0.0)),
+        _ => None,
+    }
 }
 
 pub struct Beach {
@@ -67,6 +80,16 @@ impl Beach {
             match things.iter_mut().find(|t| t.0 == name) {
                 Some((.., places)) => places.push(at),
                 None => things.push((name.into(), ctx.load_model(path(name))?, vec![at])),
+            }
+        }
+        let mut obstacles = Vec::new();
+        for (name, _, places) in &things {
+            let Some((foam, spray)) = hit_by_waves(name) else {
+                continue;
+            };
+            let model = load_gltf(path(name))?;
+            for at in places {
+                obstacles.extend(WaterObstacle::from_mesh(&model, *at, LEVEL, foam, spray));
             }
         }
         let mut things: Vec<_> = things.into_iter().map(|(_, m, p)| (m, p)).collect();
@@ -114,6 +137,7 @@ impl Beach {
                 });
             }
             Ok::<_, Failure>(Boat {
+                outline: WaterObstacle::from_rim(&boat_rim(&data), 0.6),
                 rim: boat_rim(&data),
                 mesh: ctx.create_mesh(&data)?,
                 floating,
@@ -131,6 +155,7 @@ impl Beach {
             direction: Some(Vec2::new(0.35, -1.0)),
             time: options.time.map(f64::from),
             shore: Some(shore.into()),
+            obstacles: obstacles.into(),
             ..Water::default()
         };
         let model = ctx.load_animated_model(path("player"))?;
@@ -190,6 +215,9 @@ impl Scene for Beach {
             };
             ctx.draw(&boat.mesh, at, Color::WHITE);
             ctx.keep_dry(&boat.rim, at);
+            if let Some(outline) = &boat.outline {
+                ctx.water_obstacle(outline, at);
+            }
         }
         let (model, animator) = &mut self.figure;
         match options.time {

@@ -229,6 +229,7 @@ pub use sky::{Clouds, Sky, SkyFog};
 pub use sway::{Sway, SwayParts};
 pub use time::FixedTimestep;
 pub use water::{
-    boat_rim, Floating, Hull, Mooring, Sea, Shore, Surf, Water, WaterLook, WaterQuality, Waves,
+    boat_rim, Floating, Hull, Mooring, Sea, Shore, Surf, Water, WaterLook, WaterObstacle,
+    WaterQuality, Waves,
 };
 pub use weather::{Lightning, RainCover, RainQuality, Weather};
