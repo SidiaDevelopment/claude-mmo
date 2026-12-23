@@ -2,11 +2,13 @@
 //! 22; what happens to those who are late or interrupted is in docs/core-behaviour.md).
 //!
 //! ```text
-//!  Home ─▶ Walking ─▶ Settling ─▶ Standing ─▶ Rising ─▶ Walking ─▶ Home
-//!           the ways   step to     does what   back to
-//!           of the     a place     the day     the step
-//!           file       of the spot says
+//!  Indoors ─▶ Walking ─▶ Settling ─▶ Standing ─▶ Rising ─▶ Walking ─▶ Indoors
+//!             the ways   step to     does what   back to
+//!             of the     a place     the day     the step
+//!             file       of the spot says
 //! ```
+//!
+//! Whoever does "inside" at a spot (school, tavern) is gone there like at home: Indoors.
 //!
 //! Nothing about them is saved. They only ever walk along the ways of the people file,
 //! which were checked when it was written, so there is no collision and no path search.
@@ -22,6 +24,8 @@ use super::view::Audience;
 
 /// The activity of everybody who is on the way.
 const WALK: &str = "walk";
+/// The activity of those who are in a building and so not in the world.
+const INSIDE: &str = "inside";
 /// Everybody looks at the clock and the sky once in this many ticks, not all in the same.
 const LOOK_INTERVAL: u32 = TICK_HZ;
 /// Nobody takes a place that is closer than this to where somebody else stands.
@@ -34,8 +38,8 @@ const BODY_RADIUS: f32 = 0.3;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum State {
-    /// Not in the world.
-    Home,
+    /// Not in the world: at home, or inside at a spot. Their position is its step.
+    Indoors,
     /// Towards point `next` of `line`, from the step of `spot` to that of `to`.
     Walking,
     /// From the step to the own place.
@@ -46,7 +50,7 @@ enum State {
 }
 
 pub(super) struct Townsperson {
-    /// None while at home.
+    /// None while indoors.
     entity: Option<EntityId>,
     /// Key in the people file.
     key: String,
@@ -178,7 +182,7 @@ impl MapState {
             let Some(one) = self.townsfolk.persons.get(index) else {
                 return;
             };
-            if !looks && matches!(one.state, State::Home | State::Standing) {
+            if !looks && matches!(one.state, State::Indoors | State::Standing) {
                 continue;
             }
             let taken = self.townsfolk.taken(index);
@@ -198,7 +202,7 @@ impl MapState {
         }
     }
 
-    /// Lets a person appear or disappear at the own door, and tells what they do now.
+    /// Lets a person appear or disappear at a door, and tells what they do now.
     /// `from` is where they were shown last. Whether they were in the world and still are.
     fn show_or_hide(&mut self, index: usize, from: [f32; 2]) -> bool {
         let Some(one) = self.townsfolk.persons.get_mut(index) else {
@@ -206,7 +210,7 @@ impl MapState {
         };
         let changed = std::mem::take(&mut one.doing_changed);
         let (at, yaw) = (one.position, one.yaw);
-        match (one.entity, one.state == State::Home) {
+        match (one.entity, one.state == State::Indoors) {
             (None, true) => false,
             (Some(id), true) => {
                 one.entity = None;
@@ -258,7 +262,7 @@ impl Townsperson {
             yaw: 0.0,
             doing: String::new(),
             doing_changed: false,
-            state: State::Home,
+            state: State::Indoors,
             spot: HOME.into(),
             to: HOME.into(),
             line: Vec::new(),
@@ -278,7 +282,9 @@ impl Townsperson {
         (one.target, one.target_doing) = one.wanted(ways, moment);
         one.spot.clone_from(&one.target);
         one.position = ways.step(&one.spot).unwrap_or_default();
-        if one.spot != HOME {
+        if one.is_going_inside() {
+            one.go_inside(ways, moment);
+        } else {
             one.settle(ways, taken);
             one.position = one.place.unwrap_or(one.position);
             one.arrive(ways, moment);
@@ -311,8 +317,10 @@ impl Townsperson {
         let shelter = night_storm.or(rain);
         let (spot, doing) = self.planned(ways, moment, shelter.is_none());
         match shelter {
-            // Whoever is at home or under a roof anyway has no reason to go out.
-            Some(shelter) if !ways.is_dry(&spot) => (shelter.clone(), ways.usual(shelter)),
+            // Whoever is indoors or under a roof anyway has no reason to go out.
+            Some(shelter) if doing != INSIDE && !ways.is_dry(&spot) => {
+                (shelter.clone(), ways.usual(shelter))
+            }
             _ => (spot, doing),
         }
     }
@@ -324,7 +332,8 @@ impl Townsperson {
         let round = person.round_at(moment.hour);
         self.round = round.map(|_| self.round.unwrap_or(0));
         if let (Some(round), Some(at)) = (round, &mut self.round) {
-            let here = self.state == State::Standing && round.get(*at) == Some(&self.spot);
+            let arrived = matches!(self.state, State::Standing | State::Indoors);
+            let here = arrived && round.get(*at) == Some(&self.spot);
             if goes_round && here && moment.tick >= self.pause_until {
                 *at += 1;
             }
@@ -348,20 +357,21 @@ impl Townsperson {
         let changed = self.target != target;
         self.target = target;
         let there = self.spot == self.target;
+        let inside = self.is_going_inside();
         match self.state {
-            State::Standing if there => {
+            State::Standing if there && !inside => {
                 let doing = self.target_doing.clone();
                 self.set_doing(&doing);
             }
-            State::Standing | State::Settling if !there => {
+            State::Standing | State::Settling if !there || inside => {
                 self.place = None;
                 self.state = State::Rising;
                 self.set_doing(WALK);
             }
-            State::Rising if there => self.settle(ways, taken),
-            State::Home if !there => {
+            State::Rising if there && !inside => self.settle(ways, taken),
+            State::Indoors if !there || !inside => {
                 self.set_doing(WALK);
-                self.go_on(ways, taken);
+                self.go_on(ways, moment, taken);
             }
             State::Walking if changed => self.reconsider(ways),
             _ => {}
@@ -393,11 +403,10 @@ impl Townsperson {
 
     /// At the step of `spot`: to a place there if this is the target, else along the
     /// next way towards it.
-    fn go_on(&mut self, ways: &Ways, taken: &[[f32; 2]]) {
+    fn go_on(&mut self, ways: &Ways, moment: &Moment, taken: &[[f32; 2]]) {
         if self.spot == self.target {
-            if self.spot == HOME {
-                self.state = State::Home;
-                self.line.clear();
+            if self.is_going_inside() {
+                self.go_inside(ways, moment);
             } else {
                 self.settle(ways, taken);
             }
@@ -413,6 +422,26 @@ impl Townsperson {
         }
     }
 
+    /// Whether they will not be seen at the target.
+    fn is_going_inside(&self) -> bool {
+        self.target == HOME || self.target_doing == INSIDE
+    }
+
+    /// Through the door, at the step of `spot`. Takes no place from anybody.
+    fn go_inside(&mut self, ways: &Ways, moment: &Moment) {
+        self.state = State::Indoors;
+        self.line.clear();
+        self.place = None;
+        self.pause(ways, moment);
+    }
+
+    /// Those on a round stay at a spot for a while.
+    fn pause(&mut self, ways: &Ways, moment: &Moment) {
+        let [min, max] = ways.config.pause_secs(ways.person.kind);
+        let pause = fastrand::u32(min..=max.max(min)).saturating_mul(TICK_HZ);
+        self.pause_until = moment.tick.saturating_add(pause);
+    }
+
     fn settle(&mut self, ways: &Ways, taken: &[[f32; 2]]) {
         self.place = ways.free_place(&self.spot, taken);
         self.state = State::Settling;
@@ -424,9 +453,7 @@ impl Townsperson {
         if let Some(spot) = ways.people.spots.get(&self.spot) {
             self.yaw = spot.yaw_degrees.to_radians();
         }
-        let [min, max] = ways.config.pause_secs(ways.person.kind);
-        let pause = fastrand::u32(min..=max.max(min)).saturating_mul(TICK_HZ);
-        self.pause_until = moment.tick.saturating_add(pause);
+        self.pause(ways, moment);
         let doing = self.target_doing.clone();
         self.set_doing(&doing);
     }
@@ -437,7 +464,7 @@ impl Townsperson {
         // More turns than anybody can pass in one tick; the rest waits for the next.
         for _ in 0..32 {
             let goal = match self.state {
-                State::Home | State::Standing => return,
+                State::Indoors | State::Standing => return,
                 State::Walking => self.line.get(self.next).copied(),
                 State::Settling => self.place,
                 State::Rising => ways.step(&self.spot),
@@ -449,11 +476,11 @@ impl Townsperson {
                 State::Walking if self.next + 1 < self.line.len() => self.next += 1,
                 State::Walking => {
                     self.spot = std::mem::take(&mut self.to);
-                    self.go_on(ways, taken);
+                    self.go_on(ways, moment, taken);
                 }
-                State::Rising => self.go_on(ways, taken),
+                State::Rising => self.go_on(ways, moment, taken),
                 State::Settling => self.arrive(ways, moment),
-                State::Home | State::Standing => {}
+                State::Indoors | State::Standing => {}
             }
         }
     }
@@ -565,7 +592,7 @@ mod tests {
     fn arrive_at(one: &mut Townsperson, ways: &Ways, moment: &Moment, spot: &str) -> f32 {
         one.look(ways, moment, &[]);
         for tick in 0..10_000u16 {
-            if one.spot == spot && matches!(one.state, State::Standing | State::Home) {
+            if one.spot == spot && matches!(one.state, State::Standing | State::Indoors) {
                 return f32::from(tick) * TICK_DT;
             }
             one.walk(ways, moment, &[]);
@@ -697,7 +724,7 @@ mod tests {
         assert_eq!(spot("fisher", 17.0, true, false), "boathouse");
         assert_eq!(spot("fisher", 20.0, true, true), HOME);
         assert_eq!(spot("watchman", 20.0, true, true), "gate_arch");
-        assert_eq!(spot("mouser", 20.0, true, true), "mouser_1");
+        assert_eq!(spot("mouser", 20.0, true, true), "mouser_rain");
         // Asleep, or the watchman by day: at home they stay there.
         assert_eq!(spot("smith", 3.0, true, false), HOME);
         assert_eq!(spot("watchman", 10.0, true, false), HOME);
@@ -705,6 +732,46 @@ mod tests {
         assert_eq!(spot("fishwife", 15.0, true, false), "quay_fish");
         assert_eq!(spot("priest", 18.5, true, true), "altar");
         assert_eq!(spot("priest", 16.0, true, false), "altar");
+        assert_eq!(spot("farmer", 9.0, true, false), "barn_inside");
+        assert_eq!(spot("miller", 11.0, true, false), "mill_gallery");
+    }
+
+    #[test]
+    fn whoever_is_inside_is_gone_like_at_home() {
+        let town = Town::new();
+        let ways = town.ways("innkeeper");
+        let step = ways.step("tavern_inside").unwrap();
+        // At the start of the core, and in the rain as well.
+        for raining in [false, true] {
+            let one = Townsperson::settled(&ways, &at(15.0, raining), &[]);
+            assert_eq!(one.state, State::Indoors);
+            assert_eq!((one.spot.as_str(), one.position), ("tavern_inside", step));
+            assert_eq!(one.place, None);
+        }
+        // Another activity at the same spot brings them out, and "inside" in again.
+        let mut people = town.data.people["town"].clone();
+        let index = people.persons.iter().position(|p| p.key == "innkeeper");
+        let person = &mut people.persons[index.unwrap()];
+        person.day[3].spot = "tavern_inside".into();
+        let person = person.clone();
+        let ways = Ways {
+            people: &people,
+            person: &person,
+            ..ways
+        };
+        let mut one = Townsperson::settled(&ways, &at(15.0, false), &[]);
+        one.look(&ways, &at(18.0, false), &[]);
+        assert_eq!((one.state, one.doing.as_str()), (State::Settling, WALK));
+        while one.state != State::Standing {
+            one.walk(&ways, &at(18.0, false), &[]);
+        }
+        assert_eq!(one.doing, "serve");
+        one.look(&ways, &at(15.0, false), &[]);
+        assert_eq!((one.state, one.place), (State::Rising, None));
+        while one.state == State::Rising {
+            one.walk(&ways, &at(15.0, false), &[]);
+        }
+        assert_eq!((one.state, one.position), (State::Indoors, step));
     }
 
     #[test]
