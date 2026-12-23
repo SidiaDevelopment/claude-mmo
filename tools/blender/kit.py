@@ -20,6 +20,7 @@ import numpy as np
 from mathutils import Euler, Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
+import coplanar
 import surface
 from textures import METAL, NEUTRAL
 
@@ -62,6 +63,7 @@ MATERIALS = {
     "seaweed": ("prop_seaweed", 1.0, False, True),
 }
 GLOW = (1.0, 0.62, 0.22)
+APART = 0.0025  # Metres between faces that would lie in one plane; enough up to 60 m away.
 # metal and roughness of materials that are the same all over; all others have
 # the maps NAME_n.png and NAME_orm.png.
 EVEN = {"dark_iron": (1.0, 0.65), "leaves": (0.0, 1.0), "needles": (0.0, 1.0), "plants": (0.0, 1.0), "garden": (0.0, 1.0), "glow": (0.0, 1.0),
@@ -107,6 +109,7 @@ class Model:
         self.marks = {}  # name: point; become empty nodes in the file.
         self.at = Matrix.Identity(4)  # Applied to everything that is added.
         self.points = []
+        self.starts = []  # Of each piece: its first point.
         self.triangles = []  # (3 indices, material, 3 uvs, 3 colours, 3 normals, corner shade)
 
     # --- pieces ---
@@ -138,6 +141,7 @@ class Model:
         if offset is None:
             offset = (self.random.random(), self.random.random())
         start = len(self.points)
+        self.starts.append(start)
         self.points += world
         tris, tri_uvs, flat = [], [], []
         k = 0
@@ -328,6 +332,72 @@ class Model:
         points = np.array([self.points[i] for i in used])
         return points.min(0), points.max(0)
 
+    def _pieces(self):
+        """The number of the piece that each triangle belongs to, in the order in which
+        the pieces were added. Some get more points later, shared by their triangles."""
+        root = list(range(len(self.points)))
+
+        def find(i):
+            while root[i] != i:
+                root[i] = root[root[i]]
+                i = root[i]
+            return i
+
+        def join(i, j):
+            i, j = find(i), find(j)
+            root[max(i, j)] = min(i, j)
+        for start, end in zip(self.starts, self.starts[1:] + [self.starts[-1]]):
+            for i in range(start + 1, end):
+                join(start, i)
+        for t in self.triangles:
+            join(t[0][0], t[0][1])
+            join(t[0][0], t[0][2])
+        return [find(t[0][0]) for t in self.triangles]
+
+    def _keep_apart(self):
+        """Where faces of two pieces lie in one plane on each other and can be seen, the
+        piece that was added later grows by APART: else they flicker. Of the same material
+        it only has to differ from the others, or a row of boards would become a fan."""
+        pieces = np.array(self._pieces())
+        points = np.array([[self.points[i] for i in t[0]] for t in self.triangles])
+        normals, areas = coplanar.facing(points)
+        some = np.flatnonzero((areas > coplanar.SMALLEST) & ~np.isin([t[1] for t in self.triangles], coplanar.SOFT))
+        tree = BVHTree.FromPolygons(self.points, [t[0] for t in self.triangles])
+        floor = coplanar.floor(self.bounds()[0][2]) - 0.02
+        below = {}  # piece: {one that was there before: whether it has to be farther out}.
+        for i, j, _, corners in coplanar.shared(points[some], normals[some]):
+            i, j = some[i], some[j]
+            first, last = sorted((pieces[i], pieces[j]))
+            if first == last or first in below.get(last, ()):
+                continue
+            a, b = (coplanar.look(points[k], self.triangles[k][2], self.triangles[k][3], corners.mean(0)) for k in (i, j))
+            if self.triangles[i][1] == self.triangles[j][1] and coplanar.same_look(a, b):
+                continue
+            if coplanar.in_sight(corners, normals[i], 2, floor, lambda s, d: tree.ray_cast(s, d, coplanar.FREE)[0] is not None):
+                below.setdefault(last, {})[first] = self.triangles[i][1] != self.triangles[j][1]
+        out = {}
+        for piece in sorted(below):
+            others = below[piece].items()
+            lowest = max((out.get(other, 0) + 1 for other, farther in others if farther), default=0)
+            taken = {out.get(other, 0) for other, _ in others}
+            out[piece] = next(n for n in range(lowest, lowest + len(taken) + 1) if n not in taken)
+        moves = {}
+        for t, triangle in enumerate(self.triangles):
+            if pieces[t] in out and areas[t] > 1e-9:
+                for i in triangle[0]:
+                    key = (pieces[t], *(round(v, 5) for v in self.points[i]))
+                    planes, corners = moves.setdefault(key, ([], set()))
+                    corners.add(i)
+                    if all(n @ normals[t] < 0.9999 for n in planes):
+                        planes.append(normals[t])
+        for (piece, *_), (planes, corners) in moves.items():
+            # Where all planes meet after each has moved out by the same.
+            way = np.linalg.lstsq(np.array(planes), np.ones(len(planes)), rcond=0.1)[0]
+            way *= APART * out[piece] / max(1.0, np.linalg.norm(way) / 2)
+            for i in corners:
+                self.points[i] = self.points[i] + Vector(way)
+        return max(out.values(), default=0)
+
     def _drop_hidden(self):
         """Removes what lies on the ground facing down."""
         if self.sinks:
@@ -403,6 +473,10 @@ class Model:
         return thing
 
     def export(self):
+        layers = self._keep_apart()
+        for _ in range(2):  # What has grown may have met something else.
+            if layers and not self._keep_apart():
+                break
         # Nothing sticks into the ground.
         if not self.sinks:
             self.points = [Vector((p.x, p.y, max(p.z, 0.0))) for p in self.points]
@@ -424,7 +498,7 @@ class Model:
         if self.marks:
             _mark(path, self.marks)
         size = [f"{h - l:.2f}" for l, h in zip(low, high)]
-        print(f"MODEL {self.name}: {len(self.triangles)} triangles, {size[0]} x {size[1]} x {size[2]} m (x, depth, up)",
+        print(f"MODEL {self.name}: {len(self.triangles)} triangles, {size[0]} x {size[1]} x {size[2]} m (x, depth, up), {layers} layers kept apart",
               flush=True)
         bpy.data.objects.remove(thing)
 
