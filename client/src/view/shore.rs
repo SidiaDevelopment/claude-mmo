@@ -1,5 +1,5 @@
 //! The beach, the pier, the boats and the sea of a [`Coast`]. None of it is in
-//! the dump, and it has no baked light.
+//! the dump.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -8,9 +8,9 @@ use std::sync::Arc;
 use anyhow::{bail, Context as _};
 use engine::glam::Vec3Swizzles;
 use engine::{
-    boat_rim, load_gltf, load_gltf_marks, Appearance, Color, Context, Detail, Floating, Hull, Mark,
-    Mat4, Material, Mesh, MeshData, ModelError, Mooring, Quat, Shore, Sway, TextureData, Vec2,
-    Vec3, Water, WaterObstacle, WaterQuality,
+    boat_rim, load_gltf, load_gltf_marks, Color, Context, Detail, Floating, Hull, Mark, Mat4,
+    Material, Mesh, MeshData, ModelError, Mooring, Quat, Shore, Sway, TextureData, Vec2, Vec3,
+    Water, WaterObstacle, WaterQuality,
 };
 use serde::Deserialize;
 
@@ -212,6 +212,15 @@ impl ShoreScene {
         }
     }
 
+    /// What stands or lies there and does not move.
+    pub fn things(&self) -> impl Iterator<Item = (Mesh, Mat4, Color)> + '_ {
+        let things = self.things.iter();
+        things.flat_map(|(mesh, places)| {
+            let places = places.iter();
+            places.map(|at| (mesh.clone(), *at, Color::WHITE))
+        })
+    }
+
     pub fn lanterns(&self) -> &[Lantern] {
         &self.lanterns
     }
@@ -245,7 +254,7 @@ impl ShoreScene {
             ctx.draw_instanced(mesh, places.iter().map(|at| (*at, Color::WHITE)));
         }
         if let Some((glass, at)) = &self.glass {
-            let look: Appearance = lamps::glass_look(ctx, lit);
+            let look = lamps::glass_look(ctx, lit);
             ctx.draw(glass, *at, look);
         }
         let waves = ctx.water_waves();

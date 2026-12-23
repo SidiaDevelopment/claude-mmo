@@ -33,6 +33,7 @@ pub const PLANT_RADIUS: f32 = 0.05;
 /// The grass on one square, on one of the two grounds.
 pub struct Sward {
     /// Index of the ground.
+    #[cfg_attr(not(test), expect(dead_code))]
     pub floor: usize,
     pub plants: Vec<GrassPlant>,
 }

@@ -22,9 +22,6 @@ pub struct Vertex {
     pub glow: f32,
     /// Position in the texture; (0, 0) is its top left corner.
     pub uv: [f32; 2],
-    /// Position in the object's part of the light map, (0, 0) at the top left;
-    /// see [`LightmapRect`](crate::LightmapRect).
-    pub lightmap_uv: [f32; 2],
     /// For normal maps: direction in which `uv[0]` grows along the surface, and
     /// 1 or -1 so that `cross(normal, tangent) * tangent[3]` points up in the
     /// texture, as in glTF. All zero: calculated when the mesh is uploaded, if a
@@ -34,6 +31,10 @@ pub struct Vertex {
     /// second one on top of it: 0 not at all, 1 completely. May go beyond both,
     /// for a border that is narrower than a triangle.
     pub layers: [f32; 2],
+    /// A second position in a texture, (0, 0) at the top left, where no two
+    /// triangles share a place. The engine does not draw with it; it is for tools
+    /// that calculate something for each place of a surface.
+    pub lightmap_uv: [f32; 2],
 }
 
 /// Triangle mesh in main memory: built by hand, by the primitive builders

@@ -2,9 +2,9 @@
 //! the shadows of the sun near and far, and for plants in the wind.
 
 use engine::{
-    AnimatedModel, Animator, Camera, Color, Context, Emitter, GrassLight, GrassPatch, GrassPlant,
-    GrassStyle, GrassView, Light, LocalLight, Mat4, Mesh, MeshData, ModelError, ParticleStyle,
-    PlayMode, PointLight, Sway, SwayParts, Vec2, Vec3, Wind,
+    AnimatedModel, Animator, Camera, Color, Context, Emitter, GrassPatch, GrassPlant, GrassStyle,
+    GrassView, Light, LocalLight, Mat4, Mesh, MeshData, ModelError, ParticleStyle, PlayMode,
+    PointLight, Sway, SwayParts, Vec2, Vec3, Wind,
 };
 
 use crate::options::Options;
@@ -201,7 +201,7 @@ fn grass(
         // The street stays free.
         plants.retain(|p| p.position.x.abs() > 2.2);
         if !plants.is_empty() {
-            patches.push(ctx.create_grass_patch(&style, &plants, &GrassLight::default())?);
+            patches.push(ctx.create_grass_patch(&style, &plants)?);
         }
     }
     Ok(patches)

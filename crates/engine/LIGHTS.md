@@ -1,3 +1,9 @@
+# Light
+
+First local lights; then
+[light from the sky and from what is around](#light-from-the-sky-and-from-what-is-around),
+and [what the weather sets](#for-the-weather).
+
 # Local lights
 
 Lanterns, windows, fires, portals and spells light what is around them: models
@@ -101,3 +107,90 @@ picture is bit for bit the one without this system.
 `has_local_lights()`. Local light is added after ambient occlusion, which
 therefore does not darken it. A wrong order of the files fails only at run time:
 run the demo with `--sky` and with `--glow` and look for `graphics error`.
+
+# Light from the sky and from what is around
+
+Ambient light knows the shape of the world. Under a roof, between houses, under
+trees and under the pier less of the sky arrives, and what the sun lights throws
+soft light in its own colour onto what is near it. All of it is worked out while
+the game runs, from the meshes that are drawn: nothing is baked, and nothing has
+to be done when a map or a model changes.
+
+```rust
+// Once for each map: what stands there and does not move.
+let around = Surroundings::new(low, high, things);  // (Mesh, Mat4, Color)
+// When the map is shown. The same one again costs nothing.
+ctx.set_surroundings(Some(&around));
+ctx.set_lighting(Lighting::Medium);
+```
+
+`low` and `high` are the corners of the space in which it is worked out. Outside
+of it everything sees the whole sky, and the border fades. Begin below the lowest
+ground and end above the roofs. Leave out what is thin (grass, flowers) and what
+moves (characters, boats): they receive this light, but do not change it.
+
+| | Low | Medium | High |
+|---|---|---|---|
+| Hidden sky | yes | yes | yes |
+| Light thrown back by what the sun lights | no: only that of the plain ground | yes | yes |
+| Cells | 1 m | 0.6 m | 0.5 m |
+| Directions for sky / sun | 24 / 0 | 48 / 64 | 80 / 128 |
+
+If the space needs more than 3.2 million cells, they get larger.
+`ctx.surroundings_stats()` says how large they are.
+
+## How it works
+
+`render/surroundings.rs` begins with the steps. In short: the meshes are drawn
+into cells, each cell looks for the sky in a few dozen directions, and then for
+the sun and for sunlit cells. The result is one picture in three dimensions that
+holds **shares of light, not light**: they are multiplied with the sky and the sun
+of the moment in `ambient_at` (`sky.wgsl`). So dusk, the shadows of clouds and a
+flash count in the same frame without any work. Only the *direction* of the sun is
+in the picture. After it has moved by 0.4 degrees that part is calculated again,
+spread over frames.
+
+- One bounce, and no light of lamps in it.
+- A wall thinner than a cell is one cell thick, and very thin things (a fence, a
+  rope) hide only a part. Light does not leak through closed walls of houses, but
+  corners are as soft as the cells are large. What is smaller than that is the job
+  of the ambient occlusion on the screen (`POST.md`), on top of it.
+- Shiny things reflect less of the sky where less of it is seen.
+
+# What the light of the surroundings costs
+
+Town, 2560x1440, RTX 3090, best frame of 4 seconds: with baked light 2.56 ms, now
+2.47 (Low), 2.55 (Medium), 2.63 (High). When the sun has moved by 0.4 degrees, the
+sunlit surroundings are calculated anew over several frames. One of these takes
+about 0.3 ms longer on Medium and 0.9 on High; Low has nothing to calculate. With a
+day of 20 minutes that is a few frames about every second.
+
+# For the weather
+
+Two calls each frame. In the game both are in `client/src/view/weather.rs`:
+`change_light`, and `Ground::show` for the flash.
+
+```rust
+ctx.set_light_levels(LightLevels {
+    sun: 0.15,   // factor on sun or moon
+    sky: 1.0,    // factor on the light of the sky
+});
+ctx.set_weather(Weather {
+    lightning: Some(Lightning { place, light: 0.7, color: Lightning::WHITE, bolt }),
+    ..weather
+});
+```
+
+- `sun` counts for everything that comes from the sun or moon: light, highlights,
+  the light on clouds, and what sunlit ground and walls throw back. Shadows keep
+  their shape and get fainter by themselves.
+- `sky` counts for the ambient light and for reflections of the sky, not for how
+  the sky looks. `Sky::brightness` changes both, so an overcast day needs only that.
+  The game uses `sky` to keep a little more light on stormy nights than the black
+  sky would give, or nobody away from a lamp would be seen.
+- `Lightning` has a place, a strength and a colour. While it is stronger than the
+  sun it is the light that throws shadows. The rest of its light comes from the
+  whole sky: it gets to where the sky is seen, and hardly under a roof.
+- All of it counts in the same frame. The factors stay until they are changed;
+  `LightLevels::default()` is fine weather.
+- To try it: the demo with `--outdoors --sky --levels 0.2,0.5`.

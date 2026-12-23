@@ -5,7 +5,6 @@ pub mod actors;
 mod animation;
 pub mod atmosphere;
 pub mod backdrop;
-pub mod baked;
 mod beyond;
 pub mod camera;
 pub mod clock;

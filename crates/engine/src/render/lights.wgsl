@@ -47,7 +47,7 @@ struct LocalLights {
 @group(2) @binding(7) var local_shadow_map: texture_depth_2d_array;
 
 fn has_local_lights() -> bool {
-    return globals.baked.w != 0.0;
+    return globals.switches.x != 0.0;
 }
 
 // First entry and number of the lights that may reach a place. What is out of

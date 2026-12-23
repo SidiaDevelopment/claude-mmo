@@ -1320,7 +1320,6 @@ dependencies = [
  "egui-winit",
  "glam 0.34.4",
  "gltf",
- "image",
  "kira",
  "png",
  "pollster",

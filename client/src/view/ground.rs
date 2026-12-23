@@ -6,10 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use engine::{
-    Color, GroundLightmap, Layer, LightmapRect, Material, MeshData, ModelError, TextureData, Vec2,
-    Vertex,
-};
+use engine::{Color, Layer, Material, MeshData, ModelError, TextureData, Vec2, Vertex};
 use gamedata::MapDef;
 
 use super::land::Land;
@@ -328,16 +325,6 @@ impl Floor {
     /// Where a place on the ground is in the light map.
     fn lightmap_uv(&self, at: Vec2) -> Vec2 {
         (at - self.corner) / self.size
-    }
-
-    /// The same for what stands on it.
-    pub fn lightmap(&self, rect: LightmapRect) -> GroundLightmap {
-        GroundLightmap {
-            at_origin: self.lightmap_uv(Vec2::ZERO),
-            per_x: Vec2::new(1.0 / self.size.x, 0.0),
-            per_z: Vec2::new(0.0, 1.0 / self.size.y),
-            rect,
-        }
     }
 
     pub fn vertex(&self, at: Vec2, color: [f32; 4], layers: [f32; 2]) -> Vertex {

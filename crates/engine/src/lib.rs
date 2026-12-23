@@ -123,9 +123,9 @@
 //! Shadows are on from the start; see [`Context::set_shadows`]. So are the
 //! other lighting effects; [`Context::set_effects`] switches them, and
 //! [`Context::set_atmosphere`] gives a place its light and fog.
-//! Light that was calculated beforehand takes the place of the ambient light
-//! where [`Color::lit_by`] says so: see [`Context::set_lightmap`],
-//! [`AmbientCube`] and `crates/engine/LIGHTMAPS.md`. Normal maps, highlights
+//! With [`Context::set_surroundings`], ambient light knows how much of the sky each
+//! place sees and what the sun lights around it; [`Context::set_light_levels`] is
+//! for the weather. See `crates/engine/LIGHTS.md`. Normal maps, highlights
 //! and ground with real bumps come from the [`Detail`] of a [`Material`]; see
 //! `crates/engine/TEXTURES.md`. Fields of real grass have a path of their own:
 //! see [`Context::draw_grass`] and `crates/engine/GRASS.md`. A calculated sky
@@ -162,7 +162,6 @@
 mod animation;
 mod app;
 mod audio;
-mod baked;
 mod camera;
 mod cloudscape;
 mod color;
@@ -179,9 +178,11 @@ mod night;
 mod particles;
 mod post;
 mod render;
+mod rgb9e5;
 mod scattering;
 mod shadow_quality;
 mod sky;
+mod surroundings;
 mod sway;
 mod time;
 mod ui_focus;
@@ -198,16 +199,13 @@ pub use winit::keyboard::KeyCode;
 pub use animation::{AnimatedModelData, Animator, PlayMode, Rig};
 pub use app::{run, App, AppConfig};
 pub use audio::{Audio, Loop, Playing, Sound};
-pub use baked::{load_lightmap, AmbientCube, AmbientLight, Appearance, LightmapData, LightmapRect};
 pub use camera::{Camera, Projected, Ray};
 pub use cloudscape::{CloudQuality, Cloudscape};
 pub use color::Color;
 pub use context::Context;
 pub use error::{EngineError, ModelError, ScreenshotError, SoundError};
 pub use gltf_load::{load_animated_gltf, load_gltf, load_gltf_marks, Mark};
-pub use grass::{
-    GrassLight, GrassPlant, GrassStyle, GrassView, GroundLightmap, Wind, GRASS_PUSHERS,
-};
+pub use grass::{GrassPlant, GrassStyle, GrassView, Wind, GRASS_PUSHERS};
 pub use input::Input;
 pub use lighting::{AmbientOcclusion, Atmosphere, Effects, Light, SurfaceDetail};
 pub use lights::{Cone, Flicker, LocalLight, LocalLightStats, LocalLighting, PointLight};
@@ -222,10 +220,11 @@ pub use particles::{
 pub use post::{Bloom, NightLook};
 pub use render::{
     AnimatedModel, CpuTimes, DisplayInfo, GpuTimes, GpuTiming, GraphicsInterface, Grass,
-    GrassPatch, Lightmap, Mesh, PassStats, PostTimes, RenderStats,
+    GrassPatch, Mesh, PassStats, PostTimes, RenderStats,
 };
 pub use shadow_quality::ShadowQuality;
 pub use sky::{Clouds, Sky, SkyFog};
+pub use surroundings::{LightLevels, Lighting, Surroundings, SurroundingsStats};
 pub use sway::{Sway, SwayParts};
 pub use time::FixedTimestep;
 pub use water::{

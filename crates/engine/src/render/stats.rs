@@ -30,7 +30,7 @@ pub struct RenderStats {
     /// Different meshes drawn in the frame. Only counted with
     /// [`Context::set_detailed_stats`](crate::Context::set_detailed_stats).
     pub meshes_drawn: usize,
-    /// Textures that exist: those of the meshes, the light maps, what the frame is drawn into,
+    /// Textures that exist: those of the meshes, what the frame is drawn into,
     /// the shadow map, and the UI's fonts and pictures.
     pub textures: usize,
     /// Different textures read by the frame. Only counted with
@@ -148,7 +148,8 @@ pub struct GpuTimes {
     pub shadows: Duration,
     /// Drawing the depth that the ambient occlusion needs.
     pub depth: Duration,
-    /// Calculating and smoothing the ambient occlusion.
+    /// Calculating and smoothing the ambient occlusion, and following the sun
+    /// with the light that [`Surroundings`](crate::Surroundings) throw back.
     pub ambient_occlusion: Duration,
     /// Everything from the meshes to the picture without the UI: includes the
     /// sky and the fog, and also particles, bloom and tone mapping, which

@@ -2,7 +2,7 @@
 //! are [`engine::Effects`].
 
 use engine::{
-    Bloom, CloudQuality, Context, LocalLighting, RainQuality, ShadowQuality, WaterQuality,
+    Bloom, CloudQuality, Context, Lighting, LocalLighting, RainQuality, ShadowQuality, WaterQuality,
 };
 
 use super::clock::TimeOfDay;
@@ -79,6 +79,8 @@ pub struct SceneOptions {
     pub view: ViewDistance,
     /// A calculated sky, which also lights the scene and colours the fog.
     pub sky: bool,
+    /// How well light from the sky and from sunlit surfaces follows what is around.
+    pub lighting: Lighting,
     /// Off: a flat surface that stands still.
     pub water: WaterQuality,
     /// Off: a flat layer. Need the calculated sky.
@@ -105,6 +107,7 @@ impl Default for SceneOptions {
     fn default() -> Self {
         Self {
             view: ViewDistance::default(),
+            lighting: Lighting::Medium,
             water: WaterQuality::Medium,
             sky: true,
             clouds: CloudQuality::Medium,
@@ -152,6 +155,7 @@ impl SceneOptions {
             },
             ..LocalLighting::default()
         });
+        ctx.set_lighting(self.lighting);
         ctx.set_bloom(self.glow.then(Bloom::default));
         ctx.set_emissive_strength(if self.glow { GLOWING } else { 1.0 });
     }

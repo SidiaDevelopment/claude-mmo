@@ -13,11 +13,11 @@ use super::stats::texture_bytes;
 use super::targets::{DEPTH_FORMAT, SAMPLES, SCENE_FORMAT};
 use super::water::WaterModel;
 use super::Scene;
-use crate::baked::pack;
+use crate::rgb9e5::pack;
 use crate::scattering::Air;
 use crate::sky::{cloud_noise, Calculation, Cause, SkyLight, AROUND, NOISE, UP};
 use crate::weather::part;
-use crate::{CloudQuality, Light, Night, Sky, Weather};
+use crate::{CloudQuality, Light, LightLevels, Night, Sky, Weather};
 
 /// Pixels along one side of the cube, and how many versions of it there are.
 const CUBE: u32 = 64;
@@ -49,6 +49,8 @@ struct SkyModel {
     cloud_moonlit: [f32; 4],
     to_stars: [[f32; 4]; 3],
     cloud_shadow: ShadowPlace,
+    ground_by_sky: [f32; 4],
+    levels: [f32; 4],
     weather: [f32; 4],
     flash: [f32; 4],
     to_flash: [f32; 4],
@@ -358,6 +360,7 @@ impl SkyPass {
         light: &Light,
         weather: (&Weather, Vec3),
         lights: bool,
+        levels: &LightLevels,
         clock: f64,
     ) {
         let was_on = std::mem::replace(&mut self.on, sky.is_some());
@@ -376,11 +379,14 @@ impl SkyPass {
             None => -light.direction.normalize_or(Vec3::NEG_Y),
         };
         self.to_sun = to_sun;
-        let changed = self.advance(Cause::new(sky, night, light));
+        let cause = Cause::new(sky, night, light);
+        let changed = self.advance(cause);
         let Some((_, seen)) = &self.current else {
             return;
         };
         let mut model = model(sky, to_sun, seen, lights, clock);
+        let flash = weather.0.lightning.map_or(Vec3::ZERO, |l| l.around());
+        add_levels(&mut model, seen, &cause, levels.sky, flash);
         if let Some(night) = night {
             add_night(&mut model, sky, night, seen, clock);
         }
@@ -560,7 +566,7 @@ fn model(sky: &Sky, to_sun: Vec3, light: &SkyLight, lights: bool, clock: f64) ->
     SkyModel {
         to_sun: with(to_sun, size.cos()),
         disc: with(light.disc, 1.0),
-        ground: with(light.ground, f32::from(u8::from(lights))),
+        ground: with(Vec3::ZERO, f32::from(u8::from(lights))),
         cloud_lit: with(light.cloud_lit, number(sky.clouds.cover).clamp(0.0, 1.0)),
         cloud_shade: with(light.cloud_shade, light.cloud_share),
         cloud_mean: with(light.cloud_mean, number(sky.fog.sun).clamp(0.0, 10.0)),
@@ -583,6 +589,25 @@ fn model(sky: &Sky, to_sun: Vec3, light: &SkyLight, lights: bool, clock: f64) ->
         ambient: light.ambient.map(|c| with(c, 0.0)),
         ..SkyModel::default()
     }
+}
+
+/// The light of the ground and what the weather does to all of it. `cause`: that of
+/// this frame. The sun may be a little further than in `light`. `flash`: light that
+/// comes from everywhere above.
+fn add_levels(model: &mut SkyModel, light: &SkyLight, cause: &Cause, sky: f32, flash: Vec3) {
+    let (by_sky, ground) = light.ground(cause, sky, flash);
+    model.ground = ground.extend(model.ground[3]).to_array();
+    model.ground_by_sky = by_sky.extend(cause.ground_brightness()).to_array();
+    for color in &mut model.ambient {
+        *color = color.map(|c| c * sky);
+    }
+    // Something like a half from everywhere, and the rest from above.
+    for (color, part) in model.ambient[..2].iter_mut().zip([0.6, 0.4]) {
+        for (color, more) in color.iter_mut().zip((flash * part).to_array()) {
+            *color += more;
+        }
+    }
+    model.levels = [sky, 0.0, 0.0, 0.0];
 }
 
 fn add_night(model: &mut SkyModel, sky: &Sky, night: &Night, light: &SkyLight, clock: f64) {
@@ -867,6 +892,30 @@ mod tests {
         assert!(bytemuck::cast_slice::<_, f32>(&[nonsense])
             .iter()
             .all(|n| n.is_finite()));
+    }
+
+    #[test]
+    fn a_flash_lights_what_faces_the_sky() {
+        let sky = Sky::default();
+        let mut pass = pass();
+        let cause = cause(&sky, 40.0);
+        pass.advance(cause);
+        let light = &pass.current.as_ref().unwrap().1;
+        let with = |factor: f32, flash: Vec3| {
+            let mut model = model(&sky, Vec3::Y, light, true, 0.0);
+            add_levels(&mut model, light, &cause, factor, flash);
+            model
+        };
+        let usual = with(1.0, Vec3::ZERO);
+        let flash = with(1.0, Vec3::ONE);
+        // The part that is the same everywhere, and the one that points up.
+        let more = [0, 1].map(|i| flash.ambient[i][0] - usual.ambient[i][0]);
+        assert!((more[0] + more[1] - 1.0).abs() < 1e-5, "{more:?}");
+        assert!(flash.ground[1] > usual.ground[1]);
+        let dark = with(0.0, Vec3::ZERO);
+        assert!(dark.ground[1] < usual.ground[1]);
+        assert_eq!(dark.ground_by_sky[..3], [0.0; 3]);
+        assert_eq!(dark.ambient[0][..3], [0.0; 3]);
     }
 
     #[test]

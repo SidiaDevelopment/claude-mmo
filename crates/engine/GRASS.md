@@ -87,12 +87,8 @@ The same list always gives the same patch.
 
 - Sun with the shadow map, with the light of the sun shining through when it is
   behind the blades. The grass itself casts no shadows.
-- `GrassLight::lightmap` says how the light map coordinates of the *ground* follow
-  from X and Z (`Vertex::lightmap_uv = at_origin + x * per_x + z * per_z`, then the
-  `LightmapRect` the ground is drawn with). It is read at each root. One patch has
-  one such function: do not let a patch cross ground meshes with different ones.
-- Without a light map: `GrassLight::cube`, otherwise the sky of the `Atmosphere`,
-  which is also used while `Effects::baked_light` is off.
+- Light from the sky and from what is around as for everything else (`LIGHTS.md`),
+  read at each root.
 - Fog and tone mapping are those of everything else.
 
 ## With the distance

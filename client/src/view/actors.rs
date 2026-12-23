@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use engine::{
-    load_animated_gltf, load_gltf, AmbientLight, AnimatedModel, Animator, Color, Context, Mat4,
-    Mesh, MeshData, ModelError, PlayMode, Quat, Ray, Vec2, Vec3,
+    load_animated_gltf, load_gltf, AnimatedModel, Animator, Color, Context, Mat4, Mesh, MeshData,
+    ModelError, PlayMode, Quat, Ray, Vec2, Vec3,
 };
 use gamedata::{GameData, MapDef};
 use protocol::EntityId;
@@ -30,9 +30,6 @@ const TURN_RATE: f32 = 14.0;
 const PLAYER_RING: f32 = 0.75;
 /// Joint that holds the weapon.
 const HAND: &str = "hand_r";
-/// Where bodies and portals get their ambient light, above the ground.
-const BODY_LIGHT: f32 = 1.0;
-const LOOT_LIGHT: f32 = 0.3;
 /// Within which grass gives way.
 const PERSON_IN_GRASS: f32 = 0.75;
 const LOOT_IN_GRASS: f32 = 0.95;
@@ -414,20 +411,10 @@ impl Actors {
                     in_grass.push((position, LOOT_IN_GRASS));
                 }
                 Kind::Portal { .. } => {
-                    let light = scenery.light_at(position + Vec3::Y * BODY_LIGHT);
                     self.lights
                         .portal(ctx, *id, portal_transform(&world.map, position));
                     let sparks = scenery.particles().then_some(&mut self.sparks);
-                    draw_portal(
-                        ctx,
-                        models,
-                        scenery,
-                        light,
-                        world,
-                        (*id, position),
-                        now,
-                        sparks,
-                    );
+                    draw_portal(ctx, models, scenery, world, (*id, position), now, sparks);
                 }
                 kind => {
                     let pose = Pose {
@@ -546,12 +533,11 @@ fn draw_body(
     // skin and clothes, so it would change their faces.
     let tint = figure.tint;
     let tint = Color::linear(tint.r * flash.r, tint.g * flash.g, tint.b * flash.b);
-    let light = scenery.light_at(at + Vec3::Y * BODY_LIGHT);
-    ctx.draw_animated(model, &body.animator, transform, tint.lit_by(light));
+    ctx.draw_animated(model, &body.animator, transform, tint);
     if let (Some(weapon), Some(hand)) = (models.weapon(&body.kind), body.animator.joint(HAND)) {
         let mesh = faded.and_then(|step| weapon.faded.get(step));
         let mesh = mesh.unwrap_or(&weapon.mesh);
-        ctx.draw(mesh, transform * hand, Color::WHITE.lit_by(light));
+        ctx.draw(mesh, transform * hand, Color::WHITE);
     }
 }
 
@@ -609,17 +595,12 @@ fn draw_loot(
     yours: bool,
     now: f64,
 ) {
-    let light = scenery.light_at(at + Vec3::Y * LOOT_LIGHT);
     let slope = scenery.land().gradient(Vec2::new(at.x, at.z));
     let transform = Mat4::from_translation(at)
         * Mat4::from_quat(Quat::from_rotation_arc(Vec3::Y, land::normal(slope)))
         * Mat4::from_rotation_y(yaw);
     if yours {
-        ctx.draw(
-            &models.loot,
-            transform,
-            Color::WHITE.scaled(1.2).lit_by(light),
-        );
+        ctx.draw(&models.loot, transform, Color::WHITE.scaled(1.2));
         let pulse = 0.62 + 0.08 * (now * 4.0).sin() as f32;
         let above = at + Vec3::Y * ABOVE_GRASS;
         let color = Color::hex(0xffd84a).scaled(1.4);
@@ -627,7 +608,7 @@ fn draw_loot(
     } else {
         let size = Mat4::from_scale(Vec3::splat(0.8));
         let grey = Color::linear(0.45, 0.5, 0.6);
-        ctx.draw(&models.loot, transform * size, grey.lit_by(light));
+        ctx.draw(&models.loot, transform * size, grey);
     }
 }
 
@@ -659,7 +640,6 @@ fn draw_portal(
     ctx: &mut Context,
     models: &Models,
     scenery: &Scenery,
-    light: AmbientLight,
     world: &World,
     (id, at): (EntityId, Vec3),
     now: f64,
@@ -674,7 +654,7 @@ fn draw_portal(
         } else {
             &models.portal
         };
-        ctx.draw(arch, transform, Color::WHITE.lit_by(light));
+        ctx.draw(arch, transform, Color::WHITE);
     }
     let radius = map
         .portal

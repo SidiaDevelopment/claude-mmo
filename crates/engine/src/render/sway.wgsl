@@ -8,7 +8,7 @@
 //   3: flutter in metres, translucency, metres that light gets through
 
 fn swayed(vertex: VertexInput, instance: InstanceInput) -> vec4<f32> {
-    let settings = palette[instance.numbers.x];
+    let settings = palette[instance.first_joint];
     let model = model_matrix(instance);
     let world = model * vec4<f32>(vertex.position, 1.0);
     let form = settings[2];
@@ -43,7 +43,7 @@ fn vs_sway(vertex: VertexInput, instance: InstanceInput) -> VertexOutput {
     out.world = world.xyz;
     out.clip_position = globals.view_projection * world;
     // These have no layers.
-    out.layers = palette[instance.numbers.x][3].yz;
+    out.layers = palette[instance.first_joint][3].yz;
     return out;
 }
 

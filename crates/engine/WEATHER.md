@@ -17,7 +17,7 @@ ctx.set_weather(Weather {
     wetness: 1.0,                   // 0 dry to 1 with puddles
     gloom: 0.6,                     // sky and fog lose their colour
     cover: Some(cover.clone()),     // roofs, see below
-    lightning: Some(Lightning { place, light: 0.7, bolt: Some(seed) }),
+    lightning: Some(Lightning { place, light: 0.7, color: Lightning::WHITE, bolt: Some(seed) }),
     sea_state: Some(0.6),           // wins over that of `set_water`
     time: None,                     // stands still for pictures
 });
@@ -25,7 +25,8 @@ ctx.set_weather(Weather {
 
 `Weather::default()` is none, costs nothing and draws nothing. Sun, sky, clouds
 and fog are not changed by it, except for `gloom`: for an overcast sky the game
-sets `Sky::brightness`, the clouds and the colour of `Light` as well.
+sets `Sky::brightness`, the clouds and `Context::set_light_levels` as well; see
+"For the weather" in `LIGHTS.md`.
 
 ## Parts
 
@@ -38,8 +39,8 @@ sets `Sky::brightness`, the clouds and the colour of `Light` as well.
 - **Wet surfaces** are darker and shinier; level ones get puddles with rings
   while it rains. This does not know the cover: ground under a roof gets wet too.
 - **Lightning** replaces the sun or moon as the light with shadows for as long as
-  it is brighter, adds to the ambient light and to baked light, and lights
-  clouds and haze around its place. `bolt` draws the bolt itself, the same one
+  it is brighter, adds light from the whole sky, which does not get to where the
+  sky is hidden, and lights clouds and haze around its place. `bolt` draws the bolt itself, the same one
   for the same number.
 - **Sea state**: `Context::set_water` takes it from here, so that waves and what
   floats on them agree. Set the weather first.

@@ -34,6 +34,18 @@ impl Land {
             .map_or(0.0, |land| land.heights().height_at(at.x, at.y))
     }
 
+    /// The lowest and the highest ground of the map.
+    pub fn extent(&self) -> (f32, f32) {
+        let Some(heights) = self.0.as_ref().map(|land| land.heights()) else {
+            return (0.0, 0.0);
+        };
+        let [columns, rows] = heights.size();
+        let all = (0..rows).flat_map(|j| (0..columns).map(move |i| heights.sample(i, j)));
+        all.fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), h| {
+            (low.min(h), high.max(h))
+        })
+    }
+
     /// The point on the ground there.
     pub fn on(&self, at: Vec2) -> Vec3 {
         Vec3::new(at.x, self.height(at), at.y)

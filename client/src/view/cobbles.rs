@@ -13,7 +13,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use engine::{Appearance, Context, Displacement, Mat4, Material, Mesh, MeshData, ModelError};
+use engine::{Color, Context, Displacement, Mat4, Material, Mesh, MeshData, ModelError};
 use engine::{Vec2, Vec3};
 use gamedata::MapDef;
 
@@ -108,19 +108,19 @@ impl Cobbles {
         self.tiles.borrow_mut().clear();
     }
 
-    /// Draws the ground with its stones. `looks`: one for each ground.
-    pub fn draw(&self, ctx: &mut Context, looks: &[Appearance]) {
+    /// Draws the ground with its stones.
+    pub fn draw(&self, ctx: &mut Context) {
         let eye = ctx.camera().position;
         let mut tiles = self.tiles.borrow_mut();
         tiles.retain(|block, _| distance(&self.layout.land, eye, *block) < FADE.1 + AHEAD + KEPT);
         let mut missing = Vec::new();
-        for ((ground, floor), look) in self.grounds.iter().zip(looks) {
-            ctx.draw(ground, Mat4::IDENTITY, *look);
+        for (ground, floor) in &self.grounds {
+            ctx.draw(ground, Mat4::IDENTITY, Color::WHITE);
             for block in &floor.paved {
                 let distance = distance(&self.layout.land, eye, *block);
                 match tiles.get(block) {
                     Some(Some(tile)) if distance < FADE.1 => {
-                        ctx.draw(tile, Mat4::IDENTITY, *look);
+                        ctx.draw(tile, Mat4::IDENTITY, Color::WHITE);
                     }
                     None if distance < FADE.1 + AHEAD => missing.push((distance, *block, floor)),
                     _ => {}

@@ -3,7 +3,7 @@
 use engine::egui::scroll_area::ScrollBarVisibility;
 use engine::egui::style::ScrollStyle;
 use engine::egui::{Button, ScrollArea, Slider, Ui};
-use engine::{CloudQuality, WaterQuality};
+use engine::{CloudQuality, Lighting, WaterQuality};
 
 use super::{theme, weather};
 use crate::view::clock::TimeOfDay;
@@ -38,6 +38,24 @@ pub fn show(ui: &mut Ui, options: &mut SceneOptions) {
     });
     theme::note(ui, "How far fog, shadows, grass and names reach.");
     time(ui, options);
+    theme::caption(ui, "Lighting");
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().button_padding.x = 13.0;
+        for (name, lighting) in [
+            ("Low", Lighting::Low),
+            ("Medium", Lighting::Medium),
+            ("High", Lighting::High),
+        ] {
+            let button = Button::new(name).selected(lighting == options.lighting);
+            if ui.add(button).clicked() {
+                options.lighting = lighting;
+            }
+        }
+    });
+    theme::note(
+        ui,
+        "Less light where the sky is hidden. From Medium on, sunlit ground and walls also light what is near them.",
+    );
     weather::options(ui, options);
     theme::caption(ui, "Clouds");
     ui.horizontal_wrapped(|ui| {
