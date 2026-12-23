@@ -2,7 +2,7 @@
 //! in which light.
 
 use engine::{
-    AmbientLight, Context, Grass, GrassLight, GrassPatch, GrassStyle, GrassView, ModelError,
+    AmbientLight, Color, Context, Grass, GrassLight, GrassPatch, GrassStyle, GrassView, ModelError,
 };
 use gamedata::MapDef;
 
@@ -67,6 +67,8 @@ pub fn style(textures: &Textures) -> GrassStyle {
         radius: PLANT_RADIUS,
         root: ground.scaled(0.5),
         tip: ground.scaled(1.95),
+        // Straw: as light, but the green is gone out of it.
+        dry: Color::linear(ground.g * 2.3, ground.g * 2.3, ground.g * 0.95),
         ground,
         bend: 0.4,
     }
