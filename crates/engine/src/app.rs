@@ -159,7 +159,8 @@ struct Running<A> {
     app: A,
     ctx: Context,
     egui_winit: egui_winit::State,
-    started: Instant,
+    /// The sum of all frames.
+    clock: Duration,
     last_frame: Instant,
     /// Earliest time for the next frame.
     next_frame: Instant,
@@ -207,7 +208,7 @@ where
             app,
             ctx,
             egui_winit,
-            started: now,
+            clock: Duration::ZERO,
             last_frame: now,
             next_frame: now,
             // A window that stays hidden counts as dealt with.
@@ -309,11 +310,12 @@ fn next_frame(due: Instant, now: Instant, interval: Duration) -> Instant {
 impl<A: App> Running<A> {
     fn frame(&mut self) -> Result<(), EngineError> {
         let now = Instant::now();
-        let elapsed = now - self.last_frame;
-        self.last_frame = now;
         let ctx = &mut self.ctx;
+        let elapsed = ctx.frame_step.unwrap_or(now - self.last_frame);
+        self.last_frame = now;
+        self.clock += elapsed;
         ctx.frame_dt = elapsed.as_secs_f32();
-        ctx.elapsed = (now - self.started).as_secs_f64();
+        ctx.elapsed = self.clock.as_secs_f64();
         ctx.scene.particles.begin_frame(ctx.elapsed);
         ctx.scene.lights.begin_frame(ctx.elapsed);
         let window = ctx.window().clone();
@@ -365,8 +367,9 @@ impl<A: App> Running<A> {
             pixels_per_point: output.pixels_per_point,
         };
         let screenshots = std::mem::take(&mut ctx.screenshots);
+        let film = ctx.film.take();
         let ui_done = Instant::now();
-        ctx.renderer.render(&ctx.scene, ui, screenshots)?;
+        ctx.renderer.render(&ctx.scene, ui, screenshots, film)?;
         let rendered = Instant::now();
         let presented = ctx.renderer.present()?;
         ctx.cpu_times = CpuTimes {

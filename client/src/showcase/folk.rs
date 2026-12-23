@@ -1,10 +1,13 @@
 //! Townsfolk of the pretend server. They come only when a script asks for them:
 //!
 //! - `townsfolk HOUR`: everybody is where their day has them at that hour;
-//! - `townsfolk_walk PERSON FROM TO`: goes from one spot (or `home`) to another, and
-//!   does there what is done there; at `home` they are gone;
+//! - `townsfolk_walk PERSON FROM TO [METRES]`: goes from one spot (or `home`) to another,
+//!   and does there what is done there; at `home` they are gone. With metres they have
+//!   already gone so far;
+//! - `townsfolk_put PERSON SPOT [PLACE]`: is there at once, at the first place of the spot
+//!   or another (from 0);
 //! - `townsfolk_crowd DOING`: all of them in rows before the player, doing that;
-//! - `townsfolk_gone`.
+//! - `townsfolk_gone [PERSON]`: nobody is there any more, or not this one.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -37,7 +40,15 @@ impl FakeServer {
                 let hour = hour.parse().ok();
                 hour.is_some_and(|hour: f64| self.folk_at(hour))
             }
-            ["townsfolk_walk", person, from, to] => self.folk_walk(person, from, to),
+            ["townsfolk_walk", person, from, to] => self.folk_walk(person, from, to, 0.0),
+            ["townsfolk_walk", person, from, to, metres] => metres
+                .parse()
+                .is_ok_and(|metres| self.folk_walk(person, from, to, metres)),
+            ["townsfolk_put", person, spot] => self.folk_put(person, spot, 0),
+            ["townsfolk_put", person, spot, place] => place
+                .parse()
+                .is_ok_and(|place| self.folk_put(person, spot, place)),
+            ["townsfolk_gone", person] => self.folk_leave(person),
             ["townsfolk_crowd", doing] => self.folk_crowd(doing),
             ["townsfolk_gone"] => {
                 self.folk_gone();
@@ -87,13 +98,43 @@ impl FakeServer {
         id
     }
 
-    fn folk_walk(&mut self, person: &str, from: &str, to: &str) -> bool {
+    fn folk_leave(&mut self, person: &str) -> bool {
+        self.folk.walks.retain(|walk| walk.person != person);
+        let id = self.folk.ids.remove(person);
+        if let Some(id) = id {
+            self.remove(id);
+        }
+        id.is_some()
+    }
+
+    fn folk_put(&mut self, person: &str, spot: &str, place: usize) -> bool {
+        let data = self.data.clone();
+        let Some(people) = data.people.get(&self.map.key) else {
+            return false;
+        };
+        let (Some(_), Some(spot)) = (people.person(person), people.spots.get(spot)) else {
+            return false;
+        };
+        let Some(at) = spot.places.get(place) else {
+            return false;
+        };
+        self.folk_leave(person);
+        self.folk_spawn(person, &spot.doing, *at, spot.yaw_degrees.to_radians());
+        true
+    }
+
+    fn folk_walk(&mut self, person: &str, from: &str, to: &str, metres: f32) -> bool {
         let data = self.data.clone();
         let people = data.people.get(&self.map.key);
         let found = people.and_then(|p| p.person(person));
         let Some(line) = found.and_then(|p| p.way(from, to)) else {
             return false;
         };
+        let line = rest_of(&line, metres);
+        if metres > 0.0 {
+            // Not from where they were before.
+            self.folk_leave(person);
+        }
         let Some(start) = line.first() else {
             return false;
         };
@@ -190,6 +231,22 @@ impl FakeServer {
     }
 }
 
+/// What is left of a way after so many metres: always its last point.
+fn rest_of(line: &[[f32; 2]], metres: f32) -> Vec<[f32; 2]> {
+    let mut left = metres.max(0.0);
+    for (i, pair) in line.windows(2).enumerate() {
+        let (x, z) = (pair[1][0] - pair[0][0], pair[1][1] - pair[0][1]);
+        let far = x.hypot(z);
+        if left < far {
+            let part = left / far;
+            let start = [pair[0][0] + x * part, pair[0][1] + z * part];
+            return [&[start], &line[i + 1..]].concat();
+        }
+        left -= far;
+    }
+    line.last().copied().into_iter().collect()
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -226,5 +283,26 @@ mod tests {
             });
         }
         assert!(gone && server.folk.walks.is_empty());
+    }
+
+    #[test]
+    fn single_people_are_put_somewhere_and_begin_on_their_way() {
+        let mut server = FakeServer::new(Arc::new(data())).unwrap();
+        server.send(&ClientMsg::EnterWorld {
+            character_id: Uuid::from_u128(1),
+        });
+        assert!(server.cue("townsfolk_put smith seat_1 1"));
+        assert!(!server.cue("townsfolk_put smith seat_1 9"));
+        assert!(!server.cue("townsfolk_put smith nowhere"));
+        assert!(server.cue("townsfolk_walk porter crane_quay warehouse_door 3"));
+        assert_eq!(server.folk.ids.len(), 2);
+        assert!(server.cue("townsfolk_gone smith"));
+        assert!(!server.cue("townsfolk_gone smith"));
+        assert_eq!(server.folk.ids.len(), 1);
+
+        let line = [[0.0, 0.0], [0.0, 4.0], [3.0, 4.0]];
+        assert_eq!(rest_of(&line, 0.0), line);
+        assert_eq!(rest_of(&line, 5.0), [[1.0, 4.0], [3.0, 4.0]]);
+        assert_eq!(rest_of(&line, 99.0), [[3.0, 4.0]]);
     }
 }

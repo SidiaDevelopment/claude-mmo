@@ -322,6 +322,8 @@ pub struct Frozen {
     pub strike: Option<(Strike, f64)>,
     /// One weather that takes the place of another, so many seconds after that began.
     pub passage: Option<(State, State, f64)>,
+    /// Exactly this, and how wet the ground is: for changes without a front.
+    pub blend: Option<(Numbers, f32)>,
 }
 
 /// Decides what is shown, and remembers what is on its way.
@@ -466,6 +468,9 @@ impl Control {
                 self.fade = None;
             }
         }
+        if let Some((blend, _)) = self.frozen.blend {
+            (numbers, front) = (blend, None);
+        }
         // Before the overrides: they are not to be blended from.
         let plain = numbers;
         let overrides = if self.window {
@@ -501,7 +506,7 @@ impl Control {
         };
         self.shown = Shown {
             numbers,
-            wetness,
+            wetness: self.frozen.blend.map_or(wetness, |(_, wet)| wet),
             gust: gust(self.frozen.time.unwrap_or(place.time)),
             flash: None,
             front,

@@ -10,6 +10,7 @@ use protocol::{ChatChannel, EntityId, ItemLocation, ItemRequest, SocialRequest};
 use uuid::Uuid;
 
 use super::condition::{is_monster, is_npc, Condition, Place};
+use super::film::Film;
 use super::measure::{self, Sample};
 use super::parse::{MenuStep, Script, ScriptStep, Step, Who};
 use super::path::{reachable, Navigator};
@@ -77,6 +78,7 @@ pub struct Runner {
     step_started: Option<f64>,
     memory: Memory,
     screenshot: Option<Result<(), String>>,
+    film: Film,
     result: Option<Result<(), String>>,
 }
 
@@ -89,6 +91,7 @@ impl Runner {
             step_started: None,
             memory: Memory::default(),
             screenshot: None,
+            film: Film::default(),
             result: None,
         }
     }
@@ -105,6 +108,11 @@ impl Runner {
 
     /// Call once per frame, before the client's own frame.
     pub fn frame(&mut self, client: &mut Client, ctx: &mut Context) {
+        self.advance(client, ctx);
+        self.film.frame(client, ctx);
+    }
+
+    fn advance(&mut self, client: &mut Client, ctx: &mut Context) {
         if self.result.is_some() {
             return;
         }
@@ -147,7 +155,7 @@ impl Runner {
             Ok(Progress::Running)
                 if !matches!(
                     step.step,
-                    Step::Wait(_) | Step::Measure { .. } | Step::Hold { .. }
+                    Step::Wait(_) | Step::At(_) | Step::Measure { .. } | Step::Hold { .. }
                 ) && over(step.timeout, step_started) =>
             {
                 format!("not done after {:?}", step.timeout)
@@ -280,10 +288,12 @@ impl Runner {
                 Ok(Progress::Done)
             }
             Step::StandStillAt(time) => {
-                client.wind_time = Some(*time);
+                client.wind_time = *time;
                 Ok(Progress::Done)
             }
             Step::Weather(choice) => {
+                self.film.forget_weather();
+                client.weather.frozen.blend = None;
                 client.graphics.scene.weather = *choice;
                 Ok(Progress::Done)
             }
@@ -330,7 +340,35 @@ impl Runner {
                 Ok(Progress::Done)
             }
             Step::Time(time) => {
+                self.film.forget_hour();
                 client.graphics.scene.time = *time;
+                Ok(Progress::Done)
+            }
+            Step::Interface(shown) => {
+                client.interface_hidden = !shown;
+                Ok(Progress::Done)
+            }
+            Step::FilmRate(rate) => {
+                self.film.set_rate(ctx, *rate);
+                Ok(Progress::Done)
+            }
+            Step::Pose(pose) => {
+                self.film.add_pose(client, *pose)?;
+                Ok(Progress::Done)
+            }
+            Step::Fly(file) => {
+                game(client)?;
+                self.film.fly(file.as_deref(), now)?;
+                Ok(Progress::Done)
+            }
+            Step::At(time) => done_if(self.film.flown(now)? >= time.as_secs_f64()),
+            Step::FlyEnd => done_if(self.film.ended(now)?),
+            Step::TimeTo(hour, time) => {
+                self.film.change_hour(client, *hour, *time, now)?;
+                Ok(Progress::Done)
+            }
+            Step::WeatherTo { state, time, wet } => {
+                self.film.change_weather(client, *state, *time, *wet, now);
                 Ok(Progress::Done)
             }
             Step::Wait(time) => done_if(elapsed >= time.as_secs_f64()),

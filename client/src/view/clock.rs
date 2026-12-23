@@ -21,10 +21,10 @@ pub enum TimeOfDay {
     Midnight,
     /// A whole day passes, again and again.
     Cycle,
-    /// For scripts only: minutes after midnight, and the age of the moon in
+    /// For scripts only: seconds after midnight, and the age of the moon in
     /// percent, 50 being full.
     At {
-        minute: u16,
+        second: u32,
         moon: u8,
     },
 }
@@ -178,8 +178,8 @@ impl Clock {
                 at(0.0);
                 return Some(Moment::new(0.0, 0.0).dimmed(MIDNIGHT));
             }
-            (TimeOfDay::At { minute, moon }, _) => {
-                (f32::from(minute) / 60.0, f32::from(moon) / 100.0)
+            (TimeOfDay::At { second, moon }, _) => {
+                (second as f32 / 3600.0, f32::from(moon) / 100.0)
             }
             (TimeOfDay::Cycle, _) => {
                 let day = 60.0 * f64::from(minutes.max(1));
