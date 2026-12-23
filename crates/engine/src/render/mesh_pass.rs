@@ -375,6 +375,10 @@ impl MeshPass {
             + self.rain.buffer_bytes()
     }
 
+    pub fn is_sky_unfinished(&self) -> bool {
+        self.calculated_sky.is_unfinished()
+    }
+
     /// The shadow map, the sprites, those of the ambient occlusion and of the
     /// sky.
     pub fn texture_count(&self) -> usize {
@@ -1308,6 +1312,7 @@ mod tests {
             weather: Default::default(),
             lids: Vec::new(),
             contacts: Default::default(),
+            fresh_clouds: false,
         };
         let targets = Targets::new(&device, (64, 64));
         let timer = GpuTimer::new(&device, &queue);

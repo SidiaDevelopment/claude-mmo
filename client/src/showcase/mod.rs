@@ -62,6 +62,8 @@ pub struct FakeServer {
     potion_ready: u32,
     deal: Option<Deal>,
     partner: Option<EntityId>,
+    /// The other players who stand around.
+    players: Vec<EntityId>,
     folk: Folk,
     circle: Circle,
     /// Tick at which the player may leave; in combat until `combat_end`.
@@ -100,6 +102,7 @@ impl FakeServer {
             potion_ready: 0,
             deal: None,
             partner: None,
+            players: Vec::new(),
             folk: Folk::default(),
             circle: Circle::new(),
             logout: None,
@@ -254,6 +257,7 @@ impl FakeServer {
         self.mobs.clear();
         self.folk = Folk::default();
         self.partner = None;
+        self.players.clear();
         for npc in self.map.npc.clone() {
             let kind = EntityKind::Npc { npc: npc.npc };
             self.spawn(kind, npc.position, npc.yaw);
@@ -301,7 +305,21 @@ impl FakeServer {
             weapon: Some(weapon.into()),
             level,
         };
-        self.spawn(kind, at, yaw)
+        let id = self.spawn(kind, at, yaw);
+        self.players.push(id);
+        id
+    }
+
+    /// For pictures of the town alone.
+    fn players_cue(&mut self, cue: &str) -> bool {
+        if cue != "players_gone" {
+            return false;
+        }
+        self.partner = None;
+        for id in std::mem::take(&mut self.players) {
+            self.remove(id);
+        }
+        true
     }
 
     fn spawn_monster(&mut self, key: &str, at: [f32; 2], tame: bool) -> EntityId {
@@ -416,7 +434,11 @@ impl FakeServer {
 
     /// Makes something happen. False if there is no such cue.
     pub fn cue(&mut self, name: &str) -> bool {
-        self.fight_cue(name) || self.deal_cue(name) || self.talk_cue(name) || self.folk_cue(name)
+        self.fight_cue(name)
+            || self.deal_cue(name)
+            || self.talk_cue(name)
+            || self.folk_cue(name)
+            || self.players_cue(name)
     }
 }
 
@@ -432,6 +454,15 @@ mod tests {
             character_id: Uuid::from_u128(1),
         });
         server
+    }
+
+    #[test]
+    fn other_players_leave_and_the_merchant_stays() {
+        let mut server = server();
+        let before = server.mobs.len();
+        assert!(server.cue("players_gone"));
+        assert_eq!(server.mobs.len(), before - 3);
+        assert!(server.partner.is_none());
     }
 
     fn events(server: &mut FakeServer) -> Vec<GameEvent> {

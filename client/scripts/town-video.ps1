@@ -4,7 +4,10 @@
 #
 # Builds the client, films the shots of town-video.mmo in a hidden window, joins them
 # with dissolves and adds a quiet track from the recordings in assets\sounds. Nothing is
-# shown or played. Needs ffmpeg on the search path and a few GB for a while.
+# shown or played. Needs ffmpeg on the search path, a few GB for a while and about half an
+# hour: every frame is drawn until nothing of an earlier one is left in its clouds.
+# Beside the film it puts a small copy (town-tour-720p.mp4, below 28 MB) to send around
+# and pictures of every shot (the folder stills).
 # For a quick look:
 #   client\scripts\town-video.ps1 -Size 1280x720 -Fps 30 -Out videos\draft.mp4
 param(
@@ -35,13 +38,31 @@ $sounds = @(
     @{ File = 'ambient_town';       Shot = 2;  At = 0;   Last = 4;              Volume = 0.7 }
     @{ File = 'ambient_lapping';    Shot = 5;  At = 0;   Last = 5;              Volume = 0.45 }
     @{ File = 'ambient_field';      Shot = 5;  At = 0;   Last = 6;              Volume = 0.6 }
-    @{ File = 'ambient_wind';       Shot = 6;  At = 2.6; Last = 8;              Volume = 0.35 }
-    @{ File = 'ambient_rain_heavy'; Shot = 7;  At = 2;   Last = 8; Until = 7;   Volume = 0.6 }
+    @{ File = 'ambient_wind';       Shot = 6;  At = 4;   Last = 8; Until = 13;  Volume = 0.35 }
+    @{ File = 'ambient_rain_heavy'; Shot = 7;  At = 0;   Last = 8; Until = 12;  Volume = 0.6 }
     @{ File = 'ambient_surf';       Shot = 8;  At = 0;   Last = 8;              Volume = 0.7 }
     # Eleven seconds after the lightning it would really be; nobody waits that long.
-    @{ File = 'thunder_far_1';      Shot = 8;  At = 4.2; Last = 9;              Volume = 0.7 }
+    @{ File = 'thunder_far_1';      Shot = 8;  At = 4.2; Last = 8;              Volume = 0.7 }
     @{ File = 'ambient_field';      Shot = 9;  At = 0;   Last = 10;             Volume = 0.45 }
     @{ File = 'ambient_sea';        Shot = 11; At = 0;   Last = 11;             Volume = 0.7 }
+)
+
+# Pictures to look at: from which shot, how many seconds after it began.
+$stills = @(
+    @{ Shot = 1;  At = 2;   Name = '01-night-pier' }
+    @{ Shot = 1;  At = 10;  Name = '02-sunrise-pier' }
+    @{ Shot = 2;  At = 7.5; Name = '03-forge' }
+    @{ Shot = 3;  At = 5;   Name = '04-high-street' }
+    @{ Shot = 4;  At = 3.5; Name = '05-market-at-noon' }
+    @{ Shot = 5;  At = 6;   Name = '06-stream' }
+    @{ Shot = 6;  At = 3;   Name = '07-mill-sun' }
+    @{ Shot = 6;  At = 11;  Name = '08-mill-clouds' }
+    @{ Shot = 7;  At = 6;   Name = '09-rain-market' }
+    @{ Shot = 8;  At = 4;   Name = '10-storm-harbour' }
+    @{ Shot = 8;  At = 11;  Name = '11-storm-clears' }
+    @{ Shot = 9;  At = 5;   Name = '12-tavern' }
+    @{ Shot = 10; At = 4;   Name = '13-church-stars' }
+    @{ Shot = 11; At = 9;   Name = '14-over-the-roofs' }
 )
 
 $env:MMO_SILENT = '1'
@@ -94,6 +115,27 @@ try {
         -c:a aac -b:a 160k -movflags +faststart $Out
     if ($LASTEXITCODE) { throw 'joining the shots failed' }
     Write-Host ("{0}: {1:0.0} s, {2:0} MB" -f $Out, $end, ((Get-Item $Out).Length / 1MB))
+
+    # --- The small copy: as many bits as fit into 27 MB with the sound
+    $small = $Out -replace '\.mp4$', '-720p.mp4'
+    $rate = [int](27e6 * 8 / $end / 1000 - 96 - 12)
+    $picture = '-vf', 'scale=1280:720:flags=lanczos', '-c:v', 'libx264', '-preset', 'veryslow', '-b:v', "${rate}k", `
+        '-passlogfile', (Join-Path $shots 'passes')
+    ffmpeg -hide_banner -loglevel error -nostdin -y -i $Out @picture -pass 1 -an -f null NUL
+    if ($LASTEXITCODE) { throw 'measuring for the small copy failed' }
+    ffmpeg -hide_banner -loglevel error -nostdin -y -i $Out @picture -pass 2 -pix_fmt yuv420p `
+        -c:a aac -b:a 96k -movflags +faststart $small
+    if ($LASTEXITCODE) { throw 'the small copy failed' }
+    Write-Host ("{0}: {1:0.0} MB" -f $small, ((Get-Item $small).Length / 1e6))
+
+    $folder = Join-Path (Split-Path $Out) 'stills'
+    if (Test-Path $folder) { Remove-Item (Join-Path $folder '[0-9][0-9]-*.png') }
+    New-Item -ItemType Directory -Force $folder | Out-Null
+    foreach ($still in $stills) {
+        ffmpeg -hide_banner -loglevel error -nostdin -y -ss (Format-Seconds $still.At) -i $files[$still.Shot - 1].FullName `
+            -frames:v 1 (Join-Path $folder "$($still.Name).png")
+        if ($LASTEXITCODE) { throw 'a picture failed' }
+    }
 }
 finally {
     Pop-Location

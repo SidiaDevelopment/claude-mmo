@@ -125,6 +125,8 @@ pub(crate) struct Scene {
     pub lids: Vec<[f32; 3]>,
     /// Where waves hit something.
     pub contacts: Contacts,
+    /// The clouds do not go on from those of the last frame.
+    pub fresh_clouds: bool,
 }
 
 /// What the final pass does to dark tones. Only a calculated sky has a night.
@@ -441,6 +443,11 @@ impl Renderer {
         stats.gpu = self.timer.timing();
         self.stats = stats;
         Ok(())
+    }
+
+    /// Whether the light of the sky needs more frames to catch up with the sun.
+    pub fn is_sky_unfinished(&self) -> bool {
+        self.mesh_pass.is_sky_unfinished()
     }
 
     /// Shows the drawn frame if the window can be drawn to. Returns whether it
