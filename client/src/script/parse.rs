@@ -6,13 +6,16 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{bail, ensure, Context, Result};
-use engine::{AmbientOcclusion, CloudQuality, Effects, GraphicsInterface, KeyCode, SurfaceDetail};
+use engine::{
+    AmbientOcclusion, CloudQuality, Effects, GraphicsInterface, KeyCode, SurfaceDetail,
+    WaterQuality,
+};
 
 use super::condition::{Condition, Number, TradeState};
 use crate::game::Destination;
 use crate::preferences::{
     clouds_named, detail_named, grass_named, interface_named, occlusion_named, shadows_named,
-    time_named, view_named,
+    time_named, view_named, water_named,
 };
 use crate::ui::menu::{Graphics, Section};
 use crate::ui::social::Tab;
@@ -40,6 +43,7 @@ pub enum Effect {
     Particles(bool),
     LightShadows(u32),
     Clouds(CloudQuality),
+    Water(WaterQuality),
     View(ViewDistance),
     NightBrightness(u32),
     ToneMapping(bool),
@@ -63,6 +67,7 @@ impl Effect {
             Self::Particles(on) => graphics.scene.particles = on,
             Self::NightBrightness(percent) => graphics.scene.night_brightness = percent,
             Self::View(view) => graphics.scene.view = view,
+            Self::Water(quality) => graphics.scene.water = quality,
             Self::Clouds(quality) => graphics.scene.clouds = quality,
             Self::LightShadows(count) => graphics.scene.light_shadows = count,
             Self::ToneMapping(on) => effects.tone_mapping = on,
@@ -98,6 +103,12 @@ fn effect(name: &str, value: &str) -> Result<Effect> {
         let view = view_named(value);
         let view = view.with_context(|| format!("{value:?} is not near, normal or far"))?;
         return Ok(Effect::View(view));
+    }
+    if name == "water" {
+        let quality = water_named(value);
+        let quality =
+            quality.with_context(|| format!("{value:?} is not off, low, medium or high"))?;
+        return Ok(Effect::Water(quality));
     }
     if name == "clouds" {
         let quality = clouds_named(value);
@@ -199,6 +210,8 @@ pub enum Step {
         distance: Option<f32>,
     },
     CameraBehind,
+    /// Wind, clouds and sea are as at this time, in seconds.
+    StandStillAt(f64),
     /// As in the options page.
     CameraOptions(CameraOptions),
     Drag {
@@ -452,6 +465,7 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
             distance: args.optional_number("a distance")?,
         },
         "camera_behind" => Step::CameraBehind,
+        "stand_still_at" => Step::StandStillAt(args.number("seconds")?.into()),
         "camera_options" => {
             let height = args.number("a look-at height")?;
             let fov = args.optional_number("a field of view in degrees")?;
@@ -1012,6 +1026,8 @@ mod tests {
             ("time hour 25", "from 0 to 24"),
             ("effect night_brightness 101", "from 0 to 100"),
             ("effect view_distance 80", "near, normal or far"),
+            ("effect water deep", "off, low, medium or high"),
+            ("stand_still_at noon", "number"),
             ("effect clouds flat", "off, low, medium or high"),
             ("effect light_shadows 3", "0, 2 or 4"),
             ("effect shadows off", "old, low, medium or"),

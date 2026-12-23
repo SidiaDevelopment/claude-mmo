@@ -8,7 +8,9 @@ use std::io::Write;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
-use engine::{AmbientOcclusion, CloudQuality, Effects, GraphicsInterface, SurfaceDetail};
+use engine::{
+    AmbientOcclusion, CloudQuality, Effects, GraphicsInterface, SurfaceDetail, WaterQuality,
+};
 use serde_json::{Map, Value};
 
 use crate::fps::FrameLimit;
@@ -124,6 +126,23 @@ pub fn view_named(name: &str) -> Option<ViewDistance> {
 fn view_key(view: ViewDistance) -> &'static str {
     let found = VIEWS.iter().find(|(_, v)| *v == view);
     found.map_or("normal", |(key, _)| key)
+}
+
+const WATERS: [(&str, WaterQuality); 4] = [
+    ("off", WaterQuality::Off),
+    ("low", WaterQuality::Low),
+    ("medium", WaterQuality::Medium),
+    ("high", WaterQuality::High),
+];
+
+pub fn water_named(name: &str) -> Option<WaterQuality> {
+    let found = WATERS.iter().find(|(key, _)| *key == name);
+    found.map(|(_, quality)| *quality)
+}
+
+fn water_key(quality: WaterQuality) -> &'static str {
+    let found = WATERS.iter().find(|(_, q)| *q == quality);
+    found.map_or("medium", |(key, _)| key)
 }
 
 const CLOUDS: [(&str, CloudQuality); 4] = [
@@ -254,6 +273,7 @@ impl Preferences {
                 glow: reader.flag("graphics", "glow", scene.glow),
                 particles: reader.flag("graphics", "particles", scene.particles),
                 view: reader.view(scene.view),
+                water: reader.water(scene.water),
                 clouds: reader.clouds(scene.clouds),
                 time: reader.time(scene.time),
                 day_minutes: reader.day_minutes(scene.day_minutes),
@@ -310,6 +330,7 @@ impl Preferences {
             ("graphics", "grass", grass_key(self.graphics.grass).into()),
             ("graphics", "sky", scene.sky.into()),
             ("graphics", "view_distance", view_key(scene.view).into()),
+            ("graphics", "water", water_key(scene.water).into()),
             ("graphics", "clouds", clouds_key(scene.clouds).into()),
             ("graphics", "shadows", shadows_key(scene.shadows).into()),
             ("graphics", "glow", scene.glow.into()),
@@ -427,6 +448,19 @@ impl Reader<'_> {
         }
         self.problems
             .push(format!("{section}.{key} is not near, normal or far"));
+        default
+    }
+
+    fn water(&mut self, default: WaterQuality) -> WaterQuality {
+        let (section, key) = ("graphics", "water");
+        let Some(value) = self.find(section, key) else {
+            return default;
+        };
+        if let Some(quality) = value.as_str().and_then(water_named) {
+            return quality;
+        }
+        self.problems
+            .push(format!("{section}.{key} is not off, low, medium or high"));
         default
     }
 
@@ -704,6 +738,7 @@ mod tests {
                     glow: false,
                     particles: false,
                     view: ViewDistance::Far,
+                    water: WaterQuality::High,
                     clouds: CloudQuality::Low,
                     time: TimeOfDay::Cycle,
                     day_minutes: 45,

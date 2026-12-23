@@ -540,7 +540,7 @@ mod tests {
 
     #[test]
     fn solid_things_stand_against_what_blocks_and_out_of_the_way() {
-        let data = testing::data();
+        let data = testing::lands();
         for map in data.maps.values() {
             let layout = Layout::new(map);
             let placed = solid(map, &layout);
@@ -560,7 +560,7 @@ mod tests {
 
     #[test]
     fn a_town_has_a_market_beside_the_merchant() {
-        let data = testing::data();
+        let data = testing::lands();
         let map = &data.maps["town"];
         let placed = solid(map, &Layout::new(map));
         let stall = placed.iter().find(|p| p.prop == Prop::MarketStall);
@@ -573,7 +573,7 @@ mod tests {
 
     #[test]
     fn the_same_on_every_client() {
-        let data = testing::data();
+        let data = testing::lands();
         for map in data.maps.values() {
             let all = || {
                 let layout = Layout::new(map);
@@ -592,7 +592,7 @@ mod tests {
 
     #[test]
     fn only_small_plants_grow_where_players_walk() {
-        let data = testing::data();
+        let data = testing::lands();
         for map in data.maps.values() {
             let layout = Layout::new(map);
             let plants = plants(map, &layout, 20.0);

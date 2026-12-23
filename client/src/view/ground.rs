@@ -88,6 +88,12 @@ pub fn create(
     let mut fine = HashSet::new();
     for ix in first.x as i32..last.x as i32 {
         for iz in first.y as i32..last.y as i32 {
+            if layout
+                .coast
+                .is_some_and(|c| corner_of((ix, iz)).y >= c.edge)
+            {
+                continue;
+            }
             blocks.push((ix, iz));
             if has_edge(layout, corner_of((ix, iz))) {
                 fine.insert((ix, iz));
@@ -465,7 +471,7 @@ mod tests {
 
     #[test]
     fn each_kind_of_ground_is_where_it_belongs() {
-        let data = testing::data();
+        let data = testing::lands();
         let layout = Layout::new(&data.maps["town"]);
         assert!(!has_edge(&layout, Vec2::ZERO));
         assert!(covers(&layout, Vec2::ONE)[1] > 1.0, "the square");
@@ -480,7 +486,7 @@ mod tests {
     #[test]
     fn there_are_no_gaps_and_every_side_has_a_neighbour() {
         let textures = Textures::load(&testing::assets()).unwrap();
-        let data = testing::data();
+        let data = testing::lands();
         for map in data.maps.values() {
             let parts = create(&textures, map, &Layout::new(map), 70.0);
             // Every inner edge of a triangle is used once in each direction.
@@ -506,11 +512,20 @@ mod tests {
                     }
                 }
             }
-            let whole = parts[1].floor.size;
+            let mut whole = parts[1].floor.size;
+            if let Some(coast) = Layout::new(map).coast {
+                whole.y = coast.edge - parts[1].floor.corner.y;
+            }
             assert!((area - f64::from(whole.x * whole.y)).abs() < 1.0, "{area}");
             let lonely = edges.keys().filter(|(a, b)| !edges.contains_key(&(*b, *a)));
-            let around = 2.0 * (whole.x + whole.y) / BLOCK;
-            assert_eq!(lonely.count(), around as usize, "{}", map.key);
+            // By length: the path to the sea has finer pieces at the edge.
+            let length: f32 = lonely.map(|(a, b)| (a - b).as_vec2().length()).sum();
+            let around = 2.0 * (whole.x + whole.y);
+            assert!(
+                (length / 100.0 - around).abs() < 0.1,
+                "{} {length}",
+                map.key
+            );
             assert!(edges.values().all(|n| *n == 1));
         }
     }

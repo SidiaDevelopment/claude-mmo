@@ -269,6 +269,70 @@ pub fn border(map: &MapDef, random: &mut Scatter) -> Stones {
     stones
 }
 
+/// Makes an opening in the southern wall of a [`border`] from `from` to `to`
+/// along x. `mesh`: with its place in the light map, which every stone keeps.
+pub fn open(mesh: &mut MeshData, edge: f32, (from, to): (f32, f32)) {
+    for side in mesh.vertices.as_chunks_mut::<4>().0 {
+        if side.iter().any(|v| v.position[2] < edge - 0.01) {
+            continue;
+        }
+        let x = |v: &Vertex| v.position[0];
+        let low = side.iter().map(x).fold(f32::INFINITY, f32::min);
+        let high = side.iter().map(x).fold(f32::NEG_INFINITY, f32::max);
+        if high <= from || low >= to {
+            continue;
+        }
+        if low >= from && high <= to {
+            let first = side[0];
+            side.fill(first);
+            continue;
+        }
+        // Cut off: a stone reaches in from one end only, because there is a
+        // pillar in the middle.
+        let whole = *side;
+        let limit = if low < from { from } else { to };
+        for v in side.iter_mut() {
+            let inside = if low < from {
+                v.position[0] > from
+            } else {
+                v.position[0] < to
+            };
+            if !inside {
+                continue;
+            }
+            // The corner at the same height and depth at the other end.
+            let other = whole.iter().find(|o| {
+                let same = |i: usize| (o.position[i] - v.position[i]).abs() < 1e-4;
+                same(1) && same(2) && (o.position[0] - v.position[0]).abs() > 1e-4
+            });
+            let Some(other) = other else { continue };
+            let part = (limit - v.position[0]) / (other.position[0] - v.position[0]);
+            let mix = |a: [f32; 2], b: [f32; 2]| {
+                (Vec2::from(a) + (Vec2::from(b) - Vec2::from(a)) * part).to_array()
+            };
+            v.uv = mix(v.uv, other.uv);
+            v.lightmap_uv = mix(v.lightmap_uv, other.lightmap_uv);
+            v.position[0] = limit;
+        }
+    }
+}
+
+/// The pillars at both sides of that opening, higher than those of the wall.
+pub fn gate(edge: f32, (from, to): (f32, f32)) -> Stones {
+    const WIDTH: f32 = 0.95;
+    const HEIGHT: f32 = 1.75;
+    let mut stones = Stones::default();
+    for x in [from - WIDTH + 0.45, to - 0.45] {
+        let lo = Vec3::new(x, -0.1, edge);
+        let hi = Vec3::new(x + WIDTH, HEIGHT, edge + 0.85);
+        stones.push_box(Surface::Masonry, lo, hi, 1.0);
+        let lo = Vec3::new(lo.x - 0.07, HEIGHT, lo.z - 0.03);
+        let hi = Vec3::new(hi.x + 0.07, HEIGHT + 0.16, hi.z + 0.07);
+        stones.push_box(Surface::Plain, lo, hi, 1.15);
+    }
+    stones
+}
+
 /// What is left of a building: broken walls around a floor of rubble, never
 /// larger than `size`, with every side of the obstacle where it blocks. It
 /// stands on the origin.
@@ -345,6 +409,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_wall_opens_and_its_stones_keep_their_light() {
+        let data = crate::game::testing::lands();
+        let whole = border(&data.maps["town"], &mut Scatter(7)).mesh;
+        let mut open_wall = whole.clone();
+        open(&mut open_wall, 40.0, (6.0, 10.0));
+        let area = |m: &MeshData| -> f32 {
+            let corner = |i: u32| Vec3::from(m.vertices[i as usize].position);
+            let triangles = m.indices.as_chunks::<3>().0.iter();
+            let area = triangles.map(|t| {
+                let [a, b, c] = t.map(corner);
+                let middle = (a + b + c) / 3.0;
+                let gap = middle.z > 39.9 && (6.001..9.999).contains(&middle.x);
+                let size = (b - a).cross(c - a).length() * 0.5;
+                assert!(!std::ptr::eq(m, &open_wall) || !gap || size < 1e-6);
+                size
+            });
+            area.sum()
+        };
+        let gone = area(&whole) - area(&open_wall);
+        // Two sides of about a metre and the top, four metres long.
+        assert!((10.0..20.0).contains(&gone), "{gone}");
+    }
+
+    #[test]
     fn ruins_fill_their_obstacle_and_not_more() {
         for size in [Vec3::new(4.0, 3.0, 6.0), Vec3::new(8.0, 2.0, 2.0)] {
             let (lo, hi) = ruin(size, &mut Scatter(7)).mesh.bounds().unwrap();
@@ -357,7 +445,7 @@ mod tests {
 
     #[test]
     fn the_border_starts_where_the_playable_area_ends() {
-        let data = crate::game::testing::data();
+        let data = crate::game::testing::lands();
         let map = &data.maps["town"];
         for v in &border(map, &mut Scatter(7)).mesh.vertices {
             let [x, _, z] = v.position;
@@ -371,7 +459,7 @@ mod tests {
 
     #[test]
     fn light_maps_of_walls_do_not_overlap() {
-        let data = crate::game::testing::data();
+        let data = crate::game::testing::lands();
         let mut wall = border(&data.maps["town"], &mut Scatter(7)).mesh;
         let mut ruin = ruin(Vec3::new(4.0, 3.0, 6.0), &mut Scatter(7)).mesh;
         for mesh in [&mut wall, &mut ruin] {
@@ -382,7 +470,7 @@ mod tests {
 
     #[test]
     fn plain_stones_change_the_picture_and_nothing_else() {
-        let data = crate::game::testing::data();
+        let data = crate::game::testing::lands();
         let [rows, plain] = [TextureData::white(), TextureData::white()];
         for stones in [
             border(&data.maps["town"], &mut Scatter(7)),

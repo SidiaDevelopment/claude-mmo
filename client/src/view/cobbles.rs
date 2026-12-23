@@ -249,7 +249,7 @@ mod tests {
         let textures = Textures::load(&testing::assets()).unwrap();
         let sink = Sink::of(&material(&textures));
         assert!(sink.0[1] > sink.0[0] && sink.0[0] > 0.0);
-        let map = &testing::data().maps["town"];
+        let map = &testing::lands().maps["town"];
         let layout = Layout::new(map);
         let [near, _] = ground::create(&textures, map, &layout, 70.0);
         let mut coarse = near.mesh;

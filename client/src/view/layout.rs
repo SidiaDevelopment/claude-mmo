@@ -4,6 +4,8 @@
 use engine::Vec2;
 use gamedata::{MapDef, Obstacle};
 
+use super::coast::Coast;
+use super::plan::{Object, Role};
 use super::props::Prop;
 use super::Scatter;
 
@@ -12,6 +14,8 @@ const SQUARE: f32 = 11.0;
 /// Half the width of a main path and of the one to a house door.
 const PATH: f32 = 1.9;
 const TRACK: f32 = 0.85;
+/// And of the one to the sea.
+const WAY: f32 = 1.45;
 /// How far the edges of paths and square wander.
 const WANDER: f32 = 1.35;
 
@@ -74,10 +78,23 @@ struct Path {
     half_width: f32,
 }
 
+impl Path {
+    /// Metres from its edge, positive on it.
+    fn depth(&self, at: Vec2) -> f32 {
+        self.half_width - nearest_on(self.from, self.to, at).distance(at)
+    }
+}
+
 pub struct Layout {
     seed: u32,
     square: Option<Vec2>,
     paths: Vec<Path>,
+    /// The path to the opening in the wall. Placing things pays no attention to
+    /// it, or all of them would move and the baked light would be lost; what is
+    /// in its way is left out instead.
+    way: Option<Path>,
+    /// Where the land ends, if it does.
+    pub coast: Option<&'static Coast>,
     pub houses: Vec<House>,
     /// Places that must stay clear of anything solid, with their radius.
     clear: Vec<(Vec2, f32)>,
@@ -125,6 +142,15 @@ impl Layout {
                 });
             }
         }
+        let coast = Coast::of(&map.key);
+        let way = coast.map(|coast| {
+            let gate = coast.gate();
+            Path {
+                from: gate + Vec2::Y * 2.0,
+                to: spawn + (gate - spawn).normalize_or_zero() * (SQUARE - 1.0),
+                half_width: WAY,
+            }
+        });
         let mut clear = vec![(spawn, map.spawn_radius + 1.0)];
         clear.extend(map.npc.iter().map(|n| (Vec2::from(n.position), 1.6)));
         let portals = map.portal.iter();
@@ -133,6 +159,8 @@ impl Layout {
             seed,
             square: map.safe.then_some(spawn),
             paths,
+            way,
+            coast,
             houses,
             clear,
         }
@@ -150,15 +178,43 @@ impl Layout {
         let square = self
             .square
             .map_or(f32::NEG_INFINITY, |middle| SQUARE - middle.distance(at));
-        let depth = |p: &Path| p.half_width - nearest_on(p.from, p.to, at).distance(at);
-        let depths = self.paths.iter().map(depth);
+        let paths = self.paths.iter().chain(&self.way);
+        let depths = paths.map(|p| p.depth(at));
         (square, depths.fold(f32::NEG_INFINITY, f32::max))
     }
 
-    /// The larger of [`Self::depths`]: positive wherever no grass grows.
+    /// Whether something planned is really there: not in the sea, nor in the
+    /// opening of the wall and on the path to it.
+    pub fn keeps(&self, object: &Object) -> bool {
+        let Some(coast) = self.coast else {
+            return true;
+        };
+        // How close the middle of it may come to the edge.
+        let room = match object.role {
+            Role::Forest => 1.5,
+            Role::Beyond => 1.3 * object.scale,
+            Role::Plant => 0.3,
+            _ => 0.0,
+        };
+        if object.at.y > coast.edge - room {
+            return false;
+        }
+        let way = self.way.as_ref();
+        let way = way.map_or(f32::NEG_INFINITY, |p| p.depth(self.wander(object.at)));
+        match object.role {
+            Role::Plant => way < -0.15,
+            Role::Dressing => way < -0.35,
+            _ => true,
+        }
+    }
+
+    /// The larger of [`Self::depths`], without the path to the sea.
     pub fn on_way(&self, at: Vec2) -> f32 {
-        let (square, path) = self.depths(at);
-        square.max(path)
+        let square = self.square;
+        let at = self.wander(at);
+        let square = square.map_or(f32::NEG_INFINITY, |middle| SQUARE - middle.distance(at));
+        let depths = self.paths.iter().map(|p| p.depth(at));
+        depths.fold(square, f32::max)
     }
 
     /// A smooth pattern over the map, 0..1, with spots of about `size` metres.
@@ -277,7 +333,7 @@ mod tests {
 
     #[test]
     fn all_house_models_are_used_and_face_the_square() {
-        let data = testing::data();
+        let data = testing::lands();
         let map = &data.maps["town"];
         let layout = Layout::new(map);
         assert_eq!(layout.houses, Layout::new(map).houses);
@@ -308,7 +364,7 @@ mod tests {
 
     #[test]
     fn paths_lead_to_the_portals_and_nothing_solid_stands_there() {
-        let data = testing::data();
+        let data = testing::lands();
         for map in data.maps.values() {
             let layout = Layout::new(map);
             let spawn = Vec2::from(map.spawn);

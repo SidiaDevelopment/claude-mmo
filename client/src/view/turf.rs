@@ -119,6 +119,10 @@ impl<'a> Turf<'a> {
         let outside = (Vec2::from(self.map.min) - at)
             .max(at - Vec2::from(self.map.max))
             .max_element();
+        // Not to the last centimetre: there the sand begins.
+        if self.layout.coast.is_some_and(|c| at.y > c.edge - 0.05) {
+            return None;
+        }
         if outside > BEYOND || (self.map.safe && TOWN_WALL.contains(&outside)) {
             return None;
         }
@@ -277,7 +281,7 @@ mod tests {
 
     /// Calls `check` with the turf of each map.
     fn on_each_map(check: impl Fn(&Turf, &Plan)) {
-        let data = testing::data();
+        let data = testing::lands();
         let textures = Textures::load(&testing::assets()).unwrap();
         for map in data.maps.values() {
             let plan = Plan::new(map, &textures, |_| (Vec3::ZERO, Vec3::ONE)).unwrap();

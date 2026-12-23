@@ -49,6 +49,7 @@ pub struct Sources<'a> {
     pub particles: usize,
     pub lights: LocalLightStats,
     pub clouds: Duration,
+    pub water: Duration,
     /// The map and whether it has baked light. `None` outside the world.
     pub baked_light: Option<(String, &'static str)>,
     /// `None` outside the world.
@@ -78,6 +79,7 @@ impl PerformanceWindow {
         self.particles(sources);
         self.lights(&sources.lights);
         self.row("clouds", format!("{} of scene", millis(sources.clouds)));
+        self.row("water", format!("{} of scene", millis(sources.water)));
         if let Some((map, state)) = &sources.baked_light {
             self.row("light", format!("{map}: baked light {state}"));
         }
@@ -411,6 +413,7 @@ mod tests {
             particles: 0,
             lights: LocalLightStats::default(),
             clouds: Duration::ZERO,
+            water: Duration::ZERO,
             display: &display,
             baked_light: Some(("town".into(), "ok")),
             corrections: None,

@@ -13,9 +13,9 @@ pub const USUAL_INTERVAL: Duration = Duration::from_millis(16);
 /// The first frames still have the times from before.
 const SKIPPED: usize = 30;
 
-const NAMES: [&str; 13] = [
-    "total", "shadow", "lampsh", "depth", "ao", "clouds", "scene", "partic", "bloom", "finish",
-    "ui", "c.game", "c.draw",
+const NAMES: [&str; 14] = [
+    "total", "shadow", "lampsh", "depth", "ao", "clouds", "water", "scene", "partic", "bloom",
+    "finish", "ui", "c.game", "c.draw",
 ];
 
 /// Milliseconds of one frame, in the order of [`NAMES`]. The last two are the
@@ -31,7 +31,7 @@ impl Sample {
         };
         let (post, cpu) = (ctx.post_times(), ctx.cpu_times());
         let lamps = ctx.local_light_stats().shadow_time;
-        let clouds = ctx.cloud_time();
+        let (clouds, water) = (ctx.cloud_time(), ctx.water_time());
         let parts = [
             gpu.total(),
             gpu.shadows.saturating_sub(lamps),
@@ -39,7 +39,8 @@ impl Sample {
             gpu.depth,
             gpu.ambient_occlusion,
             clouds,
-            gpu.scene.saturating_sub(post.total() + clouds),
+            water,
+            gpu.scene.saturating_sub(post.total() + clouds + water),
             post.particles,
             post.bloom,
             post.finish,

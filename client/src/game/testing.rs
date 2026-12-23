@@ -9,6 +9,15 @@ pub fn data() -> GameData {
     GameData::load(dir).expect("data/ must load")
 }
 
+/// With the maps as [`crate::view`] plans them: without what lies beyond a coast.
+pub fn lands() -> GameData {
+    let mut data = data();
+    for map in data.maps.values_mut() {
+        *map = crate::view::coast::Coast::land(map).into_owned();
+    }
+    data
+}
+
 pub fn assets() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets")
 }
