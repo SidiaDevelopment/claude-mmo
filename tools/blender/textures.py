@@ -511,6 +511,301 @@ def plants(n=1024):
     return out
 
 
+def garden(n=2048):
+    """Atlas of 8 x 8 units (256 pixels, about 0.27 m) for props.py: garden
+    flowers that grow from the bottom edge of their place, and sprays, leaves
+    and heads that lie in the middle of it. Which is where: GARDEN."""
+    out = np.zeros((n, n, 4))
+    unit = n // 8
+    cell = 2 * unit
+    k = cell / 512  # Everything below is in pixels of a 512 pixel place.
+    greens = (0x4A7034, 0x64904A, 0x8AAC5D)
+
+    def green(rng, shades=greens):
+        return ramp(np.array([rng.random()]), *shades)[0]
+
+    def dot(c, x, y, r, color, tip=None):
+        c.stroke(x - r, y, 0.0, 2 * r, 2 * r, color, tip, shape="dab")
+
+    def stalk(c, rng, spread, low, high, width, middle=0.075, shades=greens, shape="blade"):
+        """A blade or stem from the bottom; returns its tip."""
+        x = cell / 2 + rng.normal(0, cell * middle)
+        lean = np.clip(rng.normal(0, spread) + (x - cell / 2) / cell * 1.6, -0.7, 0.7)
+        length = rng.uniform(low, high) * cell * (1 - 0.25 * abs(lean))
+        color = green(rng, shades)
+        c.stroke(x, cell + 2, np.pi / 2 - lean, length, width * k * rng.uniform(0.8, 1.2), color * 0.72, color * 1.15,
+                 bend=lean * 0.22, shape=shape, rib=0.1 if shape == "leaf" else 0.0)
+        end, angle = length * 0.96, np.pi / 2 - lean
+        return (x + np.cos(angle) * end + np.sin(angle) * lean * 0.22 * end,
+                cell + 2 - np.sin(angle) * end + np.cos(angle) * lean * 0.22 * end)
+
+    def head(c, rng, x, y, size, petals, color, middle, fat=5.2, heart=0.34):
+        turn = rng.uniform(0, TAU)
+        for i in range(petals):
+            a = turn + i * TAU / petals
+            f = rng.uniform(0.92, 1.05)
+            c.stroke(x, y, a, size, size * fat / petals, color * 0.80 * f, color * 1.04 * f, shape="leaf", rib=0.06)
+        if middle is not None:
+            dot(c, x, y, size * heart, middle * 0.92, middle * 1.05)
+
+    def inside(x, y, edge):
+        return np.clip(x, edge, cell - edge), np.clip(y, edge, cell - edge)
+
+    def keep(name, c):
+        u, v, w, h = GARDEN[name]
+        picture = c.cutout()
+        left = (cell - w * unit) // 2
+        picture = picture[cell - h * unit if h == 2 else (cell - unit) // 2 :][: h * unit, left : left + w * unit].copy()
+        picture[:3, :, 3] = 0
+        picture[:, :3, 3] = picture[:, -3:, 3] = 0
+        out[v * unit : (v + h) * unit, u * unit : (u + w) * unit] = picture
+
+    def clump(name, seed, blades, flowers, paint, spread=0.33, blade=(0.28, 0.55), width=22, reach=(0.55, 0.84), edge=48,
+              leaf="blade", shades=greens, stem=8):
+        rng = np.random.default_rng(seed)
+        c = Canvas(cell, wrap=False)
+        for _ in range(blades):
+            stalk(c, rng, spread, *blade, width, shades=shades, shape=leaf)
+        tips = [inside(*stalk(c, rng, 0.27, *reach, stem), edge * k) for _ in range(flowers)]
+        for i, (x, y) in enumerate(sorted(tips, key=lambda t: t[1])):
+            paint(c, rng, x, y, i)
+        keep(name, c)
+
+    def pick(rng, *colors):
+        return rgb(colors[rng.integers(len(colors))])
+
+    def poppy(c, rng, x, y, i):
+        color = pick(rng, 0xD23A2B, 0xDD4A33, 0xC43026)
+        head(c, rng, x, y, rng.uniform(42, 54) * k, 5, color, None, fat=7.5)
+        dot(c, x, y, 13 * k, rgb(0x33241F))
+        dot(c, x, y, 6 * k, rgb(0x8A9A55))
+    clump("poppy", 601, 30, 10, poppy)
+
+    def daisy(c, rng, x, y, i):
+        head(c, rng, x, y, rng.uniform(32, 42) * k, 12, rgb(0xF2EBDD), rgb(0xE9B436), fat=7.0, heart=0.36)
+    clump("daisy", 602, 32, 16, daisy, reach=(0.42, 0.84), edge=40)
+
+    def spike(low, high, *colors, wide=15, size=22):
+        def paint(c, rng, x, y, i):
+            length = rng.uniform(low, high) * k
+            count = int(length / (7 * k))
+            for j in range(count):
+                t = j / count
+                color = pick(rng, *colors) * rng.uniform(0.88, 1.08)
+                side = -1 if j % 2 else 1
+                c.stroke(x + side * 2 * k, y + t * length, np.pi / 2 - side * 0.7, size * k, wide * (0.55 + 0.45 * t) * k,
+                         color * 0.8, color * 1.1, shape="leaf")
+        return paint
+    clump("lavender", 603, 34, 20, spike(105, 150, 0x7D63B8, 0x9179C9, 0x6A52A3), blade=(0.35, 0.6), width=12, reach=(0.62, 0.92),
+          edge=30, shades=(0x5F7D58, 0x7B9670, 0x9DB48C), stem=6)
+
+    def tulip(c, rng, x, y, i):
+        color = rgb((0xD5402F, 0xEFBE3C, 0xE0788C, 0xD5402F, 0xF0E3CF)[i % 5])
+        y += 34 * k
+        for lean, f in ((0.32, 0.86), (-0.32, 0.92), (0.0, 1.0)):
+            c.stroke(x, y + 14 * k, np.pi / 2 + lean, 78 * k, 46 * k, color * 0.78 * f, color * 1.05 * f, shape="leaf", rib=0.05)
+    clump("tulip", 604, 15, 10, tulip, spread=0.30, blade=(0.40, 0.66), width=44, reach=(0.62, 0.86), leaf="leaf", edge=52)
+
+    def marigold(c, rng, x, y, i):
+        color = pick(rng, 0xE88B22, 0xF0A72E, 0xDD6F1E)
+        size = rng.uniform(32, 42) * k
+        head(c, rng, x, y, size, 11, color * 0.86, None, fat=8)
+        head(c, rng, x, y, size * 0.72, 9, color, None, fat=8)
+        head(c, rng, x, y, size * 0.42, 7, color * 1.08, None, fat=8)
+    clump("marigold", 605, 44, 17, marigold, blade=(0.25, 0.58), width=24, reach=(0.36, 0.76), edge=44)
+
+    def bluebell(c, rng, x, y, i):
+        side = 1 if x > cell / 2 else -1
+        for j in range(6):
+            t = j / 5
+            bx, by = x + side * (26 * (1 - t) ** 2 - 4) * k, y + (22 + 118 * t - 40 * (1 - t)) * k
+            color = pick(rng, 0x5468C4, 0x6A7FD6, 0x4C5BB0)
+            bell = -np.pi / 2 + side * (0.35 if j % 2 else -0.45)
+            c.stroke(bx, by, bell, 38 * k, 25 * k, color * 0.85, color * 1.12, shape="leaf", rib=0.05)
+    clump("bluebell", 606, 34, 12, bluebell, blade=(0.38, 0.66), width=17, reach=(0.62, 0.86), edge=50)
+
+    def tower(name, seed, stems, paint, leaves=9, height=(0.80, 0.93)):
+        """One to three tall stems in a place half as wide as high."""
+        rng = np.random.default_rng(seed)
+        c = Canvas(cell, wrap=False)
+        for i in range(leaves):  # Broad leaves at the foot.
+            color = green(rng)
+            side = 1 if i % 2 else -1
+            c.stroke(cell / 2 + side * 6 * k, cell + 2 - i * 9 * k, np.pi / 2 - side * rng.uniform(0.25, 1.15), rng.uniform(95, 135) * k,
+                     rng.uniform(40, 58) * k, color * 0.74, color * 1.1, shape="leaf", rib=0.14)
+        for i in range(stems):
+            x = cell / 2 + (i - (stems - 1) / 2) * 74 * k
+            top = cell * (1 - rng.uniform(*height) + 0.09 * i)
+            lean = (i - (stems - 1) / 2) * 0.05
+            color = rgb(0x5F8A48)
+            c.stroke(x, cell + 2, np.pi / 2 - lean, cell - top, 11 * k, color * 0.8, color, shape="line")
+            paint(c, rng, lambda t, x=x, top=top, lean=lean: (x + lean * (cell - top) * (1 - t), top + (cell - top) * t))
+        keep(name, c)
+
+    def foxglove(c, rng, at):
+        for j in range(15):
+            t = j / 14
+            x, y = at(0.02 + 0.60 * t)
+            size = 16 + 32 * t
+            side = 1 if j % 2 else -1
+            color = mix(rgb(0xD690B8), rgb(0xB4528F), rng.random() * 0.8)
+            c.stroke(x, y, -0.65 if side > 0 else np.pi + 0.65, size * k, size * 0.72 * k, color * 0.9, color * 1.12, shape="leaf", rib=0.05)
+            if t > 0.4:
+                dot(c, x + side * size * 0.52 * k, y + size * 0.42 * k, 5 * k, rgb(0xF0D5DC))
+    tower("foxglove", 611, 2, foxglove)
+
+    def hollyhock(*colors):
+        def paint(c, rng, at):
+            for j in range(11):
+                t = j / 10
+                x, y = at(0.03 + 0.66 * t)
+                size = (13 + 25 * t) * k
+                if j % 3 == 1 and t > 0.3:
+                    color, a = green(rng), rng.choice((0.2, np.pi - 0.2))
+                    c.stroke(x, y, a, 62 * k, 48 * k, color * 0.8, color * 1.1, shape="leaf", rib=0.12)
+                x += (14 if j % 2 else -14) * t * k
+                color = pick(rng, *colors)
+                head(c, rng, x, y, size, 5, color, rgb(0xF1DC8C), fat=7.5, heart=0.24)
+        return paint
+    tower("hollyhock_pink", 612, 1, hollyhock(0xD9688A, 0xE58DA2, 0xC24C72))
+    tower("hollyhock_cream", 613, 1, hollyhock(0xF0DFAE, 0xF2E9D3, 0xE9C678))
+
+    def delphinium(c, rng, at):
+        for j in range(34):
+            t = j / 33
+            x, y = at(0.02 + 0.58 * t)
+            color = pick(rng, 0x4664C0, 0x5C80D4, 0x7466C4)
+            head(c, rng, x + rng.normal(0, 2 + 13 * t) * k, y, (10 + 11 * t) * k, 5, color, rgb(0xEDE6F0), fat=7, heart=0.22)
+    tower("delphinium", 614, 2, delphinium)
+
+    def leafy(c, rng, count, radius, long, wide, shades, middle=(0.5, 0.5), squash=1.0):
+        for i in range(count):
+            t = i / count
+            r = cell * radius * (1 - t) ** 0.7 * rng.uniform(0.8, 1.1)
+            a = i * 2.39996 + rng.normal(0, 0.3)
+            color = green(rng, shades) * (0.86 + 0.2 * t)
+            size = rng.uniform(0.8, 1.15) * k
+            c.stroke(cell * middle[0] + np.cos(a) * r, cell * middle[1] - np.sin(a) * r * squash, a + rng.normal(0, 0.5), long * size,
+                     wide * size, color * 0.8, color * 1.08, shape="leaf", rib=0.14)
+
+    def rose(c, rng, x, y, size, color):
+        head(c, rng, x, y, size, 6, color * 0.88, None, fat=8.5)
+        head(c, rng, x, y, size * 0.68, 5, color, None, fat=8.5)
+        dot(c, x, y, size * 0.30, color * 0.74)
+        dot(c, x + size * 0.05, y - size * 0.05, size * 0.17, color * 1.05)
+
+    def spray(name, seed, colors, blooms, size, leaf=(62, 40), paint=rose, shades=(0x3F6630, 0x568040, 0x7CA254), radius=0.31):
+        """Leaves with flowers on them, for walls, trellises and bushes."""
+        rng = np.random.default_rng(seed)
+        c = Canvas(cell, wrap=False)
+        leafy(c, rng, 95, radius, *leaf, shades)
+        for i in range(blooms):
+            r, a = cell * radius * 1.08 * np.sqrt((i + 0.5) / blooms), i * 2.39996 + 0.7
+            paint(c, rng, cell / 2 + r * np.cos(a) + rng.normal(0, 9) * k, cell / 2 + r * np.sin(a) + rng.normal(0, 9) * k,
+                  size * rng.uniform(0.8, 1.15) * k, pick(rng, *colors))
+        keep(name, c)
+    spray("rose_pink", 621, (0xD8546C, 0xE68A98, 0xCB3F52), 15, 34)
+    spray("rose_cream", 622, (0xF1E3C8, 0xF0CF86, 0xF3EADB), 15, 34)
+
+    def simple(c, rng, x, y, size, color):
+        head(c, rng, x, y, size, 5, color, mix(color, rgb(0xF6ECD8), 0.75), fat=7.5, heart=0.22)
+
+    def cluster(c, rng, x, y, size, color):
+        for i in range(7):
+            head(c, rng, x + rng.normal(0, size * 0.42), y + rng.normal(0, size * 0.36), size * 0.45, 5, color * rng.uniform(0.86, 1.08), None, fat=8)
+    spray("geranium", 623, (0xD43A30, 0xDE4B3C, 0xC93040), 15, 38, leaf=(54, 50), paint=cluster)
+    spray("petunia", 624, (0x8C58B8, 0xB478C8, 0xE6D4EC, 0x9A3F9A), 25, 31, leaf=(46, 32), paint=simple)
+
+    # Ivy: leaves with three points, thinning out to all sides.
+    rng = np.random.default_rng(631)
+    c = Canvas(cell, wrap=False)
+    for i in range(125):
+        t = i / 125
+        r, a = 0.40 * cell * (1 - t) ** 0.6 * rng.uniform(0.85, 1.08), i * 2.39996
+        x, y = cell / 2 + r * np.cos(a), cell / 2 + r * np.sin(a)
+        color = green(rng, (0x2F5A33, 0x44733C, 0x6C9650)) * (0.85 + 0.2 * t)
+        down, size = -np.pi / 2 + rng.normal(0, 0.5), rng.uniform(34, 48) * k
+        for lean, f in ((1.05, 0.78), (-1.05, 0.78), (0.0, 1.0)):
+            c.stroke(x, y, down + lean, size * f, size * 0.62, color * 0.82, color * 1.1, shape="leaf", rib=0.18)
+    keep("ivy", c)
+
+    def tiny(c, rng, x, y, i):
+        for j in range(5):
+            dot(c, x + rng.normal(0, 9) * k, y + rng.normal(0, 12) * k, 6 * k, pick(rng, 0x9C86CC, 0xC9B7E0, 0xE9E2EE))
+    clump("herbs", 632, 95, 13, tiny, spread=0.42, blade=(0.30, 0.72), width=17, reach=(0.55, 0.76), edge=34, leaf="leaf",
+          shades=(0x5B7A4E, 0x7F9C6A, 0xA9BD8E), stem=9)
+
+    # Pansies: low, in all colours.
+    def pansy(c, rng, x, y, i):
+        a, b = ((0x6E4BA8, 0xEBC54A), (0xEDC03A, 0x7A4A28), (0xF0E6E2, 0x6E4BA8), (0xB23A4E, 0xEBC54A), (0x5C78CE, 0xF0E6D0))[i % 5]
+        head(c, rng, x, y, rng.uniform(27, 35) * k, 5, rgb(a), rgb(b), fat=8, heart=0.36)
+    clump("pansy", 633, 62, 22, pansy, spread=0.45, blade=(0.18, 0.40), width=30, reach=(0.22, 0.52), edge=38, leaf="leaf")
+
+    # Single things in places of one unit, painted in the middle.
+    def small(name, seed, paint):
+        c = Canvas(cell, wrap=False)
+        paint(c, np.random.default_rng(seed), cell / 2, cell / 2)
+        keep(name, c)
+
+    def sunflower(c, rng, x, y):
+        for ring, (count, size, tone) in enumerate(((17, 120, 0.90), (15, 108, 1.04))):
+            for i in range(count):
+                color = mix(rgb(0xEDB02A), rgb(0xF4C83E), rng.random()) * tone
+                c.stroke(x, y, (i + 0.5 * ring) * TAU / count + rng.normal(0, 0.05), size * k, 36 * k, color * 0.8, color * 1.05, shape="leaf", rib=0.08)
+        dot(c, x, y, 57 * k, rgb(0x5A3A20))
+        for i in range(120):
+            r = 53 * k * np.sqrt((i + 0.5) / 120)
+            color = mix(rgb(0x7E5529), rgb(0x46301F), rng.random()) if r < 34 * k else mix(rgb(0x9A6A2C), rgb(0x6B4522), rng.random())
+            dot(c, x + r * np.cos(i * 2.39996), y + r * np.sin(i * 2.39996), 5 * k, color)
+    small("sunflower", 641, sunflower)
+
+    def big_leaf(c, rng, x, y):  # Its stalk is at the bottom.
+        foot = y + 122 * k
+        color = rgb(0x5E8A43)
+        for lean, f in ((0.62, 0.72), (-0.62, 0.72), (0.0, 1.0)):
+            c.stroke(x, foot, np.pi / 2 + lean, 238 * f * k, 142 * f * k, color * 0.80, color * 1.18, shape="leaf", rib=0.18)
+        for lean in (0.5, -0.5):
+            for t in (0.25, 0.42, 0.58):
+                c.stroke(x, foot - 238 * t * k, np.pi / 2 + lean * 1.7, 58 * k, 4 * k, color * 1.3, shape="line", opacity=0.6)
+    small("leaf", 642, big_leaf)
+
+    def cabbage(c, rng, x, y):  # Seen from the side it unrolls to, its foot at the bottom.
+        foot = y + 120 * k
+        color = rgb(0x8DB07A)
+        for i, lean in enumerate((0.75, -0.75, 0.38, -0.38, 0.0)):
+            c.stroke(x, foot, np.pi / 2 + lean, 226 * k * (1 - 0.18 * abs(lean)), 150 * k, color * (0.72 + 0.05 * i), color * (1.02 + 0.05 * i),
+                     shape="leaf", rib=0.1)
+        for lean in (0.0, 0.3, -0.3, 0.6, -0.6):
+            c.stroke(x, foot, np.pi / 2 + lean, 190 * k, 7 * k, rgb(0xDCE4BE), rgb(0xB7CC98), shape="blade", opacity=0.8)
+    small("cabbage", 643, cabbage)
+
+    def bean(c, rng, x, y):
+        for i in range(24):
+            r, a = 88 * k * (1 - i / 24) ** 0.6, i * 2.39996
+            color = green(rng, (0x4E7E36, 0x6C9C48, 0x93B962))
+            for lean, f in ((1.2, 0.8), (-1.2, 0.8), (0.0, 1.0)):
+                c.stroke(x + r * np.cos(a), y + r * np.sin(a), -np.pi / 2 + rng.normal(0, 0.4) + lean, 44 * f * k, 30 * k, color * 0.82, color * 1.1,
+                         shape="leaf", rib=0.12)
+        for i in range(5):
+            bx, by = x + rng.uniform(-70, 70) * k, y + rng.uniform(-80, 30) * k
+            if i < 3:
+                c.stroke(bx, by, -np.pi / 2 + rng.normal(0, 0.15), 74 * k, 13 * k, rgb(0x7FAE4C), rgb(0xA9CB72), shape="leaf")
+            head(c, rng, bx + 14 * k, by, 15 * k, 4, rgb(0xE2553C), None, fat=6)
+    small("bean", 644, bean)
+    return out
+
+
+# Places in the atlas `prop_garden`: column, row, width, height in units of 1/8.
+GARDEN = {
+    "poppy": (0, 0, 2, 2), "daisy": (2, 0, 2, 2), "lavender": (4, 0, 2, 2), "tulip": (6, 0, 2, 2),
+    "marigold": (0, 2, 2, 2), "bluebell": (2, 2, 2, 2), "foxglove": (4, 2, 1, 2), "hollyhock_pink": (5, 2, 1, 2),
+    "hollyhock_cream": (6, 2, 1, 2), "delphinium": (7, 2, 1, 2),
+    "rose_pink": (0, 4, 2, 2), "ivy": (2, 4, 2, 2), "geranium": (4, 4, 2, 2), "herbs": (6, 4, 2, 2),
+    "sunflower": (0, 6, 1, 1), "leaf": (1, 6, 1, 1), "cabbage": (0, 7, 1, 1), "bean": (1, 7, 1, 1),
+    "rose_cream": (2, 6, 2, 2), "petunia": (4, 6, 2, 2), "pansy": (6, 6, 2, 2),
+}
+
+
 def net(n=512, cells_=8):
     """Fishing net with square meshes, seen on the diagonal; 1 m."""
     y, x = np.mgrid[0:n, 0:n] / n
@@ -578,6 +873,7 @@ ALL = {
     "prop_leaves": leaves,
     "prop_needles": needles,
     "prop_plants": plants,
+    "prop_garden": garden,
     "prop_net": net,
     "prop_seaweed": seaweed,
 }

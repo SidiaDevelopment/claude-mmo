@@ -1,0 +1,188 @@
+{
+ "asset": {
+  "generator": "Khronos glTF Blender I/O v5.2.41",
+  "version": "2.0"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "name": "Scene",
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "mesh": 0,
+   "name": "bollard_iron"
+  }
+ ],
+ "materials": [
+  {
+   "name": "dark_iron",
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 1.0,
+    "roughnessFactor": 0.65
+   },
+   "normalTexture": {
+    "index": 1
+   }
+  }
+ ],
+ "meshes": [
+  {
+   "name": "bollard_iron",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TANGENT": 2,
+      "TEXCOORD_0": 3,
+      "TEXCOORD_1": 4,
+      "COLOR_0": 5
+     },
+     "indices": 6,
+     "material": 0
+    }
+   ]
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 206,
+   "type": "VEC3",
+   "min": [
+    -0.23999999463558197,
+    0.0,
+    -0.23999999463558197
+   ],
+   "max": [
+    0.23999999463558197,
+    0.6700000166893005,
+    0.23999999463558197
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 206,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 206,
+   "type": "VEC4"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5126,
+   "count": 206,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 206,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5123,
+   "count": 206,
+   "type": "VEC4",
+   "normalized": true
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5123,
+   "count": 540,
+   "type": "SCALAR"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 2472,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 2472,
+   "byteLength": 2472,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 4944,
+   "byteLength": 3296,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 8240,
+   "byteLength": 1648,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 9888,
+   "byteLength": 1648,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 11536,
+   "byteLength": 1648,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 13184,
+   "byteLength": 1080,
+   "target": 34963
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 14264,
+   "uri": "bollard_iron.bin"
+  }
+ ],
+ "images": [
+  {
+   "mimeType": "image/png",
+   "name": "prop_metal",
+   "uri": "textures/prop_metal.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_metal_n",
+   "uri": "textures/prop_metal_n.png"
+  }
+ ],
+ "textures": [
+  {
+   "sampler": 0,
+   "source": 0
+  },
+  {
+   "sampler": 0,
+   "source": 1
+  }
+ ],
+ "samplers": [
+  {
+   "magFilter": 9729,
+   "minFilter": 9987
+  }
+ ]
+}

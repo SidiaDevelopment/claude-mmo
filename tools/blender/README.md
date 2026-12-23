@@ -38,6 +38,8 @@ the game's.
 | `nature.py`, `buildings.py`, `town.py` | the models |
 | `beach.py` | sand and sea floor, their height map, `shore_layout.json` |
 | `shore.py` | pier, boats, rocks and dressing of the shore |
+| `props.py` | 281 props and plants for the town; `props.json` lists them |
+| `props_preview.py` | labelled pictures of them, and a dressed street corner |
 | `surface.py` | tangents, normal maps and roughness in the exported files; run by itself with a folder of older models it changes only colours, materials and texture coordinates |
 | `surface_preview.py` | old and new surfaces side by side |
 | `STYLE.md` | colours and rules shared with the characters and animals |
@@ -54,6 +56,43 @@ the game's.
 - `house*` stand on exactly 10 x 8 m and are 6.32 m high, because the client
   scales them by these numbers. The largest x of `well` must stay 1.53 m for
   the same reason.
+
+## Props and plants
+
+`props.py` holds everything that dresses the town: fences, carts, vessels,
+plants, market and street things, harbour gear, paving. Each is one `add(...)`
+line, so a variant is usually one line more.
+
+```powershell
+& $blender -b --factory-startup --python tools\blender\build.py -- --props            # all, about 80 s
+& $blender -b --factory-startup --python tools\blender\build.py -- --props cat,anvil  # only these
+& $blender -b --factory-startup --python tools\blender\check.py -- --props
+& $blender -b --factory-startup --python tools\blender\props_preview.py -- screenshots\blender\props street carts
+```
+
+`build.py -- --props` never touches the older models. It also writes
+`props.json`: for each model name, category, size, `min`/`max`, triangles, what
+blocks a walker (`blocks`: rectangles or circles, empty for none), its empties
+and, for plants, a suggested `sway`. All in the game's axes (Y up, front +Z).
+
+- `mount` says where the origin is: `ground`; `wall` (the wall is the plane
+  z = 0, the prop in front of it); `sill` (the same, standing on a sill);
+  `hung` (the point it hangs from).
+- Fences (`fence_picket`, `fence_rail`, `fence_wattle`, `wall_dry`, `hedge`,
+  `railing_iron`): `NAME` and `NAME_b` run from x = 0 to 2 m with a post at 0
+  only, so they chain; close a row with `NAME_post`. `_end` is 1 m with both
+  posts, `_corner` a stronger post, `_gate` an open gate. Everything reaches
+  0.5 m into the ground. On a slope shear a section (y += x * slope);
+  `_up` and `_down` are ready for 1 in 5 (0.4 m a section).
+- `kerb`, `kerb_short` and `bollard_chain` chain in the same way.
+- Empties: `lantern`, `lantern_1`... for lights, `hang` on `sign_bracket` for a
+  `sign_*` (turned by 90 degrees), `boat` on `boat_trailer` for the shore's
+  `boat`, `water` on `pump`, `hook` on `harbour_crane`, `top` on `steps_*`.
+- Plants use one new picture, `prop_garden`, on the cutout material `garden`,
+  which the engine moves in the wind like leaves. The list of its fields is
+  `GARDEN` in `textures.py`. Coloured cloth is `plaster` with a tint.
+- Cloth and other thin sheets with two sides must split both sides along the
+  same diagonal; else the far side shows through as dark spots.
 
 ## The shore
 
