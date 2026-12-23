@@ -1,0 +1,1113 @@
+{
+  "description": "A long holy cast: light is drawn to the caster, a pillar builds, then a wave of light goes out over the ground",
+  "note": "origin is the caster. The moments: 0 the circle opens, 4.6 the wave is released.",
+  "length": 8.2,
+  "fade_out": 0.5,
+  "layers": [
+    {
+      "name": "circle",
+      "kind": "surface",
+      "shape": "quad",
+      "upright": true,
+      "start": 0.0,
+      "length": 6.4,
+      "offset": [
+        0,
+        0.06,
+        0
+      ],
+      "size": [
+        [
+          0,
+          0.5
+        ],
+        [
+          0.1,
+          2.6,
+          "overshoot"
+        ],
+        [
+          0.7,
+          2.9
+        ],
+        [
+          0.74,
+          3.6,
+          "out"
+        ],
+        [
+          1,
+          3.8
+        ]
+      ],
+      "spin": 18,
+      "picture": "holy_circle",
+      "mask": "noise_cloud",
+      "mask_scale": [
+        2,
+        2
+      ],
+      "dissolve": [
+        [
+          0,
+          1.0
+        ],
+        [
+          0.12,
+          0.0,
+          "out"
+        ]
+      ],
+      "dissolve_glow": 4,
+      "color": [
+        6,
+        3.9,
+        1.0
+      ],
+      "brightness": [
+        [
+          0,
+          0.7
+        ],
+        [
+          0.7,
+          1.3,
+          "in"
+        ],
+        [
+          0.73,
+          3.5
+        ],
+        [
+          1,
+          1.0,
+          "out"
+        ]
+      ],
+      "alpha": [
+        [
+          0.8,
+          1.0
+        ],
+        [
+          1,
+          0.0,
+          "in"
+        ]
+      ]
+    },
+    {
+      "name": "outer ring",
+      "note": "a thin second ring that turns the other way",
+      "kind": "surface",
+      "shape": "quad",
+      "upright": true,
+      "start": 0.8,
+      "length": 4.6,
+      "offset": [
+        0,
+        0.05,
+        0
+      ],
+      "size": [
+        [
+          0,
+          2.0
+        ],
+        [
+          0.2,
+          4.2,
+          "out"
+        ]
+      ],
+      "spin": -30,
+      "picture": "rune_circle_b",
+      "color": [
+        4,
+        2.6,
+        0.8
+      ],
+      "alpha": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0.2,
+          0.35
+        ],
+        [
+          0.82,
+          0.5
+        ],
+        [
+          1,
+          0.0,
+          "in"
+        ]
+      ]
+    },
+    {
+      "name": "drawn in",
+      "note": "motes of light from all around fly to the caster's chest",
+      "kind": "particles",
+      "upright": true,
+      "start": 0.3,
+      "length": 4.2,
+      "offset": [
+        0,
+        1.3,
+        0
+      ],
+      "rate": [
+        [
+          0,
+          25
+        ],
+        [
+          1,
+          240,
+          "in"
+        ]
+      ],
+      "style": {
+        "sprite": "spark",
+        "blend": "additive",
+        "life": [
+          0.8,
+          1.4
+        ],
+        "area": {
+          "shell": 5.5
+        },
+        "speed": 0,
+        "gather": 1,
+        "swirl": 55,
+        "stretch": 0.06,
+        "size": [
+          0.12,
+          0.04
+        ],
+        "fade_in": 0.25,
+        "softness": 0,
+        "color": [
+          [
+            5,
+            3.2,
+            1,
+            0
+          ],
+          [
+            9,
+            6,
+            2,
+            1
+          ],
+          [
+            14,
+            11,
+            5,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "rising motes",
+      "kind": "particles",
+      "upright": true,
+      "start": 0.4,
+      "length": 4.6,
+      "offset": [
+        0,
+        0.1,
+        0
+      ],
+      "rate": [
+        [
+          0,
+          12
+        ],
+        [
+          1,
+          45
+        ]
+      ],
+      "style": {
+        "sprite": "star",
+        "blend": "additive",
+        "life": [
+          1.4,
+          2.4
+        ],
+        "area": {
+          "disc": 2.6
+        },
+        "direction": [
+          0,
+          1,
+          0
+        ],
+        "spread": 8,
+        "speed": [
+          0.5,
+          1.3
+        ],
+        "gravity": -0.4,
+        "turbulence": 0.3,
+        "spin": 60,
+        "size": [
+          0.1,
+          0.03
+        ],
+        "softness": 0,
+        "color": [
+          [
+            6,
+            4,
+            1.4,
+            0
+          ],
+          [
+            8,
+            5.4,
+            1.8,
+            1
+          ],
+          [
+            5,
+            3.3,
+            1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "pillar",
+      "note": "builds slowly while the light gathers, flares at the release",
+      "kind": "surface",
+      "shape": "tube",
+      "top": 0.8,
+      "upright": true,
+      "start": 0.8,
+      "length": 5.0,
+      "size": [
+        [
+          0,
+          0.5
+        ],
+        [
+          0.7,
+          1.0
+        ],
+        [
+          0.78,
+          1.8,
+          "out"
+        ],
+        [
+          1,
+          0.6,
+          "in"
+        ]
+      ],
+      "scale": [
+        [
+          0,
+          [
+            1,
+            2,
+            1
+          ]
+        ],
+        [
+          0.76,
+          [
+            1,
+            11,
+            1
+          ],
+          "in"
+        ],
+        [
+          1,
+          [
+            1,
+            14,
+            1
+          ]
+        ]
+      ],
+      "picture": "noise_streaks",
+      "uv_scale": [
+        2,
+        1
+      ],
+      "uv_scroll": [
+        0.08,
+        -1.2
+      ],
+      "color": [
+        5,
+        3.3,
+        0.9
+      ],
+      "brightness": [
+        [
+          0,
+          0.4
+        ],
+        [
+          0.74,
+          1.0,
+          "in"
+        ],
+        [
+          0.78,
+          3.0
+        ],
+        [
+          1,
+          0.8,
+          "out"
+        ]
+      ],
+      "alpha": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0.2,
+          0.3
+        ],
+        [
+          0.76,
+          0.6,
+          "in"
+        ],
+        [
+          0.8,
+          1.0
+        ],
+        [
+          1,
+          0.0,
+          "in"
+        ]
+      ],
+      "fade_v": [
+        0.03,
+        0.75
+      ],
+      "softness": 0.4
+    },
+    {
+      "name": "core",
+      "note": "the gathered light at the chest; it beats faster towards the release",
+      "kind": "surface",
+      "shape": "billboard",
+      "upright": true,
+      "start": 0.6,
+      "length": 4.0,
+      "offset": [
+        0,
+        1.3,
+        0
+      ],
+      "size": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0.5,
+          0.45,
+          "smooth"
+        ],
+        [
+          0.6,
+          0.38
+        ],
+        [
+          0.7,
+          0.62
+        ],
+        [
+          0.78,
+          0.5
+        ],
+        [
+          0.86,
+          0.8
+        ],
+        [
+          0.92,
+          0.66
+        ],
+        [
+          1,
+          1.2,
+          "in"
+        ]
+      ],
+      "color": [
+        10,
+        8.5,
+        5
+      ],
+      "rim": -3
+    },
+    {
+      "name": "halo",
+      "kind": "surface",
+      "shape": "billboard",
+      "upright": true,
+      "start": 1.6,
+      "length": 3.0,
+      "offset": [
+        0,
+        1.3,
+        0
+      ],
+      "size": [
+        [
+          0,
+          0.8
+        ],
+        [
+          1,
+          4.5,
+          "in"
+        ]
+      ],
+      "spin": 12,
+      "picture": "rays",
+      "color": [
+        5,
+        3.4,
+        1.2
+      ],
+      "alpha": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0.4,
+          0.3
+        ],
+        [
+          1,
+          0.7,
+          "in"
+        ]
+      ]
+    },
+    {
+      "name": "cast light",
+      "kind": "light",
+      "upright": true,
+      "start": 0.2,
+      "length": 7.6,
+      "offset": [
+        0,
+        1.8,
+        0
+      ],
+      "color": [
+        1.0,
+        0.85,
+        0.55
+      ],
+      "intensity": [
+        [
+          0,
+          0
+        ],
+        [
+          0.57,
+          14,
+          "in"
+        ],
+        [
+          0.58,
+          90,
+          "step"
+        ],
+        [
+          0.7,
+          20,
+          "out"
+        ],
+        [
+          1,
+          0,
+          "out"
+        ]
+      ],
+      "radius": [
+        [
+          0,
+          10
+        ],
+        [
+          0.57,
+          16
+        ],
+        [
+          0.58,
+          34,
+          "step"
+        ],
+        [
+          1,
+          30
+        ]
+      ],
+      "size": 1
+    },
+    {
+      "name": "hum",
+      "kind": "shake",
+      "start": 3.2,
+      "length": 1.4,
+      "strength": [
+        [
+          0,
+          0.0
+        ],
+        [
+          1,
+          0.02,
+          "in"
+        ]
+      ],
+      "frequency": 9,
+      "reach": 12
+    },
+    {
+      "name": "release flash",
+      "kind": "surface",
+      "shape": "billboard",
+      "upright": true,
+      "start": 4.6,
+      "length": 0.5,
+      "offset": [
+        0,
+        1.3,
+        0
+      ],
+      "size": [
+        [
+          0,
+          1.5
+        ],
+        [
+          1,
+          11,
+          "out"
+        ]
+      ],
+      "picture": "flare",
+      "color": [
+        16,
+        14,
+        9
+      ],
+      "alpha": [
+        [
+          0,
+          1.0
+        ],
+        [
+          1,
+          0.0,
+          "out"
+        ]
+      ]
+    },
+    {
+      "name": "release glow",
+      "kind": "surface",
+      "shape": "billboard",
+      "upright": true,
+      "start": 4.6,
+      "length": 0.7,
+      "offset": [
+        0,
+        1.3,
+        0
+      ],
+      "size": [
+        [
+          0,
+          1.2
+        ],
+        [
+          1,
+          7,
+          "out"
+        ]
+      ],
+      "color": [
+        12,
+        10,
+        6
+      ],
+      "rim": -2,
+      "alpha": [
+        [
+          0,
+          1.0
+        ],
+        [
+          1,
+          0.0,
+          "out"
+        ]
+      ]
+    },
+    {
+      "name": "wave",
+      "note": "the front of light that runs over the ground to 16 m",
+      "kind": "surface",
+      "shape": "ring",
+      "inner": 0.7,
+      "upright": true,
+      "start": 4.6,
+      "length": 2.0,
+      "offset": [
+        0,
+        0.12,
+        0
+      ],
+      "size": [
+        [
+          0,
+          1.0
+        ],
+        [
+          1,
+          16,
+          "out"
+        ]
+      ],
+      "picture": "wave",
+      "uv_scale": [
+        8,
+        1
+      ],
+      "color": [
+        [
+          0,
+          [
+            12,
+            8.5,
+            3
+          ]
+        ],
+        [
+          1,
+          [
+            6,
+            3.9,
+            1.0
+          ]
+        ]
+      ],
+      "alpha": [
+        [
+          0,
+          1.0
+        ],
+        [
+          0.6,
+          0.85
+        ],
+        [
+          1,
+          0.0,
+          "in"
+        ]
+      ],
+      "softness": 0.3,
+      "distort": [
+        [
+          0,
+          0.3
+        ],
+        [
+          0.6,
+          0.0
+        ]
+      ]
+    },
+    {
+      "name": "wave wall",
+      "note": "a low wall of light that stands on the front of the wave",
+      "kind": "surface",
+      "shape": "tube",
+      "top": 1.0,
+      "upright": true,
+      "start": 4.6,
+      "length": 2.0,
+      "size": [
+        [
+          0,
+          1.0
+        ],
+        [
+          1,
+          16,
+          "out"
+        ]
+      ],
+      "scale": [
+        [
+          0,
+          [
+            1,
+            1.3,
+            1
+          ]
+        ],
+        [
+          0.2,
+          [
+            1,
+            0.28,
+            1
+          ],
+          "out"
+        ],
+        [
+          1,
+          [
+            1,
+            0.09,
+            1
+          ]
+        ]
+      ],
+      "picture": "noise_streaks",
+      "uv_scale": [
+        10,
+        1
+      ],
+      "uv_scroll": [
+        0,
+        -1.0
+      ],
+      "color": [
+        7,
+        4.5,
+        1.2
+      ],
+      "alpha": [
+        [
+          0,
+          0.7
+        ],
+        [
+          0.6,
+          0.45
+        ],
+        [
+          1,
+          0.0,
+          "in"
+        ]
+      ],
+      "fade_v": [
+        0.04,
+        0.9
+      ],
+      "softness": 0.4
+    },
+    {
+      "name": "afterglow",
+      "note": "a second, softer ring that follows more slowly",
+      "kind": "surface",
+      "shape": "ring",
+      "inner": 0.3,
+      "upright": true,
+      "start": 4.7,
+      "length": 2.8,
+      "offset": [
+        0,
+        0.09,
+        0
+      ],
+      "size": [
+        [
+          0,
+          0.5
+        ],
+        [
+          1,
+          15,
+          "out"
+        ]
+      ],
+      "color": [
+        1.6,
+        1.05,
+        0.3
+      ],
+      "alpha": [
+        [
+          0,
+          0.4
+        ],
+        [
+          1,
+          0.0
+        ]
+      ],
+      "fade_v": [
+        0.8,
+        0.2
+      ],
+      "softness": 0.3
+    },
+    {
+      "name": "motes on the front",
+      "note": "begin on the front of the wave as it goes out, and rise",
+      "kind": "particles",
+      "upright": true,
+      "start": 4.6,
+      "length": 2.0,
+      "offset": [
+        0,
+        0.2,
+        0
+      ],
+      "rate": [
+        [
+          0,
+          380
+        ],
+        [
+          1,
+          120
+        ]
+      ],
+      "area_scale": [
+        [
+          0,
+          1.0
+        ],
+        [
+          1,
+          16,
+          "out"
+        ]
+      ],
+      "style": {
+        "sprite": "star",
+        "blend": "additive",
+        "life": [
+          1.2,
+          2.4
+        ],
+        "area": {
+          "ring": 1
+        },
+        "direction": [
+          0,
+          1,
+          0
+        ],
+        "spread": 12,
+        "speed": [
+          0.6,
+          1.8
+        ],
+        "gravity": -0.5,
+        "turbulence": 0.4,
+        "spin": 90,
+        "size": [
+          0.14,
+          0.04
+        ],
+        "softness": 0,
+        "color": [
+          [
+            10,
+            7,
+            2.5,
+            0
+          ],
+          [
+            9,
+            6,
+            2,
+            1
+          ],
+          [
+            5,
+            3.3,
+            1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "blessing",
+      "note": "what stays in the air where the wave has been",
+      "kind": "particles",
+      "upright": true,
+      "start": 5.2,
+      "length": 2.4,
+      "offset": [
+        0,
+        0.3,
+        0
+      ],
+      "rate": [
+        [
+          0,
+          90
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "style": {
+        "sprite": "dot",
+        "blend": "additive",
+        "life": [
+          1.5,
+          2.8
+        ],
+        "area": {
+          "disc": 13
+        },
+        "direction": [
+          0,
+          1,
+          0
+        ],
+        "spread": 10,
+        "speed": [
+          0.3,
+          0.9
+        ],
+        "gravity": -0.3,
+        "turbulence": 0.5,
+        "size": [
+          0.09,
+          0.03
+        ],
+        "softness": 0,
+        "color": [
+          [
+            6,
+            4,
+            1.4,
+            0
+          ],
+          [
+            7,
+            4.7,
+            1.6,
+            0.9
+          ],
+          [
+            4,
+            2.6,
+            0.8,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "burst of sparks",
+      "kind": "particles",
+      "upright": true,
+      "start": 4.6,
+      "length": 0.3,
+      "offset": [
+        0,
+        1.3,
+        0
+      ],
+      "burst": 160,
+      "style": {
+        "preset": "sparks",
+        "area": {
+          "shell": 0.4
+        },
+        "radial": [
+          4,
+          11
+        ],
+        "speed": [
+          0,
+          1
+        ],
+        "gravity": 1.5,
+        "drag": 1.6,
+        "life": [
+          0.7,
+          1.5
+        ],
+        "color": [
+          [
+            16,
+            14,
+            8,
+            1
+          ],
+          [
+            10,
+            8,
+            3.5,
+            1
+          ],
+          [
+            5,
+            4,
+            1.5,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "release",
+      "kind": "shake",
+      "start": 4.6,
+      "length": 0.8,
+      "strength": [
+        [
+          0,
+          0.07
+        ],
+        [
+          1,
+          0,
+          "out"
+        ]
+      ],
+      "turn": [
+        [
+          0,
+          0.35
+        ],
+        [
+          1,
+          0,
+          "out"
+        ]
+      ],
+      "frequency": 16,
+      "reach": 25
+    }
+  ]
+}

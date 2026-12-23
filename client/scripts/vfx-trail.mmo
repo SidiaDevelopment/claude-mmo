@@ -1,0 +1,158 @@
+# The trail of the blade in a blow, from close by, offline and hidden:
+#   mmo-client --showcase --script client/scripts/vfx-trail.mmo
+#
+# How the pictures get their moments: with `film_rate` every frame counts as
+# 1/240 s, and `at SECONDS` waits for a moment on the clock that `fly` starts.
+# A blow comes every 1.2 s (the bandit's every 1.4 s), so a picture every
+# 1.24 s shows each blow 0.04 s further on than the one before: one blow in
+# slow motion.
+set out client/screenshots/vfx
+overall_timeout 280
+
+login showcase showcase1
+character Mira
+enter
+expect map town
+panel none
+interface off
+# The forge, for the particles that were there before: its fire and sparks
+# share their clock with the effects.
+walk_to 3.2 -87.5
+wait 4
+eye 4.6 12.35 -89.5 -2.2 11.36 -91.8 50
+wait 0.5
+screenshot ${out}/forge.png
+# And the smoke of the chimneys.
+eye 3 16 -60 3 9 -110 60
+wait 0.5
+screenshot ${out}/chimneys.png
+eye off
+
+enter_portal
+expect map meadow
+walk_to 14 8
+cue line_up
+wait 1
+film_rate 240
+
+# --- The bandit's saber, from his right. One blow makes him angry; then he
+# strikes every 1.4 s, and the player only stands there. `level_up` heals.
+target nearest bandit
+walk_to_monster bandit 2.0
+camera_options 1.2 50
+camera 0 12 3.5
+camera_behind
+drag 250 0
+pose 0 0 30 0 1 30 1
+pose 0.05 0 30 0 1 30 1
+fly
+at 0.1
+eye off
+attack
+at 0.3
+stop_attack
+at 1.60
+screenshot ${out}/bandit-01.png
+at 3.05
+screenshot ${out}/bandit-02.png
+at 4.50
+screenshot ${out}/bandit-03.png
+at 5.95
+screenshot ${out}/bandit-04.png
+at 7.40
+screenshot ${out}/bandit-05.png
+cue level_up
+at 8.85
+screenshot ${out}/bandit-06.png
+at 10.30
+screenshot ${out}/bandit-07.png
+at 11.75
+screenshot ${out}/bandit-08.png
+at 13.20
+screenshot ${out}/bandit-09.png
+at 14.65
+screenshot ${out}/bandit-10.png
+at 16.10
+screenshot ${out}/bandit-11.png
+cue level_up
+at 17.55
+screenshot ${out}/bandit-12.png
+cue calm
+
+# --- The player's sword, from the right of the blow, with a long lens.
+target nearest alpha_wolf
+walk_to_monster alpha_wolf 2.0
+camera_options 1.2 40
+camera 0 10 3
+camera_behind
+drag 250 0
+pose 0 0 30 0 1 30 1
+pose 0.05 0 30 0 1 30 1
+fly
+at 0.1
+eye off
+attack
+at 1.40
+screenshot ${out}/right-01.png
+at 2.64
+screenshot ${out}/right-02.png
+at 3.88
+screenshot ${out}/right-03.png
+at 5.12
+screenshot ${out}/right-04.png
+at 6.36
+screenshot ${out}/right-05.png
+cue level_up
+at 7.60
+screenshot ${out}/right-06.png
+at 8.84
+screenshot ${out}/right-07.png
+at 10.08
+screenshot ${out}/right-08.png
+at 11.32
+screenshot ${out}/right-09.png
+at 12.56
+screenshot ${out}/right-10.png
+# --- From the left and above.
+camera 0 35 3
+camera_behind
+drag -250 0
+at 13.40
+screenshot ${out}/left-01.png
+at 14.66
+screenshot ${out}/left-02.png
+at 15.92
+screenshot ${out}/left-03.png
+at 17.18
+screenshot ${out}/left-04.png
+at 18.44
+screenshot ${out}/left-05.png
+cue level_up
+at 19.70
+screenshot ${out}/left-06.png
+at 20.96
+screenshot ${out}/left-07.png
+at 22.22
+screenshot ${out}/left-08.png
+at 23.48
+screenshot ${out}/left-09.png
+
+# --- Whirlwind is a blow as well.
+stop_attack
+cue calm
+cue level_up
+wait_until skill_ready 2
+pose 0 0 30 0 1 30 1
+pose 0.05 0 30 0 1 30 1
+fly
+at 0.1
+eye off
+skill 2
+at 0.4
+screenshot ${out}/whirlwind.png
+
+# --- Nothing may be left hanging.
+cue calm
+at 3
+screenshot ${out}/after.png
+film_rate off

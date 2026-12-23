@@ -104,6 +104,8 @@ pub struct Workspace {
     pub styles_open: bool,
     /// The name of a panel that is about to be made.
     new_panel: Option<String>,
+    /// The user asked for the effects workspace.
+    pub to_effects: bool,
 }
 
 /// What can be added to a screen: its label, the name it gets, its size and
@@ -198,6 +200,7 @@ impl Workspace {
             shortcuts_open: false,
             pictures_set: false,
             new_panel: None,
+            to_effects: false,
         };
         workspace.list();
         workspace.list_components();
@@ -949,6 +952,8 @@ impl Workspace {
                 if ui.button("Shortcuts").clicked() {
                     self.shortcuts_open = !self.shortcuts_open;
                 }
+                ui.separator();
+                self.to_effects |= crate::effects::switch(ui, false);
             });
         });
         ui.add_space(3.0);

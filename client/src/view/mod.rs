@@ -37,6 +37,7 @@ pub mod town;
 pub mod townsfolk;
 mod turf;
 mod unwrap;
+pub mod vfx;
 pub mod weather;
 
 use std::f32::consts::TAU;

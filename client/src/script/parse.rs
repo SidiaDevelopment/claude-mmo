@@ -339,6 +339,8 @@ pub enum Step {
     EnterPortal,
     /// Something the showcase's pretend server does.
     Cue(String),
+    /// An effect of `assets/vfx`.
+    Vfx(VfxStep),
     Equip(String),
     /// Slot name; the weapon if there is none.
     Unequip(u16),
@@ -350,6 +352,20 @@ pub enum Step {
     Respawn,
     Screenshot(PathBuf),
     Exit,
+}
+
+/// What to do with the effects of `assets/vfx`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum VfxStep {
+    /// Plays the effect of this name. `at`: where its origin is on the map
+    /// (x, z), the player's feet if left out; `target`: its point `target`.
+    Play {
+        name: String,
+        at: Option<[f32; 2]>,
+        target: Option<[f32; 2]>,
+    },
+    /// Everything that plays goes out.
+    Stop,
 }
 
 /// What to choose in the main menu.
@@ -803,6 +819,7 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
         "chat" => Step::ChatLine(args.remaining("a line")?),
         "friend" | "ignore" | "party" | "guild" => social_step(name, args)?,
         "cue" => Step::Cue(args.remaining("a cue")?),
+        "vfx" => Step::Vfx(vfx(args)?),
         "move_item" => Step::MoveItem {
             template: args.word("an item template")?.to_owned(),
             slot: args.whole("a bag slot")?.try_into().context("bag slot")?,
@@ -1005,6 +1022,35 @@ fn substitute(text: &str, variables: &HashMap<String, String>) -> Result<String>
     Ok(out + rest)
 }
 
+/// `stop`, or `NAME [at X Z] [target X Z]`.
+fn vfx(args: &mut Args) -> Result<VfxStep> {
+    let name = args.word("the name of an effect, or stop")?;
+    if name == "stop" {
+        return Ok(VfxStep::Stop);
+    }
+    // The name of a file without its ending, and nothing that leaves the folder.
+    let plain = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
+    ensure!(
+        name.chars().all(plain),
+        "{name:?} is not the name of an effect: the name of a file in assets/vfx without .vfx"
+    );
+    let (mut at, mut target) = (None, None);
+    while let Some(word) = args.next() {
+        let place = match word {
+            "at" => &mut at,
+            "target" => &mut target,
+            other => bail!("expected at X Z or target X Z, not {other:?}"),
+        };
+        ensure!(place.is_none(), "`{word}` is there twice");
+        *place = Some([args.number("x")?, args.number("z")?]);
+    }
+    Ok(VfxStep::Play {
+        name: name.to_owned(),
+        at,
+        target,
+    })
+}
+
 struct Args<'a> {
     rest: &'a [&'a str],
 }
@@ -1088,6 +1134,30 @@ mod tests {
     fn steps(text: &str) -> Vec<Step> {
         let script = parse(text, &HashMap::new()).unwrap();
         script.steps.into_iter().map(|s| s.step).collect()
+    }
+
+    #[test]
+    fn effects_are_played_by_name() {
+        let play = |name: &str, at, target| {
+            Step::Vfx(VfxStep::Play {
+                name: name.into(),
+                at,
+                target,
+            })
+        };
+        assert_eq!(
+            steps(
+                "vfx holy_wave\nvfx explosion at 1 -2.5 target 9 4\n\
+                 vfx explosion target 9 4\nvfx sword-trail2 target 1 2 at 3 4 # both\nvfx stop"
+            ),
+            vec![
+                play("holy_wave", None, None),
+                play("explosion", Some([1.0, -2.5]), Some([9.0, 4.0])),
+                play("explosion", None, Some([9.0, 4.0])),
+                play("sword-trail2", Some([3.0, 4.0]), Some([1.0, 2.0])),
+                Step::Vfx(VfxStep::Stop),
+            ]
+        );
     }
 
     fn error(text: &str) -> String {
@@ -1276,6 +1346,14 @@ mod tests {
             ("effect lighting off", "low, medium or high"),
             ("effect water deep", "off, low, medium or high"),
             ("stand_still_at noon", "number"),
+            ("vfx", "the name of an effect"),
+            ("vfx ../secret", "not the name of an effect"),
+            ("vfx explosion.vfx", "not the name of an effect"),
+            ("vfx explosion 3 4", "expected at X Z or target X Z"),
+            ("vfx explosion at 3", "expected z"),
+            ("vfx explosion target here 4", "not a number"),
+            ("vfx explosion at 1 2 at 3 4", "`at` is there twice"),
+            ("vfx stop now", "too much"),
             ("film_rate fast", "off or 1 to 240"),
             ("film", "a file name"),
             ("interface gone", "on or off"),

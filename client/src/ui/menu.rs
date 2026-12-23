@@ -376,6 +376,9 @@ fn camera(ui: &mut Ui, options: &mut CameraOptions) {
             .suffix("\u{b0}"),
     );
     ui.add_space(6.0);
+    ui.checkbox(&mut options.shake, "Camera shake");
+    theme::note(ui, "Explosions and heavy blows shake the view.");
+    ui.add_space(6.0);
     if ui.button("Reset to defaults").clicked() {
         *options = CameraOptions::default();
     }

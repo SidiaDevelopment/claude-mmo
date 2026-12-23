@@ -5,20 +5,21 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::time::Duration;
 
-use engine::{Context, KeyCode, Vec2, Vec3};
+use engine::{Context, KeyCode, Quat, Vec2, Vec3};
 use protocol::{ChatChannel, EntityId, ItemLocation, ItemRequest, SocialRequest};
 use uuid::Uuid;
+use vfx::{Point, Points};
 
 use super::condition::{is_monster, is_npc, Condition, Place};
 use super::film::Film;
 use super::measure::{self, Sample};
-use super::parse::{MenuStep, Script, ScriptStep, Step, Who};
+use super::parse::{MenuStep, Script, ScriptStep, Step, VfxStep, Who};
 use super::path::{reachable, Navigator};
 use crate::client::{Client, InGame, Screen};
 use crate::game::entities::Entity;
 use crate::game::skills::Readiness;
 use crate::game::trade::ConfirmState;
-use crate::game::{ground_distance, Destination, World};
+use crate::game::{ground_distance, yaw_towards, Destination, World};
 use crate::net::Mode;
 use crate::ui::menu::Page;
 use crate::ui::Action;
@@ -434,6 +435,20 @@ impl Runner {
                     Ok(Progress::Done)
                 } else {
                     Err("there is no such cue; cues need --showcase".into())
+                }
+            }
+            Step::Vfx(VfxStep::Stop) => {
+                client.vfx.stop_all();
+                Ok(Progress::Done)
+            }
+            Step::Vfx(VfxStep::Play { name, at, target }) => {
+                let world = &game(client)?.world;
+                let ground = |[x, z]: [f32; 2]| world.on_ground(Vec3::new(x, 0.0, z));
+                let caster = (world.own_drawn, world.me.yaw());
+                let points = effect_points(caster, at.map(ground), target.map(ground));
+                match client.vfx.play(name, points, now) {
+                    Ok(_) => Ok(Progress::Done),
+                    Err(_) => Err(no_effect(name, &client.vfx.names())),
                 }
             }
             Step::Shop(open) => shop(client, memory, *open, now),
@@ -1218,7 +1233,34 @@ fn allowed_while_leaving(step: &Step) -> bool {
             | Step::End { .. }
             | Step::Screenshot(_)
             | Step::Cue(_)
+            | Step::Vfx(_)
             | Step::Exit
+    )
+}
+
+/// Where an effect of the script is. `caster`: the player's feet and where
+/// they face; `at`: another place for its origin. With a target the origin
+/// faces it, as somebody does who casts at something; else it faces as the
+/// player does, or along +Z at another place.
+fn effect_points((feet, yaw): (Vec3, f32), at: Option<Vec3>, target: Option<Vec3>) -> Points {
+    let origin = at.unwrap_or(feet);
+    let facing = target.and_then(|target| yaw_towards(origin, target));
+    let facing = facing.unwrap_or(if at.is_some() { 0.0 } else { yaw });
+    let points = Points::new(Point::new(origin, Quat::from_rotation_y(facing)));
+    match target {
+        Some(target) => points.with("target", Point::at(target)),
+        None => points,
+    }
+}
+
+fn no_effect(name: &str, known: &[String]) -> String {
+    let known = if known.is_empty() {
+        "there are none".to_owned()
+    } else {
+        format!("there are {}", known.join(", "))
+    };
+    format!(
+        "there is no effect {name:?} in assets/vfx, or its file has errors (see the log); {known}"
     )
 }
 
@@ -1269,6 +1311,40 @@ mod tests {
 
     fn script(text: &str) -> Script {
         super::super::parse::parse(text, &HashMap::new()).unwrap()
+    }
+
+    #[test]
+    fn an_effect_of_a_script_is_where_the_line_says() {
+        let feet = Vec3::new(4.0, 1.0, 5.0);
+        let forwards = |points: &Points| points.origin().rotation * Vec3::Z;
+        // At the player's feet, facing as the player does (yaw 90: along +X).
+        let points = effect_points((feet, std::f32::consts::FRAC_PI_2), None, None);
+        assert_eq!(points.origin().position, feet);
+        assert!(forwards(&points).abs_diff_eq(Vec3::X, 1e-5));
+        assert_eq!(points.get("target"), None);
+        // With a target the caster faces it.
+        let target = Vec3::new(4.0, 3.0, -7.0);
+        let points = effect_points((feet, 0.0), None, Some(target));
+        assert!(forwards(&points).abs_diff_eq(-Vec3::Z, 1e-5));
+        assert_eq!(points.get("target"), Some(Point::at(target)));
+        // Somewhere else.
+        let at = Vec3::new(-10.0, 0.5, 0.0);
+        let points = effect_points((feet, 1.0), Some(at), None);
+        assert_eq!(points.origin(), Point::at(at));
+        let points = effect_points((feet, 1.0), Some(at), Some(at + Vec3::X));
+        assert!(forwards(&points).abs_diff_eq(Vec3::X, 1e-5));
+        // On itself: no direction to face, and no crash.
+        let points = effect_points((feet, 0.0), Some(at), Some(at));
+        assert_eq!(points.origin(), Point::at(at));
+    }
+
+    #[test]
+    fn an_unknown_effect_is_explained() {
+        let known = ["holy_wave".to_owned(), "sword_trail".to_owned()];
+        let message = no_effect("explosion", &known);
+        assert!(message.contains("no effect \"explosion\""), "{message}");
+        assert!(message.contains("holy_wave, sword_trail"), "{message}");
+        assert!(no_effect("explosion", &[]).contains("there are none"));
     }
 
     #[test]

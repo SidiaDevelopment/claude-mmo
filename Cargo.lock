@@ -754,6 +754,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "vfx",
  "worldclock",
 ]
 
@@ -1213,6 +1214,7 @@ dependencies = [
  "clap",
  "engine",
  "interface",
+ "vfx",
 ]
 
 [[package]]

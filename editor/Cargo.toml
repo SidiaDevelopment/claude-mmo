@@ -3,7 +3,7 @@ name = "editor"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-description = "The editor of the game: screens of the interface, later effects and maps."
+description = "The editor of the game: screens of the interface and effects, later maps."
 
 [[bin]]
 name = "mmo-editor"
@@ -15,6 +15,7 @@ workspace = true
 [dependencies]
 engine.workspace = true
 interface = { path = "../crates/interface" }
+vfx.workspace = true
 
 anyhow.workspace = true
 clap = { version = "4.6", features = ["derive"] }
