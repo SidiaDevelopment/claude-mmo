@@ -307,6 +307,40 @@ fn nothing_steep_lies_on_a_street() {
     assert!(steep.is_empty(), "{} squares: {steep:?}", steep.len());
 }
 
+/// The server walks the townsfolk along these lines without looking.
+#[test]
+fn the_ways_of_the_townsfolk_are_free() {
+    let walk = Walk::town();
+    let people = &data().people["town"];
+    let radius = data().game.player.radius;
+    let ground = |at: [f32; 2]| walk.world.ground_at(at);
+    let mut wrong = vec![];
+    for spot in people.spots.values() {
+        if !stands(walk, spot.step) {
+            wrong.push(format!("{}: {:?}", spot.key, spot.step));
+        }
+    }
+    for person in &people.persons {
+        for route in &person.routes {
+            let name = format!("{}, {} to {}", person.key, route.from, route.to);
+            for at in &route.line {
+                if !walk.world.is_free(ground(*at), radius) {
+                    wrong.push(format!("{name}: {at:?}"));
+                }
+            }
+            for ends in route.line.windows(2) {
+                if !walk
+                    .world
+                    .is_path_free(ground(ends[0]), ground(ends[1]), radius)
+                {
+                    wrong.push(format!("{name}: {ends:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
+
 fn from_line(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
     let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
     let t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / (dx * dx + dz * dz).max(1e-9);

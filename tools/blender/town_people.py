@@ -148,12 +148,20 @@ class Ways:
     """Shortest ways on the checked ground, that keep to the streets."""
 
     def __init__(self, town, check):
-        from town_design import GATHER
+        from town_design import GATHER, SEA_EDGE
+        from town_export import PIER, on_the_shore
+        from town_layout import RADIUS, away
         k = 2
+        # The check knows the town only; the game also has what lies on the beach and on the pier.
+        beach = [{"x": x, "z": z, "hx": hx, "hz": hz, "yaw": yaw} for _, x, z, hx, hz, _, yaw in on_the_shore(SEA_EDGE)]
+        beach += [{"x": p[1], "z": p[2], "yaw": 0.0, **({"r": p[3]} if p[0] == "cylinder" else {"hx": p[3], "hz": p[4]})} for p in PIER]
+        room = np.min([check.room] + [away(s, check.cx, check.cz) for s in beach], axis=0)
+        self.reached = check.reached & (room >= RADIUS)
+        self.cx, self.cz, self.fine = check.cx, check.cz, check.cx[0, 1] - check.cx[0, 0]
         n, m = (check.reached.shape[0] // k) * k, (check.reached.shape[1] // k) * k
         four = lambda a, f: f(f(a[:n, :m].reshape(n // k, k, m // k, k), 3), 1)
-        self.ok = four(check.reached, np.all)
-        self.room = four(check.room, np.min)
+        self.ok = four(self.reached, np.all)
+        self.room = four(room, np.min)
         street = four(town.ground.street[:-1, :-1], np.mean) > 0.5
         self.cost = np.where(street, 1.0, 1.7) * np.where(self.room < ROOM, 5.0, 1.0) * np.where(self.room < 0.55, 3.0, 1.0)
         self.x = four(check.cx, np.mean)[0]
@@ -200,8 +208,23 @@ class Ways:
 
     def line(self, cells):
         p = np.array([(self.x[i], self.z[j]) for j, i in cells])
-        keep = _simple(p, 0.3)
-        return [(float(a), float(b)) for a, b in p[keep]]
+        for most in (0.3, 0.2, 0.1, 0.0):  # A short cut must not go through a corner.
+            line = p[_simple(p, most)]
+            if all(self.free(a, b) for a, b in zip(line, line[1:])):
+                break
+        return [(float(a), float(b)) for a, b in line]
+
+    def free(self, a, b):
+        """Whether one can go straight from a to b."""
+        long = math.dist(a, b)
+        t = np.linspace(0, 1, int(long / 0.1) + 2)
+        for side in (-0.2, 0.0, 0.2):  # The cells are coarse: look beside it as well.
+            x = a[0] + (b[0] - a[0]) * t + (b[1] - a[1]) / long * side
+            z = a[1] + (b[1] - a[1]) * t - (b[0] - a[0]) / long * side
+            i, j = (np.round((v - c[0, 0]) / self.fine).astype(int) for v, c in ((x, self.cx), (z, self.cz)))
+            if not self.reached[j, i].all():
+                return False
+        return True
 
 
 def _simple(p, most):
@@ -266,6 +289,13 @@ def build_people(town, check):
         legs = [(a, c) for a, c in zip(stops, stops[1:]) if a != c]
         loop = p.get("loop", [])
         legs += [(a, c) for a, c in zip(loop, loop[1:] + loop[:1])] + [(s, p["rain"]) for s in sorted(set(stops)) if s not in ("home", p["rain"])]
+        # town.people.toml promises a way for whatever can happen: a round ends wherever they
+        # just are, rain can begin before they leave home, and a storm drives them in from anywhere.
+        spots_of_day, storm = stops[1:], "gate_arch" if p.get("night") else "home"
+        after = [c for a, c in zip(spots_of_day, spots_of_day[1:] + spots_of_day[:1]) if a in loop and c not in loop]
+        ends = [(s, c) for c in after for s in loop]
+        storms = [(s, storm) for s in dict.fromkeys(stops + [p["rain"]]) if s != storm]
+        legs += ends + [("home", p["rain"])] * (p["rain"] != "home") + storms
         routes, seen = [], set()
         for a, c in legs:
             if (a, c) in seen or (c, a) in seen:
@@ -275,10 +305,10 @@ def build_people(town, check):
             if cells is None:
                 bad.append(f"no way for {who} from {a} to {c}")
                 continue
-            dry = (a, c) in list(zip(stops, stops[1:])) or a in loop and c in loop
+            dry = (a, c) in list(zip(stops, stops[1:])) or a in loop and c in loop or (a, c) in ends
             line = ways.line(cells)
             long = sum(math.dist(u, v) for u, v in zip(line, line[1:]))
-            routes.append({"from": a, "to": c, "metres": long, "line": line, **({} if dry else {"only": "rain"})})
+            routes.append({"from": a, "to": c, "metres": long, "line": line, **({} if dry else {"only": "storm" if (a, c) in storms else "rain"})})
             mid = cells[6:-6]
             tight = sum(ways.room[q] < 0.8 for q in mid)
             narrow += tight * STEP
@@ -288,7 +318,7 @@ def build_people(town, check):
             if dry:
                 trail.setdefault(who, set()).update(cells)
         cast.append({"id": who, "name": p["name"], "role": p["role"], "fixed": False, "home": {"building": p["home"][0], "door": p["home"][1], "at": list(home)},
-                     "day": [{"from": t, "spot": s, "do": "sleep" if s == "home" else SPOTS[s][4]} for t, s in p["day"]], "rain": p["rain"], "storm_at_night": "home" if not p.get("night") else "gate_arch",
+                     "day": [{"from": t, "spot": s, "do": "sleep" if s == "home" else SPOTS[s][4]} for t, s in p["day"]], "rain": p["rain"], "storm_at_night": storm,
                      **({"loop": loop} if loop else {}), **({"carries": p["carries"]} if "carries" in p else {}), "routes": routes})
     animals = []
     for who, a in ANIMALS.items():

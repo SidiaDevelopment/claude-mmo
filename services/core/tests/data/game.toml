@@ -17,6 +17,7 @@ start_map = "meadow"
 view_distance = 48.0
 loot_lifetime_secs = 6
 loot_pickup_range = 3.0
+day_minutes = 60
 
 [progression]
 max_level = 10
