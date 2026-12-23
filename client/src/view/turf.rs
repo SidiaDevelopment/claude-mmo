@@ -367,6 +367,26 @@ mod tests {
     }
 
     #[test]
+    fn in_a_designed_town_it_grows_where_the_design_says() {
+        let map = testing::designed();
+        let layout = testing::layout(&map);
+        let textures = Textures::load(&testing::assets()).unwrap();
+        let plan = Plan::new(&map, &layout, &textures, |_| (Vec3::ZERO, Vec3::ONE)).unwrap();
+        let turf = Turf::new(&map, &layout, &plan.floors[0], &plan.objects);
+        let mut count = 0;
+        for corner in turf.squares().into_iter().step_by(7) {
+            for plant in turf.grow(corner).iter().flat_map(|s| &s.plants) {
+                count += 1;
+                let at = plant.position.xz();
+                let (square, path) = layout.depths(at);
+                assert!(square < 0.35 && path < 0.12, "{at} is on a street");
+                assert!(layout.free(at).unwrap() > 0.0, "{at} is under something");
+            }
+        }
+        assert!(count > 50_000, "{count}");
+    }
+
+    #[test]
     fn it_stays_low_where_players_walk() {
         on_each_map(|turf, _| {
             for corner in some_squares(turf) {

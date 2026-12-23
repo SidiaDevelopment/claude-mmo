@@ -46,6 +46,16 @@ pub fn cuboid(ray: &Ray, min: Vec3, max: Vec3) -> Option<f32> {
     ])
 }
 
+/// A direction as something sees it that is turned by `degrees`, counted as in
+/// the map file (and as `collision` does it).
+pub fn unturned(v: Vec3, degrees: f32) -> Vec3 {
+    if degrees == 0.0 {
+        return v;
+    }
+    let (sin, cos) = gamedata::sin_cos_degrees(degrees);
+    Vec3::new(v.x * cos - v.z * sin, v.y, v.x * sin + v.z * cos)
+}
+
 /// `height`: of its top, from height 0.
 pub fn obstacle(ray: &Ray, obstacle: &Obstacle) -> Option<f32> {
     match obstacle {
@@ -53,11 +63,20 @@ pub fn obstacle(ray: &Ray, obstacle: &Obstacle) -> Option<f32> {
             center: [x, z],
             half_extents: [hx, hz],
             height,
-        } => cuboid(
-            ray,
-            Vec3::new(x - hx, BOTTOM, z - hz),
-            Vec3::new(x + hx, *height, z + hz),
-        ),
+            rotation,
+        } => {
+            // As the box sees it, which stands along the axes around the origin.
+            let from = ray.origin - Vec3::new(*x, 0.0, *z);
+            let turned = Ray {
+                origin: unturned(from, *rotation),
+                direction: unturned(ray.direction, *rotation),
+            };
+            cuboid(
+                &turned,
+                Vec3::new(-hx, BOTTOM, -hz),
+                Vec3::new(*hx, *height, *hz),
+            )
+        }
         Obstacle::Cylinder {
             center: [x, z],
             radius,
@@ -159,6 +178,7 @@ mod tests {
             center: [0.0, 10.0],
             half_extents: [2.0, 1.0],
             height: 3.0,
+            rotation: 0.0,
         };
         let tree = Obstacle::Cylinder {
             center: [0.0, 5.0],
@@ -169,6 +189,38 @@ mod tests {
         assert!((obstacle(&north, &wall).unwrap() - 9.0).abs() < 1e-4);
         assert!((first_obstacle(&north, &[wall, tree]).unwrap() - 4.0).abs() < 1e-4);
         assert_eq!(first_obstacle(&north, &[]), None);
+    }
+
+    #[test]
+    fn a_turned_box_is_hit_where_feet_stop() {
+        // Long and thin, and turned: the same corners as in the collision world.
+        for rotation in [30.0f32, 90.0, 140.0, -20.0] {
+            let wall = Obstacle::Box {
+                center: [3.0, 10.0],
+                half_extents: [4.0, 0.5],
+                height: 3.0,
+                rotation,
+            };
+            // +x turned by a yaw goes to (cos, -sin).
+            let (sin, cos) = rotation.to_radians().sin_cos();
+            let (along, across) = (Vec3::new(cos, 0.0, -sin), Vec3::new(sin, 0.0, cos));
+            let middle = Vec3::new(3.0, 1.0, 10.0);
+            let hit = |from: Vec3, to: Vec3| {
+                let direction = (to - from).normalize();
+                obstacle(
+                    &Ray {
+                        origin: from,
+                        direction,
+                    },
+                    &wall,
+                )
+            };
+            let near = |hit: Option<f32>, d: f32| hit.is_some_and(|h| (h - d).abs() < 1e-3);
+            assert!(near(hit(middle + along * 9.0, middle), 5.0), "{rotation}");
+            assert!(near(hit(middle + across * 9.0, middle), 8.5), "{rotation}");
+            let past = along * 4.2;
+            assert_eq!(hit(middle + past + across * 9.0, middle + past), None);
+        }
     }
 
     #[test]

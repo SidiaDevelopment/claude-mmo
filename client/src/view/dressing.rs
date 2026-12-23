@@ -5,12 +5,14 @@
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
+use engine::glam::Vec3Swizzles;
 use engine::{Mat4, Vec2, Vec3};
 use gamedata::{MapDef, Obstacle};
 
 use super::land::{self, Land};
 use super::layout::Layout;
 use super::props::Prop;
+use super::raycast::unturned;
 use super::Scatter;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -547,9 +549,12 @@ pub fn distance_to(obstacle: &Obstacle, at: Vec2) -> f32 {
         Obstacle::Box {
             center,
             half_extents,
+            rotation,
             ..
         } => {
-            let d = (at - Vec2::from(*center)).abs() - Vec2::from(*half_extents);
+            let away = at - Vec2::from(*center);
+            let away = unturned(Vec3::new(away.x, 0.0, away.y), *rotation).xz();
+            let d = away.abs() - Vec2::from(*half_extents);
             d.max(Vec2::ZERO).length() + d.max_element().min(0.0)
         }
         Obstacle::Cylinder { center, radius, .. } => at.distance(Vec2::from(*center)) - radius,

@@ -28,7 +28,6 @@ pub mod map;
 mod monsters;
 mod operations;
 pub mod outbox;
-mod path;
 mod progress;
 pub mod runner;
 mod shop;

@@ -35,7 +35,9 @@ height_min = -4.0
 height_max = 8.0
 
 # Solid obstacles. shape = "box" (center, half_extents, height) or
-# shape = "cylinder" (center, radius, height).
+# shape = "cylinder" (center, radius, height). A box may have `rotation`:
+# degrees around the vertical axis (default 0, along x and z), counted like a
+# character's yaw: turning by 90 brings its +z side to +x.
 [[obstacle]]
 shape = "box"
 center = [8.0, -6.0]
@@ -72,7 +74,7 @@ name = "To Stonebridge"
 center = [0.0, 14.0]
 radius = 2.0
 target_map = "town"
-target_pos = [0.0, -26.0]
+target_pos = [5.9, -90.0]
 
 # Monster spawners: keep `count` monsters of type `monster` alive, placed
 # randomly within `radius` of `center`.

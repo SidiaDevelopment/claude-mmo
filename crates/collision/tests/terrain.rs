@@ -78,6 +78,7 @@ fn a_flat_height_file_and_none_at_all_are_the_same_to_the_last_bit() {
                 center: [6.0, 0.0],
                 half_extents: [1.0, 5.0],
                 height: 2.0,
+                rotation: 0.0,
             },
             Obstacle::Cylinder {
                 center: [-5.0, 3.0],

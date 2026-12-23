@@ -1,5 +1,5 @@
-//! Finds the way around obstacles for scripted walking: A* on a 1 m grid,
-//! then straightened.
+//! Finds the way around obstacles for scripted walking: A* on a 1 m grid
+//! (a finer one if that is too coarse for the gaps on the way), then straightened.
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
@@ -13,7 +13,9 @@ use crate::game::{ground_distance, to_glam, to_wire};
 /// Extra space kept to obstacles, so that corners do not catch.
 const MARGIN: f32 = 0.1;
 /// Give up after looking at this many cells.
-const MAX_CELLS: usize = 60_000;
+const MAX_CELLS: usize = 200_000;
+/// Metres between the points of the grid, tried in this order.
+const GRIDS: [f32; 3] = [1.0, 0.5, 0.25];
 const REPLAN_SECONDS: f64 = 1.0;
 
 /// Leads to a goal that may move.
@@ -85,11 +87,22 @@ fn find_path(world: &CollisionWorld, radius: f32, from: Vec3, goal: Vec3) -> Vec
     if is_clear(world, radius, from, goal) {
         return vec![goal];
     }
+    let found = (GRIDS.iter()).find_map(|grid| find_on(*grid, world, radius, from, goal));
+    found.unwrap_or_else(|| vec![goal])
+}
+
+fn find_on(
+    grid: f32,
+    world: &CollisionWorld,
+    radius: f32,
+    from: Vec3,
+    goal: Vec3,
+) -> Option<Vec<Vec3>> {
     type Cell = (i32, i32);
-    let cell = |p: Vec3| (p.x.round() as i32, p.z.round() as i32);
-    let center = |c: Cell| Vec3::new(c.0 as f32, 0.0, c.1 as f32);
+    let cell = |p: Vec3| ((p.x / grid).round() as i32, (p.z / grid).round() as i32);
+    let center = |c: Cell| Vec3::new(c.0 as f32 * grid, 0.0, c.1 as f32 * grid);
     let (start, end) = (cell(from), cell(goal));
-    let estimate = |c: Cell| (ground_distance(center(c), center(end)) * 1000.0) as u32;
+    let estimate = |c: Cell| (ground_distance(center(c), center(end)) / grid * 1000.0) as u32;
 
     let mut open = BinaryHeap::from([Reverse((estimate(start), start))]);
     let mut best: HashMap<Cell, (u32, Cell)> = HashMap::from([(start, (0, start))]);
@@ -123,7 +136,7 @@ fn find_path(world: &CollisionWorld, radius: f32, from: Vec3, goal: Vec3) -> Vec
         }
     }
     if !found {
-        return vec![goal];
+        return None;
     }
     let mut cells = vec![goal];
     let mut at = best[&end].1;
@@ -147,7 +160,7 @@ fn find_path(world: &CollisionWorld, radius: f32, from: Vec3, goal: Vec3) -> Vec
         path.push(here);
         i = last + 1;
     }
-    path
+    Some(path)
 }
 
 fn is_clear(world: &CollisionWorld, radius: f32, from: Vec3, to: Vec3) -> bool {
@@ -212,6 +225,35 @@ mod tests {
         // It is at (0, 14).
         let steps = walk(Vec3::new(0.0, 0.0, 8.0), Vec3::new(0.0, 0.0, 22.0));
         assert!((47..70).contains(&steps), "{steps}");
+    }
+
+    #[test]
+    fn through_the_whole_town() {
+        let data = testing::data();
+        let map = &data.maps["town"];
+        let world = CollisionWorld::new(map);
+        let at = |[x, z]: [f32; 2]| reachable(&world, 0.4, Vec3::new(x, 0.0, z));
+        let places = [
+            [2.0, -7.5],
+            [30.0, 48.0],
+            [-13.4, -33.0],
+            [6.0, -106.0],
+            [30.5, -58.0],
+            [8.0, 66.0],
+            [-39.0, -19.4],
+            [45.5, -13.4],
+        ];
+        for from in places {
+            for to in places.into_iter().filter(|to| *to != from) {
+                let path = find_path(&world, 0.4, at(from), at(to));
+                let mut here = at(from);
+                for next in path {
+                    assert!(is_clear(&world, 0.4, here, next), "from {from:?} to {to:?}");
+                    here = next;
+                }
+                assert_eq!(here, at(to));
+            }
+        }
     }
 
     #[test]

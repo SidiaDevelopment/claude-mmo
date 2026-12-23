@@ -116,4 +116,16 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn around_a_designed_town_it_begins_behind_the_wall() {
+        let map = crate::game::testing::designed();
+        let layout = crate::game::testing::layout(&map);
+        let trees = plant(&map, &layout, 70.0);
+        assert!(trees.len() > COUNT, "{}", trees.len());
+        for tree in &trees {
+            let crown = extent(tree.prop).0 * tree.scale;
+            assert!(layout.outside(&map, tree.at) > crown, "{tree:?}");
+        }
+    }
 }

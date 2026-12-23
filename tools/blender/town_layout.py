@@ -1,11 +1,12 @@
-"""The design of the new town (a proposal; the game does not read it yet).
+"""The design of the town. The game's map is made from it.
 
     blender -b --factory-startup --python tools/blender/town_layout.py
 
 writes town_layout.json (everything that stands, streets, people), town.height.png
 (where feet go: with the decks of the bridges and of the pier), town.ground.png (the
 ground as it is drawn: open under the decks) and town.height.json (their place), checks the
-design and prints a report. `town_plan.py` draws the pictures.
+design and prints a report. If it found no problem, `town_export.py` then writes the game's
+files under data/maps from these. `town_plan.py` draws the pictures.
 
 Coordinates are the game's: x east, z south towards the sea, y up, metres. The sea
 begins where it always did: the town ends at z = 40 at height 0, and there the
@@ -30,6 +31,7 @@ sys.dont_write_bytecode = True
 import numpy as np  # noqa: E402
 
 import beach  # noqa: E402
+import town_export  # noqa: E402
 from paint import _write as write_png  # noqa: E402
 from town_design import (AREAS, ARRIVAL, BANK_PLANTS, EARTH_FLOORS, BOUNDS, BRIDGES, BUILDINGS, FENCES, FIELD, GATHER, LOOSE, NPCS, PORTAL, ROWS, SEA_EDGE, SIGNS, SPAWN,  # noqa: E402
                          STAIRS, STREAM, STREETS, TOWN_WALL, VERGE_PLANTS, VERGES, WALLS, WATER, WOODS)
@@ -334,7 +336,52 @@ class Ground:
         soft = blur(self.h, 1.6)
         keep = blur(self.hard.astype(float), 0.8) > 0.02
         mix = np.where(keep, 0.0, 1.0)
+        level = self.h
         self.h = np.where(GZ >= SEA_EDGE, self.h, self.h + (soft - self.h) * mix)
+        self.shoulders(level, mix, buildings)
+        self.no_posts()
+
+    def shoulders(self, level, mix, buildings):
+        """Keeps banks beside streets off them: a street is smoothed only with itself,
+        and for the next 0.75 m the ground falls or rises gently."""
+        on = self.street & (GZ < SEA_EDGE)
+        alone = blur(level * on, 1.6) / np.maximum(blur(on.astype(float), 1.6), 1e-9)
+        on &= ~self.stairs_mask
+        built = np.zeros((H, W), bool)  # Close to a house its own level counts.
+        for b in buildings:
+            (x0, z0), (x1, z1) = HOUSES[b["model"]]["footprint"]["min"], HOUSES[b["model"]]["footprint"]["max"]
+            lx, lz = to_local(b["x"], b["z"], b["yaw"], GX, GZ)
+            built |= (lx > x0 - 0.15) & (lx < x1 + 0.15) & (lz > z0 - 0.15) & (lz < z1 + 0.15)
+        self.h = np.where(on, level + (alone - level) * mix, self.h)
+        beside, known = np.where(on, self.h, 0.0), on
+        for ring in range(1, 4):
+            total, count = np.zeros((H, W)), np.zeros((H, W))
+            for dj in (-1, 0, 1):
+                for di in (-1, 0, 1):
+                    k = np.roll(known, (dj, di), (0, 1))
+                    total += np.where(k, np.roll(beside, (dj, di), (0, 1)), 0.0)
+                    count += k
+            new = ~known & (count > 0)
+            beside = np.where(new, total / np.maximum(count, 1), beside)
+            known = known | new
+            free = new & ~built & ~self.hard & ~self.stairs_mask & (self.stream_away > STREAM["width"] / 2)
+            room = 0.5 * STEP * ring
+            self.h = np.where(free, np.clip(self.h, beside - room, beside + room), self.h)
+
+    def no_posts(self):
+        """Smooths single steep squares: nobody would see what stops them there."""
+        for _ in range(40):
+            steep = steepness(self.h) > math.tan(math.radians(MAX_SLOPE - 1))
+            around = np.zeros((H, W), bool)
+            for spots in clusters(steep):
+                if len(spots) <= 12:
+                    j0, i0 = spots.min(0)
+                    j1, i1 = spots.max(0)
+                    around[max(j0 - 1, 0):j1 + 3, max(i0 - 1, 0):i1 + 3] = True
+            around &= ~self.hard & ~self.stairs_mask
+            if not around.any():
+                break
+            self.h = np.where(around, blur(self.h, 1.0), self.h)
 
     def decks(self):
         """The ground for feet: with bridges and pier."""
@@ -347,6 +394,11 @@ class Ground:
             walk[on] = (b["y"] + rise)[on]
         on = (GX >= beach.PIER_X - 1.62) & (GX <= beach.PIER_X + 1.62) & (GZ >= SEA_EDGE + beach.PIER_D) & (GZ <= SEA_EDGE + beach.PIER_D + 22)
         walk[on] = 0.0
+        # Its land end lies a little above the sand: no step at the corners.
+        deck = np.argwhere(on)
+        (j0, i0), (_, i1) = deck.min(0), deck.max(0)
+        for j, i in [(j0 - 1, i) for i in range(i0 - 1, i1 + 2)] + [(j, i) for j in range(j0, j0 + 3) for i in (i0 - 1, i1 + 1)]:
+            walk[j, i] /= 2
         return walk
 
     def at(self, x, z, h=None):
@@ -361,6 +413,19 @@ def steepness(h):
     """Of every cell, as gamedata's `steepest_squared`: a tangent."""
     dx, dz = np.diff(h, axis=1) / STEP, np.diff(h, axis=0) / STEP
     return np.sqrt(np.maximum(dx[:-1] ** 2, dx[1:] ** 2) + np.maximum(dz[:, :-1] ** 2, dz[:, 1:] ** 2))
+
+
+def clusters(mask):
+    """Squares that touch, also at corners: an array of (row, column) for each."""
+    left = {(int(j), int(i)) for j, i in np.argwhere(mask)}
+    while left:
+        todo = [left.pop()]
+        for j, i in todo:  # Grows meanwhile.
+            for n in ((j + a, i + b) for a in (-1, 0, 1) for b in (-1, 0, 1)):
+                if n in left:
+                    left.remove(n)
+                    todo.append(n)
+        yield np.array(todo)
 
 
 # --- what stands on it -------------------------------------------------------
@@ -419,15 +484,15 @@ class Town:
             boxes = SOLID.get(model, [(*foot["min"], *foot["max"])])
             for x0, z0, x1, z1 in boxes:
                 cx, cz = to_world(x, z, yaw, (x0 + x1) / 2, (z0 + z1) / 2)
-                self.solids.append({"x": cx, "z": cz, "hx": (x1 - x0) / 2, "hz": (z1 - z0) / 2, "yaw": yaw, "height": HOUSES[model]["height"], "of": owner or model})
+                self.solids.append({"x": cx, "z": cz, "hx": (x1 - x0) / 2, "hz": (z1 - z0) / 2, "yaw": yaw, "height": HOUSES[model]["height"], "of": owner or model, "model": model, "group": group})
         elif note:
             # The open leaf of a gate does not block, or the way beside it is too narrow.
             for b in note["blocks"][:2] if model.endswith("_gate") else note["blocks"]:
                 cx, cz = to_world(x, z, yaw, b["x"] * scale * stretch, b["z"] * scale)
                 if "radius" in b:
-                    self.solids.append({"x": cx, "z": cz, "r": b["radius"] * scale, "height": high, "of": model})
+                    self.solids.append({"x": cx, "z": cz, "r": b["radius"] * scale, "height": high, "of": model, "model": model, "group": group})
                 else:
-                    self.solids.append({"x": cx, "z": cz, "hx": b["width"] / 2 * scale * stretch, "hz": b["depth"] / 2 * scale, "yaw": yaw, "height": high, "of": model})
+                    self.solids.append({"x": cx, "z": cz, "hx": b["width"] / 2 * scale * stretch, "hz": b["depth"] / 2 * scale, "yaw": yaw, "height": high, "of": model, "model": model, "group": group})
         return t
 
     def walls(self):
@@ -712,7 +777,7 @@ class Check:
         t, g, bad = self.town, self.town.ground, list(self.town.problems)
         facts = []
         # Doors.
-        doors = 0
+        self.doors = []
         for b in t.buildings:
             if b["model"] in ("mill_sails", "boathouse", "woodcutter", "harbour_light"):
                 continue
@@ -722,14 +787,15 @@ class Check:
                     lx, lz = -5.0, 4.0  # The foot of its stair.
                 if b["model"] == "town_gate" and d["yaw"] == 0:
                     lz += 0.2
-                (_, far) = self.nearest(*to_world(b["x"], b["z"], b["yaw"], lx, lz))
-                doors += 1
+                before = to_world(b["x"], b["z"], b["yaw"], lx, lz)
+                (_, far) = self.nearest(*before)
+                self.doors.append({"building": b["id"], "at": before})
                 if far > 0.6:
                     bad.append(f"door of {b['id']} is {far:.1f} m from walkable ground")
                 y = g.at(*to_world(b["x"], b["z"], b["yaw"], lx, lz))
                 if abs(y - b["y"]) > 0.2:
                     bad.append(f"door of {b['id']}: ground {y - b['y']:+.2f} m against the floor")
-        facts.append(f"{doors} doors checked from the spawn point")
+        facts.append(f"{len(self.doors)} doors checked from the spawn point")
         # Footprints against each other and against streets.
         solid = [b for b in t.buildings if b["model"] not in ("mill_sails",)]
         for i, a in enumerate(solid):
@@ -900,12 +966,13 @@ def save(town, check, people, report):
         "stairs": [{"name": s["name"], "title": s["title"], "points": s["points"]} for s in STAIRS],
         "stream": {"line": g.stream[::8].tolist(), "width": STREAM["water_width"], "depth": STREAM["depth"], "pond": STREAM["pond"]},
         "buildings": [{"id": b["id"], "title": b["title"], "model": b["model"], "x": b["x"], "y": b["y"], "z": b["z"], "yaw": b["yaw"]} for b in town.buildings],
+        "doors_note": "where one stands before each door", "doors": check.doors,
         "columns": ["model", "x", "y", "z", "yaw", "scale", "slope", "stretch", "group", "owner"],
         "columns_note": "slope: metres up per metre along the model's own +x (y += x * slope); stretch: factor along its own x",
         "things": [[t["model"], t["x"], t["y"], t["z"], t["yaw"], t["scale"], t["slope"], t["stretch"], t["group"], t["owner"]] for t in town.things],
         "lights": marks, "obstacles": solids, "woods": WOODS, "people": people, "report": report}
     text = json.dumps(tidy(data), separators=(",", ":"), ensure_ascii=False)
-    for key in ('"things":[', '"obstacles":[', '"lights":[', '"people":{', '"spots":{', '"cast":[', '"meeting":[', '"buildings":['):
+    for key in ('"things":[', '"obstacles":[', '"lights":[', '"people":{', '"spots":{', '"cast":[', '"meeting":[', '"buildings":[', '"doors":['):
         text = text.replace(key, "\n" + key + "\n")
     for a, b in (("],[", "],\n["), ("},{", "},\n{")):
         text = text.replace(a, b)
@@ -933,6 +1000,8 @@ def main():
     for b in bad:
         print("  !", b)
     save(town, check, people, {"facts": facts, "problems": bad})
+    if not bad:
+        town_export.main()
     sys.stdout.flush()
 
 

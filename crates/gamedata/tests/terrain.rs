@@ -96,8 +96,9 @@ fn png(size: [u32; 2], depth: png::BitDepth, bytes: &[u8]) -> Vec<u8> {
 struct Folder(PathBuf);
 
 impl Folder {
-    fn new() -> Self {
-        let folder = std::env::temp_dir().join(format!("mmo-terrain-{}", std::process::id()));
+    fn new(name: &str) -> Self {
+        let name = format!("mmo-terrain-{name}-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
         std::fs::create_dir_all(folder.join("maps")).unwrap();
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
         for part in ["", "maps"] {
@@ -132,7 +133,7 @@ impl Drop for Folder {
 
 #[test]
 fn a_map_file_names_its_heights() {
-    let folder = Folder::new();
+    let folder = Folder::new("heights");
     let write = |name: &str, bytes: &[u8]| {
         std::fs::write(folder.0.join("maps").join(name), bytes).unwrap();
     };
@@ -160,7 +161,6 @@ fn a_map_file_names_its_heights() {
     assert_eq!(height(64.0, -64.0), -1.0);
     assert!(height(-64.0, 64.0).abs() < 1e-6);
     assert_eq!(height(64.0, 64.0), 2.0);
-    assert!(data.maps["town"].terrain.is_none());
 
     let good = "test.height.png";
     for (section, reason) in [
@@ -180,6 +180,29 @@ fn a_map_file_names_its_heights() {
 }
 
 #[test]
+fn boxes_can_be_turned() {
+    let folder = Folder::new("boxes");
+    let obstacle = |more: &str| {
+        format!(
+            "\n[[obstacle]]\nshape = \"box\"\ncenter = [40.0, 40.0]\n\
+             half_extents = [1.0, 2.0]\nheight = 1.0\n{more}\n"
+        )
+    };
+    for (more, expected) in [("", 0.0), ("rotation = -30.5", -30.5)] {
+        let data = folder.load(&obstacle(more)).unwrap();
+        match data.maps["meadow"].obstacle.last().unwrap() {
+            Obstacle::Box { rotation, .. } => assert_eq!(*rotation, expected),
+            other => panic!("{other:?}"),
+        }
+    }
+    for wrong in ["nan", "inf", "400.0"] {
+        let error = folder.load(&obstacle(&format!("rotation = {wrong}")));
+        let error = error.unwrap_err();
+        assert!(error.contains("obstacle"), "{error}");
+    }
+}
+
+#[test]
 fn the_real_rules_are_these() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let rules = GameData::load(dir).unwrap().game.terrain;
@@ -191,12 +214,11 @@ fn real_data() -> GameData {
     GameData::load(dir).unwrap()
 }
 
-/// The town stays as it was; the meadow has hills to walk up, and its middle
-/// and its edge are at height 0.
+/// The meadow has hills to walk up, and its middle and its edge are at
+/// height 0.
 #[test]
 fn the_real_meadow_has_hills() {
     let data = real_data();
-    assert!(data.maps["town"].terrain.is_none());
     let meadow = &data.maps["meadow"];
     let heights = meadow.terrain.as_ref().unwrap().heights();
     assert!(heights.height_at(36.0, -30.0) > 6.0);

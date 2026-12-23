@@ -538,6 +538,7 @@ mod tests {
             center: [0.0, -4.0],
             half_extents: [5.0, 1.0],
             height: 10.0,
+            rotation: 0.0,
         };
         let mut orbit = OrbitCamera::new(0.0);
         let camera = orbit.place(

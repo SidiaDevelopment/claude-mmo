@@ -1,6 +1,6 @@
 //! A town that was designed by hand: what stands where, how high its ground is and
 //! what lies on it. The files in `assets/maps/<map>/` are written by
-//! `tools/blender/town_export.py`; where one can walk is up to the map file. The
+//! `tools/blender/town_scene_export.py`; where one can walk is up to the map file. The
 //! client reads them once, when somebody first comes to the map.
 
 mod models;
@@ -379,6 +379,47 @@ mod tests {
             let at = |x| town.height(Vec2::new(x, z as f32));
             assert!((at(72.01) - at(71.99)).abs() < 0.05);
         }
+    }
+
+    #[test]
+    fn feet_are_on_the_ground_that_is_drawn() {
+        let town = town();
+        let data = testing::data();
+        let world = collision::CollisionWorld::new(&data.maps["town"]);
+        let radius = data.game.player.radius;
+        // There feet are on planks and stones, which are models.
+        let decks = [
+            (Vec2::new(5.5, 40.0), Vec2::new(10.5, 72.0)),
+            (Vec2::new(21.0, -76.0), Vec2::new(35.0, -71.0)),
+            (Vec2::new(25.0, -17.5), Vec2::new(35.0, -14.5)),
+        ];
+        let (mut count, mut off) = (0, Vec::new());
+        for (x, z) in (-134..134).flat_map(|x| (-226..140).map(move |z| (x, z))) {
+            let at = Vec2::new(x as f32, z as f32) * 0.5;
+            let place = protocol::Vec3 {
+                x: at.x,
+                y: 0.0,
+                z: at.y,
+            };
+            let on_deck = decks
+                .iter()
+                .any(|(a, b)| at.cmpgt(*a).all() && at.cmplt(*b).all());
+            if on_deck || !world.is_free(place, radius) {
+                continue;
+            }
+            count += 1;
+            let step = world.height_at(at.x, at.y) - town.height(at);
+            if step.abs() > 0.1 {
+                off.push((at, step));
+            }
+        }
+        assert!(count > 30_000, "{count}");
+        assert!(
+            off.is_empty(),
+            "{}: {:?}",
+            off.len(),
+            &off[..off.len().min(30)]
+        );
     }
 
     #[test]

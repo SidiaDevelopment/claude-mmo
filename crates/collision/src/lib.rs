@@ -3,9 +3,9 @@
 //! Everything is a circle moving on the ground plane (`x`, `z`) among boxes
 //! and cylinders. Heights play no part in it: results have the height of the
 //! ground there, which is `GROUND_Y` on a map without a height file. Ground
-//! that is too steep or too deep under water is a wall. The core and the client must call [`CollisionWorld::step`] with the same
-//! arguments to get the same result, which is what makes client prediction
-//! work.
+//! that is too steep or too deep under water is a wall. The core and the client
+//! must call [`CollisionWorld::step`] with the same arguments to get the same
+//! result, which is what makes client prediction work.
 //!
 //! ```
 //! # let map: gamedata::MapDef = gamedata::MapDef {
@@ -20,6 +20,7 @@
 //! assert!((next.x - 0.3).abs() < 1e-5);
 //! ```
 
+pub mod path;
 mod terrain;
 mod world;
 

@@ -1,17 +1,18 @@
-//! Path finding for monsters: A* over a coarse grid of walkable cells.
+//! Path finding for monsters and bots: A* over a coarse grid of walkable cells.
 //! Used only when the straight way is blocked.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
-use collision::{distance_squared, CollisionWorld, GROUND_Y};
 use gamedata::MapDef;
 use protocol::Vec3;
+
+use crate::{distance_squared, CollisionWorld, GROUND_Y};
 
 const CELL: f32 = 1.0;
 /// Bound on cells per axis; huge maps get larger cells.
 const MAX_CELLS_PER_AXIS: f32 = 1024.0;
-/// Bound on the work of one search.
+/// Bound on the work of one search, unless another is asked for.
 const MAX_VISITED: usize = 8192;
 
 /// Neighbours in x, z; the index is the bit in `NavGrid::links`.
@@ -41,8 +42,12 @@ pub struct NavGrid {
 
 impl NavGrid {
     pub fn new(map: &MapDef, collision: &CollisionWorld, radius: f32) -> Self {
+        Self::with_cell(map, collision, radius, CELL)
+    }
+
+    fn with_cell(map: &MapDef, collision: &CollisionWorld, radius: f32, cell: f32) -> Self {
         let size = [map.max[0] - map.min[0], map.max[1] - map.min[1]];
-        let cell = CELL.max(size[0].max(size[1]) / MAX_CELLS_PER_AXIS);
+        let cell = cell.max(size[0].max(size[1]) / MAX_CELLS_PER_AXIS);
         let count = |s: f32| (s / cell).ceil().max(1.0) as i32;
         let (columns, rows) = (count(size[0]), count(size[1]));
         let mut grid = Self {
@@ -110,16 +115,71 @@ impl NavGrid {
     }
 }
 
+/// All places that can be reached from one place on foot.
+pub struct Region {
+    grid: NavGrid,
+    reached: Vec<bool>,
+}
+
+impl Region {
+    /// Fine enough for the gaps in fences and between buildings.
+    const CELL: f32 = 0.25;
+
+    /// What a circle of `radius` can reach from `start`. Nothing, if it cannot
+    /// move from there.
+    pub fn around(map: &MapDef, collision: &CollisionWorld, radius: f32, start: Vec3) -> Self {
+        let grid = NavGrid::with_cell(map, collision, radius, Self::CELL);
+        let mut reached = vec![false; grid.links.len()];
+        let mut next: Vec<usize> = grid
+            .cell_near(start, collision, radius)
+            .into_iter()
+            .collect();
+        while let Some(cell) = next.pop() {
+            if std::mem::replace(&mut reached[cell], true) {
+                continue;
+            }
+            let (x, z) = grid.coords(cell);
+            let beside = NEIGHBOURS.iter().enumerate();
+            let linked = beside.filter(|(n, _)| grid.links[cell] & (1 << n) != 0);
+            next.extend(linked.filter_map(|(_, (dx, dz))| grid.index(x + dx, z + dz)));
+        }
+        Self { grid, reached }
+    }
+
+    /// Whether a free position belongs to it.
+    pub fn contains(&self, collision: &CollisionWorld, position: Vec3) -> bool {
+        self.grid
+            .cell_near(position, collision, self.grid.radius)
+            .is_some_and(|cell| self.reached[cell])
+    }
+}
+
 /// Runs searches; keeps its memory between them.
-#[derive(Default)]
 pub struct PathFinder {
     /// Per cell: the search it was last touched in, cost so far, predecessor.
     cells: Vec<(u32, u32, u32)>,
     open: BinaryHeap<Reverse<(u32, u32)>>,
     search: u32,
+    max_visited: usize,
+}
+
+impl Default for PathFinder {
+    fn default() -> Self {
+        Self::with_limit(MAX_VISITED)
+    }
 }
 
 impl PathFinder {
+    /// Gives up after looking at `max_visited` cells in one search.
+    pub fn with_limit(max_visited: usize) -> Self {
+        Self {
+            cells: Vec::new(),
+            open: BinaryHeap::new(),
+            search: 0,
+            max_visited,
+        }
+    }
+
     /// Way points from `from` to a place next to `to`, without `from`.
     /// None if there is no way or it is too long.
     pub fn find(
@@ -128,6 +188,19 @@ impl PathFinder {
         collision: &CollisionWorld,
         from: Vec3,
         to: Vec3,
+    ) -> Option<Vec<Vec3>> {
+        self.find_through(grid, collision, from, to, |_, _| true)
+    }
+
+    /// Like [`find`](Self::find), but only over those steps from one cell to
+    /// the next that `open` allows.
+    pub fn find_through(
+        &mut self,
+        grid: &NavGrid,
+        collision: &CollisionWorld,
+        from: Vec3,
+        to: Vec3,
+        open: impl Fn(Vec3, Vec3) -> bool,
     ) -> Option<Vec<Vec3>> {
         let start = grid.cell_near(from, collision, grid.radius)?;
         // The target may stand closer to a wall than this circle can go.
@@ -147,7 +220,7 @@ impl PathFinder {
         };
         self.cells[start] = (self.search, 0, start as u32);
         self.open.push(Reverse((0, start as u32)));
-        for _ in 0..MAX_VISITED {
+        for _ in 0..self.max_visited {
             let Reverse((_, current)) = self.open.pop()?;
             let current = current as usize;
             if current == goal {
@@ -164,7 +237,9 @@ impl PathFinder {
                 };
                 let next_cost = cost + if n < 4 { STRAIGHT } else { DIAGONAL };
                 let known = self.cells[next];
-                if known.0 != self.search || next_cost < known.1 {
+                if (known.0 != self.search || next_cost < known.1)
+                    && open(grid.center(x, z), grid.center(x + dx, z + dz))
+                {
                     self.cells[next] = (self.search, next_cost, current as u32);
                     self.open
                         .push(Reverse((next_cost + estimate(x + dx, z + dz), next as u32)));

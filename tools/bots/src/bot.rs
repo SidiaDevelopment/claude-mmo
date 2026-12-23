@@ -425,8 +425,13 @@ impl Bot {
         let portals: Vec<(Vec3, f32)> = portals
             .map(|p| (ground(p.center), p.radius + PORTAL_MARGIN))
             .collect();
+        let map = &self.me()?.map;
+        let ways = self.backend.ways.get(map);
+        let ways = ways.with_context(|| format!("map {map:?} is not in the data"))?;
         let dir = match &self.motion {
-            Some(motion) => self.steering.toward(solids, motion, &portals, goal, near),
+            Some(motion) => self
+                .steering
+                .toward(solids, ways, motion, &portals, goal, near),
             None => [0.0, 0.0],
         };
         self.frame(dir).await

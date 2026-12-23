@@ -312,6 +312,7 @@ fn houses(map: &MapDef, spawn: Vec2, seed: u32) -> Vec<House> {
             center,
             half_extents,
             height,
+            ..
         } => Some((Vec2::from(*center), Vec2::from(*half_extents), *height)),
         Obstacle::Cylinder { .. } => None,
     });

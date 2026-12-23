@@ -66,13 +66,17 @@ mod tests {
     use crate::game::testing;
 
     #[test]
-    fn one_can_walk_to_the_end_of_the_pier_and_nowhere_else() {
+    fn one_can_walk_to_the_end_of_the_pier_and_not_into_the_sea() {
         let data = testing::data();
         let map = &data.maps["town"];
         let radius = data.game.player.radius;
         let coast = Coast::of("town").unwrap();
         let world = CollisionWorld::new(map);
-        let at = |x: f32, z: f32| protocol::Vec3 { x, y: 0.0, z };
+        let at = |x: f32, z: f32| protocol::Vec3 {
+            x,
+            y: world.height_at(x, z),
+            z,
+        };
         let walk = |from: protocol::Vec3, to: [f32; 2]| {
             let mut place = from;
             for _ in 0..2000 {
@@ -87,26 +91,22 @@ mod tests {
         // Past what stands on the deck, to its end.
         let end = walk(at(8.2, 60.0), [8.2, 90.0]);
         assert!((69.0..70.0).contains(&end.z), "{end:?}");
-        // Never off the way or the deck.
-        let (from, to) = (gate.x - coast.way.0, gate.x + coast.way.0);
-        for z in 0..120 {
-            let z = 40.5 + z as f32 * 0.25;
-            for x in -80..=80 {
-                let x = x as f32 * 0.5;
-                if world.is_free(at(x, z), radius) {
-                    assert!(x - radius >= from - 0.01 && x + radius <= to + 0.01);
-                    assert!(z + radius <= 70.01);
-                }
-            }
+        // The sand is open as well, but nobody gets deeper than one can wade.
+        let deepest =
+            map.terrain.as_ref().unwrap().water_level().unwrap() - data.game.terrain.wading_depth;
+        for x in [-55.0, -20.0, 0.0, 30.0, 55.0] {
+            let end = walk(at(x, coast.edge + 2.0), [x, 90.0]);
+            assert!(end.z > 45.0, "{end:?}");
+            assert!(world.height_at(end.x, end.z) >= deepest - 0.02, "{end:?}");
         }
     }
 
     #[test]
-    fn the_land_is_the_town_as_it_was() {
+    fn the_land_ends_at_the_beach() {
         let data = testing::data();
         let map = &data.maps["town"];
         let land = Coast::land(map);
-        assert_eq!((land.min, land.max), ([-40.0; 2], [40.0; 2]));
+        assert_eq!((land.min, land.max), (map.min, [map.max[0], 40.0]));
         assert!(land.obstacle.len() < map.obstacle.len());
         let meadow = &data.maps["meadow"];
         assert_eq!(Coast::land(meadow).max, meadow.max);

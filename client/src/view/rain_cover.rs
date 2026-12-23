@@ -179,7 +179,7 @@ mod tests {
 
     #[test]
     fn the_pier_and_roofs_keep_the_rain_off() {
-        let data = testing::data();
+        let data = testing::lands();
         let assets = testing::assets();
         let mut shelters = Shelters::default();
         shelters.add(Prop::House, &load_gltf(Prop::House.path(&assets)).unwrap());

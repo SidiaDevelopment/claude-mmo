@@ -10,12 +10,21 @@ pub fn data() -> GameData {
 }
 
 /// With the maps as [`crate::view`] plans them: without what lies beyond a coast.
+/// `town` is a flat town that nobody designed, whose houses and stalls follow
+/// from its obstacles; for the one of the game see [`designed`].
 pub fn lands() -> GameData {
     let mut data = data();
+    let plain = serde_json::from_str(include_str!("plain_town.json")).expect("must parse");
+    data.maps.insert("town".into(), plain);
     for map in data.maps.values_mut() {
         *map = crate::view::coast::Coast::land(map).into_owned();
     }
     data
+}
+
+/// The land of the town of the game.
+pub fn designed() -> gamedata::MapDef {
+    crate::view::coast::Coast::land(&data().maps["town"]).into_owned()
 }
 
 pub fn layout(map: &gamedata::MapDef) -> crate::view::layout::Layout {

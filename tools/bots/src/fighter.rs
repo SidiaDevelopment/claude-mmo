@@ -1021,7 +1021,8 @@ mod tests {
     fn goes_through_the_portal_to_where_it_hunts() {
         let mut s = Scene::new(Style::default());
         s.view.me.as_mut().unwrap().map = "town".into();
-        assert_eq!(s.decide_after(0).goal.unwrap().0.z, -34.0);
+        let portal = ground(s.data.maps["town"].portal[0].center);
+        assert_eq!(s.decide_after(0).goal.unwrap().0, portal);
         s.view.me.as_mut().unwrap().map = "meadow".into();
         s.fighter.errand = Some(Errand { done_since: None });
         assert_eq!(s.decide_after(0).goal.unwrap().0.z, 14.0);
