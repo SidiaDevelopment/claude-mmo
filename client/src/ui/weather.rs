@@ -6,7 +6,9 @@ use engine::RainQuality;
 
 use super::{scene_options, theme};
 use crate::view::scene_options::SceneOptions;
-use crate::weather::{Choice, Control, Flashes, Overrides, Place, Report, State, RAIN_DETAILS};
+use crate::weather::{
+    Choice, Control, Flashes, LineReport, Overrides, Place, Report, State, RAIN_DETAILS, SPEEDS,
+};
 
 const WIDTH: f32 = 470.0;
 
@@ -133,8 +135,16 @@ fn contents(
         }
     });
     theme::caption(ui, "Changes");
-    let speeds = [("Within a minute", false), ("At once", true)];
-    row(ui, &mut control.instant, &speeds);
+    let kinds = [("With a front, as it really comes", false), ("At once", true)];
+    row(ui, &mut control.instant, &kinds);
+    theme::caption(ui, "Speed of the weather");
+    let names = SPEEDS.map(|speed| (format!("x{speed:.0}"), speed));
+    let speeds = names.each_ref().map(|(name, speed)| (name.as_str(), *speed));
+    row(ui, &mut control.speed, &speeds);
+    theme::note(
+        ui,
+        "While this window is open. A front needs 5 to 8 minutes, at x10 about 40 seconds.",
+    );
 
     theme::caption(ui, "Lightning");
     ui.horizontal(|ui| {
@@ -194,7 +204,7 @@ fn contents(
                 &mut set.lightning,
                 rate,
                 1.0,
-                0.0..=12.0,
+                0.0..=10.0,
                 "",
             );
         });
@@ -246,6 +256,43 @@ fn number(
     ui.end_row();
 }
 
+/// On a map with north at the top, where Z grows to the south.
+fn compass(direction: engine::Vec2) -> &'static str {
+    const NAMES: [&str; 8] = [
+        "north",
+        "north-east",
+        "east",
+        "south-east",
+        "south",
+        "south-west",
+        "west",
+        "north-west",
+    ];
+    let turn = direction.x.atan2(-direction.y) / std::f32::consts::FRAC_PI_4;
+    NAMES[(turn.round() as i32).rem_euclid(8) as usize]
+}
+
+fn where_it_is(line: &LineReport) -> String {
+    let (distance, side) = (line.distance, compass(line.direction));
+    if distance < 1.0 {
+        "The front is overhead".to_owned()
+    } else if line.overhead > 0.0 {
+        format!("The front is {distance:.0} km away in the {side}")
+    } else {
+        format!("The front has gone on, {distance:.0} km to the {side}")
+    }
+}
+
+fn what_comes(line: &LineReport) -> String {
+    if line.overhead > 0.0 {
+        return format!("Its clouds are overhead in {}", clock(line.overhead));
+    }
+    match line.drops.filter(|seconds| *seconds > 0.0) {
+        Some(seconds) => format!("First drops in {}", clock(seconds)),
+        None => format!("All of it is over in {}", clock(line.over)),
+    }
+}
+
 fn readout(ui: &mut Ui, report: &Report) {
     theme::caption(ui, "Now");
     let state = if report.progress < 1.0 {
@@ -260,6 +307,10 @@ fn readout(ui: &mut Ui, report: &Report) {
         report.to.name().to_owned()
     };
     ui.label(RichText::new(state).size(17.0).strong());
+    if let Some(line) = &report.line {
+        ui.label(where_it_is(line));
+        ui.label(what_comes(line));
+    }
     ui.label(match report.next_change {
         Some(seconds) => format!("Next change in {}", clock(seconds)),
         None => "Stays like this: chosen by you".to_owned(),
@@ -293,6 +344,22 @@ fn readout(ui: &mut Ui, report: &Report) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_front_is_told_in_words() {
+        let mut line = LineReport {
+            distance: 12.3,
+            direction: engine::Vec2::new(-1.0, -0.3),
+            overhead: 125.0,
+            drops: Some(139.0),
+            over: 365.0,
+        };
+        assert_eq!(where_it_is(&line), "The front is 12 km away in the west");
+        assert_eq!(what_comes(&line), "Its clouds are overhead in 2:05");
+        (line.overhead, line.drops) = (-5.0, Some(9.0));
+        assert_eq!(what_comes(&line), "First drops in 0:09");
+        assert_eq!(compass(engine::Vec2::Y), "south");
+    }
 
     #[test]
     fn times_are_minutes_and_seconds() {

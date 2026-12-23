@@ -40,6 +40,9 @@ pub struct Weather {
     pub cover: Option<Arc<RainCover>>,
     /// While a flash lasts, for as many frames as it does.
     pub lightning: Option<Lightning>,
+    /// Rain that is seen below the clouds somewhere else, while it comes or goes.
+    /// Needs a calculated sky.
+    pub distant: Option<DistantRain>,
     /// In place of [`Water::sea_state`](crate::Water::sea_state), for all water that is
     /// set after this: the sea of a map and the boats on it follow the weather without
     /// knowing of it. May change slowly.
@@ -47,6 +50,16 @@ pub struct Weather {
     /// Seconds. `None`: [`Context::elapsed`](crate::Context::elapsed). The same
     /// time gives the same drops.
     pub time: Option<f64>,
+}
+
+/// Grey shafts of rain on the horizon.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DistantRain {
+    /// Where it is from here, along X and Z.
+    pub to: Vec2,
+    pub metres: f32,
+    /// 0 to 1.
+    pub amount: f32,
 }
 
 /// One flash of lightning, as bright as it is at this moment. Its light comes on
@@ -61,6 +74,11 @@ pub struct Lightning {
     /// A bolt is seen between the clouds and the ground; the same number is always
     /// the same shape.
     pub bolt: Option<u32>,
+    /// How bright that is, from 0 to 1. It may flicker, unlike `light`, which fills
+    /// the whole picture.
+    pub channel: f32,
+    /// And its branches, compared with it.
+    pub branches: f32,
 }
 
 /// White with a little blue, as eyes remember it.
@@ -76,7 +94,7 @@ const BAKED: f32 = 1.0;
 const MIDDLE: f32 = 700.0;
 const LOWEST: f32 = 0.42;
 /// Where bolts begin, in metres.
-const CLOUDS: f32 = 1050.0;
+const CLOUDS: f32 = 1250.0;
 
 pub(crate) fn part(value: f32) -> f32 {
     if value.is_finite() {
@@ -139,7 +157,8 @@ pub struct RainCover {
     corner: Vec2,
     cell: f32,
     size: (usize, usize),
-    heights: Vec<f32>,
+    /// And whether water stands there, from 0 to 1: drops make rings.
+    heights: Vec<[f32; 2]>,
     /// Of the ground around it.
     elsewhere: f32,
     id: u64,
@@ -164,20 +183,30 @@ impl RainCover {
             corner,
             cell,
             size,
-            heights: vec![ground; size.0 * size.1],
+            heights: vec![[ground, 0.0]; size.0 * size.1],
             elsewhere: ground,
             id: NEXT.fetch_add(1, Ordering::Relaxed),
         })
     }
 
     /// Sets the ground: a function of X and Z.
-    pub fn with_ground(mut self, height: impl Fn(f32, f32) -> f32) -> Self {
+    pub fn with_ground(self, height: impl Fn(f32, f32) -> f32) -> Self {
+        self.with(0, height)
+    }
+
+    /// Sets where the ground is hard or water, from 0 to 1. Elsewhere there are no
+    /// rings, as on grass and sand. All that is [added](Self::add) later is hard.
+    pub fn with_hard_ground(self, hard: impl Fn(f32, f32) -> f32) -> Self {
+        self.with(1, |x, z| hard(x, z).clamp(0.0, 1.0))
+    }
+
+    fn with(mut self, number: usize, height: impl Fn(f32, f32) -> f32) -> Self {
         for (i, cell) in self.heights.iter_mut().enumerate() {
             let place = Vec2::new((i % self.size.0) as f32, (i / self.size.0) as f32) + 0.5;
             let at = self.corner + place * self.cell;
             let height = height(at.x, at.y);
             if height.is_finite() {
-                *cell = height;
+                cell[number] = height;
             }
         }
         self
@@ -218,7 +247,9 @@ impl RainCover {
                 if first >= -1e-4 && second >= -1e-4 && third >= -1e-4 {
                     let height = a.z * first + b.z * second + c.z * third;
                     let cell = &mut self.heights[z as usize * self.size.0 + x as usize];
-                    *cell = cell.max(height);
+                    if height > cell[0] {
+                        *cell = [height, 1.0];
+                    }
                 }
                 x += 1.0;
             }
@@ -234,7 +265,7 @@ impl RainCover {
             && place.x < self.size.0 as f32
             && place.y < self.size.1 as f32;
         if inside {
-            self.heights[place.y as usize * self.size.0 + place.x as usize]
+            self.heights[place.y as usize * self.size.0 + place.x as usize][0]
         } else {
             self.elsewhere
         }
@@ -248,7 +279,7 @@ impl RainCover {
         (self.size.0 as u32, self.size.1 as u32)
     }
 
-    pub(crate) fn heights(&self) -> &[f32] {
+    pub(crate) fn heights(&self) -> &[[f32; 2]] {
         &self.heights
     }
 
@@ -263,11 +294,12 @@ impl RainCover {
     }
 }
 
-/// A straight piece of a bolt: from, to, how thick and how bright.
+/// A straight piece of a bolt: from, to, and how thick, below 0 for a branch.
 pub(crate) type BoltPart = [[f32; 4]; 2];
 
-/// Always the same bolt for the same number: a crooked line with a few branches that
-/// get thinner and do not reach the ground.
+/// Always the same bolt for the same number: one crooked line from the clouds to the
+/// ground, and a few much thinner branches. They fork off it below the clouds, or they
+/// would look like bolts of their own, go down beside it and end soon.
 pub(crate) fn bolt(place: Vec3, shape: u32) -> Vec<BoltPart> {
     let mut random = Random(shape.wrapping_mul(0x9E37_79B9) | 1);
     let aside = Vec3::new(random.around(), 0.0, random.around()) * 260.0;
@@ -284,14 +316,27 @@ pub(crate) fn bolt(place: Vec3, shape: u32) -> Vec<BoltPart> {
             ]);
         }
     };
-    add(&main, 1.0, 0.85);
-    for _ in 0..5 {
-        let at = 6 + (random.unit() * (main.len() as f32 * 0.65)) as usize;
-        let begin = main[at.min(main.len() - 1)];
-        let down = begin.y * (0.25 + 0.35 * random.unit());
-        let out = Vec3::new(random.around(), 0.0, random.around()) * down * 1.1;
-        let end = begin + out - Vec3::Y * down;
-        add(&crooked(&mut random, begin, end, 4), 0.45, 0.05);
+    add(&main, 1.0, 0.8);
+    let last = main.len() - 1;
+    for i in 0..4 {
+        // Spread over its length, from a third of the way down.
+        let part = 0.34 + 0.13 * (i as f32 + random.unit());
+        let at = ((part * last as f32) as usize).min(last - 1);
+        let begin = main[at];
+        // On from where the bolt is going, turned aside by 25 to 50 degrees.
+        let on = (main[(at + 8).min(last)] - main[at.saturating_sub(4)]).normalize_or(Vec3::NEG_Y);
+        let turn = Vec3::new(random.around(), 0.0, random.around()).normalize_or(Vec3::X);
+        let out = (on + turn * (0.5 + 0.6 * random.unit())).normalize_or(on);
+        let long = (begin.y * 0.45).min(60.0 + 170.0 * random.unit());
+        let end = begin + out * long;
+        let branch = crooked(&mut random, begin, end, 4);
+        add(&branch, -0.42, -0.04);
+        if random.unit() < 0.5 {
+            let fork = branch[6 + (random.unit() * 4.0) as usize];
+            let turn = Vec3::new(random.around(), -0.8, random.around());
+            let end = fork + turn.normalize_or(Vec3::NEG_Y) * long * 0.4;
+            add(&crooked(&mut random, fork, end, 3), -0.2, -0.02);
+        }
     }
     parts
 }
@@ -338,6 +383,8 @@ mod tests {
                 place: Vec3::new(900.0, 0.0, 0.0),
                 light,
                 bolt: None,
+                channel: 0.0,
+                branches: 0.0,
             }),
             ..Weather::default()
         }
@@ -375,6 +422,9 @@ mod tests {
         ] {
             assert!((cover.height_at(x, z) - height).abs() < 1e-3, "{x} {z}");
         }
+        let cover = cover.with_hard_ground(|x, _| x);
+        assert_eq!(cover.heights()[0], [0.0, 0.0]);
+        assert_eq!(cover.heights()[39], [-1.0, 1.0]);
         assert!(RainCover::new(corner, 0.0, (4, 4), 0.0).is_err());
         assert!(RainCover::new(corner, 1.0, (0, 4), 0.0).is_err());
     }
@@ -391,7 +441,20 @@ mod tests {
         for part in &parts {
             assert!(part.iter().flatten().all(|n| n.is_finite()));
             assert!(end(&part[0]).distance(end(&part[1])) < 200.0);
-            assert!((0.0..=1.0).contains(&part[0][3]));
+            assert!((-0.5..=1.0).contains(&part[0][3]));
+        }
+        // One bolt: all else begins on it, well below the clouds, and is much thinner.
+        for shape in 0..60 {
+            let parts = bolt(place, shape);
+            let (branches, main): (Vec<_>, Vec<_>) = parts.iter().partition(|p| p[0][3] < 0.0);
+            assert_eq!(main.len(), 64);
+            let forks = branches.iter().filter(|p| p[0][3] == -0.42);
+            for fork in forks.clone() {
+                assert!(main.iter().any(|p| p[0] == [fork[0][0], fork[0][1], fork[0][2], p[0][3]]));
+                assert!(fork[0][1] < CLOUDS * 0.75);
+            }
+            assert_eq!(forks.count(), 4);
+            assert!(branches.iter().all(|p| p[1][1] > 0.0 && p[1][3] <= 0.0));
         }
     }
 }

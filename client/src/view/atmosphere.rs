@@ -159,26 +159,36 @@ impl Look {
         let view = shown.numbers.view;
         air.fog_start *= farther * view * view;
         air.fog_end *= farther * view;
+        // Rain hides most near the ground, where it splashes; roofs and crowns of trees
+        // stand out of it.
+        let low = shown.numbers.rain.clamp(0.0, 1.0).sqrt();
         let mut light = Light::default();
         let quality = options.scene.clouds;
         let thick = quality != CloudQuality::Off;
         let mut baked = moment.map_or(1.0, Moment::baked);
         let mut sky = options.scene.calculated_sky(ctx).then(|| {
             let own = self.weather;
+            // Clouds that come with a front are fast.
+            let hurry = shown.front.map_or(1.0, |front| front.hurry());
             Sky {
                 brightness: own.brightness,
                 haze: own.haze,
                 ground,
                 clouds: Clouds {
+                    front: weather::cloud_front(shown, self.cloud_cover(thick))
+                        .filter(|_| options.sky.clouds.is_none()),
                     cover: options
                         .sky
                         .clouds
                         .unwrap_or_else(|| weather::cover(shown, self.cloud_cover(thick)))
                         .clamp(0.0, 1.0),
-                    velocity: own.drift * (1.0 + 1.6 * shown.numbers.wind),
+                    velocity: own.drift * (1.0 + 1.6 * shown.numbers.wind) * hurry,
                     time: options.wind_time,
                 },
-                fog: SkyFog::default(),
+                fog: SkyFog {
+                    falloff: 60.0 - 36.0 * low,
+                    ..SkyFog::default()
+                },
                 ..Sky::default()
             }
         });

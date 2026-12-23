@@ -396,7 +396,8 @@ fn shade_detailed(in: VertexOutput, dry: vec3<f32>, dry_detail: Detail) -> vec3<
     let total = reflecting * (-1.04 * edge + r.z) + (1.04 * edge + r.w);
     var surroundings = hemisphere(horizon) * here * total;
     if has_sky() {
-        surroundings = sky_reflection(mirrored, detail.roughness, normal, ambient) * total;
+        surroundings = sky_reflection(mirrored, detail.roughness, normal, ambient)
+            * (total * mirrored_in_water(wet.puddle, mirrored));
     }
 
     // Really matte things lose their highlights: a film of light over grass and
@@ -496,6 +497,7 @@ fn fs_layered(in: VertexOutput) -> @location(0) vec4<f32> {
         second = textureSampleGrad(layer_2, base_color_sampler, at_2, right * size, down * size).rgb;
     }
     if globals.detail.x * ground.metres.w == 0.0 {
+        hard_ground = saturate(max(in.layers.x, in.layers.y));
         base = mix(base, first, layer_share(first, in.layers.x, settings.y));
         base = mix(base, second, layer_share(second, in.layers.y, settings.w));
         return vec4<f32>(shade(in, base), 1.0);
@@ -518,6 +520,9 @@ fn fs_layered(in: VertexOutput) -> @location(0) vec4<f32> {
     let share_2 = height_share(texel_2.w, in.layers.y, settings.w);
     base = mix(mix(base, first, share_1), second, share_2);
     let texel = mix(mix(texel_0, texel_1, share_1), texel_2, share_2);
+    // For the puddles.
+    hard_ground = max(share_1, share_2);
+    ground_rise = texel.w;
     // The last number is a height here.
     return vec4<f32>(shade_detailed(in, base, detail_of(vec4<f32>(texel.xyz, 0.0))), 1.0);
 }

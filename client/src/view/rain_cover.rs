@@ -10,6 +10,7 @@ use gamedata::MapDef;
 use serde::Deserialize;
 
 use super::coast::Coast;
+use super::layout::Layout;
 use super::props::Prop;
 
 /// Side of a cell in metres.
@@ -66,6 +67,9 @@ pub struct Things {
     /// From this z on the ground is that of the shore.
     edge: f32,
     meshes: Vec<(MeshData, Mat4)>,
+    /// Knows where stones and paths are.
+    layout: Layout,
+    terrain: Option<Arc<gamedata::Terrain>>,
 }
 
 impl Things {
@@ -97,6 +101,8 @@ impl Things {
             size: (size.x as usize, size.y as usize),
             edge: Coast::of(&map.key).map_or(f32::INFINITY, |c| c.edge),
             meshes,
+            layout: Layout::new(map),
+            terrain: map.terrain.clone(),
         }
     }
 
@@ -110,13 +116,24 @@ impl Things {
                 return None;
             }
         };
+        let edge = self.edge;
+        let on_land = |x, z| match &self.terrain {
+            Some(terrain) => terrain.heights().height_at(x, z),
+            None => 0.0,
+        };
+        cover = cover.with_ground(on_land).with_hard_ground(|x, z| {
+            let (square, path) = self.layout.depths(Vec2::new(x, z));
+            let on_way = z < edge && square.max(path) > 0.0;
+            // Rings on the sea as well.
+            let on_sea = z >= edge && shore.is_some_and(|s| s.depth_at(x, z) > 0.0);
+            f32::from(u8::from(on_way || on_sea))
+        });
         if let Some(shore) = shore {
             let level = shore.level();
             // The land behind the beach is not in its height map.
-            let edge = self.edge;
             cover = cover.with_ground(|x, z| {
                 if z < edge {
-                    0.0
+                    on_land(x, z)
                 } else {
                     level + (-shore.depth_at(x, z)).max(0.0)
                 }

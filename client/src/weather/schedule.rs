@@ -3,25 +3,34 @@
 //! same rain and every flash at the same moment. Knows neither engine nor network.
 //!
 //! Time is cut into fronts of about [`FRONT`] seconds, each with its own state,
-//! and into short slots with at most one strike of lightning.
+//! and into short slots with at most one strike of lightning. How one state takes the
+//! place of the last is in [`super::front`].
 
-use super::{lerp, Numbers, State, BLEND};
+use super::front::{Front as Line, Passage};
+use super::{Numbers, State};
 
 /// Seconds from one front to the next, and how much earlier or later each can
-/// begin: they last from 5 to 20 minutes.
-const FRONT: f64 = 750.0;
-const EARLIER_OR_LATER: f64 = 225.0;
+/// begin: they last from 8 to 24 minutes. The shortest is as long as the longest
+/// [`Passage`], so that nothing begins before the last thing is over.
+const FRONT: f64 = 960.0;
+const EARLIER_OR_LATER: f64 = 240.0;
 
-/// How often each state is chosen, out of the sum.
-const SHARES: [(State, u32); 7] = [
-    (State::Clear, 26),
-    (State::Fair, 34),
-    (State::Overcast, 14),
-    (State::Rain, 10),
-    (State::HeavyRain, 5),
-    (State::Thunderstorm, 6),
-    (State::Mist, 5),
-];
+/// States follow each other in groups that make sense: clouds before rain, rain
+/// before a storm. How often each is chosen, out of the sum. All begin with fair
+/// weather and end with something that can come before it.
+const GROUPS: [(u32, [State; 6]); 8] = {
+    use State::{Clear, Fair, HeavyRain, Mist, Overcast, Rain, Thunderstorm};
+    [
+        (18, [Fair, Clear, Fair, Clear, Fair, Clear]),
+        (16, [Fair, Clear, Fair, Overcast, Fair, Clear]),
+        (8, [Fair, Clear, Mist, Overcast, Fair, Clear]),
+        (12, [Fair, Clear, Fair, Rain, Fair, Clear]),
+        (9, [Fair, Overcast, Rain, Overcast, Fair, Clear]),
+        (11, [Fair, Overcast, Rain, HeavyRain, Rain, Overcast]),
+        (17, [Fair, Overcast, Rain, Thunderstorm, Rain, Overcast]),
+        (9, [Fair, Overcast, HeavyRain, Thunderstorm, Rain, Overcast]),
+    ]
+};
 
 /// Seconds until everything is wet in heavy rain, and until it is dry again.
 const WETTING: f64 = 60.0;
@@ -31,16 +40,22 @@ const REMEMBERED: f64 = 420.0;
 const STEP: f64 = 10.0;
 
 /// Seconds in which there is at most one strike, and how late in them it can
-/// begin: the flickers of two never come together.
-const SLOT: f64 = 5.0;
-const LATEST: f64 = 3.4;
+/// begin: two are always some seconds apart.
+const SLOT: f64 = 6.0;
+const LATEST: f64 = 3.2;
 /// Seconds that a flash lasts.
-pub const FLASH: f64 = 1.4;
+pub const FLASH: f64 = 0.9;
+/// Seconds between the beginnings of two at least, wherever they come from.
+pub const APART: f64 = 2.6;
 /// Seconds that thunder needs for a kilometre.
 const SOUND: f64 = 3.0;
 /// Metres from the middle of the map: never in the town.
 const NEAREST: f32 = 380.0;
 const FARTHEST: f32 = 3600.0;
+/// Those of a storm that is on its way are farther, but not so far that nobody would
+/// notice them, and this many degrees to each side of its middle.
+const DISTANT: f32 = 14_000.0;
+const ASIDE: f32 = 38.0;
 
 /// One weather after another on one map.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +63,7 @@ pub struct Schedule {
     seed: u64,
 }
 
-/// A stretch of one state. It blends into it during the first [`BLEND`] seconds.
+/// A stretch of one state, with the [`Passage`] to it at its beginning.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Front {
     pub state: State,
@@ -92,22 +107,14 @@ impl Schedule {
         number as f64 * FRONT + off
     }
 
-    /// Those with odd numbers are never as the ones beside them, or a front would
-    /// last twice as long.
     fn state(&self, number: i64) -> State {
-        let even = number.rem_euclid(2) == 0;
-        let taken = if even {
-            [None; 2]
-        } else {
-            [number - 1, number + 1].map(|n| Some(self.state(n)))
-        };
-        let left = SHARES.iter().filter(|(s, _)| !taken.contains(&Some(*s)));
-        let sum: u32 = left.clone().map(|(_, share)| share).sum();
-        let mut chosen = self.random(2, number) * f64::from(sum);
-        for (state, share) in left {
+        let sum: u32 = GROUPS.iter().map(|(share, _)| share).sum();
+        let mut chosen = self.random(2, number.div_euclid(6)) * f64::from(sum);
+        let place = number.rem_euclid(6) as usize;
+        for (share, states) in &GROUPS {
             chosen -= f64::from(*share);
             if chosen < 0.0 {
-                return *state;
+                return states[place];
             }
         }
         State::Fair
@@ -150,10 +157,16 @@ impl Schedule {
         fronts.take_while(|f| f.begins < time + seconds).collect()
     }
 
-    pub fn numbers(&self, time: f64) -> Numbers {
+    /// How the state of a time came, and how many seconds ago that began.
+    pub fn passage(&self, time: f64) -> (Passage, f64) {
         let (before, front) = self.at(time);
-        let part = blended(time - front.begins, BLEND);
-        lerp(&before.numbers(), &front.state.numbers(), part)
+        let passage = Passage::new(before.numbers(), front.state);
+        (passage, time - front.begins)
+    }
+
+    pub fn numbers(&self, time: f64) -> Numbers {
+        let (passage, since) = self.passage(time);
+        passage.numbers(since)
     }
 
     /// How wet the ground is, from 0 to 1.
@@ -168,46 +181,55 @@ impl Schedule {
         wet
     }
 
-    fn strike_in(&self, slot: i64) -> Option<Strike> {
-        let begins = slot as f64 * SLOT;
-        let time = begins + self.random(3, slot) * LATEST;
-        let a_minute = f64::from(self.numbers(time).lightning);
-        self.strike(slot, time, a_minute)
-    }
-
     /// The strike of a slot, if there are so many in a minute.
-    fn strike(&self, slot: i64, time: f64, a_minute: f64) -> Option<Strike> {
-        if self.random(4, slot) >= a_minute * SLOT / 60.0 {
+    fn strike(&self, slot: i64, weather: impl Fn(f64) -> Sky) -> Option<Strike> {
+        let time = slot as f64 * SLOT + self.random(3, slot) * LATEST;
+        let sky = weather(time);
+        if self.random(4, slot) >= f64::from(sky.a_minute) * SLOT / 60.0 {
             return None;
         }
         // More of them far away than near: there is more room.
         let far = self.random(5, slot).powf(0.8) as f32;
-        let distance = NEAREST + (FARTHEST - NEAREST) * far;
-        let angle = self.random(6, slot) as f32 * std::f32::consts::TAU;
+        let turn = self.random(6, slot) as f32;
+        let place = match sky.line.and_then(|line| line.storm()) {
+            Some((to, away)) => {
+                let aside = ((turn * 2.0 - 1.0) * ASIDE).to_radians();
+                let distance = away * 0.8 + 600.0 + 4500.0 * far;
+                engine::Vec2::from_angle(aside).rotate(to) * distance.clamp(NEAREST, DISTANT)
+            }
+            None => {
+                let distance = NEAREST + (FARTHEST - NEAREST) * far;
+                engine::Vec2::from_angle(turn * std::f32::consts::TAU) * distance
+            }
+        };
         Some(Strike {
             time,
-            place: [distance * angle.sin(), distance * angle.cos()],
+            place: place.to_array(),
             seed: (self.random(7, slot) * f64::from(u32::MAX)) as u32,
             has_bolt: self.random(8, slot) < 0.65,
         })
     }
 
-    /// All strikes that begin between two times, those in the past first.
-    /// `a_minute`: instead of as many as the weather has.
-    pub fn strikes(&self, from: f64, to: f64, a_minute: Option<f32>) -> Vec<Strike> {
+    /// What the schedule has for lightning at a time.
+    pub fn sky(&self, time: f64) -> Sky {
+        let (passage, since) = self.passage(time);
+        Sky {
+            a_minute: passage.numbers(since).lightning,
+            line: passage.front(since),
+        }
+    }
+
+    /// All strikes that begin between two times, those in the past first. `weather`:
+    /// at a time, [`Self::sky`] or what somebody has chosen.
+    pub fn strikes(&self, from: f64, to: f64, weather: impl Fn(f64) -> Sky) -> Vec<Strike> {
         let slot = |time: f64| (time / SLOT).floor() as i64;
         let slots = slot(from)..=slot(to);
-        let strikes = slots.filter_map(|slot| match a_minute {
-            Some(rate) => {
-                let time = slot as f64 * SLOT + self.random(3, slot) * LATEST;
-                self.strike(slot, time, rate.into())
-            }
-            None => self.strike_in(slot),
-        });
+        let strikes = slots.filter_map(|slot| self.strike(slot, &weather));
         strikes.filter(|s| s.time >= from && s.time <= to).collect()
     }
 
-    /// Looks as far ahead as two fronts can last.
+    /// Looks as far ahead as two fronts can last. `a_minute`: instead of what the
+    /// schedule has.
     pub fn next_strike(&self, time: f64, a_minute: Option<f32>) -> Option<Strike> {
         let mut from = time;
         while from < time + 2400.0 {
@@ -219,13 +241,27 @@ impl Schedule {
                 continue;
             }
             let to = from + 60.0;
-            if let Some(next) = self.strikes(from, to, a_minute).first() {
+            let weather = |time| match a_minute {
+                Some(a_minute) => Sky {
+                    a_minute,
+                    line: None,
+                },
+                None => self.sky(time),
+            };
+            if let Some(next) = self.strikes(from, to, weather).first() {
                 return Some(*next);
             }
             from = to;
         }
         None
     }
+}
+
+/// How much lightning there is, and where the storm is if it is not here.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sky {
+    pub a_minute: f32,
+    pub line: Option<Line>,
 }
 
 impl Strike {
@@ -249,46 +285,85 @@ impl Strike {
         self.time + f64::from(self.distance()) / 1000.0 * SOUND
     }
 
-    /// How bright it is so many seconds after it began, from 0 to 1. Two or three
-    /// flickers, a third of a second and more apart, each weaker than the last.
+    /// How bright its light is everywhere so many seconds after it began, from 0 to 1.
+    /// It comes and goes once: a whole picture that flickers hurts, and for some people
+    /// it is dangerous. The flickering is in the bolt, see [`Self::channel`].
     pub fn light(&self, age: f64) -> f32 {
         if !(0.0..FLASH).contains(&age) {
             return 0.0;
         }
-        let own = |shift: u32| ((self.seed >> shift) & 0xff) as f32 / 255.0;
         let age = age as f32;
-        let second = 0.36 + 0.08 * own(0);
-        let third = second + 0.38 + 0.08 * own(8);
-        let flicker = |begins: f32, strength: f32, decay: f32| {
+        let begins = (age / 0.03).min(1.0);
+        // As long as the bolt is lit again and again it gets weaker only slowly.
+        let decays = if age < 0.3 {
+            1.0 - 0.45 * age / 0.3
+        } else {
+            0.55 * (-(age - 0.3) / 0.14).exp()
+        };
+        let end = ((FLASH as f32 - age) / 0.3).min(1.0);
+        begins * decays * end * self.nearness()
+    }
+
+    /// When the bolt is lit, in seconds after the first time, and how bright: two to
+    /// four times within a third of a second, always the same bolt, weaker each time.
+    fn pulses(&self) -> impl Iterator<Item = (f32, f32)> {
+        let own = |shift: u32| ((self.seed >> shift) & 0xff) as f32 / 255.0;
+        let count = 2 + (own(16) * 2.99) as usize;
+        let gaps = [0.0, 0.075 + 0.03 * own(0), 0.08 + 0.03 * own(8), 0.085];
+        let mut time = 0.0;
+        let strengths = [1.0, 0.62, 0.42, 0.28];
+        gaps.into_iter()
+            .zip(strengths)
+            .take(count)
+            .map(move |(gap, strength)| {
+                time += gap;
+                (time, strength)
+            })
+    }
+
+    /// How bright the bolt itself is, from 0 to 1.
+    pub fn channel(&self, age: f64) -> f32 {
+        if !(0.0..FLASH).contains(&age) {
+            return 0.0;
+        }
+        let age = age as f32;
+        let lit = self.pulses().map(|(begins, strength)| {
             let t = age - begins;
             if t < 0.0 {
                 return 0.0;
             }
-            // Not from one frame to the next: that hurts.
-            strength * (t / 0.03).min(1.0) * (-(t - 0.03).max(0.0) / decay).exp()
-        };
-        let thrice = if own(16) > 0.45 { 0.5 } else { 0.0 };
-        let sum = flicker(0.0, 1.0, 0.11)
-            .max(flicker(second, 0.72 + 0.15 * own(24), 0.13))
-            .max(flicker(third, thrice, 0.16));
-        let end = ((FLASH as f32 - age) / 0.3).min(1.0);
-        sum * end * self.nearness()
+            strength * (t / 0.008).min(1.0) * (-(t - 0.012).max(0.0) / 0.034).exp()
+        });
+        let lit = lit.fold(0.0, f32::max);
+        // Nothing of it is left when the last light in the clouds goes.
+        if lit < 0.01 {
+            0.0
+        } else {
+            lit
+        }
     }
 
-    /// The same without any flickering.
+    /// How bright the branches are, compared with the bolt: the first time only.
+    pub fn branches(&self, age: f64) -> f32 {
+        let second = self.pulses().nth(1).map_or(0.0, |(begins, _)| begins);
+        (1.0 - age as f32 / (second - 0.005)).clamp(0.0, 1.0).sqrt()
+    }
+
+    /// The light without any flickering, also of the bolt.
     pub fn soft_light(&self, age: f64) -> f32 {
         if !(0.0..FLASH).contains(&age) {
             return 0.0;
         }
         let age = age as f32;
-        let part = (age / 0.25).min(1.0) * ((FLASH as f32 - age) / 0.9).min(1.0);
+        let part = (age / 0.2).min(1.0) * ((FLASH as f32 - age) / 0.6).min(1.0);
         0.3 * part * self.nearness()
     }
 
     /// Far away it is a glow behind the clouds.
     fn nearness(&self) -> f32 {
-        let far = ((self.distance() - NEAREST) / (FARTHEST - NEAREST)).clamp(0.0, 1.0);
-        1.0 - 0.68 * far
+        let distance = self.distance();
+        let far = ((distance - NEAREST) / (FARTHEST - NEAREST)).clamp(0.0, 1.0);
+        (1.0 - 0.68 * far) * (FARTHEST / distance.max(FARTHEST)).powf(0.7)
     }
 }
 
@@ -322,9 +397,10 @@ mod tests {
         for i in 0..200 {
             let time = f64::from(i) * 977.3;
             assert_eq!(a.numbers(time), b.numbers(time));
+            assert_eq!(a.sky(time), b.sky(time));
             assert_eq!(a.wetness(time), b.wetness(time));
             let to = time + 60.0;
-            assert_eq!(a.strikes(time, to, None), b.strikes(time, to, None));
+            assert_eq!(a.strikes(time, to, |t| a.sky(t)), b.strikes(time, to, |t| b.sky(t)));
         }
         let differ =
             |t: i32| a.at(f64::from(t) * 700.0) != Schedule::of("meadow").at(f64::from(t) * 700.0);
@@ -335,7 +411,7 @@ mod tests {
     }
 
     #[test]
-    fn fronts_last_from_five_to_twenty_minutes_and_differ() {
+    fn fronts_last_from_eight_to_24_minutes_and_differ() {
         for map in ["town", "meadow", "x"] {
             let schedule = Schedule::of(map);
             let mut time = -5000.0;
@@ -343,8 +419,10 @@ mod tests {
                 let (before, front) = schedule.at(time);
                 assert!(front.begins <= time && time < front.ends);
                 let minutes = (front.ends - front.begins) / 60.0;
-                assert!((5.0..=20.0).contains(&minutes), "{minutes}");
+                assert!((8.0..=24.0).contains(&minutes), "{minutes}");
                 assert_ne!(before, front.state);
+                let (passage, since) = schedule.passage(time);
+                assert!(passage.seconds() <= front.ends - front.begins, "{since}");
                 time = front.ends;
             }
         }
@@ -363,6 +441,44 @@ mod tests {
         assert!((0.48..0.7).contains(&good), "{good}");
         let storms = share(&[State::Thunderstorm]);
         assert!((0.03..0.10).contains(&storms), "{storms}");
+    }
+
+    #[test]
+    fn a_storm_never_follows_good_weather() {
+        use State::{Clear, Fair, HeavyRain, Overcast, Rain, Thunderstorm};
+        let schedule = Schedule::of("meadow");
+        let mut time = 0.0;
+        for _ in 0..5000 {
+            let (before, front) = schedule.at(time);
+            match front.state {
+                Thunderstorm => assert!([Rain, HeavyRain].contains(&before), "{before:?}"),
+                HeavyRain => assert!([Rain, Overcast].contains(&before), "{before:?}"),
+                Clear => assert!([Fair].contains(&before), "{before:?}"),
+                _ => {}
+            }
+            time = front.ends;
+        }
+    }
+
+    #[test]
+    fn a_storm_is_heard_from_where_it_comes() {
+        let schedule = Schedule::of("town");
+        let storm = Passage::new(State::Overcast.numbers(), State::Thunderstorm);
+        let weather = |since: f64| Sky {
+            a_minute: storm.numbers(since).lightning,
+            line: storm.front(since),
+        };
+        let coming = schedule.strikes(0.0, 200.0, weather);
+        assert!(coming.len() > 3, "{}", coming.len());
+        let from = -storm.front(1.0).unwrap().toward;
+        for strike in &coming {
+            let to = engine::Vec2::from(strike.place).normalize();
+            assert!(to.dot(from) > 0.75);
+            assert!(strike.light(0.05) < 0.4);
+        }
+        assert!(coming[0].thunder() - coming[0].time > 25.0);
+        let last = coming.last().unwrap().distance();
+        assert!(last < coming[0].distance());
     }
 
     #[test]
@@ -407,35 +523,49 @@ mod tests {
     #[test]
     fn lightning_only_in_storms_and_never_two_at_once() {
         let schedule = Schedule::of("town");
-        let strikes = schedule.strikes(0.0, 4.0 * DAY, None);
+        let strikes = schedule.strikes(0.0, 8.0 * DAY, |t| schedule.sky(t));
         assert!(strikes.len() > 100, "{}", strikes.len());
         for pair in strikes.windows(2) {
-            assert!(pair[1].time - pair[0].time > FLASH);
+            assert!(pair[1].time - pair[0].time > APART);
         }
         for strike in &strikes {
             assert!(schedule.numbers(strike.time).lightning > 0.0);
             let distance = strike.distance();
-            assert!((NEAREST - 1.0..FARTHEST + 1.0).contains(&distance));
+            assert!((NEAREST - 1.0..DISTANT + 1.0).contains(&distance));
             let delay = strike.thunder() - strike.time;
             assert!((delay - f64::from(distance) * 0.003).abs() < 1e-3);
         }
         let first = strikes[0];
         assert_eq!(schedule.next_strike(first.time - 100.0, None), Some(first));
-        assert!(schedule.strikes(0.0, 600.0, Some(0.0)).is_empty());
-        assert!(schedule.strikes(0.0, 600.0, Some(6.0)).len() > 30);
+        let always = |a_minute| {
+            move |_| Sky {
+                a_minute,
+                line: None,
+            }
+        };
+        assert!(schedule.strikes(0.0, 600.0, always(0.0)).is_empty());
+        assert!(schedule.strikes(0.0, 600.0, always(6.0)).len() > 30);
     }
 
     #[test]
-    fn flashes_do_not_flicker_more_than_three_times_a_second() {
+    fn the_light_comes_once_and_only_the_bolt_flickers() {
         for seed in (0..400u32).map(|i| i.wrapping_mul(0x9e37_79b9)) {
             let strike = Strike::at(0.0, NEAREST, 0.0, seed);
-            let light = |i: i32| strike.light(f64::from(i) * 0.005);
-            let peaks = (1..300).filter(|i| light(*i) > light(i - 1) && light(*i) >= light(i + 1));
-            let peaks: Vec<i32> = peaks.collect();
-            assert!((2..=3).contains(&peaks.len()), "{seed}: {peaks:?}");
-            assert!(peaks.windows(2).all(|p| p[1] - p[0] >= 66), "{peaks:?}");
-            assert!(light(peaks[0]) > light(peaks[1]));
-            assert_eq!((strike.light(-0.1), strike.light(FLASH)), (0.0, 0.0));
+            let peaks = |light: &dyn Fn(f64) -> f32| -> Vec<(f64, f32)> {
+                let at = |i: i32| light(f64::from(i) * 0.002);
+                let peaks = (1..450).filter(|i| at(*i) > at(i - 1) && at(*i) >= at(i + 1));
+                peaks.map(|i| (f64::from(i) * 0.002, at(i))).collect()
+            };
+            let light = |age| strike.light(age);
+            assert_eq!(peaks(&light).len(), 1, "a picture must not flicker");
+            let bolt = peaks(&|age| strike.channel(age));
+            assert!((2..=4).contains(&bolt.len()), "{seed}: {bolt:?}");
+            assert!(bolt.windows(2).all(|p| p[0].1 > p[1].1), "{bolt:?}");
+            assert!(bolt.last().unwrap().0 < 0.35, "{bolt:?}");
+            assert!(strike.branches(0.01) > 0.8);
+            assert_eq!(strike.branches(bolt[1].0), 0.0, "only the first time");
+            assert_eq!((light(-0.1), light(FLASH)), (0.0, 0.0));
+            assert_eq!(strike.channel(0.7), 0.0);
             assert!((0..300).all(|i| strike.soft_light(f64::from(i) * 0.005) <= 0.3));
         }
     }
@@ -447,6 +577,6 @@ mod tests {
             let _ = (schedule.at(time), schedule.upcoming(0.0, 3600.0));
         }
         let hour = schedule.upcoming(0.0, 3600.0);
-        assert!((3..=8).contains(&hour.len()));
+        assert!((2..=7).contains(&hour.len()));
     }
 }

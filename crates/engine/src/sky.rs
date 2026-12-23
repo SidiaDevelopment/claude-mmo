@@ -58,6 +58,34 @@ pub struct Clouds {
     /// [`Context::elapsed`](crate::Context::elapsed). A fixed time gives the same
     /// picture every time.
     pub time: Option<f64>,
+    /// While other weather comes over the sky. Only clouds of a
+    /// [`Cloudscape`](crate::Cloudscape) show it.
+    pub front: Option<CloudFront>,
+}
+
+/// A line across the sky with other clouds on each side of it, which the game moves.
+/// [`Clouds::cover`] and [`Sky::brightness`] stay those above the camera.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CloudFront {
+    /// Where it moves to, along X and Z.
+    pub toward: Vec2,
+    /// Where the line is: metres from the middle of the world in that direction.
+    /// Negative while it has not come to the middle.
+    pub edge: f32,
+    /// Metres in which one side changes into the other.
+    pub width: f32,
+    /// Where it has not been yet.
+    pub ahead: CloudSide,
+    pub behind: CloudSide,
+}
+
+/// What clouds are like on one side of a [`CloudFront`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CloudSide {
+    /// As [`Clouds::cover`].
+    pub cover: f32,
+    /// Compared with those above the camera; 1 is the same.
+    pub brightness: f32,
 }
 
 impl Default for Clouds {
@@ -66,6 +94,7 @@ impl Default for Clouds {
             cover: 0.4,
             velocity: Vec2::new(9.0, 4.0),
             time: None,
+            front: None,
         }
     }
 }

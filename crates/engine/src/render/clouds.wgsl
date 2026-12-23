@@ -33,6 +33,11 @@ struct CloudModel {
     old_forward: vec4<f32>,
     old_right: vec4<f32>,
     old_up: vec4<f32>,
+    // Of a front: the direction that it moves to, how far it is along that, 1 / the
+    // metres in which one side becomes the other. All 0 without one.
+    front: vec4<f32>,
+    // Ahead of it and behind it: how much of the sky is covered, how bright it is.
+    sides: vec4<f32>,
 }
 
 @group(1) @binding(0) var<uniform> clouds: CloudModel;
@@ -61,6 +66,34 @@ fn vs_full(@builtin(vertex_index) index: u32) -> FullOutput {
     return FullOutput(vec4<f32>(x, y, 0.0, 1.0));
 }
 
+// How bright it is at the last place, compared with above the camera.
+var<private> shade_here: f32 = 1.0;
+
+// How much of the sky is covered around a place. `lump`: 0 to 1, so that a front is
+// no straight line.
+fn share_at(at: vec2<f32>, lump: f32) -> f32 {
+    if clouds.front.w == 0.0 {
+        return clouds.layer.w;
+    }
+    let ahead = dot(at, clouds.front.xy) - clouds.front.z + (lump - 0.5) * 5000.0;
+    let passed = 1.0 - smoothstep(-0.5, 0.5, ahead * clouds.front.w);
+    shade_here = mix(clouds.sides.y, clouds.sides.w, passed);
+    return mix(clouds.sides.x, clouds.sides.z, passed);
+}
+
+// The sky itself is as bright as above the camera. Where the weather is another one
+// it is not: what that adds, in the place where this line of sight gets to the clouds.
+fn other_sky(direction: vec3<f32>) -> vec3<f32> {
+    if clouds.front.w == 0.0 || direction.y <= 0.0 {
+        return vec3<f32>(0.0);
+    }
+    let eye = globals.camera_position.xyz;
+    let far = min(distance_to(clouds.layer.x - eye.y, direction.y), FARTHEST);
+    share_at(eye.xz + direction.xz * far, 0.5);
+    let more = clamp(shade_here - 1.0, -0.7, 4.0) * smoothstep(0.0, 0.14, direction.y);
+    return calm_haze(direction) * more;
+}
+
 // How much cloud there is at a place on the map: 0 none, 1 closed. Groups of clouds
 // with blue between them, and in the groups the single masses. Without the small
 // parts of the map: they would become walls and folds from the bottom to the top.
@@ -68,7 +101,7 @@ fn cover_at(at: vec2<f32>) -> f32 {
     let place = at / clouds.slope.w;
     let group = textureSampleLevel(cloud_noise, repeating, place / MAP_LARGE + clouds.map_offsets.xy, 1.5).r;
     let mass = textureSampleLevel(cloud_noise, repeating, place / MAP_SMALL + clouds.map_offsets.zw, 2.0).g;
-    let share = clouds.layer.w;
+    let share = share_at(at, group);
     let least = 0.80 - 0.85 * share + 0.5 * saturate(1.0 - share / 0.15);
     // A wide rise: the masses grow together, and thin out slowly at their sides.
     return smoothstep(least - 0.12, least + 0.55, 1.3 * group + 0.3 * mass - 0.3);
@@ -185,7 +218,8 @@ fn distance_to(height: f32, up: f32) -> f32 {
 
 fn walk(direction: vec3<f32>, offset: f32) -> Seen {
     let eye = globals.camera_position.xyz;
-    let nothing = Seen(vec4<f32>(0.0, 0.0, 0.0, 1.0), vec4<f32>(FARTHEST, 0.0, 0.0, 0.0));
+    let behind = other_sky(direction);
+    let nothing = Seen(vec4<f32>(behind, 1.0), vec4<f32>(FARTHEST, 0.0, 0.0, 0.0));
     if direction.y < 0.004 || eye.y >= clouds.layer.x {
         return nothing;
     }
@@ -210,6 +244,7 @@ fn walk(direction: vec3<f32>, offset: f32) -> Seen {
     var weight = 0.0;
     var t = begin + step * offset;
     var light = vec3<f32>(0.0);
+    var shade = 1.0;
     // Far from any cloud the steps are longer.
     for (var i = 0; i < count && t < end; i++) {
         let at = eye + direction * t;
@@ -218,16 +253,18 @@ fn walk(direction: vec3<f32>, offset: f32) -> Seen {
         cover_here = 0.0;
         let density = cloud_density(at, part, true);
         if density > 0.0 {
+            let here = shade_here;
             let taken = density * clouds.layer.z;
             let left = exp(-taken * step);
             // What is behind much of the cloud adds little: like the place before it.
             if open > 0.12 || weight == 0.0 {
-                light = light_at(at, height, part, density, cos_light, powder, has_light);
+                light = light_at(at, height, part, density, cos_light, powder, has_light) * here;
             }
             let share = open * (1.0 - left);
             color += light * share;
             far += t * share;
             weight += share;
+            shade = mix(shade, here, share / max(weight, 1e-6));
             open *= left;
             if open < 0.01 {
                 open = 0.0;
@@ -243,11 +280,12 @@ fn walk(direction: vec3<f32>, offset: f32) -> Seen {
     // The air in between has the colour of the sky behind them, but still nothing
     // that shines gets through a cloud.
     let clear = exp(-pow(distance / clouds.steps.z, 1.4));
-    color = mix(calm_haze(direction) * (1.0 - open), color, clear);
+    color = mix(calm_haze(direction) * (1.0 - open) * mix(1.0, shade, 0.75), color, clear);
     // None at all where the layer would end.
     let there = smoothstep(0.012, 0.085, direction.y);
+    let left = 1.0 - (1.0 - open) * there;
     return Seen(
-        vec4<f32>(color * there, 1.0 - (1.0 - open) * there),
+        vec4<f32>(color * there + behind * left, left),
         vec4<f32>(distance, 0.0, 0.0, 0.0),
     );
 }
