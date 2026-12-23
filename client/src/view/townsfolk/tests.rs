@@ -15,6 +15,7 @@ fn models() -> Townsfolk {
             shape: Shape::Unseen(model.rig, 1.8),
             scale: 1.0,
             pace: PACE,
+            tools: 1.0,
         }
     };
     Townsfolk {

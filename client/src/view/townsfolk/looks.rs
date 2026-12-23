@@ -1,10 +1,12 @@
-//! `assets/townsfolk.toml`: which model a person has, and which clip and tool show
-//! an activity. The head of the file explains it.
+//! Which model a person has, and which clip and tool show an activity:
+//! `assets/models/townsfolk.toml`, which comes with the models. What stands in for a
+//! model that does not exist is in `assets/townsfolk.toml`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::Context as _;
+use serde::de::DeserializeOwned;
 use serde::Deserialize;
 
 /// The clip of everybody who does nothing in particular.
@@ -12,111 +14,175 @@ pub const IDLE: &str = "idle";
 const WALK: &str = "walk";
 const CARRY: &str = "carry";
 const SIT: &str = "sit";
-/// Who is not in the file looks like this.
+/// Who is in neither file looks like this.
 const STRANGER: &str = "models/player.gltf";
+/// Metres per second at which the feet of players and merchants do not slide.
+const STAND_IN_PACE: f32 = 4.8;
+/// Tools are made for adults.
+const TOOL_OF_CHILD: f32 = 0.72;
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Looks {
-    person: HashMap<String, Look>,
-    activity: HashMap<String, Activity>,
+/// The table of the models. Fields that only their makers need are not read.
+#[derive(Debug, Clone, Default, Deserialize)]
+struct Table {
+    #[serde(default)]
+    moves: HashMap<String, Cycle>,
+    #[serde(default)]
+    people: HashMap<String, Person>,
+    #[serde(default)]
+    activities: HashMap<String, Activity>,
+}
+
+/// Two steps of the walk.
+#[derive(Debug, Clone, Copy, Deserialize)]
+struct Cycle {
+    seconds: f32,
+    metres: f32,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Look {
+struct Person {
     model: String,
+    moves: String,
     scale: f32,
-    stand_in: String,
-    #[serde(default)]
-    stand_in_scale: Option<f32>,
-    #[serde(default)]
-    walk: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Activity {
     clip: String,
-    #[serde(default)]
     seated: Option<String>,
-    #[serde(default)]
     tool: Option<String>,
 }
 
-/// The file somebody is drawn with.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Chosen<'a> {
-    pub model: &'a str,
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Additions {
+    stand_in: HashMap<String, StandIn>,
+    walk: HashMap<String, String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StandIn {
+    model: String,
+    scale: f32,
+}
+
+#[derive(Debug, Clone)]
+pub struct Looks {
+    table: Table,
+    additions: Additions,
+}
+
+/// What somebody is drawn with.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Chosen {
+    /// Below the assets.
+    pub model: String,
     pub scale: f32,
-    /// Not one of the villagers' own models.
-    pub stand_in: bool,
+    /// Metres per second at which the feet do not slide, as large as it is drawn.
+    pub pace: f32,
+    /// Size of what is in the hand, compared with the rest.
+    pub tools: f32,
+}
+
+fn file(name: &str) -> String {
+    format!("models/{name}.gltf")
+}
+
+fn read<T: DeserializeOwned>(path: &Path) -> anyhow::Result<T> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
+    toml::from_str(&text).with_context(|| format!("cannot use {}", path.display()))
 }
 
 impl Looks {
     pub fn load(assets: &Path) -> anyhow::Result<Self> {
-        let path = assets.join("townsfolk.toml");
-        let text = std::fs::read_to_string(&path)
-            .with_context(|| format!("cannot read {}", path.display()))?;
-        toml::from_str(&text).with_context(|| format!("cannot use {}", path.display()))
+        let table = assets.join("models/townsfolk.toml");
+        Ok(Self {
+            // Without the models there is nothing that it could say.
+            table: if table.is_file() {
+                read(&table)?
+            } else {
+                Table::default()
+            },
+            additions: read(&assets.join("townsfolk.toml"))?,
+        })
     }
 
-    pub fn persons(&self) -> impl Iterator<Item = &str> {
-        self.person.keys().map(String::as_str)
+    pub fn persons(&self) -> HashSet<&str> {
+        let own = self.table.people.keys();
+        own.chain(self.additions.stand_in.keys())
+            .map(String::as_str)
+            .collect()
     }
 
-    pub fn tools(&self) -> impl Iterator<Item = &str> {
-        self.activity.values().filter_map(|a| a.tool.as_deref())
+    /// Their files, which need not exist.
+    pub fn tools(&self) -> HashSet<String> {
+        let tools = self
+            .table
+            .activities
+            .values()
+            .filter_map(|a| a.tool.as_ref());
+        tools.map(|name| file(name)).collect()
     }
 
     /// `exists`: whether there is such a file.
-    pub fn model(&self, person: &str, exists: impl Fn(&str) -> bool) -> Chosen<'_> {
-        let Some(look) = self.person.get(person) else {
+    pub fn model(&self, person: &str, exists: impl Fn(&str) -> bool) -> Chosen {
+        let own = self.table.people.get(person);
+        if let Some((own, model)) = own
+            .map(|p| (p, file(&p.model)))
+            .filter(|(_, model)| exists(model))
+        {
+            let cycle = self.table.moves.get(&own.moves);
+            let pace = cycle.filter(|c| c.seconds > 0.0 && c.metres > 0.0);
             return Chosen {
-                model: STRANGER,
-                scale: 1.0,
-                stand_in: true,
+                model,
+                scale: own.scale,
+                pace: pace.map_or(1.3, |c| c.metres / c.seconds) * own.scale,
+                tools: if own.moves == "child" {
+                    TOOL_OF_CHILD
+                } else {
+                    1.0
+                },
             };
-        };
-        if exists(&look.model) {
-            Chosen {
-                model: &look.model,
-                scale: look.scale,
-                stand_in: false,
-            }
-        } else {
-            Chosen {
-                model: &look.stand_in,
-                scale: look.stand_in_scale.unwrap_or(look.scale),
-                stand_in: true,
-            }
+        }
+        let other = self.additions.stand_in.get(person);
+        let scale = other.map_or(1.0, |o| o.scale);
+        Chosen {
+            model: other.map_or(STRANGER, |o| &o.model).to_owned(),
+            scale,
+            pace: STAND_IN_PACE * scale,
+            tools: 1.0,
         }
     }
 
     /// The clip to walk with, of those that the model `has`. `carries`: whether
     /// they have something with them on their ways.
     pub fn walk(&self, person: &str, carries: bool, has: impl Fn(&str) -> bool) -> &str {
-        let own = self.person.get(person).and_then(|l| l.walk.as_deref());
+        let own = self.additions.walk.get(person).map(String::as_str);
         let wanted = own.unwrap_or(if carries { CARRY } else { WALK });
         first(&[wanted, WALK], has)
     }
 
     /// The clip that shows an activity, of those that the model `has`.
     pub fn doing(&self, doing: &str, seated: bool, has: impl Fn(&str) -> bool) -> &str {
-        let activity = self.activity.get(doing);
+        let activity = self.table.activities.get(doing);
         if seated {
             let own = activity.and_then(|a| a.seated.as_deref());
             first(&[own.unwrap_or(SIT), SIT], has)
         } else {
-            first(&[activity.map_or(IDLE, |a| &a.clip)], has)
+            // Without a seat below it they would sit in the air.
+            let own = activity.map(|a| a.clip.as_str()).filter(|c| *c != SIT);
+            first(&[own.unwrap_or(IDLE)], has)
         }
     }
 
-    /// What is in the hand while this clip shows the activity.
-    pub fn tool(&self, doing: &str, clip: &str) -> Option<&str> {
-        let activity = self.activity.get(doing)?;
+    /// The file of what is in the hand while this clip shows the activity.
+    pub fn tool(&self, doing: &str, clip: &str) -> Option<String> {
+        let activity = self.table.activities.get(doing)?;
         let shows = clip == activity.clip || activity.seated.as_deref() == Some(clip);
-        activity.tool.as_deref().filter(|_| shows && clip != IDLE)
+        let tool = activity.tool.as_deref().filter(|_| shows && clip != IDLE);
+        tool.map(file)
     }
 }
 
@@ -129,16 +195,36 @@ mod tests {
     use super::*;
     use crate::game::testing;
 
+    /// In the form of the file that comes with the models.
+    const TABLE: &str = r#"
+        [moves]
+        man = { seconds = 1.05, metres = 1.365 }
+        child = { seconds = 0.75, metres = 0.975 }
+        mouser = { seconds = 0.45, metres = 0.360 }
+        [people]
+        smith = { model = "folk_smith", moves = "man", scale = 1.04 }
+        pia = { model = "folk_pia", moves = "child", scale = 0.95 }
+        mouser = { model = "mouser", moves = "mouser", scale = 1.00 }
+        [activities]
+        chat = { clip = "talk", seated = "sit" }
+        drink = { clip = "drink", tool = "tool_cup", seated = "sit_drink" }
+        hammer = { clip = "hammer", tool = "tool_hammer" }
+        inside = { clip = "" }
+        sell = { clip = "talk" }
+        sit = { clip = "sit" }
+    "#;
     const ACTIVITIES: &str = "bake carry chat chop_wood drink feed_animals fetch_water fish \
         gather guard hammer hang_fish hang_laundry inside lift_sacks light_lamp look_out \
         mend_net pitch_hay play pray read saw scrape_hide sell serve sit spin stand stir \
         sweep tar_boat tend_bees tend_fire tend_garden wash work_bellows";
-    /// What the villagers' models have.
     const CLIPS: &str = "idle walk sit sit_drink talk carry work_stand work_low hammer saw \
         sweep drink pray look_out fish play";
 
     fn looks() -> Looks {
-        Looks::load(&testing::assets()).unwrap()
+        Looks {
+            table: toml::from_str(TABLE).unwrap(),
+            ..Looks::load(&testing::assets()).unwrap()
+        }
     }
 
     fn villager(clip: &str) -> bool {
@@ -150,48 +236,61 @@ mod tests {
     }
 
     #[test]
-    fn everybody_has_a_look_that_exists() {
-        let looks = looks();
+    fn the_files_have_everybody() {
+        let looks = Looks::load(&testing::assets()).unwrap();
         let there = |path: &str| testing::assets().join(path).is_file();
         for people in testing::data().people.values() {
             for person in &people.persons {
-                assert!(looks.person.contains_key(&person.key), "{}", person.key);
+                let known = looks.additions.stand_in.contains_key(&person.key);
+                assert!(known, "{}", person.key);
             }
         }
         for person in looks.persons() {
-            let own = looks.model(person, |_| true);
-            assert!(!own.stand_in && (0.5..1.5).contains(&own.scale), "{person}");
-            assert!(there(looks.model(person, |_| false).model), "{person}");
-            assert!(there(looks.model(person, there).model), "{person}");
+            let stand_in = looks.model(person, |_| false);
+            assert!(there(&stand_in.model), "{person}");
+            assert!(there(&looks.model(person, there).model), "{person}");
         }
-        assert_eq!(looks.model("stranger", |_| true).model, STRANGER);
-        let nobody = |_: &str| false;
-        assert!(looks.model("pia", nobody).scale < 0.75, "a child");
-        assert!(!looks.model("mouser", nobody).model.contains("player"));
+        // It comes with the models.
+        if !looks.table.people.is_empty() {
+            for doing in ACTIVITIES.split_whitespace() {
+                let activity = looks.table.activities.get(doing);
+                let activity = activity.unwrap_or_else(|| panic!("{doing}"));
+                assert!(villager(&activity.clip) || activity.clip.is_empty());
+                assert!(activity.seated.as_deref().is_none_or(villager), "{doing}");
+            }
+        }
     }
 
     #[test]
-    fn every_activity_has_a_clip() {
+    fn a_model_is_used_as_soon_as_it_is_there() {
         let looks = looks();
-        for doing in ACTIVITIES.split_whitespace() {
-            let activity = looks.activity.get(doing);
-            let activity = activity.unwrap_or_else(|| panic!("{doing}"));
-            assert!(villager(&activity.clip), "{doing}");
-            assert!(activity.seated.as_deref().is_none_or(villager), "{doing}");
-            assert_eq!(looks.doing(doing, false, player), IDLE, "{doing}");
-            assert_eq!(looks.doing(doing, true, player), IDLE, "{doing}");
-        }
-        assert_eq!(looks.activity.len(), ACTIVITIES.split_whitespace().count());
+        let smith = looks.model("smith", |_| true);
+        assert_eq!(smith.model, "models/folk_smith.gltf");
+        assert!((smith.pace - 1.3 * 1.04).abs() < 1e-3, "{}", smith.pace);
+        assert!((looks.model("mouser", |_| true).pace - 0.8).abs() < 1e-3);
+        assert!(looks.model("pia", |_| true).tools < 1.0);
+        let nothing = |_: &str| false;
+        assert_eq!(looks.model("smith", nothing).model, STRANGER);
+        assert!(looks.model("pia", nothing).scale < 0.75, "a child");
+        assert!(!looks.model("mouser", nothing).model.contains("player"));
+        assert_eq!(looks.model("stranger", |_| true).model, STRANGER);
+    }
+
+    #[test]
+    fn activities_have_clips() {
+        let looks = looks();
         for (doing, ground, seated) in [
             ("hammer", "hammer", "sit"),
             ("drink", "drink", "sit_drink"),
             ("chat", "talk", "sit"),
-            // Else they would sit in the air.
             ("sit", "idle", "sit"),
+            ("inside", "idle", "sit"),
             ("juggle", "idle", "sit"),
         ] {
             assert_eq!(looks.doing(doing, false, villager), ground, "{doing}");
             assert_eq!(looks.doing(doing, true, villager), seated, "{doing}");
+            assert_eq!(looks.doing(doing, false, player), IDLE, "{doing}");
+            assert_eq!(looks.doing(doing, true, player), IDLE, "{doing}");
         }
         let sits_only = |clip: &str| clip == SIT;
         assert_eq!(looks.doing("drink", true, sits_only), "sit");
@@ -210,11 +309,11 @@ mod tests {
     #[test]
     fn tools_are_held_only_while_they_are_used() {
         let looks = looks();
-        let hammer = Some("models/tool_hammer.gltf");
-        assert_eq!(looks.tool("hammer", "hammer"), hammer);
+        let hammer = looks.tool("hammer", "hammer");
+        assert_eq!(hammer.as_deref(), Some("models/tool_hammer.gltf"));
         assert_eq!(looks.tool("hammer", "walk"), None);
         assert_eq!(looks.tool("hammer", IDLE), None, "a model without the clip");
         assert!(looks.tool("drink", "sit_drink").is_some());
-        assert_eq!(looks.tool("sell", "work_stand"), None);
+        assert_eq!(looks.tool("sell", "talk"), None);
     }
 }

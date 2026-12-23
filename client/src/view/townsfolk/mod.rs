@@ -19,10 +19,8 @@ use crate::game::interpolation::lerp_angle;
 use crate::game::{ground_distance, yaw_towards, World};
 use looks::Looks;
 
-/// Metres per second at which the feet of the villagers' models do not slide, and
-/// those of the models made for players and merchants.
+/// Metres per second through a door: as they walk on the server.
 const PACE: f32 = 1.3;
-const STAND_IN_PACE: f32 = 4.8;
 /// Slower than this is standing.
 const STANDING: f32 = 0.25;
 /// On their way they may stop this long, in seconds, without the walk ending: the
@@ -91,8 +89,9 @@ impl Shape {
 struct Figure {
     shape: Shape,
     scale: f32,
-    /// See [`PACE`]; of the model as large as it is drawn.
+    /// See [`looks::Chosen`].
     pace: f32,
+    tools: f32,
 }
 
 impl Figure {
@@ -125,13 +124,13 @@ impl Townsfolk {
         let exists = |path: &str| assets.join(path).is_file();
         let mut figure = |person: &str| {
             let chosen = looks.model(person, exists);
-            let shape = if let Some(model) = known.get(chosen.model) {
+            let shape = if let Some(model) = known.get(&chosen.model) {
                 Shape::Animated(model.clone())
             } else {
-                let path = assets.join(chosen.model);
+                let path = assets.join(&chosen.model);
                 match ctx.load_animated_model(&path) {
                     Ok(model) => {
-                        known.insert(chosen.model.to_owned(), model.clone());
+                        known.insert(chosen.model.clone(), model.clone());
                         Shape::Animated(model)
                     }
                     // A thing without a skeleton will do. What is no model at all
@@ -140,11 +139,11 @@ impl Townsfolk {
                     Err(error) => return Err(error),
                 }
             };
-            let pace = if chosen.stand_in { STAND_IN_PACE } else { PACE };
             Ok(Figure {
                 shape,
                 scale: chosen.scale,
-                pace: pace * chosen.scale,
+                pace: chosen.pace,
+                tools: chosen.tools,
             })
         };
         let mut figures = HashMap::new();
@@ -153,10 +152,9 @@ impl Townsfolk {
         }
         let stranger = figure("")?;
         let mut tools = HashMap::new();
-        for path in looks.tools().filter(|path| exists(path)) {
-            if !tools.contains_key(path) {
-                tools.insert(path.to_owned(), ctx.load_model(assets.join(path))?);
-            }
+        for path in looks.tools().into_iter().filter(|path| exists(path)) {
+            let tool = ctx.load_model(assets.join(&path))?;
+            tools.insert(path, tool);
         }
         Ok(Self {
             looks,
@@ -534,9 +532,10 @@ fn draw(
             let transform = Mat4::from_translation(feet - Vec3::Y * deeper) * turned * scaled;
             ctx.draw_animated(model, animator, transform, Color::WHITE);
             let tool = models.looks.tool(&villager.doing, &villager.clip);
-            let tool = tool.and_then(|path| models.tools.get(path));
+            let tool = tool.and_then(|path| models.tools.get(&path));
             if let (Some(tool), Some(hand)) = (tool, animator.joint(HAND)) {
-                ctx.draw(tool, transform * hand, Color::WHITE);
+                let size = Mat4::from_scale(Vec3::splat(figure.tools));
+                ctx.draw(tool, transform * hand * size, Color::WHITE);
             }
         }
         (Shape::Still(mesh), _) => {
