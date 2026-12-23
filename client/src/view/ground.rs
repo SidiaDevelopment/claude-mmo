@@ -4,25 +4,29 @@
 //! is dirt and how much is stone, and the engine mixes the textures so that
 //! grass grows into the joints of the stones instead of ending at a line.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use engine::{
-    Color, GroundLightmap, Layer, LightmapRect, Material, MeshData, ModelError, TextureData, Vec2,
-    Vertex,
-};
+use engine::{Color, Layer, Material, MeshData, ModelError, TextureData, Vec2, Vertex};
 use gamedata::MapDef;
 
+use super::land::Land;
 use super::layout::Layout;
 use super::props::Textures;
 
 /// The ground is laid in squares of this many metres.
 pub const BLOCK: f32 = 4.0;
 /// Squares with an edge of path or paving have this many smaller ones on each
-/// side, so that the edge can bend.
+/// side, so that the edge can bend, and so have the most uneven ones of a hill.
 pub const FINE: u32 = 10;
 /// One repetition of the textures in metres.
 const GRASS: f32 = 5.0;
 const PAVED: f32 = 4.0;
+/// Of the earth on steep banks.
+const CLIFF: f32 = 3.4;
+const CLIFF_DIMMED: f32 = 0.35;
+/// How far the ground may be from where the heights have it, in metres. Less than
+/// the raised stones and the grass hide.
+const CLOSE: f32 = 0.01;
 /// Squares outside the playable area that still count as near.
 const NEAR: f32 = 2.0;
 
@@ -34,6 +38,11 @@ struct Edge {
     slope: f32,
 }
 
+/// Earth breaks through the grass where it gets too steep.
+const BARE: Edge = Edge {
+    relief: 1.6,
+    slope: 1.0,
+};
 /// Dirt frays over about a metre.
 const DIRT: Edge = Edge {
     relief: 2.35,
@@ -85,7 +94,8 @@ pub fn create(
         (Vec2::from(map.max) / BLOCK).ceil() + NEAR,
     ];
     let mut blocks = Vec::new();
-    let mut fine = HashSet::new();
+    let mut paved = HashSet::new();
+    let mut splits = HashMap::new();
     for ix in first.x as i32..last.x as i32 {
         for iz in first.y as i32..last.y as i32 {
             if layout
@@ -95,13 +105,17 @@ pub fn create(
                 continue;
             }
             blocks.push((ix, iz));
-            if has_edge(layout, corner_of((ix, iz))) {
-                fine.insert((ix, iz));
+            let block = (ix, iz);
+            let edge = has_edge(layout, corner_of(block));
+            let middle = laid(layout, corner_of(block) + BLOCK / 2.0);
+            if edge || middle.iter().any(|cover| *cover > 0.0) {
+                paved.insert(block);
             }
+            splits.insert(block, split(layout, block, edge, paved.contains(&block)));
         }
     }
     // The same for both parts, so that it is stored once.
-    let material = material(textures);
+    let material = material(textures, &layout.land);
     let build = |wanted: bool, from: Vec2, to: Vec2| {
         let mut part = Part {
             mesh: MeshData::default(),
@@ -116,9 +130,8 @@ pub fn create(
             let at = corner_of(*block) / BLOCK;
             let is_near = at.cmpge(near[0]).all() && at.cmplt(near[1]).all();
             if is_near == wanted {
-                part.push(*block, &fine);
-                let middle = covers(layout, corner_of(*block) + BLOCK / 2.0);
-                if fine.contains(block) || middle.iter().any(|cover| *cover > 0.0) {
+                part.push(*block, &splits);
+                if paved.contains(block) {
                     part.floor.paved.push(*block);
                 }
             }
@@ -131,18 +144,22 @@ pub fn create(
     [build(true, near[0], near[1]), build(false, first, last)]
 }
 
-pub fn material(textures: &Textures) -> Material {
-    let layer = |texture: &_, relief| Layer {
+pub fn material(textures: &Textures, land: &Land) -> Material {
+    let layer = |texture: &_, metres, relief| Layer {
         texture: std::sync::Arc::clone(texture),
-        scale: GRASS / PAVED,
+        scale: GRASS / metres,
         relief,
         detail: engine::Detail::default(),
     };
+    // No map has both a paved square and hills, and the engine has two layers.
+    let second = if land.is_flat() {
+        layer(&textures.cobble, PAVED, COBBLE.relief)
+    } else {
+        layer(&textures.dirt, CLIFF, BARE.relief)
+    };
     Material {
-        layers: vec![
-            layer(&textures.dirt, DIRT.relief),
-            layer(&textures.cobble, COBBLE.relief),
-        ],
+        layers: vec![layer(&textures.dirt, PAVED, DIRT.relief), second],
+        cliff: (!land.is_flat()).then_some(1.0 / GRASS),
         ..Material::new(textures.grass.clone())
     }
 }
@@ -176,6 +193,50 @@ fn has_edge(layout: &Layout, corner: Vec2) -> bool {
     kind(first).is_none() || depths.any(|d| kind(d) != kind(first))
 }
 
+/// Into how many squares along each side a block is divided. Each number is a
+/// multiple of those before it, or neighbours would not fit together.
+fn split(layout: &Layout, block: Block, edge: bool, paved: bool) -> u32 {
+    let land = &layout.land;
+    if edge || (paved && !land.is_flat()) {
+        // Raised stones are laid on squares of this size.
+        return FINE;
+    }
+    if land.is_flat() {
+        return 1;
+    }
+    let corner = corner_of(block);
+    let places = |n: u32| (0..=n).flat_map(move |j| (0..=n).map(move |i| (i, j)));
+    let at =
+        |(i, j): (u32, u32), n: u32| corner + Vec2::new(i as f32, j as f32) * (BLOCK / n as f32);
+    if places(4).any(|place| land.bare(at(place, 4)) > -0.5) {
+        return FINE;
+    }
+    // Twice as fine as the heights.
+    const PLACES: u32 = 16;
+    let fits = |n: u32| {
+        let side = BLOCK / n as f32;
+        places(PLACES).all(|place| {
+            let at = at(place, PLACES);
+            let square = ((at - corner) / side)
+                .floor()
+                .min(Vec2::splat(n as f32 - 1.0));
+            let part = (at - corner) / side - square;
+            let height = |x: f32, z: f32| land.height(corner + (square + Vec2::new(x, z)) * side);
+            // As `two_triangles` has them.
+            let (b, c) = (height(1.0, 0.0), height(0.0, 1.0));
+            let laid = if part.x + part.y <= 1.0 {
+                let a = height(0.0, 0.0);
+                a + part.x * (b - a) + part.y * (c - a)
+            } else {
+                let d = height(1.0, 1.0);
+                d + (1.0 - part.x) * (c - d) + (1.0 - part.y) * (b - d)
+            };
+            (laid - land.height(at)).abs() < CLOSE
+        })
+    };
+    [1, FINE / 2].into_iter().find(|n| fits(*n)).unwrap_or(FINE)
+}
+
 struct Part<'a> {
     mesh: MeshData,
     layout: &'a Layout,
@@ -183,61 +244,75 @@ struct Part<'a> {
 }
 
 impl Part<'_> {
-    fn push(&mut self, block: Block, fine: &HashSet<Block>) {
+    fn push(&mut self, block: Block, splits: &HashMap<Block, u32>) {
         let corner = corner_of(block);
         let shades = shades(self.layout, corner);
+        let split = |block: Block| splits.get(&block).copied().unwrap_or(1);
+        let n = split(block);
         let base = self.mesh.vertices.len() as u32;
-        if fine.contains(&block) {
-            for iz in 0..=FINE {
-                for ix in 0..=FINE {
-                    let part = Vec2::new(ix as f32, iz as f32) / FINE as f32;
-                    self.push_vertex(corner, part, &shades);
-                }
+        for iz in 0..=n {
+            for ix in 0..=n {
+                let part = Vec2::new(ix as f32, iz as f32) / n as f32;
+                self.push_vertex(corner, part, &shades);
             }
-            for iz in 0..FINE {
-                for ix in 0..FINE {
-                    let a = base + iz * (FINE + 1) + ix;
-                    let (b, c, d) = (a + 1, a + FINE + 1, a + FINE + 2);
-                    self.mesh.indices.extend(two_triangles(a, b, c, d));
-                }
-            }
-            return;
         }
         // Along a finer neighbour with its vertices, or there would be gaps.
         let (x, z) = block;
-        let sides = [
-            ((x, z + 1), Vec2::new(0.0, 1.0), Vec2::X),
-            ((x + 1, z), Vec2::ONE, Vec2::NEG_Y),
-            ((x, z - 1), Vec2::X, Vec2::NEG_X),
-            ((x - 1, z), Vec2::ZERO, Vec2::Y),
-        ];
-        let mut count = 0;
-        for (neighbour, start, along) in sides {
-            let steps = if fine.contains(&neighbour) { FINE } else { 1 };
-            for i in 0..steps {
-                let part = start + along * (i as f32 / steps as f32);
-                self.push_vertex(corner, part, &shades);
-                count += 1;
+        let steps = |neighbour| (split(neighbour) / n).max(1);
+        let sides = [(x, z + 1), (x + 1, z), (x, z - 1), (x - 1, z)].map(steps);
+        for iz in 0..n {
+            for ix in 0..n {
+                let a = base + iz * (n + 1) + ix;
+                let (b, c, d) = (a + 1, a + n + 1, a + n + 2);
+                let on_side = [iz + 1 == n, ix + 1 == n, iz == 0, ix == 0];
+                let steps = [0, 1, 2, 3].map(|i| if on_side[i] { sides[i] } else { 1 });
+                if steps == [1; 4] {
+                    self.mesh.indices.extend(two_triangles(a, b, c, d));
+                    continue;
+                }
+                // Around the square, each corner with what follows it.
+                let ways = [
+                    (c, (0, 1), (1, 0)),
+                    (d, (1, 1), (0, -1)),
+                    (b, (1, 0), (-1, 0)),
+                    (a, (0, 0), (0, 1)),
+                ];
+                let mut around = Vec::new();
+                for ((first, start, way), steps) in ways.into_iter().zip(steps) {
+                    around.push(first);
+                    // Counted in whole steps: exactly where the neighbour has it.
+                    let place = |square: u32, start: i32, way: i32, i: u32| {
+                        let steps_before = (square as i32 + start) * steps as i32;
+                        (steps_before + way * i as i32) as f32 / (n * steps) as f32
+                    };
+                    for i in 1..steps {
+                        let part =
+                            Vec2::new(place(ix, start.0, way.0, i), place(iz, start.1, way.1, i));
+                        around.push(self.push_vertex(corner, part, &shades));
+                    }
+                }
+                let middle = (Vec2::new(ix as f32, iz as f32) + 0.5) / n as f32;
+                let middle = self.push_vertex(corner, middle, &shades);
+                let next = around.iter().cycle().skip(1);
+                for (from, to) in around.iter().zip(next) {
+                    self.mesh.indices.extend([middle, *from, *to]);
+                }
             }
-        }
-        if count == 4 {
-            let quad = [0, 1, 2, 0, 2, 3].map(|i| base + i);
-            self.mesh.indices.extend(quad);
-            return;
-        }
-        self.push_vertex(corner, Vec2::splat(0.5), &shades);
-        for i in 0..count {
-            let next = base + (i + 1) % count;
-            self.mesh.indices.extend([base + count, base + i, next]);
         }
     }
 
     /// `part`: 0 to 1 within the block.
-    fn push_vertex(&mut self, block: Vec2, part: Vec2, shades: &[Color; 4]) {
+    fn push_vertex(&mut self, block: Vec2, part: Vec2, shades: &[Color; 4]) -> u32 {
         let at = block + part * BLOCK;
         let layers = covers(self.layout, at);
-        let vertex = self.floor.vertex(at, blend(shades, part), layers);
+        let mut color = blend(shades, part);
+        // Trodden and dry it is a path; as a wall it is darker.
+        let dimmed = 1.0 - CLIFF_DIMMED * self.layout.land.bare(at).clamp(0.0, 1.0);
+        color[..3].iter_mut().for_each(|c| *c *= dimmed);
+        let mut vertex = self.floor.vertex(at, color, layers);
+        self.layout.land.raise(&mut vertex);
         self.mesh.vertices.push(vertex);
+        self.mesh.vertices.len() as u32 - 1
     }
 }
 
@@ -250,16 +325,6 @@ impl Floor {
     /// Where a place on the ground is in the light map.
     fn lightmap_uv(&self, at: Vec2) -> Vec2 {
         (at - self.corner) / self.size
-    }
-
-    /// The same for what stands on it.
-    pub fn lightmap(&self, rect: LightmapRect) -> GroundLightmap {
-        GroundLightmap {
-            at_origin: self.lightmap_uv(Vec2::ZERO),
-            per_x: Vec2::new(1.0 / self.size.x, 0.0),
-            per_z: Vec2::new(0.0, 1.0 / self.size.y),
-            rect,
-        }
     }
 
     pub fn vertex(&self, at: Vec2, color: [f32; 4], layers: [f32; 2]) -> Vertex {
@@ -275,7 +340,7 @@ impl Floor {
     }
 }
 
-/// [`Vertex::tangent`] everywhere on the ground. The engine could calculate it,
+/// [`Vertex::tangent`] everywhere on level ground. The engine could calculate it,
 /// but that takes longer than making a tile.
 pub const TANGENT: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
 
@@ -314,8 +379,20 @@ pub fn blend(shades: &[Color; 4], part: Vec2) -> [f32; 4] {
     color
 }
 
-/// [`Vertex::layers`] at a place: dirt, and stones on top of it.
+/// [`Vertex::layers`] at a place: dirt, and stones on top of it, or bare earth on a
+/// map with hills.
 pub fn covers(layout: &Layout, at: Vec2) -> [f32; 2] {
+    let [dirt, stones] = laid(layout, at);
+    if layout.land.is_flat() {
+        return [dirt, stones];
+    }
+    // The edge is not a line of the same slope.
+    let wander = 1.1 * (layout.noise(at, 1.9, 31) - 0.5) + 0.7 * (layout.noise(at, 0.8, 32) - 0.5);
+    [dirt, BARE.cover(layout.land.bare(at) - 0.5 + wander)]
+}
+
+/// Of these, what people have laid or worn.
+fn laid(layout: &Layout, at: Vec2) -> [f32; 2] {
     let (square, path) = layout.depths(at);
     [DIRT.cover(path), COBBLE.cover(square)]
 }
@@ -354,12 +431,18 @@ pub fn picture(
     const PLACES: u32 = 4;
     let grass = Linear::new(&textures.grass, GRASS);
     let dirt = Linear::new(&textures.dirt, PAVED);
-    let cobble = Linear::new(&textures.cobble, PAVED);
+    let hills = !layout.land.is_flat();
+    let (stones, metres, relief) = if hills {
+        (&textures.dirt, CLIFF, BARE.relief)
+    } else {
+        (&textures.cobble, PAVED, COBBLE.relief)
+    };
+    let cobble = Linear::new(stones, metres);
     let color_at = |at: Vec2| {
         let (dirt, cobble) = (dirt.at(at), cobble.at(at));
         let [dirt_cover, cobble_cover] = covers(layout, at);
         let ground = mix(grass.at(at), dirt, share(dirt, dirt_cover, DIRT.relief));
-        mix(ground, cobble, share(cobble, cobble_cover, COBBLE.relief))
+        mix(ground, cobble, share(cobble, cobble_cover, relief))
     };
     let paint_line = |y: u32, line: &mut [u8]| {
         for (x, out) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {

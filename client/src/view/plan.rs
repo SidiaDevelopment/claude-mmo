@@ -10,6 +10,7 @@ use serde::Serialize;
 
 use super::dressing::{self, Placed};
 use super::ground::Floor;
+use super::land::Land;
 use super::layout::{House, Layout, HOUSE_HALF};
 use super::masonry::Stones;
 use super::props::{Prop, Textures};
@@ -48,6 +49,8 @@ pub struct Object {
     pub transform: Mat4,
     /// Position on the ground.
     pub at: Vec2,
+    /// How far above the ground it stands on something else.
+    pub lift: f32,
     pub scale: f32,
     /// Factor on the model's colours.
     pub light: f32,
@@ -88,15 +91,6 @@ pub struct Built {
     pub lightmap_metres: Vec2,
 }
 
-/// Something with a place in the light map, as the bake knows it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Lightmapped {
-    pub id: String,
-    /// Name of its file.
-    pub model: String,
-    pub at: Vec3,
-}
-
 pub struct Plan {
     pub objects: Vec<Object>,
     /// Where the grounds are, which come first in `built`.
@@ -122,15 +116,20 @@ impl Objects {
             role,
             transform,
             at,
+            lift: 0.0,
             scale,
             light,
         });
         *count += 1;
     }
 
-    fn add_placed(&mut self, role: Role, placed: &[Placed]) {
+    fn add_placed(&mut self, land: &Land, role: Role, placed: &[Placed]) {
         for p in placed {
-            self.add(p.prop, role, p.at, p.scale, p.transform(), p.light);
+            let transform = p.transform(land);
+            self.add(p.prop, role, p.at, p.scale, transform, p.light);
+            if let Some(added) = self.all.last_mut() {
+                added.lift = p.lift;
+            }
         }
     }
 }
@@ -199,7 +198,8 @@ impl Plan {
                 } if !map.safe => {
                     let size = Vec3::new(hx * 2.0, *height, hz * 2.0);
                     let ruin = masonry::ruin(size, &mut random);
-                    build_stones(format!("ruin_{ruins}"), ruin, Vec3::new(*x, 0.0, *z));
+                    let ground = layout.land.lowest(Vec2::new(*x, *z), hx.min(*hz));
+                    build_stones(format!("ruin_{ruins}"), ruin, Vec3::new(*x, ground, *z));
                     ruins += 1;
                 }
                 Obstacle::Box { .. } => {}
@@ -209,8 +209,9 @@ impl Plan {
                     height,
                 } => {
                     let at = Vec2::new(*x, *z);
+                    let ground = layout.land.lowest(at, *radius);
                     let place = |scale: f32| {
-                        Mat4::from_translation(Vec3::new(*x, 0.0, *z))
+                        Mat4::from_translation(Vec3::new(*x, ground, *z))
                             * Mat4::from_scale(Vec3::splat(scale))
                     };
                     if *height < 2.0 {
@@ -225,17 +226,21 @@ impl Plan {
                 }
             }
         }
-        objects.add_placed(Role::Dressing, &dressing::solid(map, &layout));
+        objects.add_placed(&layout.land, Role::Dressing, &dressing::solid(map, &layout));
         if !map.safe {
-            objects.add_placed(Role::Dressing, &dressing::fence(map, &layout));
+            objects.add_placed(&layout.land, Role::Dressing, &dressing::fence(map, &layout));
         }
         let rocks = dressing::rocks_beyond(map, &layout, SURROUNDINGS * 0.6);
-        objects.add_placed(Role::Beyond, &rocks);
-        objects.add_placed(Role::Forest, &forest::plant(map, &layout, SURROUNDINGS));
+        objects.add_placed(&layout.land, Role::Beyond, &rocks);
+        objects.add_placed(
+            &layout.land,
+            Role::Forest,
+            &forest::plant(map, &layout, SURROUNDINGS),
+        );
         let plants = dressing::plants(map, &layout, PLANTS_BEYOND);
-        objects.add_placed(Role::Plant, &plants.green);
+        objects.add_placed(&layout.land, Role::Plant, &plants.green);
         let mut tufts = Objects::default();
-        tufts.add_placed(Role::Plant, &plants.tufts);
+        tufts.add_placed(&layout.land, Role::Plant, &plants.tufts);
         // Only now: what is left keeps its number.
         objects.all.retain(|o| layout.keeps(o));
         tufts.all.retain(|o| layout.keeps(o));
@@ -245,23 +250,6 @@ impl Plan {
             tufts: tufts.all,
             built,
         })
-    }
-
-    /// All that is [`Class::Lightmapped`], with the names of the dump.
-    pub fn lightmapped(&self, map: &MapDef) -> Vec<Lightmapped> {
-        let objects = self.objects.iter();
-        let objects = objects.filter(|o| o.class() == Class::Lightmapped);
-        let objects = objects.map(|o| Lightmapped {
-            id: o.id.clone(),
-            model: format!("{}.gltf", o.prop.name()),
-            at: o.transform.w_axis.truncate(),
-        });
-        let built = self.built.iter().map(|b| Lightmapped {
-            id: b.name.clone(),
-            model: format!("{}.{}.gltf", map.key, b.name),
-            at: b.at,
-        });
-        objects.chain(built).collect()
     }
 }
 

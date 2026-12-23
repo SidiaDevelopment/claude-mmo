@@ -12,7 +12,7 @@ use super::batch::Frustum;
 use super::stats::{Memory, PassStats};
 use super::targets::{DEPTH_FORMAT, SAMPLES, SCENE_FORMAT};
 use crate::grass::{PackedPatch, PackedPlant, Random, GRASS_PUSHERS};
-use crate::{Camera, GrassLight, GrassPlant, GrassStyle, GrassView, ModelError, Wind};
+use crate::{Camera, GrassPlant, GrassStyle, GrassView, ModelError, Wind};
 
 /// Quads and the tip of a blade, from close by to far away.
 const LEVELS: [u32; 3] = [3, 2, 1];
@@ -49,14 +49,12 @@ struct PatchSettings {
     origin: [f32; 4],
     size: [f32; 4],
     form: [f32; 4],
-    map: [f32; 4],
-    map_z: [f32; 4],
     root: [f32; 4],
     tip: [f32; 4],
     dry: [f32; 4],
     ground: [f32; 4],
-    cube_xy: [u32; 4],
-    cube_z: [u32; 4],
+    /// A bit for each pusher that is near.
+    near: [u32; 4],
 }
 
 /// A kind of grass on the graphics device; see
@@ -277,7 +275,7 @@ impl Visible<'_> {
         let mut settings = self.patch.settings;
         settings.origin[3] = self.density;
         let reach = self.patch.grass.0.style.radius.max(0.0);
-        settings.cube_z[2] = pushers
+        settings.near[0] = pushers
             .iter()
             .enumerate()
             .fold(0, |mask, (i, (at, radius))| {
@@ -584,7 +582,6 @@ impl GrassPass {
         device: &wgpu::Device,
         grass: &Grass,
         plants: &[GrassPlant],
-        light: &GrassLight,
     ) -> Result<GrassPatch, ModelError> {
         let packed = PackedPatch::new(plants)?;
         let bytes: &[u8] = bytemuck::cast_slice(&packed.plants);
@@ -595,34 +592,16 @@ impl GrassPass {
             )));
         }
         let PackedPatch { origin, size, .. } = packed;
-        let (map, map_z) = light.lightmap.map_or(([0.0; 4], [0.0; 4]), |map| {
-            // From the corner of the patch: numbers stay small and exact.
-            let scale = map.rect.scale;
-            let corner = map.at_origin + map.per_x * origin.x + map.per_z * origin.z;
-            let corner = map.rect.offset + corner * scale;
-            let (x, z) = (map.per_x * scale, map.per_z * scale);
-            ([corner.x, corner.y, x.x, x.y], [z.x, z.y, 0.0, 0.0])
-        });
-        let [a, b, c, d, z, minus_z] = light.cube.map_or([0; 6], |cube| cube.packed());
         let style = &grass.0.style;
-        let switch = |on: bool| f32::from(u8::from(on));
         let settings = PatchSettings {
             origin: origin.extend(1.0).to_array(),
             size: size.extend(packed.plants.len() as f32).to_array(),
-            form: [
-                packed.height,
-                packed.width,
-                switch(light.lightmap.is_some()),
-                switch(light.cube.is_some()),
-            ],
-            map,
-            map_z,
+            form: [packed.height, packed.width, 0.0, 0.0],
             root: style.root.to_array(),
             tip: style.tip.to_array(),
             dry: style.dry.to_array(),
             ground: style.ground.to_array(),
-            cube_xy: [a, b, c, d],
-            cube_z: [z, minus_z, 0, 0],
+            near: [0; 4],
         };
         Ok(GrassPatch(Arc::new(GpuPatch {
             grass: grass.clone(),
@@ -736,6 +715,7 @@ mod tests {
         let mut plant = || GrassPlant {
             position: corner + Vec3::new(random.part(), 0.0, random.part()) * 8.0,
             rotation: 0.0,
+            slope: glam::Vec2::ZERO,
             height: 0.3,
             width: 0.01,
             tint: Color::WHITE,
@@ -779,8 +759,7 @@ mod tests {
         let grass = pass.create_style(&device, &GrassStyle::default()).unwrap();
         let at = |z: f32| {
             let plants = plants(Vec3::new(-4.0, 0.0, z));
-            pass.create_patch(&device, &grass, &plants, &GrassLight::default())
-                .unwrap()
+            pass.create_patch(&device, &grass, &plants).unwrap()
         };
         let camera = Camera::look_at(Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.0, -30.0));
         let mut list = GrassList::default();
@@ -838,8 +817,7 @@ mod tests {
         let (device, queue) = device();
         let pass = pass(&device, &queue).grass;
         let grass = pass.create_style(&device, &GrassStyle::default()).unwrap();
-        let light = GrassLight::default();
-        let patch = pass.create_patch(&device, &grass, &plants(Vec3::ZERO), &light);
+        let patch = pass.create_patch(&device, &grass, &plants(Vec3::ZERO));
         let mut list = GrassList::default();
         list.add(&patch.unwrap(), 1.0);
         let visible = choose(&list, &Camera::default(), 0.001);
@@ -848,7 +826,7 @@ mod tests {
             (Vec3::new(-2.0, 0.0, 4.0), 0.7),
             (Vec3::new(4.0, 0.0, 4.0), 0.7),
         ];
-        assert_eq!(visible[0].settings(&pushers).cube_z[2], 0b101);
+        assert_eq!(visible[0].settings(&pushers).near[0], 0b101);
         assert_eq!(pass.memory.count(), 2);
         drop(visible);
         drop((list, grass));

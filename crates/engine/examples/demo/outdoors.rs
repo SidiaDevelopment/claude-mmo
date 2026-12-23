@@ -2,8 +2,8 @@
 //! dark shed, and hills of different heights in the fog.
 
 use engine::{
-    AmbientCube, Appearance, Camera, Color, Context, Detail, Light, Mat4, Material, Mesh, MeshData,
-    ModelError, TextureData, Vec3,
+    Camera, Color, Context, Detail, Light, Mat4, Material, Mesh, MeshData, ModelError,
+    Surroundings, TextureData, Vec3,
 };
 
 use crate::options::Options;
@@ -12,7 +12,8 @@ use crate::Scene;
 
 pub struct Outdoors {
     /// With their places.
-    things: Vec<(Mesh, Mat4, Appearance)>,
+    things: Vec<(Mesh, Mat4, Color)>,
+    surroundings: Surroundings,
     options: Options,
 }
 
@@ -24,13 +25,9 @@ impl Outdoors {
         let ground =
             MeshData::checker_plane(600.0, 200, Color::hex(0x6f9a55), Color::hex(0x668f4e));
         let mut things = vec![
-            (
-                ctx.create_mesh(&ground)?,
-                Mat4::IDENTITY,
-                Color::WHITE.into(),
-            ),
-            (barrel.clone(), at(-2.6, 0.0, 1.0), Color::WHITE.into()),
-            (lamp, at(-4.2, 0.0, 0.4), Color::WHITE.into()),
+            (ctx.create_mesh(&ground)?, Mat4::IDENTITY, Color::WHITE),
+            (barrel.clone(), at(-2.6, 0.0, 1.0), Color::WHITE),
+            (lamp, at(-4.2, 0.0, 0.4), Color::WHITE),
         ];
 
         let shiny = |color: Color, roughness, metallic| {
@@ -50,12 +47,11 @@ impl Outdoors {
             let (x, roughness) = (-1.6 + 0.75 * i as f32, 0.2 * i as f32);
             for (color, metallic, y) in [(red, 0.0, 0.35), (steel, 1.0, 1.05)] {
                 let ball = shiny(color, roughness, metallic)?;
-                things.push((ball, at(x, y, 0.0), Color::WHITE.into()));
+                things.push((ball, at(x, y, 0.0), Color::WHITE));
             }
         }
 
-        // Open to the front. The left one has baked light, which knows that it is
-        // dark inside; for the right one nobody has said so.
+        // Open to the front, and dark inside.
         let wall = |size: Vec3, middle: Vec3| {
             let wall = MeshData::cuboid(size).colored(Color::hex(0x9a8a72));
             Ok::<_, ModelError>((ctx.create_mesh(&wall)?, middle))
@@ -67,12 +63,8 @@ impl Outdoors {
             wall(Vec3::new(3.4, 0.2, 3.4), Vec3::new(0.0, 2.6, 0.0))?,
         ];
         let mirror = shiny(steel, 0.15, 1.0)?;
-        let [dim, dark] = [0.12, 0.05].map(|c| Color::linear(c, c * 0.9, c * 0.75));
-        let inside = AmbientCube::new([dark, dark, dark, dark, dim, dark]);
-        for (x, look) in [
-            (-2.4, Color::WHITE.lit_by(inside)),
-            (1.6, Color::WHITE.into()),
-        ] {
+        let look = Color::WHITE;
+        for x in [-2.4, 1.6] {
             let place = at(x, 0.0, -4.0);
             for (wall, middle) in &shed {
                 things.push((wall.clone(), place * at(middle.x, middle.y, middle.z), look));
@@ -90,9 +82,11 @@ impl Outdoors {
             (60.0, 90.0, 40.0, 30.0),
         ] {
             let place = at(x, -high, z) * Mat4::from_scale(Vec3::new(wide, high, wide));
-            things.push((hill.clone(), place, Color::WHITE.into()));
+            things.push((hill.clone(), place, Color::WHITE));
         }
+        let (low, high) = (Vec3::new(-20.0, -1.5, -20.0), Vec3::new(20.0, 8.0, 20.0));
         Ok(Self {
+            surroundings: Surroundings::new(low, high, things.iter().cloned()),
             things,
             options: options.clone(),
         })
@@ -111,6 +105,7 @@ impl Scene for Outdoors {
             direction: options.sunbeam(),
             ..Light::default()
         });
+        ctx.set_surroundings(Some(&self.surroundings));
         for (mesh, place, look) in &self.things {
             ctx.draw(mesh, *place, *look);
         }

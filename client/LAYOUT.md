@@ -1,5 +1,8 @@
 # The layout dump: what stands on each map
 
+**The game no longer uses baked light** (see `crates/engine/LIGHTMAPS.md`). The
+dump still works, for tools that want to know what stands where.
+
 For the light computation in Blender. The client places most of the world with
 code, so it writes down what it draws:
 
@@ -11,13 +14,6 @@ No window, no graphics card, no sound, no server. Code: `src/view/dump.rs`.
 The same program writes the same bytes every time. Dump again after any change
 to `data/maps`, `src/view` or a model, and bake again (`tools/blender/bake`,
 README there): ids and positions may have changed.
-
-The game reads the result from `assets/lightmaps` (`src/view/baked.rs`). It
-compares ids, models and positions of everything `lightmapped` with the map it
-builds. If they differ, it logs a warning, draws that map without baked light,
-and the performance window (F3) says `baked light stale`. It cannot notice
-a thing that only has another size, direction or shape, or a caster that has
-moved: then old shadows stay until somebody bakes again.
 
 ## Files
 
@@ -111,7 +107,7 @@ the numbers of the renderer, which computes
 
 ```
 colour = texture x COLOR_0 x tint x (sun_color x shadow x max(0, n . direction_to_sun) + ambient)
-ambient = mix(ground_light, sky_light, 0.5 + 0.5 x n.y)      (without baked light)
+ambient = mix(ground_light, sky_light, 0.5 + 0.5 x n.y)      (before anything hides it)
 ```
 
 There is no 1/pi in it: a white surface that receives 1 has the colour 1. For

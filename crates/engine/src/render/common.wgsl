@@ -38,15 +38,18 @@ struct Globals {
     // Exposure, 1 if there is tone mapping, 1 if there is ambient occlusion,
     // strength of glowing surfaces.
     tone: vec4<f32>,
-    // 1 if there is baked light, 1 if there is a light map as well, strength of
-    // the ambient occlusion where it is used, 1 if there are local lights.
-    baked: vec4<f32>,
-    // 1 if materials have detail, 1 if ground is displaced, factor on baked
-    // light.
+    // 1 if there are local lights; the others are not used.
+    switches: vec4<f32>,
+    // 1 if materials have detail, 1 if ground is displaced.
     detail: vec4<f32>,
     // Texel size in metres, texels per side, 1 / depth range, 1 if enabled.
     shadow: vec4<f32>,
     cascades: Cascades,
+    // For `ambient_at` in `sky.wgsl`: lowest corner of the space that it is
+    // calculated in, 1 if there is one; 1 / its size in metres, side of a cell;
+    // layers of the first picture and of those behind it, 1 if the latter are
+    // filled.
+    surroundings: array<vec4<f32>, 3>,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -54,25 +57,10 @@ struct Globals {
 // Bindings 0 and 1 are in `shadow.wgsl`.
 // How much ambient light arrives at each pixel.
 @group(2) @binding(2) var occlusion: texture_2d<f32>;
-@group(2) @binding(3) var lightmap: texture_2d<f32>;
-@group(2) @binding(4) var lightmap_sampler: sampler;
-
-// Three numbers with 9 bits each and a common exponent, like `Rgb9e5Ufloat`.
-fn unpack_color(packed: u32) -> vec3<f32> {
-    let digits = vec3<u32>(packed, packed >> 9u, packed >> 18u) & vec3<u32>(511u);
-    return vec3<f32>(digits) * exp2(f32(packed >> 27u) - 24.0);
-}
-
-// What a surface receives from an ambient cube.
-fn cube_light(xy: vec4<u32>, z: vec2<u32>, normal: vec3<f32>) -> vec3<f32> {
-    let facing_x = select(xy.x, xy.y, normal.x < 0.0);
-    let facing_y = select(xy.z, xy.w, normal.y < 0.0);
-    let facing_z = select(z.x, z.y, normal.z < 0.0);
-    let part = normal * normal;
-    return unpack_color(facing_x) * part.x
-        + unpack_color(facing_y) * part.y
-        + unpack_color(facing_z) * part.z;
-}
+// How much of the sky is seen from where, and what the sun is thrown back by; see
+// `surroundings.rs`.
+@group(2) @binding(3) var surroundings: texture_3d<f32>;
+@group(2) @binding(4) var surroundings_sampler: sampler;
 
 // Light of the sky and of the ground, for a surface that faces this high.
 fn hemisphere(height: f32) -> vec3<f32> {

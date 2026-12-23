@@ -37,7 +37,6 @@ use crate::ui::{self, theme, Action, Dock, Panels};
 use crate::view::actors::{Actors, Models};
 use crate::view::atmosphere::{Look, SkyTuning};
 use crate::view::backdrop::Backdrop;
-use crate::view::baked::Loading;
 use crate::view::camera::{Around as CameraAround, CameraOptions, OrbitCamera, Stage};
 use crate::view::grass::GrassOptions;
 use crate::view::nameplates::Nameplates;
@@ -119,10 +118,8 @@ impl Client {
         sounds.muted = chosen.muted;
         sounds.music = chosen.music;
         sounds.effects = chosen.effects;
-        // Read while the models are loaded.
-        let baked = Loading::start(assets, data.maps.keys());
         let props = Props::load(ctx, assets).context("loading the world")?;
-        let mut sceneries = Sceneries::new(props, baked);
+        let mut sceneries = Sceneries::new(props);
         let backdrop = Backdrop::new(ctx, &mut sceneries, &data)?;
         // Now rather than when somebody walks through a portal.
         for map in data.maps.values() {
@@ -419,9 +416,7 @@ impl Client {
                 lights: ctx.local_light_stats(),
                 clouds: ctx.cloud_time(),
                 water: ctx.water_time(),
-                baked_light: self
-                    .in_game()
-                    .map(|game| (game.world.map.key.clone(), game.scenery.baked_light())),
+                lighting: ctx.surroundings_stats(),
                 corrections: self.in_game().map(|game| game.world.me.corrections()),
             };
             self.performance_window
@@ -737,12 +732,13 @@ impl InGame {
             self.camera.go_to(Stage::World);
         }
         let position = self.world.me.drawn_position(ctx.alpha());
+        let position = self.world.on_ground(position);
         self.world.own_drawn = position;
         let (off, aside) = self.room_for_windows(ctx, options, position, now);
         self.camera.make_room(off, aside, ctx.frame_dt());
         let ground = |x, z| self.world.collision.height_at(x, z);
         let around = CameraAround {
-            obstacles: &self.world.map.obstacle,
+            obstacles: &self.world.obstacles,
             ground: &ground,
             build: models.build(),
         };

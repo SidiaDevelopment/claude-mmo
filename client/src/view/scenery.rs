@@ -7,19 +7,20 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use engine::{
-    AmbientLight, Appearance, Color, Context, Mat4, Mesh, ModelError, Ray, SurfaceDetail, Vec3,
+    Color, Context, Mat4, Mesh, ModelError, Ray, SurfaceDetail, Surroundings, Vec2, Vec3,
 };
 use gamedata::MapDef;
 
 use super::atmosphere::{Look, HORIZON};
-use super::baked::{Baked, Loading, Problem};
 use super::clock::Clock;
 use super::coast::Coast;
 use super::cobbles::Cobbles;
 use super::grass::{Field, GrassOptions};
+use super::ground::Floor;
 use super::lamps::{self, Lamps, Lantern};
+use super::land::Land;
 use super::layout::Layout;
-use super::plan::{Class, Object, Plan, Role, OAK_ROOTS};
+use super::plan::{Object, Plan, Role};
 use super::props::{Prop, Props};
 use super::rain_cover::Things;
 use super::scene_options::ViewDistance;
@@ -41,13 +42,17 @@ const PATCH: f32 = 16.0;
 /// Height of the oak's lowest branches and size of its crown, as modelled.
 const OAK_BRANCHES: f32 = 2.3;
 const OAK_CROWN: (f32, f32) = (3.0, 6.5);
-/// Where trees get their ambient light: the upper probes. Higher up it hardly
-/// changes.
-const CROWN_LIGHT: f32 = 2.0;
+/// The light is worked out up to this far beyond the ground of a map, in metres:
+/// as far as one sees shade under trees. And from how
+/// deep below its lowest ground to how high above its highest.
+const LIT_BEYOND: f32 = 30.0;
+const LIT_HEIGHTS: (f32, f32) = (-2.5, 14.0);
+/// As far out from the edge of the land as the pier reaches, and a little more.
+const LIT_AT_SEA: f32 = 40.0;
 
 struct Crown {
     transform: Mat4,
-    look: Appearance,
+    look: Color,
     /// Its extent, to hide it while it covers the player.
     base: Vec3,
     radius: f32,
@@ -57,29 +62,31 @@ struct Crown {
 /// Plants on a square of the ground.
 struct Patch {
     middle: Vec3,
-    plants: Vec<(Prop, Vec3, Mat4, Appearance)>,
+    plants: Vec<Plant>,
 }
 
 pub struct Scenery {
     /// The key of its map.
     map: String,
     look: Look,
+    /// How high its ground is.
+    land: Land,
     /// Mean colour of the ground.
     ground_color: Color,
     props: Rc<Props>,
-    baked: Result<Baked, Problem>,
-    /// Flat, and how its parts are lit.
+    /// What takes light away from other things and throws it onto them.
+    surroundings: Surroundings,
+    /// Flat.
     ground: Vec<Mesh>,
-    ground_looks: Vec<Appearance>,
     /// Around both, for those who see far.
-    ground_beyond: Option<(Mesh, Appearance)>,
+    ground_beyond: Option<Mesh>,
     /// Takes the place of `ground` if stones are to stand out of it.
     cobbles: Option<Cobbles>,
     /// The wall around a town, ruins.
-    built: Vec<(Mesh, Mat4, Appearance)>,
-    models: Vec<(Prop, Vec<(Mat4, Appearance)>)>,
+    built: Vec<(Mesh, Mat4)>,
+    models: Vec<(Prop, Vec<(Mat4, Color)>)>,
     crowns: Vec<Crown>,
-    forest: Vec<(Object, Appearance)>,
+    forest: Vec<Object>,
     patches: Vec<Patch>,
     /// Drawn instead of the grass if there is to be none.
     tufts: Vec<Patch>,
@@ -112,16 +119,14 @@ struct Shared {
 pub struct Sceneries {
     props: Rc<Props>,
     shared: Rc<Shared>,
-    baked: Loading,
     known: HashMap<String, Rc<Scenery>>,
 }
 
 impl Sceneries {
-    pub fn new(props: Props, baked: Loading) -> Self {
+    pub fn new(props: Props) -> Self {
         Self {
             props: Rc::new(props),
             shared: Rc::default(),
-            baked,
             known: HashMap::new(),
         }
     }
@@ -131,13 +136,7 @@ impl Sceneries {
             return Ok(scenery.clone());
         }
         let start = std::time::Instant::now();
-        let scenery = Rc::new(Scenery::new(
-            ctx,
-            &self.props,
-            &self.shared,
-            &mut self.baked,
-            map,
-        )?);
+        let scenery = Rc::new(Scenery::new(ctx, &self.props, &self.shared, map)?);
         tracing::info!(map = map.key, took = ?start.elapsed(), "built the scenery");
         self.known.insert(map.key.clone(), scenery.clone());
         Ok(scenery)
@@ -149,7 +148,6 @@ impl Scenery {
         ctx: &Context,
         props: &Rc<Props>,
         shared: &Rc<Shared>,
-        baked: &mut Loading,
         map: &MapDef,
     ) -> Result<Self, ModelError> {
         let whole = map;
@@ -157,51 +155,35 @@ impl Scenery {
         let shore = Coast::of(&map.key).map(|coast| ShoreScene::new(ctx, props, coast));
         let shore = shore.transpose();
         let shore = shore.map_err(|e| ModelError::InvalidMesh(format!("the shore: {e:#}")))?;
+        let layout = Layout::new(map);
         let plan = Plan::new(map, &props.textures, |prop| props.bounds(prop))?;
         let things = plan.objects.iter().map(|o| (o.prop, o.transform));
         let things = Things::new(whole, &props.shelters, things, &props.assets);
         let rained_on = Ground::new(things, shore.is_some());
-        let baked = baked.finish(ctx, &map.key, &plan.lightmapped(map));
-        if let Err(problem) = &baked {
-            tracing::warn!(map = map.key, "no baked light: {problem}");
-        }
-        let baked_light = baked.as_ref().ok();
-        let lit = |object: &Object| {
-            let light = baked_light.map_or(AmbientLight::Scene, |b| light_of(b, object));
-            Color::WHITE.scaled(object.light).lit_by(light)
-        };
-        let place = |name: &str| baked_light.map_or(AmbientLight::Scene, |l| l.place(name));
-        let grounds = plan.built.iter().zip(&plan.floors);
-        let ambient: Vec<AmbientLight> = grounds.map(|(b, _)| place(&b.name)).collect();
-        let grass = Field::new(
-            ctx,
-            &props.grass,
-            map,
-            &plan.floors,
-            &plan.objects,
-            &ambient,
-        )?;
-        let tufts = plan.tufts.into_iter().map(|t| {
-            let look = lit(&t);
-            (t, look)
-        });
-        let tufts = patches(&tufts.collect::<Vec<_>>());
-        let mut models: HashMap<Prop, Vec<(Mat4, Appearance)>> = HashMap::new();
+        let corners = plan
+            .floors
+            .first()
+            .map(|floor| lit_space(floor, &layout, &layout.land));
+        let grass = Field::new(ctx, &props.grass, map, &plan.floors, &plan.objects)?;
+        let look = |object: &Object| Color::WHITE.scaled(object.light);
+        let tufts = patches(&plan.tufts);
+        let mut models: HashMap<Prop, Vec<(Mat4, Color)>> = HashMap::new();
         let mut crowns = Vec::new();
         let (mut chimney_tops, mut lanterns) = (Vec::new(), Vec::new());
         let (mut forest, mut plants) = (Vec::new(), Vec::new());
         for object in plan.objects {
-            let look = lit(&object);
+            let look = look(&object);
             match object.role {
                 Role::Crown => crowns.push(Crown {
                     transform: object.transform,
                     look,
-                    base: Vec3::new(object.at.x, OAK_BRANCHES * object.scale, object.at.y),
+                    base: object.transform.w_axis.truncate()
+                        + Vec3::Y * (OAK_BRANCHES * object.scale),
                     radius: OAK_CROWN.0 * object.scale,
                     height: (OAK_CROWN.1 - OAK_BRANCHES) * object.scale,
                 }),
-                Role::Forest => forest.push((object, look)),
-                Role::Plant => plants.push((object, look)),
+                Role::Forest => forest.push(object),
+                Role::Plant => plants.push(object),
                 Role::Building | Role::Trunk | Role::Dressing | Role::Beyond => {
                     let top = props.chimney(object.prop);
                     chimney_tops.extend(top.map(|top| object.transform.transform_point3(top)));
@@ -212,37 +194,31 @@ impl Scenery {
                 }
             }
         }
-        let layout = Layout::new(map);
-        forest.extend(beyond::trees(map, &layout).into_iter().map(|tree| {
-            let look = lit(&tree);
-            (tree, look)
-        }));
-        let ground_beyond = match (plan.floors.last(), ambient.last()) {
-            (Some(floor), Some(ambient)) => {
+        forest.extend(beyond::trees(map, &layout));
+        let ground_beyond = match plan.floors.last() {
+            Some(floor) => {
                 let mut mesh = beyond::ground(&props.textures, map, &layout, floor);
                 props.surfaces.apply(&props.textures, &mut mesh);
-                Some((ctx.create_mesh(&mesh)?, Color::WHITE.lit_by(*ambient)))
+                Some(ctx.create_mesh(&mesh)?)
             }
-            _ => None,
+            None => None,
         };
-        let (mut flat, mut ground_looks) = (Vec::new(), Vec::new());
-        let (mut built, mut grounds) = (Vec::new(), Vec::new());
+        let (mut flat, mut built, mut grounds) = (Vec::new(), Vec::new(), Vec::new());
         let mut floors = plan.floors.into_iter();
         for mut thing in plan.built {
             props.surfaces.apply(&props.textures, &mut thing.mesh);
-            let look = Color::WHITE.lit_by(place(&thing.name));
             let floor = floors.next();
             if floor.is_some() {
                 let vertices = thing.mesh.vertices.iter_mut();
-                vertices.for_each(|v| v.tangent = ground::TANGENT);
+                let level = vertices.filter(|v| v.tangent == [0.0; 4]);
+                level.for_each(|v| v.tangent = ground::TANGENT);
             }
             let mesh = ctx.create_mesh(&thing.mesh)?;
             if let Some(floor) = floor {
                 flat.push(mesh);
-                ground_looks.push(look);
                 grounds.push((thing.mesh, floor));
             } else {
-                built.push((mesh, Mat4::from_translation(thing.at), look));
+                built.push((mesh, Mat4::from_translation(thing.at)));
             }
         }
         if let (Some(coast), Some(shore)) = (layout.coast, &shore) {
@@ -251,8 +227,26 @@ impl Scenery {
             let textures = &props.textures;
             let mut gate = gate.textured(&textures.stone, &textures.plain_stone);
             props.surfaces.apply(textures, &mut gate);
-            built.push((ctx.create_mesh(&gate)?, Mat4::IDENTITY, Color::WHITE.into()));
+            built.push((ctx.create_mesh(&gate)?, Mat4::IDENTITY));
         }
+        let mut around: Vec<(Mesh, Mat4, Color)> = Vec::new();
+        let ground = flat.iter().chain(&ground_beyond);
+        around.extend(ground.map(|mesh| (mesh.clone(), Mat4::IDENTITY, Color::WHITE)));
+        let walls = built.iter().cloned();
+        around.extend(walls.map(|(mesh, at)| (mesh, at, Color::WHITE)));
+        around.extend(shore.iter().flat_map(ShoreScene::things));
+        for (prop, places) in &models {
+            let mesh = props.mesh(*prop);
+            around.extend(places.iter().map(|(at, look)| (mesh.clone(), *at, *look)));
+        }
+        let crown = props.mesh(Prop::OakCrown);
+        around.extend(crowns.iter().map(|c| (crown.clone(), c.transform, c.look)));
+        // Flowers are as thin as grass.
+        let bushes = plants.iter().filter(|plant| plant.prop == Prop::Bush);
+        let green = forest.iter().chain(bushes);
+        around.extend(green.map(|o| (props.mesh(o.prop).clone(), o.transform, look(o))));
+        let (low, high) = corners.unwrap_or((Vec3::ZERO, Vec3::ONE));
+        let surroundings = Surroundings::new(low, high, around);
         let cobbles = Cobbles::new(ctx, map, grounds)?;
         // Between houses there is more pavement than grass.
         let ground_texture = if map.safe {
@@ -263,14 +257,14 @@ impl Scenery {
         Ok(Self {
             map: map.key.clone(),
             look: Look::of(&map.key),
+            land: layout.land.clone(),
             ground_color: ground::mean_color(ground_texture),
             props: props.clone(),
             ground: flat,
-            ground_looks,
             ground_beyond,
             cobbles,
             built,
-            baked,
+            surroundings,
             models: models.into_iter().collect(),
             crowns,
             forest,
@@ -287,20 +281,8 @@ impl Scenery {
         })
     }
 
-    /// The ambient light for something that is not part of the scenery.
-    pub fn light_at(&self, place: Vec3) -> AmbientLight {
-        let baked = self.baked.as_ref();
-        baked.map_or(AmbientLight::Scene, |b| b.probes.at(place))
-    }
-
-    /// Whether this map has baked light, in a word.
-    pub fn baked_light(&self) -> &'static str {
-        match self.baked {
-            Ok(_) => "ok",
-            Err(Problem::Missing) => "none",
-            Err(Problem::Stale(_)) => "stale",
-            Err(Problem::Broken(_)) => "broken",
-        }
+    pub fn land(&self) -> &Land {
+        &self.land
     }
 
     /// See [`Self::particles`](field@Self::particles).
@@ -360,21 +342,21 @@ impl Scenery {
             .chimneys
             .show(ctx, &self.map, &self.chimney_tops, scene.particles);
         ctx.set_grass_pushers([]);
-        ctx.set_lightmap(self.baked.as_ref().ok().map(|b| &b.lightmap));
+        ctx.set_surroundings(Some(&self.surroundings));
         let raised = ctx.effects().surface_detail == SurfaceDetail::Displacement;
         match &self.cobbles {
-            Some(cobbles) if raised => cobbles.draw(ctx, &self.ground_looks),
+            Some(cobbles) if raised => cobbles.draw(ctx),
             cobbles => {
                 if let Some(cobbles) = cobbles {
                     cobbles.clear();
                 }
-                for (mesh, look) in self.ground.iter().zip(&self.ground_looks) {
-                    ctx.draw(mesh, Mat4::IDENTITY, *look);
+                for mesh in &self.ground {
+                    ctx.draw(mesh, Mat4::IDENTITY, Color::WHITE);
                 }
             }
         }
-        if let Some((mesh, look)) = &self.ground_beyond {
-            ctx.draw(mesh, Mat4::IDENTITY, *look);
+        if let Some(mesh) = &self.ground_beyond {
+            ctx.draw(mesh, Mat4::IDENTITY, Color::WHITE);
         }
         match &self.shore {
             Some(shore) => {
@@ -384,8 +366,8 @@ impl Scenery {
             }
             None => ctx.set_water(None),
         }
-        for (mesh, transform, look) in &self.built {
-            ctx.draw(mesh, *transform, *look);
+        for (mesh, transform) in &self.built {
+            ctx.draw(mesh, *transform, Color::WHITE);
         }
         for (prop, places) in &self.models {
             ctx.draw_instanced(self.props.mesh(*prop), places.iter().copied());
@@ -424,15 +406,15 @@ impl Scenery {
             f32::INFINITY
         };
         for kind in [Prop::Conifer, Prop::Broadleaf, Prop::Oak] {
-            let trees = self.forest.iter().filter(|(tree, _)| {
-                let at = Vec3::new(tree.at.x, 0.0, tree.at.y);
+            let trees = self.forest.iter().filter(|tree| {
+                let at = tree.transform.w_axis.truncate();
                 tree.prop == kind
                     && at.distance(sight.origin) < farthest
                     && !forest::covers(tree, sight, distance)
             });
             ctx.draw_instanced(
                 self.props.mesh(kind),
-                trees.map(|(tree, look)| (tree.transform, *look)),
+                trees.map(|tree| (tree.transform, Color::WHITE.scaled(tree.light))),
             );
         }
     }
@@ -463,35 +445,42 @@ impl Scenery {
     }
 }
 
-fn light_of(baked: &Baked, object: &Object) -> AmbientLight {
-    let at = object.transform.w_axis.truncate();
-    match object.role {
-        _ if object.class() == Class::Lightmapped => baked.place(&object.id),
-        // Trees take away the light from the probes that are in them.
-        Role::Trunk => {
-            let radius = OAK_ROOTS * object.scale + 0.5;
-            baked.probes.beside(at + Vec3::Y, radius)
-        }
-        Role::Crown | Role::Forest => {
-            let radius = forest::extent(object.prop).0 * object.scale + 0.5;
-            baked.probes.beside(at + Vec3::Y * CROWN_LIGHT, radius)
-        }
-        _ => baked.probes.at(at + Vec3::Y * 0.5),
+/// The corners of the space in which the light is worked out.
+fn lit_space(ground: &Floor, layout: &Layout, land: &Land) -> (Vec3, Vec3) {
+    let (low, high) = (ground.corner, ground.corner + ground.size);
+    let mut south = high.y + LIT_BEYOND;
+    if let Some(coast) = layout.coast {
+        south = south.max(coast.edge + LIT_AT_SEA);
     }
+    let (lowest, highest) = land.extent();
+    let (bottom, top) = (lowest + LIT_HEIGHTS.0, highest + LIT_HEIGHTS.1);
+    (
+        Vec3::new(low.x - LIT_BEYOND, bottom, low.y - LIT_BEYOND),
+        Vec3::new(high.x + LIT_BEYOND, top, south),
+    )
 }
 
-fn patches(plants: &[(Object, Appearance)]) -> Vec<Patch> {
+/// One plant of a patch: where it stands, and how it is drawn.
+type Plant = (Prop, Vec3, Mat4, Color);
+
+fn patches(plants: &[Object]) -> Vec<Patch> {
     let mut patches: HashMap<(i32, i32), Vec<_>> = HashMap::new();
-    for (plant, look) in plants {
+    for plant in plants {
         let square = (plant.at / PATCH).floor();
         let square = (square.x as i32, square.y as i32);
-        let at = Vec3::new(plant.at.x, 0.0, plant.at.y);
-        let entry = (plant.prop, at, plant.transform, *look);
+        let at = plant.transform.w_axis.truncate();
+        let look = Color::WHITE.scaled(plant.light);
+        let entry = (plant.prop, at, plant.transform, look);
         patches.entry(square).or_default().push(entry);
     }
-    let patch = |((x, z), plants): ((i32, i32), Vec<_>)| Patch {
-        middle: Vec3::new(x as f32 + 0.5, 0.0, z as f32 + 0.5) * PATCH,
-        plants,
+    let patch = |((x, z), plants): ((i32, i32), Vec<Plant>)| {
+        let sum: f32 = plants.iter().map(|(_, at, ..)| at.y).sum();
+        let height = sum / plants.len().max(1) as f32;
+        let middle = Vec2::new(x as f32 + 0.5, z as f32 + 0.5) * PATCH;
+        Patch {
+            middle: Vec3::new(middle.x, height, middle.y),
+            plants,
+        }
     };
     patches.into_iter().map(patch).collect()
 }
@@ -512,8 +501,6 @@ mod tests {
         let mut plants = plan.objects;
         plants.retain(|o| o.role == Role::Plant);
         plants.extend(plan.tufts);
-        let look = Appearance::from(Color::WHITE);
-        let plants: Vec<_> = plants.into_iter().map(|o| (o, look)).collect();
         let patches = patches(&plants);
         let count: usize = patches.iter().map(|p| p.plants.len()).sum();
         assert_eq!(count, plants.len());

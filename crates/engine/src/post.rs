@@ -109,8 +109,6 @@ pub(crate) struct PostSettings {
     /// Factor on the light of glowing surfaces.
     pub emissive: f32,
     pub night: NightLook,
-    /// Factor on light maps and ambient cubes.
-    pub baked: f32,
 }
 
 impl Default for PostSettings {
@@ -119,7 +117,6 @@ impl Default for PostSettings {
             bloom: None,
             emissive: 1.0,
             night: NightLook::default(),
-            baked: 1.0,
         }
     }
 }

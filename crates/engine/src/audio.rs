@@ -58,6 +58,15 @@ impl Sound {
         self.0.duration().as_secs_f32()
     }
 
+    /// The same sound, but played from this many seconds on. In a loop only the
+    /// first round is shorter. For [`Audio::set_loops`] it is still the same.
+    #[must_use]
+    pub fn starting_at(&self, seconds: f32) -> Self {
+        let inside = seconds.clamp(0.0, self.duration());
+        let begin = if inside.is_nan() { 0.0 } else { inside };
+        Self(self.0.start_position(f64::from(begin)))
+    }
+
     fn same_as(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0.frames, &other.0.frames)
     }
@@ -492,6 +501,27 @@ mod tests {
     }
 
     #[test]
+    fn a_loop_can_begin_in_the_middle() {
+        let mut audio = mock();
+        let surf = beep();
+        for (seconds, expected) in [(0.3, 0.3), (-1.0, 0.0), (f32::NAN, 0.0)] {
+            let later = surf.starting_at(seconds);
+            assert!(later.same_as(&surf));
+            let all = [Loop {
+                sound: &later,
+                volume: 1.0,
+                from: None,
+            }];
+            audio.set_loops(&all, 0.0);
+            audio.set_loops(&all, 0.0);
+            assert_eq!(audio.loops.len(), 1);
+            let position = audio.loops[0].handle.position();
+            assert!((position - expected).abs() < 0.02, "{position}");
+            audio.set_loops(&[], 0.0);
+        }
+    }
+
+    #[test]
     fn loops_never_play_twice_and_end_when_they_are_left_out() {
         let mut audio = mock();
         let (surf, sea) = (beep(), beep());
@@ -563,16 +593,20 @@ mod tests {
 
     /// On the pretend device, which nobody hears.
     #[test]
-    fn the_generated_sounds_can_be_played() {
+    fn the_sounds_of_the_game_can_be_played() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/sounds");
         let mut audio = mock();
         let mut playing = Vec::new();
         for entry in std::fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();
+            // Not the credits, nor the folder of candidates.
+            if path.extension() != Some(OsStr::new("wav")) {
+                continue;
+            }
             let sound = Sound::load(&path).unwrap_or_else(|e| panic!("{e}"));
             playing.push((audio.start(sound.0).unwrap(), path));
         }
-        assert_eq!(playing.len(), 21);
+        assert_eq!(playing.len(), 30);
         let device = audio.manager.as_mut().unwrap().backend_mut();
         device.set_sample_rate(44_100);
         for _ in 0..4 {

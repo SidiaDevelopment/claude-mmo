@@ -2,7 +2,8 @@
 //! here; until then it looks like the engine's default.
 
 use engine::{
-    Atmosphere, CloudQuality, Clouds, Cloudscape, Color, Context, Light, Sky, SkyFog, Vec2, Wind,
+    Atmosphere, CloudQuality, Clouds, Cloudscape, Color, Context, Light, LightLevels, Sky, SkyFog,
+    Vec2, Wind,
 };
 
 use super::clock::Moment;
@@ -32,7 +33,7 @@ pub struct Look {
 }
 
 /// The calculated sky of a map, which takes the place of the colours above.
-/// At noon the sun stands where the baked light was made for, on every map.
+/// At noon the sun stands at the same place on every map.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Weather {
     /// Factor on the light of the sky.
@@ -74,7 +75,6 @@ impl Look {
                     fog_start: 52.0,
                     fog_end: HORIZON,
                     exposure: 1.0,
-                    lightmap_occlusion: 0.5,
                 },
                 // Between walls and houses.
                 wind: 0.16,
@@ -95,7 +95,6 @@ impl Look {
                     fog_start: 48.0,
                     fog_end: HORIZON,
                     exposure: 1.05,
-                    lightmap_occlusion: 0.5,
                 },
                 wind: 0.38,
                 weather: Weather {
@@ -162,7 +161,7 @@ impl Look {
         let mut light = Light::default();
         let quality = options.scene.clouds;
         let thick = quality != CloudQuality::Off;
-        let mut baked = moment.map_or(1.0, Moment::baked);
+        let mut levels = LightLevels::default();
         let mut sky = options.scene.calculated_sky(ctx).then(|| {
             let own = self.weather;
             Sky {
@@ -189,15 +188,15 @@ impl Look {
                 (light.direction, light.color) = moment.night.main_light(sky);
             }
             let night = moment.map_or(0.0, Moment::lamps);
-            weather::change_light(shown, night, sky, &mut light, &mut baked);
+            levels = weather::change_light(shown, night, sky);
         }
         ctx.set_night(moment.map(|m| engine::Night {
             time: options.wind_time,
             ..m.night
         }));
         ctx.set_night_look(moment.map(Moment::colours).unwrap_or_default());
-        ctx.set_baked_brightness(baked);
         ctx.set_light(light);
+        ctx.set_light_levels(levels);
         ctx.set_sky(sky);
         // The login screen has a sky as well: what clouds need is made there.
         ctx.set_cloudscape(thick.then(|| Cloudscape {

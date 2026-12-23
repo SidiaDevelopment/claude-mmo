@@ -8,6 +8,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 use engine::{Mat4, Vec2, Vec3};
 use gamedata::{MapDef, Obstacle};
 
+use super::land::{self, Land};
 use super::layout::Layout;
 use super::props::Prop;
 use super::Scatter;
@@ -25,8 +26,27 @@ pub struct Placed {
 }
 
 impl Placed {
-    pub fn transform(&self) -> Mat4 {
-        Mat4::from_translation(Vec3::new(self.at.x, self.lift, self.at.y))
+    /// Plants and fences follow the slope of the ground. Everything else stands
+    /// upright, so deep that no side of it hangs in the air.
+    pub fn transform(&self, land: &Land) -> Mat4 {
+        let (height, slope) = match self.prop {
+            Prop::Fence
+            | Prop::Bush
+            | Prop::GrassTuft
+            | Prop::GrassTall
+            | Prop::FlowersRed
+            | Prop::FlowersBlue => (land.height(self.at), land.gradient(self.at)),
+            // The trunk, not the crown.
+            Prop::Conifer | Prop::Broadleaf | Prop::Oak => {
+                (land.lowest(self.at, 0.3 * self.scale), Vec2::ZERO)
+            }
+            prop => {
+                let radius = reach(prop).1 * self.scale;
+                (land.lowest(self.at, radius), Vec2::ZERO)
+            }
+        };
+        Mat4::from_translation(Vec3::new(self.at.x, height + self.lift, self.at.y))
+            * land::sheared(slope)
             * Mat4::from_rotation_y(self.yaw)
             * Mat4::from_scale(Vec3::splat(self.scale))
     }

@@ -225,6 +225,11 @@ impl Cause {
         }
     }
 
+    /// Of the colour that the ground has.
+    pub fn ground_brightness(&self) -> f32 {
+        grey(self.ground).x
+    }
+
     pub fn haze(&self) -> f32 {
         self.haze
     }
@@ -253,11 +258,12 @@ pub(crate) const UP: usize = 48;
 pub(crate) struct SkyLight {
     /// The clear sky, rows from the horizon up.
     pub picture: Vec<[f32; 3]>,
-    /// Light on a white surface, as a function of its direction. Ready to be
+    /// Light of the sky without that of the ground on a white surface, as a
+    /// function of its direction. Ready to be
     /// multiplied with 1, y, z, x, xy, yz, 3zz - 1, xz, xx - yy.
     pub ambient: [Vec3; 9],
-    /// Of the ground as it is reflected.
-    pub ground: Vec3,
+    /// What flat ground gets from the sky.
+    pub on_ground: Vec3,
     pub disc: Vec3,
     /// Clouds in the sun, and what the shade adds.
     pub cloud_lit: Vec3,
@@ -309,6 +315,14 @@ fn night_at(up: f32) -> f32 {
 pub(crate) fn cloud_fade(up: f32) -> f32 {
     let part = ((up - 0.02) / 0.2).clamp(0.0, 1.0);
     part * part * (3.0 - 2.0 * part)
+}
+
+impl SkyLight {
+    /// What the ground throws back: of the sky, and of the sun as well.
+    pub fn ground(&self, cause: &Cause, sky: f32, flash: Vec3) -> (Vec3, Vec3) {
+        let by_sky = cause.ground * (self.on_ground * sky + flash);
+        (by_sky, by_sky + cause.ground * cause.arriving)
+    }
 }
 
 impl Calculation {
@@ -372,10 +386,8 @@ impl Calculation {
     pub fn finish(self, air: &Air) -> SkyLight {
         let Cause {
             brightness,
-            ground,
             cover,
             to_sun,
-            arriving,
             night,
             to_moon,
             starlight,
@@ -412,22 +424,18 @@ impl Calculation {
             directions.push((direction, light));
         }
         let from_sky: Vec3 = directions.iter().map(|(d, light)| *light * d.y).sum();
-        let from_sky = from_sky * weight / PI;
-        let ground = ground * (from_sky + arriving);
+        let on_ground = from_sky * weight / PI;
 
         let mut ambient = [Vec3::ZERO; 9];
         for (direction, light) in directions {
-            let below = Vec3::new(direction.x, -direction.y, direction.z);
-            for (direction, light) in [(direction, light), (below, ground)] {
-                for (sum, (basis, factor)) in ambient.iter_mut().zip(harmonics(direction)) {
-                    *sum += light * basis * factor * weight;
-                }
+            for (sum, (basis, factor)) in ambient.iter_mut().zip(harmonics(direction)) {
+                *sum += light * basis * factor * weight;
             }
         }
         SkyLight {
             picture: self.picture.iter().map(|c| c.to_array()).collect(),
             ambient,
-            ground,
+            on_ground,
             disc: air.sunlight(0.2, to_sun.y) * scale * DISC,
             cloud_lit,
             cloud_shade,
@@ -518,7 +526,15 @@ mod tests {
         Vec3::new(level * 0.6, up, level * 0.8)
     }
 
-    fn light(sky: &Sky, degrees: f32) -> SkyLight {
+    /// With the light of the ground.
+    struct Lit {
+        ambient: [Vec3; 9],
+        picture: Vec<[f32; 3]>,
+        cloud_mean: Vec3,
+        ground: Vec3,
+    }
+
+    fn light(sky: &Sky, degrees: f32) -> Lit {
         let to_sun = to_sun(degrees);
         let sun = Light {
             direction: -to_sun,
@@ -528,16 +544,23 @@ mod tests {
         calculated(&Air::new(sky.haze), sky, None, &sun)
     }
 
-    fn calculated(air: &Air, sky: &Sky, night: Option<&Night>, sun: &Light) -> SkyLight {
+    fn calculated(air: &Air, sky: &Sky, night: Option<&Night>, sun: &Light) -> Lit {
         let cause = Cause::new(sky, night, sun);
         let mut calculation = Calculation::new(cause);
         assert!(calculation.go_on(air, UP));
-        calculation.finish(air)
+        let light = calculation.finish(air);
+        Lit {
+            ground: light.ground(&cause, 1.0, Vec3::ZERO).1,
+            ambient: light.ambient,
+            picture: light.picture,
+            cloud_mean: light.cloud_mean,
+        }
     }
 
-    fn on(light: &SkyLight, normal: Vec3) -> Vec3 {
+    fn on(light: &Lit, normal: Vec3) -> Vec3 {
         let parts = light.ambient.iter().zip(harmonics(normal));
-        parts.map(|(c, (basis, _))| *c * basis).sum()
+        let from_sky: Vec3 = parts.map(|(c, (basis, _))| *c * basis).sum();
+        from_sky + light.ground * (0.5 - 0.5 * normal.y)
     }
 
     fn brightness(color: Vec3) -> f32 {
@@ -591,7 +614,7 @@ mod tests {
     }
 
     /// The light of a scene at an hour under [`Night::main_light`].
-    fn at_hour(air: &Air, sky: &Sky, night: &Night) -> SkyLight {
+    fn at_hour(air: &Air, sky: &Sky, night: &Night) -> Lit {
         let (direction, color) = night.main_light(sky);
         let light = Light {
             direction,

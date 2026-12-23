@@ -6,7 +6,6 @@
 //! walk, space to attack, left click on the ground for a sound at that place,
 //! Escape to quit.
 
-mod baked;
 mod beach;
 mod glow;
 mod grass;
@@ -74,13 +73,12 @@ impl Demo {
         ctx.set_local_lighting(options.local);
         ctx.set_emissive_strength(options.emissive);
         ctx.set_night_look(options.night_look);
-        ctx.set_baked_brightness(options.baked_light);
+        ctx.set_lighting(options.lighting);
+        ctx.set_light_levels(options.levels);
         let scene: Box<dyn Scene> = if options.glow {
             Box::new(glow::Glow::new(ctx, &options)?)
         } else if options.stress {
             Box::new(stress::Stress::new(ctx, &options)?)
-        } else if options.baked {
-            Box::new(baked::Baked::new(ctx, &options)?)
         } else if options.beach {
             Box::new(beach::Beach::new(ctx, &options)?)
         } else if options.grass {
