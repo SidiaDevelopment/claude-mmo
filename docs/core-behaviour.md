@@ -202,8 +202,8 @@ Where these differ from the sections above, these apply.
 
 ## Townsfolk
 - Where somebody wants to be is decided once a second, by the first of these that applies:
-  1. The day has them at home, or at a spot with a roof: there, whatever the weather. They
-     keep the activity of the day. Rain wakes nobody.
+  1. The day has them at home, inside, or at a spot with a roof: there, whatever the weather.
+     They keep the activity of the day. Rain wakes nobody.
   2. A thunderstorm at night (18 to 6 h), and they have `storm_at_night`: there.
   3. Rain, and they have `rain`: there. At a shelter they do what the spot says (`doing`).
   4. What the day says. For those on a round (`round`) that is the next spot of the round:
@@ -225,10 +225,17 @@ Where these differ from the sections above, these apply.
 - Out of the door: `Spawn` at `home` with `doing: "walk"`, a new entity id every time. Home
   again: `Despawn`, without a `Doing` before it. The same messages come when they enter or
   leave the area of interest, there with whatever they are doing.
+- Whoever does `inside` at a spot (the children in school, the innkeeper in the tavern, the
+  farmer in his barn in the rain) is in the building and so not in the world, exactly like
+  at home: `Despawn` at the spot's step, and `Spawn` there with `doing: "walk"` when they
+  leave. No client is ever told `inside`. They take none of the spot's places, so any
+  number fits. It does not matter whether the day or the shelter sends them there. If only
+  the activity changes at the same spot, they come out or go in by the same door.
 - A `Doing` can follow a `Spawn` in the same tick and say the same again.
 - Requests that name one are refused: `InvalidTarget` (on a safe map attacks and damaging
   skills are `SafeZone` before the target is looked at), `InvalidNpc`. They block nobody.
-- At the start of the core everybody is where the rules say, without walking.
+- At the start of the core everybody is where the rules say, without walking; whoever is
+  inside or at home is not in the world.
 
 ## Portals
 - A living player whose centre is within the portal's radius is taken along. There is

@@ -258,7 +258,7 @@ LOOSE = [
     ("notice_board", 1.2, -29.8, 8), ("statue", -14.2, -28.0, 60), ("maypole", -10.8, -6.4, 0), ("sundial", 14.6, -28.6, 0),
     ("bench_stone", 6.6, -16.6, 180), ("bench_stone", 10.5, -20.5, 90), ("bench_stone", 2.7, -20.5, -90), ("bench_stone", 6.6, -24.4, 0),
     ("pot_topiary", 4.2, -23.0, 0), ("pot_topiary", 9.0, -23.0, 0), ("pot_topiary", 4.2, -18.0, 0), ("pot_topiary", 9.0, -18.0, 0),
-    ("cat", -7.2, -17.2, 30), ("basket_apples", -13.9, -13.0, 0), ("bench_back", 15.9, -13.0, -90),
+    ("basket_apples", -13.9, -13.0, 0), ("bench_back", 15.9, -13.0, -90),
     ("lamp_double", -10.2, -1.35, 0), ("lamp_double", -4.2, -1.35, 0), ("lamp_double", 1.8, -1.35, 0), ("lamp_double", 7.8, -1.35, 0),
     ("bunting_lanterns", -10.2, -1.35, 0, {"y": SQUARE + 3.0}), ("bunting", -4.2, -1.35, 0, {"y": SQUARE + 3.0}), ("bunting_lanterns", 1.8, -1.35, 0, {"y": SQUARE + 3.0}),
     ("lamp_iron", -16.3, -27.7, 0), ("lamp_iron", 11.2, -31.0, 0), ("lamp_iron", 16.2, -14.2, -90), ("lamp_iron", -15.8, -8.4, 90), ("lamp_iron", 0.6, -25.6, 0),

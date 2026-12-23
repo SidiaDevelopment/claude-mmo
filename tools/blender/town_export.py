@@ -153,7 +153,7 @@ PEOPLE_HEAD = """\
 # [[person]]
 #   home     the place before the own door. Without one they never leave the map.
 #   day      from this hour (0 to 24) until the next entry they are at `spot`, which can be
-#            "home". The last entry goes on after midnight.
+#            "home". The last entry goes on after midnight. Doing "inside" they are not seen.
 #   round    If the day has them at the first of these spots, they go round all of them, again
 #            and again, until the day has them at a spot that is not among them.
 #   rain, storm_at_night  where they go then. Without it they do not care.
@@ -183,8 +183,11 @@ def cat(animal):
     names = [f"{animal['id']}_{i + 1}" for i in range(len(sits))]
     following = names[1:] + names[:1]
     spots = {n: {"places": [at], "step_from": part[0], "yaw": 0.0, "pose": "ground", "roof": False, "do": "sit"} for n, at, part in zip(names, sits, parts)}
-    return spots, {**animal, "kind": "cat", "day": [{"from": 0, "spot": names[0], "do": "sit"}], "loop": names,
-                   "routes": [{"from": a, "to": b, "line": part} for a, b, part in zip(names, following, parts)]}
+    shelter, dry = f"{animal['id']}_rain", animal["rain_lines"]
+    spots[shelter] = {"places": [animal["rain_at"]], "step_from": dry[0][-1], "yaw": 0.0, "pose": "ground", "roof": True, "do": "sit"}
+    return spots, {**animal, "kind": "cat", "day": [{"from": 0, "spot": names[0], "do": "sit"}], "loop": names, "rain": shelter,
+                   "routes": [{"from": a, "to": b, "line": part} for a, b, part in zip(names, following, parts)]
+                   + [{"from": a, "to": shelter, "line": part} for a, part in zip(names, dry)]}
 
 
 def people(d):

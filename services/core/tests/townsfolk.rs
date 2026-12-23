@@ -123,11 +123,11 @@ impl Town {
                     let twice = self.seen.values().any(|s| s.person == *person);
                     assert!(!twice, "{person} is there twice");
                     if !first {
-                        let home = self.people().person(person).unwrap().home.unwrap();
-                        let far = distance(flat(spawn.position), home);
-                        assert!(far < 0.2, "{person} appeared {far} m from home");
+                        let far = from_a_door(self.people(), person, spawn.position);
+                        assert!(far < 0.2, "{person} appeared {far} m from a door");
                         assert_eq!(doing, "walk");
                     }
+                    assert_ne!(doing, "inside", "{person} is seen");
                     let seen = Seen {
                         person: person.clone(),
                         doing: doing.clone(),
@@ -137,13 +137,14 @@ impl Town {
                     self.seen.insert(spawn.id, seen);
                 }
                 Event::Message(_, ServerMsg::Game(GameEvent::Doing { id, doing })) => {
-                    self.seen.get_mut(id).unwrap().doing = doing.clone();
+                    let seen = self.seen.get_mut(id).unwrap();
+                    assert_ne!(doing, "inside", "{} is seen", seen.person);
+                    seen.doing = doing.clone();
                 }
                 Event::Message(_, ServerMsg::Game(GameEvent::Despawn { id })) => {
                     let gone = self.seen.remove(id).unwrap();
-                    let home = self.people().person(&gone.person).unwrap().home.unwrap();
-                    let far = distance(flat(gone.position), home);
-                    assert!(far < 0.2, "{} vanished {far} m from home", gone.person);
+                    let far = from_a_door(self.people(), &gone.person, gone.position);
+                    assert!(far < 0.2, "{} vanished {far} m from a door", gone.person);
                 }
                 Event::Move(_, update) => {
                     for entry in &update.entities {
@@ -207,10 +208,10 @@ impl Town {
         *found.expect("in view").0
     }
 
-    /// Whether a person is at a spot (or at home) and does this there.
+    /// Whether a person is at a spot (or at home) and does this there. Inside nobody is seen.
     fn is_at(&self, person: &str, spot: &str, doing: &str) -> bool {
         let seen = self.see(person);
-        if spot == HOME {
+        if spot == HOME || doing == "inside" {
             return seen.is_none();
         }
         let spot = &self.people().spots[spot];
@@ -226,6 +227,19 @@ impl Town {
         self.h.run_jobs();
         game_events(&self.tick(), "a")
     }
+}
+
+/// How far somebody is from the own door or that of a building where they do "inside".
+fn from_a_door(people: &People, person: &str, at: Vec3) -> f32 {
+    let person = people.person(person).unwrap();
+    let day = person.day.iter().filter(|e| e.doing == "inside");
+    let spots = day.map(|e| &e.spot).chain(&person.rain);
+    let spots = spots.filter_map(|key| people.spots.get(key));
+    let doors = spots.filter(|s| s.doing == "inside").map(|s| s.step);
+    let far = doors
+        .chain(person.home)
+        .map(|door| distance(flat(at), door));
+    far.fold(f32::INFINITY, f32::min)
 }
 
 /// On a way of theirs, between a step and a place, or around a step.
@@ -266,7 +280,11 @@ fn at_the_start_everybody_is_where_the_hour_says() {
     });
     let mut town = Town::at(ten);
     let people = town.people().clone();
-    assert_eq!(town.seen.len(), 25, "the watchman sleeps");
+    assert_eq!(
+        town.seen.len(),
+        23,
+        "the watchman sleeps, the children are in school"
+    );
     for person in &people.persons {
         let entry = person.at(10.25).unwrap();
         assert!(
@@ -361,7 +379,7 @@ fn rain_sends_people_to_their_shelters_and_back() {
         assert!(town.is_at(child, "hall_play", "play"), "{child}");
     }
     assert_eq!(town.id("nils"), nils, "the same entity all the time");
-    assert!(town.see("mouser").is_some(), "a cat does not care");
+    assert!(town.is_at("mouser", "mouser_rain", "sit"));
     assert!(town.see("farmwife").is_none(), "at home in the rain");
     // The rain ends, and they go where the hour says by then.
     let end = find(rain, |sky, t| dry(sky, t, LONGEST_WALK + 5.0));
@@ -375,6 +393,57 @@ fn rain_sends_people_to_their_shelters_and_back() {
             "{who} at {hour}"
         );
     }
+}
+
+/// The children go into the school at 8 and come out of it at 12.
+#[test]
+fn whoever_goes_inside_leaves_the_world_and_comes_back() {
+    let eight = find(START, |sky, t| {
+        (7.9..7.95).contains(&hour(t)) && dry(sky, t, 5.0 * HOUR)
+    });
+    let mut town = Town::at(eight);
+    let step = town.people().spots["school"].step;
+    assert!(town.see("nils").is_none(), "at home");
+    town.run_until(eight + 25.0);
+    let before = town.id("nils");
+    town.run_until(eight + 60.0);
+    for child in ["nils", "pia"] {
+        assert!(town.see(child).is_none(), "{child} is in the school");
+    }
+    let noon = eight + (12.0 - hour(eight)) * HOUR;
+    town.run_until(noon - 1.0);
+    assert!(town.see("nils").is_none());
+    while town.see("nils").is_none() {
+        town.tick();
+        assert!(town.time() < noon + 3.0);
+    }
+    let nils = town.see("nils").unwrap();
+    assert!(distance(flat(nils.position), step) < 0.2);
+    assert_ne!(town.id("nils"), before, "a new entity");
+    town.run_until(noon + 30.0);
+    assert!(town.is_at("nils", "maypole", "play"));
+    assert!(town.is_at("pia", "maypole_2", "play"));
+}
+
+#[test]
+fn the_watchman_stops_at_every_lamp() {
+    let evening = find(START, |sky, t| {
+        (17.4..17.45).contains(&hour(t)) && dry(sky, t, 4.0 * HOUR)
+    });
+    let mut town = Town::at(evening);
+    let mut seconds: HashMap<String, u32> = HashMap::new();
+    let day = town.people().person("watchman").unwrap().day.clone();
+    while hour(town.time()) < 21.0 {
+        town.run_until(town.time() + 1.0);
+        for entry in day.iter().filter(|e| e.doing == "light_lamp") {
+            if town.is_at("watchman", &entry.spot, "light_lamp") {
+                *seconds.entry(entry.spot.clone()).or_default() += 1;
+            }
+        }
+    }
+    println!("{seconds:?}");
+    assert_eq!(seconds.len(), 6);
+    assert!(seconds.values().all(|s| *s >= 20), "{seconds:?}");
 }
 
 #[test]
