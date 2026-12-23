@@ -1,6 +1,5 @@
 //! Entities that never move or change: non-player characters and portals.
 
-use collision::GROUND_Y;
 use gamedata::{MapDef, NpcDef};
 use protocol::{EntityId, EntityKind, Vec3, TICK_HZ};
 
@@ -24,19 +23,20 @@ pub(super) struct PortalEntry {
 
 impl MapState {
     pub(super) fn place_fixtures(&mut self, def: &MapDef) {
-        let ground = |p: [f32; 2]| Vec3::new(p[0], GROUND_Y, p[1]);
         for npc in &def.npc {
             let kind = EntityKind::Npc {
                 npc: npc.npc.clone(),
             };
-            self.place_fixture(ground(npc.position), npc.yaw, kind);
+            let position = self.collision.ground_at(npc.position);
+            self.place_fixture(position, npc.yaw, kind);
         }
         for portal in &def.portal {
             let kind = EntityKind::Portal {
                 name: portal.name.clone(),
                 target_map: portal.target_map.clone(),
             };
-            self.place_fixture(ground(portal.center), 0.0, kind);
+            let position = self.collision.ground_at(portal.center);
+            self.place_fixture(position, 0.0, kind);
         }
     }
 
@@ -66,7 +66,7 @@ impl MapState {
             }
             let at = player.character.position;
             let inside = self.def.portal.iter().position(|p| {
-                let center = Vec3::new(p.center[0], GROUND_Y, p.center[1]);
+                let center = Vec3::new(p.center[0], 0.0, p.center[1]);
                 collision::distance(at, center) <= p.radius
             });
             if let Some(portal) = inside {

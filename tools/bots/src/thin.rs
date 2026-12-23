@@ -3,8 +3,7 @@
 use std::time::Duration;
 
 use anyhow::{ensure, Context, Result};
-use collision::distance;
-use gamedata::{MapDef, Obstacle};
+use collision::{distance, CollisionWorld};
 use protocol::{Vec3, TICK_DT};
 
 use crate::backend::Backend;
@@ -41,13 +40,12 @@ async fn scenario(backend: &'static Backend) -> Result<()> {
     println!("each sees the other");
 
     let me = walker.me()?;
-    let map = backend
-        .data
-        .maps
+    let world = backend
+        .solids
         .get(&me.map)
         .with_context(|| format!("map {:?} is not in the data", me.map))?;
     let player = &backend.data.game.player;
-    let dir = open_direction(map, me.position, WALK_METRES + 1.0, player.radius)
+    let dir = open_direction(world, me.position, WALK_METRES + 1.0, player.radius)
         .context("no free straight path of a few metres around the spawn point")?;
     let steps = (WALK_METRES / (player.move_speed * TICK_DT))
         .round()
@@ -127,45 +125,27 @@ async fn enter(backend: &'static Backend) -> Result<Bot> {
 }
 
 /// A direction in which a player can walk `length` metres in a straight line
-/// without touching an obstacle or the edge of the map.
-pub fn open_direction(map: &MapDef, from: Vec3, length: f32, radius: f32) -> Option<[f32; 2]> {
-    let margin = radius + 0.1;
-    let free = |x: f32, z: f32| {
-        let inside = x - margin > map.min[0]
-            && x + margin < map.max[0]
-            && z - margin > map.min[1]
-            && z + margin < map.max[1];
-        inside
-            && map.obstacle.iter().all(|obstacle| match obstacle {
-                Obstacle::Box {
-                    center,
-                    half_extents,
-                    ..
-                } => {
-                    let dx = ((x - center[0]).abs() - half_extents[0]).max(0.0);
-                    let dz = ((z - center[1]).abs() - half_extents[1]).max(0.0);
-                    dx.hypot(dz) > margin
-                }
-                Obstacle::Cylinder { center, radius, .. } => {
-                    (x - center[0]).hypot(z - center[1]) > radius + margin
-                }
-            })
-    };
+/// without touching an obstacle, steep ground or the edge of the map.
+pub fn open_direction(
+    world: &CollisionWorld,
+    from: Vec3,
+    length: f32,
+    radius: f32,
+) -> Option<[f32; 2]> {
+    let margin = 0.1;
     (0..16)
         .map(|i| (i as f32 * std::f32::consts::TAU / 16.0).sin_cos())
         .map(|(x, z)| [x, z])
         .find(|dir| {
-            let samples = (length / 0.1).ceil() as u32;
-            (0..=samples).all(|i| {
-                let along = length * i as f32 / samples as f32;
-                free(from.x + dir[0] * along, from.z + dir[1] * along)
-            })
+            let to = Vec3::new(from.x + dir[0] * length, 0.0, from.z + dir[1] * length);
+            world.is_path_free(from, to, radius + margin)
         })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gamedata::{MapDef, Obstacle};
 
     #[test]
     fn walks_around_obstacles_and_edges() {
@@ -181,17 +161,20 @@ mod tests {
             safe: false,
             portal: vec![],
             npc: vec![],
+            terrain: None,
         };
         let origin = Vec3::default();
-        assert_eq!(open_direction(&map, origin, 5.0, 0.4), Some([0.0, 1.0]));
+        let world = CollisionWorld::new(&map);
+        assert_eq!(open_direction(&world, origin, 5.0, 0.4), Some([0.0, 1.0]));
         // A wall on the +z side.
         map.obstacle.push(Obstacle::Box {
             center: [0.0, 3.0],
             half_extents: [10.0, 0.5],
             height: 1.0,
         });
-        let dir = open_direction(&map, origin, 5.0, 0.4).unwrap();
+        let world = CollisionWorld::new(&map);
+        let dir = open_direction(&world, origin, 5.0, 0.4).unwrap();
         assert!(dir[1] * 5.0 < 2.1, "{dir:?} leads into the wall");
-        assert_eq!(open_direction(&map, origin, 50.0, 0.4), None);
+        assert_eq!(open_direction(&world, origin, 50.0, 0.4), None);
     }
 }

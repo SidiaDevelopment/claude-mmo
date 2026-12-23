@@ -1,0 +1,376 @@
+//! The ground of a map that is not flat: its heights and the rule that says
+//! where one can walk.
+//!
+//! Core, bots and client must get identical answers from identical files, on
+//! every platform. Everything here therefore uses only `+ - * /`, `sqrt` and
+//! `floor`, which IEEE 754 defines exactly. Functions such as `tan` are not:
+//! they differ in the last digit between platforms.
+
+use std::fmt;
+use std::path::Path;
+
+use serde::Deserialize;
+
+/// Samples along each side of a height field, at most.
+const MAX_SAMPLES: usize = 4096;
+
+/// The rules for all maps, `[terrain]` in game.toml.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TerrainConfig {
+    /// Ground steeper than this cannot be entered.
+    pub max_slope_degrees: f32,
+    /// How deep one can walk into the water, in metres.
+    pub wading_depth: f32,
+}
+
+impl Default for TerrainConfig {
+    fn default() -> Self {
+        Self {
+            max_slope_degrees: 40.0,
+            wading_depth: 0.5,
+        }
+    }
+}
+
+impl TerrainConfig {
+    pub(crate) fn is_valid(&self) -> bool {
+        (1.0..=85.0).contains(&self.max_slope_degrees)
+            && (0.0..=1000.0).contains(&self.wading_depth)
+    }
+}
+
+/// `[terrain]` in a map file.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TerrainFile {
+    /// A 16-bit grey PNG next to the map file.
+    heights: String,
+    /// Where its first and its last pixel lie, [x, z].
+    min: [f32; 2],
+    max: [f32; 2],
+    /// The heights of black and white, in metres.
+    height_min: f32,
+    height_max: f32,
+    /// The height of calm water; none if there is no water to wade into.
+    #[serde(default)]
+    water_level: Option<f32>,
+}
+
+impl TerrainFile {
+    pub(crate) fn load(&self, maps_dir: &Path, rules: &TerrainConfig) -> Result<Terrain, String> {
+        let name = Path::new(&self.heights);
+        if name.file_name() != Some(name.as_os_str()) {
+            return Err("heights must be the name of a file next to the map file".into());
+        }
+        let png = std::fs::read(maps_dir.join(name))
+            .map_err(|e| format!("cannot read {}: {e}", self.heights))?;
+        let heights =
+            Heightfield::from_png(&png, self.min, self.max, [self.height_min, self.height_max])
+                .map_err(|e| format!("{}: {e}", self.heights))?;
+        if !self.water_level.is_none_or(f32::is_finite) {
+            return Err("water_level must be a number".into());
+        }
+        Ok(Terrain::new(heights, self.water_level, rules))
+    }
+}
+
+/// Heights at the points of a regular grid; smooth (bilinear) in between.
+/// Beyond its rectangle the ground is as high as at the edge.
+#[derive(Clone, PartialEq)]
+pub struct Heightfield {
+    min: [f32; 2],
+    max: [f32; 2],
+    /// Metres between two samples along x and z.
+    cell: [f32; 2],
+    /// Samples along x and z, at least 2 each.
+    size: [usize; 2],
+    /// Rows along x, the first one at the smallest z.
+    heights: Vec<f32>,
+}
+
+/// A place in the grid: the cell and where in it, 0..=1.
+struct Spot {
+    cell: [usize; 2],
+    part: [f32; 2],
+}
+
+impl Heightfield {
+    /// `heights`: `size[1]` rows of `size[0]` samples. The first sample lies
+    /// at `min` and the last one at `max`, both [x, z]; the distance between
+    /// samples has to be the same along both.
+    pub fn new(
+        min: [f32; 2],
+        max: [f32; 2],
+        size: [usize; 2],
+        heights: Vec<f32>,
+    ) -> Result<Self, String> {
+        if !size.iter().all(|s| (2..=MAX_SAMPLES).contains(s)) {
+            return Err(format!(
+                "{}x{} samples; there must be 2 to {MAX_SAMPLES} along each side",
+                size[0], size[1]
+            ));
+        }
+        let finite = |list: &[f32]| list.iter().all(|v| v.is_finite());
+        if heights.len() != size[0] * size[1] || !finite(&heights) {
+            return Err("there must be one finite height for each sample".into());
+        }
+        if !finite(&min) || !finite(&max) || min[0] >= max[0] || min[1] >= max[1] {
+            return Err("min must be below max".into());
+        }
+        let cell = [0, 1].map(|i| (max[i] - min[i]) / (size[i] - 1) as f32);
+        // The same tolerance as for the shore of the client's water.
+        if !finite(&cell) || (cell[0] - cell[1]).abs() > 0.01 * cell[0] {
+            return Err(format!(
+                "samples are {} m apart along x but {} m along z",
+                cell[0], cell[1]
+            ));
+        }
+        Ok(Self {
+            min,
+            max,
+            cell,
+            size,
+            heights,
+        })
+    }
+
+    /// From a grey picture with 16 bits whose black is at the first height of
+    /// `range` and white at the second. The first row is at the smallest z.
+    pub fn from_png(
+        png: &[u8],
+        min: [f32; 2],
+        max: [f32; 2],
+        range: [f32; 2],
+    ) -> Result<Self, String> {
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png))
+            .read_info()
+            .map_err(|e| e.to_string())?;
+        let info = reader.info();
+        let size = [info.width as usize, info.height as usize];
+        if (info.color_type, info.bit_depth) != (png::ColorType::Grayscale, png::BitDepth::Sixteen)
+        {
+            return Err("it must be a grey picture with 16 bits and no transparency".into());
+        }
+        if size.iter().any(|s| *s > MAX_SAMPLES) {
+            return Err(format!("it is larger than {MAX_SAMPLES} pixels"));
+        }
+        let mut bytes = vec![0; reader.output_buffer_size().ok_or("it is too large")?];
+        reader.next_frame(&mut bytes).map_err(|e| e.to_string())?;
+        let heights = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| f32::from(u16::from_be_bytes(*b)) / 65535.0)
+            .map(|part| range[0] + part * (range[1] - range[0]))
+            .collect();
+        Self::new(min, max, size, heights)
+    }
+
+    /// The rectangle with samples: [x, z] of its corners.
+    pub fn bounds(&self) -> ([f32; 2], [f32; 2]) {
+        (self.min, self.max)
+    }
+
+    /// Samples along x and z.
+    pub fn size(&self) -> [usize; 2] {
+        self.size
+    }
+
+    /// The height of one sample; beyond the last one that of the last.
+    pub fn sample(&self, i: usize, j: usize) -> f32 {
+        let (i, j) = (i.min(self.size[0] - 1), j.min(self.size[1] - 1));
+        self.heights[j * self.size[0] + i]
+    }
+
+    /// Where a sample lies, [x, z].
+    pub fn position(&self, i: usize, j: usize) -> [f32; 2] {
+        [
+            self.min[0] + i as f32 * self.cell[0],
+            self.min[1] + j as f32 * self.cell[1],
+        ]
+    }
+
+    /// The height of the ground.
+    pub fn height_at(&self, x: f32, z: f32) -> f32 {
+        let Spot { cell, part } = self.spot([x, z]);
+        let [a, b, c, d] = self.corners(cell);
+        let (near, far) = (mix(a, b, part[0]), mix(c, d, part[0]));
+        mix(near, far, part[1])
+    }
+
+    /// The direction away from the ground, [x, y, z] with length 1.
+    pub fn normal_at(&self, x: f32, z: f32) -> [f32; 3] {
+        let [gx, gz] = self.gradient_at(x, z);
+        let length = (gx * gx + 1.0 + gz * gz).sqrt();
+        [-gx / length, 1.0 / length, -gz / length]
+    }
+
+    /// How steep the ground is: metres up per metre forward, the tangent of
+    /// the angle (1 is 45 degrees).
+    pub fn slope_at(&self, x: f32, z: f32) -> f32 {
+        let [gx, gz] = self.gradient_at(x, z);
+        (gx * gx + gz * gz).sqrt()
+    }
+
+    fn gradient_at(&self, x: f32, z: f32) -> [f32; 2] {
+        let Spot { cell, part } = self.spot([x, z]);
+        let ([near, far], [left, right]) = self.edges(cell);
+        // Level beyond the edge, as the height does not change there.
+        let within = |v: f32, i: usize| v >= self.min[i] && v <= self.max[i];
+        [
+            if within(x, 0) {
+                mix(near, far, part[1])
+            } else {
+                0.0
+            },
+            if within(z, 1) {
+                mix(left, right, part[0])
+            } else {
+                0.0
+            },
+        ]
+    }
+
+    /// The steepest place in a cell, squared.
+    fn steepest_squared(&self, cell: [usize; 2]) -> f32 {
+        // The slope changes evenly between the edges, so that the steepest
+        // place is always a corner.
+        let ([near, far], [left, right]) = self.edges(cell);
+        (near * near).max(far * far) + (left * left).max(right * right)
+    }
+
+    /// Slopes along x at the two edges in that direction, and along z.
+    fn edges(&self, cell: [usize; 2]) -> ([f32; 2], [f32; 2]) {
+        let [a, b, c, d] = self.corners(cell);
+        let [dx, dz] = self.cell;
+        ([(b - a) / dx, (d - c) / dx], [(c - a) / dz, (d - b) / dz])
+    }
+
+    /// Heights at (x, z), (x + 1, z), (x, z + 1) and (x + 1, z + 1).
+    fn corners(&self, [i, j]: [usize; 2]) -> [f32; 4] {
+        [
+            self.sample(i, j),
+            self.sample(i + 1, j),
+            self.sample(i, j + 1),
+            self.sample(i + 1, j + 1),
+        ]
+    }
+
+    fn spot(&self, at: [f32; 2]) -> Spot {
+        let place = [0, 1].map(|i| {
+            let last = (self.size[i] - 1) as f32;
+            let place = ((at[i] - self.min[i]) / self.cell[i]).clamp(0.0, last);
+            let place = if place.is_nan() { 0.0 } else { place };
+            let cell = (place as usize).min(self.size[i] - 2);
+            (cell, place - cell as f32)
+        });
+        Spot {
+            cell: place.map(|p| p.0),
+            part: place.map(|p| p.1),
+        }
+    }
+}
+
+/// Without the samples: there can be millions.
+impl fmt::Debug for Heightfield {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Heightfield")
+            .field("min", &self.min)
+            .field("max", &self.max)
+            .field("size", &self.size)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Heights, water and the limits for walking.
+///
+/// Whether one can walk is decided for whole cells (the squares between four
+/// samples): nowhere in the cell may the ground be too steep or too deep
+/// under water. The collision crate makes walls of the other cells.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Terrain {
+    heights: Heightfield,
+    water_level: Option<f32>,
+    max_slope: f32,
+    wading_depth: f32,
+}
+
+impl Terrain {
+    pub fn new(heights: Heightfield, water_level: Option<f32>, rules: &TerrainConfig) -> Self {
+        Self {
+            heights,
+            water_level,
+            max_slope: tangent(rules.max_slope_degrees),
+            wading_depth: rules.wading_depth,
+        }
+    }
+
+    pub fn heights(&self) -> &Heightfield {
+        &self.heights
+    }
+
+    pub fn water_level(&self) -> Option<f32> {
+        self.water_level
+    }
+
+    /// The steepest ground one can walk on, as in [`Heightfield::slope_at`].
+    pub fn max_slope(&self) -> f32 {
+        self.max_slope
+    }
+
+    /// Cells along x and z.
+    pub fn cells(&self) -> [usize; 2] {
+        self.heights.size.map(|s| s - 1)
+    }
+
+    /// Whether the cell between the samples (i, j) and (i + 1, j + 1) can be
+    /// entered.
+    pub fn is_cell_walkable(&self, i: usize, j: usize) -> bool {
+        let deepest = self.water_level.map(|level| level - self.wading_depth);
+        let lowest = self.heights.corners([i, j]).into_iter().reduce(f32::min);
+        let too_deep = deepest.is_some_and(|deepest| lowest.is_some_and(|l| l < deepest));
+        !too_deep && self.heights.steepest_squared([i, j]) <= self.max_slope * self.max_slope
+    }
+
+    /// Whether the cell at this place can be entered. Obstacles, and the room
+    /// that a character needs, are up to the collision crate.
+    pub fn is_walkable(&self, x: f32, z: f32) -> bool {
+        let [i, j] = self.heights.spot([x, z]).cell;
+        self.is_cell_walkable(i, j)
+    }
+}
+
+fn mix(a: f32, b: f32, part: f32) -> f32 {
+    a + (b - a) * part
+}
+
+/// The tangent of an angle in degrees, the same on every platform.
+fn tangent(degrees: f32) -> f32 {
+    let x = f64::from(degrees) * (std::f64::consts::PI / 180.0);
+    let (mut sin, mut cos, mut term) = (0.0, 0.0, 1.0);
+    for n in 0..15 {
+        // The series of both: term = x^k / k! with its sign.
+        let k = f64::from(2 * n);
+        cos += term;
+        term *= x / (k + 1.0);
+        sin += term;
+        term *= -x / (k + 2.0);
+    }
+    (sin / cos) as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tangents_are_right() {
+        for degrees in [1.0f32, 30.0, 40.0, 45.0, 60.0, 85.0] {
+            let expected = f64::from(degrees).to_radians().tan();
+            let found = f64::from(tangent(degrees));
+            assert!((found / expected - 1.0).abs() < 1e-7, "{degrees}: {found}");
+        }
+        assert_eq!(tangent(40.0).to_bits(), 0.839_099_63_f32.to_bits());
+    }
+}
