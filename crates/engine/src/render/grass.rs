@@ -715,6 +715,7 @@ mod tests {
         let mut plant = || GrassPlant {
             position: corner + Vec3::new(random.part(), 0.0, random.part()) * 8.0,
             rotation: 0.0,
+            slope: glam::Vec2::ZERO,
             height: 0.3,
             width: 0.01,
             tint: Color::WHITE,

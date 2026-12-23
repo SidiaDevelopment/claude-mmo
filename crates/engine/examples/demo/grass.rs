@@ -160,6 +160,7 @@ fn patches(ctx: &Context, options: &Options, grass: &Grass) -> Result<Vec<GrassP
             plants.push(GrassPlant {
                 position: Vec3::new(x, 0.0, z),
                 rotation: look[2] * std::f32::consts::TAU,
+                slope: Vec2::ZERO,
                 height: options.blade.0 * (0.65 + 0.25 * field + 0.25 * look[3]) * edge.min(1.0),
                 width: options.blade.1,
                 tint: Color::linear(shade * (0.9 + 0.3 * field), shade, shade * 0.9),

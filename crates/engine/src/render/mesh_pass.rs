@@ -1307,6 +1307,7 @@ mod tests {
             water: None,
             weather: Default::default(),
             lids: Vec::new(),
+            contacts: Default::default(),
         };
         let targets = Targets::new(&device, (64, 64));
         let timer = GpuTimer::new(&device, &queue);

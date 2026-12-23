@@ -10,7 +10,7 @@ use engine::glam::Vec3Swizzles;
 use engine::{
     boat_rim, load_gltf, load_gltf_marks, Color, Context, Detail, Floating, Hull, Mark, Mat4,
     Material, Mesh, MeshData, ModelError, Mooring, Quat, Shore, Sway, TextureData, Vec2, Vec3,
-    Water, WaterQuality,
+    Water, WaterObstacle, WaterQuality,
 };
 use serde::Deserialize;
 
@@ -31,6 +31,9 @@ const TOWARDS: Vec2 = Vec2::new(0.35, -1.0);
 /// How deep the boats lie, and how high their sides stand out of the water.
 const DRAFT: f32 = 0.2;
 const RIM: f32 = 0.42;
+/// How much foam there is around posts and boats: they give way, or are thin.
+const POST_FOAM: f32 = 0.9;
+const HULL_FOAM: f32 = 0.6;
 /// Metres of rope that are more than needed.
 const SLACK: f32 = 0.5;
 /// The layout has one piece of plain coast on each side. More of them, this far
@@ -67,6 +70,8 @@ struct HeightFile {
 struct Boat {
     mesh: Mesh,
     rim: Vec<Vec3>,
+    /// For the foam around it.
+    outline: Option<WaterObstacle>,
     floating: Floating,
     yaw: f32,
 }
@@ -141,8 +146,15 @@ impl ShoreScene {
             ),
             (ctx.create_mesh(&sea_floor())?, vec![at_edge(coast)]),
         ];
+        let level = heights.water_level;
+        let mut obstacles = WaterObstacle::from_mesh(&pier, on_pier, level, POST_FOAM, 0.0);
         for (name, places) in things {
             let mut model = load_gltf(path(&name))?;
+            if let Some((foam, spray)) = hit_by_waves(&name) {
+                for at in &places {
+                    obstacles.extend(WaterObstacle::from_mesh(&model, *at, level, foam, spray));
+                }
+            }
             if name.starts_with("beach_middle") {
                 make_way(&mut model, coast);
             }
@@ -160,8 +172,10 @@ impl ShoreScene {
             let model = load_gltf(path(&name))?;
             let marks = load_gltf_marks(path(&name))?;
             let floating = moored(&marks, place, yaw, &posts);
+            let rim = boat_rim(&model);
             boats.push(Boat {
-                rim: boat_rim(&model),
+                outline: WaterObstacle::from_rim(&rim, HULL_FOAM),
+                rim,
                 mesh: ctx.create_mesh(&model)?,
                 floating,
                 yaw,
@@ -169,7 +183,8 @@ impl ShoreScene {
         }
 
         let picture = std::fs::read(models.join("beach.height.png"))?;
-        let water = sea(coast, &heights, &picture)?;
+        let mut water = sea(coast, &heights, &picture)?;
+        water.obstacles = obstacles.into();
         let shore = water.shore.as_ref().context("the sea has no shore")?;
         let earshot = Earshot::of_shore(shore, within_earshot(coast), pier_line(on_pier), hulls);
         Ok(Self {
@@ -255,6 +270,9 @@ impl ShoreScene {
             ctx.draw(&boat.mesh, at, Color::WHITE);
             if wet {
                 ctx.keep_dry(&boat.rim, at);
+                if let Some(outline) = &boat.outline {
+                    ctx.water_obstacle(outline, at);
+                }
             }
             if let Some(mooring) = boat.floating.mooring() {
                 let ring = at.transform_point3(mooring.on_hull);
@@ -335,6 +353,18 @@ fn caught_up(before: f64, server: f64, passed: f64) -> f64 {
     }
     let most = passed * CATCH_UP;
     before + passed + off.clamp(-most, most)
+}
+
+/// How much foam and spray waves make at a model, if it stands in the water.
+fn hit_by_waves(name: &str) -> Option<(f32, f32)> {
+    match name {
+        "breakwater" | "rock" | "rock_flat" | "rock_ledge" | "sea_rock" | "sea_rock_flat" => {
+            Some((1.0, 1.0))
+        }
+        "beach_stones" => Some((0.6, 0.15)),
+        "shore_posts" => Some((POST_FOAM, 0.0)),
+        _ => None,
+    }
 }
 
 fn at_edge(coast: &Coast) -> Mat4 {

@@ -6,7 +6,9 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use engine::{Color, Context, Mat4, Mesh, ModelError, Ray, SurfaceDetail, Surroundings, Vec3};
+use engine::{
+    Color, Context, Mat4, Mesh, ModelError, Ray, SurfaceDetail, Surroundings, Vec2, Vec3,
+};
 use gamedata::MapDef;
 
 use super::atmosphere::{Look, HORIZON};
@@ -16,6 +18,7 @@ use super::cobbles::Cobbles;
 use super::grass::{Field, GrassOptions};
 use super::ground::Floor;
 use super::lamps::{self, Lamps, Lantern};
+use super::land::Land;
 use super::layout::Layout;
 use super::plan::{Object, Plan, Role};
 use super::props::{Prop, Props};
@@ -40,7 +43,8 @@ const PATCH: f32 = 16.0;
 const OAK_BRANCHES: f32 = 2.3;
 const OAK_CROWN: (f32, f32) = (3.0, 6.5);
 /// The light is worked out up to this far beyond the ground of a map, in metres:
-/// as far as one sees shade under trees. And from how deep to how high.
+/// as far as one sees shade under trees. And from how
+/// deep below its lowest ground to how high above its highest.
 const LIT_BEYOND: f32 = 30.0;
 const LIT_HEIGHTS: (f32, f32) = (-2.5, 14.0);
 /// As far out from the edge of the land as the pier reaches, and a little more.
@@ -58,13 +62,15 @@ struct Crown {
 /// Plants on a square of the ground.
 struct Patch {
     middle: Vec3,
-    plants: Vec<(Prop, Vec3, Mat4, Color)>,
+    plants: Vec<Plant>,
 }
 
 pub struct Scenery {
     /// The key of its map.
     map: String,
     look: Look,
+    /// How high its ground is.
+    land: Land,
     /// Mean colour of the ground.
     ground_color: Color,
     props: Rc<Props>,
@@ -154,7 +160,10 @@ impl Scenery {
         let things = plan.objects.iter().map(|o| (o.prop, o.transform));
         let things = Things::new(whole, &props.shelters, things, &props.assets);
         let rained_on = Ground::new(things, shore.is_some());
-        let corners = plan.floors.first().map(|floor| lit_space(floor, &layout));
+        let corners = plan
+            .floors
+            .first()
+            .map(|floor| lit_space(floor, &layout, &layout.land));
         let grass = Field::new(ctx, &props.grass, map, &plan.floors, &plan.objects)?;
         let look = |object: &Object| Color::WHITE.scaled(object.light);
         let tufts = patches(&plan.tufts);
@@ -168,7 +177,8 @@ impl Scenery {
                 Role::Crown => crowns.push(Crown {
                     transform: object.transform,
                     look,
-                    base: Vec3::new(object.at.x, OAK_BRANCHES * object.scale, object.at.y),
+                    base: object.transform.w_axis.truncate()
+                        + Vec3::Y * (OAK_BRANCHES * object.scale),
                     radius: OAK_CROWN.0 * object.scale,
                     height: (OAK_CROWN.1 - OAK_BRANCHES) * object.scale,
                 }),
@@ -200,7 +210,8 @@ impl Scenery {
             let floor = floors.next();
             if floor.is_some() {
                 let vertices = thing.mesh.vertices.iter_mut();
-                vertices.for_each(|v| v.tangent = ground::TANGENT);
+                let level = vertices.filter(|v| v.tangent == [0.0; 4]);
+                level.for_each(|v| v.tangent = ground::TANGENT);
             }
             let mesh = ctx.create_mesh(&thing.mesh)?;
             if let Some(floor) = floor {
@@ -246,6 +257,7 @@ impl Scenery {
         Ok(Self {
             map: map.key.clone(),
             look: Look::of(&map.key),
+            land: layout.land.clone(),
             ground_color: ground::mean_color(ground_texture),
             props: props.clone(),
             ground: flat,
@@ -267,6 +279,10 @@ impl Scenery {
             particles: Cell::new(false),
             dark: Cell::new(0.0),
         })
+    }
+
+    pub fn land(&self) -> &Land {
+        &self.land
     }
 
     /// See [`Self::particles`](field@Self::particles).
@@ -391,7 +407,7 @@ impl Scenery {
         };
         for kind in [Prop::Conifer, Prop::Broadleaf, Prop::Oak] {
             let trees = self.forest.iter().filter(|tree| {
-                let at = Vec3::new(tree.at.x, 0.0, tree.at.y);
+                let at = tree.transform.w_axis.truncate();
                 tree.prop == kind
                     && at.distance(sight.origin) < farthest
                     && !forest::covers(tree, sight, distance)
@@ -430,32 +446,41 @@ impl Scenery {
 }
 
 /// The corners of the space in which the light is worked out.
-fn lit_space(ground: &Floor, layout: &Layout) -> (Vec3, Vec3) {
+fn lit_space(ground: &Floor, layout: &Layout, land: &Land) -> (Vec3, Vec3) {
     let (low, high) = (ground.corner, ground.corner + ground.size);
     let mut south = high.y + LIT_BEYOND;
     if let Some(coast) = layout.coast {
         south = south.max(coast.edge + LIT_AT_SEA);
     }
-    let (bottom, top) = LIT_HEIGHTS;
+    let (lowest, highest) = land.extent();
+    let (bottom, top) = (lowest + LIT_HEIGHTS.0, highest + LIT_HEIGHTS.1);
     (
         Vec3::new(low.x - LIT_BEYOND, bottom, low.y - LIT_BEYOND),
         Vec3::new(high.x + LIT_BEYOND, top, south),
     )
 }
 
+/// One plant of a patch: where it stands, and how it is drawn.
+type Plant = (Prop, Vec3, Mat4, Color);
+
 fn patches(plants: &[Object]) -> Vec<Patch> {
     let mut patches: HashMap<(i32, i32), Vec<_>> = HashMap::new();
     for plant in plants {
         let square = (plant.at / PATCH).floor();
         let square = (square.x as i32, square.y as i32);
-        let at = Vec3::new(plant.at.x, 0.0, plant.at.y);
+        let at = plant.transform.w_axis.truncate();
         let look = Color::WHITE.scaled(plant.light);
         let entry = (plant.prop, at, plant.transform, look);
         patches.entry(square).or_default().push(entry);
     }
-    let patch = |((x, z), plants): ((i32, i32), Vec<_>)| Patch {
-        middle: Vec3::new(x as f32 + 0.5, 0.0, z as f32 + 0.5) * PATCH,
-        plants,
+    let patch = |((x, z), plants): ((i32, i32), Vec<Plant>)| {
+        let sum: f32 = plants.iter().map(|(_, at, ..)| at.y).sum();
+        let height = sum / plants.len().max(1) as f32;
+        let middle = Vec2::new(x as f32 + 0.5, z as f32 + 0.5) * PATCH;
+        Patch {
+            middle: Vec3::new(middle.x, height, middle.y),
+            plants,
+        }
     };
     patches.into_iter().map(patch).collect()
 }

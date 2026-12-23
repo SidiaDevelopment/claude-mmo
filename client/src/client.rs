@@ -732,12 +732,13 @@ impl InGame {
             self.camera.go_to(Stage::World);
         }
         let position = self.world.me.drawn_position(ctx.alpha());
+        let position = self.world.on_ground(position);
         self.world.own_drawn = position;
         let (off, aside) = self.room_for_windows(ctx, options, position, now);
         self.camera.make_room(off, aside, ctx.frame_dt());
         let ground = |x, z| self.world.collision.height_at(x, z);
         let around = CameraAround {
-            obstacles: &self.world.map.obstacle,
+            obstacles: &self.world.obstacles,
             ground: &ground,
             build: models.build(),
         };

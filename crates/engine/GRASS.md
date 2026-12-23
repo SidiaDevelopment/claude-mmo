@@ -37,14 +37,16 @@ one comparison each. Without `draw_grass` nothing of this costs anything.
 
 ## Plants
 
-A `GrassPlant` has a position, a rotation, the height of its tallest blade, the
+A `GrassPlant` has a position, a rotation, the slope of the ground under it (its
+blades still grow upwards, but their roots follow the ground and they are lit
+like it), the height of its tallest blade, the
 width of a blade at the bottom, and a tint that multiplies all colours of the
 style (up to 2), and `dry`: how far its tips have turned to the style's straw
 colour, 0 to 1. On the graphics device it takes **16 bytes**:
 
 | Bytes | Contents |
 |---|---|
-| 8 | X, Y, Z in the box of the patch, rotation: 16 bit each |
+| 8 | X, Y, Z in the box of the patch: 16 bit each; 1 bit for level or not, then 15 bits of rotation, or 5 each of rotation and slope along X and Z |
 | 4 | height and width as parts of the largest in the patch, two random numbers for wind and lean: 8 bit each |
 | 4 | tint, 8 bit for each colour, and `dry` |
 

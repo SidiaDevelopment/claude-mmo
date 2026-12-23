@@ -8,7 +8,8 @@ struct GroundSettings {
     level: vec4<f32>,
     // The smaller version of the detail that a vertex reads.
     mip: vec4<f32>,
-    // Distance at which the displacement begins to fade, 1 / (end - start).
+    // Distance at which the displacement begins to fade, 1 / (end - start); how
+    // far the uv gets in a metre if the second layer is for steep ground, else 0.
     fade: vec4<f32>,
 }
 
@@ -418,6 +419,62 @@ fn layer_share(color: vec3<f32>, cover: f32, relief: f32) -> f32 {
     return height_share(sqrt(dot(color, vec3<f32>(0.3, 0.6, 0.1))), cover, relief);
 }
 
+// The second layer on steep ground, laid on from two sides.
+struct Cliff {
+    // Where in the texture, seen along z and along x.
+    along_z: vec2<f32>,
+    along_x: vec2<f32>,
+    // Which way the texture runs in both: right with x, right with z.
+    ways: vec2<f32>,
+    // How much of the second one is seen.
+    share: f32,
+    // Level along the ground: to the right in the texture.
+    level: vec3<f32>,
+}
+
+fn cliff_at(world: vec3<f32>, normal: vec3<f32>, scale: f32) -> Cliff {
+    let place = world * scale;
+    let side = select(vec2<f32>(-1.0), vec2<f32>(1.0), normal.xz >= vec2<f32>(0.0));
+    // Mostly the side that it faces, or both would be blurred.
+    let facing = abs(normal.xz);
+    let share = smoothstep(0.35, 0.65, facing.x / max(facing.x + facing.y, 1e-4));
+    let level = vec3<f32>(normal.z, 0.0, -normal.x) / max(length(normal.xz), 1e-4);
+    return Cliff(
+        vec2<f32>(place.x * side.y, -place.y),
+        vec2<f32>(-place.z * side.x, -place.y),
+        vec2<f32>(side.y, -side.x),
+        share,
+        level,
+    );
+}
+
+fn on_cliff(texture: texture_2d<f32>, cliff: Cliff, across: vec4<f32>, down: vec4<f32>) -> vec4<f32> {
+    let z = vec2<f32>(cliff.ways.x, -1.0);
+    let x = vec2<f32>(cliff.ways.y, -1.0);
+    var color = vec4<f32>(0.0);
+    if cliff.share < 1.0 {
+        color = textureSampleGrad(
+            texture, base_color_sampler, cliff.along_z, across.xy * z, down.xy * z,
+        ) * (1.0 - cliff.share);
+    }
+    if cliff.share > 0.0 {
+        color += textureSampleGrad(
+            texture, base_color_sampler, cliff.along_x, across.zy * x, down.zy * x,
+        ) * cliff.share;
+    }
+    return color;
+}
+
+// A bump in the cliff's directions, in those of the other textures.
+fn turned_to(in: VertexOutput, cliff: Cliff, texel: vec4<f32>) -> vec4<f32> {
+    let lean = (texel.xy * 255.0 - 128.0) / 127.0;
+    let normal = normalize(in.normal);
+    let world = cliff.level * lean.x + cross(normal, cliff.level) * lean.y;
+    let up = cross(normal, in.tangent.xyz) * in.tangent.w;
+    let turned = vec2<f32>(dot(world, in.tangent.xyz), dot(world, up));
+    return vec4<f32>((turned * 127.0 + 128.0) / 255.0, texel.zw);
+}
+
 @fragment
 fn fs_layered(in: VertexOutput) -> @location(0) vec4<f32> {
     let settings = ground.layers;
@@ -432,6 +489,13 @@ fn fs_layered(in: VertexOutput) -> @location(0) vec4<f32> {
     let has_2 = in.layers.y > 0.0;
     let right = dpdx(in.uv);
     let down = dpdy(in.uv);
+    let steep = ground.fade.z * settings.z;
+    let steep_right = dpdx(in.world).xyzy * steep;
+    let steep_down = dpdy(in.world).xyzy * steep;
+    var cliff: Cliff;
+    if has_2 && steep > 0.0 {
+        cliff = cliff_at(in.world, in.normal, steep);
+    }
     var base = vec3<f32>(0.0);
     var first = vec3<f32>(0.0);
     var second = vec3<f32>(0.0);
@@ -442,7 +506,9 @@ fn fs_layered(in: VertexOutput) -> @location(0) vec4<f32> {
         let size = settings.x;
         first = textureSampleGrad(layer_1, base_color_sampler, at_1, right * size, down * size).rgb;
     }
-    if has_2 {
+    if has_2 && steep > 0.0 {
+        second = on_cliff(layer_2, cliff, steep_right, steep_down).rgb;
+    } else if has_2 {
         let size = settings.z;
         second = textureSampleGrad(layer_2, base_color_sampler, at_2, right * size, down * size).rgb;
     }
@@ -461,7 +527,9 @@ fn fs_layered(in: VertexOutput) -> @location(0) vec4<f32> {
         let size = settings.x;
         texel_1 = textureSampleGrad(layer_1_detail, base_color_sampler, at_1, right * size, down * size);
     }
-    if has_2 {
+    if has_2 && steep > 0.0 {
+        texel_2 = turned_to(in, cliff, on_cliff(layer_2_detail, cliff, steep_right, steep_down));
+    } else if has_2 {
         let size = settings.z;
         texel_2 = textureSampleGrad(layer_2_detail, base_color_sampler, at_2, right * size, down * size);
     }

@@ -6,7 +6,7 @@ use std::path::Path;
 
 use engine::{
     load_animated_gltf, load_gltf, AnimatedModel, Animator, Color, Context, Mat4, Mesh, MeshData,
-    ModelError, PlayMode, Ray, Vec3,
+    ModelError, PlayMode, Quat, Ray, Vec2, Vec3,
 };
 use gamedata::{GameData, MapDef};
 use protocol::EntityId;
@@ -14,6 +14,7 @@ use protocol::EntityId;
 use super::animation::{Clip, Moment, Playing};
 use super::camera::{visible_part, Build};
 use super::fading::{self, Shown};
+use super::land::{self, Land};
 use super::raycast;
 use super::scenery::Scenery;
 use super::sparks::{Sparks, CHEST};
@@ -40,6 +41,13 @@ const ABOVE_GRASS: f32 = 0.05;
 const ATTACK_SPEED: f32 = 1.3;
 /// How bright the light in a portal is while others glow at full strength.
 const PORTAL_IN_GLOW: f32 = 0.4;
+/// How fast a body lies down along the slope it walks onto, per second.
+const TILT_RATE: f32 = 9.0;
+/// Of a slope to the side: legs give way to it.
+const TILT_ASIDE: f32 = 0.6;
+/// Half the distance between two feet: on a slope a person stands so much
+/// deeper that neither is in the air.
+const STANCE: f32 = 0.13;
 /// What bandits hold: the thing they drop.
 const BANDITS_WEAPON: (&str, &str) = ("bandit", "bandit_saber");
 
@@ -50,6 +58,8 @@ struct Figure {
     scale: f32,
     tint: Color,
     stride: f32,
+    /// Lies along a slope instead of standing upright on it.
+    four_legged: bool,
 }
 
 impl Figure {
@@ -98,6 +108,7 @@ impl Models {
                 scale: 1.0,
                 tint: Color::WHITE,
                 stride,
+                four_legged: false,
             })
         };
         let mut monsters = HashMap::new();
@@ -110,6 +121,7 @@ impl Models {
             };
             let mut one = figure(&monster.model, stride * monster.scale)?;
             one.scale = monster.scale;
+            one.four_legged = monster.key != BANDITS_WEAPON.0;
             if let Some([r, g, b]) = monster.tint {
                 one.tint = Color::linear(r, g, b);
             }
@@ -154,6 +166,7 @@ impl Models {
                 scale: 1.0,
                 tint: Color::WHITE,
                 stride: 4.8,
+                four_legged: false,
             },
             monsters,
             npcs,
@@ -240,6 +253,8 @@ struct Body {
     last: Vec3,
     /// Smoothed, metres per second.
     speed: f32,
+    /// The slope it lies along, smoothed. `None` until it is known.
+    tilt: Option<Vec2>,
 }
 
 impl Body {
@@ -272,6 +287,7 @@ impl Body {
             playing,
             last: at,
             speed: 0.0,
+            tilt: None,
         }
     }
 
@@ -305,6 +321,21 @@ impl Body {
             Clip::Idle | Clip::Death => {}
         }
         self.animator.update(dt);
+    }
+
+    fn lie_along(&mut self, figure: &Figure, land: &Land, dt: f32) {
+        let slope = land.gradient(Vec2::new(self.last.x, self.last.z));
+        let wanted = if self.dead {
+            slope
+        } else if figure.four_legged {
+            let ahead = Vec2::from_angle(std::f32::consts::FRAC_PI_2 - self.yaw);
+            let along = ahead * slope.dot(ahead);
+            along + (slope - along) * TILT_ASIDE
+        } else {
+            Vec2::ZERO
+        };
+        let before = self.tilt.unwrap_or(wanted);
+        self.tilt = Some(before + (wanted - before) * (1.0 - (-TILT_RATE * dt).exp()));
     }
 }
 
@@ -350,7 +381,7 @@ impl Actors {
             .retain(|id, (_, start)| !present.contains(id) && now - *start < ARRIVING);
         for (body, start) in self.leaving.values() {
             let size = 1.0 - grown(*start, now);
-            draw_body(ctx, models, body, size, body.last, Color::WHITE);
+            draw_body(ctx, models, scenery, body, size, body.last, Color::WHITE);
         }
 
         let turned = lerp_angle(
@@ -368,7 +399,7 @@ impl Actors {
             weapon: world.inventory.weapon().map(|i| i.template.clone()),
             level: world.stats.level,
         };
-        self.character(ctx, models, world, world.you, &me, &own, now);
+        self.character(ctx, models, scenery, world, world.you, &me, &own, now);
         // Whoever stands in the grass, and what lies in it, has to be seen.
         let mut in_grass = vec![(own_position, PERSON_IN_GRASS)];
 
@@ -383,7 +414,7 @@ impl Actors {
                     self.lights
                         .portal(ctx, *id, portal_transform(&world.map, position));
                     let sparks = scenery.particles().then_some(&mut self.sparks);
-                    draw_portal(ctx, models, world, (*id, position), now, sparks);
+                    draw_portal(ctx, models, scenery, world, (*id, position), now, sparks);
                 }
                 kind => {
                     let pose = Pose {
@@ -391,7 +422,7 @@ impl Actors {
                         yaw,
                         dead: entity.dead,
                     };
-                    self.character(ctx, models, world, *id, kind, &pose, now);
+                    self.character(ctx, models, scenery, world, *id, kind, &pose, now);
                     in_grass.push((position, models.radius_in_grass(kind)));
                 }
             }
@@ -409,7 +440,7 @@ impl Actors {
                 key: corpse.monster.clone(),
                 elite: false,
             };
-            self.character(ctx, models, world, corpse.id, &kind, &pose, now);
+            self.character(ctx, models, scenery, world, corpse.id, &kind, &pose, now);
             in_grass.push((corpse.position, models.radius_in_grass(&kind)));
         }
         if let Some((position, radius)) = draw_target_ring(ctx, models, scenery, world, now) {
@@ -418,12 +449,11 @@ impl Actors {
         ctx.set_grass_pushers(in_grass);
         for (flare, start) in &world.effects.flares {
             let part = ((now - start) / flare.seconds()).clamp(0.0, 1.0) as f32;
-            draw_flare(ctx, models, flare, part, scenery.particles());
+            draw_flare(ctx, models, scenery, flare, part);
         }
         self.lights.show(ctx, world, now);
         let length = |monster: &str| models.length(monster);
-        self.sparks
-            .show(ctx, world, now, scenery.particles(), length);
+        self.sparks.show(ctx, world, now, scenery, length);
     }
 
     #[allow(clippy::too_many_arguments)] // One call per character and frame.
@@ -431,6 +461,7 @@ impl Actors {
         &mut self,
         ctx: &mut Context,
         models: &Models,
+        scenery: &Scenery,
         world: &World,
         id: EntityId,
         kind: &Kind,
@@ -452,13 +483,14 @@ impl Actors {
         }
         body.yaw = pose.yaw;
         body.advance(figure, pose.position, pose.dead, swings, ctx.frame_dt());
+        body.lie_along(figure, scenery.land(), ctx.frame_dt());
         if id == world.you {
             let eye = ctx.camera().position;
             body.seen = visible_part(eye, pose.position, figure.height());
         }
         let size = body.arrived.map_or(1.0, |start| grown(start, now));
         let flash = flashed(Color::WHITE, world.effects.flash(id, now));
-        draw_body(ctx, models, body, size, pose.position, flash);
+        draw_body(ctx, models, scenery, body, size, pose.position, flash);
     }
 }
 
@@ -469,7 +501,15 @@ fn grown(start: f64, now: f64) -> f32 {
 }
 
 /// `flash`: a factor on its colours.
-fn draw_body(ctx: &mut Context, models: &Models, body: &Body, size: f32, at: Vec3, flash: Color) {
+fn draw_body(
+    ctx: &mut Context,
+    models: &Models,
+    scenery: &Scenery,
+    body: &Body,
+    size: f32,
+    at: Vec3,
+    flash: Color,
+) {
     let Some(figure) = models.figure(&body.kind).filter(|_| size > 0.01) else {
         return;
     };
@@ -481,7 +521,12 @@ fn draw_body(ctx: &mut Context, models: &Models, body: &Body, size: f32, at: Vec
     };
     let model = faded.and_then(|step| models.faded_player.get(step));
     let model = model.unwrap_or(&figure.model);
-    let transform = Mat4::from_translation(at)
+    let tilt = body.tilt.unwrap_or_default();
+    // Whoever lies along the slope has all feet on it.
+    let slope = scenery.land().gradient(Vec2::new(at.x, at.z));
+    let deeper = (slope - tilt).length() * STANCE;
+    let transform = Mat4::from_translation(at - Vec3::Y * deeper)
+        * Mat4::from_quat(Quat::from_rotation_arc(Vec3::Y, land::normal(tilt)))
         * Mat4::from_rotation_y(body.yaw)
         * Mat4::from_scale(Vec3::splat(figure.scale * size));
     // Never a colour for each player: the characters have one texture for
@@ -537,7 +582,7 @@ fn draw_target_ring(
     let (position, _) = world.drawn(target, now);
     let above = position + Vec3::Y * ABOVE_GRASS;
     let color = Color::hex(color).scaled(1.3);
-    marker(ctx, models, scenery.dark(), above, radius, color);
+    marker(ctx, models, scenery, above, radius, color);
     Some((position, radius))
 }
 
@@ -550,13 +595,16 @@ fn draw_loot(
     yours: bool,
     now: f64,
 ) {
-    let transform = Mat4::from_translation(at) * Mat4::from_rotation_y(yaw);
+    let slope = scenery.land().gradient(Vec2::new(at.x, at.z));
+    let transform = Mat4::from_translation(at)
+        * Mat4::from_quat(Quat::from_rotation_arc(Vec3::Y, land::normal(slope)))
+        * Mat4::from_rotation_y(yaw);
     if yours {
         ctx.draw(&models.loot, transform, Color::WHITE.scaled(1.2));
         let pulse = 0.62 + 0.08 * (now * 4.0).sin() as f32;
         let above = at + Vec3::Y * ABOVE_GRASS;
         let color = Color::hex(0xffd84a).scaled(1.4);
-        marker(ctx, models, scenery.dark(), above, pulse, color);
+        marker(ctx, models, scenery, above, pulse, color);
     } else {
         let size = Mat4::from_scale(Vec3::splat(0.8));
         let grey = Color::linear(0.45, 0.5, 0.6);
@@ -587,9 +635,11 @@ pub fn portal_transform(map: &MapDef, at: Vec3) -> Mat4 {
 
 /// The arch, and light around it; the ring on the ground is where one
 /// has to step. `sparks`: `None` without particles.
+#[allow(clippy::too_many_arguments)] // One call, for the map's few portals.
 fn draw_portal(
     ctx: &mut Context,
     models: &Models,
+    scenery: &Scenery,
     world: &World,
     (id, at): (EntityId, Vec3),
     now: f64,
@@ -609,13 +659,14 @@ fn draw_portal(
     let radius = map
         .portal
         .iter()
-        .find(|p| Vec3::new(p.center[0], 0.0, p.center[1]).distance(at) < 0.5)
+        .find(|p| Vec2::from(p.center).distance(Vec2::new(at.x, at.z)) < 0.5)
         .map_or(2.0, |p| p.radius);
     let blue = Color::hex(0x6ab8ff);
-    ring(ctx, models, at, radius, blue.scaled(1.4));
+    ring(ctx, models, scenery.land(), at, radius, blue.scaled(1.4));
     let wave = (now * 0.6).rem_euclid(1.0) as f32;
     let fading = blue.scaled(1.4 * (1.0 - wave) + 0.2);
-    ring(ctx, models, at, radius * (1.0 - wave * 0.9), fading);
+    let shrunk = radius * (1.0 - wave * 0.9);
+    ring(ctx, models, scenery.land(), at, shrunk, fading);
     if let Some(sparks) = sparks {
         sparks.portal(ctx, id, transform, !covers);
         return;
@@ -637,8 +688,10 @@ fn draw_portal(
     }
 }
 
-/// `particles`: there is a trail of fire as well.
-fn draw_flare(ctx: &mut Context, models: &Models, flare: &Flare, part: f32, particles: bool) {
+fn draw_flare(ctx: &mut Context, models: &Models, scenery: &Scenery, flare: &Flare, part: f32) {
+    // Then there is a trail of fire as well.
+    let particles = scenery.particles();
+    let land = scenery.land();
     match *flare {
         Flare::Burst { center, radius } => {
             let grown = radius * (1.0 - (1.0 - part).powi(2));
@@ -648,6 +701,7 @@ fn draw_flare(ctx: &mut Context, models: &Models, flare: &Flare, part: f32, part
                 wave(
                     ctx,
                     models,
+                    land,
                     center + Vec3::Y * (ABOVE_GRASS + 0.02),
                     grown * size,
                     color,
@@ -676,30 +730,47 @@ fn draw_flare(ctx: &mut Context, models: &Models, flare: &Flare, part: f32, part
                 let up = part * 1.9 - i as f32 * 0.35;
                 if up > 0.0 {
                     let radius = 0.75 - 0.15 * part;
-                    wave(ctx, models, center + Vec3::Y * up, radius, color);
+                    wave(ctx, models, land, center + Vec3::Y * up, radius, color);
                 }
             }
         }
     }
 }
 
-fn ring(ctx: &mut Context, models: &Models, at: Vec3, radius: f32, color: Color) {
-    ctx.draw(&models.ring, ring_transform(at, radius), color);
+fn ring(ctx: &mut Context, models: &Models, land: &Land, at: Vec3, radius: f32, color: Color) {
+    ctx.draw(&models.ring, ring_transform(land, at, radius), color);
 }
 
-fn ring_transform(at: Vec3, radius: f32) -> Mat4 {
-    Mat4::from_translation(at + Vec3::Y * 0.04) * Mat4::from_scale(Vec3::new(radius, 1.0, radius))
+/// Follows the slope, and lies as high above it as the ground below the ring
+/// is uneven: no part of it is covered.
+fn ring_transform(land: &Land, at: Vec3, radius: f32) -> Mat4 {
+    let (slope, uneven) = land.plane(Vec2::new(at.x, at.z), radius);
+    Mat4::from_translation(at + Vec3::Y * (0.04 + uneven))
+        * land::sheared(slope)
+        * Mat4::from_scale(Vec3::new(radius, 1.0, radius))
 }
 
-/// A ring that has to be seen at night as well. `dark`: from 0 to 1.
-fn marker(ctx: &mut Context, models: &Models, dark: f32, at: Vec3, radius: f32, color: Color) {
+/// A ring that has to be seen at night as well.
+fn marker(
+    ctx: &mut Context,
+    models: &Models,
+    scenery: &Scenery,
+    at: Vec3,
+    radius: f32,
+    color: Color,
+) {
+    let (land, dark) = (scenery.land(), scenery.dark());
     if dark <= 0.0 {
-        ring(ctx, models, at, radius, color);
+        ring(ctx, models, land, at, radius, color);
         return;
     }
     // From about as bright as in daylight down to what does not dazzle.
     let color = toned(ctx, color, 0.75 - 0.35 * dark);
-    ctx.draw(&models.glowing_ring, ring_transform(at, radius), color);
+    ctx.draw(
+        &models.glowing_ring,
+        ring_transform(land, at, radius),
+        color,
+    );
 }
 
 /// For meshes that glow by themselves. While the engine makes glowing surfaces
@@ -710,11 +781,9 @@ fn toned(ctx: &Context, color: Color, brighter: f32) -> Color {
     color.scaled(brighter.min(strength) / strength.max(f32::MIN_POSITIVE))
 }
 
-fn wave(ctx: &mut Context, models: &Models, at: Vec3, radius: f32, color: Color) {
+fn wave(ctx: &mut Context, models: &Models, land: &Land, at: Vec3, radius: f32, color: Color) {
     let color = toned(ctx, color, 1.5);
-    let transform = Mat4::from_translation(at + Vec3::Y * 0.04)
-        * Mat4::from_scale(Vec3::new(radius, 1.0, radius));
-    ctx.draw(&models.wave, transform, color);
+    ctx.draw(&models.wave, ring_transform(land, at, radius), color);
 }
 
 fn ball(ctx: &mut Context, models: &Models, at: Vec3, radius: f32, color: Color) {

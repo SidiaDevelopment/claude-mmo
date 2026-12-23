@@ -5,6 +5,7 @@ use engine::Vec2;
 use gamedata::{MapDef, Obstacle};
 
 use super::coast::Coast;
+use super::land::Land;
 use super::plan::{Object, Role};
 use super::props::Prop;
 use super::Scatter;
@@ -87,6 +88,7 @@ impl Path {
 
 pub struct Layout {
     seed: u32,
+    pub land: Land,
     square: Option<Vec2>,
     paths: Vec<Path>,
     /// The path to the opening in the wall. Placing things pays no attention to
@@ -157,6 +159,7 @@ impl Layout {
         clear.extend(portals.map(|p| (Vec2::from(p.center), p.radius + 1.0)));
         Self {
             seed,
+            land: Land::of(map),
             square: map.safe.then_some(spawn),
             paths,
             way,
@@ -186,6 +189,11 @@ impl Layout {
     /// Whether something planned is really there: not in the sea, nor in the
     /// opening of the wall and on the path to it.
     pub fn keeps(&self, object: &Object) -> bool {
+        // Nor does anything grow on bare earth or under water.
+        let grows = matches!(object.role, Role::Plant | Role::Forest);
+        if grows && (self.land.bare(object.at) > 0.0 || self.land.is_under_water(object.at)) {
+            return false;
+        }
         let Some(coast) = self.coast else {
             return true;
         };

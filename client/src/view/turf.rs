@@ -122,7 +122,11 @@ impl<'a> Turf<'a> {
             };
             if random.unit() < growth.share {
                 let floor = usize::from(!self.near.contains(at));
-                swards[floor].plants.push(plant(at, &growth, &mut random));
+                let land = &self.layout.land;
+                let (root, slope) = (land.on(at), land.gradient(at));
+                swards[floor]
+                    .plants
+                    .push(plant(root, slope, &growth, &mut random));
             }
         }
         let grown = swards.into_iter().filter(|s| !s.plants.is_empty());
@@ -146,6 +150,11 @@ impl<'a> Turf<'a> {
         let on_way = smooth(-0.95, 0.35, square).max(smooth(-1.05, 0.12, path));
         let in_portal = |p: &gamedata::Portal| Vec2::from(p.center).distance(at) < p.radius;
         if on_way >= 1.0 || self.map.portal.iter().any(in_portal) {
+            return None;
+        }
+        // Thinner towards bare earth, and none in the water.
+        let bare = smooth(-0.3, 0.25, self.layout.land.bare(at));
+        if bare >= 1.0 || self.layout.land.is_under_water(at) {
             return None;
         }
         let obstacles = self.map.obstacle.iter();
@@ -179,7 +188,7 @@ impl<'a> Turf<'a> {
         let warm = noise(7.0, 44) * 0.35 - 0.28 + 0.34 * length.long;
         let light = 0.66 + noise(3.2, 45) * 0.2 + fine * 0.16 + 0.34 * length.long;
         Some(Growth {
-            share: length.share * far * (1.0 - on_way),
+            share: length.share * far * (1.0 - on_way) * (1.0 - bare),
             height: length.height.min(highest),
             width: length.width,
             tint: tinted(shades.at(at), light, warm),
@@ -197,10 +206,11 @@ fn tinted(color: Color, light: f32, warm: f32) -> Color {
     )
 }
 
-fn plant(at: Vec2, growth: &Growth, random: &mut Scatter) -> GrassPlant {
+fn plant(position: Vec3, slope: Vec2, growth: &Growth, random: &mut Scatter) -> GrassPlant {
     GrassPlant {
-        position: Vec3::new(at.x, 0.0, at.y),
+        position,
         rotation: random.angle(),
+        slope,
         height: growth.height * random.range(0.7, 1.0),
         width: growth.width * random.range(0.014, 0.021),
         tint: tinted(
@@ -243,7 +253,7 @@ fn footprint(object: &Object) -> Option<(Vec2, f32)> {
         // One grows through the boards, the other spreads above the ground.
         (Role::Dressing, Prop::Fence | Prop::Bush) => return None,
         // It lies on something else.
-        (Role::Dressing, _) if object.transform.w_axis.y > 0.1 => return None,
+        (Role::Dressing, _) if object.lift > 0.1 => return None,
         // Stones are half in the ground; a blade in front of them looks right.
         (Role::Dressing, Prop::Rock | Prop::RockFlat | Prop::RockTall) | (Role::Beyond, _) => 0.7,
         (Role::Dressing, _) => 0.9,

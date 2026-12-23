@@ -32,6 +32,25 @@ struct WaterSettings {
 
 // Steps on the way of a reflected ray over the screen; 0: only the sky is
 // reflected.
+struct Obstacle {
+    // Middle, and from there to where its round end begins.
+    shape: vec4<f32>,
+    // Where the waves go to; radius; how much foam it makes.
+    way: vec4<f32>,
+    // Foam that was made in front of it now, half a second ago, and so on.
+    foam: array<vec4<f32>, 2>,
+}
+
+struct Obstacles {
+    // Corner of the map of cells, size of a cell, 1 if there are any.
+    place: vec4<f32>,
+    all: array<Obstacle, 250>,
+}
+
+@group(1) @binding(7) var<uniform> obstacles: Obstacles;
+// For each cell the numbers of up to four obstacles near it, plus one.
+@group(1) @binding(8) var obstacle_cells: texture_2d<u32>;
+
 override STEPS: i32 = 0;
 
 // Cells along one side of a block. A ring has two of them from its middle to its
@@ -285,6 +304,67 @@ fn gusts_at(rest: vec2<f32>, spacing: f32) -> Gusts {
     );
 }
 
+// Metres in a second at which foam is carried past an obstacle.
+const FOAM_DRIFT: f32 = 0.75;
+
+struct Contact {
+    // How much of the place is covered.
+    foam: f32,
+    // 1 next to something that the game has told about, and foam there now.
+    near: f32,
+    now: f32,
+}
+
+// Foam where waves hit something: on the side they come from it swells with each
+// crest; the water takes it along both sides, and behind it goes away.
+fn contact_at(at: vec2<f32>) -> Contact {
+    var contact = Contact(0.0, 0.0, 0.0);
+    let cell = (at - obstacles.place.xy) / max(obstacles.place.z, 1e-3);
+    if obstacles.place.w == 0.0 || any(cell < vec2<f32>(0.0)) || any(cell >= vec2<f32>(128.0)) {
+        return contact;
+    }
+    let near = textureLoad(obstacle_cells, vec2<i32>(cell), 0);
+    if near.x == 0u {
+        return contact;
+    }
+    let uneven = water_noise(at * 2.3, 31u);
+    for (var i = 0; i < 4; i++) {
+        if near[i] == 0u {
+            break;
+        }
+        let it = obstacles.all[near[i] - 1u];
+        let away = at - it.shape.xy;
+        let along = clamp(dot(away, it.shape.zw) / max(dot(it.shape.zw, it.shape.zw), 1e-4), -1.0, 1.0);
+        let gap = length(away - it.shape.zw * along) - it.way.z;
+        // How far it reaches along the way of the waves, and across.
+        let across = vec2<f32>(-it.way.y, it.way.x);
+        let long = abs(dot(it.shape.zw, it.way.xy)) + it.way.z;
+        let half_width = abs(dot(it.shape.zw, across)) + it.way.z;
+        let ahead = dot(away, it.way.xy);
+        let beside = abs(dot(away, across));
+        // Seconds since the water here was in front of it.
+        let ago = max(ahead + long * 0.6, 0.0) / FOAM_DRIFT;
+        let step = min(ago * 2.0, 6.0);
+        let whole = i32(step);
+        let left = it.foam[whole / 4][whole % 4];
+        let next = it.foam[(whole + 1) / 4][(whole + 1) % 4];
+        let much = mix(left, next, step - f32(whole)) * it.way.w;
+        // Close around it, further out the harder it was hit.
+        let wide = (0.20 + 0.85 * much * min(it.way.z + 0.35, 1.0)) * (0.55 + 0.9 * uneven);
+        let facing = 1.0 - smoothstep(-long, long, ahead);
+        let collar = (1.0 - smoothstep(wide * 0.3, wide, gap)) * mix(0.7, 1.0, facing);
+        // Behind it a trail that gets wider and thinner.
+        let trail = smoothstep(-long * 0.3, long, ahead)
+            * (1.0 - smoothstep(half_width * 0.55, half_width + 0.10 + 0.10 * ago, beside + 0.25 * uneven))
+            * exp(-0.65 * ago) * 0.9;
+        contact.foam = max(contact.foam, max(collar, trail) * much);
+        let close = 1.0 - smoothstep(0.25, 0.5, gap);
+        contact.now = max(contact.now, close * much);
+        contact.near = max(contact.near, close);
+    }
+    return contact;
+}
+
 // The scene below the water at a place on the screen, and 1; all 0 where something
 // in front of the water is there, or a part of it: that is not seen through it.
 // `least`: the distance of what may be seen.
@@ -512,8 +592,13 @@ fn fs_water(in: WaterOutput) -> @location(0) vec4<f32> {
         foam = max(foam, 0.30 * (0.3 + 0.7 * coming) * (1.0 - smoothstep(0.0, water.place.z * 1.3, film)));
     }
     // Around what stands in the water.
+    let contact = contact_at(in.world.xz);
+    let hit = min(contact.foam, 1.0);
+    foam = max(foam, hit * (2.0 - hit) * 0.95 * smoothstep(0.0, 0.03, film));
     if coast.depth > 0.35 {
-        foam = max(foam, 0.55 * (1.0 - smoothstep(0.02, 0.22, through_here)));
+        // Whatever the game has not told about, such as legs, has a thin edge all the time.
+        let edge = 0.55 * (1.0 - smoothstep(0.02, 0.22, through_here));
+        foam = max(foam, edge * mix(1.0, 0.25 + contact.now, contact.near));
     }
     foam *= settings.deep.w;
     if foam > 0.01 {
