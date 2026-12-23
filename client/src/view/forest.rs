@@ -100,7 +100,7 @@ mod tests {
     fn a_mixed_forest_outside_the_border() {
         let data = crate::game::testing::lands();
         for map in data.maps.values() {
-            let layout = testing::layout(map);
+            let layout = crate::game::testing::layout(map);
             let trees = plant(map, &layout, 70.0);
             assert_eq!(trees.len(), COUNT);
             for kind in [Prop::Conifer, Prop::Broadleaf, Prop::Oak] {

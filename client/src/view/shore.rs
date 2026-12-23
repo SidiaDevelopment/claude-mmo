@@ -452,6 +452,15 @@ fn boardwalk(coast: &Coast, pier: &MeshData) -> MeshData {
     let mut random = Scatter(77);
     let count = (length / WIDTH).round() as u32;
     let mut planks = MeshData::default();
+    // A beam where the land ends, because the sand beside the planks lies lower.
+    let beam = Vec3::new(2.0 * (half + 0.95), 0.2, 0.08);
+    let mut plank = MeshData::cuboid(beam);
+    for v in &mut plank.vertices {
+        let [x, y, z] = v.position;
+        v.uv = (Vec2::new(x, z + y) / WOOD).to_array();
+    }
+    let below = Vec3::new(gate.x, -beam.y - 0.006, gate.y);
+    planks.append(&plank.transformed(Mat4::from_translation(below)));
     for i in 0..count {
         let size = Vec3::new(
             2.0 * half + random.range(-0.12, 0.1),
@@ -606,8 +615,17 @@ mod tests {
         let walk = boardwalk(coast, &pier);
         walk.validate().unwrap();
         let (low, high) = walk.bounds().unwrap();
-        assert!(high.y <= 0.0 && low.y > -0.06);
+        assert!(high.y <= 0.0);
         assert!((low.z - 40.0).abs() < 0.05 && (high.z - 48.0).abs() < 0.05);
+        // The beam at the land's end reaches lower and further than the planks.
+        assert!(low.y > -0.25, "{low}");
+        let planks: Vec<Vec3> = (walk.vertices.iter())
+            .map(|v| Vec3::from(v.position))
+            .filter(|p| p.z > 40.1)
+            .collect();
+        let low = planks.iter().copied().reduce(Vec3::min).unwrap();
+        let high = planks.iter().copied().reduce(Vec3::max).unwrap();
+        assert!(low.y > -0.06, "{low}");
         assert!((high.x - low.x - 3.0).abs() < 0.25);
     }
 }

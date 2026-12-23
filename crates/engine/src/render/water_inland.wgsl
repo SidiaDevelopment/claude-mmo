@@ -129,7 +129,7 @@ fn fs_inland(in: InlandOutput) -> @location(0) vec4<f32> {
 
     // --- Foam where it falls, and threads of it along the banks.
     let film = through_here * max(-view.y, 0.15);
-    let bank = in.flow.x * (1.0 - smoothstep(0.02, 0.16, film)) * 0.45;
+    let bank = in.flow.x * (1.0 - smoothstep(0.02, 0.12, film)) * 0.3;
     let foam = max(in.flow.y, bank);
     if foam > 0.02 {
         let size = vec2<f32>(1.0 / 1.5, 1.0 / 0.6);

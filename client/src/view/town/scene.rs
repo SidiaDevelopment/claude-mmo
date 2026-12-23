@@ -33,7 +33,7 @@ const WINDOW: f32 = 0.3;
 /// How far in front of a window its light is, so that it does not shine on its frame.
 const BEFORE_WINDOW: f32 = 0.55;
 /// Brightness of a lit window next to white, at night.
-const PANE: Color = Color::linear(1.0, 0.52, 0.19);
+const PANE: Color = Color::linear(0.72, 0.31, 0.085);
 /// Part of the houses in which somebody is up.
 const AWAKE: f32 = 0.75;
 

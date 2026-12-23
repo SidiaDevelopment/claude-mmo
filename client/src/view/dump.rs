@@ -430,7 +430,10 @@ mod tests {
         let (data, assets) = (testing::lands(), testing::assets());
         let textures = Textures::load(&assets).unwrap();
         let map = &data.maps["meadow"];
-        let plan = Plan::new(map, &textures, |_| (Vec3::ZERO, Vec3::ONE)).unwrap();
+        let plan = Plan::new(map, &testing::layout(map), &textures, |_| {
+            (Vec3::ZERO, Vec3::ONE)
+        })
+        .unwrap();
         let folder = Folder::new("meshes");
         dump(&data, &assets, &folder.0).unwrap();
         assert!(plan.built.len() >= 4);

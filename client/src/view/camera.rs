@@ -278,7 +278,7 @@ impl OrbitCamera {
         dt: f32,
     ) -> Camera {
         if let Some(fixed) = &self.fixed {
-            return fixed.clone();
+            return *fixed;
         }
         self.zoom = approach(self.zoom, self.distance, dt);
         // Two people do not fit into a portrait.

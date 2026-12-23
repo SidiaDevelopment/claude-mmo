@@ -53,7 +53,7 @@ type Row = (Vec3, f32);
 fn middle(stream: &Stream) -> Vec<Row> {
     let pond = &stream.pond;
     let water = |p: &[f32; 3]| {
-        let level = (p[2] + stream.depth).max(pond.water + 0.004);
+        let level = (p[2] + stream.depth).max(pond.water + 0.014);
         Vec3::new(p[0], level, p[1])
     };
     let points: Vec<Vec3> = stream.line.iter().map(water).collect();
@@ -65,7 +65,7 @@ fn middle(stream: &Stream) -> Vec<Row> {
         while next <= gone + length {
             let at = from.lerp(to, ((next - gone) / length.max(1e-4)).clamp(0.0, 1.0));
             let off = Vec2::new((at.x - pond.x) / pond.rx, (at.z - pond.z) / pond.rz);
-            if off.length() < 0.55 {
+            if off.length() < 0.78 {
                 return rows;
             }
             rows.push((at, next));
@@ -90,7 +90,7 @@ fn ribbon(stream: &Stream, vertices: &mut Vec<InlandVertex>, indices: &mut Vec<u
         let white = super::super::turf::smooth(RAPIDS.0, RAPIDS.1, falls) * 0.8;
         // It comes to rest in the pond.
         let off = Vec2::new((at.x - pond.x) / pond.rx, (at.z - pond.z) / pond.rz);
-        let calm = super::super::turf::smooth(0.6, 1.15, off.length());
+        let calm = super::super::turf::smooth(0.85, 1.35, off.length());
         for k in 0..ACROSS {
             let side = k as f32 / (ACROSS - 1) as f32 * 2.0 - 1.0;
             let place = Vec2::new(at.x, at.z) + left * side * half;

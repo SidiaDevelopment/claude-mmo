@@ -16,6 +16,9 @@ const SMOOTH: f32 = 0.5;
 /// Slopes, as height per metre, between which grass gives way to earth. Up to
 /// 0.84 (40 degrees) one can walk.
 const BARE: (f32, f32) = (0.66, 0.90);
+/// In a designed town people keep the banks between the terraces green; only what is
+/// as steep as a wall is not.
+const BARE_DESIGNED: (f32, f32) = (1.5, 2.1);
 
 #[derive(Clone, Default)]
 pub struct Land(Source);
@@ -115,7 +118,11 @@ impl Land {
 
     /// 0 where grass grows, 1 where there is only earth.
     pub fn bare(&self, at: Vec2) -> f32 {
-        (self.gradient(at).length() - BARE.0) / (BARE.1 - BARE.0)
+        let (from, to) = match self.0 {
+            Source::Design(_) => BARE_DESIGNED,
+            _ => BARE,
+        };
+        (self.gradient(at).length() - from) / (to - from)
     }
 
     /// Whether calm water is above the ground there.
