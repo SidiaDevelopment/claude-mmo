@@ -1,2190 +1,768 @@
 {
-  "description": "Explosion magic: rune circles stack up above the target like a scope, energy gathers, a bolt comes down and everything goes up",
-  "note": "origin is the caster, target the place on the ground that is hit. The moments: 0.2 circles begin, 3.97 the bolt falls, 4.15 impact.",
-  "length": 9.4,
+  "description": "Explosion magic: rune circles snap into a scope above the target, the spell beats faster and faster, a bolt comes down and everything goes up",
+  "note": "origin is the caster, target the place on the ground that is hit. The moments: circles from 0.1 to 1.0, the bolt falls at 3.27, impact at 3.45.",
+  "length": 9.55,
   "fade_out": 0.4,
-  "points": [
-    "target"
-  ],
+  "points": ["target"],
   "layers": [
     {
       "name": "caster circle",
       "kind": "surface",
+      "start": 0,
+      "length": 3.75,
       "shape": "quad",
-      "start": 0.0,
-      "length": 4.5,
-      "offset": [
-        0,
-        0.06,
-        0
-      ],
-      "size": [
-        [
-          0,
-          0.6
-        ],
-        [
-          0.12,
-          1.7,
-          "overshoot"
-        ]
-      ],
-      "spin": 40,
+      "offset": [0, 0.06, 0],
+      "size": [[0, 0.4], [0.05, 1.7, "overshoot"]],
+      "turn": [[0, 0], [0.9, 700, "in"], [1, 800]],
       "picture": "rune_circle_b",
-      "mask": "noise_cloud",
-      "mask_scale": [
-        2,
-        2
-      ],
-      "dissolve": [
-        [
-          0,
-          1.0
-        ],
-        [
-          0.12,
-          0.0,
-          "out"
-        ]
-      ],
-      "dissolve_glow": 4,
-      "color": [
-        6,
-        1.0,
-        0.15
-      ],
-      "brightness": [
-        [
-          0.85,
-          1.0
-        ],
-        [
-          0.92,
-          2.5,
-          "in"
-        ],
-        [
-          1,
-          0.6
-        ]
-      ],
-      "alpha": [
-        [
-          0.9,
-          1.0
-        ],
-        [
-          1,
-          0.0,
-          "in"
-        ]
-      ]
+      "color": [6, 1.0, 0.15],
+      "brightness": [[0, 3], [0.08, 1, "out"], [0.85, 1.4], [0.93, 3.5, "in"], [1, 0.5]],
+      "alpha": [[0.92, 1.0], [1, 0.0, "in"]]
     },
     {
       "name": "caster motes",
       "kind": "particles",
-      "start": 0.2,
-      "length": 3.7,
-      "offset": [
-        0,
-        1.3,
-        0
-      ],
-      "rate": [
-        [
-          0,
-          15
-        ],
-        [
-          1,
-          90,
-          "in"
-        ]
-      ],
-      "style": {
-        "sprite": "spark",
-        "blend": "additive",
-        "life": [
-          0.5,
-          0.9
-        ],
-        "area": {
-          "shell": 1.8
-        },
-        "speed": 0,
-        "gather": 1,
-        "swirl": 120,
-        "stretch": 0.05,
-        "size": [
-          0.07,
-          0.03
-        ],
-        "fade_in": 0.2,
-        "softness": 0,
-        "color": [
-          [
-            6,
-            1.5,
-            0.3,
-            0
-          ],
-          [
-            10,
-            4,
-            0.8,
-            1
-          ],
-          [
-            14,
-            9,
-            3,
-            0
-          ]
-        ]
-      }
+      "start": 0.15,
+      "length": 3.07,
+      "offset": [0, 1.3, 0],
+      "rate": [[0, 30], [1, 160, "in"]],
+      "style": {"sprite": "spark", "blend": "additive", "life": [0.4, 0.7], "area": {"shell": 2.0}, "speed": 0, "gather": 1, "swirl": 160, "stretch": 0.05, "size": [0.07, 0.03], "fade_in": 0.2, "softness": 0, "color": [[6, 1.5, 0.3, 0], [10, 4, 0.8, 1], [14, 9, 3, 0]]}
     },
     {
       "name": "caster light",
       "kind": "light",
-      "start": 0.0,
-      "length": 4.4,
-      "offset": [
-        0,
-        1.4,
-        0
-      ],
-      "color": [
-        1.0,
-        0.35,
-        0.1
-      ],
-      "intensity": [
-        [
-          0,
-          0
-        ],
-        [
-          0.9,
-          5,
-          "in"
-        ],
-        [
-          1,
-          0,
-          "out"
-        ]
-      ],
-      "radius": 8
+      "start": 0,
+      "length": 3.45,
+      "offset": [0, 1.4, 0],
+      "color": [1.0, 0.35, 0.1],
+      "intensity": [[0, 0], [0.9, 7, "in"], [1, 0, "out"]],
+      "radius": 9,
+      "flicker": 0.3,
+      "flicker_speed": 14
     },
     {
       "name": "ground mark",
-      "note": "the place that will be hit",
       "kind": "surface",
+      "start": 0.1,
+      "length": 3.41,
       "shape": "quad",
-      "at": "target",
-      "upright": true,
-      "start": 0.2,
-      "length": 4.2,
-      "offset": [
-        0,
-        0.07,
-        0
-      ],
-      "size": [
-        [
-          0,
-          2.0
-        ],
-        [
-          0.2,
-          7.5,
-          "overshoot"
-        ]
-      ],
-      "spin": -14,
+      "offset": [0, 0.07, 0],
+      "size": [[0, 1.875], [0.0469, 7.5, "overshoot"], [0.9296, 7.5], [1, 11.25, "in"]],
+      "turn": [[0, 0], [0.9296, -500, "in"], [1, -575.0]],
       "picture": "rune_circle_c",
       "mask": "noise_cloud",
-      "mask_scale": [
-        3,
-        3
-      ],
-      "dissolve": [
-        [
-          0,
-          1.0
-        ],
-        [
-          0.25,
-          0.0,
-          "out"
-        ]
-      ],
-      "dissolve_glow": 5,
-      "color": [
-        6,
-        0.9,
-        0.15
-      ],
-      "brightness": [
-        [
-          0.6,
-          1.0
-        ],
-        [
-          0.93,
-          2.2,
-          "in"
-        ],
-        [
-          1,
-          4.0
-        ]
-      ],
-      "alpha": [
-        [
-          0.96,
-          1.0
-        ],
-        [
-          1,
-          0.0
-        ]
-      ]
+      "mask_scale": [3, 3],
+      "dissolve": [[0, 0.7], [0.0411, 0.0, "out"]],
+      "dissolve_glow": 6,
+      "color": [6, 0.9, 0.15],
+      "brightness": [[0, 6], [0.0733, 1, "out"], [0.3666, 1.6, "in_strong"], [0.393, 1.0, "out"], [0.5132, 1.9500000000000002, "in_strong"], [0.5396, 1.1, "out"], [0.6305, 2.3, "in_strong"], [0.6569, 1.2, "out"], [0.7273, 2.65, "in_strong"], [0.7537, 1.3, "out"], [0.7977, 3.0, "in_strong"], [0.824, 1.4, "out"], [0.8504, 3.35, "in_strong"], [0.8768, 1.5, "out"], [0.8915, 3.6999999999999997, "in_strong"], [0.9179, 1.6, "out"], [0.9296, 1.2], [0.9824, 7, "in"]],
+      "alpha": [[0.9765, 1.0], [1, 0.0]],
+      "at": "target",
+      "upright": true
+    },
+    {
+      "name": "ground mark arrives",
+      "kind": "surface",
+      "start": 0.1,
+      "length": 0.35,
+      "shape": "ring",
+      "inner": 0.9,
+      "offset": [0, 0.07, 0],
+      "size": [[0, 4.5], [1, 12.75, "out"]],
+      "color": [12, 5, 1.2],
+      "alpha": [[0, 1.0], [1, 0.0, "out"]],
+      "fade_v": [0.5, 0.2],
+      "at": "target",
+      "upright": true
     },
     {
       "name": "circle 1",
-      "note": "the highest and widest; the scope narrows downwards",
       "kind": "surface",
+      "start": 0.28,
+      "length": 3.23,
       "shape": "quad",
-      "at": "target",
-      "upright": true,
-      "start": 0.5,
-      "length": 3.75,
-      "offset": [
-        0,
-        14.5,
-        0
-      ],
-      "size": [
-        [
-          0,
-          1.5
-        ],
-        [
-          0.16,
-          6.2,
-          "overshoot"
-        ],
-        [
-          0.92,
-          6.2
-        ],
-        [
-          1,
-          9.0,
-          "in"
-        ]
-      ],
-      "spin": 22,
+      "offset": [0, 14.5, 0],
+      "size": [[0, 1.55], [0.0495, 6.2, "overshoot"], [0.9257, 6.2], [1, 9.3, "in"]],
+      "turn": [[0, 0], [0.9257, 620, "in"], [1, 713.0]],
       "picture": "rune_circle_a",
       "mask": "noise_cloud",
-      "mask_scale": [
-        3,
-        3
-      ],
-      "dissolve": [
-        [
-          0,
-          1.0
-        ],
-        [
-          0.2,
-          0.0,
-          "out"
-        ]
-      ],
-      "dissolve_glow": 5,
-      "color": [
-        7,
-        1.3,
-        0.2
-      ],
-      "brightness": [
-        [
-          0.7,
-          1.0
-        ],
-        [
-          0.92,
-          1.8,
-          "in"
-        ],
-        [
-          1,
-          5.0
-        ]
-      ],
-      "alpha": [
-        [
-          0.93,
-          1.0
-        ],
-        [
-          1,
-          0.0
-        ]
-      ]
+      "mask_scale": [3, 3],
+      "dissolve": [[0, 0.7], [0.0433, 0.0, "out"]],
+      "dissolve_glow": 6,
+      "color": [7, 1.3, 0.2],
+      "brightness": [[0, 6], [0.0774, 1, "out"], [0.3313, 1.6, "in_strong"], [0.3591, 1.0, "out"], [0.4861, 1.9500000000000002, "in_strong"], [0.5139, 1.1, "out"], [0.6099, 2.3, "in_strong"], [0.6378, 1.2, "out"], [0.7121, 2.65, "in_strong"], [0.7399, 1.3, "out"], [0.7864, 3.0, "in_strong"], [0.8142, 1.4, "out"], [0.8421, 3.35, "in_strong"], [0.87, 1.5, "out"], [0.8854, 3.6999999999999997, "in_strong"], [0.9133, 1.6, "out"], [0.9257, 1.2], [0.9814, 7, "in"]],
+      "alpha": [[0.9752, 1.0], [1, 0.0]],
+      "at": "target",
+      "upright": true
+    },
+    {
+      "name": "circle 1 arrives",
+      "kind": "surface",
+      "start": 0.28,
+      "length": 0.35,
+      "shape": "ring",
+      "inner": 0.9,
+      "offset": [0, 14.5, 0],
+      "size": [[0, 3.7199999999999998], [1, 10.54, "out"]],
+      "color": [12, 5, 1.2],
+      "alpha": [[0, 1.0], [1, 0.0, "out"]],
+      "fade_v": [0.5, 0.2],
+      "at": "target",
+      "upright": true
     },
     {
       "name": "circle 2",
       "kind": "surface",
+      "start": 0.46,
+      "length": 3.05,
       "shape": "quad",
-      "at": "target",
-      "upright": true,
-      "start": 1.1,
-      "length": 3.15,
-      "offset": [
-        0,
-        10.8,
-        0
-      ],
-      "size": [
-        [
-          0,
-          1.2
-        ],
-        [
-          0.18,
-          4.7,
-          "overshoot"
-        ],
-        [
-          0.92,
-          4.7
-        ],
-        [
-          1,
-          7.0,
-          "in"
-        ]
-      ],
-      "spin": -34,
+      "offset": [0, 10.8, 0],
+      "size": [[0, 1.175], [0.0525, 4.7, "overshoot"], [0.9213, 4.7], [1, 7.050000000000001, "in"]],
+      "turn": [[0, 0], [0.9213, -800, "in"], [1, -919.9999999999999]],
       "picture": "rune_circle_c",
       "mask": "noise_cloud",
-      "mask_scale": [
-        3,
-        3
-      ],
-      "dissolve": [
-        [
-          0,
-          1.0
-        ],
-        [
-          0.22,
-          0.0,
-          "out"
-        ]
-      ],
-      "dissolve_glow": 5,
-      "color": [
-        8,
-        1.8,
-        0.3
-      ],
-      "brightness": [
-        [
-          0.7,
-          1.0
-        ],
-        [
-          0.92,
-          1.8,
-          "in"
-        ],
-        [
-          1,
-          5.0
-        ]
-      ],
-      "alpha": [
-        [
-          0.93,
-          1.0
-        ],
-        [
-          1,
-          0.0
-        ]
-      ]
+      "mask_scale": [3, 3],
+      "dissolve": [[0, 0.7], [0.0459, 0.0, "out"]],
+      "dissolve_glow": 6,
+      "color": [8, 1.8, 0.3],
+      "brightness": [[0, 6], [0.082, 1, "out"], [0.2918, 1.6, "in_strong"], [0.3213, 1.0, "out"], [0.4557, 1.9500000000000002, "in_strong"], [0.4852, 1.1, "out"], [0.5869, 2.3, "in_strong"], [0.6164, 1.2, "out"], [0.6951, 2.65, "in_strong"], [0.7246, 1.3, "out"], [0.7738, 3.0, "in_strong"], [0.8033, 1.4, "out"], [0.8328, 3.35, "in_strong"], [0.8623, 1.5, "out"], [0.8787, 3.6999999999999997, "in_strong"], [0.9082, 1.6, "out"], [0.9213, 1.2], [0.9803, 7, "in"]],
+      "alpha": [[0.9738, 1.0], [1, 0.0]],
+      "at": "target",
+      "upright": true
+    },
+    {
+      "name": "circle 2 arrives",
+      "kind": "surface",
+      "start": 0.46,
+      "length": 0.35,
+      "shape": "ring",
+      "inner": 0.9,
+      "offset": [0, 10.8, 0],
+      "size": [[0, 2.82], [1, 7.99, "out"]],
+      "color": [12, 5, 1.2],
+      "alpha": [[0, 1.0], [1, 0.0, "out"]],
+      "fade_v": [0.5, 0.2],
+      "at": "target",
+      "upright": true
     },
     {
       "name": "circle 3",
       "kind": "surface",
+      "start": 0.64,
+      "length": 2.87,
       "shape": "quad",
-      "at": "target",
-      "upright": true,
-      "start": 1.7,
-      "length": 2.55,
-      "offset": [
-        0,
-        7.4,
-        0
-      ],
-      "size": [
-        [
-          0,
-          0.9
-        ],
-        [
-          0.2,
-          3.4,
-          "overshoot"
-        ],
-        [
-          0.9,
-          3.4
-        ],
-        [
-          1,
-          5.2,
-          "in"
-        ]
-      ],
-      "spin": 50,
+      "offset": [0, 7.4, 0],
+      "size": [[0, 0.85], [0.0557, 3.4, "overshoot"], [0.9164, 3.4], [1, 5.1, "in"]],
+      "turn": [[0, 0], [0.9164, 1000, "in"], [1, 1150.0]],
       "picture": "rune_circle_b",
       "mask": "noise_cloud",
-      "mask_scale": [
-        2,
-        2
-      ],
-      "dissolve": [
-        [
-          0,
-          1.0
-        ],
-        [
-          0.25,
-          0.0,
-          "out"
-        ]
-      ],
-      "dissolve_glow": 5,
-      "color": [
-        9,
-        2.4,
-        0.35
-      ],
-      "brightness": [
-        [
-          0.7,
-          1.0
-        ],
-        [
-          0.9,
-          1.8,
-          "in"
-        ],
-        [
-          1,
-          5.0
-        ]
-      ],
-      "alpha": [
-        [
-          0.92,
-          1.0
-        ],
-        [
-          1,
-          0.0
-        ]
-      ]
+      "mask_scale": [3, 3],
+      "dissolve": [[0, 0.7], [0.0488, 0.0, "out"]],
+      "dissolve_glow": 6,
+      "color": [9, 2.4, 0.35],
+      "brightness": [[0, 6], [0.0871, 1, "out"], [0.2474, 1.6, "in_strong"], [0.2787, 1.0, "out"], [0.4216, 1.9500000000000002, "in_strong"], [0.453, 1.1, "out"], [0.561, 2.3, "in_strong"], [0.5923, 1.2, "out"], [0.676, 2.65, "in_strong"], [0.7073, 1.3, "out"], [0.7596, 3.0, "in_strong"], [0.7909, 1.4, "out"], [0.8223, 3.35, "in_strong"], [0.8537, 1.5, "out"], [0.8711, 3.6999999999999997, "in_strong"], [0.9024, 1.6, "out"], [0.9164, 1.2], [0.9791, 7, "in"]],
+      "alpha": [[0.9721, 1.0], [1, 0.0]],
+      "at": "target",
+      "upright": true
+    },
+    {
+      "name": "circle 3 arrives",
+      "kind": "surface",
+      "start": 0.64,
+      "length": 0.35,
+      "shape": "ring",
+      "inner": 0.9,
+      "offset": [0, 7.4, 0],
+      "size": [[0, 2.04], [1, 5.779999999999999, "out"]],
+      "color": [12, 5, 1.2],
+      "alpha": [[0, 1.0], [1, 0.0, "out"]],
+      "fade_v": [0.5, 0.2],
+      "at": "target",
+      "upright": true
     },
     {
       "name": "circle 4",
-      "note": "the lowest and smallest: the reticle",
       "kind": "surface",
+      "start": 0.82,
+      "length": 2.69,
       "shape": "quad",
-      "at": "target",
-      "upright": true,
-      "start": 2.3,
-      "length": 1.95,
-      "offset": [
-        0,
-        4.4,
-        0
-      ],
-      "size": [
-        [
-          0,
-          0.6
-        ],
-        [
-          0.24,
-          2.4,
-          "overshoot"
-        ],
-        [
-          0.88,
-          2.4
-        ],
-        [
-          1,
-          3.8,
-          "in"
-        ]
-      ],
-      "spin": -75,
+      "offset": [0, 4.4, 0],
+      "size": [[0, 0.6], [0.0595, 2.4, "overshoot"], [0.9108, 2.4], [1, 3.5999999999999996, "in"]],
+      "turn": [[0, 0], [0.9108, -1300, "in"], [1, -1494.9999999999998]],
       "picture": "rune_circle_d",
       "mask": "noise_cloud",
-      "mask_scale": [
-        2,
-        2
-      ],
-      "dissolve": [
-        [
-          0,
-          1.0
-        ],
-        [
-          0.28,
-          0.0,
-          "out"
-        ]
-      ],
-      "dissolve_glow": 5,
-      "color": [
-        10,
-        3.2,
-        0.5
-      ],
-      "brightness": [
-        [
-          0.7,
-          1.0
-        ],
-        [
-          0.88,
-          1.8,
-          "in"
-        ],
-        [
-          1,
-          5.0
-        ]
-      ],
-      "alpha": [
-        [
-          0.9,
-          1.0
-        ],
-        [
-          1,
-          0.0
-        ]
-      ]
+      "mask_scale": [3, 3],
+      "dissolve": [[0, 0.7], [0.052, 0.0, "out"]],
+      "dissolve_glow": 6,
+      "color": [10, 3.2, 0.5],
+      "brightness": [[0, 6], [0.0929, 1, "out"], [0.197, 1.6, "in_strong"], [0.2305, 1.0, "out"], [0.3829, 1.9500000000000002, "in_strong"], [0.4164, 1.1, "out"], [0.5316, 2.3, "in_strong"], [0.5651, 1.2, "out"], [0.6543, 2.65, "in_strong"], [0.6877, 1.3, "out"], [0.7435, 3.0, "in_strong"], [0.777, 1.4, "out"], [0.8104, 3.35, "in_strong"], [0.8439, 1.5, "out"], [0.8625, 3.6999999999999997, "in_strong"], [0.8959, 1.6, "out"], [0.9108, 1.2], [0.9777, 7, "in"]],
+      "alpha": [[0.9703, 1.0], [1, 0.0]],
+      "at": "target",
+      "upright": true
+    },
+    {
+      "name": "circle 4 arrives",
+      "kind": "surface",
+      "start": 0.82,
+      "length": 0.35,
+      "shape": "ring",
+      "inner": 0.9,
+      "offset": [0, 4.4, 0],
+      "size": [[0, 1.44], [1, 4.08, "out"]],
+      "color": [12, 5, 1.2],
+      "alpha": [[0, 1.0], [1, 0.0, "out"]],
+      "fade_v": [0.5, 0.2],
+      "at": "target",
+      "upright": true
+    },
+    {
+      "name": "arrival ticks",
+      "kind": "shake",
+      "start": 0.1,
+      "length": 1.0,
+      "strength": [[0, 0.03], [0.09, 0.0], [0.18, 0.03, "step"], [0.27, 0.0], [0.36, 0.035, "step"], [0.45, 0.0], [0.54, 0.04, "step"], [0.63, 0.0], [0.72, 0.05, "step"], [1, 0.0]],
+      "frequency": 30,
+      "reach": 60,
+      "at": "target",
+      "upright": true
     },
     {
       "name": "sight line",
-      "note": "a thin line of light through the middle of all circles",
       "kind": "surface",
+      "start": 1.0,
+      "length": 2.45,
       "shape": "beam",
-      "at": "target",
-      "upright": true,
-      "start": 2.6,
-      "length": 1.4,
       "size": 1,
-      "scale": [
-        [
-          0,
-          [
-            0.04,
-            17,
-            1
-          ]
-        ],
-        [
-          1,
-          [
-            0.1,
-            17,
-            1
-          ],
-          "in"
-        ]
-      ],
-      "color": [
-        10,
-        5,
-        1.2
-      ],
+      "scale": [[0, [0.03, 17.0, 1]], [1, [0.14, 17.0, 1], "in"]],
+      "color": [10, 4, 0.9],
       "rim": -3,
-      "alpha": [
-        [
-          0,
-          0.0
-        ],
-        [
-          0.2,
-          0.35
-        ],
-        [
-          0.85,
-          0.7
-        ],
-        [
-          1,
-          1.0
-        ]
-      ],
-      "fade_v": [
-        0.02,
-        0.1
-      ]
+      "alpha": [[0, 0.0], [0.1, 0.4], [0.85, 0.8], [1, 1.0]],
+      "fade_v": [0.02, 0.1],
+      "at": "target",
+      "upright": true
+    },
+    {
+      "name": "pulse 1",
+      "kind": "surface",
+      "start": 1.3,
+      "length": 0.5,
+      "shape": "ring",
+      "inner": 0.86,
+      "offset": [[0, [0, 16.0, 0]], [1, [0, 0.3, 0], "in"]],
+      "size": [[0, 6.5], [0.72, 2.3], [1, 7.5, "out"]],
+      "color": [14, 7, 2],
+      "alpha": [[0, 0.0], [0.15, 0.9], [1, 0.6]],
+      "fade_v": [0.5, 0.3],
+      "at": "target",
+      "upright": true
+    },
+    {
+      "name": "pulse 2",
+      "kind": "surface",
+      "start": 1.82,
+      "length": 0.4,
+      "shape": "ring",
+      "inner": 0.86,
+      "offset": [[0, [0, 16.0, 0]], [1, [0, 0.3, 0], "in"]],
+      "size": [[0, 6.5], [0.72, 2.3], [1, 7.5, "out"]],
+      "color": [14, 7, 2],
+      "alpha": [[0, 0.0], [0.15, 0.9], [1, 0.6]],
+      "fade_v": [0.5, 0.3],
+      "at": "target",
+      "upright": true
+    },
+    {
+      "name": "pulse 3",
+      "kind": "surface",
+      "start": 2.23,
+      "length": 0.32,
+      "shape": "ring",
+      "inner": 0.86,
+      "offset": [[0, [0, 16.0, 0]], [1, [0, 0.3, 0], "in"]],
+      "size": [[0, 6.5], [0.72, 2.3], [1, 7.5, "out"]],
+      "color": [14, 7, 2],
+      "alpha": [[0, 0.0], [0.15, 0.9], [1, 0.6]],
+      "fade_v": [0.5, 0.3],
+      "at": "target",
+      "upright": true
+    },
+    {
+      "name": "pulse 4",
+      "kind": "surface",
+      "start": 2.56,
+      "length": 0.26,
+      "shape": "ring",
+      "inner": 0.86,
+      "offset": [[0, [0, 16.0, 0]], [1, [0, 0.3, 0], "in"]],
+      "size": [[0, 6.5], [0.72, 2.3], [1, 7.5, "out"]],
+      "color": [14, 7, 2],
+      "alpha": [[0, 0.0], [0.15, 0.9], [1, 0.6]],
+      "fade_v": [0.5, 0.3],
+      "at": "target",
+      "upright": true
+    },
+    {
+      "name": "pulse 5",
+      "kind": "surface",
+      "start": 2.83,
+      "length": 0.2,
+      "shape": "ring",
+      "inner": 0.86,
+      "offset": [[0, [0, 16.0, 0]], [1, [0, 0.3, 0], "in"]],
+      "size": [[0, 6.5], [0.72, 2.3], [1, 7.5, "out"]],
+      "color": [14, 7, 2],
+      "alpha": [[0, 0.0], [0.15, 0.9], [1, 0.6]],
+      "fade_v": [0.5, 0.3],
+      "at": "target",
+      "upright": true
+    },
+    {
+      "name": "pulse 6",
+      "kind": "surface",
+      "start": 3.03,
+      "length": 0.15,
+      "shape": "ring",
+      "inner": 0.86,
+      "offset": [[0, [0, 16.0, 0]], [1, [0, 0.3, 0], "in"]],
+      "size": [[0, 6.5], [0.72, 2.3], [1, 7.5, "out"]],
+      "color": [14, 7, 2],
+      "alpha": [[0, 0.0], [0.15, 0.9], [1, 0.6]],
+      "fade_v": [0.5, 0.3],
+      "at": "target",
+      "upright": true
+    },
+    {
+      "name": "pulse 7",
+      "kind": "surface",
+      "start": 3.17,
+      "length": 0.1,
+      "shape": "ring",
+      "inner": 0.86,
+      "offset": [[0, [0, 16.0, 0]], [1, [0, 0.3, 0], "in"]],
+      "size": [[0, 6.5], [0.72, 2.3], [1, 7.5, "out"]],
+      "color": [14, 7, 2],
+      "alpha": [[0, 0.0], [0.15, 0.9], [1, 0.6]],
+      "fade_v": [0.5, 0.3],
+      "at": "target",
+      "upright": true
     },
     {
       "name": "gathering",
-      "note": "energy is drawn to a point above the highest circle",
       "kind": "particles",
+      "start": 0.5,
+      "length": 2.67,
+      "offset": [0, 17.0, 0],
+      "rate": [[0, 40], [1, 520, "in"]],
+      "style": {"sprite": "spark", "blend": "additive", "life": [0.45, 0.8], "area": {"shell": 9}, "speed": 0, "gather": 1, "swirl": 90, "stretch": 0.05, "size": [0.26, 0.08], "fade_in": 0.2, "softness": 0, "color": [[6, 1.2, 0.2, 0], [12, 4.5, 0.8, 1], [16, 12, 5, 0]]},
       "at": "target",
-      "upright": true,
-      "start": 1.0,
-      "length": 2.9,
-      "offset": [
-        0,
-        17,
-        0
-      ],
-      "rate": [
-        [
-          0,
-          30
-        ],
-        [
-          1,
-          320,
-          "in"
-        ]
-      ],
-      "style": {
-        "sprite": "spark",
-        "blend": "additive",
-        "life": [
-          0.5,
-          0.9
-        ],
-        "area": {
-          "shell": 6.5
-        },
-        "speed": 0,
-        "gather": 1,
-        "swirl": 70,
-        "stretch": 0.05,
-        "size": [
-          0.22,
-          0.08
-        ],
-        "fade_in": 0.2,
-        "softness": 0,
-        "color": [
-          [
-            6,
-            1.4,
-            0.3,
-            0
-          ],
-          [
-            12,
-            5,
-            1,
-            1
-          ],
-          [
-            16,
-            12,
-            5,
-            0
-          ]
-        ]
-      }
+      "upright": true
     },
     {
       "name": "gathered core",
       "kind": "surface",
+      "start": 0.6,
+      "length": 2.67,
       "shape": "billboard",
+      "offset": [0, 17.0, 0],
+      "size": [[0, 0.0], [0.5, 0.9, "in"], [0.62, 0.75], [0.72, 1.3], [0.8, 1.05], [0.88, 1.8], [0.93, 2.2], [1, 0.5, "in_strong"]],
+      "color": [[0, [10, 2.5, 0.4]], [0.9, [16, 9, 3], "in"], [1, [22, 20, 14]]],
+      "rim": -3,
       "at": "target",
-      "upright": true,
-      "start": 1.2,
-      "length": 2.77,
-      "offset": [
-        0,
-        17,
-        0
-      ],
-      "size": [
-        [
-          0,
-          0.0
-        ],
-        [
-          0.8,
-          1.6,
-          "in"
-        ],
-        [
-          0.93,
-          1.2,
-          "smooth"
-        ],
-        [
-          1,
-          2.6,
-          "in"
-        ]
-      ],
-      "color": [
-        [
-          0,
-          [
-            10,
-            3,
-            0.6
-          ]
-        ],
-        [
-          1,
-          [
-            16,
-            12,
-            6
-          ],
-          "in"
-        ]
-      ],
-      "rim": -3
+      "upright": true
     },
     {
       "name": "gathered flare",
       "kind": "surface",
+      "start": 1.2,
+      "length": 2.07,
       "shape": "billboard",
-      "at": "target",
-      "upright": true,
-      "start": 2.4,
-      "length": 1.57,
-      "offset": [
-        0,
-        17,
-        0
-      ],
-      "size": [
-        [
-          0,
-          0.5
-        ],
-        [
-          1,
-          6.0,
-          "in"
-        ]
-      ],
-      "spin": 30,
+      "offset": [0, 17.0, 0],
+      "size": [[0, 0.5], [0.9, 7.5, "in"], [1, 2.0, "in_strong"]],
+      "spin": 70,
       "picture": "flare",
-      "color": [
-        12,
-        7,
-        2
-      ],
-      "alpha": [
-        [
-          0,
-          0.0
-        ],
-        [
-          0.3,
-          0.6
-        ],
-        [
-          1,
-          1.0
-        ]
-      ]
+      "color": [12, 6, 1.5],
+      "alpha": [[0, 0.0], [0.3, 0.6], [1, 1.0]],
+      "at": "target",
+      "upright": true
+    },
+    {
+      "name": "cracks open",
+      "kind": "surface",
+      "start": 0.9,
+      "length": 2.55,
+      "shape": "quad",
+      "offset": [0, 0.05, 0],
+      "size": [[0, 3], [1, 7.5, "in"]],
+      "picture": "glow",
+      "mask": "noise_cells",
+      "mask_scale": [5, 5],
+      "color": [10, 2.2, 0.3],
+      "brightness": [[0, 0.0], [0.9, 1.2, "in"], [1, 4]],
+      "at": "target",
+      "upright": true
+    },
+    {
+      "name": "ground lifts",
+      "kind": "particles",
+      "start": 1.1,
+      "length": 2.17,
+      "offset": [0, 0.1, 0],
+      "rate": [[0, 10], [1, 90, "in"]],
+      "note": "stones and dirt rise from the ground, faster and faster",
+      "style": {"sprite": "shard", "blend": "alpha", "lit": 1, "area": {"disc": 7}, "direction": [0, 1, 0], "spread": 6, "speed": [0.3, 1.5], "gravity": -5, "life": [0.7, 1.3], "spin": 300, "size": [0.2, 0.14], "softness": 0, "color": [[0.13, 0.1, 0.08, 0], [0.12, 0.09, 0.07, 1], [0.1, 0.08, 0.06, 0]]},
+      "at": "target",
+      "upright": true
+    },
+    {
+      "name": "embers lift",
+      "kind": "particles",
+      "start": 0.9,
+      "length": 2.37,
+      "offset": [0, 0.1, 0],
+      "rate": [[0, 20], [1, 220, "in"]],
+      "style": {"sprite": "dot", "blend": "additive", "area": {"disc": 7.5}, "direction": [0, 1, 0], "spread": 5, "speed": [0.5, 2], "gravity": -7, "life": [0.6, 1.2], "stretch": 0.04, "size": [0.1, 0.04], "softness": 0, "color": [[10, 2, 0.3, 0], [12, 4, 0.6, 1], [14, 8, 2, 0]]},
+      "at": "target",
+      "upright": true
+    },
+    {
+      "name": "dust drawn in",
+      "kind": "particles",
+      "start": 1.0,
+      "length": 2.27,
+      "offset": [0, 0.4, 0],
+      "rate": [[0, 6], [1, 30, "in"]],
+      "style": {"preset": "dust", "area": {"ring": 13}, "speed": 0, "gather": 0.85, "gravity": 0, "life": [0.8, 1.2], "size": [2.2, 0.8], "softness": 0.5, "color": [[0.4, 0.33, 0.27, 0], [0.4, 0.33, 0.27, 0.4], [0.35, 0.3, 0.25, 0]]},
+      "at": "target",
+      "upright": true
     },
     {
       "name": "charge light",
       "kind": "light",
+      "start": 0.1,
+      "length": 3.35,
+      "offset": [0, 6, 0],
+      "color": [1.0, 0.33, 0.08],
+      "intensity": [[0, 0], [0.3, 6], [1, 45, "in"]],
+      "radius": 40,
+      "size": 3,
+      "flicker": 0.35,
+      "flicker_speed": 16,
       "at": "target",
-      "upright": true,
-      "start": 0.5,
-      "length": 3.65,
-      "offset": [
-        0,
-        6,
-        0
-      ],
-      "color": [
-        1.0,
-        0.4,
-        0.12
-      ],
-      "intensity": [
-        [
-          0,
-          0
-        ],
-        [
-          1,
-          30,
-          "in"
-        ]
-      ],
-      "radius": 34,
-      "size": 3
+      "upright": true
     },
     {
       "name": "rumble",
       "kind": "shake",
+      "start": 0.9,
+      "length": 2.37,
+      "strength": [[0, 0.0], [1, 0.11, "in"]],
+      "turn": [[0, 0], [1, 0.4, "in"]],
+      "frequency": 13,
+      "reach": 70,
       "at": "target",
-      "start": 2.2,
-      "length": 1.95,
-      "strength": [
-        [
-          0,
-          0.0
-        ],
-        [
-          1,
-          0.05,
-          "in"
-        ]
-      ],
-      "frequency": 11,
-      "reach": 60
+      "upright": true
     },
     {
       "name": "bolt",
-      "note": "falls through the circles in 0.18 s",
       "kind": "surface",
-      "shape": "billboard",
-      "at": "target",
-      "upright": true,
-      "start": 3.97,
+      "start": 3.27,
       "length": 0.18,
-      "offset": [
-        [
-          0,
-          [
-            0,
-            17,
-            0
-          ]
-        ],
-        [
-          1,
-          [
-            0,
-            0.6,
-            0
-          ],
-          "in"
-        ]
-      ],
-      "size": 2.4,
-      "color": [
-        20,
-        17,
-        10
-      ],
-      "rim": -2
+      "shape": "billboard",
+      "offset": [[0, [0, 17.0, 0]], [1, [0, 0.6, 0], "in"]],
+      "size": 2.6,
+      "color": [22, 19, 12],
+      "rim": -2,
+      "at": "target",
+      "upright": true
     },
     {
       "name": "bolt streak",
       "kind": "surface",
-      "shape": "beam",
-      "at": "target",
-      "upright": true,
-      "start": 3.97,
+      "start": 3.27,
       "length": 0.5,
+      "shape": "beam",
       "size": 1,
-      "scale": [
-        [
-          0,
-          [
-            0.3,
-            17,
-            1
-          ]
-        ],
-        [
-          0.3,
-          [
-            1.3,
-            17,
-            1
-          ],
-          "out"
-        ],
-        [
-          1,
-          [
-            0.15,
-            17,
-            1
-          ],
-          "in"
-        ]
-      ],
+      "scale": [[0, [0.4, 17.0, 1]], [0.3, [1.6, 17.0, 1], "out"], [1, [0.15, 17.0, 1], "in"]],
       "picture": "beam",
-      "uv_scale": [
-        1,
-        2
-      ],
-      "uv_scroll": [
-        0,
-        4
-      ],
-      "color": [
-        18,
-        11,
-        4
-      ],
-      "alpha": [
-        [
-          0,
-          0.0
-        ],
-        [
-          0.25,
-          1.0,
-          "out"
-        ],
-        [
-          1,
-          0.0,
-          "in"
-        ]
-      ],
-      "fade_v": [
-        0.0,
-        0.15
-      ]
+      "uv_scale": [1, 2],
+      "uv_scroll": [0, 4],
+      "color": [20, 12, 4],
+      "alpha": [[0, 0.0], [0.25, 1.0, "out"], [1, 0.0, "in"]],
+      "fade_v": [0.0, 0.15],
+      "at": "target",
+      "upright": true
     },
     {
       "name": "flash",
       "kind": "surface",
+      "start": 3.45,
+      "length": 0.28,
       "shape": "billboard",
-      "at": "target",
-      "upright": true,
-      "start": 4.15,
-      "length": 0.3,
-      "offset": [
-        0,
-        2,
-        0
-      ],
-      "size": [
-        [
-          0,
-          6
-        ],
-        [
-          1,
-          34,
-          "out"
-        ]
-      ],
-      "color": [
-        14,
-        11,
-        7
-      ],
-      "alpha": [
-        [
-          0,
-          0.7
-        ],
-        [
-          1,
-          0.0,
-          "out"
-        ]
-      ],
+      "offset": [0, 2, 0],
+      "size": [[0, 7], [1, 36, "out"]],
       "picture": "glow",
-      "softness": 4
+      "color": [16, 11, 6],
+      "alpha": [[0, 0.5], [1, 0.0, "out"]],
+      "softness": 4,
+      "at": "target",
+      "upright": true
     },
     {
       "name": "flash rays",
       "kind": "surface",
+      "start": 3.45,
+      "length": 0.55,
       "shape": "billboard",
-      "at": "target",
-      "upright": true,
-      "start": 4.15,
-      "length": 0.6,
-      "offset": [
-        0,
-        2,
-        0
-      ],
-      "size": [
-        [
-          0,
-          6
-        ],
-        [
-          1,
-          26,
-          "out"
-        ]
-      ],
+      "offset": [0, 2, 0],
+      "size": [[0, 6], [1, 28, "out"]],
       "picture": "rays",
-      "color": [
-        16,
-        10,
-        4
-      ],
-      "alpha": [
-        [
-          0,
-          1.0
-        ],
-        [
-          1,
-          0.0,
-          "out"
-        ]
-      ],
-      "softness": 2
+      "color": [16, 9, 3],
+      "alpha": [[0, 1.0], [1, 0.0, "out"]],
+      "softness": 2,
+      "at": "target",
+      "upright": true
+    },
+    {
+      "name": "white core",
+      "kind": "surface",
+      "start": 3.45,
+      "length": 0.55,
+      "shape": "sphere",
+      "offset": [0, 1.5, 0],
+      "size": [[0, 1.0], [0.4, 6.0, "out_strong"], [1, 7.0]],
+      "color": [[0, [22, 20, 14]], [1, [12, 4, 0.8], "out"]],
+      "rim": -1.5,
+      "alpha": [[0, 1.0], [0.5, 0.8], [1, 0.0, "in"]],
+      "softness": 0.8,
+      "at": "target",
+      "upright": true
     },
     {
       "name": "fireball",
       "kind": "surface",
+      "start": 3.45,
+      "length": 1.0,
       "shape": "dome",
-      "at": "target",
-      "upright": true,
-      "start": 4.15,
-      "length": 2.4,
-      "size": [
-        [
-          0,
-          1.5
-        ],
-        [
-          0.35,
-          10.5,
-          "out_strong"
-        ],
-        [
-          1,
-          12.5,
-          "out"
-        ]
-      ],
-      "scale": [
-        1,
-        0.9,
-        1
-      ],
+      "size": [[0, 1.5], [0.4, 9.5, "out_strong"], [1, 11.5, "out"]],
+      "scale": [1, 0.9, 1],
       "spin": 12,
       "picture": "noise_fire",
-      "uv_scale": [
-        3,
-        1.5
-      ],
-      "uv_scroll": [
-        0.05,
-        -0.5
-      ],
+      "uv_scale": [3, 1.5],
+      "uv_scroll": [0.05, -0.5],
       "mask": "noise_cloud",
-      "mask_scale": [
-        2,
-        1
-      ],
-      "mask_scroll": [
-        0.03,
-        -0.2
-      ],
-      "color": [
-        [
-          0,
-          [
-            18,
-            9,
-            3
-          ]
-        ],
-        [
-          0.2,
-          [
-            10,
-            2.6,
-            0.4
-          ],
-          "out"
-        ],
-        [
-          0.6,
-          [
-            4,
-            0.6,
-            0.08
-          ]
-        ],
-        [
-          1,
-          [
-            1,
-            0.12,
-            0.02
-          ]
-        ]
-      ],
-      "dissolve": [
-        [
-          0.15,
-          0.0
-        ],
-        [
-          1,
-          1.0,
-          "in"
-        ]
-      ],
-      "dissolve_edge": 0.15,
-      "dissolve_glow": 4,
-      "softness": 0.6,
-      "rim": -0.8
-    },
-    {
-      "name": "fire outer",
-      "note": "a larger, darker ball of fire and soot around the fireball",
-      "kind": "surface",
-      "shape": "sphere",
-      "at": "target",
-      "upright": true,
-      "start": 4.2,
-      "length": 3.0,
-      "offset": [
-        [
-          0,
-          [
-            0,
-            2,
-            0
-          ]
-        ],
-        [
-          1,
-          [
-            0,
-            6,
-            0
-          ],
-          "out"
-        ]
-      ],
-      "size": [
-        [
-          0,
-          2.0
-        ],
-        [
-          0.3,
-          11.0,
-          "out_strong"
-        ],
-        [
-          1,
-          14.5,
-          "out"
-        ]
-      ],
-      "scale": [
-        1,
-        0.8,
-        1
-      ],
-      "spin": -9,
-      "picture": "noise_cloud",
-      "uv_scale": [
-        3,
-        2
-      ],
-      "uv_scroll": [
-        0.02,
-        0.12
-      ],
-      "mask": "noise_fire",
-      "mask_scale": [
-        2,
-        1
-      ],
-      "mask_scroll": [
-        0.03,
-        0.2
-      ],
-      "color": [
-        [
-          0,
-          [
-            8,
-            2.0,
-            0.3
-          ]
-        ],
-        [
-          0.35,
-          [
-            4,
-            0.7,
-            0.08
-          ]
-        ],
-        [
-          1,
-          [
-            0.8,
-            0.1,
-            0.02
-          ]
-        ]
-      ],
-      "dissolve": [
-        [
-          0,
-          0.3
-        ],
-        [
-          0.25,
-          0.25
-        ],
-        [
-          1,
-          1.0,
-          "in"
-        ]
-      ],
-      "dissolve_edge": 0.4,
+      "mask_scale": [2, 1],
+      "mask_scroll": [0.03, -0.2],
+      "color": [[0, [18, 9, 3]], [0.3, [10, 2.6, 0.4], "out"], [1, [3, 0.4, 0.05]]],
+      "dissolve": [[0.1, 0.0], [1, 1.0]],
+      "dissolve_edge": 0.3,
       "dissolve_glow": 3,
+      "rim": -0.8,
       "softness": 0.8,
-      "rim": -1.2
-    },
-    {
-      "name": "fire core",
-      "kind": "surface",
-      "shape": "sphere",
       "at": "target",
-      "upright": true,
-      "start": 4.15,
-      "length": 0.7,
-      "offset": [
-        0,
-        1.5,
-        0
-      ],
-      "size": [
-        [
-          0,
-          1.0
-        ],
-        [
-          0.4,
-          6.5,
-          "out_strong"
-        ],
-        [
-          1,
-          7.5
-        ]
-      ],
-      "color": [
-        [
-          0,
-          [
-            22,
-            20,
-            14
-          ]
-        ],
-        [
-          1,
-          [
-            10,
-            4,
-            0.8
-          ],
-          "out"
-        ]
-      ],
-      "rim": -1.5,
-      "alpha": [
-        [
-          0,
-          1.0
-        ],
-        [
-          0.5,
-          0.8
-        ],
-        [
-          1,
-          0.0,
-          "in"
-        ]
-      ],
-      "softness": 0.8
+      "upright": true
     },
     {
-      "name": "shock shell",
-      "note": "the pressure wave in the air: mostly bending",
+      "name": "shock in the air",
       "kind": "surface",
+      "start": 3.45,
+      "length": 0.8,
       "shape": "dome",
-      "at": "target",
-      "upright": true,
-      "start": 4.15,
-      "length": 0.9,
-      "size": [
-        [
-          0,
-          2.0
-        ],
-        [
-          1,
-          30,
-          "out"
-        ]
-      ],
-      "color": [
-        6,
-        4,
-        2
-      ],
+      "size": [[0, 2.0], [1, 32, "out"]],
       "rim": 3,
-      "alpha": [
-        [
-          0,
-          0.06
-        ],
-        [
-          1,
-          0.0,
-          "out"
-        ]
-      ],
-      "distort": [
-        [
-          0,
-          0.6
-        ],
-        [
-          1,
-          0.0,
-          "in"
-        ]
-      ],
-      "softness": 0.5
+      "alpha": 0,
+      "distort": [[0, 0.7], [1, 0.0, "in"]],
+      "softness": 0.5,
+      "at": "target",
+      "upright": true
     },
     {
       "name": "ground wave",
       "kind": "surface",
+      "start": 3.45,
+      "length": 1.2,
       "shape": "ring",
       "inner": 0.72,
-      "at": "target",
-      "upright": true,
-      "start": 4.15,
-      "length": 1.3,
-      "offset": [
-        0,
-        0.15,
-        0
-      ],
-      "size": [
-        [
-          0,
-          2.0
-        ],
-        [
-          1,
-          30,
-          "out"
-        ]
-      ],
+      "offset": [0, 0.15, 0],
+      "size": [[0, 2.0], [1, 30, "out"]],
       "picture": "wave",
-      "uv_scale": [
-        6,
-        1
-      ],
-      "color": [
-        [
-          0,
-          [
-            12,
-            4,
-            0.8
-          ]
-        ],
-        [
-          1,
-          [
-            5,
-            0.9,
-            0.1
-          ]
-        ]
-      ],
-      "alpha": [
-        [
-          0,
-          1.0
-        ],
-        [
-          0.5,
-          0.8
-        ],
-        [
-          1,
-          0.0,
-          "in"
-        ]
-      ],
+      "uv_scale": [6, 1],
+      "color": [[0, [12, 4, 0.8]], [1, [5, 0.9, 0.1]]],
+      "alpha": [[0, 1.0], [0.5, 0.8], [1, 0.0, "in"]],
       "softness": 0.3,
-      "distort": [
-        [
-          0,
-          0.5
-        ],
-        [
-          1,
-          0.0
-        ]
-      ]
+      "distort": [[0, 0.5], [1, 0.0]],
+      "at": "target",
+      "upright": true
     },
     {
-      "name": "fire pillar",
+      "name": "fast ring",
       "kind": "surface",
-      "shape": "tube",
-      "top": 1.5,
+      "start": 3.45,
+      "length": 0.5,
+      "shape": "ring",
+      "inner": 0.93,
+      "offset": [0, 0.25, 0],
+      "size": [[0, 2.0], [1, 42, "out"]],
+      "color": [14, 10, 6],
+      "alpha": [[0, 1.0], [1, 0.0, "out"]],
+      "fade_v": [0.5, 0.2],
       "at": "target",
-      "upright": true,
+      "upright": true
+    },
+    {
+      "name": "fire bursts",
+      "kind": "particles",
+      "start": 3.45,
+      "length": 0.3,
+      "offset": [0, 2, 0],
+      "burst": 150,
+      "style": {"sprite": "smoke", "blend": "additive", "lit": 0, "life": [0.9, 2.0], "size": [2.5, 8], "spin": 50, "softness": 1.0, "fade_in": 0.08, "color": [[6, 2.6, 0.6, 0.9], [3.2, 0.7, 0.1, 0.75], [0.8, 0.1, 0.02, 0]], "area": {"ball": 3}, "direction": [0, 1, 0], "spread": 90, "speed": [0, 5], "radial": [5, 17], "drag": 2.3, "gravity": -1.8, "turbulence": 1.5},
+      "at": "target",
+      "upright": true
+    },
+    {
+      "name": "soot bursts",
+      "kind": "particles",
+      "start": 3.55,
+      "length": 0.3,
+      "offset": [0, 2, 0],
+      "burst": 70,
+      "style": {"sprite": "smoke", "blend": "alpha", "lit": 0.7, "life": [3.0, 5.5], "size": [3, 11], "spin": 50, "softness": 1.0, "fade_in": 0.3, "color": [[0.3, 0.12, 0.05, 0], [0.085, 0.07, 0.06, 0.9], [0.06, 0.06, 0.06, 0]], "area": {"ball": 4}, "direction": [0, 1, 0], "spread": 90, "speed": [0, 4], "radial": [4, 13], "drag": 2.0, "gravity": -0.9, "turbulence": 2.5},
+      "at": "target",
+      "upright": true
+    },
+    {
+      "name": "fire column",
+      "kind": "particles",
+      "start": 3.5,
+      "length": 1.0,
+      "offset": [[0, [0, 1, 0]], [1, [0, 21, 0], "out"]],
+      "rate": [[0, 300], [1, 120]],
+      "style": {"sprite": "smoke", "blend": "additive", "lit": 0, "life": [0.8, 1.7], "size": [2.2, 5.5], "spin": 50, "softness": 1.0, "fade_in": 0.08, "color": [[6, 2.6, 0.6, 0.9], [3.2, 0.7, 0.1, 0.75], [0.8, 0.1, 0.02, 0]], "area": {"ball": 1.8}, "direction": [0, 1, 0], "spread": 25, "speed": [1, 5], "radial": [0.5, 2.5], "drag": 1.5, "gravity": -1.5, "turbulence": 1.2},
+      "at": "target",
+      "upright": true
+    },
+    {
+      "name": "soot column",
+      "kind": "particles",
+      "start": 3.7,
+      "length": 1.1,
+      "offset": [[0, [0, 1, 0]], [1, [0, 20, 0], "out"]],
+      "rate": 70,
+      "style": {"sprite": "smoke", "blend": "alpha", "lit": 0.7, "life": [3.0, 5.0], "size": [3, 8], "spin": 50, "softness": 1.0, "fade_in": 0.3, "color": [[0.3, 0.12, 0.05, 0], [0.085, 0.07, 0.06, 0.9], [0.06, 0.06, 0.06, 0]], "area": {"ball": 2}, "direction": [0, 1, 0], "spread": 25, "speed": [1, 4], "radial": [0.5, 2], "drag": 1.3, "gravity": -0.8, "turbulence": 2},
+      "at": "target",
+      "upright": true
+    },
+    {
+      "name": "fire cap",
+      "kind": "particles",
       "start": 4.2,
-      "length": 2.6,
-      "size": [
-        [
-          0,
-          2.0
-        ],
-        [
-          0.2,
-          4.5,
-          "out"
-        ],
-        [
-          1,
-          3.4
-        ]
-      ],
-      "scale": [
-        [
-          0,
-          [
-            1,
-            1,
-            1
-          ]
-        ],
-        [
-          0.35,
-          [
-            1,
-            4.5,
-            1
-          ],
-          "out"
-        ],
-        [
-          1,
-          [
-            1,
-            6,
-            1
-          ]
-        ]
-      ],
-      "picture": "noise_fire",
-      "uv_scale": [
-        3,
-        1.5
-      ],
-      "uv_scroll": [
-        0.1,
-        -1.6
-      ],
-      "mask": "noise_cloud",
-      "mask_scale": [
-        2,
-        1
-      ],
-      "mask_scroll": [
-        0.05,
-        -0.6
-      ],
-      "color": [
-        [
-          0,
-          [
-            14,
-            5,
-            1.0
-          ]
-        ],
-        [
-          0.4,
-          [
-            8,
-            1.8,
-            0.25
-          ]
-        ],
-        [
-          1,
-          [
-            2,
-            0.25,
-            0.03
-          ]
-        ]
-      ],
-      "dissolve": [
-        [
-          0.3,
-          0.0
-        ],
-        [
-          1,
-          1.0,
-          "in"
-        ]
-      ],
-      "dissolve_glow": 3,
-      "fade_v": [
-        0.0,
-        0.5
-      ],
-      "softness": 0.5
+      "length": 0.5,
+      "offset": [[0, [0, 18, 0]], [1, [0, 21, 0]]],
+      "burst": 90,
+      "rate": 80,
+      "style": {"sprite": "smoke", "blend": "additive", "lit": 0, "life": [1.3, 2.6], "size": [3.5, 9], "spin": 50, "softness": 1.0, "fade_in": 0.08, "color": [[6, 2.6, 0.6, 0.9], [3.2, 0.7, 0.1, 0.75], [0.8, 0.1, 0.02, 0]], "area": {"ball": 3}, "direction": [0, 1, 0], "spread": 90, "speed": [0, 2], "radial": [3, 10], "drag": 1.6, "gravity": -1.2, "turbulence": 2},
+      "at": "target",
+      "upright": true
     },
     {
-      "name": "mushroom",
-      "note": "the cap of fire that rises on the pillar",
-      "kind": "surface",
-      "shape": "sphere",
+      "name": "soot cap",
+      "kind": "particles",
+      "start": 4.4,
+      "length": 0.6,
+      "offset": [[0, [0, 19, 0]], [1, [0, 22, 0]]],
+      "burst": 55,
+      "rate": 40,
+      "style": {"sprite": "smoke", "blend": "alpha", "lit": 0.7, "life": [3.5, 5.5], "size": [4, 12], "spin": 50, "softness": 1.0, "fade_in": 0.3, "color": [[0.3, 0.12, 0.05, 0], [0.085, 0.07, 0.06, 0.9], [0.06, 0.06, 0.06, 0]], "area": {"ball": 4}, "direction": [0, 1, 0], "spread": 90, "speed": [0, 2], "radial": [2.5, 9], "drag": 1.4, "gravity": -0.7, "turbulence": 3},
       "at": "target",
-      "upright": true,
-      "start": 4.5,
-      "length": 3.2,
-      "offset": [
-        [
-          0,
-          [
-            0,
-            6,
-            0
-          ]
-        ],
-        [
-          1,
-          [
-            0,
-            21,
-            0
-          ],
-          "out"
-        ]
-      ],
-      "size": [
-        [
-          0,
-          3.0
-        ],
-        [
-          0.3,
-          8.0,
-          "out"
-        ],
-        [
-          1,
-          10.5
-        ]
-      ],
-      "scale": [
-        1,
-        0.55,
-        1
-      ],
-      "spin": 20,
-      "picture": "noise_fire",
-      "uv_scale": [
-        3,
-        1
-      ],
-      "uv_scroll": [
-        0.04,
-        0.3
-      ],
-      "mask": "noise_cloud",
-      "mask_scale": [
-        2,
-        1
-      ],
-      "mask_scroll": [
-        0.05,
-        0.1
-      ],
-      "color": [
-        [
-          0,
-          [
-            12,
-            3.6,
-            0.6
-          ]
-        ],
-        [
-          0.4,
-          [
-            6,
-            1.1,
-            0.15
-          ]
-        ],
-        [
-          1,
-          [
-            1.2,
-            0.15,
-            0.02
-          ]
-        ]
-      ],
-      "dissolve": [
-        [
-          0,
-          0.15
-        ],
-        [
-          0.3,
-          0.15
-        ],
-        [
-          1,
-          1.0
-        ]
-      ],
-      "dissolve_edge": 0.4,
-      "dissolve_glow": 3,
-      "rim": -1.2
-    },
-    {
-      "name": "embers on the ground",
-      "note": "cracks that glow where it hit, cooling",
-      "kind": "surface",
-      "shape": "quad",
-      "at": "target",
-      "upright": true,
-      "start": 4.3,
-      "length": 5.1,
-      "offset": [
-        0,
-        0.08,
-        0
-      ],
-      "size": 9,
-      "picture": "glow",
-      "mask": "noise_cells",
-      "mask_scale": [
-        5,
-        5
-      ],
-      "color": [
-        [
-          0,
-          [
-            12,
-            4,
-            0.6
-          ]
-        ],
-        [
-          0.4,
-          [
-            6,
-            1.2,
-            0.15
-          ]
-        ],
-        [
-          1,
-          [
-            2,
-            0.2,
-            0.02
-          ]
-        ]
-      ],
-      "alpha": [
-        [
-          0,
-          0.0
-        ],
-        [
-          0.08,
-          1.0
-        ],
-        [
-          0.5,
-          0.7
-        ],
-        [
-          1,
-          0.0,
-          "in"
-        ]
-      ]
+      "upright": true
     },
     {
       "name": "sparks",
       "kind": "particles",
-      "at": "target",
-      "upright": true,
-      "start": 4.15,
+      "start": 3.45,
       "length": 0.3,
-      "offset": [
-        0,
-        1.2,
-        0
-      ],
-      "burst": 500,
-      "style": {
-        "preset": "sparks",
-        "area": {
-          "shell": 1.0
-        },
-        "direction": [
-          0,
-          1,
-          0
-        ],
-        "spread": 80,
-        "speed": [
-          2,
-          10
-        ],
-        "radial": [
-          12,
-          34
-        ],
-        "gravity": 9,
-        "drag": 0.9,
-        "life": [
-          0.8,
-          2.2
-        ],
-        "stretch": 0.05,
-        "size": [
-          0.22,
-          0.06
-        ],
-        "color": [
-          [
-            18,
-            9,
-            3,
-            1
-          ],
-          [
-            12,
-            3,
-            0.5,
-            1
-          ],
-          [
-            3,
-            0.4,
-            0.05,
-            0
-          ]
-        ]
-      }
+      "offset": [0, 1.2, 0],
+      "burst": 550,
+      "style": {"preset": "sparks", "area": {"shell": 1.0}, "direction": [0, 1, 0], "spread": 80, "speed": [2, 10], "radial": [12, 36], "gravity": 9, "drag": 0.9, "life": [0.8, 2.2], "stretch": 0.05, "size": [0.22, 0.06], "color": [[18, 9, 3, 1], [12, 3, 0.5, 1], [3, 0.4, 0.05, 0]]},
+      "at": "target",
+      "upright": true
     },
     {
       "name": "debris",
       "kind": "particles",
-      "at": "target",
-      "upright": true,
-      "start": 4.15,
+      "start": 3.45,
       "length": 0.3,
-      "offset": [
-        0,
-        0.5,
-        0
-      ],
-      "burst": 140,
-      "style": {
-        "sprite": "shard",
-        "blend": "alpha",
-        "lit": 1,
-        "area": {
-          "disc": 3
-        },
-        "direction": [
-          0,
-          1,
-          0
-        ],
-        "spread": 55,
-        "speed": [
-          9,
-          22
-        ],
-        "gravity": 14,
-        "drag": 0.2,
-        "life": [
-          1.6,
-          2.8
-        ],
-        "spin": 700,
-        "size": [
-          0.35,
-          0.3
-        ],
-        "fade_in": 0.02,
-        "softness": 0,
-        "color": [
-          [
-            0.12,
-            0.09,
-            0.07,
-            1
-          ],
-          [
-            0.1,
-            0.08,
-            0.06,
-            1
-          ],
-          [
-            0.08,
-            0.06,
-            0.05,
-            0
-          ]
-        ]
-      }
+      "offset": [0, 0.5, 0],
+      "burst": 180,
+      "style": {"sprite": "shard", "blend": "alpha", "lit": 1, "area": {"disc": 3}, "direction": [0, 1, 0], "spread": 55, "speed": [9, 24], "gravity": 14, "drag": 0.2, "life": [1.6, 2.8], "spin": 700, "size": [0.4, 0.32], "fade_in": 0.02, "softness": 0, "color": [[0.12, 0.09, 0.07, 1], [0.1, 0.08, 0.06, 1], [0.08, 0.06, 0.05, 0]]},
+      "at": "target",
+      "upright": true
     },
     {
       "name": "embers",
       "kind": "particles",
+      "start": 3.6,
+      "length": 2.4,
+      "offset": [0, 3, 0],
+      "burst": 240,
+      "rate": [[0, 140], [1, 0]],
+      "style": {"sprite": "dot", "blend": "additive", "area": {"ball": 6}, "direction": [0, 1, 0], "spread": 70, "speed": [0.5, 3], "radial": [1, 7], "gravity": -0.5, "drag": 1.0, "turbulence": 2.5, "life": [2.5, 5], "size": [0.13, 0.04], "softness": 0, "color": [[14, 6, 1, 0], [10, 2.5, 0.4, 1], [3, 0.4, 0.05, 0]]},
       "at": "target",
-      "upright": true,
-      "start": 4.3,
-      "length": 2.2,
-      "offset": [
-        0,
-        3,
-        0
-      ],
-      "burst": 220,
-      "rate": [
-        [
-          0,
-          120
-        ],
-        [
-          1,
-          0
-        ]
-      ],
-      "style": {
-        "sprite": "dot",
-        "blend": "additive",
-        "area": {
-          "ball": 5
-        },
-        "direction": [
-          0,
-          1,
-          0
-        ],
-        "spread": 70,
-        "speed": [
-          0.5,
-          3
-        ],
-        "radial": [
-          1,
-          6
-        ],
-        "gravity": -0.5,
-        "drag": 1.0,
-        "turbulence": 2.5,
-        "life": [
-          2.5,
-          5
-        ],
-        "size": [
-          0.12,
-          0.04
-        ],
-        "softness": 0,
-        "color": [
-          [
-            14,
-            6,
-            1,
-            0
-          ],
-          [
-            10,
-            2.5,
-            0.4,
-            1
-          ],
-          [
-            3,
-            0.4,
-            0.05,
-            0
-          ]
-        ]
-      }
+      "upright": true
     },
     {
       "name": "dust ring",
       "kind": "particles",
-      "at": "target",
-      "upright": true,
-      "start": 4.15,
+      "start": 3.45,
       "length": 0.3,
-      "offset": [
-        0,
-        0.6,
-        0
-      ],
-      "burst": 80,
-      "style": {
-        "preset": "dust",
-        "area": {
-          "ring": 3
-        },
-        "direction": [
-          0,
-          1,
-          0
-        ],
-        "spread": 40,
-        "speed": [
-          0.5,
-          2
-        ],
-        "radial": [
-          10,
-          20
-        ],
-        "drag": 1.6,
-        "gravity": -0.2,
-        "life": [
-          2.0,
-          3.6
-        ],
-        "size": [
-          1.5,
-          6
-        ],
-        "softness": 0.6,
-        "color": [
-          [
-            0.5,
-            0.4,
-            0.3,
-            0
-          ],
-          [
-            0.42,
-            0.35,
-            0.28,
-            0.5
-          ],
-          [
-            0.3,
-            0.27,
-            0.24,
-            0
-          ]
-        ]
-      }
+      "offset": [0, 0.6, 0],
+      "burst": 90,
+      "style": {"preset": "dust", "area": {"ring": 3}, "direction": [0, 1, 0], "spread": 40, "speed": [0.5, 2], "radial": [11, 24], "drag": 1.6, "gravity": -0.2, "life": [2.0, 3.6], "size": [1.5, 6.5], "softness": 0.6, "color": [[0.5, 0.4, 0.3, 0], [0.42, 0.35, 0.28, 0.55], [0.3, 0.27, 0.24, 0]]},
+      "at": "target",
+      "upright": true
     },
     {
-      "name": "smoke",
-      "kind": "particles",
+      "name": "glowing cracks",
+      "kind": "surface",
+      "start": 3.45,
+      "length": 6.0,
+      "shape": "quad",
+      "offset": [0, 0.08, 0],
+      "size": 10,
+      "picture": "glow",
+      "mask": "noise_cells",
+      "mask_scale": [5, 5],
+      "color": [[0, [14, 5, 0.8]], [0.3, [6, 1.2, 0.15]], [1, [2, 0.2, 0.02]]],
+      "alpha": [[0, 1.0], [0.5, 0.7], [1, 0.0, "in"]],
       "at": "target",
-      "upright": true,
-      "start": 4.6,
-      "length": 2.6,
-      "offset": [
-        [
-          0,
-          [
-            0,
-            3,
-            0
-          ]
-        ],
-        [
-          1,
-          [
-            0,
-            12,
-            0
-          ],
-          "out"
-        ]
-      ],
-      "burst": 24,
-      "rate": 14,
-      "style": {
-        "preset": "smoke",
-        "area": {
-          "ball": 3.5
-        },
-        "direction": [
-          0,
-          1,
-          0
-        ],
-        "spread": 35,
-        "speed": [
-          1.5,
-          4
-        ],
-        "drag": 0.6,
-        "life": [
-          3.5,
-          5.5
-        ],
-        "size": [
-          4,
-          12
-        ],
-        "softness": 0.8,
-        "color": [
-          [
-            0.16,
-            0.09,
-            0.06,
-            0
-          ],
-          [
-            0.07,
-            0.06,
-            0.055,
-            0.8
-          ],
-          [
-            0.05,
-            0.05,
-            0.05,
-            0
-          ]
-        ]
-      }
+      "upright": true
     },
     {
       "name": "blast light",
       "kind": "light",
-      "at": "target",
-      "upright": true,
-      "start": 4.15,
-      "length": 3.6,
-      "offset": [
-        0,
-        4,
-        0
-      ],
-      "color": [
-        [
-          0,
-          [
-            1.0,
-            0.85,
-            0.6
-          ]
-        ],
-        [
-          0.15,
-          [
-            1.0,
-            0.45,
-            0.14
-          ]
-        ],
-        [
-          1,
-          [
-            1.0,
-            0.25,
-            0.05
-          ]
-        ]
-      ],
-      "intensity": [
-        [
-          0,
-          150
-        ],
-        [
-          0.12,
-          60,
-          "out"
-        ],
-        [
-          1,
-          0,
-          "out"
-        ]
-      ],
-      "radius": 55,
+      "start": 3.45,
+      "length": 4.0,
+      "offset": [0, 4, 0],
+      "color": [[0, [1.0, 0.85, 0.6]], [0.12, [1.0, 0.45, 0.14]], [1, [1.0, 0.25, 0.05]]],
+      "intensity": [[0, 170], [0.1, 60, "out"], [1, 0, "out"]],
+      "radius": 60,
       "size": 4,
-      "flicker": 0.25,
-      "flicker_speed": 12
+      "flicker": 0.3,
+      "flicker_speed": 12,
+      "at": "target",
+      "upright": true
     },
     {
       "name": "blast",
       "kind": "shake",
+      "start": 3.45,
+      "length": 2.2,
+      "strength": [[0, 0.6], [0.3, 0.2, "out"], [1, 0, "out"]],
+      "turn": [[0, 2.2], [1, 0, "out"]],
+      "frequency": 24,
+      "reach": 90,
       "at": "target",
-      "start": 4.15,
-      "length": 1.9,
-      "strength": [
-        [
-          0,
-          0.45
-        ],
-        [
-          1,
-          0,
-          "out"
-        ]
-      ],
-      "turn": [
-        [
-          0,
-          1.6
-        ],
-        [
-          1,
-          0,
-          "out"
-        ]
-      ],
-      "frequency": 22,
-      "reach": 80
+      "upright": true
     }
   ]
 }
