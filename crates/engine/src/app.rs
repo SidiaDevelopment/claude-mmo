@@ -347,6 +347,7 @@ impl<A: App> Running<A> {
         ctx.scene.grass.clear();
         ctx.scene.grass.clock = ctx.elapsed;
         self.app.frame(ctx);
+        ctx.update_water_contacts();
         ctx.scene.particles.update();
         ctx.scene.lights.update();
         ctx.frame_input.clear_transient();

@@ -84,6 +84,34 @@ drawn out along `Water::direction`, and once more for bubbles close to the eye; 
 its own part of it. Foam depends only on the clock and the place. It is lit like
 everything matte, and has no light of its own. `WaterLook::foam` is how much there is.
 
+## Rocks, posts and hulls
+
+```rust
+// Once: every part of the model that stands in the water, such as each post of a pier.
+let rocks = WaterObstacle::from_mesh(&mesh, transform, level, 1.0, 1.0); // foam, spray
+Water { obstacles: rocks.into(), ..water }      // keep the Arc, a new one is learnt anew
+// In every frame, for what floats:
+ctx.water_obstacle(&outline, at);               // WaterObstacle::from_rim(&rim, 0.6)
+```
+
+- **Foam** gathers on the side the waves come from while the water rises there, drifts past
+  the obstacle, tears and is gone after some seconds. In the trough little is left.
+- **Spray** flies where a crest arrives at a rock: some centimetres to half a metre at a
+  `sea_state` of 0.35, metres in a storm. `spray: 0.0` for posts and hulls. Stones
+  behind or within others get less. It is lit like all matte things, so it is dark at night.
+- **A dark wet band** is on everything that is drawn as a mesh, up to a little above the
+  water. The inside of boats stays dry (four of them at one time).
+- Leave out what only hangs above the water or lies in front of it: only what is in the list
+  gets this foam. Things that are not in it keep a thin edge of foam.
+
+`water/contact.rs` looks at the sea every quarter of a second of the water's clock and
+keeps the last seven seconds, so everybody sees the same splash at the same moment, also
+those who just came. The waves themselves do not change because of an obstacle.
+
+The shader knows the 250 obstacles next to the camera (16 KB, which is all that some
+graphics cards allow for such a list), and at most four at one place. `Low` has no spray.
+Foam and spray together cost about 0.05 to 0.08 ms at `Medium` and 2560 x 1440 (RTX 3090).
+
 ## Boats
 
 ```rust
@@ -118,6 +146,7 @@ if let Some(waves) = ctx.water_waves() {
 | Ground seen through it | bent | and blurred, with lines of light | same |
 | Reflects | the clear sky | clouds and things on the screen | with more steps |
 | Net of the surface | coarse | coarse | fine |
+| Spray at rocks | no | yes | yes |
 
 Water is drawn after everything solid and before particles. It reads a copy of the
 picture and its distances (12 bytes for each pixel, 44 MB at 2560 x 1440), because no
@@ -138,12 +167,11 @@ has a bright fringe otherwise.
   place is marked with `BREAKERS` in `render/water_model.wgsl`; whatever is changed there
   has to be changed in `water/waves.rs` as well (a test compares them).
 - **Weather** only has to move `sea_state`; `Water::look` has colours and foam.
-- **Spray** at posts and hulls: there is only a thin edge of foam, from the
-  depth of the scene. Particles could start where `Surf::age` is near 0.
 
 ## What it cannot do
 
 - Cameras below the surface.
+- Waves that are thrown back by a rock, or calm water behind it.
 - Caves or cellars below the level of the sea and near it: water would be in them.
 - Reflections of what is not on the screen; there the sky is reflected.
 - Light of lanterns falls on the water, but is not coloured by it on the ground.

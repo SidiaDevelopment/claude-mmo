@@ -73,6 +73,7 @@ use crate::animation::AnimatedModelData;
 use crate::lights::LightSystem;
 use crate::particles::ParticleSystem;
 use crate::post::PostSettings;
+use crate::water::Contacts;
 use crate::{
     Atmosphere, Camera, Cloudscape, Color, Effects, EngineError, GrassLight, GrassPlant,
     GrassStyle, Light, LightmapData, LocalLightStats, MeshData, ModelError, Night, ShadowQuality,
@@ -115,6 +116,8 @@ pub(crate) struct Scene {
     pub water: Option<Water>,
     /// Corners of triangles that hide the water behind them.
     pub lids: Vec<[f32; 3]>,
+    /// Where waves hit something.
+    pub contacts: Contacts,
 }
 
 /// What the final pass does to dark tones. Only a calculated sky has a night.

@@ -89,6 +89,7 @@ impl Context {
                 lights: LightSystem::default(),
                 water: None,
                 lids: Vec::new(),
+                contacts: Default::default(),
             },
             egui,
             frame_input: Input::default(),
@@ -652,6 +653,26 @@ impl Context {
     pub fn keep_dry(&mut self, rim: &[crate::Vec3], transform: Mat4) {
         let corners = crate::water::lid(rim).map(|v| transform.transform_point3(v).to_array());
         self.scene.lids.extend(corners);
+    }
+
+    /// Something that floats and that waves hit, in this frame: foam goes around it,
+    /// and its inside does not get wet. `shape`: in the model, see
+    /// [`WaterObstacle::from_rim`](crate::WaterObstacle::from_rim). What never moves
+    /// belongs in [`Water::obstacles`].
+    pub fn water_obstacle(&mut self, shape: &crate::WaterObstacle, transform: Mat4) {
+        self.scene.contacts.moving.push((*shape, transform));
+    }
+
+    /// Before the particles of this frame: waves throw some up.
+    pub(crate) fn update_water_contacts(&mut self) {
+        let scene = &mut self.scene;
+        scene.contacts.update(
+            scene.water.as_ref(),
+            scene.grass.wind.direction,
+            scene.grass.clock,
+            scene.camera.position,
+            &mut scene.particles,
+        );
     }
 
     /// The waves of the [`set_water`](Self::set_water) with the wind of the scene:

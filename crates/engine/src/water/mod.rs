@@ -3,6 +3,7 @@
 //! `render/water.rs` draws it. Nothing in here needs a graphics device, so a
 //! server can ask for the same sea. `WATER.md` describes how to use it.
 
+mod contact;
 mod floating;
 mod rim;
 mod shore;
@@ -12,6 +13,8 @@ use std::sync::Arc;
 
 use glam::Vec2;
 
+pub use contact::WaterObstacle;
+pub(crate) use contact::{Contacts, ObstacleRecord, CELL, CELLS, HULLS, MOST};
 pub use floating::{Floating, Hull, Mooring};
 pub use rim::boat_rim;
 pub(crate) use rim::lid;
@@ -60,6 +63,9 @@ pub struct Water {
     /// Where the land is. Without one the sea is deep everywhere, and simply ends
     /// where the ground is higher.
     pub shore: Option<Arc<Shore>>,
+    /// What stands in the water and does not move: rocks, posts. Foam and spray come up
+    /// where waves hit them. Keep the list: a new one is looked at from the start.
+    pub obstacles: Arc<[WaterObstacle]>,
     pub look: WaterLook,
 }
 
@@ -73,6 +79,7 @@ impl Default for Water {
             direction: None,
             time: None,
             shore: None,
+            obstacles: Arc::new([]),
             look: WaterLook::default(),
         }
     }

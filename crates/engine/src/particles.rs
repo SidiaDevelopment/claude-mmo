@@ -373,7 +373,11 @@ struct Group {
     style: Arc<ParticleStyle>,
     /// `None` for a burst.
     emits: Option<Emission>,
-    /// So far; with `id` it decides the random numbers.
+    /// With `born` it decides the random numbers.
+    seed: u64,
+    /// It lives in the time of the water, which can be another one.
+    splash: bool,
+    /// So far.
     born: u64,
     particles: Vec<Particle>,
 }
@@ -413,6 +417,8 @@ pub(crate) struct ParticleSystem {
     clock: f64,
     /// Instead of the clock.
     fixed: Option<f64>,
+    /// The time of the water.
+    water: f64,
 }
 
 impl ParticleSystem {
@@ -438,6 +444,8 @@ impl ParticleSystem {
             id: self.next_id,
             style: Arc::new(style.checked()),
             emits,
+            seed: self.next_id,
+            splash: false,
             born: 0,
             particles: Vec::new(),
         });
@@ -497,6 +505,35 @@ impl ParticleSystem {
         }
     }
 
+    /// A burst of water that began at a time of the water's clock, which may still be
+    /// to come. The same `seed` always flies the same way.
+    pub fn splash(
+        &mut self,
+        style: &ParticleStyle,
+        place: Mat4,
+        count: u32,
+        begin: f64,
+        seed: u64,
+    ) {
+        let count = (count as usize).min(MAX_PARTICLES - self.len().min(MAX_PARTICLES));
+        if count == 0 || !place.is_finite() {
+            return;
+        }
+        let group = self.add_group(style, None);
+        (group.seed, group.splash) = (seed, true);
+        for _ in 0..count {
+            group.spawn(begin, (place, place), 0.0);
+        }
+    }
+
+    pub fn set_water_time(&mut self, time: f64) {
+        self.water = time;
+    }
+
+    pub fn clear_splashes(&mut self) {
+        self.groups.retain(|g| !g.splash);
+    }
+
     pub fn clear(&mut self) {
         self.groups.retain(|g| g.emits.is_some());
         for group in &mut self.groups {
@@ -509,7 +546,7 @@ impl ParticleSystem {
     pub fn update(&mut self) {
         let now = self.now();
         for group in &mut self.groups {
-            group.end_old(now);
+            group.end_old(if group.splash { self.water } else { now });
         }
         let mut free = MAX_PARTICLES.saturating_sub(self.len());
         for group in &mut self.groups {
@@ -533,6 +570,7 @@ impl ParticleSystem {
         let forward = (camera.target - camera.position).normalize_or(Vec3::NEG_Z);
         let mut found = Vec::new();
         for group in &self.groups {
+            let now = if group.splash { self.water } else { now };
             for particle in &group.particles {
                 let Some(instance) = particle.at(&group.style, now) else {
                     continue;
@@ -565,8 +603,10 @@ impl Group {
         if self.emits.as_ref().is_some_and(turned_back) {
             self.restart();
         }
+        // A splash can be announced a moment before it begins.
+        let first = if self.splash { -1.0 } else { 0.0 };
         self.particles
-            .retain(|p| (0.0..f64::from(p.life)).contains(&(now - p.birth)));
+            .retain(|p| (first..f64::from(p.life)).contains(&(now - p.birth)));
     }
 
     fn emit(&mut self, now: f64, free: &mut usize) {
@@ -621,7 +661,7 @@ impl Group {
         let style = &self.style;
         self.born += 1;
         let mut random = Random(
-            self.id.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            self.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)
                 ^ self.born.wrapping_mul(0xD1B5_4A32_D192_ED03)
                 | 1,
         );
