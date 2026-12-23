@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use collision::{CollisionWorld, GROUND_Y};
+use collision::CollisionWorld;
 use gamedata::{GameData, MapDef};
 use protocol::{
     EnteredWorld, EntityId, GameEvent, ItemLocation, ItemView, MoveInput, ServerMsg, TradeClosed,
@@ -190,9 +190,8 @@ impl MapState {
         versions: OfferVersions,
     ) -> anyhow::Result<Self> {
         let collision = CollisionWorld::new(&def);
-        let spawn = Vec3::new(def.spawn[0], GROUND_Y, def.spawn[1]);
         if collision
-            .nearest_free(spawn, data.game.player.radius)
+            .nearest_free(collision.ground_at(def.spawn), data.game.player.radius)
             .is_none()
         {
             anyhow::bail!("map {}: there is no free place for a player", def.key);
@@ -258,16 +257,14 @@ impl MapState {
     // ----------------------------------------------------------- players
 
     /// Where a character that should be at `wanted` enters the map: there or
-    /// close to it, but if that is impossible at the map's spawn.
+    /// close to it, but if that is impossible at the map's spawn. Its height is
+    /// always that of the ground: the map may have changed since it was saved.
     pub fn entry_position(&self, wanted: Vec3) -> Vec3 {
         let nearest = Some(wanted)
             .filter(Vec3::is_finite)
             .and_then(|p| self.collision.nearest_free(p, self.data.game.player.radius))
             .filter(|p| collision::distance(*p, wanted) <= ENTRY_SEARCH);
-        match nearest {
-            Some(p) => Vec3 { y: GROUND_Y, ..p },
-            None => self.spawn_position(),
-        }
+        nearest.unwrap_or_else(|| self.spawn_position())
     }
 
     /// A free position scattered around the map's spawn.
@@ -278,26 +275,25 @@ impl MapState {
             self.def.spawn_radius,
             self.data.game.player.radius,
         )
-        .unwrap_or(Vec3::new(self.def.spawn[0], GROUND_Y, self.def.spawn[1]))
+        .unwrap_or_else(|| self.collision.ground_at(self.def.spawn))
     }
 
     /// A random free position within `distance` of `center`, or the nearest
     /// free one if there is hardly any room.
     pub(super) fn scatter(&self, center: [f32; 2], distance: f32, radius: f32) -> Option<Vec3> {
-        let center = Vec3::new(center[0], GROUND_Y, center[1]);
         for _ in 0..16 {
             let angle = fastrand::f32() * std::f32::consts::TAU;
             // The square root spreads the points evenly over the disc.
             let distance = fastrand::f32().sqrt() * distance;
-            let p = Vec3::new(
-                center.x + angle.cos() * distance,
-                GROUND_Y,
-                center.z + angle.sin() * distance,
-            );
+            let p = self.collision.ground_at([
+                center[0] + angle.cos() * distance,
+                center[1] + angle.sin() * distance,
+            ]);
             if self.collision.is_free(p, radius) {
                 return Some(p);
             }
         }
+        let center = self.collision.ground_at(center);
         self.collision.nearest_free(center, radius)
     }
 

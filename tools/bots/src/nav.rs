@@ -219,7 +219,9 @@ fn turned([x, z]: [f32; 2], angle: f32) -> [f32; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gamedata::GameData;
+    use std::sync::Arc;
+
+    use gamedata::{GameData, Heightfield, Terrain};
 
     fn meadow() -> (CollisionWorld, PlayerConfig) {
         let data = GameData::load(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data")).unwrap();
@@ -314,6 +316,30 @@ mod tests {
             .map(|i| i.seq)
             .collect();
         assert_eq!(seqs, [7, 8, 9, 10]);
+    }
+
+    #[test]
+    fn walks_around_steep_ground() {
+        let data = GameData::load(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data")).unwrap();
+        // The meadow, flat but for a ridge across the way from x = -3 to 3.
+        let ridge = |x: f32, z: f32| x.abs() <= 3.0 && (z + 30.0).abs() <= 1.0;
+        let heights = (0..129 * 129)
+            .map(|n| ((n % 129) as f32 - 64.0, (n / 129) as f32 - 64.0))
+            .map(|(x, z)| if ridge(x, z) { 3.0 } else { 0.0 })
+            .collect();
+        let field = Heightfield::new([-64.0; 2], [64.0; 2], [129; 2], heights).unwrap();
+        let mut map = data.maps["meadow"].clone();
+        map.terrain = Some(Arc::new(Terrain::new(field, None, &data.game.terrain)));
+        let world = CollisionWorld::new(&map);
+        let goal = Vec3::new(0.0, 0.0, -36.0);
+        let mut motion = Motion::new(Vec3::new(0.0, 0.0, -24.0), 1, &data.game.player);
+        let mut steering = Steering::default();
+        for _ in 0..120 {
+            let dir = steering.toward(&world, &motion, &[], goal, 0.05);
+            motion.step(&world, dir, 0.0);
+            assert_eq!(motion.position.y, 0.0, "climbed");
+        }
+        assert!(distance(motion.position, goal) < 0.1, "{motion:?}");
     }
 
     #[test]

@@ -1,8 +1,22 @@
 # A map. The file name must be <key>.toml. Which core hosts it is set by that
 # core's CORE_MAPS setting, not here.
 #
-# Coordinates are metres on the ground plane, written [x, z]. The ground is
-# flat at height 0. Players cannot leave the rectangle min..max.
+# Coordinates are metres on the ground plane, written [x, z]. Players cannot
+# leave the rectangle min..max.
+#
+# The ground is flat at height 0 unless the file has this section:
+#
+#   [terrain]
+#   heights = "meadow.height.png"  # 16-bit grey PNG, next to this file
+#   min = [-64.0, -64.0]           # where its first pixel lies, [x, z]
+#   max = [64.0, 64.0]             # and its last; it has to cover the whole map
+#   height_min = -2.0              # metres; the height of black
+#   height_max = 12.0              # and of white
+#   water_level = -0.6             # optional: the height of calm water
+#
+# Rows run along x, the first one at the smallest z. Pixels must be as far
+# apart along x as along z. How steep and how deep one can walk: [terrain] in
+# game.toml. Obstacles, spawners, NPCs and portals stand on the ground.
 
 key = "meadow"
 name = "Meadow"

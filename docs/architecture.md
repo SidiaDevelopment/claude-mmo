@@ -673,3 +673,36 @@ Nobody leaves the world at once.
 * `LOGOUT_SECONDS` on a core overrides the data file; the test backend sets
   1 so that checks do not wait.
 
+## 21. Terrain
+
+A map file may have a `[terrain]` section (format: comments in
+`data/maps/meadow.toml`) naming a 16-bit grey PNG with the heights of the
+ground. Without it the ground is flat at height 0, exactly as before.
+
+* **One implementation.** `gamedata::Heightfield` answers `height_at`,
+  `normal_at` and `slope_at`; `CollisionWorld::new(&map)` uses it by itself.
+  Core, bots and client read the same file. The code uses only `+ - * /`,
+  `sqrt` and rounding, so that the answers are the same on every platform.
+  Pixels lie on the corners: pixel (i, j) is at
+  min + (i, j) / (size - 1) x (max - min), its height is
+  height_min + value / 65535 x (height_max - height_min), and between four
+  pixels the height is bilinear.
+* **Movement stays two-dimensional.** Positions change in x and z; y is always
+  the height of the ground there, also in the `position` of every message.
+  No jumping, falling or flying. Slopes do not change the speed, which counts
+  along the ground plane.
+* **Where one can walk** is decided for each cell between four pixels: not if
+  the ground is anywhere in it steeper than `max_slope_degrees` (40), or more
+  than `wading_depth` (0.5 m) below the map's `water_level`. Such cells are
+  solids of the collision world like obstacles, for everyone who uses it:
+  players and monsters slide along them, and path finding goes around them. A
+  character keeps its radius away from them. Inner corners of their outline
+  are filled with half a cell, so that diagonal edges do not catch.
+* **Ranges** (attacks, skills, aggro, leash, view distance, loot, shop, trade,
+  portals, shared experience) are measured in the ground plane, without the
+  height. There are no line-of-sight rules.
+* **Saved positions**: the saved height is ignored. A place that cannot be
+  walked on any more is left for the nearest one that can, up to 10 m away,
+  and otherwise for the map's spawn.
+* A map does not load if its spawn, a portal, an arrival point, an NPC or the
+  centre of a spawner lies on ground that cannot be walked on.
