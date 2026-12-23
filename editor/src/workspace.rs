@@ -2,6 +2,7 @@
 //! and for the screen that is open its elements, the screen itself to work
 //! on, and the fields of the chosen element.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -9,10 +10,11 @@ use engine::egui::{
     self, vec2, Align, Color32, ComboBox, Id, Key, LayerId, Layout, Modifiers, RichText, Ui,
     UiBuilder,
 };
-use interface::screen::{clean_name, Anchor, Element, Font, Icon, Kind, Screen, Tint};
-use interface::style::{self, Sort, Styles};
-use interface::{catalogue, file, hud, panels, skin, Catalogue};
+use interface::screen::{clean_name, within, Anchor, Element, Fill, Font, Kind, Screen, Tint};
+use interface::style::{self, Sort, Styles, Tints};
+use interface::{catalogue, component, file, hud, panels, skin, Catalogue, Component};
 
+use crate::canvas::ComponentDrag;
 use crate::editing::Editing;
 use crate::fields;
 use crate::icons;
@@ -50,6 +52,14 @@ impl Shape {
     }
 }
 
+/// What a screen asks the workspace to do, which holds all of them.
+pub enum Want {
+    /// Keep the element with this reference as a component of its own.
+    MakeComponent(String),
+    /// Open the screen or component with this name.
+    Open(String),
+}
+
 /// What all open screens share.
 pub struct Shared {
     pub shape: Shape,
@@ -64,6 +74,11 @@ pub struct Shared {
     /// Where the mouse is on the screen, for the line at the bottom.
     pub pointer: Option<egui::Pos2>,
     pub game_style: Arc<egui::Style>,
+    /// All components as they are now, also those that are not saved yet.
+    pub components: HashMap<String, Component>,
+    /// The names of the picture files that images can show.
+    pub pictures: Vec<String>,
+    pub want: Option<Want>,
 }
 
 /// A screen of the game in the list; read when it is first opened.
@@ -72,6 +87,8 @@ struct Entry {
     path: PathBuf,
     about: String,
     editing: Option<Editing>,
+    /// A component, as it is in its file; `None`: a screen.
+    component: Option<Component>,
 }
 
 pub struct Workspace {
@@ -80,6 +97,8 @@ pub struct Workspace {
     current: usize,
     pub shared: Shared,
     shortcuts_open: bool,
+    /// The game was told where the pictures of this folder are.
+    pictures_set: bool,
     pub styling: Styling,
     /// The styles page is shown instead of a screen.
     pub styles_open: bool,
@@ -92,11 +111,14 @@ pub struct Workspace {
 pub fn templates(catalogue: &Catalogue) -> Vec<(&'static str, &'static str, [f32; 2], Kind)> {
     let mut all = vec![
         (
-            "Frame",
-            "frame",
+            "Image",
+            "image",
             [320.0, 160.0],
-            Kind::Frame {
-                style: style::PANEL.to_owned(),
+            Kind::Image {
+                look: style::PANEL.to_owned(),
+                picture: String::new(),
+                borders: [0.0; 4],
+                color: None,
             },
         ),
         (
@@ -118,11 +140,12 @@ pub fn templates(catalogue: &Catalogue) -> Vec<(&'static str, &'static str, [f32
             "button",
             [140.0, 36.0],
             Kind::Button {
-                text: "Button".to_owned(),
                 action: catalogue.actions.first().map_or("", |a| a.0).to_owned(),
                 selected: String::new(),
-                style: style::PLAIN.to_owned(),
                 enabled: String::new(),
+                image: String::new(),
+                label: String::new(),
+                tints: Tints::default(),
             },
         ),
         (
@@ -131,39 +154,14 @@ pub fn templates(catalogue: &Catalogue) -> Vec<(&'static str, &'static str, [f32
             [240.0, 20.0],
             Kind::Bar {
                 value: String::new(),
-                text: String::new(),
-                color: Tint::Health,
-                style: style::DEFAULT.to_owned(),
-            },
-        ),
-        (
-            "Badge",
-            "badge",
-            [72.0, 72.0],
-            Kind::Badge {
-                text: "1".to_owned(),
-                caption: String::new(),
-            },
-        ),
-        (
-            "Icon",
-            "icon",
-            [24.0, 24.0],
-            Kind::Icon { icon: Icon::Coin },
-        ),
-        (
-            "Divider",
-            "line",
-            [280.0, 10.0],
-            Kind::Divider {
-                style: style::DEFAULT.to_owned(),
+                fill: String::new(),
             },
         ),
         ("Group", "group", [320.0, 160.0], Kind::Group),
     ];
-    if let Some(part) = catalogue.components.first() {
-        let kind = Kind::Component {
-            component: part.name.to_owned(),
+    if let Some(part) = catalogue.game_parts.first() {
+        let kind = Kind::GamePart {
+            part: part.name.to_owned(),
         };
         all.push(("Game part", part.name, part.size, kind));
     }
@@ -193,11 +191,16 @@ impl Workspace {
                 note: String::new(),
                 pointer: None,
                 game_style: Arc::new(style),
+                components: HashMap::new(),
+                pictures: Vec::new(),
+                want: None,
             },
             shortcuts_open: false,
+            pictures_set: false,
             new_panel: None,
         };
         workspace.list();
+        workspace.list_components();
         if let Some(problem) = problem {
             workspace.shared.note = problem;
         }
@@ -213,6 +216,7 @@ impl Workspace {
             path: self.folder.join("hud.json"),
             about: "Always on the screen in the world".to_owned(),
             editing: None,
+            component: None,
         });
         for panel in panels::PANELS {
             self.entries.push(Entry {
@@ -220,6 +224,7 @@ impl Workspace {
                 path: panels_folder.join(format!("{}.json", panel.name)),
                 about: panel.about.to_owned(),
                 editing: None,
+                component: None,
             });
         }
         let mut others: Vec<PathBuf> = std::fs::read_dir(&panels_folder)
@@ -240,8 +245,39 @@ impl Workspace {
                 path,
                 about: "A panel the game does not open yet".to_owned(),
                 editing: None,
+                component: None,
             });
         }
+    }
+
+    /// The components in their folder, after the screens.
+    fn list_components(&mut self) {
+        let folder = self.folder.join("components");
+        for name in component::names(&folder) {
+            let path = component::path(&folder, &name);
+            match component::load(&path) {
+                Ok(found) => self.entries.push(Entry {
+                    name,
+                    path,
+                    about: "A component: a piece that screens have instances of".to_owned(),
+                    editing: None,
+                    component: Some(found),
+                }),
+                Err(problem) => self.shared.note = problem,
+            }
+        }
+    }
+
+    /// All components as they are now in the editor.
+    fn components(&self) -> HashMap<String, Component> {
+        let now = |entry: &Entry| {
+            let edited = entry.editing.as_ref().and_then(Editing::component);
+            Some((
+                entry.name.clone(),
+                edited.or_else(|| entry.component.clone())?,
+            ))
+        };
+        self.entries.iter().filter_map(now).collect()
     }
 
     /// Opens the screen with this name. False if there is none.
@@ -251,6 +287,10 @@ impl Workspace {
         };
         self.current = index;
         let entry = &mut self.entries[index];
+        if let (None, Some(component)) = (&entry.editing, &entry.component) {
+            self.shared.note = format!("Opened {}.", entry.path.display());
+            entry.editing = Some(Editing::of_component(component));
+        }
         if entry.editing.is_none() {
             let (screen, note) = read(&entry.name, &entry.path);
             self.shared.note = note;
@@ -267,7 +307,7 @@ impl Workspace {
     }
 
     fn changed(&self) -> bool {
-        let changed = |e: &Entry| e.editing.as_ref().is_some_and(|e| e.doc.changed());
+        let changed = |e: &Entry| e.editing.as_ref().is_some_and(Editing::changed);
         self.entries.iter().any(changed) || self.styling.changed()
     }
 
@@ -279,6 +319,16 @@ impl Workspace {
             let Ok(before) = std::fs::read_to_string(&entry.path) else {
                 continue;
             };
+            if entry.component.is_some() {
+                let after = Component::parse(&before)
+                    .map_err(std::io::Error::other)?
+                    .to_text();
+                if after != before {
+                    std::fs::write(&entry.path, after)?;
+                    changed += 1;
+                }
+                continue;
+            }
             let screen = Screen::parse(&before).map_err(std::io::Error::other)?;
             let after = screen.to_text();
             if after != before {
@@ -320,7 +370,9 @@ impl Workspace {
         let Some(editing) = &mut entry.editing else {
             return;
         };
-        if let Some(problem) = editing.doc.screen.problems().first() {
+        let read = &mut |name: &str| self.shared.components.get(name).cloned();
+        let shown = component::expand(&editing.doc.screen, read);
+        if let Some(problem) = shown.problems().first() {
             self.shared.note = format!("Not saved: {problem}.");
             return;
         }
@@ -328,9 +380,16 @@ impl Workspace {
             // Fails again at the write below, with a message.
             let _ = std::fs::create_dir_all(folder);
         }
-        self.shared.note = match std::fs::write(&entry.path, editing.doc.screen.to_text()) {
+        let text = match editing.component() {
+            Some(component) => component.to_text(),
+            None => editing.doc.screen.to_text(),
+        };
+        self.shared.note = match std::fs::write(&entry.path, text) {
             Ok(()) => {
-                editing.doc.mark_saved();
+                editing.mark_saved();
+                if entry.component.is_some() {
+                    entry.component = editing.component();
+                }
                 format!(
                     "Saved {}. A running game shows it at once.",
                     entry.path.display()
@@ -347,13 +406,7 @@ impl Workspace {
             self.shared.note = format!("There is a screen \"{name}\" already.");
             return;
         }
-        let mut frame = Element::new(
-            "window",
-            [420.0, 300.0],
-            Kind::Frame {
-                style: style::PANEL.to_owned(),
-            },
-        );
+        let mut frame = Element::image("window", [420.0, 300.0], style::PANEL);
         frame.anchor = Anchor::Center;
         let mut title = Element::new(
             "title",
@@ -386,11 +439,120 @@ impl Workspace {
             about: "A panel the game does not open yet".to_owned(),
             editing: Some(editing),
             name: name.clone(),
+            component: None,
         });
         self.current = self.entries.len() - 1;
         self.shared.note = format!(
             "Made the panel \"{name}\". Save it; the game opens it once it is told when (see the README)."
         );
+    }
+
+    /// Keeps an element of the open screen as a component of its own and leaves
+    /// an instance of it where it was.
+    fn make_component(&mut self, reference: &str) {
+        let current = self.current;
+        self.editing();
+        let area = self.entries[current]
+            .editing
+            .as_ref()
+            .expect("it is open")
+            .area(&self.shared);
+        let doc = &mut self.entries[current]
+            .editing
+            .as_mut()
+            .expect("it is open")
+            .doc;
+        let Some(element) = doc.screen.find(reference).cloned() else {
+            return;
+        };
+        let taken = |name: &str| self.entries.iter().any(|e| e.name == name);
+        let wish = clean_name(&element.name);
+        let name = std::iter::once(wish.clone())
+            .chain((2..).map(|n| format!("{wish}_{n}")))
+            .find(|name| !taken(name))
+            .expect("there is always a free number");
+        // What hangs on it from outside keeps its place, but lets go: the
+        // inside of an instance belongs to the component.
+        let doc = &mut self.entries[current]
+            .editing
+            .as_mut()
+            .expect("it is open")
+            .doc;
+        for other in doc.screen.references() {
+            let hangs = doc.screen.find(&other).and_then(|e| e.attach.as_ref());
+            let into =
+                hangs.is_some_and(|a| within(&a.element, reference) && a.element != reference);
+            if into && !within(&other, reference) {
+                doc.rehang(&other, area, |element| element.attach = None);
+            }
+        }
+        // In the component it stands in the corner, and points only at its own.
+        let (parent, _) = interface::screen::split(reference);
+        let mut root = element.clone();
+        root.anchor = Anchor::TopLeft;
+        root.offset = [0.0, 0.0];
+        root.attach = None;
+        root.visible = String::new();
+        // It is as big as its instance, whatever size that is given.
+        root.fill = Fill::Both;
+        fn inward(elements: &mut [Element], reference: &str, parent: &str) {
+            let from = if parent.is_empty() {
+                0
+            } else {
+                parent.len() + 1
+            };
+            for element in elements {
+                element.attach = element
+                    .attach
+                    .take()
+                    .filter(|a| within(&a.element, reference));
+                if let Kind::Button { image, label, .. } = &mut element.kind {
+                    for shown in [image, label] {
+                        if !within(shown, reference) {
+                            shown.clear();
+                        }
+                    }
+                }
+                for pointer in element.pointers_mut() {
+                    *pointer = pointer[from..].to_owned();
+                }
+                inward(&mut element.children, reference, parent);
+            }
+        }
+        inward(std::slice::from_mut(&mut root), reference, parent);
+        let made = Component::new(&name, element.size, vec![root]);
+        let folder = self.folder.join("components");
+        let path = component::path(&folder, &name);
+        let written =
+            std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&path, made.to_text()));
+        if let Err(error) = written {
+            self.shared.note = format!("Cannot write {}: {error}", path.display());
+            return;
+        }
+        let doc = &mut self.entries[current]
+            .editing
+            .as_mut()
+            .expect("it is open")
+            .doc;
+        if let Some(element) = doc.screen.find_mut(reference) {
+            element.kind = Kind::Instance {
+                component: name.clone(),
+                set: std::collections::BTreeMap::new(),
+            };
+            element.children.clear();
+        }
+        self.shared.note = format!(
+            "Made the component \"{name}\" ({}). Drag it from the list into any screen.",
+            path.display()
+        );
+        self.entries.push(Entry {
+            name,
+            path,
+            about: "A component: a piece that screens have instances of".to_owned(),
+            editing: None,
+            component: Some(made),
+        });
+        self.shared.components = self.components();
     }
 
     /// One frame of the editor in the whole window.
@@ -399,6 +561,20 @@ impl Workspace {
             ctx.data_mut(|d| d.remove_temp::<Option<(Sort, String)>>(fields::wanted_style()));
         if let Some((sort, name)) = wanted.flatten() {
             self.styles_open = self.styling.choose(sort, &name);
+        }
+        self.shared.components = self.components();
+        // Pictures are put into their folder while the editor is open.
+        if self.shared.pictures.is_empty() || ctx.cumulative_frame_nr().is_multiple_of(60) {
+            let folder = self.folder.join("images");
+            if !std::mem::replace(&mut self.pictures_set, true) {
+                interface::picture::set_folder(ctx, folder.clone());
+            }
+            self.shared.pictures = interface::picture::names(&folder);
+        }
+        match self.shared.want.take() {
+            Some(Want::MakeComponent(reference)) => self.make_component(&reference),
+            Some(Want::Open(name)) => self.styles_open &= !self.open(&name),
+            None => {}
         }
         // Everything drawn from here on has the styles as they are edited.
         style::set(ctx, Arc::new(self.styling.styles.clone()));
@@ -428,6 +604,17 @@ impl Workspace {
                     ..
                 } = self;
                 if let Some(editing) = &mut entries[*current].editing {
+                    if let Some(size) = &mut editing.component_size {
+                        ui.horizontal(|ui| {
+                            ui.strong("Component");
+                            ui.label("W");
+                            ui.add(egui::DragValue::new(&mut size[0]).range(1.0..=4000.0));
+                            ui.label("H");
+                            ui.add(egui::DragValue::new(&mut size[1]).range(1.0..=4000.0))
+                                .on_hover_text("How big a new instance of the component is");
+                        });
+                        ui.separator();
+                    }
                     editing.tree(ui, shared);
                 }
             });
@@ -594,26 +781,62 @@ impl Workspace {
         }
         let mut open = None;
         // The elements below keep most of the room.
-        egui::ScrollArea::vertical()
-            .id_salt("screens")
-            .max_height(212.0)
-            .show(ui, |ui| {
-                for (index, entry) in self.entries.iter().enumerate() {
-                    let changed = entry.editing.as_ref().is_some_and(|e| e.doc.changed());
-                    let kind = if index == 0 { "always shown" } else { "panel" };
-                    ui.horizontal(|ui| {
-                        let chosen = index == self.current && !self.styles_open;
-                        let label = ui.selectable_label(chosen, &entry.name);
-                        if label.on_hover_text(&entry.about).clicked() {
-                            open = Some(entry.name.clone());
-                        }
-                        ui.weak(kind);
-                        if changed {
-                            ui.label(RichText::new("not saved").color(CHOSEN).small());
-                        }
+        let any_components = self.entries.iter().any(|e| e.component.is_some());
+        for components in [false, true] {
+            if components {
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.strong("Components");
+                    ui.weak(if any_components {
+                        "drag one onto the screen"
+                    } else {
+                        "right click an element to make one"
                     });
-                }
-            });
+                });
+            }
+            let height = if components { 130.0 } else { 190.0 };
+            egui::ScrollArea::vertical()
+                .id_salt(("screens", components))
+                .max_height(height)
+                .show(ui, |ui| {
+                    for (index, entry) in self.entries.iter().enumerate() {
+                        let changed = entry.editing.as_ref().is_some_and(Editing::changed);
+                        let is_component = entry.component.is_some();
+                        if is_component != components {
+                            continue;
+                        }
+                        let kind = match index {
+                            _ if is_component => "component",
+                            0 => "always shown",
+                            _ => "panel",
+                        };
+                        ui.horizontal(|ui| {
+                            let chosen = index == self.current && !self.styles_open;
+                            let label = ui.selectable_label(chosen, &entry.name);
+                            let label = if is_component {
+                                let label = label.interact(egui::Sense::click_and_drag());
+                                if label.drag_started() {
+                                    let carried = ComponentDrag(entry.name.clone());
+                                    egui::DragAndDrop::set_payload(ui.ctx(), carried);
+                                }
+                                if label.dragged() {
+                                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                                }
+                                label
+                            } else {
+                                label
+                            };
+                            if label.on_hover_text(&entry.about).clicked() {
+                                open = Some(entry.name.clone());
+                            }
+                            ui.weak(kind);
+                            if changed {
+                                ui.label(RichText::new("not saved").color(CHOSEN).small());
+                            }
+                        });
+                    }
+                });
+        }
         if let Some(name) = open {
             self.open(&name);
             self.styles_open = false;
@@ -642,7 +865,7 @@ impl Workspace {
             } else {
                 let doc = editing.map(|e| &e.doc);
                 (
-                    doc.is_some_and(|d| d.changed()),
+                    editing.is_some_and(Editing::changed),
                     doc.is_some_and(|d| d.can_undo()),
                     doc.is_some_and(|d| d.can_redo()),
                 )
@@ -952,6 +1175,84 @@ mod tests {
         );
         run.drag(banner.center(), to);
         assert_eq!(run.rect("banner").left(), target.left());
+    }
+
+    #[test]
+    fn an_element_becomes_a_component_that_is_cast_and_unpacked() {
+        let folder =
+            std::env::temp_dir().join(format!("mmo-editor-components-{}", std::process::id()));
+        let mut run = Run::new();
+        run.workspace.folder.clone_from(&folder);
+        let before = run.rect("own/health");
+        run.workspace.shared.want = Some(Want::MakeComponent("own".to_owned()));
+        run.frame(Vec::new());
+        // The element is an instance now, and its component is a file and in the list.
+        let own = run
+            .workspace
+            .editing()
+            .doc
+            .screen
+            .find("own")
+            .cloned()
+            .unwrap();
+        assert_eq!(
+            own.kind,
+            Kind::Instance {
+                component: "own".to_owned(),
+                set: std::collections::BTreeMap::new(),
+            }
+        );
+        assert!(own.children.is_empty());
+        let file = component::path(&folder.join("components"), "own");
+        let made = component::load(&file).unwrap();
+        assert_eq!(made.size, own.size);
+        // It looks as before: the instance shows what the component holds.
+        let area = Rect::from_min_size(Pos2::ZERO, run.workspace.shared.shape.size());
+        let shared = &run.workspace.shared;
+        let shown = run.workspace.entries[0]
+            .editing
+            .as_ref()
+            .unwrap()
+            .shown(shared);
+        assert_eq!(shown.problems(), Vec::<String>::new());
+        assert_eq!(shown.layout(area).rect("own/own/health"), Some(before));
+
+        // Another instance of it in another screen.
+        run.workspace.open("death");
+        let Workspace {
+            entries,
+            current,
+            shared,
+            ..
+        } = &mut run.workspace;
+        let editing = entries[*current].editing.as_mut().unwrap();
+        editing.instance("own", Some(Pos2::new(600.0, 400.0)), shared);
+        let instance = editing.doc.selected.clone().unwrap();
+        assert!(editing
+            .shown(shared)
+            .find(&format!("{instance}/own/health"))
+            .is_some());
+        // Unpacked, the elements are its own and no longer the component's.
+        editing.apply(crate::editing::Ask::Unpack, shared);
+        let group = editing.doc.screen.find(&instance).unwrap();
+        assert_eq!(group.kind, Kind::Group);
+        assert!(editing
+            .doc
+            .screen
+            .find(&format!("{instance}/own/health"))
+            .is_some());
+        assert_eq!(editing.doc.screen.problems(), Vec::<String>::new());
+
+        // The component is opened and worked on like a screen of its own size.
+        assert!(run.workspace.open("own"));
+        run.frame(Vec::new());
+        let editing = run.workspace.editing();
+        assert_eq!(editing.component_size, Some(made.size));
+        editing.component_size = Some([900.0, 300.0]);
+        assert!(editing.changed());
+        run.workspace.save();
+        assert_eq!(component::load(&file).unwrap().size, [900.0, 300.0]);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     fn pos2_of(x: f32, y: f32) -> Pos2 {

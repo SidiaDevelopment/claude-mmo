@@ -12,8 +12,8 @@
         568.0,
         336.0
       ],
-      "type": "frame",
-      "style": "panel",
+      "type": "image",
+      "look": "panel",
       "children": [
         {
           "name": "done",
@@ -66,7 +66,8 @@
             540.0,
             9.0
           ],
-          "type": "divider"
+          "type": "image",
+          "look": "divider"
         },
         {
           "name": "reason",
@@ -99,8 +100,8 @@
             540.0,
             140.0
           ],
-          "type": "component",
-          "component": "summary"
+          "type": "game_part",
+          "part": "summary"
         },
         {
           "name": "ok",
@@ -113,10 +114,12 @@
             170.0,
             44.0
           ],
-          "type": "button",
-          "text": "OK",
-          "action": "dismiss",
-          "style": "main"
+          "type": "instance",
+          "component": "main_button",
+          "set": {
+            "button.action": "dismiss",
+            "button/label.text": "OK"
+          }
         }
       ]
     }

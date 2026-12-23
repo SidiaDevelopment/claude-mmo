@@ -69,19 +69,19 @@ pub fn show(
             unknown => tracing::warn!(action = unknown, "the screen asks for an unknown action"),
         }
     }
-    if let Some(place) = drawn.component("party") {
+    if let Some(place) = drawn.part("party") {
         party(ctx, world, social, place);
     }
     // The windows need its place.
     let free = world.shop.is_none() && world.trade.open.is_none() && world.trade.ended.is_none();
-    if let Some(place) = drawn.component("target").filter(|_| free) {
+    if let Some(place) = drawn.part("target").filter(|_| free) {
         target_frame(ctx, world, social, place, actions);
     }
     messages(ctx, world, now);
-    if let Some(place) = drawn.component("action_bar") {
+    if let Some(place) = drawn.part("action_bar") {
         action_bar(ctx, world, status, place, now, actions);
     }
-    if let Some(place) = drawn.component("banner") {
+    if let Some(place) = drawn.part("banner") {
         // The band of the banner is a little below its words.
         banner(ctx, world, now, place.rect.center() - vec2(0.0, 20.0));
     }

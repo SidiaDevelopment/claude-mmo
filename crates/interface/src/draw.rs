@@ -1,11 +1,13 @@
 //! Draws a screen: in the game, where buttons work, and in the editor, where
 //! nothing reacts.
 
-use engine::egui::{self, Align2, Color32, FontId, Rect, Sense, Shape, Stroke, Ui};
+use std::collections::HashMap;
 
-use crate::screen::{join, Anchor, Element, Font, Icon, Kind, Layout, Screen};
+use engine::egui::{self, vec2, Align2, Color32, FontId, Rect, Sense, Shape, Stroke, Ui};
+
+use crate::screen::{join, Anchor, Element, Font, Kind, Layout, Screen};
 use crate::skin;
-use crate::style::{self, Pressing};
+use crate::style::{self, Look, Pressing, Rgba};
 
 /// The values of the game that a screen shows, by name.
 pub trait Source {
@@ -19,7 +21,7 @@ pub trait Source {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Placed {
     pub reference: String,
-    pub component: String,
+    pub part: String,
     pub rect: Rect,
     /// The point of `rect` that stays where it is when the part is bigger or
     /// smaller than the rectangle.
@@ -39,14 +41,14 @@ impl Placed {
 /// What came of drawing a screen.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Drawn {
-    pub components: Vec<Placed>,
+    pub game_parts: Vec<Placed>,
     /// The actions of the buttons that were clicked.
     pub actions: Vec<String>,
 }
 
 impl Drawn {
-    pub fn component(&self, name: &str) -> Option<&Placed> {
-        self.components.iter().find(|c| c.component == name)
+    pub fn part(&self, name: &str) -> Option<&Placed> {
+        self.game_parts.iter().find(|c| c.part == name)
     }
 }
 
@@ -67,6 +69,19 @@ struct Pass<'a, 'b> {
     /// Draws the parts of the game at once, in front of what they are in.
     /// Without it they are only listed in `drawn`.
     body: Option<Body<'b>>,
+    /// What the buttons drawn so far do to the elements that show them, by
+    /// the reference of the element.
+    worn: HashMap<String, Worn>,
+    /// How much of their width the fills of the bars drawn so far show.
+    cut: HashMap<String, f32>,
+}
+
+/// What a button does to its image or its label in this frame.
+#[derive(Clone, Copy)]
+struct Worn {
+    over: Rgba,
+    /// The button does not work now.
+    faded: bool,
 }
 
 /// How a screen is put on the window by [`live_with`].
@@ -124,6 +139,8 @@ fn areas(
         mode: Mode::Live,
         drawn: Drawn::default(),
         body,
+        worn: HashMap::new(),
+        cut: HashMap::new(),
     };
     for element in &screen.elements {
         if !pass.shown(element) {
@@ -132,8 +149,8 @@ fn areas(
         let Some(rect) = layout.rect(&element.name) else {
             continue;
         };
-        if let (true, Kind::Component { component }) = (listed, &element.kind) {
-            pass.place(&element.name, component, element, rect);
+        if let (true, Kind::GamePart { part }) = (listed, &element.kind) {
+            pass.place(&element.name, part, element, rect);
             continue;
         }
         let id = egui::Id::unique(("screen", &screen.name, &element.name, show.instance));
@@ -165,6 +182,8 @@ pub fn live_in(
         mode: Mode::Live,
         drawn: Drawn::default(),
         body: Some(body),
+        worn: HashMap::new(),
+        cut: HashMap::new(),
     };
     for element in &screen.elements {
         if !pass.shown(element) {
@@ -190,6 +209,8 @@ pub fn design(ui: &mut Ui, screen: &Screen, area: Rect, source: &dyn Source) -> 
         mode: Mode::Design,
         drawn: Drawn::default(),
         body: None,
+        worn: HashMap::new(),
+        cut: HashMap::new(),
     };
     for element in &screen.elements {
         if pass.shown(element) {
@@ -204,10 +225,10 @@ impl Pass<'_, '_> {
         element.visible.is_empty() || self.source.flag(&element.visible).unwrap_or(true)
     }
 
-    fn place(&mut self, reference: &str, component: &str, element: &Element, rect: Rect) {
-        self.drawn.components.push(Placed {
+    fn place(&mut self, reference: &str, part: &str, element: &Element, rect: Rect) {
+        self.drawn.game_parts.push(Placed {
             reference: reference.to_owned(),
-            component: component.to_owned(),
+            part: part.to_owned(),
             rect,
             anchor: element.anchor,
         });
@@ -215,16 +236,65 @@ impl Pass<'_, '_> {
 
     fn element(&mut self, ui: &mut Ui, element: &Element, parent: &str) {
         let reference = join(parent, &element.name);
-        let Some(rect) = self.layout.rect(&reference) else {
+        let Some(mut rect) = self.layout.rect(&reference) else {
             return;
         };
-        let painter = ui.painter().clone();
+        let whole = rect;
+        if let Some(part) = self.cut.get(&reference) {
+            rect.set_width(rect.width() * part);
+        }
+        let mut painter = ui.painter().clone();
+        let worn = self.worn.get(&reference).copied();
+        if worn.is_some_and(|worn| worn.faded) {
+            painter.set_opacity(0.45);
+        }
+        let over = worn.map_or(Rgba::NONE, |worn| worn.over);
+        let tinted = |color: Color32| {
+            let [r, g, b, a] = color.to_srgba_unmultiplied();
+            Rgba([r, g, b, a]).under(over).color()
+        };
         let styles = style::current(ui.ctx());
         let id = ui.scope_id().with(("element", &reference));
         let mut hint_given = false;
         match &element.kind {
-            Kind::Group => {}
-            Kind::Frame { style } => style::frame(&painter, rect, styles.frame(style)),
+            Kind::Group | Kind::Instance { .. } => {}
+            Kind::Image { .. } if rect.width() <= 0.0 => {}
+            Kind::Image {
+                picture,
+                borders,
+                color,
+                ..
+            } if !picture.is_empty() => {
+                let tint = tinted(color.map_or(Color32::WHITE, |color| color.color()));
+                match crate::picture::get(ui.ctx(), picture) {
+                    Some(texture) => crate::picture::draw(&painter, rect, &texture, *borders, tint),
+                    // Seen in the editor, so that it can be put right.
+                    None if self.mode == Mode::Design => {
+                        outline(&painter, rect, &format!("no picture \"{picture}\""));
+                    }
+                    None => {}
+                }
+            }
+            Kind::Image { look, color, .. } => {
+                let color = color.map(|color| color.color());
+                match styles.look(look) {
+                    Look::Box(look) => style::frame(&painter, rect, look, over, color),
+                    Look::Line(look) => style::divider(&painter, rect, look),
+                    Look::Coin => skin::coin(&painter, rect.center(), rect.size().min_elem()),
+                    Look::Medallion => {
+                        let radius = rect.size().min_elem() * 0.5 - 3.0;
+                        skin::medallion_plate(&painter, rect.center(), radius.max(4.0));
+                    }
+                    Look::Cross => {
+                        let reach = (rect.size().min_elem() * 0.5).max(3.0);
+                        let line = Stroke::new(2.0, tinted(color.unwrap_or(skin::TEXT)));
+                        for side in [-1.0, 1.0] {
+                            let arm = vec2(reach, reach * side);
+                            painter.line_segment([rect.center() - arm, rect.center() + arm], line);
+                        }
+                    }
+                }
+            }
             Kind::Text {
                 text,
                 text_size,
@@ -240,90 +310,90 @@ impl Pass<'_, '_> {
                     Font::Display => skin::display(ui.ctx(), *text_size),
                 };
                 let align = align.align();
-                let at = align.pos_in_rect(&rect);
+                let mut at = align.pos_in_rect(&rect);
+                let color = tinted(color.color());
                 if *wrap {
-                    let mut job =
-                        egui::text::LayoutJob::simple(text, font, color.color(), rect.width());
+                    let mut job = egui::text::LayoutJob::simple(text, font, color, rect.width());
                     job.halign = align.x();
                     let lines = painter.layout_job(job);
                     // The lines of the text hang on `at.x` by their side.
                     let top = align.align_size_within_rect(lines.size(), rect).top();
-                    painter.galley(egui::pos2(at.x, top), lines, color.color());
-                } else if *shadow {
-                    skin::shadowed(&painter, at, align, &text, font, color.color());
+                    painter.galley(egui::pos2(at.x, top), lines, color);
+                    return self.rest(ui, element, &reference, rect, id, false);
+                }
+                if worn.is_some() && align.y() == egui::Align::Center {
+                    // On a button the letters are in the middle, not their line.
+                    at.y += skin::middle_shift(&painter, &font);
+                }
+                if *shadow {
+                    skin::shadowed(&painter, at, align, &text, font, color);
                 } else {
-                    painter.text(at, align, text, font, color.color());
+                    painter.text(at, align, text, font, color);
                 }
             }
-            Kind::Bar {
-                value,
-                text,
-                color,
-                style,
-            } => {
-                let part = self.source.part(value).unwrap_or(0.0);
-                let text = fill(text, self.source);
-                let look = styles.bar(style);
-                style::bar(&painter, rect, part, &text, color.color(), look);
+            Kind::Bar { value, fill } => {
+                let part = self.source.part(value).unwrap_or(0.0).clamp(0.0, 1.0);
+                if !fill.is_empty() {
+                    self.cut.insert(fill.clone(), part);
+                }
             }
-            Kind::Badge { text, caption } => {
-                let radius = rect.size().min_elem() * 0.5 - 3.0;
-                let text = fill(text, self.source);
-                let caption = Some(caption.as_str()).filter(|c| !c.is_empty());
-                skin::medallion(&painter, rect.center(), radius.max(4.0), &text, caption);
-            }
-            Kind::Icon { icon } => match icon {
-                Icon::Coin => skin::coin(&painter, rect.center(), rect.size().min_elem()),
-            },
             Kind::Button {
-                text,
                 action,
                 selected,
-                style,
                 enabled,
+                image,
+                label,
+                tints,
             } => {
-                let selected = self.source.flag(selected).unwrap_or(false);
+                let chosen = self.source.flag(selected).unwrap_or(false);
                 let enabled = enabled.is_empty() || self.source.flag(enabled).unwrap_or(true);
-                let text = fill(text, self.source);
                 let live = self.mode == Mode::Live && enabled;
                 let response = live.then(|| {
                     let response = ui.interact(rect, id, Sense::click());
                     if response.clicked() {
                         self.drawn.actions.push(action.clone());
                     }
-                    response
-                });
-                let response = match response {
-                    Some(response) if !element.hint.is_empty() => {
-                        Some(response.on_hover_text(&element.hint))
+                    if element.hint.is_empty() {
+                        response
+                    } else {
+                        response.on_hover_text(&element.hint)
                     }
-                    response => response,
-                };
+                });
                 hint_given = true;
-                let mut painter = painter.clone();
-                if !enabled {
-                    painter.set_opacity(0.45);
-                }
-                let hovered = response.as_ref().is_some_and(egui::Response::hovered);
-                let down = response
-                    .as_ref()
-                    .is_some_and(egui::Response::is_pointer_button_down_on);
                 let now = Pressing {
-                    hovered,
-                    down,
-                    chosen: selected,
+                    hovered: response.as_ref().is_some_and(egui::Response::hovered),
+                    down: response
+                        .as_ref()
+                        .is_some_and(egui::Response::is_pointer_button_down_on),
+                    chosen,
                 };
-                style::button(&painter, rect, &text, styles.button(style), now);
+                if self.mode == Mode::Design && image.is_empty() && label.is_empty() {
+                    // Nothing shows it yet: seen in the editor all the same.
+                    let line = Stroke::new(1.0, Color32::from_white_alpha(150));
+                    let corners = [
+                        rect.left_top(),
+                        rect.right_top(),
+                        rect.right_bottom(),
+                        rect.left_bottom(),
+                        rect.left_top(),
+                    ];
+                    painter.extend(Shape::dashed_line(&corners, line, 5.0, 4.0));
+                }
+                let faded = !enabled;
+                for (shown, over) in [(image, tints.image(now)), (label, tints.label(now))] {
+                    if !shown.is_empty() {
+                        self.worn.insert(shown.clone(), Worn { over, faded });
+                    }
+                }
             }
-            Kind::Divider { style } => style::divider(&painter, rect, styles.divider(style)),
-            Kind::Component { component } => {
+            Kind::GamePart { part } => {
                 if self.mode == Mode::Design {
-                    outline(&painter, rect, component);
+                    outline(&painter, rect, &format!("{part}\ndrawn by the game"));
                 }
                 if let Some(body) = self.body.as_mut() {
                     let placed = Placed {
                         reference: reference.clone(),
-                        component: component.clone(),
+                        part: part.clone(),
                         rect,
                         anchor: element.anchor,
                     };
@@ -331,17 +401,30 @@ impl Pass<'_, '_> {
                     let mut child = ui.new_child(builder);
                     body(&mut child, &placed);
                 } else {
-                    self.place(&reference, component, element, rect);
+                    self.place(&reference, part, element, rect);
                 }
             }
         }
+        self.rest(ui, element, &reference, whole, id, hint_given);
+    }
+
+    /// The hint of an element and what is in it.
+    fn rest(
+        &mut self,
+        ui: &mut Ui,
+        element: &Element,
+        reference: &str,
+        rect: Rect,
+        id: egui::Id,
+        hint_given: bool,
+    ) {
         if self.mode == Mode::Live && !hint_given && !element.hint.is_empty() {
             ui.interact(rect, id.with("hint"), Sense::hover())
                 .on_hover_text(&element.hint);
         }
         for child in &element.children {
             if self.shown(child) {
-                self.element(ui, child, &reference);
+                self.element(ui, child, reference);
             }
         }
     }
@@ -363,7 +446,7 @@ fn outline(painter: &egui::Painter, rect: Rect, name: &str) {
     painter.text(
         rect.center(),
         Align2::CENTER_CENTER,
-        format!("{name}\ndrawn by the game"),
+        name,
         FontId::proportional(size),
         Color32::from_white_alpha(210),
     );
@@ -421,19 +504,16 @@ mod tests {
     #[test]
     fn the_editor_draws_the_screen_of_the_world() {
         let ctx = egui::Context::default();
-        let screen = hud::built_in();
+        // A button is an instance of a component.
+        let screen = crate::Components::located().expand(&hud::built_in());
         let mut drawn = Drawn::default();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             let area = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(2560.0, 1440.0));
             drawn = design(ui, &screen, area, &hud::sample());
         });
         output.textures_delta.clear();
-        for component in hud::COMPONENTS {
-            assert!(
-                drawn.component(component.name).is_some(),
-                "{}",
-                component.name
-            );
+        for part in hud::GAME_PARTS {
+            assert!(drawn.part(part.name).is_some(), "{}", part.name);
         }
         assert!(drawn.actions.is_empty());
     }
@@ -441,7 +521,8 @@ mod tests {
     #[test]
     fn a_click_on_a_button_is_its_action() {
         let ctx = egui::Context::default();
-        let screen = hud::built_in();
+        // A button is an instance of a component.
+        let screen = crate::Components::located().expand(&hud::built_in());
         let size = egui::vec2(2560.0, 1440.0);
         let at = screen
             .layout(Rect::from_min_size(egui::Pos2::ZERO, size))

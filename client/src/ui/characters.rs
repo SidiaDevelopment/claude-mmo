@@ -73,7 +73,7 @@ impl CharacterScreen {
             .flag("characters.ready", idle && self.selected.is_some())
             .text("characters.waiting", waiting);
         let clicked = window::show(ctx, "characters", &values, |ui, part| {
-            if part.component != "list" {
+            if part.part != "list" {
                 return;
             }
             ui.add_enabled_ui(idle, |ui| {

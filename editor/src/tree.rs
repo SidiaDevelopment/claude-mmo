@@ -88,6 +88,9 @@ impl Editing {
             self.start_naming();
         }
         if let Some(reference) = happened.dragged {
+            // Also for the fields of a button that take an element.
+            let carried = crate::canvas::ElementDrag(reference.clone());
+            egui::DragAndDrop::set_payload(ui.ctx(), carried);
             self.doc.selected = Some(reference.clone());
             self.list_drag = Some(reference);
         }
@@ -195,7 +198,8 @@ impl Rows<'_> {
             let font = FontId::proportional(14.0);
             let name = painter.text(at, Align2::LEFT_CENTER, &element.name, font, text_color);
             let kind = match &element.kind {
-                Kind::Component { component } => format!("game: {component}"),
+                Kind::GamePart { part } => format!("game: {part}"),
+                Kind::Instance { component, .. } => format!("instance of {component}"),
                 kind => kind.label().to_lowercase(),
             };
             let at = pos2(rect.right() - 8.0, rect.center().y);
@@ -240,7 +244,7 @@ impl Rows<'_> {
         if within(reference, dragging) {
             return;
         }
-        let holds = matches!(element.kind, Kind::Group | Kind::Frame { .. });
+        let holds = matches!(element.kind, Kind::Group | Kind::Image { .. });
         let part = (at.y - rect.top()) / rect.height();
         let drop = match (holds, part) {
             (true, part) if part < 0.28 => Drop::Before,

@@ -12,8 +12,8 @@
         430.0,
         874.0
       ],
-      "type": "frame",
-      "style": "panel",
+      "type": "image",
+      "look": "panel",
       "children": [
         {
           "name": "title",
@@ -45,11 +45,12 @@
             28.0,
             28.0
           ],
-          "hint": "Close (H)",
-          "type": "button",
-          "text": "Close",
-          "action": "close",
-          "style": "close"
+          "type": "instance",
+          "component": "close_button",
+          "set": {
+            "button.action": "close",
+            "button.hint": "Close (H)"
+          }
         },
         {
           "name": "line",
@@ -62,7 +63,8 @@
             402.0,
             9.0
           ],
-          "type": "divider"
+          "type": "image",
+          "look": "divider"
         },
         {
           "name": "key_1",
@@ -645,7 +647,8 @@
             402.0,
             9.0
           ],
-          "type": "divider"
+          "type": "image",
+          "look": "divider"
         },
         {
           "name": "tip_1",

@@ -12,8 +12,8 @@
         520.0,
         484.0
       ],
-      "type": "frame",
-      "style": "panel",
+      "type": "image",
+      "look": "panel",
       "children": [
         {
           "name": "title",
@@ -45,7 +45,8 @@
             460.0,
             9.0
           ],
-          "type": "divider"
+          "type": "image",
+          "look": "divider"
         },
         {
           "name": "fields",
@@ -58,8 +59,8 @@
             460.0,
             300.0
           ],
-          "type": "component",
-          "component": "fields"
+          "type": "game_part",
+          "part": "fields"
         },
         {
           "name": "submit",
@@ -73,10 +74,12 @@
             44.0
           ],
           "visible": "login.idle",
-          "type": "button",
-          "text": "Create an account",
-          "action": "submit",
-          "style": "main"
+          "type": "instance",
+          "component": "main_button",
+          "set": {
+            "button.action": "submit",
+            "button/label.text": "Create an account"
+          }
         },
         {
           "name": "other",
@@ -90,9 +93,12 @@
             36.0
           ],
           "visible": "login.idle",
-          "type": "button",
-          "text": "I have an account",
-          "action": "login"
+          "type": "instance",
+          "component": "button",
+          "set": {
+            "button.action": "login",
+            "button/label.text": "I have an account"
+          }
         },
         {
           "name": "progress",
@@ -126,9 +132,12 @@
             36.0
           ],
           "visible": "login.busy",
-          "type": "button",
-          "text": "Cancel",
-          "action": "cancel"
+          "type": "instance",
+          "component": "button",
+          "set": {
+            "button.action": "cancel",
+            "button/label.text": "Cancel"
+          }
         }
       ]
     }

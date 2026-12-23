@@ -37,6 +37,13 @@ pub struct Drag {
     pub rect: Rect,
 }
 
+/// A component on its way from the list to the screen.
+pub struct ComponentDrag(pub String);
+
+/// The reference of an element that is dragged from the list of elements.
+#[derive(Clone)]
+pub struct ElementDrag(pub String);
+
 /// The layer the screen is drawn on.
 pub fn layer() -> LayerId {
     LayerId::new(Order::Middle, Id::unique("the screen"))
@@ -89,7 +96,7 @@ impl Editing {
         child.set_clip_rect(area.intersect(visible));
         child.set_style(shared.game_style.clone());
         backdrop(&child, area);
-        interface::design(&mut child, &self.doc.screen, area, &self.preview);
+        interface::design(&mut child, &self.shown(shared), area, &self.preview);
 
         let places = self.doc.screen.layout(area);
         let pointer = response.hover_pos().map(|at| to_screen * at);
@@ -130,6 +137,10 @@ impl Editing {
                     self.doc.selected = Some(drag.reference.clone());
                 }
             }
+        }
+        // A component that is dragged here from the list is instance where it is let go.
+        if let Some(dropped) = response.dnd_release_payload::<ComponentDrag>() {
+            self.instance(&dropped.0, pointer, shared);
         }
         self.guides.clear();
         if let (Some(drag), Some(at)) = (&self.drag, pointer) {

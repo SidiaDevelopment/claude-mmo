@@ -193,7 +193,7 @@ fn options(ctx: &egui::Context, open: Section, settings: &mut Settings, actions:
         values = values.flag(&format!("section.{}", section.key()), section == open);
     }
     let sheet = window::sheet(ctx, "options", theme::PAGE, &values, |ui, part| {
-        if part.component == "settings" {
+        if part.part == "settings" {
             ui.visuals_mut().widgets.inactive.bg_fill = Color32::from_gray(110);
             open.show(ui, settings);
         }

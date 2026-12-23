@@ -1,0 +1,103 @@
+{
+  "component": 1,
+  "name": "confirm_button",
+  "size": [
+    160.0,
+    36.0
+  ],
+  "elements": [
+    {
+      "name": "button",
+      "anchor": "top_left",
+      "offset": [
+        0.0,
+        0.0
+      ],
+      "size": [
+        160.0,
+        36.0
+      ],
+      "fill": "both",
+      "type": "button",
+      "action": "",
+      "image": "button/face",
+      "label": "button/label",
+      "tints": {
+        "hover": [
+          255,
+          255,
+          255,
+          50
+        ],
+        "pressed": [
+          0,
+          0,
+          0,
+          70
+        ],
+        "chosen": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "label_hover": [
+          255,
+          255,
+          255,
+          255
+        ],
+        "label_chosen": [
+          255,
+          255,
+          255,
+          255
+        ]
+      },
+      "children": [
+        {
+          "name": "face",
+          "anchor": "top_left",
+          "offset": [
+            0.0,
+            0.0
+          ],
+          "size": [
+            160.0,
+            36.0
+          ],
+          "fill": "both",
+          "type": "image",
+          "look": "confirm_button"
+        },
+        {
+          "name": "label",
+          "anchor": "top_left",
+          "offset": [
+            0.0,
+            0.0
+          ],
+          "size": [
+            160.0,
+            36.0
+          ],
+          "fill": "both",
+          "type": "text",
+          "text": "Button",
+          "text_size": 18.0,
+          "color": {
+            "custom": [
+              234,
+              226,
+              208,
+              255
+            ]
+          },
+          "font": "body",
+          "align": "center",
+          "shadow": false
+        }
+      ]
+    }
+  ]
+}

@@ -12,8 +12,8 @@
         448.0,
         94.0
       ],
-      "type": "frame",
-      "style": "panel",
+      "type": "image",
+      "look": "panel",
       "children": [
         {
           "name": "words",
@@ -45,9 +45,12 @@
             120.0,
             32.0
           ],
-          "type": "button",
-          "text": "Never mind",
-          "action": "cancel"
+          "type": "instance",
+          "component": "button",
+          "set": {
+            "button.action": "cancel",
+            "button/label.text": "Never mind"
+          }
         }
       ]
     }

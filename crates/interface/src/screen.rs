@@ -1,12 +1,12 @@
 //! The format of a screen and where its elements are.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use engine::egui::{vec2, Align2, Color32, Pos2, Rect};
 use serde::{Deserialize, Serialize};
 
 use crate::skin;
-use crate::style;
+use crate::style::{self, Tints};
 
 /// One screen of the game: everything on it, back to front.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -29,6 +29,13 @@ pub struct Element {
     #[serde(default)]
     pub offset: [f32; 2],
     pub size: [f32; 2],
+    /// As wide or as high as what it is in, see [`Fill`].
+    #[serde(default, skip_serializing_if = "Fill::is_none")]
+    pub fill: Fill,
+    /// Puts what is in the element side by side, below each other or in a
+    /// grid, see [`Arrange`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrange: Option<Arrange>,
     /// The name of a yes-or-no value of the game; empty: always shown.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub visible: String,
@@ -50,15 +57,155 @@ pub struct Attach {
     pub point: Anchor,
 }
 
+/// How an element places what is in it. Their own anchors and offsets do not
+/// count then: they follow each other in the order of the list.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Arrange {
+    pub by: By,
+    /// The room between two elements, sideways and downwards.
+    pub gap: [f32; 2],
+    /// The room that is left free at the sides and at the top and bottom.
+    pub padding: [f32; 2],
+    /// Of a grid: how many are in a line.
+    pub columns: u32,
+    /// Of a grid: the size every element is given.
+    pub cell: [f32; 2],
+}
+
+impl Default for Arrange {
+    fn default() -> Self {
+        Self {
+            by: By::Row,
+            gap: [8.0, 8.0],
+            padding: [0.0, 0.0],
+            columns: 4,
+            cell: [64.0, 64.0],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum By {
+    /// Side by side. One that fills the height is as high as the row.
+    #[default]
+    Row,
+    /// Below each other. One that fills the width is as wide as the column.
+    Column,
+    Grid,
+}
+
+impl By {
+    pub const ALL: [Self; 3] = [Self::Row, Self::Column, Self::Grid];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Row => "in a row",
+            Self::Column => "in a column",
+            Self::Grid => "in a grid",
+        }
+    }
+}
+
+impl Arrange {
+    /// Where the element at `index` is in `inside`. `along` is how far the
+    /// ones before it reach, and is moved on.
+    fn place(&self, element: &Element, index: usize, inside: Rect, along: &mut f32) -> Rect {
+        let inner = inside.shrink2(vec2(self.padding[0], self.padding[1]));
+        let own = vec2(element.size[0].max(0.0), element.size[1].max(0.0));
+        match self.by {
+            By::Row => {
+                let height = if element.fill.height() {
+                    inner.height()
+                } else {
+                    own.y
+                };
+                let min = inner.min + vec2(*along, 0.0);
+                *along += own.x + self.gap[0];
+                Rect::from_min_size(min, vec2(own.x, height))
+            }
+            By::Column => {
+                let width = if element.fill.width() {
+                    inner.width()
+                } else {
+                    own.x
+                };
+                let min = inner.min + vec2(0.0, *along);
+                *along += own.y + self.gap[1];
+                Rect::from_min_size(min, vec2(width, own.y))
+            }
+            By::Grid => {
+                let columns = self.columns.max(1) as usize;
+                let cell = vec2(self.cell[0].max(1.0), self.cell[1].max(1.0));
+                let step = cell + vec2(self.gap[0], self.gap[1]);
+                let (column, line) = (index % columns, index / columns);
+                let min = inner.min + vec2(column as f32 * step.x, line as f32 * step.y);
+                Rect::from_min_size(min, cell)
+            }
+        }
+    }
+}
+
+/// Lets an element be as wide or as high as what it is in, whatever size
+/// that has. The offset of that direction is then the room that is left free
+/// at both sides, and the size of that direction does not count.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fill {
+    #[default]
+    None,
+    Width,
+    Height,
+    Both,
+}
+
+impl Fill {
+    pub const ALL: [Self; 4] = [Self::None, Self::Width, Self::Height, Self::Both];
+
+    pub fn is_none(&self) -> bool {
+        *self == Self::None
+    }
+
+    pub fn width(self) -> bool {
+        matches!(self, Self::Width | Self::Both)
+    }
+
+    pub fn height(self) -> bool {
+        matches!(self, Self::Height | Self::Both)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "its own size",
+            Self::Width => "fills the width",
+            Self::Height => "fills the height",
+            Self::Both => "fills all",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Kind {
     /// Nothing of its own: holds other elements together.
     Group,
-    /// `style` names a frame of the styles.
-    Frame {
-        #[serde(default = "usual_frame")]
-        style: String,
+    /// Something to see. Either `picture` names a PNG file of
+    /// `assets/ui/images` (see [`crate::picture`]), or, with no picture,
+    /// `look` names a drawn box, a line or a fixed shape (see
+    /// [`crate::style`]). `color` tints the picture, or takes the place of
+    /// the colour of the fill of a box or of the lines of a cross. `borders`
+    /// (left, top, right, bottom, in points of the picture) keep their size
+    /// when the picture is stretched.
+    Image {
+        #[serde(default = "usual_look")]
+        look: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        picture: String,
+        #[serde(default, skip_serializing_if = "no_borders")]
+        borders: [f32; 4],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<Tint>,
     },
     /// `text` may hold values of the game in braces: `{player.name}`.
     Text {
@@ -77,47 +224,51 @@ pub enum Kind {
         #[serde(default, skip_serializing_if = "is_false")]
         wrap: bool,
     },
-    /// `value` names a part (0 to 1) of the game; `text` is written on it.
+    /// Nothing to see by itself: `value` names a part (0 to 1) of the game,
+    /// and `fill` is the reference of an element, drawn after the bar
+    /// (usually in it), that is shown that much of its width.
     Bar {
         value: String,
-        #[serde(default)]
-        text: String,
-        #[serde(default)]
-        color: Tint,
-        #[serde(default = "usual", skip_serializing_if = "is_usual")]
-        style: String,
+        #[serde(
+            default,
+            rename = "fill_image",
+            skip_serializing_if = "String::is_empty"
+        )]
+        fill: String,
     },
-    /// A round badge with a number.
-    Badge {
-        text: String,
-        #[serde(default)]
-        caption: String,
-    },
-    Icon {
-        icon: Icon,
-    },
-    /// `action` is what the game does on a click; `selected` names a
-    /// yes-or-no value that shows the button as chosen.
+    /// A place that can be clicked, and nothing to see by itself. `action`
+    /// is what the game does on a click; `selected` names a yes-or-no value
+    /// that shows the button as chosen. `image` and `label` are references
+    /// of the elements that show the button: it lays its tints over them
+    /// while the mouse is on it, while it is pressed and while it is chosen.
     Button {
-        text: String,
         action: String,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         selected: String,
-        #[serde(default = "usual_button", skip_serializing_if = "is_plain")]
-        style: String,
         /// Names a yes-or-no value: the button only works while it is yes.
         /// Empty: always.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         enabled: String,
-    },
-    /// A fading line with a small diamond, between two parts of a window.
-    Divider {
-        #[serde(default = "usual", skip_serializing_if = "is_usual")]
-        style: String,
+        /// An image, drawn after the button (usually in it).
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        image: String,
+        /// A text or an image, drawn after the button (usually in it).
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        label: String,
+        #[serde(default, skip_serializing_if = "Tints::is_usual")]
+        tints: Tints,
     },
     /// A part that the game draws itself, at this place.
-    Component {
+    GamePart { part: String },
+    /// One use of a component: its elements are shown here, and change when the
+    /// component changes. See [`crate::component`].
+    /// `set` gives fields of elements of the component other values in this
+    /// instance only: `"button/label.text": "Respawn"` (the reference in the
+    /// component, a dot, the field as it is in the file).
+    Instance {
         component: String,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        set: BTreeMap<String, serde_json::Value>,
     },
 }
 
@@ -125,36 +276,22 @@ impl Kind {
     pub fn label(&self) -> &'static str {
         match self {
             Kind::Group => "Group",
-            Kind::Frame { .. } => "Frame",
+            Kind::Image { .. } => "Image",
             Kind::Text { .. } => "Text",
             Kind::Bar { .. } => "Bar",
-            Kind::Badge { .. } => "Badge",
-            Kind::Icon { .. } => "Icon",
             Kind::Button { .. } => "Button",
-            Kind::Divider { .. } => "Divider",
-            Kind::Component { .. } => "Component",
+            Kind::GamePart { .. } => "Game part",
+            Kind::Instance { .. } => "Instance",
         }
     }
 }
 
-fn usual_frame() -> String {
+fn usual_look() -> String {
     style::PANEL.to_owned()
 }
 
-fn usual_button() -> String {
-    style::PLAIN.to_owned()
-}
-
-fn usual() -> String {
-    style::DEFAULT.to_owned()
-}
-
-fn is_plain(name: &String) -> bool {
-    name == style::PLAIN
-}
-
-fn is_usual(name: &String) -> bool {
-    name == style::DEFAULT
+fn no_borders(borders: &[f32; 4]) -> bool {
+    *borders == [0.0; 4]
 }
 
 fn is_false(value: &bool) -> bool {
@@ -168,12 +305,6 @@ pub enum Font {
     Body,
     /// The font of titles and big numbers.
     Display,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Icon {
-    Coin,
 }
 
 /// A colour of the skin by name, or one of its own.
@@ -321,6 +452,8 @@ impl Element {
             attach: None,
             offset: [0.0, 0.0],
             size,
+            fill: Fill::None,
+            arrange: None,
             visible: String::new(),
             hint: String::new(),
             kind,
@@ -328,11 +461,62 @@ impl Element {
         }
     }
 
-    /// Where the element is, given where it hangs.
-    fn place(&self, from: Rect, point: Anchor) -> Rect {
+    /// Where the element is, given where it hangs and what it is in.
+    fn place(&self, from: Rect, point: Anchor, inside: Rect) -> Rect {
         let at = point.align().pos_in_rect(&from) + vec2(self.offset[0], self.offset[1]);
         let size = vec2(self.size[0].max(0.0), self.size[1].max(0.0));
-        self.anchor.align().anchor_size(at, size)
+        let mut rect = self.anchor.align().anchor_size(at, size);
+        if self.fill.width() {
+            let room = self.offset[0].min(inside.width() * 0.5);
+            rect.min.x = inside.min.x + room;
+            rect.max.x = inside.max.x - room;
+        }
+        if self.fill.height() {
+            let room = self.offset[1].min(inside.height() * 0.5);
+            rect.min.y = inside.min.y + room;
+            rect.max.y = inside.max.y - room;
+        }
+        rect
+    }
+
+    /// The references this element holds of other elements.
+    pub fn pointers_mut(&mut self) -> Vec<&mut String> {
+        let mut pointers = Vec::new();
+        if let Some(attach) = &mut self.attach {
+            pointers.push(&mut attach.element);
+        }
+        match &mut self.kind {
+            Kind::Button { image, label, .. } => pointers.extend([image, label]),
+            Kind::Bar { fill, .. } => pointers.push(fill),
+            _ => {}
+        }
+        pointers.retain(|pointer| !pointer.is_empty());
+        pointers
+    }
+
+    /// The elements that show a button or a bar, with what they are to it.
+    /// What is not set is left out.
+    pub fn shows(&self) -> Vec<(&'static str, &str)> {
+        let mut shows = match &self.kind {
+            Kind::Button { image, label, .. } => {
+                vec![("image", image.as_str()), ("label", label.as_str())]
+            }
+            Kind::Bar { fill, .. } => vec![("fill", fill.as_str())],
+            _ => Vec::new(),
+        };
+        shows.retain(|(_, reference)| !reference.is_empty());
+        shows
+    }
+
+    /// An image of the look `look`.
+    pub fn image(name: &str, size: [f32; 2], look: &str) -> Self {
+        let kind = Kind::Image {
+            look: look.to_owned(),
+            picture: String::new(),
+            borders: [0.0; 4],
+            color: None,
+        };
+        Self::new(name, size, kind)
     }
 }
 
@@ -423,18 +607,34 @@ impl Screen {
     /// Where every element is on a screen that fills `area`, in the order of
     /// drawing.
     pub fn layout(&self, area: Rect) -> Layout {
-        fn walk(elements: &[Element], parent: &str, inside: Rect, layout: &mut Layout) {
-            for element in elements {
+        fn walk(
+            elements: &[Element],
+            parent: &str,
+            inside: Rect,
+            arrange: Option<&Arrange>,
+            layout: &mut Layout,
+        ) {
+            let mut along = 0.0;
+            for (index, element) in elements.iter().enumerate() {
                 let reference = join(parent, &element.name);
                 let attached = element.attach.as_ref().and_then(|attach| {
                     let rect = layout.rect(&attach.element)?;
                     Some((rect, attach.point))
                 });
                 let (from, point) = attached.unwrap_or((inside, element.anchor));
-                let rect = element.place(from, point);
+                let rect = match arrange {
+                    Some(arrange) => arrange.place(element, index, inside, &mut along),
+                    None => element.place(from, point, inside),
+                };
                 layout.places.insert(reference.clone(), layout.order.len());
                 layout.order.push((reference.clone(), rect));
-                walk(&element.children, &reference, rect, layout);
+                walk(
+                    &element.children,
+                    &reference,
+                    rect,
+                    element.arrange.as_ref(),
+                    layout,
+                );
             }
         }
         let mut layout = Layout {
@@ -442,7 +642,7 @@ impl Screen {
             order: Vec::new(),
             places: HashMap::new(),
         };
-        walk(&self.elements, "", area, &mut layout);
+        walk(&self.elements, "", area, None, &mut layout);
         layout
     }
 
@@ -483,9 +683,9 @@ impl Screen {
     pub fn repoint(&mut self, from: &str, to: &str) {
         fn walk(elements: &mut [Element], from: &str, to: &str) {
             for element in elements {
-                if let Some(attach) = &mut element.attach {
-                    if within(&attach.element, from) {
-                        attach.element = format!("{to}{}", &attach.element[from.len()..]);
+                for pointer in element.pointers_mut() {
+                    if within(pointer, from) {
+                        *pointer = format!("{to}{}", &pointer[from.len()..]);
                     }
                 }
                 walk(&mut element.children, from, to);
@@ -520,6 +720,18 @@ impl Screen {
         walk(&self.elements, "", &mut problems);
         let order = self.references();
         for (index, reference) in order.iter().enumerate() {
+            let shows = self.find(reference).map(Element::shows).unwrap_or_default();
+            for (what, shown) in shows {
+                match order.iter().position(|r| r == shown) {
+                    None => problems.push(format!(
+                        "the {what} of \"{reference}\" is \"{shown}\", which does not exist"
+                    )),
+                    Some(other) if other <= index => problems.push(format!(
+                        "the {what} of \"{reference}\" is \"{shown}\", which must come after it"
+                    )),
+                    Some(_) => {}
+                }
+            }
             let Some(attach) = self.find(reference).and_then(|e| e.attach.as_ref()) else {
                 continue;
             };
@@ -599,13 +811,7 @@ mod tests {
     use super::*;
 
     fn frame(name: &str, size: [f32; 2]) -> Element {
-        Element::new(
-            name,
-            size,
-            Kind::Frame {
-                style: usual_frame(),
-            },
-        )
+        Element::image(name, size, style::PANEL)
     }
 
     fn screen() -> Screen {
@@ -616,9 +822,7 @@ mod tests {
             [200.0, 20.0],
             Kind::Bar {
                 value: "player.health.part".to_owned(),
-                text: String::new(),
-                color: Tint::Health,
-                style: usual(),
+                fill: String::new(),
             },
         );
         bar.anchor = Anchor::BottomRight;
@@ -693,5 +897,51 @@ mod tests {
         assert_eq!(screen.problems().len(), 1);
         screen.elements.push(frame("own", [1.0, 1.0]));
         assert_eq!(screen.problems().len(), 2);
+    }
+
+    #[test]
+    fn what_is_in_an_element_is_put_in_a_row_a_column_or_a_grid() {
+        let mut holder = frame("holder", [300.0, 100.0]);
+        holder.offset = [10.0, 10.0];
+        let mut tall = frame("b", [40.0, 20.0]);
+        tall.fill = Fill::Both;
+        // Their own places do not count.
+        let mut far = frame("c", [60.0, 30.0]);
+        far.offset = [500.0, 500.0];
+        holder.children = vec![frame("a", [50.0, 20.0]), tall, far];
+        let mut arrange = Arrange {
+            gap: [5.0, 4.0],
+            padding: [10.0, 8.0],
+            columns: 2,
+            cell: [30.0, 30.0],
+            ..Arrange::default()
+        };
+        let rects = |arrange: Arrange| {
+            let mut holder = holder.clone();
+            holder.arrange = Some(arrange);
+            let screen = Screen {
+                name: "test".to_owned(),
+                elements: vec![holder],
+            };
+            assert_eq!(Screen::parse(&screen.to_text()).unwrap(), screen);
+            let layout = screen.layout(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0)));
+            ["a", "b", "c"].map(|name| layout.rect(&format!("holder/{name}")).unwrap())
+        };
+        let rect = |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(pos2(x, y), vec2(w, h));
+        let [a, b, c] = rects(arrange);
+        assert_eq!(a, rect(20.0, 18.0, 50.0, 20.0));
+        // As high as the row, less the padding.
+        assert_eq!(b, rect(75.0, 18.0, 40.0, 84.0));
+        assert_eq!(c, rect(120.0, 18.0, 60.0, 30.0));
+        arrange.by = By::Column;
+        let [a, b, c] = rects(arrange);
+        assert_eq!(a, rect(20.0, 18.0, 50.0, 20.0));
+        assert_eq!(b, rect(20.0, 42.0, 280.0, 20.0));
+        assert_eq!(c, rect(20.0, 66.0, 60.0, 30.0));
+        arrange.by = By::Grid;
+        let [a, b, c] = rects(arrange);
+        assert_eq!(a, rect(20.0, 18.0, 30.0, 30.0));
+        assert_eq!(b, rect(55.0, 18.0, 30.0, 30.0));
+        assert_eq!(c, rect(20.0, 52.0, 30.0, 30.0));
     }
 }

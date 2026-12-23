@@ -12,8 +12,8 @@
         374.0,
         370.0
       ],
-      "type": "frame",
-      "style": "panel",
+      "type": "image",
+      "look": "panel",
       "children": [
         {
           "name": "title",
@@ -45,7 +45,8 @@
             346.0,
             9.0
           ],
-          "type": "divider"
+          "type": "image",
+          "look": "divider"
         },
         {
           "name": "continue",
@@ -58,9 +59,12 @@
             330.0,
             50.0
           ],
-          "type": "button",
-          "text": "Continue",
-          "action": "continue"
+          "type": "instance",
+          "component": "button",
+          "set": {
+            "button.action": "continue",
+            "button/label.text": "Continue"
+          }
         },
         {
           "name": "options",
@@ -73,9 +77,12 @@
             330.0,
             50.0
           ],
-          "type": "button",
-          "text": "Options",
-          "action": "options"
+          "type": "instance",
+          "component": "button",
+          "set": {
+            "button.action": "options",
+            "button/label.text": "Options"
+          }
         },
         {
           "name": "logout",
@@ -88,9 +95,12 @@
             330.0,
             50.0
           ],
-          "type": "button",
-          "text": "Logout",
-          "action": "logout"
+          "type": "instance",
+          "component": "button",
+          "set": {
+            "button.action": "logout",
+            "button/label.text": "Logout"
+          }
         },
         {
           "name": "characters",
@@ -103,9 +113,12 @@
             330.0,
             50.0
           ],
-          "type": "button",
-          "text": "Character select",
-          "action": "characters"
+          "type": "instance",
+          "component": "button",
+          "set": {
+            "button.action": "characters",
+            "button/label.text": "Character select"
+          }
         },
         {
           "name": "quit",
@@ -118,9 +131,12 @@
             330.0,
             50.0
           ],
-          "type": "button",
-          "text": "Quit",
-          "action": "quit"
+          "type": "instance",
+          "component": "button",
+          "set": {
+            "button.action": "quit",
+            "button/label.text": "Quit"
+          }
         }
       ]
     }

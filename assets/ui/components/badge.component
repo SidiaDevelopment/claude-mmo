@@ -1,0 +1,86 @@
+{
+  "component": 1,
+  "name": "badge",
+  "size": [
+    92.0,
+    92.0
+  ],
+  "elements": [
+    {
+      "name": "badge",
+      "anchor": "top_left",
+      "offset": [
+        0.0,
+        0.0
+      ],
+      "size": [
+        92.0,
+        92.0
+      ],
+      "fill": "both",
+      "type": "group",
+      "children": [
+        {
+          "name": "ring",
+          "anchor": "top_left",
+          "offset": [
+            0.0,
+            0.0
+          ],
+          "size": [
+            92.0,
+            92.0
+          ],
+          "fill": "both",
+          "type": "image",
+          "look": "medallion"
+        },
+        {
+          "name": "number",
+          "anchor": "center",
+          "offset": [
+            0.0,
+            -6.0
+          ],
+          "size": [
+            92.0,
+            40.0
+          ],
+          "type": "text",
+          "text": "1",
+          "text_size": 38.0,
+          "color": "gold",
+          "font": "display",
+          "align": "center",
+          "shadow": true
+        },
+        {
+          "name": "caption",
+          "anchor": "center",
+          "offset": [
+            0.0,
+            20.0
+          ],
+          "size": [
+            92.0,
+            14.0
+          ],
+          "type": "text",
+          "text": "",
+          "text_size": 10.5,
+          "color": {
+            "custom": [
+              214,
+              176,
+              104,
+              255
+            ]
+          },
+          "font": "body",
+          "align": "center",
+          "shadow": false
+        }
+      ]
+    }
+  ]
+}

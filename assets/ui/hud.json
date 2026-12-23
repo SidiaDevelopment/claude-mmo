@@ -12,8 +12,8 @@
         396.0,
         120.0
       ],
-      "type": "frame",
-      "style": "panel",
+      "type": "image",
+      "look": "panel",
       "children": [
         {
           "name": "level",
@@ -26,9 +26,13 @@
             92.0,
             92.0
           ],
-          "type": "badge",
-          "text": "{player.level}",
-          "caption": "LEVEL"
+          "type": "instance",
+          "component": "badge",
+          "set": {
+            "badge/caption.text": "LEVEL",
+            "badge/number.text": "{player.level}",
+            "badge/number.text_size": 37.8
+          }
         },
         {
           "name": "name",
@@ -60,8 +64,8 @@
             15.0,
             15.0
           ],
-          "type": "icon",
-          "icon": "coin"
+          "type": "image",
+          "look": "coin"
         },
         {
           "name": "gold",
@@ -94,10 +98,14 @@
             22.0
           ],
           "hint": "Health",
-          "type": "bar",
-          "value": "player.health.part",
-          "text": "{player.health} / {player.health.max}",
-          "color": "health"
+          "type": "instance",
+          "component": "bar",
+          "set": {
+            "bar.value": "player.health.part",
+            "bar/fill.color": "health",
+            "bar/label.text": "{player.health} / {player.health.max}",
+            "bar/label.text_size": 16.0
+          }
         },
         {
           "name": "mana",
@@ -111,10 +119,14 @@
             17.0
           ],
           "hint": "Mana, for skills. It comes back slowly.",
-          "type": "bar",
-          "value": "player.mana.part",
-          "text": "{player.mana} / {player.mana.max}",
-          "color": "mana"
+          "type": "instance",
+          "component": "bar",
+          "set": {
+            "bar.value": "player.mana.part",
+            "bar/fill.color": "mana",
+            "bar/label.text": "{player.mana} / {player.mana.max}",
+            "bar/label.text_size": 12.0
+          }
         },
         {
           "name": "stats",
@@ -152,8 +164,8 @@
         396.0,
         120.0
       ],
-      "type": "component",
-      "component": "party"
+      "type": "game_part",
+      "part": "party"
     },
     {
       "name": "target",
@@ -166,8 +178,8 @@
         380.0,
         86.0
       ],
-      "type": "component",
-      "component": "target"
+      "type": "game_part",
+      "part": "target"
     },
     {
       "name": "place",
@@ -180,8 +192,8 @@
         250.0,
         58.0
       ],
-      "type": "frame",
-      "style": "panel",
+      "type": "image",
+      "look": "panel",
       "children": [
         {
           "name": "name",
@@ -238,9 +250,12 @@
         84.0,
         36.0
       ],
-      "type": "button",
-      "text": "Menu",
-      "action": "menu"
+      "type": "instance",
+      "component": "button",
+      "set": {
+        "button.action": "menu",
+        "button/label.text": "Menu"
+      }
     },
     {
       "name": "help",
@@ -257,10 +272,13 @@
         112.0,
         36.0
       ],
-      "type": "button",
-      "text": "Help (H)",
-      "action": "help",
-      "selected": "help.open"
+      "type": "instance",
+      "component": "button",
+      "set": {
+        "button.action": "help",
+        "button.selected": "help.open",
+        "button/label.text": "Help (H)"
+      }
     },
     {
       "name": "banner",
@@ -273,8 +291,8 @@
         900.0,
         136.0
       ],
-      "type": "component",
-      "component": "banner"
+      "type": "game_part",
+      "part": "banner"
     },
     {
       "name": "action_bar",
@@ -287,8 +305,8 @@
         640.0,
         110.0
       ],
-      "type": "component",
-      "component": "action_bar"
+      "type": "game_part",
+      "part": "action_bar"
     }
   ]
 }

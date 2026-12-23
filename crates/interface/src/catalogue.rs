@@ -54,7 +54,7 @@ pub const fn flag(key: &'static str, sample: &'static str, about: &'static str) 
 
 /// A part that the game draws itself.
 #[derive(Clone, Copy, Debug)]
-pub struct Component {
+pub struct GamePart {
     pub name: &'static str,
     /// About what it takes, for the editor.
     pub size: [f32; 2],
@@ -67,14 +67,14 @@ pub struct Catalogue {
     pub values: &'static [Value],
     /// What a button can do, each with what it is for.
     pub actions: &'static [(&'static str, &'static str)],
-    pub components: &'static [Component],
+    pub game_parts: &'static [GamePart],
 }
 
 /// For a screen the game does not know (yet): it can show fixed things only.
 pub const EMPTY: Catalogue = Catalogue {
     values: &[],
     actions: &[],
-    components: &[],
+    game_parts: &[],
 };
 
 /// The catalogue of the screen with this name.
@@ -107,39 +107,30 @@ impl Catalogue {
             };
             check(&element.visible, ValueKind::Flag, "yes-or-no value");
             match &element.kind {
-                Kind::Text { text, .. } | Kind::Badge { text, .. } => {
+                Kind::Text { text, .. } => {
                     for key in keys(text) {
                         check(key, ValueKind::Text, "text");
                     }
                 }
-                Kind::Bar { value, text, .. } => {
-                    check(value, ValueKind::Part, "part");
-                    for key in keys(text) {
-                        check(key, ValueKind::Text, "text");
-                    }
-                }
+                Kind::Bar { value, .. } => check(value, ValueKind::Part, "part"),
                 Kind::Button {
-                    text,
                     action,
                     selected,
                     enabled,
                     ..
                 } => {
-                    for key in keys(text) {
-                        check(key, ValueKind::Text, "text");
-                    }
                     check(selected, ValueKind::Flag, "yes-or-no value");
                     check(enabled, ValueKind::Flag, "yes-or-no value");
                     if !self.actions.iter().any(|(name, _)| name == action) {
                         unknown.push(format!("{reference}: the game has no action \"{action}\""));
                     }
                 }
-                Kind::Component { component } => {
-                    if !self.components.iter().any(|c| c.name == component) {
-                        unknown.push(format!("{reference}: the game has no part \"{component}\""));
+                Kind::GamePart { part } => {
+                    if !self.game_parts.iter().any(|c| c.name == part) {
+                        unknown.push(format!("{reference}: the game has no part \"{part}\""));
                     }
                 }
-                Kind::Group | Kind::Frame { .. } | Kind::Icon { .. } | Kind::Divider { .. } => {}
+                Kind::Group | Kind::Image { .. } | Kind::Instance { .. } => {}
             }
             self.walk(&element.children, &reference, unknown);
         }

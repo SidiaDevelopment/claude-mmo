@@ -12,8 +12,8 @@
         568.0,
         620.0
       ],
-      "type": "frame",
-      "style": "panel",
+      "type": "image",
+      "look": "panel",
       "children": [
         {
           "name": "title",
@@ -45,7 +45,8 @@
             540.0,
             9.0
           ],
-          "type": "divider"
+          "type": "image",
+          "look": "divider"
         },
         {
           "name": "mine",
@@ -58,8 +59,8 @@
             264.0,
             324.0
           ],
-          "type": "component",
-          "component": "mine"
+          "type": "game_part",
+          "part": "mine"
         },
         {
           "name": "theirs",
@@ -72,8 +73,8 @@
             264.0,
             324.0
           ],
-          "type": "component",
-          "component": "theirs"
+          "type": "game_part",
+          "part": "theirs"
         },
         {
           "name": "gold",
@@ -86,8 +87,8 @@
             264.0,
             34.0
           ],
-          "type": "component",
-          "component": "gold"
+          "type": "game_part",
+          "part": "gold"
         },
         {
           "name": "line_2",
@@ -100,7 +101,8 @@
             540.0,
             9.0
           ],
-          "type": "divider"
+          "type": "image",
+          "look": "divider"
         },
         {
           "name": "notice",
@@ -113,8 +115,8 @@
             540.0,
             80.0
           ],
-          "type": "component",
-          "component": "notice"
+          "type": "game_part",
+          "part": "notice"
         },
         {
           "name": "confirm",
@@ -127,11 +129,13 @@
             250.0,
             44.0
           ],
-          "type": "button",
-          "text": "{trade.confirm}",
-          "action": "confirm",
-          "style": "confirm",
-          "enabled": "trade.ready"
+          "type": "instance",
+          "component": "confirm_button",
+          "set": {
+            "button.action": "confirm",
+            "button.enabled": "trade.ready",
+            "button/label.text": "{trade.confirm}"
+          }
         },
         {
           "name": "cancel",
@@ -144,9 +148,12 @@
             130.0,
             36.0
           ],
-          "type": "button",
-          "text": "Cancel trade",
-          "action": "cancel"
+          "type": "instance",
+          "component": "button",
+          "set": {
+            "button.action": "cancel",
+            "button/label.text": "Cancel trade"
+          }
         },
         {
           "name": "note",

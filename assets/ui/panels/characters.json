@@ -12,8 +12,8 @@
         520.0,
         550.0
       ],
-      "type": "frame",
-      "style": "panel",
+      "type": "image",
+      "look": "panel",
       "children": [
         {
           "name": "title",
@@ -45,7 +45,8 @@
             460.0,
             9.0
           ],
-          "type": "divider"
+          "type": "image",
+          "look": "divider"
         },
         {
           "name": "list",
@@ -58,8 +59,8 @@
             460.0,
             340.0
           ],
-          "type": "component",
-          "component": "list"
+          "type": "game_part",
+          "part": "list"
         },
         {
           "name": "line_2",
@@ -72,7 +73,8 @@
             460.0,
             9.0
           ],
-          "type": "divider"
+          "type": "image",
+          "look": "divider"
         },
         {
           "name": "enter",
@@ -85,11 +87,13 @@
             170.0,
             44.0
           ],
-          "type": "button",
-          "text": "Enter world",
-          "action": "enter",
-          "style": "main",
-          "enabled": "characters.ready"
+          "type": "instance",
+          "component": "main_button",
+          "set": {
+            "button.action": "enter",
+            "button.enabled": "characters.ready",
+            "button/label.text": "Enter world"
+          }
         },
         {
           "name": "logout",
@@ -102,9 +106,12 @@
             100.0,
             36.0
           ],
-          "type": "button",
-          "text": "Log out",
-          "action": "logout"
+          "type": "instance",
+          "component": "button",
+          "set": {
+            "button.action": "logout",
+            "button/label.text": "Log out"
+          }
         },
         {
           "name": "waiting",

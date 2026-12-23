@@ -35,7 +35,7 @@ impl LoginScreen {
             .flag("login.busy", progress.is_some())
             .text("login.progress", progress.unwrap_or_default());
         let clicked = window::show(ctx, panel, &values, |ui, part| {
-            if part.component != "fields" {
+            if part.part != "fields" {
                 return;
             }
             ui.add_enabled_ui(progress.is_none(), |ui| self.fields(ui));

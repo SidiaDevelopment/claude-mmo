@@ -1,0 +1,103 @@
+{
+  "component": 1,
+  "name": "main_button",
+  "size": [
+    240.0,
+    48.0
+  ],
+  "elements": [
+    {
+      "name": "button",
+      "anchor": "top_left",
+      "offset": [
+        0.0,
+        0.0
+      ],
+      "size": [
+        240.0,
+        48.0
+      ],
+      "fill": "both",
+      "type": "button",
+      "action": "",
+      "image": "button/face",
+      "label": "button/label",
+      "tints": {
+        "hover": [
+          255,
+          236,
+          190,
+          50
+        ],
+        "pressed": [
+          0,
+          0,
+          0,
+          70
+        ],
+        "chosen": [
+          255,
+          236,
+          190,
+          50
+        ],
+        "label_hover": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "label_chosen": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "children": [
+        {
+          "name": "face",
+          "anchor": "top_left",
+          "offset": [
+            0.0,
+            0.0
+          ],
+          "size": [
+            240.0,
+            48.0
+          ],
+          "fill": "both",
+          "type": "image",
+          "look": "main_button"
+        },
+        {
+          "name": "label",
+          "anchor": "top_left",
+          "offset": [
+            0.0,
+            0.0
+          ],
+          "size": [
+            240.0,
+            48.0
+          ],
+          "fill": "both",
+          "type": "text",
+          "text": "Button",
+          "text_size": 19.0,
+          "color": {
+            "custom": [
+              255,
+              244,
+              214,
+              255
+            ]
+          },
+          "font": "display",
+          "align": "center",
+          "shadow": true
+        }
+      ]
+    }
+  ]
+}

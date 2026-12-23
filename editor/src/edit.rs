@@ -100,7 +100,7 @@ impl Document {
     /// Adds an element: into the chosen one if that holds others, else
     /// beside it, else onto the screen. It is chosen afterwards.
     pub fn add(&mut self, name: &str, size: [f32; 2], kind: Kind) -> String {
-        let holds = |e: &Element| matches!(e.kind, Kind::Group | Kind::Frame { .. });
+        let holds = |e: &Element| matches!(e.kind, Kind::Group | Kind::Image { .. });
         let (parent, after) = match &self.selected {
             Some(chosen) if self.screen.find(chosen).is_some_and(holds) => (chosen.clone(), None),
             Some(chosen) => {

@@ -6,11 +6,12 @@ use std::collections::HashSet;
 use engine::egui::{self, Pos2, Rect, Ui};
 use interface::screen::{join, Element, Kind, Screen};
 use interface::{catalogue, Catalogue};
+use interface::{component, Component};
 
 use crate::canvas::{Drag, View};
 use crate::edit::Document;
 use crate::preview::Preview;
-use crate::workspace::{templates, Shared};
+use crate::workspace::{templates, Shared, Want};
 
 /// What the side of the window shows.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -35,6 +36,12 @@ pub enum Ask {
     Parent,
     Rename,
     Delete,
+    /// Keeps the element as a component and leaves an instance of it.
+    MakeComponent,
+    /// Puts the elements of its component in the place of an instance.
+    Unpack,
+    /// Opens the component of an instance.
+    OpenComponent,
 }
 
 pub struct Editing {
@@ -60,6 +67,9 @@ pub struct Editing {
     /// Where on the screen the menu was opened.
     pub(crate) menu_at: Option<Pos2>,
     pub(crate) tab: Tab,
+    /// For a component: how big its instances are made. A screen has none.
+    pub component_size: Option<[f32; 2]>,
+    saved_size: Option<[f32; 2]>,
 }
 
 impl Editing {
@@ -78,6 +88,90 @@ impl Editing {
             list_drag: None,
             menu_at: None,
             tab: Tab::Element,
+            component_size: None,
+            saved_size: None,
+        }
+    }
+
+    /// A component to work on, like a screen of its own size.
+    pub fn of_component(component: &Component) -> Self {
+        let mut editing = Self::new(component.screen());
+        editing.component_size = Some(component.size);
+        editing.saved_size = Some(component.size);
+        editing
+    }
+
+    /// The component as it is now, if this is one.
+    pub fn component(&self) -> Option<Component> {
+        let size = self.component_size?;
+        let screen = &self.doc.screen;
+        Some(Component::new(&screen.name, size, screen.elements.clone()))
+    }
+
+    pub fn changed(&self) -> bool {
+        self.doc.changed() || self.component_size != self.saved_size
+    }
+
+    pub fn mark_saved(&mut self) {
+        self.doc.mark_saved();
+        self.saved_size = self.component_size;
+    }
+
+    /// The screen with the elements of its components in its instances.
+    pub fn shown(&self, shared: &Shared) -> Screen {
+        component::expand(&self.doc.screen, &mut |name| {
+            shared.components.get(name).cloned()
+        })
+    }
+
+    /// Adds an instance of a component, with its middle at `at` on the screen.
+    pub fn instance(&mut self, name: &str, at: Option<Pos2>, shared: &mut Shared) {
+        let Some(component) = shared.components.get(name).cloned() else {
+            shared.note = format!("There is no component \"{name}\".");
+            return;
+        };
+        let inside = |component: &Component| {
+            component::used(&component.screen()).contains(&self.doc.screen.name)
+        };
+        if self.component_size.is_some() && (name == self.doc.screen.name || inside(&component)) {
+            shared.note = format!("A component cannot be in itself: {name} is or holds this one.");
+            return;
+        }
+        let kind = Kind::Instance {
+            component: component.name.clone(),
+            set: std::collections::BTreeMap::new(),
+        };
+        self.add(&component.name, component.size, kind, at, shared);
+    }
+
+    /// Makes a group of the chosen instance that no longer follows its component.
+    fn unpack(&mut self, shared: &mut Shared) {
+        let Some(chosen) = self.doc.selected.clone() else {
+            return;
+        };
+        let Some(instance) = self.doc.screen.find(&chosen) else {
+            return;
+        };
+        let read = &mut |name: &str| shared.components.get(name).cloned();
+        let Some(mut group) = component::unpacked(instance, read) else {
+            shared.note = "Only an instance whose component is there can be unpacked.".to_owned();
+            return;
+        };
+        fn point_into(elements: &mut [Element], instance: &str) {
+            for element in elements {
+                for pointer in element.pointers_mut() {
+                    *pointer = join(instance, pointer);
+                }
+                point_into(&mut element.children, instance);
+            }
+        }
+        point_into(&mut group.children, &chosen);
+        if let Some(element) = self.doc.screen.find_mut(&chosen) {
+            *element = group;
+            shared.note = format!(
+                "Unpacked {}: it no longer follows its component.",
+                self.full(&chosen)
+            );
         }
     }
 
@@ -86,7 +180,8 @@ impl Editing {
     }
 
     pub fn area(&self, shared: &Shared) -> Rect {
-        Rect::from_min_size(Pos2::ZERO, shared.shape.size())
+        let size = self.component_size.map_or(shared.shape.size(), Into::into);
+        Rect::from_min_size(Pos2::ZERO, size)
     }
 
     /// The reference as code and other files name the element.
@@ -161,6 +256,15 @@ impl Editing {
             Ask::Parent => self.doc.select_parent(),
             Ask::Rename => self.start_naming(),
             Ask::Delete => self.doc.delete(),
+            Ask::Unpack => self.unpack(shared),
+            Ask::MakeComponent => shared.want = self.doc.selected.clone().map(Want::MakeComponent),
+            Ask::OpenComponent => {
+                let chosen = self.doc.selected.as_deref();
+                let chosen = chosen.and_then(|c| self.doc.screen.find(c));
+                if let Some(Kind::Instance { component, .. }) = chosen.map(|e| &e.kind) {
+                    shared.want = Some(Want::Open(component.clone()));
+                }
+            }
         }
     }
 }
@@ -201,5 +305,19 @@ pub fn menu(
     item(ui, any, "Choose what it is in", "", Ask::Parent);
     item(ui, any, "Rename", "F2", Ask::Rename);
     item(ui, any, "Delete", "Del", Ask::Delete);
+    ui.separator();
+    let instance = chosen.is_some_and(|e| matches!(e.kind, Kind::Instance { .. }));
+    if instance {
+        item(ui, true, "Open its component", "", Ask::OpenComponent);
+        item(
+            ui,
+            true,
+            "Unpack (stop following the component)",
+            "",
+            Ask::Unpack,
+        );
+    } else {
+        item(ui, any, "Make a component of it", "", Ask::MakeComponent);
+    }
     ask
 }

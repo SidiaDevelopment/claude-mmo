@@ -1,4 +1,4 @@
-//! The looks of frames, buttons, bars and dividers, by name.
+//! The looks of images, by name: boxes and lines, and a few fixed shapes.
 //!
 //! An element of a screen names its style; what the style looks like is in
 //! `assets/ui/styles.json`, which the editor changes. The styles the game was
@@ -11,11 +11,10 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use engine::egui::epaint::Shadow;
-use engine::egui::{self, vec2, Align2, Color32, FontId, Painter, Rect, Shape, Stroke, StrokeKind};
+use engine::egui::{self, vec2, Color32, Painter, Rect, Shape, Stroke, StrokeKind};
 use serde::{Deserialize, Serialize};
 
 use crate::file::locate;
-use crate::screen::Font;
 use crate::skin;
 
 /// Where the styles are, from the folder of the game.
@@ -23,10 +22,13 @@ pub const FILE: &str = "assets/ui/styles.json";
 
 /// The style of a frame that names none.
 pub const PANEL: &str = "panel";
-/// The style of a button that names none.
-pub const PLAIN: &str = "plain";
-/// The style of a bar or a divider that names none.
-pub const DEFAULT: &str = "default";
+/// The line that names no other look.
+pub const DIVIDER: &str = "divider";
+/// Fixed shapes that an image can name as its look.
+pub const COIN: &str = "coin";
+pub const CROSS: &str = "cross";
+pub const MEDALLION: &str = "medallion";
+pub const FIXED: [&str; 3] = [COIN, CROSS, MEDALLION];
 
 /// Red, green, blue, opacity. An opacity of 0 leaves the part out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,6 +53,19 @@ impl Rgba {
     pub fn shown(self) -> bool {
         self.0[3] > 0
     }
+
+    /// This colour with `over` laid over it, as much as `over` is opaque.
+    /// What is not there stays away.
+    pub fn under(self, over: Rgba) -> Self {
+        if !self.shown() {
+            return self;
+        }
+        let part = f32::from(over.0[3]) / 255.0;
+        let mix =
+            |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * part).round() as u8;
+        let [r, g, b, a] = self.0;
+        Self([mix(r, over.0[0]), mix(g, over.0[1]), mix(b, over.0[2]), a])
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -74,6 +89,8 @@ pub struct FrameLook {
     pub radius: f32,
     /// The opacity of the shadow on what is behind. 0: none.
     pub shadow: u8,
+    /// The opacity of a shine on the upper part.
+    pub gloss: u8,
 }
 
 impl Default for FrameLook {
@@ -90,167 +107,106 @@ impl Default for FrameLook {
             corner_reach: 11.0,
             radius: 4.0,
             shadow: 140,
+            gloss: 0,
         }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ButtonLook {
-    pub top: Rgba,
-    pub bottom: Rgba,
-    /// With the mouse on it.
-    pub hover_top: Rgba,
-    pub hover_bottom: Rgba,
-    /// While it is pressed.
-    pub pressed_top: Rgba,
-    pub pressed_bottom: Rgba,
-    /// While what it stands for is chosen (a tab, a setting).
-    pub chosen_top: Rgba,
-    pub chosen_bottom: Rgba,
-    /// A dark band around the button.
-    pub edge: Rgba,
-    pub rim: Rgba,
-    pub rim_hover: Rgba,
-    /// A dark line inside the rim.
-    pub inner: Rgba,
-    pub text: Rgba,
-    pub text_hover: Rgba,
-    pub text_chosen: Rgba,
-    pub font: Font,
-    pub text_size: f32,
-    pub text_shadow: bool,
-    pub radius: f32,
-    /// A cross instead of the words: closes a window.
-    pub cross: bool,
-}
-
-impl Default for ButtonLook {
-    fn default() -> Self {
-        let fill = Rgba::rgb(54, 46, 37);
-        let hover = Rgba::rgb(80, 66, 46);
-        let pressed = Rgba::rgb(118, 88, 40);
-        let chosen = Rgba::rgb(126, 92, 38);
+impl FrameLook {
+    /// Nothing but a dark band: to start another look from.
+    fn bare() -> Self {
         Self {
-            top: fill,
-            bottom: fill,
-            hover_top: hover,
-            hover_bottom: hover,
-            pressed_top: pressed,
-            pressed_bottom: pressed,
-            chosen_top: chosen,
-            chosen_bottom: chosen,
-            edge: Rgba::NONE,
-            rim: Rgba::rgb(84, 68, 44),
-            rim_hover: Rgba::rgb(214, 176, 104),
-            inner: Rgba::NONE,
-            text: Rgba::rgb(234, 226, 208),
-            text_hover: Rgba::rgb(255, 255, 255),
-            text_chosen: Rgba::rgb(214, 176, 104),
-            font: Font::Body,
-            text_size: skin::BODY,
-            text_shadow: false,
-            radius: 3.0,
-            cross: false,
-        }
-    }
-}
-
-impl ButtonLook {
-    /// One colour, brighter under the mouse.
-    fn coloured(fill: (u8, u8, u8)) -> Self {
-        let lit = |c: u8| (f32::from(c) * 1.25).min(255.0) as u8;
-        let plain = Rgba::rgb(fill.0, fill.1, fill.2);
-        let hover = Rgba::rgb(lit(fill.0), lit(fill.1), lit(fill.2));
-        Self {
-            top: plain,
-            bottom: plain,
-            hover_top: hover,
-            hover_bottom: hover,
-            pressed_top: plain,
-            pressed_bottom: plain,
-            chosen_top: plain,
-            chosen_bottom: plain,
-            text_chosen: Rgba::rgb(255, 255, 255),
-            ..Self::default()
-        }
-    }
-
-    /// The golden button for what a window is there for.
-    fn main() -> Self {
-        let rim = Rgba::rgb(240, 204, 128);
-        let text = Rgba::rgb(255, 244, 214);
-        Self {
-            top: Rgba::rgb(176, 130, 56),
-            bottom: Rgba::rgb(104, 72, 28),
-            hover_top: Rgba::rgb(206, 156, 70),
-            hover_bottom: Rgba::rgb(128, 90, 36),
-            pressed_top: Rgba::rgb(112, 78, 30),
-            pressed_bottom: Rgba::rgb(150, 108, 44),
-            chosen_top: Rgba::rgb(206, 156, 70),
-            chosen_bottom: Rgba::rgb(128, 90, 36),
+            top: Rgba::NONE,
+            bottom: Rgba::NONE,
             edge: Rgba::rgb(9, 8, 7),
-            rim,
-            rim_hover: rim,
-            inner: Rgba::black(70),
-            text,
-            text_hover: text,
-            text_chosen: text,
-            font: Font::Display,
-            text_size: skin::MAIN_BUTTON_TEXT,
-            text_shadow: true,
-            radius: 4.0,
-            cross: false,
+            edge_width: 0.0,
+            rim: Rgba::NONE,
+            inner: Rgba::NONE,
+            highlight: 0,
+            corners: Rgba::NONE,
+            corner_reach: 0.0,
+            radius: 0.0,
+            shadow: 0,
+            gloss: 0,
         }
     }
 
-    /// A small hollow with a cross.
-    fn close() -> Self {
-        let top = Rgba::rgb(15, 13, 11);
-        let hover = Rgba::rgb(66, 55, 40);
+    /// The face of a button.
+    fn face(top: Rgba, bottom: Rgba, radius: f32) -> Self {
         Self {
             top,
-            bottom: Rgba::rgb(41, 36, 30),
-            hover_top: top,
-            hover_bottom: hover,
-            pressed_top: top,
-            pressed_bottom: hover,
-            chosen_top: top,
-            chosen_bottom: hover,
-            edge: Rgba::rgb(9, 8, 7),
-            text: Rgba::rgb(168, 158, 140),
-            text_hover: Rgba::rgb(255, 214, 92),
-            text_chosen: Rgba::rgb(255, 214, 92),
-            radius: 4.0,
-            cross: true,
-            ..Self::default()
+            bottom,
+            edge: Rgba::NONE,
+            rim: Rgba::rgb(84, 68, 44),
+            radius,
+            ..Self::bare()
         }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct BarLook {
-    /// The dark band around the bar.
-    pub edge: Rgba,
-    pub rim: Rgba,
-    /// The empty part goes from `groove_top` to `groove_bottom`.
-    pub groove_top: Rgba,
-    pub groove_bottom: Rgba,
-    /// The opacity of the shine on the upper part of what is filled.
-    pub gloss: u8,
-    pub text: Rgba,
+/// What an image is drawn as.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Look<'a> {
+    Box(&'a FrameLook),
+    Line(&'a DividerLook),
+    Coin,
+    /// Two crossed lines in the colour of the image.
+    Cross,
+    /// The round plate of a badge.
+    Medallion,
 }
 
-impl Default for BarLook {
+/// What a button lays over its image and its label while the mouse is on it,
+/// while it is pressed and while what it stands for is chosen. The opacity
+/// of a colour is how much of it is laid over; 0 leaves them as they are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tints {
+    pub hover: Rgba,
+    pub pressed: Rgba,
+    pub chosen: Rgba,
+    pub label_hover: Rgba,
+    pub label_chosen: Rgba,
+}
+
+impl Default for Tints {
     fn default() -> Self {
         Self {
-            edge: Rgba::rgb(9, 8, 7),
-            rim: Rgba::rgb(84, 68, 44),
-            groove_top: Rgba::rgb(9, 8, 7),
-            groove_bottom: Rgba::rgb(32, 28, 24),
-            gloss: 30,
-            text: Rgba::rgb(255, 255, 255),
+            hover: Rgba([255, 236, 190, 40]),
+            pressed: Rgba::black(70),
+            chosen: Rgba([214, 150, 40, 90]),
+            label_hover: Rgba([255, 255, 255, 200]),
+            label_chosen: Rgba::rgb(214, 176, 104),
+        }
+    }
+}
+
+impl Tints {
+    pub fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// What is laid over the image now.
+    pub fn image(&self, now: Pressing) -> Rgba {
+        if now.down {
+            self.pressed
+        } else if now.chosen {
+            self.chosen
+        } else if now.hovered {
+            self.hover
+        } else {
+            Rgba::NONE
+        }
+    }
+
+    /// What is laid over the label now.
+    pub fn label(&self, now: Pressing) -> Rgba {
+        if now.chosen {
+            self.label_chosen
+        } else if now.hovered || now.down {
+            self.label_hover
+        } else {
+            Rgba::NONE
         }
     }
 }
@@ -281,20 +237,16 @@ impl Default for DividerLook {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Sort {
     Frame,
-    Button,
-    Bar,
     Divider,
 }
 
 impl Sort {
-    pub const ALL: [Self; 4] = [Self::Frame, Self::Button, Self::Bar, Self::Divider];
+    pub const ALL: [Self; 2] = [Self::Frame, Self::Divider];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Frame => "Frames",
-            Self::Button => "Buttons",
-            Self::Bar => "Bars",
-            Self::Divider => "Dividers",
+            Self::Frame => "Boxes",
+            Self::Divider => "Lines",
         }
     }
 
@@ -302,8 +254,7 @@ impl Sort {
     pub fn usual(self) -> &'static str {
         match self {
             Self::Frame => PANEL,
-            Self::Button => PLAIN,
-            Self::Bar | Self::Divider => DEFAULT,
+            Self::Divider => DIVIDER,
         }
     }
 }
@@ -313,8 +264,6 @@ impl Sort {
 #[serde(default)]
 pub struct Styles {
     pub frames: BTreeMap<String, FrameLook>,
-    pub buttons: BTreeMap<String, ButtonLook>,
-    pub bars: BTreeMap<String, BarLook>,
     pub dividers: BTreeMap<String, DividerLook>,
 }
 
@@ -341,6 +290,7 @@ impl Styles {
             corner_reach: 0.0,
             radius: 3.0,
             shadow: 0,
+            gloss: 0,
         };
         let slot = FrameLook {
             top: Rgba::rgb(15, 13, 11),
@@ -354,22 +304,56 @@ impl Styles {
             shadow: 0,
             ..FrameLook::default()
         };
+        let groove = FrameLook {
+            top: Rgba::rgb(9, 8, 7),
+            bottom: Rgba::rgb(32, 28, 24),
+            edge_width: 1.5,
+            rim: Rgba::rgb(84, 68, 44),
+            radius: 3.0,
+            ..FrameLook::bare()
+        };
+        // An image gives it its colour.
+        let bar_fill = FrameLook {
+            top: Rgba::rgb(190, 190, 190),
+            bottom: Rgba::rgb(90, 90, 90),
+            edge: Rgba::NONE,
+            radius: 0.0,
+            gloss: 30,
+            ..FrameLook::bare()
+        };
+        let plain = Rgba::rgb(54, 46, 37);
+        let confirm = Rgba::rgb(50, 110, 52);
+        let danger = Rgba::rgb(140, 40, 32);
+        let main = FrameLook {
+            edge: Rgba::rgb(9, 8, 7),
+            edge_width: 1.5,
+            rim: Rgba::rgb(240, 204, 128),
+            inner: Rgba::black(70),
+            ..FrameLook::face(Rgba::rgb(176, 130, 56), Rgba::rgb(104, 72, 28), 4.0)
+        };
+        let close = FrameLook {
+            edge: Rgba::rgb(9, 8, 7),
+            edge_width: 1.5,
+            ..FrameLook::face(Rgba::rgb(15, 13, 11), Rgba::rgb(41, 36, 30), 4.0)
+        };
         let named = |name: &str| name.to_owned();
         Self {
             frames: BTreeMap::from([
                 (named(PANEL), FrameLook::default()),
                 (named("plate"), plate),
                 (named("slot"), slot),
+                (named("groove"), groove),
+                (named("bar_fill"), bar_fill),
+                (named("button"), FrameLook::face(plain, plain, 3.0)),
+                (named("main_button"), main),
+                (
+                    named("confirm_button"),
+                    FrameLook::face(confirm, confirm, 3.0),
+                ),
+                (named("danger_button"), FrameLook::face(danger, danger, 3.0)),
+                (named("close_button"), close),
             ]),
-            buttons: BTreeMap::from([
-                (named(PLAIN), ButtonLook::default()),
-                (named("main"), ButtonLook::main()),
-                (named("confirm"), ButtonLook::coloured((50, 110, 52))),
-                (named("danger"), ButtonLook::coloured((140, 40, 32))),
-                (named("close"), ButtonLook::close()),
-            ]),
-            bars: BTreeMap::from([(named(DEFAULT), BarLook::default())]),
-            dividers: BTreeMap::from([(named(DEFAULT), DividerLook::default())]),
+            dividers: BTreeMap::from([(named(DIVIDER), DividerLook::default())]),
         }
     }
 
@@ -380,15 +364,11 @@ impl Styles {
         #[serde(default)]
         struct Stored {
             frames: BTreeMap<String, FrameLook>,
-            buttons: BTreeMap<String, ButtonLook>,
-            bars: BTreeMap<String, BarLook>,
             dividers: BTreeMap<String, DividerLook>,
         }
         let stored: Stored = serde_json::from_str(text).map_err(|error| error.to_string())?;
         let mut styles = Self::built_in();
         styles.frames.extend(stored.frames);
-        styles.buttons.extend(stored.buttons);
-        styles.bars.extend(stored.bars);
         styles.dividers.extend(stored.dividers);
         Ok(styles)
     }
@@ -400,32 +380,47 @@ impl Styles {
         text
     }
 
+    /// The look an image names: a fixed shape, a box or a line. An unknown
+    /// name is the usual box.
+    pub fn look(&self, name: &str) -> Look<'_> {
+        match name {
+            COIN => Look::Coin,
+            CROSS => Look::Cross,
+            MEDALLION => Look::Medallion,
+            _ => match (self.frames.get(name), self.dividers.get(name)) {
+                (None, Some(line)) => Look::Line(line),
+                _ => Look::Box(self.frame(name)),
+            },
+        }
+    }
+
+    /// All names an image can have as its look.
+    pub fn looks(&self) -> Vec<String> {
+        let mut names = self.names(Sort::Frame);
+        names.extend(self.names(Sort::Divider));
+        names.extend(FIXED.map(str::to_owned));
+        names
+    }
+
+    /// Which sort a look is of; `None`: a fixed shape or nothing.
+    pub fn sort_of(&self, name: &str) -> Option<Sort> {
+        Sort::ALL.into_iter().find(|sort| self.has(*sort, name))
+    }
+
     pub fn frame(&self, name: &str) -> &FrameLook {
         let found = self.frames.get(name).or_else(|| self.frames.get(PANEL));
         found.unwrap_or_else(|| &BUILT_IN.frames[PANEL])
     }
 
-    pub fn button(&self, name: &str) -> &ButtonLook {
-        let found = self.buttons.get(name).or_else(|| self.buttons.get(PLAIN));
-        found.unwrap_or_else(|| &BUILT_IN.buttons[PLAIN])
-    }
-
-    pub fn bar(&self, name: &str) -> &BarLook {
-        let found = self.bars.get(name).or_else(|| self.bars.get(DEFAULT));
-        found.unwrap_or_else(|| &BUILT_IN.bars[DEFAULT])
-    }
-
     pub fn divider(&self, name: &str) -> &DividerLook {
         let found = self.dividers.get(name);
-        let found = found.or_else(|| self.dividers.get(DEFAULT));
-        found.unwrap_or_else(|| &BUILT_IN.dividers[DEFAULT])
+        let found = found.or_else(|| self.dividers.get(DIVIDER));
+        found.unwrap_or_else(|| &BUILT_IN.dividers[DIVIDER])
     }
 
     pub fn names(&self, sort: Sort) -> Vec<String> {
         match sort {
             Sort::Frame => self.frames.keys().cloned().collect(),
-            Sort::Button => self.buttons.keys().cloned().collect(),
-            Sort::Bar => self.bars.keys().cloned().collect(),
             Sort::Divider => self.dividers.keys().cloned().collect(),
         }
     }
@@ -433,8 +428,6 @@ impl Styles {
     pub fn has(&self, sort: Sort, name: &str) -> bool {
         match sort {
             Sort::Frame => self.frames.contains_key(name),
-            Sort::Button => self.buttons.contains_key(name),
-            Sort::Bar => self.bars.contains_key(name),
             Sort::Divider => self.dividers.contains_key(name),
         }
     }
@@ -456,14 +449,6 @@ impl Styles {
                 let look = self.frames.get(from)?.clone();
                 self.frames.insert(name.clone(), look);
             }
-            Sort::Button => {
-                let look = self.buttons.get(from)?.clone();
-                self.buttons.insert(name.clone(), look);
-            }
-            Sort::Bar => {
-                let look = self.bars.get(from)?.clone();
-                self.bars.insert(name.clone(), look);
-            }
             Sort::Divider => {
                 let look = self.dividers.get(from)?.clone();
                 self.dividers.insert(name.clone(), look);
@@ -478,14 +463,6 @@ impl Styles {
             Sort::Frame => match BUILT_IN.frames.get(name) {
                 Some(look) => drop(self.frames.insert(name.to_owned(), look.clone())),
                 None => drop(self.frames.remove(name)),
-            },
-            Sort::Button => match BUILT_IN.buttons.get(name) {
-                Some(look) => drop(self.buttons.insert(name.to_owned(), look.clone())),
-                None => drop(self.buttons.remove(name)),
-            },
-            Sort::Bar => match BUILT_IN.bars.get(name) {
-                Some(look) => drop(self.bars.insert(name.to_owned(), look.clone())),
-                None => drop(self.bars.remove(name)),
             },
             Sort::Divider => match BUILT_IN.dividers.get(name) {
                 Some(look) => drop(self.dividers.insert(name.to_owned(), look.clone())),
@@ -509,8 +486,6 @@ impl Styles {
         }
         match sort {
             Sort::Frame => moved(&mut self.frames, from, to),
-            Sort::Button => moved(&mut self.buttons, from, to),
-            Sort::Bar => moved(&mut self.bars, from, to),
             Sort::Divider => moved(&mut self.dividers, from, to),
         }
     }
@@ -593,8 +568,25 @@ fn fill(painter: &Painter, rect: Rect, radius: f32, top: Rgba, bottom: Rgba, rou
     }
 }
 
-/// Draws a frame.
-pub fn frame(painter: &Painter, rect: Rect, look: &FrameLook) {
+/// Draws a box. `over` is laid over its colours; `color` takes the place of
+/// its fill: as it is if the fill is one colour, from lighter to darker if
+/// it is two.
+pub fn frame(painter: &Painter, rect: Rect, look: &FrameLook, over: Rgba, color: Option<Color32>) {
+    let (top, bottom) = match color {
+        None => (look.top, look.bottom),
+        Some(color) => {
+            let own = |color: Color32| {
+                let [r, g, b, a] = color.to_srgba_unmultiplied();
+                Rgba([r, g, b, a])
+            };
+            if look.top == look.bottom {
+                (own(color), own(color))
+            } else {
+                (own(skin::shade(color, 1.3)), own(skin::shade(color, 0.62)))
+            }
+        }
+    };
+    let (top, bottom) = (top.under(over), bottom.under(over));
     if look.shadow > 0 {
         let shadow = Shadow {
             offset: [0, 5],
@@ -611,14 +603,18 @@ pub fn frame(painter: &Painter, rect: Rect, look: &FrameLook) {
     } else {
         rect
     };
-    fill(painter, inside, look.radius, look.top, look.bottom, !banded);
+    fill(painter, inside, look.radius, top, bottom, !banded);
+    if look.gloss > 0 {
+        let upper = inside.with_max_y(inside.top() + inside.height() * 0.42);
+        painter.rect_filled(upper, 0.0, Color32::from_white_alpha(look.gloss));
+    }
     if look.rim.shown() {
         let at = if banded {
             rect.shrink(look.edge_width * 0.5)
         } else {
             rect
         };
-        let rim = Stroke::new(1.0, look.rim.color());
+        let rim = Stroke::new(1.0, look.rim.under(over).color());
         let radius = (look.radius - 1.0).max(0.0);
         painter.rect_stroke(at, radius, rim, StrokeKind::Inside);
     }
@@ -656,98 +652,6 @@ pub struct Pressing {
     pub hovered: bool,
     pub down: bool,
     pub chosen: bool,
-}
-
-/// Draws a button with its words.
-pub fn button(painter: &Painter, rect: Rect, text: &str, look: &ButtonLook, now: Pressing) {
-    let (top, bottom) = if now.down {
-        (look.pressed_top, look.pressed_bottom)
-    } else if now.chosen {
-        (look.chosen_top, look.chosen_bottom)
-    } else if now.hovered {
-        (look.hover_top, look.hover_bottom)
-    } else {
-        (look.top, look.bottom)
-    };
-    let banded = look.edge.shown();
-    let face = if banded {
-        painter.rect_filled(rect, look.radius, look.edge.color());
-        rect.shrink(1.5)
-    } else {
-        rect
-    };
-    fill(painter, face, look.radius, top, bottom, !banded);
-    let lit = now.hovered || now.down;
-    let rim = if lit { look.rim_hover } else { look.rim };
-    let radius = (look.radius - 1.0).max(0.0);
-    if rim.shown() {
-        let rim = Stroke::new(1.0, rim.color());
-        painter.rect_stroke(face, radius, rim, StrokeKind::Inside);
-    }
-    if look.inner.shown() {
-        let inner = Stroke::new(1.0, look.inner.color());
-        painter.rect_stroke(face.shrink(1.0), radius, inner, StrokeKind::Inside);
-    }
-    let color = if now.chosen {
-        look.text_chosen
-    } else if lit {
-        look.text_hover
-    } else {
-        look.text
-    };
-    let color = color.color();
-    if look.cross {
-        let reach = (rect.size().min_elem() * 0.2).max(3.0);
-        for side in [-1.0, 1.0] {
-            let arm = vec2(reach, reach * side);
-            let ends = [rect.center() - arm, rect.center() + arm];
-            painter.line_segment(ends, Stroke::new(2.0, color));
-        }
-        return;
-    }
-    let font = match look.font {
-        Font::Body => FontId::proportional(look.text_size),
-        Font::Display => skin::display(painter.ctx(), look.text_size),
-    };
-    let at = rect.center() + vec2(0.0, skin::middle_shift(painter, &font));
-    if look.text_shadow {
-        skin::shadowed(painter, at, Align2::CENTER_CENTER, text, font, color);
-    } else {
-        painter.text(at, Align2::CENTER_CENTER, text, font, color);
-    }
-}
-
-/// Draws a bar in its groove. `part` is how much of it is filled, 0..1.
-pub fn bar(painter: &Painter, rect: Rect, part: f32, text: &str, color: Color32, look: &BarLook) {
-    let round = (rect.height() * 0.25).min(3.0);
-    let around = rect.expand(1.5);
-    if look.edge.shown() {
-        painter.rect_filled(around, round + 1.0, look.edge.color());
-    }
-    let (top, bottom) = (look.groove_top.color(), look.groove_bottom.color());
-    painter.add(skin::gradient(rect, top, bottom));
-    let part = part.clamp(0.0, 1.0);
-    if part > 0.0 {
-        let filled = Rect::from_min_size(rect.min, vec2(rect.width() * part, rect.height()));
-        let (light, dark) = (skin::shade(color, 1.3), skin::shade(color, 0.62));
-        painter.add(skin::gradient(filled, light, dark));
-        let gloss = filled.with_max_y(filled.top() + filled.height() * 0.42);
-        painter.rect_filled(gloss, 0.0, Color32::from_white_alpha(look.gloss));
-        if part < 1.0 && filled.width() > 2.0 {
-            let end = Stroke::new(1.0, Color32::from_white_alpha(110));
-            painter.vline(filled.right() - 0.5, filled.y_range(), end);
-        }
-    }
-    if look.rim.shown() {
-        let rim = Stroke::new(1.0, look.rim.color());
-        painter.rect_stroke(around, round + 1.0, rim, StrokeKind::Outside);
-    }
-    if !text.is_empty() {
-        let font = FontId::proportional((rect.height() - 5.0).clamp(11.0, 16.0));
-        let at = rect.center();
-        let color = look.text.color();
-        skin::shadowed(painter, at, Align2::CENTER_CENTER, text, font, color);
-    }
 }
 
 /// Draws the line of a divider through the middle of `rect`.
@@ -792,31 +696,41 @@ mod tests {
 
     #[test]
     fn the_file_changes_and_adds_but_never_takes_away() {
-        let text = r#"{"buttons": {"plain": {"text_size": 30.0}, "ghost": {"radius": 9.0}}}"#;
+        let text = r#"{"frames": {"panel": {"radius": 30.0}, "ghost": {"radius": 9.0}}}"#;
         let styles = Styles::parse(text).unwrap();
-        assert_eq!(styles.button("plain").text_size, 30.0);
-        assert_eq!(styles.button("ghost").radius, 9.0);
+        assert_eq!(styles.frame("panel").radius, 30.0);
+        assert_eq!(styles.frame("ghost").radius, 9.0);
         // What the file leaves out is as built.
-        assert_eq!(styles.button("main"), BUILT_IN.button("main"));
-        assert_eq!(styles.frame("panel"), &FrameLook::default());
+        assert_eq!(styles.frame("slot"), BUILT_IN.frame("slot"));
+        assert_eq!(styles.look("divider"), Look::Line(&DividerLook::default()));
+        assert_eq!(styles.look("coin"), Look::Coin);
         // An unknown name looks like the usual style.
-        assert_eq!(styles.button("nothing").text_size, 30.0);
+        assert_eq!(styles.frame("nothing").radius, 30.0);
         assert_eq!(Styles::parse(&styles.to_text()).unwrap(), styles);
     }
 
     #[test]
     fn styles_are_copied_renamed_and_removed() {
         let mut styles = Styles::built_in();
-        let copy = styles.copy(Sort::Button, "main").unwrap();
-        assert_eq!(copy, "main_2");
-        assert!(styles.rename(Sort::Button, &copy, "big"));
-        assert!(!styles.rename(Sort::Button, "main", "other"));
-        assert!(!styles.rename(Sort::Button, "big", "plain"));
-        styles.buttons.get_mut("main").unwrap().text_size = 40.0;
+        let copy = styles.copy(Sort::Frame, "slot").unwrap();
+        assert_eq!(copy, "slot_2");
+        assert!(styles.rename(Sort::Frame, &copy, "big"));
+        assert!(!styles.rename(Sort::Frame, "slot", "other"));
+        assert!(!styles.rename(Sort::Frame, "big", "panel"));
+        styles.frames.get_mut("slot").unwrap().radius = 40.0;
         // One of the game goes back to how it was built; an own one goes.
-        styles.remove(Sort::Button, "main");
-        styles.remove(Sort::Button, "big");
+        styles.remove(Sort::Frame, "slot");
+        styles.remove(Sort::Frame, "big");
         assert_eq!(styles, Styles::built_in());
+    }
+
+    #[test]
+    fn a_colour_is_laid_over_another() {
+        let grey = Rgba::rgb(100, 100, 100);
+        assert_eq!(grey.under(Rgba::NONE), grey);
+        assert_eq!(grey.under(Rgba::rgb(255, 0, 0)), Rgba::rgb(255, 0, 0));
+        assert_eq!(grey.under(Rgba([200, 100, 0, 128])).0, [150, 100, 50, 255]);
+        assert_eq!(Rgba::NONE.under(Rgba::rgb(255, 0, 0)), Rgba::NONE);
     }
 
     #[test]

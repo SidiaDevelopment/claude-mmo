@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use crate::catalogue::{flag, text, Catalogue, Component};
+use crate::catalogue::{flag, text, Catalogue, GamePart};
 use crate::file::{locate, ScreenFile};
 use crate::screen::Screen;
 
@@ -41,7 +41,7 @@ pub const PANELS: &[Panel] = &[
         catalogue: Catalogue {
             values: &[],
             actions: &[("respawn", "Brings the character back to life in the town")],
-            components: &[],
+            game_parts: &[],
         },
         built_in: include_str!("../../../assets/ui/panels/death.json"),
     },
@@ -55,7 +55,7 @@ pub const PANELS: &[Panel] = &[
                 "Seconds that leaving the world takes",
             )],
             actions: &[("close", "Closes the window")],
-            components: &[],
+            game_parts: &[],
         },
         built_in: include_str!("../../../assets/ui/panels/help.json"),
     },
@@ -71,7 +71,7 @@ pub const PANELS: &[Panel] = &[
                 text("bag.size", "30", "Places of the bag"),
             ],
             actions: &[("close", "Closes the window")],
-            components: &[
+            game_parts: &[
                 part(
                     "worn",
                     [293.0, 84.0],
@@ -96,7 +96,7 @@ pub const PANELS: &[Panel] = &[
                 ("destroy", "Destroys the item for good"),
                 ("keep", "Closes the question"),
             ],
-            components: &[],
+            game_parts: &[],
         },
         built_in: include_str!("../../../assets/ui/panels/destroy.json"),
     },
@@ -115,7 +115,7 @@ pub const PANELS: &[Panel] = &[
                 ("party", "Shows the party"),
                 ("guild", "Shows the guild"),
             ],
-            components: &[part(
+            game_parts: &[part(
                 "lists",
                 [402.0, 494.0],
                 "The name field and the list of the chosen tab",
@@ -138,7 +138,7 @@ pub const PANELS: &[Panel] = &[
                 ("buy", "Shows the goods of the merchant"),
                 ("sell", "Shows what can be sold"),
             ],
-            components: &[part(
+            game_parts: &[part(
                 "goods",
                 [540.0, 510.0],
                 "The list of things to buy or to sell",
@@ -163,7 +163,7 @@ pub const PANELS: &[Panel] = &[
                 ("confirm", "Confirms the offers as they are shown"),
                 ("cancel", "Ends the trade"),
             ],
-            components: &[
+            game_parts: &[
                 part(
                     "mine",
                     [264.0, 324.0],
@@ -194,7 +194,7 @@ pub const PANELS: &[Panel] = &[
                 ),
             ],
             actions: &[("dismiss", "Closes the window")],
-            components: &[part(
+            game_parts: &[part(
                 "summary",
                 [540.0, 140.0],
                 "What was given and received",
@@ -223,7 +223,7 @@ pub const PANELS: &[Panel] = &[
                 ("accept", "Accepts the invitation"),
                 ("decline", "Declines the invitation"),
             ],
-            components: &[],
+            game_parts: &[],
         },
         built_in: include_str!("../../../assets/ui/panels/invitation.json"),
     },
@@ -236,7 +236,7 @@ pub const PANELS: &[Panel] = &[
                 text("asked.seconds", "24", "Seconds until the question is gone"),
             ],
             actions: &[("cancel", "Takes the question back")],
-            components: &[],
+            game_parts: &[],
         },
         built_in: include_str!("../../../assets/ui/panels/asking.json"),
     },
@@ -252,7 +252,7 @@ pub const PANELS: &[Panel] = &[
                 ("characters", "Leaves to the character selection"),
                 ("quit", "Leaves and closes the game"),
             ],
-            components: &[],
+            game_parts: &[],
         },
         built_in: include_str!("../../../assets/ui/panels/menu.json"),
     },
@@ -274,7 +274,7 @@ pub const PANELS: &[Panel] = &[
                 ("graphics", "Opens the graphics options"),
                 ("camera", "Opens the camera options"),
             ],
-            components: &[part(
+            game_parts: &[part(
                 "settings",
                 [640.0, 1200.0],
                 "The switches and sliders of the open section",
@@ -303,7 +303,7 @@ pub const PANELS: &[Panel] = &[
                 ("stay", "Stops leaving"),
                 ("quit", "Closes the game at once"),
             ],
-            components: &[],
+            game_parts: &[],
         },
         built_in: include_str!("../../../assets/ui/panels/leaving.json"),
     },
@@ -325,7 +325,7 @@ pub const PANELS: &[Panel] = &[
                 ("register", "To creating an account"),
                 ("cancel", "Stops logging in"),
             ],
-            components: &[part(
+            game_parts: &[part(
                 "fields",
                 [460.0, 200.0],
                 "User name, password and what went wrong",
@@ -351,7 +351,7 @@ pub const PANELS: &[Panel] = &[
                 ("login", "To logging in"),
                 ("cancel", "Stops logging in"),
             ],
-            components: &[part(
+            game_parts: &[part(
                 "fields",
                 [460.0, 300.0],
                 "User name, the password twice and what went wrong",
@@ -379,7 +379,7 @@ pub const PANELS: &[Panel] = &[
                 ("enter", "Enters the world with the chosen character"),
                 ("logout", "Back to the login"),
             ],
-            components: &[part(
+            game_parts: &[part(
                 "list",
                 [460.0, 340.0],
                 "The characters, the field for a new one and what went wrong",
@@ -389,8 +389,8 @@ pub const PANELS: &[Panel] = &[
     },
 ];
 
-const fn part(name: &'static str, size: [f32; 2], about: &'static str) -> Component {
-    Component { name, size, about }
+const fn part(name: &'static str, size: [f32; 2], about: &'static str) -> GamePart {
+    GamePart { name, size, about }
 }
 
 pub fn find(name: &str) -> Option<&'static Panel> {
@@ -458,7 +458,10 @@ mod tests {
             let screen = panel.built_in();
             assert_eq!(screen.name, panel.name);
             assert_eq!(screen.problems(), Vec::<String>::new(), "{}", panel.name);
-            let unknown = panel.catalogue.unknown(&screen);
+            // With its components: the actions of buttons are set on their instances.
+            let shown = crate::Components::located().expand(&screen);
+            assert_eq!(shown.problems(), Vec::<String>::new(), "{}", panel.name);
+            let unknown = panel.catalogue.unknown(&shown);
             assert_eq!(unknown, Vec::<String>::new(), "{}", panel.name);
             assert_eq!(
                 screen.to_text().replace("\r\n", "\n"),

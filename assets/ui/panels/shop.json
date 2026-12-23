@@ -12,8 +12,8 @@
         568.0,
         640.0
       ],
-      "type": "frame",
-      "style": "panel",
+      "type": "image",
+      "look": "panel",
       "children": [
         {
           "name": "title",
@@ -45,11 +45,12 @@
             28.0,
             28.0
           ],
-          "hint": "Close (E)",
-          "type": "button",
-          "text": "Close",
-          "action": "close",
-          "style": "close"
+          "type": "instance",
+          "component": "close_button",
+          "set": {
+            "button.action": "close",
+            "button.hint": "Close (E)"
+          }
         },
         {
           "name": "line",
@@ -62,7 +63,8 @@
             540.0,
             9.0
           ],
-          "type": "divider"
+          "type": "image",
+          "look": "divider"
         },
         {
           "name": "buy",
@@ -75,10 +77,13 @@
             60.0,
             30.0
           ],
-          "type": "button",
-          "text": "Buy",
-          "action": "buy",
-          "selected": "tab.buy"
+          "type": "instance",
+          "component": "button",
+          "set": {
+            "button.action": "buy",
+            "button.selected": "tab.buy",
+            "button/label.text": "Buy"
+          }
         },
         {
           "name": "sell",
@@ -91,10 +96,13 @@
             60.0,
             30.0
           ],
-          "type": "button",
-          "text": "Sell",
-          "action": "sell",
-          "selected": "tab.sell"
+          "type": "instance",
+          "component": "button",
+          "set": {
+            "button.action": "sell",
+            "button.selected": "tab.sell",
+            "button/label.text": "Sell"
+          }
         },
         {
           "name": "gold",
@@ -126,8 +134,8 @@
             17.0,
             17.0
           ],
-          "type": "icon",
-          "icon": "coin"
+          "type": "image",
+          "look": "coin"
         },
         {
           "name": "line_2",
@@ -140,7 +148,8 @@
             540.0,
             9.0
           ],
-          "type": "divider"
+          "type": "image",
+          "look": "divider"
         },
         {
           "name": "goods",
@@ -153,8 +162,8 @@
             540.0,
             510.0
           ],
-          "type": "component",
-          "component": "goods"
+          "type": "game_part",
+          "part": "goods"
         }
       ]
     }

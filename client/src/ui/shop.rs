@@ -54,7 +54,7 @@ impl ShopWindow {
             .flag("tab.buy", !self.selling)
             .flag("tab.sell", self.selling);
         let clicked = window::show(ctx, "shop", &values, |ui, part| {
-            if part.component != "goods" {
+            if part.part != "goods" {
                 return;
             }
             if self.selling {

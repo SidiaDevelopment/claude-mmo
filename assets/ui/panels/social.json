@@ -12,8 +12,8 @@
         430.0,
         624.0
       ],
-      "type": "frame",
-      "style": "panel",
+      "type": "image",
+      "look": "panel",
       "children": [
         {
           "name": "title",
@@ -45,11 +45,12 @@
             28.0,
             28.0
           ],
-          "hint": "Close (O)",
-          "type": "button",
-          "text": "Close",
-          "action": "close",
-          "style": "close"
+          "type": "instance",
+          "component": "close_button",
+          "set": {
+            "button.action": "close",
+            "button.hint": "Close (O)"
+          }
         },
         {
           "name": "line",
@@ -62,7 +63,8 @@
             402.0,
             9.0
           ],
-          "type": "divider"
+          "type": "image",
+          "look": "divider"
         },
         {
           "name": "friends",
@@ -75,10 +77,13 @@
             86.0,
             30.0
           ],
-          "type": "button",
-          "text": "Friends",
-          "action": "friends",
-          "selected": "tab.friends"
+          "type": "instance",
+          "component": "button",
+          "set": {
+            "button.action": "friends",
+            "button.selected": "tab.friends",
+            "button/label.text": "Friends"
+          }
         },
         {
           "name": "party",
@@ -91,10 +96,13 @@
             70.0,
             30.0
           ],
-          "type": "button",
-          "text": "Party",
-          "action": "party",
-          "selected": "tab.party"
+          "type": "instance",
+          "component": "button",
+          "set": {
+            "button.action": "party",
+            "button.selected": "tab.party",
+            "button/label.text": "Party"
+          }
         },
         {
           "name": "guild",
@@ -107,10 +115,13 @@
             70.0,
             30.0
           ],
-          "type": "button",
-          "text": "Guild",
-          "action": "guild",
-          "selected": "tab.guild"
+          "type": "instance",
+          "component": "button",
+          "set": {
+            "button.action": "guild",
+            "button.selected": "tab.guild",
+            "button/label.text": "Guild"
+          }
         },
         {
           "name": "line_2",
@@ -123,7 +134,8 @@
             402.0,
             9.0
           ],
-          "type": "divider"
+          "type": "image",
+          "look": "divider"
         },
         {
           "name": "lists",
@@ -136,8 +148,8 @@
             402.0,
             494.0
           ],
-          "type": "component",
-          "component": "lists"
+          "type": "game_part",
+          "part": "lists"
         }
       ]
     }

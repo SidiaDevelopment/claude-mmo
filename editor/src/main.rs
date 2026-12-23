@@ -148,10 +148,8 @@ fn run(options: Options) -> anyhow::Result<()> {
         let (sort, name) = wanted.split_once('/').unwrap_or((&wanted, ""));
         let sort = match sort {
             "frame" => Sort::Frame,
-            "button" => Sort::Button,
-            "bar" => Sort::Bar,
             "divider" => Sort::Divider,
-            _ => anyhow::bail!("\"{sort}\" is not frame, button, bar or divider"),
+            _ => anyhow::bail!("\"{sort}\" is not frame or divider"),
         };
         anyhow::ensure!(
             workspace.styling.choose(sort, name),

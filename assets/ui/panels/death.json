@@ -12,8 +12,8 @@
         392.0,
         236.0
       ],
-      "type": "frame",
-      "style": "panel",
+      "type": "image",
+      "look": "panel",
       "children": [
         {
           "name": "title",
@@ -45,7 +45,8 @@
             300.0,
             10.0
           ],
-          "type": "divider"
+          "type": "image",
+          "look": "divider"
         },
         {
           "name": "words",
@@ -77,10 +78,12 @@
             340.0,
             44.0
           ],
-          "type": "button",
-          "text": "Respawn (R)",
-          "action": "respawn",
-          "style": "main"
+          "type": "instance",
+          "component": "main_button",
+          "set": {
+            "button.action": "respawn",
+            "button/label.text": "Respawn (R)"
+          }
         }
       ]
     }

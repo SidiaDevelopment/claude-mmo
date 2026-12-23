@@ -5,12 +5,17 @@ use engine::egui::{
     self, vec2, Color32, ComboBox, DragValue, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
 };
 use interface::catalogue::ValueKind;
-use interface::screen::{within, Anchor, Attach, Element, Font, Icon, Kind, Tint};
-use interface::style::{self, Sort};
-use interface::{skin, Catalogue};
+use std::collections::BTreeMap;
 
-use crate::editing::{Editing, Tab};
+use interface::component::Value;
+use interface::screen::{within, Anchor, Attach, By, Element, Fill, Font, Kind, Tint};
+use interface::style;
+use interface::{component, skin, Catalogue, Component};
+
+use crate::canvas::ElementDrag;
+use crate::editing::{Ask, Editing, Tab};
 use crate::icons;
+use crate::styling;
 use crate::workspace::{Shared, CHOSEN};
 
 impl Editing {
@@ -47,12 +52,11 @@ impl Editing {
 
     fn fields(&mut self, ui: &mut Ui, shared: &mut Shared) {
         let Some(chosen) = self.doc.selected.clone() else {
-            ui.add_space(8.0);
-            ui.label("Nothing is chosen.");
-            ui.add_space(4.0);
-            ui.weak("Click an element on the screen or in the list to change it.");
-            ui.weak("Right click on the screen adds one where the mouse is.");
-            self.problems(ui);
+            card(ui, "Nothing is chosen", |ui| {
+                ui.weak("Click an element on the screen or in the list to change it.");
+                ui.weak("Right click on the screen adds one where the mouse is.");
+            });
+            self.problems(ui, shared);
             return;
         };
         if self.doc.screen.find(&chosen).is_none() {
@@ -70,11 +74,12 @@ impl Editing {
             _ => name.to_owned(),
         };
         let kind = self.doc.screen.find(&chosen).map(|e| e.kind.clone());
+        ui.add_space(6.0);
         ui.horizontal(|ui| {
             if let Some(kind) = &kind {
                 let (rect, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
                 icons::kind(ui.painter(), rect, kind, CHOSEN);
-                ui.label(RichText::new(kind.label()).strong());
+                ui.label(RichText::new(kind.label()).color(CHOSEN));
             }
             let field = egui::TextEdit::singleline(&mut text)
                 .desired_width(f32::INFINITY)
@@ -94,9 +99,9 @@ impl Editing {
                 self.naming = Some((chosen.clone(), text));
             }
         });
+        ui.add_space(2.0);
         ui.horizontal(|ui| {
-            ui.weak("Reference");
-            ui.monospace(&full);
+            ui.monospace(RichText::new(&full).color(Color32::from_gray(150)));
             let hint = "Copies the reference: the name to give to code, or to Claude";
             if ui.small_button("Copy").on_hover_text(hint).clicked() {
                 ui.ctx().copy_text(full.clone());
@@ -107,57 +112,95 @@ impl Editing {
             return;
         };
         let references = self.doc.screen.references();
+        // What a button can show: the elements that are drawn after it.
+        let later = references.iter().skip_while(|r| **r != chosen).skip(1);
+        let offered: Vec<(String, &'static str)> = later
+            .filter_map(|r| Some((r.clone(), self.doc.screen.find(r)?.kind.label())))
+            .collect();
         let focus_text = std::mem::take(&mut self.focus_text);
         let Some(element) = self.doc.screen.find_mut(&chosen) else {
             return;
         };
 
-        section(ui, element.kind.label());
-        kind_fields(ui, element, catalogue, focus_text);
-
-        section(ui, "Place");
-        egui::Grid::new("place")
-            .num_columns(2)
-            .spacing([12.0, 6.0])
-            .show(ui, |ui| {
-                ui.label("Position");
+        let mut ask = None;
+        let label = element.kind.label();
+        card(ui, label, |ui| {
+            if let Kind::Instance { component, set } = &mut element.kind {
+                let known = shared.components.contains_key(component.as_str());
                 ui.horizontal(|ui| {
-                    ui.add(DragValue::new(&mut element.offset[0]).prefix("X  "));
-                    ui.add(DragValue::new(&mut element.offset[1]).prefix("Y  "));
-                })
-                .response
-                .on_hover_text("How far from the point it is placed from");
-                ui.end_row();
-                ui.label("Size");
-                ui.horizontal(|ui| {
-                    let least = 1.0..=f32::MAX;
-                    ui.add(
-                        DragValue::new(&mut element.size[0])
-                            .prefix("W  ")
-                            .range(least.clone()),
-                    );
-                    ui.add(
-                        DragValue::new(&mut element.size[1])
-                            .prefix("H  ")
-                            .range(least),
-                    );
+                    ui.label("of");
+                    ui.strong(component.as_str());
+                    if !known {
+                        ui.colored_label(skin::PROBLEM, "missing");
+                    }
+                    let hint = "Opens the component. What is changed there changes every \
+                                instance of it.";
+                    let open = egui::Button::new("Open");
+                    if ui.add_enabled(known, open).on_hover_text(hint).clicked() {
+                        ask = Some(Ask::OpenComponent);
+                    }
+                    let hint = "Puts the elements of the component here. They no longer follow it.";
+                    let unpack = egui::Button::new("Unpack");
+                    if ui.add_enabled(known, unpack).on_hover_text(hint).clicked() {
+                        ask = Some(Ask::Unpack);
+                    }
                 });
-                ui.end_row();
-            });
-        ui.add_space(4.0);
+                if let Some(found) = shared.components.get(component.as_str()) {
+                    overrides(ui, found, set, catalogue);
+                }
+            }
+            kind_fields(
+                ui,
+                element,
+                catalogue,
+                focus_text,
+                &offered,
+                &shared.pictures,
+            );
+        });
+
         let mut anchor = element.anchor;
         let mut attach = element.attach.clone();
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
+        card(ui, "Place", |ui| {
+            grid("place").show(ui, |ui| {
+                let wide = element.fill.width();
+                let high = element.fill.height();
+                ui.label(if wide || high {
+                    "Position / room"
+                } else {
+                    "Position"
+                })
+                .on_hover_text(
+                    "How far from the point it is placed from. In a direction it fills: \
+                         the room left free at both sides.",
+                );
+                pair(ui, &mut element.offset, ["X", "Y"], f32::MIN);
+                ui.end_row();
+                ui.label("Size");
+                pair(ui, &mut element.size, ["W", "H"], 1.0);
+                ui.end_row();
+                ui.label("Fills").on_hover_text(
+                    "As wide or as high as what it is in, whatever size that has: for what is \
+                     in a component, so that it follows the size of every instance.",
+                );
+                ComboBox::from_id_salt("fill")
+                    .selected_text(element.fill.label())
+                    .width(FIELD)
+                    .show_ui(ui, |ui| {
+                        for fill in Fill::ALL {
+                            ui.selectable_value(&mut element.fill, fill, fill.label());
+                        }
+                    });
+                ui.end_row();
                 ui.label("Anchor").on_hover_text(
                     "The corner, side or middle that the element holds on to. With the bottom \
                      right, it keeps its distance from the bottom right in every window.",
                 );
-                nine(ui, "anchor", &mut anchor);
-                ui.weak(anchor.label());
-            });
-            ui.add_space(16.0);
-            ui.vertical(|ui| {
+                tall(ui, 52.0, |ui| {
+                    nine(ui, "anchor", &mut anchor);
+                    ui.weak(anchor.label());
+                });
+                ui.end_row();
                 ui.label("Placed from").on_hover_text(
                     "Usually what the element is in. Another element can be chosen instead, \
                      to stay beside or below it. Only elements drawn earlier can be chosen.",
@@ -167,7 +210,7 @@ impl Editing {
                     .map_or("what it is in", |a| a.element.as_str());
                 ComboBox::from_id_salt("attach")
                     .selected_text(shown.to_owned())
-                    .width(190.0)
+                    .width(FIELD)
                     .show_ui(ui, |ui| {
                         if ui
                             .selectable_label(attach.is_none(), "what it is in")
@@ -187,20 +230,74 @@ impl Editing {
                             }
                         }
                     });
+                ui.end_row();
                 if let Some(attach) = &mut attach {
-                    ui.horizontal(|ui| {
+                    ui.label("From its");
+                    tall(ui, 52.0, |ui| {
                         nine(ui, "point", &mut attach.point);
-                        ui.weak(format!("from its\n{}", attach.point.label()));
+                        ui.weak(attach.point.label());
                     });
+                    ui.end_row();
                 }
             });
         });
 
-        section(ui, "Behaviour");
-        egui::Grid::new("behaviour")
-            .num_columns(2)
-            .spacing([12.0, 6.0])
-            .show(ui, |ui| {
+        card(ui, "Children", |ui| {
+            grid("arrange").show(ui, |ui| {
+                ui.label("Arranged").on_hover_text(
+                    "Puts what is in the element side by side, below each other or in a grid, \
+                     in the order of the list. Their own position does not count then. In a \
+                     row, one that fills the height is as high as the row.",
+                );
+                let shown = element.arrange.map_or("each by itself", |a| a.by.label());
+                ComboBox::from_id_salt("arrange")
+                    .selected_text(shown)
+                    .width(FIELD)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_label(element.arrange.is_none(), "each by itself")
+                            .clicked()
+                        {
+                            element.arrange = None;
+                        }
+                        for by in By::ALL {
+                            let is = element.arrange.is_some_and(|a| a.by == by);
+                            if ui.selectable_label(is, by.label()).clicked() {
+                                let mut arrange = element.arrange.unwrap_or_default();
+                                arrange.by = by;
+                                element.arrange = Some(arrange);
+                            }
+                        }
+                    });
+                ui.end_row();
+                let Some(arrange) = &mut element.arrange else {
+                    return;
+                };
+                ui.label("Gap")
+                    .on_hover_text("The room between two of them");
+                pair(ui, &mut arrange.gap, ["X", "Y"], 0.0);
+                ui.end_row();
+                ui.label("Padding")
+                    .on_hover_text("The room left free at the sides, and at the top and bottom");
+                pair(ui, &mut arrange.padding, ["X", "Y"], 0.0);
+                ui.end_row();
+                if arrange.by == By::Grid {
+                    ui.label("In a line");
+                    ui.add_sized(
+                        [NUMBER, 20.0],
+                        DragValue::new(&mut arrange.columns).range(1..=64),
+                    );
+                    ui.end_row();
+                    ui.label("Each is")
+                        .on_hover_text("The size every one is given");
+                    pair(ui, &mut arrange.cell, ["W", "H"], 1.0);
+                    ui.end_row();
+                }
+            });
+        });
+
+        card(ui, "Behaviour", |ui| {
+            grid("behaviour").show(ui, |ui| {
                 ui.label("Shown");
                 pick(
                     ui,
@@ -216,36 +313,92 @@ impl Editing {
                 ui.add(
                     egui::TextEdit::singleline(&mut element.hint)
                         .hint_text("Shown while the mouse rests on it")
-                        .desired_width(230.0),
+                        .desired_width(FIELD),
                 );
                 ui.end_row();
             });
+        });
         if anchor != element.anchor || attach != element.attach {
             self.doc.rehang(&chosen, area, |element| {
                 element.anchor = anchor;
                 element.attach = attach;
             });
         }
-        self.problems(ui);
+        self.problems(ui, shared);
+        if let Some(ask) = ask {
+            self.apply(ask, shared);
+        }
     }
 
-    fn problems(&mut self, ui: &mut Ui) {
+    fn problems(&mut self, ui: &mut Ui, shared: &Shared) {
         let mut problems = self.doc.screen.problems();
-        problems.extend(self.catalogue().unknown(&self.doc.screen));
+        // A component is for many screens: which values it may use is theirs to say.
+        if self.component_size.is_none() {
+            // With what its instances set: the actions of their buttons.
+            problems.extend(self.catalogue().unknown(&self.shown(shared)));
+        }
         if problems.is_empty() {
             return;
         }
-        section(ui, "Problems");
-        for problem in problems {
-            ui.label(RichText::new(problem).color(skin::PROBLEM));
-        }
+        card(ui, "Problems", |ui| {
+            for problem in problems {
+                ui.label(RichText::new(problem).color(skin::PROBLEM));
+            }
+        });
     }
 }
 
-fn section(ui: &mut Ui, title: &str) {
-    ui.add_space(10.0);
-    ui.label(RichText::new(title).strong().color(Color32::from_gray(210)));
-    ui.separator();
+/// How wide the names of the fields are, and the fields themselves: the
+/// same everywhere, so that they stand below each other.
+const LABEL: f32 = 96.0;
+const FIELD: f32 = 230.0;
+const NUMBER: f32 = 111.0;
+
+/// A part of the side with a title that folds it away.
+fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
+    ui.add_space(8.0);
+    egui::Frame::new()
+        .fill(Color32::from_gray(33))
+        .stroke(Stroke::new(1.0, Color32::from_gray(52)))
+        .corner_radius(6.0)
+        .inner_margin(egui::Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let words = RichText::new(title).strong().color(Color32::from_gray(225));
+            egui::CollapsingHeader::new(words)
+                .id_salt(("card", title))
+                .default_open(true)
+                .show_unindented(ui, |ui| {
+                    ui.add_space(4.0);
+                    body(ui);
+                });
+        });
+}
+
+/// Names at the left, fields at the right.
+fn grid(id: &str) -> egui::Grid {
+    egui::Grid::new(id)
+        .num_columns(2)
+        .spacing([12.0, 7.0])
+        .min_col_width(LABEL)
+}
+
+/// A field that is higher than a line: the row of its grid is as high.
+fn tall(ui: &mut Ui, height: f32, body: impl FnOnce(&mut Ui)) {
+    let layout = egui::Layout::left_to_right(egui::Align::Center);
+    ui.allocate_ui_with_layout(vec2(FIELD, height), layout, body);
+}
+
+/// Two numbers side by side, together as wide as a field.
+fn pair(ui: &mut Ui, values: &mut [f32; 2], names: [&str; 2], least: f32) {
+    ui.horizontal(|ui| {
+        for (value, name) in values.iter_mut().zip(names) {
+            let number = DragValue::new(value)
+                .prefix(format!("{name}  "))
+                .range(least..=f32::MAX);
+            ui.add_sized([NUMBER, 20.0], number);
+        }
+    });
 }
 
 /// A small picture of a rectangle with its nine points, to choose one.
@@ -296,7 +449,7 @@ fn pick(
     };
     ComboBox::from_id_salt(id)
         .selected_text(shown)
-        .width(230.0)
+        .width(FIELD)
         .show_ui(ui, |ui| {
             if ui.selectable_label(key.is_empty(), none).clicked() {
                 key.clear();
@@ -320,7 +473,7 @@ fn text_field(ui: &mut Ui, text: &mut String, catalogue: &Catalogue, focus: bool
     ui.vertical(|ui| {
         let field = egui::TextEdit::multiline(text)
             .desired_rows(1)
-            .desired_width(230.0);
+            .desired_width(FIELD);
         let field = ui.add(field);
         if focus {
             field.request_focus();
@@ -354,7 +507,7 @@ fn tint(ui: &mut Ui, id: &str, tint: &mut Tint) {
         }
         ComboBox::from_id_salt(id)
             .selected_text(tint.label())
-            .width(170.0)
+            .width(FIELD - 52.0)
             .show_ui(ui, |ui| {
                 for named in Tint::NAMED {
                     ui.horizontal(|ui| {
@@ -376,25 +529,22 @@ pub fn wanted_style() -> egui::Id {
     egui::Id::unique("open this style")
 }
 
-/// Chooses the style of an element among those there are, and opens it.
-fn style_pick(ui: &mut Ui, sort: Sort, name: &mut String) {
+/// Chooses the look of an image among those there are, and opens it.
+fn look_pick(ui: &mut Ui, name: &mut String) {
     let styles = style::current(ui.ctx());
     ui.horizontal(|ui| {
-        let known = styles.has(sort, name);
-        let shown = if known {
-            name.clone()
-        } else {
-            format!("{name} (missing)")
-        };
-        ComboBox::from_id_salt(("style", sort.label()))
-            .selected_text(shown)
-            .width(170.0)
+        ComboBox::from_id_salt("look")
+            .selected_text(name.clone())
+            .width(FIELD - 52.0)
             .show_ui(ui, |ui| {
-                for choice in styles.names(sort) {
+                for choice in styles.looks() {
                     ui.selectable_value(name, choice.clone(), choice);
                 }
             });
-        let hint = "Opens the style, to change how it looks everywhere";
+        let Some(sort) = styles.sort_of(name) else {
+            return;
+        };
+        let hint = "Opens the look, to change it everywhere";
         if ui.small_button("Edit").on_hover_text(hint).clicked() {
             let wanted = Some((sort, name.clone()));
             ui.ctx().data_mut(|d| d.insert_temp(wanted_style(), wanted));
@@ -402,185 +552,431 @@ fn style_pick(ui: &mut Ui, sort: Sort, name: &mut String) {
     });
 }
 
-/// The fields that only one type of element has.
-fn kind_fields(ui: &mut Ui, element: &mut Element, catalogue: &Catalogue, focus: bool) {
-    let mut new_size = None;
-    egui::Grid::new("kind")
-        .num_columns(2)
-        .spacing([12.0, 6.0])
-        .show(ui, |ui| match &mut element.kind {
-            Kind::Group => {
-                ui.weak("Holds other elements together;\nnothing of its own is drawn.");
-                ui.end_row();
+/// Chooses what the game does on a click.
+fn action_pick(ui: &mut Ui, id: &str, action: &mut String, catalogue: &Catalogue) {
+    let shown = if action.is_empty() {
+        "nothing"
+    } else {
+        action.as_str()
+    };
+    ComboBox::from_id_salt(id)
+        .selected_text(shown.to_owned())
+        .width(FIELD)
+        .show_ui(ui, |ui| {
+            for (name, about) in catalogue.actions {
+                let label = ui.selectable_label(action == name, *name);
+                if label.on_hover_text(*about).clicked() {
+                    (*name).clone_into(action);
+                }
             }
-            Kind::Divider { style } => {
-                ui.label("Style");
-                style_pick(ui, Sort::Divider, style);
-                ui.end_row();
-            }
-            Kind::Frame { style } => {
-                ui.label("Style");
-                style_pick(ui, Sort::Frame, style);
-                ui.end_row();
-            }
-            Kind::Text {
-                text,
-                text_size,
-                color,
-                font,
-                align,
-                shadow,
-                wrap,
-            } => {
-                ui.label("Text");
-                text_field(ui, text, catalogue, focus);
-                ui.end_row();
-                ui.label("Font");
-                ui.horizontal(|ui| {
-                    ui.selectable_value(font, Font::Body, "Body");
-                    ui.selectable_value(font, Font::Display, "Title");
-                    ui.add(
-                        DragValue::new(text_size)
-                            .range(6.0..=200.0)
-                            .speed(0.25)
-                            .suffix(" px"),
-                    );
-                });
-                ui.end_row();
-                ui.label("Colour");
-                tint(ui, "color", color);
-                ui.end_row();
-                ui.label("Stands");
-                ui.horizontal(|ui| {
-                    nine(ui, "align", align);
-                    ui.vertical(|ui| {
-                        ui.weak(format!("at the {}\nof its box", align.label()));
-                        ui.checkbox(shadow, "Shadow");
-                        ui.checkbox(wrap, "Several lines")
-                            .on_hover_text("Long text goes on in the next line of its box");
-                    });
-                });
-                ui.end_row();
-            }
-            Kind::Bar {
-                value,
-                text,
-                color,
-                style,
-            } => {
-                ui.label("Style");
-                style_pick(ui, Sort::Bar, style);
-                ui.end_row();
-                ui.label("Shows");
-                pick(
-                    ui,
-                    "value",
-                    value,
-                    catalogue,
-                    ValueKind::Part,
-                    "nothing",
-                    "",
-                );
-                ui.end_row();
-                ui.label("Text on it");
-                text_field(ui, text, catalogue, focus);
-                ui.end_row();
-                ui.label("Colour");
-                tint(ui, "color", color);
-                ui.end_row();
-            }
-            Kind::Badge { text, caption } => {
-                ui.label("Number");
-                text_field(ui, text, catalogue, focus);
-                ui.end_row();
-                ui.label("Caption");
-                ui.text_edit_singleline(caption);
-                ui.end_row();
-            }
-            Kind::Icon { icon } => {
-                ui.label("Icon");
-                ui.selectable_value(icon, Icon::Coin, "Coin");
-                ui.end_row();
-            }
-            Kind::Button {
-                text,
-                action,
-                selected,
-                style,
-                enabled,
-            } => {
-                ui.label("Text");
-                text_field(ui, text, catalogue, focus);
-                ui.end_row();
-                ui.label("Style");
-                style_pick(ui, Sort::Button, style);
-                ui.end_row();
-                ui.label("On click");
-                let shown = if action.is_empty() {
-                    "nothing"
-                } else {
-                    action.as_str()
-                };
-                ComboBox::from_id_salt("action")
-                    .selected_text(shown.to_owned())
-                    .width(230.0)
-                    .show_ui(ui, |ui| {
-                        for (name, about) in catalogue.actions {
-                            let label = ui.selectable_label(action == name, *name);
-                            if label.on_hover_text(*about).clicked() {
-                                (*name).clone_into(action);
-                            }
-                        }
-                        if catalogue.actions.is_empty() {
-                            ui.weak("The game offers this screen no actions yet.");
-                        }
-                    });
-                ui.end_row();
-                ui.label("Lit");
-                pick(
-                    ui,
-                    "selected",
-                    selected,
-                    catalogue,
-                    ValueKind::Flag,
-                    "never",
-                    "when ",
-                );
-                ui.end_row();
-                ui.label("Works");
-                pick(
-                    ui,
-                    "enabled",
-                    enabled,
-                    catalogue,
-                    ValueKind::Flag,
-                    "always",
-                    "when ",
-                );
-                ui.end_row();
-            }
-            Kind::Component { component } => {
-                ui.label("Part");
-                ComboBox::from_id_salt("component")
-                    .selected_text(component.clone())
-                    .width(230.0)
-                    .show_ui(ui, |ui| {
-                        for part in catalogue.components {
-                            let label = ui.selectable_label(component == part.name, part.name);
-                            if label.on_hover_text(part.about).clicked() {
-                                part.name.clone_into(component);
-                                new_size = Some(part.size);
-                            }
-                        }
-                    });
-                ui.end_row();
-                ui.label("");
-                ui.weak(
-                    "The game draws it and decides its size.\nThe anchor is the point that stays.",
-                );
-                ui.end_row();
+            if catalogue.actions.is_empty() {
+                ui.weak("The game offers this screen no actions yet.");
             }
         });
+}
+
+/// A field that holds another element: one is dragged onto it from the list
+/// of elements, or chosen. `kinds` are the types that fit.
+fn slot(
+    ui: &mut Ui,
+    id: &str,
+    reference: &mut String,
+    offered: &[(String, &'static str)],
+    kinds: &[&str],
+) {
+    let fits = |wanted: &str| {
+        offered
+            .iter()
+            .any(|(reference, kind)| reference == wanted && kinds.contains(kind))
+    };
+    let shown = if reference.is_empty() {
+        "none: drag one here".to_owned()
+    } else if fits(reference) {
+        reference.clone()
+    } else {
+        format!("{reference} (does not fit)")
+    };
+    let field = ComboBox::from_id_salt(id)
+        .selected_text(shown)
+        .width(FIELD)
+        .show_ui(ui, |ui| {
+            if ui.selectable_label(reference.is_empty(), "none").clicked() {
+                reference.clear();
+            }
+            let fitting = offered.iter().filter(|(_, kind)| kinds.contains(kind));
+            for (choice, kind) in fitting {
+                let label = format!("{choice}   ({})", kind.to_lowercase());
+                if ui.selectable_label(reference == choice, label).clicked() {
+                    choice.clone_into(reference);
+                }
+            }
+        })
+        .response;
+    if let Some(carried) = field.dnd_hover_payload::<ElementDrag>() {
+        let color = if fits(&carried.0) {
+            skin::GAIN
+        } else {
+            skin::PROBLEM
+        };
+        let line = Stroke::new(2.0, color);
+        ui.painter()
+            .rect_stroke(field.rect.expand(2.0), 4.0, line, StrokeKind::Outside);
+    }
+    if let Some(carried) = field.dnd_release_payload::<ElementDrag>() {
+        if fits(&carried.0) {
+            carried.0.clone_into(reference);
+        }
+    }
+}
+
+/// What an instance has of its own: the words of the texts and what the
+/// buttons of its component do. What is the same as in the component is not
+/// kept.
+fn overrides(
+    ui: &mut Ui,
+    found: &Component,
+    set: &mut BTreeMap<String, Value>,
+    catalogue: &Catalogue,
+) {
+    fn walk<'a>(elements: &'a [Element], parent: &str, all: &mut Vec<(String, &'a Element)>) {
+        for element in elements {
+            let reference = interface::screen::join(parent, &element.name);
+            all.push((reference.clone(), element));
+            walk(&element.children, &reference, all);
+        }
+    }
+    let mut all = Vec::new();
+    walk(&found.elements, "", &mut all);
+    let mut rows: Vec<(String, &Element, &str, &str)> = Vec::new();
+    for (reference, element) in &all {
+        match &element.kind {
+            Kind::Text { .. } => rows.push((reference.clone(), element, "text", "Text")),
+            Kind::Image { color: Some(_), .. } => {
+                rows.push((reference.clone(), element, "color", "Colour"));
+            }
+            Kind::Bar { .. } => rows.push((reference.clone(), element, "value", "Shows")),
+            Kind::Button { .. } => {
+                rows.push((reference.clone(), element, "action", "On click"));
+                rows.push((reference.clone(), element, "selected", "Lit"));
+                rows.push((reference.clone(), element, "enabled", "Works"));
+                rows.push((reference.clone(), element, "hint", "Hint"));
+            }
+            _ => {}
+        }
+    }
+    if rows.is_empty() {
+        return;
+    }
+    ui.add_space(6.0);
+    ui.label(RichText::new("In this instance").color(Color32::from_gray(160)))
+        .on_hover_text("What this instance has of its own. The rest is as in the component.");
+    ui.add_space(2.0);
+    grid("overrides").show(ui, |ui| {
+        for (reference, element, field, label) in rows {
+            let key = component::key_of(&reference, field);
+            let usual = component::field(element, field).unwrap_or(Value::String(String::new()));
+            let own = set.get(&key).cloned();
+            let before = own.clone().unwrap_or_else(|| usual.clone());
+            let mut value = before.clone();
+            // Its own values stand out; the arrow beside takes them back.
+            let mut reset = false;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let name = RichText::new(label);
+                let name = if own.is_some() {
+                    name.color(CHOSEN)
+                } else {
+                    name
+                };
+                ui.label(name).on_hover_text(format!("Of {reference}"));
+                let hint = "Its own in this instance. Click: as in the component again";
+                reset = own.is_some() && ui.small_button("⟲").on_hover_text(hint).clicked();
+            });
+            ui.horizontal(|ui| {
+                if field == "color" {
+                    let was = component::value_tint(&value).unwrap_or_default();
+                    let mut color = was;
+                    tint(ui, &key, &mut color);
+                    if color != was {
+                        value = component::tint_value(color);
+                    }
+                } else {
+                    let mut text = value.as_str().unwrap_or_default().to_owned();
+                    let flag = ValueKind::Flag;
+                    match field {
+                        "text" => text_field(ui, &mut text, catalogue, false),
+                        "action" => action_pick(ui, &key, &mut text, catalogue),
+                        "selected" => pick(ui, &key, &mut text, catalogue, flag, "never", "when "),
+                        "enabled" => pick(ui, &key, &mut text, catalogue, flag, "always", "when "),
+                        "value" => {
+                            pick(
+                                ui,
+                                &key,
+                                &mut text,
+                                catalogue,
+                                ValueKind::Part,
+                                "nothing",
+                                "",
+                            );
+                        }
+                        _ => {
+                            let hint = "Shown while the mouse rests on it";
+                            let field = egui::TextEdit::singleline(&mut text).hint_text(hint);
+                            ui.add(field.desired_width(FIELD));
+                        }
+                    }
+                    value = Value::String(text);
+                }
+            });
+            if reset {
+                value = usual.clone();
+            }
+            ui.end_row();
+            // Only what was changed here: nothing is tidied behind the back.
+            if value == before {
+                continue;
+            }
+            if value == usual {
+                set.remove(&key);
+            } else {
+                set.insert(key, value);
+            }
+        }
+    });
+}
+
+/// The fields that only one type of element has.
+fn kind_fields(
+    ui: &mut Ui,
+    element: &mut Element,
+    catalogue: &Catalogue,
+    focus: bool,
+    offered: &[(String, &'static str)],
+    pictures: &[String],
+) {
+    let mut new_size = None;
+    grid("kind").show(ui, |ui| match &mut element.kind {
+        Kind::Group => {
+            ui.weak("Holds other elements together;\nnothing of its own is drawn.");
+            ui.end_row();
+        }
+        Kind::Image {
+            look,
+            picture,
+            borders,
+            color,
+        } => {
+            ui.label("Picture").on_hover_text(
+                "A PNG file of assets/ui/images. Put a file there and it is in this list. \
+                     None: a drawn look instead.",
+            );
+            let known = picture.is_empty() || pictures.contains(picture);
+            let shown = match (picture.is_empty(), known) {
+                (true, _) => "none: a drawn look".to_owned(),
+                (false, true) => picture.clone(),
+                (false, false) => format!("{picture} (missing)"),
+            };
+            ComboBox::from_id_salt("picture")
+                .selected_text(shown)
+                .width(FIELD)
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(picture.is_empty(), "none: a drawn look")
+                        .clicked()
+                    {
+                        picture.clear();
+                    }
+                    for choice in pictures {
+                        ui.selectable_value(picture, choice.clone(), choice);
+                    }
+                    if pictures.is_empty() {
+                        ui.weak("There are no PNG files in assets/ui/images yet.");
+                    }
+                });
+            ui.end_row();
+            if picture.is_empty() {
+                ui.label("Look").on_hover_text(
+                    "What is drawn: a box or a line of the styles, or a fixed shape \
+                         (coin, cross, medallion).",
+                );
+                look_pick(ui, look);
+                ui.end_row();
+            } else {
+                if let Some(texture) = interface::picture::get(ui.ctx(), picture) {
+                    ui.label("");
+                    tall(ui, 58.0, |ui| {
+                        let size = texture.resolution_vec2();
+                        let small = egui::Image::new(&texture).max_size(vec2(96.0, 56.0));
+                        ui.add(small);
+                        ui.weak(format!("{} x {}", size.x, size.y));
+                    });
+                    ui.end_row();
+                }
+                ui.label("Borders").on_hover_text(
+                    "Left, top, right and bottom, in points of the picture: they keep \
+                         their size when the picture is stretched, only the middle grows. \
+                         All 0: the whole picture is stretched.",
+                );
+                ui.horizontal(|ui| {
+                    for (border, name) in borders.iter_mut().zip(["L", "T", "R", "B"]) {
+                        let number = DragValue::new(border)
+                            .prefix(format!("{name} "))
+                            .range(0.0..=4096.0);
+                        ui.add_sized([52.0, 20.0], number);
+                    }
+                });
+                ui.end_row();
+            }
+            ui.label("Colour").on_hover_text(
+                "Tints a picture. Of a drawn look, it takes the place of the fill of a \
+                     box or of the lines of a cross.",
+            );
+            ui.horizontal(|ui| {
+                let mut own = color.is_some();
+                ui.checkbox(&mut own, "");
+                match (own, &mut *color) {
+                    (true, Some(color)) => tint(ui, "color", color),
+                    (true, None) => *color = Some(Tint::White),
+                    (false, _) => {
+                        *color = None;
+                        ui.weak("as it is");
+                    }
+                }
+            });
+            ui.end_row();
+        }
+        Kind::Text {
+            text,
+            text_size,
+            color,
+            font,
+            align,
+            shadow,
+            wrap,
+        } => {
+            ui.label("Text");
+            text_field(ui, text, catalogue, focus);
+            ui.end_row();
+            ui.label("Font");
+            ui.horizontal(|ui| {
+                ui.selectable_value(font, Font::Body, "Body");
+                ui.selectable_value(font, Font::Display, "Title");
+                ui.add(
+                    DragValue::new(text_size)
+                        .range(6.0..=200.0)
+                        .speed(0.25)
+                        .suffix(" px"),
+                );
+            });
+            ui.end_row();
+            ui.label("Colour");
+            tint(ui, "color", color);
+            ui.end_row();
+            ui.label("Stands");
+            ui.horizontal(|ui| {
+                nine(ui, "align", align);
+                ui.vertical(|ui| {
+                    ui.weak(format!("at the {}\nof its box", align.label()));
+                    ui.checkbox(shadow, "Shadow");
+                    ui.checkbox(wrap, "Several lines")
+                        .on_hover_text("Long text goes on in the next line of its box");
+                });
+            });
+            ui.end_row();
+        }
+        Kind::Bar { value, fill } => {
+            ui.label("Shows");
+            pick(
+                ui,
+                "value",
+                value,
+                catalogue,
+                ValueKind::Part,
+                "nothing",
+                "",
+            );
+            ui.end_row();
+            ui.label("Fill").on_hover_text(
+                "The element that is shown as much of its width as the value says. Drag \
+                     an image here from the list of elements.",
+            );
+            slot(ui, "fill", fill, offered, &["Image"]);
+            ui.end_row();
+        }
+        Kind::Button {
+            action,
+            selected,
+            enabled,
+            image,
+            label,
+            tints,
+        } => {
+            ui.label("On click");
+            action_pick(ui, "action", action, catalogue);
+            ui.end_row();
+            ui.label("Lit");
+            pick(
+                ui,
+                "selected",
+                selected,
+                catalogue,
+                ValueKind::Flag,
+                "never",
+                "when ",
+            );
+            ui.end_row();
+            ui.label("Works");
+            pick(
+                ui,
+                "enabled",
+                enabled,
+                catalogue,
+                ValueKind::Flag,
+                "always",
+                "when ",
+            );
+            ui.end_row();
+            ui.label("Image").on_hover_text(
+                "The element that shows the button: it changes with the mouse on the \
+                     button. Drag an image here from the list of elements.",
+            );
+            slot(ui, "image", image, offered, &["Image"]);
+            ui.end_row();
+            ui.label("Label").on_hover_text(
+                "The words or the icon of the button. Drag a text or an image here from \
+                     the list of elements.",
+            );
+            slot(ui, "label", label, offered, &["Text", "Image"]);
+            ui.end_row();
+            ui.label(RichText::new("Laid over").color(Color32::from_gray(160)))
+                .on_hover_text(
+                    "The colours the button lays over its image and its label. The \
+                         opacity of a colour is how much of it; 0 changes nothing.",
+                );
+            ui.end_row();
+            styling::tint_fields(ui, tints);
+        }
+        Kind::Instance { .. } => {}
+        Kind::GamePart { part } => {
+            ui.label("Part");
+            ComboBox::from_id_salt("part")
+                .selected_text(part.clone())
+                .width(FIELD)
+                .show_ui(ui, |ui| {
+                    for offered in catalogue.game_parts {
+                        let label = ui.selectable_label(part == offered.name, offered.name);
+                        if label.on_hover_text(offered.about).clicked() {
+                            offered.name.clone_into(part);
+                            new_size = Some(offered.size);
+                        }
+                    }
+                });
+            ui.end_row();
+            ui.label("");
+            ui.weak("The game draws it and decides its size.\nThe anchor is the point that stays.");
+            ui.end_row();
+        }
+    });
     if let Some(size) = new_size {
         element.size = size;
     }

@@ -46,7 +46,7 @@ impl SocialWindow {
             .flag("tab.party", self.tab == Tab::Party)
             .flag("tab.guild", self.tab == Tab::Guild);
         let clicked = window::show(ctx, "social", &values, |ui, part| {
-            if part.component != "lists" {
+            if part.part != "lists" {
                 return;
             }
             if !social.known {

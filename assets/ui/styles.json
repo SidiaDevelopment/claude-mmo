@@ -1,5 +1,313 @@
 {
   "frames": {
+    "bar_fill": {
+      "top": [
+        190,
+        190,
+        190,
+        255
+      ],
+      "bottom": [
+        90,
+        90,
+        90,
+        255
+      ],
+      "edge": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "edge_width": 0.0,
+      "rim": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "inner": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "highlight": 0,
+      "corners": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "corner_reach": 0.0,
+      "radius": 0.0,
+      "shadow": 0,
+      "gloss": 30
+    },
+    "button": {
+      "top": [
+        54,
+        46,
+        37,
+        255
+      ],
+      "bottom": [
+        54,
+        46,
+        37,
+        255
+      ],
+      "edge": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "edge_width": 0.0,
+      "rim": [
+        84,
+        68,
+        44,
+        255
+      ],
+      "inner": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "highlight": 0,
+      "corners": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "corner_reach": 0.0,
+      "radius": 3.0,
+      "shadow": 0,
+      "gloss": 0
+    },
+    "close_button": {
+      "top": [
+        15,
+        13,
+        11,
+        255
+      ],
+      "bottom": [
+        41,
+        36,
+        30,
+        255
+      ],
+      "edge": [
+        9,
+        8,
+        7,
+        255
+      ],
+      "edge_width": 1.5,
+      "rim": [
+        84,
+        68,
+        44,
+        255
+      ],
+      "inner": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "highlight": 0,
+      "corners": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "corner_reach": 0.0,
+      "radius": 4.0,
+      "shadow": 0,
+      "gloss": 0
+    },
+    "confirm_button": {
+      "top": [
+        50,
+        110,
+        52,
+        255
+      ],
+      "bottom": [
+        50,
+        110,
+        52,
+        255
+      ],
+      "edge": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "edge_width": 0.0,
+      "rim": [
+        84,
+        68,
+        44,
+        255
+      ],
+      "inner": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "highlight": 0,
+      "corners": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "corner_reach": 0.0,
+      "radius": 3.0,
+      "shadow": 0,
+      "gloss": 0
+    },
+    "danger_button": {
+      "top": [
+        140,
+        40,
+        32,
+        255
+      ],
+      "bottom": [
+        140,
+        40,
+        32,
+        255
+      ],
+      "edge": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "edge_width": 0.0,
+      "rim": [
+        84,
+        68,
+        44,
+        255
+      ],
+      "inner": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "highlight": 0,
+      "corners": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "corner_reach": 0.0,
+      "radius": 3.0,
+      "shadow": 0,
+      "gloss": 0
+    },
+    "groove": {
+      "top": [
+        9,
+        8,
+        7,
+        255
+      ],
+      "bottom": [
+        32,
+        28,
+        24,
+        255
+      ],
+      "edge": [
+        9,
+        8,
+        7,
+        255
+      ],
+      "edge_width": 1.5,
+      "rim": [
+        84,
+        68,
+        44,
+        255
+      ],
+      "inner": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "highlight": 0,
+      "corners": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "corner_reach": 0.0,
+      "radius": 3.0,
+      "shadow": 0,
+      "gloss": 0
+    },
+    "main_button": {
+      "top": [
+        176,
+        130,
+        56,
+        255
+      ],
+      "bottom": [
+        104,
+        72,
+        28,
+        255
+      ],
+      "edge": [
+        9,
+        8,
+        7,
+        255
+      ],
+      "edge_width": 1.5,
+      "rim": [
+        240,
+        204,
+        128,
+        255
+      ],
+      "inner": [
+        0,
+        0,
+        0,
+        70
+      ],
+      "highlight": 0,
+      "corners": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "corner_reach": 0.0,
+      "radius": 4.0,
+      "shadow": 0,
+      "gloss": 0
+    },
     "panel": {
       "top": [
         42,
@@ -41,7 +349,8 @@
       ],
       "corner_reach": 11.0,
       "radius": 4.0,
-      "shadow": 140
+      "shadow": 140,
+      "gloss": 0
     },
     "plate": {
       "top": [
@@ -84,7 +393,8 @@
       ],
       "corner_reach": 0.0,
       "radius": 3.0,
-      "shadow": 0
+      "shadow": 0,
+      "gloss": 0
     },
     "slot": {
       "top": [
@@ -127,533 +437,12 @@
       ],
       "corner_reach": 0.0,
       "radius": 4.0,
-      "shadow": 0
-    }
-  },
-  "buttons": {
-    "close": {
-      "top": [
-        15,
-        13,
-        11,
-        255
-      ],
-      "bottom": [
-        41,
-        36,
-        30,
-        255
-      ],
-      "hover_top": [
-        15,
-        13,
-        11,
-        255
-      ],
-      "hover_bottom": [
-        66,
-        55,
-        40,
-        255
-      ],
-      "pressed_top": [
-        15,
-        13,
-        11,
-        255
-      ],
-      "pressed_bottom": [
-        66,
-        55,
-        40,
-        255
-      ],
-      "chosen_top": [
-        15,
-        13,
-        11,
-        255
-      ],
-      "chosen_bottom": [
-        66,
-        55,
-        40,
-        255
-      ],
-      "edge": [
-        9,
-        8,
-        7,
-        255
-      ],
-      "rim": [
-        84,
-        68,
-        44,
-        255
-      ],
-      "rim_hover": [
-        214,
-        176,
-        104,
-        255
-      ],
-      "inner": [
-        0,
-        0,
-        0,
-        0
-      ],
-      "text": [
-        168,
-        158,
-        140,
-        255
-      ],
-      "text_hover": [
-        255,
-        214,
-        92,
-        255
-      ],
-      "text_chosen": [
-        255,
-        214,
-        92,
-        255
-      ],
-      "font": "body",
-      "text_size": 18.0,
-      "text_shadow": false,
-      "radius": 4.0,
-      "cross": true
-    },
-    "confirm": {
-      "top": [
-        50,
-        110,
-        52,
-        255
-      ],
-      "bottom": [
-        50,
-        110,
-        52,
-        255
-      ],
-      "hover_top": [
-        62,
-        137,
-        65,
-        255
-      ],
-      "hover_bottom": [
-        62,
-        137,
-        65,
-        255
-      ],
-      "pressed_top": [
-        50,
-        110,
-        52,
-        255
-      ],
-      "pressed_bottom": [
-        50,
-        110,
-        52,
-        255
-      ],
-      "chosen_top": [
-        50,
-        110,
-        52,
-        255
-      ],
-      "chosen_bottom": [
-        50,
-        110,
-        52,
-        255
-      ],
-      "edge": [
-        0,
-        0,
-        0,
-        0
-      ],
-      "rim": [
-        84,
-        68,
-        44,
-        255
-      ],
-      "rim_hover": [
-        214,
-        176,
-        104,
-        255
-      ],
-      "inner": [
-        0,
-        0,
-        0,
-        0
-      ],
-      "text": [
-        234,
-        226,
-        208,
-        255
-      ],
-      "text_hover": [
-        255,
-        255,
-        255,
-        255
-      ],
-      "text_chosen": [
-        255,
-        255,
-        255,
-        255
-      ],
-      "font": "body",
-      "text_size": 18.0,
-      "text_shadow": false,
-      "radius": 3.0,
-      "cross": false
-    },
-    "danger": {
-      "top": [
-        140,
-        40,
-        32,
-        255
-      ],
-      "bottom": [
-        140,
-        40,
-        32,
-        255
-      ],
-      "hover_top": [
-        175,
-        50,
-        40,
-        255
-      ],
-      "hover_bottom": [
-        175,
-        50,
-        40,
-        255
-      ],
-      "pressed_top": [
-        140,
-        40,
-        32,
-        255
-      ],
-      "pressed_bottom": [
-        140,
-        40,
-        32,
-        255
-      ],
-      "chosen_top": [
-        140,
-        40,
-        32,
-        255
-      ],
-      "chosen_bottom": [
-        140,
-        40,
-        32,
-        255
-      ],
-      "edge": [
-        0,
-        0,
-        0,
-        0
-      ],
-      "rim": [
-        84,
-        68,
-        44,
-        255
-      ],
-      "rim_hover": [
-        214,
-        176,
-        104,
-        255
-      ],
-      "inner": [
-        0,
-        0,
-        0,
-        0
-      ],
-      "text": [
-        234,
-        226,
-        208,
-        255
-      ],
-      "text_hover": [
-        255,
-        255,
-        255,
-        255
-      ],
-      "text_chosen": [
-        255,
-        255,
-        255,
-        255
-      ],
-      "font": "body",
-      "text_size": 18.0,
-      "text_shadow": false,
-      "radius": 3.0,
-      "cross": false
-    },
-    "main": {
-      "top": [
-        176,
-        130,
-        56,
-        255
-      ],
-      "bottom": [
-        104,
-        72,
-        28,
-        255
-      ],
-      "hover_top": [
-        206,
-        156,
-        70,
-        255
-      ],
-      "hover_bottom": [
-        128,
-        90,
-        36,
-        255
-      ],
-      "pressed_top": [
-        112,
-        78,
-        30,
-        255
-      ],
-      "pressed_bottom": [
-        150,
-        108,
-        44,
-        255
-      ],
-      "chosen_top": [
-        206,
-        156,
-        70,
-        255
-      ],
-      "chosen_bottom": [
-        128,
-        90,
-        36,
-        255
-      ],
-      "edge": [
-        9,
-        8,
-        7,
-        255
-      ],
-      "rim": [
-        240,
-        204,
-        128,
-        255
-      ],
-      "rim_hover": [
-        240,
-        204,
-        128,
-        255
-      ],
-      "inner": [
-        0,
-        0,
-        0,
-        70
-      ],
-      "text": [
-        255,
-        244,
-        214,
-        255
-      ],
-      "text_hover": [
-        255,
-        244,
-        214,
-        255
-      ],
-      "text_chosen": [
-        255,
-        244,
-        214,
-        255
-      ],
-      "font": "display",
-      "text_size": 19.0,
-      "text_shadow": true,
-      "radius": 4.0,
-      "cross": false
-    },
-    "plain": {
-      "top": [
-        54,
-        46,
-        37,
-        255
-      ],
-      "bottom": [
-        54,
-        46,
-        37,
-        255
-      ],
-      "hover_top": [
-        80,
-        66,
-        46,
-        255
-      ],
-      "hover_bottom": [
-        80,
-        66,
-        46,
-        255
-      ],
-      "pressed_top": [
-        118,
-        88,
-        40,
-        255
-      ],
-      "pressed_bottom": [
-        118,
-        88,
-        40,
-        255
-      ],
-      "chosen_top": [
-        126,
-        92,
-        38,
-        255
-      ],
-      "chosen_bottom": [
-        126,
-        92,
-        38,
-        255
-      ],
-      "edge": [
-        0,
-        0,
-        0,
-        0
-      ],
-      "rim": [
-        84,
-        68,
-        44,
-        255
-      ],
-      "rim_hover": [
-        214,
-        176,
-        104,
-        255
-      ],
-      "inner": [
-        0,
-        0,
-        0,
-        0
-      ],
-      "text": [
-        234,
-        226,
-        208,
-        255
-      ],
-      "text_hover": [
-        255,
-        255,
-        255,
-        255
-      ],
-      "text_chosen": [
-        214,
-        176,
-        104,
-        255
-      ],
-      "font": "body",
-      "text_size": 18.0,
-      "text_shadow": false,
-      "radius": 3.0,
-      "cross": false
-    }
-  },
-  "bars": {
-    "default": {
-      "edge": [
-        9,
-        8,
-        7,
-        255
-      ],
-      "rim": [
-        84,
-        68,
-        44,
-        255
-      ],
-      "groove_top": [
-        9,
-        8,
-        7,
-        255
-      ],
-      "groove_bottom": [
-        32,
-        28,
-        24,
-        255
-      ],
-      "gloss": 30,
-      "text": [
-        255,
-        255,
-        255,
-        255
-      ]
+      "shadow": 0,
+      "gloss": 0
     }
   },
   "dividers": {
-    "default": {
+    "divider": {
       "line": [
         134,
         106,

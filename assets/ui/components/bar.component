@@ -1,0 +1,79 @@
+{
+  "component": 1,
+  "name": "bar",
+  "size": [
+    258.0,
+    22.0
+  ],
+  "elements": [
+    {
+      "name": "bar",
+      "anchor": "top_left",
+      "offset": [
+        0.0,
+        0.0
+      ],
+      "size": [
+        258.0,
+        22.0
+      ],
+      "fill": "both",
+      "type": "bar",
+      "value": "",
+      "fill_image": "bar/fill",
+      "children": [
+        {
+          "name": "groove",
+          "anchor": "top_left",
+          "offset": [
+            -1.5,
+            -1.5
+          ],
+          "size": [
+            258.0,
+            22.0
+          ],
+          "fill": "both",
+          "type": "image",
+          "look": "groove"
+        },
+        {
+          "name": "fill",
+          "anchor": "top_left",
+          "offset": [
+            0.0,
+            0.0
+          ],
+          "size": [
+            258.0,
+            22.0
+          ],
+          "fill": "both",
+          "type": "image",
+          "look": "bar_fill",
+          "color": "health"
+        },
+        {
+          "name": "label",
+          "anchor": "top_left",
+          "offset": [
+            0.0,
+            0.0
+          ],
+          "size": [
+            258.0,
+            22.0
+          ],
+          "fill": "both",
+          "type": "text",
+          "text": "",
+          "text_size": 14.0,
+          "color": "white",
+          "font": "body",
+          "align": "center",
+          "shadow": true
+        }
+      ]
+    }
+  ]
+}

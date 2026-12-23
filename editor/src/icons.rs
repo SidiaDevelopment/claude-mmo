@@ -20,11 +20,6 @@ pub fn kind(painter: &Painter, rect: Rect, kind: &Kind, color: Color32) {
             ];
             painter.extend(Shape::dashed_line(&corners, line, 3.0, 2.5));
         }
-        Kind::Frame { .. } => {
-            painter.rect_stroke(rect, 2.0, line, StrokeKind::Inside);
-            let bar = rect.with_max_y(rect.top() + 4.0);
-            painter.rect_filled(bar, 2.0, color);
-        }
         Kind::Text { .. } => {
             let font = FontId::proportional(15.0);
             painter.text(rect.center(), Align2::CENTER_CENTER, "T", font, color);
@@ -34,22 +29,23 @@ pub fn kind(painter: &Painter, rect: Rect, kind: &Kind, color: Color32) {
             painter.rect_stroke(bar, 1.0, Stroke::new(1.0, color), StrokeKind::Inside);
             painter.rect_filled(bar.with_max_x(bar.left() + 9.0), 1.0, color);
         }
-        Kind::Badge { .. } => {
-            painter.circle_stroke(rect.center(), 6.0, line);
-            painter.circle_filled(rect.center(), 2.0, color);
-        }
-        Kind::Icon { .. } => {
-            painter.circle_filled(rect.center(), 5.0, color);
+        Kind::Image { .. } => {
+            painter.rect_stroke(rect, 2.0, line, StrokeKind::Inside);
+            let bar = rect.with_max_y(rect.top() + 4.0);
+            painter.rect_filled(bar, 2.0, color);
         }
         Kind::Button { .. } => {
+            // Something to click: a pointer in its place.
             let button = Rect::from_center_size(rect.center(), vec2(14.0, 9.0));
-            painter.rect_filled(button, 4.0, color);
+            painter.rect_stroke(button, 4.0, line, StrokeKind::Inside);
+            painter.circle_filled(rect.center(), 2.0, color);
         }
-        Kind::Divider { .. } => {
-            painter.hline(rect.x_range(), rect.center().y, line);
-            painter.circle_filled(rect.center(), 2.5, color);
+        Kind::Instance { .. } => {
+            // A piece in its component.
+            painter.rect_stroke(rect, 2.0, Stroke::new(1.0, color), StrokeKind::Inside);
+            painter.rect_filled(rect.shrink(3.5), 1.0, color);
         }
-        Kind::Component { .. } => {
+        Kind::GamePart { .. } => {
             painter.rect_stroke(rect, 2.0, Stroke::new(1.0, color), StrokeKind::Inside);
             for (x, y) in [(-3.0, -3.0), (3.0, -3.0), (-3.0, 3.0), (3.0, 3.0)] {
                 painter.circle_filled(rect.center() + vec2(x, y), 1.5, color);

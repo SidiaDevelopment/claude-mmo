@@ -44,10 +44,12 @@
             190.0,
             44.0
           ],
-          "type": "button",
-          "text": "Back (Esc)",
-          "action": "back",
-          "style": "main"
+          "type": "instance",
+          "component": "main_button",
+          "set": {
+            "button.action": "back",
+            "button/label.text": "Back (Esc)"
+          }
         },
         {
           "name": "line",
@@ -60,7 +62,8 @@
             1776.0,
             9.0
           ],
-          "type": "divider"
+          "type": "image",
+          "look": "divider"
         },
         {
           "name": "sound",
@@ -73,10 +76,13 @@
             250.0,
             46.0
           ],
-          "type": "button",
-          "text": "Sound",
-          "action": "sound",
-          "selected": "section.sound"
+          "type": "instance",
+          "component": "button",
+          "set": {
+            "button.action": "sound",
+            "button.selected": "section.sound",
+            "button/label.text": "Sound"
+          }
         },
         {
           "name": "display",
@@ -89,10 +95,13 @@
             250.0,
             46.0
           ],
-          "type": "button",
-          "text": "Display",
-          "action": "display",
-          "selected": "section.display"
+          "type": "instance",
+          "component": "button",
+          "set": {
+            "button.action": "display",
+            "button.selected": "section.display",
+            "button/label.text": "Display"
+          }
         },
         {
           "name": "graphics",
@@ -105,10 +114,13 @@
             250.0,
             46.0
           ],
-          "type": "button",
-          "text": "Graphics",
-          "action": "graphics",
-          "selected": "section.graphics"
+          "type": "instance",
+          "component": "button",
+          "set": {
+            "button.action": "graphics",
+            "button.selected": "section.graphics",
+            "button/label.text": "Graphics"
+          }
         },
         {
           "name": "camera",
@@ -121,10 +133,13 @@
             250.0,
             46.0
           ],
-          "type": "button",
-          "text": "Camera",
-          "action": "camera",
-          "selected": "section.camera"
+          "type": "instance",
+          "component": "button",
+          "set": {
+            "button.action": "camera",
+            "button.selected": "section.camera",
+            "button/label.text": "Camera"
+          }
         },
         {
           "name": "section",
@@ -156,8 +171,8 @@
             640.0,
             1200.0
           ],
-          "type": "component",
-          "component": "settings"
+          "type": "game_part",
+          "part": "settings"
         }
       ]
     }

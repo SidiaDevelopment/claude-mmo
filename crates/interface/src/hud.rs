@@ -1,7 +1,7 @@
 //! The screen in the world: what the game offers it by name. The client
 //! gives the real values; the editor shows the samples.
 
-use crate::catalogue::{flag, part, text, Catalogue, Component, Sample, Value};
+use crate::catalogue::{flag, part, text, Catalogue, GamePart, Sample, Value};
 use crate::screen::Screen;
 
 /// Where the screen is kept, from the folder of the game.
@@ -44,23 +44,23 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("menu", "Opens the menu"),
 ];
 
-pub const COMPONENTS: &[Component] = &[
-    Component {
+pub const GAME_PARTS: &[GamePart] = &[
+    GamePart {
         name: "party",
         size: [396.0, 120.0],
         about: "The members of the party; grows downwards",
     },
-    Component {
+    GamePart {
         name: "target",
         size: [380.0, 86.0],
         about: "The chosen monster, player or trader with its buttons",
     },
-    Component {
+    GamePart {
         name: "banner",
         size: [900.0, 136.0],
         about: "Big announcements such as a new level",
     },
-    Component {
+    GamePart {
         name: "action_bar",
         size: [640.0, 110.0],
         about: "Attack, skills, potions and the experience bar",
@@ -71,7 +71,7 @@ pub const COMPONENTS: &[Component] = &[
 pub const CATALOGUE: Catalogue = Catalogue {
     values: VALUES,
     actions: ACTIONS,
-    components: COMPONENTS,
+    game_parts: GAME_PARTS,
 };
 
 /// The samples of [`VALUES`], for the editor and for tests.
@@ -87,7 +87,10 @@ mod tests {
     fn the_built_in_screen_is_sound() {
         let screen = built_in();
         assert_eq!(screen.problems(), Vec::<String>::new());
-        assert_eq!(CATALOGUE.unknown(&screen), Vec::<String>::new());
+        // With its components: the actions of buttons are set on their instances.
+        let shown = crate::Components::located().expand(&screen);
+        assert_eq!(shown.problems(), Vec::<String>::new());
+        assert_eq!(CATALOGUE.unknown(&shown), Vec::<String>::new());
         // As the editor would save it.
         assert_eq!(
             screen.to_text().replace("\r\n", "\n"),

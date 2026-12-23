@@ -2266,6 +2266,7 @@ name = "interface"
 version = "0.1.0"
 dependencies = [
  "engine",
+ "png",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

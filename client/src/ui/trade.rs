@@ -60,24 +60,22 @@ impl TradeWindow {
             .text("trade.partner", &trade.name)
             .text("trade.confirm", label)
             .flag("trade.ready", state == ConfirmState::Ready);
-        let clicked = window::show(ctx, "trade", &values, |ui, part| {
-            match part.component.as_str() {
-                "mine" => offer(ui, world, "You give", &view.mine, view.my_confirmed, "You"),
-                "theirs" => {
-                    let who = &trade.name;
-                    offer(
-                        ui,
-                        world,
-                        "You get",
-                        &view.theirs,
-                        view.their_confirmed,
-                        who,
-                    );
-                }
-                "gold" => self.gold_field(ui, trade, actions),
-                "notice" => notice(ui, world, trade, now),
-                _ => {}
+        let clicked = window::show(ctx, "trade", &values, |ui, part| match part.part.as_str() {
+            "mine" => offer(ui, world, "You give", &view.mine, view.my_confirmed, "You"),
+            "theirs" => {
+                let who = &trade.name;
+                offer(
+                    ui,
+                    world,
+                    "You get",
+                    &view.theirs,
+                    view.their_confirmed,
+                    who,
+                );
             }
+            "gold" => self.gold_field(ui, trade, actions),
+            "notice" => notice(ui, world, trade, now),
+            _ => {}
         });
         for action in clicked {
             match action.as_str() {
@@ -243,7 +241,7 @@ fn summary(ctx: &egui::Context, world: &World, ended: &Ended, actions: &mut Vec<
             text::trade_closed(ended.reason, Some(&ended.name)),
         );
     let clicked = window::show(ctx, "trade_ended", &values, |ui, part| {
-        if part.component != "summary" || !done {
+        if part.part != "summary" || !done {
             return;
         }
         ui.columns(2, |columns| {

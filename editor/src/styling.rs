@@ -1,4 +1,4 @@
-//! The styles page: the looks of frames, buttons, bars and dividers, which
+//! The styles page: the looks of images (boxes and lines), which
 //! the elements of all screens name. A list of the styles, the fields of the
 //! chosen one, and samples of it in the middle.
 
@@ -8,11 +8,9 @@ use std::sync::Arc;
 use engine::egui::{
     self, vec2, Align, Color32, DragValue, Key, Layout, Rect, RichText, ScrollArea, Sense, Ui,
 };
-use interface::screen::{clean_name, Font};
+use interface::screen::clean_name;
 use interface::skin;
-use interface::style::{
-    self, BarLook, ButtonLook, DividerLook, FrameLook, Pressing, Rgba, Sort, Styles,
-};
+use interface::style::{self, DividerLook, FrameLook, Rgba, Sort, Styles, Tints};
 
 /// How many steps can be taken back.
 const STEPS: usize = 200;
@@ -52,8 +50,8 @@ impl Styling {
             path,
             saved: styles.clone(),
             styles,
-            sort: Sort::Button,
-            name: style::PLAIN.to_owned(),
+            sort: Sort::Frame,
+            name: style::PANEL.to_owned(),
             naming: None,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -204,8 +202,6 @@ impl Styling {
         let built = Styles::built_in();
         match sort {
             Sort::Frame => built.frames.get(name) == self.styles.frames.get(name),
-            Sort::Button => built.buttons.get(name) == self.styles.buttons.get(name),
-            Sort::Bar => built.bars.get(name) == self.styles.bars.get(name),
             Sort::Divider => built.dividers.get(name) == self.styles.dividers.get(name),
         }
     }
@@ -233,10 +229,8 @@ impl Styling {
         ui.horizontal(|ui| {
             ui.heading(&name);
             ui.weak(match sort {
-                Sort::Frame => "frame",
-                Sort::Button => "button",
-                Sort::Bar => "bar",
-                Sort::Divider => "divider",
+                Sort::Frame => "box",
+                Sort::Divider => "line",
             });
         });
         let built_in = Styles::is_built_in(sort, &name);
@@ -266,8 +260,6 @@ impl Styling {
                 let styles = &mut self.styles;
                 grid.show(ui, |ui| match sort {
                     Sort::Frame => styles.frames.get_mut(&name).map(|l| frame_fields(ui, l)),
-                    Sort::Button => styles.buttons.get_mut(&name).map(|l| button_fields(ui, l)),
-                    Sort::Bar => styles.bars.get_mut(&name).map(|l| bar_fields(ui, l)),
                     Sort::Divider => styles
                         .dividers
                         .get_mut(&name)
@@ -305,90 +297,35 @@ impl Styling {
             skin::shadowed(&painter, at, align, text, font, Color32::WHITE);
         };
         let origin = area.center();
-        let mouse = ui.ctx().pointer_latest_pos();
-        let down = ui.input(|i| i.pointer.primary_down());
         match self.sort {
             Sort::Frame => {
                 let look = self.styles.frame(&self.name);
                 let big = Rect::from_center_size(origin - vec2(60.0, 0.0), vec2(420.0, 280.0));
-                style::frame(&painter, big, look);
+                style::frame(&painter, big, look, Rgba::NONE, None);
                 let small =
                     Rect::from_min_size(big.right_top() + vec2(40.0, 0.0), vec2(72.0, 72.0));
-                style::frame(&painter, small, look);
+                style::frame(&painter, small, look, Rgba::NONE, None);
                 let line = small
                     .translate(vec2(0.0, 110.0))
                     .with_max_x(small.left() + 220.0);
-                style::frame(&painter, line.with_max_y(line.top() + 36.0), look);
-            }
-            Sort::Button => {
-                let look = self.styles.button(&self.name);
-                let size = if look.cross {
-                    vec2(32.0, 32.0)
-                } else {
-                    vec2(220.0, 44.0)
-                };
-                let backing = Rect::from_center_size(origin, vec2(520.0, 400.0));
-                style::frame(&painter, backing, self.styles.frame(style::PANEL));
-                let states = [
-                    ("Try it with the mouse", None, 1.0),
-                    ("Mouse on it", Some((true, false, false)), 1.0),
-                    ("Pressed", Some((true, true, false)), 1.0),
-                    (
-                        "Chosen (a tab that is open)",
-                        Some((false, false, true)),
-                        1.0,
-                    ),
-                    ("Does not work now", Some((false, false, false)), 0.45),
-                ];
-                let mut at = backing.left_top() + vec2(40.0, 40.0);
-                for (label, state, opacity) in states {
-                    let rect = Rect::from_min_size(at + vec2(210.0, 0.0), size);
-                    let now = match state {
-                        Some((hovered, down, chosen)) => Pressing {
-                            hovered,
-                            down,
-                            chosen,
-                        },
-                        None => {
-                            let hovered = mouse.is_some_and(|m| rect.contains(m));
-                            Pressing {
-                                hovered,
-                                down: hovered && down,
-                                chosen: false,
-                            }
-                        }
-                    };
-                    let mut faded = painter.clone();
-                    faded.set_opacity(opacity);
-                    style::button(&faded, rect, "Button", look, now);
-                    caption(at + vec2(0.0, size.y * 0.5 + 8.0), label);
-                    at.y += 68.0;
-                }
-            }
-            Sort::Bar => {
-                let look = self.styles.bar(&self.name);
-                let backing = Rect::from_center_size(origin, vec2(480.0, 300.0));
-                style::frame(&painter, backing, self.styles.frame(style::PANEL));
-                let rows = [
-                    (1.0, "145 / 145", skin::HEALTH, 26.0),
-                    (0.6, "44 / 74", skin::MANA, 20.0),
-                    (0.25, "", skin::ENEMY_HEALTH, 14.0),
-                    (0.0, "", skin::EXPERIENCE, 8.0),
-                ];
-                let mut top = backing.top() + 50.0;
-                for (part, text, color, height) in rows {
-                    let rect = Rect::from_min_size(
-                        egui::pos2(backing.left() + 50.0, top),
-                        vec2(380.0, height),
-                    );
-                    style::bar(&painter, rect, part, text, color, look);
-                    top += height + 34.0;
-                }
+                style::frame(
+                    &painter,
+                    line.with_max_y(line.top() + 36.0),
+                    look,
+                    Rgba::NONE,
+                    None,
+                );
             }
             Sort::Divider => {
                 let look = self.styles.divider(&self.name);
                 let backing = Rect::from_center_size(origin, vec2(480.0, 220.0));
-                style::frame(&painter, backing, self.styles.frame(style::PANEL));
+                style::frame(
+                    &painter,
+                    backing,
+                    self.styles.frame(style::PANEL),
+                    Rgba::NONE,
+                    None,
+                );
                 let wide =
                     Rect::from_center_size(backing.center() - vec2(0.0, 30.0), vec2(420.0, 10.0));
                 style::divider(&painter, wide, look);
@@ -402,10 +339,21 @@ impl Styling {
     }
 }
 
-fn color(ui: &mut Ui, label: &str, hint: &str, color: &mut Rgba) {
+/// A colour to click and change. Left alone it stays exactly as it is: the
+/// way through the colour picker and back rounds what is half clear.
+fn swatch(ui: &mut Ui, color: &mut Rgba) -> egui::Response {
+    let mut picked = color.0;
+    let response = ui.color_edit_button_srgba_unmultiplied(&mut picked);
+    if response.changed() {
+        color.0 = picked;
+    }
+    response
+}
+
+pub fn color(ui: &mut Ui, label: &str, hint: &str, color: &mut Rgba) {
     ui.label(label).on_hover_text(hint);
     ui.horizontal(|ui| {
-        ui.color_edit_button_srgba_unmultiplied(&mut color.0);
+        swatch(ui, color);
         if !color.shown() {
             ui.weak("left out");
         }
@@ -413,13 +361,11 @@ fn color(ui: &mut Ui, label: &str, hint: &str, color: &mut Rgba) {
     ui.end_row();
 }
 
-fn two(ui: &mut Ui, label: &str, hint: &str, top: &mut Rgba, bottom: &mut Rgba) {
+pub fn two(ui: &mut Ui, label: &str, hint: &str, top: &mut Rgba, bottom: &mut Rgba) {
     ui.label(label).on_hover_text(hint);
     ui.horizontal(|ui| {
-        ui.color_edit_button_srgba_unmultiplied(&mut top.0)
-            .on_hover_text("At the top");
-        ui.color_edit_button_srgba_unmultiplied(&mut bottom.0)
-            .on_hover_text("At the bottom");
+        swatch(ui, top).on_hover_text("At the top");
+        swatch(ui, bottom).on_hover_text("At the bottom");
         if top != bottom && ui.small_button("one colour").clicked() {
             *bottom = *top;
         }
@@ -427,7 +373,7 @@ fn two(ui: &mut Ui, label: &str, hint: &str, top: &mut Rgba, bottom: &mut Rgba) 
     ui.end_row();
 }
 
-fn number(ui: &mut Ui, label: &str, hint: &str, value: &mut f32, most: f32) {
+pub fn number(ui: &mut Ui, label: &str, hint: &str, value: &mut f32, most: f32) {
     ui.label(label).on_hover_text(hint);
     ui.add(DragValue::new(value).speed(0.1).range(0.0..=most));
     ui.end_row();
@@ -478,94 +424,15 @@ fn frame_fields(ui: &mut Ui, look: &mut FrameLook) {
     );
 }
 
-fn button_fields(ui: &mut Ui, look: &mut ButtonLook) {
-    two(
-        ui,
-        "Face",
-        "From the top to the bottom",
-        &mut look.top,
-        &mut look.bottom,
-    );
-    let hint = "With the mouse on it";
-    two(
-        ui,
-        "Face, mouse on it",
-        hint,
-        &mut look.hover_top,
-        &mut look.hover_bottom,
-    );
-    let hint = "While it is pressed";
-    two(
-        ui,
-        "Face, pressed",
-        hint,
-        &mut look.pressed_top,
-        &mut look.pressed_bottom,
-    );
-    let hint = "While what it stands for is chosen: a tab that is open";
-    two(
-        ui,
-        "Face, chosen",
-        hint,
-        &mut look.chosen_top,
-        &mut look.chosen_bottom,
-    );
-    color(ui, "Band", "A dark band around the button", &mut look.edge);
-    color(ui, "Rim", "", &mut look.rim);
-    color(ui, "Rim, mouse on it", "", &mut look.rim_hover);
-    color(
-        ui,
-        "Inner line",
-        "A dark line inside the rim",
-        &mut look.inner,
-    );
-    number(ui, "Rounding", "", &mut look.radius, 30.0);
-    ui.label("Shows");
-    ui.horizontal(|ui| {
-        ui.selectable_value(&mut look.cross, false, "Its words");
-        ui.selectable_value(&mut look.cross, true, "A cross")
-            .on_hover_text("For the button that closes a window");
-    });
-    ui.end_row();
-    color(ui, "Text", "Also the colour of the cross", &mut look.text);
-    color(ui, "Text, mouse on it", "", &mut look.text_hover);
-    color(ui, "Text, chosen", "", &mut look.text_chosen);
-    if look.cross {
-        return;
-    }
-    ui.label("Font");
-    ui.horizontal(|ui| {
-        ui.selectable_value(&mut look.font, Font::Body, "Normal");
-        ui.selectable_value(&mut look.font, Font::Display, "Titles");
-    });
-    ui.end_row();
-    number(ui, "Text size", "", &mut look.text_size, 80.0);
-    ui.label("Text shadow");
-    ui.checkbox(&mut look.text_shadow, "");
-    ui.end_row();
-}
-
-fn bar_fields(ui: &mut Ui, look: &mut BarLook) {
-    let hint = "The part that is not filled, from the top to the bottom";
-    two(
-        ui,
-        "Groove",
-        hint,
-        &mut look.groove_top,
-        &mut look.groove_bottom,
-    );
-    color(ui, "Band", "The dark band around the bar", &mut look.edge);
-    color(ui, "Rim", "", &mut look.rim);
-    opacity(
-        ui,
-        "Shine",
-        "On the upper part of what is filled",
-        &mut look.gloss,
-    );
-    color(ui, "Text", "", &mut look.text);
-    ui.weak("The colour of what is filled");
-    ui.weak("is chosen per bar.");
-    ui.end_row();
+/// What a button lays over its image and its label.
+pub fn tint_fields(ui: &mut Ui, tints: &mut Tints) {
+    let hint = "Laid over the image; its opacity is how much. Opacity 0: no change";
+    color(ui, "Hover", hint, &mut tints.hover);
+    color(ui, "Pressed", hint, &mut tints.pressed);
+    color(ui, "Lit", hint, &mut tints.chosen);
+    let hint = "Laid over the label; its opacity is how much. Opacity 0: no change";
+    color(ui, "Label hover", hint, &mut tints.label_hover);
+    color(ui, "Label lit", hint, &mut tints.label_chosen);
 }
 
 fn divider_fields(ui: &mut Ui, look: &mut DividerLook) {
@@ -585,11 +452,11 @@ mod tests {
         let path = folder.join("styles.json");
         let (mut styling, note) = Styling::open(path.clone());
         assert!(note.is_none());
-        assert!(styling.choose(Sort::Button, "main"));
+        assert!(styling.choose(Sort::Frame, "slot"));
         let start = styling.styles.clone();
         styling.make("Big One");
         assert_eq!(styling.name, "big_one");
-        styling.styles.buttons.get_mut("big_one").unwrap().text_size = 30.0;
+        styling.styles.frames.get_mut("big_one").unwrap().radius = 30.0;
         // While the mouse is down nothing is kept as a step.
         styling.settle(start.clone(), true);
         assert!(!styling.can_undo());
@@ -599,15 +466,15 @@ mod tests {
         assert!(styling.save().starts_with("Saved"));
         assert!(!styling.changed());
         let (read, _) = Styling::open(path);
-        assert_eq!(read.styles.button("big_one").text_size, 30.0);
-        assert_eq!(read.styles.button("main"), start.button("main"));
+        assert_eq!(read.styles.frame("big_one").radius, 30.0);
+        assert_eq!(read.styles.frame("slot"), start.frame("slot"));
 
         styling.undo();
         assert_eq!(styling.styles, start);
         // The style it was on is gone: back to the usual one.
-        assert_eq!(styling.name, "plain");
+        assert_eq!(styling.name, "panel");
         styling.redo();
-        assert!(styling.styles.has(Sort::Button, "big_one"));
+        assert!(styling.styles.has(Sort::Frame, "big_one"));
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }

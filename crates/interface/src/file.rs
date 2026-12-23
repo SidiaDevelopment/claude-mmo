@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::component::Components;
 use crate::screen::Screen;
 
 /// How often the file is looked at.
@@ -11,7 +12,11 @@ const INTERVAL: Duration = Duration::from_millis(400);
 
 pub struct ScreenFile {
     path: Option<PathBuf>,
+    /// As it is in the file.
+    stored: Screen,
+    /// With the elements of its components in its instances: what is drawn.
     screen: Screen,
+    components: Components,
     changed: Option<SystemTime>,
     looked: Instant,
     /// Why the file could not be used the last time, if so.
@@ -24,17 +29,28 @@ impl ScreenFile {
     pub fn open(path: Option<PathBuf>, built_in: Screen) -> Self {
         let mut file = Self {
             path,
-            screen: built_in,
+            screen: built_in.clone(),
+            components: Components::located(),
+            stored: built_in,
             changed: None,
             looked: Instant::now(),
             problem: None,
         };
         file.read();
+        file.screen = file.components.expand(&file.stored);
         file
     }
 
+    /// The screen with its components, as it is drawn.
     pub fn screen(&self) -> &Screen {
         &self.screen
+    }
+
+    /// Looks for the components in this folder instead of that of the game.
+    pub fn with_components(mut self, folder: Option<PathBuf>) -> Self {
+        self.components = Components::new(folder);
+        self.screen = self.components.expand(&self.stored);
+        self
     }
 
     /// Reads the file again if it has changed. Cheap; call every frame.
@@ -43,12 +59,17 @@ impl ScreenFile {
             return;
         }
         self.looked = Instant::now();
-        let Some(path) = &self.path else {
-            return;
-        };
-        let changed = std::fs::metadata(path).and_then(|m| m.modified()).ok();
-        if changed.is_some() && changed != self.changed {
-            self.read();
+        // A changed component updates what is made of it.
+        let mut again = self.components.refresh();
+        if let Some(path) = &self.path {
+            let changed = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+            if changed.is_some() && changed != self.changed {
+                self.read();
+                again = true;
+            }
+        }
+        if again {
+            self.screen = self.components.expand(&self.stored);
         }
     }
 
@@ -59,7 +80,7 @@ impl ScreenFile {
         self.changed = std::fs::metadata(path).and_then(|m| m.modified()).ok();
         self.problem = match load(path) {
             Ok(screen) => {
-                self.screen = screen;
+                self.stored = screen;
                 None
             }
             Err(problem) => Some(problem),
@@ -102,7 +123,7 @@ mod tests {
         let mut screen = hud::built_in();
         std::fs::write(&path, screen.to_text()).unwrap();
         let mut file = ScreenFile::open(Some(path.clone()), hud::built_in());
-        assert_eq!(file.screen(), &screen);
+        assert_eq!(file.screen(), &Components::located().expand(&screen));
 
         screen.find_mut("own").unwrap().offset = [300.0, 200.0];
         std::thread::sleep(INTERVAL + Duration::from_millis(100));
@@ -114,7 +135,7 @@ mod tests {
         std::thread::sleep(INTERVAL + Duration::from_millis(100));
         std::fs::write(&path, "{").unwrap();
         file.refresh();
-        assert_eq!(file.screen(), &screen);
+        assert_eq!(file.screen(), &Components::located().expand(&screen));
         assert!(file.problem.is_some());
         std::fs::remove_dir_all(&folder).unwrap();
     }

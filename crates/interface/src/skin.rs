@@ -384,19 +384,7 @@ pub fn medallion(
     number: &str,
     caption: Option<&str>,
 ) {
-    painter.circle_filled(
-        center + vec2(0.0, 2.0),
-        radius + 3.0,
-        Color32::from_black_alpha(120),
-    );
-    painter.circle_filled(center, radius + 1.5, EDGE);
-    painter.circle_filled(center, radius, TRIM);
-    let light = Stroke::new(1.5, TRIM_LIGHT);
-    painter.circle_stroke(center, radius - 1.0, light);
-    painter.circle_filled(center, radius - 4.5, EDGE);
-    painter.circle_filled(center, radius - 5.5, Color32::from_rgb(34, 29, 24));
-    let lower = Color32::from_rgb(22, 19, 16);
-    painter.circle_filled(center + vec2(0.0, radius * 0.14), radius * 0.8, lower);
+    medallion_plate(painter, center, radius);
     let font = display(painter.ctx(), radius * 0.88);
     let lift = if caption.is_some() {
         radius * 0.14
@@ -414,6 +402,23 @@ pub fn medallion(
             TRIM_LIGHT,
         );
     }
+}
+
+/// The round plate of a badge, without what is written on it.
+pub fn medallion_plate(painter: &Painter, center: Pos2, radius: f32) {
+    painter.circle_filled(
+        center + vec2(0.0, 2.0),
+        radius + 3.0,
+        Color32::from_black_alpha(120),
+    );
+    painter.circle_filled(center, radius + 1.5, EDGE);
+    painter.circle_filled(center, radius, TRIM);
+    let light = Stroke::new(1.5, TRIM_LIGHT);
+    painter.circle_stroke(center, radius - 1.0, light);
+    painter.circle_filled(center, radius - 4.5, EDGE);
+    painter.circle_filled(center, radius - 5.5, Color32::from_rgb(34, 29, 24));
+    let lower = Color32::from_rgb(22, 19, 16);
+    painter.circle_filled(center + vec2(0.0, radius * 0.14), radius * 0.8, lower);
 }
 
 /// The line of a divider, `width` wide around `center`.

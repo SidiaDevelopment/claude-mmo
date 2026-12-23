@@ -58,7 +58,7 @@ impl InventoryWindow {
             .text("bag.used", inventory.bag_count())
             .text("bag.size", BAG_SLOTS);
         let clicked = window::show(ctx, "inventory", &values, |ui, part| {
-            match part.component.as_str() {
+            match part.part.as_str() {
                 "worn" => self.worn(ui, world, &mut requests),
                 "bag" => self.bag(ui, world, &mut requests),
                 "details" => self.details(ui, world, &mut requests),

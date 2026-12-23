@@ -14,8 +14,9 @@ panel.
 
 ## Screens and panels
 
-A screen is a tree of named elements: frames, texts, bars, badges, icons,
-buttons, dividers, groups, and parts that the game still draws itself (the
+A screen is a tree of named elements. There are few types, and each does
+one thing (see "Base elements" below): images, texts, buttons, bars, groups,
+instances of components, and parts that the game still draws itself (the
 action bar, the target, the party, the banner), which the editor shows as
 dashed boxes. The format and the drawing are in `crates/interface`; the
 client and the editor draw a screen with the same code.
@@ -45,22 +46,81 @@ resize the box; what is in it is code.
    clicked; `body` draws the game parts. `client/src/ui/shop.rs` is a short
    example.
 
-Buttons have a style (plain, the golden main button, green to agree, red for
-what cannot be undone, the cross that closes) and can be told when they work
-and when they are lit. A text can run over several lines. An element can be
-shown only while a yes-or-no value of the game is yes.
+## Base elements
+
+As in Unity, what is seen and what does something are apart, and bigger
+pieces are put together from them:
+
+* **Image**: a picture. Its look is a box or a line of the styles, or a fixed
+  shape (`coin`, `cross`, `medallion`). It can have a colour of its own.
+* **Text**: words, with values of the game in braces.
+* **Button**: only the place to click, with what the game does then. It has
+  two fields that take other elements, "Image" and "Label": drag an image
+  and a text onto them from the list of elements (or choose them). The
+  button lays its colours over them while the mouse is on it, while it is
+  pressed and while it is lit, and fades them while it does not work.
+* **Bar**: only the value (0 to 1). Its field "Fill" takes an image, which
+  is shown that much of its width.
+* **Group**: holds elements together.
+
+"Fills" under "Place" lets an element be as wide or as high as what it is
+in: that is how the face of a button follows the size of the button.
+
+An image shows either a drawn look of the styles or a picture file: any PNG
+in `assets/ui/images` is in its "Picture" list (a file put there while the
+editor is open appears by itself, and a changed file is read again). The
+colour tints the picture, also the colours a button lays over it. "Borders"
+(left, top, right, bottom, in points of the picture) keep their size when the
+picture is stretched, so one small frame serves at every size.
+
+"Arranged" under "Children" lets any element put what it holds in a
+row, in a column or in a grid, with a gap and a padding: a row of buttons, a
+list, the slots of a bag. The order is that of the list of elements, and
+their own positions do not count then. In a row, one that fills the height
+is as high as the row; in a column, one that fills the width is as wide.
+
+What used to be one element each is a component made of these, in
+`assets/ui/components`: `button`, `main_button`, `confirm_button`,
+`danger_button`, `close_button` (a button, an image, a text or a cross),
+`bar` (a bar, a groove, a fill, a text) and `badge` (a medallion and two
+texts). Open one to see how it is made, change it for every screen, or make
+your own from the base elements.
+
+## Components
+
+A component is a piece that is made once and used in many places: a title bar, a
+row of a list, a whole notice. It is a file of its own,
+`assets/ui/components/<name>.component` (JSON, like the screens). A screen, or another
+component, has *instances* of it: elements that only name the component and say where it
+stands. Change the component and every instance changes with it, in the editor and
+in a running game.
+
+* **Make one:** right click an element, "Make a component of it". The element and
+  all that is in it become the component, and an instance of it stays where it was.
+* **Use it:** drag a component from the "Components" list onto the screen.
+* **Change it:** click it in the list (or "Open component" on an instance). It is
+  worked on like a screen of its own size; saving updates everything.
+* **Let go of it:** "Unpack" on an instance puts the elements of the component there
+  as a group that no longer follows it.
+
+An instance is moved, sized and named like any element, but what is in it is
+changed in the component. A few things it has of its own, under "In this
+instance": the words of its texts, what its buttons do and when they are lit
+or work, the value of its bar, the colour of an image that has one. "reset"
+makes one as in the component again. Components can hold instances of other
+components; one that would hold itself shows nothing.
 
 ## Styles
 
-How frames, buttons, bars and dividers look is in `assets/ui/styles.json`.
-An element names its style; "Styles" below the list of screens opens the
-page where the styles are changed: the list at the left, the colours, widths
-and fonts of the chosen one at the right, and samples in the middle (a
-button also under the mouse, pressed, chosen and switched off).
+The looks of images are in `assets/ui/styles.json`: boxes (a fill, a band, a
+rim, corners, a shadow) and lines. An image names its look; "Styles" below
+the list of screens opens the page where they are changed: the list at the
+left, the colours and widths of the chosen one at the right, and samples in
+the middle.
 
 * "New style" makes a copy of the chosen style under a new name. Elements
-  choose it under "Style" in their fields; "Edit" there opens the style.
-* The styles the game was built with (`panel`, `plain`, `main` and so on)
+  Images choose it under "Look" in their fields; "Edit" there opens it.
+* The styles the game was built with (`panel`, `slot`, `groove`, `main_button` and so on)
   can be changed and put back, but not deleted. A file only changes them
   and adds to them.
 * A running game reads the file again when it is saved.

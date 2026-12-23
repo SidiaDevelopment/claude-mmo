@@ -12,8 +12,8 @@
         430.0,
         663.0
       ],
-      "type": "frame",
-      "style": "panel",
+      "type": "image",
+      "look": "panel",
       "children": [
         {
           "name": "title",
@@ -45,11 +45,12 @@
             28.0,
             28.0
           ],
-          "hint": "Close (I)",
-          "type": "button",
-          "text": "Close",
-          "action": "close",
-          "style": "close"
+          "type": "instance",
+          "component": "close_button",
+          "set": {
+            "button.action": "close",
+            "button.hint": "Close (I)"
+          }
         },
         {
           "name": "line",
@@ -62,7 +63,8 @@
             402.0,
             9.0
           ],
-          "type": "divider"
+          "type": "image",
+          "look": "divider"
         },
         {
           "name": "worn",
@@ -75,8 +77,8 @@
             293.0,
             84.0
           ],
-          "type": "component",
-          "component": "worn"
+          "type": "game_part",
+          "part": "worn"
         },
         {
           "name": "attack_word",
@@ -210,8 +212,8 @@
             17.0,
             17.0
           ],
-          "type": "icon",
-          "icon": "coin"
+          "type": "image",
+          "look": "coin"
         },
         {
           "name": "bag",
@@ -224,8 +226,8 @@
             402.0,
             334.0
           ],
-          "type": "component",
-          "component": "bag"
+          "type": "game_part",
+          "part": "bag"
         },
         {
           "name": "line_2",
@@ -238,7 +240,8 @@
             402.0,
             9.0
           ],
-          "type": "divider"
+          "type": "image",
+          "look": "divider"
         },
         {
           "name": "details",
@@ -251,8 +254,8 @@
             402.0,
             104.0
           ],
-          "type": "component",
-          "component": "details"
+          "type": "game_part",
+          "part": "details"
         }
       ]
     }
