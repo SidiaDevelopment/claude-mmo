@@ -65,12 +65,47 @@ fn ways_can_be_used_in_both_directions() {
     assert!(smith.way(HOME, "pier_end").is_none());
 }
 
+#[test]
+fn without_a_direct_way_one_goes_over_other_spots() {
+    let town = town();
+    let smith = town.person("smith").unwrap();
+    // Only its neighbours in the day and the shelters have a way to the well.
+    assert!(smith.way("seat_1", "forge_water").is_none());
+    let (mut at, mut passed) = ("seat_1", Vec::new());
+    while let Some((next, line)) = smith.first_way(at, "forge_water") {
+        assert_eq!(Some(line[0]), town.step(smith, at));
+        passed.push(next);
+        at = next;
+    }
+    assert_eq!(passed, [HOME, "forge_water"]);
+    let far = smith.distances_to("forge_water");
+    assert!(far["seat_1"] > far[HOME] && far["forge_water"] == 0.0);
+    assert!(smith.first_way("pier_end", HOME).is_none());
+}
+
+#[test]
+fn speeds_and_pauses_are_checked() {
+    let folder = Folder::new("settings");
+    let game = std::fs::read_to_string(repository_data().join("game.toml")).unwrap();
+    for (old, new) in [
+        ("walk_speed = 1.3", "walk_speed = 0.0"),
+        ("cat_speed = 0.9", "cat_speed = nan"),
+        ("round_pause_secs = [20, 40]", "round_pause_secs = [40, 20]"),
+        ("cat_pause_secs = [60, 180]", "cat_pause_secs = [0, 180]"),
+    ] {
+        assert!(game.contains(old), "{old}");
+        std::fs::write(folder.0.join("game.toml"), game.replace(old, new)).unwrap();
+        let error = folder.load(TWO_SPOTS).unwrap_err();
+        assert!(error.contains("[townsfolk]"), "{new}: {error}");
+    }
+}
+
 /// A copy of the repository's data in a folder that is deleted afterwards.
 struct Folder(PathBuf);
 
 impl Folder {
-    fn new() -> Self {
-        let folder = std::env::temp_dir().join(format!("mmo-people-{}", std::process::id()));
+    fn new(name: &str) -> Self {
+        let folder = std::env::temp_dir().join(format!("mmo-people-{name}-{}", std::process::id()));
         std::fs::create_dir_all(folder.join("maps")).unwrap();
         for part in ["", "maps"] {
             for entry in std::fs::read_dir(repository_data().join(part)).unwrap() {
@@ -130,7 +165,7 @@ routes = [
 
 #[test]
 fn mistakes_are_refused() {
-    let folder = Folder::new();
+    let folder = Folder::new("mistakes");
     folder.load(TWO_SPOTS).unwrap();
     for (old, new, why) in [
         ("rain = \"b\"", "rain = \"c\"", "no spot \"c\""),
