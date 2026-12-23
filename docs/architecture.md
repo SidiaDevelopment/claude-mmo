@@ -756,7 +756,10 @@ along them.
 The core that hosts the map runs them in the simulation tick: each person is
 at the spot their day names for the current hour, or on the way there at
 walking pace. Rain and storms send them to their shelter. At home they are
-not in the world: they despawn at their door and spawn there again. Nothing
+not in the world: they despawn at their door and spawn there again. The same
+holds for whoever does `inside` at a spot (school, tavern, barn): they
+despawn at its step and spawn there again, and clients are never told the
+activity `inside`. Nothing
 about them is saved; after a restart each is put where the hour says.
 
 To clients a person is an entity of kind `Townsperson { person, doing }`
@@ -789,7 +792,7 @@ spot of a round to where the day goes on, and between every place of the day
 the shortest way along their own routes, through other spots if needed, and
 skips what they missed (docs/core-behaviour.md, "Townsfolk").
 
-In rain or a night storm, whoever the day has at home or under a roof stays
+In rain or a night storm, whoever the day has at home, inside or under a roof stays
 there; only the others go to their shelter.
 
 Whether it rains for the townsfolk is `worldclock`'s `is_raining`, which
