@@ -12,6 +12,14 @@ use super::grass::GrassOptions;
 /// [`ViewDistance::fog`](super::scene_options::ViewDistance::fog).
 pub const HORIZON: f32 = 97.0;
 
+/// What the sky window changes, to try out how the sky looks. Not saved.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SkyTuning {
+    /// How much of the sky the clouds cover, from 0 to 1, instead of what the
+    /// map has by itself.
+    pub clouds: Option<f32>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Look {
     /// High above the horizon; everywhere if the player has switched off fog.
@@ -110,6 +118,16 @@ impl Look {
         }
     }
 
+    /// How much of the sky the clouds of the map cover, from 0 to 1. `thick`:
+    /// those with a thickness, which cover more at the same number.
+    pub fn cloud_cover(&self, thick: bool) -> f32 {
+        if thick {
+            self.weather.thick_clouds
+        } else {
+            self.weather.clouds
+        }
+    }
+
     pub fn sky(&self) -> Color {
         self.sky
     }
@@ -142,11 +160,11 @@ impl Look {
                 haze: weather.haze,
                 ground,
                 clouds: Clouds {
-                    cover: if thick {
-                        weather.thick_clouds
-                    } else {
-                        weather.clouds
-                    },
+                    cover: options
+                        .sky
+                        .clouds
+                        .unwrap_or_else(|| self.cloud_cover(thick))
+                        .clamp(0.0, 1.0),
                     velocity: weather.drift,
                     time: options.wind_time,
                 },

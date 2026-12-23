@@ -3,7 +3,7 @@
 
 pub mod actors;
 mod animation;
-mod atmosphere;
+pub mod atmosphere;
 pub mod backdrop;
 pub mod baked;
 mod beyond;

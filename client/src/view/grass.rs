@@ -6,6 +6,7 @@ use engine::{
 };
 use gamedata::MapDef;
 
+use super::atmosphere::SkyTuning;
 use super::ground::{self, Floor};
 use super::layout::Layout;
 use super::plan::Object;
@@ -50,6 +51,7 @@ pub struct GrassOptions {
     /// so that its pictures are the same every time.
     pub wind_time: Option<f64>,
     pub scene: SceneOptions,
+    pub sky: SkyTuning,
 }
 
 /// The grass of one map.

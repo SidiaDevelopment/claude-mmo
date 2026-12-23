@@ -340,11 +340,12 @@ fn gpu_light(light: &PointLight, now: f32, slot: f32) -> GpuLight {
             1.0 / (begin - edge).max(1e-4),
         )
     });
+    let capped = light.capped && light.shadows && light.cone.is_none();
     GpuLight {
         place: light.position.extend(1.0 / light.radius).to_array(),
         color: [r, g, b, light.size * light.size],
         cone,
-        more: [fade, slot, light.size, 0.0],
+        more: [fade, slot, light.size, f32::from(u8::from(capped))],
     }
 }
 

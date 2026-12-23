@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
-use engine::{egui, Context, KeyCode, Vec2, Vec3};
+use engine::{egui, CloudQuality, Context, KeyCode, Vec2, Vec3};
 use gamedata::GameData;
 use netclient::Event;
 use protocol::{ChatChannel, ClientMsg, EnteredWorld, EntityId, LeaveReason, ServerMsg};
@@ -35,6 +35,7 @@ use crate::ui::menu::{Display, Graphics, GraphicsInUse, Settings};
 use crate::ui::performance::{PerformanceWindow, Sources};
 use crate::ui::{self, theme, Action, Dock, Panels};
 use crate::view::actors::{Actors, Models};
+use crate::view::atmosphere::{Look, SkyTuning};
 use crate::view::backdrop::Backdrop;
 use crate::view::baked::Loading;
 use crate::view::camera::{CameraOptions, OrbitCamera};
@@ -91,6 +92,9 @@ pub struct Client {
     graphics_in_use: GraphicsInUse,
     performance: Performance,
     performance_window: PerformanceWindow,
+    /// The sky window is open (F4).
+    sky_window: bool,
+    sky: SkyTuning,
     /// Spent on the user interface in the last frame.
     ui_time: Duration,
     pub camera_options: CameraOptions,
@@ -145,6 +149,8 @@ impl Client {
             graphics_in_use: GraphicsInUse::new(chosen.graphics.interface, ctx.display_info()),
             performance: Performance::default(),
             performance_window: PerformanceWindow::default(),
+            sky_window: false,
+            sky: SkyTuning::default(),
             ui_time: Duration::ZERO,
             camera_options: chosen.camera,
             preferences,
@@ -217,6 +223,7 @@ impl Client {
             level: self.graphics.grass,
             wind_time: self.wind_time,
             scene: self.graphics.scene,
+            sky: self.sky,
         };
         let ui_began;
         let egui = ctx.egui();
@@ -271,6 +278,9 @@ impl Client {
                 if controls.pressed(KeyCode::F3) {
                     self.display.performance = !self.display.performance;
                 }
+                if controls.pressed(KeyCode::F4) {
+                    self.sky_window = !self.sky_window;
+                }
                 let status = Status {
                     dock: game.panels.dock,
                     ping: self.network.ping(),
@@ -305,8 +315,19 @@ impl Client {
             if ctx.input().key_pressed(KeyCode::F3) {
                 self.display.performance = !self.display.performance;
             }
+            if ctx.input().key_pressed(KeyCode::F4) {
+                self.sky_window = !self.sky_window;
+            }
         }
         self.show_performance(ctx, now);
+        if self.sky_window {
+            let map = self
+                .in_game()
+                .map_or("", |game| game.world.map.key.as_str());
+            let thick = self.graphics.scene.clouds != CloudQuality::Off;
+            let own = Look::of(map).cloud_cover(thick);
+            ui::sky::show(&egui, &mut self.sky_window, &mut self.sky, own);
+        }
         self.ui_time = ui_began.elapsed();
         if clicked_something(&egui) {
             cues.push(Cue::here(Sound::Click));

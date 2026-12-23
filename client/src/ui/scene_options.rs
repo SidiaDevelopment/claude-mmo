@@ -112,7 +112,7 @@ pub fn show(ui: &mut Ui, options: &mut SceneOptions) {
     });
     theme::note(
         ui,
-        "How many of the nearest lanterns throw shadows at night.",
+        "How many of the nearest lanterns throw shadows at night. The light of the others passes through walls.",
     );
     for (on, name, note) in [
         (
@@ -145,6 +145,7 @@ fn time(ui: &mut Ui, options: &mut SceneOptions) {
             ("Noon", TimeOfDay::Noon),
             ("Dusk", TimeOfDay::Dusk),
             ("Night", TimeOfDay::Night),
+            ("Midnight", TimeOfDay::Midnight),
             ("Day cycle", TimeOfDay::Cycle),
         ] {
             let button = Button::new(name).selected(time == options.time);

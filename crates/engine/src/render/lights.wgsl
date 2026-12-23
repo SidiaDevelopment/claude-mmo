@@ -11,7 +11,8 @@ struct LocalLight {
     // Direction of the cone; cosine of its edge, -2 without one.
     cone: vec4<f32>,
     // 1 / (cosine of where the cone begins to fade - that of its edge); shadow,
-    // -1 without; how large it is.
+    // -1 without; how large it is; 1 if it lights nothing above itself while it
+    // has no shadow.
     more: vec4<f32>,
 }
 
@@ -35,7 +36,7 @@ struct LocalLights {
     slices: vec4<f32>,
     // Cells to the right, up and forwards.
     size: vec4<u32>,
-    shadows: array<LocalShadow, 8>,
+    shadows: array<LocalShadow, 32>,
     lights: array<LocalLight>,
 }
 
@@ -128,6 +129,18 @@ fn soft_locally_lit_at(map: i32, clip: vec2<f32>, depth: f32, size: f32) -> f32 
     return sum / 144.0;
 }
 
+// What a capped light without a shadow leaves: nothing well above it, where the
+// roof is that it hangs under.
+fn under_cap(index: u32, world: vec3<f32>) -> f32 {
+    let light = local.lights[index];
+    if light.more.w == 0.0 {
+        return 1.0;
+    }
+    let way = world - light.place.xyz;
+    let up = way.y / max(length(way), 1e-4);
+    return 1.0 - smoothstep(0.0, 0.3, up);
+}
+
 // How much of a light arrives. `facing`: cosine of the angle between the normal
 // and the way to the light. `soft`: with the good filter.
 fn local_visibility(
@@ -139,7 +152,7 @@ fn local_visibility(
 ) -> f32 {
     let slot = i32(local.lights[index].more.y);
     if slot < 0 {
-        return 1.0;
+        return under_cap(index, world);
     }
     let origin = local.shadows[slot].origin;
     let numbers = local.shadows[slot].numbers;
@@ -180,7 +193,11 @@ fn local_visibility(
     } else {
         lit = locally_lit_at(map, at.xy * vec2<f32>(0.5, -0.5) + 0.5, at.z);
     }
-    return mix(1.0, lit, origin.w);
+    // Its shadow comes in place of the cap.
+    if origin.w < 1.0 {
+        return mix(under_cap(index, world), lit, origin.w);
+    }
+    return lit;
 }
 
 // On a matte surface.

@@ -123,7 +123,7 @@ Everything but moving also has a button. Walk into a portal to change the map.
   clouds, its light and its fog; without tone mapping the plain one is shown all
   the same), water (off is a still, plain surface; from medium on it reflects what
   is on the screen), clouds (with a thickness and shadows on the ground; Off is a flat
-  layer), glow, particles, the time of day (noon, dusk, night or a day cycle;
+  layer), glow, particles, the time of day (noon, dusk, night, midnight or a day cycle;
   only on this screen, the server knows no time of day), how bright the night is
   (0 to 100 %), how many lanterns throw
   shadows, grass (how
@@ -257,13 +257,13 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `walk_to_monster [KEY] [DISTANCE]` | that close to the nearest monster (1.8) |
 | `walk_to_player NAME [DISTANCE]` | that close to the player (2) |
 | `hold KEYS SECONDS` | keys such as `w` or `w,d` were held that long |
-| `press KEY` | pressed: `w a s d f e i o m h r 1`-`6` `tab esc enter f3` |
+| `press KEY` | pressed: `w a s d f e i o m h r 1`-`6` `tab esc enter f3 f4` (`f4` opens and closes the sky window) |
 | `camera YAW [PITCH [DISTANCE]]` | set; yaw 0 looks along +Z, 90 along +X |
 | `camera_behind` | the camera is behind the character |
 | `camera_options HEIGHT [FOV]` | at once; look-at height in metres and field of view in degrees (60), as in the options |
-| `effect sky_light\|tone_mapping\|fog\|baked_light\|all on\|off`, `effect ambient_occlusion off\|low\|high`, `effect surface_detail off\|normal_maps\|displacement`, `effect grass off\|low\|medium\|high`, `effect shadows old\|low\|medium\|high`, `effect sky\|glow\|particles on\|off`, `effect light_shadows 0\|2\|4`, `effect night_brightness 0-100`, `effect view_distance near\|normal\|far`, `effect water off\|low\|medium\|high`, `effect clouds off\|low\|medium\|high` | at once, as in the options; `all` leaves these last three groups and the grass as they are |
+| `effect sky_light\|tone_mapping\|fog\|baked_light\|all on\|off`, `effect ambient_occlusion off\|low\|high`, `effect surface_detail off\|normal_maps\|displacement`, `effect grass off\|low\|medium\|high`, `effect shadows old\|low\|medium\|high`, `effect sky\|glow\|particles on\|off`, `effect light_shadows 0\|2\|4\|8\|16\|32`, `effect night_brightness 0-100`, `effect view_distance near\|normal\|far`, `effect water off\|low\|medium\|high`, `effect clouds off\|low\|medium\|high` | at once, as in the options; `all` leaves these last three groups and the grass as they are |
 | `stand_still_at SECONDS` | wind, clouds, flickering lights and the sea are as at this time (10 from the start on). With one step after the other this makes a film |
-| `time noon\|dusk\|night\|cycle`, `time hour HOUR [MOON]` | the time of day. The hour is from 0 to 24, the age of the moon from 0 to 1 (0.5 is full, and the default). The day cycle stands still in scripts, like flickering lights and stars |
+| `time noon\|dusk\|night\|midnight\|cycle`, `time hour HOUR [MOON]` | the time of day. Midnight is the darkest: no moon, and about a third of the light of the night. The hour is from 0 to 24, the age of the moon from 0 to 1 (0.5 is full, and the default). The day cycle stands still in scripts, like flickering lights and stars |
 | `graphics_interface automatic\|vulkan\|dx12` | at once; stored with `--settings` and used from the next start on, as in the options |
 | `drag RIGHT DOWN`, `scroll STEPS` | the camera was turned / zoomed as with the mouse |
 | `target nearest [KEY]`, `target tab`, `target player NAME`, `target clear` | selected |
