@@ -671,9 +671,9 @@ impl MeshPass {
         self.record_sky(device, queue, encoder, targets, scene, timer);
 
         let water = self.water.prepare(
-            device,
-            queue,
+            (device, queue),
             scene,
+            (light.color, direction),
             targets,
             [&self.globals_layout, &self.arriving_layout],
             &mut self.calculated_sky,

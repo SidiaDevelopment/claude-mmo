@@ -141,12 +141,31 @@ Foam and spray together cost about 0.05 to 0.08 ms at `Medium` and 2560 x 1440 (
 ## Light on the ground
 
 Waves gather sunlight into a net of bright lines on whatever lies below them: sand, rocks,
-posts, hulls. The net is calculated once at the start, from rays that go through small
-waves (`render/water_pattern.rs`); the shader lets two of them drift past each other and
-finds the place where the light of each spot came through the surface, so it leans away from
-the sun. It is strongest from 0.2 to 1.5 m, gets softer below and is gone at 4.8 m.
-It follows the sun alone: none at night, none in the shadow of clouds or under an overcast
-sky (`LightLevels::sun`). Not on `Low`. It costs about 0.04 ms.
+posts, hulls. It leans away from the sun, is strongest from 0.2 to 1.5 m, gets softer below
+and is gone at 4.8 m and 60 m away from the camera. It follows the sun alone: none at
+night, none in the shadow of clouds or under an overcast sky (`LightLevels::sun`).
+
+- **High** calculates it in every frame (`render/water_light.rs`, `water_light.wgsl`). Two
+  million rays go through the surface as it is in this moment, are bent by its slope and
+  counted where they arrive. So lines run along with a swell, bunch below its crest, merge
+  and part, and a rough sea has a wild net. There are two squares of 1024 x 1024 texels in
+  front of the camera, 20 m and 82 m wide; the small one fades into the large one. They
+  move by whole texels, so the net stays where it is when the camera moves.
+- **Medium** has two nets that were calculated once at the start
+  (`render/water_pattern.rs`), one times the other. The waves carry them to and fro,
+  ripples pull them out of shape, and crests make them brighter.
+- **Low** has none.
+
+Not all of it is as in nature, because that would hardly be seen: long waves bend light 2.5
+times as much as they should beside the ripples, and shallow water as much as deep water.
+The rays also go through twelve short waves that cross each other (`SHORT` in
+`water_light.rs`). The surface is not drawn with these: its own ripples only slide, and a
+net made of them alone would slide too. The ground is where the map of the shore says; on
+a post or rock that stands higher the lines are as sharp as on the ground next to it.
+
+On High the rays cost about 0.25 ms (RTX 3090), whatever the size of the picture; with no sun
+or no water within 60 m there are none. They need 8 MB for counting and 11 MB for the
+picture.
 
 ## Boats
 
@@ -179,7 +198,8 @@ if let Some(waves) = ctx.water_waves() {
 
 | | Low | Medium | High |
 |---|---|---|---|
-| Ground seen through it | bent | and blurred, with a net of light | same |
+| Ground seen through it | bent | and blurred | same |
+| Net of light on it | no | calculated once, moved by the waves | calculated from the waves |
 | Reflects | the clear sky | clouds and things on the screen | with more steps |
 | Net of the surface | coarse | coarse | fine |
 | Spray at rocks | no | yes | yes |

@@ -1,39 +1,12 @@
 // The surface of the water. Compiled after `tone.wgsl`, `common.wgsl`, `sky.wgsl`,
-// `shadow.wgsl`, `lights.wgsl` and `water_model.wgsl`. It is drawn as something
-// solid: what is seen through it comes from a copy of the scene, so that it can be
-// bent, coloured and blurred.
+// `shadow.wgsl`, `lights.wgsl`, `water_model.wgsl` and `water_ripples.wgsl`. It is drawn
+// as something solid: what is seen through it comes from a copy of the scene, so that it
+// can be bent, coloured and blurred.
 
-struct WaterSettings {
-    // Light that a metre of water takes away; slope of the ripples.
-    absorption: vec4<f32>,
-    // Colour of deep water; how much foam there is.
-    deep: vec4<f32>,
-    // How much a crest has to be squeezed together to break, 1 / until it is all
-    // foam, how much of it is seen.
-    crests: vec4<f32>,
-    // Where the three layers of ripples have moved to; which way waves go.
-    drift: array<vec4<f32>, 2>,
-    // Where the large and the smaller gusts have moved to.
-    gusts: vec4<f32>,
-    // Where the two nets of light below shallow water have moved to.
-    nets: vec4<f32>,
-}
-
-@group(1) @binding(0) var<uniform> settings: WaterSettings;
 @group(1) @binding(1) var scene_color: texture_2d<f32>;
 @group(1) @binding(2) var scene_distance: texture_2d<f32>;
-// Slope of ripples along x and z (in 1 / 8, 0.5 is level), a web of light, and the
-// square of the slope (in 1 / 32).
-@group(1) @binding(3) var pattern: texture_2d<f32>;
-@group(1) @binding(4) var pattern_sampler: sampler;
 // The sky on the screen, small and blurred, times the share of it in each pixel.
 @group(1) @binding(5) var small_sky: texture_2d<f32>;
-// A film of foam: its height, evenly spread from 0 to 1, the slope of that (in
-// 1 / 128, 0.5 is level), thick and thin places. See `foam_pattern.rs`.
-@group(1) @binding(6) var foam_film: texture_2d<f32>;
-
-// Steps on the way of a reflected ray over the screen; 0: only the sky is
-// reflected.
 struct Obstacle {
     // Middle, and from there to where its round end begins.
     shape: vec4<f32>,
@@ -52,8 +25,16 @@ struct Obstacles {
 @group(1) @binding(7) var<uniform> obstacles: Obstacles;
 // For each cell the numbers of up to four obstacles near it, plus one.
 @group(1) @binding(8) var obstacle_cells: texture_2d<u32>;
+// Sunlight below the waves, 1 is as bright as below a flat surface: in the small square
+// and in the large one.
+@group(1) @binding(9) var light_map: texture_2d<f32>;
 
+// Steps on the way of a reflected ray over the screen; 0: only the sky is
+// reflected.
 override STEPS: i32 = 0;
+// Whether `water_light.wgsl` has gathered the light that goes through the waves. Else
+// there is a net that was calculated once.
+override GATHERED: bool = false;
 
 // Cells along one side of a block. A ring has two of them from its middle to its
 // edge.
@@ -111,7 +92,7 @@ fn vs_water(@builtin(vertex_index) index: u32, in: WaterInput) -> WaterOutput {
     out.height = swell.height + incoming.height;
     out.rest = rest;
     let gusts = gusts_at(rest, spacing);
-    out.gusts = vec3<f32>(gusts.rough, gusts.tint, smoothstep(1.7, 3.8, coast.depth));
+    out.gusts = vec3<f32>(gusts.rough, gusts.tint, openness(coast.depth));
     out.high = groups.high;
     out.deep = groups.deep;
     out.before = 0.0;
@@ -129,10 +110,6 @@ fn vs_water(@builtin(vertex_index) index: u32, in: WaterInput) -> WaterOutput {
 struct Ripples {
     slope: vec2<f32>,
     lost: f32,
-}
-
-fn turned(v: vec2<f32>, c: f32, s: f32) -> vec2<f32> {
-    return vec2<f32>(v.x * c - v.y * s, v.x * s + v.y * c);
 }
 
 fn ripples_from(texel: vec4<f32>, strength: f32, c: f32, s: f32) -> Ripples {
@@ -290,29 +267,6 @@ fn foam_at(amount: f32, at: vec2<f32>, step_x: vec2<f32>, step_y: vec2<f32>, cre
     );
 }
 
-// What the wind does to open water. Calm seas are never the same everywhere: gusts
-// roughen some places, others lie there like oil.
-struct Gusts {
-    // 0: a slick; 1: in a gust.
-    rough: f32,
-    // Clearer or darker water, 0 to 1.
-    tint: f32,
-}
-
-// Large and smaller clouds. Read at the corners of the net: they are wide and soft,
-// and in every pixel they would cost as much as all the waves.
-fn gusts_at(rest: vec2<f32>, spacing: f32) -> Gusts {
-    let level = log2(spacing * f32(textureDimensions(foam_film).x));
-    let wide = textureSampleLevel(foam_film, pattern_sampler, rest / 430.0 + settings.gusts.xy,
-        level - log2(430.0)).a;
-    let narrow = textureSampleLevel(foam_film, pattern_sampler,
-        turned(rest, 0.8253, 0.5646) / 83.0 + settings.gusts.zw, level - log2(83.0)).a;
-    return Gusts(
-        smoothstep(0.32, 0.68, wide * 0.45 + narrow * 0.55),
-        saturate(0.5 + 0.9 * (narrow - wide)),
-    );
-}
-
 // Metres in a second at which foam is carried past an obstacle.
 const FOAM_DRIFT: f32 = 0.75;
 
@@ -398,6 +352,53 @@ fn below_at(uv: vec2<f32>, least: f32) -> vec4<f32> {
     return vec4<f32>(there.rgb, 1.0) * step(least, there.a);
 }
 
+const NET_CONTRAST: f32 = 0.9;
+
+// What `water_light.wgsl` has gathered. `at`: see `through_at`; the steps from one pixel to
+// the next; `soft`: metres over which it is blurred.
+fn light_through_waves(at: vec2<f32>, step_x: vec2<f32>, step_y: vec2<f32>, soft: f32) -> f32 {
+    let dx = step_x + vec2<f32>(soft, 0.0);
+    let dy = step_y + vec2<f32>(0.0, soft);
+    let side = f32(textureDimensions(light_map).x);
+    var light = 1.0;
+    // The large one, and over it the small one. Both come from the same waves, so nobody
+    // sees where one becomes the other.
+    for (var i = 1; i >= 0; i--) {
+        let area = settings.light_areas[i];
+        let size = area.z * side;
+        let middle = select(settings.light_middles.zw, settings.light_middles.xy, i == 0);
+        let away = abs(at - middle) / size;
+        let share = 1.0 - smoothstep(0.36, 0.47, max(away.x, away.y));
+        if share > 0.0 {
+            let there = textureSampleGrad(light_map, pattern_sampler, (at - area.xy) / size, dx / size, dy / size);
+            light = mix(light, there[i], share);
+        }
+    }
+    return light;
+}
+
+// The same without the work: two nets that were calculated once, one times the other. The
+// waves carry them to and fro, pull them out of shape and brighten them.
+fn net_of_light(at: vec2<f32>, step_x: vec2<f32>, step_y: vec2<f32>, soft: f32, swell: Swell, incoming: Incoming) -> f32 {
+    let dx = step_x + vec2<f32>(soft, 0.0);
+    let dy = step_y + vec2<f32>(0.0, soft);
+    // Ripples that go different ways bend it, each net in its own way: so its meshes open,
+    // close and change their shape, and it does not slide.
+    let a = textureSampleGrad(pattern, pattern_sampler, at / 7.3 + settings.drift[0].xy, dx / 7.3, dy / 7.3).xy - 0.5;
+    let b = textureSampleGrad(pattern, pattern_sampler,
+        turned(at, 0.7986, 0.6018) / 4.7 + settings.drift[0].zw, dx / 4.7, dy / 4.7).xy - 0.5;
+    // The water goes to and fro below the waves.
+    let carried = at - swell.offset + (swell.slope + incoming.slope) * 0.6;
+    let first = textureSampleGrad(pattern, pattern_sampler,
+        (carried + a * 0.5) / 1.9 + settings.nets.xy, dx / 1.9, dy / 1.9).b;
+    let second = textureSampleGrad(pattern, pattern_sampler,
+        (turned(carried, 0.7071, 0.7071) - b * 0.5) / 2.6 - settings.nets.zw, dx / 2.6, dy / 2.6).b;
+    let lines = max(first * second * 16.0 - 0.35, 0.0) * 1.35;
+    // Crests are lenses: under them light is dense, under troughs thin.
+    let crest = clamp((swell.squeeze.x + swell.squeeze.y) * settings.crests.y, -1.0, 1.0);
+    return max(1.0 + (lines - 1.0) * (1.0 + 0.45 * crest) + 0.25 * crest, 0.0);
+}
+
 @fragment
 fn fs_water(in: WaterOutput) -> @location(0) vec4<f32> {
     let eye = globals.camera_position.xyz;
@@ -431,13 +432,7 @@ fn fs_water(in: WaterOutput) -> @location(0) vec4<f32> {
     let white = folded * settings.crests.z * mix(1.0, 1.6 * gusts.rough * gusts.rough, open);
     // How much less can be seen through it than usual: 1 near the shore.
     let murky = mix(1.0, mix(1.9, 0.55, gusts.tint), open);
-    // Quiet water where it is only a film.
-    var windy = mix(0.2, 1.8, gusts.rough);
-    if open < 1.0 {
-        windy = mix(0.55 + 0.75 * water_noise(rest / 37.0, 7u), windy, open);
-    }
-    let strength = settings.absorption.w * windy
-        * (0.25 + 0.75 * smoothstep(-0.05, 0.6, coast.depth));
+    let strength = ripples_at(rest, coast.depth, gusts.rough, open);
     let a = textureSampleGrad(pattern, pattern_sampler, rest / 7.3 + settings.drift[0].xy,
         step_x / 7.3, step_y / 7.3);
     let b = textureSampleGrad(pattern, pattern_sampler,
@@ -530,25 +525,25 @@ fn fs_water(in: WaterOutput) -> @location(0) vec4<f32> {
             // None under the moon, and hardly any when clouds hide the sun.
             * smoothstep(0.25, 1.3, sky_brightness(sun)) * (1.0 - smoothstep(25.0, 60.0, distance));
         if shown > 0.01 {
-            // Where the light that is on the ground there came through the surface.
-            let bent = to_light.xz / 1.33;
-            let on_ground = (in.world + view * through).xz
-                + bent * (deep / sqrt(max(1.0 - dot(bent, bent), 0.1))) + s * 0.35;
+            // The place that is seen, through the bent surface: the net lies still on the
+            // ground, and both are bent alike.
+            let aside = globals.view_right.xyz * ((below_uv.x - uv.x) * 2.0 * depth)
+                - globals.view_up.xyz * ((below_uv.y - uv.y) * 2.0 * depth);
+            let seen = eye + (to_world + aside) * (below / depth);
+            // Where light that goes straight would have come through the calm surface.
+            let through_at = seen.xz + settings.lean.xy * max(water.place.x - seen.y, 0.0);
             // The deeper, the less sharp: the sun is no point, and the lines cross.
             let soft = 0.003 + 0.010 * deep;
-            let dx = step_x + vec2<f32>(soft, 0.0);
-            let dy = step_y + vec2<f32>(0.0, soft);
-            // Two nets that move past each other, one times the other: lines appear and go
-            // where they cross, so it never looks like a picture that slides.
-            let first = textureSampleGrad(pattern, pattern_sampler,
-                on_ground / 1.9 + settings.nets.xy, dx / 1.9, dy / 1.9).b;
-            let second = textureSampleGrad(pattern, pattern_sampler,
-                turned(on_ground, 0.7071, 0.7071) / 2.6 - settings.nets.zw, dx / 2.6, dy / 2.6).b;
-            let lines = max(first * second * 16.0 - 0.35, 0.0);
+            var gathered: f32;
+            if GATHERED {
+                gathered = light_through_waves(through_at, step_x, step_y, soft);
+            } else {
+                gathered = net_of_light(through_at, step_x, step_y, soft, swell, incoming);
+            }
             // Water bends blue light more than red: cold edges around a warm middle.
-            let colors = pow(vec3<f32>(lines), vec3<f32>(1.12, 1.0, 0.88));
+            let colors = pow(vec3<f32>(gathered), vec3<f32>(1.12, 1.0, 0.88));
             let lit = sky_brightness(sun) * max(facing, 0.0) / max(sky_brightness(arriving), 1e-4);
-            ground *= 1.0 + lit * shown * (min(colors, vec3<f32>(4.0)) * 0.95 - 0.42);
+            ground *= 1.0 + lit * shown * NET_CONTRAST * (min(colors, vec3<f32>(5.0)) - 1.0);
         }
     }
     // A crest with the sun behind it lets light through.

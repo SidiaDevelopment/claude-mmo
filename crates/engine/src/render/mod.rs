@@ -55,6 +55,7 @@ mod surroundings;
 mod targets;
 mod texture;
 mod water;
+mod water_light;
 mod water_pattern;
 
 use std::collections::HashMap;

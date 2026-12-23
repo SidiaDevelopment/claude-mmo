@@ -10,20 +10,21 @@
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec2, Vec4};
+use glam::{Mat4, Vec2, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
 use super::gpu_timer::{GpuTimer, Pass};
 use super::sky::SkyPass;
 use super::stats::texture_bytes;
 use super::targets::{Targets, DEPTH_FORMAT, SAMPLES, SCENE_FORMAT};
+use super::water_light::{self, WaterLight};
 use super::Scene;
 use super::{foam_pattern, water_pattern};
 use crate::water::{
     Contacts, InlandVertex, InlandWater, ObstacleRecord, Shore, Water, WaterQuality, Waves,
     CELL as CELL_OF_MAP, CELLS, GROUPS, HULLS, MOST, WAVES,
 };
-use crate::Camera;
+use crate::{Camera, Color};
 
 const DISTANCE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 const SHORE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -86,7 +87,7 @@ impl WaterModel {
     }
 }
 
-/// `WaterSettings` in `water.wgsl`.
+/// `WaterSettings` in `water_ripples.wgsl`.
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 struct Settings {
@@ -96,10 +97,21 @@ struct Settings {
     drift: [[f32; 4]; 2],
     gusts: [f32; 4],
     nets: [f32; 4],
+    lean: [f32; 4],
+    light_areas: [[f32; 4]; 2],
+    light_middles: [f32; 4],
+    crossing: [[f32; 4]; water_light::CROSSING],
 }
 
 impl Settings {
-    fn new(water: &Water, waves: &Waves, wind: Vec2, time: f64) -> Self {
+    fn new(
+        water: &Water,
+        waves: &Waves,
+        wind: Vec2,
+        time: f64,
+        camera: &Camera,
+        to_light: Vec3,
+    ) -> Self {
         let number = |value: f32, most: f32| {
             if value.is_finite() {
                 value.clamp(0.0, most)
@@ -120,9 +132,10 @@ impl Settings {
             moved(1.2, 0.40, 2.9),
             moved(-0.8, 0.30, 1.13),
         ];
-        // The nets of light go half as fast as the ripples. They have their own numbers:
-        // half of a number that begins again at 1 would jump by half a picture.
-        let [first, second] = [moved(1.2, 0.20, 2.9), moved(-0.8, 0.15, 1.13)];
+        // The nets of light hardly drift: the waves move them. They have numbers of their
+        // own: a part of one that begins again at 1 would jump by a part of a picture.
+        let [first, second] = [moved(1.2, 0.20, 2.9), moved(-0.8, 0.05, 2.6)];
+        let (light_areas, light_middles) = water_light::areas(camera);
         // The wind goes faster than what it does to the water.
         let [wide, narrow] = [moved(0.1, 2.3, 430.0), moved(-0.3, 1.3, 83.0)];
         let squeeze = waves.squeeze().max(1e-4);
@@ -150,6 +163,13 @@ impl Settings {
             drift: [[a[0], a[1], b[0], b[1]], [c[0], c[1], along.x, along.y]],
             gusts: [wide[0], wide[1], narrow[0], narrow[1]],
             nets: [first[0], first[1], second[0], second[1]],
+            lean: water_light::lean(to_light)
+                .extend(0.0)
+                .extend(0.0)
+                .to_array(),
+            light_areas,
+            light_middles,
+            crossing: water_light::crossing(along, time),
         }
     }
 }
@@ -186,6 +206,15 @@ fn index_count(side: u32) -> u32 {
 struct Block {
     ring: [f32; 4],
     block: [f32; 4],
+}
+
+impl Block {
+    /// Metres from a place to the nearest part of this one, on the map.
+    fn distance(&self, from: Vec2, side: i32) -> f32 {
+        let [x, z, size, _] = self.ring;
+        let low = Vec2::new(x, z) + Vec2::new(self.block[0], self.block[1]) * size;
+        from.distance(from.clamp(low, low + side as f32 * size))
+    }
 }
 
 /// The blocks that are in view and may have water in them.
@@ -339,6 +368,10 @@ struct Parts {
     lid: wgpu::RenderPipeline,
     lids: wgpu::Buffer,
     copies: Option<Copies>,
+    /// Once there was water of the best quality.
+    light: Option<WaterLight>,
+    /// In place of it.
+    no_light: wgpu::Texture,
 }
 
 #[derive(Default)]
@@ -353,6 +386,8 @@ pub(super) struct WaterPass {
     lids: u32,
     /// Whether a stream or pond is in view.
     inland: bool,
+    /// Whether light below the waves has to be gathered.
+    gathers: bool,
 }
 
 /// Bind group layouts of group 0, 2 and 3.
@@ -362,17 +397,19 @@ impl WaterPass {
     /// Call before anything of the frame is drawn: what gets wet needs it too.
     /// Returns whether water is in view, which is when the depth of the scene has
     /// to be kept.
+    /// `light`: what shines, its colour and the direction it travels in.
     pub fn prepare(
         &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
         scene: &Scene,
+        light: (Color, Vec3),
         targets: &Targets,
         [globals, arriving]: Layouts,
         sky: &mut SkyPass,
     ) -> bool {
         self.blocks.clear();
         self.inland = false;
+        self.gathers = false;
         let water = scene.water.as_ref();
         let Some(water) = water.filter(|w| w.quality != WaterQuality::Off) else {
             self.upload_model(queue, sky, WaterModel::default());
@@ -420,8 +457,20 @@ impl WaterPass {
         if let Some(inland) = inland {
             parts.ensure_inland(device, water.quality, inland);
         }
+        let eye = Vec2::new(scene.camera.position.x, scene.camera.position.z);
+        self.gathers = water.quality == WaterQuality::High
+            && water_light::is_bright(light.0)
+            && self
+                .blocks
+                .iter()
+                .any(|b| b.distance(eye, side) < water_light::REACH);
+        if self.gathers && parts.light.is_none() {
+            parts.light = Some(parts.new_light(device, sky.layout()));
+            // They hold what is in its place.
+            parts.copies = None;
+        }
         parts.ensure_size(device, targets);
-        let settings = Settings::new(water, &waves, wind, time);
+        let settings = Settings::new(water, &waves, wind, time, &scene.camera, -light.1);
         queue.write_buffer(&parts.settings, 0, bytemuck::bytes_of(&settings));
         let contacts = &scene.contacts;
         let obstacles = Obstacles::new(contacts);
@@ -481,7 +530,16 @@ impl WaterPass {
         let (Some((_, pipeline)), Some(copies)) = (pipeline, &parts.copies) else {
             return;
         };
-        let (begin, end) = timer.span(Pass::Water);
+        let (mut begin, end) = timer.span(Pass::Water);
+        if let Some(light) = parts.light.as_ref().filter(|_| self.gathers) {
+            // The first pass of all that is measured as water.
+            let times = begin.take().map(|b| wgpu::ComputePassTimestampWrites {
+                query_set: b.query_set,
+                beginning_of_pass_write_index: b.beginning_of_pass_write_index,
+                end_of_pass_write_index: None,
+            });
+            light.record(encoder, sky, times);
+        }
         // Nothing of what was there is needed, but there is no way to say so.
         let whole = |view| {
             Some(wgpu::RenderPassColorAttachment {
@@ -583,6 +641,7 @@ impl WaterPass {
                 + p.indices.size()
                 + p.instances.size()
                 + p.lids.size()
+                + p.light.as_ref().map_or(0, WaterLight::buffer_bytes)
                 + p.inland
                     .as_ref()
                     .map_or(0, |i| i.vertices.size() + i.indices.size())
@@ -598,8 +657,12 @@ impl WaterPass {
             bytes += shore;
         }
         if let Some(parts) = &self.parts {
-            count += 3;
-            bytes += texture_bytes(&parts.cells);
+            count += 4;
+            bytes += texture_bytes(&parts.cells) + texture_bytes(&parts.no_light);
+            if let Some(light) = &parts.light {
+                count += 1;
+                bytes += light.texture_bytes();
+            }
             bytes += (texture_bytes(&parts.pattern) + texture_bytes(&parts.foam)) * 4 / 3;
             if let Some(copies) = &parts.copies {
                 count += 3;
@@ -656,6 +719,7 @@ impl Parts {
                 entry(6, texture(float(true), false)),
                 entry(7, uniform),
                 entry(8, texture(wgpu::TextureSampleType::Uint, false)),
+                entry(9, texture(float(true), false)),
             ],
         });
         let buffer = |label, size: usize, usage| {
@@ -736,6 +800,7 @@ impl Parts {
                         include_str!("shadow.wgsl"),
                         include_str!("lights.wgsl"),
                         include_str!("water_model.wgsl"),
+                        include_str!("water_ripples.wgsl"),
                         include_str!("water.wgsl"),
                         include_str!("water_inland.wgsl")
                     )
@@ -756,7 +821,28 @@ impl Parts {
             lid: lid_pipeline(device, globals),
             lids: lid_buffer(device, 4096),
             copies: None,
+            light: None,
+            no_light: device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("no light below water"),
+                size: Default::default(),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: water_light::FORMAT,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            }),
         }
+    }
+
+    fn new_light(&self, device: &wgpu::Device, sky: &wgpu::BindGroupLayout) -> WaterLight {
+        WaterLight::new(
+            device,
+            sky,
+            &self.settings,
+            [&self.pattern, &self.foam],
+            &self.pattern_sampler,
+        )
     }
 
     fn ensure_pipeline(&mut self, device: &wgpu::Device, quality: WaterQuality) {
@@ -824,7 +910,12 @@ impl Parts {
             WaterQuality::Medium => 10.0,
             WaterQuality::High => 24.0,
         };
-        let constants = [("STEPS", steps), ("CELLS", f64::from(cells(quality)))];
+        let gathered = f64::from(u8::from(quality == WaterQuality::High));
+        let constants = [
+            ("STEPS", steps),
+            ("CELLS", f64::from(cells(quality))),
+            ("GATHERED", gathered),
+        ];
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("water"),
             layout: Some(&self.pipeline_layout),
@@ -893,6 +984,11 @@ impl Parts {
         let pattern = self.pattern.create_view(&Default::default());
         let foam = self.foam.create_view(&Default::default());
         let cells = self.cells.create_view(&Default::default());
+        let light = self
+            .light
+            .as_ref()
+            .map_or(&self.no_light, WaterLight::texture);
+        let light = light.create_view(&Default::default());
         let group = |label, layout, resources: &[wgpu::BindingResource]| {
             let entries: Vec<_> = (0..)
                 .zip(resources)
@@ -932,6 +1028,7 @@ impl Parts {
                     TextureView(&foam),
                     self.obstacles.as_entire_binding(),
                     TextureView(&cells),
+                    TextureView(&light),
                 ],
             ),
             color,
@@ -1239,21 +1336,91 @@ mod tests {
         assert_eq!(count(Vec3::new(0.01, 1.0, 0.0), &waves), 0, "the sky");
     }
 
-    /// Draws the heights and slopes of a strip with the shader and compares them
-    /// with those of the main thread. On the real graphics card, if there is one.
-    #[test]
-    fn the_shader_calculates_the_same_waves() {
+    /// The real graphics card, if there is one.
+    fn graphics_card() -> Option<(wgpu::Device, wgpu::Queue)> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = pollster::block_on(instance.request_adapter(&Default::default()));
         let Ok(adapter) = adapter else {
             eprintln!("no graphics card: the shader was not compared");
-            return;
+            return None;
         };
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        let device = adapter.request_device(&wgpu::DeviceDescriptor {
             required_limits: wgpu::Limits::downlevel_defaults(),
             ..Default::default()
-        }))
-        .unwrap();
+        });
+        Some(pollster::block_on(device).unwrap())
+    }
+
+    /// Waves gather light into lines, but they make none and lose none.
+    #[test]
+    fn waves_gather_light_and_keep_all_of_it() {
+        let Some((device, queue)) = graphics_card() else {
+            return;
+        };
+        let globals = globals_layout(&device);
+        let sky = SkyPass::new(&device, &globals);
+        let parts = Parts::new(&device, &queue, [&globals, &globals, sky.layout()]);
+        let light = parts.new_light(&device, sky.layout());
+        let eye = Vec3::new(3.0, 4.0, -2.0);
+        let camera = Camera::look_at(eye, eye + Vec3::new(0.5, -1.0, 1.0));
+        for (waves, lines) in [(0.0, false), (1.0, true)] {
+            let mut water = Water {
+                sea_state: 0.4,
+                waves,
+                ..Water::default()
+            };
+            water.look.ripples = waves;
+            let (waves, time) = (water.waves(Vec2::X), 1.8e9 + 0.7);
+            let model = WaterModel::new(&waves, time, [[0.0; 8]; HULLS]);
+            queue.write_buffer(sky.water(), 0, bytemuck::bytes_of(&model));
+            let to_light = Vec3::new(0.4, 0.8, 0.3).normalize();
+            let settings = Settings::new(&water, &waves, Vec2::X, time, &camera, to_light);
+            queue.write_buffer(&parts.settings, 0, bytemuck::bytes_of(&settings));
+            let size = light.arrived.size();
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let mut encoder = device.create_command_encoder(&Default::default());
+            light.record(&mut encoder, sky.bind_group(), None);
+            encoder.copy_buffer_to_buffer(&light.arrived, 0, &buffer, 0, size);
+            queue.submit([encoder.finish()]);
+            buffer.map_async(wgpu::MapMode::Read, .., |result| result.unwrap());
+            device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: None,
+                })
+                .unwrap();
+            let bytes = buffer.get_mapped_range(..).unwrap();
+            let counts: Vec<u32> = bytemuck::pod_collect_to_vec(&bytes[..]);
+            let side = water_light::SIDE as usize;
+            for square in counts.chunks(side * side) {
+                // Not its edge: rays from outside are missing there.
+                let inner = (0..side * side).filter(|i| {
+                    let margin = side / 8..side - side / 8;
+                    margin.contains(&(i % side)) && margin.contains(&(i / side))
+                });
+                let seen: Vec<f32> = inner.map(|i| square[i] as f32 / 1024.0).collect();
+                let mean = seen.iter().sum::<f32>() / seen.len() as f32;
+                assert!((mean - 1.0).abs() < 0.06, "{mean}");
+                let bright = seen.iter().filter(|v| **v > 2.0).count() as f32;
+                let share = bright / seen.len() as f32;
+                assert_eq!(share > 0.02, lines, "{share} of it is bright");
+                assert!(share < 0.3, "{share} of it is bright");
+            }
+        }
+    }
+
+    /// Draws the heights and slopes of a strip with the shader and compares them
+    /// with those of the main thread.
+    #[test]
+    fn the_shader_calculates_the_same_waves() {
+        let Some((device, queue)) = graphics_card() else {
+            return;
+        };
         for (shore, sea_state, time) in [
             (None, 0.0, 1.0),
             (None, 1.0, 1.8e9),
@@ -1284,6 +1451,22 @@ mod tests {
         }
     }
 
+    fn globals_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        })
+    }
+
     const STRIP: usize = 256;
 
     fn strip_place(i: usize) -> Vec2 {
@@ -1296,19 +1479,7 @@ mod tests {
         waves: &Waves,
         time: f64,
     ) -> Vec<[f32; 4]> {
-        let globals = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: None,
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
+        let globals = globals_layout(device);
         let mut sky = SkyPass::new(device, &globals);
         if let Some(shore) = waves.shore() {
             let texture = upload_shore(device, queue, shore);

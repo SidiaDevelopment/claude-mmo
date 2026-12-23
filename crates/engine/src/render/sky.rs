@@ -220,6 +220,8 @@ impl SkyPass {
         };
         let filtering = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
         let fragment = wgpu::ShaderStages::FRAGMENT;
+        // `water_light.wgsl` asks for the waves too.
+        let all = wgpu::ShaderStages::VERTEX_FRAGMENT | wgpu::ShaderStages::COMPUTE;
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("sky"),
             entries: &[
@@ -235,7 +237,7 @@ impl SkyPass {
                 ),
                 entry(1, fragment, picture_type(wgpu::TextureViewDimension::D2)),
                 // Grass looks up the shadows of clouds in the vertex shader.
-                entry(2, wgpu::ShaderStages::VERTEX_FRAGMENT, filtering),
+                entry(2, all, filtering),
                 entry(3, fragment, picture_type(wgpu::TextureViewDimension::Cube)),
                 entry(4, fragment, picture_type(wgpu::TextureViewDimension::D2)),
                 entry(5, fragment, filtering),
@@ -246,18 +248,14 @@ impl SkyPass {
                 ),
                 entry(
                     7,
-                    wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    all,
                     wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
                         min_binding_size: wgpu::BufferSize::new(size_of::<WaterModel>() as u64),
                     },
                 ),
-                entry(
-                    8,
-                    wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    picture_type(wgpu::TextureViewDimension::D2),
-                ),
+                entry(8, all, picture_type(wgpu::TextureViewDimension::D2)),
             ],
         });
         let empty = |label, format| {

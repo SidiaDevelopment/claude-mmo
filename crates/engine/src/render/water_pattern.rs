@@ -1,5 +1,6 @@
 //! A picture that repeats, for everything on the water that is smaller than its
-//! waves: slopes of ripples, and the web of light that they throw on the ground.
+//! waves: slopes of ripples, and the web of light that they throw on the ground. The best
+//! quality has a web of its own in every frame, see `water_light.rs`.
 
 use std::f32::consts::TAU;
 
