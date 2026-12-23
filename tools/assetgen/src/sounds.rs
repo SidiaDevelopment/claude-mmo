@@ -309,27 +309,6 @@ impl Loop {
         }
     }
 
-    /// Soft wind: noise whose highs are filtered out, in slow gusts. The
-    /// filter runs through the loop twice, so its state matches at the seam.
-    fn wind(&mut self, volume: f32, smoothing: f32, seed: u32) {
-        let mut noise = Noise(seed);
-        let source: Vec<f32> = self.samples.iter().map(|_| noise.next()).collect();
-        let (mut a, mut b, mut deep) = (0.0f32, 0.0f32, 0.0f32);
-        for pass in 0..2 {
-            for (i, n) in source.iter().enumerate() {
-                a += (n - a) * smoothing;
-                b += (a - b) * smoothing;
-                // Without the very low part, which only rumbles.
-                deep += (b - deep) * 0.004;
-                if pass == 1 {
-                    let share = i as f32 / source.len() as f32;
-                    let gust = 0.6 + 0.25 * sine(3.0, share) + 0.15 * sine(7.0, share + 0.03);
-                    self.samples[i] += (b - deep) * gust * volume;
-                }
-            }
-        }
-    }
-
     fn finish(mut self, peak: f32) -> Track {
         normalize(&mut self.samples, peak);
         Track {
@@ -347,10 +326,9 @@ fn pad(t: f32, seconds: f32, frequency: f32) -> f32 {
     body * envelope
 }
 
-/// Wind over grass, birds, and slow open chords.
+/// Birds, and slow open chords. The wind is a recording that comes with the weather.
 fn ambient_field() -> Track {
     let mut out = Loop::new();
-    out.wind(1.5, 0.10, 0x5EED_0001);
     let chords = [
         [146.8, 220.0, 293.7],
         [130.8, 196.0, 329.6],
@@ -376,13 +354,13 @@ fn ambient_field() -> Track {
             });
         }
     }
-    out.finish(0.5)
+    // It has little left in it, and that is meant to stay as quiet as it was.
+    out.finish(0.187)
 }
 
 /// A calm tune on a plucked instrument over a warm drone.
 fn ambient_town() -> Track {
     let mut out = Loop::new();
-    out.wind(0.45, 0.06, 0x5EED_0002);
     // One bar is 3 s, six notes each. 0 is a rest.
     let bars: [([f32; 2], [f32; 6]); 8] = [
         ([130.8, 196.0], [261.6, 329.6, 392.0, 523.3, 392.0, 329.6]),
@@ -409,7 +387,7 @@ fn ambient_town() -> Track {
             });
         }
     }
-    out.finish(0.5)
+    out.finish(0.4984)
 }
 
 #[cfg(test)]
@@ -420,7 +398,8 @@ mod tests {
     fn effects_are_audible_and_end_quietly() {
         for (name, track) in all() {
             let peak = track.samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-            assert!((0.4..=0.9).contains(&peak), "{name}: peak {peak}");
+            let least = if name == "ambient_field" { 0.15 } else { 0.4 };
+            assert!((least..=0.9).contains(&peak), "{name}: peak {peak}");
             assert!(track.samples.iter().all(|s| s.is_finite()), "{name}");
             let last = track.samples[track.samples.len() - 1];
             assert!(
