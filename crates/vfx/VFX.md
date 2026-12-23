@@ -45,7 +45,7 @@ number was out of range and the nearest allowed one is used.
 | `description` | a few words that say what it shows | required | not empty |
 | `length` | seconds from its beginning to its end | required | 0.05 to 600, else error |
 | `loop` | `true`: at its end it begins again, until the game stops it | `false` | |
-| `fade_out` | seconds over which surfaces, lights, shake and the darkening go out when the game stops it early | 0.3 | 0 to 10, else clamped |
+| `fade_out` | seconds over which surfaces, lights, shake, the darkening and a flash go out when the game stops it early | 0.3 | 0 to 10, else clamped |
 | `points` | names of the places it expects besides `origin` | `[]` | no name twice |
 | `layers` | what it shows; at least one | required | |
 | `version` | the version of this format | 1 | only 1 |
@@ -54,7 +54,7 @@ number was out of range and the nearest allowed one is used.
 When an effect that does not loop reaches its end, it is over. Particles that
 were begun before live on to the end of their lives, and a ribbon runs out, so
 `length` only has to cover the last moment at which something *begins* or a
-surface, light, shake or darkening is still shown.
+surface, light, shake, darkening or flash is still shown.
 
 ## Points
 
@@ -127,12 +127,12 @@ Every layer:
 | Field | | Default |
 |---|---|---|
 | `name` | its own name, to tell layers apart in messages and in the editor | required, no name twice |
-| `kind` | `particles`, `surface`, `ribbon`, `light`, `shake` or `dim` | required |
+| `kind` | `particles`, `surface`, `ribbon`, `light`, `shake`, `dim` or `flash` | required |
 | `start`, `length` | seconds; see "Time" | 0, to the end |
 | `enabled` | `false`: checked, but not played. To try an effect without one layer | `true` |
 | `note` | anything | |
 
-`particles`, `surface`, `light`, `shake` and `dim` are at a place:
+`particles`, `surface`, `light`, `shake`, `dim` and `flash` are at a place:
 
 | Field | | Default |
 |---|---|---|
@@ -415,6 +415,68 @@ the effect stays as bright as it is, so that it stands out.
 - `offset` and `upright` move the point as for any layer; here that hardly
   ever matters.
 
+### `flash`: the picture goes white
+
+For the moment at which something huge goes off: light fills the **whole
+picture**, whatever is in it. A glowing `billboard` cannot do that: it stands
+in the world, so a hill in front of it stays green with a hard line against
+the white sky. A flash is not in the world. It lies over the finished picture
+of it: ground, buildings, characters, water, sky, particles and every other
+effect are covered alike, in front of the point and behind it.
+
+```json
+{"name": "white-out", "kind": "flash", "start": 3.48, "length": 0.5, "at": "target",
+ "color": [1.0, 0.95, 0.85], "amount": [[0, 1.0], [0.4, 1.0], [1, 0.0, "in"]], "reach": 2000}
+```
+
+| Field | | Default | Range |
+|---|---|---|---|
+| `amount` | **curve**: how much of the picture is the flash for a camera at the point. 0 changes nothing, 1 leaves nothing but `color` | required | 0 to 1, else clamped |
+| `color` | **curve** of a colour: what the screen shows at an `amount` of 1 (alpha is not used). Unlike other colours it is not a brightness: 1 is the most | `[1, 1, 1]` | 0 to 1, else clamped |
+| `reach` | metres from the point beyond which nothing of it is seen | 60 | 0.1 to 10000, else error |
+
+- **What `amount` looks like.** It is an over-exposure, not a veil: the picture
+  gets brighter the way a photograph does that had too much light, so what is
+  bright burns out first (the sky, lamps, glowing effects) and what is dark
+  comes last, and only then the colour closes over what is left.
+  - 0.3: a glare. The sky is clearly brighter, the ground a little; everything
+    is still there.
+  - 0.5: the sky is nearly white by day, the ground pale; shapes are easy to
+    make out.
+  - 0.7: nearly everything is white; the squares of the ground and a figure
+    can just be told.
+  - 0.85: white with a breath of the picture left in it.
+  - 1: `color` and nothing else, in every pixel.
+- **The interface is not covered**: bars, names, chat and windows stay as they
+  are.
+- **`at` and `reach`** say how much of it a viewer sees, as with `dim` and
+  `shake`: a camera at the point sees all of `amount`, at half the reach a
+  quarter, at the reach nothing. So that the picture is really white for
+  whoever stands near, **give a reach of many times the distance from which it
+  is watched**: with `"reach": 300` a camera 25 m away is left with 0.84, with
+  `"reach": 2000` with 0.975.
+- **Several at once do not add up: the strongest counts, with its own
+  colour**, among the `flash` layers of one effect and among all effects that
+  play. Colours are never mixed: a weaker red flash under a stronger white one
+  is not seen at all.
+- **The curve.** A flash may begin at 1 without a rise: that is what a flash
+  does. Let it end at 0, slowly at last (`"in"` on the last key), or the
+  picture jumps back. Keep the time at 1 short, a few tenths of a second:
+  for as long as it lasts nobody sees anything of the game.
+- Under a full flash everything can be changed unseen: end the layers of the
+  build-up and begin those of the aftermath while `amount` is 1.
+- `color` wants to be nearly white (`[1, 0.95, 0.85]` is warm, `[0.85, 0.93,
+  1]` cold). On the way to 1 the picture burns out to white first and takes the
+  colour only as it closes, so a strong colour shows late; a dark colour makes
+  a curtain rather than a flash.
+- It goes well with a `light` at the same point for the moments before and
+  after, which lights the ground while the picture can be seen, and with a
+  `shake` that begins under the white.
+- It looks the same by day and at night at 1; below that a dark world stays
+  darker under it than a bright one. Look at both (the editor's `--day`).
+- `offset` and `upright` move the point as for any layer; here that hardly
+  ever matters.
+
 ## A complete example
 
 A teleport arrival: a circle draws itself on the ground, light gathers above
@@ -622,8 +684,8 @@ its bursts.
   the whole length of a long effect.
 - A light costs by the part of the screen inside its `radius`. One or two large
   lights per effect; let `intensity` fall to 0 rather than keeping a dim one.
-- A shape itself is cheap: 30 surfaces are nothing. So is `dim`: it costs
-  nothing.
+- A shape itself is cheap: 30 surfaces are nothing. So are `dim` and `flash`:
+  they cost nothing.
 
 **What is drawn in front of what.**
 
@@ -651,8 +713,9 @@ left on the ground.
 - The game starts an effect by name with its points, moves the points while
   it plays, and may stop it (it goes out softly within `fade_out`, particles
   live on) or cut it.
-- Surfaces, lights, shake and the darkening follow from the time alone: the
-  same time always gives the same picture, and the editor can show any moment.
+- Surfaces, lights, shake, the darkening and a flash follow from the time
+  alone: the same time always gives the same picture, and the editor can show
+  any moment.
 - Particles begin at fixed moments, 120 in a second, whatever the frame rate,
   so a `rate` or a `burst` gives the same particles in every run. Which way each
   flies is random.

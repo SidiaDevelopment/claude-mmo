@@ -131,6 +131,10 @@ impl Stage for NoParticles<'_> {
         Stage::dim(self.0, amount);
     }
 
+    fn flash(&mut self, color: [f32; 3], amount: f32) {
+        Stage::flash(self.0, color, amount);
+    }
+
     fn burst(&mut self, _: &ParticleStyle, _: Mat4, _: u32, _: f64) {}
 
     fn particle_time(&mut self, time: f64) {
@@ -265,7 +269,8 @@ impl Vfx {
     /// Call once in every frame, also when nothing plays, after everything
     /// that moves points. `now` is the engine's clock, on which all particles
     /// run. `particles`: the option of the scene; without it effects keep their
-    /// surfaces, trails, lights, shake and darkening and begin no particles.
+    /// surfaces, trails, lights, shake, darkening and flash and begin no
+    /// particles.
     pub fn update(&mut self, ctx: &mut Context, now: f64, camera: Vec3, particles: bool) -> Shake {
         if self.library.refresh() {
             self.library.load_pictures(ctx);

@@ -203,6 +203,50 @@ asked for so far.
 - Fog over a surface of light or a lamp far away is as dark as the rest of the
   fog.
 
+## Light that fills the picture
+
+```rust
+// In every frame in which it should be there: 0 changes nothing, 1 leaves
+// nothing but the colour.
+ctx.flash_scene(Color::linear(1.0, 0.95, 0.85), 0.7);
+```
+
+The white-out of a huge explosion. A surface of light cannot do it, however
+large and bright: it is in the world, and whatever stands in front of it hides
+it. This is not in the world. It is done in the last pass (`post.wgsl`,
+`fs_finish`) on the finished picture of the scene, so it covers the ground,
+meshes, water, the sky, particles and surfaces alike. The interface is drawn
+afterwards and is not covered.
+
+Like `dim_scene` it is for one frame: not called again, there is none. Of
+several calls in a frame the strongest counts, with its own colour (they are
+not added and their colours are not mixed), and `ctx.scene_flash()` says what
+was asked for so far. The colour is the one the screen shows at 1: red, green
+and blue from 0 to 1, beyond that they are cut off; alpha is not used.
+
+What an amount `a` does to the light `c` of a pixel, with the flash colour `f`:
+
+1. Before the night colours and the tone mapping, after the bloom was added,
+   as light: `c * (1 + 8 e) + f * 0.03 * e / exposure`, with
+   `e = a * a / (1.02 - a)`. That is an exposure so many times longer, which
+   burns out what is bright first and reaches what is dark last, plus a little
+   light for what is black and would stay black. `e` is 0.13 at 0.3, 0.48 at
+   0.5, 1.5 at 0.7, 6.8 at 0.9 and 50 at 1.
+2. After the tone mapping, as a colour: the picture is mixed with `f` by
+   `smoothstep(0.1, 1, a)` to the power of 1.5 (0.05 at 0.3, 0.27 at 0.5, 0.64
+   at 0.7, 0.95 at 0.9, 1 at 1), as the screen shows them (both to the power
+   of 1/2.2, mixed, and back), so that a little of it over a dark picture is
+   no grey veil. The film alone burns out to white, never to a colour, and
+   never quite; this is what makes 1 exactly `f` in every pixel.
+
+- With multisampling it is done for each sample, like the tone mapping.
+- The bloom is spread before it: the glow around a lamp is over-exposed with
+  the rest, the flash itself glows around nothing.
+- Without tone mapping (`Effects::tone_mapping` off) the first step ends cut
+  off at 1 instead of on the film; the second is the same.
+- It costs a few multiplications in a pass that is there anyway, and nothing
+  while there is no flash.
+
 ## What is drawn when
 
 After everything solid, water and rain, in one pass with the particles, before

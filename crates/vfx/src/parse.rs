@@ -10,8 +10,8 @@ use serde_json::Value;
 
 use crate::curve::{describe, number, Curve, Piece};
 use crate::effect::{
-    DimLayer, Effect, Layer, LayerKind, LightLayer, Look, ParticlesLayer, Placement, RibbonLayer,
-    ShakeLayer, Shape, SurfaceLayer,
+    DimLayer, Effect, FlashLayer, Layer, LayerKind, LightLayer, Look, ParticlesLayer, Placement,
+    RibbonLayer, ShakeLayer, Shape, SurfaceLayer,
 };
 use crate::read::{unknown, Fields, Limit, Problems, ANY};
 
@@ -22,7 +22,15 @@ pub const MOST_IN_A_BURST: u32 = 5000;
 /// Above this many alive at once, a layer is warned about.
 const MANY_PARTICLES: f32 = 6000.0;
 
-const KINDS: [&str; 6] = ["particles", "surface", "ribbon", "light", "shake", "dim"];
+const KINDS: [&str; 7] = [
+    "particles",
+    "surface",
+    "ribbon",
+    "light",
+    "shake",
+    "dim",
+    "flash",
+];
 const BLENDS: [(&str, EffectBlend); 2] = [
     ("additive", EffectBlend::Additive),
     ("alpha", EffectBlend::Alpha),
@@ -249,6 +257,7 @@ fn layer(
         Some("light") => Some(LayerKind::Light(light(&mut f, shared))),
         Some("shake") => Some(LayerKind::Shake(shake(&mut f, shared))),
         Some("dim") => Some(LayerKind::Dim(dim(&mut f, shared))),
+        Some("flash") => Some(LayerKind::Flash(flash(&mut f, shared))),
         Some(other) => {
             f.error("kind", unknown("kind", other, &KINDS));
             None
@@ -541,6 +550,24 @@ fn dim(f: &mut Fields, shared: &Shared) -> DimLayer {
     }
     DimLayer {
         place,
+        amount: f.curve("amount", 0.0, Limit::Clamp(0.0, 1.0)),
+        reach: f.number_or("reach", 60.0, Limit::Error(0.1, 10_000.0)),
+    }
+}
+
+fn flash(f: &mut Fields, shared: &Shared) -> FlashLayer {
+    let place = placement(f, shared);
+    if !f.has("amount") {
+        f.missing(
+            "amount",
+            "how much of the picture the flash fills, from 0 to 1 (0.3 is a glare, 1 is nothing \
+             but its colour)",
+        );
+    }
+    FlashLayer {
+        place,
+        // What the screen shows, not a brightness: more than 1 is no colour.
+        color: color(f, "color", [1.0; 4], 1.0),
         amount: f.curve("amount", 0.0, Limit::Clamp(0.0, 1.0)),
         reach: f.number_or("reach", 60.0, Limit::Error(0.1, 10_000.0)),
     }

@@ -404,7 +404,11 @@ over; what is wrong with a file is in the log, and the effect stays as it was.
   in every frame, `origin` is the feet. Skills that are shown as a blow trail
   too. Fists and animals leave none.
 - **Particles** off (Options > Graphics) leaves the surfaces, trails, lights,
-  shake and darkening of an effect and begins none of its particles.
+  shake, darkening and flash of an effect and begins none of its particles.
+- **A `flash` layer** of an effect fills the whole picture of the world (not
+  the interface) with light, in front of everything, less the further the
+  camera is from its point; of several effects at once the strongest counts,
+  with its colour.
 - **A `dim` layer** of an effect darkens the whole picture of the world (not
   the interface) for as long as it lasts, less the further the camera is from
   its point; of several effects at once the strongest counts.

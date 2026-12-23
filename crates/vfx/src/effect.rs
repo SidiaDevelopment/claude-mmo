@@ -91,6 +91,7 @@ pub enum LayerKind {
     Light(LightLayer),
     Shake(ShakeLayer),
     Dim(DimLayer),
+    Flash(FlashLayer),
 }
 
 impl LayerKind {
@@ -103,6 +104,7 @@ impl LayerKind {
             LayerKind::Light(_) => "light",
             LayerKind::Shake(_) => "shake",
             LayerKind::Dim(_) => "dim",
+            LayerKind::Flash(_) => "flash",
         }
     }
 }
@@ -242,5 +244,18 @@ pub struct DimLayer {
     /// point: 0 none of it, 1 all.
     pub amount: Curve<f32>,
     /// Metres from the point beyond which nothing gets darker.
+    pub reach: f32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FlashLayer {
+    pub place: Placement,
+    /// The colour that fills the picture, as the screen shows it at an amount
+    /// of 1: red, green and blue from 0 to 1. Its fourth number is not used.
+    pub color: Curve<[f32; 4]>,
+    /// How much of the picture is the flash for a camera at the point: 0
+    /// nothing, 1 all of it.
+    pub amount: Curve<f32>,
+    /// Metres from the point beyond which nothing is seen of it.
     pub reach: f32,
 }

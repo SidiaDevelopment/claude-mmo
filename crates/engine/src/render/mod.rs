@@ -129,6 +129,10 @@ pub(crate) struct Scene {
     /// How much of the light of sun, moon and sky an effect takes away in this
     /// frame, 0 to 1; see `Context::dim_scene`.
     pub dim: f32,
+    /// Light that fills the whole picture in this frame: red, green and blue
+    /// of it as linear light, and how much of it, 0 to 1; see
+    /// `Context::flash_scene`.
+    pub flash: [f32; 4],
     pub water: Option<Water>,
     pub weather: Weather,
     /// Corners of triangles that hide the water behind them.
@@ -385,6 +389,7 @@ impl Renderer {
             (&scene.effects, &scene.atmosphere),
             scene.post.bloom,
             dark_tones(scene),
+            scene.flash,
             &self.timer,
         );
         stats.ui = PassStats::of_ui(&ui.primitives);

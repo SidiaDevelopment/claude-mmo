@@ -726,6 +726,110 @@ fn darkness_ends_with_its_effect_and_fades_when_that_is_stopped() {
     assert_eq!(stage.calls, vec![Call::ParticleTime(2.0)]);
 }
 
+const BLAST: &str = r#"{
+  "description": "the picture goes white around the target",
+  "length": 2,
+  "fade_out": 0.5,
+  "points": ["target"],
+  "layers": [
+    {"name": "white", "kind": "flash", "at": "target", "start": 0.5, "length": 1,
+     "color": [[0, [1, 1, 1]], [1, [1, 0.5, 0]]],
+     "amount": [[0, 1], [0.5, 0.8], [1, 0.4]], "reach": 20},
+    {"name": "a little red", "kind": "flash", "at": "target", "color": [1, 0, 0], "amount": 0.1,
+     "reach": 20}
+  ]
+}"#;
+
+const GLARE: &str = r#"{
+  "description": "a weaker flash of another colour",
+  "length": 2,
+  "layers": [{"name": "blue", "kind": "flash", "color": [0, 0, 1], "amount": 0.5}]
+}"#;
+
+#[test]
+fn a_flash_fills_the_picture_at_the_point_and_is_not_seen_beyond_the_reach() {
+    let library = library(&[("blast", BLAST)]);
+    let target = Vec3::new(100.0, 0.0, 0.0);
+    let flash_at = |distance: f32, time: f64| {
+        let mut player = Player::new();
+        let points = Points::default().with("target", Point::at(target));
+        player.play(&library, "blast", points, 0.0).unwrap();
+        frame(&mut player, &library, time, target + Vec3::Z * distance).0
+    };
+    let near = |a: f32, b: f32| (a - b).abs() < 1e-5;
+    let asked = |stage: &Recording| {
+        let flashes = stage
+            .calls
+            .iter()
+            .filter(|c| matches!(c, Call::Flash { .. }));
+        flashes.count()
+    };
+    // Of two layers the stronger counts, with its colour, not a mixture, and
+    // it is asked for once.
+    let white = flash_at(0.0, 0.5);
+    assert_eq!(white.flashed(), Some(([1.0, 1.0, 1.0], 1.0)));
+    assert_eq!(asked(&white), 1);
+    // The curves of the amount and of the colour, half way.
+    let (color, amount) = flash_at(0.0, 1.0).flashed().unwrap();
+    assert!(near(amount, 0.8), "{amount}");
+    assert!(near(color[1], 0.75) && near(color[2], 0.5), "{color:?}");
+    // Before and after the strong layer only the weak one is left.
+    assert_eq!(flash_at(0.0, 0.25).flashed(), Some(([1.0, 0.0, 0.0], 0.1)));
+    assert_eq!(flash_at(0.0, 1.75).flashed(), Some(([1.0, 0.0, 0.0], 0.1)));
+    // Half way to its reach a quarter is left, as with a shake; the colour
+    // is the same.
+    let (color, amount) = flash_at(10.0, 0.5).flashed().unwrap();
+    assert!(near(amount, 0.25), "{amount}");
+    assert_eq!(color, [1.0, 1.0, 1.0]);
+    // Beyond it nothing is asked of the stage at all.
+    for distance in [20.0, 500.0] {
+        let far = flash_at(distance, 0.5);
+        assert_eq!((far.flashed(), asked(&far)), (None, 0));
+    }
+}
+
+#[test]
+fn a_flash_ends_with_its_effect_and_fades_when_that_is_stopped() {
+    let library = library(&[("blast", BLAST), ("glare", GLARE)]);
+    let near = |a: f32, b: f32| (a - b).abs() < 1e-5;
+    let mut player = Player::new();
+    let points = || Points::default().with("target", Point::at(Vec3::ZERO));
+    // Of two effects at once the stronger counts, whichever began first.
+    let glare = player.play(&library, "glare", points(), 0.0).unwrap();
+    let id = player.play(&library, "blast", points(), 0.0).unwrap();
+    let (stage, _) = frame(&mut player, &library, 0.25, Vec3::ZERO);
+    assert_eq!(stage.flashed(), Some(([0.0, 0.0, 1.0], 0.5)));
+    let (stage, _) = frame(&mut player, &library, 1.0, Vec3::ZERO);
+    let (color, amount) = stage.flashed().unwrap();
+    assert!(
+        near(amount, 0.8) && near(color[0], 1.0),
+        "{color:?} {amount}"
+    );
+    let flashes = stage
+        .calls
+        .iter()
+        .filter(|c| matches!(c, Call::Flash { .. }));
+    assert_eq!(flashes.count(), 1);
+    player.cut(glare);
+    // Stopped, it goes out within `fade_out` and keeps its colour...
+    player.stop(id);
+    let (stage, _) = frame(&mut player, &library, 1.25, Vec3::ZERO);
+    let (color, amount) = stage.flashed().unwrap();
+    assert!(near(amount, 0.6 * 0.5), "{amount}");
+    assert!(near(color[1], 0.625), "{color:?}");
+    // ...and then nothing asks for it any more.
+    let (stage, _) = frame(&mut player, &library, 1.6, Vec3::ZERO);
+    assert_eq!(stage.calls, vec![Call::ParticleTime(1.6)]);
+
+    // The same at the end of an effect that plays to its end.
+    let mut player = Player::new();
+    player.play(&library, "blast", points(), 0.0).unwrap();
+    let (stage, _) = frame(&mut player, &library, 1.9, Vec3::ZERO);
+    assert_eq!(stage.flashed(), Some(([1.0, 0.0, 0.0], 0.1)));
+    let (stage, _) = frame(&mut player, &library, 2.0, Vec3::ZERO);
+    assert_eq!(stage.calls, vec![Call::ParticleTime(2.0)]);
+}
+
 const SPELL: &str = r#"{
   "description": "a bit of everything, to seek in",
   "length": 3,
@@ -738,7 +842,9 @@ const SPELL: &str = r#"{
     {"name": "trail", "kind": "ribbon", "from": "base", "to": "tip", "trail": 0.3},
     {"name": "light", "kind": "light", "start": 1, "length": 2, "intensity": [[0, 8], [1, 0]], "flicker": 0.3},
     {"name": "shake", "kind": "shake", "start": 1, "length": 1, "strength": 0.2},
-    {"name": "dark", "kind": "dim", "start": 0.5, "length": 2, "amount": [[0, 0], [0.5, 0.8], [1, 0]]}
+    {"name": "dark", "kind": "dim", "start": 0.5, "length": 2, "amount": [[0, 0], [0.5, 0.8], [1, 0]]},
+    {"name": "white", "kind": "flash", "start": 1, "length": 1.5, "color": [[0, [1, 1, 1]], [1, [1, 0.5, 0]]],
+     "amount": [[0, 1], [1, 0]]}
   ]
 }"#;
 

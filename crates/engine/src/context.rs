@@ -95,6 +95,7 @@ impl Context {
                 surfaces: Default::default(),
                 lights: LightSystem::default(),
                 dim: 0.0,
+                flash: [0.0; 4],
                 water: None,
                 weather: Weather::default(),
                 lids: Vec::new(),
@@ -550,6 +551,27 @@ impl Context {
         self.scene.dim
     }
 
+    /// Fills the whole picture of the world with light in this frame, like the
+    /// white-out of a huge explosion: with 0 nothing happens, with 1 the
+    /// picture is this colour and nothing else, and on the way there it is
+    /// over-exposed, the bright parts first. Unlike a glowing surface it is
+    /// not in the world, so nothing can stand in front of it: ground, things,
+    /// sky and other effects are all covered. The interface is not. The colour
+    /// is the one the screen shows at 1 (red, green and blue from 0 to 1; its
+    /// alpha is not used). Call from `frame` for as long as it should last; of
+    /// several calls in a frame the strongest counts, with its colour. See
+    /// `crates/engine/EFFECTS.md`.
+    pub fn flash_scene(&mut self, color: Color, amount: f32) {
+        self.scene.flash = stronger_flash(self.scene.flash, color, amount);
+    }
+
+    /// What [`flash_scene`](Self::flash_scene) was asked for in this frame so
+    /// far: the colour and the amount, 0 if nothing.
+    pub fn scene_flash(&self) -> (Color, f32) {
+        let [r, g, b, amount] = self.scene.flash;
+        (Color::linear(r, g, b), amount)
+    }
+
     /// A light that is bright at once and fades within these seconds: a spell
     /// that strikes. Call it once. It has no shadows.
     pub fn flash(&mut self, light: PointLight, seconds: f32) {
@@ -914,5 +936,43 @@ impl Context {
     pub(crate) fn update_ui_focus(&mut self) {
         self.ui_focus
             .update(&self.egui, &self.frame_input, self.cursor_captured);
+    }
+}
+
+/// The flash of a frame after one more was asked for: the stronger of the two
+/// with its own colour, never a mixture. Numbers that are none change nothing.
+fn stronger_flash(so_far: [f32; 4], color: Color, amount: f32) -> [f32; 4] {
+    let [r, g, b, _] = color.to_array();
+    let sound = [r, g, b, amount].iter().all(|part| part.is_finite());
+    if !sound || amount.clamp(0.0, 1.0) <= so_far[3] {
+        return so_far;
+    }
+    [r, g, b, amount].map(|part| part.clamp(0.0, 1.0))
+}
+
+#[cfg(test)]
+mod flash_tests {
+    use super::{stronger_flash, Color};
+
+    #[test]
+    fn of_several_flashes_in_a_frame_the_strongest_counts_with_its_colour() {
+        let none = [0.0; 4];
+        let red = stronger_flash(none, Color::linear(1.0, 0.0, 0.0), 0.4);
+        assert_eq!(red, [1.0, 0.0, 0.0, 0.4]);
+        // A weaker one changes nothing, a stronger one takes over entirely.
+        assert_eq!(stronger_flash(red, Color::WHITE, 0.3), red);
+        let white = stronger_flash(red, Color::WHITE, 0.9);
+        assert_eq!(white, [1.0, 1.0, 1.0, 0.9]);
+        // It is a colour of the screen and a part of the picture: nothing
+        // beyond 1, and nothing of what is no number.
+        let bright = stronger_flash(none, Color::linear(8.0, -1.0, 0.5), 7.0);
+        assert_eq!(bright, [1.0, 0.0, 0.5, 1.0]);
+        assert_eq!(stronger_flash(red, Color::WHITE, f32::NAN), red);
+        assert_eq!(
+            stronger_flash(red, Color::linear(f32::NAN, 1.0, 1.0), 1.0),
+            red
+        );
+        assert_eq!(stronger_flash(none, Color::WHITE, 0.0), none);
+        assert_eq!(stronger_flash(none, Color::WHITE, -2.0), none);
     }
 }

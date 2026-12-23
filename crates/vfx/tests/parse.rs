@@ -349,7 +349,7 @@ fn unknown_names_are_errors_with_the_names_that_exist() {
     );
     assert_eq!(
         error_of(r#"{"name": "a", "kind": "sound"}"#),
-        "layer \"a\": \"kind\": unknown kind \"sound\"; there are: particles, surface, ribbon, light, shake, dim"
+        "layer \"a\": \"kind\": unknown kind \"sound\"; there are: particles, surface, ribbon, light, shake, dim, flash"
     );
     assert_eq!(
         error_of(r#"{"name": "a", "kind": "surface", "shape": "cube"}"#),
@@ -391,7 +391,7 @@ fn a_layer_must_fit_into_the_effect_and_have_what_it_needs() {
     );
     assert_eq!(
         error_of(r#"{"name": "a"}"#),
-        "layer \"a\": \"kind\": is missing; expected one of: particles, surface, ribbon, light, shake, dim"
+        "layer \"a\": \"kind\": is missing; expected one of: particles, surface, ribbon, light, shake, dim, flash"
     );
     let (_, problems) =
         with_layers(r#"{"name": "a", "kind": "light"}, {"name": "a", "kind": "light"}"#);
@@ -422,6 +422,11 @@ fn a_layer_must_fit_into_the_effect_and_have_what_it_needs() {
         error_of(r#"{"name": "a", "kind": "dim"}"#),
         "layer \"a\": \"amount\": is missing; expected how much of the light of the world is \
          taken away, from 0 to 1 (0.5 is dusk, 0.8 is nearly night)"
+    );
+    assert_eq!(
+        error_of(r#"{"name": "a", "kind": "flash"}"#),
+        "layer \"a\": \"amount\": is missing; expected how much of the picture the flash fills, \
+         from 0 to 1 (0.3 is a glare, 1 is nothing but its colour)"
     );
 }
 
@@ -601,5 +606,76 @@ fn a_darkening_has_its_defaults_and_its_own_mistakes() {
          kind, at, offset, upright, amount, reach"
     );
     let error = error_of(r#"{"name": "a", "kind": "dim", "amount": 0.5, "at": "targit"}"#);
+    assert!(error.contains("unknown point \"targit\""), "{error}");
+}
+
+#[test]
+fn a_flash_has_its_defaults_and_its_own_mistakes() {
+    let (effect, problems) = with_layers(r#"{"name": "a", "kind": "flash", "amount": 0.5}"#);
+    assert_eq!(problems, Problems::default());
+    let effect = effect.unwrap();
+    assert_eq!(effect.layers[0].kind.name(), "flash");
+    let LayerKind::Flash(flash) = &effect.layers[0].kind else {
+        panic!()
+    };
+    assert_eq!(
+        (flash.place.at, flash.place.upright, flash.reach),
+        (0, false, 60.0)
+    );
+    assert_eq!(flash.amount.at(0.7), 0.5);
+    // White, if the file names no colour.
+    assert_eq!(flash.color.at(0.3), [1.0; 4]);
+
+    // As the file of the documentation has it: a colour, a curve, a point.
+    let (effect, problems) = parse(
+        r#"{"description": "x", "length": 4, "points": ["target"], "layers": [
+            {"name": "white-out", "kind": "flash", "start": 3.48, "length": 0.5, "at": "target",
+             "color": [1.0, 0.95, 0.85], "amount": [[0, 1.0], [0.4, 1.0], [1, 0.0, "in"]],
+             "reach": 300}]}"#,
+    );
+    assert_eq!(problems, Problems::default());
+    let effect = effect.unwrap();
+    let LayerKind::Flash(flash) = &effect.layers[0].kind else {
+        panic!()
+    };
+    assert_eq!((flash.place.at, flash.reach), (1, 300.0));
+    assert_eq!(flash.color.at(0.5), [1.0, 0.95, 0.85, 1.0]);
+    assert_eq!(
+        (
+            flash.amount.at(0.0),
+            flash.amount.at(0.4),
+            flash.amount.at(1.0)
+        ),
+        (1.0, 1.0, 0.0)
+    );
+    // A colour may change on the way.
+    let (effect, problems) = with_layers(
+        r#"{"name": "a", "kind": "flash", "amount": 1, "color": [[0, [1, 1, 1]], [1, [1, 0.5, 0]]]}"#,
+    );
+    assert_eq!(problems, Problems::default());
+    let LayerKind::Flash(flash) = &effect.unwrap().layers[0].kind else {
+        panic!()
+    };
+    assert_eq!(flash.color.at(1.0), [1.0, 0.5, 0.0, 1.0]);
+
+    // It is a colour of the screen, not a brightness.
+    assert_eq!(
+        warning_of(r#"{"name": "a", "kind": "flash", "amount": 1, "color": [8, 4, 1]}"#),
+        "layer \"a\": \"color\": red, green and blue must be from 0 to 1 and the fourth number \
+         from 0 to 1; the nearest allowed numbers are used"
+    );
+    assert_eq!(
+        warning_of(r#"{"name": "a", "kind": "flash", "amount": [[0, 0], [1, 1.5]]}"#),
+        "layer \"a\": \"amount\": 1.5 is not from 0 to 1; 1 is used"
+    );
+    let error = error_of(r#"{"name": "a", "kind": "flash", "amount": 0.5, "reach": 0}"#);
+    assert!(error.starts_with("layer \"a\": \"reach\":"), "{error}");
+    let error = error_of(r#"{"name": "a", "kind": "flash", "amount": 0.5, "intensity": 1}"#);
+    assert_eq!(
+        error,
+        "layer \"a\": unknown field \"intensity\"; there are: name, note, enabled, start, length, \
+         kind, at, offset, upright, amount, color, reach"
+    );
+    let error = error_of(r#"{"name": "a", "kind": "flash", "amount": 0.5, "at": "targit"}"#);
     assert!(error.contains("unknown point \"targit\""), "{error}");
 }

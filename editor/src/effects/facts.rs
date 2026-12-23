@@ -226,6 +226,12 @@ pub fn layer(effect: &Effect, layer: &Layer) -> Vec<(&'static str, String)> {
             facts.push(("Darkens by", range(&dim.amount)));
             facts.push(("Seen within", format!("{} m", number(dim.reach.into()))));
         }
+        LayerKind::Flash(flash) => {
+            facts.push(("At", place(effect, &flash.place)));
+            facts.push(("Colour", several(&flash.color)));
+            facts.push(("Fills the picture by", range(&flash.amount)));
+            facts.push(("Seen within", format!("{} m", number(flash.reach.into()))));
+        }
         _ => {}
     }
     facts
@@ -277,7 +283,9 @@ mod tests {
               {"name": "lamp", "kind": "light", "intensity": 3, "radius": 6},
               {"name": "rumble", "kind": "shake", "strength": 0.2, "enabled": false},
               {"name": "dusk", "kind": "dim", "at": "target",
-               "amount": [[0, 0], [0.5, 0.6], [1, 0]], "reach": 80}
+               "amount": [[0, 0], [0.5, 0.6], [1, 0]], "reach": 80},
+              {"name": "white-out", "kind": "flash", "at": "target", "color": [1, 0.9, 0.8],
+               "amount": [[0, 1], [1, 0]], "reach": 300}
             ]}"#,
         );
         let circle = layer(&effect, &effect.layers[0]);
@@ -306,6 +314,11 @@ mod tests {
         assert_eq!(value(&dusk, "At"), "target");
         assert!(value(&dusk, "Darkens by").contains("0.6"), "{dusk:?}");
         assert_eq!(value(&dusk, "Seen within"), "80 m");
+        let white = layer(&effect, &effect.layers[6]);
+        assert_eq!(value(&white, "At"), "target");
+        assert!(value(&white, "Colour").contains("0.9"), "{white:?}");
+        assert_eq!(value(&white, "Fills the picture by"), "1 to 0");
+        assert_eq!(value(&white, "Seen within"), "300 m");
     }
 
     #[test]

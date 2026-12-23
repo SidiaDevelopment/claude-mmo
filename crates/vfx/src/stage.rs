@@ -1,7 +1,9 @@
 //! What the player needs of the thing that draws. The engine is one; a
 //! [`Recording`] is another, for tests without a graphics card.
 
-use engine::{Context, EffectLook, EffectShape, Mat4, ParticleStyle, PointLight, RibbonPoint};
+use engine::{
+    Color, Context, EffectLook, EffectShape, Mat4, ParticleStyle, PointLight, RibbonPoint,
+};
 
 /// The names of the pictures of a look, as the file has them. The look itself
 /// has the pictures only once the [`Library`](crate::Library) has loaded them
@@ -12,8 +14,8 @@ pub struct PictureNames<'a> {
     pub mask: Option<&'a str>,
 }
 
-/// Where effects are shown. Surfaces, ribbons, lights and the darkening are for
-/// one frame and are given again in the next; particles live on by themselves
+/// Where effects are shown. Surfaces, ribbons, lights, the darkening and the
+/// flash are for one frame and are given again in the next; particles live on by themselves
 /// once begun.
 pub trait Stage {
     /// A surface in this frame; see `Context::draw_effect`.
@@ -37,6 +39,13 @@ pub trait Stage {
     /// layers and effects for the camera that it was given. Not asked again,
     /// the world is as bright as ever.
     fn dim(&mut self, amount: f32);
+
+    /// Fills the whole picture of the world with light of this colour (red,
+    /// green and blue from 0 to 1, as the screen shows them) in this frame: 0
+    /// not at all, 1 nothing but the colour; see `Context::flash_scene`. Like
+    /// [`dim`](Self::dim) the player asks once in a frame, with the strongest
+    /// of all layers and effects for its camera, and only when there is one.
+    fn flash(&mut self, color: [f32; 3], amount: f32);
 
     /// So many particles that began at `time`, which is now or a little
     /// earlier, on the clock that [`particle_time`](Self::particle_time) sets.
@@ -78,6 +87,10 @@ impl Stage for Context {
         self.dim_scene(amount);
     }
 
+    fn flash(&mut self, [r, g, b]: [f32; 3], amount: f32) {
+        self.flash_scene(Color::linear(r, g, b), amount);
+    }
+
     fn burst(&mut self, style: &ParticleStyle, place: Mat4, count: u32, time: f64) {
         // The engine begins a burst at the time of its clock.
         self.set_particle_time(Some(time));
@@ -111,6 +124,10 @@ pub enum Call {
     },
     Light(PointLight),
     Dim(f32),
+    Flash {
+        color: [f32; 3],
+        amount: f32,
+    },
     Burst {
         style: ParticleStyle,
         place: Mat4,
@@ -185,6 +202,19 @@ impl Recording {
         amounts.fold(0.0, f32::max)
     }
 
+    /// The flash that filled the picture: its colour and how much of it, the
+    /// strongest if there were several; nothing if none was asked for.
+    pub fn flashed(&self) -> Option<([f32; 3], f32)> {
+        let flashes = self.calls.iter().filter_map(|call| match call {
+            Call::Flash { color, amount } => Some((*color, *amount)),
+            _ => None,
+        });
+        flashes.fold(None, |best, flash| match best {
+            Some((_, amount)) if amount >= flash.1 => best,
+            _ => Some(flash),
+        })
+    }
+
     /// The bursts: how many, where and when.
     pub fn bursts(&self) -> Vec<(u32, Mat4, f64)> {
         let mut found = Vec::new();
@@ -237,6 +267,10 @@ impl Stage for Recording {
 
     fn dim(&mut self, amount: f32) {
         self.calls.push(Call::Dim(amount));
+    }
+
+    fn flash(&mut self, color: [f32; 3], amount: f32) {
+        self.calls.push(Call::Flash { color, amount });
     }
 
     fn burst(&mut self, style: &ParticleStyle, place: Mat4, count: u32, time: f64) {

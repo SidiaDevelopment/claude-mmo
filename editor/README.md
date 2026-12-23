@@ -228,7 +228,8 @@ with an effect.
   and 20 m around them. "Dusk" is dark enough for light to glow, "Day" is
   daylight. "Camera shake" lets the effect shake the view as in the game. A
   `dim` layer darkens the scene as it does the game's, as far as this camera is
-  within its reach. Tab hides and shows the panels.
+  within its reach, and a `flash` layer fills this view with its light in the
+  same way (the panels are not covered). Tab hides and shows the panels.
 * **Bottom:** play and pause (Space), restart (Home), "Loop" (begins again once
   the last particles are gone), the speed, and the time: drag the slider or
   the timeline to go to any moment, the arrow keys step by a thirtieth of a

@@ -77,6 +77,7 @@ pub fn color(kind: &LayerKind) -> Color32 {
         LayerKind::Light(_) => Color32::from_rgb(214, 200, 96),
         LayerKind::Shake(_) => Color32::from_rgb(190, 110, 190),
         LayerKind::Dim(_) => Color32::from_rgb(112, 104, 150),
+        LayerKind::Flash(_) => Color32::from_rgb(236, 232, 214),
         _ => Color32::GRAY,
     }
 }

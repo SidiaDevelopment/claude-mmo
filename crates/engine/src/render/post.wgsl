@@ -12,6 +12,9 @@ struct Settings {
     // For dark tones at night: how much colour they lose, how much bluer they
     // get, and the brightness at which half of that is left.
     dark: vec4<f32>,
+    // Light that fills the whole picture (`Context::flash_scene`): the colour
+    // that the screen shows when it is all there, and how much of it, 0 to 1.
+    flash: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> settings: Settings;
@@ -117,6 +120,34 @@ fn fs_larger(in: Pixel) -> @location(0) vec4<f32> {
     return vec4<f32>(larger(in.uv), 1.0);
 }
 
+// A flash that fills the picture (`Context::flash_scene`) does two things. As
+// light, before the film: the picture is exposed for so many times longer, so
+// that what was bright burns out first and what was dark comes last, and a
+// little light of the flash itself lies over it, for what is black and would
+// stay black however long. Both grow without end towards an amount of 1.
+const FLASH_GAIN: f32 = 8.0;
+const FLASH_LIGHT: f32 = 0.03;
+
+fn over_exposed(color: vec3<f32>, amount: f32) -> vec3<f32> {
+    let more = amount * amount / (1.02 - amount);
+    // Measured as the film sees it, so that it is the same at every exposure.
+    let light = settings.flash.rgb * FLASH_LIGHT * more / settings.exposure;
+    // Not cut off at 0: see `film`.
+    return color * (1.0 + FLASH_GAIN * more) + light;
+}
+
+// And as a colour, after the film, which burns out to white and not to the
+// colour of the flash: the part of the finished picture that is that colour.
+// Next to nothing of it at first, where the light does the work, half of it at
+// 0.63 and all of it at 1. Mixed as the eye sees it, not as light: a twentieth
+// of white light over a dark picture would already be a grey veil.
+fn covered(seen: vec3<f32>, amount: f32) -> vec3<f32> {
+    let part = pow(smoothstep(0.1, 1.0, amount), 1.5);
+    let shown = pow(seen, vec3<f32>(1.0 / 2.2));
+    let flash = pow(settings.flash.rgb, vec3<f32>(1.0 / 2.2));
+    return pow(mix(shown, flash, part), vec3<f32>(2.2));
+}
+
 // Eyes hardly see colours in the dark, red least of all, and what they see looks
 // blue. What a lamp lights keeps its colours.
 fn as_at_night(color: vec3<f32>) -> vec3<f32> {
@@ -134,13 +165,21 @@ fn shown(light: vec3<f32>, glow: vec3<f32>) -> vec3<f32> {
         // What is spread is missing where it came from.
         color += (glow - bright_part(light) * min(settings.intensity, 1.0));
     }
+    let flash = settings.flash.a;
+    if flash > 0.0 {
+        color = over_exposed(color, flash);
+    }
     if settings.dark.x + settings.dark.y > 0.0 {
         color = as_at_night(color);
     }
-    if settings.tone == 0.0 {
-        return saturate(color);
+    var seen = saturate(color);
+    if settings.tone != 0.0 {
+        seen = film(color, settings.exposure);
     }
-    return film(color, settings.exposure);
+    if flash > 0.0 {
+        seen = covered(seen, flash);
+    }
+    return seen;
 }
 
 // The samples of a pixel are averaged as they are seen, not as light: next to a

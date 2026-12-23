@@ -27,6 +27,8 @@ struct Settings {
     /// For dark tones: how much colour they lose, how blue they get, and what
     /// counts as dark.
     dark: [f32; 4],
+    /// Light that fills the picture (`Scene::flash`): its colour and how much.
+    flash: [f32; 4],
 }
 
 struct Level {
@@ -243,6 +245,7 @@ impl Post {
         (effects, atmosphere): (&Effects, &Atmosphere),
         bloom: Option<Bloom>,
         dark: [f32; 3],
+        flash: [f32; 4],
         timer: &GpuTimer,
     ) {
         self.prepare(device, targets, bloom.is_some());
@@ -257,6 +260,7 @@ impl Post {
             intensity: bloom.map_or(0.0, |b| b.intensity),
             threshold: bloom.map_or(0.0, |b| b.threshold),
             dark: [dark[0], dark[1], dark[2], 0.0],
+            flash,
         };
         queue.write_buffer(&self.settings, 0, bytemuck::bytes_of(&settings));
         let Some((_, scene_input)) = &self.scene_input else {
@@ -379,6 +383,7 @@ mod tests {
                 look,
                 bloom,
                 dark,
+                [1.0, 0.9, 0.8, 0.5],
                 &timer,
             );
             queue.submit([encoder.finish()]);
