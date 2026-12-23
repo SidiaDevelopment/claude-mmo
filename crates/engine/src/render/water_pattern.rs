@@ -9,21 +9,21 @@ const SIDE: usize = 256;
 #[cfg(test)]
 const LEVELS: u32 = SIDE.ilog2() + 1;
 const RIPPLES: usize = 56;
-/// Of the web, along one side.
-const CELLS: usize = 14;
+/// That bend the light of the web.
+const WAVES: usize = 14;
 
 /// All sizes, from the largest on. For each pixel the slope along both sides
-/// (`0.5 + slope / 8`), the web, and the square of the slope (`/ 32`); on average the
+/// (`0.5 + slope / 8`), the web (0.25 is as bright as without it), and the square of the slope (`/ 32`); on average the
 /// square is 1.
 pub(super) fn pictures() -> Vec<Vec<u8>> {
     let slopes = ripples();
-    let foam = web();
+    let light = web();
     let mut pixels: Vec<[f32; 4]> = slopes
         .iter()
-        .zip(&foam)
-        .map(|([x, y], foam)| {
+        .zip(&light)
+        .map(|([x, y], light)| {
             let square = (x * x + y * y) / 32.0;
-            [0.5 + x / 8.0, 0.5 + y / 8.0, *foam, square]
+            [0.5 + x / 8.0, 0.5 + y / 8.0, *light, square]
         })
         .collect();
     let mut side = SIDE;
@@ -85,43 +85,56 @@ fn ripples() -> Vec<[f32; 2]> {
     slopes
 }
 
-/// Bright where two cells of random points meet, wide and narrow in turn.
+/// The light on the ground below small waves, a quarter where it is as bright as
+/// without them. Rays go down through a smooth surface that bends them; where many
+/// of them meet there is a line. That is how the real web comes about, so it has the
+/// same round meshes, pointed corners and double lines.
 fn web() -> Vec<f32> {
-    let layer = |cells: usize, seed: u64| {
-        let mut random = Random(seed);
-        let points: Vec<[f32; 2]> = (0..cells * cells)
-            .map(|_| [random.part(), random.part()])
-            .collect();
-        let mut picture = Vec::with_capacity(SIDE * SIDE);
-        for i in 0..SIDE * SIDE {
-            let scale = cells as f32 / SIDE as f32;
-            let (x, y) = (
-                ((i % SIDE) as f32 + 0.5) * scale,
-                ((i / SIDE) as f32 + 0.5) * scale,
-            );
-            let (mut first, mut second) = (9.0f32, 9.0f32);
-            for row in -1..=1 {
-                for column in -1..=1 {
-                    let cell = [x.floor() as i32 + column, y.floor() as i32 + row];
-                    let [wx, wy] = cell.map(|c| c.rem_euclid(cells as i32) as usize);
-                    let [px, py] = points[wy * cells + wx];
-                    let distance = (cell[0] as f32 + px - x).hypot(cell[1] as f32 + py - y);
-                    if distance < first {
-                        (first, second) = (distance, first);
-                    } else {
-                        second = second.min(distance);
-                    }
-                }
-            }
-            picture.push(1.0 - ((second - first) * 1.9).min(1.0));
+    /// Rays for each pixel, along each side.
+    const RAYS: usize = 3;
+    /// How far they are moved, as a part of the picture: the most light is in the
+    /// lines a little behind the first focus.
+    const BEND: f32 = 0.020;
+    let mut random = Random(0x5EA0_0002);
+    let waves: Vec<[f32; 5]> = (0..WAVES)
+        .map(|_| {
+            let count = 2.5 + 4.5 * random.part();
+            let (sin, cos) = (random.part() * TAU).sin_cos();
+            let (x, y) = ((count * cos).round(), (count * sin).round());
+            let length = x.hypot(y).max(1.0);
+            [x, y, x / length, y / length, random.part()]
+        })
+        .collect();
+    let factor = BEND * (2.0 / WAVES as f32).sqrt() * SIDE as f32;
+    // Slopes at the pixels; between them they are smooth enough for a straight line.
+    let table: Vec<f32> = (0..4096).map(|i| (i as f32 / 4096.0 * TAU).sin()).collect();
+    let side = SIDE * RAYS;
+    let mut picture = vec![0.0f32; SIDE * SIDE];
+    let share = 0.25 / (RAYS * RAYS) as f32;
+    for ray in 0..side * side {
+        let at = [ray % side, ray / side].map(|v| (v as f32 + 0.5) / side as f32);
+        let mut moved = [0.0f32; 2];
+        for [x, y, along_x, along_y, begin] in &waves {
+            let turns = at[0] * x + at[1] * y + begin;
+            let sine = table[((turns - turns.floor()) * 4096.0) as usize & 4095];
+            moved[0] += along_x * sine;
+            moved[1] += along_y * sine;
         }
-        picture
-    };
-    let (large, small) = (layer(CELLS, 0x5EA0_0002), layer(CELLS * 3, 0x5EA0_0003));
-    let both = large.iter().zip(&small);
-    // Small bubbles in the lines of the large ones.
-    both.map(|(a, b)| (a * (0.62 + 0.38 * b) + 0.22 * b * b).min(1.0))
-        .collect()
+        let [x, y] = [0, 1].map(|i| at[i] * SIDE as f32 + moved[i] * factor - 0.5);
+        let (left, top) = (x.floor(), y.floor());
+        let (right, down) = (x - left, y - top);
+        for (dx, dy, part) in [
+            (0, 0, (1.0 - right) * (1.0 - down)),
+            (1, 0, right * (1.0 - down)),
+            (0, 1, (1.0 - right) * down),
+            (1, 1, right * down),
+        ] {
+            let x = (left as i32 + dx).rem_euclid(SIDE as i32) as usize;
+            let y = (top as i32 + dy).rem_euclid(SIDE as i32) as usize;
+            picture[y * SIDE + x] += part * share;
+        }
+    }
+    picture
 }
 
 #[cfg(test)]
@@ -139,7 +152,7 @@ mod tests {
             "level"
         );
         assert!(last[3].abs_diff(8) <= 1, "a mean square of 1");
-        assert!((40..160).contains(&last[2]), "foam: {}", last[2]);
+        assert!((40..160).contains(&last[2]), "light: {}", last[2]);
         // The step over the edge is no larger than those inside.
         let at = |x: usize, y: usize| i32::from(levels[0][(y * SIDE + x) * 4]);
         let step = |x: usize, next: usize| -> i32 {

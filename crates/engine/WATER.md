@@ -138,6 +138,16 @@ The shader knows the 250 obstacles next to the camera (16 KB, which is all that 
 graphics cards allow for such a list), and at most four at one place. `Low` has no spray.
 Foam and spray together cost about 0.05 to 0.08 ms at `Medium` and 2560 x 1440 (RTX 3090).
 
+## Light on the ground
+
+Waves gather sunlight into a net of bright lines on whatever lies below them: sand, rocks,
+posts, hulls. The net is calculated once at the start, from rays that go through small
+waves (`render/water_pattern.rs`); the shader lets two of them drift past each other and
+finds the place where the light of each spot came through the surface, so it leans away from
+the sun. It is strongest from 0.2 to 1.5 m, gets softer below and is gone at 4.8 m.
+It follows the sun alone: none at night, none in the shadow of clouds or under an overcast
+sky (`LightLevels::sun`). Not on `Low`. It costs about 0.02 ms.
+
 ## Boats
 
 ```rust
@@ -169,7 +179,7 @@ if let Some(waves) = ctx.water_waves() {
 
 | | Low | Medium | High |
 |---|---|---|---|
-| Ground seen through it | bent | and blurred, with lines of light | same |
+| Ground seen through it | bent | and blurred, with a net of light | same |
 | Reflects | the clear sky | clouds and things on the screen | with more steps |
 | Net of the surface | coarse | coarse | fine |
 | Spray at rocks | no | yes | yes |
@@ -198,6 +208,7 @@ has a bright fringe otherwise.
 ## What it cannot do
 
 - Cameras below the surface.
+- Light that dances on things above the water, such as the underside of a pier.
 - Waves that are thrown back by a rock, or calm water behind it.
 - Caves or cellars below the level of the sea and near it: water would be in them.
 - Reflections of what is not on the screen; there the sky is reflected.

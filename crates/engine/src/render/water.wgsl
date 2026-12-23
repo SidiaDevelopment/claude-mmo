@@ -523,15 +523,31 @@ fn fs_water(in: WaterOutput) -> @location(0) vec4<f32> {
             + below_at(below_uv + wide * vec2<f32>(-0.4, -1.0), least)
             + below_at(below_uv + wide * vec2<f32>(1.0, -0.4), least);
         ground = (ground * 0.4 + 0.15 * near.rgb) / (0.4 + 0.15 * near.w);
-        // Bright lines that the waves throw on the ground.
-        let on_ground = (in.world + view * through).xz;
-        let first = textureSampleGrad(pattern, pattern_sampler, on_ground / 2.3 + settings.drift[0].zw,
-            step_x / 2.3, step_y / 2.3).b;
-        let second = textureSampleGrad(pattern, pattern_sampler, on_ground.yx / 2.9 - settings.drift[0].xy,
-            step_x / 2.9, step_y / 2.9).b;
-        let lines = min(first, second);
-        let lit = sky_brightness(sun) * max(facing, 0.0) / max(sky_brightness(arriving), 1e-4);
-        ground *= 1.0 + lit * (lines * 2.2 - 0.45) * smoothstep(0.05, 0.5, deep) * exp(-deep * 0.5);
+        // Light that the waves have gathered into a net of bright lines.
+        let shown = smoothstep(0.02, 0.22, deep) * exp(-deep * 0.35) * (1.0 - smoothstep(3.0, 4.8, deep))
+            // None under the moon, and hardly any when clouds hide the sun.
+            * smoothstep(0.25, 1.3, sky_brightness(sun)) * (1.0 - smoothstep(25.0, 60.0, distance));
+        if shown > 0.01 {
+            // Where the light that is on the ground there came through the surface.
+            let bent = to_light.xz / 1.33;
+            let on_ground = (in.world + view * through).xz
+                + bent * (deep / sqrt(max(1.0 - dot(bent, bent), 0.1))) + s * 0.35;
+            // The deeper, the less sharp: the sun is no point, and the lines cross.
+            let soft = 0.003 + 0.010 * deep;
+            let dx = step_x + vec2<f32>(soft, 0.0);
+            let dy = step_y + vec2<f32>(0.0, soft);
+            // Two nets that move past each other, one times the other: lines appear and go
+            // where they cross, so it never looks like a picture that slides.
+            let first = textureSampleGrad(pattern, pattern_sampler,
+                on_ground / 1.9 + settings.drift[0].zw * 0.5, dx / 1.9, dy / 1.9).b;
+            let second = textureSampleGrad(pattern, pattern_sampler,
+                turned(on_ground, 0.7071, 0.7071) / 2.6 - settings.drift[1].xy * 0.5, dx / 2.6, dy / 2.6).b;
+            let lines = max(first * second * 16.0 - 0.35, 0.0);
+            // Water bends blue light more than red: cold edges around a warm middle.
+            let colors = pow(vec3<f32>(lines), vec3<f32>(1.12, 1.0, 0.88));
+            let lit = sky_brightness(sun) * max(facing, 0.0) / max(sky_brightness(arriving), 1e-4);
+            ground *= 1.0 + lit * shown * (min(colors, vec3<f32>(4.0)) * 0.95 - 0.42);
+        }
     }
     // A crest with the sun behind it lets light through.
     let behind_crest = pow(saturate(dot(view, to_light) * 0.5 + 0.5), 4.0)
@@ -653,7 +669,7 @@ fn fs_water(in: WaterOutput) -> @location(0) vec4<f32> {
         // Old foam is pulled into longer shreds, and the water that runs back off the
         // beach takes it out to sea.
         let out = settings.drift[1].zw * (0.2 * old);
-        let moved = rest - coast.slowness * incoming.height * 1.5 + out + eddies * (2.2 + 0.12 * old);
+        let moved = rest - coast.slowness * incoming.height * 1.5 + out + eddies * 2.0;
         // Thicker here, thinner there, in other places for each wave.
         foam *= 0.42 + 1.16 * water_noise(rest * 0.23, 17u + u32(crest));
         let white = foam_at(foam, moved, step_x, step_y, crest);
