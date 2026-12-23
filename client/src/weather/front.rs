@@ -7,7 +7,7 @@
 use engine::Vec2;
 
 use super::schedule::{blended, soaked};
-use super::{lerp, Numbers, State, PREVAILING};
+use super::{lerp, Look, Numbers, State, PREVAILING};
 
 /// How far away the line is when it begins, and when it is gone, in metres. Clouds
 /// that are farther are behind the trees.
@@ -47,13 +47,8 @@ fn between(time: f64, from: f64, to: f64) -> f32 {
 impl Passage {
     pub fn new(from: Numbers, to: State) -> Self {
         let numbers = to.numbers();
-        let lead = if numbers.lightning > 0.0 {
-            240.0
-        } else if numbers.rain > 0.0 || from.rain > 0.0 {
-            200.0
-        } else {
-            150.0
-        };
+        let rain = numbers.rain > 0.0 || from.rain > 0.0;
+        let lead = worldclock::weather::lead(rain, numbers.lightning > 0.0);
         Self { from, to, lead }
     }
 

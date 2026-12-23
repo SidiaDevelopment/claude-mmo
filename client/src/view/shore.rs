@@ -552,6 +552,14 @@ mod tests {
         let slower = caught_up(10.0, 9.9, 0.01);
         assert!((10.0..10.01).contains(&slower));
         assert_eq!(caught_up(10.0, 500.0, 0.01), 500.0);
+        // Seconds since 1970, a thousand pictures a second: it still goes on evenly.
+        let mut time = 1.8e9;
+        for i in 1..=10_000 {
+            let next = caught_up(time, 1.8e9 + f64::from(i) * 0.001, 0.001);
+            assert!((next - time - 0.001).abs() < 1e-5, "{i}");
+            time = next;
+        }
+        assert!((time - 1.8e9 - 10.0).abs() < 1e-3);
     }
 
     #[test]

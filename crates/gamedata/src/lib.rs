@@ -10,8 +10,10 @@ use std::sync::Arc;
 
 use serde::Deserialize;
 
+mod people;
 mod terrain;
 
+pub use people::{DayEntry, People, Person, PersonKind, Pose, Route, Spot, HOME};
 pub use terrain::{sin_cos_degrees, Heightfield, Terrain, TerrainConfig};
 
 #[derive(Debug, thiserror::Error)]
@@ -41,6 +43,7 @@ pub struct GameConfig {
     pub economy: EconomyConfig,
     pub logout: LogoutConfig,
     pub party: PartyConfig,
+    pub townsfolk: TownsfolkConfig,
     /// Matters only on maps with a height file.
     #[serde(default)]
     pub terrain: TerrainConfig,
@@ -115,6 +118,46 @@ pub struct PartyConfig {
     pub bonus_per_member: f32,
 }
 
+/// How the people of `maps/<key>.people.toml` go about their day.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TownsfolkConfig {
+    /// Metres per second.
+    pub walk_speed: f32,
+    pub child_speed: f32,
+    pub cat_speed: f32,
+    /// Who goes round some spots stays at each for so many seconds: a random
+    /// time in [min, max].
+    pub round_pause_secs: [u32; 2],
+    pub cat_pause_secs: [u32; 2],
+}
+
+impl TownsfolkConfig {
+    pub fn speed(&self, kind: PersonKind) -> f32 {
+        match kind {
+            PersonKind::Person => self.walk_speed,
+            PersonKind::Child => self.child_speed,
+            PersonKind::Cat => self.cat_speed,
+        }
+    }
+
+    pub fn pause_secs(&self, kind: PersonKind) -> [u32; 2] {
+        match kind {
+            PersonKind::Person | PersonKind::Child => self.round_pause_secs,
+            PersonKind::Cat => self.cat_pause_secs,
+        }
+    }
+
+    fn is_valid(&self) -> bool {
+        let speeds = [self.walk_speed, self.child_speed, self.cat_speed];
+        let pauses = [self.round_pause_secs, self.cat_pause_secs];
+        speeds.iter().all(|v| v.is_finite() && *v > 0.0)
+            && pauses
+                .iter()
+                .all(|[min, max]| 0 < *min && min <= max && *max <= 3600)
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlayerConfig {
@@ -138,6 +181,8 @@ pub struct WorldConfig {
     pub view_distance: f32,
     pub loot_lifetime_secs: u32,
     pub loot_pickup_range: f32,
+    /// Real minutes that one day of the world lasts.
+    pub day_minutes: u32,
 }
 
 // ------------------------------------------------------------ items.toml ---
@@ -433,6 +478,8 @@ pub struct GameData {
     pub skills: HashMap<String, SkillDef>,
     pub npcs: HashMap<String, NpcDef>,
     pub maps: HashMap<String, MapDef>,
+    /// Who lives on a map, by its key. Maps without a people file are not in here.
+    pub people: HashMap<String, People>,
 }
 
 fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, DataError> {
@@ -513,6 +560,13 @@ impl GameData {
             .filter(|p| p.extension().is_some_and(|x| x == "toml"))
             .collect();
         paths.sort();
+        // `<map>.people.toml` lies beside `<map>.toml`.
+        let people_of = |path: &Path| {
+            let name = path.file_name()?.to_str()?;
+            name.strip_suffix(".people.toml").map(str::to_owned)
+        };
+        let (people_paths, paths): (Vec<_>, Vec<_>) =
+            paths.into_iter().partition(|p| people_of(p).is_some());
         for path in paths {
             let mut map: MapDef = read(&path)?;
             let stem = path
@@ -534,6 +588,16 @@ impl GameData {
             map_list.push(map);
         }
         let maps = index("map", map_list, |m| &m.key)?;
+        let mut people = HashMap::new();
+        for path in people_paths {
+            let key = people_of(&path).unwrap_or_default();
+            let Some(map) = maps.get(&key) else {
+                return Err(DataError::Invalid(format!(
+                    "{path:?}: there is no map {key:?}"
+                )));
+            };
+            people.insert(key, People::new(read(&path)?, map)?);
+        }
 
         let data = Self {
             game,
@@ -542,6 +606,7 @@ impl GameData {
             skills,
             npcs,
             maps,
+            people,
         };
         data.validate()?;
         Ok(data)
@@ -610,6 +675,9 @@ impl GameData {
                     .into(),
             );
         }
+        if !self.game.townsfolk.is_valid() {
+            return bad("game.toml [townsfolk]: speeds must be positive and pauses [min, max] from 1 to 3600 seconds".into());
+        }
         let w = &self.game.world;
         if !self.maps.contains_key(&w.start_map) {
             return bad(format!(
@@ -617,8 +685,14 @@ impl GameData {
                 w.start_map
             ));
         }
-        if !pos(w.view_distance) || !pos(w.loot_pickup_range) || w.loot_lifetime_secs == 0 {
-            return bad("game.toml [world]: distances and lifetimes must be positive".into());
+        if !pos(w.view_distance)
+            || !pos(w.loot_pickup_range)
+            || w.loot_lifetime_secs == 0
+            || w.day_minutes == 0
+        {
+            return bad(
+                "game.toml [world]: distances, lifetimes and day_minutes must be positive".into(),
+            );
         }
 
         for item in self.items.values() {

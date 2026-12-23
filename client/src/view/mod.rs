@@ -34,6 +34,7 @@ mod sparks;
 mod spell_light;
 mod surface;
 pub mod town;
+pub mod townsfolk;
 mod turf;
 mod unwrap;
 pub mod weather;

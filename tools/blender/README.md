@@ -268,7 +268,8 @@ pictures. After a change run the first until it says `PROBLEMS 0`.
 
 `town_layout.py` ends by running `town_export.py` (also runs alone, with plain
 Python), if it found no problem. That writes the game's map: `data/maps/town.toml`
-between its marker lines, `data/maps/town.height.png` and in `meadow.toml` the
+between its marker lines, the townsfolk with their days and ways in
+`data/maps/town.people.toml`, `data/maps/town.height.png` and in `meadow.toml` the
 place where the portal to the town leads. Of `obstacles`, buildings, walls, fences,
 trees and large or tall props block (`blocks`); small ones do not. It adds what
 stands on the beach from `shore_layout.json`, and the edge of the woods. Afterwards

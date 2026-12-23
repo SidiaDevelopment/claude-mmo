@@ -7,9 +7,10 @@ use engine::egui::{self, Align2, Color32, FontId, Painter, Pos2, Rect, Stroke};
 use engine::{Context, Ray, Vec3};
 use protocol::EntityId;
 
-use super::actors::{portal_covers_player, Models};
+use super::actors::{portal_covers_player, Actors, Models};
 use super::raycast;
 use super::scene_options::ViewDistance;
+use super::townsfolk;
 use crate::game::effects::{FloatingText, HitKind, NUMBER_SECONDS};
 use crate::game::entities::{Entity, Kind};
 use crate::game::World;
@@ -20,6 +21,13 @@ use crate::ui::theme;
 /// unhurt monsters have no bar.
 const SMALLER_FROM: f32 = 0.4;
 const FADING_FROM: f32 = 0.7;
+/// Townsfolk are many and nobody has business with them: their names end this much
+/// nearer than others, and only from up to so many metres one reads what they are.
+const TOWNSFOLK_NEARER: f32 = 1.7;
+const ROLE_WITHIN: f32 = 12.0;
+/// Paler than the name of a merchant.
+const TOWNSFOLK_NAME: Color32 = Color32::from_rgb(214, 226, 200);
+const ROLE: Color32 = Color32::from_rgb(178, 188, 168);
 /// Size of the smallest plate.
 const SMALLEST: f32 = 0.65;
 const BAR: egui::Vec2 = egui::vec2(104.0, 10.0);
@@ -53,6 +61,8 @@ struct Shown {
 struct Plate<'a> {
     id: EntityId,
     entity: &'a Entity,
+    /// A second line.
+    role: Option<&'a str>,
     style: Style,
     /// Bottom centre, before moving it out of the way.
     at: Pos2,
@@ -100,14 +110,21 @@ impl Nameplates {
     pub fn draw(
         &mut self,
         ctx: &Context,
-        models: &Models,
+        (models, actors): (&Models, &Actors),
         world: &World,
         own_position: Vec3,
         view: ViewDistance,
     ) {
         let now = ctx.elapsed();
         let painter = ctx.egui().layer_painter(egui::LayerId::background());
-        let mut plates = self.wanted(ctx, &painter, models, world, (own_position, view), now);
+        let mut plates = self.wanted(
+            ctx,
+            &painter,
+            (models, actors),
+            world,
+            (own_position, view),
+            now,
+        );
         plates.sort_by(|a, b| {
             (b.style.selected)
                 .cmp(&a.style.selected)
@@ -136,7 +153,7 @@ impl Nameplates {
                 let up = egui::vec2(0.0, -state.lift);
                 let mut painter = painter.clone();
                 painter.set_opacity(state.opacity);
-                draw_plate(&painter, plate.at + up, plate.entity, plate.style);
+                draw_plate(&painter, plate.at + up, plate);
                 drawn.push(plate.rect.translate(up));
             }
         }
@@ -150,7 +167,7 @@ impl Nameplates {
         &self,
         ctx: &Context,
         painter: &Painter,
-        models: &Models,
+        (models, actors): (&Models, &Actors),
         world: &'a World,
         (own_position, view): (Vec3, ViewDistance),
         now: f64,
@@ -158,10 +175,14 @@ impl Nameplates {
         let eye = ctx.camera().position;
         let plate = |(id, entity): (&EntityId, &'a Entity)| {
             let selected = world.target() == Some(*id);
-            let feet = world.drawn(entity, now).0;
+            let villager = actors.villager(*id);
+            let feet = villager.unwrap_or_else(|| world.drawn(entity, now).0);
             let known_from_afar = entity.is_player() || entity.is_portal() || entity.is_shop();
             let away = feet.distance(own_position);
-            let (mut style, clear) = Style::at(away, view, selected, !known_from_afar);
+            let role = townsfolk::role(world, entity);
+            let counted = away * role.map_or(1.0, |_| TOWNSFOLK_NEARER);
+            let role = role.filter(|_| away < ROLE_WITHIN);
+            let (mut style, clear) = Style::at(counted, view, selected, !known_from_afar);
             style.bar |= entity.hp < entity.max_hp;
             if clear <= 0.0 {
                 return None;
@@ -182,9 +203,10 @@ impl Nameplates {
             Some(Plate {
                 id: *id,
                 entity,
+                role,
                 style,
                 at,
-                rect: plate_rect(painter, at, entity, style),
+                rect: plate_rect(painter, at, entity, role, style),
                 opacity: match (hidden, selected) {
                     (false, _) => clear,
                     (true, true) => HIDDEN_TARGET,
@@ -336,6 +358,7 @@ pub fn name_color(kind: &Kind) -> Color32 {
         Kind::Monster { elite: true, .. } => theme::PROBLEM,
         Kind::Monster { .. } => theme::MONSTER_NAME,
         Kind::Npc { .. } => theme::NPC_NAME,
+        Kind::Townsperson { .. } => TOWNSFOLK_NAME,
         Kind::Portal { .. } => theme::PORTAL_NAME,
         Kind::Loot { yours: true, .. } => theme::GOLD,
         Kind::Loot { yours: false, .. } => Color32::from_gray(150),
@@ -344,7 +367,7 @@ pub fn name_color(kind: &Kind) -> Color32 {
 
 fn plate_text(entity: &Entity, style: Style) -> (String, Color32, f32) {
     let size = match (&entity.kind, style.selected) {
-        (Kind::Loot { .. }, _) => 17.0,
+        (Kind::Loot { .. } | Kind::Townsperson { .. }, _) => 17.0,
         (Kind::Portal { .. }, _) | (_, true) => 22.0,
         (_, false) => 19.0,
     };
@@ -361,8 +384,19 @@ fn has_bar(entity: &Entity, style: Style) -> bool {
     style.bar && !entity.dead && entity.max_hp > 0
 }
 
+/// What a townsperson is, below the name.
+fn role_font(style: Style) -> FontId {
+    FontId::proportional(14.0 * style.size)
+}
+
 /// What a plate covers if its bottom centre is at `at`.
-fn plate_rect(painter: &Painter, at: Pos2, entity: &Entity, style: Style) -> Rect {
+fn plate_rect(
+    painter: &Painter,
+    at: Pos2,
+    entity: &Entity,
+    role: Option<&str>,
+    style: Style,
+) -> Rect {
     let (name, color, size) = plate_text(entity, style);
     let text = painter
         .layout_no_wrap(name, FontId::proportional(size), color)
@@ -371,7 +405,11 @@ fn plate_rect(painter: &Painter, at: Pos2, entity: &Entity, style: Style) -> Rec
     let (width, bar) = if has_bar(entity, style) {
         (text.x.max(size.x + 4.0), size.y + 5.0)
     } else {
-        (text.x, 0.0)
+        let role = role.map_or(egui::Vec2::ZERO, |role| {
+            let line = painter.layout_no_wrap(role.to_owned(), role_font(style), ROLE);
+            line.size()
+        });
+        (text.x.max(role.x), role.y)
     };
     Rect::from_min_max(
         egui::pos2(at.x - width * 0.5, at.y - text.y - bar),
@@ -379,11 +417,17 @@ fn plate_rect(painter: &Painter, at: Pos2, entity: &Entity, style: Style) -> Rec
     )
 }
 
-fn draw_plate(painter: &Painter, at: Pos2, entity: &Entity, style: Style) {
+fn draw_plate(painter: &Painter, at: Pos2, plate: &Plate) {
+    let (entity, style) = (plate.entity, plate.style);
     let (name, color, size) = plate_text(entity, style);
     let font = FontId::proportional(size);
     if !has_bar(entity, style) {
-        label(painter, at, &name, color, font);
+        let height = plate.role.map_or(0.0, |role| {
+            label(painter, at, role, ROLE, role_font(style));
+            let line = painter.layout_no_wrap(role.to_owned(), role_font(style), ROLE);
+            line.size().y
+        });
+        label(painter, at - egui::vec2(0.0, height), &name, color, font);
         return;
     }
     let size = BAR * style.size;

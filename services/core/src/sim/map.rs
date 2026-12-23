@@ -1,8 +1,8 @@
 //! State of one map and the order of its tick. The parts live in their own
 //! files as further `impl MapState` blocks: [`super::view`] (who sees what),
 //! [`super::combat`], [`super::monsters`], [`super::loot`],
-//! [`super::progress`], [`super::fixtures`], [`super::operations`],
-//! [`super::shop`] and [`super::trade`].
+//! [`super::progress`], [`super::fixtures`], [`super::townsfolk`],
+//! [`super::operations`], [`super::shop`] and [`super::trade`].
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -28,6 +28,7 @@ use super::monsters::{Monster, Respawn, Spawner};
 use super::outbox::Session;
 use super::progress::{Earned, Kill};
 use super::timers::{Arrival, Timers};
+use super::townsfolk::Townsfolk;
 use super::trade::{Deal, OfferVersions};
 use super::view::{Broadcast, SETTLE_TICKS};
 use crate::social::Parties;
@@ -165,6 +166,7 @@ pub struct MapState {
     pub(super) monsters: HashMap<EntityId, Monster>,
     pub(super) drops: HashMap<EntityId, Drop>,
     pub(super) fixtures: HashMap<EntityId, Fixture>,
+    pub(super) townsfolk: Townsfolk,
     pub(super) deals: HashMap<u64, Deal>,
     pub(super) last_deal: u64,
     pub(super) versions: OfferVersions,
@@ -173,6 +175,8 @@ pub struct MapState {
     pub(super) paths: PathFinder,
     /// Where players can get to from the spawn.
     walkable: Region,
+    /// See `EnteredWorld::world_time_at_tick_zero`.
+    pub(super) world_time_at_tick_zero: f64,
     /// What happened since clients were last updated.
     pub(super) broadcasts: Vec<Broadcast>,
     pub(super) scratch: Scratch,
@@ -190,6 +194,7 @@ impl MapState {
         def: MapDef,
         data: Arc<GameData>,
         versions: OfferVersions,
+        world_time_at_tick_zero: f64,
     ) -> anyhow::Result<Self> {
         let collision = CollisionWorld::new(&def);
         let radius = data.game.player.radius;
@@ -198,6 +203,7 @@ impl MapState {
         };
         let walkable = Region::around(&def, &collision, radius, start);
         let spawners = Spawner::load(&def, &data, &collision)?;
+        let townsfolk = Townsfolk::of(&def.key);
         let mut map = Self {
             key: def.key.as_str().into(),
             grid: Grid::new(def.min, def.max, data.game.world.view_distance),
@@ -209,6 +215,7 @@ impl MapState {
             monsters: HashMap::new(),
             drops: HashMap::new(),
             fixtures: HashMap::new(),
+            townsfolk,
             deals: HashMap::new(),
             last_deal: 0,
             versions,
@@ -216,6 +223,7 @@ impl MapState {
             respawns: Vec::new(),
             paths: PathFinder::default(),
             walkable,
+            world_time_at_tick_zero,
             broadcasts: Vec::new(),
             scratch: Scratch::default(),
             kills: Vec::new(),
@@ -226,6 +234,7 @@ impl MapState {
         let def = map.def.clone();
         map.place_fixtures(&def);
         map.populate();
+        map.settle_townsfolk();
         Ok(map)
     }
 
@@ -247,6 +256,7 @@ impl MapState {
         self.move_players();
         self.auto_attack();
         self.move_monsters();
+        self.move_townsfolk();
         self.reward_kills(parties);
         self.regenerate();
         self.expire_drops();
@@ -382,6 +392,7 @@ impl MapState {
                 .map(item_view)
                 .collect(),
             next_input_seq: player.input.next_seq(),
+            world_time_at_tick_zero: self.world_time_at_tick_zero,
         })));
     }
 
@@ -436,7 +447,8 @@ impl MapState {
             let used = self.players.contains_key(&id)
                 || self.monsters.contains_key(&id)
                 || self.drops.contains_key(&id)
-                || self.fixtures.contains_key(&id);
+                || self.fixtures.contains_key(&id)
+                || self.townsfolk.person(id).is_some();
             if !used {
                 return id;
             }

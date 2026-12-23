@@ -43,7 +43,7 @@ def planted(pose, **moved):
 
 
 def clips(rig, animal, p, w):
-    out = {
+    out = animal.clips(rig, p, w) if hasattr(animal, "clips") else {
         "idle": [idle(rig, animal, i / IDLE) for i in range(IDLE + 1)],
         "walk": [walk(rig, animal, i / animal.GAIT["frames"]) for i in range(animal.GAIT["frames"] + 1)],
         "attack": [animal.attack(rig, i / FPS) for i in range(ATTACK + 1)],
@@ -58,7 +58,7 @@ def clips(rig, animal, p, w):
             for leg, d in pose.short.items():
                 if d > worst.get(leg, (0.004, 0))[0]:
                     worst[leg] = (round(d, 3), i)
-        low = np.array([skin(rig, s, p, w)[:, 1].min() for s in solved[name]])
+        low = np.array([skin(rig, s, p, w)[:, 1].min() for s in solved[name]]) * getattr(animal, "SCALE", 1.0)
         # What crates/engine/tests/gltf.rs demands, with a little room.
         print(f"  {name}: lowest point {low.min():.3f} (frame {low.argmin()}) to {low.max():.3f} (frame {low.argmax()})")
         if low.min() < -0.017 or low.max() > (0.11 if name in ("walk", "attack") else 0.027):
@@ -102,12 +102,12 @@ def idle(rig, animal, t):
 
 # --- walk ------------------------------------------------------------------------
 
-def step(gait, end, q):
+def step(gait, end, q, speed=GROUND_SPEED):
     """One foot, q = 0..1 since it touched the ground: (z, height, heel, paw)
     relative to where it stands."""
     g = gait[end]
     duty = gait["duty"]
-    sweep = GROUND_SPEED * gait["frames"] / FPS * duty
+    sweep = speed * gait["frames"] / FPS * duty
     if q < duty:
         s = q / duty
         heel = curve(s, (0, g["heel"][0]), (0.5, g["heel"][1]), (1, g["heel"][2]))

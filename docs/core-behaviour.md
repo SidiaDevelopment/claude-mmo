@@ -200,6 +200,36 @@ Where these differ from the sections above, these apply.
 - If the database answer is lost, `Closed` comes after the core has read what is true.
   A player who left meanwhile sees the result on entering.
 
+## Townsfolk
+- Where somebody wants to be is decided once a second, by the first of these that applies:
+  1. The day has them at home, or at a spot with a roof: there, whatever the weather. They
+     keep the activity of the day. Rain wakes nobody.
+  2. A thunderstorm at night (18 to 6 h), and they have `storm_at_night`: there.
+  3. Rain, and they have `rain`: there. At a shelter they do what the spot says (`doing`).
+  4. What the day says. For those on a round (`round`) that is the next spot of the round:
+     they stay `round_pause_secs` at each (`cat_pause_secs` for cats). After an
+     interruption the round goes on where it was. In 1, a round counts with the spot it is at.
+- They always take the shortest way along the lines of their own `routes`, through other
+  spots of theirs (or past their door) if there is no direct one, without stopping there.
+- If the target changes while they walk, they go on to the end of the line they are on or
+  turn round to its beginning, whichever makes the whole way shorter, and go on from there.
+  They never leave the lines and never jump. So whoever is late for an entry of the day
+  skips it once the next one begins; every place can be reached from every other.
+- At a spot each takes a free place; if there is none, the step in front of it or up to
+  2.6 m around that, at least 0.4 m from everybody who stands. The move between the step
+  and the place is a straight line that may cross things. They keep `doing: "walk"` until
+  they stand.
+- Order: `Doing { "walk" }`, movement, then `Doing` with the activity in the tick in which
+  they arrive; the last `MoveUpdate`s carry the final place and yaw. An activity can also
+  change without a movement.
+- Out of the door: `Spawn` at `home` with `doing: "walk"`, a new entity id every time. Home
+  again: `Despawn`, without a `Doing` before it. The same messages come when they enter or
+  leave the area of interest, there with whatever they are doing.
+- A `Doing` can follow a `Spawn` in the same tick and say the same again.
+- Requests that name one are refused: `InvalidTarget` (on a safe map attacks and damaging
+  skills are `SafeZone` before the target is looked at), `InvalidNpc`. They block nobody.
+- At the start of the core everybody is where the rules say, without walking.
+
 ## Portals
 - A living player whose centre is within the portal's radius is taken along. There is
   no request.

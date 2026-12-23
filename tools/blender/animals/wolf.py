@@ -255,7 +255,7 @@ def paint(t):
     eyes(t, EYE, GAZE, 0x120D0C, 0xF2B52C, 0xC26A12)
 
 
-def eyes(t, eye, gaze, dark, bright, edge, iris=0.80, pupil=0.36):
+def eyes(t, eye, gaze, dark, bright, edge, iris=0.80, pupil=0.36, frown=0.50, open_=0.42):
     i = np.nonzero(t.of("eye"))[0]
     side = np.sign(t.p[i, 0])[:, None] * np.array([1, 0, 0]) + np.array([0, 1, 1])
     d = unit(t.p[i] - eye * side)
@@ -268,8 +268,8 @@ def eyes(t, eye, gaze, dark, bright, edge, iris=0.80, pupil=0.36):
     c = np.where(((d * spark).sum(1) > 0.982)[:, None], rgb(0xFFF6E0), c)
     # The upper lid, low at the nose: it looks angry.
     inwards = np.cross([0, 1.0, 0], gaze) * np.array([-1, -1, -1])
-    lid = d[:, 1] + 0.50 * (d * (inwards * side)).sum(1)
-    c = np.where((lid > 0.42)[:, None], rgb(dark), c)
+    lid = d[:, 1] + frown * (d * (inwards * side)).sum(1)
+    c = np.where((lid > open_)[:, None], rgb(dark), c)
     t.color[i] = c
 
 

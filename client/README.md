@@ -60,7 +60,7 @@ another file.
 {
   "camera": { "close_up": "face", "field_of_view": 60.0, "look_at_height": 1.5 },
   "display": { "frame_limit": 500, "graphics_interface": "automatic", "performance_window": false, "show_fps": true, "vsync": true },
-  "graphics": { "ambient_occlusion": "high", "clouds": "medium", "day_minutes": 20, "fog": true, "glow": true, "grass": "high", "light_shadows": 2, "lighting": "medium", "lightning_flashes": "full", "night_brightness": 60, "particles": true, "rain_detail": "medium", "shadows": "medium", "sky": true, "sky_light": true, "surface_detail": "displacement", "time_of_day": "noon", "tone_mapping": true, "view_distance": "normal", "water": "medium", "weather": "automatic" },
+  "graphics": { "ambient_occlusion": "high", "clouds": "medium", "day_minutes": 20, "knows_world_time": true, "fog": true, "glow": true, "grass": "high", "light_shadows": 2, "lighting": "medium", "lightning_flashes": "full", "night_brightness": 60, "particles": true, "rain_detail": "medium", "shadows": "medium", "sky": true, "sky_light": true, "surface_detail": "displacement", "time_of_day": "world", "tone_mapping": true, "view_distance": "normal", "water": "medium", "weather": "automatic" },
   "sound": { "effects": 0.7, "music": 0.7, "muted": false }
 }
 ```
@@ -72,6 +72,10 @@ another file.
 `weather` is `"automatic"`, `"clear"`, `"fair"`, `"overcast"`, `"mist"`, `"rain"`,
 `"heavy_rain"` or `"thunderstorm"`; `lightning_flashes` is `"full"`, `"soft"` or
 `"off"`; `rain_detail` is `"off"`, `"low"`, `"medium"` or `"high"`.
+`time_of_day` is `"world"` (the hour of the server, the same for everybody),
+`"noon"`, `"dusk"`, `"night"`, `"midnight"` or `"cycle"`. Files from before there was
+`"world"` have no `knows_world_time`; in them `"noon"`, then the default, counts as
+`"world"`.
 `graphics_interface` is `"automatic"`, `"vulkan"` or, on Windows, `"dx12"`. It
 is read once, at the start. If the chosen one cannot be used, the client starts
 with another one and logs a warning. The environment variable `WGPU_BACKEND`
@@ -243,6 +247,7 @@ window and saves 42 pictures to `client/screenshots/showcase/`.
 | `view/` | camera, scenery, the sky, light, fog and wind of each map (`atmosphere.rs`), where grass grows (`turf.rs`), how long it is there (`turf/length.rs`: patches, path edges, walls) and how it is drawn (`grass.rs`), ground and trees beyond what is in the dump (`beyond.rs`), where the town meets the sea and what of the map is land (`coast.rs`), beach, pier, boats and water (`shore.rs`), smoke from chimneys (`smoke.rs`), particles of fights, skills and portals (`sparks.rs`), the light these throw (`spell_light.rs`), the time of day and what follows from it (`clock.rs`), the lanterns of lamp posts and houses, found by the glowing part of their models (`lamps.rs`), which of the costlier effects are on (`scene_options.rs`), characters, animation choice, name plates, clicking |
 | `view/scenery.rs` | draws a map; `plan.rs` puts it together (without a window), `props.rs` loads the models and textures, `layout.rs` decides where square, paths and houses are, `ground.rs` lays the ground (one material that mixes grass, dirt and stones), `surface.rs` gives it and the masonry their normal, roughness and height maps, `cobbles.rs` lays fine ground with raised stones over it near the camera (nothing of these two is in the dump), `masonry.rs` builds the town wall and ruins, `dressing.rs` places stalls, barrels, plants and so on, `forest.rs` the trees outside. All of it follows from the map file and the map's name, so every player sees the same. The server knows nothing about dressing: solid things may only stand against obstacles or the map's edge (a test checks this). `dump.rs` (`--dump-layout FOLDER`) writes all of it to files for tools, see [LAYOUT.md](LAYOUT.md). `scenery.rs` also tells the engine what takes light away from other things (`Surroundings`, see `crates/engine/LIGHTS.md`): nothing has to be baked after a change |
 | `view/land.rs` | how high the ground is: maps with a `[terrain]` in their file have hills, the others are flat at 0. Whatever stands or lies on the ground asks it: the ground itself (`ground.rs` divides a 4 m square finer where the hill needs it, and shows bare earth where nobody can walk), the ground and trees outside, grass, dressing, rings, loot, animals and corpses. The bodies get their height from the collision world (`World::on_ground`), because the server sends none. `cargo run -p terraingen` writes the heights of the meadow; the shape is in `tools/terraingen/src/meadow.rs`. The baked light of a hilly map is the one computed while it was flat: the bake does not know hills yet |
+| `view/townsfolk/` | the people of the town: `mod.rs` walks, turns and animates them and takes them through their doors; `looks.rs` reads `assets/models/townsfolk.toml`, which says who has which model and which clip and tool show an activity. A model that does not exist is replaced by the stand-in in `assets/townsfolk.toml`, a clip that a model lacks by `idle` |
 | `performance.rs`, `ui/performance.rs` | the numbers of the performance window, and the window |
 | `ui/` | one module per panel; panels produce `Action`s |
 | `showcase/` | the pretend server |
@@ -315,7 +320,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `no_lightning` | ends one that stands still |
 | `weather_window on\|off` | the weather window |
 | `effect lightning full\|soft\|off`, `effect rain off\|low\|medium\|high` | as in the options |
-| `time noon\|dusk\|night\|midnight\|cycle`, `time hour HOUR [MOON]` | the time of day. Midnight is the darkest: no moon, and about a third of the light of the night. The hour is from 0 to 24, the age of the moon from 0 to 1 (0.5 is full, and the default). The day cycle stands still in scripts, like flickering lights and stars |
+| `time world\|noon\|dusk\|night\|midnight\|cycle`, `time hour HOUR [MOON]` | the time of day. Scripts start at noon. World is the hour of the server; the showcase has none and shows noon. Midnight is the darkest: no moon, and about a third of the light of the night. The hour is from 0 to 24, the age of the moon from 0 to 1 (0.5 is full, and the default). The day cycle stands still in scripts, like flickering lights and stars |
 | `graphics_interface automatic\|vulkan\|dx12` | at once; stored with `--settings` and used from the next start on, as in the options |
 | `drag RIGHT DOWN`, `scroll STEPS` | the camera was turned / zoomed as with the mouse |
 | `target nearest [KEY]`, `target tab`, `target player NAME`, `target clear` | selected |
@@ -344,7 +349,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `friend add\|remove NAME`, `ignore add\|remove NAME` | the server has done it |
 | `party invite\|kick NAME`, `party accept\|decline\|leave` | the server has done it |
 | `guild create NAME`, `guild invite\|kick NAME`, `guild accept\|decline\|leave` | the server has done it |
-| `cue NAME` | showcase only: the pretend server does something |
+| `cue NAME` | showcase only: the pretend server does something. `cue townsfolk HOUR`, `townsfolk_walk PERSON FROM TO`, `townsfolk_crowd DOING` and `townsfolk_gone` are about the people of the town (`showcase/folk.rs`) |
 | `move_item TEMPLATE SLOT`, `destroy TEMPLATE` | the server has done it |
 | `respawn` | alive |
 | `screenshot FILE` | the PNG is written |
@@ -383,5 +388,6 @@ world.
 | `os-input.ps1` | sends real window messages for clicks and keys |
 | `live.ps1` | two clients against a phase 2 backend: chat, party, portal, skills, loot, shop, trade (`live-a.mmo`, `live-b.mmo`) |
 | `showcase.mmo` | every window, offline (see above) |
+| `townsfolk.mmo` | townsfolk at work, walking and at their doors, offline; pictures in `screenshots/gfx/townsfolk/` |
 
 They save screenshots to `client/screenshots/` (`--var out=FOLDER`).

@@ -613,7 +613,7 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
             let name = args.word("an effect or all")?;
             Step::Effect(effect(name, args.word("on, off, low or high")?)?)
         }
-        "time" => match args.word("noon, dusk, night, midnight, cycle or hour")? {
+        "time" => match args.word("world, noon, dusk, night, midnight, cycle or hour")? {
             "hour" => {
                 let hour = args.number("an hour")?;
                 let moon = args.optional_number("the age of the moon, 0.5 is full")?;
@@ -628,7 +628,7 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
                 })
             }
             name => Step::Time(time_named(name).with_context(|| {
-                format!("{name:?} is not noon, dusk, night, midnight, cycle or hour")
+                format!("{name:?} is not world, noon, dusk, night, midnight, cycle or hour")
             })?),
         },
         "graphics_interface" => {
@@ -745,7 +745,7 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
         }
         "chat" => Step::ChatLine(args.remaining("a line")?),
         "friend" | "ignore" | "party" | "guild" => social_step(name, args)?,
-        "cue" => Step::Cue(args.word("a cue")?.to_owned()),
+        "cue" => Step::Cue(args.remaining("a cue")?),
         "move_item" => Step::MoveItem {
             template: args.word("an item template")?.to_owned(),
             slot: args.whole("a bag slot")?.try_into().context("bag slot")?,
@@ -1157,7 +1157,7 @@ mod tests {
             ("effect ambient_occlusion on", "off, low or high"),
             ("effect surface_detail on", "off, normal_maps or"),
             ("effect grass on", "off, low, medium or"),
-            ("time teatime", "not noon, dusk"),
+            ("time teatime", "not world, noon, dusk"),
             ("time hour 25", "from 0 to 24"),
             ("effect night_brightness 101", "from 0 to 100"),
             ("effect view_distance 80", "near, normal or far"),

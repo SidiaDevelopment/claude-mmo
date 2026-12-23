@@ -142,6 +142,54 @@ fn walking_and_standing_repeat_without_a_jump() {
     }
 }
 
+/// The people and the cat of the town (assets/models/townsfolk.toml): they load
+/// with shared clip files, have their clips, stay on the ground and loop.
+#[test]
+fn townsfolk_load_and_their_clips_loop_on_the_ground() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/models");
+    let mut names: Vec<String> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.starts_with("folk_") && name.ends_with(".gltf"))
+        .collect();
+    assert_eq!(names.len(), 25);
+    names.push("mouser.gltf".into());
+    for name in names {
+        let model = animated(&name);
+        assert!(!model.mesh.textured.is_empty(), "{name}");
+        let clips: Vec<_> = model.rig.clip_names().map(String::from).collect();
+        let cat = name == "mouser.gltf";
+        assert_eq!(clips.len(), if cat { 3 } else { 16 }, "{name}: {clips:?}");
+        assert!(cat || model.rig.joint_names().any(|j| j == "hand_r"));
+        for clip in &clips {
+            let duration = model.rig.clip_duration(clip).unwrap();
+            let at = |time: f32| {
+                let mut animator = Animator::new(&model.rig);
+                animator.play(clip, PlayMode::Once, 0.0);
+                animator.seek(time);
+                model.posed(&animator)
+            };
+            for step in 0..10 {
+                let low = at(duration * step as f32 / 10.0).bounds().unwrap().0.y;
+                // Children skip, and their feet dangle from a bench.
+                let air = match &**clip {
+                    "play" => 0.15,
+                    "sit" | "sit_drink" => 0.25,
+                    _ => 0.03,
+                };
+                assert!(low > -0.02 && low < air, "{name} {clip} {step}: {low}");
+            }
+            for (a, b) in at(0.0).vertices.iter().zip(&at(duration).vertices) {
+                let jump = Vec3::from(a.position).distance(b.position.into());
+                assert!(jump < 1e-3, "{name} {clip} jumps by {jump}");
+            }
+        }
+    }
+    for tool in ["hammer", "axe", "saw", "broom", "fork", "cup", "rod"] {
+        assert!(!model(&format!("tool_{tool}.gltf")).textured.is_empty());
+    }
+}
+
 #[test]
 fn weapons_have_the_blade_up_and_the_edge_forward() {
     for name in ["sword.gltf", "saber.gltf", "fang_blade.gltf"] {

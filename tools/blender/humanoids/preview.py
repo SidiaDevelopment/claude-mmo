@@ -5,6 +5,10 @@
 WHAT: `views:player` (front, side, back, 3/4), `face:player`, `clip:player:walk`
 (contact sheet: side view above, 3/4 view below), `weapon:sword`,
 `armed:player:sword` (the blow), `group` (all together).
+Townsfolk: `crowd` or `crowd:180` (everybody, from the front or turned by so many
+degrees), `faces:smith,baker` (close up), `acts:smith:walk,sit:-35` (eight
+frames of each of these clips, with tools and seats, turned by so many degrees),
+`tools`. OUT_FOLDER must be an absolute path.
 """
 
 import math
@@ -22,6 +26,8 @@ import painting  # noqa: E402
 import stage  # noqa: E402
 
 HOLDS = {"player": "sword", "bandit": "saber", "merchant": None}
+IN_HAND = {"hammer": "tool_hammer", "saw": "tool_saw", "sweep": "tool_broom", "drink": "tool_cup", "sit_drink": "tool_cup", "fish": "tool_rod"}
+AT = {"sit": ("bench", 0.0), "sit_drink": ("bench", 0.0), "hammer": ("anvil", 0.75), "work_low": ("row_cabbages", 0.75)}
 
 
 def reset(width, height, samples=40):
@@ -243,6 +249,71 @@ def group(folder, *names):
         actor.pose("idle", 0.8)
         put_with_weapon(actor, thing, x=(i - 1) * 1.3, turn=(18, 0, -18)[i])
     shoot(os.path.join(folder, "group.png"), (0.6, -7.5, 2.3), (0, 0, 0.95), field=22)
+
+
+def crowd(folder, turn="0"):
+    import folk
+
+    reset(2400, 1500, 48)
+    plane()
+    names = list(folk.LOOKS)
+    for i, who in enumerate(names):
+        row, column = divmod(i, 9)
+        actor = Actor("folk_" + who)
+        actor.pose("idle", 0.7 * i % 5)
+        k = folk.LOOKS[who]["scale"]
+        put([(mesh, Matrix.Scale(k, 4) @ matrix) for mesh, matrix in actor.frozen()], x=(column - 4) * 1.05 + 0.5 * (row % 2), y=row * 2.0, turn=float(turn) + 8 * (4 - column) / 4)
+    shoot(os.path.join(folder, f"crowd{'' if turn == '0' else '-' + turn}.png"), (0, -13.5, 5.6), (0, 2.0, 0.75), field=25)
+
+
+def faces(folder, who, tag="faces"):
+    names = who.split(",")
+    reset(2000, 1000, 48)
+    plane()
+    for i, name in enumerate(names):
+        for turn, y, z in ((-28, 0, 0.0), (125, 1.2, 0.0)):
+            actor = Actor("folk_" + name)
+            actor.pose("idle", 0.3)
+            put(actor.frozen(), x=(i - (len(names) - 1) / 2) * 0.72 + (0.36 if y else 0), y=y, turn=turn)
+    shoot(os.path.join(folder, f"{tag}-{'-'.join(names)}.png"), (0, -7, 2.6), (0, 0.3, 1.36), field=11.5)
+
+
+def acts(folder, who, which, turn="-35"):
+    import chores
+    import folk
+
+    rows, name = [], "folk_" + who
+    for clip_ in which.split(","):
+        reset(2000, 420, 24)
+        plane()
+        actor = Actor(name)
+        tool = Actor(IN_HAND[clip_]).frozen() if clip_ in IN_HAND else None
+        if tool and folk.LOOKS[who]["moves"] == "child":
+            tool = [(mesh, Matrix.Scale(chores.CHILD_TOOL, 4) @ matrix) for mesh, matrix in tool]
+        near = Actor(AT[clip_][0]).frozen() if clip_ in AT and not (clip_ == "work_low" and float(turn) > 0) else None
+        length = actor.length(clip_)
+        spacing = 1.32
+        for i in range(8):
+            actor.pose(clip_, length * i / 8)
+            where = dict(x=(i - 3.5) * spacing, turn=float(turn))
+            put_with_weapon(actor, tool, **where)
+            if near:
+                put(near, own=Matrix.Translation((0, -AT[clip_][1], 0)) @ Matrix.Rotation(math.radians(90 if clip_ == "hammer" else 0), 4, "Z"), **where)
+        path = os.path.join(folder, f"part-{clip_}.png")
+        shoot(path, (0, -30, 4.5), (0, 0, 0.98), ortho=8 * spacing)
+        rows.append(picture(path))
+        os.remove(path)
+    painting.save_png(os.path.join(folder, f"{who}-{which.replace(',', '-')}{'' if turn == '-35' else '-turned' + turn}.png"), np.concatenate(rows))
+
+
+def tools(folder):
+    from tools import ALL
+
+    reset(1400, 900)
+    plane(-0.5)
+    for i, what in enumerate(ALL):
+        put(Actor("tool_" + what).frozen(), x=(i - 3) * 0.42, turn=65)
+    shoot(os.path.join(folder, "tools.png"), (0, -8, 1.0), (0, 0, 0.62), field=21)
 
 
 if __name__ == "__main__":

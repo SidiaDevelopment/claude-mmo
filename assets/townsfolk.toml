@@ -1,0 +1,38 @@
+# What the client adds to assets/models/townsfolk.toml, the table that comes with the
+# models of the townsfolk (who has which model, which clip and tool show an activity).
+# Read by client/src/view/townsfolk/looks.rs; the server knows nothing about either.
+
+# Drawn for somebody whose own model does not exist. Below assets/; `scale` is how much
+# larger or smaller than its file. Who is missing here as well looks like a player.
+[stand_in]
+smith = { model = "models/player.gltf", scale = 1.04 }
+smith_boy = { model = "models/player.gltf", scale = 0.9 }
+baker = { model = "models/player.gltf", scale = 0.98 }
+greengrocer = { model = "models/merchant.gltf", scale = 0.97 }
+weaver = { model = "models/merchant.gltf", scale = 1.02 }
+porter = { model = "models/player.gltf", scale = 1.05 }
+netmaker = { model = "models/merchant.gltf", scale = 0.93 }
+fisher = { model = "models/player.gltf", scale = 1.01 }
+fishwife = { model = "models/merchant.gltf", scale = 0.99 }
+captain = { model = "models/player.gltf", scale = 1.02 }
+priest = { model = "models/player.gltf", scale = 1.0 }
+washerwoman = { model = "models/merchant.gltf", scale = 0.98 }
+farmer = { model = "models/player.gltf", scale = 1.0 }
+farmwife = { model = "models/merchant.gltf", scale = 1.0 }
+miller = { model = "models/player.gltf", scale = 1.03 }
+beekeeper = { model = "models/merchant.gltf", scale = 0.98 }
+tanner = { model = "models/player.gltf", scale = 1.01 }
+woodcutter = { model = "models/player.gltf", scale = 1.06 }
+herbalist = { model = "models/merchant.gltf", scale = 0.98 }
+innkeeper = { model = "models/merchant.gltf", scale = 1.03 }
+clerk = { model = "models/player.gltf", scale = 0.97 }
+guard = { model = "models/merchant.gltf", scale = 0.99 }
+watchman = { model = "models/player.gltf", scale = 1.02 }
+nils = { model = "models/player.gltf", scale = 0.66 }
+pia = { model = "models/merchant.gltf", scale = 0.62 }
+mouser = { model = "models/cat.gltf", scale = 1.0 }
+
+# The clip somebody walks with, if it is not the usual one: "carry" for those who carry
+# something in data/maps/<map>.people.toml, "walk" for the others.
+[walk]
+watchman = "walk" # his lantern hangs at the belt

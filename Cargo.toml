@@ -7,6 +7,7 @@ members = [
     "crates/svc-common",
     "crates/rules",
     "crates/collision",
+    "crates/worldclock",
     "crates/engine",
     "crates/netclient",
     "services/login",
@@ -41,6 +42,7 @@ gamedata = { path = "crates/gamedata" }
 svc-common = { path = "crates/svc-common" }
 rules = { path = "crates/rules" }
 collision = { path = "crates/collision" }
+worldclock = { path = "crates/worldclock" }
 engine = { path = "crates/engine" }
 netclient = { path = "crates/netclient" }
 

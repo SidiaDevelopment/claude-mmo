@@ -1,0 +1,569 @@
+//! The people of a town, and their cat: how they walk, what they do, and how they
+//! come out of their doors. Where they are and what they do says the server; which
+//! model and which animation shows it, [`Looks`].
+
+mod looks;
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::Arc;
+
+use engine::{AnimatedModel, Animator, Color, Context, Mat4, Mesh, ModelError, PlayMode, Rig};
+use engine::{Vec2, Vec3};
+use gamedata::{MapDef, Obstacle, People, Pose};
+use protocol::EntityId;
+
+use super::land;
+use crate::game::entities::{Entity, Kind};
+use crate::game::interpolation::lerp_angle;
+use crate::game::{ground_distance, yaw_towards, World};
+use looks::Looks;
+
+/// Metres per second through a door: as they walk on the server.
+const PACE: f32 = 1.3;
+/// Slower than this is standing.
+const STANDING: f32 = 0.25;
+/// On their way they may stop this long, in seconds, without the walk ending: the
+/// server says that they go a moment before they are seen to.
+const PAUSE: f32 = 0.35;
+/// How fast they turn towards where they face, per second.
+const TURN_RATE: f32 = 7.0;
+/// Seconds from one clip to another.
+const FADE: f32 = 0.35;
+/// The step from the way to the place itself (a bench, an anvil) is a jump for the
+/// server. They take it at this speed, and catch up faster what is farther.
+const STEP: f32 = 2.0;
+const STEP_LENGTH: f32 = 1.2;
+/// Farther than this is no step: they are there at once.
+const JUMP: f32 = 4.0;
+/// Appearing or vanishing somewhere else than at a door, in seconds: the engine
+/// cannot draw anything see-through, so they grow and shrink.
+const GROWING: f64 = 0.35;
+/// Whoever is this near to the place before their own door goes through it.
+const AT_HOME: f32 = 0.8;
+/// Up to this far from there is the wall, and houses are higher than this.
+const TO_WALL: f32 = 1.6;
+const HOUSE: f32 = 4.0;
+/// Behind the wall nothing of them is seen any more.
+const INSIDE: f32 = 0.5;
+/// How near one is to a seat that one sits on.
+const ON_SEAT: f32 = 0.4;
+/// Joint for tools.
+const HAND: &str = "hand_r";
+/// Half the distance between two feet, as for players.
+const STANCE: f32 = 0.13;
+/// Within which grass gives way.
+pub const IN_GRASS: f32 = 0.6;
+/// How high and how far apart the hops of a model without clips are.
+const HOP: (f32, f32) = (0.05, 0.45);
+
+enum Shape {
+    Animated(AnimatedModel),
+    /// Without joints.
+    Still(Mesh),
+    /// Tests have no graphics card.
+    #[cfg(test)]
+    Unseen(Arc<Rig>, f32),
+}
+
+impl Shape {
+    fn rig(&self) -> Option<&Arc<Rig>> {
+        match self {
+            Self::Animated(model) => Some(model.rig()),
+            Self::Still(_) => None,
+            #[cfg(test)]
+            Self::Unseen(rig, _) => Some(rig),
+        }
+    }
+
+    fn height(&self) -> f32 {
+        match self {
+            Self::Animated(model) => model.bounds().1.y,
+            Self::Still(mesh) => mesh.bounds().1.y,
+            #[cfg(test)]
+            Self::Unseen(_, height) => *height,
+        }
+    }
+}
+
+struct Figure {
+    shape: Shape,
+    scale: f32,
+    /// See [`looks::Chosen`].
+    pace: f32,
+    tools: f32,
+}
+
+impl Figure {
+    fn has(&self, clip: &str) -> bool {
+        let rig = self.shape.rig();
+        rig.is_some_and(|rig| rig.clip_duration(clip).is_some())
+    }
+
+    fn height(&self) -> f32 {
+        self.shape.height() * self.scale
+    }
+}
+
+/// Models and tables, shared by all maps.
+pub struct Townsfolk {
+    looks: Looks,
+    figures: HashMap<String, Figure>,
+    stranger: Figure,
+    tools: HashMap<String, Mesh>,
+}
+
+impl Townsfolk {
+    /// `known`: models that are loaded already, by their path below `assets`.
+    pub fn load(
+        ctx: &Context,
+        assets: &Path,
+        mut known: HashMap<String, AnimatedModel>,
+    ) -> Result<Self, ModelError> {
+        let looks = Looks::load(assets).map_err(|e| ModelError::InvalidMesh(format!("{e:#}")))?;
+        let exists = |path: &str| assets.join(path).is_file();
+        let mut figure = |person: &str| {
+            let chosen = looks.model(person, exists);
+            let shape = if let Some(model) = known.get(&chosen.model) {
+                Shape::Animated(model.clone())
+            } else {
+                let path = assets.join(&chosen.model);
+                match ctx.load_animated_model(&path) {
+                    Ok(model) => {
+                        known.insert(chosen.model.clone(), model.clone());
+                        Shape::Animated(model)
+                    }
+                    // A thing without a skeleton will do. What is no model at all
+                    // fails here as well.
+                    Err(ModelError::Unsupported { .. }) => Shape::Still(ctx.load_model(&path)?),
+                    Err(error) => return Err(error),
+                }
+            };
+            Ok(Figure {
+                shape,
+                scale: chosen.scale,
+                pace: chosen.pace,
+                tools: chosen.tools,
+            })
+        };
+        let mut figures = HashMap::new();
+        for person in looks.persons() {
+            figures.insert(person.to_owned(), figure(person)?);
+        }
+        let stranger = figure("")?;
+        let mut tools = HashMap::new();
+        for path in looks.tools().into_iter().filter(|path| exists(path)) {
+            let tool = ctx.load_model(assets.join(&path))?;
+            tools.insert(path, tool);
+        }
+        Ok(Self {
+            looks,
+            figures,
+            stranger,
+            tools,
+        })
+    }
+
+    fn figure(&self, person: &str) -> &Figure {
+        self.figures.get(person).unwrap_or(&self.stranger)
+    }
+
+    /// Of the visible model.
+    pub fn height(&self, person: &str) -> f32 {
+        self.figure(person).height()
+    }
+}
+
+/// Through the wall of a house.
+#[derive(Debug, Clone, Copy)]
+struct Door {
+    /// Level, of length 1.
+    into_house: Vec3,
+    /// From the place before the door until nothing of them is seen.
+    length: f32,
+}
+
+impl Door {
+    /// The one of a person who is at `at`, if that is before their own door.
+    fn of(world: &World, person: &str, at: Vec3) -> Option<Self> {
+        let people = world.data.people.get(&world.map.key)?;
+        let home = Vec2::from(people.person(person)?.home?);
+        let at = Vec2::new(at.x, at.z);
+        if at.distance(home) > AT_HOME {
+            return None;
+        }
+        let to_wall = to_house(&world.map, at)?;
+        let into = to_wall.normalize_or_zero();
+        (into != Vec2::ZERO).then(|| Self {
+            into_house: Vec3::new(into.x, 0.0, into.y),
+            length: to_wall.length() + INSIDE,
+        })
+    }
+
+    /// How far inside they are this long after they came to the door.
+    fn going_in(&self, seconds: f64) -> f32 {
+        (seconds as f32 * PACE).min(self.length)
+    }
+
+    fn seconds(&self) -> f64 {
+        f64::from(self.length / PACE)
+    }
+}
+
+/// From a place to the nearest wall of a house, if there is one close by.
+fn to_house(map: &MapDef, at: Vec2) -> Option<Vec2> {
+    let to_wall = |obstacle: &Obstacle| {
+        let Obstacle::Box {
+            center,
+            half_extents,
+            height,
+            rotation,
+        } = obstacle
+        else {
+            return None;
+        };
+        // As a character's yaw: +z turns towards +x.
+        let (sin, cos) = rotation.to_radians().sin_cos();
+        let off = at - Vec2::from(*center);
+        let own = Vec2::new(off.x * cos - off.y * sin, off.x * sin + off.y * cos);
+        let half = Vec2::from(*half_extents);
+        let way = own.clamp(-half, half) - own;
+        let way = Vec2::new(way.x * cos + way.y * sin, way.y * cos - way.x * sin);
+        (*height >= HOUSE && way.length() <= TO_WALL).then_some(way)
+    };
+    let ways = map.obstacle.iter().filter_map(to_wall);
+    ways.min_by(|a, b| a.length().total_cmp(&b.length()))
+}
+
+fn on_seat(people: Option<&People>, at: Vec3) -> bool {
+    let at = Vec2::new(at.x, at.z);
+    let mut seats = people
+        .into_iter()
+        .flat_map(|p| p.spots.values())
+        .filter(|spot| spot.pose == Pose::Seat)
+        .flat_map(|spot| &spot.places);
+    seats.any(|place| at.distance(Vec2::from(*place)) < ON_SEAT)
+}
+
+/// How somebody came to be seen, or is no longer.
+#[derive(Debug, Clone, Copy)]
+enum Passing {
+    Door(Door),
+    /// Grows or shrinks.
+    Size,
+}
+
+impl Passing {
+    fn seconds(&self) -> f64 {
+        match self {
+            Self::Door(door) => door.seconds(),
+            Self::Size => GROWING,
+        }
+    }
+}
+
+/// One of them from frame to frame.
+struct Villager {
+    person: String,
+    doing: String,
+    /// Where they are drawn, but for a door they are in.
+    at: Vec3,
+    yaw: f32,
+    /// Smoothed, metres per second.
+    speed: f32,
+    /// Seconds since they last moved.
+    still: f32,
+    /// Metres walked, for hops.
+    walked: f32,
+    clip: String,
+    animator: Option<Animator>,
+    /// On the way in, or out; and since when.
+    passing: Option<(Passing, f64)>,
+}
+
+impl Villager {
+    fn new(models: &Townsfolk, id: EntityId, person: &str, at: Vec3, yaw: f32) -> Self {
+        let animator = models.figure(person).shape.rig().map(|rig| {
+            let mut animator = Animator::new(rig);
+            animator.play(looks::IDLE, PlayMode::Loop, 0.0);
+            animator
+        });
+        let mut new = Self {
+            person: person.to_owned(),
+            doing: String::new(),
+            at,
+            yaw,
+            speed: 0.0,
+            still: PAUSE,
+            walked: 0.0,
+            clip: looks::IDLE.to_owned(),
+            animator,
+            passing: None,
+        };
+        new.start_somewhere(id);
+        new
+    }
+
+    /// Not everybody moves in step.
+    fn start_somewhere(&mut self, id: EntityId) {
+        if let Some(animator) = &mut self.animator {
+            let length = animator.rig().clip_duration(&self.clip).unwrap_or(0.0);
+            animator.seek((id.0 as f32 * 0.618).fract() * length);
+        }
+    }
+
+    /// Goes to where the server has them now.
+    fn follow(&mut self, wanted: Vec3, yaw: f32, dt: f32) {
+        if dt <= 0.0 {
+            return;
+        }
+        let from = self.at;
+        let way = (wanted - from).with_y(0.0);
+        let far = way.length();
+        let speed = STEP + (far - STEP_LENGTH).max(0.0) * 6.0;
+        self.at = if far > JUMP || far <= speed * dt {
+            wanted
+        } else {
+            from + way / far * speed * dt
+        };
+        let walked = if far > JUMP {
+            0.0
+        } else {
+            ground_distance(from, self.at)
+        };
+        self.move_on(walked, yaw, dt);
+    }
+
+    fn move_on(&mut self, walked: f32, yaw: f32, dt: f32) {
+        self.walked += walked;
+        self.speed += (walked / dt - self.speed) * (1.0 - (-12.0 * dt).exp());
+        self.yaw = lerp_angle(self.yaw, yaw, 1.0 - (-TURN_RATE * dt).exp());
+        if self.speed > STANDING {
+            self.still = 0.0;
+        } else {
+            self.still += dt;
+        }
+    }
+
+    /// Which clip is to be played now.
+    fn wanted<'a>(&self, models: &'a Townsfolk, people: Option<&People>) -> Option<&'a str> {
+        let figure = models.figure(&self.person);
+        let has = |clip: &str| figure.has(clip);
+        if self.speed > STANDING {
+            let person = people.and_then(|p| p.person(&self.person));
+            let carries = person.is_some_and(|p| p.carries.is_some());
+            return Some(models.looks.walk(&self.person, carries, has));
+        }
+        if self.doing == "walk" && self.still < PAUSE {
+            return None;
+        }
+        let seated = on_seat(people, self.at);
+        Some(models.looks.doing(&self.doing, seated, has))
+    }
+
+    fn animate(&mut self, models: &Townsfolk, people: Option<&People>, dt: f32) {
+        let wanted = self.wanted(models, people);
+        let Some(animator) = &mut self.animator else {
+            return;
+        };
+        if let Some(clip) = wanted.filter(|clip| *clip != self.clip) {
+            animator.play(clip, PlayMode::Loop, FADE);
+            clip.clone_into(&mut self.clip);
+        }
+        let walks = self.speed > STANDING;
+        let pace = models.figure(&self.person).pace;
+        animator.set_speed(if walks {
+            (self.speed / pace).min(2.5)
+        } else {
+            1.0
+        });
+        animator.update(dt);
+    }
+
+    /// Where the feet are and how much of the full size there is.
+    fn seen(&self, leaving: bool, now: f64) -> (Vec3, f32) {
+        let Some((passing, start)) = self.passing else {
+            return (self.at, 1.0);
+        };
+        let age = (now - start).max(0.0);
+        match passing {
+            Passing::Door(door) => {
+                let inside = door.going_in(age);
+                let inside = if leaving {
+                    inside
+                } else {
+                    door.length - inside
+                };
+                (self.at + door.into_house * inside, 1.0)
+            }
+            Passing::Size => {
+                let part = (age / GROWING).min(1.0) as f32;
+                (self.at, if leaving { 1.0 - part } else { part })
+            }
+        }
+    }
+}
+
+/// Everybody who is seen.
+#[derive(Default)]
+pub struct Villagers {
+    here: HashMap<EntityId, Villager>,
+    leaving: Vec<Villager>,
+    /// Whether this is not the first frame on the map.
+    begun: bool,
+}
+
+impl Villagers {
+    /// Where somebody is drawn, on the ground.
+    pub fn place(&self, id: EntityId) -> Option<Vec3> {
+        self.here.get(&id).map(|v| v.at)
+    }
+
+    pub fn places(&self) -> impl Iterator<Item = Vec3> + '_ {
+        self.here.values().map(|v| v.at)
+    }
+
+    pub fn draw(&mut self, ctx: &mut Context, models: &Townsfolk, world: &World, now: f64) {
+        self.advance(models, world, now, ctx.frame_dt());
+        for (villager, leaving) in (self.here.values().map(|v| (v, false)))
+            .chain(self.leaving.iter().map(|villager| (villager, true)))
+        {
+            draw(ctx, models, world, villager, villager.seen(leaving, now));
+        }
+    }
+
+    fn advance(&mut self, models: &Townsfolk, world: &World, now: f64, dt: f32) {
+        let people = world.data.people.get(&world.map.key);
+        let townsfolk = world.entities.iter().filter_map(|(id, entity)| {
+            let Kind::Townsperson { person, doing } = &entity.kind else {
+                return None;
+            };
+            Some((*id, entity, person, doing))
+        });
+        let mut present = HashSet::new();
+        for (id, entity, person, doing) in townsfolk {
+            present.insert(id);
+            let (wanted, yaw) = world.drawn(entity, now);
+            let begun = self.begun;
+            let villager = self.here.entry(id).or_insert_with(|| {
+                let mut new = Villager::new(models, id, person, wanted, yaw);
+                if begun {
+                    // Somebody who does something there was there before.
+                    let door = (doing == "walk").then(|| Door::of(world, person, wanted));
+                    let passing = door.flatten().map_or(Passing::Size, Passing::Door);
+                    if let Passing::Door(door) = passing {
+                        new.yaw = facing(-door.into_house);
+                    }
+                    new.passing = Some((passing, now));
+                }
+                doing.clone_into(&mut new.doing);
+                if let Some(clip) = new.wanted(models, people) {
+                    if let Some(animator) = &mut new.animator {
+                        animator.play(clip, PlayMode::Loop, 0.0);
+                    }
+                    clip.clone_into(&mut new.clip);
+                    new.start_somewhere(id);
+                }
+                new
+            });
+            if villager.doing != *doing {
+                doing.clone_into(&mut villager.doing);
+            }
+            let over = |(passing, start): &(Passing, f64)| now - start >= passing.seconds();
+            if villager.passing.as_ref().is_some_and(over) {
+                villager.passing = None;
+            }
+            villager.follow(wanted, yaw, dt);
+            villager.at = world.on_ground(villager.at);
+            if matches!(villager.passing, Some((Passing::Door(_), _))) {
+                villager.speed = villager.speed.max(PACE);
+            }
+            villager.animate(models, people, dt);
+        }
+        for (_, mut gone) in self.here.extract_if(|id, _| !present.contains(id)) {
+            let door = Door::of(world, &gone.person, gone.at);
+            gone.passing = Some((door.map_or(Passing::Size, Passing::Door), now));
+            self.leaving.push(gone);
+        }
+        self.leaving.retain(|v| {
+            v.passing
+                .is_some_and(|(p, start)| now - start < p.seconds())
+        });
+        for gone in &mut self.leaving {
+            if let Some((Passing::Door(door), _)) = gone.passing {
+                if dt > 0.0 {
+                    gone.move_on(PACE * dt, facing(door.into_house), dt);
+                }
+            }
+            gone.animate(models, people, dt);
+        }
+        self.begun = true;
+    }
+}
+
+fn facing(direction: Vec3) -> f32 {
+    yaw_towards(Vec3::ZERO, direction).unwrap_or(0.0)
+}
+
+fn draw(
+    ctx: &mut Context,
+    models: &Townsfolk,
+    world: &World,
+    villager: &Villager,
+    (feet, size): (Vec3, f32),
+) {
+    if size <= 0.01 {
+        return;
+    }
+    let figure = models.figure(&villager.person);
+    // On a slope both feet are on the ground, which is also that of bridges.
+    let ground = |x: f32, z: f32| world.collision.height_at(feet.x + x, feet.z + z);
+    let reach = 0.3;
+    let slope = Vec2::new(
+        ground(reach, 0.0) - ground(-reach, 0.0),
+        ground(0.0, reach) - ground(0.0, -reach),
+    ) / (2.0 * reach);
+    // Beside a wall or the edge of a pier it is no slope.
+    let deeper = slope.length().min(1.0) * STANCE;
+    let turned = Mat4::from_rotation_y(villager.yaw);
+    let scaled = Mat4::from_scale(Vec3::splat(figure.scale * size));
+    match (&figure.shape, &villager.animator) {
+        (Shape::Animated(model), Some(animator)) => {
+            let transform = Mat4::from_translation(feet - Vec3::Y * deeper) * turned * scaled;
+            ctx.draw_animated(model, animator, transform, Color::WHITE);
+            let tool = models.looks.tool(&villager.doing, &villager.clip);
+            let tool = tool.and_then(|path| models.tools.get(&path));
+            if let (Some(tool), Some(hand)) = (tool, animator.joint(HAND)) {
+                let size = Mat4::from_scale(Vec3::splat(figure.tools));
+                ctx.draw(tool, transform * hand * size, Color::WHITE);
+            }
+        }
+        (Shape::Still(mesh), _) => {
+            let (high, far) = HOP;
+            let hop = if villager.speed > STANDING {
+                (villager.walked / far * std::f32::consts::PI).sin().abs() * high
+            } else {
+                0.0
+            };
+            // Four feet: it lies along the slope.
+            let transform = Mat4::from_translation(feet + Vec3::Y * hop)
+                * land::sheared(slope.clamp_length_max(0.6))
+                * turned
+                * scaled;
+            ctx.draw(mesh, transform, Color::WHITE);
+        }
+        _ => {}
+    }
+}
+
+/// What they are, as it is written under their name.
+pub fn role<'a>(world: &'a World, entity: &Entity) -> Option<&'a str> {
+    let Kind::Townsperson { person, .. } = &entity.kind else {
+        return None;
+    };
+    let people = world.data.people.get(&world.map.key)?;
+    people.person(person).map(|p| p.role.as_str())
+}
+
+#[cfg(test)]
+mod tests;

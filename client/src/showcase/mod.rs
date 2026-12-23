@@ -9,6 +9,7 @@
 mod bag;
 mod deal;
 mod fight;
+mod folk;
 mod talk;
 
 use std::collections::{HashMap, VecDeque};
@@ -27,6 +28,7 @@ use uuid::Uuid;
 use bag::Bag;
 use deal::Deal;
 use fight::Mob;
+use folk::Folk;
 use talk::Circle;
 
 const ME: EntityId = EntityId(1);
@@ -60,6 +62,7 @@ pub struct FakeServer {
     potion_ready: u32,
     deal: Option<Deal>,
     partner: Option<EntityId>,
+    folk: Folk,
     circle: Circle,
     /// Tick at which the player may leave; in combat until `combat_end`.
     logout: Option<u32>,
@@ -97,6 +100,7 @@ impl FakeServer {
             potion_ready: 0,
             deal: None,
             partner: None,
+            folk: Folk::default(),
             circle: Circle::new(),
             logout: None,
             combat_end: 0,
@@ -223,6 +227,8 @@ impl FakeServer {
             dead: self.dead,
             items: self.bag.views(),
             next_input_seq: self.last_seq + 1,
+            // Always the same, so that the weather in its pictures is as well.
+            world_time_at_tick_zero: 0.0,
         };
         self.reply(ServerMsg::EnteredWorld(Box::new(entered)));
         self.populate();
@@ -246,6 +252,7 @@ impl FakeServer {
     /// Puts everybody where they belong on this map.
     fn populate(&mut self) {
         self.mobs.clear();
+        self.folk = Folk::default();
         self.partner = None;
         for npc in self.map.npc.clone() {
             let kind = EntityKind::Npc { npc: npc.npc };
@@ -341,7 +348,8 @@ impl FakeServer {
         }
         self.tick += 1;
         self.move_player();
-        let entities = self.move_mobs();
+        let mut entities = self.move_mobs();
+        entities.extend(self.move_folk());
         self.fight();
         self.regenerate();
         let ack = MoveAck {
@@ -408,7 +416,7 @@ impl FakeServer {
 
     /// Makes something happen. False if there is no such cue.
     pub fn cue(&mut self, name: &str) -> bool {
-        self.fight_cue(name) || self.deal_cue(name) || self.talk_cue(name)
+        self.fight_cue(name) || self.deal_cue(name) || self.talk_cue(name) || self.folk_cue(name)
     }
 }
 

@@ -41,7 +41,7 @@ impl World {
             GameEvent::Spawn(spawn) => {
                 if spawn.id != self.you {
                     self.entities
-                        .insert(spawn.id, Entity::new(&self.data, spawn));
+                        .insert(spawn.id, Entity::new(&self.data, &self.map.key, spawn));
                 }
             }
             GameEvent::Despawn { id } => self.despawn(id, now),
@@ -105,6 +105,12 @@ impl World {
                     {
                         *current = weapon;
                     }
+                }
+            }
+            GameEvent::Doing { id, doing: new } => {
+                let kind = self.entities.get_mut(&id).map(|e| &mut e.kind);
+                if let Some(Kind::Townsperson { doing, .. }) = kind {
+                    *doing = new;
                 }
             }
             GameEvent::SkillUsed { caster, skill } => self.on_skill(caster, &skill, now),

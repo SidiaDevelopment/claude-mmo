@@ -32,13 +32,14 @@ mod progress;
 pub mod runner;
 mod shop;
 mod timers;
+mod townsfolk;
 mod trade;
 mod transfer;
 pub mod view;
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::Context;
 use gamedata::GameData;
@@ -237,6 +238,23 @@ impl Sim {
         timings: Timings,
         outputs: Outputs,
     ) -> anyhow::Result<Self> {
+        // Noted once, before the first tick, and counted in ticks from then on: a clock
+        // that is set while the core runs must not make the world jump.
+        let world_time = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .context("the system clock is before 1970")?
+            .as_secs_f64();
+        Self::starting_at(world_time, data, map_keys, timings, outputs)
+    }
+
+    /// The same at any world time, for tests.
+    pub fn starting_at(
+        world_time: f64,
+        data: &GameData,
+        map_keys: &[String],
+        timings: Timings,
+        outputs: Outputs,
+    ) -> anyhow::Result<Self> {
         anyhow::ensure!(!map_keys.is_empty(), "CORE_MAPS names no map");
         let data = Arc::new(data.clone());
         let versions = OfferVersions::default();
@@ -247,7 +265,7 @@ impl Sim {
                     .maps
                     .get(key)
                     .with_context(|| format!("CORE_MAPS: map {key:?} does not exist"))?;
-                MapState::new(def.clone(), data.clone(), versions.clone())
+                MapState::new(def.clone(), data.clone(), versions.clone(), world_time)
             })
             .collect::<anyhow::Result<_>>()?;
         Ok(Self {

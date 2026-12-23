@@ -1,5 +1,6 @@
-//! The time of day that is shown. It is only a picture: the server knows
-//! nothing about it, and every player sees their own.
+//! The time of day that is shown: the hour of the world, which is the same for
+//! everybody, or another one that the player wants to look at. That changes only
+//! their own picture.
 
 use std::cell::Cell;
 use std::f32::consts::FRAC_PI_2;
@@ -9,8 +10,10 @@ use engine::{Light, Night, NightLook, Quat};
 /// What the player has chosen.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum TimeOfDay {
-    /// The sun stands still where the engine's light comes from by itself.
+    /// As the server has it; see [`WorldTime`].
     #[default]
+    World,
+    /// The sun stands still where the engine's light comes from by itself.
     Noon,
     Dusk,
     Night,
@@ -24,6 +27,15 @@ pub enum TimeOfDay {
         minute: u16,
         moon: u8,
     },
+}
+
+/// What the hour of the world follows from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WorldTime {
+    /// Since 1970, on the clock of the server.
+    pub seconds: f64,
+    /// Real minutes that one day of the world lasts.
+    pub day_minutes: u32,
 }
 
 /// The sun is nearly down.
@@ -138,35 +150,54 @@ pub struct Clock {
 
 impl Clock {
     /// `None`: the eternal noon, without a night to come. `passed`: seconds
-    /// since the last frame; `minutes`: length of a day.
-    pub fn show(&self, chosen: TimeOfDay, minutes: u32, passed: f32) -> Option<Moment> {
+    /// since the last frame; `minutes`: length of a day of the day cycle. `world`:
+    /// `None` where no server has a time, for which it is noon.
+    pub fn show(
+        &self,
+        chosen: TimeOfDay,
+        minutes: u32,
+        passed: f32,
+        world: Option<WorldTime>,
+    ) -> Option<Moment> {
         let day = self.time.get().floor();
         let at = |hour: f32| self.time.set(day + f64::from(hour) / 24.0);
-        let (hour, moon) = match chosen {
-            TimeOfDay::Noon => {
+        let (hour, moon) = match (chosen, world) {
+            (TimeOfDay::World, Some(world)) => {
+                let days = worldclock::days(world.seconds, world.day_minutes);
+                let hour = worldclock::hour(world.seconds, world.day_minutes);
+                self.time.set(days);
+                return Some(Moment::new(hour as f32, moon_after(days)));
+            }
+            (TimeOfDay::Noon | TimeOfDay::World, _) => {
                 at(12.0);
                 return None;
             }
-            TimeOfDay::Dusk => (DUSK, MOON),
-            TimeOfDay::Night => (NIGHT, MOON),
-            TimeOfDay::Midnight => {
+            (TimeOfDay::Dusk, _) => (DUSK, MOON),
+            (TimeOfDay::Night, _) => (NIGHT, MOON),
+            (TimeOfDay::Midnight, _) => {
                 at(0.0);
                 return Some(Moment::new(0.0, 0.0).dimmed(MIDNIGHT));
             }
-            TimeOfDay::At { minute, moon } => (f32::from(minute) / 60.0, f32::from(moon) / 100.0),
-            TimeOfDay::Cycle => {
+            (TimeOfDay::At { minute, moon }, _) => {
+                (f32::from(minute) / 60.0, f32::from(moon) / 100.0)
+            }
+            (TimeOfDay::Cycle, _) => {
                 let day = 60.0 * f64::from(minutes.max(1));
                 let time = self.time.get() + f64::from(passed) / day;
                 self.time.set(time);
-                let moon = f64::from(MOON) + time / LUNATION;
                 // Not set again below: the day may be a new one.
                 let hour = time.fract() as f32 * 24.0;
-                return Some(Moment::new(hour, moon.fract() as f32));
+                return Some(Moment::new(hour, moon_after(time)));
             }
         };
         at(hour);
         Some(Moment::new(hour, moon))
     }
+}
+
+/// The age of the moon after so many days.
+fn moon_after(days: f64) -> f32 {
+    (f64::from(MOON) + days / LUNATION).rem_euclid(1.0) as f32
 }
 
 #[cfg(test)]
@@ -194,7 +225,7 @@ mod tests {
     fn midnight_is_much_darker_than_the_night() {
         let clock = Clock::default();
         let shown = |time, percent| {
-            let moment = clock.show(time, 20, 0.0).unwrap();
+            let moment = clock.show(time, 20, 0.0, None).unwrap();
             moment.with_night_brightness(percent)
         };
         for percent in [0, 60, 100] {
@@ -221,16 +252,54 @@ mod tests {
     #[test]
     fn the_cycle_goes_on_from_the_time_that_was_shown() {
         let clock = Clock::default();
-        assert_eq!(clock.show(TimeOfDay::Noon, 20, 0.0), None);
+        assert_eq!(clock.show(TimeOfDay::Noon, 20, 0.0, None), None);
         // Half a day of twenty minutes later it is midnight, then the next day.
         for hour in [0.0, 12.0] {
-            let shown = clock.show(TimeOfDay::Cycle, 20, 600.0).unwrap();
+            let shown = clock.show(TimeOfDay::Cycle, 20, 600.0, None).unwrap();
             let expected = Moment::new(hour, 0.0).sun;
             assert!((shown.sun - expected).abs() < 0.1, "{hour}: {}", shown.sun);
         }
         assert!((1.4..1.6).contains(&clock.time.get()));
-        clock.show(TimeOfDay::Night, 20, 1.0);
-        let day = clock.show(TimeOfDay::Cycle, 0, 0.0).unwrap();
+        clock.show(TimeOfDay::Night, 20, 1.0, None);
+        let day = clock.show(TimeOfDay::Cycle, 0, 0.0, None).unwrap();
         assert_eq!(day.sun, Moment::new(NIGHT, 0.0).sun, "not from the start");
+    }
+
+    #[test]
+    fn the_hour_of_the_world_is_shown_by_default() {
+        let clock = Clock::default();
+        let show = |chosen, seconds| {
+            let day_minutes = 60;
+            let world = WorldTime {
+                seconds,
+                day_minutes,
+            };
+            clock.show(chosen, 20, 5.0, Some(world))
+        };
+        // 1.8e9 is a midnight if a day lasts an hour; 150 seconds are an hour of it.
+        for hour in [0.0_f32, 7.5, 22.0] {
+            let seconds = 1.8e9 + f64::from(hour) * 150.0;
+            let shown = show(TimeOfDay::default(), seconds).unwrap();
+            let expected = Moment::new(hour, 0.0).sun;
+            assert!((shown.sun - expected).abs() < 0.01, "{hour}: {}", shown.sun);
+        }
+        let night = show(TimeOfDay::Night, 1.8e9 + 1800.0);
+        assert_eq!(night, Some(Moment::new(NIGHT, MOON)), "another choice wins");
+        assert_eq!(clock.show(TimeOfDay::World, 20, 5.0, None), None, "noon");
+    }
+
+    #[test]
+    fn the_moon_goes_on_with_the_days_of_the_world() {
+        let clock = Clock::default();
+        let phase = |day: f64| {
+            let world = WorldTime {
+                seconds: 1.8e9 + day * 3600.0,
+                day_minutes: 60,
+            };
+            let shown = clock.show(TimeOfDay::World, 20, 0.0, Some(world));
+            shown.unwrap().night.moon_phase()
+        };
+        assert!((phase(0.0) - phase(LUNATION)).abs() < 1e-3);
+        assert!((phase(0.0) - phase(LUNATION / 2.0)).abs() > 0.9);
     }
 }

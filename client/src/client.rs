@@ -38,6 +38,7 @@ use crate::view::actors::{Actors, Models};
 use crate::view::atmosphere::{Look, SkyTuning};
 use crate::view::backdrop::Backdrop;
 use crate::view::camera::{Around as CameraAround, CameraOptions, OrbitCamera, Stage};
+use crate::view::clock::WorldTime;
 use crate::view::grass::GrassOptions;
 use crate::view::nameplates::Nameplates;
 use crate::view::picking;
@@ -226,6 +227,7 @@ impl Client {
             scene: self.graphics.scene,
             sky: self.sky,
             weather: shown,
+            world_time: self.world_time(now),
         };
         let ui_began;
         let egui = ctx.egui();
@@ -378,6 +380,23 @@ impl Client {
         if self.quitting {
             ctx.exit();
         }
+    }
+
+    /// Before the world is entered the clock of this computer has to do.
+    fn world_time(&self, now: f64) -> Option<WorldTime> {
+        let seconds = match &self.screen {
+            Screen::InGame(game) => {
+                let world = &game.world;
+                world.has_world_time().then(|| world.server_time(now))?
+            }
+            _ if self.network.is_showcase() => return None,
+            _ => wall_clock(),
+        };
+        let day_minutes = self.data.game.world.day_minutes;
+        Some(WorldTime {
+            seconds,
+            day_minutes,
+        })
     }
 
     /// Outside the world it is always fair. So it is without a calculated sky,
@@ -613,7 +632,7 @@ impl Client {
         let yaw = entered.yaw;
         let game = World::new(self.data.clone(), name, entered)
             .and_then(|world| Ok((self.sceneries.get(ctx, &world.map)?, world)));
-        let (scenery, world) = match game {
+        let (scenery, mut world) = match game {
             Ok(game) => game,
             Err(error) => {
                 tracing::error!("{error:#}");
@@ -623,6 +642,7 @@ impl Client {
                 return;
             }
         };
+        world.estimate_time(wall_clock(), now);
         if let Screen::InGame(game) = &mut self.screen {
             let before = std::mem::replace(&mut game.world, world);
             game.world.follow(before, now);
@@ -645,6 +665,12 @@ impl Client {
         game.world.announce_map(now);
         self.screen = Screen::InGame(Box::new(game));
     }
+}
+
+/// Seconds since 1970 on the clock of this computer.
+fn wall_clock() -> f64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    since.map_or(0.0, |time| time.as_secs_f64())
 }
 
 /// A button was pressed in this frame.
@@ -767,8 +793,13 @@ impl InGame {
         self.scenery.draw(ctx, subject, grass, time);
         self.actors
             .draw(ctx, models, &self.scenery, &self.world, position, now);
-        self.nameplates
-            .draw(ctx, models, &self.world, position, grass.scene.view);
+        self.nameplates.draw(
+            ctx,
+            (models, &self.actors),
+            &self.world,
+            position,
+            grass.scene.view,
+        );
     }
 
     /// Where and when it is, for the weather.

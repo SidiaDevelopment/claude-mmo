@@ -269,6 +269,12 @@ pub struct EnteredWorld {
     pub items: Vec<ItemView>,
     /// Sequence number the server expects for the next `MoveInput`.
     pub next_input_seq: u32,
+    /// World time, in seconds, at tick 0 of this map's simulation. The world
+    /// time of tick `t` is this plus `t * TICK_DT`. It is the server's wall
+    /// clock (seconds since 1970), so it goes on across restarts and is the
+    /// same on every map. Time of day, weather and the townsfolk's routines
+    /// are functions of world time (crate `worldclock`).
+    pub world_time_at_tick_zero: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -322,6 +328,12 @@ pub enum GameEvent {
     /// An entity left the area of interest or ceased to exist.
     Despawn {
         id: EntityId,
+    },
+    /// A townsperson in view began something else. See
+    /// `EntityKind::Townsperson::doing`.
+    Doing {
+        id: EntityId,
+        doing: String,
     },
     /// One hit. `skill` is None for an auto-attack. Sent to everyone who sees
     /// the attacker or the target.
@@ -540,6 +552,19 @@ pub enum EntityKind {
     },
     /// A non-player character. `npc` is a key from data/npcs.toml.
     Npc { npc: String },
+    /// Somebody who lives in the town and follows a daily routine. Cannot be
+    /// fought, traded with or bought from. Moves like any entity
+    /// (`MoveUpdate`).
+    Townsperson {
+        /// Key of a `[[person]]` in the map's people file
+        /// (data/maps/<map>.people.toml), which has name, role and look.
+        person: String,
+        /// What they are doing now: an activity key from that file such as
+        /// "hammer" or "sit", or "walk" on the way to the next place.
+        /// Later changes come as `GameEvent::Doing`. Clients show an
+        /// activity they do not know as standing.
+        doing: String,
+    },
     /// Walking into it moves the character to another map.
     Portal { name: String, target_map: String },
 }

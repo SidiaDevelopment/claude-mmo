@@ -184,7 +184,7 @@ fn loudness(distance: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::State;
+    use super::super::{Look, State};
     use super::*;
 
     fn heard(state: State, roof: bool) -> Heard {

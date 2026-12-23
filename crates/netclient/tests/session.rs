@@ -808,6 +808,7 @@ fn entered(map: &str, next_input_seq: u32) -> ServerMsg {
         dead: false,
         items: Vec::new(),
         next_input_seq,
+        world_time_at_tick_zero: 1.8e9,
     }))
 }
 

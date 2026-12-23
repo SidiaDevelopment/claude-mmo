@@ -140,7 +140,7 @@ def apron_pocket(s, c):
     return pt.shade(c, 1 - 0.18 * (d < 0.97) * pt.smooth(0.800, 0.818, y))
 
 
-def shawl(m, at_trunk):
+def shawl(m, at_trunk, color=PLUM, trim=MUSTARD, knot=0x8A5470):
     def shape(p, a, t):
         # Longer behind, open in front; the ends cross over the chest.
         y = p[1]
@@ -153,20 +153,20 @@ def shawl(m, at_trunk):
     def weight(k, p):
         # Follows the raised elbow behind; in front it would only crumple.
         return k.cowl(p, 0.10 + 0.82 * float(smooth(0.10, -0.08, p[2])))
-    fringe = lambda s, c: pt.mix(c, rgb(MUSTARD), pt.smooth(0.075, 0.072, s.height - s.y) * (0.65 + 0.35 * (np.sin(s.x * 2 * np.pi / 0.012) > -0.2)))
+    fringe = lambda s, c: pt.mix(c, rgb(trim), pt.smooth(0.075, 0.072, s.height - s.y) * (0.65 + 0.35 * (np.sin(s.x * 2 * np.pi / 0.012) > -0.2)))
     m.tube("shawl", h.full([
         (0, 1.470, -0.012, 0.086, 0.068, 0.084, 2.0), (0, 1.494, -0.012, 0.104, 0.086, 0.100, 2.0), (0, 1.496, -0.010, 0.158, 0.104, 0.114, 2.1),
         (0, 1.482, -0.004, 0.232, 0.134, 0.138, 2.3), (0, 1.400, 0.000, 0.310, 0.171, 0.182, 2.8), (0, 1.285, 0.000, 0.350, 0.196, 0.192, 2.8),
         (0, 1.283, 0.000, 0.342, 0.188, 0.184, 2.8), (0, 1.350, 0.000, 0.290, 0.116, 0.146, 2.2)]),
-        layers(pt.cloth(PLUM, folds=0.45, fold_scale=(16, 6, 16), seed=72), fringe), weight, n=24, level=True, shape=shape, caps=(False, False))
-    m.ball("knot", (0.0, 1.372, 0.172), (0.026, 0.022, 0.018), pt.cloth(0x8A5470, folds=1.0, seed=73), h.TORSO, n=8, rows=5)
+        layers(pt.cloth(color, folds=0.45, fold_scale=(16, 6, 16), seed=72), fringe), weight, n=24, level=True, shape=shape, caps=(False, False))
+    m.ball("knot", (0.0, 1.372, 0.172), (0.026, 0.022, 0.018), pt.cloth(knot, folds=1.0, seed=73), h.TORSO, n=8, rows=5)
     for k in (1, -1):
         m.sheet("end", lambda u, v, k=k: (k * (0.012 + 0.030 * v) + (u - 0.5) * (0.024 + 0.034 * v), 1.366 - 0.085 * v, 0.177 + 0.012 * math.sin(v * 3) + 0.012 * v),
-                2, 3, 0.006, pt.cloth(0x8A5470, folds=0.9, seed=74), h.TORSO)
+                2, 3, 0.006, pt.cloth(knot, folds=0.9, seed=74), h.TORSO)
 
 
-def hairdo(m):
-    paint = pt.hair(HAIR, strands=170)
+def hairdo(m, color=HAIR, ribbon=0xB5604A, bun=True, lift=0.014):
+    paint = pt.hair(color, strands=170)
     grid = m.head_grid[:-1]
     heights = grid[:, 0, 1]
     half, ahead, behind = abs(grid).max(1)[:, 0], grid[:, :, 2].max(1), -grid[:, :, 2].min(1)
@@ -181,14 +181,15 @@ def hairdo(m):
         y = low + (1.7925 - low) * math.sin(t * math.pi / 2)
         rx, zf, zb = (np.interp(y, heights, k) for k in (half, ahead, behind))
         if t > 0.999:
-            return (0, 1.808, -0.010)
+            return (0, 1.794 + lift, -0.010)
         out = 0.010 + 0.010 * math.sin(t * math.pi) + 0.003 * math.sin(a * 9 + 6 * t)
         s, c = math.sin(a), math.cos(a)
-        return ((rx + out) * s, y + 0.014 * t, ((zf if c > 0 else zb) + out) * c - 0.002)
+        return ((rx + out) * s, y + lift * t, ((zf if c > 0 else zb) + out) * c - 0.002)
     m.sheet("hair", cover, 26, 7, 0.010, paint, "head", around=(0, 1.66, 0), back_too=False)
-    m.ball("bun", (0, 1.640, -0.168), (0.058, 0.055, 0.045), layers(paint, coil), "head", n=12, rows=7, turned=(80, 0, 0))
-    m.tube("ribbon", [(0, 1.642, -0.120, 0.036, 0.034), (0, 1.641, -0.128, 0.046, 0.044), (0, 1.640, -0.140, 0.046, 0.044), (0, 1.640, -0.146, 0.036, 0.034)],
-           pt.cloth(0xB5604A, seed=75), "head", n=10, front=(0, 1, 0))
+    if bun:
+        m.ball("bun", (0, 1.640, -0.168), (0.058, 0.055, 0.045), layers(paint, coil), "head", n=12, rows=7, turned=(80, 0, 0))
+        m.tube("ribbon", [(0, 1.642, -0.120, 0.036, 0.034), (0, 1.641, -0.128, 0.046, 0.044), (0, 1.640, -0.140, 0.046, 0.044), (0, 1.640, -0.146, 0.036, 0.034)],
+               pt.cloth(ribbon, seed=75), "head", n=10, front=(0, 1, 0))
     h.lock(m, "curl", [(0.094, 1.720, 0.056), (0.106, 1.672, 0.056), (0.100, 1.624, 0.050), (0.103, 1.596, 0.048)], 0.014, 0.008, paint, mirror=True)
 
 
@@ -198,7 +199,7 @@ def coil(s, c):
     return pt.shade(c, 1 - 0.40 * np.exp(-((((r / 0.018 + a / (2 * np.pi)) % 1.0) - 0.5) / 0.13) ** 2))
 
 
-def cap(m, gold):
+def cap(m, gold, color=PLUM, trim=MUSTARD, feathered=True):
     """A soft cap, pulled to one side, with a feather."""
     tilt = rot(-7, 0, -9)
     foot = np.array([0.0, 1.752, -0.010])
@@ -212,7 +213,9 @@ def cap(m, gold):
     m.tube("cap", h.full([(0, 1.745, -0.010, 0.098, 0.106, 0.114), (0, 1.742, -0.010, 0.113, 0.121, 0.129), (0, 1.752, -0.010, 0.117, 0.125, 0.133),
                           (0, 1.768, -0.010, 0.116, 0.124, 0.132), (0, 1.774, -0.010, 0.112, 0.119, 0.127), (0, 1.784, -0.010, 0.146, 0.150, 0.160),
                           (0, 1.806, -0.010, 0.162, 0.164, 0.176), (0, 1.830, -0.010, 0.142, 0.146, 0.156), (0, 1.846, -0.010, 0.088, 0.092, 0.098), (0, 1.850, -0.010, 0.030, 0.030, 0.030)]),
-           layers(pt.cloth(PLUM, folds=0.9, fold_scale=(14, 10, 14), seed=76), pt.band(MUSTARD, 0.114, 0.140)), "head", n=20, level=True, shape=place, caps=(False, True))
+           layers(pt.cloth(color, folds=0.9, fold_scale=(14, 10, 14), seed=76), pt.band(trim, 0.114, 0.140)), "head", n=20, level=True, shape=place, caps=(False, True))
+    if not feathered:
+        return
     m.ball("badge", (0.098, 1.772, 0.078), (0.016, 0.016, 0.010), gold, "head", n=8, rows=5, turned=(0, 50, 0))
 
     def feather(u, v):

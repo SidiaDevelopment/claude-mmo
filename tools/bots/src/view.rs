@@ -64,6 +64,10 @@ pub struct Counters {
     /// When that ended, to compare with the logs of the services.
     pub silence_ended: Option<SystemTime>,
     pub players_appeared: u32,
+    /// People of the town that came into view, and how often one of them was seen to
+    /// begin something else.
+    pub townsfolk_appeared: u32,
+    pub townsfolk_changes: u32,
     /// Two living entities with one player's name were visible at once.
     pub duplicate_players: u32,
     /// Healing that did not come from a respawn.
@@ -246,6 +250,8 @@ impl WorldView {
                     self.counters.players_appeared += 1;
                     self.counters.duplicate_players += u32::from(self.player(name).is_some());
                 }
+                let lives_here = matches!(kind, EntityKind::Townsperson { .. });
+                self.counters.townsfolk_appeared += u32::from(lives_here);
                 let entity = Entity {
                     kind: kind.clone(),
                     position: *position,
@@ -334,6 +340,14 @@ impl WorldView {
             }
             GameEvent::Trade(event) => self.apply_trade(event),
             GameEvent::Logout(event) => self.logouts.push(event.clone()),
+            GameEvent::Doing { id, doing: new } => {
+                if let Some(EntityKind::Townsperson { doing, .. }) =
+                    self.entities.get_mut(id).map(|e| &mut e.kind)
+                {
+                    doing.clone_from(new);
+                    self.counters.townsfolk_changes += 1;
+                }
+            }
             GameEvent::Appearance { id, weapon: new } => {
                 if let Some(EntityKind::Player { weapon, .. }) =
                     self.entities.get_mut(id).map(|e| &mut e.kind)
@@ -457,6 +471,7 @@ mod tests {
             dead: false,
             items: vec![],
             next_input_seq: 0,
+            world_time_at_tick_zero: 1.8e9,
         })));
         view
     }
@@ -502,6 +517,30 @@ mod tests {
         assert_eq!(view.entities.len(), 1);
         view.apply_msg(&ServerMsg::Game(GameEvent::Despawn { id: EntityId(2) }));
         assert!(view.player("Other").is_none());
+    }
+
+    #[test]
+    fn townsfolk_are_counted_and_followed() {
+        let mut view = entered();
+        let smith = EntityKind::Townsperson {
+            person: "smith".into(),
+            doing: "walk".into(),
+        };
+        spawn(&mut view, 7, smith);
+        let begins = |id, doing: &str| {
+            let (id, doing) = (EntityId(id), doing.into());
+            ServerMsg::Game(GameEvent::Doing { id, doing })
+        };
+        view.apply_msg(&begins(7, "hammer"));
+        // Never seen.
+        view.apply_msg(&begins(8, "sit"));
+        view.apply_move(&moved(10, 0, 7, 1.0));
+        let smith = &view.entities[&EntityId(7)];
+        assert!(matches!(&smith.kind, EntityKind::Townsperson { doing, .. } if doing == "hammer"));
+        assert_eq!((smith.position, smith.living_monster()), (at(1.0), None));
+        let c = &view.counters;
+        assert_eq!((c.townsfolk_appeared, c.townsfolk_changes), (1, 1));
+        assert_eq!((c.players_appeared, c.duplicate_players), (0, 0));
     }
 
     #[test]
@@ -562,6 +601,7 @@ mod tests {
             dead: false,
             items: vec![],
             next_input_seq: 1,
+            world_time_at_tick_zero: 1.8e9,
         };
         view.apply_msg(&ServerMsg::EnteredWorld(Box::new(there.clone())));
         assert!(view.entities.is_empty() && view.trading.partner.is_none());
