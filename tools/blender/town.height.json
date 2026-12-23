@@ -1,0 +1,26 @@
+{
+ "version": 1,
+ "image": "town.height.png",
+ "drawn": "town.ground.png",
+ "size": [
+  577,
+  945
+ ],
+ "axes": [
+  "x",
+  "z"
+ ],
+ "min": [
+  -72.0,
+  -120.0
+ ],
+ "max": [
+  72.0,
+  116.0
+ ],
+ "height_min": -6.5,
+ "height_max": 17.5,
+ "water_level": -0.6,
+ "height": "height_min + value / 65535 * (height_max - height_min)",
+ "note": "`image` is for walking: the decks of the bridges and the pier are in it. `drawn` is the same ground without them. From z = 40 on both hold the beach of assets/models/beach.height.png."
+}
