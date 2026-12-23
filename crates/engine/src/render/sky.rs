@@ -16,7 +16,8 @@ use super::Scene;
 use crate::baked::pack;
 use crate::scattering::Air;
 use crate::sky::{cloud_noise, Calculation, Cause, SkyLight, AROUND, NOISE, UP};
-use crate::{CloudQuality, Light, Night, Sky};
+use crate::weather::part;
+use crate::{CloudQuality, Light, Night, Sky, Weather};
 
 /// Pixels along one side of the cube, and how many versions of it there are.
 const CUBE: u32 = 64;
@@ -48,6 +49,9 @@ struct SkyModel {
     cloud_moonlit: [f32; 4],
     to_stars: [[f32; 4]; 3],
     cloud_shadow: ShadowPlace,
+    weather: [f32; 4],
+    flash: [f32; 4],
+    to_flash: [f32; 4],
 }
 
 /// Seconds after which the stars twinkle in the same way again; the same is in
@@ -352,6 +356,7 @@ impl SkyPass {
         sky: Option<&Sky>,
         night: Option<&Night>,
         light: &Light,
+        weather: (&Weather, Vec3),
         lights: bool,
         clock: f64,
     ) {
@@ -379,6 +384,7 @@ impl SkyPass {
         if let Some(night) = night {
             add_night(&mut model, sky, night, seen, clock);
         }
+        add_weather(&mut model, weather, clock);
         queue.write_buffer(&self.model, 0, bytemuck::bytes_of(&model));
         if changed {
             let texels: Vec<u32> = seen.picture.iter().map(|c| pack(*c)).collect();
@@ -607,6 +613,23 @@ fn add_night(model: &mut SkyModel, sky: &Sky, night: &Night, light: &SkyLight, c
         turned.y_axis.extend(twinkle).to_array(),
         turned.z_axis.extend(0.0).to_array(),
     ];
+}
+
+/// Seconds after which rings on puddles begin anew.
+const RINGS: f64 = 600.0;
+
+fn add_weather(model: &mut SkyModel, (weather, eye): (&Weather, Vec3), clock: f64) {
+    let seconds = weather.time.unwrap_or(clock).rem_euclid(RINGS);
+    model.weather = [
+        part(weather.wetness),
+        part(weather.rain),
+        seconds as f32,
+        0.0,
+    ];
+    if let Some(flash) = weather.lightning {
+        model.flash = flash.around().extend(part(flash.light)).to_array();
+        model.to_flash = flash.direction_from(eye).extend(0.0).to_array();
+    }
 }
 
 /// Four pixels become one.

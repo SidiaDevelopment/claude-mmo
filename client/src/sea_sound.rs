@@ -42,8 +42,6 @@ const DRIFT: f32 = 1.5;
 const SWINGS: (f32, f32) = (47.0, 29.3);
 /// Changes are done to two thirds after this many seconds.
 const SMOOTH: f32 = 0.5;
-/// Seconds in which it ends when the place is left.
-const FADE: f32 = 1.0;
 /// How far to the side sounds are heard: sounds this near, in metres, are not
 /// quite on one side. The surf is as wide as the beach.
 const ASIDE: f32 = 2.0;
@@ -174,7 +172,7 @@ fn drift(seconds: f32, begin: f32) -> f32 {
 }
 
 /// From 0 to 1, somewhere else for each `which` and every time.
-fn anywhere(which: u32) -> f32 {
+pub fn anywhere(which: u32) -> f32 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let now = now.map_or(0, |passed| passed.subsec_micros());
     let mixed = (now ^ (which << 24)).wrapping_mul(0x9E37_79B9);
@@ -187,6 +185,18 @@ pub struct AtSea {
     pub heard: Heard,
     /// From the listener to the nearest point of the waterline.
     pub to_shore: Vec2,
+}
+
+impl AtSea {
+    /// As loud as the sea is in this weather, instead of on a calm day.
+    pub fn in_weather(mut self, sea_state: f32) -> Self {
+        let factor = strength(sea_state) / strength(CALM);
+        let heard = &mut self.heard;
+        for part in [&mut heard.surf, &mut heard.sea, &mut heard.lapping] {
+            *part *= factor;
+        }
+        self
+    }
 }
 
 pub struct SeaSounds {
@@ -218,9 +228,16 @@ impl SeaSounds {
         })
     }
 
-    /// Call it every frame, with `None` where there is no sea: that ends them.
-    /// `ears`: where [`engine::Audio::set_listener`] has been told.
-    pub fn play(&mut self, ctx: &mut Context, coast: Option<AtSea>, ears: Vec3, volume: f32) {
+    /// The loops of this frame. Call it every frame, with `None` where there is no
+    /// sea: then there are none. `ears`: where [`engine::Audio::set_listener`] has
+    /// been told.
+    pub fn loops(
+        &mut self,
+        seconds: f32,
+        coast: Option<AtSea>,
+        ears: Vec3,
+        volume: f32,
+    ) -> Vec<Loop<'_>> {
         let Some(coast) = coast else {
             if self.now != Heard::default() {
                 tracing::debug!("the sea is no longer heard");
@@ -229,18 +246,17 @@ impl SeaSounds {
             self.now = Heard::default();
             self.side = Vec2::ZERO;
             self.passed = None;
-            ctx.audio().set_loops(&[], FADE);
-            return;
+            return Vec::new();
         };
         let passed = match self.passed {
-            Some(before) => before + ctx.frame_dt(),
+            Some(before) => before + seconds,
             None => {
                 self.begin();
                 0.0
             }
         };
         self.passed = Some(passed);
-        self.follow(coast, ctx.frame_dt());
+        self.follow(coast, seconds);
         self.log(ears);
         let shore = Some(ears + Vec3::new(self.side.x, 0.0, self.side.y));
         let parts = [
@@ -254,7 +270,7 @@ impl SeaSounds {
             volume: part * drift(passed, begins.next().copied().unwrap_or(0.0)) * volume,
             from,
         });
-        ctx.audio().set_loops(&parts, FADE);
+        parts.into()
     }
 
     /// Lets each of them start at another place than the last time.

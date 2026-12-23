@@ -14,7 +14,8 @@ cannot take it back (<https://aporee.org/maps/info/>).
 All files were fetched on 2026-12-23 without an account. "Cut" is where the part
 begins in the original and how long it is. Every loop has its end faded into its
 beginning (2 to 4 s, equal power). Rumble below about 40 Hz (thunder: 30 Hz) and
-any constant offset are removed, and the level is set: loops to -24 LUFS.
+any constant offset are removed, and the level is set, for the loops of the
+sea to -24 LUFS.
 
 ## In the game
 
@@ -23,18 +24,23 @@ any constant offset are removed, and the level is set: loops to -24 LUFS.
 | `ambient_surf.wav` | Klong Muang Beach - Close recording of the waves on the beach, in Thailand | Felix Blume | <https://archive.org/details/aporee_47950_54511> | Public domain (PDM 1.0) | cut 38.1 s + 99 s, loop, left channel, 24 kHz |
 | `ambient_sea.wav` | Beach, Dąbki, Poland - 1179 Sea waves from distance (AB) | Piotrek Zyla | <https://archive.org/details/aporee_64627_74584> | Public domain (PDM 1.0) | cut 134.0 s + 68 s, loop, stereo, 16 kHz, highs softened from 1400 Hz on, nothing below 70 Hz, -21 LUFS (as loud as the others, which are mono) |
 | `ambient_lapping.wav` | Redaregatan 49, Helsingborg, Sverige - Oceanhamnen - waves under the jetty/bridge | nielsen.jesp | <https://archive.org/details/aporee_63004_72471> | Public domain (PDM 1.0) | cut 29.8 s + 70 s, loop, left channel, 24 kHz, a few splashes softened |
+| `ambient_rain_light.wav` | Langeland sound of rain on leaves | audiotraction (Øivind Weingaarde) | <https://archive.org/details/aporee_58350_66941> | Public domain (PDM 1.0) | cut 603.0 s + 50 s, loop, lows under 150 Hz taken out, 32 kHz stereo, -20 LUFS |
+| `ambient_rain_heavy.wav` | Canto da Floresta - Light rain in Serrinha do Alambari | Felix Blume | <https://archive.org/details/aporee_54335_62155> | Public domain (PDM 1.0) | cut 1056.5 s + 47 s (its densest part), loop, 32 kHz stereo, -20 LUFS |
+| `ambient_wind.wav` | Črniče, Slovenia - Wind Bora | Bojan Marusic | <https://archive.org/details/aporee_59255_68013> | Public domain (PDM 1.0) | cut 303.3 s + 67 s, loop, left channel, 16 kHz, -22 LUFS |
+| `thunder_near_1.wav`, `thunder_near_3.wav`, `thunder_roll_3.wav` | Thunder Storm - Vancouver BC September 5 2013 | Lee Rosevere | <https://archive.org/details/Vancouver_Thunder_September-5-2013> | CC0 1.0 | cut 4.0 s + 15 s, 65.95 s + 15 s, 29.6 s + 16 s |
+| `thunder_near_2.wav`, `thunder_near_4.wav` | The Common, Cranleigh GU6 8NS, UK - Thunder and rain | johnmagner | <https://archive.org/details/aporee_65306_75425> | Public domain (PDM 1.0) | cut 107.85 s + 16 s, 44.0 s + 13 s |
+| `thunder_near_5.wav`, `thunder_roll_1.wav`, `thunder_roll_4.wav` | Wedmore, Somerset, UK - Big Thunder Storm | bygravemax | <https://archive.org/details/aporee_19025_22067> | Public domain (PDM 1.0) | cut 194.05 s + 12 s, 122.2 s + 16 s, 58.9 s + 15 s |
+| `thunder_roll_2.wav` | Vyžuonos, Lithuania, lightning strike | alas23/sala | <https://archive.org/details/aporee_68337_79126> | Public domain (PDM 1.0) | cut 148.5 s + 18 s |
+| `thunder_far_1.wav` to `thunder_far_4.wav` | Thunder over Chuncheon Lake (early August) | abyssence | <https://archive.org/details/aporee_50981_58164> | Public domain (PDM 1.0) | cut 146.4 s + 20 s, 440 s + 18 s, 1513.6 s + 16 s, 578.3 s + 18 s |
 
-## Candidates for the weather
+All thunder is mono, left channel, faded out over 8 s, with peaks held down to
+-5 dB: `near` 32 kHz; `roll` 22.05 kHz with less above 2500 Hz; `far` 22.05 kHz
+with little left above 700 Hz.
 
-In `weather_candidates/`. The game does not use them. All are mono, made from the
-left channel. The pages at archive.org named "soundica" are copies of recordings
-from freesound.org; the licence was checked on the original page too.
+## Not used by the game
+
+In `weather_candidates/`, in case another wind is wanted.
 
 | File | Title | Author | Source | Licence | Changed |
 |---|---|---|---|---|---|
-| `rain_light.wav` | long_easy_rain_08.wav | joedeshon | <https://archive.org/details/soundica-fs-430765-long-easy-rain-08-wav>, original <https://freesound.org/people/joedeshon/sounds/430765/> | CC0 1.0 | cut 642.4 s + 40 s, loop, 24 kHz |
-| `rain_heavy.wav` | The Beginning of a Thunder Storm with Rain | ericnorcross81 | <https://archive.org/details/soundica-fs-575554-the-beginning-of-a-thunder-storm-with-rain>, original <https://freesound.org/people/ericnorcross81/sounds/575554/> | CC0 1.0 | cut 819.6 s + 42 s, loop, 24 kHz |
-| `wind_forest.wav` | Piechowice, Poland - (888) Strong wind | Piotrek Zyla | <https://archive.org/details/aporee_55629_63589> | Public domain (PDM 1.0) | cut 36.3 s + 67 s, loop, 16 kHz |
-| `wind_gusts.wav` | Črniče, Slovenia - Wind Bora | Bojan Marusic | <https://archive.org/details/aporee_59255_68013> | Public domain (PDM 1.0) | cut 303.3 s + 67 s, loop, 16 kHz |
-| `thunder_clap_1.wav`, `thunder_clap_2.wav`, `thunder_clap_3.wav`, `thunder_roll.wav` | Thunder Storm - Vancouver BC September 5 2013 | Lee Rosevere | <https://archive.org/details/Vancouver_Thunder_September-5-2013> | CC0 1.0 | cut 3.95 s + 20 s, 29.35 s + 20 s, 65.7 s + 23 s, 140.3 s + 17 s; faded out, peaks softened, 22.05 kHz, about -20 LUFS; highs of the roll softened |
-| `thunder_distant_1.wav`, `thunder_distant_2.wav`, `thunder_distant_3.wav` | Thunderstorm with Soft Rain | The_Isot_is_Back | <https://archive.org/details/soundica-fs-641185-thunderstorm-with-soft-rain>, original <https://freesound.org/people/The_Isot_is_Back/sounds/641185/> | CC0 1.0 | cut 17 s + 24 s, 129 s + 22 s, 413 s + 26 s; faded out, highs softened from 1500 Hz on, 22.05 kHz, -24 LUFS |
+| `wind_forest.wav` | Piechowice, Poland - (888) Strong wind | Piotrek Zyla | <https://archive.org/details/aporee_55629_63589> | Public domain (PDM 1.0) | cut 36.3 s + 67 s, loop, left channel, 16 kHz, -24 LUFS |

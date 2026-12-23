@@ -96,7 +96,8 @@ texture, never from both: two patterns that do not line up look broken.
   dark iron gets more roughness, never a dark colour. `check.py` tests it.
 - The one exception is `dark_iron` (`9C9EA2`, reflects about 0.34, roughness
   0.65): frames, roofs and hangers of lanterns, which must stand out against
-  the light glass. Nothing else uses it.
+  the light glass. The props also use it for wrought iron: railings, lamp posts,
+  hooks, bollards, chains.
 - Rough surfaces also reflect some sky and get paler. The colours are a little
   darker for that; slate is tinted `5E6F87` to look like the palette.
 

@@ -1,0 +1,200 @@
+{
+ "asset": {
+  "generator": "Khronos glTF Blender I/O v5.2.41",
+  "version": "2.0"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "name": "Scene",
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "mesh": 0,
+   "name": "jug_brown"
+  }
+ ],
+ "materials": [
+  {
+   "name": "paint",
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 1.0,
+    "roughnessFactor": 1.0,
+    "metallicRoughnessTexture": {
+     "index": 2
+    }
+   },
+   "normalTexture": {
+    "index": 1
+   }
+  }
+ ],
+ "meshes": [
+  {
+   "name": "jug_brown",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TANGENT": 2,
+      "TEXCOORD_0": 3,
+      "TEXCOORD_1": 4,
+      "COLOR_0": 5
+     },
+     "indices": 6,
+     "material": 0
+    }
+   ]
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 343,
+   "type": "VEC3",
+   "min": [
+    -0.11999999731779099,
+    0.0,
+    -0.11999999731779099
+   ],
+   "max": [
+    0.17308078706264496,
+    0.30000001192092896,
+    0.11999999731779099
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 343,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 343,
+   "type": "VEC4"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5126,
+   "count": 343,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 343,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5123,
+   "count": 343,
+   "type": "VEC4",
+   "normalized": true
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5123,
+   "count": 810,
+   "type": "SCALAR"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 4116,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 4116,
+   "byteLength": 4116,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 8232,
+   "byteLength": 5488,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 13720,
+   "byteLength": 2744,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 16464,
+   "byteLength": 2744,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 19208,
+   "byteLength": 2744,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 21952,
+   "byteLength": 1620,
+   "target": 34963
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 23572,
+   "uri": "jug_brown.bin"
+  }
+ ],
+ "images": [
+  {
+   "mimeType": "image/png",
+   "name": "prop_paint",
+   "uri": "textures/prop_paint.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_paint_n",
+   "uri": "textures/prop_paint_n.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_paint_orm",
+   "uri": "textures/prop_paint_orm.png"
+  }
+ ],
+ "textures": [
+  {
+   "sampler": 0,
+   "source": 0
+  },
+  {
+   "sampler": 0,
+   "source": 1
+  },
+  {
+   "sampler": 0,
+   "source": 2
+  }
+ ],
+ "samplers": [
+  {
+   "magFilter": 9729,
+   "minFilter": 9987
+  }
+ ]
+}

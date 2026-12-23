@@ -5,7 +5,7 @@ use engine::egui::style::ScrollStyle;
 use engine::egui::{Button, ScrollArea, Slider, Ui};
 use engine::{CloudQuality, WaterQuality};
 
-use super::theme;
+use super::{theme, weather};
 use crate::view::clock::TimeOfDay;
 use crate::view::scene_options::{SceneOptions, ShadowLevel, ViewDistance};
 
@@ -38,6 +38,7 @@ pub fn show(ui: &mut Ui, options: &mut SceneOptions) {
     });
     theme::note(ui, "How far fog, shadows, grass and names reach.");
     time(ui, options);
+    weather::options(ui, options);
     theme::caption(ui, "Clouds");
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().button_padding.x = 13.0;
@@ -137,7 +138,7 @@ pub fn show(ui: &mut Ui, options: &mut SceneOptions) {
     }
 }
 
-fn time(ui: &mut Ui, options: &mut SceneOptions) {
+pub fn time(ui: &mut Ui, options: &mut SceneOptions) {
     theme::caption(ui, "Time of day");
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().button_padding.x = 13.0;
