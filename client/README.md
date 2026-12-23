@@ -399,6 +399,6 @@ world.
 | `showcase.mmo` | every window, offline (see above) |
 | `townsfolk.mmo` | townsfolk at work, walking and at their doors, offline; pictures in `screenshots/gfx/townsfolk/` |
 | `townsfolk-near.mmo` | the same from close by: names, light under roofs, tools in hands, seats; pictures in `screenshots/gfx/townsfolk-fixes/` |
-| `town-video.ps1` | makes the film about the town, `videos/town-tour.mp4`, a small copy of it and pictures, offline and hidden (`town-video.mmo`), in about half an hour; needs ffmpeg |
+| `town-video.ps1` | makes the film about the town, `videos/town-tour.mp4`, a small copy of it and pictures, offline and hidden (`town-video.mmo`), in about twenty minutes; needs ffmpeg |
 
 They save screenshots to `client/screenshots/` (`--var out=FOLDER`).
