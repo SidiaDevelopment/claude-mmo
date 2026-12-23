@@ -20,7 +20,7 @@ running it replaces these models. Run `build.py` afterwards.
 | File | What |
 |---|---|
 | `player.py`, `merchant.py`, `bandit.py`, `weapons.py` | the models |
-| `folk.py`, `chores.py`, `tools.py` | the townsfolk, their clips, what they hold (below) |
+| `folk.py`, `chores.py`, `tools.py`, `loads.py` | the townsfolk, their clips, what they hold and carry (below) |
 | `human.py` | parts all people share: head, face, hands, boots, arms |
 | `rig.py` | the shared skeleton, poses, inverse kinematics, skin weights |
 | `motions.py` | `idle`, `walk`, `attack`, `death` |
@@ -66,5 +66,14 @@ blender -b --factory-startup --python tools/blender/humanoids/preview.py -- C:/p
   right fist.
 - Tools (`tool_hammer`, `axe`, `saw`, `broom`, `fork`, `cup`, `rod`) are held at
   `hand_r` like weapons; children hold them at 0.72 of their size.
+- Loads (`load_sack`, `bread`, `crate`, `bucket`, `firewood`, `fish`, `vegetables`,
+  `coal`, `laundry`, `net`) are carried in both arms in `carry`: their origin is
+  halfway between `hand_l` and `hand_r`. `townsfolk.toml` says who carries what
+  (`load`, `own_loads`) and where each kind of body holds it (`hold`). Build them
+  with `-- loads`, look at them with `loads` and `carrying:baker=bread,nils=bucket`;
+  `check.py -- load_sack` measures how near they come to everybody's belly.
+- Nobody walks on the spot with a load: standing, the client shows `carry` at 0.35
+  and 0.85 of its cycle, half of each. There both feet are flat on the ground
+  (client/src/view/townsfolk/carrying.rs); keep that when the clip changes.
 - A child is built as an adult and then shrunk (`Small` in `folk.py`): legs to
   0.62, trunk and arms to 0.70, head to 0.93.

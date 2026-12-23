@@ -188,6 +188,25 @@ fn townsfolk_load_and_their_clips_loop_on_the_ground() {
     for tool in ["hammer", "axe", "saw", "broom", "fork", "cup", "rod"] {
         assert!(!model(&format!("tool_{tool}.gltf")).textured.is_empty());
     }
+    for load in [
+        "sack",
+        "bread",
+        "crate",
+        "bucket",
+        "firewood",
+        "fish",
+        "vegetables",
+        "coal",
+        "laundry",
+        "net",
+    ] {
+        let mesh = model(&format!("load_{load}.gltf"));
+        assert!(!mesh.textured.is_empty(), "{load}");
+        // As wide as the arms are apart, around the middle between the hands.
+        let (lo, hi) = mesh.bounds().unwrap();
+        assert!(lo.x < -0.17 && hi.x > 0.17 && hi.x - lo.x < 0.75, "{load}");
+        assert!(lo.z > -0.20 && hi.z < 0.25, "{load}: {lo} {hi}");
+    }
 }
 
 #[test]
