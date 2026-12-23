@@ -58,7 +58,7 @@ another file.
 
 ```json
 {
-  "camera": { "field_of_view": 60.0, "look_at_height": 1.5 },
+  "camera": { "close_up": "face", "field_of_view": 60.0, "look_at_height": 1.5 },
   "display": { "frame_limit": 500, "graphics_interface": "automatic", "performance_window": false, "show_fps": true, "vsync": true },
   "graphics": { "ambient_occlusion": "high", "baked_light": true, "clouds": "medium", "day_minutes": 20, "fog": true, "glow": true, "grass": "high", "light_shadows": 2, "night_brightness": 60, "particles": true, "shadows": "medium", "sky": true, "sky_light": true, "surface_detail": "displacement", "time_of_day": "noon", "tone_mapping": true, "view_distance": "normal", "water": "medium" },
   "sound": { "effects": 0.7, "music": 0.7, "muted": false }
@@ -131,7 +131,9 @@ Everything but moving also has a button. Walk into a portal to change the map.
   detail, sky light, tone mapping, baked light and fog count at once; the graphics interface counts from the next start, and the
   page says which one is in use. Under Camera: how
   high above the feet the point is that the camera looks at and turns around
-  (0 to 4 m, 1.5 at first), and the vertical field of view (40 to 100 degrees,
+  out in the world (0 to 4 m, 1.5 at first), whether the wheel goes on from the
+  nearest distance (3 m) to close-ups of the upper body and the face, and the
+  vertical field of view (40 to 100 degrees,
   60 at first); the world behind the page shows the change. All of it is
   stored (see above). A new group of options is a new `Section` in
   `ui/menu.rs`, and is stored by `preferences.rs`.
@@ -258,8 +260,9 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `walk_to_player NAME [DISTANCE]` | that close to the player (2) |
 | `hold KEYS SECONDS` | keys such as `w` or `w,d` were held that long |
 | `press KEY` | pressed: `w a s d f e i o m h r 1`-`6` `tab esc enter f3 f4` (`f4` opens and closes the sky window) |
-| `camera YAW [PITCH [DISTANCE]]` | set; yaw 0 looks along +Z, 90 along +X |
+| `camera YAW [PITCH [DISTANCE]]` | set; yaw 0 looks along +Z, 90 along +X; the pitch goes from -20 (looking up) to 83 degrees, the distance from 3 to 25 m |
 | `camera_behind` | the camera is behind the character |
+| `camera_stage world\|body\|face` | the camera begins to glide there (0.3 s); `camera` with a distance goes back to the world |
 | `camera_options HEIGHT [FOV]` | at once; look-at height in metres and field of view in degrees (60), as in the options |
 | `effect sky_light\|tone_mapping\|fog\|baked_light\|all on\|off`, `effect ambient_occlusion off\|low\|high`, `effect surface_detail off\|normal_maps\|displacement`, `effect grass off\|low\|medium\|high`, `effect shadows old\|low\|medium\|high`, `effect sky\|glow\|particles on\|off`, `effect light_shadows 0\|2\|4\|8\|16\|32`, `effect night_brightness 0-100`, `effect view_distance near\|normal\|far`, `effect water off\|low\|medium\|high`, `effect clouds off\|low\|medium\|high` | at once, as in the options; `all` leaves these last three groups and the grass as they are |
 | `stand_still_at SECONDS` | wind, clouds, flickering lights and the sea are as at this time (10 from the start on). With one step after the other this makes a film |

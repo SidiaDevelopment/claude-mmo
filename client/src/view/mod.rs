@@ -13,6 +13,7 @@ pub mod coast;
 mod cobbles;
 mod dressing;
 pub mod dump;
+mod fading;
 mod forest;
 pub mod grass;
 mod ground;

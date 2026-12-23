@@ -20,7 +20,7 @@ use crate::preferences::{
 use crate::ui::menu::{Graphics, Section};
 use crate::ui::social::Tab;
 use crate::ui::Dock;
-use crate::view::camera::CameraOptions;
+use crate::view::camera::{CameraOptions, Stage};
 use crate::view::clock::TimeOfDay;
 use crate::view::grass::GrassLevel;
 use crate::view::scene_options::{SceneOptions, ShadowLevel, ViewDistance};
@@ -214,6 +214,7 @@ pub enum Step {
     StandStillAt(f64),
     /// As in the options page.
     CameraOptions(CameraOptions),
+    CameraStage(Stage),
     Drag {
         right: f32,
         down: f32,
@@ -476,8 +477,18 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
                 CameraOptions::HEIGHT,
                 CameraOptions::FOV
             );
-            Step::CameraOptions(CameraOptions { height, fov })
+            Step::CameraOptions(CameraOptions {
+                height,
+                fov,
+                ..CameraOptions::default()
+            })
         }
+        "camera_stage" => Step::CameraStage(match args.word("world, body or face")? {
+            "world" => Stage::World,
+            "body" => Stage::Body,
+            "face" => Stage::Face,
+            other => bail!("the camera has no stage {other:?}: world, body or face"),
+        }),
         "effect" => {
             let name = args.word("an effect or all")?;
             Step::Effect(effect(name, args.word("on, off, low or high")?)?)
@@ -1013,6 +1024,7 @@ mod tests {
             ("hold q 1", "unknown key"),
             ("trade eat", "cannot trade"),
             ("camera_options 9", "the height is"),
+            ("camera_stage feet", "no stage"),
             ("camera_options 1 20", "the field of view"),
             ("menu save", "the menu has no"),
             ("panel sound", "no panel"),

@@ -458,6 +458,10 @@ fn in_world(step: &Step, game: &mut InGame, memory: &mut Memory, now: f64) -> Ou
             game.camera.set(yaw.to_radians(), pitch, *distance);
             Ok(Progress::Done)
         }
+        Step::CameraStage(stage) => {
+            game.camera.go_to(*stage);
+            Ok(Progress::Done)
+        }
         Step::CameraBehind => {
             game.camera.set(world.me.yaw(), None, None);
             Ok(Progress::Done)

@@ -15,7 +15,7 @@ use serde_json::{Map, Value};
 
 use crate::fps::FrameLimit;
 use crate::ui::menu::{Display, Graphics};
-use crate::view::camera::CameraOptions;
+use crate::view::camera::{CameraOptions, Stage};
 use crate::view::clock::TimeOfDay;
 use crate::view::grass::GrassLevel;
 use crate::view::scene_options::{SceneOptions, ShadowLevel, ViewDistance};
@@ -126,6 +126,17 @@ pub fn view_named(name: &str) -> Option<ViewDistance> {
 fn view_key(view: ViewDistance) -> &'static str {
     let found = VIEWS.iter().find(|(_, v)| *v == view);
     found.map_or("normal", |(key, _)| key)
+}
+
+const CLOSE_UPS: [(&str, Stage); 3] = [
+    ("off", Stage::World),
+    ("body", Stage::Body),
+    ("face", Stage::Face),
+];
+
+fn close_up_key(closest: Stage) -> &'static str {
+    let found = CLOSE_UPS.iter().find(|(_, s)| *s == closest);
+    found.map_or("face", |(key, _)| key)
 }
 
 const WATERS: [(&str, WaterQuality); 4] = [
@@ -249,6 +260,7 @@ impl Preferences {
                 ),
                 1.0,
             ),
+            close_up: reader.close_up(default.camera.close_up),
         };
         let display = Display {
             show_fps: reader.flag("display", "show_fps", default.display.show_fps),
@@ -355,6 +367,11 @@ impl Preferences {
             ),
             ("camera", "look_at_height", number(self.camera.height)),
             ("camera", "field_of_view", number(self.camera.fov)),
+            (
+                "camera",
+                "close_up",
+                close_up_key(self.camera.close_up).into(),
+            ),
         ] {
             let section = document.entry(section).or_insert(Value::Null);
             if !section.is_object() {
@@ -449,6 +466,19 @@ impl Reader<'_> {
         }
         self.problems
             .push(format!("{section}.{key} is not near, normal or far"));
+        default
+    }
+
+    fn close_up(&mut self, default: Stage) -> Stage {
+        let Some(value) = self.find("camera", "close_up") else {
+            return default;
+        };
+        let found = CLOSE_UPS.iter().find(|(key, _)| value == key);
+        if let Some((_, closest)) = found {
+            return *closest;
+        }
+        self.problems
+            .push("camera.close_up is not off, body or face".into());
         default
     }
 
@@ -751,6 +781,7 @@ mod tests {
             camera: CameraOptions {
                 height: 2.3,
                 fov: 85.0,
+                close_up: Stage::Body,
             },
         }
     }
@@ -796,7 +827,7 @@ mod tests {
         let text = r#"{
             "sound": {"muted": "yes", "music": 7, "effects": 0.254},
             "display": 3,
-            "camera": {"look_at_height": -1, "field_of_view": 85, "roll": 1}
+            "camera": {"look_at_height": -1, "field_of_view": 85, "close_up": 3, "roll": 1}
         }"#;
         let document = serde_json::from_str(text).unwrap();
         let mut problems = Vec::new();
@@ -807,11 +838,12 @@ mod tests {
             camera: CameraOptions {
                 height: 0.0,
                 fov: 85.0,
+                close_up: Stage::Face,
             },
             ..Preferences::default()
         };
         assert_eq!(read, expected);
-        assert_eq!(problems.len(), 4, "{problems:?}");
+        assert_eq!(problems.len(), 5, "{problems:?}");
     }
 
     #[test]
