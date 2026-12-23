@@ -485,6 +485,7 @@ impl MeshPass {
         let (new_local_map, local_sides) = self.local_shadows.prepare(
             device,
             settings_of_lights,
+            scene.lights.shining(),
             &lights,
             middle,
             scene.lights.clock(),

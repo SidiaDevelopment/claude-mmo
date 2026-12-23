@@ -130,7 +130,8 @@ Everything but moving also has a button. Walk into a portal to change the map.
   how far; Old has one shadow map around the player), sky (the calculated one with
   clouds, its light and its fog; without tone mapping the plain one is shown all
   the same), lighting (less light under roofs and trees; from medium on sunlit
-  ground and walls also light what is near them), water (off is a still, plain surface; from medium on it reflects what
+  ground and walls also light what is near them; choosing it also sets how many lanterns
+  throw shadows: 4 on low, 32 on medium, 32 with sharper shadows on high; "Light shadows" changes that), water (off is a still, plain surface; from medium on it reflects what
   is on the screen), clouds (with a thickness and shadows on the ground; Off is a flat
   layer), glow, particles, the time of day (noon, dusk, night, midnight or a day cycle;
   only on this screen, the server knows no time of day), how bright the night is

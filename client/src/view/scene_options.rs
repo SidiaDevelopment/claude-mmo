@@ -94,7 +94,8 @@ pub struct SceneOptions {
     pub day_minutes: u32,
     /// From 0, the darkest, to 100.
     pub night_brightness: u32,
-    /// How many lanterns throw shadows at the same time.
+    /// How many lanterns throw shadows at the same time. Choosing the lighting chooses
+    /// this too, see [`Self::lamp_shadows`].
     pub light_shadows: u32,
     /// Needs the calculated sky.
     pub weather: Choice,
@@ -117,7 +118,7 @@ impl Default for SceneOptions {
             time: TimeOfDay::default(),
             day_minutes: 20,
             night_brightness: 60,
-            light_shadows: 8,
+            light_shadows: Self::lamp_shadows(Lighting::Medium),
             weather: Choice::Automatic,
             lightning: Flashes::Full,
             rain: RainQuality::Medium,
@@ -130,6 +131,23 @@ impl SceneOptions {
     pub const DAY: std::ops::RangeInclusive<u32> = 2..=120;
     pub const NIGHT_BRIGHTNESS: std::ops::RangeInclusive<u32> = 0..=100;
     pub const LIGHT_SHADOWS: [u32; 6] = [0, 2, 4, 8, 16, 32];
+
+    /// How many lanterns throw shadows with this lighting. What has none shines through
+    /// walls, a little.
+    pub fn lamp_shadows(lighting: Lighting) -> u32 {
+        match lighting {
+            Lighting::Low => 4,
+            Lighting::Medium | Lighting::High => 32,
+        }
+    }
+
+    /// To be called when the player may have changed the options: `before` is what the
+    /// lighting was.
+    pub fn follow_lighting(&mut self, before: Lighting) {
+        if self.lighting != before {
+            self.light_shadows = Self::lamp_shadows(self.lighting);
+        }
+    }
 
     /// Without tone mapping the bright sky would be cut off to plain white, so
     /// the old one is shown then.
@@ -148,9 +166,9 @@ impl SceneOptions {
         ctx.set_local_lighting(LocalLighting {
             shadows: self.light_shadows,
             // All maps are kept: the more lanterns, the smaller each.
-            shadow_resolution: match self.light_shadows {
-                0..=4 => 512,
-                5..=8 => 384,
+            shadow_resolution: match (self.light_shadows, self.lighting) {
+                (0..=4, _) => 512,
+                (5..=8, _) | (_, Lighting::High) => 384,
                 _ => 256,
             },
             ..LocalLighting::default()

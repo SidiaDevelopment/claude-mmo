@@ -54,7 +54,7 @@ pub fn show(ui: &mut Ui, options: &mut SceneOptions) {
     });
     theme::note(
         ui,
-        "Less light where the sky is hidden. From Medium on, sunlit ground and walls also light what is near them.",
+        "Less light where the sky is hidden. From Medium on, sunlit ground and walls also light what is near them. Also sets how many lanterns throw shadows (Light shadows, below).",
     );
     weather::options(ui, options);
     theme::caption(ui, "Clouds");
