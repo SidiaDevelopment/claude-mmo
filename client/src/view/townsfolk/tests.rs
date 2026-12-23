@@ -16,13 +16,14 @@ fn models() -> Townsfolk {
             scale: 1.0,
             pace: PACE,
             tools: 1.0,
+            hold: Hold::default(),
         }
     };
     Townsfolk {
         looks: Looks::load(&testing::assets()).unwrap(),
         figures: HashMap::new(),
         stranger: figure(),
-        tools: HashMap::new(),
+        things: HashMap::new(),
     }
 }
 
@@ -320,4 +321,102 @@ fn they_sit_as_high_as_their_seat() {
     assert!((smith.raised + 0.11).abs() < 1e-3, "{}", smith.raised);
     smith.settle(models, &[], 1.0);
     assert_eq!((smith.raised, smith.seated), (0.0, 1.0));
+}
+
+/// The people's own models, which the other tests do not need.
+fn dressed(person: &str) -> (Animator, looks::Chosen) {
+    let assets = testing::assets();
+    let looks = Looks::load(&assets).unwrap();
+    let chosen = looks.model(person, |path| assets.join(path).is_file());
+    let model = load_animated_gltf(assets.join(&chosen.model)).unwrap();
+    (Animator::new(&model.rig), chosen)
+}
+
+const OF_EVERY_KIND: [&str; 4] = ["porter", "fishwife", "netmaker", "nils"];
+
+#[test]
+fn a_load_stays_level_between_the_hands() {
+    for person in OF_EVERY_KIND {
+        let (mut animator, chosen) = dressed(person);
+        animator.play(looks::CARRY, PlayMode::Loop, 0.0);
+        for _ in 0..30 {
+            animator.update(0.04);
+            let place = carrying::between_hands(&animator, chosen.hold, 1.0).unwrap();
+            let [x, y, z] = [place.x_axis, place.y_axis, place.z_axis].map(|a| a.truncate());
+            assert!((x.length() - chosen.hold.size).abs() < 1e-3);
+            assert!(place.determinant() > 0.0, "{person}: mirrored");
+            assert!(y.normalize().y > 0.99, "{person} tilts it: {y}");
+            assert!(z.normalize().z > 0.98, "{person} turns it: {z}");
+            let hands = ["hand_l", "hand_r"].map(|j| animator.joint(j).unwrap().w_axis.truncate());
+            let middle = (hands[0] + hands[1]) / 2.0;
+            assert!(place.w_axis.truncate().distance(middle) < 0.1, "{person}");
+        }
+    }
+}
+
+#[test]
+fn whoever_stands_with_a_load_has_both_feet_on_the_ground() {
+    for person in OF_EVERY_KIND {
+        let (mut animator, _) = dressed(person);
+        let rest = ["toe_l", "toe_r"].map(|j| animator.joint(j).unwrap().w_axis.y);
+        animator.play(looks::CARRY, PlayMode::Loop, 0.0);
+        animator.seek(0.2);
+        let standing = Standing::at_rest(&mut animator);
+        assert!(standing.is_over(), "{person}: {standing:?}");
+        let feet = ["toe_l", "toe_r"].map(|j| animator.joint(j).unwrap().w_axis);
+        for (foot, rest) in feet.iter().zip(rest) {
+            assert!((foot.y - rest).abs() < 0.02, "{person}: {} {rest}", foot.y);
+        }
+        assert!((feet[0].z - feet[1].z).abs() < 0.03, "{person} strides");
+        let hands = ["hand_l", "hand_r"].map(|j| animator.joint(j).unwrap().w_axis);
+        assert!(hands.iter().all(|h| h.z > 0.25), "{person} lets go");
+        // And stays so.
+        let mut later = standing;
+        later.update(&mut animator, 1.0);
+        assert_eq!(animator.joint("toe_l").unwrap().w_axis, feet[0]);
+    }
+}
+
+#[test]
+fn a_load_comes_with_the_arms_and_goes_with_them() {
+    let mut stage = Stage::new();
+    let (rig, chosen) = dressed("smith");
+    let figure = Figure {
+        shape: Shape::Unseen(rig.rig().clone(), 1.8),
+        scale: chosen.scale,
+        pace: chosen.pace,
+        tools: chosen.tools,
+        hold: chosen.hold,
+    };
+    stage.models.figures.insert("smith".into(), figure);
+    stage.spawn([2.0, -12.0], "carry");
+    stage.frames(1);
+    let smith = stage.smith();
+    assert_eq!(smith.load.model.as_deref(), Some("models/load_coal.gltf"));
+    assert_eq!(smith.load.part, 1.0);
+    assert!(smith.standing.is_some_and(Standing::is_over));
+
+    // One thing goes, another one comes.
+    stage.doing("fetch_water");
+    stage.frames(9);
+    let load = &stage.smith().load;
+    assert_eq!(load.model.as_deref(), Some("models/load_coal.gltf"));
+    assert!((0.2..0.8).contains(&load.part), "{}", load.part);
+    stage.frames(50);
+    let load = &stage.smith().load;
+    assert_eq!(load.model.as_deref(), Some("models/load_bucket.gltf"));
+    assert_eq!(load.part, 1.0);
+
+    stage.doing("stand");
+    stage.frames(50);
+    let smith = stage.smith();
+    assert_eq!((smith.clip.as_str(), &smith.load.model), ("idle", &None));
+    assert_eq!(smith.standing, None);
+
+    // From another clip into standing with it.
+    stage.doing("carry");
+    stage.frames(100);
+    let smith = stage.smith();
+    assert!(smith.standing.is_some_and(Standing::is_over));
+    assert_eq!(smith.load.part, 1.0);
 }

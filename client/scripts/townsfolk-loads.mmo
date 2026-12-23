@@ -1,0 +1,165 @@
+# What the townsfolk carry, by day, with a pretend server: from the side and the front
+# on their ways, standing with it, and everybody at once.
+#   mmo-client --showcase --size 2560x1440 --script client/scripts/townsfolk-loads.mmo
+set out screenshots/gfx/loads
+overall_timeout 600
+timeout 60
+login showcase showcase1
+character Mira
+enter
+expect map town
+panel none
+interface off
+stand_still_at off
+time hour 10
+walk_to 2 -7.5
+wait 3
+
+cue townsfolk_gone
+cue townsfolk_walk baker sell_bread bakehouse_door 12
+wait 1.50
+eye 3.93 7.00 -17.16 2.50 6.40 -14.95 45
+screenshot ${out}/walk-baker-side.png
+
+cue townsfolk_gone
+cue townsfolk_walk baker sell_bread bakehouse_door 12
+wait 1.67
+eye 5.57 7.00 -14.27 2.70 6.40 -14.86 45
+screenshot ${out}/walk-baker-front.png
+
+cue townsfolk_gone
+cue townsfolk_walk baker sell_bread bakehouse_door 12
+wait 1.84
+eye 5.54 7.00 -15.86 2.90 6.40 -14.77 45
+screenshot ${out}/walk-baker-three-quarters.png
+
+cue townsfolk_gone
+cue townsfolk_walk fishwife home sell_fish 73
+wait 1.50
+eye 11.23 7.00 -11.95 9.12 6.40 -10.38 45
+screenshot ${out}/walk-fishwife-side.png
+
+cue townsfolk_gone
+cue townsfolk_walk fishwife home sell_fish 73
+wait 1.67
+eye 11.75 7.00 -8.66 9.27 6.40 -10.23 45
+screenshot ${out}/walk-fishwife-front.png
+
+cue townsfolk_gone
+cue townsfolk_walk fishwife home sell_fish 73
+wait 1.84
+eye 12.28 7.00 -10.16 9.43 6.40 -10.07 45
+screenshot ${out}/walk-fishwife-three-quarters.png
+
+cue townsfolk_gone
+cue townsfolk_walk miller bakehouse_door mill_door 7.5
+wait 1.50
+eye 20.74 6.85 -18.85 20.35 6.25 -16.25 45
+screenshot ${out}/walk-miller-side.png
+
+cue townsfolk_gone
+cue townsfolk_walk miller bakehouse_door mill_door 7.5
+wait 1.67
+eye 23.43 6.85 -16.90 20.57 6.25 -16.25 45
+screenshot ${out}/walk-miller-front.png
+
+cue townsfolk_gone
+cue townsfolk_walk miller bakehouse_door mill_door 7.5
+wait 1.84
+eye 22.74 6.85 -18.33 20.79 6.25 -16.25 45
+screenshot ${out}/walk-miller-three-quarters.png
+
+cue townsfolk_gone
+cue townsfolk_walk porter crane_quay warehouse_door 1.2
+wait 1.50
+eye 21.12 2.30 30.65 20.73 1.70 33.25 45
+screenshot ${out}/walk-porter-side.png
+
+cue townsfolk_gone
+cue townsfolk_walk porter crane_quay warehouse_door 1.2
+wait 1.67
+eye 23.81 2.30 32.60 20.95 1.70 33.25 45
+screenshot ${out}/walk-porter-front.png
+
+cue townsfolk_gone
+cue townsfolk_walk porter crane_quay warehouse_door 1.2
+wait 1.84
+eye 23.12 2.30 31.17 21.17 1.70 33.25 45
+screenshot ${out}/walk-porter-three-quarters.png
+
+cue townsfolk_gone
+cue townsfolk_walk netmaker nets_home nets_quay 4
+wait 1.50
+eye -19.10 2.30 35.35 -18.71 1.70 32.75 45
+screenshot ${out}/walk-netmaker-side.png
+
+cue townsfolk_gone
+cue townsfolk_walk netmaker nets_home nets_quay 4
+wait 1.67
+eye -21.79 2.30 33.40 -18.93 1.70 32.75 45
+screenshot ${out}/walk-netmaker-front.png
+
+cue townsfolk_gone
+cue townsfolk_walk netmaker nets_home nets_quay 4
+wait 1.84
+eye -21.10 2.30 34.83 -19.15 1.70 32.75 45
+screenshot ${out}/walk-netmaker-three-quarters.png
+
+cue townsfolk_gone
+cue townsfolk_walk washerwoman stream_wash laundry_row 33.4
+wait 1.50
+eye 2.46 7.00 -11.15 2.85 6.40 -13.75 45
+screenshot ${out}/walk-washerwoman-side.png
+
+cue townsfolk_gone
+cue townsfolk_walk washerwoman stream_wash laundry_row 33.4
+wait 1.67
+eye -0.23 7.00 -13.10 2.63 6.40 -13.75 45
+screenshot ${out}/walk-washerwoman-front.png
+
+cue townsfolk_gone
+cue townsfolk_walk washerwoman stream_wash laundry_row 33.4
+wait 1.84
+eye 0.46 7.00 -11.67 2.41 6.40 -13.75 45
+screenshot ${out}/walk-washerwoman-three-quarters.png
+
+cue townsfolk_gone
+cue townsfolk_put baker bakehouse_door
+wait 1
+eye 14.80 6.95 -6.64 17.40 6.35 -8.20 45
+screenshot ${out}/stand-baker-bakehouse_door.png
+
+cue townsfolk_gone
+cue townsfolk_put smith_boy gate_well
+wait 1
+eye 13.87 12.05 -79.19 11.20 11.45 -79.00 45
+screenshot ${out}/stand-smith_boy-gate_well.png
+
+cue townsfolk_gone
+cue townsfolk_put miller mill_sacks
+wait 1
+eye 54.76 12.85 -59.29 52.40 12.25 -61.20 45
+screenshot ${out}/stand-miller-mill_sacks.png
+
+cue townsfolk_gone
+cue townsfolk_put nils bakehouse_door
+wait 1
+eye 14.80 6.65 -6.64 17.40 6.05 -8.20 45
+screenshot ${out}/stand-nils-bakehouse_door.png
+
+cue townsfolk_gone
+cue townsfolk_put pia crane_quay
+wait 1
+eye 21.03 2.10 34.55 18.00 1.50 34.60 45
+screenshot ${out}/stand-pia-crane_quay.png
+
+# --- Everybody at once, standing with what they would carry
+cue townsfolk_crowd carry
+wait 1
+eye 2 8.70 -5 2 6.30 -13 50
+wait 0.5
+screenshot ${out}/everybody-carry.png
+measure crowd_carry 4
+cue townsfolk_crowd stand
+wait 1
+measure crowd_stand 4
