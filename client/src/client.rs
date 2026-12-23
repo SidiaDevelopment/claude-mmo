@@ -762,7 +762,9 @@ impl InGame {
         }
 
         let time = self.world.server_time(now);
-        self.scenery.draw(ctx, position, grass, time);
+        // Nothing gives way to somebody whom the camera does not follow.
+        let subject = self.camera.fixed.as_ref().map_or(position, |c| c.position);
+        self.scenery.draw(ctx, subject, grass, time);
         self.actors
             .draw(ctx, models, &self.scenery, &self.world, position, now);
         self.nameplates

@@ -8,9 +8,9 @@ use std::sync::Arc;
 use anyhow::{bail, Context as _};
 use engine::glam::Vec3Swizzles;
 use engine::{
-    boat_rim, load_gltf, load_gltf_marks, Color, Context, Detail, Floating, Hull, Mark, Mat4,
-    Material, Mesh, MeshData, ModelError, Mooring, Quat, Shore, Sway, TextureData, Vec2, Vec3,
-    Water, WaterObstacle, WaterQuality,
+    boat_rim, load_gltf, load_gltf_marks, Color, Context, Detail, Floating, Hull, InlandWater,
+    Mark, Mat4, Material, Mesh, MeshData, ModelError, Mooring, Quat, Shore, Sway, TextureData,
+    Vec2, Vec3, Water, WaterObstacle, WaterQuality,
 };
 use serde::Deserialize;
 
@@ -86,6 +86,8 @@ pub struct ShoreScene {
     water: Water,
     /// Instead of the water, for those who have switched it off.
     flat: Mesh,
+    /// The same of streams and ponds, if the map has any.
+    flat_inland: Option<Mesh>,
     time: Cell<Option<f64>>,
     earshot: Earshot,
 }
@@ -196,8 +198,16 @@ impl ShoreScene {
             rope: ctx.create_mesh(&rope_piece())?,
             water,
             flat: ctx.create_mesh(&flat_sea(heights.water_level))?,
+            flat_inland: None,
             time: Cell::new(None),
         })
+    }
+
+    /// Streams and ponds of the map, which are drawn together with the sea. `flat`:
+    /// what is seen of them without water.
+    pub fn add_fresh_water(&mut self, water: InlandWater, flat: Mesh) {
+        self.water.inland = Some(Arc::new(water));
+        self.flat_inland = Some(flat);
     }
 
     /// What is heard of the sea by somebody at a place.
@@ -248,7 +258,12 @@ impl ShoreScene {
             ..self.water.clone()
         }));
         if !wet {
-            ctx.draw(&self.flat, Mat4::IDENTITY, Color::WHITE);
+            for flat in [Some(&self.flat), self.flat_inland.as_ref()]
+                .into_iter()
+                .flatten()
+            {
+                ctx.draw(flat, Mat4::IDENTITY, Color::WHITE);
+            }
         }
         for (mesh, places) in &self.things {
             ctx.draw_instanced(mesh, places.iter().map(|at| (*at, Color::WHITE)));

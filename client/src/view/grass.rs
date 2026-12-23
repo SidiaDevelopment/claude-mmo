@@ -79,6 +79,7 @@ impl Field {
         ctx: &Context,
         grass: &Grass,
         map: &MapDef,
+        layout: &Layout,
         floors: &[Floor],
         objects: &[Object],
     ) -> Result<Self, ModelError> {
@@ -88,8 +89,7 @@ impl Field {
                 patches: Vec::new(),
             });
         };
-        let layout = Layout::new(map);
-        let swards = grow_all(&Turf::new(map, &layout, near, objects));
+        let swards = grow_all(&Turf::new(map, layout, near, objects));
         let grown = start.elapsed();
         let patches: Vec<GrassPatch> = swards
             .iter()

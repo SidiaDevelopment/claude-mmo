@@ -11,11 +11,11 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use engine::{Color, Context, Displacement, Mat4, Material, Mesh, MeshData, ModelError};
 use engine::{Vec2, Vec3};
-use gamedata::MapDef;
 
 use super::ground::{self, Block, Floor, BLOCK, FINE};
 use super::land::{self, Land};
@@ -68,12 +68,12 @@ impl Sink {
 }
 
 pub struct Cobbles {
-    layout: Layout,
+    layout: Rc<Layout>,
     material: Material,
     sink: Sink,
     /// The sunk ground, and what is known about it. Also keeps the textures of
     /// the tiles on the graphics device: uploading them again would take long.
-    grounds: Vec<(Mesh, Floor)>,
+    grounds: Vec<(Vec<Mesh>, Floor)>,
     /// `None`: only grass after all.
     tiles: RefCell<HashMap<Block, Option<Mesh>>>,
 }
@@ -82,7 +82,7 @@ impl Cobbles {
     /// `grounds`: with their maps, all with the same material.
     pub fn new(
         ctx: &Context,
-        map: &MapDef,
+        layout: Rc<Layout>,
         grounds: Vec<(MeshData, Floor)>,
     ) -> Result<Option<Self>, ModelError> {
         let first = grounds.first().and_then(|(mesh, _)| mesh.textured.first());
@@ -92,10 +92,12 @@ impl Cobbles {
         let sink = Sink::of(&flat);
         let grounds = grounds.into_iter().map(|(mut mesh, floor)| {
             sink.apply(&mut mesh);
-            Ok((ctx.create_mesh(&mesh)?, floor))
+            let pieces = ground::pieces(&mesh).into_iter();
+            let pieces = pieces.map(|piece| ctx.create_mesh(&piece));
+            Ok((pieces.collect::<Result<_, _>>()?, floor))
         });
         Ok(Some(Self {
-            layout: Layout::new(map),
+            layout,
             material: raised(flat),
             sink,
             grounds: grounds.collect::<Result<_, ModelError>>()?,
@@ -115,7 +117,9 @@ impl Cobbles {
         tiles.retain(|block, _| distance(&self.layout.land, eye, *block) < FADE.1 + AHEAD + KEPT);
         let mut missing = Vec::new();
         for (ground, floor) in &self.grounds {
-            ctx.draw(ground, Mat4::IDENTITY, Color::WHITE);
+            for piece in ground {
+                ctx.draw(piece, Mat4::IDENTITY, Color::WHITE);
+            }
             for block in &floor.paved {
                 let distance = distance(&self.layout.land, eye, *block);
                 match tiles.get(block) {
@@ -242,8 +246,7 @@ mod tests {
     use crate::view::surface::Surfaces;
 
     fn material(textures: &Textures) -> Material {
-        let mut mesh =
-            MeshData::cuboid(Vec3::ONE).textured(ground::material(textures, &Land::default()));
+        let mut mesh = MeshData::cuboid(Vec3::ONE).textured(ground::material(textures, false));
         Surfaces::load(&testing::assets()).apply(textures, &mut mesh);
         mesh.textured.remove(0).material
     }
@@ -254,7 +257,7 @@ mod tests {
         let sink = Sink::of(&material(&textures));
         assert!(sink.0[1] > sink.0[0] && sink.0[0] > 0.0);
         let map = &testing::lands().maps["town"];
-        let layout = Layout::new(map);
+        let layout = testing::layout(map);
         let [near, _] = ground::create(&textures, map, &layout, 70.0);
         let mut coarse = near.mesh;
         sink.apply(&mut coarse);
@@ -313,7 +316,7 @@ mod tests {
     #[test]
     fn without_height_maps_the_ground_stays_where_it_is() {
         let textures = Textures::load(&testing::assets()).unwrap();
-        let sink = Sink::of(&ground::material(&textures, &Land::default()));
+        let sink = Sink::of(&ground::material(&textures, false));
         assert_eq!(sink.at([1.0, 1.0]), 0.0);
     }
 

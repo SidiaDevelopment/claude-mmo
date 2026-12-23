@@ -137,11 +137,14 @@ impl<'a> Turf<'a> {
         let outside = (Vec2::from(self.map.min) - at)
             .max(at - Vec2::from(self.map.max))
             .max_element();
+        // What the design has put there, which is more than what blocks.
+        let designed = self.layout.free(at);
         // Not to the last centimetre: there the sand begins.
         if self.layout.coast.is_some_and(|c| at.y > c.edge - 0.05) {
             return None;
         }
-        if outside > BEYOND || (self.map.safe && TOWN_WALL.contains(&outside)) {
+        if outside > BEYOND || (designed.is_none() && self.map.safe && TOWN_WALL.contains(&outside))
+        {
             return None;
         }
         // Between the stones of the square a few blades still find a place;
@@ -158,8 +161,12 @@ impl<'a> Turf<'a> {
             return None;
         }
         let obstacles = self.map.obstacle.iter();
-        let blocked = obstacles.map(|o| dressing::distance_to(o, at));
-        let blocked = blocked.fold(f32::INFINITY, f32::min);
+        let blocked = designed.unwrap_or_else(|| {
+            let distances = obstacles.map(|o| dressing::distance_to(o, at));
+            distances.fold(f32::INFINITY, f32::min)
+        });
+        // Behind the wall nobody mows.
+        let outside = self.layout.outside(self.map, at).max(outside);
         let things = things.iter().map(|(p, radius)| p.distance(at) - radius);
         let free = things.fold(blocked, f32::min);
         if free < PLANT_RADIUS {
@@ -308,8 +315,11 @@ mod tests {
         let data = testing::lands();
         let textures = Textures::load(&testing::assets()).unwrap();
         for map in data.maps.values() {
-            let plan = Plan::new(map, &textures, |_| (Vec3::ZERO, Vec3::ONE)).unwrap();
-            let layout = Layout::new(map);
+            let plan = Plan::new(map, &testing::layout(map), &textures, |_| {
+                (Vec3::ZERO, Vec3::ONE)
+            })
+            .unwrap();
+            let layout = testing::layout(map);
             check(
                 &Turf::new(map, &layout, &plan.floors[0], &plan.objects),
                 &plan,

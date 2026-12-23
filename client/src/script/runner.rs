@@ -501,6 +501,13 @@ fn in_world(step: &Step, game: &mut InGame, memory: &mut Memory, now: f64) -> Ou
             game.camera.set(yaw.to_radians(), pitch, *distance);
             Ok(Progress::Done)
         }
+        Step::Eye(place) => {
+            game.camera.fixed = place.map(|(from, to, fov)| engine::Camera {
+                fov_y: fov.to_radians(),
+                ..engine::Camera::look_at(from.into(), to.into())
+            });
+            Ok(Progress::Done)
+        }
         Step::CameraStage(stage) => {
             game.camera.go_to(*stage);
             Ok(Progress::Done)

@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{bail, Context as _};
-use engine::{load_gltf, Context, Grass, Mesh, ModelError, Sway, TextureData, Vec3};
+use engine::{
+    load_gltf_sharing, Context, Grass, Mesh, ModelError, Pictures, Sway, TextureData, Vec3,
+};
 
 use super::grass;
 use super::lamps::{self, Glass};
@@ -139,6 +141,8 @@ pub struct Props {
     pub textures: Textures,
     pub surfaces: Surfaces,
     pub grass: Grass,
+    /// Those of the models, for others that are painted with the same.
+    pub pictures: Pictures,
     /// The folder with everything, for what only one map needs.
     pub assets: PathBuf,
 }
@@ -191,8 +195,9 @@ impl Props {
     pub fn load(ctx: &Context, assets: &Path) -> anyhow::Result<Self> {
         let (mut chimneys, mut glasses) = (Vec::new(), Vec::new());
         let mut shelters = Shelters::default();
+        let pictures = Pictures::default();
         let mut model = |prop: Prop| {
-            let mut data = load_gltf(prop.path(assets))?;
+            let mut data = load_gltf_sharing(prop.path(assets), &pictures)?;
             let top = chimney(&data).filter(|_| prop.is_house());
             chimneys.extend(top.map(|top| (prop, top)));
             if let Some(glass) = lamps::split_glass(&mut data) {
@@ -217,6 +222,7 @@ impl Props {
             grass: ctx.create_grass(&grass::style(&textures))?,
             textures,
             surfaces: Surfaces::load(assets),
+            pictures,
             assets: assets.to_owned(),
         })
     }

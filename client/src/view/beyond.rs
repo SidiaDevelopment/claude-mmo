@@ -51,7 +51,7 @@ pub fn ground(textures: &Textures, map: &MapDef, layout: &Layout, floor: &Floor)
             }
         }
     }
-    mesh.textured(ground::material(textures, &layout.land))
+    mesh.textured(ground::material(textures, ground::has_cliffs(layout)))
 }
 
 /// The place on the floor whose light is the light of `at`: the same on it, and
@@ -129,7 +129,7 @@ mod tests {
         let data = testing::lands();
         let textures = Textures::load(&testing::assets()).unwrap();
         for map in data.maps.values() {
-            let layout = Layout::new(map);
+            let layout = testing::layout(map);
             let [_, outer] = ground::create(&textures, map, &layout, plan::SURROUNDINGS);
             let floor = &outer.floor;
             let mesh = ground(&textures, map, &layout, floor);
@@ -180,7 +180,7 @@ mod tests {
     fn the_forest_goes_on_outside_that_of_the_plan() {
         let data = testing::lands();
         for map in data.maps.values() {
-            let trees = trees(map, &Layout::new(map));
+            let trees = trees(map, &testing::layout(map));
             assert!((500..3500).contains(&trees.len()), "{}", trees.len());
             for tree in &trees {
                 let outside = (Vec2::from(map.min) - tree.at).max(tree.at - Vec2::from(map.max));

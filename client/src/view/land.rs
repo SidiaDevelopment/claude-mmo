@@ -7,6 +7,8 @@ use std::sync::Arc;
 use engine::{Mat4, Vec2, Vec3, Vertex};
 use gamedata::{MapDef, Terrain};
 
+use super::town::Design;
+
 /// Half the distance over which the slope is measured. The height file has a
 /// value every half metre, and between two of them its slope jumps: light
 /// falling on that would show the squares.
@@ -16,28 +18,48 @@ const SMOOTH: f32 = 0.5;
 const BARE: (f32, f32) = (0.66, 0.90);
 
 #[derive(Clone, Default)]
-pub struct Land(Option<Arc<Terrain>>);
+pub struct Land(Source);
+
+#[derive(Clone, Default)]
+enum Source {
+    #[default]
+    Flat,
+    /// Where one walks.
+    Map(Arc<Terrain>),
+    /// What is drawn of a designed town. Only below bridges and piers it is lower than
+    /// where one walks.
+    Design(Arc<Design>),
+}
 
 impl Land {
     pub fn of(map: &MapDef) -> Self {
-        Self(map.terrain.clone())
+        Self(map.terrain.clone().map_or(Source::Flat, Source::Map))
+    }
+
+    pub fn designed(design: Arc<Design>) -> Self {
+        Self(Source::Design(design))
     }
 
     pub fn is_flat(&self) -> bool {
-        self.0.is_none()
+        matches!(self.0, Source::Flat)
     }
 
     /// `at` is [x, z], here as everywhere.
     pub fn height(&self, at: Vec2) -> f32 {
-        self.0
-            .as_ref()
-            .map_or(0.0, |land| land.heights().height_at(at.x, at.y))
+        match &self.0 {
+            Source::Flat => 0.0,
+            Source::Map(land) => land.heights().height_at(at.x, at.y),
+            Source::Design(design) => design.height(at),
+        }
     }
 
     /// The lowest and the highest ground of the map.
     pub fn extent(&self) -> (f32, f32) {
-        let Some(heights) = self.0.as_ref().map(|land| land.heights()) else {
-            return (0.0, 0.0);
+        let heights = match &self.0 {
+            Source::Flat => return (0.0, 0.0),
+            Source::Map(land) => land.heights(),
+            // Not the bottom of the sea.
+            Source::Design(design) => return design.extent(|at| design.outside(at) < 0.0),
         };
         let [columns, rows] = heights.size();
         let all = (0..rows).flat_map(|j| (0..columns).map(move |i| heights.sample(i, j)));
@@ -98,7 +120,10 @@ impl Land {
 
     /// Whether calm water is above the ground there.
     pub fn is_under_water(&self, at: Vec2) -> bool {
-        let level = self.0.as_ref().and_then(|land| land.water_level());
+        let Source::Map(land) = &self.0 else {
+            return false;
+        };
+        let level = land.water_level();
         level.is_some_and(|level| self.height(at) < level)
     }
 

@@ -138,16 +138,16 @@ impl Plan {
     /// `bounds`: smallest and largest corner of a model.
     pub fn new(
         map: &MapDef,
+        layout: &Layout,
         textures: &Textures,
         bounds: impl Fn(Prop) -> (Vec3, Vec3),
     ) -> Result<Self, ModelError> {
-        let layout = Layout::new(map);
         let mut objects = Objects::default();
         let (mut built, mut floors) = (Vec::new(), Vec::new());
         for (name, part) in ["ground", "ground_outer"].into_iter().zip(ground::create(
             textures,
             map,
-            &layout,
+            layout,
             SURROUNDINGS,
         )) {
             built.push(Built {
@@ -183,12 +183,14 @@ impl Plan {
             );
         }
         let mut random = layout.random(6);
-        if map.safe {
+        // A design brings its own walls, and whatever else is in the way.
+        let derived = layout.design.is_none();
+        if map.safe && derived {
             let wall = masonry::border(map, &mut random);
             build_stones("town_wall".into(), wall, Vec3::ZERO);
         }
         let mut ruins = 0;
-        for obstacle in &map.obstacle {
+        for obstacle in map.obstacle.iter().filter(|_| derived) {
             match obstacle {
                 // People live where it is safe; outside are ruins.
                 Obstacle::Box {
@@ -226,18 +228,20 @@ impl Plan {
                 }
             }
         }
-        objects.add_placed(&layout.land, Role::Dressing, &dressing::solid(map, &layout));
-        if !map.safe {
-            objects.add_placed(&layout.land, Role::Dressing, &dressing::fence(map, &layout));
+        if derived {
+            objects.add_placed(&layout.land, Role::Dressing, &dressing::solid(map, layout));
         }
-        let rocks = dressing::rocks_beyond(map, &layout, SURROUNDINGS * 0.6);
+        if !map.safe {
+            objects.add_placed(&layout.land, Role::Dressing, &dressing::fence(map, layout));
+        }
+        let rocks = dressing::rocks_beyond(map, layout, SURROUNDINGS * 0.6);
         objects.add_placed(&layout.land, Role::Beyond, &rocks);
         objects.add_placed(
             &layout.land,
             Role::Forest,
-            &forest::plant(map, &layout, SURROUNDINGS),
+            &forest::plant(map, layout, SURROUNDINGS),
         );
-        let plants = dressing::plants(map, &layout, PLANTS_BEYOND);
+        let plants = dressing::plants(map, layout, PLANTS_BEYOND);
         objects.add_placed(&layout.land, Role::Plant, &plants.green);
         let mut tufts = Objects::default();
         tufts.add_placed(&layout.land, Role::Plant, &plants.tufts);

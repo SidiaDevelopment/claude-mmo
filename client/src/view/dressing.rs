@@ -442,7 +442,11 @@ pub fn plants(map: &MapDef, layout: &Layout, beyond: f32) -> Plants {
             let outside = (min - at).max(at - max).max_element();
             let thick = layout.noise(at, 9.0, 31);
             let near_path = layout.on_way(at);
-            if near_path > -0.15 || !is_open(map, at) {
+            let is_open = match layout.free(at) {
+                Some(free) => free > 0.25,
+                None => is_open(map, at),
+            };
+            if near_path > -0.15 || !is_open {
                 continue;
             }
             // In patches, a little more beside the paths.
@@ -470,6 +474,13 @@ pub fn plants(map: &MapDef, layout: &Layout, beyond: f32) -> Plants {
             } else {
                 (Prop::GrassTuft, 0.7 + 0.5 * size)
             };
+            // The gardens of a design have their own flowers.
+            if layout.design.is_some()
+                && !matches!(prop, Prop::GrassTuft | Prop::GrassTall)
+                && layout.outside(map, at) < 1.5
+            {
+                continue;
+            }
             let list = match prop {
                 Prop::GrassTuft | Prop::GrassTall => &mut plants.tufts,
                 _ => &mut plants.green,
@@ -562,7 +573,7 @@ mod tests {
     fn solid_things_stand_against_what_blocks_and_out_of_the_way() {
         let data = testing::lands();
         for map in data.maps.values() {
-            let layout = Layout::new(map);
+            let layout = testing::layout(map);
             let placed = solid(map, &layout);
             assert!(placed.len() > 10, "{}: {}", map.key, placed.len());
             for p in &placed {
@@ -582,7 +593,7 @@ mod tests {
     fn a_town_has_a_market_beside_the_merchant() {
         let data = testing::lands();
         let map = &data.maps["town"];
-        let placed = solid(map, &Layout::new(map));
+        let placed = solid(map, &testing::layout(map));
         let stall = placed.iter().find(|p| p.prop == Prop::MarketStall);
         let merchant = Vec2::from(map.npc[0].position);
         assert!(stall.unwrap().at.distance(merchant) < 8.0, "{stall:?}");
@@ -596,7 +607,7 @@ mod tests {
         let data = testing::lands();
         for map in data.maps.values() {
             let all = || {
-                let layout = Layout::new(map);
+                let layout = testing::layout(map);
                 let mut all = solid(map, &layout);
                 all.extend(fence(map, &layout));
                 let plants = plants(map, &layout, 20.0);
@@ -606,7 +617,7 @@ mod tests {
             };
             assert_eq!(all(), all());
         }
-        let seeds = |key: &str| Layout::new(&data.maps[key]).random(1).0;
+        let seeds = |key: &str| testing::layout(&data.maps[key]).random(1).0;
         assert_ne!(seeds("town"), seeds("meadow"));
     }
 
@@ -614,7 +625,7 @@ mod tests {
     fn only_small_plants_grow_where_players_walk() {
         let data = testing::lands();
         for map in data.maps.values() {
-            let layout = Layout::new(map);
+            let layout = testing::layout(map);
             let plants = plants(map, &layout, 20.0);
             for p in plants.green.into_iter().chain(plants.tufts) {
                 let (min, max) = (Vec2::from(map.min), Vec2::from(map.max));

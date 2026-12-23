@@ -22,9 +22,12 @@ pub struct Coast {
     pub way: (f32, f32),
 }
 
+/// Where the land of the town ends.
+pub const BEACH: f32 = 40.0;
+
 const COASTS: [Coast; 1] = [Coast {
     map: "town",
-    edge: 40.0,
+    edge: BEACH,
     opening: (6.0, 10.0),
     way: (1.5, 8.0),
 }];

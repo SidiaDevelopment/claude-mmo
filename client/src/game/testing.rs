@@ -18,6 +18,11 @@ pub fn lands() -> GameData {
     data
 }
 
+pub fn layout(map: &gamedata::MapDef) -> crate::view::layout::Layout {
+    let design = crate::view::town::Design::of(map, &assets()).expect("the design must load");
+    crate::view::layout::Layout::of(map, design)
+}
+
 pub fn assets() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets")
 }

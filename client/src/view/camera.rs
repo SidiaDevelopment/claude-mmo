@@ -137,6 +137,9 @@ pub struct OrbitCamera {
     /// turned to the right of `yaw`; both to make room for windows.
     off: Vec3,
     aside: f32,
+    /// Where a script wants it to be, for pictures of the scenery: it looks from there
+    /// and does not follow anybody.
+    pub fixed: Option<Camera>,
     /// Windows are open that need it.
     room: bool,
     /// How much closer it is because something is in the way.
@@ -179,6 +182,7 @@ impl OrbitCamera {
             zoom: 10.0,
             off: Vec3::ZERO,
             aside: 0.0,
+            fixed: None,
             room: false,
             pulled: 0.0,
         }
@@ -273,6 +277,9 @@ impl OrbitCamera {
         around: &Around,
         dt: f32,
     ) -> Camera {
+        if let Some(fixed) = &self.fixed {
+            return fixed.clone();
+        }
         self.zoom = approach(self.zoom, self.distance, dt);
         // Two people do not fit into a portrait.
         let stage = if self.room { Stage::World } else { self.stage };
