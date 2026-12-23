@@ -84,9 +84,9 @@ cue townsfolk 10
 cue townsfolk_gone porter
 cue townsfolk_walk smith table_square anvil 10
 cue townsfolk_walk weaver loom sell_cloth 59
-pose 0     5.6 10 -60      5 7.6 -34     55
-pose 4.5   5.6 9 -48       5.2 6.8 -24   55
-pose 9     5.8 7.9 -36     6 6.4 -14     55
+pose 0     6.9 10 -60      5.6 7.6 -34   55
+pose 4.5   6.9 9 -48       5.8 6.8 -24   55
+pose 9     6.8 7.9 -36     6.2 6.4 -14   55
 wait 2
 film ${dir}/03.mkv
 film_end
@@ -126,7 +126,7 @@ cue townsfolk 14
 # The miller takes the bridge. The washerwoman comes along the bank towards the camera,
 # and not from farther away or any farther: there her way leads through the water.
 cue townsfolk_walk miller bakehouse_door mill_door 8
-cue townsfolk_walk washerwoman stream_wash laundry_tavern 7.2
+cue townsfolk_walk washerwoman stream_wash laundry_tavern 0.5
 # Not among the herbs, where a tree hides him.
 cue townsfolk_put beekeeper bees
 pose 0     30.6 6.9 -50    29.5 5.2 -28  55
