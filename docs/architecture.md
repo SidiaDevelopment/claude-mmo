@@ -766,3 +766,26 @@ traded with or bought from, and they do not block anybody. Merchants stay
 what they were (`Npc`, at a fixed place).
 
 The client decides how a person looks and which animation shows an activity.
+
+The people file (read by `gamedata::People`, which refuses a file with an
+unknown spot, a missing way, or a way over ground that cannot be walked):
+
+- `[[spot]]`: `key`; `places` (list of [x, z], one for each who fits there,
+  not always walkable: a bench); `step` ([x, z], walkable, where all ways to
+  the spot begin and end); `yaw_degrees` (0 looks along +z, 90 along +x);
+  `pose` ("ground" or "seat"); `roof`; `doing` (what one does there when the
+  day does not say).
+- `[[person]]`: `key`, `name`, `role`; `kind` ("person", "child", "cat");
+  `home` ([x, z] before the own door; without one they never leave the
+  map); `rain`, `storm_at_night` (a spot or "home"; without it they do not
+  care); `carries`; `round` (spots they go round again and again from when
+  the day has them at the first until it has them at one outside);
+  `day = [{ from, spot, doing }]` by ascending hour, the last going on past
+  midnight; `routes = [{ from, to, line }]`, each also walked backwards.
+
+Ways exist between consecutive entries of a day and of a round, from each
+spot of a round to where the day goes on, and between every place of the day
+(and home) and both shelters. Who is late goes through the entries in order.
+
+Whether it rains for the townsfolk is `worldclock`'s `is_raining`, which
+allows for the minutes a front needs to arrive in the client's picture.
