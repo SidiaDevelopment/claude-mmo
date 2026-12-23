@@ -25,7 +25,7 @@ use crate::view::clock::TimeOfDay;
 use crate::view::grass::GrassLevel;
 use crate::view::scene_options::{SceneOptions, ShadowLevel, ViewDistance};
 use crate::weather::schedule::Strike;
-use crate::weather::{Choice, Flashes};
+use crate::weather::{Choice, Flashes, State};
 use protocol::{ChatChannel, SocialRequest};
 
 const DEFAULT_STEP_TIMEOUT: Duration = Duration::from_secs(20);
@@ -240,6 +240,13 @@ pub enum Step {
     /// Whether another weather comes at once.
     WeatherInstant(bool),
     WeatherWindow(bool),
+    /// One weather on its way to another, so many seconds after that began. `None`: ends
+    /// that.
+    WeatherFront(Option<(State, State, f64)>),
+    /// To the next front of the schedule.
+    NextFront,
+    /// How much faster it goes by while the weather window is open.
+    WeatherSpeed(f64),
     /// Lightning; with an age in seconds it stays as it is then.
     Lightning {
         strike: Strike,
@@ -526,6 +533,28 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
             "off" => Step::WeatherWindow(false),
             other => bail!("expected on or off, not {other:?}"),
         },
+        "weather_front" => {
+            let word = args.word("a weather, next or off")?;
+            let state = |name: &str| match weather_named(name) {
+                Some(Choice::Always(state)) => Ok(state),
+                _ => bail!("{name:?} is not next, off, or a weather such as fair or thunderstorm"),
+            };
+            match word {
+                "off" => Step::WeatherFront(None),
+                "next" => Step::NextFront,
+                from => {
+                    let from = state(from)?;
+                    let to = state(args.word("the weather that comes")?)?;
+                    let since = args.number("seconds since it began")?;
+                    Step::WeatherFront(Some((from, to, since.into())))
+                }
+            }
+        }
+        "weather_speed" => {
+            let speed = args.number("how much faster")?;
+            ensure!((1.0..=60.0).contains(&speed), "expected 1 to 60");
+            Step::WeatherSpeed(speed.into())
+        }
         "lightning" => {
             let distance = args.number("metres from the middle of the map")?;
             let degrees = args.number("a direction in degrees")?;
@@ -1116,6 +1145,9 @@ mod tests {
             ("effect rain on", "off, low, medium or high"),
             ("effect lightning on", "full, soft or off"),
             ("weather snow", "not automatic, clear"),
+            ("weather_front fair snow 3", "not next, off"),
+            ("weather_front fair rain", "seconds since it began"),
+            ("weather_speed 900", "expected 1 to 60"),
             ("weather_time noon", "number or running"),
             ("weather_change now", "instant or slow"),
             ("lightning -5 0", "no strike"),

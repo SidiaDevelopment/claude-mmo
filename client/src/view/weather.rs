@@ -4,13 +4,14 @@ use std::cell::OnceCell;
 use std::sync::Arc;
 
 use engine::{
-    Context, LightLevels, Lightning, RainCover, RainQuality, Sky, Vec3, WaterQuality, Weather,
+    CloudFront, CloudSide, Context, DistantRain, LightLevels, Lightning, RainCover, RainQuality,
+    Sky, Vec3, WaterQuality, Weather,
 };
 
 use super::grass::GrassOptions;
 use super::rain_cover::{has_roof, Things};
 use crate::weather::sound::Heard;
-use crate::weather::Shown;
+use crate::weather::{Numbers, Shown};
 
 /// How much more of its light the sky keeps on a stormy night than it looks like, or
 /// people away from lamps would not be seen.
@@ -36,12 +37,36 @@ pub fn change_light(shown: &Shown, night: f32, sky: &mut Sky) -> LightLevels {
 
 /// How much of the sky the clouds cover, on a map with this much by itself.
 pub fn cover(shown: &Shown, own: f32) -> f32 {
-    let cover = shown.numbers.cover.clamp(0.0, 2.0);
+    cover_of(&shown.numbers, own)
+}
+
+fn cover_of(numbers: &Numbers, own: f32) -> f32 {
+    let cover = numbers.cover.clamp(0.0, 2.0);
     if cover <= 1.0 {
         own * cover
     } else {
         own + (1.0 - own) * (cover - 1.0)
     }
+}
+
+/// The line of clouds that is on its way over the sky, if there is one. `own`: as in
+/// [`cover`].
+pub fn cloud_front(shown: &Shown, own: f32) -> Option<CloudFront> {
+    let front = shown.front?;
+    let side = |numbers: &Numbers| CloudSide {
+        cover: cover_of(numbers, own).clamp(0.0, 1.0),
+        // More than it really is: haze in front of far clouds takes most of it away.
+        brightness: (numbers.light / shown.numbers.light.max(0.05))
+            .powf(1.5)
+            .clamp(0.2, 4.0),
+    };
+    Some(CloudFront {
+        toward: front.toward,
+        edge: front.gone,
+        width: front.width,
+        ahead: side(&front.ahead),
+        behind: side(&front.behind),
+    })
 }
 
 /// What rain needs to know of a map.
@@ -85,7 +110,7 @@ impl Ground {
         let shown = &options.weather;
         let numbers = &shown.numbers;
         let cover = self.cover(ctx, options.scene.water);
-        let wind = shown.wind_direction() * (1.0 + 9.0 * numbers.wind * (1.0 + 0.4 * shown.gust));
+        let wind = shown.wind_direction() * (1.0 + 6.0 * numbers.wind * (1.0 + 0.4 * shown.gust));
         ctx.set_weather(Weather {
             rain: numbers.rain,
             quality: options.scene.rain,
@@ -99,6 +124,12 @@ impl Ground {
                 light: flash.light * (1.0 - 0.45 * night),
                 color: Lightning::WHITE,
                 bolt: flash.bolt,
+                channel: flash.channel,
+                branches: flash.branches,
+            }),
+            distant: shown.front.and_then(|front| {
+                let (to, metres, amount) = front.distant_rain()?;
+                Some(DistantRain { to, metres, amount })
             }),
             sea_state: Some(numbers.sea),
             time: options.wind_time,

@@ -3,15 +3,20 @@
 //! for everybody; a player can choose another for their own screen, or play with
 //! single numbers in the weather window. The server knows nothing about it.
 
+pub mod front;
 pub mod schedule;
 pub mod sound;
 
 use engine::{RainQuality, Vec2, Vec3};
 
-use schedule::{blended, soaked, Schedule, Strike, FLASH};
+use front::{blows_to, Front, Passage};
+use schedule::{blended, soaked, Schedule, Sky, Strike, APART};
 
-/// Seconds in which one weather becomes another.
-pub const BLEND: f64 = 75.0;
+/// Seconds in which it changes to the weather of another time, for which no front can
+/// come.
+const JUMP: f64 = 15.0;
+/// How much faster the weather can go by.
+pub const SPEEDS: [f64; 3] = [1.0, 10.0, 60.0];
 /// Where the wind blows to in good weather, as in the engine: X and Z.
 const PREVAILING: Vec2 = Vec2::new(1.0, 0.35);
 /// The highest sea: from here on the moored boats would come up through the deck
@@ -264,8 +269,12 @@ impl Overrides {
 pub struct Flash {
     /// On the ground.
     pub place: Vec3,
+    /// Everywhere.
     pub light: f32,
     pub bolt: Option<u32>,
+    /// How bright the bolt is, and its branches compared with it.
+    pub channel: f32,
+    pub branches: f32,
 }
 
 /// The weather of one frame, for whoever draws it.
@@ -276,6 +285,8 @@ pub struct Shown {
     /// How strong this moment's gust is, from -1 to 1.
     pub gust: f32,
     pub flash: Option<Flash>,
+    /// While other weather is on its way over the map.
+    pub front: Option<Front>,
 }
 
 impl Default for Shown {
@@ -286,6 +297,7 @@ impl Default for Shown {
             wetness: 0.0,
             gust: 0.0,
             flash: None,
+            front: None,
         }
     }
 }
@@ -293,8 +305,7 @@ impl Default for Shown {
 impl Shown {
     /// Where the wind blows to, along X and Z, with length 1.
     pub fn wind_direction(&self) -> Vec2 {
-        let turn = Vec2::from_angle(self.numbers.turn.to_radians());
-        turn.rotate(PREVAILING).normalize()
+        blows_to(self.numbers.turn)
     }
 
     /// Of the wind in the plants, on a map with this much of it by itself.
@@ -335,30 +346,57 @@ pub struct Frozen {
     pub time: Option<f64>,
     /// A strike and how many seconds ago it was.
     pub strike: Option<(Strike, f64)>,
+    /// One weather that takes the place of another, so many seconds after that began.
+    pub passage: Option<(State, State, f64)>,
 }
 
 /// Decides what is shown, and remembers what is on its way.
-#[derive(Default)]
 pub struct Control {
-    /// Changes come at once instead of within a minute.
+    /// Changes come at once instead of with a front.
     pub instant: bool,
     pub overrides: Overrides,
     /// The weather window is open.
     pub window: bool,
+    /// How much faster the weather goes by, as long as that is open.
+    pub speed: f64,
     pub frozen: Frozen,
     /// Seconds that the schedule is ahead of everybody else's.
     skipped: f64,
     map: String,
     chosen: Option<Choice>,
-    /// What was shown when something else was chosen, and how long ago.
+    /// The way to the weather that was chosen, and how long ago it began.
+    arrival: Option<(Passage, f64)>,
+    /// What was shown before a jump in the schedule, and how long ago.
     fade: Option<(Numbers, f64)>,
     shown: Shown,
-    /// Struck by a button or a script: when, on the clock of this computer.
+    /// Strikes that are still seen or heard, on the clock of this computer. Those of the
+    /// schedule are added when they begin, so that all follow the same rules.
     struck: Vec<Strike>,
     /// The two clocks at the last frame.
     last: Option<(f64, f64)>,
     /// Those that began to be heard in this frame.
     thunder: Vec<Strike>,
+}
+
+impl Default for Control {
+    fn default() -> Self {
+        Self {
+            instant: false,
+            overrides: Overrides::default(),
+            window: false,
+            speed: 1.0,
+            frozen: Frozen::default(),
+            skipped: 0.0,
+            map: String::new(),
+            chosen: None,
+            arrival: None,
+            fade: None,
+            shown: Shown::default(),
+            struck: Vec::new(),
+            last: None,
+            thunder: Vec::new(),
+        }
+    }
 }
 
 /// For the weather window.
@@ -372,6 +410,20 @@ pub struct Report {
     pub next_strike: Option<f64>,
     pub upcoming: Vec<(State, f64)>,
     pub skipped: bool,
+    pub line: Option<LineReport>,
+}
+
+/// Of a front that is on its way.
+pub struct LineReport {
+    /// Kilometres, and where it is from here.
+    pub distance: f32,
+    pub direction: Vec2,
+    /// Seconds until the clouds are overhead; below 0 since they were.
+    pub overhead: f64,
+    /// Until the first drops, if it brings rain that was not there.
+    pub drops: Option<f64>,
+    /// Until all of it is over.
+    pub over: f64,
 }
 
 impl Control {
@@ -389,22 +441,52 @@ impl Control {
         let fresh = self.last.is_none() || self.map != place.map;
         if fresh {
             place.map.clone_into(&mut self.map);
-            self.fade = None;
+            (self.fade, self.arrival) = (None, None);
             self.struck.clear();
             self.last = None;
         }
-        let changed = self.chosen.replace(chosen).is_some_and(|c| c != chosen);
-        if changed && !fresh {
-            self.begin_fade();
+        let speed = if self.window {
+            self.speed.max(1.0)
+        } else {
+            1.0
+        };
+        let faster = f64::from(passed) * speed;
+        if self.chosen.replace(chosen).is_some_and(|c| c != chosen) && !fresh {
+            match chosen {
+                Choice::Automatic => self.begin_fade(),
+                Choice::Always(state) => {
+                    self.fade = None;
+                    self.arrival = Some((Passage::new(self.shown.numbers, state), 0.0));
+                }
+            }
+        }
+        if self.instant || chosen == Choice::Automatic {
+            self.arrival = None;
+        }
+        if chosen == Choice::Automatic && !fresh {
+            self.skipped += faster - f64::from(passed);
         }
         let time = self.frozen.time.unwrap_or(place.time + self.skipped);
-        let mut numbers = match chosen {
-            Choice::Automatic => schedule.numbers(time),
-            Choice::Always(state) => state.numbers(),
+
+        let now = match (self.frozen.passage, &mut self.arrival, chosen) {
+            (Some((from, to, since)), ..) => Ok((Passage::new(from.numbers(), to), since)),
+            (None, Some((passage, since)), _) => {
+                *since += faster;
+                Ok((*passage, *since))
+            }
+            (None, None, Choice::Automatic) => Ok(schedule.passage(time)),
+            (None, None, Choice::Always(state)) => Err(state),
         };
+        let (mut numbers, mut front) = match &now {
+            Ok((passage, since)) => (passage.numbers(*since), passage.front(*since)),
+            Err(state) => (state.numbers(), None),
+        };
+        if self.arrival.is_some_and(|(p, since)| since >= p.seconds()) {
+            self.arrival = None;
+        }
         if let Some((from, since)) = &mut self.fade {
             *since += f64::from(passed);
-            let part = blended(*since, BLEND);
+            let part = blended(*since, JUMP);
             numbers = lerp(from, &numbers, part);
             if part >= 1.0 {
                 self.fade = None;
@@ -419,29 +501,47 @@ impl Control {
         };
         overrides.apply(&mut numbers);
         numbers.sea = numbers.sea.min(HIGHEST_SEA);
-        let scheduled = chosen == Choice::Automatic && self.fade.is_none();
+        if overrides.cover.is_some() || overrides.light.is_some() {
+            // The whole sky is to look like that.
+            front = None;
+        }
+        let scheduled =
+            chosen == Choice::Automatic && self.fade.is_none() && self.frozen.passage.is_none();
         let still = scheduled && overrides == Overrides::default();
-        let wetness = match overrides.wetness {
-            Some(wetness) => wetness,
-            None if fresh || self.instant => match still {
+        let wetness = match (overrides.wetness, &now) {
+            (Some(wetness), _) => wetness,
+            (None, Ok((passage, since))) if self.frozen.passage.is_some() => {
+                passage.wetness(*since)
+            }
+            (None, _) if fresh || self.instant => match still {
                 true => schedule.wetness(time),
                 false => soaked(1.0, numbers.rain, 1e6),
             },
             // After the player's own weather it dries or gets wet as always.
-            None if still => {
+            (None, _) if still => {
                 let right = schedule.wetness(time);
-                let most = passed / 60.0;
+                let most = faster as f32 / 60.0;
                 right.clamp(self.shown.wetness - most, self.shown.wetness + most)
             }
-            None => soaked(self.shown.wetness, numbers.rain, passed),
+            (None, _) => soaked(self.shown.wetness, numbers.rain, faster as f32),
         };
         self.shown = Shown {
             numbers,
             wetness,
-            gust: gust(time),
+            gust: gust(self.frozen.time.unwrap_or(place.time)),
             flash: None,
+            front,
         };
-        self.strike(&schedule, time, own_time, flashes, still);
+        let sky = |at| {
+            if still {
+                return schedule.sky(at);
+            }
+            Sky {
+                a_minute: numbers.lightning,
+                line: front,
+            }
+        };
+        self.strike(&schedule, sky, (time, own_time), speed, flashes);
         self.last = Some((time, own_time));
         let shown = self.shown;
         // A choice blends from here.
@@ -453,7 +553,7 @@ impl Control {
     pub fn leave(&mut self) {
         self.last = None;
         self.chosen = None;
-        self.fade = None;
+        (self.fade, self.arrival) = (None, None);
         self.skipped = 0.0;
         self.struck.clear();
         self.thunder.clear();
@@ -464,59 +564,65 @@ impl Control {
         self.fade = (!self.instant).then_some((self.shown.numbers, 0.0));
     }
 
+    /// `now`: the time of the schedule and that of this computer.
     fn strike(
         &mut self,
         schedule: &Schedule,
-        time: f64,
-        own_time: f64,
+        sky: impl Fn(f64) -> Sky,
+        now: (f64, f64),
+        speed: f64,
         flashes: Flashes,
-        still: bool,
     ) {
         self.thunder.clear();
-        let far = f64::from(FAR + 1000.0) * 0.003;
-        let rate = (!still).then_some(self.shown.numbers.lightning);
-        let mut now: Vec<(Strike, f64)> = Vec::new();
-        if self.shown.numbers.lightning > 0.0 || still {
-            let strikes = schedule.strikes(time - far - FLASH, time, rate);
-            now.extend(strikes.into_iter().map(|s| (s, time)));
-        }
-        let scheduled = now.len();
-        now.extend(self.struck.iter().map(|s| (*s, own_time)));
+        let (time, own_time) = now;
         if let Some((last, last_own)) = self.last {
-            // Not after a jump: the thunder of all that was skipped at once.
-            let heard = |(strike, clock): &&(Strike, f64)| {
-                let before = if *clock == time { last } else { last_own };
-                let since = clock - before;
-                (0.0..1.0).contains(&since) && (before..*clock).contains(&strike.thunder())
-            };
-            self.thunder
-                .extend(now.iter().filter(heard).map(|(s, _)| *s));
+            // Not after a jump: all that was skipped would come at once.
+            if (0.0..=speed).contains(&(time - last)) {
+                for strike in schedule.strikes(last, time, sky) {
+                    let ago = (time - strike.time) / speed;
+                    let time = own_time - ago;
+                    // However fast the weather goes by, and whatever the player lets
+                    // strike: never two at once, nor one right after the other.
+                    let alone = |s: &Strike| (s.time - time).abs() >= APART;
+                    if strike.time > last && self.struck.iter().all(alone) {
+                        self.struck.push(Strike { time, ..strike });
+                    }
+                }
+            }
+            if (0.0..1.0).contains(&(own_time - last_own)) {
+                let heard = |s: &&Strike| (last_own..own_time).contains(&s.thunder());
+                self.thunder.extend(self.struck.iter().filter(heard));
+            }
         }
-        self.struck.retain(|s| s.thunder() + 1.0 > own_time);
+        self.struck
+            .retain(|s| s.thunder().max(s.time + APART) + 1.0 > own_time);
         let flash = |strike: &Strike, age: f64| {
-            let light = match flashes {
-                Flashes::Full => strike.light(age),
-                Flashes::Soft => strike.soft_light(age),
-                Flashes::Off => 0.0,
+            let (light, channel, branches) = match flashes {
+                Flashes::Full => (strike.light(age), strike.channel(age), strike.branches(age)),
+                Flashes::Soft => {
+                    let light = strike.soft_light(age);
+                    (light, light, 1.0)
+                }
+                Flashes::Off => (0.0, 0.0, 0.0),
             };
             let [x, z] = strike.place;
             Flash {
                 place: Vec3::new(x, 0.0, z),
                 light,
                 bolt: strike.has_bolt.then_some(strike.seed),
+                channel,
+                branches,
             }
         };
         let flashing = match &self.frozen.strike {
-            Some((strike, age)) => vec![flash(strike, *age)],
+            Some((strike, age)) => Some(flash(strike, *age)),
+            // They are so far apart that there is at most one.
             None => {
-                // While time stands still, so does what follows from it.
-                let from = self.frozen.time.map_or(0, |_| scheduled);
-                let now = now[from..].iter();
-                now.map(|(s, clock)| flash(s, clock - s.time)).collect()
+                let ages = self.struck.iter().map(|s| flash(s, own_time - s.time));
+                ages.max_by(|a, b| a.light.total_cmp(&b.light))
             }
         };
-        let brightest = flashing.into_iter().filter(|f| f.light > 0.0);
-        self.shown.flash = brightest.max_by(|a, b| a.light.total_cmp(&b.light));
+        self.shown.flash = flashing.filter(|f| f.light > 0.0);
     }
 
     /// Lightning on this screen only. `own_time`: the clock of this computer.
@@ -530,23 +636,22 @@ impl Control {
     pub fn strike_at(&mut self, strike: Strike) {
         // Nobody can make it flicker faster by clicking.
         let last = self.struck.iter().map(|s| s.time).fold(f64::MIN, f64::max);
-        let time = strike.time.max(last + FLASH);
+        let time = strike.time.max(last + APART);
         if time < strike.time + 5.0 {
             self.struck.push(Strike { time, ..strike });
         }
     }
 
-    /// To the next change of the schedule.
+    /// To the next change of the schedule: the front begins to come.
     pub fn next_front(&mut self, place: Place) {
         let schedule = Schedule::of(place.map);
         let time = place.time + self.skipped;
         self.begin_fade();
-        self.skipped += schedule.at(time).1.ends - time;
+        // A moment later, or rounding could leave it before the change.
+        self.skipped += schedule.at(time).1.ends - time + 1.0;
         if self.instant {
-            self.skipped += BLEND;
+            self.skipped += schedule.passage(place.time + self.skipped).0.seconds();
         }
-        // It blends by itself from what was before.
-        self.fade = None;
     }
 
     pub fn back_to_schedule(&mut self) {
@@ -573,25 +678,36 @@ impl Control {
         let schedule = Schedule::of(place.map);
         let time = place.time + self.skipped;
         let (before, front) = schedule.at(time);
-        let progress = f64::from(blended(time - front.begins, BLEND));
-        let fading = self.fade.map(|(_, since)| blended(since, BLEND));
-        let (from, to, progress) = match chosen {
-            Choice::Automatic => (before, front.state, fading.unwrap_or(progress as f32)),
-            Choice::Always(state) => (state, state, fading.unwrap_or(1.0)),
+        let (from, to, way) = match (chosen, &self.arrival) {
+            (Choice::Automatic, _) => (before, front.state, Some(schedule.passage(time))),
+            (Choice::Always(state), arrival) => (state, state, *arrival),
         };
+        let progress = way.map_or(1.0, |(p, since)| (since / p.seconds()).clamp(0.0, 1.0));
+        let line = way.and_then(|(passage, since)| {
+            let front = passage.front(since)?;
+            let brings = to.numbers().rain > passage.from.rain;
+            Some(LineReport {
+                distance: front.distance() / 1000.0,
+                direction: front.direction(),
+                overhead: passage.lead - since,
+                drops: brings.then_some(passage.lead + front::FIRST_DROPS - since),
+                over: passage.seconds() - since,
+            })
+        });
         let automatic = chosen == Choice::Automatic;
-        let rate = (!automatic).then(|| to.numbers().lightning);
+        let rate = (!automatic).then_some(self.shown.numbers.lightning);
         let rate = self.overrides.lightning.or(rate);
         let next = schedule.next_strike(time, rate);
-        let upcoming = schedule.upcoming(time, 4500.0).into_iter();
+        let upcoming = schedule.upcoming(time, 5400.0).into_iter();
         Report {
             from,
             to,
-            progress,
+            progress: progress as f32,
             next_change: automatic.then_some(front.ends - time),
             next_strike: next.map(|s| s.time - time),
             upcoming: upcoming.map(|f| (f.state, f.begins - time)).collect(),
             skipped: self.skipped(),
+            line,
         }
     }
 }
@@ -619,33 +735,37 @@ mod tests {
     fn automatic_weather_is_that_of_the_schedule() {
         let mut control = Control::default();
         let schedule = Schedule::of(TOWN);
-        for i in 0..20_000 {
+        for i in 0..40_000 {
             let time = f64::from(i) * 0.1;
             let shown = step(&mut control, time, Choice::Automatic);
             assert_eq!(shown.numbers, schedule.numbers(time));
-            assert!((shown.wetness - schedule.wetness(time)).abs() < 1e-3);
+            assert!((shown.wetness - schedule.wetness(time)).abs() < 1e-2);
+            let (passage, since) = schedule.passage(time);
+            assert_eq!(shown.front, passage.front(since));
         }
     }
 
     #[test]
-    fn a_choice_comes_slowly_or_at_once_and_goes_again() {
+    fn a_choice_comes_with_a_front_or_at_once() {
         let mut control = Control::default();
         let storm = Choice::Always(State::Thunderstorm);
         let first = step(&mut control, 0.0, Choice::Always(State::Clear));
-        let next = step(&mut control, 0.1, storm);
-        assert!((first.numbers.light - next.numbers.light).abs() < 0.01);
         let mut time = 0.1;
-        while time < BLEND + 1.0 {
+        let next = step(&mut control, time, storm);
+        assert_eq!(first.numbers, next.numbers);
+        let front = next.front.expect("it begins at once");
+        assert!(front.gone < -12_000.0 && first.front.is_none());
+        while time < 481.0 {
             time += 0.1;
             step(&mut control, time, storm);
         }
         let there = step(&mut control, time, storm);
         assert_eq!(there.numbers, State::Thunderstorm.numbers());
-        assert!(there.wetness > 0.5);
+        assert!(there.wetness > 0.5 && there.front.is_none());
         control.instant = true;
         let clear = step(&mut control, time, Choice::Always(State::Clear));
         assert_eq!(clear.numbers, State::Clear.numbers());
-        assert_eq!(clear.wetness, 0.0);
+        assert_eq!((clear.wetness, clear.front), (0.0, None));
     }
 
     #[test]
@@ -660,12 +780,37 @@ mod tests {
         control.next_front(place);
         let after = step(&mut control, 1000.0, Choice::Automatic);
         assert!((before.numbers.light - after.numbers.light).abs() < 0.01);
-        assert_eq!(control.report(place, Choice::Automatic).to, next);
+        let report = control.report(place, Choice::Automatic);
+        assert_eq!(report.to, next);
+        let line = report.line.expect("it is on its way");
+        assert!(line.distance > 12.0 && line.overhead > 100.0);
+        control.back_to_schedule();
         control.instant = true;
         control.next_front(place);
         control.back_to_schedule();
+        control.fade = None;
         let back = step(&mut control, 1000.0, Choice::Automatic);
         assert_eq!(back.numbers, before.numbers);
+    }
+
+    #[test]
+    fn time_goes_by_faster_only_while_the_window_is_open() {
+        let mut control = Control {
+            speed: 60.0,
+            ..Control::default()
+        };
+        let place = |time| Place { map: TOWN, time };
+        let left = |control: &Control, time| {
+            let report = control.report(place(time), Choice::Automatic);
+            report.next_change.expect("it follows the schedule")
+        };
+        step(&mut control, 0.0, Choice::Automatic);
+        step(&mut control, 0.1, Choice::Automatic);
+        assert!(!control.skipped());
+        control.window = true;
+        let before = left(&control, 0.1);
+        step(&mut control, 0.2, Choice::Automatic);
+        assert!((before - left(&control, 0.2) - 6.0).abs() < 1e-3);
     }
 
     #[test]
@@ -701,7 +846,43 @@ mod tests {
         assert!(lit > 20);
         assert_eq!(heard.len(), 2, "{heard:?}");
         assert!((heard[0] - 101.65).abs() < 0.1, "{heard:?}");
-        assert!(heard[1] - heard[0] >= FLASH - 0.06, "{heard:?}");
+        assert!(heard[1] - heard[0] >= APART - 0.06, "{heard:?}");
+    }
+
+    /// Buttons, the schedule and a clock that runs faster together: always one bolt at
+    /// a time, the same from beginning to end, and then a pause.
+    #[test]
+    fn there_is_never_more_than_one_strike() {
+        let mut control = Control {
+            window: true,
+            speed: 60.0,
+            ..Control::default()
+        };
+        control.overrides.lightning = Some(12.0);
+        let mut last: Option<(Vec3, f64, f64)> = None;
+        let mut strikes = 0;
+        for i in 0..40_000 {
+            let time = f64::from(i) / 60.0;
+            if i % 97 == 0 {
+                control.strike_now(time, i % 2 == 0);
+            }
+            let place = Place { map: TOWN, time };
+            let choice = Choice::Automatic;
+            let shown = control.advance(place, choice, Flashes::Full, time, 1.0 / 60.0);
+            if let Some(flash) = shown.flash {
+                match &mut last {
+                    Some((place, _, seen)) if *place == flash.place => *seen = time,
+                    _ => {
+                        if let Some((_, began, seen)) = last {
+                            assert!(time - seen > 1.0 && time - began > APART - 0.05);
+                        }
+                        strikes += 1;
+                        last = Some((flash.place, time, time));
+                    }
+                }
+            }
+        }
+        assert!(strikes > 100, "{strikes}");
     }
 
     #[test]

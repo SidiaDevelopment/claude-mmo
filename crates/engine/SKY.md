@@ -147,6 +147,7 @@ It needs a `set_sky`, and stays in effect until changed. What the game sets:
 |---|---|
 | `quality` | `Low`, `Medium`, `High`: an option for the player. `Off` is the flat layer |
 | `Sky::clouds.cover` | as for the flat layer; 0.3 to 0.5 has single clouds, from 0.8 it is closed |
+| `Sky::clouds.front` | a line of other clouds that comes or goes: where to (`toward`), how many metres it is past the middle of the world (`edge`, below 0 before it comes), how wide it is, and cover and brightness on both sides, the latter compared with that above the camera. `None` changes and costs nothing. The flat layer does not show it |
 | `Sky::clouds.velocity` | only the speed. The direction is that of `set_wind`, or say both in `velocity` |
 | `base`, `top` | heights in the world. The camera must stay below `base`: from inside or above there are no clouds |
 | `scale` | how large the clouds are; 1: masses of one to three kilometres, in groups |

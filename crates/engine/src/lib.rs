@@ -223,7 +223,7 @@ pub use render::{
     GrassPatch, Mesh, PassStats, PostTimes, RenderStats,
 };
 pub use shadow_quality::ShadowQuality;
-pub use sky::{Clouds, Sky, SkyFog};
+pub use sky::{CloudFront, CloudSide, Clouds, Sky, SkyFog};
 pub use surroundings::{LightLevels, Lighting, Surroundings, SurroundingsStats};
 pub use sway::{Sway, SwayParts};
 pub use time::FixedTimestep;
@@ -231,4 +231,4 @@ pub use water::{
     boat_rim, Floating, Hull, Mooring, Sea, Shore, Surf, Water, WaterLook, WaterObstacle,
     WaterQuality, Waves,
 };
-pub use weather::{Lightning, RainCover, RainQuality, Weather};
+pub use weather::{DistantRain, Lightning, RainCover, RainQuality, Weather};

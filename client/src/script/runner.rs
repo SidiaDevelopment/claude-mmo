@@ -299,6 +299,18 @@ impl Runner {
                 client.weather.window = *open;
                 Ok(Progress::Done)
             }
+            Step::WeatherFront(passage) => {
+                client.weather.frozen.passage = *passage;
+                Ok(Progress::Done)
+            }
+            Step::NextFront => {
+                client.next_front(now);
+                Ok(Progress::Done)
+            }
+            Step::WeatherSpeed(speed) => {
+                client.weather.speed = *speed;
+                Ok(Progress::Done)
+            }
             Step::Lightning { strike, age } => {
                 match age {
                     Some(age) => client.weather.frozen.strike = Some((*strike, *age)),

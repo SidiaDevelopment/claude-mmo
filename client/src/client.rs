@@ -399,6 +399,13 @@ impl Client {
         }
     }
 
+    /// For scripts, as the button in the weather window.
+    pub fn next_front(&mut self, now: f64) {
+        if let Screen::InGame(game) = &self.screen {
+            self.weather.next_front(game.place(now));
+        }
+    }
+
     fn show_performance(&mut self, ctx: &mut Context, now: f64) {
         let renewed = self.performance.renew(now, || self.network.traffic());
         let open = self.display.performance;

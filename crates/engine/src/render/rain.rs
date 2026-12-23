@@ -1,12 +1,13 @@
-//! Draws the rain near the camera, its splashes and bolts of lightning, after the
-//! water and before the particles, whose way of blending it shares. Drops are not
-//! uploaded: `rain.wgsl` calculates each from its number.
+//! Draws the rain, its splashes and bolts of lightning, after the water and before the
+//! particles, whose way of blending it shares. Drops near the camera are not uploaded:
+//! `rain.wgsl` calculates each from its number. Farther away they are a texture that
+//! falls on cylinders around the camera.
 //!
 //! Nothing of this exists before the game has set a [`Weather`] that needs it, and
 //! there is no pass while there is neither rain nor a bolt.
 
 use bytemuck::{Pod, Zeroable};
-use glam::{DVec3, Vec3};
+use glam::{DVec2, DVec3, Vec2, Vec3};
 use wgpu::util::DeviceExt;
 
 use super::gpu_timer::{GpuTimer, Pass};
@@ -15,14 +16,27 @@ use super::targets::{Targets, DEPTH_FORMAT, SAMPLES, SCENE_FORMAT};
 use crate::weather::{bolt, part, BoltPart};
 use crate::{Camera, RainQuality, Weather};
 
-/// Sides of the boxes with drops around the camera, in metres. Each has as many
-/// drops as the others, so that there are more of them where they are seen well.
-const SIDES: [f32; 4] = [9.0, 18.0, 32.0, 54.0];
+/// Sides of the boxes with drops around the camera, in metres. How many of the drops
+/// are in each is in the shader.
+const SIDES: [f32; 3] = [5.0, 11.0, 23.0];
 /// How fast the drops of each fall, compared with each other: rain in step would
 /// look like a picture that is pulled down.
-const SPEEDS: [f32; 4] = [1.0, 0.93, 1.07, 0.97];
+const SPEEDS: [f32; 3] = [1.0, 0.93, 1.06];
 /// Metres per second.
-const FALL: f32 = 9.0;
+const FALL: f32 = 8.0;
+/// Seconds that a picture is exposed for, as long as a frame of a film: that far a drop
+/// falls in it. Not that of the game, or rain would look different at another rate.
+const EXPOSURE: f32 = 1.0 / 60.0;
+/// How much of the movement of the camera is seen in the drops, and up to which speed
+/// in metres per second.
+const RUNNING: f32 = 0.5;
+const FASTEST: f32 = 12.0;
+/// Pixels of the texture with drops, and the metres that it covers; both also in the
+/// shader.
+const SHEET_SIDE: usize = 512;
+const SHEET: f64 = 5.12;
+/// After so many metres what the wind carries begins anew.
+const CARRIED: f64 = 30_000.0;
 /// Seconds after which the splashes begin anew; 32 bits are not enough for all.
 const SPLASH_TIME: f64 = 2048.0;
 /// Of a bolt, compared with a white surface in the sun.
@@ -32,9 +46,19 @@ const BOLT: Vec3 = Vec3::new(17.0, 19.0, 24.0);
 fn most(quality: RainQuality) -> (u32, u32) {
     match quality {
         RainQuality::Off => (0, 0),
-        RainQuality::Low => (6_000, 1_200),
-        RainQuality::Medium => (15_000, 3_000),
-        RainQuality::High => (30_000, 6_000),
+        RainQuality::Low => (9_000, 1_600),
+        RainQuality::Medium => (22_000, 4_000),
+        RainQuality::High => (44_000, 8_000),
+    }
+}
+
+/// How many of the cylinders there are, the farthest first.
+fn veils(quality: RainQuality) -> u32 {
+    match quality {
+        RainQuality::Off => 0,
+        RainQuality::Low => 1,
+        RainQuality::Medium => 2,
+        RainQuality::High => 3,
     }
 }
 
@@ -42,27 +66,35 @@ fn most(quality: RainQuality) -> (u32, u32) {
 #[derive(Clone, Copy, Default, Debug, Pod, Zeroable)]
 #[repr(C)]
 struct Model {
-    layers: [[f32; 4]; 4],
-    fall: [f32; 4],
+    layers: [[f32; 4]; 3],
+    streak: [f32; 4],
     look: [f32; 4],
     cover: [f32; 4],
     flash: [f32; 4],
+    veil: [f32; 4],
+    carried: [f32; 4],
+    distant: [f32; 4],
 }
 
 /// How far the drops of each layer have come, as a part of the side of their box.
 /// Added up, or a wind that changes would move all of them at once.
 #[derive(Default)]
 struct Drift {
-    passed: [DVec3; 4],
+    passed: [DVec3; 3],
+    /// Metres of the sheets: down, and along X and Z.
+    fallen: f64,
+    carried: DVec2,
     clock: Option<f64>,
+    /// Where the camera was, and how fast it moves, smoothed.
+    eye: Option<Vec3>,
+    running: Vec3,
 }
 
 impl Drift {
-    fn go_on(&mut self, velocity: Vec3, fixed: Option<f64>, clock: f64) -> [[f32; 4]; 4] {
+    fn go_on(&mut self, velocity: Vec3, fixed: Option<f64>, clock: f64) -> [[f32; 4]; 3] {
         let seconds = match (fixed, self.clock) {
             (Some(time), _) => {
-                self.passed = Default::default();
-                self.clock = None;
+                *self = Self::default();
                 time
             }
             (None, last) => {
@@ -70,7 +102,11 @@ impl Drift {
                 (clock - last.unwrap_or(clock)).clamp(0.0, 1.0)
             }
         };
-        let mut layers = [[0.0; 4]; 4];
+        let wind = velocity.as_dvec3() * seconds;
+        self.fallen = (self.fallen - wind.y).rem_euclid(SHEET);
+        let carried = self.carried + DVec2::new(wind.x, wind.z);
+        self.carried = carried % CARRIED;
+        let mut layers = [[0.0; 4]; 3];
         for (i, layer) in layers.iter_mut().enumerate() {
             let step = velocity.as_dvec3() * f64::from(SPEEDS[i]) * seconds;
             let passed = self.passed[i] + step / f64::from(SIDES[i]);
@@ -79,16 +115,38 @@ impl Drift {
         }
         layers
     }
+
+    /// How fast the camera moves, for drops that seem to come from ahead.
+    fn run(&mut self, eye: Vec3, seconds: f32) -> Vec3 {
+        let before = self.eye.replace(eye);
+        if seconds <= 0.0 {
+            return self.running;
+        }
+        let speed = before.map_or(Vec3::ZERO, |before| (eye - before) / seconds);
+        // A camera that jumps is not a fast one.
+        let speed = if speed.is_finite() && speed.length() < 60.0 {
+            speed.clamp_length_max(FASTEST)
+        } else {
+            Vec3::ZERO
+        };
+        let part = 1.0 - (-seconds / 0.12).exp();
+        self.running += (speed - self.running) * part;
+        self.running
+    }
 }
 
 struct Pipelines {
     /// Each without and with local lights.
     streaks: [wgpu::RenderPipeline; 2],
     splashes: [wgpu::RenderPipeline; 2],
+    veil: wgpu::RenderPipeline,
+    distant: wgpu::RenderPipeline,
     bolt: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     model: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
+    /// Drops for the veils.
+    falling: wgpu::TextureView,
     /// Of the [`RainCover`](crate::RainCover) in `bind_group`; 0 is none.
     cover: u64,
     cover_bytes: u64,
@@ -100,6 +158,8 @@ pub(super) struct RainPass {
     drift: Drift,
     drops: u32,
     splashes: u32,
+    veils: u32,
+    has_distant: bool,
     /// The bolt that was uploaded last: where, and its shape.
     known_bolt: Option<([f32; 3], u32)>,
     bolt_parts: Option<(wgpu::Buffer, u32)>,
@@ -120,7 +180,9 @@ impl RainPass {
     }
 
     pub fn texture_bytes(&self) -> u64 {
-        self.made.as_ref().map_or(0, |m| m.cover_bytes)
+        self.made
+            .as_ref()
+            .map_or(0, |m| m.cover_bytes + SHEET_BYTES)
     }
 
     /// Call before the scene is drawn. Returns whether there will be something to
@@ -141,16 +203,31 @@ impl RainPass {
         let (drops, splashes) = most(weather.quality);
         let count = |most: u32| (most as f32 * amount) as u32;
         (self.drops, self.splashes) = (count(drops), count(splashes));
+        self.veils = if amount > 0.0 {
+            veils(weather.quality)
+        } else {
+            0
+        };
+        let distant = weather
+            .distant
+            .filter(|d| has_sky && part(d.amount) > 0.0 && d.to.is_finite() && d.metres.is_finite())
+            .filter(|_| weather.quality != RainQuality::Off);
+        self.has_distant = distant.is_some();
         let flash = weather.lightning.filter(|l| has_sky && part(l.light) > 0.0);
-        let shape = flash.and_then(|l| l.bolt.map(|shape| (l.place, shape)));
+        let flash = flash.or(weather
+            .lightning
+            .filter(|l| has_sky && part(l.channel) > 0.0));
+        let lit = flash.filter(|l| part(l.channel) > 0.0);
+        let shape = lit.and_then(|l| l.bolt.map(|shape| (l.place, shape)));
         self.has_bolt = shape.is_some();
-        let needed = self.drops > 0 || self.has_bolt;
+        let needed = self.drops > 0 || self.has_bolt || self.has_distant;
         // With a cover rain will come some day: better now than when it does.
         if self.made.is_none() && (needed || weather.cover.is_some()) {
-            self.made = Some(Pipelines::new(device, layouts));
+            self.made = Some(Pipelines::new(device, queue, layouts));
         }
         if !needed {
             self.drift.clock = None;
+            self.drift.eye = None;
             return false;
         }
         let Some(made) = &mut self.made else {
@@ -177,19 +254,50 @@ impl RainPass {
         };
         let velocity = Vec3::new(wind.x, -FALL, wind.y);
         let seconds = weather.time.unwrap_or(clock);
-        let light = flash.map_or(0.0, |l| part(l.light));
+        let light = lit.map_or(0.0, |l| part(l.channel));
+        let passed = self.drift.clock.map_or(0.0, |last| clock - last);
+        let running = if weather.time.is_some() {
+            Vec3::ZERO
+        } else {
+            self.drift.run(camera.position, passed as f32)
+        };
+        let streak = (velocity - running * RUNNING) * EXPOSURE;
+        let slope = wind / FALL;
         let model = Model {
             layers: self.drift.go_on(velocity, weather.time, clock),
-            fall: velocity.normalize().extend(velocity.length()).to_array(),
+            streak: streak
+                .normalize_or(Vec3::NEG_Y)
+                .extend(streak.length())
+                .to_array(),
             look: [
                 2.0 * (camera.fov_y * 0.5).tan() / height.max(1) as f32,
                 seconds.rem_euclid(SPLASH_TIME) as f32,
                 // A drizzle has smaller drops as well.
-                0.36 + 0.26 * amount,
+                0.30 + 0.25 * amount,
                 f32::from(u8::from(weather.cover.is_some())),
             ],
             cover: weather.cover.as_ref().map_or([0.0; 4], |c| c.place()),
-            flash: (BOLT * light).extend(0.0).to_array(),
+            flash: (BOLT * light)
+                .extend(lit.map_or(0.0, |l| part(l.branches)))
+                .to_array(),
+            distant: distant.map_or([0.0; 4], |d| {
+                let to = d.to.normalize_or(Vec2::X);
+                // To the clouds, but not up to the middle of the sky.
+                let up = (CLOUDS / d.metres.max(100.0)).min(0.5);
+                [to.x, to.y, part(d.amount), up]
+            }),
+            ..Model::default()
+        };
+        // Known only after the drops have moved.
+        let model = Model {
+            veil: [self.drift.fallen as f32, amount.powf(0.8), slope.x, slope.y],
+            carried: [
+                self.drift.carried.x as f32,
+                self.drift.carried.y as f32,
+                (seconds / 400.0).rem_euclid(100.0) as f32,
+                0.0,
+            ],
+            ..model
         };
         queue.write_buffer(&made.model, 0, bytemuck::bytes_of(&model));
         true
@@ -232,10 +340,18 @@ impl RainPass {
         pass.set_bind_group(1, &made.bind_group, &[]);
         pass.set_bind_group(2, arriving, &[]);
         pass.set_bind_group(3, sky.bind_group(), &[]);
+        if self.has_distant {
+            pass.set_pipeline(&made.distant);
+            pass.draw(0..16 * 6, 0..1);
+        }
         if let (true, Some((parts, count))) = (self.has_bolt, &self.bolt_parts) {
             pass.set_pipeline(&made.bolt);
             pass.set_vertex_buffer(0, parts.slice(..));
             pass.draw(0..6, 0..*count);
+        }
+        if self.veils > 0 {
+            pass.set_pipeline(&made.veil);
+            pass.draw(0..PIECES * 6, 0..self.veils);
         }
         for (pipelines, count) in [(&made.splashes, self.splashes), (&made.streaks, self.drops)] {
             if count > 0 {
@@ -246,8 +362,99 @@ impl RainPass {
     }
 }
 
+/// Of each cylinder with a veil; also in the shader.
+const PIECES: u32 = 64;
+/// Where distant rain begins, in metres.
+const CLOUDS: f32 = 900.0;
+/// With all its smaller versions.
+const SHEET_BYTES: u64 = (SHEET_SIDE * SHEET_SIDE) as u64 * 4 / 3;
+
+/// Drops for the veils: short soft lines, thick and thin ones, that go on at the other
+/// side.
+fn sheet() -> Vec<u8> {
+    let mut random = 0x2545_f491_u32;
+    let mut unit = || {
+        random ^= random << 13;
+        random ^= random >> 17;
+        random ^= random << 5;
+        (random >> 8) as f32 / (1u32 << 24) as f32
+    };
+    let mut light = vec![0.0f32; SHEET_SIDE * SHEET_SIDE];
+    // As long as they fall in `EXPOSURE`, in pixels.
+    let long = f64::from(FALL * EXPOSURE) / SHEET * SHEET_SIDE as f64;
+    for _ in 0..2600 {
+        let size = unit() * unit();
+        let half = long as f32 * (0.4 + 0.4 * size);
+        let (x, y) = (unit() * SHEET_SIDE as f32, unit() * SHEET_SIDE as f32);
+        let strength = 0.25 + 0.75 * size;
+        let rows = half.ceil() as i32;
+        for down in -rows..=rows {
+            for right in -1..=1 {
+                let (px, py) = (x.floor() as i32 + right, y.floor() as i32 + down);
+                let across = (px as f32 + 0.5 - x).abs();
+                let along = (py as f32 + 0.5 - y) / half;
+                let there = (1.0 - across).max(0.0) * (1.0 - along * along).max(0.0);
+                let side = SHEET_SIDE as i32;
+                let at = py.rem_euclid(side) * side + px.rem_euclid(side);
+                light[at as usize] += there * strength;
+            }
+        }
+    }
+    light.iter().map(|l| (l.min(1.0) * 255.0) as u8).collect()
+}
+
+fn sheet_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
+    let levels = SHEET_SIDE.ilog2() + 1;
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("falling rain"),
+        size: wgpu::Extent3d {
+            width: SHEET_SIDE as u32,
+            height: SHEET_SIDE as u32,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: levels,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let mut pixels = sheet();
+    let mut side = SHEET_SIDE;
+    for level in 0..levels {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                mip_level: level,
+                ..texture.as_image_copy()
+            },
+            &pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(side as u32),
+                rows_per_image: None,
+            },
+            wgpu::Extent3d {
+                width: side as u32,
+                height: side as u32,
+                depth_or_array_layers: 1,
+            },
+        );
+        let half = side / 2;
+        pixels = (0..half * half)
+            .map(|i| {
+                let first = i / half * 2 * side + i % half * 2;
+                let four = [first, first + 1, first + side, first + side + 1];
+                let sum: u16 = four.iter().map(|i| u16::from(pixels[*i])).sum();
+                ((sum + 2) / 4) as u8
+            })
+            .collect();
+        side = half;
+    }
+    texture.create_view(&Default::default())
+}
+
 impl Pipelines {
-    fn new(device: &wgpu::Device, layouts: &Layouts) -> Self {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue, layouts: &Layouts) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("rain"),
             entries: &[
@@ -266,6 +473,16 @@ impl Pipelines {
                     visibility: wgpu::ShaderStages::VERTEX,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
                         view_dimension: wgpu::TextureViewDimension::D2,
                         multisampled: false,
                     },
@@ -350,16 +567,20 @@ impl Pipelines {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let none = cover_texture(device, (1, 1));
+        let none = cover_texture(device, (1, 1)).create_view(&Default::default());
+        let falling = sheet_texture(device, queue);
         Self {
             streaks: both(["vs_streak", "fs_streak"]),
             splashes: both(["vs_splash", "fs_splash"]),
+            veil: pipeline(["vs_veil", "fs_veil"], false, &[]),
+            distant: pipeline(["vs_distant", "fs_distant"], false, &[]),
             bolt: pipeline(["vs_bolt", "fs_bolt"], false, &bolt_buffer),
-            bind_group: bind_group(device, &layout, &model, &none),
+            bind_group: bind_group(device, &layout, &model, [&none, &falling]),
+            falling,
             layout,
             model,
             cover: 0,
-            cover_bytes: 4,
+            cover_bytes: 8,
         }
     }
 
@@ -376,13 +597,14 @@ impl Pipelines {
             bytemuck::cast_slice(cover.heights()),
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(size.0 * 4),
+                bytes_per_row: Some(size.0 * 8),
                 rows_per_image: None,
             },
             texture.size(),
         );
-        self.cover_bytes = u64::from(size.0) * u64::from(size.1) * 4;
-        self.bind_group = bind_group(device, &self.layout, &self.model, &texture);
+        self.cover_bytes = u64::from(size.0) * u64::from(size.1) * 8;
+        let view = texture.create_view(&Default::default());
+        self.bind_group = bind_group(device, &self.layout, &self.model, [&view, &self.falling]);
     }
 }
 
@@ -397,7 +619,7 @@ fn cover_texture(device: &wgpu::Device, size: (u32, u32)) -> wgpu::Texture {
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::R32Float,
+        format: wgpu::TextureFormat::Rg32Float,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     })
@@ -407,9 +629,8 @@ fn bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     model: &wgpu::Buffer,
-    cover: &wgpu::Texture,
+    textures: [&wgpu::TextureView; 2],
 ) -> wgpu::BindGroup {
-    let cover = cover.create_view(&Default::default());
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("rain"),
         layout,
@@ -420,7 +641,11 @@ fn bind_group(
             },
             wgpu::BindGroupEntry {
                 binding: 1,
-                resource: wgpu::BindingResource::TextureView(&cover),
+                resource: wgpu::BindingResource::TextureView(textures[0]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(textures[1]),
             },
         ],
     })
@@ -445,6 +670,26 @@ mod tests {
         drift.go_on(calm, None, 900.0);
         assert_eq!(drift.go_on(calm, Some(77.5), 2.0), fixed);
         assert!(fixed.iter().flatten().all(|n| n.is_finite()));
+    }
+
+    #[test]
+    fn a_camera_that_jumps_is_not_running() {
+        let mut drift = Drift::default();
+        for i in 0..60 {
+            drift.run(Vec3::X * (i as f32 * 0.1), 1.0 / 60.0);
+        }
+        assert!((drift.running.x - 6.0).abs() < 0.1, "{}", drift.running);
+        drift.run(Vec3::Z * 900.0, 1.0 / 60.0);
+        assert!(drift.running.length() < 6.0);
+        assert_eq!(drift.run(Vec3::ZERO, 0.0), drift.running);
+    }
+
+    #[test]
+    fn the_sheet_has_drops_and_mostly_air() {
+        let sheet = sheet();
+        assert_eq!(sheet.len(), SHEET_SIDE * SHEET_SIDE);
+        let drops = sheet.iter().filter(|p| **p > 40).count() as f32 / sheet.len() as f32;
+        assert!((0.02..0.3).contains(&drops), "{drops}");
     }
 
     #[test]

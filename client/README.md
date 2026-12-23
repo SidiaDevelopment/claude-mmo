@@ -144,18 +144,31 @@ Everything but moving also has a button. Walk into a portal to change the map.
   `ui/menu.rs`, and is stored by `preferences.rs`.
 - **Weather** is the same for everybody on a map, without the server knowing
   of it: it follows from the server's clock and the map's name
-  (`weather/schedule.rs`). A front lasts 5 to 20 minutes and blends into the next
-  one for 75 seconds. Most are clear or fair, about one in seventeen is a
-  thunderstorm. Under Options > Graphics: *Weather* (automatic, or one that stays,
+  (`weather/schedule.rs`). A weather lasts 8 to 24 minutes. They follow each other in
+  groups that make sense (`GROUPS`): a thunderstorm only after rain, which only comes
+  after clouds. About one in fifteen is a thunderstorm.
+- **Fronts** (`weather/front.rs`): the next weather comes as a line of clouds from where the
+  wind comes from. It begins 14 km away, is overhead after 150 s (clouds), 200 s (rain) or
+  240 s (thunderstorm), and is gone after as long again. All follows from where the
+  line is: clouds come up on the horizon, lightning is seen and heard far away; the
+  wind gets stronger and the sea rougher; it gets dark; 14 s after the line come the
+  first drops, and two minutes after it the rain is dense. When rain leaves, it ends
+  first, then the sky opens from where the wind comes from, and the ground dries last.
+- **Lightning** is one bolt at a time, at least 2.6 s after the last one, whoever asks for
+  it. The bolt is lit two to four times in a third of a second, its branches only the
+  first time; the light on everything comes and goes once.
+- **Weather options**: Under Options > Graphics: *Weather* (automatic, or one that stays,
   only on this screen), *Lightning flashes* (Full; Soft is a faint glow that does
   not flicker; Off leaves only the thunder) and *Rain detail* (Off, Low, Medium,
   High; with Off it only gets wet). Thunder comes 3 seconds later for each
   kilometre. Rain, wind and thunder follow the volume of sound effects.
 - **Weather window** (F4, or the button in the Sky window), for watching and trying out:
-  what it is now and what it turns into, how far it is, the time to the next
+  what it is now and what it turns into, where the front is and what it brings
+  next, the time to the next
   change and the next lightning, and the schedule of the next hour; choose any
-  weather, *Back to automatic*, *Next front* (jumps in the schedule), changes at
-  once or within a minute, *Lightning now* (near) and *Lightning far*; sliders for single numbers
+  weather, *Back to automatic*, *Next front* (jumps to where the next one of the schedule begins to come),
+  changes with a front or at once, the speed of the weather (x1, x10, x60, while the window
+  is open), *Lightning now* (near) and *Lightning far*; sliders for single numbers
   (clouds, daylight, rain, wind and its direction, sight in the fog, wetness,
   sea, strikes a minute), which count while the window is open, with a reset; the time of
   day. All of it is only on this screen, and only the choice of weather and time of
@@ -222,7 +235,7 @@ window and saves 42 pictures to `client/screenshots/showcase/`.
 | `preferences.rs` | `settings.json`: the stored options |
 | `controls.rs` | keyboard and mouse, real or injected by a script |
 | `text.rs` | all error texts |
-| `weather/` | which weather it is: `schedule.rs` (fronts, lightning, wetness; pure functions of time and map), `mod.rs` (the numbers of each weather, what is chosen or overridden), `sound.rs` (rain, wind, thunder). `view/weather.rs` puts it into the scene, and its `change_light` is the one place where weather changes the light; `view/rain_cover.rs` knows the roofs; `ui/weather.rs` is the window. See also [WEATHER.md](../crates/engine/WEATHER.md) |
+| `weather/` | which weather it is: `schedule.rs` (which weather when, lightning, wetness; pure functions of time and map), `front.rs` (how one comes and the other goes), `mod.rs` (the numbers of each weather, what is chosen or overridden), `sound.rs` (rain, wind, thunder). `view/weather.rs` puts it into the scene, and its `change_light` is the one place where weather changes the light; `view/rain_cover.rs` knows the roofs; `ui/weather.rs` is the window. See also [WEATHER.md](../crates/engine/WEATHER.md) |
 | `sea_sound.rs` | the sea is heard: how loud surf, open water and lapping are at a place |
 | `sound.rs` | which file belongs to which event, volumes of music and effects, ambience per map |
 | `game/` | game state without drawing: `World` (server events in, requests out), prediction, interpolation, targeting, inventory, skills, shop, trade, progress, effects, log |
@@ -292,7 +305,10 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `effect sky_light\|tone_mapping\|fog\|all on\|off`, `effect ambient_occlusion off\|low\|high`, `effect surface_detail off\|normal_maps\|displacement`, `effect grass off\|low\|medium\|high`, `effect shadows old\|low\|medium\|high`, `effect sky\|glow\|particles on\|off`, `effect light_shadows 0\|2\|4\|8\|16\|32`, `effect night_brightness 0-100`, `effect view_distance near\|normal\|far`, `effect lighting low\|medium\|high`, `effect water off\|low\|medium\|high`, `effect clouds off\|low\|medium\|high` | at once, as in the options; `all` leaves these last three groups and the grass as they are |
 | `stand_still_at SECONDS` | wind, clouds, flickering lights and the sea are as at this time (10 from the start on). With one step after the other this makes a film |
 | `weather automatic\|clear\|fair\|overcast\|mist\|rain\|heavy_rain\|thunderstorm` | the weather. Scripts start with `fair`, whatever the schedule says |
-| `weather_change instant\|slow` | whether the next change is at once (at the start) or takes 75 seconds |
+| `weather_change instant\|slow` | whether the next change is at once (at the start) or comes with a front, in 5 to 8 minutes |
+| `weather_front FROM TO SECONDS` | shows one weather on its way to another, so many seconds after its front began, and stands still there; `weather_front off` ends that |
+| `weather_front next` | to the next front of the schedule (with `weather automatic`) |
+| `weather_speed FACTOR` | how much faster the weather goes by while its window is open, 1 to 60 |
 | `weather_time SECONDS\|running` | the time of the schedule, of gusts and of rain stands still at this many seconds (10 at the start), so that pictures are repeatable, or runs |
 | `lightning DISTANCE DEGREES [AGE]` | a strike this many metres away in this direction. With an age it stands still that many seconds after it began, without thunder; else it runs and thunders |
 | `no_lightning` | ends one that stands still |

@@ -58,6 +58,8 @@ struct CloudModel {
     old_forward: [f32; 4],
     old_right: [f32; 4],
     old_up: [f32; 4],
+    front: [f32; 4],
+    sides: [f32; 4],
 }
 
 /// What `sky.wgsl` needs to know of the shadows.
@@ -809,6 +811,7 @@ impl Clouds {
             old_forward: last.forward.extend(0.0).to_array(),
             old_right: last.right.extend(0.0).to_array(),
             old_up: last.up.extend(0.0).to_array(),
+            ..front_of(clouds)
         };
         let still = self.last_model.replace(model) == Some(model);
         model.now = [
@@ -832,6 +835,33 @@ impl Clouds {
         pass.set_bind_group(2, &self.nothing, &[]);
         pass.draw(0..3, 0..1);
         true
+    }
+}
+
+/// The part of the model that is about a [`CloudFront`](crate::CloudFront).
+fn front_of(clouds: &crate::Clouds) -> CloudModel {
+    let whole = |f: &crate::CloudFront| {
+        let sides = [&f.ahead, &f.behind].map(|s| [s.cover, s.brightness]);
+        f.toward.is_finite()
+            && f.edge.is_finite()
+            && f.width.is_finite()
+            && sides.iter().flatten().all(|n| n.is_finite())
+    };
+    let Some(front) = clouds.front.filter(whole) else {
+        return CloudModel::default();
+    };
+    let toward = front.toward.normalize_or(Vec2::X);
+    let side = |s: crate::CloudSide| [s.cover.clamp(0.0, 1.0), s.brightness.clamp(0.0, 20.0)];
+    let (ahead, behind) = (side(front.ahead), side(front.behind));
+    CloudModel {
+        front: [
+            toward.x,
+            toward.y,
+            front.edge.clamp(-1e6, 1e6),
+            1.0 / front.width.max(100.0),
+        ],
+        sides: [ahead[0], ahead[1], behind[0], behind[1]],
+        ..CloudModel::default()
     }
 }
 
@@ -957,6 +987,21 @@ mod tests {
             .iter()
             .all(|n| n.is_finite()));
         assert!(model.layer[1] > model.layer[0] && model.shadow[3] <= 1.0);
+        let side = |cover| crate::CloudSide {
+            cover,
+            brightness: 1.0,
+        };
+        sky.clouds.front = Some(crate::CloudFront {
+            toward: Vec2::new(3.0, 0.0),
+            edge: -5000.0,
+            width: 0.0,
+            ahead: side(0.2),
+            behind: side(9.0),
+        });
+        let moving = run(&usual, &sky, 0.5, false);
+        assert_eq!(moving.front, [1.0, 0.0, -5000.0, 0.01]);
+        assert_eq!(moving.sides, [0.2, 1.0, 1.0, 1.0]);
+        assert_eq!(model.front, [0.0; 4], "nothing without one");
         sky.clouds.cover = 1.0;
         let closed = run(&usual, &sky, 0.5, false);
         assert_eq!(closed.shadow[3], 0.0, "the light is weak already");

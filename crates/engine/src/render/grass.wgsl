@@ -189,7 +189,7 @@ fn vs_grass(in: GrassInput) -> GrassOutput {
         mix(grass.root.rgb, tip, t * mix(0.75, 1.0, height)),
         grass.ground.rgb,
         far,
-    ) * tint;
+    ) * tint * mix(1.0, 0.74, sky.weather.x);
     // Between the blades little light gets down.
     let open = mix(mix(0.5, 1.0, smoothstep(0.0, 0.7, t)), 1.0, far);
 
