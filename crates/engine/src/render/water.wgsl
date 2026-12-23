@@ -15,6 +15,8 @@ struct WaterSettings {
     drift: array<vec4<f32>, 2>,
     // Where the large and the smaller gusts have moved to.
     gusts: vec4<f32>,
+    // Where the two nets of light below shallow water have moved to.
+    nets: vec4<f32>,
 }
 
 @group(1) @binding(0) var<uniform> settings: WaterSettings;
@@ -539,9 +541,9 @@ fn fs_water(in: WaterOutput) -> @location(0) vec4<f32> {
             // Two nets that move past each other, one times the other: lines appear and go
             // where they cross, so it never looks like a picture that slides.
             let first = textureSampleGrad(pattern, pattern_sampler,
-                on_ground / 1.9 + settings.drift[0].zw * 0.5, dx / 1.9, dy / 1.9).b;
+                on_ground / 1.9 + settings.nets.xy, dx / 1.9, dy / 1.9).b;
             let second = textureSampleGrad(pattern, pattern_sampler,
-                turned(on_ground, 0.7071, 0.7071) / 2.6 - settings.drift[1].xy * 0.5, dx / 2.6, dy / 2.6).b;
+                turned(on_ground, 0.7071, 0.7071) / 2.6 - settings.nets.zw, dx / 2.6, dy / 2.6).b;
             let lines = max(first * second * 16.0 - 0.35, 0.0);
             // Water bends blue light more than red: cold edges around a warm middle.
             let colors = pow(vec3<f32>(lines), vec3<f32>(1.12, 1.0, 0.88));

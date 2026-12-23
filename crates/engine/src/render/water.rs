@@ -95,6 +95,7 @@ struct Settings {
     crests: [f32; 4],
     drift: [[f32; 4]; 2],
     gusts: [f32; 4],
+    nets: [f32; 4],
 }
 
 impl Settings {
@@ -119,6 +120,9 @@ impl Settings {
             moved(1.2, 0.40, 2.9),
             moved(-0.8, 0.30, 1.13),
         ];
+        // The nets of light go half as fast as the ripples. They have their own numbers:
+        // half of a number that begins again at 1 would jump by half a picture.
+        let [first, second] = [moved(1.2, 0.20, 2.9), moved(-0.8, 0.15, 1.13)];
         // The wind goes faster than what it does to the water.
         let [wide, narrow] = [moved(0.1, 2.3, 430.0), moved(-0.3, 1.3, 83.0)];
         let squeeze = waves.squeeze().max(1e-4);
@@ -145,6 +149,7 @@ impl Settings {
             ],
             drift: [[a[0], a[1], b[0], b[1]], [c[0], c[1], along.x, along.y]],
             gusts: [wide[0], wide[1], narrow[0], narrow[1]],
+            nets: [first[0], first[1], second[0], second[1]],
         }
     }
 }
