@@ -4,8 +4,8 @@
 #
 # Builds the client, films the shots of town-video.mmo in a hidden window, joins them
 # with dissolves and adds a quiet track from the recordings in assets\sounds. Nothing is
-# shown or played. Needs ffmpeg on the search path, a few GB for a while and about half an
-# hour: every frame is drawn until nothing of an earlier one is left in its clouds.
+# shown or played. Needs ffmpeg on the search path, a few GB for a while and about twenty
+# minutes: the sky of every frame is calculated until nothing of an earlier one is left.
 # Beside the film it puts a small copy (town-tour-720p.mp4, below 28 MB) to send around
 # and pictures of every shot (the folder stills).
 # For a quick look:
