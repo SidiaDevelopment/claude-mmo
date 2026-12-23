@@ -146,7 +146,7 @@ waves (`render/water_pattern.rs`); the shader lets two of them drift past each o
 finds the place where the light of each spot came through the surface, so it leans away from
 the sun. It is strongest from 0.2 to 1.5 m, gets softer below and is gone at 4.8 m.
 It follows the sun alone: none at night, none in the shadow of clouds or under an overcast
-sky (`LightLevels::sun`). Not on `Low`. It costs about 0.02 ms.
+sky (`LightLevels::sun`). Not on `Low`. It costs about 0.04 ms.
 
 ## Boats
 

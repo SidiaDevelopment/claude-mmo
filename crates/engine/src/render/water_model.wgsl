@@ -159,6 +159,11 @@ fn stillness(coast: Coast) -> f32 {
     return saturate((coast.slowness.x - 2.0) * 0.25);
 }
 
+// `Coast::slowness_of_waves` in `shore.rs`.
+fn slowness_of_waves(coast: Coast) -> vec2<f32> {
+    return coast.slowness * (1.0 - smoothstep(1.0, 1.6, coast.slowness.x));
+}
+
 // 1 where a wave of this size has broken. It is as high as the water lets it be.
 fn breaking_at(size: f32, depth: f32) -> f32 {
     let tall = water.place.w * size * pow(3.0 / max(depth, 0.3), 0.25);
@@ -249,7 +254,7 @@ fn incoming_wave(coast: Coast, rest: vec2<f32>) -> Incoming {
     }
     return Incoming(
         height,
-        coast.slowness * (moves * (high * change + near * runs * up_change) * hurry / SURF_PERIOD),
+        slowness_of_waves(coast) * (moves * (high * change + near * runs * up_change) * hurry / SURF_PERIOD),
         part,
         rise,
         size,

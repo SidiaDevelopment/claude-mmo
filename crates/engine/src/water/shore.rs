@@ -17,10 +17,12 @@ const FASTEST_DEPTH: f32 = 8.0;
 /// many metres that changes.
 const UNEVEN: f32 = 2.0;
 const UNEVEN_LENGTH: f32 = 70.0;
-/// The slowness along X at a pool on the beach, and this many cells around it: no wave
-/// gets there. Elsewhere it is less than 1, as no wave is slower than a metre a second.
-const STILL: f32 = 8.0;
-const AROUND_POOLS: usize = 2;
+/// The slowness along X on the land around a pool on the beach, where waves get less and
+/// less, and in the pool itself, where there are none. Elsewhere it is less than 1, as no
+/// wave is slower than a metre a second.
+const STILL: (f32, f32) = (2.0, 6.0);
+/// Metres around a pool over which they do.
+const AROUND_POOLS: f32 = 1.5;
 /// Smaller or shallower hollows hold no water: square metres, metres.
 const POOL: (f32, f32) = (1.0, 0.05);
 /// By how much water has to rise further for each metre that it flows on in a hollow of
@@ -53,7 +55,7 @@ pub(crate) struct Coast {
     pub depth: f32,
     /// Seconds that a wave takes from here to the beach.
     pub arrival: f32,
-    /// By how much that grows for each metre along X and Z; [`STILL`] where none comes.
+    /// By how much that grows for each metre along X and Z; [`STILL`] at a pool.
     pub slowness: Vec2,
 }
 
@@ -64,9 +66,15 @@ impl Coast {
         slowness: Vec2::ZERO,
     };
 
+    /// The slowness without the mark of a pool: no wave is slower than a metre a second,
+    /// so what is above that along X is none.
+    pub fn slowness_of_waves(&self) -> Vec2 {
+        self.slowness * (1.0 - super::waves::smoothstep(1.0, 1.6, self.slowness.x))
+    }
+
     /// 1 in a pool that has no way to the sea, 0 elsewhere.
     pub fn still(&self) -> f32 {
-        ((self.slowness.x - 2.0) / 4.0).clamp(0.0, 1.0)
+        ((self.slowness.x - STILL.0) / (STILL.1 - STILL.0)).clamp(0.0, 1.0)
     }
 }
 
@@ -131,11 +139,11 @@ impl Shore {
             .enumerate()
             .map(|(i, depth)| {
                 let (x, z) = place(i);
-                if pools[i] {
+                if pools[i] > 0.0 {
                     return Coast {
                         depth: *depth,
                         arrival: arrival[i],
-                        slowness: Vec2::X * STILL,
+                        slowness: Vec2::X * (STILL.0 + (STILL.1 - STILL.0) * pools[i]),
                     };
                 }
                 Coast {
@@ -347,10 +355,10 @@ fn raise(heights: &mut [f32], (width, height): (usize, usize), corners: [Vec3; 3
     }
 }
 
-/// Which cells are water without a way to the sea, or next to such water. The sea is the
-/// largest water, and all that goes on beyond the edge. Hollows that are too small to
-/// be a pool become land.
-fn pools(depth: &mut [f32], width: usize, cell: f32) -> Vec<bool> {
+/// How still it is in each cell: 1 in water without a way to the sea, and on the land
+/// around it less and less, down to 0. The sea is the largest water, and all that goes
+/// on beyond the edge. Hollows that are too small to be a pool become land.
+fn pools(depth: &mut [f32], width: usize, cell: f32) -> Vec<f32> {
     let height = depth.len() / width;
     let mut seen = vec![false; depth.len()];
     let mut found: Vec<(bool, Vec<usize>)> = Vec::new();
@@ -379,7 +387,8 @@ fn pools(depth: &mut [f32], width: usize, cell: f32) -> Vec<bool> {
         found.push((at_edge, cells));
     }
     let largest = found.iter().map(|f| f.1.len()).max().unwrap_or(0);
-    let mut pools = vec![false; depth.len()];
+    let mut pools = vec![0.0f32; depth.len()];
+    let reach = (AROUND_POOLS / cell).ceil() as usize;
     let mut closed: Vec<usize> = Vec::new();
     for (_, cells) in found.iter().filter(|f| !f.0 && f.1.len() < largest) {
         let deepest = cells.iter().map(|i| depth[*i]).fold(0.0, f32::max);
@@ -391,14 +400,15 @@ fn pools(depth: &mut [f32], width: usize, cell: f32) -> Vec<bool> {
     }
     for i in &closed {
         let (x, z) = (i % width, i / width);
-        let around = |at: usize, end: usize| {
-            at.saturating_sub(AROUND_POOLS)..(at + AROUND_POOLS + 1).min(end)
-        };
-        for z in around(z, height) {
-            for x in around(x, width) {
-                let other = z * width + x;
+        let around = |at: usize, end: usize| at.saturating_sub(reach)..(at + reach + 1).min(end);
+        for row in around(z, height) {
+            for column in around(x, width) {
+                let other = row * width + column;
                 // Never a part of the sea on the other side of a thin ridge.
-                pools[other] |= depth[other] <= 0.0 || other == *i;
+                if depth[other] <= 0.0 || other == *i {
+                    let away = (row.abs_diff(z) as f32).hypot(column.abs_diff(x) as f32) * cell;
+                    pools[other] = pools[other].max(1.0 - away / AROUND_POOLS);
+                }
             }
         }
     }
@@ -409,12 +419,12 @@ fn pools(depth: &mut [f32], width: usize, cell: f32) -> Vec<bool> {
 /// that: no wave gets there. From the sea on, always over the lowest place next.
 ///
 /// `more`: how much higher each further cell of a hollow is.
-fn dam(depth: &mut [f32], width: usize, pools: &[bool], more: f32) {
+fn dam(depth: &mut [f32], width: usize, pools: &[f32], more: f32) {
     /// Depths can be compared as whole numbers of a tenth of a millimetre.
     fn key(depth: f32) -> i64 {
         (f64::from(depth) * 10_000.0) as i64
     }
-    let is_sea = |i: &usize| depth[*i] > 0.0 && !pools[*i];
+    let is_sea = |i: &usize| depth[*i] > 0.0 && pools[*i] == 0.0;
     let sea: Vec<usize> = (0..depth.len()).filter(is_sea).collect();
     if sea.is_empty() {
         return;

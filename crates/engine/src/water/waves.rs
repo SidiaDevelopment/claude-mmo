@@ -404,7 +404,8 @@ impl Sea<'_> {
             let wave = self.incoming(&coast, rest);
             point.height += wave.height;
             point.sinks = wave.sinks;
-            point.slope += coast.slowness * ((1.0 - coast.still()) * wave.change / SURF_PERIOD);
+            point.slope +=
+                coast.slowness_of_waves() * ((1.0 - coast.still()) * wave.change / SURF_PERIOD);
         }
         point
     }

@@ -668,8 +668,9 @@ fn fs_water(in: WaterOutput) -> @location(0) vec4<f32> {
         let eddies = vec2<f32>(water_noise(rest * 0.31, 11u), water_noise(rest * 0.31, 12u)) - 0.5;
         // Old foam is pulled into longer shreds, and the water that runs back off the
         // beach takes it out to sea.
-        let out = settings.drift[1].zw * (0.2 * old);
-        let moved = rest - coast.slowness * incoming.height * 1.5 + out + eddies * 2.0;
+        // One direction for the whole beach: `coast.slowness` jumps at the edge of a pool,
+        // and the foam would be pulled into stripes there.
+        let moved = rest + settings.drift[1].zw * (0.9 * incoming.height + 0.2 * old) + eddies * 2.0;
         // Thicker here, thinner there, in other places for each wave.
         foam *= 0.42 + 1.16 * water_noise(rest * 0.23, 17u + u32(crest));
         let white = foam_at(foam, moved, step_x, step_y, crest);
