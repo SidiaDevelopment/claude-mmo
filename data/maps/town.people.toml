@@ -390,7 +390,7 @@ doing = "inside"
 
 [[spot]]
 key = "farm_bench"
-places = [[48.732, -27.072], [48.815, -26.277]]
+places = [[49.575, -27.342], [49.619, -26.924]]
 step = [48.25, -26.75]
 yaw_degrees = -84.0
 pose = "seat"
@@ -453,7 +453,7 @@ doing = "sweep"
 
 [[spot]]
 key = "church_bench"
-places = [[-40.6, -19.0], [-41.4, -19.0]]
+places = [[-40.6, -19.2], [-41.4, -19.2]]
 step = [-41.25, -20.25]
 yaw_degrees = -180.0
 pose = "seat"
@@ -489,7 +489,7 @@ doing = "serve"
 
 [[spot]]
 key = "seat_1"
-places = [[18.5, -33.75], [19.3, -33.75]]
+places = [[18.512, -33.574], [19.308, -33.629]]
 step = [16.75, -33.75]
 yaw_degrees = 0.0
 pose = "seat"
@@ -498,7 +498,7 @@ doing = "drink"
 
 [[spot]]
 key = "seat_2"
-places = [[19.3, -31.9], [18.5, -31.9]]
+places = [[19.28, -32.184], [18.562, -32.134]]
 step = [18.75, -30.75]
 yaw_degrees = -180.0
 pose = "seat"
@@ -507,7 +507,7 @@ doing = "drink"
 
 [[spot]]
 key = "seat_3"
-places = [[21.4, -33.75], [22.2, -33.75]]
+places = [[21.589, -33.788], [22.197, -33.724]]
 step = [24.25, -32.25]
 yaw_degrees = 0.0
 pose = "seat"
@@ -516,7 +516,7 @@ doing = "drink"
 
 [[spot]]
 key = "seat_4"
-places = [[22.2, -31.9], [21.4, -31.9]]
+places = [[22.239, -32.272], [21.448, -32.355]]
 step = [21.75, -30.75]
 yaw_degrees = -180.0
 pose = "seat"
@@ -588,7 +588,7 @@ doing = "look_out"
 
 [[spot]]
 key = "hall_bench_n"
-places = [[-8.4, -22.0], [-7.6, -22.0]]
+places = [[-8.4, -22.6], [-7.6, -22.6]]
 step = [-8.25, -22.25]
 yaw_degrees = 0.0
 pose = "seat"
@@ -597,7 +597,7 @@ doing = "sit"
 
 [[spot]]
 key = "hall_bench_s"
-places = [[-7.0, -18.0], [-7.8, -18.0]]
+places = [[-7.0, -17.4], [-7.8, -17.4]]
 step = [-7.25, -18.25]
 yaw_degrees = -180.0
 pose = "seat"

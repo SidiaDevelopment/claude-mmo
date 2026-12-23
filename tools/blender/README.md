@@ -267,7 +267,9 @@ pictures. After a change run the first until it says `PROBLEMS 0`.
 - `town_people.py` also checks that everybody has the time to walk to each place of
   their day and stay there `MIN_STAY` seconds (with the speeds and the length of a day
   of `data/game.toml`), that every shelter has a roof, and that nobody has to share a
-  place, in the rain either. Whoever does `inside` at a spot is not seen in the game.
+  place, in the rain either. It looks at the models whether whoever sits has a seat
+  below them (`BOARDS` says where the seats of each model are).
+  Whoever does `inside` at a spot is not seen in the game.
 - `need_new_animations` lists activities the characters cannot act out yet.
 
 `town_layout.py` ends by running `town_export.py` (also runs alone, with plain

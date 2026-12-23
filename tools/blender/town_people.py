@@ -7,7 +7,9 @@ heights and walking routes on the ground that town_layout.py has checked, and co
 Fixed NPCs, who never leave their post, are in town_design.NPCS and not here.
 """
 
+import base64
 import heapq
+import json
 import math
 import os
 import tomllib
@@ -106,7 +108,16 @@ SPOTS = {
     "lamp_church": (None, -49.6, -22.8, 180, "light_lamp", "lamp_iron at the churchyard", False),
 }
 # Where several do something beside each other: metres to the left of the spot, one for each.
-BESIDE = {"hall_play": (0.0, -1.1), "gate_arch": (0.0, -1.6)}
+BESIDE = {"hall_play": (0.0, -1.1), "gate_arch": (0.0, -1.6), "farm_bench": (-0.58, -0.16)}  # The doghouse stands before the other end of the bench.
+# The middle of each seat board in the model's axes: x, z, degrees, half its length. `on_the_seat` puts whoever
+# sits there onto the nearest one; `seat_problems` looks at the models whether it is true.
+BOARDS = {
+    "bench": [(0, 0, 0, 0.8)], "bench_back": [(0, 0, 0, 0.8)], "bench_stone": [(0, 0, 0, 0.75)],
+    "market_hall": [(0, -2.6, 0, 1.3), (0, 2.6, 0, 1.3)],
+    # On both sides of the two tables on the terrace.
+    "tavern": [(x + s * 0.72 * math.sin(math.radians(turn)), z + s * 0.72 * math.cos(math.radians(turn)), turn, 0.9) for x, z, turn in ((2.2, 6.1, 4), (5.2, 6.0, -6)) for s in (-1, 1)],
+}
+SEAT_HEIGHTS = (0.22, 0.68)  # Above the ground; the client looks for seats between these as well.
 
 # Everyone: name, role, home (building, which of its doors), colour in the picture, and the day:
 # (from hour, spot or "home"). `rain` is where they go when it rains; in a storm at night all go home.
@@ -252,6 +263,98 @@ def _simple(p, most):
     return sorted(keep)
 
 
+def on_the_seat(things, x, z):
+    """The nearest point on the middle line of a seat board."""
+    from town_layout import to_world
+    best = None
+    for t in things:
+        for bx, bz, turn, half in BOARDS.get(t["model"], ()):
+            if math.hypot(t["x"] - x, t["z"] - z) > 12:
+                continue
+            mx, mz = to_world(t["x"], t["z"], t["yaw"], bx, bz)
+            a = math.radians(t["yaw"] + turn)
+            along = (x - mx) * math.cos(a) - (z - mz) * math.sin(a)
+            along = min(max(along, 0.21 - half), half - 0.21)  # Not on its very end.
+            q = [mx + along * math.cos(a), mz - along * math.sin(a)]
+            if best is None or math.dist(q, (x, z)) < math.dist(best, (x, z)):
+                best = q
+    return best
+
+
+_faces = {}
+
+
+def faces(model):
+    """The triangles of a model that are not upright: [n, corner, axis]."""
+    if model in _faces:
+        return _faces[model]
+    folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "assets", "models")
+    with open(os.path.join(folder, model + ".gltf"), encoding="utf-8") as f:
+        g = json.load(f)
+
+    def buffer(uri):
+        if uri.startswith("data:"):
+            return base64.b64decode(uri.split(",")[1])
+        with open(os.path.join(folder, uri), "rb") as f:
+            return f.read()
+
+    raw = [buffer(b["uri"]) for b in g["buffers"]]
+
+    def values(accessor, wide):
+        a = g["accessors"][accessor]
+        v, kind = g["bufferViews"][a["bufferView"]], np.dtype({5121: "u1", 5123: "<u2", 5125: "<u4", 5126: "<f4"}[a["componentType"]])
+        at = v.get("byteOffset", 0) + a.get("byteOffset", 0)
+        return np.ndarray((a["count"], wide), kind, raw[v["buffer"]], at, (v.get("byteStride", kind.itemsize * wide), kind.itemsize))
+
+    parts = [values(p["attributes"]["POSITION"], 3)[values(p["indices"], 1)[:, 0]].reshape(-1, 3, 3) for m in g["meshes"] for p in m["primitives"]]
+    out = np.concatenate(parts).astype(float)
+    normal = np.cross(out[:, 1] - out[:, 0], out[:, 2] - out[:, 0])
+    _faces[model] = out[np.abs(normal[:, 1]) > 1e-9]
+    return _faces[model]
+
+
+def heights(things, x, z):
+    """(height, model) of all that a plumb line at a place goes through."""
+    out = []
+    for t in things:
+        dx, dz, a = x - t["x"], z - t["z"], math.radians(t["yaw"])
+        if math.hypot(dx, dz) > 15:
+            continue
+        scale = t.get("scale", 1.0)
+        px, pz = (dx * math.cos(a) - dz * math.sin(a)) / scale, (dx * math.sin(a) + dz * math.cos(a)) / scale
+        f = faces(t["model"])
+        side = [(f[:, j, 0] - f[:, i, 0]) * (pz - f[:, i, 2]) - (f[:, j, 2] - f[:, i, 2]) * (px - f[:, i, 0]) for i, j in ((1, 2), (2, 0), (0, 1))]
+        hit = np.all([s >= 0 for s in side], axis=0) | np.all([s <= 0 for s in side], axis=0)
+        whole = sum(side)
+        hit &= np.abs(whole) > 1e-9
+        up = sum(s[hit] * f[hit, i, 1] for i, s in enumerate(side)) / whole[hit]
+        out += [(t["y"] + float(h) * scale, t["model"]) for h in up]
+    return out
+
+
+def seat_problems(town, spots):
+    """Whoever sits must have a seat below them, in front and behind, left and right, and room above it."""
+    bad = []
+    for name, s in spots.items():
+        if s["pose"] != "seat":
+            continue
+        a = math.radians(s["yaw"])
+        for x, z in s["places"]:
+            ground, tops = town.ground.at(x, z), []
+            for ahead, aside in ((0.12, 0.2), (0.12, -0.2), (-0.12, 0.2), (-0.12, -0.2)):
+                at = x + ahead * math.sin(a) + aside * math.cos(a), z + ahead * math.cos(a) - aside * math.sin(a)
+                found = heights(town.things, *at)
+                seats = [h for h, _ in found if SEAT_HEIGHTS[0] < h - ground < SEAT_HEIGHTS[1]]
+                tops.append(max(seats, default=None))
+                # Behind them may be a wall with a window sill.
+                if ahead > 0 and seats and (low := {m for h, m in found if 0.05 < h - max(seats) < 1.2}):
+                    bad.append(f"{name}: no room above the seat at ({x:.2f}, {z:.2f}), but {', '.join(sorted(low))}")
+                    break
+            if None in tops or max(tops) - min(tops) > 0.03:
+                bad.append(f"{name}: ({x:.2f}, {z:.2f}) is not on a seat")
+    return bad
+
+
 def build_people(town, check):
     from town_layout import HOUSES, to_world
     g, bad, facts = town.ground, [], []
@@ -271,7 +374,9 @@ def build_people(town, check):
         else:
             pose = "ground"
         a = math.radians(yaw)
-        places = [[x + e * math.cos(a), z - e * math.sin(a)] for e in ((-0.4, 0.4) if pose == "seat" else BESIDE.get(name, (0.0,)))]
+        places = [[x + e * math.cos(a), z - e * math.sin(a)] for e in BESIDE.get(name, (-0.4, 0.4) if pose == "seat" else (0.0,))]
+        if pose == "seat":
+            places = [on_the_seat(town.things, *q) or q for q in places]
         spots[name] = {"x": x, "y": y, "z": z, "yaw": (yaw + 180) % 360 - 180, "do": do, "belongs_to": belongs, "roof": roof, "pose": pose, "places": places,
                        "step_from": [float(ways.x[cell[1]]), float(ways.z[cell[0]])]}
         stand[name] = (float(ways.x[cell[1]]), float(ways.z[cell[0]]))
@@ -352,6 +457,7 @@ def build_people(town, check):
         meeting.append({"name": name, "x": x, "z": z, "radius": r, "people": who})
         if len(who) < 2:
             bad.append(f"at {name} only {who} pass")
+    bad += seat_problems(town, spots)
     late, shortest = too_late(cast, spots)
     bad += late
     facts.append("shortest stays: " + ", ".join(f"{who} at {spot} {stay:.0f} s" for stay, who, spot in shortest[:5]))
