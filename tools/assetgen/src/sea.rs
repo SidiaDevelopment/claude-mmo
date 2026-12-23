@@ -22,14 +22,14 @@ pub fn all() -> Vec<(&'static str, Track)> {
 
 /// Splits a sound at a frequency; that may change from sample to sample.
 #[derive(Default)]
-struct Filter {
+pub struct Filter {
     low: f32,
     band: f32,
 }
 
 impl Filter {
     /// What is below the frequency, and what is around it.
-    fn step(&mut self, input: f32, frequency: f32, damping: f32, rate: u32) -> (f32, f32) {
+    pub fn step(&mut self, input: f32, frequency: f32, damping: f32, rate: u32) -> (f32, f32) {
         let f = 2.0 * (PI * frequency / rate as f32).sin();
         self.low += f * self.band;
         let high = input - self.low - damping * self.band;
@@ -39,7 +39,12 @@ impl Filter {
 }
 
 /// `sample` gets the time in seconds and noise that is the same in both rounds.
-fn repeat(seconds: f32, rate: u32, seed: u32, mut sample: impl FnMut(f32, f32) -> f32) -> Track {
+pub fn repeat(
+    seconds: f32,
+    rate: u32,
+    seed: u32,
+    mut sample: impl FnMut(f32, f32) -> f32,
+) -> Track {
     let mut noise = Noise(seed);
     let count = (seconds * rate as f32) as usize;
     let source: Vec<f32> = (0..count).map(|_| noise.next()).collect();
@@ -56,17 +61,17 @@ fn repeat(seconds: f32, rate: u32, seed: u32, mut sample: impl FnMut(f32, f32) -
 }
 
 /// Seconds since `start`, in a loop.
-fn since(t: f32, start: f32, seconds: f32) -> f32 {
+pub fn since(t: f32, start: f32, seconds: f32) -> f32 {
     (t - start).rem_euclid(seconds)
 }
 
 /// 0 to 1 within `length` seconds, without a corner at either end.
-fn ease(t: f32, length: f32) -> f32 {
+pub fn ease(t: f32, length: f32) -> f32 {
     0.5 - 0.5 * (PI * (t / length).clamp(0.0, 1.0)).cos()
 }
 
 /// Swells, then dies away to a third every `decay` seconds.
-fn swell(t: f32, attack: f32, decay: f32) -> f32 {
+pub fn swell(t: f32, attack: f32, decay: f32) -> f32 {
     ease(t, attack) * (-(t - attack).max(0.0) / decay).exp()
 }
 

@@ -21,7 +21,7 @@ use crate::{
     GrassPatch, GrassPlant, GrassStyle, GrassView, Input, Light, Lightmap, LightmapData,
     LocalLight, LocalLightStats, LocalLighting, Mesh, MeshData, ModelError, Night, NightLook,
     ParticleStyle, PointLight, PostTimes, Projected, Ray, RenderStats, ShadowQuality, Sky,
-    SoundError, Water, Waves, Wind,
+    SoundError, Water, Waves, Weather, Wind,
 };
 
 /// Default for [`Context::set_shadow_radius`].
@@ -88,7 +88,9 @@ impl Context {
                 particles: ParticleSystem::default(),
                 lights: LightSystem::default(),
                 water: None,
+                weather: Weather::default(),
                 lids: Vec::new(),
+                contacts: Default::default(),
             },
             egui,
             frame_input: Input::default(),
@@ -639,11 +641,26 @@ impl Context {
     /// changed; setting it anew in every frame costs nothing.
     /// `crates/engine/WATER.md` describes how to use it.
     pub fn set_water(&mut self, water: Option<Water>) {
-        self.scene.water = water;
+        let state = self.scene.weather.sea_state;
+        self.scene.water = water.map(|water| Water {
+            sea_state: state.unwrap_or(water.sea_state),
+            ..water
+        });
     }
 
     pub fn water(&self) -> Option<&Water> {
         self.scene.water.as_ref()
+    }
+
+    /// Rain, wet ground and lightning; the default, as at the start, has none and
+    /// costs nothing. Stays in effect until changed. `crates/engine/WEATHER.md`
+    /// describes how to use it.
+    pub fn set_weather(&mut self, weather: Weather) {
+        self.scene.weather = weather;
+    }
+
+    pub fn weather(&self) -> &Weather {
+        &self.scene.weather
     }
 
     /// Keeps the water out of a boat in this frame. `rim`: the points around its
@@ -652,6 +669,26 @@ impl Context {
     pub fn keep_dry(&mut self, rim: &[crate::Vec3], transform: Mat4) {
         let corners = crate::water::lid(rim).map(|v| transform.transform_point3(v).to_array());
         self.scene.lids.extend(corners);
+    }
+
+    /// Something that floats and that waves hit, in this frame: foam goes around it,
+    /// and its inside does not get wet. `shape`: in the model, see
+    /// [`WaterObstacle::from_rim`](crate::WaterObstacle::from_rim). What never moves
+    /// belongs in [`Water::obstacles`].
+    pub fn water_obstacle(&mut self, shape: &crate::WaterObstacle, transform: Mat4) {
+        self.scene.contacts.moving.push((*shape, transform));
+    }
+
+    /// Before the particles of this frame: waves throw some up.
+    pub(crate) fn update_water_contacts(&mut self) {
+        let scene = &mut self.scene;
+        scene.contacts.update(
+            scene.water.as_ref(),
+            scene.grass.wind.direction,
+            scene.grass.clock,
+            scene.camera.position,
+            &mut scene.particles,
+        );
     }
 
     /// The waves of the [`set_water`](Self::set_water) with the wind of the scene:

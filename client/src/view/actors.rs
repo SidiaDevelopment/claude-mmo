@@ -5,13 +5,15 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use engine::{
-    load_gltf, AmbientLight, AnimatedModel, Animator, Color, Context, Mat4, Mesh, MeshData,
-    ModelError, PlayMode, Quat, Ray, Vec2, Vec3,
+    load_animated_gltf, load_gltf, AmbientLight, AnimatedModel, Animator, Color, Context, Mat4,
+    Mesh, MeshData, ModelError, PlayMode, Quat, Ray, Vec2, Vec3,
 };
 use gamedata::{GameData, MapDef};
 use protocol::EntityId;
 
 use super::animation::{Clip, Moment, Playing};
+use super::camera::{visible_part, Build};
+use super::fading::{self, Shown};
 use super::land::{self, Land};
 use super::raycast;
 use super::scenery::Scenery;
@@ -69,13 +71,21 @@ impl Figure {
     }
 }
 
+struct Weapon {
+    mesh: Mesh,
+    faded: Vec<Mesh>,
+}
+
 /// Models shared by all maps.
 pub struct Models {
     player: Figure,
+    /// The same with more and more holes, see [`fading`].
+    faded_player: Vec<AnimatedModel>,
+    build: Build,
     monsters: HashMap<String, Figure>,
     npcs: HashMap<String, Figure>,
     /// By item template.
-    weapons: HashMap<String, Mesh>,
+    weapons: HashMap<String, Weapon>,
     loot: Mesh,
     portal: Mesh,
     /// The same with a darker light in it, for when the engine makes glowing
@@ -127,12 +137,40 @@ impl Models {
         let mut weapons = HashMap::new();
         for item in data.items.values() {
             if let Some(model) = &item.model {
-                weapons.insert(item.key.clone(), still(model)?);
+                let data = load_gltf(assets.join(model))?;
+                let faded = fading::steps(&data).map(|mesh| ctx.create_mesh(&mesh));
+                let weapon = Weapon {
+                    mesh: ctx.create_mesh(&data)?,
+                    faded: faded.collect::<Result<_, _>>()?,
+                };
+                weapons.insert(item.key.clone(), weapon);
             }
         }
         let portal = load_gltf(assets.join("models/portal.gltf"))?;
+        let player = load_animated_gltf(assets.join("models/player.gltf"))?;
+        let faded = fading::steps(&player.mesh).map(|mesh| {
+            let mut faded = player.clone();
+            faded.mesh = mesh;
+            ctx.create_animated_model(&faded)
+        });
+        let rest = Animator::new(&player.rig);
+        let top = player.mesh.bounds().map_or(1.8, |(_, high)| high.y);
+        let joint = |name: &str| rest.joint(name).map(|at| at.w_axis.y);
+        let build = Build::new(
+            top,
+            joint("chest").unwrap_or(top * 0.7),
+            joint("head").unwrap_or(top * 0.84),
+        );
         Ok(Self {
-            player: figure("models/player.gltf", 4.8)?,
+            build,
+            faded_player: faded.collect::<Result<_, _>>()?,
+            player: Figure {
+                model: ctx.create_animated_model(&player)?,
+                scale: 1.0,
+                tint: Color::WHITE,
+                stride: 4.8,
+                four_legged: false,
+            },
             monsters,
             npcs,
             weapons,
@@ -181,8 +219,13 @@ impl Models {
         }
     }
 
+    /// What the camera has to know about the player.
+    pub fn build(&self) -> Build {
+        self.build
+    }
+
     /// The weapon someone holds, by what they are.
-    fn weapon<'a>(&'a self, kind: &Kind) -> Option<&'a Mesh> {
+    fn weapon<'a>(&'a self, kind: &Kind) -> Option<&'a Weapon> {
         let template = match kind {
             Kind::Player { weapon, .. } => weapon.as_deref()?,
             Kind::Monster { key, .. } if key == BANDITS_WEAPON.0 => BANDITS_WEAPON.1,
@@ -206,6 +249,8 @@ struct Body {
     dead: bool,
     /// When it came into view far away.
     arrived: Option<f64>,
+    /// How much of it is drawn, less than 1 with the camera at its head.
+    seen: f32,
     animator: Animator,
     playing: Playing,
     last: Vec3,
@@ -240,6 +285,7 @@ impl Body {
             yaw: 0.0,
             dead: lying,
             arrived: None,
+            seen: 1.0,
             animator,
             playing,
             last: at,
@@ -451,6 +497,10 @@ impl Actors {
         body.yaw = pose.yaw;
         body.advance(figure, pose.position, pose.dead, swings, ctx.frame_dt());
         body.lie_along(figure, scenery.land(), ctx.frame_dt());
+        if id == world.you {
+            let eye = ctx.camera().position;
+            body.seen = visible_part(eye, pose.position, figure.height());
+        }
         let size = body.arrived.map_or(1.0, |start| grown(start, now));
         let flash = flashed(Color::WHITE, world.effects.flash(id, now));
         draw_body(ctx, models, scenery, body, size, pose.position, flash);
@@ -476,6 +526,14 @@ fn draw_body(
     let Some(figure) = models.figure(&body.kind).filter(|_| size > 0.01) else {
         return;
     };
+    // Only the player's own body ever has less than everything.
+    let faded = match fading::step(body.seen) {
+        Shown::Whole => None,
+        Shown::Faded(step) => Some(step),
+        Shown::Nothing => return,
+    };
+    let model = faded.and_then(|step| models.faded_player.get(step));
+    let model = model.unwrap_or(&figure.model);
     let tilt = body.tilt.unwrap_or_default();
     // Whoever lies along the slope has all feet on it.
     let slope = scenery.land().gradient(Vec2::new(at.x, at.z));
@@ -489,9 +547,11 @@ fn draw_body(
     let tint = figure.tint;
     let tint = Color::linear(tint.r * flash.r, tint.g * flash.g, tint.b * flash.b);
     let light = scenery.light_at(at + Vec3::Y * BODY_LIGHT);
-    ctx.draw_animated(&figure.model, &body.animator, transform, tint.lit_by(light));
+    ctx.draw_animated(model, &body.animator, transform, tint.lit_by(light));
     if let (Some(weapon), Some(hand)) = (models.weapon(&body.kind), body.animator.joint(HAND)) {
-        ctx.draw(weapon, transform * hand, Color::WHITE.lit_by(light));
+        let mesh = faded.and_then(|step| weapon.faded.get(step));
+        let mesh = mesh.unwrap_or(&weapon.mesh);
+        ctx.draw(mesh, transform * hand, Color::WHITE.lit_by(light));
     }
 }
 

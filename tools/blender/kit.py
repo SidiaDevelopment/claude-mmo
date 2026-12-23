@@ -50,18 +50,21 @@ MATERIALS = {
     "leaves": ("prop_leaves", 1.0, False, True),
     "needles": ("prop_needles", 1.0, False, True),
     "plants": ("prop_plants", 1.0, False, True),
+    "garden": ("prop_garden", 1.0, False, True),  # Garden flowers and leaves; places in textures.GARDEN.
+    "dirt": ("ground_dirt", 4.0, False, False),  # Soil of beds, cart ruts.
     "glow": (None, 1.0, False, False),
     "wet_wood": ("prop_wood", 1.3, True, False),  # Below the tide line; see shore.tide.
     "wet_rock": ("prop_rock", 2.4, True, False),
     "sand": ("ground_sand", 5.0, False, False),
     "turf": ("ground_turf_edge", 5.0, False, True),  # Grass that ends raggedly on sand.
+    "cobble": ("ground_cobble", 4.0, False, False),  # Paving that belongs to a building.
     "net": ("prop_net", 1.0, False, True),
     "seaweed": ("prop_seaweed", 1.0, False, True),
 }
 GLOW = (1.0, 0.62, 0.22)
 # metal and roughness of materials that are the same all over; all others have
 # the maps NAME_n.png and NAME_orm.png.
-EVEN = {"dark_iron": (1.0, 0.65), "leaves": (0.0, 1.0), "needles": (0.0, 1.0), "plants": (0.0, 1.0), "glow": (0.0, 1.0),
+EVEN = {"dark_iron": (1.0, 0.65), "leaves": (0.0, 1.0), "needles": (0.0, 1.0), "plants": (0.0, 1.0), "garden": (0.0, 1.0), "glow": (0.0, 1.0),
         "wet_wood": (0.0, 0.38), "wet_rock": (0.0, 0.34), "turf": (0.0, 1.0), "net": (0.0, 1.0), "seaweed": (0.0, 0.6)}
 
 

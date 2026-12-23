@@ -83,6 +83,7 @@ struct Wave {
 #[derive(Debug, Clone)]
 pub struct Waves {
     level: f32,
+    direction: Vec2,
     waves: [Wave; WAVES],
     groups: [Wave; GROUPS],
     surf_height: f32,
@@ -107,6 +108,7 @@ impl Waves {
         let along = direction.normalize_or(Vec2::X);
         Self {
             level: number(water.level),
+            direction: along,
             waves: SPECTRUM.map(|(length, turn, begin, heights)| {
                 let k = std::f32::consts::TAU / length;
                 let turned = Vec2::from_angle(turn.to_radians()).rotate(along);
@@ -167,6 +169,15 @@ impl Waves {
 
     pub(crate) fn shore(&self) -> Option<&Arc<Shore>> {
         self.shore.as_ref()
+    }
+
+    /// Where the waves of open water go to, length 1.
+    pub(crate) fn direction(&self) -> Vec2 {
+        self.direction
+    }
+
+    pub(crate) fn coast(&self, at: Vec2) -> Coast {
+        self.shore.as_ref().map_or(Coast::OPEN, |s| s.coast(at))
     }
 
     pub(crate) fn run_up(&self) -> f32 {
@@ -272,6 +283,12 @@ impl Sea<'_> {
             -s.x * q.z - (1.0 - q.x) * s.y,
         )
         .normalize_or(Vec3::Y)
+    }
+
+    /// Height above the calm surface where the water of this place is now: close to
+    /// [`height`](Self::height), for less work.
+    pub(crate) fn swell_height(&self, at: Vec2) -> f32 {
+        self.point(at).height
     }
 
     /// How far the water that rests at a place has moved: along X and Z, and up. On

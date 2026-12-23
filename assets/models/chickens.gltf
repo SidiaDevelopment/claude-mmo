@@ -1,0 +1,200 @@
+{
+ "asset": {
+  "generator": "Khronos glTF Blender I/O v5.2.41",
+  "version": "2.0"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "name": "Scene",
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "mesh": 0,
+   "name": "chickens"
+  }
+ ],
+ "materials": [
+  {
+   "name": "paint",
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 1.0,
+    "roughnessFactor": 1.0,
+    "metallicRoughnessTexture": {
+     "index": 2
+    }
+   },
+   "normalTexture": {
+    "index": 1
+   }
+  }
+ ],
+ "meshes": [
+  {
+   "name": "chickens",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TANGENT": 2,
+      "TEXCOORD_0": 3,
+      "TEXCOORD_1": 4,
+      "COLOR_0": 5
+     },
+     "indices": 6,
+     "material": 0
+    }
+   ]
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 841,
+   "type": "VEC3",
+   "min": [
+    -0.629270613193512,
+    0.0,
+    -0.6582902073860168
+   ],
+   "max": [
+    0.5872113108634949,
+    0.45499998331069946,
+    0.23628109693527222
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 841,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 841,
+   "type": "VEC4"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5126,
+   "count": 841,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 841,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5123,
+   "count": 841,
+   "type": "VEC4",
+   "normalized": true
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5123,
+   "count": 1656,
+   "type": "SCALAR"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 10092,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 10092,
+   "byteLength": 10092,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 20184,
+   "byteLength": 13456,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 33640,
+   "byteLength": 6728,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 40368,
+   "byteLength": 6728,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 47096,
+   "byteLength": 6728,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 53824,
+   "byteLength": 3312,
+   "target": 34963
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 57136,
+   "uri": "chickens.bin"
+  }
+ ],
+ "images": [
+  {
+   "mimeType": "image/png",
+   "name": "prop_paint",
+   "uri": "textures/prop_paint.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_paint_n",
+   "uri": "textures/prop_paint_n.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_paint_orm",
+   "uri": "textures/prop_paint_orm.png"
+  }
+ ],
+ "textures": [
+  {
+   "sampler": 0,
+   "source": 0
+  },
+  {
+   "sampler": 0,
+   "source": 1
+  },
+  {
+   "sampler": 0,
+   "source": 2
+  }
+ ],
+ "samplers": [
+  {
+   "magFilter": 9729,
+   "minFilter": 9987
+  }
+ ]
+}

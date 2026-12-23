@@ -13,6 +13,7 @@ pub mod coast;
 mod cobbles;
 mod dressing;
 pub mod dump;
+mod fading;
 mod forest;
 pub mod grass;
 mod ground;
@@ -24,6 +25,7 @@ pub mod nameplates;
 pub mod picking;
 mod plan;
 pub mod props;
+mod rain_cover;
 pub mod raycast;
 pub mod scene_options;
 pub mod scenery;
@@ -34,6 +36,7 @@ mod spell_light;
 mod surface;
 mod turf;
 mod unwrap;
+pub mod weather;
 
 use std::f32::consts::TAU;
 

@@ -6,6 +6,7 @@ towards the sea, height 0 = the ground of the town. In Blender d is -Y, in the
 game +Z, so every piece is placed at (0, 0, southern edge of the town).
 """
 
+import functools
 import json
 import math
 import os
@@ -48,9 +49,16 @@ _LINE = ((-60, 16), (-55, 17), (-47, 23.5), (-41, 20.5), (-34, 12.5), (-26, 9.6)
 _X = np.arange(-HALF, HALF + 0.01, 0.1)
 
 
+def ease(a, b, x):
+    """As `smooth`, but without a change of bend at the ends, which low sun
+    would show as a line in the sand."""
+    t = np.clip((x - a) / (b - a), 0, 1)
+    return t * t * t * (t * (t * 6 - 15) + 10)
+
+
 def inner(x):
     """0 at both ends, where the plain profile goes on."""
-    return 1 - smooth(48.0, HALF - 0.5, np.abs(x))
+    return 1 - ease(44.0, HALF - 0.5, np.abs(x))
 
 
 def wave(x, length, phase):
@@ -75,7 +83,7 @@ _L = _water_line()
 def _softer(metres):
     kernel = np.exp(-0.5 * (np.arange(-300, 301) * 0.1 / metres) ** 2)
     smoother = np.convolve(np.pad(_L, 300, "edge"), kernel / kernel.sum(), "valid")
-    return WATERLINE + (smoother - WATERLINE) * (1 - smooth(HALF - 12, HALF - 0.5, np.abs(_X)))
+    return WATERLINE + (smoother - WATERLINE) * (1 - ease(HALF - 16, HALF - 0.5, np.abs(_X)))
 
 
 # The farther from the water line, the less the ground knows of its corners.
@@ -113,6 +121,118 @@ def path(x):
     return 1 - smooth(1.9, 5.0, np.abs(np.asarray(x, float) - PIER_X))
 
 
+_RANDOM = np.random.default_rng(21).uniform(-1, 1, (128, 128))
+
+
+def bumps(x, d, length, seed):
+    """Rounded hills and hollows without a direction, -1..1, about `length`
+    metres from one to the next."""
+    a = 1.7 * (0.82 * x + 0.57 * d) / length + 17.3 * seed  # Turned: the grid must not run along the coast.
+    b = 1.7 * (0.82 * d - 0.57 * x) / length + 9.1 * seed
+    i, j = np.floor(a).astype(int), np.floor(b).astype(int)
+    a, b = a - i, b - j
+    a, b = (t * t * t * (t * (t * 6 - 15) + 10) for t in (a, b))
+    look = lambda k, l: _RANDOM[(i + k) % 128, (j + l) % 128]
+    return 1.25 * ((look(0, 0) * (1 - a) + look(1, 0) * a) * (1 - b) + (look(0, 1) * (1 - a) + look(1, 1) * a) * b)
+
+
+def spot(x, d, x0, d0, long, wide, degrees=0.0):
+    """1 in the middle of an oval, 0 far from it; `degrees` turns it."""
+    c, n = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+    a, b = (x - x0) * c + (d - d0) * n, (d - d0) * c - (x - x0) * n
+    return np.exp(-((a / long) ** 2) - (b / wide) ** 2)
+
+
+_ALONG = np.concatenate([[0], np.cumsum(np.hypot(0.1, np.diff(_softer(2.5))))])  # Metres walked along the water line.
+# Hollows that the falling tide left full: x, metres from the water line, half
+# the length, degrees.
+POOLS = ((-8.8, -3.1, 3.0, 2.0), (26.4, -3.3, 2.4, 40.0))
+GULLIES = ((-3.6, 4.6), (19.0, 5.4))  # Where rain runs down: x, d of the upper end.
+# Even ground under the things that need it: x, d, radius.
+PLACES = ((-7.5, 9.8, 3.0), (-14.6, 7.2, 2.6), (-12.3, 9.0, 2.2), (-10.7, 10.7, 1.2))
+# Banks off the point, off the spit and before the big bay: x, d, height, half
+# the length and the width, degrees.
+BANKS = ((-12.5, 29.0, 0.75, 6.5, 3.2, 12.0), (31.5, 37.0, 0.95, 4.2, 5.0, -10.0), (-31.0, 25.0, 0.55, 5.0, 2.4, -14.0),
+         (20.5, 33.0, 0.65, 5.0, 2.6, 20.0), (-3.0, 43.0, 0.7, 8.0, 3.2, -8.0))
+
+
+def beach_relief(x, d, s):
+    """What wind, rain and waves do to the dry and the wet sand."""
+    wide = smooth(9.5, 16.0, line(x))  # A narrow beach has no room for it all.
+    calm = 1 - path(x)
+    for x0, d0, r in PLACES:
+        calm = calm * (1 - 0.85 * spot(x, d, x0, d0, r, r))
+    pools = sum(spot(x, d, x0, line(x0) + e, 1.35 * long, 2.4, a) for x0, e, long, a in POOLS)
+    # Small dunes across the wind, steeper on the side away from it.
+    q = (d + 0.55 * x + 1.6 * bumps(x, d, 15.0, 1)) * 2 * math.pi / 5.6
+    drift = 0.5 * np.sin(q + 0.45 * np.sin(q)) * (0.55 + 0.45 * bumps(x, d, 12.0, 2))
+    dry = smooth(1.0, 3.5, d) * (1 - smooth(10.5, 13.5, s))
+    h = dry * calm * (0.20 * drift + 0.15 * bumps(x, d, 8.0, 3) + 0.07 * bumps(x, d, 3.6, 4))
+    # The berm: the crest that the highest waves built, steep towards the sea,
+    # with a hollow behind it.
+    b = s - (11.3 + 0.8 * wave(x, 27.0, 0.6))
+    berm = np.where(b < 0, np.exp(-((b / 2.0) ** 2)), np.exp(-((b / 1.05) ** 2))) - 0.45 * np.exp(-(((b + 3.8) / 1.5) ** 2))
+    h = h + (0.35 + 0.65 * wide) * calm * 0.19 * (0.75 + 0.45 * wave(x, 16.0, 2.7)) * berm * smooth(3.0, 6.0, d)
+    # Cusps: round bays between pointed horns, each a little different.
+    a = np.interp(x, _X, _ALONG)
+    turn = 0.48 * a + 0.75 * np.sin(0.19 * a) + 0.5 * np.sin(0.083 * a + 1.0)
+    cusp = 0.62 - np.sqrt(np.sin(turn) ** 2 + 0.03)
+    h = h + 0.27 * (0.7 + 0.3 * wave(x, 24.0, 0.2)) * cusp * np.exp(-(((s - 14.6) / 2.1) ** 2)) * (1 - np.clip(pools, 0, 1))
+    # The step under the breaking waves.
+    h = h - 0.11 * (0.7 + 0.5 * wave(x, 14.0, 1.9)) * smooth(16.6, 17.8, s) * (1 - smooth(19.0, 23.0, s))
+    for x0, e, long, a in POOLS:
+        d0 = line(x0) + e
+        c, n = math.cos(math.radians(a)), math.sin(math.radians(a))
+        h = h - 0.60 * spot(x, d, x0, d0, long, 1.15, a) + 0.20 * spot(x, d, x0, d0, 1.6 * long, 2.5, a)
+        h = h + 0.12 * spot(x, d, x0 - 2.3 * n, d0 + 2.3 * c, 1.3 * long, 1.1, a)
+    for x0, d0 in GULLIES:
+        way = x0 + 0.055 * (d - d0) * (x0 % 2 - 1) + 0.55 * np.sin(0.75 * (d - d0) + x0)
+        width = 0.55 + 0.055 * np.clip(d - d0, 0, 20)
+        deep = smooth(d0, d0 + 2.5, d) * (1 - smooth(13.0, 16.5, s))
+        h = h - deep * (0.21 * np.exp(-(((x - way) / width) ** 2)) - 0.05 * np.exp(-(((np.abs(x - way) - 1.9 * width) / width) ** 2)))
+        h = h + 0.09 * np.exp(-(((x - way) / 1.7) ** 2) - ((s - 16.6) / 1.2) ** 2)  # What it carried down.
+    return h
+
+
+def _holes():
+    """Where the current digs beside rocks, posts and the end of the mole:
+    x, d, depth, radius."""
+    for x, out, r in ((-54.5, 2.5, 1.5), (-50.4, 4.0, 1.3), (-41.0, 3.0, 1.5), (-39.4, 5.4, 1.2), (52.3, 2.6, 1.2), (57.0, 4.6, 1.5)):
+        yield x, float(line(x)) + out, 0.22, r
+    yield -35.0, 47.0, 0.60, 3.2
+    yield -47.4, 25.5, 0.30, 2.6
+    for i in range(3, 7):
+        for x in (-1.4, 1.4):
+            yield PIER_X + x, PIER_D + 0.45 + 3.51 * i, 0.20, 0.95
+    for x, out in ((20.0, 5.0), (-4.5, 6.0)):
+        yield x, float(line(x)) + out, 0.22, 1.5
+
+
+HOLES = tuple(_holes())
+
+
+def sea_relief(x, d, s, far):
+    """Bars, banks, channels and holes. Waves break where it is shallow and
+    pass where it is not."""
+    gaps = np.exp(-((x + 25.0) / 4.5) ** 2) + np.exp(-((x - 8.0) / 7.5) ** 2) + np.exp(-((x - 46.0) / 4.5) ** 2)
+    gaps = np.clip(gaps, 0, 1)
+    ridge = 29.0 + 2.8 * wave(x, 31.0, 1.1)
+    crest = 0.62 + 0.55 * wave(x, 21.0, 2.2)  # Banks and saddles.
+    wide = 2.7 + 0.7 * wave(x, 17.0, 0.5)
+    h = 0.85 * crest * (1 - gaps) * np.exp(-((s - ridge) / wide) ** 2) * (1 - far)
+    h = h - 0.70 * gaps * smooth(19.5, 25.0, s) * (1 - smooth(33.0, 42.0, s))
+    h = h - 0.22 * (1 - gaps) * np.exp(-((s - ridge + 6.0) / 2.0) ** 2)  # The trough before the bar.
+    # The outer bar, in pieces.
+    second = 43.5 + 3.0 * wave(x, 45.0, 0.2)
+    h = h + 1.15 * smooth(-0.1, 0.75, wave(x, 34.0, 2.9)) * np.exp(-((d - second) / 3.6) ** 2)
+    for x0, d0, high, long, width, a in BANKS:
+        h = h + high * spot(x, d, x0, d0, long, width, a)
+    for x0, d0, deep, r in HOLES:
+        h = h - deep * spot(x, d, x0, d0, r, r)
+    h = h + 0.13 * bumps(x, d, 7.0, 5) * smooth(19.0, 24.0, s) * (1 - smooth(55.0, 70.0, d))
+    return h + 0.40 * (bumps(x, d, 24.0, 6)) * smooth(26.0, 36.0, d) * (1 - smooth(66.0, 75.0, d))
+
+
 def height(x, d):
     """Of the sand. At x = -60 and 60 it is the plain profile, so that
     beach_outer continues it on both sides."""
@@ -126,24 +246,19 @@ def height(x, d):
     h = np.interp(s, _D, _FACE)
 
     crest = 4.6 + part * (0.055 * (line(x) - WATERLINE) + 0.8 * wave(x, 19.0, 0.3))
-    size = 1 + part * (0.035 * np.clip(line(x) - WATERLINE, -9, 3) - 0.18 + 0.28 * wave(x, 13.0, 1.4))
+    size = 1 + part * (0.035 * (3 - 1.5 * np.logaddexp(0, (3 - line(x) + WATERLINE) / 1.5)) - 0.18 + 0.28 * wave(x, 13.0, 1.4))
     h = h + size * np.interp(4.6 + (d - crest) / (1 + 0.25 * part * wave(x, 23.0, 2.0)), _D, _DUNE)
-    # Hollows and low mounds on the wide parts, cusps at the water line.
-    dry = smooth(6.0, 8.0, d) * (1 - smooth(5.0, 9.0, s))
-    more = 0.10 * dry * (0.6 + wave(x + 0.6 * d, 11.0, 0.9) * wave(d - 0.3 * x, 9.0, 2.2))
-    more = more + 0.04 * np.sin(x * 0.72 + 0.4 * np.sin(x * 0.17)) * np.exp(-((s - WATERLINE) / 4.0) ** 2)
-    # A bar where the sea begins, cut by channels: in the big bay, at the pier
-    # and behind the spit. Waves break on it, or pass between.
-    gaps = np.exp(-((x + 25.0) / 5.5) ** 2) + np.exp(-((x - 8.0) / 8.0) ** 2) + np.exp(-((x - 46.0) / 5.0) ** 2)
-    ridge = 29.5 + 2.6 * wave(x, 31.0, 1.1)
-    more = more + 0.62 * np.clip(1 - 1.15 * gaps, 0, 1) * np.exp(-((s - ridge) / 2.7) ** 2) * (1 - far)
-    more = more - 0.55 * np.clip(gaps, 0, 1) * smooth(19.0, 25.0, s) * (1 - smooth(32.0, 42.0, s))
-    more = more + 0.42 * wave(x + 0.5 * d, 37.0, 0.4) * wave(d - 0.35 * x, 27.0, 1.9) * smooth(27.0, 38.0, d) * (1 - smooth(66.0, 75.0, d))
+    more = beach_relief(x, d, s) + sea_relief(x, d, s, far)
     h = h + more * part
     h = h - path(x) * (np.maximum(h, 0) + 0.05) * (1 - smooth(9.0, 13.0, d))
+    # No bank comes nearer to the surface than 0.35 m.
+    top = WATER - 0.35
+    h = h + (-0.22 * np.logaddexp(-h / 0.22, -top / 0.22) - h) * part * smooth(20.0, 25.0, s) * smooth(17.0, 23.0, d)
+    h = np.where(h > 0.32, 0.32 + 0.16 * np.tanh((h - 0.32) / 0.16), h)  # The height map ends at 0.5.
     return h * smooth(0.0, 1.6, d)
 
 
+@functools.lru_cache(maxsize=None)
 def normal(x, d, e=0.15):
     a = (height(x + e, d) - height(x - e, d)) / (2 * e)
     b = (height(x, d + e) - height(x, d - e)) / (2 * e)
@@ -159,7 +274,7 @@ def where(x, level, most=60.0):
 
 def rows():
     """Closer together where it matters: from the dune to the end of the spit."""
-    return np.concatenate([np.arange(0, 34, 1.0), np.arange(34, 46, 2.0), np.arange(46, DEPTH + 0.1, 5.0)])
+    return np.concatenate([np.arange(0, 32, 0.5), np.arange(32, 46, 1.0), np.arange(46, 58, 2.0), np.arange(58, DEPTH + 0.1, 3.0)])
 
 
 TURF = 0.03  # The grass lies this far above the sand.
@@ -190,7 +305,7 @@ def sand_light(p):
     return f * (1 - 0.13 * grey), f * (1 - 0.10 * grey), f * (1 - 0.03 * grey)
 
 
-def terrain(m, left, right, step=1.0, reach=turf_depth):
+def terrain(m, left, right, step=0.5, reach=turf_depth):
     xs, ds = np.linspace(left, right, round((right - left) / step) + 1), rows()
 
     def sheet(material, xs, ds, lift, place, shade, wanted=lambda x, d: True):
@@ -200,17 +315,17 @@ def terrain(m, left, right, step=1.0, reach=turf_depth):
                  for j in range(len(ds) - 1) for i in range(n - 1) if wanted((xs[i], xs[i + 1]), ds[j])]
         uvs = [place(points[k][0], -points[k][1]) for f in faces for k in f]
         m.mesh(points, faces, material, 0xFFFFFF, uvs=uvs, vary=0.0, corner=False, shade=shade,
-               normals=lambda p: normal(p.x, max(-p.y, 0.0)))
+               normals=lambda p: normal(round(p.x, 4), round(max(-p.y, 0.0), 4)))
     # The grass of the town ends on the dune; at the path it ends at once. Its
     # picture is that of ground_grass and continues it: 5 m, from d = 0 on.
     sheet("sand", xs, ds, lambda d: -TURF * (1 - float(smooth(0.0, 6.0, d))), sand_place, sand_light)
-    fine = np.linspace(left, right, round(right - left) + 1)
+    fine = np.linspace(left, right, round((right - left) / min(step, 1.0)) + 1)  # As the sand, so that that stays below.
     sheet("turf", fine, ds[ds <= 10], lambda d: 0.0 if d == 0 else TURF,
           lambda x, d: (x / 5, 1 - min(d / reach(x), 0.985)), None,
           lambda pair, d: d < max(map(reach, pair)))
 
 
-def piece(name, left, right, step=1.0):
+def piece(name, left, right, step=0.5):
     m = Model(name, 200)
     m.sinks = True
     terrain(m, left, right, step)
@@ -243,10 +358,12 @@ def beach_outer():
     global height
     real = height
     height = lambda x, d: real(np.full_like(np.asarray(x, float), HALF), d)
+    normal.cache_clear()
     try:
         terrain(m, -30, 30, 5.0, outer_turf)
     finally:
         height = real
+        normal.cache_clear()
     return m
 
 
@@ -277,6 +394,26 @@ def save_height_map():
 
 # --- where things stand ------------------------------------------------------
 
+LONG = {"driftwood": 0.75, "beach_stones": 0.8, "seaweed_washed": 0.35, "beach_pebbles": 0.45, "beach_shells": 0.4,
+        "boat_upturned": 1.3, "net_rack": 0.9, "fishing_net": 0.6}
+
+
+def seat(name, x, d, scale):
+    """The height for something that lies flat: no edge hangs in the air by
+    more than a little, and nothing disappears in a hump."""
+    r = LONG.get(name, 0.0) * scale
+    if not r:
+        return float(height(x, d))
+    a = np.arange(8) * math.pi / 4
+    around = height(x + r * np.cos(a), np.maximum(d + r * np.sin(a), 0.0))
+    return float(0.5 * around.min() + 0.5 * min(around.mean(), height(x, d)))
+
+
+def raised(x, d):
+    """How far a place lies above the ground around it."""
+    a = np.arange(12) * math.pi / 6
+    return float(height(x, d) - height(x + 1.6 * np.cos(a), np.maximum(d + 1.6 * np.sin(a), 0.0)).mean())
+
 def layout():
     """[model, x, height, d, degrees about the vertical axis, scale]"""
     r = random.Random(12)
@@ -284,7 +421,7 @@ def layout():
 
     def put(name, x, d, angle=0.0, scale=1.0, on="sand", lift=0.0):
         d = float(d)
-        z = {"sand": float(height(x, d)), "water": WATER, "zero": 0.0}[on] + lift
+        z = {"sand": seat(name, x, d, scale), "water": WATER, "zero": 0.0}[on] + lift
         out.append([name, round(x, 2), round(z, 3), round(d, 2), round(angle, 1), round(scale, 2)])
     for name in ("beach_west", "beach_middle", "beach_east"):
         put(name, 0, 0, on="zero")
@@ -370,7 +507,7 @@ def layout():
         reach, wide = turf_depth(x), float(line(x))
         d = reach + r.triangular(-2.5, min(9.0, 0.55 * wide), 0.3)
         if (d < 1.2 or float(path(x)) > 0.15 or float(height(x, d)) < -0.12 or wave(x + 0.7 * d, 8.0, 2.6) < r.uniform(-0.9, 0.7)
-                or -17.5 < x < -4.5 and d > 5.0):
+                or -17.5 < x < -4.5 and d > 5.0 or raised(x, d) < r.uniform(-0.05, 0.05)):  # On the crests.
             continue
         count += 1
         put("grass_dune", x, d, r.uniform(0, 360), r.uniform(0.65, 1.35), lift=-0.01)

@@ -40,6 +40,12 @@ struct SkyModel {
     // How far along x and z a beam of light gets for a metre up; the height that
     // the picture of the shadows is for.
     cloud_slope: vec4<f32>,
+    // How wet it is, how much it rains, seconds for the rings on puddles.
+    weather: vec4<f32>,
+    // Light that a flash of lightning adds everywhere; its strength, 0 without one.
+    flash: vec4<f32>,
+    // To the clouds that it lights.
+    to_flash: vec4<f32>,
 }
 
 @group(3) @binding(0) var<uniform> sky: SkyModel;
@@ -77,8 +83,10 @@ fn sky_brightness(color: vec3<f32>) -> f32 {
 
 // Ambient light on a surface that faces this way, where none was baked.
 fn ambient_from(normal: vec3<f32>) -> vec3<f32> {
+    // Of lightning, more from above.
+    let flash = sky.flash.rgb * (0.72 + 0.28 * normal.y);
     if sky.ground.w == 0.0 {
-        return hemisphere(normal.y);
+        return hemisphere(normal.y) + flash;
     }
     let n = normal;
     let sum = sky.ambient[0].rgb
@@ -90,12 +98,26 @@ fn ambient_from(normal: vec3<f32>) -> vec3<f32> {
         + sky.ambient[6].rgb * (3.0 * n.z * n.z - 1.0)
         + sky.ambient[7].rgb * (n.x * n.z)
         + sky.ambient[8].rgb * (n.x * n.x - n.y * n.y);
-    return max(sum, vec3<f32>(0.0));
+    return max(sum, vec3<f32>(0.0)) + flash;
 }
 
 // The clear sky without its sun, and what far things fade into. Below the
 // horizon it is the same as at the horizon.
 fn haze_color(direction: vec3<f32>) -> vec3<f32> {
+    return calm_haze(direction) + flash_in_air(direction);
+}
+
+// Air in the light of a flash, brighter towards it.
+fn flash_in_air(direction: vec3<f32>) -> vec3<f32> {
+    if sky.flash.w == 0.0 {
+        return vec3<f32>(0.0);
+    }
+    let near = 0.5 + 0.5 * dot(direction, sky.to_flash.xyz);
+    return sky.flash.rgb * (0.35 + 0.6 * pow(near, 7.0));
+}
+
+// The same without lightning, for what is not drawn anew in every frame.
+fn calm_haze(direction: vec3<f32>) -> vec3<f32> {
     let level = max(length(direction.xz), 1e-4);
     let around = dot(direction.xz, sky.fog.zw) / level;
     // The sky gets darker quickly in the last degree above the horizon, which
@@ -124,7 +146,7 @@ fn cloud_fade(up: f32) -> f32 {
 // The mean of the clouds instead of single ones, and the ground.
 fn surroundings_at(direction: vec3<f32>) -> vec3<f32> {
     let share = sky.cloud_shade.w * cloud_fade(direction.y);
-    let seen = mix(haze_color(direction), sky.cloud_mean.rgb, share);
+    let seen = mix(calm_haze(direction), sky.cloud_mean.rgb, share);
     // With all of its colour, grey steel would look painted blue.
     let above = mix(seen, vec3<f32>(sky_brightness(seen)), 0.4);
     return mix(above, sky.ground.rgb, smoothstep(0.0, 0.12, -direction.y));
@@ -141,7 +163,8 @@ fn sky_reflection(
     ambient: vec3<f32>,
 ) -> vec3<f32> {
     let level = roughness * f32(textureNumLevels(sky_cube) - 1u);
-    let seen = textureSampleLevel(sky_cube, sky_sampler, direction, level).rgb;
+    let seen = textureSampleLevel(sky_cube, sky_sampler, direction, level).rgb
+        + flash_in_air(direction);
     let open = sky_brightness(ambient) / max(sky_brightness(ambient_from(normal)), 1e-4);
     return mix(ambient * 0.5, seen, saturate(open));
 }

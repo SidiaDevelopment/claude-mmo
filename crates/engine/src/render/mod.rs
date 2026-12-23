@@ -43,6 +43,7 @@ mod mesh_pass;
 mod occlusion;
 mod particle_pass;
 mod post;
+mod rain;
 mod shadow;
 mod sky;
 mod sprites;
@@ -73,10 +74,11 @@ use crate::animation::AnimatedModelData;
 use crate::lights::LightSystem;
 use crate::particles::ParticleSystem;
 use crate::post::PostSettings;
+use crate::water::Contacts;
 use crate::{
     Atmosphere, Camera, Cloudscape, Color, Effects, EngineError, GrassLight, GrassPlant,
     GrassStyle, Light, LightmapData, LocalLightStats, MeshData, ModelError, Night, ShadowQuality,
-    Sky, Water,
+    Sky, Water, Weather,
 };
 use capture::Capturer;
 use gpu::Gpu;
@@ -113,14 +115,22 @@ pub(crate) struct Scene {
     pub particles: ParticleSystem,
     pub lights: LightSystem,
     pub water: Option<Water>,
+    pub weather: Weather,
     /// Corners of triangles that hide the water behind them.
     pub lids: Vec<[f32; 3]>,
+    /// Where waves hit something.
+    pub contacts: Contacts,
 }
 
 /// What the final pass does to dark tones. Only a calculated sky has a night.
 fn dark_tones(scene: &Scene) -> [f32; 3] {
     let night = scene.night.filter(|_| scene.calculated_sky.is_some());
-    scene.post.night.when(night.map_or(0.0, |n| n.dark()))
+    let mut dark = night.map_or(0.0, |n| n.dark());
+    if scene.calculated_sky.is_some() {
+        // Also under the clouds of a storm.
+        dark = dark.max(crate::weather::part(scene.weather.gloom));
+    }
+    scene.post.night.when(dark)
 }
 
 /// The window and the graphics device behind it.

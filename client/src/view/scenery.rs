@@ -23,11 +23,15 @@ use super::land::Land;
 use super::layout::Layout;
 use super::plan::{Class, Object, Plan, Role, OAK_ROOTS};
 use super::props::{Prop, Props};
+use super::rain_cover::Things;
 use super::scene_options::ViewDistance;
 use super::shore::ShoreScene;
 use super::smoke::Chimneys;
+use super::weather::Ground;
 use super::{beyond, forest, ground, masonry, raycast};
 use crate::sea_sound::AtSea;
+use crate::weather::sound::Heard;
+use crate::weather::{lamps_at, Shown};
 
 /// Plants are drawn up to this distance and shrink away from the first on.
 /// The ground texture has grass of its own farther out.
@@ -88,6 +92,8 @@ pub struct Scenery {
     chimney_tops: Vec<Vec3>,
     /// The sea and what is at it.
     shore: Option<ShoreScene>,
+    /// Where rain falls.
+    rained_on: Ground,
     /// Where the light of lanterns comes from.
     lanterns: Vec<Lantern>,
     shared: Rc<Shared>,
@@ -150,11 +156,15 @@ impl Scenery {
         baked: &mut Loading,
         map: &MapDef,
     ) -> Result<Self, ModelError> {
+        let whole = map;
         let map = &*Coast::land(map);
         let shore = Coast::of(&map.key).map(|coast| ShoreScene::new(ctx, props, coast));
         let shore = shore.transpose();
         let shore = shore.map_err(|e| ModelError::InvalidMesh(format!("the shore: {e:#}")))?;
         let plan = Plan::new(map, &props.textures, |prop| props.bounds(prop))?;
+        let things = plan.objects.iter().map(|o| (o.prop, o.transform));
+        let things = Things::new(whole, &props.shelters, things, &props.assets);
+        let rained_on = Ground::new(things, shore.is_some());
         let baked = baked.finish(ctx, &map.key, &plan.lightmapped(map));
         if let Err(problem) = &baked {
             tracing::warn!(map = map.key, "no baked light: {problem}");
@@ -276,6 +286,7 @@ impl Scenery {
             grass,
             chimney_tops,
             shore,
+            rained_on,
             lanterns,
             shared: shared.clone(),
             particles: Cell::new(false),
@@ -317,8 +328,13 @@ impl Scenery {
     }
 
     /// What of the sea is heard at a place; `None` on a map without one.
-    pub fn at_sea(&self, ears: Vec3) -> Option<AtSea> {
-        Some(self.shore.as_ref()?.heard(ears))
+    pub fn at_sea(&self, ears: Vec3, shown: &Shown) -> Option<AtSea> {
+        let sea = self.shore.as_ref()?.heard(ears);
+        Some(sea.in_weather(shown.numbers.sea))
+    }
+
+    pub fn weather_at(&self, ears: Vec3, shown: &Shown) -> Heard {
+        self.rained_on.heard(shown, self.look.wind(), ears)
     }
 
     /// `subject` is what the camera looks at and must stay visible. `time`: that
@@ -336,9 +352,20 @@ impl Scenery {
         self.look
             .apply(ctx, self.ground_color, &grass, moment.as_ref());
         scene.apply(ctx);
-        let lamps = moment.map(|m| m.lamps());
+        let night = moment.map_or(0.0, |m| m.lamps());
+        self.rained_on.show(ctx, &grass, night);
+        // Under dark clouds lanterns are lit as well.
+        let clouded = if scene.calculated_sky(ctx) {
+            lamps_at(grass.weather.numbers.gloom)
+        } else {
+            0.0
+        };
+        let lamps = match moment.map(|m| m.lamps()) {
+            Some(lit) => Some(lit.max(clouded)),
+            None => (clouded > 0.0).then_some(-clouded),
+        };
         ctx.set_light_time(grass.wind_time);
-        self.dark.set(lamps.unwrap_or(0.0));
+        self.dark.set(lamps.unwrap_or(0.0).abs());
         shared
             .lamps
             .show(ctx, &self.map, &self.lanterns, self.dark());

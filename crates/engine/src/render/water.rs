@@ -18,7 +18,10 @@ use super::stats::texture_bytes;
 use super::targets::{Targets, DEPTH_FORMAT, SAMPLES, SCENE_FORMAT};
 use super::Scene;
 use super::{foam_pattern, water_pattern};
-use crate::water::{Shore, Water, WaterQuality, Waves, GROUPS, WAVES};
+use crate::water::{
+    Contacts, ObstacleRecord, Shore, Water, WaterQuality, Waves, CELL as CELL_OF_MAP, CELLS,
+    GROUPS, HULLS, MOST, WAVES,
+};
 use crate::Camera;
 
 const DISTANCE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
@@ -49,10 +52,11 @@ pub(super) struct WaterModel {
     clock: [f32; 4],
     waves: [[f32; 4]; WAVES],
     groups: [[f32; 4]; GROUPS],
+    hulls: [[f32; 8]; HULLS],
 }
 
 impl WaterModel {
-    fn new(waves: &Waves, time: f64) -> Self {
+    fn new(waves: &Waves, time: f64, hulls: [[f32; 8]; HULLS]) -> Self {
         let sea = waves.at(time);
         let ((part, crest), angles) = (sea.clock(), sea.angles());
         let mut numbers = waves.numbers().into_iter().zip(angles);
@@ -74,6 +78,7 @@ impl WaterModel {
                 let number = waves.group_numbers()[i];
                 [number.x, number.y, sea.groups()[i], 0.0]
             }),
+            hulls,
         }
     }
 }
@@ -132,6 +137,27 @@ impl Settings {
             drift: [[a[0], a[1], b[0], b[1]], [c[0], c[1], along.x, along.y]],
             gusts: [wide[0], wide[1], narrow[0], narrow[1]],
         }
+    }
+}
+
+/// `Obstacles` in `water.wgsl`.
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+struct Obstacles {
+    /// Corner of the map of cells, size of a cell, 1 if there are any.
+    place: [f32; 4],
+    all: [ObstacleRecord; MOST],
+}
+
+impl Obstacles {
+    fn new(contacts: &Contacts) -> Self {
+        let mut obstacles = Self::zeroed();
+        let some = f32::from(u8::from(!contacts.records.is_empty()));
+        obstacles.place = [contacts.corner.x, contacts.corner.y, CELL_OF_MAP, some];
+        for (to, from) in obstacles.all.iter_mut().zip(&contacts.records) {
+            *to = *from;
+        }
+        obstacles
     }
 }
 
@@ -256,6 +282,10 @@ struct Parts {
     copy_settings: wgpu::Buffer,
     layout: wgpu::BindGroupLayout,
     settings: wgpu::Buffer,
+    obstacles: wgpu::Buffer,
+    cells: wgpu::Texture,
+    /// What is in it.
+    known_cells: Vec<[u8; 4]>,
     pattern: wgpu::Texture,
     foam: wgpu::Texture,
     pattern_sampler: wgpu::Sampler,
@@ -316,7 +346,11 @@ impl WaterPass {
                 self.shore = Some((shore.clone(), texture_bytes(&texture)));
             }
         }
-        self.upload_model(queue, sky, WaterModel::new(&waves, time));
+        self.upload_model(
+            queue,
+            sky,
+            WaterModel::new(&waves, time, scene.contacts.hulls),
+        );
 
         let side = cells(water.quality);
         blocks(
@@ -337,6 +371,22 @@ impl WaterPass {
         parts.ensure_size(device, targets);
         let settings = Settings::new(water, &waves, wind, time);
         queue.write_buffer(&parts.settings, 0, bytemuck::bytes_of(&settings));
+        let contacts = &scene.contacts;
+        let obstacles = Obstacles::new(contacts);
+        queue.write_buffer(&parts.obstacles, 0, bytemuck::bytes_of(&obstacles));
+        if !contacts.cells.is_empty() && parts.known_cells != contacts.cells {
+            queue.write_texture(
+                parts.cells.as_image_copy(),
+                bytemuck::cast_slice(&contacts.cells),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(CELLS as u32 * 4),
+                    rows_per_image: None,
+                },
+                parts.cells.size(),
+            );
+            parts.known_cells.clone_from(&contacts.cells);
+        }
         let camera = [scene.camera.near, scene.camera.far, 0.0, 0.0];
         queue.write_buffer(&parts.copy_settings, 0, bytemuck::bytes_of(&camera));
         queue.write_buffer(&parts.instances, 0, bytemuck::cast_slice(&self.blocks));
@@ -461,6 +511,7 @@ impl WaterPass {
         let of = |p: &Parts| {
             p.copy_settings.size()
                 + p.settings.size()
+                + p.obstacles.size()
                 + p.indices.size()
                 + p.instances.size()
                 + p.lids.size()
@@ -476,7 +527,8 @@ impl WaterPass {
             bytes += shore;
         }
         if let Some(parts) = &self.parts {
-            count += 2;
+            count += 3;
+            bytes += texture_bytes(&parts.cells);
             bytes += (texture_bytes(&parts.pattern) + texture_bytes(&parts.foam)) * 4 / 3;
             if let Some(copies) = &parts.copies {
                 count += 3;
@@ -531,6 +583,8 @@ impl Parts {
                 ),
                 entry(5, texture(float(true), false)),
                 entry(6, texture(float(true), false)),
+                entry(7, uniform),
+                entry(8, texture(wgpu::TextureSampleType::Uint, false)),
             ],
         });
         let buffer = |label, size: usize, usage| {
@@ -568,6 +622,26 @@ impl Parts {
             copy_layout,
             copy_settings: buffer("copy for water", 16, wgpu::BufferUsages::UNIFORM),
             settings: buffer("water", size_of::<Settings>(), wgpu::BufferUsages::UNIFORM),
+            obstacles: buffer(
+                "obstacles in water",
+                size_of::<Obstacles>(),
+                wgpu::BufferUsages::UNIFORM,
+            ),
+            cells: device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("cells of obstacles in water"),
+                size: wgpu::Extent3d {
+                    width: CELLS as u32,
+                    height: CELLS as u32,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Uint,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            }),
+            known_cells: Vec::new(),
             pattern: upload_pattern(device, queue, "water pattern", &water_pattern::pictures()),
             foam: upload_pattern(device, queue, "foam", &foam_pattern::pictures()),
             pattern_sampler: device.create_sampler(&wgpu::SamplerDescriptor {
@@ -693,6 +767,7 @@ impl Parts {
         let distance = distance.create_view(&Default::default());
         let pattern = self.pattern.create_view(&Default::default());
         let foam = self.foam.create_view(&Default::default());
+        let cells = self.cells.create_view(&Default::default());
         let group = |label, layout, resources: &[wgpu::BindingResource]| {
             let entries: Vec<_> = (0..)
                 .zip(resources)
@@ -730,6 +805,8 @@ impl Parts {
                     Sampler(&self.pattern_sampler),
                     TextureView(&sky),
                     TextureView(&foam),
+                    self.obstacles.as_entire_binding(),
+                    TextureView(&cells),
                 ],
             ),
             color,
@@ -1112,7 +1189,7 @@ mod tests {
             let texture = upload_shore(device, queue, shore);
             sky.set_shore(device, texture.create_view(&Default::default()));
         }
-        let model = WaterModel::new(waves, time);
+        let model = WaterModel::new(waves, time, [[0.0; 8]; HULLS]);
         queue.write_buffer(sky.water(), 0, bytemuck::bytes_of(&model));
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,

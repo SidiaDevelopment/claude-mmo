@@ -284,8 +284,9 @@ fn lightmap_light(in: VertexOutput) -> vec3<f32> {
         * (openness(in, globals.baked.z) * globals.detail.z);
 }
 
-fn shade(in: VertexOutput, base: vec3<f32>) -> vec3<f32> {
+fn shade(in: VertexOutput, dry: vec3<f32>) -> vec3<f32> {
     let normal = normalize(in.normal);
+    let base = wet_color(dry, in.world, normal);
     let facing = dot(normal, -globals.light_direction.xyz);
     let diffuse = max(facing, 0.0) * light_visibility(in.world, normal, facing);
     var ambient: vec3<f32>;
@@ -334,12 +335,16 @@ fn brightness(color: vec3<f32>) -> f32 {
 }
 
 // Like `shade`, with bumps and highlights.
-fn shade_detailed(in: VertexOutput, base: vec3<f32>, detail: Detail) -> vec3<f32> {
+fn shade_detailed(in: VertexOutput, dry: vec3<f32>, dry_detail: Detail) -> vec3<f32> {
     let smooth_normal = normalize(in.normal);
+    let base = wet_color(dry, in.world, smooth_normal);
+    var detail = dry_detail;
     let up = cross(in.normal, in.tangent.xyz) * in.tangent.w;
     let out = sqrt(max(1.0 - dot(detail.lean, detail.lean), 0.0));
     let bumpy = in.tangent.xyz * detail.lean.x + up * detail.lean.y + smooth_normal * out;
-    let normal = normalize(bumpy);
+    let wet = wet_surface(normalize(bumpy), smooth_normal, detail.roughness, in.world);
+    detail.roughness = wet.roughness;
+    let normal = wet.normal;
     let to_light = -globals.light_direction.xyz;
     let to_eye = normalize(globals.camera_position.xyz - in.world);
 

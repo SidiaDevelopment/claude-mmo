@@ -42,6 +42,23 @@ fn sun_at(direction: vec3<f32>, above: f32) -> vec3<f32> {
     return sky.disc.rgb * (disc + shine) * above * has_disc;
 }
 
+// Clouds that are lit from inside by lightning. Added to the finished picture, not
+// drawn into theirs, which is put together from several frames. `thick`: how much of
+// the sky they hide here.
+fn flash_in_clouds(direction: vec3<f32>, thick: f32) -> vec3<f32> {
+    if sky.flash.w == 0.0 || direction.y <= 0.0 {
+        return vec3<f32>(0.0);
+    }
+    let near = 0.5 + 0.5 * dot(direction, sky.to_flash.xyz);
+    // Darker lumps in front of it.
+    let at = direction.xz / (direction.y + 0.12);
+    let large = textureSampleLevel(cloud_noise, cloud_sampler, at * 0.11, 0.0).g;
+    let small = textureSampleLevel(cloud_noise, cloud_sampler, at * 0.37 + 0.31, 0.0).g;
+    let lumps = smoothstep(0.22, 0.78, large * 0.62 + small * 0.38);
+    let spread = 0.3 + 0.9 * pow(near, 9.0) + 4.5 * pow(near, 70.0);
+    return sky.flash.rgb * spread * mix(0.35, 1.5, lumps) * thick * cloud_fade(direction.y);
+}
+
 @fragment
 fn fs_model_sky(in: SkyOutput) -> @location(0) vec4<f32> {
     let direction = normalize(in.direction);
@@ -71,7 +88,7 @@ fn fs_model_sky(in: SkyOutput) -> @location(0) vec4<f32> {
         color = with_night(color, direction, pixel, above, share);
     }
 
-    color = mix(color + sun, cloud, share);
+    color = mix(color + sun, cloud, share) + flash_in_clouds(direction, share);
     // Light, as it is: not `shown_as`, which is for colours that were chosen.
     return vec4<f32>(color, 1.0);
 }
