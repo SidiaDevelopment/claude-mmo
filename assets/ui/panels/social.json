@@ -12,6 +12,15 @@
         430.0,
         624.0
       ],
+      "script": {
+        "name": "social",
+        "refs": {
+          "close": "window/close",
+          "friends": "window/friends",
+          "guild": "window/guild",
+          "party": "window/party"
+        }
+      },
       "type": "image",
       "look": "panel",
       "children": [
@@ -48,7 +57,6 @@
           "type": "instance",
           "component": "close_button",
           "set": {
-            "button.action": "close",
             "button.hint": "Close (O)"
           }
         },
@@ -80,7 +88,6 @@
           "type": "instance",
           "component": "button",
           "set": {
-            "button.action": "friends",
             "button.selected": "tab.friends",
             "button/label.text": "Friends"
           }
@@ -99,7 +106,6 @@
           "type": "instance",
           "component": "button",
           "set": {
-            "button.action": "party",
             "button.selected": "tab.party",
             "button/label.text": "Party"
           }
@@ -118,7 +124,6 @@
           "type": "instance",
           "component": "button",
           "set": {
-            "button.action": "guild",
             "button.selected": "tab.guild",
             "button/label.text": "Guild"
           }

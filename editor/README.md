@@ -66,6 +66,33 @@ pieces are put together from them:
 "Fills" under "Place" lets an element be as wide or as high as what it is
 in: that is how the face of a button follows the size of the button.
 
+## Scripts
+
+A script is code of the game that works with elements of a screen without
+knowing their names. It says which elements it needs, its slots; under
+"Script" an element is given a script, and the elements are dragged from the
+list onto its slots (or chosen). A slot takes only what fits: a button slot
+takes a button, or an instance that holds one. The problems list names an
+empty slot, one whose element is gone, and a button that nothing listens to.
+
+A script is declared in `crates/interface/src/script.rs`:
+
+```rust
+script! {
+    pub struct Leaving = "leaving", "The countdown before the character leaves the world" {
+        title: Text, "Where to, and in how many seconds";
+        cancel: Button, "Stops leaving";
+        quit_now: Button, "Closes the game at once";
+    }
+}
+```
+
+and added to `SCRIPTS` there. Every panel and the screen in the world has
+one for its buttons; buttons have no actions by name any more. The client asks its slots
+(`client/src/ui/leaving.rs`): `script.cancel.clicked(&sheet.clicked)`,
+`Values::new().put(&script.title, ...)`. A new script or slot needs the
+editor and the game built again; what is in a slot does not.
+
 An image shows either a drawn look of the styles or a picture file: any PNG
 in `assets/ui/images` is in its "Picture" list (a file put there while the
 editor is open appears by itself, and a changed file is read again). The

@@ -12,6 +12,12 @@
         448.0,
         94.0
       ],
+      "script": {
+        "name": "asking",
+        "refs": {
+          "cancel": "card/cancel"
+        }
+      },
       "type": "image",
       "look": "panel",
       "children": [
@@ -48,7 +54,6 @@
           "type": "instance",
           "component": "button",
           "set": {
-            "button.action": "cancel",
             "button/label.text": "Never mind"
           }
         }

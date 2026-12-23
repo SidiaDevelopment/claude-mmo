@@ -65,11 +65,9 @@ impl InventoryWindow {
                 _ => {}
             }
         });
-        for action in clicked {
-            match action.as_str() {
-                "close" => requests.push(Action::Toggle(Dock::Inventory)),
-                other => window::unknown("inventory", other),
-            }
+        let script: interface::script::Inventory = window::script(ctx, "inventory");
+        if script.close.clicked(&clicked) {
+            requests.push(Action::Toggle(Dock::Inventory));
         }
         drag_picture(ctx, world);
         if let Some(id) = self.confirming {
@@ -234,16 +232,14 @@ impl InventoryWindow {
         if sheet.missed {
             self.confirming = None;
         }
-        for action in sheet.actions {
-            match action.as_str() {
-                "destroy" => {
-                    requests.push(Action::Item(ItemRequest::Destroy { item: id }));
-                    self.selected = None;
-                    self.confirming = None;
-                }
-                "keep" => self.confirming = None,
-                other => window::unknown("destroy", other),
-            }
+        let script: interface::script::Destroy = window::script(ctx, "destroy");
+        if script.destroy.clicked(&sheet.clicked) {
+            requests.push(Action::Item(ItemRequest::Destroy { item: id }));
+            self.selected = None;
+            self.confirming = None;
+        }
+        if script.keep.clicked(&sheet.clicked) {
+            self.confirming = None;
         }
     }
 }

@@ -12,6 +12,13 @@
         520.0,
         550.0
       ],
+      "script": {
+        "name": "characters",
+        "refs": {
+          "enter": "window/enter",
+          "logout": "window/logout"
+        }
+      },
       "type": "image",
       "look": "panel",
       "children": [
@@ -90,7 +97,6 @@
           "type": "instance",
           "component": "main_button",
           "set": {
-            "button.action": "enter",
             "button.enabled": "characters.ready",
             "button/label.text": "Enter world"
           }
@@ -109,7 +115,6 @@
           "type": "instance",
           "component": "button",
           "set": {
-            "button.action": "logout",
             "button/label.text": "Log out"
           }
         },

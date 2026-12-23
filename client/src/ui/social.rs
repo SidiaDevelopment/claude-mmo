@@ -58,13 +58,18 @@ impl SocialWindow {
                 Tab::Guild => self.guild(ui, world, social, now, actions),
             }
         });
-        for action in clicked {
-            match action.as_str() {
-                "close" => actions.push(Action::Toggle(Dock::Social)),
-                "friends" => self.tab = Tab::Friends,
-                "party" => self.tab = Tab::Party,
-                "guild" => self.tab = Tab::Guild,
-                other => window::unknown("social", other),
+        let script: interface::script::Social = window::script(ctx, "social");
+        if script.close.clicked(&clicked) {
+            actions.push(Action::Toggle(Dock::Social));
+        }
+        let tabs = [
+            (&script.friends, Tab::Friends),
+            (&script.party, Tab::Party),
+            (&script.guild, Tab::Guild),
+        ];
+        for (button, tab) in tabs {
+            if button.clicked(&clicked) {
+                self.tab = tab;
             }
         }
     }

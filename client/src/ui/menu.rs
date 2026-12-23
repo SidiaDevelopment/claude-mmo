@@ -171,18 +171,21 @@ pub fn show(ctx: &egui::Context, page: Page, settings: &mut Settings, actions: &
 /// The panel `menu`.
 fn main(ctx: &egui::Context, actions: &mut Vec<Action>) {
     let sheet = window::sheet(ctx, "menu", theme::SHADE, &Values::new(), |_, _| {});
-    for action in sheet.actions {
-        actions.push(match action.as_str() {
-            "continue" => Action::Menu(None),
-            "options" => Action::Menu(Some(Page::Options(Section::Sound))),
-            "logout" => Action::Leave(Destination::Login),
-            "characters" => Action::Leave(Destination::Characters),
-            "quit" => Action::Leave(Destination::Desktop),
-            other => {
-                window::unknown("menu", other);
-                continue;
-            }
-        });
+    let script: interface::script::Menu = window::script(ctx, "menu");
+    let buttons = [
+        (&script.resume, Action::Menu(None)),
+        (
+            &script.options,
+            Action::Menu(Some(Page::Options(Section::Sound))),
+        ),
+        (&script.logout, Action::Leave(Destination::Login)),
+        (&script.characters, Action::Leave(Destination::Characters)),
+        (&script.quit, Action::Leave(Destination::Desktop)),
+    ];
+    for (button, action) in buttons {
+        if button.clicked(&sheet.clicked) {
+            actions.push(action);
+        }
     }
 }
 
@@ -198,12 +201,19 @@ fn options(ctx: &egui::Context, open: Section, settings: &mut Settings, actions:
             open.show(ui, settings);
         }
     });
-    for action in sheet.actions {
-        let section = Section::ALL.into_iter().find(|s| s.key() == action);
-        match (action.as_str(), section) {
-            ("back", _) => actions.push(Action::Menu(Some(Page::Main))),
-            (_, Some(section)) => actions.push(Action::Menu(Some(Page::Options(section)))),
-            (other, None) => window::unknown("options", other),
+    let script: interface::script::Options = window::script(ctx, "options");
+    if script.back.clicked(&sheet.clicked) {
+        actions.push(Action::Menu(Some(Page::Main)));
+    }
+    let sections = [
+        (&script.sound, Section::Sound),
+        (&script.display, Section::Display),
+        (&script.graphics, Section::Graphics),
+        (&script.camera, Section::Camera),
+    ];
+    for (button, section) in sections {
+        if button.clicked(&sheet.clicked) {
+            actions.push(Action::Menu(Some(Page::Options(section))));
         }
     }
 }

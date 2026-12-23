@@ -48,8 +48,23 @@ fn screen(ctx: &egui::Context, name: &str) -> Option<Screen> {
     screen
 }
 
-/// Shows a panel as a window. Returns the actions of the buttons that were
-/// clicked.
+/// The script of a panel with the elements in its slots, as the panel is
+/// now. Without the script on the panel its slots are empty: nothing is
+/// clicked and nothing is shown.
+pub fn script<S: interface::script::Bound + Default>(ctx: &egui::Context, name: &str) -> S {
+    let found = screen(ctx, name).and_then(|screen| S::of(&screen));
+    if found.is_none() {
+        tracing::warn!(
+            panel = name,
+            script = S::SCRIPT.name,
+            "the panel lacks its script"
+        );
+    }
+    found.unwrap_or_default()
+}
+
+/// Shows a panel as a window. Returns the buttons that were clicked, for the
+/// script of the panel to ask.
 pub fn show(
     ctx: &egui::Context,
     name: &str,
@@ -70,12 +85,16 @@ pub fn show_at(
     let Some(screen) = screen(ctx, name) else {
         return Vec::new();
     };
-    interface::live_with(ctx, &screen, source, how, &mut body)
+    heard(
+        name,
+        interface::live_with(ctx, &screen, source, how, &mut body),
+    )
 }
 
 /// What came of a [`sheet`].
 pub struct Sheet {
-    pub actions: Vec<String>,
+    /// The buttons that were clicked, for the script of the panel.
+    pub clicked: Vec<String>,
     /// A click beside the panel.
     pub missed: bool,
 }
@@ -90,7 +109,7 @@ pub fn sheet(
     mut body: impl FnMut(&mut Ui, &Placed),
 ) -> Sheet {
     let mut sheet = Sheet {
-        actions: Vec::new(),
+        clicked: Vec::new(),
         missed: false,
     };
     let Some(screen) = screen(ctx, name) else {
@@ -105,7 +124,8 @@ pub fn sheet(
             ctx.memory_mut(|m| m.set_modal_layer(ui.layer_id()));
             let behind = ui.allocate_rect(window, Sense::click_and_drag());
             ui.painter().rect_filled(window, 0.0, fill);
-            sheet.actions = interface::live_in(ui, &screen, window, source, &mut body);
+            let drawn = interface::live_in(ui, &screen, window, source, &mut body);
+            sheet.clicked = heard(name, drawn);
             sheet.missed = behind.clicked();
         });
     sheet
@@ -122,7 +142,11 @@ pub fn rect(ctx: &egui::Context, name: &str, reference: &str) -> Rect {
 #[cfg(not(test))]
 const _: fn(Rect) = |_| {};
 
-/// Says that a panel asks for something the game cannot do.
-pub fn unknown(panel: &str, action: &str) {
-    tracing::warn!(panel, action, "the panel asks for an unknown action");
+/// The buttons that were clicked. Panels have no actions by name: a button
+/// with one is not heard by anything.
+fn heard(panel: &str, drawn: interface::Drawn) -> Vec<String> {
+    for action in &drawn.actions {
+        tracing::warn!(panel, action, "the panel asks for an unknown action");
+    }
+    drawn.clicked
 }

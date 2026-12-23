@@ -48,16 +48,17 @@ impl LoginScreen {
         if enter {
             action = self.submit();
         }
-        for clicked in clicked {
-            match clicked.as_str() {
-                "submit" => action = self.submit(),
-                "register" | "login" => {
-                    self.registering = !self.registering;
-                    self.message = None;
-                }
-                "cancel" => action = Some(Action::Disconnect),
-                other => window::unknown(panel, other),
-            }
+        // Both panels have the same script.
+        let script: interface::script::Login = window::script(ctx, panel);
+        if script.submit.clicked(&clicked) {
+            action = self.submit();
+        }
+        if script.other.clicked(&clicked) {
+            self.registering = !self.registering;
+            self.message = None;
+        }
+        if script.cancel.clicked(&clicked) {
+            action = Some(Action::Disconnect);
         }
         action
     }

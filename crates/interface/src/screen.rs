@@ -36,6 +36,10 @@ pub struct Element {
     /// grid, see [`Arrange`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arrange: Option<Arrange>,
+    /// Code of the game that works with elements of the screen, and which
+    /// ones, see [`crate::script`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<crate::script::Attached>,
     /// The name of a yes-or-no value of the game; empty: always shown.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub visible: String,
@@ -454,6 +458,7 @@ impl Element {
             size,
             fill: Fill::None,
             arrange: None,
+            script: None,
             visible: String::new(),
             hint: String::new(),
             kind,
@@ -489,6 +494,9 @@ impl Element {
             Kind::Button { image, label, .. } => pointers.extend([image, label]),
             Kind::Bar { fill, .. } => pointers.push(fill),
             _ => {}
+        }
+        if let Some(script) = &mut self.script {
+            pointers.extend(script.refs.values_mut());
         }
         pointers.retain(|pointer| !pointer.is_empty());
         pointers

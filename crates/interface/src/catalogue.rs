@@ -121,7 +121,9 @@ impl Catalogue {
                 } => {
                     check(selected, ValueKind::Flag, "yes-or-no value");
                     check(enabled, ValueKind::Flag, "yes-or-no value");
-                    if !self.actions.iter().any(|(name, _)| name == action) {
+                    // With no action it is for a script to listen to.
+                    let known = self.actions.iter().any(|(name, _)| name == action);
+                    if !action.is_empty() && !known {
                         unknown.push(format!("{reference}: the game has no action \"{action}\""));
                     }
                 }
@@ -161,6 +163,8 @@ pub struct Values {
     texts: HashMap<String, String>,
     parts: HashMap<String, f32>,
     flags: HashMap<String, bool>,
+    /// By the reference of the text element.
+    put: HashMap<String, String>,
 }
 
 impl Values {
@@ -171,6 +175,16 @@ impl Values {
     #[must_use]
     pub fn text(mut self, key: &str, value: impl ToString) -> Self {
         self.texts.insert(key.to_owned(), value.to_string());
+        self
+    }
+
+    /// What the text in a slot of a script shows. An empty slot shows
+    /// nothing of it.
+    #[must_use]
+    pub fn put(mut self, slot: &crate::script::Text, value: impl ToString) -> Self {
+        if let Some(reference) = slot.reference() {
+            self.put.insert(reference.to_owned(), value.to_string());
+        }
         self
     }
 
@@ -198,5 +212,9 @@ impl Source for Values {
 
     fn flag(&self, key: &str) -> Option<bool> {
         self.flags.get(key).copied()
+    }
+
+    fn text_of(&self, reference: &str) -> Option<String> {
+        self.put.get(reference).cloned()
     }
 }

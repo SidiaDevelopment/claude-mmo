@@ -9,6 +9,8 @@
 //! Pieces that are used in many places are components, and a screen has instances of
 //! them (see [`component`]).
 //!
+//! Code of the game works with elements through scripts (see [`script`]).
+//!
 //! Every element has a reference, the names on the way to it: `own/health`.
 //! Code and other elements point at an element with it.
 
@@ -20,6 +22,7 @@ pub mod hud;
 pub mod panels;
 pub mod picture;
 pub mod screen;
+pub mod script;
 pub mod skin;
 pub mod style;
 

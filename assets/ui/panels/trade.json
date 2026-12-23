@@ -12,6 +12,13 @@
         568.0,
         620.0
       ],
+      "script": {
+        "name": "trade",
+        "refs": {
+          "cancel": "window/cancel",
+          "confirm": "window/confirm"
+        }
+      },
       "type": "image",
       "look": "panel",
       "children": [
@@ -132,7 +139,6 @@
           "type": "instance",
           "component": "confirm_button",
           "set": {
-            "button.action": "confirm",
             "button.enabled": "trade.ready",
             "button/label.text": "{trade.confirm}"
           }
@@ -151,7 +157,6 @@
           "type": "instance",
           "component": "button",
           "set": {
-            "button.action": "cancel",
             "button/label.text": "Cancel trade"
           }
         },

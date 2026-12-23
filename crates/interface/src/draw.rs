@@ -15,6 +15,11 @@ pub trait Source {
     /// 0 to 1, for bars.
     fn part(&self, key: &str) -> Option<f32>;
     fn flag(&self, key: &str) -> Option<bool>;
+    /// What the text element with this reference shows instead of its own
+    /// words: for a text in the slot of a script.
+    fn text_of(&self, _reference: &str) -> Option<String> {
+        None
+    }
 }
 
 /// A part that the game draws itself, and where the screen wants it.
@@ -44,6 +49,8 @@ pub struct Drawn {
     pub game_parts: Vec<Placed>,
     /// The actions of the buttons that were clicked.
     pub actions: Vec<String>,
+    /// The references of the buttons that were clicked, for scripts.
+    pub clicked: Vec<String>,
 }
 
 impl Drawn {
@@ -113,15 +120,15 @@ pub fn live(ctx: &egui::Context, screen: &Screen, source: &dyn Source) -> Drawn 
 
 /// Draws the screen over the whole window, and with `body` the parts of the
 /// game in it: in front of the frame they are in, and behind what comes
-/// after them. Returns the actions of the buttons that were clicked.
+/// after them. Returns the buttons that were clicked.
 pub fn live_with(
     ctx: &egui::Context,
     screen: &Screen,
     source: &dyn Source,
     show: Show,
     body: Body,
-) -> Vec<String> {
-    areas(ctx, screen, source, show, Some(body)).actions
+) -> Drawn {
+    areas(ctx, screen, source, show, Some(body))
 }
 
 fn areas(
@@ -168,13 +175,7 @@ fn areas(
 
 /// Draws the screen into `area` of `ui`, for the game: on a sheet that
 /// covers the window. See [`live_with`].
-pub fn live_in(
-    ui: &mut Ui,
-    screen: &Screen,
-    area: Rect,
-    source: &dyn Source,
-    body: Body,
-) -> Vec<String> {
+pub fn live_in(ui: &mut Ui, screen: &Screen, area: Rect, source: &dyn Source, body: Body) -> Drawn {
     let layout = screen.layout(area);
     let mut pass = Pass {
         layout: &layout,
@@ -196,7 +197,7 @@ pub fn live_in(
         }
         pass.element(ui, element, "");
     }
-    pass.drawn.actions
+    pass.drawn
 }
 
 /// Draws the screen into `area` of `ui` as it would look, for the editor.
@@ -304,7 +305,10 @@ impl Pass<'_, '_> {
                 shadow,
                 wrap,
             } => {
-                let text = fill(text, self.source);
+                let text = match self.source.text_of(&reference) {
+                    Some(text) => text,
+                    None => fill(text, self.source),
+                };
                 let font = match font {
                     Font::Body => FontId::proportional(*text_size),
                     Font::Display => skin::display(ui.ctx(), *text_size),
@@ -351,7 +355,10 @@ impl Pass<'_, '_> {
                 let response = live.then(|| {
                     let response = ui.interact(rect, id, Sense::click());
                     if response.clicked() {
-                        self.drawn.actions.push(action.clone());
+                        self.drawn.clicked.push(reference.clone());
+                        if !action.is_empty() {
+                            self.drawn.actions.push(action.clone());
+                        }
                     }
                     if element.hint.is_empty() {
                         response
@@ -519,7 +526,7 @@ mod tests {
     }
 
     #[test]
-    fn a_click_on_a_button_is_its_action() {
+    fn a_click_on_a_button_reaches_its_script() {
         let ctx = egui::Context::default();
         // A button is an instance of a component.
         let screen = crate::Components::located().expand(&hud::built_in());
@@ -556,6 +563,10 @@ mod tests {
         }
         frame(vec![button(true)]);
         let drawn = frame(vec![button(false)]);
-        assert_eq!(drawn.actions, ["menu"]);
+        // The button in the instance, which the script of the screen asks for.
+        assert_eq!(drawn.clicked, ["menu/button"]);
+        let script = <crate::script::Hud as crate::script::Bound>::of(&screen).unwrap();
+        assert!(script.menu.clicked(&drawn.clicked));
+        assert!(!script.help.clicked(&drawn.clicked));
     }
 }

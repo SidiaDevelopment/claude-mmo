@@ -3,7 +3,7 @@
 //! so that only what is on the screen is kept and looked after.
 //!
 //! A new panel needs a file in [`FOLDER`], an entry in [`PANELS`] with what
-//! the game offers it, and a place in the client that opens it and gives it
+//! the game offers it, a script for its buttons (see [`crate::script`]), and a place in the client that opens it and gives it
 //! its values.
 
 use std::collections::HashMap;
@@ -40,7 +40,7 @@ pub const PANELS: &[Panel] = &[
         about: "Shown while the character is dead",
         catalogue: Catalogue {
             values: &[],
-            actions: &[("respawn", "Brings the character back to life in the town")],
+            actions: &[],
             game_parts: &[],
         },
         built_in: include_str!("../../../assets/ui/panels/death.json"),
@@ -54,7 +54,7 @@ pub const PANELS: &[Panel] = &[
                 "5",
                 "Seconds that leaving the world takes",
             )],
-            actions: &[("close", "Closes the window")],
+            actions: &[],
             game_parts: &[],
         },
         built_in: include_str!("../../../assets/ui/panels/help.json"),
@@ -70,7 +70,7 @@ pub const PANELS: &[Panel] = &[
                 text("bag.used", "7", "Places of the bag that are taken"),
                 text("bag.size", "30", "Places of the bag"),
             ],
-            actions: &[("close", "Closes the window")],
+            actions: &[],
             game_parts: &[
                 part(
                     "worn",
@@ -92,10 +92,7 @@ pub const PANELS: &[Panel] = &[
         about: "Asks before an item is destroyed",
         catalogue: Catalogue {
             values: &[text("item.name", "3 Wolf Pelts", "The item, with how many")],
-            actions: &[
-                ("destroy", "Destroys the item for good"),
-                ("keep", "Closes the question"),
-            ],
+            actions: &[],
             game_parts: &[],
         },
         built_in: include_str!("../../../assets/ui/panels/destroy.json"),
@@ -109,12 +106,7 @@ pub const PANELS: &[Panel] = &[
                 flag("tab.party", "false", "The party is shown"),
                 flag("tab.guild", "false", "The guild is shown"),
             ],
-            actions: &[
-                ("close", "Closes the window"),
-                ("friends", "Shows the friends"),
-                ("party", "Shows the party"),
-                ("guild", "Shows the guild"),
-            ],
+            actions: &[],
             game_parts: &[part(
                 "lists",
                 [402.0, 494.0],
@@ -133,11 +125,7 @@ pub const PANELS: &[Panel] = &[
                 flag("tab.buy", "true", "The goods of the merchant are shown"),
                 flag("tab.sell", "false", "The bag is shown, to sell from"),
             ],
-            actions: &[
-                ("close", "Closes the window"),
-                ("buy", "Shows the goods of the merchant"),
-                ("sell", "Shows what can be sold"),
-            ],
+            actions: &[],
             game_parts: &[part(
                 "goods",
                 [540.0, 510.0],
@@ -159,10 +147,7 @@ pub const PANELS: &[Panel] = &[
                 ),
                 flag("trade.ready", "true", "The offers can be confirmed now"),
             ],
-            actions: &[
-                ("confirm", "Confirms the offers as they are shown"),
-                ("cancel", "Ends the trade"),
-            ],
+            actions: &[],
             game_parts: &[
                 part(
                     "mine",
@@ -193,7 +178,7 @@ pub const PANELS: &[Panel] = &[
                     "How the trade ended",
                 ),
             ],
-            actions: &[("dismiss", "Closes the window")],
+            actions: &[],
             game_parts: &[part(
                 "summary",
                 [540.0, 140.0],
@@ -219,10 +204,7 @@ pub const PANELS: &[Panel] = &[
                 ),
                 flag("invite.open", "true", "It can be accepted now"),
             ],
-            actions: &[
-                ("accept", "Accepts the invitation"),
-                ("decline", "Declines the invitation"),
-            ],
+            actions: &[],
             game_parts: &[],
         },
         built_in: include_str!("../../../assets/ui/panels/invitation.json"),
@@ -235,7 +217,7 @@ pub const PANELS: &[Panel] = &[
                 text("asked.name", "Bob", "Who was asked"),
                 text("asked.seconds", "24", "Seconds until the question is gone"),
             ],
-            actions: &[("cancel", "Takes the question back")],
+            actions: &[],
             game_parts: &[],
         },
         built_in: include_str!("../../../assets/ui/panels/asking.json"),
@@ -245,13 +227,7 @@ pub const PANELS: &[Panel] = &[
         about: "The menu, over the world",
         catalogue: Catalogue {
             values: &[],
-            actions: &[
-                ("continue", "Closes the menu"),
-                ("options", "Opens the options"),
-                ("logout", "Leaves to the login"),
-                ("characters", "Leaves to the character selection"),
-                ("quit", "Leaves and closes the game"),
-            ],
+            actions: &[],
             game_parts: &[],
         },
         built_in: include_str!("../../../assets/ui/panels/menu.json"),
@@ -267,13 +243,7 @@ pub const PANELS: &[Panel] = &[
                 flag("section.graphics", "false", "Graphics is open"),
                 flag("section.camera", "false", "Camera is open"),
             ],
-            actions: &[
-                ("back", "Back to the menu"),
-                ("sound", "Opens the sound options"),
-                ("display", "Opens the display options"),
-                ("graphics", "Opens the graphics options"),
-                ("camera", "Opens the camera options"),
-            ],
+            actions: &[],
             game_parts: &[part(
                 "settings",
                 [640.0, 1200.0],
@@ -287,11 +257,6 @@ pub const PANELS: &[Panel] = &[
         about: "The countdown before the character leaves the world",
         catalogue: Catalogue {
             values: &[
-                text(
-                    "leaving.title",
-                    "Quitting in 4 s",
-                    "Where to, and in how many seconds",
-                ),
                 flag("leaving.quitting", "true", "The game is being closed"),
                 text(
                     "stays.seconds",
@@ -299,10 +264,7 @@ pub const PANELS: &[Panel] = &[
                     "Seconds a character stays in the world without its player",
                 ),
             ],
-            actions: &[
-                ("stay", "Stops leaving"),
-                ("quit", "Closes the game at once"),
-            ],
+            actions: &[],
             game_parts: &[],
         },
         built_in: include_str!("../../../assets/ui/panels/leaving.json"),
@@ -320,11 +282,7 @@ pub const PANELS: &[Panel] = &[
                     "What is being waited for",
                 ),
             ],
-            actions: &[
-                ("submit", "Logs in with what was typed"),
-                ("register", "To creating an account"),
-                ("cancel", "Stops logging in"),
-            ],
+            actions: &[],
             game_parts: &[part(
                 "fields",
                 [460.0, 200.0],
@@ -346,11 +304,7 @@ pub const PANELS: &[Panel] = &[
                     "What is being waited for",
                 ),
             ],
-            actions: &[
-                ("submit", "Creates the account with what was typed"),
-                ("login", "To logging in"),
-                ("cancel", "Stops logging in"),
-            ],
+            actions: &[],
             game_parts: &[part(
                 "fields",
                 [460.0, 300.0],
@@ -375,10 +329,7 @@ pub const PANELS: &[Panel] = &[
                     "What is being waited for, or nothing",
                 ),
             ],
-            actions: &[
-                ("enter", "Enters the world with the chosen character"),
-                ("logout", "Back to the login"),
-            ],
+            actions: &[],
             game_parts: &[part(
                 "list",
                 [460.0, 340.0],
@@ -463,6 +414,8 @@ mod tests {
             assert_eq!(shown.problems(), Vec::<String>::new(), "{}", panel.name);
             let unknown = panel.catalogue.unknown(&shown);
             assert_eq!(unknown, Vec::<String>::new(), "{}", panel.name);
+            let scripts = crate::script::problems(&shown, true);
+            assert_eq!(scripts, Vec::<String>::new(), "{}", panel.name);
             assert_eq!(
                 screen.to_text().replace("\r\n", "\n"),
                 panel.built_in.replace("\r\n", "\n"),

@@ -12,6 +12,13 @@
         396.0,
         120.0
       ],
+      "script": {
+        "name": "hud",
+        "refs": {
+          "help": "help",
+          "menu": "menu"
+        }
+      },
       "type": "image",
       "look": "panel",
       "children": [
@@ -253,7 +260,6 @@
       "type": "instance",
       "component": "button",
       "set": {
-        "button.action": "menu",
         "button/label.text": "Menu"
       }
     },
@@ -275,7 +281,6 @@
       "type": "instance",
       "component": "button",
       "set": {
-        "button.action": "help",
         "button.selected": "help.open",
         "button/label.text": "Help (H)"
       }

@@ -39,10 +39,8 @@ pub const VALUES: &[Value] = &[
 ];
 
 /// What a button can do.
-pub const ACTIONS: &[(&str, &str)] = &[
-    ("help", "Opens and closes the help"),
-    ("menu", "Opens the menu"),
-];
+/// Its buttons are in the slots of the script `hud`.
+pub const ACTIONS: &[(&str, &str)] = &[];
 
 pub const GAME_PARTS: &[GamePart] = &[
     GamePart {
@@ -91,6 +89,8 @@ mod tests {
         let shown = crate::Components::located().expand(&screen);
         assert_eq!(shown.problems(), Vec::<String>::new());
         assert_eq!(CATALOGUE.unknown(&shown), Vec::<String>::new());
+        let scripts = crate::script::problems(&shown, true);
+        assert_eq!(scripts, Vec::<String>::new());
         // As the editor would save it.
         assert_eq!(
             screen.to_text().replace("\r\n", "\n"),

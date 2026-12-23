@@ -12,6 +12,14 @@
         568.0,
         640.0
       ],
+      "script": {
+        "name": "shop",
+        "refs": {
+          "buy": "window/buy",
+          "close": "window/close",
+          "sell": "window/sell"
+        }
+      },
       "type": "image",
       "look": "panel",
       "children": [
@@ -48,7 +56,6 @@
           "type": "instance",
           "component": "close_button",
           "set": {
-            "button.action": "close",
             "button.hint": "Close (E)"
           }
         },
@@ -80,7 +87,6 @@
           "type": "instance",
           "component": "button",
           "set": {
-            "button.action": "buy",
             "button.selected": "tab.buy",
             "button/label.text": "Buy"
           }
@@ -99,7 +105,6 @@
           "type": "instance",
           "component": "button",
           "set": {
-            "button.action": "sell",
             "button.selected": "tab.sell",
             "button/label.text": "Sell"
           }

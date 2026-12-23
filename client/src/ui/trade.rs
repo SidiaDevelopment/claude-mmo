@@ -77,13 +77,13 @@ impl TradeWindow {
             "notice" => notice(ui, world, trade, now),
             _ => {}
         });
-        for action in clicked {
-            match action.as_str() {
-                // Exactly what is drawn in this frame.
-                "confirm" => actions.push(Action::TradeConfirm(view.version)),
-                "cancel" => actions.push(Action::TradeCancel),
-                other => window::unknown("trade", other),
-            }
+        let script: interface::script::Trade = window::script(ctx, "trade");
+        if script.confirm.clicked(&clicked) {
+            // Exactly what is drawn in this frame.
+            actions.push(Action::TradeConfirm(view.version));
+        }
+        if script.cancel.clicked(&clicked) {
+            actions.push(Action::TradeCancel);
         }
     }
 
@@ -263,10 +263,8 @@ fn summary(ctx: &egui::Context, world: &World, ended: &Ended, actions: &mut Vec<
             }
         });
     });
-    for action in clicked {
-        match action.as_str() {
-            "dismiss" => actions.push(Action::TradeDismiss),
-            other => window::unknown("trade_ended", other),
-        }
+    let script: interface::script::TradeEnded = window::script(ctx, "trade_ended");
+    if script.dismiss.clicked(&clicked) {
+        actions.push(Action::TradeDismiss);
     }
 }

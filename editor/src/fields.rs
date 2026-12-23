@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use interface::component::Value;
 use interface::screen::{within, Anchor, Attach, By, Element, Fill, Font, Kind, Tint};
+use interface::script;
 use interface::style;
 use interface::{component, skin, Catalogue, Component};
 
@@ -117,6 +118,20 @@ impl Editing {
         let offered: Vec<(String, &'static str)> = later
             .filter_map(|r| Some((r.clone(), self.doc.screen.find(r)?.kind.label())))
             .collect();
+        // What fits each slot of its script: also an instance that holds one.
+        let script_of = self.doc.screen.find(&chosen);
+        let script_of = script_of.and_then(|e| script::find(&e.script.as_ref()?.name));
+        let fitting: Vec<Vec<(String, &'static str)>> = script_of.map_or_else(Vec::new, |found| {
+            let shown = self.shown(shared);
+            let fits = |slot: &script::Slot| {
+                let fits = references
+                    .iter()
+                    .filter(|r| script::resolve(&shown, r, slot.wants).is_some());
+                fits.filter_map(|r| Some((r.clone(), self.doc.screen.find(r)?.kind.label())))
+                    .collect()
+            };
+            found.slots.iter().map(fits).collect()
+        });
         let focus_text = std::mem::take(&mut self.focus_text);
         let Some(element) = self.doc.screen.find_mut(&chosen) else {
             return;
@@ -157,6 +172,10 @@ impl Editing {
                 &offered,
                 &shared.pictures,
             );
+        });
+
+        card(ui, "Script", |ui| {
+            script_fields(ui, &mut element.script, &fitting)
         });
 
         let mut anchor = element.anchor;
@@ -337,6 +356,8 @@ impl Editing {
             // With what its instances set: the actions of their buttons.
             problems.extend(self.catalogue().unknown(&self.shown(shared)));
         }
+        let whole = self.component_size.is_none();
+        problems.extend(script::problems(&self.shown(shared), whole));
         if problems.is_empty() {
             return;
         }
@@ -573,6 +594,72 @@ fn action_pick(ui: &mut Ui, id: &str, action: &mut String, catalogue: &Catalogue
                 ui.weak("The game offers this screen no actions yet.");
             }
         });
+}
+
+/// The script of an element and what is in its slots. `fitting`: for each
+/// slot of the script, the elements that can be put in it.
+fn script_fields(
+    ui: &mut Ui,
+    attached: &mut Option<script::Attached>,
+    fitting: &[Vec<(String, &'static str)>],
+) {
+    grid("script").show(ui, |ui| {
+        ui.label("Runs").on_hover_text(
+            "Code of the game that works with elements of this screen. Its slots say with \
+             which: drag them from the list of elements onto the slots.",
+        );
+        let now = attached.as_ref().map(|a| a.name.clone());
+        let shown = match &now {
+            None => "none".to_owned(),
+            Some(name) if script::find(name).is_some() => name.clone(),
+            Some(name) => format!("{name} (unknown)"),
+        };
+        ComboBox::from_id_salt("script")
+            .selected_text(shown)
+            .width(FIELD)
+            .show_ui(ui, |ui| {
+                if ui.selectable_label(now.is_none(), "none").clicked() {
+                    *attached = None;
+                }
+                for found in script::SCRIPTS {
+                    let is = now.as_deref() == Some(found.name);
+                    let choice = ui.selectable_label(is, found.name);
+                    if choice.on_hover_text(found.about).clicked() && !is {
+                        *attached = Some(script::Attached {
+                            name: found.name.to_owned(),
+                            refs: BTreeMap::new(),
+                        });
+                    }
+                }
+            });
+        ui.end_row();
+        let Some(attached) = attached else {
+            return;
+        };
+        let Some(found) = script::find(&attached.name) else {
+            return;
+        };
+        for (index, wanted) in found.slots.iter().enumerate() {
+            let hint = format!("{}\nTakes {}.", wanted.about, wanted.wants.label());
+            ui.label(wanted.name.replace('_', " ")).on_hover_text(hint);
+            let none = Vec::new();
+            let offered = fitting.get(index).unwrap_or(&none);
+            let kinds: Vec<&str> = offered.iter().map(|(_, kind)| *kind).collect();
+            let before = attached.refs.get(wanted.name).cloned().unwrap_or_default();
+            let mut reference = before.clone();
+            let id = format!("slot {}", wanted.name);
+            slot(ui, &id, &mut reference, offered, &kinds);
+            ui.end_row();
+            if reference == before {
+                continue;
+            }
+            if reference.is_empty() {
+                attached.refs.remove(wanted.name);
+            } else {
+                attached.refs.insert(wanted.name.to_owned(), reference);
+            }
+        }
+    });
 }
 
 /// A field that holds another element: one is dragged onto it from the list

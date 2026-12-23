@@ -41,11 +41,10 @@ pub fn show(
         let values = Values::new()
             .text("asked.name", &asked.name)
             .text("asked.seconds", format!("{left:.0}"));
-        for action in window::show(ctx, "asking", &values, |_, _| {}) {
-            match action.as_str() {
-                "cancel" => actions.push(Action::TradeCancel),
-                other => window::unknown("asking", other),
-            }
+        let script: interface::script::Asking = window::script(ctx, "asking");
+        let clicked = window::show(ctx, "asking", &values, |_, _| {});
+        if script.cancel.clicked(&clicked) {
+            actions.push(Action::TradeCancel);
         }
         down += PITCH;
     }
@@ -62,12 +61,13 @@ pub fn show(
             instance,
             ..Show::default()
         };
-        for action in window::show_at(ctx, "invitation", &values, how, |_, _| {}) {
-            match action.as_str() {
-                "accept" => actions.push(card.yes.clone()),
-                "decline" => actions.push(card.no.clone()),
-                other => window::unknown("invitation", other),
-            }
+        let script: interface::script::Invitation = window::script(ctx, "invitation");
+        let clicked = window::show_at(ctx, "invitation", &values, how, |_, _| {});
+        if script.accept.clicked(&clicked) {
+            actions.push(card.yes.clone());
+        }
+        if script.decline.clicked(&clicked) {
+            actions.push(card.no.clone());
         }
         down += PITCH;
     }

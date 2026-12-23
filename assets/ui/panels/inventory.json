@@ -12,6 +12,12 @@
         430.0,
         663.0
       ],
+      "script": {
+        "name": "inventory",
+        "refs": {
+          "close": "window/close"
+        }
+      },
       "type": "image",
       "look": "panel",
       "children": [
@@ -48,7 +54,6 @@
           "type": "instance",
           "component": "close_button",
           "set": {
-            "button.action": "close",
             "button.hint": "Close (I)"
           }
         },

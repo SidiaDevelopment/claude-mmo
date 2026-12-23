@@ -10,17 +10,18 @@ use crate::game::{Destination, Leaving};
 /// The panel `leaving`. `stays`: seconds that a character without a client
 /// stays in the world.
 pub fn show(ctx: &egui::Context, leaving: Leaving, stays: u8, now: f64, actions: &mut Vec<Action>) {
+    // Which button is which, and where the title is, the panel says.
+    let script: interface::script::Leaving = window::script(ctx, "leaving");
     let values = Values::new()
-        .text("leaving.title", title(leaving, now))
+        .put(&script.title, title(leaving, now))
         .flag("leaving.quitting", leaving.to == Destination::Desktop)
         .text("stays.seconds", stays);
     let sheet = window::sheet(ctx, "leaving", theme::SHADE, &values, |_, _| {});
-    for action in sheet.actions {
-        match action.as_str() {
-            "stay" => actions.push(Action::StayInWorld),
-            "quit" => actions.push(Action::QuitNow),
-            other => window::unknown("leaving", other),
-        }
+    if script.cancel.clicked(&sheet.clicked) {
+        actions.push(Action::StayInWorld);
+    }
+    if script.quit_now.clicked(&sheet.clicked) {
+        actions.push(Action::QuitNow);
     }
 }
 

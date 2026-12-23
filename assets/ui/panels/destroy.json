@@ -12,6 +12,13 @@
         448.0,
         196.0
       ],
+      "script": {
+        "name": "destroy",
+        "refs": {
+          "destroy": "window/destroy",
+          "keep": "window/keep"
+        }
+      },
       "type": "image",
       "look": "panel",
       "children": [
@@ -81,7 +88,6 @@
           "type": "instance",
           "component": "danger_button",
           "set": {
-            "button.action": "destroy",
             "button/label.text": "Destroy"
           }
         },
@@ -99,7 +105,6 @@
           "type": "instance",
           "component": "button",
           "set": {
-            "button.action": "keep",
             "button/label.text": "Keep it"
           }
         }

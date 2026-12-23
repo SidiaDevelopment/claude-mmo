@@ -12,6 +12,12 @@
         568.0,
         336.0
       ],
+      "script": {
+        "name": "trade_ended",
+        "refs": {
+          "dismiss": "window/ok"
+        }
+      },
       "type": "image",
       "look": "panel",
       "children": [
@@ -117,7 +123,6 @@
           "type": "instance",
           "component": "main_button",
           "set": {
-            "button.action": "dismiss",
             "button/label.text": "OK"
           }
         }

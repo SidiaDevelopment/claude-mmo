@@ -63,13 +63,15 @@ impl ShopWindow {
                 self.buy_list(ui, world, shop, actions);
             }
         });
-        for action in clicked {
-            match action.as_str() {
-                "close" => actions.push(Action::CloseShop),
-                "buy" => self.selling = false,
-                "sell" => self.selling = true,
-                other => window::unknown("shop", other),
-            }
+        let script: interface::script::Shop = window::script(ctx, "shop");
+        if script.close.clicked(&clicked) {
+            actions.push(Action::CloseShop);
+        }
+        if script.buy.clicked(&clicked) {
+            self.selling = false;
+        }
+        if script.sell.clicked(&clicked) {
+            self.selling = true;
         }
     }
 

@@ -12,6 +12,16 @@
         1776.0,
         1344.0
       ],
+      "script": {
+        "name": "options",
+        "refs": {
+          "back": "page/back",
+          "camera": "page/camera",
+          "display": "page/display",
+          "graphics": "page/graphics",
+          "sound": "page/sound"
+        }
+      },
       "type": "group",
       "children": [
         {
@@ -47,7 +57,6 @@
           "type": "instance",
           "component": "main_button",
           "set": {
-            "button.action": "back",
             "button/label.text": "Back (Esc)"
           }
         },
@@ -79,7 +88,6 @@
           "type": "instance",
           "component": "button",
           "set": {
-            "button.action": "sound",
             "button.selected": "section.sound",
             "button/label.text": "Sound"
           }
@@ -98,7 +106,6 @@
           "type": "instance",
           "component": "button",
           "set": {
-            "button.action": "display",
             "button.selected": "section.display",
             "button/label.text": "Display"
           }
@@ -117,7 +124,6 @@
           "type": "instance",
           "component": "button",
           "set": {
-            "button.action": "graphics",
             "button.selected": "section.graphics",
             "button/label.text": "Graphics"
           }
@@ -136,7 +142,6 @@
           "type": "instance",
           "component": "button",
           "set": {
-            "button.action": "camera",
             "button.selected": "section.camera",
             "button/label.text": "Camera"
           }

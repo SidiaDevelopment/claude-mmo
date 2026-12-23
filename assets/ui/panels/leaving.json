@@ -12,6 +12,14 @@
         448.0,
         172.0
       ],
+      "script": {
+        "name": "leaving",
+        "refs": {
+          "cancel": "notice/cancel",
+          "quit_now": "quit/now",
+          "title": "notice/title"
+        }
+      },
       "type": "image",
       "look": "panel",
       "children": [
@@ -27,7 +35,7 @@
             36.0
           ],
           "type": "text",
-          "text": "{leaving.title}",
+          "text": "Quitting in 4 s",
           "text_size": 28.0,
           "color": "gold",
           "font": "display",
@@ -81,7 +89,6 @@
           "type": "instance",
           "component": "main_button",
           "set": {
-            "button.action": "stay",
             "button/label.text": "Cancel (Esc)"
           }
         }
@@ -120,7 +127,6 @@
           "type": "instance",
           "component": "button",
           "set": {
-            "button.action": "quit",
             "button/label.text": "Quit now"
           }
         },

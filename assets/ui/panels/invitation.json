@@ -12,6 +12,13 @@
         448.0,
         94.0
       ],
+      "script": {
+        "name": "invitation",
+        "refs": {
+          "accept": "card/accept",
+          "decline": "card/decline"
+        }
+      },
       "type": "image",
       "look": "panel",
       "children": [
@@ -48,7 +55,6 @@
           "type": "instance",
           "component": "confirm_button",
           "set": {
-            "button.action": "accept",
             "button.enabled": "invite.open",
             "button/label.text": "Accept"
           }
@@ -67,7 +73,6 @@
           "type": "instance",
           "component": "button",
           "set": {
-            "button.action": "decline",
             "button/label.text": "Decline"
           }
         },

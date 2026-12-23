@@ -62,12 +62,16 @@ pub fn show(
         status,
     };
     let drawn = interface::live(ctx, &screen, &live);
+    let script = <interface::script::Hud as interface::script::Bound>::of(&screen);
+    let script = script.unwrap_or_default();
+    if script.help.clicked(&drawn.clicked) {
+        actions.push(Action::Toggle(Dock::Help));
+    }
+    if script.menu.clicked(&drawn.clicked) {
+        actions.push(Action::Menu(Some(Page::Main)));
+    }
     for action in &drawn.actions {
-        match action.as_str() {
-            "help" => actions.push(Action::Toggle(Dock::Help)),
-            "menu" => actions.push(Action::Menu(Some(Page::Main))),
-            unknown => tracing::warn!(action = unknown, "the screen asks for an unknown action"),
-        }
+        tracing::warn!(action, "the screen asks for an unknown action");
     }
     if let Some(place) = drawn.part("party") {
         party(ctx, world, social, place);
@@ -740,10 +744,9 @@ fn death_notice(ctx: &egui::Context, dead: bool, actions: &mut Vec<Action>) {
         0.0,
         Color32::from_rgba_unmultiplied(60, 0, 0, 90),
     );
-    for action in window::show(ctx, "death", &interface::Values::new(), |_, _| {}) {
-        match action.as_str() {
-            "respawn" => actions.push(Action::Respawn),
-            other => window::unknown("death", other),
-        }
+    let script: interface::script::Death = window::script(ctx, "death");
+    let clicked = window::show(ctx, "death", &interface::Values::new(), |_, _| {});
+    if script.respawn.clicked(&clicked) {
+        actions.push(Action::Respawn);
     }
 }

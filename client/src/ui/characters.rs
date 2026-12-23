@@ -87,13 +87,12 @@ impl CharacterScreen {
                 theme::problem(ui, message);
             }
         });
-        for clicked in clicked {
-            match (clicked.as_str(), self.selected) {
-                ("enter", Some(id)) => action = Some(Action::EnterWorld(id)),
-                ("enter", None) => {}
-                ("logout", _) => action = Some(Action::Disconnect),
-                (other, _) => window::unknown("characters", other),
-            }
+        let script: interface::script::Characters = window::script(ctx, "characters");
+        if let (true, Some(id)) = (script.enter.clicked(&clicked), self.selected) {
+            action = Some(Action::EnterWorld(id));
+        }
+        if script.logout.clicked(&clicked) {
+            action = Some(Action::Disconnect);
         }
         action
     }

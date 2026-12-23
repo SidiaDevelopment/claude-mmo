@@ -12,6 +12,12 @@
         392.0,
         236.0
       ],
+      "script": {
+        "name": "death",
+        "refs": {
+          "respawn": "notice/respawn"
+        }
+      },
       "type": "image",
       "look": "panel",
       "children": [
@@ -81,7 +87,6 @@
           "type": "instance",
           "component": "main_button",
           "set": {
-            "button.action": "respawn",
             "button/label.text": "Respawn (R)"
           }
         }
