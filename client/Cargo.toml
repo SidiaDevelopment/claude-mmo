@@ -19,6 +19,7 @@ netclient.workspace = true
 protocol.workspace = true
 gamedata.workspace = true
 collision.workspace = true
+worldclock.workspace = true
 # For the pretend server of `--showcase`.
 rules.workspace = true
 

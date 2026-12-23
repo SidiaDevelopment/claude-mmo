@@ -1,0 +1,9 @@
+[package]
+name = "worldclock"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "What client and server agree on about time: hour of the day and weather."
+
+[lints]
+workspace = true

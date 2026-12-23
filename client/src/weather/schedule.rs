@@ -1,36 +1,15 @@
-//! Which weather there is on a map at a time of the server's clock. A pure
-//! function of the two: nothing is sent, and everybody sees the same clouds, the
-//! same rain and every flash at the same moment. Knows neither engine nor network.
+//! What the weather on a map looks like at a world time. A pure function of the two:
+//! nothing is sent, and everybody sees the same clouds, the same rain and every flash
+//! at the same moment. Knows neither engine nor network.
 //!
-//! Time is cut into fronts of about [`FRONT`] seconds, each with its own state,
-//! and into short slots with at most one strike of lightning. How one state takes the
-//! place of the last is in [`super::front`].
+//! Which state holds when is in `worldclock`, for the server needs it too. Here time is
+//! also cut into short slots with at most one strike of lightning. How one state takes
+//! the place of the last is in [`super::front`].
+
+use worldclock::weather::{Front, Schedule as Fronts};
 
 use super::front::{Front as Line, Passage};
-use super::{Numbers, State};
-
-/// Seconds from one front to the next, and how much earlier or later each can
-/// begin: they last from 8 to 24 minutes. The shortest is as long as the longest
-/// [`Passage`], so that nothing begins before the last thing is over.
-const FRONT: f64 = 960.0;
-const EARLIER_OR_LATER: f64 = 240.0;
-
-/// States follow each other in groups that make sense: clouds before rain, rain
-/// before a storm. How often each is chosen, out of the sum. All begin with fair
-/// weather and end with something that can come before it.
-const GROUPS: [(u32, [State; 6]); 8] = {
-    use State::{Clear, Fair, HeavyRain, Mist, Overcast, Rain, Thunderstorm};
-    [
-        (18, [Fair, Clear, Fair, Clear, Fair, Clear]),
-        (16, [Fair, Clear, Fair, Overcast, Fair, Clear]),
-        (8, [Fair, Clear, Mist, Overcast, Fair, Clear]),
-        (12, [Fair, Clear, Fair, Rain, Fair, Clear]),
-        (9, [Fair, Overcast, Rain, Overcast, Fair, Clear]),
-        (11, [Fair, Overcast, Rain, HeavyRain, Rain, Overcast]),
-        (17, [Fair, Overcast, Rain, Thunderstorm, Rain, Overcast]),
-        (9, [Fair, Overcast, HeavyRain, Thunderstorm, Rain, Overcast]),
-    ]
-};
+use super::{Look, Numbers, State};
 
 /// Seconds until everything is wet in heavy rain, and until it is dry again.
 const WETTING: f64 = 60.0;
@@ -57,18 +36,10 @@ const FARTHEST: f32 = 3600.0;
 const DISTANT: f32 = 14_000.0;
 const ASIDE: f32 = 38.0;
 
-/// One weather after another on one map.
+/// The picture of one weather after another on one map.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Schedule {
-    seed: u64,
-}
-
-/// A stretch of one state, with the [`Passage`] to it at its beginning.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Front {
-    pub state: State,
-    pub begins: f64,
-    pub ends: f64,
+    fronts: Fronts,
 }
 
 /// A lightning strike.
@@ -85,76 +56,19 @@ pub struct Strike {
 
 impl Schedule {
     pub fn of(map: &str) -> Self {
-        // FNV; a hasher of the standard library may change.
-        let seed = map.bytes().fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-        });
-        Self { seed }
-    }
-
-    /// From 0 to 1; always the same for the same numbers.
-    fn random(&self, kind: u64, number: i64) -> f64 {
-        let mut x = self.seed ^ kind.wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        x = x.wrapping_add((number as u64).wrapping_mul(0xd1b5_4a32_d192_ed03));
-        for factor in [0xbf58_476d_1ce4_e5b9, 0x94d0_49bb_1331_11eb] {
-            x = (x ^ (x >> 30)).wrapping_mul(factor);
-        }
-        ((x ^ (x >> 31)) >> 11) as f64 / (1u64 << 53) as f64
-    }
-
-    fn begin(&self, number: i64) -> f64 {
-        let off = (self.random(1, number) * 2.0 - 1.0) * EARLIER_OR_LATER;
-        number as f64 * FRONT + off
-    }
-
-    fn state(&self, number: i64) -> State {
-        let sum: u32 = GROUPS.iter().map(|(share, _)| share).sum();
-        let mut chosen = self.random(2, number.div_euclid(6)) * f64::from(sum);
-        let place = number.rem_euclid(6) as usize;
-        for (share, states) in &GROUPS {
-            chosen -= f64::from(*share);
-            if chosen < 0.0 {
-                return states[place];
-            }
-        }
-        State::Fair
-    }
-
-    fn number_at(&self, time: f64) -> i64 {
-        let near = (time / FRONT).floor() as i64;
-        // It can have begun late, or the next one early.
-        let number = if time < self.begin(near) {
-            near - 1
-        } else {
-            near
-        };
-        if time >= self.begin(number + 1) {
-            number + 1
-        } else {
-            number
-        }
-    }
-
-    fn front(&self, number: i64) -> Front {
-        Front {
-            state: self.state(number),
-            begins: self.begin(number),
-            ends: self.begin(number + 1),
+        Self {
+            fronts: Fronts::of(map),
         }
     }
 
     /// The front at a time, and the state before it.
     pub fn at(&self, time: f64) -> (State, Front) {
-        let time = if time.is_finite() { time } else { 0.0 };
-        let number = self.number_at(time);
-        (self.state(number - 1), self.front(number))
+        self.fronts.at(time)
     }
 
     /// The fronts that begin within so many seconds.
     pub fn upcoming(&self, time: f64, seconds: f64) -> Vec<Front> {
-        let first = self.number_at(time) + 1;
-        let fronts = (first..first + 32).map(|n| self.front(n));
-        fronts.take_while(|f| f.begins < time + seconds).collect()
+        self.fronts.upcoming(time, seconds)
     }
 
     /// How the state of a time came, and how many seconds ago that began.
@@ -183,14 +97,14 @@ impl Schedule {
 
     /// The strike of a slot, if there are so many in a minute.
     fn strike(&self, slot: i64, weather: impl Fn(f64) -> Sky) -> Option<Strike> {
-        let time = slot as f64 * SLOT + self.random(3, slot) * LATEST;
+        let time = slot as f64 * SLOT + self.fronts.random(3, slot) * LATEST;
         let sky = weather(time);
-        if self.random(4, slot) >= f64::from(sky.a_minute) * SLOT / 60.0 {
+        if self.fronts.random(4, slot) >= f64::from(sky.a_minute) * SLOT / 60.0 {
             return None;
         }
         // More of them far away than near: there is more room.
-        let far = self.random(5, slot).powf(0.8) as f32;
-        let turn = self.random(6, slot) as f32;
+        let far = self.fronts.random(5, slot).powf(0.8) as f32;
+        let turn = self.fronts.random(6, slot) as f32;
         let place = match sky.line.and_then(|line| line.storm()) {
             Some((to, away)) => {
                 let aside = ((turn * 2.0 - 1.0) * ASIDE).to_radians();
@@ -205,8 +119,8 @@ impl Schedule {
         Some(Strike {
             time,
             place: place.to_array(),
-            seed: (self.random(7, slot) * f64::from(u32::MAX)) as u32,
-            has_bolt: self.random(8, slot) < 0.65,
+            seed: (self.fronts.random(7, slot) * f64::from(u32::MAX)) as u32,
+            has_bolt: self.fronts.random(8, slot) < 0.65,
         })
     }
 
@@ -408,9 +322,6 @@ mod tests {
         let differ =
             |t: i32| a.at(f64::from(t) * 700.0) != Schedule::of("meadow").at(f64::from(t) * 700.0);
         assert!((0..20).any(differ));
-        // These must never change by accident: clients of two versions would
-        // see two weathers.
-        assert_eq!(Schedule::of("").seed, 0xcbf2_9ce4_8422_2325);
     }
 
     #[test]
@@ -431,36 +342,24 @@ mod tests {
         }
     }
 
+    /// The townsfolk go inside when `worldclock` says that it rains.
     #[test]
-    fn it_is_mostly_clear_or_fair_and_storms_are_rare_but_come() {
-        let schedule = Schedule::of("town");
-        let samples = 100_000;
-        let share = |wanted: &[State]| {
-            let times = (0..samples).map(|i| f64::from(i) * 60.0);
-            let hits = times.filter(|t| wanted.contains(&schedule.at(*t).1.state));
-            hits.count() as f64 / f64::from(samples)
-        };
-        let good = share(&[State::Clear, State::Fair]);
-        assert!((0.48..0.7).contains(&good), "{good}");
-        let storms = share(&[State::Thunderstorm]);
-        assert!((0.03..0.10).contains(&storms), "{storms}");
-    }
-
-    #[test]
-    fn a_storm_never_follows_good_weather() {
-        use State::{Clear, Fair, HeavyRain, Overcast, Rain, Thunderstorm};
-        let schedule = Schedule::of("meadow");
-        let mut time = 0.0;
-        for _ in 0..5000 {
-            let (before, front) = schedule.at(time);
-            match front.state {
-                Thunderstorm => assert!([Rain, HeavyRain].contains(&before), "{before:?}"),
-                HeavyRain => assert!([Rain, Overcast].contains(&before), "{before:?}"),
-                Clear => assert!([Fair].contains(&before), "{before:?}"),
-                _ => {}
+    fn it_rains_in_the_picture_when_the_server_thinks_so() {
+        let (schedule, server) = (Schedule::of("town"), Fronts::of("town"));
+        let mut both = [0; 2];
+        for i in 0..20_000 {
+            let time = 1.8e9 + f64::from(i) * 10.0;
+            let raining = server.is_raining(time);
+            // Not in the moments in which it begins or ends.
+            if raining == server.is_raining(time - 60.0)
+                && raining == server.is_raining(time + 80.0)
+            {
+                let rain = schedule.numbers(time).rain;
+                assert_eq!(rain > 0.0, raining, "{time}: {rain}");
+                both[usize::from(raining)] += 1;
             }
-            time = front.ends;
         }
+        assert!(both[0] > 1000 && both[1] > 1000, "{both:?}");
     }
 
     #[test]

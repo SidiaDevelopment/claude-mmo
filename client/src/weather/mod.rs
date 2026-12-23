@@ -1,13 +1,15 @@
-//! The weather: what each kind of it is ([`State::numbers`]), and what of it is
+//! The weather: what each kind of it is ([`Look::numbers`]), and what of it is
 //! shown now ([`Control`]). By itself it follows the [`schedule`], which is the same
 //! for everybody; a player can choose another for their own screen, or play with
-//! single numbers in the weather window. The server knows nothing about it.
+//! single numbers in the weather window. Which weather holds when is decided in
+//! `worldclock`, which the server uses as well; only the picture of it is made here.
 
 pub mod front;
 pub mod schedule;
 pub mod sound;
 
 use engine::{RainQuality, Vec2, Vec3};
+pub use worldclock::weather::State;
 
 use front::{blows_to, Front, Passage};
 use schedule::{blended, soaked, Schedule, Sky, Strike, APART};
@@ -26,41 +28,13 @@ pub const HIGHEST_SEA: f32 = 0.72;
 const NEAR: f32 = 550.0;
 const FAR: f32 = 2800.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum State {
-    Clear,
-    Fair,
-    Overcast,
-    Mist,
-    Rain,
-    HeavyRain,
-    Thunderstorm,
+/// What a kind of weather looks like.
+pub trait Look {
+    fn numbers(self) -> Numbers;
 }
 
-impl State {
-    pub const ALL: [Self; 7] = [
-        Self::Clear,
-        Self::Fair,
-        Self::Overcast,
-        Self::Mist,
-        Self::Rain,
-        Self::HeavyRain,
-        Self::Thunderstorm,
-    ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Clear => "Clear",
-            Self::Fair => "Fair",
-            Self::Overcast => "Overcast",
-            Self::Mist => "Mist",
-            Self::Rain => "Rain",
-            Self::HeavyRain => "Heavy rain",
-            Self::Thunderstorm => "Thunderstorm",
-        }
-    }
-
-    pub fn numbers(self) -> Numbers {
+impl Look for State {
+    fn numbers(self) -> Numbers {
         // The weather that the maps were made in.
         let fair = Numbers {
             cover: 1.0,
@@ -742,6 +716,23 @@ mod tests {
             assert!((shown.wetness - schedule.wetness(time)).abs() < 1e-2);
             let (passage, since) = schedule.passage(time);
             assert_eq!(shown.front, passage.front(since));
+        }
+    }
+
+    /// World time is in seconds since 1970.
+    #[test]
+    fn nothing_shakes_at_a_time_as_big_as_it_really_is() {
+        let mut control = Control::default();
+        let mut last: Option<Shown> = None;
+        for i in 0..100_000 {
+            let time = 1.8e9 + f64::from(i) * 0.05;
+            let shown = step(&mut control, time, Choice::Automatic);
+            if let Some(last) = last {
+                assert!((shown.gust - last.gust).abs() < 0.045, "{i}");
+                assert!((shown.numbers.light - last.numbers.light).abs() < 0.002);
+                assert!((shown.wetness - last.wetness).abs() < 0.01, "{i}");
+            }
+            last = Some(shown);
         }
     }
 

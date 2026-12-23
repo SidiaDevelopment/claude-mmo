@@ -147,7 +147,7 @@ impl Ground {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::weather::State;
+    use crate::weather::{Look, State};
 
     fn shown(state: State) -> Shown {
         Shown {
