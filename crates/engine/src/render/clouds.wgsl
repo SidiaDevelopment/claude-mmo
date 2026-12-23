@@ -243,7 +243,7 @@ fn walk(direction: vec3<f32>, offset: f32) -> Seen {
     // The air in between has the colour of the sky behind them, but still nothing
     // that shines gets through a cloud.
     let clear = exp(-pow(distance / clouds.steps.z, 1.4));
-    color = mix(haze_color(direction) * (1.0 - open), color, clear);
+    color = mix(calm_haze(direction) * (1.0 - open), color, clear);
     // None at all where the layer would end.
     let there = smoothstep(0.012, 0.085, direction.y);
     return Seen(

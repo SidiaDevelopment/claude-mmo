@@ -236,8 +236,10 @@ impl Cause {
         self.to_sun.dot(other.to_sun) > 0.9994
             && self.to_moon.dot(other.to_moon) > 0.9994
             && self.has_night == other.has_night
-            && (self.brightness, self.haze, self.cover)
-                == (other.brightness, other.haze, other.cover)
+            && self.haze == other.haze
+            // Weather that is changing.
+            && (self.brightness - other.brightness).abs() <= 0.06 * self.brightness
+            && (self.cover - other.cover).abs() <= 0.06
             && (self.ground, self.night) == (other.ground, other.night)
     }
 }

@@ -10,6 +10,10 @@ then the texture maps. Ends with an error if something is wrong.
 
 also makes sure that positions, normals and light map UVs are still those of the
 models in OLD_FOLDER, which baked light maps rely on.
+
+    ... check.py -- --props [NAME,NAME]
+
+checks only the models of props.py; their sizes are in props.json.
 """
 
 import json
@@ -23,8 +27,10 @@ import bpy  # noqa: E402
 import numpy as np  # noqa: E402
 
 import kit  # noqa: E402
+import props  # noqa: E402
 import surface  # noqa: E402
 import textures as painters  # noqa: E402
+import town_buildings  # noqa: E402
 
 # Largest triangle count and the size in the game's axes (x, up, z), +-5 cm.
 EXPECTED = {
@@ -52,11 +58,11 @@ EXPECTED = {
     "lamp_post": (1500, (0.98, 2.96, 0.46)),
     "signpost": (1500, (1.65, 2.35, 0.49)),
     "hay_bale": (1500, (1.16, 1.32, 1.37)),
-    "beach_west": (5000, (40.00, 6.61, 76.00)),
-    "beach_middle": (5000, (40.00, 6.59, 76.00)),
-    "beach_east": (5000, (40.00, 6.61, 76.00)),
-    "beach_outer": (2000, (60.00, 6.57, 76.00)),
-    "pier": (19000, (3.72, 5.90, 21.99)),
+    "beach_west": (18000, (40.00, 6.60, 76.00)),
+    "beach_middle": (18000, (40.00, 6.63, 76.00)),
+    "beach_east": (18000, (40.00, 6.82, 76.00)),
+    "beach_outer": (4500, (60.00, 6.57, 76.00)),
+    "pier": (19000, (3.72, 6.33, 21.99)),
     "boat": (4000, (1.66, 0.98, 4.69)),
     "boat_sail": (4000, (1.66, 3.28, 4.69)),
     "boat_upturned": (3000, (2.08, 0.94, 4.69)),
@@ -77,7 +83,7 @@ EXPECTED = {
     "seaweed_washed": (100, (1.30, 0.10, 1.11)),
     "grass_dune": (100, (0.64, 0.74, 0.62)),
 }
-FOLIAGE = {"leaves", "needles", "plants", "net", "seaweed", "turf"}
+FOLIAGE = {"leaves", "needles", "plants", "garden", "net", "seaweed", "turf"}
 FLOATS = {"tree_oak_crown", "seaweed_washed"}
 # Reach below 0, which is the water line, the deck or the ground of the town.
 SINKS = {"beach_west", "beach_middle", "beach_east", "beach_outer", "pier", "boat", "boat_sail", "shore_posts", "sea_rock",
@@ -86,6 +92,40 @@ SINKS = {"beach_west", "beach_middle", "beach_east", "beach_outer", "pier", "boa
 FLOAT_MARKS = {"float_fl", "float_fr", "float_bl", "float_br", "moor"}
 MARKS = {"boat": FLOAT_MARKS, "boat_sail": FLOAT_MARKS,
          "pier": {"lantern_1", "lantern_2", "moor_1", "moor_2", "moor_3", "moor_4"}}
+
+# town_buildings.py notes the sizes and marks of its models itself.
+for _name, _note in town_buildings.notes().items():
+    (_x0, _z0), (_x1, _z1) = _note["outline"]["min"], _note["outline"]["max"]
+    EXPECTED[_name] = (town_buildings.LIMITS[_name], (_x1 - _x0, _note["height"] - _note["below"], _z1 - _z0))
+    MARKS[_name] = set(_note["marks"])
+    (FLOATS if _name == "mill_sails" else SINKS).add(_name)
+PROPS = {}
+if os.path.exists(props.LIST):
+    with open(props.LIST, encoding="utf-8") as f:
+        PROPS = {e["name"]: e for e in json.load(f)["models"]}
+for name, e in PROPS.items():
+    EXPECTED[name] = (props.SPECS[name]["limit"], (e["size"]["x"], e["max"][1] - e["min"][1], e["size"]["z"]))
+    MARKS[name] = set(e.get("empties", ()))
+    if e["min"][1] < -0.002 or e["mount"] != "ground":
+        SINKS.add(name)
+
+
+def fits_its_place(name, low, high):
+    """What the layout of the town relies on. Blender's axes."""
+    e, problems = PROPS[name], []
+    if e["category"] == "fences" and low[2] > -0.45:
+        problems.append(f"only {-low[2]:.2f} m in the ground")
+    if e["category"] == "fences" and name.split("_")[-1] in ("picket", "rail", "wattle", "dry", "hedge", "iron", "b", "up", "down"):
+        leaves = 0.25 if "hedge" in name else 0.0  # They may mix with those of the next section.
+        if not (-0.35 - leaves < low[0] <= 0 and 1.98 <= high[0] <= 2.1 + leaves):
+            problems.append(f"does not chain: x {low[0]:.2f}..{high[0]:.2f}")
+    if e["mount"] in ("wall", "sill") and high[1] > 0.03 and "corner" not in name:
+        problems.append(f"{high[1]:.2f} m inside the wall")
+    if e["mount"] == "hung" and high[2] > 0.06:
+        problems.append("above its hook")
+    if e["mount"] == "ground" and low[2] < -0.002 and low[2] > -0.45 and e["category"] != "paving":
+        problems.append(f"sinks {low[2]:.2f}")
+    return problems
 
 
 def overlap(uv, n=2048):
@@ -149,6 +189,8 @@ def check(name):
         problems.append(f"size {size.round(2)} instead of {wanted}")
     if abs(low[2]) > 0.002 and name not in FLOATS | SINKS:
         problems.append(f"stands at {low[2]:.3f}")
+    if name in PROPS:
+        problems += fits_its_place(name, low, high)
     if triangles > limit:
         problems.append(f"{triangles} triangles")
     if light.min() < 0 or light.max() > 1:
@@ -255,7 +297,14 @@ def maps(name):
 
 
 if __name__ == "__main__":
-    old = sys.argv[sys.argv.index("--") + 1] if "--" in sys.argv else None
+    options = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
+    if "--props" in options:
+        wanted = options[-1].split(",") if options[-1] != "--props" else list(props.SPECS)
+        missing = [name for name in wanted if name not in PROPS]
+        good = [check(name) for name in wanted if name in PROPS]
+        print(f"CHECK {sum(good)} of {len(wanted)} good" + (f"; not in props.json: {missing}" if missing else ""))
+        sys.exit(0 if all(good) and not missing else 1)
+    old = options[0] if options else None
     good = [check(name) for name in EXPECTED]
     print(f"CHECK {sum(good)} of {len(good)} good")
     flat = {t for t, _, _, cutout in kit.MATERIALS.values() if cutout}

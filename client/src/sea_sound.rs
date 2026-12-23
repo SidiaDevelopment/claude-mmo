@@ -28,8 +28,6 @@ const LAPPING: f32 = 12.0;
 const SHALLOW: f32 = 0.35;
 /// Changes are done to two thirds after this many seconds.
 const SMOOTH: f32 = 0.5;
-/// Seconds in which it ends when the place is left.
-const FADE: f32 = 1.0;
 /// How far to the side sounds are heard: sounds this near, in metres, are not
 /// quite on one side. The surf is as wide as the beach.
 const ASIDE: f32 = 2.0;
@@ -155,6 +153,18 @@ pub struct AtSea {
     pub to_shore: Vec2,
 }
 
+impl AtSea {
+    /// As loud as the sea is in this weather, instead of on a calm day.
+    pub fn in_weather(mut self, sea_state: f32) -> Self {
+        let factor = strength(sea_state) / strength(CALM);
+        let heard = &mut self.heard;
+        for part in [&mut heard.surf, &mut heard.sea, &mut heard.lapping] {
+            *part *= factor;
+        }
+        self
+    }
+}
+
 pub struct SeaSounds {
     surf: Sound,
     sea: Sound,
@@ -178,9 +188,16 @@ impl SeaSounds {
         })
     }
 
-    /// Call it every frame, with `None` where there is no sea: that ends them.
-    /// `ears`: where [`engine::Audio::set_listener`] has been told.
-    pub fn play(&mut self, ctx: &mut Context, coast: Option<AtSea>, ears: Vec3, volume: f32) {
+    /// The loops of this frame. Call it every frame, with `None` where there is no
+    /// sea: then there are none. `ears`: where [`engine::Audio::set_listener`] has
+    /// been told.
+    pub fn loops(
+        &mut self,
+        seconds: f32,
+        coast: Option<AtSea>,
+        ears: Vec3,
+        volume: f32,
+    ) -> Vec<Loop<'_>> {
         let Some(coast) = coast else {
             if self.now != Heard::default() {
                 tracing::debug!("the sea is no longer heard");
@@ -188,10 +205,9 @@ impl SeaSounds {
             }
             self.now = Heard::default();
             self.side = Vec2::ZERO;
-            ctx.audio().set_loops(&[], FADE);
-            return;
+            return Vec::new();
         };
-        self.follow(coast, ctx.frame_dt());
+        self.follow(coast, seconds);
         self.log(ears);
         let shore = Some(ears + Vec3::new(self.side.x, 0.0, self.side.y));
         let parts = [
@@ -204,7 +220,7 @@ impl SeaSounds {
             volume: part * volume,
             from,
         });
-        ctx.audio().set_loops(&parts, FADE);
+        parts.into()
     }
 
     fn follow(&mut self, coast: AtSea, seconds: f32) {

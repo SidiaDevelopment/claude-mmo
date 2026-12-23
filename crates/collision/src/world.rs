@@ -1,4 +1,6 @@
-use gamedata::{MapDef, Obstacle};
+use std::sync::Arc;
+
+use gamedata::{MapDef, Obstacle, Terrain};
 use parry2d::bounding_volume::Aabb;
 use parry2d::math::Vector;
 use parry2d::partitioning::{Bvh, BvhBuildStrategy};
@@ -6,6 +8,7 @@ use parry2d::query::PointQuery;
 use parry2d::shape::{Ball, Cuboid};
 use protocol::Vec3;
 
+use crate::terrain::{blocked_cells, Wedge};
 use crate::GROUND_Y;
 
 /// Upper bound on the slide iterations of one step. Real steps need one to
@@ -15,22 +18,39 @@ const MAX_ITERATIONS: usize = 32;
 enum Shape {
     Box(Cuboid),
     Cylinder(Ball),
+    Wedge(Wedge),
 }
 
-struct Solid {
+pub(crate) struct Solid {
     center: Vector,
     shape: Shape,
 }
 
 /// The nearest point of an obstacle seen from some position.
-struct Contact {
+pub(crate) struct Contact {
     /// Signed distance to the surface; negative inside the obstacle.
-    distance: f32,
+    pub distance: f32,
     /// Unit vector pointing out of the obstacle.
-    normal: Vector,
+    pub normal: Vector,
 }
 
 impl Solid {
+    pub(crate) fn cuboid(low: Vector, high: Vector) -> Self {
+        Self {
+            center: (low + high) * 0.5,
+            shape: Shape::Box(Cuboid::new((high - low) * 0.5)),
+        }
+    }
+
+    /// Half of the rectangle between two opposite corners: the half at
+    /// `corner`.
+    pub(crate) fn wedge(corner: Vector, opposite: Vector) -> Self {
+        Self {
+            center: (corner + opposite) * 0.5,
+            shape: Shape::Wedge(Wedge::new((corner - opposite) * 0.5)),
+        }
+    }
+
     fn new(obstacle: &Obstacle) -> Self {
         match obstacle {
             Obstacle::Box {
@@ -52,6 +72,7 @@ impl Solid {
         match &self.shape {
             Shape::Box(c) => c.half_extents,
             Shape::Cylinder(b) => Vector::new(b.radius, b.radius),
+            Shape::Wedge(w) => w.half_size(),
         }
     }
 
@@ -61,6 +82,7 @@ impl Solid {
         let projection = match &self.shape {
             Shape::Box(c) => c.project_local_point(local, false),
             Shape::Cylinder(b) => b.project_local_point(local, false),
+            Shape::Wedge(w) => return w.contact(local),
         };
         let outward = if projection.is_inside {
             projection.point - local
@@ -85,6 +107,7 @@ impl Solid {
     /// centre of a cylinder), where the projection gives no direction.
     fn outward_from_surface(&self, local: Vector) -> Vector {
         match &self.shape {
+            Shape::Wedge(w) => w.contact(local).normal,
             Shape::Cylinder(_) => {
                 let length = local.length();
                 if length > 1e-9 {
@@ -106,7 +129,8 @@ impl Solid {
     }
 }
 
-/// The solid parts of one map: its border rectangle and its obstacles.
+/// The solid parts of one map: its border rectangle, its obstacles and the
+/// ground that is too steep or too deep under water.
 ///
 /// Immutable after construction; share it freely between threads.
 pub struct CollisionWorld {
@@ -119,13 +143,18 @@ pub struct CollisionWorld {
     /// can never put the circle inside it. Grows with the size of the
     /// coordinates because `f32` gets coarser.
     skin: f32,
+    /// None: flat.
+    terrain: Option<Arc<Terrain>>,
 }
 
 impl CollisionWorld {
     /// Builds the collision world of a map. `map` must have passed the
     /// validation in `gamedata::GameData::load`.
     pub fn new(map: &MapDef) -> Self {
-        let solids: Vec<Solid> = map.obstacle.iter().map(Solid::new).collect();
+        let mut solids: Vec<Solid> = map.obstacle.iter().map(Solid::new).collect();
+        if let Some(terrain) = &map.terrain {
+            solids.extend(blocked_cells(terrain, map.min, map.max));
+        }
         let boxes: Vec<Aabb> = solids
             .iter()
             .map(|s| Aabb::from_half_extents(s.center, s.half_size()))
@@ -140,10 +169,36 @@ impl CollisionWorld {
             tree: Bvh::from_leaves(BvhBuildStrategy::default(), &boxes),
             solids,
             skin: (largest * 2e-6).max(1e-3),
+            terrain: map.terrain.clone(),
         }
     }
 
+    /// The height of the ground: 0 on a map without a height file.
+    pub fn height_at(&self, x: f32, z: f32) -> f32 {
+        match &self.terrain {
+            Some(terrain) => terrain.heights().height_at(x, z),
+            None => GROUND_Y,
+        }
+    }
+
+    /// The point on the ground at `[x, z]`.
+    pub fn ground_at(&self, [x, z]: [f32; 2]) -> Vec3 {
+        Vec3::new(x, self.height_at(x, z), z)
+    }
+
+    /// The ground of the map, if it is not flat.
+    pub fn terrain(&self) -> Option<&Terrain> {
+        self.terrain.as_deref()
+    }
+
+    fn on_ground(&self, p: Vector) -> Vec3 {
+        self.ground_at([p.x, p.y])
+    }
+
     /// Moves a circle for one time step and returns its new position.
+    ///
+    /// The height of the result is that of the ground there. Slopes do not
+    /// change the speed: it counts along the ground plane.
     ///
     /// * `position`: the current position (`y` is ignored).
     /// * `dir`: wanted direction `[x, z]`. Longer than 1 is shortened to 1;
@@ -161,9 +216,9 @@ impl CollisionWorld {
         let radius = usable_radius(radius);
         let start = match self.find_free(Vector::new(position.x, position.z), radius) {
             Some(p) => p,
-            None => return to_vec3(self.clamp(self.spawn, radius)),
+            None => return self.on_ground(self.clamp(self.spawn, radius)),
         };
-        to_vec3(self.slide(start, self.wanted_motion(dir, speed, dt), radius))
+        self.on_ground(self.slide(start, self.wanted_motion(dir, speed, dt), radius))
     }
 
     /// Whether a circle of this radius fits at `position`: finite, completely
@@ -181,7 +236,7 @@ impl CollisionWorld {
     /// cheap only when `position` is already free or barely blocked.
     pub fn nearest_free(&self, position: Vec3, radius: f32) -> Option<Vec3> {
         self.find_free(Vector::new(position.x, position.z), usable_radius(radius))
-            .map(to_vec3)
+            .map(|p| self.on_ground(p))
     }
 
     /// Whether a circle can go from one free position straight to another
@@ -327,8 +382,18 @@ impl CollisionWorld {
             return Some(p);
         }
         let origin = self.clamp(if p.is_finite() { p } else { self.spawn }, radius);
-        self.push_out(origin, radius)
-            .or_else(|| self.search_around(origin, radius))
+        let pushed = self.push_out(origin, radius);
+        if self.terrain.is_none() {
+            return pushed.or_else(|| self.search_around(origin, radius));
+        }
+        // Steep ground consists of many solids: pushed out of one after the
+        // other, one can end up far away although there is a place close by.
+        let found = self.search_around(origin, radius);
+        let distance = |p: &Vector| (*p - origin).length_squared();
+        pushed
+            .into_iter()
+            .chain(found)
+            .min_by(|a, b| distance(a).total_cmp(&distance(b)))
     }
 
     /// Repeatedly leaves the obstacle overlapped the most. Finds the closest
@@ -401,8 +466,4 @@ fn usable_radius(radius: f32) -> f32 {
     } else {
         0.0
     }
-}
-
-fn to_vec3(p: Vector) -> Vec3 {
-    Vec3::new(p.x, GROUND_Y, p.y)
 }

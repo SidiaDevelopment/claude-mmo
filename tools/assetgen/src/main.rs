@@ -23,6 +23,7 @@ mod sea;
 mod shape;
 mod sounds;
 mod weapons;
+mod weather;
 
 use std::path::{Path, PathBuf};
 
@@ -50,7 +51,8 @@ fn main() -> anyhow::Result<()> {
     }
 
     let sounds = dir.join("sounds");
-    for (name, track) in sounds::all().into_iter().chain(sea::all()) {
+    let all = sounds::all().into_iter();
+    for (name, track) in all.chain(sea::all()).chain(weather::all()) {
         let seconds = track.samples.len() as f32 / track.rate as f32;
         let detail = format!("{seconds:.2} s");
         write(&sounds, &format!("{name}.wav"), &track.to_wav(), &detail)?;

@@ -1,14 +1,20 @@
 //! The sky window (F4): sliders to try out how the sky looks, over the running
 //! game. What is set here is not saved.
 
-use engine::egui::{self, Align2, Slider};
+use engine::egui::{self, Align2, Button, Slider};
 
 use super::theme;
 use crate::view::atmosphere::SkyTuning;
 
 /// `own`: how much of the sky the clouds of the map cover by themselves, from 0
-/// to 1.
-pub fn show(ctx: &egui::Context, open: &mut bool, tuning: &mut SkyTuning, own: f32) {
+/// to 1. `weather`: whether the weather window is open.
+pub fn show(
+    ctx: &egui::Context,
+    open: &mut bool,
+    tuning: &mut SkyTuning,
+    own: f32,
+    weather: &mut bool,
+) {
     egui::Window::new("Sky")
         .open(open)
         .resizable(false)
@@ -39,5 +45,11 @@ pub fn show(ctx: &egui::Context, open: &mut bool, tuning: &mut SkyTuning, own: f
             if ui.button("Reset to defaults").clicked() {
                 *tuning = SkyTuning::default();
             }
+            ui.add_space(6.0);
+            let button = Button::new("Weather window").selected(*weather);
+            if ui.add(button).clicked() {
+                *weather = !*weather;
+            }
+            theme::note(ui, "Watch the weather, choose it, let lightning strike.");
         });
 }

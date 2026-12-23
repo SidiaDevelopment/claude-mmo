@@ -1,0 +1,200 @@
+{
+ "asset": {
+  "generator": "Khronos glTF Blender I/O v5.2.41",
+  "version": "2.0"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "name": "Scene",
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "mesh": 0,
+   "name": "fence_wattle_b"
+  }
+ ],
+ "materials": [
+  {
+   "name": "wood",
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 1.0,
+    "roughnessFactor": 1.0,
+    "metallicRoughnessTexture": {
+     "index": 2
+    }
+   },
+   "normalTexture": {
+    "index": 1
+   }
+  }
+ ],
+ "meshes": [
+  {
+   "name": "fence_wattle_b",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TANGENT": 2,
+      "TEXCOORD_0": 3,
+      "TEXCOORD_1": 4,
+      "COLOR_0": 5
+     },
+     "indices": 6,
+     "material": 0
+    }
+   ]
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 715,
+   "type": "VEC3",
+   "min": [
+    -0.05639645457267761,
+    -0.5002190470695496,
+    -0.07792878895998001
+   ],
+   "max": [
+    2.029039144515991,
+    1.1399999856948853,
+    0.07792879641056061
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 715,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 715,
+   "type": "VEC4"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5126,
+   "count": 715,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 715,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5123,
+   "count": 715,
+   "type": "VEC4",
+   "normalized": true
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5123,
+   "count": 1548,
+   "type": "SCALAR"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 8580,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 8580,
+   "byteLength": 8580,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 17160,
+   "byteLength": 11440,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 28600,
+   "byteLength": 5720,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 34320,
+   "byteLength": 5720,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 40040,
+   "byteLength": 5720,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 45760,
+   "byteLength": 3096,
+   "target": 34963
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 48856,
+   "uri": "fence_wattle_b.bin"
+  }
+ ],
+ "images": [
+  {
+   "mimeType": "image/png",
+   "name": "prop_wood",
+   "uri": "textures/prop_wood.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_wood_n",
+   "uri": "textures/prop_wood_n.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_wood_orm",
+   "uri": "textures/prop_wood_orm.png"
+  }
+ ],
+ "textures": [
+  {
+   "sampler": 0,
+   "source": 0
+  },
+  {
+   "sampler": 0,
+   "source": 1
+  },
+  {
+   "sampler": 0,
+   "source": 2
+  }
+ ],
+ "samplers": [
+  {
+   "magFilter": 9729,
+   "minFilter": 9987
+  }
+ ]
+}

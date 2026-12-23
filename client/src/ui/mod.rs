@@ -19,6 +19,7 @@ pub mod sky;
 pub mod social;
 pub mod theme;
 pub mod trade;
+pub mod weather;
 pub mod window;
 
 use engine::egui;

@@ -206,6 +206,7 @@ mod tests {
             safe: false,
             npc: vec![],
             portal: vec![],
+            terrain: None,
         })
     }
 
