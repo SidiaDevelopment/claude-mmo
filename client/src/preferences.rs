@@ -9,7 +9,8 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use engine::{
-    AmbientOcclusion, CloudQuality, Effects, GraphicsInterface, SurfaceDetail, WaterQuality,
+    AmbientOcclusion, CloudQuality, Effects, GraphicsInterface, Lighting, SurfaceDetail,
+    WaterQuality,
 };
 use serde_json::{Map, Value};
 
@@ -145,6 +146,22 @@ fn water_key(quality: WaterQuality) -> &'static str {
     found.map_or("medium", |(key, _)| key)
 }
 
+const LIGHTINGS: [(&str, Lighting); 3] = [
+    ("low", Lighting::Low),
+    ("medium", Lighting::Medium),
+    ("high", Lighting::High),
+];
+
+pub fn lighting_named(name: &str) -> Option<Lighting> {
+    let found = LIGHTINGS.iter().find(|(key, _)| *key == name);
+    found.map(|(_, lighting)| *lighting)
+}
+
+fn lighting_key(lighting: Lighting) -> &'static str {
+    let found = LIGHTINGS.iter().find(|(_, l)| *l == lighting);
+    found.map_or("medium", |(key, _)| key)
+}
+
 const CLOUDS: [(&str, CloudQuality); 4] = [
     ("off", CloudQuality::Off),
     ("low", CloudQuality::Low),
@@ -264,7 +281,6 @@ impl Preferences {
                 ambient_occlusion: reader.occlusion(on.ambient_occlusion),
                 tone_mapping: reader.flag("graphics", "tone_mapping", on.tone_mapping),
                 fog: reader.flag("graphics", "fog", on.fog),
-                baked_light: reader.flag("graphics", "baked_light", on.baked_light),
                 surface_detail: reader.detail(on.surface_detail),
             },
             grass: reader.grass(default.graphics.grass),
@@ -274,6 +290,7 @@ impl Preferences {
                 glow: reader.flag("graphics", "glow", scene.glow),
                 particles: reader.flag("graphics", "particles", scene.particles),
                 view: reader.view(scene.view),
+                lighting: reader.lighting(scene.lighting),
                 water: reader.water(scene.water),
                 clouds: reader.clouds(scene.clouds),
                 time: reader.time(scene.time),
@@ -331,6 +348,7 @@ impl Preferences {
             ("graphics", "grass", grass_key(self.graphics.grass).into()),
             ("graphics", "sky", scene.sky.into()),
             ("graphics", "view_distance", view_key(scene.view).into()),
+            ("graphics", "lighting", lighting_key(scene.lighting).into()),
             ("graphics", "water", water_key(scene.water).into()),
             ("graphics", "clouds", clouds_key(scene.clouds).into()),
             ("graphics", "shadows", shadows_key(scene.shadows).into()),
@@ -346,7 +364,6 @@ impl Preferences {
             ("graphics", "light_shadows", scene.light_shadows.into()),
             ("graphics", "tone_mapping", lighting.tone_mapping.into()),
             ("graphics", "fog", lighting.fog.into()),
-            ("graphics", "baked_light", lighting.baked_light.into()),
             // Older than the section it is shown in.
             (
                 "display",
@@ -462,6 +479,19 @@ impl Reader<'_> {
         }
         self.problems
             .push(format!("{section}.{key} is not off, low, medium or high"));
+        default
+    }
+
+    fn lighting(&mut self, default: Lighting) -> Lighting {
+        let (section, key) = ("graphics", "lighting");
+        let Some(value) = self.find(section, key) else {
+            return default;
+        };
+        if let Some(lighting) = value.as_str().and_then(lighting_named) {
+            return lighting;
+        }
+        self.problems
+            .push(format!("{section}.{key} is not low, medium or high"));
         default
     }
 
@@ -729,7 +759,6 @@ mod tests {
                     ambient_occlusion: AmbientOcclusion::Low,
                     tone_mapping: false,
                     fog: false,
-                    baked_light: false,
                     surface_detail: SurfaceDetail::NormalMaps,
                 },
                 grass: GrassLevel::Medium,
@@ -739,6 +768,7 @@ mod tests {
                     glow: false,
                     particles: false,
                     view: ViewDistance::Far,
+                    lighting: Lighting::Low,
                     water: WaterQuality::High,
                     clouds: CloudQuality::Low,
                     time: TimeOfDay::Cycle,
@@ -929,7 +959,7 @@ mod tests {
         let odd = r#"{"ambient_occlusion": "ultra", "fog": 1, "sky_light": null}"#;
         assert_eq!(read(odd), (Effects::ALL, 3));
         let none = r#"{"ambient_occlusion": "off", "fog": false, "sky_light": false,
-            "tone_mapping": false, "baked_light": false, "surface_detail": "off"}"#;
+            "tone_mapping": false, "surface_detail": "off"}"#;
         assert_eq!(read(none), (Effects::NONE, 0));
         for (key, quality) in OCCLUSION {
             assert_eq!(occlusion_named(occlusion_key(quality)), Some(quality));

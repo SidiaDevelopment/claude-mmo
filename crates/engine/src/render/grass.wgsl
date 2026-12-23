@@ -19,20 +19,14 @@ struct Patch {
     origin: vec4<f32>,
     // To the highest corner; number of all plants.
     size: vec4<f32>,
-    // Height and width of the largest blade; 1 if there is a place in the light
-    // map; 1 if there is an ambient cube.
+    // Height and width of the largest blade.
     form: vec4<f32>,
-    // In the light map: the origin, and how far it is for a metre along x...
-    map: vec4<f32>,
-    // ...and along z.
-    map_z: vec4<f32>,
     root: vec4<f32>,
     tip: vec4<f32>,
     // Colour of the ground; how far the blades lean.
     ground: vec4<f32>,
-    cube_xy: vec4<u32>,
-    // The rest of the cube, then a bit for each pusher that is near.
-    cube_z: vec4<u32>,
+    // A bit for each pusher that is near; the others are not used.
+    near: vec4<u32>,
 }
 
 @group(1) @binding(0) var<uniform> scene: GrassScene;
@@ -71,7 +65,7 @@ fn wind_at(root: vec2<f32>, random: f32) -> vec2<f32> {
 // Direction and strength with which bodies push a blade aside.
 fn pushed(root: vec3<f32>) -> vec3<f32> {
     var sum = vec3<f32>(0.0);
-    var near = grass.cube_z.z;
+    var near = grass.near.x;
     while near != 0u {
         let pusher = scene.pushers[firstTrailingBit(near)];
         near &= near - 1u;
@@ -137,18 +131,6 @@ fn grow(in: GrassInput) -> GrassVertex {
     return out;
 }
 
-fn grass_ambient(root: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
-    if grass.form.z * globals.baked.y != 0.0 {
-        let at = root.xz - grass.origin.xz;
-        let uv = grass.map.xy + grass.map.zw * at.x + grass.map_z.xy * at.y;
-        return textureSampleLevel(lightmap, lightmap_sampler, uv, 0.0).rgb * globals.detail.z;
-    }
-    if grass.form.w * globals.baked.x != 0.0 {
-        return cube_light(grass.cube_xy, grass.cube_z.xy, normal) * globals.detail.z;
-    }
-    return ambient_from(normal);
-}
-
 struct GrassOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) color: vec3<f32>,
@@ -187,7 +169,7 @@ fn vs_grass(in: GrassInput) -> GrassOutput {
     let through = pow(saturate(dot(-to_eye / max(distance, 1e-3), to_light)), 4.0)
         * 0.6 * t * (1.0 - far);
     let direct = globals.light_color.rgb * (max(dot(normal, to_light), 0.0) + through) * sun;
-    var light = (grass_ambient(blade.root, normal) + direct) * open;
+    var light = (ambient_at(blade.root, normal) + direct) * open;
     if has_local_lights() {
         light += local_light_soft(blade.calm, blade.world, normal, 0.2, true) * open;
     }

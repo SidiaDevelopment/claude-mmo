@@ -11,14 +11,15 @@ use super::particle_pass::ParticlePass;
 use super::shadow::{Cascade, Cascades, ShadowMap, ShadowSettings};
 use super::sky::SkyPass;
 use super::stats::{distinct, PassStats, RenderStats};
+use super::surroundings::{Settings, SurroundingsPass};
 use super::targets::{Targets, DEPTH_FORMAT, SAMPLES, SCENE_FORMAT};
 use super::texture::{Surface, Textures};
 use super::water::WaterPass;
-use super::{Lightmap, Scene};
+use super::Scene;
 use crate::animation::SkinVertex;
 use crate::mesh_data::Vertex;
 use crate::shadow_quality::MOST_CASCADES;
-use crate::{AmbientOcclusion, LightmapData, LocalLightStats, ShadowQuality, SurfaceDetail};
+use crate::{AmbientOcclusion, Color, Light, LocalLightStats, ShadowQuality, SurfaceDetail};
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -43,44 +44,44 @@ struct Globals {
     /// Exposure, 1 if there is tone mapping, 1 if there is ambient occlusion,
     /// strength of glowing surfaces.
     tone: [f32; 4],
-    /// 1 if there is baked light, 1 if there is a light map as well, strength
-    /// of the ambient occlusion where it is used, 1 if there are local lights.
-    baked: [f32; 4],
+    /// 1 if there are local lights; the others are not used.
+    switches: [f32; 4],
     /// 1 if materials have detail, 1 if ground is displaced.
     detail: [f32; 4],
     /// Texel size in metres, texels per side, 1 / depth range in metres,
     /// 1 if there are shadows.
     shadow: [f32; 4],
     cascades: ShadowSettings,
+    surroundings: Settings,
 }
 
-const VERTEX_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+pub(super) const VERTEX_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
     array_stride: size_of::<Vertex>() as u64,
     step_mode: wgpu::VertexStepMode::Vertex,
     attributes: &wgpu::vertex_attr_array![
         0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32, 12 => Float32x2,
-        13 => Float32x2, 15 => Float32x4,
+        15 => Float32x4,
     ],
 };
 
-const INSTANCE_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+pub(super) const INSTANCE_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
     array_stride: size_of::<Instance>() as u64,
     step_mode: wgpu::VertexStepMode::Instance,
     attributes: &wgpu::vertex_attr_array![
         4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4,
-        8 => Float32x4, 9 => Uint32x4, 14 => Uint32x4,
+        8 => Float32x4, 9 => Uint32,
     ],
 };
 
-/// With [`Vertex::layers`], for which a skinned vertex has no number left: 16
-/// is all there are.
-const LAYERED_VERTEX_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
-    attributes: &wgpu::vertex_attr_array![
-        0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32, 12 => Float32x2,
-        13 => Float32x2, 15 => Float32x4, 10 => Float32x2,
-    ],
-    ..VERTEX_LAYOUT
-};
+/// With [`Vertex::layers`], which a skinned vertex does not have.
+pub(super) const LAYERED_VERTEX_LAYOUT: wgpu::VertexBufferLayout<'static> =
+    wgpu::VertexBufferLayout {
+        attributes: &wgpu::vertex_attr_array![
+            0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32, 12 => Float32x2,
+            15 => Float32x4, 10 => Float32x2,
+        ],
+        ..VERTEX_LAYOUT
+    };
 
 const SKIN_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
     array_stride: size_of::<SkinVertex>() as u64,
@@ -114,12 +115,8 @@ pub(super) struct MeshPass {
     local_globals: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
     pub light_stats: LocalLightStats,
     occlusion: Occlusion,
-    /// Used while the scene has none.
-    no_lightmap: Lightmap,
-    lightmap_sampler: wgpu::Sampler,
-    /// The light map in `arriving_bind_group`.
-    bound_lightmap: u64,
-    /// Shadow map, ambient occlusion and light map.
+    pub surroundings: SurroundingsPass,
+    /// Shadow map, ambient occlusion, surroundings and local lights.
     arriving_layout: wgpu::BindGroupLayout,
     arriving_bind_group: wgpu::BindGroup,
     instances: wgpu::Buffer,
@@ -223,7 +220,7 @@ impl MeshPass {
                     visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
+                        view_dimension: wgpu::TextureViewDimension::D3,
                         multisampled: false,
                     },
                     count: None,
@@ -276,20 +273,12 @@ impl MeshPass {
             ..Default::default()
         });
         let occlusion = Occlusion::new(device);
-        let no_lightmap = LightmapData::new(1, 1, &[[0.0; 3]])
-            .and_then(|black| Lightmap::upload(device, queue, &black, Default::default()))
-            .expect("a light map of one pixel is valid");
-        let lightmap_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("light map"),
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
+        let surroundings = SurroundingsPass::new(device);
         let arriving_bind_group = arriving_bind_group(
             device,
             &arriving_layout,
-            [&shadow_map.view, occlusion.result(), no_lightmap.view()],
-            [&shadow_sampler, &lightmap_sampler],
+            [&shadow_map.view, occlusion.result(), surroundings.result()],
+            [&shadow_sampler, &surroundings.sampler],
             (&lights, &local_shadows.map.view),
         );
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -359,9 +348,7 @@ impl MeshPass {
             local_globals: Vec::new(),
             light_stats: LocalLightStats::default(),
             occlusion,
-            bound_lightmap: no_lightmap.id(),
-            no_lightmap,
-            lightmap_sampler,
+            surroundings,
             arriving_layout,
             arriving_bind_group,
             instances: instance_buffer(device, 256),
@@ -389,6 +376,7 @@ impl MeshPass {
         2 + self.occlusion.textures().0
             + self.calculated_sky.textures().0
             + self.water.textures().0
+            + self.surroundings.textures().0
             + usize::from(self.local_shadows.used)
     }
 
@@ -398,6 +386,7 @@ impl MeshPass {
             + self.particles.texture_bytes()
             + self.occlusion.textures().1
             + self.calculated_sky.textures().1
+            + self.surroundings.textures().1
             + self.water.textures().1
     }
 
@@ -410,11 +399,16 @@ impl MeshPass {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         targets: &Targets,
+        textures: &Textures,
         scene: &Scene,
         timer: &GpuTimer,
         detailed: bool,
     ) -> RenderStats {
-        let light = &scene.light;
+        // The weather does the same to the sun everywhere.
+        let light = &Light {
+            color: scene.light.color.scaled(scene.levels.sun),
+            ..scene.light
+        };
         let direction = light.direction.normalize_or(Vec3::NEG_Y);
         let view_projection = scene.camera.view_projection(targets.aspect());
         let quality = &scene.shadow_quality;
@@ -515,7 +509,7 @@ impl MeshPass {
             camera,
             effects,
             atmosphere,
-            lightmap,
+            levels,
             ..
         } = scene;
         let (sky_light, ground_light) = if effects.sky_light {
@@ -526,6 +520,22 @@ impl MeshPass {
             // colour.
             (light.ambient, light.ambient.scaled(0.5))
         };
+        let above = |color: Color, flash: f32| {
+            let (color, flash) = (color.scaled(levels.sky), levels.flash.scaled(flash));
+            Color::linear(color.r + flash.r, color.g + flash.g, color.b + flash.b)
+        };
+        // About a sixth is thrown back, as by a calculated sky's ground.
+        let (sky_light, ground_light) = (above(sky_light, 1.0), above(ground_light, 0.16));
+        let new_surroundings = self.surroundings.prepare(
+            device,
+            queue,
+            encoder,
+            textures,
+            scene.surroundings.as_ref(),
+            scene.lighting,
+            -direction,
+            timer,
+        );
         // The first two cascades reach about as far as the grass.
         let light_frustum = cascades[..cascades.len().min(2)]
             .last()
@@ -568,22 +578,18 @@ impl MeshPass {
                 switch(effects.ambient_occlusion != AmbientOcclusion::Off),
                 scene.post.emissive,
             ],
-            baked: [
-                switch(effects.baked_light),
-                switch(effects.baked_light && lightmap.is_some()),
-                atmosphere.lightmap_occlusion.clamp(0.0, 1.0),
-                switch(!lights.is_empty()),
-            ],
+            switches: [switch(!lights.is_empty()), 0.0, 0.0, 0.0],
             detail: [
                 switch(effects.surface_detail != SurfaceDetail::Off),
                 switch(effects.surface_detail == SurfaceDetail::Displacement),
-                scene.post.baked,
+                0.0,
                 0.0,
             ],
             shadow: shadow.map_or([0.0; 4], |s| {
                 [s.texel, resolution as f32, 1.0 / s.depth, 1.0]
             }),
             cascades: settings,
+            surroundings: self.surroundings.settings(),
         };
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
         for (cascade, (buffer, _)) in cascades.iter().skip(1).zip(&self.cascade_globals) {
@@ -637,22 +643,16 @@ impl MeshPass {
 
         let quality = effects.ambient_occlusion;
         let new_occlusion = self.occlusion.prepare(device, targets.size(), quality);
-        let used_lightmap = lightmap.as_ref().unwrap_or(&self.no_lightmap);
-        if new_occlusion
-            || new_shadow_map
-            || new_lights
-            || used_lightmap.id() != self.bound_lightmap
-        {
-            self.bound_lightmap = used_lightmap.id();
+        if new_occlusion || new_shadow_map || new_lights || new_surroundings {
             self.arriving_bind_group = arriving_bind_group(
                 device,
                 &self.arriving_layout,
                 [
                     &self.shadow_map.view,
                     self.occlusion.result(),
-                    used_lightmap.view(),
+                    self.surroundings.result(),
                 ],
-                [&self.shadow_sampler, &self.lightmap_sampler],
+                [&self.shadow_sampler, &self.surroundings.sampler],
                 (&self.lights, &self.local_shadows.map.view),
             );
         }
@@ -662,8 +662,9 @@ impl MeshPass {
             encoder,
             scene.calculated_sky.as_ref(),
             scene.night.as_ref(),
-            light,
+            &scene.light,
             effects.sky_light,
+            levels,
             scene.grass.clock,
         );
         self.calculated_sky.prepare_clouds(
@@ -843,7 +844,6 @@ impl MeshPass {
             textures_bound: if detailed {
                 // The shadow map is there without shadows too.
                 1 + usize::from(self.occlusion.depth().is_some())
-                    + usize::from(lightmap.is_some())
                     + distinct(
                         calls
                             .iter()
@@ -1092,8 +1092,8 @@ fn globals_buffer(device: &wgpu::Device, label: &str) -> wgpu::Buffer {
 fn arriving_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
-    [shadow_map, occlusion, lightmap]: [&wgpu::TextureView; 3],
-    [shadow_sampler, lightmap_sampler]: [&wgpu::Sampler; 2],
+    [shadow_map, occlusion, surroundings]: [&wgpu::TextureView; 3],
+    [shadow_sampler, surroundings_sampler]: [&wgpu::Sampler; 2],
     (lights, local_shadow_map): (&LightBuffers, &wgpu::TextureView),
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1114,11 +1114,11 @@ fn arriving_bind_group(
             },
             wgpu::BindGroupEntry {
                 binding: 3,
-                resource: wgpu::BindingResource::TextureView(lightmap),
+                resource: wgpu::BindingResource::TextureView(surroundings),
             },
             wgpu::BindGroupEntry {
                 binding: 4,
-                resource: wgpu::BindingResource::Sampler(lightmap_sampler),
+                resource: wgpu::BindingResource::Sampler(surroundings_sampler),
             },
             wgpu::BindGroupEntry {
                 binding: 5,
@@ -1199,7 +1199,8 @@ mod tests {
     use crate::render::{DrawList, Mesh};
     use crate::{
         Atmosphere, Camera, Color, Detail, Displacement, Effects, HeightMap, Layer, Light,
-        Material, MeshData, PointLight, Sway, SwayParts, TextureData, Water, WaterQuality,
+        Lighting, Material, MeshData, PointLight, Surroundings, Sway, SwayParts, TextureData,
+        Water, WaterQuality,
     };
 
     /// The offsets come from the order in the layouts.
@@ -1217,7 +1218,6 @@ mod tests {
             (2, offset_of!(Vertex, color)),
             (3, offset_of!(Vertex, glow)),
             (12, offset_of!(Vertex, uv)),
-            (13, offset_of!(Vertex, lightmap_uv)),
             (15, offset_of!(Vertex, tangent)),
             (10, offset_of!(Vertex, layers)),
         ] {
@@ -1262,7 +1262,9 @@ mod tests {
             cloudscape: None,
             atmosphere: Atmosphere::default(),
             effects: Effects::NONE,
-            lightmap: None,
+            surroundings: None,
+            lighting: Default::default(),
+            levels: Default::default(),
             draws,
             grass: Default::default(),
             shadows: true,
@@ -1285,6 +1287,7 @@ mod tests {
                 &queue,
                 &mut encoder,
                 &targets,
+                &uploader.textures,
                 scene,
                 &timer,
                 detailed,
@@ -1304,16 +1307,17 @@ mod tests {
         let stats = record(&scene, true);
         assert_eq!((stats.scene, stats.depth), (seen, seen));
         assert_eq!(stats.textures_bound, 3, "shadow map, occlusion, white");
-        let light = LightmapData::new(4, 2, &[[2.0; 3]; 8]).unwrap();
-        let lightmap = Lightmap::upload(&device, &queue, &light, memory.clone()).unwrap();
-        assert_eq!(
-            (memory.count(), memory.bytes()),
-            (3, all - cube_bytes as u64 + 32)
-        );
-        scene.lightmap = Some(lightmap);
-        assert_eq!(record(&scene, true).textures_bound, 4);
-        scene.lightmap = None;
-        assert_eq!(memory.count(), 2);
+        let around = [(cube.clone(), Mat4::IDENTITY, Color::WHITE)];
+        scene.surroundings = Some(Surroundings::new(-Vec3::ONE * 8.0, Vec3::ONE * 8.0, around));
+        for lighting in [Lighting::Low, Lighting::Medium, Lighting::High] {
+            scene.lighting = lighting;
+            for turned in [0.0, 0.5, 0.5] {
+                scene.light.direction = Vec3::new(turned, -1.0, 0.0);
+                assert_eq!(record(&scene, true).scene, seen, "with surroundings");
+            }
+        }
+        scene.surroundings = None;
+        scene.light = Light::default();
         scene.shadows = false;
         let stats = record(&scene, false);
         assert_eq!((stats.scene, stats.shadows), (seen, PassStats::default()));
@@ -1356,6 +1360,7 @@ mod tests {
                 &queue,
                 &mut encoder,
                 &targets,
+                &uploader.textures,
                 scene,
                 &timer,
                 false,

@@ -1,14 +1,13 @@
 //! A field of real grass on ground with a texture: a path cut through it, bodies
-//! that push it aside, the shadow of a box, and a dark corner in the light map.
+//! that push it aside, the shadow of a box.
 
 use std::sync::Arc;
 use std::time::Instant;
 
 use engine::{
-    AnimatedModel, Animator, Camera, Color, Context, Detail, Grass, GrassLight, GrassPatch,
-    GrassPlant, GrassStyle, GrassView, GroundLightmap, Layer, Light, Lightmap, LightmapData,
-    LightmapRect, LocalLight, Mat4, Material, Mesh, MeshData, ModelError, PlayMode, PointLight,
-    TextureData, Vec2, Vec3, Vertex, Wind,
+    AnimatedModel, Animator, Camera, Color, Context, Detail, Grass, GrassPatch, GrassPlant,
+    GrassStyle, GrassView, Layer, Light, LocalLight, Mat4, Material, Mesh, MeshData, ModelError,
+    PlayMode, PointLight, TextureData, Vec2, Vec3, Vertex, Wind,
 };
 
 use crate::options::Options;
@@ -18,14 +17,10 @@ use crate::Scene;
 const PATCH: f32 = 8.0;
 /// Pixels along one side of the pictures, which cover two metres.
 const SIDE: u32 = 256;
-/// Pixels along one side of the light map.
-const LIGHT: usize = 256;
-const DARK: Vec2 = Vec2::new(-9.0, -7.0);
 
 pub struct Field {
     ground: Mesh,
     crate_: Mesh,
-    lightmap: Lightmap,
     patches: Vec<GrassPatch>,
     /// With where they stand.
     figures: Vec<(AnimatedModel, Animator, Vec3)>,
@@ -46,17 +41,8 @@ impl Field {
             tip: mean(&meadow).scaled(1.7),
             ..GrassStyle::default()
         };
-        let light = GrassLight {
-            lightmap: Some(GroundLightmap {
-                at_origin: Vec2::splat(0.5),
-                per_x: Vec2::X / options.field,
-                per_z: Vec2::Y / options.field,
-                rect: LightmapRect::FULL,
-            }),
-            cube: None,
-        };
         let begin = Instant::now();
-        let patches = patches(ctx, options, &ctx.create_grass(&style)?, &light)?;
+        let patches = patches(ctx, options, &ctx.create_grass(&style)?)?;
         let plants: u32 = patches.iter().map(GrassPatch::plants).sum();
         println!(
             "{} patches with {plants} plants in {:.0} ms",
@@ -80,7 +66,6 @@ impl Field {
             crate_: ctx.create_mesh(
                 &MeshData::cuboid(Vec3::new(2.0, 2.5, 2.0)).colored(Color::hex(0x9a7b52)),
             )?,
-            lightmap: ctx.create_lightmap(&lightmap(options.field)?)?,
             patches,
             lamp: ctx.load_model(options.assets.join("models/lamp_post.gltf"))?,
             light: None,
@@ -104,10 +89,7 @@ impl Scene for Field {
             direction: -Vec3::new(sin * level, up, cos * level),
             ..Light::default()
         });
-        ctx.set_lightmap(Some(&self.lightmap));
-
-        let look = Color::WHITE.lit_by(LightmapRect::FULL);
-        ctx.draw(&self.ground, Mat4::IDENTITY, look);
+        ctx.draw(&self.ground, Mat4::IDENTITY, Color::WHITE);
         let place = Mat4::from_translation(Vec3::new(5.0, 0.0, -4.0));
         ctx.draw(&self.crate_, place, Color::WHITE);
         for (model, animator, at) in &mut self.figures {
@@ -152,12 +134,7 @@ fn from_path(x: f32, z: f32) -> f32 {
     (x + 4.0 - 1.5 * (z * 0.18).sin()).abs()
 }
 
-fn patches(
-    ctx: &Context,
-    options: &Options,
-    grass: &Grass,
-    light: &GrassLight,
-) -> Result<Vec<GrassPatch>, ModelError> {
+fn patches(ctx: &Context, options: &Options, grass: &Grass) -> Result<Vec<GrassPatch>, ModelError> {
     let half = options.field * 0.5;
     let along = (options.field / PATCH).ceil() as i32;
     let mut state = 1u32;
@@ -189,7 +166,7 @@ fn patches(
             });
         }
         if !plants.is_empty() {
-            patches.push(ctx.create_grass_patch(grass, &plants, light)?);
+            patches.push(ctx.create_grass_patch(grass, &plants)?);
         }
     }
     Ok(patches)
@@ -203,13 +180,11 @@ fn ground(half: f32, meadow: Arc<TextureData>) -> Result<MeshData, ModelError> {
     for j in -side..=side {
         for i in -side..=side {
             let (x, z) = (i as f32 * CELL, j as f32 * CELL);
-            let map = |at: f32| (at / (2.0 * half) + 0.5).clamp(0.0, 1.0);
             mesh.vertices.push(Vertex {
                 position: [x, 0.0, z],
                 normal: [0.0, 1.0, 0.0],
                 color: Color::WHITE.to_array(),
                 uv: [x * 0.5, z * 0.5],
-                lightmap_uv: [map(x), map(z)],
                 layers: [1.4 - from_path(x, z), 0.0],
                 ..Default::default()
             });
@@ -254,16 +229,4 @@ fn mean(texture: &TextureData) -> Color {
     }
     let mean = sum / (SIDE * SIDE) as f32;
     Color::linear(mean.x, mean.y, mean.z)
-}
-
-fn lightmap(field: f32) -> Result<LightmapData, ModelError> {
-    let light: Vec<_> = (0..LIGHT * LIGHT)
-        .map(|i| {
-            let at = |i: usize| ((i as f32 + 0.5) / LIGHT as f32 - 0.5) * field;
-            let place = Vec2::new(at(i % LIGHT), at(i / LIGHT));
-            let open = ((place.distance(DARK) - 2.0) / 4.0).clamp(0.12, 1.0);
-            [0.40, 0.48, 0.62].map(|c| c * open)
-        })
-        .collect();
-    LightmapData::new(LIGHT as u32, LIGHT as u32, &light)
 }

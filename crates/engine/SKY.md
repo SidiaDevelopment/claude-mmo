@@ -46,7 +46,7 @@ ctx.set_light(Light {
 | `Clouds::cover` | 0.3 to 0.5 for a fine day. From 0.5 on the air gets grey too |
 | `Clouds::time` | `None` in the game; a fixed number for repeatable pictures |
 | `SkyFog::base` | height of the lowest ground that is walked on |
-| `Atmosphere::fog_start`, `fog_end`, `exposure`, `lightmap_occlusion` | as before |
+| `Atmosphere::fog_start`, `fog_end`, `exposure` | as before |
 
 Not used any more while there is a sky: `Atmosphere::fog_color`,
 `set_sky_color`, and `sky_light` and `ground_light` of the `Atmosphere`.
@@ -60,16 +60,16 @@ have the colours of one.
   ground, instead of a blurred cube; they are as good for this and need no
   texture, so that grass can use them for each vertex. They keep half of the
   colour of the sky: eyes take blue shade for grey.
-- **Baked light stays as it is**: light maps and ambient cubes are the diffuse
-  ambient light where there are any. They were baked for one sun and one sky, so a
-  map with other times of day needs other ones, or none.
+- How much of it arrives at a place, and what the ground and walls around it throw
+  back, is in `LIGHTS.md`. The weather's factors (`set_light_levels`) are there
+  as well.
 - **Reflections**: a cube of 64 x 64 pixels with five versions for roughness 0 to
   1 (GGX, 512 samples each), multiplied with Karis' analytic fit of the split sum.
   Everywhere, for materials that shine; see `TEXTURES.md`.
 - What hides the sky from a place hides it in reflections: the ambient light
-  there (baked, times the screen-space occlusion), compared with what an open
+  there (with the surroundings and the screen-space occlusion), compared with what an open
   place would get, says how much. The rest of the reflection gets the colour of
-  the ambient light. So rooms need baked light to be dark in metal, too.
+  the ambient light.
 - `Effects::sky_light` off: ambient light is `Light::ambient`, as before; sky,
   reflections and fog stay.
 - The cube has the average of the clouds, not each single one, and no sun: the
@@ -132,11 +132,6 @@ ctx.set_light(Light { direction, color, ..light });
   less than in reality. By day it is pale. It lights the clouds around it.
 - The night is in the ambient light, the reflections and the fog, through the
   same way as the day.
-- **Baked light does not know of the night.** Light maps, ambient cubes and the
-  `GrassLight` of a sunny day stay that bright. Dim them:
-  `ctx.set_baked_brightness(0.25)` under a full moon, 0.12 without one, 1 by day,
-  and slowly from one to the other during dusk. It is only a factor: the colour
-  and the direction of the day stay in them.
 - Dark tones get paler and bluer in the final pass; see `POST.md`.
 - For the shadows, a moving moon is the same as a moving sun; see `SHADOWS.md`.
 

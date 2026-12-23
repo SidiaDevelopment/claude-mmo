@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use engine::{
-    AmbientOcclusion, Bloom, CloudQuality, Cloudscape, Effects, LocalLighting, Night, NightLook,
-    ShadowQuality, Sky, SurfaceDetail, Vec3, WaterQuality,
+    AmbientOcclusion, Bloom, CloudQuality, Cloudscape, Color, Effects, LightLevels, Lighting,
+    LocalLighting, Night, NightLook, ShadowQuality, Sky, SurfaceDetail, Vec3, WaterQuality,
 };
 
 pub const USAGE: &str = "options:
@@ -15,9 +15,8 @@ pub const USAGE: &str = "options:
   --no-vsync           render as fast as possible
   --no-shadows         start with shadows switched off
   --effects <list>     the lighting effects to start with: all (default), none,
-                       or some of sky,ao,ao-low,tone,fog,baked,bumps (normal
-                       maps), displaced (and displacement); no-baked and flat
-                       take them away again
+                       or some of sky,ao,ao-low,tone,fog,bumps (normal maps),
+                       displaced (and displacement); flat takes both away again
   --gpu-times          print the median time of each pass on the graphics card
                        at the end
   --assets <dir>       where models and sounds are (default: the repository's)
@@ -30,8 +29,6 @@ pub const USAGE: &str = "options:
   --sheet <model>      instead of the scene: every clip of a model at eight
                        points in time
   --model <file>       instead of the scene: this glTF file on the ground
-  --baked              instead of the scene: light maps, ambient cubes and
-                       ground with layers, all made up
   --surface            instead of the scene: normal maps, highlights and
                        displaced ground
   --grass              instead of the scene: a field of real grass
@@ -98,7 +95,9 @@ pub const USAGE: &str = "options:
   --no-stars           with --night
   --night-look <d>,<b> how much paler and bluer dark tones are at night
                        (default 0.5,0.4)
-  --baked-light <n>    factor on baked light (default 1)
+  --lighting <level>   with --outdoors: low, medium (default) or high
+  --levels <sun>,<sky> factors on the light of both (default 1,1)
+  --lightning <n>      with --levels: light of the whole sky on top of it
   --lit <what>         instead of the scene: local lights with a fire, a wall that
                        spells fly along, a portal, a spot, or many; goes with
                        --sky --night 22,0.5
@@ -149,7 +148,6 @@ pub struct Options {
     pub time: Option<f32>,
     pub sheet: Option<String>,
     pub model: Option<PathBuf>,
-    pub baked: bool,
     pub surface: bool,
     pub sun: (f32, f32),
     pub outdoors: bool,
@@ -165,7 +163,8 @@ pub struct Options {
     pub hours: f32,
     pub stars: bool,
     pub night_look: NightLook,
-    pub baked_light: f32,
+    pub lighting: Lighting,
+    pub levels: LightLevels,
     pub grass: bool,
     pub plants: f32,
     pub blades: u32,
@@ -230,7 +229,6 @@ impl Options {
             time: None,
             sheet: None,
             model: None,
-            baked: false,
             surface: false,
             sun: (40.0, 80.0),
             outdoors: false,
@@ -244,7 +242,8 @@ impl Options {
             hours: 0.0,
             stars: true,
             night_look: NightLook::default(),
-            baked_light: 1.0,
+            lighting: Lighting::default(),
+            levels: LightLevels::default(),
             grass: false,
             plants: 90.0,
             blades: 3,
@@ -303,7 +302,6 @@ impl Options {
                 "--sheet" => options.sheet = Some(value()?),
                 "--model" => options.model = Some(value()?.into()),
                 "--scale" => options.scale = number::<u32>(&arg, &value()?)?.max(1),
-                "--baked" => options.baked = true,
                 "--grass" => options.grass = true,
                 "--plants" => options.plants = number(&arg, &value()?)?,
                 "--blades" => options.blades = number(&arg, &value()?)?,
@@ -360,7 +358,20 @@ impl Options {
                     let look = &mut options.night_look;
                     (look.desaturation, look.blue) = pair(&arg, &value()?, ',')?;
                 }
-                "--baked-light" => options.baked_light = number(&arg, &value()?)?,
+                "--lighting" => {
+                    options.lighting = match value()?.as_str() {
+                        "low" => Lighting::Low,
+                        "medium" => Lighting::Medium,
+                        "high" => Lighting::High,
+                        other => return Err(format!("unknown lighting {other}")),
+                    }
+                }
+                "--levels" => {
+                    (options.levels.sun, options.levels.sky) = pair(&arg, &value()?, ',')?;
+                }
+                "--lightning" => {
+                    options.levels.flash = Color::WHITE.scaled(number(&arg, &value()?)?);
+                }
                 "--surface" => options.surface = true,
                 "--sun" => options.sun = pair(&arg, &value()?, ',')?,
                 "--relief" => options.relief = pair(&arg, &value()?, ',')?,
@@ -479,8 +490,6 @@ fn effects(list: &str) -> Result<Effects, String> {
             "ao-low" => effects.ambient_occlusion = AmbientOcclusion::Low,
             "tone" => effects.tone_mapping = true,
             "fog" => effects.fog = true,
-            "baked" => effects.baked_light = true,
-            "no-baked" => effects.baked_light = false,
             "bumps" => effects.surface_detail = SurfaceDetail::NormalMaps,
             "displaced" => effects.surface_detail = SurfaceDetail::Displacement,
             "flat" => effects.surface_detail = SurfaceDetail::Off,

@@ -1,9 +1,7 @@
 //! Draws the grass that [`super::turf`] lets grow: how much of it, how far, and
 //! in which light.
 
-use engine::{
-    AmbientLight, Context, Grass, GrassLight, GrassPatch, GrassStyle, GrassView, ModelError,
-};
+use engine::{Context, Grass, GrassPatch, GrassStyle, GrassView, ModelError};
 use gamedata::MapDef;
 
 use super::atmosphere::SkyTuning;
@@ -73,14 +71,12 @@ pub fn style(textures: &Textures) -> GrassStyle {
 }
 
 impl Field {
-    /// `ambient`: how each of the grounds is lit.
     pub fn new(
         ctx: &Context,
         grass: &Grass,
         map: &MapDef,
         floors: &[Floor],
         objects: &[Object],
-        ambient: &[AmbientLight],
     ) -> Result<Self, ModelError> {
         let start = std::time::Instant::now();
         let Some(near) = floors.first() else {
@@ -91,23 +87,9 @@ impl Field {
         let layout = Layout::new(map);
         let swards = grow_all(&Turf::new(map, &layout, near, objects));
         let grown = start.elapsed();
-        let lights: Vec<GrassLight> = floors
-            .iter()
-            .zip(ambient)
-            .map(|(floor, ambient)| GrassLight {
-                lightmap: match ambient {
-                    AmbientLight::Lightmap(rect) => Some(floor.lightmap(*rect)),
-                    _ => None,
-                },
-                cube: None,
-            })
-            .collect();
         let patches: Vec<GrassPatch> = swards
             .iter()
-            .map(|s| {
-                let light = lights.get(s.floor).copied().unwrap_or_default();
-                ctx.create_grass_patch(grass, &s.plants, &light)
-            })
+            .map(|s| ctx.create_grass_patch(grass, &s.plants))
             .collect::<Result<_, _>>()?;
         let plants: usize = swards.iter().map(|s| s.plants.len()).sum();
         tracing::info!(map = map.key, plants, patches = patches.len(), ?grown, took = ?start.elapsed(), "planted the grass");

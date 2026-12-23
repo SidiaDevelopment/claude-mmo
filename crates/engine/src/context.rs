@@ -16,12 +16,12 @@ use crate::render::{DrawList, GrassList, Renderer, Scene, ScreenshotDone};
 use crate::time::FixedTimestep;
 use crate::ui_focus::UiFocus;
 use crate::{
-    load_animated_gltf, load_gltf, AnimatedModel, AnimatedModelData, Appearance, Atmosphere, Bloom,
-    Camera, Cloudscape, Color, CpuTimes, DisplayInfo, Effects, Emitter, Grass, GrassLight,
-    GrassPatch, GrassPlant, GrassStyle, GrassView, Input, Light, Lightmap, LightmapData,
-    LocalLight, LocalLightStats, LocalLighting, Mesh, MeshData, ModelError, Night, NightLook,
-    ParticleStyle, PointLight, PostTimes, Projected, Ray, RenderStats, ShadowQuality, Sky,
-    SoundError, Water, Waves, Wind,
+    load_animated_gltf, load_gltf, AnimatedModel, AnimatedModelData, Atmosphere, Bloom, Camera,
+    Cloudscape, Color, CpuTimes, DisplayInfo, Effects, Emitter, Grass, GrassPatch, GrassPlant,
+    GrassStyle, GrassView, Input, Light, LightLevels, Lighting, LocalLight, LocalLightStats,
+    LocalLighting, Mesh, MeshData, ModelError, Night, NightLook, ParticleStyle, PointLight,
+    PostTimes, Projected, Ray, RenderStats, ShadowQuality, Sky, SoundError, Surroundings,
+    SurroundingsStats, Water, Waves, Wind,
 };
 
 /// Default for [`Context::set_shadow_radius`].
@@ -77,7 +77,9 @@ impl Context {
                 cloudscape: None,
                 atmosphere: Atmosphere::default(),
                 effects: Effects::default(),
-                lightmap: None,
+                surroundings: None,
+                lighting: Lighting::default(),
+                levels: LightLevels::default(),
                 draws: DrawList::default(),
                 grass: GrassList::default(),
                 shadows: true,
@@ -254,13 +256,12 @@ impl Context {
 
     /// Draws a mesh in this frame. Call from `frame`: the list starts empty
     /// each frame. `look` is a colour that multiplies the mesh's own ones
-    /// ([`Color::WHITE`] leaves them as they are), and with
-    /// [`Color::lit_by`] also the mesh's baked light.
+    /// ([`Color::WHITE`] leaves them as they are).
     ///
     /// All draws of the same [`Mesh`] become one draw call, and instances
     /// outside the view are skipped, so drawing thousands of trees this way
     /// is fine.
-    pub fn draw(&mut self, mesh: &Mesh, transform: Mat4, look: impl Into<Appearance>) {
+    pub fn draw(&mut self, mesh: &Mesh, transform: Mat4, look: Color) {
         self.scene.draws.add(mesh, [(transform, look)]);
     }
 
@@ -270,7 +271,7 @@ impl Context {
     pub fn draw_instanced(
         &mut self,
         mesh: &Mesh,
-        instances: impl IntoIterator<Item = (Mat4, impl Into<Appearance>)>,
+        instances: impl IntoIterator<Item = (Mat4, Color)>,
     ) {
         self.scene.draws.add(mesh, instances);
     }
@@ -283,7 +284,7 @@ impl Context {
         model: &AnimatedModel,
         animator: &Animator,
         transform: Mat4,
-        look: impl Into<Appearance>,
+        look: Color,
     ) {
         if !Arc::ptr_eq(model.rig(), animator.rig()) {
             tracing::error!("draw_animated: the animator belongs to another model");
@@ -292,7 +293,7 @@ impl Context {
         let joints = animator.skinning();
         self.scene
             .draws
-            .add_animated(model.mesh(), joints, transform, look.into());
+            .add_animated(model.mesh(), joints, transform, look);
     }
 
     /// Uploads a kind of grass. `crates/engine/GRASS.md` describes how to use
@@ -307,9 +308,8 @@ impl Context {
         &self,
         grass: &Grass,
         plants: &[GrassPlant],
-        light: &GrassLight,
     ) -> Result<GrassPatch, ModelError> {
-        self.renderer.create_grass_patch(grass, plants, light)
+        self.renderer.create_grass_patch(grass, plants)
     }
 
     /// Draws a patch in this frame, with this part of its plants (0 to 1).
@@ -502,16 +502,44 @@ impl Context {
         self.renderer.light_stats()
     }
 
-    /// Uploads a light map. Do this once for each map, not every frame.
-    pub fn create_lightmap(&self, data: &LightmapData) -> Result<Lightmap, ModelError> {
-        self.renderer.create_lightmap(data)
+    /// What stands in the current scene and does not move. From then on ambient
+    /// light depends on how much of the sky is seen from a place, and what the sun
+    /// lights throws light on what is around it ([`set_lighting`]). Stays in
+    /// effect until changed; `None`, as at the start, is an open plain.
+    ///
+    /// The first frame with another one takes some milliseconds longer. Setting
+    /// the same one again costs nothing. See `crates/engine/LIGHTS.md`.
+    ///
+    /// [`set_lighting`]: Self::set_lighting
+    pub fn set_surroundings(&mut self, surroundings: Option<&Surroundings>) {
+        self.scene.surroundings = surroundings.cloned();
     }
 
-    /// The light map of the current scene, for everything that is drawn with a
-    /// [`LightmapRect`](crate::LightmapRect). Stays in effect until changed;
-    /// without one these things get the light of the [`Atmosphere`].
-    pub fn set_lightmap(&mut self, lightmap: Option<&Lightmap>) {
-        self.scene.lightmap = lightmap.cloned();
+    /// How well ambient light follows the [`Surroundings`]. Stays in effect until
+    /// changed. A change calculates everything anew, like another scene.
+    pub fn set_lighting(&mut self, lighting: Lighting) {
+        self.scene.lighting = lighting;
+    }
+
+    pub fn lighting(&self) -> Lighting {
+        self.scene.lighting
+    }
+
+    /// Of the previous frame.
+    pub fn surroundings_stats(&self) -> SurroundingsStats {
+        self.renderer.surroundings_stats()
+    }
+
+    /// What the weather does to the light: factors on the sun and on the sky, and
+    /// flashes. Can change in every frame. Stays in effect until changed. It does
+    /// not change how the sky, the clouds and the fog look. See
+    /// `crates/engine/LIGHTS.md`.
+    pub fn set_light_levels(&mut self, levels: LightLevels) {
+        self.scene.levels = levels.checked();
+    }
+
+    pub fn light_levels(&self) -> LightLevels {
+        self.scene.levels
     }
 
     /// Whether the directional light casts shadows; on by default. Stays in
@@ -589,8 +617,7 @@ impl Context {
         self.scene.sky = color;
     }
 
-    /// A calculated sky for the current scene. Ambient light (where none is
-    /// baked), reflections and the colour of the fog come from it, instead of
+    /// A calculated sky for the current scene. Ambient light, reflections and the colour of the fog come from it, instead of
     /// from [`set_sky_color`](Self::set_sky_color) and the colours of the
     /// [`Atmosphere`]. `None`, as at the start, is the plain sky. Stays in
     /// effect until changed. `crates/engine/SKY.md` describes how to use it.
@@ -690,20 +717,6 @@ impl Context {
 
     pub fn night_look(&self) -> NightLook {
         self.scene.post.night
-    }
-
-    /// Factor on baked light: light maps, ambient cubes and
-    /// [`GrassLight`](crate::GrassLight). 1, as at the start, is the light they
-    /// were baked with; at night about a quarter fits, see
-    /// `crates/engine/SKY.md`. Can change in every frame.
-    pub fn set_baked_brightness(&mut self, factor: f32) {
-        if factor.is_finite() {
-            self.scene.post.baked = factor.max(0.0);
-        }
-    }
-
-    pub fn baked_brightness(&self) -> f32 {
-        self.scene.post.baked
     }
 
     /// Where a world position appears in the window.

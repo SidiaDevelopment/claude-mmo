@@ -1,4 +1,22 @@
-# Baked light: what the engine reads
+# Baked light: how it was done
+
+**Nothing reads baked light any more.** Outdoors it was replaced by live light
+that follows the time of day, the clouds and the weather: see "Light from the sky
+and from what is around" in [LIGHTS.md](LIGHTS.md). `load_lightmap`,
+`create_lightmap`, `lit_by` and everything else described here have been removed
+from the engine; the last commit that had them is `42c6faf`. The tools in
+`tools/blender/bake` and the files in `assets/lightmaps` are untouched, and this
+page stays because it describes them.
+
+What became free:
+
+- Bind group 2, bindings 3 and 4: used again, by the live light (a 3D texture and
+  its sampler). So **no texture slot was won**: displaced ground still uses 15 of
+  16.
+- Vertex attributes 13 (`Vertex::lightmap_uv`, which now only tools read) and 14
+  (instance data): free.
+
+What follows is as it was.
 
 For whoever bakes, and for the game that places the result. Code:
 `src/baked.rs`, `src/render/lightmap.rs`, `src/render/mesh.wgsl`.

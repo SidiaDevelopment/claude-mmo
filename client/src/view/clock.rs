@@ -9,7 +9,7 @@ use engine::{Light, Night, NightLook, Quat};
 /// What the player has chosen.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum TimeOfDay {
-    /// The sun stands still where the baked light was made for.
+    /// The sun stands still where the engine's light comes from by itself.
     #[default]
     Noon,
     Dusk,
@@ -42,31 +42,6 @@ const LUNATION: f64 = 8.0;
 /// Heights of the sun in degrees between which lanterns are lit.
 const LAMPS: (f32, f32) = (6.0, 1.0);
 
-/// How bright the light of the sky is that reaches the ground, compared with
-/// noon, for heights of the sun in degrees. The engine's sky, whose light falls
-/// much less than that of a real one; after sunset more than that, because the
-/// ground would be darker then than later at night.
-const SKYLIGHT: [(f32, f32); 9] = [
-    (-10.0, 0.0),
-    (-8.0, 0.24),
-    (-5.0, 0.32),
-    (-2.0, 0.42),
-    (0.0, 0.50),
-    (5.0, 0.69),
-    (10.0, 0.80),
-    (20.0, 0.90),
-    (45.0, 1.0),
-];
-/// The same at the brightest night on offer: without a moon, and what a full one
-/// high up adds.
-const DARK: f32 = 0.26;
-const MOONLIT: f32 = 0.10;
-
-/// Added while a full moon is so low that it hardly lights the ground: the
-/// evening would be darker than midnight. Gone when the sine of its height is
-/// the second number.
-const LOW_MOON: (f32, f32) = (0.35, 0.6);
-
 /// Light of the darkest night on offer, compared with the brightest.
 const DARKEST: f32 = 0.22;
 
@@ -85,8 +60,8 @@ pub struct Moment {
 impl Moment {
     /// `moon`: its age from 0 to 1, 0.5 being full.
     pub fn new(hour: f32, moon: f32) -> Self {
-        // The way of the sun is turned so that it stands at noon where the baked
-        // light has it.
+        // The way of the sun is turned so that it stands at noon where the
+        // engine's light has it.
         let noon = -Light::default().direction.normalize();
         let latitude = 90.0 - noon.y.asin().to_degrees();
         let turned = Quat::from_rotation_y(FRAC_PI_2 - noon.z.atan2(noon.x));
@@ -152,29 +127,6 @@ impl Moment {
         let part = ((self.sun - off) / (on - off)).clamp(0.0, 1.0);
         part * part * (3.0 - 2.0 * part)
     }
-
-    /// Factor for light that was baked at noon.
-    pub fn baked(&self) -> f32 {
-        let next = SKYLIGHT.partition_point(|(height, _)| *height < self.sun);
-        let sky = match (next.checked_sub(1).map(|i| SKYLIGHT[i]), SKYLIGHT.get(next)) {
-            (Some((low, from)), Some((high, to))) => {
-                from + (to - from) * (self.sun - low) / (high - low)
-            }
-            (None, _) => 0.0,
-            (Some(_), None) => 1.0,
-        };
-        let (phase, height) = (self.night.moon_phase(), -self.night.moon.y);
-        let moon = phase * (height * 2.0).clamp(0.0, 1.0);
-        let (most, gone) = LOW_MOON;
-        // Comes with the moon, not at once.
-        let risen = (height * 10.0).clamp(0.0, 1.0);
-        let low = phase * most * risen * (1.0 - height / gone).max(0.0);
-        // Down to the night in steps with it, but still brighter.
-        let deep = (-self.sun / 8.0).clamp(0.0, 1.0);
-        let sky = sky * (1.0 - deep * (1.0 - self.light.sqrt()));
-        // More than either of them, but at noon not more than 1.
-        sky.max((DARK + MOONLIT * moon + low) * self.light)
-    }
 }
 
 /// Goes on while there is a day cycle, from the time that was shown before.
@@ -185,7 +137,7 @@ pub struct Clock {
 }
 
 impl Clock {
-    /// `None`: the light of the bake, without a night to come. `passed`: seconds
+    /// `None`: the eternal noon, without a night to come. `passed`: seconds
     /// since the last frame; `minutes`: length of a day.
     pub fn show(&self, chosen: TimeOfDay, minutes: u32, passed: f32) -> Option<Moment> {
         let day = self.time.get().floor();
@@ -222,32 +174,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn at_noon_everything_is_as_it_was_baked() {
+    fn at_noon_the_sun_is_where_it_always_was() {
         let noon = Moment::new(12.0, 0.5);
-        let baked = Light::default().direction.normalize();
-        assert!(noon.night.sun.distance(baked) < 1e-3, "{}", noon.night.sun);
-        assert_eq!((noon.lamps(), noon.baked()), (0.0, 1.0));
-    }
-
-    #[test]
-    fn baked_light_falls_and_rises_without_jumps() {
-        for moon in [0.0, 0.25, 0.5] {
-            let at = |i: i32| Moment::new(i as f32 / 60.0, moon).baked();
-            for i in 0..24 * 60 {
-                assert!((at(i) - at(i + 1)).abs() < 0.03, "{moon}, minute {i}");
-                assert!((0.1..=1.0).contains(&at(i)));
-            }
-        }
-        assert!(Moment::new(0.0, 0.5).baked() > Moment::new(0.0, 0.0).baked() + 0.05);
+        let usual = Light::default().direction.normalize();
+        assert!(noon.night.sun.distance(usual) < 1e-3, "{}", noon.night.sun);
+        assert_eq!(noon.lamps(), 0.0);
     }
 
     #[test]
     fn the_brightness_of_the_night_changes_only_the_night() {
         let at = |hour, percent| Moment::new(hour, 0.5).with_night_brightness(percent);
         assert_eq!(at(22.0, 100), Moment::new(22.0, 0.5));
-        assert_eq!(at(12.0, 0).baked(), 1.0);
-        let baked = [0, 25, 50, 75, 100].map(|percent| at(22.0, percent).baked());
-        assert!(baked.is_sorted_by(|a, b| a < b), "{baked:?}");
+        assert_eq!(at(12.0, 0).night.sun, at(12.0, 100).night.sun);
+        let light = [0, 25, 50, 75, 100].map(|percent| at(22.0, percent).night.brightness);
+        assert!(light.is_sorted_by(|a, b| a < b), "{light:?}");
     }
 
     #[test]
@@ -260,14 +200,13 @@ mod tests {
         for percent in [0, 60, 100] {
             let night = shown(TimeOfDay::Night, percent);
             let midnight = shown(TimeOfDay::Midnight, percent);
-            assert!(midnight.baked() < night.baked() * 0.4, "{percent}");
             assert!(midnight.night.brightness < night.night.brightness * 0.4);
             assert_eq!(midnight.night.stars, night.night.stars);
             assert!(midnight.night.moon_phase() < 0.01);
             assert_eq!(midnight.lamps(), 1.0);
         }
-        let darker = shown(TimeOfDay::Midnight, 0).baked();
-        assert!(darker < shown(TimeOfDay::Midnight, 100).baked());
+        let darker = shown(TimeOfDay::Midnight, 0).night.brightness;
+        assert!(darker < shown(TimeOfDay::Midnight, 100).night.brightness);
     }
 
     #[test]

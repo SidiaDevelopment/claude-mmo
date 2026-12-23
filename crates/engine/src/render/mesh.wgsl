@@ -25,9 +25,6 @@ struct GroundSettings {
 @group(1) @binding(5) var layer_1_detail: texture_2d<f32>;
 @group(1) @binding(6) var layer_2_detail: texture_2d<f32>;
 @group(1) @binding(7) var<uniform> ground: GroundSettings;
-// Values of `Instance::light_kind`.
-const LIT_BY_LIGHTMAP: u32 = 1u;
-const LIT_BY_CUBE: u32 = 2u;
 
 struct VertexInput {
     @location(0) position: vec3<f32>,
@@ -35,7 +32,6 @@ struct VertexInput {
     @location(2) color: vec4<f32>,
     @location(3) glow: f32,
     @location(12) uv: vec2<f32>,
-    @location(13) lightmap_uv: vec2<f32>,
     @location(15) tangent: vec4<f32>,
 }
 
@@ -45,10 +41,7 @@ struct InstanceInput {
     @location(6) model_2: vec4<f32>,
     @location(7) model_3: vec4<f32>,
     @location(8) tint: vec4<f32>,
-    // First joint, kind of ambient light, last two colours of the ambient cube.
-    @location(9) numbers: vec4<u32>,
-    // The other colours of the cube, or offset and scale in the light map.
-    @location(14) light: vec4<u32>,
+    @location(9) first_joint: u32,
 }
 
 struct SkinInput {
@@ -63,17 +56,8 @@ struct VertexOutput {
     @location(2) color: vec3<f32>,
     @location(3) glow: f32,
     @location(4) uv: vec2<f32>,
-    // Taken inside of the triangle even where only the pixel's edge touches
-    // it: outside is the light of something else.
-    @location(5) @interpolate(perspective, centroid) lightmap_uv: vec2<f32>,
-    // From the ambient cube.
-    @location(6) ambient: vec3<f32>,
-    @location(7) @interpolate(flat) light_kind: u32,
-    @location(8) layers: vec2<f32>,
-    @location(9) tangent: vec4<f32>,
-    // The ambient cube itself, for normal maps.
-    @location(10) @interpolate(flat) cube_xy: vec4<u32>,
-    @location(11) @interpolate(flat) cube_z: vec2<u32>,
+    @location(5) layers: vec2<f32>,
+    @location(6) tangent: vec4<f32>,
 }
 
 struct ShadowOutput {
@@ -108,16 +92,6 @@ fn shade_vertex(vertex: VertexInput, instance: InstanceInput, model: mat4x4<f32>
     out.color = vertex.color.rgb * instance.tint.rgb;
     out.glow = vertex.glow;
     out.uv = vertex.uv;
-    out.light_kind = instance.numbers.y;
-    if out.light_kind == LIT_BY_LIGHTMAP {
-        let place = bitcast<vec4<f32>>(instance.light);
-        out.lightmap_uv = place.xy + vertex.lightmap_uv * place.zw;
-    }
-    if out.light_kind == LIT_BY_CUBE {
-        out.cube_xy = instance.light;
-        out.cube_z = instance.numbers.zw;
-        out.ambient = cube_light(out.cube_xy, out.cube_z, out.normal);
-    }
     // Mirroring the model must not mirror what is up in the texture.
     let mirrored = sign(dot(normals[0], model[0].xyz));
     let along = model * vec4<f32>(vertex.tangent.xyz, 0.0);
@@ -208,7 +182,7 @@ fn vs_displaced_depth(
 
 @vertex
 fn vs_skinned(vertex: VertexInput, instance: InstanceInput, skin: SkinInput) -> VertexOutput {
-    let model = model_matrix(instance) * skin_matrix(skin, instance.numbers.x);
+    let model = model_matrix(instance) * skin_matrix(skin, instance.first_joint);
     return shade_vertex(vertex, instance, model);
 }
 
@@ -224,7 +198,7 @@ fn vs_skinned_shadow(
     instance: InstanceInput,
     skin: SkinInput,
 ) -> ShadowOutput {
-    let model = model_matrix(instance) * skin_matrix(skin, instance.numbers.x);
+    let model = model_matrix(instance) * skin_matrix(skin, instance.first_joint);
     let world = model * vec4<f32>(vertex.position, 1.0);
     return ShadowOutput(globals.light_view_projection * world, vertex.uv);
 }
@@ -241,7 +215,7 @@ fn vs_skinned_depth(
     instance: InstanceInput,
     skin: SkinInput,
 ) -> ShadowOutput {
-    let model = model_matrix(instance) * skin_matrix(skin, instance.numbers.x);
+    let model = model_matrix(instance) * skin_matrix(skin, instance.first_joint);
     let world = model * vec4<f32>(vertex.position, 1.0);
     return ShadowOutput(globals.view_projection * world, vertex.uv);
 }
@@ -267,34 +241,20 @@ fn sun_through(in: VertexOutput) -> f32 {
 }
 
 // How much of the ambient light arrives.
-fn openness(in: VertexOutput, strength: f32) -> f32 {
+fn openness(in: VertexOutput) -> f32 {
     if globals.tone.z == 0.0 {
         return 1.0;
     }
-    return mix(1.0, textureLoad(occlusion, vec2<i32>(in.clip_position.xy), 0).r, strength);
-}
-
-fn has_lightmap(in: VertexOutput) -> bool {
-    return in.light_kind == LIT_BY_LIGHTMAP && globals.baked.y != 0.0;
-}
-
-fn lightmap_light(in: VertexOutput) -> vec3<f32> {
-    return textureSampleLevel(lightmap, lightmap_sampler, in.lightmap_uv, 0.0).rgb
-        * (openness(in, globals.baked.z) * globals.detail.z);
+    let seen = textureLoad(occlusion, vec2<i32>(in.clip_position.xy), 0).r;
+    // The surroundings already have the shade in large corners.
+    return mix(1.0, seen, select(1.0, 0.7, globals.surroundings[0].w != 0.0));
 }
 
 fn shade(in: VertexOutput, base: vec3<f32>) -> vec3<f32> {
     let normal = normalize(in.normal);
     let facing = dot(normal, -globals.light_direction.xyz);
     let diffuse = max(facing, 0.0) * light_visibility(in.world, normal, facing);
-    var ambient: vec3<f32>;
-    if has_lightmap(in) {
-        ambient = lightmap_light(in);
-    } else if in.light_kind == LIT_BY_CUBE && globals.baked.x != 0.0 {
-        ambient = in.ambient * (openness(in, 1.0) * globals.detail.z);
-    } else {
-        ambient = ambient_from(normal) * openness(in, 1.0);
-    }
+    let ambient = ambient_at(in.world, normal) * openness(in);
     var light = ambient + globals.light_color.rgb * (diffuse + sun_through(in));
     if has_local_lights() {
         light += local_light(in.world, normal);
@@ -348,16 +308,7 @@ fn shade_detailed(in: VertexOutput, base: vec3<f32>, detail: Detail) -> vec3<f32
         * saturate(facing * 10.0)
         * light_visibility(in.world, smooth_normal, facing);
 
-    // A light map knows only the surface without bumps.
-    var ambient: vec3<f32>;
-    if has_lightmap(in) {
-        ambient = lightmap_light(in);
-    } else if in.light_kind == LIT_BY_CUBE && globals.baked.x != 0.0 {
-        ambient = cube_light(in.cube_xy, in.cube_z, normal)
-            * (openness(in, 1.0) * globals.detail.z);
-    } else {
-        ambient = ambient_from(normal) * openness(in, 1.0);
-    }
+    let ambient = ambient_at(in.world, normal) * openness(in);
 
     let albedo = in.color * base;
     let matte = albedo * (1.0 - detail.metallic) * (ambient + globals.light_color.rgb * (sun + sun_through(in)));

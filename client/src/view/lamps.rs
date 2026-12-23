@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 
-use engine::{Appearance, Color, Context, LocalLight, Mat4, Mesh, MeshData, PointLight, Vec3};
+use engine::{Color, Context, LocalLight, Mat4, Mesh, MeshData, PointLight, Vec3};
 
 /// Brightness of the glass, which is multiplied with the engine's strength of
 /// glowing surfaces if that is on: unlit, by day in the eternal noon, and at
@@ -53,14 +53,14 @@ pub fn split_glass(model: &mut MeshData) -> Option<MeshData> {
 
 /// How bright the glass is. `lit`: as of [`Moment::lamps`](super::clock::Moment::lamps),
 /// `None` in the eternal noon, where lanterns burn all the time.
-pub fn glass_look(ctx: &Context, lit: Option<f32>) -> Appearance {
+pub fn glass_look(ctx: &Context, lit: Option<f32>) -> Color {
     let strength = ctx.emissive_strength().max(1.0);
     let bright = lit.map_or(AT_NOON, |lit| UNLIT + (AT_NIGHT - UNLIT) * lit);
     let warm = lit.unwrap_or(0.0);
     let part = |warm_part: f32| 1.0 + (warm_part - 1.0) * warm;
     let color = Color::linear(part(WARM.r), part(WARM.g), part(WARM.b));
     // Without glow nothing is brighter than white.
-    color.scaled(bright.min(strength) / strength).into()
+    color.scaled(bright.min(strength) / strength)
 }
 
 /// Shared by all maps, because only one of them is shown at a time.

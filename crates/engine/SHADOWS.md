@@ -86,7 +86,7 @@ its fixed `time`.
   it, as in the grass. 0 switches it off.
 - Shadow and ambient occlusion move with the mesh. Normals do not.
 - `Mesh::bounds` stays that of calm air. Ground with layers never sways.
-- Light maps were calculated without wind; they do not move.
+- Ambient light takes swaying things as if the air were calm.
 - Meshes without sway use the same shaders as before and pay nothing.
 
 ## For the client

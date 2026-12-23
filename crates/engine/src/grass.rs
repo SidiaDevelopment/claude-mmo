@@ -4,7 +4,7 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3};
 
-use crate::{AmbientCube, Color, LightmapRect, ModelError};
+use crate::{Color, ModelError};
 
 /// Bodies that can push grass aside at the same time.
 pub const GRASS_PUSHERS: usize = 16;
@@ -54,30 +54,6 @@ pub struct GrassPlant {
     pub width: f32,
     /// Multiplies all colours of the style; components up to 2.
     pub tint: Color,
-}
-
-/// Which place in the light map belongs to a place in the world, for ground whose
-/// light map coordinates are a linear function of X and Z:
-/// `rect.offset + (at_origin + x * per_x + z * per_z) * rect.scale`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct GroundLightmap {
-    /// [`Vertex::lightmap_uv`](crate::Vertex::lightmap_uv) of the ground at the
-    /// origin of the world.
-    pub at_origin: Vec2,
-    /// How much it changes for each metre.
-    pub per_x: Vec2,
-    pub per_z: Vec2,
-    /// What the ground is drawn with.
-    pub rect: LightmapRect,
-}
-
-/// Where a patch gets its ambient light. The first that is there counts: the
-/// light map (if one is set), the cube, the sky of the
-/// [`Atmosphere`](crate::Atmosphere).
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct GrassLight {
-    pub lightmap: Option<GroundLightmap>,
-    pub cube: Option<AmbientCube>,
 }
 
 /// How far grass is drawn. Distances are in metres from the camera.

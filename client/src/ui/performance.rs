@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use engine::egui::{self, pos2, vec2, Align2, Color32, Rect, RichText, Sense, Ui};
-use engine::{DisplayInfo, GpuTiming, LocalLightStats, PostTimes, RenderStats};
+use engine::{DisplayInfo, GpuTiming, LocalLightStats, PostTimes, RenderStats, SurroundingsStats};
 
 use super::theme;
 use crate::game::prediction::Corrections;
@@ -50,8 +50,7 @@ pub struct Sources<'a> {
     pub lights: LocalLightStats,
     pub clouds: Duration,
     pub water: Duration,
-    /// The map and whether it has baked light. `None` outside the world.
-    pub baked_light: Option<(String, &'static str)>,
+    pub lighting: SurroundingsStats,
     /// `None` outside the world.
     pub corrections: Option<Corrections>,
 }
@@ -80,11 +79,19 @@ impl PerformanceWindow {
         self.lights(&sources.lights);
         self.row("clouds", format!("{} of scene", millis(sources.clouds)));
         self.row("water", format!("{} of scene", millis(sources.water)));
-        if let Some((map, state)) = &sources.baked_light {
-            self.row("light", format!("{map}: baked light {state}"));
-        }
+        self.lighting(&sources.lighting);
         self.display(sources.display);
         self.network(report, sources.corrections);
+    }
+
+    fn lighting(&mut self, stats: &SurroundingsStats) {
+        let [x, y, z] = stats.cells;
+        let value = format!(
+            "{x} x {y} x {z} cells of {:.2} m, {:.1} MB",
+            stats.cell,
+            stats.bytes as f64 / 1e6
+        );
+        self.row("lighting", value);
     }
 
     fn title(&mut self, title: &'static str) {
@@ -415,7 +422,7 @@ mod tests {
             clouds: Duration::ZERO,
             water: Duration::ZERO,
             display: &display,
-            baked_light: Some(("town".into(), "ok")),
+            lighting: SurroundingsStats::default(),
             corrections: None,
         };
         window.renew(&mut performance, &sources);

@@ -26,7 +26,7 @@ Code: `src/gltf_load.rs`, `src/render/texture.rs`. Works now.
 | `emissiveFactor` > 0 | the surface **glows**: shows `emissiveFactor` x `emissiveTexture` and ignores the base colour and all light. Leave it at 0 for normal materials |
 | `normalTexture`, `scale` | yes, see "Surface maps" |
 | `metallicRoughnessTexture`, `metallicFactor`, `roughnessFactor` | yes, see "Surface maps" |
-| `occlusionTexture` | ignored (the engine has its own occlusion and light maps) |
+| `occlusionTexture` | ignored (the engine calculates its own occlusion) |
 | `KHR_texture_transform` | ignored: no Mapping node, put scale and offset into the UVs |
 
 Final colour = texture x factor x vertex colour x the tint given when drawing.

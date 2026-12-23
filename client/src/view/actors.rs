@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use engine::{
-    load_gltf, AmbientLight, AnimatedModel, Animator, Color, Context, Mat4, Mesh, MeshData,
-    ModelError, PlayMode, Ray, Vec3,
+    load_gltf, AnimatedModel, Animator, Color, Context, Mat4, Mesh, MeshData, ModelError, PlayMode,
+    Ray, Vec3,
 };
 use gamedata::{GameData, MapDef};
 use protocol::EntityId;
@@ -27,9 +27,6 @@ const TURN_RATE: f32 = 14.0;
 const PLAYER_RING: f32 = 0.75;
 /// Joint that holds the weapon.
 const HAND: &str = "hand_r";
-/// Where bodies and portals get their ambient light, above the ground.
-const BODY_LIGHT: f32 = 1.0;
-const LOOT_LIGHT: f32 = 0.3;
 /// Within which grass gives way.
 const PERSON_IN_GRASS: f32 = 0.75;
 const LOOT_IN_GRASS: f32 = 0.95;
@@ -308,7 +305,7 @@ impl Actors {
             .retain(|id, (_, start)| !present.contains(id) && now - *start < ARRIVING);
         for (body, start) in self.leaving.values() {
             let size = 1.0 - grown(*start, now);
-            draw_body(ctx, models, scenery, body, size, body.last, Color::WHITE);
+            draw_body(ctx, models, body, size, body.last, Color::WHITE);
         }
 
         let turned = lerp_angle(
@@ -326,7 +323,7 @@ impl Actors {
             weapon: world.inventory.weapon().map(|i| i.template.clone()),
             level: world.stats.level,
         };
-        self.character(ctx, models, scenery, world, world.you, &me, &own, now);
+        self.character(ctx, models, world, world.you, &me, &own, now);
         // Whoever stands in the grass, and what lies in it, has to be seen.
         let mut in_grass = vec![(own_position, PERSON_IN_GRASS)];
 
@@ -338,11 +335,10 @@ impl Actors {
                     in_grass.push((position, LOOT_IN_GRASS));
                 }
                 Kind::Portal { .. } => {
-                    let light = scenery.light_at(position + Vec3::Y * BODY_LIGHT);
                     self.lights
                         .portal(ctx, *id, portal_transform(&world.map, position));
                     let sparks = scenery.particles().then_some(&mut self.sparks);
-                    draw_portal(ctx, models, light, world, (*id, position), now, sparks);
+                    draw_portal(ctx, models, world, (*id, position), now, sparks);
                 }
                 kind => {
                     let pose = Pose {
@@ -350,7 +346,7 @@ impl Actors {
                         yaw,
                         dead: entity.dead,
                     };
-                    self.character(ctx, models, scenery, world, *id, kind, &pose, now);
+                    self.character(ctx, models, world, *id, kind, &pose, now);
                     in_grass.push((position, models.radius_in_grass(kind)));
                 }
             }
@@ -368,7 +364,7 @@ impl Actors {
                 key: corpse.monster.clone(),
                 elite: false,
             };
-            self.character(ctx, models, scenery, world, corpse.id, &kind, &pose, now);
+            self.character(ctx, models, world, corpse.id, &kind, &pose, now);
             in_grass.push((corpse.position, models.radius_in_grass(&kind)));
         }
         if let Some((position, radius)) = draw_target_ring(ctx, models, scenery, world, now) {
@@ -390,7 +386,6 @@ impl Actors {
         &mut self,
         ctx: &mut Context,
         models: &Models,
-        scenery: &Scenery,
         world: &World,
         id: EntityId,
         kind: &Kind,
@@ -414,7 +409,7 @@ impl Actors {
         body.advance(figure, pose.position, pose.dead, swings, ctx.frame_dt());
         let size = body.arrived.map_or(1.0, |start| grown(start, now));
         let flash = flashed(Color::WHITE, world.effects.flash(id, now));
-        draw_body(ctx, models, scenery, body, size, pose.position, flash);
+        draw_body(ctx, models, body, size, pose.position, flash);
     }
 }
 
@@ -425,15 +420,7 @@ fn grown(start: f64, now: f64) -> f32 {
 }
 
 /// `flash`: a factor on its colours.
-fn draw_body(
-    ctx: &mut Context,
-    models: &Models,
-    scenery: &Scenery,
-    body: &Body,
-    size: f32,
-    at: Vec3,
-    flash: Color,
-) {
+fn draw_body(ctx: &mut Context, models: &Models, body: &Body, size: f32, at: Vec3, flash: Color) {
     let Some(figure) = models.figure(&body.kind).filter(|_| size > 0.01) else {
         return;
     };
@@ -444,10 +431,9 @@ fn draw_body(
     // skin and clothes, so it would change their faces.
     let tint = figure.tint;
     let tint = Color::linear(tint.r * flash.r, tint.g * flash.g, tint.b * flash.b);
-    let light = scenery.light_at(at + Vec3::Y * BODY_LIGHT);
-    ctx.draw_animated(&figure.model, &body.animator, transform, tint.lit_by(light));
+    ctx.draw_animated(&figure.model, &body.animator, transform, tint);
     if let (Some(weapon), Some(hand)) = (models.weapon(&body.kind), body.animator.joint(HAND)) {
-        ctx.draw(weapon, transform * hand, Color::WHITE.lit_by(light));
+        ctx.draw(weapon, transform * hand, Color::WHITE);
     }
 }
 
@@ -505,14 +491,9 @@ fn draw_loot(
     yours: bool,
     now: f64,
 ) {
-    let light = scenery.light_at(at + Vec3::Y * LOOT_LIGHT);
     let transform = Mat4::from_translation(at) * Mat4::from_rotation_y(yaw);
     if yours {
-        ctx.draw(
-            &models.loot,
-            transform,
-            Color::WHITE.scaled(1.2).lit_by(light),
-        );
+        ctx.draw(&models.loot, transform, Color::WHITE.scaled(1.2));
         let pulse = 0.62 + 0.08 * (now * 4.0).sin() as f32;
         let above = at + Vec3::Y * ABOVE_GRASS;
         let color = Color::hex(0xffd84a).scaled(1.4);
@@ -520,7 +501,7 @@ fn draw_loot(
     } else {
         let size = Mat4::from_scale(Vec3::splat(0.8));
         let grey = Color::linear(0.45, 0.5, 0.6);
-        ctx.draw(&models.loot, transform * size, grey.lit_by(light));
+        ctx.draw(&models.loot, transform * size, grey);
     }
 }
 
@@ -550,7 +531,6 @@ pub fn portal_transform(map: &MapDef, at: Vec3) -> Mat4 {
 fn draw_portal(
     ctx: &mut Context,
     models: &Models,
-    light: AmbientLight,
     world: &World,
     (id, at): (EntityId, Vec3),
     now: f64,
@@ -565,7 +545,7 @@ fn draw_portal(
         } else {
             &models.portal
         };
-        ctx.draw(arch, transform, Color::WHITE.lit_by(light));
+        ctx.draw(arch, transform, Color::WHITE);
     }
     let radius = map
         .portal

@@ -88,15 +88,6 @@ pub struct Built {
     pub lightmap_metres: Vec2,
 }
 
-/// Something with a place in the light map, as the bake knows it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Lightmapped {
-    pub id: String,
-    /// Name of its file.
-    pub model: String,
-    pub at: Vec3,
-}
-
 pub struct Plan {
     pub objects: Vec<Object>,
     /// Where the grounds are, which come first in `built`.
@@ -245,23 +236,6 @@ impl Plan {
             tufts: tufts.all,
             built,
         })
-    }
-
-    /// All that is [`Class::Lightmapped`], with the names of the dump.
-    pub fn lightmapped(&self, map: &MapDef) -> Vec<Lightmapped> {
-        let objects = self.objects.iter();
-        let objects = objects.filter(|o| o.class() == Class::Lightmapped);
-        let objects = objects.map(|o| Lightmapped {
-            id: o.id.clone(),
-            model: format!("{}.gltf", o.prop.name()),
-            at: o.transform.w_axis.truncate(),
-        });
-        let built = self.built.iter().map(|b| Lightmapped {
-            id: b.name.clone(),
-            model: format!("{}.{}.gltf", map.key, b.name),
-            at: b.at,
-        });
-        objects.chain(built).collect()
     }
 }
 

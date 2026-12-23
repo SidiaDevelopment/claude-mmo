@@ -2,7 +2,7 @@
 //!
 //! In the map file the playable area goes on to the end of the pier, and boxes
 //! block the beach on both sides of the way there. All that belongs to the land
-//! (houses, wall, forest, where the baked light is) follows from
+//! (houses, wall, forest) follows from
 //! [`Coast::land`], the map without that part. What stands on the shore comes
 //! from `tools/blender/shore_layout.json`; [`super::shore`] draws it.
 

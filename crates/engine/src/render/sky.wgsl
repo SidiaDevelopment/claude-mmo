@@ -40,6 +40,10 @@ struct SkyModel {
     // How far along x and z a beam of light gets for a metre up; the height that
     // the picture of the shadows is for.
     cloud_slope: vec4<f32>,
+    // The part of `ground` that it has from the sky; brightness of its colour.
+    ground_by_sky: vec4<f32>,
+    // See `LightLevels`: the flash, and the factor on the sky.
+    levels: vec4<f32>,
 }
 
 @group(3) @binding(0) var<uniform> sky: SkyModel;
@@ -75,10 +79,11 @@ fn sky_brightness(color: vec3<f32>) -> f32 {
     return dot(color, vec3<f32>(0.2126, 0.7152, 0.0722));
 }
 
-// Ambient light on a surface that faces this way, where none was baked.
-fn ambient_from(normal: vec3<f32>) -> vec3<f32> {
+// The part of the ambient light that comes from above, on a surface that faces this
+// way in the open.
+fn ambient_of_sky(normal: vec3<f32>) -> vec3<f32> {
     if sky.ground.w == 0.0 {
-        return hemisphere(normal.y);
+        return globals.sky_light.rgb * (0.5 + 0.5 * normal.y);
     }
     let n = normal;
     let sum = sky.ambient[0].rgb
@@ -91,6 +96,72 @@ fn ambient_from(normal: vec3<f32>) -> vec3<f32> {
         + sky.ambient[7].rgb * (n.x * n.z)
         + sky.ambient[8].rgb * (n.x * n.x - n.y * n.y);
     return max(sum, vec3<f32>(0.0));
+}
+
+// Light of the ground in the open.
+fn ground_glow() -> vec3<f32> {
+    return select(globals.ground_light.rgb, sky.ground.rgb, sky.ground.w != 0.0);
+}
+
+// Ambient light on a surface that faces this way and has nothing around it.
+fn ambient_from(normal: vec3<f32>) -> vec3<f32> {
+    return ambient_of_sky(normal) + ground_glow() * (0.5 - 0.5 * normal.y);
+}
+
+// Part of the light of the open sky.
+const MORE_BOUNCES: f32 = 0.13;
+
+// The ambient light at a place: of the sky what is seen of it from there, and what
+// the ground and the walls around throw back of the light that they get. All
+// surfaces ask here, whether they move or not.
+fn ambient_at(world: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
+    let low = globals.surroundings[0];
+    if low.w == 0.0 {
+        return ambient_from(normal);
+    }
+    let scale = globals.surroundings[1];
+    let layers = globals.surroundings[2];
+    // In the air in front of the surface: a cell that it goes through also has the
+    // light on its back.
+    let at = (world + normal * scale.w * 0.7 - low.xyz) * scale.xyz;
+    // Towards the edge everything is open.
+    let aside = min(min(at.x, 1.0 - at.x), min(at.z, 1.0 - at.z));
+    let inside = smoothstep(0.0, 0.04, aside) * (1.0 - smoothstep(1.0, 1.15, at.y));
+    let from_above = ambient_of_sky(normal);
+    let glow = ground_glow() * (0.5 - 0.5 * normal.y);
+    if inside <= 0.0 {
+        return from_above + glow;
+    }
+
+    let all = layers.x + layers.y;
+    let layer = clamp(at.y * layers.x, 0.5, layers.x - 0.5) / all;
+    let seen = textureSampleLevel(surroundings, surroundings_sampler, vec3<f32>(at.xz, layer), 0.0);
+    let open = 0.5 * seen.a + dot(seen.rgb * 2.0 - 1.0, normal);
+    // Compared with that of a place without anything around it.
+    let whole = 0.5 + 0.5 * normal.y;
+    let part = saturate((open + 0.02) / (whole + 0.02) * 1.03);
+    var back = glow * mix(0.25, 1.0, seen.a);
+    if layers.z != 0.0 {
+        // Two pictures side by side, with half as many cells.
+        let size = vec2<f32>(textureDimensions(surroundings).xy);
+        let half_way = clamp(at.xz * 0.5, 0.5 / size, 0.5 - 0.5 / size);
+        let above = (layers.x + clamp(at.y * layers.y, 0.5, layers.y - 0.5)) / all;
+        let first = vec3<f32>(half_way, above);
+        let light = textureSampleLevel(surroundings, surroundings_sampler, first, 0.0).rgb;
+        let second = first + vec3<f32>(0.5, 0.0, 0.0);
+        let more = textureSampleLevel(surroundings, surroundings_sampler, second, 0.0);
+        let turned = max(1.0 + 2.0 * dot(more.rgb * 2.0 - 1.0, normal), 0.0);
+        var by_sky = globals.ground_light.rgb;
+        if sky.ground.w != 0.0 {
+            by_sky = sky.ground_by_sky.rgb / max(sky.ground_by_sky.w, 1e-3);
+        }
+        back = (light * light * globals.light_color.rgb * below_clouds(world)
+            + by_sky * more.a * more.a) * turned;
+    }
+    // What hides the sky is not black either: light that was thrown back more than
+    // once comes from everywhere.
+    let often = ambient_of_sky(vec3<f32>(0.0, 1.0, 0.0)) * (1.0 - part) * MORE_BOUNCES;
+    return mix(from_above + glow, from_above * part + back + often, inside);
 }
 
 // The clear sky without its sun, and what far things fade into. Below the
@@ -141,7 +212,8 @@ fn sky_reflection(
     ambient: vec3<f32>,
 ) -> vec3<f32> {
     let level = roughness * f32(textureNumLevels(sky_cube) - 1u);
-    let seen = textureSampleLevel(sky_cube, sky_sampler, direction, level).rgb;
+    let seen = textureSampleLevel(sky_cube, sky_sampler, direction, level).rgb * sky.levels.w
+        + sky.levels.rgb * smoothstep(-0.1, 0.1, direction.y);
     let open = sky_brightness(ambient) / max(sky_brightness(ambient_from(normal)), 1e-4);
     return mix(ambient * 0.5, seen, saturate(open));
 }

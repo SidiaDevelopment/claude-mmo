@@ -90,7 +90,7 @@ pub struct Layout {
     square: Option<Vec2>,
     paths: Vec<Path>,
     /// The path to the opening in the wall. Placing things pays no attention to
-    /// it, or all of them would move and the baked light would be lost; what is
+    /// it, or all of them would move; what is
     /// in its way is left out instead.
     way: Option<Path>,
     /// Where the land ends, if it does.

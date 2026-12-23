@@ -5,6 +5,9 @@
 //!    the shadow map ([`shadow`])
 //!    Then those of local lights ([`local_shadow`]), as far as something has
 //!    changed; which lights reach what is in [`lights`]
+//!    If the scene has [`Surroundings`], what ambient light needs to know of them
+//!    is calculated before that, once and when the sun has moved
+//!    ([`surroundings`])
 //! 2. ambient occlusion ([`occlusion`]): the scene's depth, and from that how
 //!    much of the sky each pixel sees
 //! 3. scene ([`mesh_pass`]): lit meshes and the sky, multisampled,
@@ -35,7 +38,6 @@ mod foam_pattern;
 mod gpu;
 mod gpu_timer;
 mod grass;
-mod lightmap;
 mod lights;
 mod local_shadow;
 mod mesh;
@@ -48,6 +50,7 @@ mod sky;
 mod sprites;
 mod stats;
 mod surface;
+mod surroundings;
 mod targets;
 mod texture;
 mod water;
@@ -65,7 +68,6 @@ pub(crate) use capture::ScreenshotDone;
 pub use gpu::GraphicsInterface;
 pub(crate) use grass::GrassList;
 pub use grass::{Grass, GrassPatch};
-pub use lightmap::Lightmap;
 pub use mesh::{AnimatedModel, Mesh};
 pub use stats::{CpuTimes, GpuTimes, GpuTiming, PassStats, PostTimes, RenderStats};
 
@@ -74,9 +76,9 @@ use crate::lights::LightSystem;
 use crate::particles::ParticleSystem;
 use crate::post::PostSettings;
 use crate::{
-    Atmosphere, Camera, Cloudscape, Color, Effects, EngineError, GrassLight, GrassPlant,
-    GrassStyle, Light, LightmapData, LocalLightStats, MeshData, ModelError, Night, ShadowQuality,
-    Sky, Water,
+    Atmosphere, Camera, Cloudscape, Color, Effects, EngineError, GrassPlant, GrassStyle, Light,
+    LightLevels, Lighting, LocalLightStats, MeshData, ModelError, Night, ShadowQuality, Sky,
+    Surroundings, SurroundingsStats, Water,
 };
 use capture::Capturer;
 use gpu::Gpu;
@@ -101,7 +103,9 @@ pub(crate) struct Scene {
     pub cloudscape: Option<Cloudscape>,
     pub atmosphere: Atmosphere,
     pub effects: Effects,
-    pub lightmap: Option<Lightmap>,
+    pub surroundings: Option<Surroundings>,
+    pub lighting: Lighting,
+    pub levels: LightLevels,
     pub draws: DrawList,
     pub grass: GrassList,
     pub shadows: bool,
@@ -246,11 +250,6 @@ impl Renderer {
         AnimatedModel::upload(&self.uploader, data)
     }
 
-    pub fn create_lightmap(&self, data: &LightmapData) -> Result<Lightmap, ModelError> {
-        let memory = self.uploader.textures.memory.clone();
-        Lightmap::upload(&self.gpu.device, &self.gpu.queue, data, memory)
-    }
-
     pub fn create_grass(&self, style: &GrassStyle) -> Result<Grass, ModelError> {
         self.mesh_pass.grass.create_style(&self.gpu.device, style)
     }
@@ -259,14 +258,17 @@ impl Renderer {
         &self,
         grass: &Grass,
         plants: &[GrassPlant],
-        light: &GrassLight,
     ) -> Result<GrassPatch, ModelError> {
         let pass = &self.mesh_pass.grass;
-        pass.create_patch(&self.gpu.device, grass, plants, light)
+        pass.create_patch(&self.gpu.device, grass, plants)
     }
 
     pub fn stats(&self) -> RenderStats {
         self.stats
+    }
+
+    pub fn surroundings_stats(&self) -> SurroundingsStats {
+        self.mesh_pass.surroundings.stats()
     }
 
     pub fn light_stats(&self) -> LocalLightStats {
@@ -331,6 +333,7 @@ impl Renderer {
             queue,
             &mut encoder,
             &self.targets,
+            &self.uploader.textures,
             scene,
             &self.timer,
             self.detailed,

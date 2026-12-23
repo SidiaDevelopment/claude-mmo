@@ -31,7 +31,7 @@ pub struct Look {
 }
 
 /// The calculated sky of a map, which takes the place of the colours above.
-/// At noon the sun stands where the baked light was made for, on every map.
+/// At noon the sun stands at the same place on every map.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Weather {
     /// Factor on the light of the sky.
@@ -73,7 +73,6 @@ impl Look {
                     fog_start: 52.0,
                     fog_end: HORIZON,
                     exposure: 1.0,
-                    lightmap_occlusion: 0.5,
                 },
                 // Between walls and houses.
                 wind: 0.16,
@@ -94,7 +93,6 @@ impl Look {
                     fog_start: 48.0,
                     fog_end: HORIZON,
                     exposure: 1.05,
-                    lightmap_occlusion: 0.5,
                 },
                 wind: 0.38,
                 weather: Weather {
@@ -184,7 +182,6 @@ impl Look {
             ..m.night
         }));
         ctx.set_night_look(moment.map(Moment::colours).unwrap_or_default());
-        ctx.set_baked_brightness(moment.map_or(1.0, Moment::baked));
         ctx.set_light(light);
         ctx.set_sky(sky);
         // The login screen has a sky as well: what clouds need is made there.

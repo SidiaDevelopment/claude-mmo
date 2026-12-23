@@ -1,3 +1,9 @@
+# Light
+
+First local lights; then
+[light from the sky and from what is around](#light-from-the-sky-and-from-what-is-around),
+and [what the weather sets](#for-the-weather).
+
 # Local lights
 
 Lanterns, windows, fires, portals and spells light what is around them: models
@@ -101,3 +107,78 @@ picture is bit for bit the one without this system.
 `has_local_lights()`. Local light is added after ambient occlusion, which
 therefore does not darken it. A wrong order of the files fails only at run time:
 run the demo with `--sky` and with `--glow` and look for `graphics error`.
+
+# Light from the sky and from what is around
+
+Ambient light knows the shape of the world. Under a roof, between houses, under
+trees and under the pier less of the sky arrives, and what the sun lights throws
+soft light in its own colour onto what is near it. All of it is worked out while
+the game runs, from the meshes that are drawn: nothing is baked, and nothing has
+to be done when a map or a model changes.
+
+```rust
+// Once for each map: what stands there and does not move.
+let around = Surroundings::new(low, high, things);  // (Mesh, Mat4, Color)
+// When the map is shown. The same one again costs nothing.
+ctx.set_surroundings(Some(&around));
+ctx.set_lighting(Lighting::Medium);
+```
+
+`low` and `high` are the corners of the space in which it is worked out. Outside
+of it everything sees the whole sky, and the border fades. Begin below the lowest
+ground and end above the roofs. Leave out what is thin (grass, flowers) and what
+moves (characters, boats): they receive this light, but do not change it.
+
+| | Low | Medium | High |
+|---|---|---|---|
+| Hidden sky | yes | yes | yes |
+| Light thrown back by what the sun lights | no: only that of the plain ground | yes | yes |
+| Cells | 1 m | 0.6 m | 0.5 m |
+| Directions for sky / sun | 24 / 0 | 48 / 64 | 80 / 128 |
+
+If the space needs more than 3.2 million cells, they get larger.
+`ctx.surroundings_stats()` says how large they are.
+
+## How it works
+
+`render/surroundings.rs` begins with the steps. In short: the meshes are drawn
+into cells, each cell looks for the sky in a few dozen directions, and then for
+the sun and for sunlit cells. The result is one picture in three dimensions that
+holds **shares of light, not light**: they are multiplied with the sky and the sun
+of the moment in `ambient_at` (`sky.wgsl`). So dusk, the shadows of clouds and a
+flash count in the same frame without any work. Only the *direction* of the sun is
+in the picture. After it has moved by 0.4 degrees that part is calculated again,
+spread over frames.
+
+- One bounce, and no light of lamps in it.
+- A wall thinner than a cell is one cell thick, and very thin things (a fence, a
+  rope) hide only a part. Light does not leak through closed walls of houses, but
+  corners are as soft as the cells are large. What is smaller than that is the job
+  of the ambient occlusion on the screen (`POST.md`), on top of it.
+- Shiny things reflect less of the sky where less of it is seen.
+
+# For the weather
+
+One call each frame, `ctx.set_light_levels`:
+
+```rust
+ctx.set_light_levels(LightLevels {
+    sun: 0.15,                        // factor on sun or moon
+    sky: 0.5,                         // factor on the light of the sky
+    flash: Color::linear(1.5, 1.7, 2.2).scaled(strength),  // lightning
+});
+```
+
+- `sun` also counts for highlights and for the light that sunlit ground throws
+  back; shadows keep their shape and get fainter by themselves.
+- `sky` counts for ambient light and for reflections.
+- `flash` is light from the whole sky on top, in the unit of `Light::color`: it
+  lights everything that sees the sky, also at night, and hardly a room. 1 to 3 for
+  about a tenth of a second, then falling. It throws no shadows.
+- They stay until they are changed; `LightLevels::default()` is fine weather.
+  Nothing is calculated anew, so they may change in every frame.
+- They do **not** change how the sky, the clouds, the fog and the sea's own colour
+  look: that is `Sky`, `Clouds` and `Atmosphere` (`SKY.md`). A flash in the clouds
+  has to be drawn there. The day of `Sky` does not become darker either: with a
+  thick cover of clouds it already gets greyer, so do not count that twice.
+- To try it: the demo with `--outdoors --sky --levels 0.2,0.5 --lightning 2`.

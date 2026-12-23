@@ -44,9 +44,6 @@ pub struct Effects {
     /// The distance fades into the colour of the horizon. Costs next to
     /// nothing.
     pub fog: bool,
-    /// Light maps and ambient cubes replace the ambient light where the game
-    /// has them; see [`Color::lit_by`]. Costs next to nothing.
-    pub baked_light: bool,
     /// Bumps, shine and height of materials that have a
     /// [`Detail`](crate::Detail).
     pub surface_detail: SurfaceDetail,
@@ -58,7 +55,6 @@ impl Effects {
         ambient_occlusion: AmbientOcclusion::High,
         tone_mapping: true,
         fog: true,
-        baked_light: true,
         surface_detail: SurfaceDetail::Displacement,
     };
     pub const NONE: Self = Self {
@@ -66,7 +62,6 @@ impl Effects {
         ambient_occlusion: AmbientOcclusion::Off,
         tone_mapping: false,
         fog: false,
-        baked_light: false,
         surface_detail: SurfaceDetail::Off,
     };
 }
@@ -119,9 +114,6 @@ pub struct Atmosphere {
     /// Brightness of everything but sky and fog, a factor on all light. Only
     /// used by the tone mapping.
     pub exposure: f32,
-    /// Strength of the ambient occlusion on surfaces with a light map, from 0
-    /// to 1. The light map already contains the shade of everything large.
-    pub lightmap_occlusion: f32,
 }
 
 impl Default for Atmosphere {
@@ -133,7 +125,6 @@ impl Default for Atmosphere {
             fog_start: 40.0,
             fog_end: 190.0,
             exposure: 1.0,
-            lightmap_occlusion: 0.5,
         }
     }
 }

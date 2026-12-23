@@ -304,7 +304,7 @@ fn fs_water(in: WaterOutput) -> @location(0) vec4<f32> {
     if has_local_lights() {
         lamps = local_light_detailed(in.world, up, normal, -view, vec3<f32>(0.02), max(shine, 0.2));
     }
-    let arriving = ambient_from(up) + sun * max(facing, 0.0) + lamps.matte;
+    let arriving = ambient_at(in.world, up) + sun * max(facing, 0.0) + lamps.matte;
 
     // --- What is below -----------------------------------------------------
     let uv = in.clip_position.xy / vec2<f32>(textureDimensions(scene_color));
@@ -451,7 +451,7 @@ fn fs_water(in: WaterOutput) -> @location(0) vec4<f32> {
             // graze it, it goes on from bubble to bubble. Some light gets lost
             // between them, the more the thinner the foam is.
             let grazed = saturate((dot(bumpy, to_light) + 0.3) / 1.3);
-            let light = (ambient_from(bumpy) * 0.75 + sun * grazed + lamps.matte)
+            let light = (ambient_at(in.world, bumpy) * 0.75 + sun * grazed + lamps.matte)
                 * mix(0.42, 0.68, white.thick);
             color = mix(color, light, cover * mix(0.72, 0.96, white.thick));
         }
