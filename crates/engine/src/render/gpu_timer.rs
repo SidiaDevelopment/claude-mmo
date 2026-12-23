@@ -21,6 +21,8 @@ pub(super) enum Pass {
     LocalShadows,
     Depth,
     AmbientOcclusion,
+    /// When the sun has moved; see `surroundings.rs`.
+    Surroundings,
     /// Of the sky, before the scene.
     Clouds,
     Scene,
@@ -172,6 +174,16 @@ impl GpuTimer {
         })
     }
 
+    /// The same for a pass that only calculates.
+    pub fn compute_writes(&self, pass: Pass) -> Option<wgpu::ComputePassTimestampWrites<'_>> {
+        let writes = self.writes(pass)?;
+        Some(wgpu::ComputePassTimestampWrites {
+            query_set: writes.query_set,
+            beginning_of_pass_write_index: writes.beginning_of_pass_write_index,
+            end_of_pass_write_index: writes.end_of_pass_write_index,
+        })
+    }
+
     /// For several passes in a row that are measured as one: the first and the
     /// last of them.
     pub fn span(
@@ -300,7 +312,7 @@ fn times(stamp: impl Fn(usize) -> u64, period: f32, passes: &[Pass]) -> (GpuTime
         *match pass {
             Pass::Shadows | Pass::LocalShadows => &mut times.shadows,
             Pass::Depth => &mut times.depth,
-            Pass::AmbientOcclusion => &mut times.ambient_occlusion,
+            Pass::AmbientOcclusion | Pass::Surroundings => &mut times.ambient_occlusion,
             Pass::Clouds | Pass::Scene | Pass::Water => &mut times.scene,
             Pass::Particles => &mut post.particles,
             Pass::Bloom => &mut post.bloom,

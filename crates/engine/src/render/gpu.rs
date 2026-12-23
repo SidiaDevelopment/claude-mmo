@@ -108,7 +108,10 @@ impl Gpu {
         tracing::info!(adapter = %info.name, backend = ?info.backend, driver = %info.driver_info, "graphics adapter");
 
         // Every Vulkan and Direct3D 12 driver has these, OpenGL ones do not.
-        let needed = wgpu::DownlevelFlags::VIEW_FORMATS | wgpu::DownlevelFlags::VERTEX_STORAGE;
+        let needed = wgpu::DownlevelFlags::VIEW_FORMATS
+            | wgpu::DownlevelFlags::VERTEX_STORAGE
+            | wgpu::DownlevelFlags::FRAGMENT_WRITABLE_STORAGE
+            | wgpu::DownlevelFlags::COMPUTE_SHADERS;
         if !adapter.get_downlevel_capabilities().flags.contains(needed) {
             return Err(EngineError::AdapterTooOld { adapter: info.name });
         }

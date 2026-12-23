@@ -71,6 +71,8 @@ pub struct Lightning {
     pub place: Vec3,
     /// 0 to 1; at 1 a night gets about as bright as a day.
     pub light: f32,
+    /// Of all of its light. Usually [`Lightning::WHITE`].
+    pub color: Color,
     /// A bolt is seen between the clouds and the ground; the same number is always
     /// the same shape.
     pub bolt: Option<u32>,
@@ -81,14 +83,10 @@ pub struct Lightning {
     pub branches: f32,
 }
 
-/// White with a little blue, as eyes remember it.
-const FLASH: Vec3 = Vec3::new(0.80, 0.88, 1.0);
 /// Of a flash of strength 1, compared with a white surface in the sun: what comes
-/// straight from the bolt, what comes from everywhere, and how much baked light is
-/// turned up.
+/// straight from the bolt, and what comes from everywhere above.
 const DIRECT: f32 = 1.3;
 const AROUND: f32 = 0.5;
-const BAKED: f32 = 1.0;
 /// Height of the middle of what shines, and the sine of the lowest angle that its
 /// light comes from: shadows would have no end.
 const MIDDLE: f32 = 700.0;
@@ -105,21 +103,29 @@ pub(crate) fn part(value: f32) -> f32 {
 }
 
 impl Lightning {
+    /// With a little blue, as eyes remember it.
+    pub const WHITE: Color = Color::linear(0.80, 0.88, 1.0);
+
+    fn color(&self) -> Vec3 {
+        let Color { r, g, b, .. } = self.color;
+        Vec3::new(part(r), part(g), part(b))
+    }
+
     /// To the clouds that it lights, seen from a place.
     pub(crate) fn direction_from(&self, eye: Vec3) -> Vec3 {
         (self.place + Vec3::Y * MIDDLE - eye).normalize_or(Vec3::Y)
     }
 
-    /// Light from everywhere.
+    /// Light from the whole sky, which does not get to where the sky is hidden.
     pub(crate) fn around(&self) -> Vec3 {
-        FLASH * AROUND * part(self.light)
+        self.color() * AROUND * part(self.light)
     }
 
     /// Its straight light.
     fn light_at(&self, eye: Vec3, usual: &Light) -> Light {
         let to = self.direction_from(eye);
         let to = to.with_y(to.y.max(LOWEST)).normalize_or(Vec3::Y);
-        let color = FLASH * DIRECT * part(self.light);
+        let color = self.color() * DIRECT * part(self.light);
         Light {
             direction: -to,
             color: Color::linear(color.x, color.y, color.z),
@@ -142,11 +148,6 @@ impl Weather {
         } else {
             *usual
         }
-    }
-
-    /// Added to the factor on baked light.
-    pub(crate) fn on_baked(&self) -> f32 {
-        self.lightning.map_or(0.0, |l| BAKED * part(l.light))
     }
 }
 
@@ -382,6 +383,7 @@ mod tests {
             lightning: Some(Lightning {
                 place: Vec3::new(900.0, 0.0, 0.0),
                 light,
+                color: Lightning::WHITE,
                 bolt: None,
                 channel: 0.0,
                 branches: 0.0,
@@ -404,7 +406,8 @@ mod tests {
         // From where it is, never along the ground.
         assert!(struck.direction.x < -0.5 && struck.direction.y < -0.3);
         assert!(struck.color.b > struck.color.r && struck.color.b < 2.0);
-        assert_eq!(flash(7.0).on_baked(), flash(1.0).on_baked());
+        let around = |light: f32| flash(light).lightning.unwrap().around();
+        assert_eq!(around(7.0), around(1.0));
     }
 
     #[test]
@@ -446,11 +449,14 @@ mod tests {
         // One bolt: all else begins on it, well below the clouds, and is much thinner.
         for shape in 0..60 {
             let parts = bolt(place, shape);
-            let (branches, main): (Vec<_>, Vec<_>) = parts.iter().partition(|p| p[0][3] < 0.0);
+            let (branches, main): (Vec<&BoltPart>, Vec<&BoltPart>) =
+                parts.iter().partition(|p| p[0][3] < 0.0);
             assert_eq!(main.len(), 64);
             let forks = branches.iter().filter(|p| p[0][3] == -0.42);
             for fork in forks.clone() {
-                assert!(main.iter().any(|p| p[0] == [fork[0][0], fork[0][1], fork[0][2], p[0][3]]));
+                assert!(main
+                    .iter()
+                    .any(|p| p[0] == [fork[0][0], fork[0][1], fork[0][2], p[0][3]]));
                 assert!(fork[0][1] < CLOUDS * 0.75);
             }
             assert_eq!(forks.count(), 4);

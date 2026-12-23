@@ -37,14 +37,16 @@ one comparison each. Without `draw_grass` nothing of this costs anything.
 
 ## Plants
 
-A `GrassPlant` has a position, a rotation, the height of its tallest blade, the
+A `GrassPlant` has a position, a rotation, the slope of the ground under it (its
+blades still grow upwards, but their roots follow the ground and they are lit
+like it), the height of its tallest blade, the
 width of a blade at the bottom, and a tint that multiplies all colours of the
 style (up to 2), and `dry`: how far its tips have turned to the style's straw
 colour, 0 to 1. On the graphics device it takes **16 bytes**:
 
 | Bytes | Contents |
 |---|---|
-| 8 | X, Y, Z in the box of the patch, rotation: 16 bit each |
+| 8 | X, Y, Z in the box of the patch: 16 bit each; 1 bit for level or not, then 15 bits of rotation, or 5 each of rotation and slope along X and Z |
 | 4 | height and width as parts of the largest in the patch, two random numbers for wind and lean: 8 bit each |
 | 4 | tint, 8 bit for each colour, and `dry` |
 
@@ -85,12 +87,8 @@ The same list always gives the same patch.
 
 - Sun with the shadow map, with the light of the sun shining through when it is
   behind the blades. The grass itself casts no shadows.
-- `GrassLight::lightmap` says how the light map coordinates of the *ground* follow
-  from X and Z (`Vertex::lightmap_uv = at_origin + x * per_x + z * per_z`, then the
-  `LightmapRect` the ground is drawn with). It is read at each root. One patch has
-  one such function: do not let a patch cross ground meshes with different ones.
-- Without a light map: `GrassLight::cube`, otherwise the sky of the `Atmosphere`,
-  which is also used while `Effects::baked_light` is off.
+- Light from the sky and from what is around as for everything else (`LIGHTS.md`),
+  read at each root.
 - Fog and tone mapping are those of everything else.
 
 ## With the distance

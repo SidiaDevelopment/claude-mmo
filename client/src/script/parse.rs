@@ -7,15 +7,15 @@ use std::time::Duration;
 
 use anyhow::{bail, ensure, Context, Result};
 use engine::{
-    AmbientOcclusion, CloudQuality, Effects, GraphicsInterface, KeyCode, RainQuality,
+    AmbientOcclusion, CloudQuality, Effects, GraphicsInterface, KeyCode, Lighting, RainQuality,
     SurfaceDetail, WaterQuality,
 };
 
 use super::condition::{Condition, Number, TradeState};
 use crate::game::Destination;
 use crate::preferences::{
-    clouds_named, detail_named, flashes_named, grass_named, interface_named, occlusion_named,
-    rain_named, shadows_named, time_named, view_named, water_named, weather_named,
+    clouds_named, detail_named, flashes_named, grass_named, interface_named, lighting_named,
+    occlusion_named, rain_named, shadows_named, time_named, view_named, water_named, weather_named,
 };
 use crate::ui::menu::{Graphics, Section};
 use crate::ui::social::Tab;
@@ -45,11 +45,11 @@ pub enum Effect {
     Particles(bool),
     LightShadows(u32),
     Clouds(CloudQuality),
+    Lighting(Lighting),
     Water(WaterQuality),
     View(ViewDistance),
     NightBrightness(u32),
     ToneMapping(bool),
-    BakedLight(bool),
     Fog(bool),
     Lightning(Flashes),
     Rain(RainQuality),
@@ -71,11 +71,11 @@ impl Effect {
             Self::Particles(on) => graphics.scene.particles = on,
             Self::NightBrightness(percent) => graphics.scene.night_brightness = percent,
             Self::View(view) => graphics.scene.view = view,
+            Self::Lighting(lighting) => graphics.scene.lighting = lighting,
             Self::Water(quality) => graphics.scene.water = quality,
             Self::Clouds(quality) => graphics.scene.clouds = quality,
             Self::LightShadows(count) => graphics.scene.light_shadows = count,
             Self::ToneMapping(on) => effects.tone_mapping = on,
-            Self::BakedLight(on) => effects.baked_light = on,
             Self::Fog(on) => effects.fog = on,
             Self::Lightning(flashes) => graphics.scene.lightning = flashes,
             Self::Rain(quality) => graphics.scene.rain = quality,
@@ -109,6 +109,11 @@ fn effect(name: &str, value: &str) -> Result<Effect> {
         let view = view_named(value);
         let view = view.with_context(|| format!("{value:?} is not near, normal or far"))?;
         return Ok(Effect::View(view));
+    }
+    if name == "lighting" {
+        let lighting = lighting_named(value);
+        let lighting = lighting.with_context(|| format!("{value:?} is not low, medium or high"))?;
+        return Ok(Effect::Lighting(lighting));
     }
     if name == "water" {
         let quality = water_named(value);
@@ -157,7 +162,6 @@ fn effect(name: &str, value: &str) -> Result<Effect> {
         "glow" => Effect::Glow(on),
         "particles" => Effect::Particles(on),
         "tone_mapping" => Effect::ToneMapping(on),
-        "baked_light" => Effect::BakedLight(on),
         "fog" => Effect::Fog(on),
         other => bail!("there is no effect {other:?}"),
     })
@@ -1134,6 +1138,7 @@ mod tests {
             ("time hour 25", "from 0 to 24"),
             ("effect night_brightness 101", "from 0 to 100"),
             ("effect view_distance 80", "near, normal or far"),
+            ("effect lighting off", "low, medium or high"),
             ("effect water deep", "off, low, medium or high"),
             ("stand_still_at noon", "number"),
             ("effect clouds flat", "off, low, medium or high"),
@@ -1169,7 +1174,6 @@ mod tests {
             ("ambient_occlusion", "off"),
             ("surface_detail", "off"),
             ("tone_mapping", "off"),
-            ("baked_light", "off"),
             ("fog", "off"),
         ] {
             assert_ne!(graphics.effects, Effects::NONE);

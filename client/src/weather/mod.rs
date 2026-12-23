@@ -445,7 +445,11 @@ impl Control {
             self.struck.clear();
             self.last = None;
         }
-        let speed = if self.window { self.speed.max(1.0) } else { 1.0 };
+        let speed = if self.window {
+            self.speed.max(1.0)
+        } else {
+            1.0
+        };
         let faster = f64::from(passed) * speed;
         if self.chosen.replace(chosen).is_some_and(|c| c != chosen) && !fresh {
             match chosen {
@@ -590,14 +594,11 @@ impl Control {
                 self.thunder.extend(self.struck.iter().filter(heard));
             }
         }
-        self.struck.retain(|s| s.thunder().max(s.time + APART) + 1.0 > own_time);
+        self.struck
+            .retain(|s| s.thunder().max(s.time + APART) + 1.0 > own_time);
         let flash = |strike: &Strike, age: f64| {
             let (light, channel, branches) = match flashes {
-                Flashes::Full => (
-                    strike.light(age),
-                    strike.channel(age),
-                    strike.branches(age),
-                ),
+                Flashes::Full => (strike.light(age), strike.channel(age), strike.branches(age)),
                 Flashes::Soft => {
                     let light = strike.soft_light(age);
                     (light, light, 1.0)
@@ -646,7 +647,8 @@ impl Control {
         let schedule = Schedule::of(place.map);
         let time = place.time + self.skipped;
         self.begin_fade();
-        self.skipped += schedule.at(time).1.ends - time;
+        // A moment later, or rounding could leave it before the change.
+        self.skipped += schedule.at(time).1.ends - time + 1.0;
         if self.instant {
             self.skipped += schedule.passage(place.time + self.skipped).0.seconds();
         }
@@ -693,7 +695,7 @@ impl Control {
             })
         });
         let automatic = chosen == Choice::Automatic;
-        let rate = (!automatic).then(|| self.shown.numbers.lightning);
+        let rate = (!automatic).then_some(self.shown.numbers.lightning);
         let rate = self.overrides.lightning.or(rate);
         let next = schedule.next_strike(time, rate);
         let upcoming = schedule.upcoming(time, 5400.0).into_iter();

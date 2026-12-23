@@ -135,11 +135,16 @@ fn contents(
         }
     });
     theme::caption(ui, "Changes");
-    let kinds = [("With a front, as it really comes", false), ("At once", true)];
+    let kinds = [
+        ("With a front, as it really comes", false),
+        ("At once", true),
+    ];
     row(ui, &mut control.instant, &kinds);
     theme::caption(ui, "Speed of the weather");
     let names = SPEEDS.map(|speed| (format!("x{speed:.0}"), speed));
-    let speeds = names.each_ref().map(|(name, speed)| (name.as_str(), *speed));
+    let speeds = names
+        .each_ref()
+        .map(|(name, speed)| (name.as_str(), *speed));
     row(ui, &mut control.speed, &speeds);
     theme::note(
         ui,

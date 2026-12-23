@@ -8,7 +8,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3, Vec4, Vec4Swizzles};
 
 use super::mesh::Mesh;
-use crate::{AmbientLight, Appearance, LightmapRect};
+use crate::Color;
 
 /// How far beyond its bind pose an animated model may reach (a fallen body,
 /// an outstretched arm), as a factor on its size.
@@ -21,38 +21,14 @@ pub(super) struct Instance {
     pub tint: [f32; 4],
     /// Where the instance's joint matrices start in the palette.
     pub first_joint: u32,
-    /// What `light` is: one of the constants below.
-    pub light_kind: u32,
-    /// The last two colours of the ambient cube.
-    pub light_z: [u32; 2],
-    /// Its other four, or offset and scale of the rectangle in the light map as
-    /// floats.
-    pub light: [u32; 4],
 }
 
-/// The shader has the same numbers.
-const LIT_BY_SCENE: u32 = 0;
-const LIT_BY_LIGHTMAP: u32 = 1;
-const LIT_BY_CUBE: u32 = 2;
-
 impl Instance {
-    fn new(transform: Mat4, appearance: Appearance, first_joint: u32) -> Self {
-        let (light_kind, light) = match appearance.ambient {
-            AmbientLight::Scene => (LIT_BY_SCENE, [0; 6]),
-            AmbientLight::Lightmap(LightmapRect { offset, scale }) => {
-                let [x, y, w, h] = [offset.x, offset.y, scale.x, scale.y].map(f32::to_bits);
-                (LIT_BY_LIGHTMAP, [x, y, w, h, 0, 0])
-            }
-            AmbientLight::Cube(cube) => (LIT_BY_CUBE, cube.packed()),
-        };
-        let [a, b, c, d, z, minus_z] = light;
+    pub fn new(transform: Mat4, tint: Color, first_joint: u32) -> Self {
         Self {
             model: transform.to_cols_array_2d(),
-            tint: appearance.tint.to_array(),
+            tint: tint.to_array(),
             first_joint,
-            light_kind,
-            light_z: [z, minus_z],
-            light: [a, b, c, d],
         }
     }
 }
@@ -103,11 +79,7 @@ impl DrawList {
         }
     }
 
-    pub fn add(
-        &mut self,
-        mesh: &Mesh,
-        instances: impl IntoIterator<Item = (Mat4, impl Into<Appearance>)>,
-    ) {
+    pub fn add(&mut self, mesh: &Mesh, instances: impl IntoIterator<Item = (Mat4, Color)>) {
         self.push(mesh, 0, instances);
     }
 
@@ -116,20 +88,20 @@ impl DrawList {
         mesh: &Mesh,
         joints: impl Iterator<Item = Mat4>,
         transform: Mat4,
-        appearance: Appearance,
+        tint: Color,
     ) {
         let first_joint = self.palette.len() as u32;
         self.palette.extend(joints);
         let joints = self.palette.len() as u32 - first_joint;
         self.skins.push((first_joint, joints));
-        self.push(mesh, first_joint, [(transform, appearance)]);
+        self.push(mesh, first_joint, [(transform, tint)]);
     }
 
     fn push(
         &mut self,
         mesh: &Mesh,
         first_joint: u32,
-        instances: impl IntoIterator<Item = (Mat4, impl Into<Appearance>)>,
+        instances: impl IntoIterator<Item = (Mat4, Color)>,
     ) {
         let index = *self.index.entry(mesh.id()).or_insert_with(|| {
             self.batches.push(Batch {
@@ -151,7 +123,7 @@ impl DrawList {
         };
         let new = instances
             .into_iter()
-            .map(|(at, appearance)| Instance::new(at, appearance.into(), first_joint));
+            .map(|(at, tint)| Instance::new(at, tint, first_joint));
         self.batches[index].instances.extend(new);
     }
 
@@ -337,27 +309,7 @@ impl Frustum {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::Vec2;
-
-    use crate::{AmbientCube, Camera, Color};
-
-    #[test]
-    fn baked_light_travels_with_the_instance() {
-        let new = |look: Appearance| Instance::new(Mat4::IDENTITY, look, 7);
-        let plain = new(Color::WHITE.into());
-        assert_eq!((plain.first_joint, plain.light_kind), (7, LIT_BY_SCENE));
-        let rect = LightmapRect {
-            offset: Vec2::new(0.25, 0.5),
-            scale: Vec2::new(0.125, 2.0),
-        };
-        let mapped = new(Color::WHITE.lit_by(rect));
-        assert_eq!(mapped.light_kind, LIT_BY_LIGHTMAP);
-        assert_eq!(mapped.light.map(f32::from_bits), [0.25, 0.5, 0.125, 2.0]);
-        let cube = AmbientCube::new([1.0, 2.0, 3.0, 4.0, 5.0, 6.0].map(|c| Color::WHITE.scaled(c)));
-        let lit = new(Color::WHITE.lit_by(cube));
-        assert_eq!(lit.light_kind, LIT_BY_CUBE);
-        assert_eq!([&lit.light[..], &lit.light_z].concat(), cube.packed());
-    }
+    use crate::Camera;
 
     #[test]
     fn frustum_keeps_what_is_visible() {

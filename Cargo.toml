@@ -22,6 +22,7 @@ members = [
     "tools/migrate",
     "tools/devcert",
     "tools/assetgen",
+    "tools/terraingen",
 ]
 
 exclude = ["redteam"]

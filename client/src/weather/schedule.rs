@@ -400,7 +400,10 @@ mod tests {
             assert_eq!(a.sky(time), b.sky(time));
             assert_eq!(a.wetness(time), b.wetness(time));
             let to = time + 60.0;
-            assert_eq!(a.strikes(time, to, |t| a.sky(t)), b.strikes(time, to, |t| b.sky(t)));
+            assert_eq!(
+                a.strikes(time, to, |t| a.sky(t)),
+                b.strikes(time, to, |t| b.sky(t))
+            );
         }
         let differ =
             |t: i32| a.at(f64::from(t) * 700.0) != Schedule::of("meadow").at(f64::from(t) * 700.0);

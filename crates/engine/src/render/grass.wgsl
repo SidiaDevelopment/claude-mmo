@@ -19,22 +19,16 @@ struct Patch {
     origin: vec4<f32>,
     // To the highest corner; number of all plants.
     size: vec4<f32>,
-    // Height and width of the largest blade; 1 if there is a place in the light
-    // map; 1 if there is an ambient cube.
+    // Height and width of the largest blade.
     form: vec4<f32>,
-    // In the light map: the origin, and how far it is for a metre along x...
-    map: vec4<f32>,
-    // ...and along z.
-    map_z: vec4<f32>,
     root: vec4<f32>,
     tip: vec4<f32>,
     // Of tips that have turned to straw.
     dry: vec4<f32>,
     // Colour of the ground; how far the blades lean.
     ground: vec4<f32>,
-    cube_xy: vec4<u32>,
-    // The rest of the cube, then a bit for each pusher that is near.
-    cube_z: vec4<u32>,
+    // A bit for each pusher that is near; the others are not used.
+    near: vec4<u32>,
 }
 
 @group(1) @binding(0) var<uniform> scene: GrassScene;
@@ -48,7 +42,7 @@ struct GrassInput {
     // Direction in which the blade leans, part of the plant's height, how much it
     // leans.
     @location(1) blade: vec4<f32>,
-    // Of the plant: place in the patch and rotation.
+    // Of the plant: place in the patch, and rotation with slope.
     @location(2) place: vec4<f32>,
     // Height, width, two random numbers.
     @location(3) form: vec4<f32>,
@@ -62,6 +56,8 @@ struct GrassVertex {
     // As it would be without wind, for the shadow.
     calm: vec3<f32>,
     normal: vec3<f32>,
+    // Of the ground.
+    up: vec3<f32>,
     // 0 near the camera, 1 where the grass ends.
     fade: f32,
 }
@@ -80,7 +76,7 @@ fn wind_at(root: vec2<f32>, random: f32) -> vec2<f32> {
 // Direction and strength with which bodies push a blade aside.
 fn pushed(root: vec3<f32>) -> vec3<f32> {
     var sum = vec3<f32>(0.0);
-    var near = grass.cube_z.z;
+    var near = grass.near.x;
     while near != 0u {
         let pusher = scene.pushers[firstTrailingBit(near)];
         near &= near - 1u;
@@ -93,14 +89,27 @@ fn pushed(root: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(sum.xy, min(sum.z, 1.0));
 }
 
+// See `turn_and_slope` in `grass.rs`: the rotation, and how much the ground
+// rises along x and z.
+fn turn_and_slope(packed: f32) -> vec3<f32> {
+    let bits = u32(packed * 65535.0 + 0.5);
+    if bits < 0x8000u {
+        return vec3<f32>(f32(bits) / 32768.0 * 6.2831853, 0.0, 0.0);
+    }
+    let slope = vec2<f32>(f32((bits >> 5u) & 31u), f32(bits & 31u)) - 15.0;
+    return vec3<f32>(f32((bits >> 10u) & 31u) / 32.0 * 6.2831853, slope * (0.9 / 15.0));
+}
+
 fn grow(in: GrassInput) -> GrassVertex {
-    let turn = in.place.w * 6.2831853;
+    let turn_slope = turn_and_slope(in.place.w);
+    let turn = turn_slope.x;
+    let slope = turn_slope.yz;
     let c = cos(turn);
     let s = sin(turn);
     let turned = mat2x2<f32>(c, s, -s, c);
     let middle = grass.origin.xyz + in.place.xyz * grass.size.xyz;
     let offset = turned * in.at.zw;
-    let root = middle + vec3<f32>(offset.x, 0.0, offset.y);
+    let root = middle + vec3<f32>(offset.x, dot(offset, slope), offset.y);
 
     // The same as in `share_at`: the plants are in random order, so those with
     // the highest numbers are missing first. They get smaller before that.
@@ -145,20 +154,9 @@ fn grow(in: GrassInput) -> GrassVertex {
     out.calm = root + vec3<f32>(calm.x * t * t, t, calm.y * t * t) * height;
     let along = vec3<f32>(bend.x * 2.0 * t, lower, bend.y * 2.0 * t);
     out.normal = normalize(cross(side, along));
+    out.up = normalize(vec3<f32>(-slope.x, 1.0, -slope.y));
     out.fade = fade;
     return out;
-}
-
-fn grass_ambient(root: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
-    if grass.form.z * globals.baked.y != 0.0 {
-        let at = root.xz - grass.origin.xz;
-        let uv = grass.map.xy + grass.map.zw * at.x + grass.map_z.xy * at.y;
-        return textureSampleLevel(lightmap, lightmap_sampler, uv, 0.0).rgb * globals.detail.z;
-    }
-    if grass.form.w * globals.baked.x != 0.0 {
-        return cube_light(grass.cube_xy, grass.cube_z.xy, normal) * globals.detail.z;
-    }
-    return ambient_from(normal);
 }
 
 struct GrassOutput {
@@ -180,7 +178,7 @@ fn vs_grass(in: GrassInput) -> GrassOutput {
     // flickers; mostly up, the field is as bright as the ground below it.
     let facing = blade.normal * select(-1.0, 1.0, dot(blade.normal, to_eye) >= 0.0);
     let softness = mix(0.45, 0.0, smoothstep(0.3, 1.0, blade.fade));
-    let normal = normalize(vec3<f32>(0.0, 1.0, 0.0) + facing * softness);
+    let normal = normalize(blade.up + facing * softness);
 
     // Far away nearly only tips are seen; what is left has to be the ground.
     let far = smoothstep(0.0, 0.8, blade.fade);
@@ -200,7 +198,7 @@ fn vs_grass(in: GrassInput) -> GrassOutput {
     let through = pow(saturate(dot(-to_eye / max(distance, 1e-3), to_light)), 4.0)
         * 0.6 * t * (1.0 - far);
     let direct = globals.light_color.rgb * (max(dot(normal, to_light), 0.0) + through) * sun;
-    var light = (grass_ambient(blade.root, normal) + direct) * open;
+    var light = (ambient_at(blade.root, normal) + direct) * open;
     if has_local_lights() {
         light += local_light_soft(blade.calm, blade.world, normal, 0.2, true) * open;
     }

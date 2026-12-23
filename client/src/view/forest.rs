@@ -1,6 +1,6 @@
 //! The trees outside the border: the world visibly ends there.
 
-use engine::{Vec2, Vec3};
+use engine::Vec2;
 use gamedata::MapDef;
 
 use super::dressing::Placed;
@@ -79,7 +79,7 @@ pub fn extent(prop: Prop) -> (f32, f32) {
 /// Whether a tree hides the point `subject` from `eye`, or the camera is in it.
 pub fn covers(tree: &Object, sight: &engine::Ray, distance: f32) -> bool {
     let (radius, height) = extent(tree.prop);
-    let base = Vec3::new(tree.at.x, 0.0, tree.at.y);
+    let base = tree.transform.w_axis.truncate();
     super::raycast::cylinder(sight, base, radius * tree.scale, height * tree.scale)
         .is_some_and(|d| d < distance)
 }

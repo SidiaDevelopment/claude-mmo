@@ -317,11 +317,6 @@ fn graphics(ui: &mut Ui, options: &mut Graphics, in_use: &GraphicsInUse) {
             "Tone mapping",
             "Bright places keep their colour and detail.",
         ),
-        (
-            &mut effects.baked_light,
-            "Baked light",
-            "Soft indirect light computed in advance. No effect on maps without it.",
-        ),
         (&mut effects.fog, "Fog", "The distance fades into the sky."),
     ] {
         ui.checkbox(on, name);

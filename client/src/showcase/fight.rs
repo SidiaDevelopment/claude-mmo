@@ -249,7 +249,7 @@ impl FakeServer {
         }
         self.dead = false;
         self.hp = self.stats().max_hp;
-        self.position = Vec3::new(self.map.spawn[0], 0.0, self.map.spawn[1]);
+        self.position = self.collision.ground_at(self.map.spawn);
         for mob in self.mobs.values_mut() {
             mob.angry = false;
         }
@@ -302,7 +302,8 @@ impl FakeServer {
             } else if !mob.tame && mob.goal.is_none() && self.tick >= mob.next {
                 mob.next = self.tick + 60 + (wish.2 * 160.0) as u32;
                 let (x, z) = ((wish.0 - 0.5) * 9.0, (wish.1 - 0.5) * 9.0);
-                mob.goal = Some(Vec3::new(mob.home.x + x, 0.0, mob.home.z + z));
+                let goal = [mob.home.x + x, mob.home.z + z];
+                mob.goal = Some(self.collision.ground_at(goal));
             }
             let speed = |angry| def.move_speed * if angry { 1.0 } else { 0.45 };
             let Some(mob) = self.mobs.get_mut(&id) else {

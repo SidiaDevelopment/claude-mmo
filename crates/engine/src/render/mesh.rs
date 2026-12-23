@@ -98,6 +98,7 @@ impl Uploader {
                     && m.layers == part.material.layers
                     && m.detail == part.material.detail
                     && m.displacement == part.material.displacement
+                    && m.cliff == part.material.cliff
             };
             let texture = match seen.iter().find(|(m, _)| same(m)) {
                 Some((_, texture)) => texture.clone(),

@@ -4,8 +4,8 @@ use std::cell::OnceCell;
 use std::sync::Arc;
 
 use engine::{
-    CloudFront, CloudSide, Context, DistantRain, Light, Lightning, RainCover, RainQuality, Sky,
-    Vec3, WaterQuality, Weather,
+    CloudFront, CloudSide, Context, DistantRain, LightLevels, Lightning, RainCover, RainQuality,
+    Sky, Vec3, WaterQuality, Weather,
 };
 
 use super::grass::GrassOptions;
@@ -13,20 +13,26 @@ use super::rain_cover::{has_roof, Things};
 use crate::weather::sound::Heard;
 use crate::weather::{Numbers, Shown};
 
-/// THE ONE PLACE where the weather changes the light of a scene. Whoever gives the
-/// engine other controls for the strength of the sun and of the sky connects them
-/// here. (The light of a flash is made by the engine: `Weather::lightning`.)
+/// How much more of its light the sky keeps on a stormy night than it looks like, or
+/// people away from lamps would not be seen.
+const KEPT_AT_NIGHT: f32 = 0.3;
+
+/// THE ONE PLACE where the weather changes the light of a scene. (The light of a
+/// flash is made by the engine: `Weather::lightning`.)
 ///
-/// `night`: from 0 by day to 1. `baked`: the factor on light that was baked.
-pub fn change_light(shown: &Shown, night: f32, sky: &mut Sky, light: &mut Light, baked: &mut f32) {
+/// `night`: from 0 by day to 1.
+pub fn change_light(shown: &Shown, night: f32, sky: &mut Sky) -> LightLevels {
     let numbers = &shown.numbers;
     // A night that is as much darker as a day would be black.
     let around = numbers.light.powf(1.0 - 0.45 * night);
     // Of the sky: its picture, the clouds, the fog and the ambient light.
     sky.brightness *= around;
-    // Of the sun or moon.
-    light.color = light.color.scaled(numbers.sun);
-    *baked *= around;
+    LightLevels {
+        // Of the sun or moon, with what is thrown back of it.
+        sun: numbers.sun,
+        // Of the light that arrives from the sky, on top of its own brightness.
+        sky: 1.0 + KEPT_AT_NIGHT * night * (1.0 - around).max(0.0),
+    }
 }
 
 /// How much of the sky the clouds cover, on a map with this much by itself.
@@ -116,6 +122,7 @@ impl Ground {
                 place: flash.place,
                 // Eyes that are used to the dark are not to be dazzled.
                 light: flash.light * (1.0 - 0.45 * night),
+                color: Lightning::WHITE,
                 bolt: flash.bolt,
                 channel: flash.channel,
                 branches: flash.branches,
@@ -151,15 +158,21 @@ mod tests {
 
     #[test]
     fn fair_weather_leaves_the_light_alone_and_a_storm_is_dark() {
-        let (mut sky, mut light, mut baked) = (Sky::default(), Light::default(), 1.0);
-        change_light(&shown(State::Fair), 0.0, &mut sky, &mut light, &mut baked);
-        assert_eq!((sky, light, baked), (Sky::default(), Light::default(), 1.0));
-        let storm = shown(State::Thunderstorm);
-        change_light(&storm, 0.0, &mut sky, &mut light, &mut baked);
-        assert!(sky.brightness < 0.3 && baked < 0.3 && light.color.g < 0.01);
-        let mut night = 1.0;
-        change_light(&storm, 1.0, &mut sky, &mut light, &mut night);
-        assert!(night > baked && night < 0.6);
+        let changed = |state: State, night: f32| {
+            let mut sky = Sky::default();
+            let levels = change_light(&shown(state), night, &mut sky);
+            (sky, levels)
+        };
+        for night in [0.0, 1.0] {
+            let fair = changed(State::Fair, night);
+            assert_eq!(fair, (Sky::default(), LightLevels::default()));
+        }
+        let (sky, levels) = changed(State::Thunderstorm, 0.0);
+        assert!(sky.brightness < 0.3 && levels.sky == 1.0 && levels.sun < 0.01);
+        let (at_night, levels) = changed(State::Thunderstorm, 1.0);
+        assert!(at_night.brightness > sky.brightness && at_night.brightness < 0.6);
+        // Still darker than a night without clouds.
+        assert!(at_night.brightness * levels.sky < 1.0 && levels.sky > 1.05);
     }
 
     #[test]

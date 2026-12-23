@@ -10,6 +10,7 @@ use gamedata::MapDef;
 use serde::Deserialize;
 
 use super::coast::Coast;
+use super::land::Land;
 use super::layout::Layout;
 use super::props::Prop;
 
@@ -66,10 +67,10 @@ pub struct Things {
     size: (usize, usize),
     /// From this z on the ground is that of the shore.
     edge: f32,
+    land: Land,
     meshes: Vec<(MeshData, Mat4)>,
     /// Knows where stones and paths are.
     layout: Layout,
-    terrain: Option<Arc<gamedata::Terrain>>,
 }
 
 impl Things {
@@ -100,9 +101,9 @@ impl Things {
             corner,
             size: (size.x as usize, size.y as usize),
             edge: Coast::of(&map.key).map_or(f32::INFINITY, |c| c.edge),
+            land: Land::of(map),
             meshes,
             layout: Layout::new(map),
-            terrain: map.terrain.clone(),
         }
     }
 
@@ -117,11 +118,7 @@ impl Things {
             }
         };
         let edge = self.edge;
-        let on_land = |x, z| match &self.terrain {
-            Some(terrain) => terrain.heights().height_at(x, z),
-            None => 0.0,
-        };
-        cover = cover.with_ground(on_land).with_hard_ground(|x, z| {
+        cover = cover.with_hard_ground(|x, z| {
             let (square, path) = self.layout.depths(Vec2::new(x, z));
             let on_way = z < edge && square.max(path) > 0.0;
             // Rings on the sea as well.
@@ -133,11 +130,13 @@ impl Things {
             // The land behind the beach is not in its height map.
             cover = cover.with_ground(|x, z| {
                 if z < edge {
-                    on_land(x, z)
+                    self.land.height(Vec2::new(x, z))
                 } else {
                     level + (-shore.depth_at(x, z)).max(0.0)
                 }
             });
+        } else if !self.land.is_flat() {
+            cover = cover.with_ground(|x, z| self.land.height(Vec2::new(x, z)));
         }
         for (mesh, place) in &self.meshes {
             cover.add(mesh, *place);
@@ -184,6 +183,15 @@ mod tests {
         assert!(cover.height_at(3.0, 2.0) > 2.0);
         assert!(has_roof(&cover, Vec3::new(3.0, 0.0, 2.0)));
         assert!(!has_roof(&cover, Vec3::new(-20.0, 0.0, 2.0)));
+        // Drops end on the hills, which are no roofs.
+        let meadow = &data.maps["meadow"];
+        let hills = Things::new(meadow, &shelters, std::iter::empty(), &assets);
+        let hills = hills.cover(None).unwrap();
+        let knoll = Vec2::new(36.0, -30.0);
+        let top = Land::of(meadow).on(knoll);
+        assert!(top.y > 5.0);
+        assert!((hills.height_at(top.x, top.z) - top.y).abs() < 0.3);
+        assert!(!has_roof(&hills, top));
         // The deck is as high as the land, and so only shows above lower ground.
         let (pier, place) = pier(Coast::of("town").unwrap(), &assets).unwrap();
         let mut sea = RainCover::new(Vec2::new(0.0, 40.0), CELL, (50, 100), -3.0).unwrap();

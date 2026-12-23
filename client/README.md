@@ -60,7 +60,7 @@ another file.
 {
   "camera": { "close_up": "face", "field_of_view": 60.0, "look_at_height": 1.5 },
   "display": { "frame_limit": 500, "graphics_interface": "automatic", "performance_window": false, "show_fps": true, "vsync": true },
-  "graphics": { "ambient_occlusion": "high", "baked_light": true, "clouds": "medium", "day_minutes": 20, "fog": true, "glow": true, "grass": "high", "light_shadows": 2, "lightning_flashes": "full", "night_brightness": 60, "particles": true, "rain_detail": "medium", "shadows": "medium", "sky": true, "sky_light": true, "surface_detail": "displacement", "time_of_day": "noon", "tone_mapping": true, "view_distance": "normal", "water": "medium", "weather": "automatic" },
+  "graphics": { "ambient_occlusion": "high", "clouds": "medium", "day_minutes": 20, "fog": true, "glow": true, "grass": "high", "light_shadows": 2, "lighting": "medium", "lightning_flashes": "full", "night_brightness": 60, "particles": true, "rain_detail": "medium", "shadows": "medium", "sky": true, "sky_light": true, "surface_detail": "displacement", "time_of_day": "noon", "tone_mapping": true, "view_distance": "normal", "water": "medium", "weather": "automatic" },
   "sound": { "effects": 0.7, "music": 0.7, "muted": false }
 }
 ```
@@ -68,7 +68,7 @@ another file.
 `frame_limit` is 30, 60, 120, 144, 240, 500 or `"unlimited"`.
 `ambient_occlusion` is `"off"`, `"low"` or `"high"`; `surface_detail` is
 `"off"`, `"normal_maps"` or `"displacement"`; `grass` is `"off"`, `"low"`,
-`"medium"` or `"high"`; `shadows` is `"old"`, `"low"`, `"medium"` or `"high"`.
+`"medium"` or `"high"`; `lighting` is `"low"`, `"medium"` or `"high"`; `shadows` is `"old"`, `"low"`, `"medium"` or `"high"`.
 `weather` is `"automatic"`, `"clear"`, `"fair"`, `"overcast"`, `"mist"`, `"rain"`,
 `"heavy_rain"` or `"thunderstorm"`; `lightning_flashes` is `"full"`, `"soft"` or
 `"off"`; `rain_detail` is `"off"`, `"low"`, `"medium"` or `"high"`.
@@ -125,14 +125,15 @@ Everything but moving also has a button. Walk into a portal to change the map.
   far: fog, reach of shadows and grass, and up to where monsters have names), shadows (how sharp and
   how far; Old has one shadow map around the player), sky (the calculated one with
   clouds, its light and its fog; without tone mapping the plain one is shown all
-  the same), water (off is a still, plain surface; from medium on it reflects what
+  the same), lighting (less light under roofs and trees; from medium on sunlit
+  ground and walls also light what is near them), water (off is a still, plain surface; from medium on it reflects what
   is on the screen), clouds (with a thickness and shadows on the ground; Off is a flat
   layer), glow, particles, the time of day (noon, dusk, night, midnight or a day cycle;
   only on this screen, the server knows no time of day), how bright the night is
   (0 to 100 %), how many lanterns throw
   shadows, grass (how
   much of it and how far; Off has single tufts instead), ambient occlusion, surface
-  detail, sky light, tone mapping, baked light and fog count at once; the graphics interface counts from the next start, and the
+  detail, sky light, tone mapping and fog count at once; the graphics interface counts from the next start, and the
   page says which one is in use. Under Camera: how
   high above the feet the point is that the camera looks at and turns around
   out in the world (0 to 4 m, 1.5 at first), whether the wheel goes on from the
@@ -143,18 +144,31 @@ Everything but moving also has a button. Walk into a portal to change the map.
   `ui/menu.rs`, and is stored by `preferences.rs`.
 - **Weather** is the same for everybody on a map, without the server knowing
   of it: it follows from the server's clock and the map's name
-  (`weather/schedule.rs`). A front lasts 5 to 20 minutes and blends into the next
-  one for 75 seconds. Most are clear or fair, about one in seventeen is a
-  thunderstorm. Under Options > Graphics: *Weather* (automatic, or one that stays,
+  (`weather/schedule.rs`). A weather lasts 8 to 24 minutes. They follow each other in
+  groups that make sense (`GROUPS`): a thunderstorm only after rain, which only comes
+  after clouds. About one in fifteen is a thunderstorm.
+- **Fronts** (`weather/front.rs`): the next weather comes as a line of clouds from where the
+  wind comes from. It begins 14 km away, is overhead after 150 s (clouds), 200 s (rain) or
+  240 s (thunderstorm), and is gone after as long again. All follows from where the
+  line is: clouds come up on the horizon, lightning is seen and heard far away; the
+  wind gets stronger and the sea rougher; it gets dark; 14 s after the line come the
+  first drops, and two minutes after it the rain is dense. When rain leaves, it ends
+  first, then the sky opens from where the wind comes from, and the ground dries last.
+- **Lightning** is one bolt at a time, at least 2.6 s after the last one, whoever asks for
+  it. The bolt is lit two to four times in a third of a second, its branches only the
+  first time; the light on everything comes and goes once.
+- **Weather options**: Under Options > Graphics: *Weather* (automatic, or one that stays,
   only on this screen), *Lightning flashes* (Full; Soft is a faint glow that does
   not flicker; Off leaves only the thunder) and *Rain detail* (Off, Low, Medium,
   High; with Off it only gets wet). Thunder comes 3 seconds later for each
   kilometre. Rain, wind and thunder follow the volume of sound effects.
 - **Weather window** (F4, or the button in the Sky window), for watching and trying out:
-  what it is now and what it turns into, how far it is, the time to the next
+  what it is now and what it turns into, where the front is and what it brings
+  next, the time to the next
   change and the next lightning, and the schedule of the next hour; choose any
-  weather, *Back to automatic*, *Next front* (jumps in the schedule), changes at
-  once or within a minute, *Lightning now* (near) and *Lightning far*; sliders for single numbers
+  weather, *Back to automatic*, *Next front* (jumps to where the next one of the schedule begins to come),
+  changes with a front or at once, the speed of the weather (x1, x10, x60, while the window
+  is open), *Lightning now* (near) and *Lightning far*; sliders for single numbers
   (clouds, daylight, rain, wind and its direction, sight in the fog, wetness,
   sea, strikes a minute), which count while the window is open, with a reset; the time of
   day. All of it is only on this screen, and only the choice of weather and time of
@@ -221,13 +235,14 @@ window and saves 42 pictures to `client/screenshots/showcase/`.
 | `preferences.rs` | `settings.json`: the stored options |
 | `controls.rs` | keyboard and mouse, real or injected by a script |
 | `text.rs` | all error texts |
-| `weather/` | which weather it is: `schedule.rs` (fronts, lightning, wetness; pure functions of time and map), `mod.rs` (the numbers of each weather, what is chosen or overridden), `sound.rs` (rain, wind, thunder). `view/weather.rs` puts it into the scene, and its `change_light` is the one place where weather changes the light; `view/rain_cover.rs` knows the roofs; `ui/weather.rs` is the window. See also [WEATHER.md](../crates/engine/WEATHER.md) |
+| `weather/` | which weather it is: `schedule.rs` (which weather when, lightning, wetness; pure functions of time and map), `front.rs` (how one comes and the other goes), `mod.rs` (the numbers of each weather, what is chosen or overridden), `sound.rs` (rain, wind, thunder). `view/weather.rs` puts it into the scene, and its `change_light` is the one place where weather changes the light; `view/rain_cover.rs` knows the roofs; `ui/weather.rs` is the window. See also [WEATHER.md](../crates/engine/WEATHER.md) |
 | `sea_sound.rs` | the sea is heard: how loud surf, open water and lapping are at a place |
 | `sound.rs` | which file belongs to which event, volumes of music and effects, ambience per map |
 | `game/` | game state without drawing: `World` (server events in, requests out), prediction, interpolation, targeting, inventory, skills, shop, trade, progress, effects, log |
 | `social/` | chat, friends, party, guild |
 | `view/` | camera, scenery, the sky, light, fog and wind of each map (`atmosphere.rs`), where grass grows (`turf.rs`), how long it is there (`turf/length.rs`: patches, path edges, walls) and how it is drawn (`grass.rs`), ground and trees beyond what is in the dump (`beyond.rs`), where the town meets the sea and what of the map is land (`coast.rs`), beach, pier, boats and water (`shore.rs`), smoke from chimneys (`smoke.rs`), particles of fights, skills and portals (`sparks.rs`), the light these throw (`spell_light.rs`), the time of day and what follows from it (`clock.rs`), the lanterns of lamp posts and houses, found by the glowing part of their models (`lamps.rs`), which of the costlier effects are on (`scene_options.rs`), characters, animation choice, name plates, clicking |
-| `view/scenery.rs` | draws a map; `plan.rs` puts it together (without a window), `props.rs` loads the models and textures, `layout.rs` decides where square, paths and houses are, `ground.rs` lays the ground (one material that mixes grass, dirt and stones), `surface.rs` gives it and the masonry their normal, roughness and height maps, `cobbles.rs` lays fine ground with raised stones over it near the camera (nothing of these two is in the dump), `masonry.rs` builds the town wall and ruins, `dressing.rs` places stalls, barrels, plants and so on, `forest.rs` the trees outside. All of it follows from the map file and the map's name, so every player sees the same. The server knows nothing about dressing: solid things may only stand against obstacles or the map's edge (a test checks this). `dump.rs` (`--dump-layout FOLDER`) writes all of it to files for the light computation in Blender, see [LAYOUT.md](LAYOUT.md); `baked.rs` reads the result and gives everything its share of it. **After changing maps, placement or models: dump and bake again**, or the map loses its baked light |
+| `view/scenery.rs` | draws a map; `plan.rs` puts it together (without a window), `props.rs` loads the models and textures, `layout.rs` decides where square, paths and houses are, `ground.rs` lays the ground (one material that mixes grass, dirt and stones), `surface.rs` gives it and the masonry their normal, roughness and height maps, `cobbles.rs` lays fine ground with raised stones over it near the camera (nothing of these two is in the dump), `masonry.rs` builds the town wall and ruins, `dressing.rs` places stalls, barrels, plants and so on, `forest.rs` the trees outside. All of it follows from the map file and the map's name, so every player sees the same. The server knows nothing about dressing: solid things may only stand against obstacles or the map's edge (a test checks this). `dump.rs` (`--dump-layout FOLDER`) writes all of it to files for tools, see [LAYOUT.md](LAYOUT.md). `scenery.rs` also tells the engine what takes light away from other things (`Surroundings`, see `crates/engine/LIGHTS.md`): nothing has to be baked after a change |
+| `view/land.rs` | how high the ground is: maps with a `[terrain]` in their file have hills, the others are flat at 0. Whatever stands or lies on the ground asks it: the ground itself (`ground.rs` divides a 4 m square finer where the hill needs it, and shows bare earth where nobody can walk), the ground and trees outside, grass, dressing, rings, loot, animals and corpses. The bodies get their height from the collision world (`World::on_ground`), because the server sends none. `cargo run -p terraingen` writes the heights of the meadow; the shape is in `tools/terraingen/src/meadow.rs`. The baked light of a hilly map is the one computed while it was flat: the bake does not know hills yet |
 | `performance.rs`, `ui/performance.rs` | the numbers of the performance window, and the window |
 | `ui/` | one module per panel; panels produce `Action`s |
 | `showcase/` | the pretend server |
@@ -287,10 +302,13 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `camera_behind` | the camera is behind the character |
 | `camera_stage world\|body\|face` | the camera begins to glide there (0.3 s); `camera` with a distance goes back to the world |
 | `camera_options HEIGHT [FOV]` | at once; look-at height in metres and field of view in degrees (60), as in the options |
-| `effect sky_light\|tone_mapping\|fog\|baked_light\|all on\|off`, `effect ambient_occlusion off\|low\|high`, `effect surface_detail off\|normal_maps\|displacement`, `effect grass off\|low\|medium\|high`, `effect shadows old\|low\|medium\|high`, `effect sky\|glow\|particles on\|off`, `effect light_shadows 0\|2\|4\|8\|16\|32`, `effect night_brightness 0-100`, `effect view_distance near\|normal\|far`, `effect water off\|low\|medium\|high`, `effect clouds off\|low\|medium\|high` | at once, as in the options; `all` leaves these last three groups and the grass as they are |
+| `effect sky_light\|tone_mapping\|fog\|all on\|off`, `effect ambient_occlusion off\|low\|high`, `effect surface_detail off\|normal_maps\|displacement`, `effect grass off\|low\|medium\|high`, `effect shadows old\|low\|medium\|high`, `effect sky\|glow\|particles on\|off`, `effect light_shadows 0\|2\|4\|8\|16\|32`, `effect night_brightness 0-100`, `effect view_distance near\|normal\|far`, `effect lighting low\|medium\|high`, `effect water off\|low\|medium\|high`, `effect clouds off\|low\|medium\|high` | at once, as in the options; `all` leaves these last three groups and the grass as they are |
 | `stand_still_at SECONDS` | wind, clouds, flickering lights and the sea are as at this time (10 from the start on). With one step after the other this makes a film |
 | `weather automatic\|clear\|fair\|overcast\|mist\|rain\|heavy_rain\|thunderstorm` | the weather. Scripts start with `fair`, whatever the schedule says |
-| `weather_change instant\|slow` | whether the next change is at once (at the start) or takes 75 seconds |
+| `weather_change instant\|slow` | whether the next change is at once (at the start) or comes with a front, in 5 to 8 minutes |
+| `weather_front FROM TO SECONDS` | shows one weather on its way to another, so many seconds after its front began, and stands still there; `weather_front off` ends that |
+| `weather_front next` | to the next front of the schedule (with `weather automatic`) |
+| `weather_speed FACTOR` | how much faster the weather goes by while its window is open, 1 to 60 |
 | `weather_time SECONDS\|running` | the time of the schedule, of gusts and of rain stands still at this many seconds (10 at the start), so that pictures are repeatable, or runs |
 | `lightning DISTANCE DEGREES [AGE]` | a strike this many metres away in this direction. With an age it stands still that many seconds after it began, without thunder; else it runs and thunders |
 | `no_lightning` | ends one that stands still |

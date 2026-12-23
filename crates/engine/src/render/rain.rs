@@ -57,7 +57,8 @@ fn veils(quality: RainQuality) -> u32 {
     match quality {
         RainQuality::Off => 0,
         RainQuality::Low => 1,
-        RainQuality::Medium | RainQuality::High => 3,
+        RainQuality::Medium => 2,
+        RainQuality::High => 3,
     }
 }
 
@@ -179,7 +180,9 @@ impl RainPass {
     }
 
     pub fn texture_bytes(&self) -> u64 {
-        self.made.as_ref().map_or(0, |m| m.cover_bytes + SHEET_BYTES)
+        self.made
+            .as_ref()
+            .map_or(0, |m| m.cover_bytes + SHEET_BYTES)
     }
 
     /// Call before the scene is drawn. Returns whether there will be something to
@@ -211,7 +214,9 @@ impl RainPass {
             .filter(|_| weather.quality != RainQuality::Off);
         self.has_distant = distant.is_some();
         let flash = weather.lightning.filter(|l| has_sky && part(l.light) > 0.0);
-        let flash = flash.or(weather.lightning.filter(|l| has_sky && part(l.channel) > 0.0));
+        let flash = flash.or(weather
+            .lightning
+            .filter(|l| has_sky && part(l.channel) > 0.0));
         let lit = flash.filter(|l| part(l.channel) > 0.0);
         let shape = lit.and_then(|l| l.bolt.map(|shape| (l.place, shape)));
         self.has_bolt = shape.is_some();
