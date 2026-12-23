@@ -307,3 +307,18 @@ fn a_map_with_other_coordinates_is_left_out() {
     assert_eq!(mesh.vertices[1].uv, [3.0, 1.0]);
     assert_eq!(mesh.textured[0].material.detail, Detail::default());
 }
+
+#[test]
+fn models_can_share_their_pictures() {
+    let models = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/models");
+    let pictures = engine::Pictures::default();
+    let load = |name: &str| engine::load_gltf_sharing(models.join(name), &pictures).unwrap();
+    let (barrel, bench) = (load("barrel.gltf"), load("bench.gltf"));
+    let of = |mesh: &engine::MeshData| -> Vec<_> {
+        let parts = mesh.textured.iter();
+        parts.map(|p| p.material.texture.clone()).collect()
+    };
+    let (barrel, bench) = (of(&barrel), of(&bench));
+    let same = |a: &std::sync::Arc<_>| bench.iter().any(|b| std::sync::Arc::ptr_eq(a, b));
+    assert!(barrel.iter().any(same), "both are of the same wood");
+}
