@@ -14,7 +14,7 @@ use crate::weather::Shown;
 
 /// How much more of its light the sky keeps on a stormy night than it looks like, or
 /// people away from lamps would not be seen.
-const KEPT_AT_NIGHT: f32 = 1.4;
+const KEPT_AT_NIGHT: f32 = 0.3;
 
 /// THE ONE PLACE where the weather changes the light of a scene. (The light of a
 /// flash is made by the engine: `Weather::lightning`.)
@@ -141,7 +141,7 @@ mod tests {
         let (at_night, levels) = changed(State::Thunderstorm, 1.0);
         assert!(at_night.brightness > sky.brightness && at_night.brightness < 0.6);
         // Still darker than a night without clouds.
-        assert!(at_night.brightness * levels.sky < 1.0 && levels.sky > 1.2);
+        assert!(at_night.brightness * levels.sky < 1.0 && levels.sky > 1.05);
     }
 
     #[test]

@@ -513,9 +513,13 @@ impl Steps {
             run(&self.shrink, [&from, &write(&levels(level))], size);
         }
         let see = read(&start, &no_sums, views, [nothing; 2]);
-        run(&self.see, [&see, &write(&[seen.clone()])], count);
+        run(
+            &self.see,
+            [&see, &write(std::slice::from_ref(&seen))],
+            count,
+        );
         let spread = read(&start, &no_sums, empty, [&seen, nothing]);
-        let out_result = write(&[result.clone()]);
+        let out_result = write(std::slice::from_ref(&result));
         run(&self.spread, [&spread, &out_result], count);
         drop(pass);
 

@@ -157,6 +157,14 @@ spread over frames.
   of the ambient occlusion on the screen (`POST.md`), on top of it.
 - Shiny things reflect less of the sky where less of it is seen.
 
+# What the light of the surroundings costs
+
+Town, 2560x1440, RTX 3090, best frame of 4 seconds: with baked light 2.56 ms, now
+2.47 (Low), 2.55 (Medium), 2.63 (High). When the sun has moved by 0.4 degrees, the
+sunlit surroundings are calculated anew over several frames. One of these takes
+about 0.3 ms longer on Medium and 0.9 on High; Low has nothing to calculate. With a
+day of 20 minutes that is a few frames about every second.
+
 # For the weather
 
 Two calls each frame. In the game both are in `client/src/view/weather.rs`:
