@@ -61,14 +61,29 @@ the game's.
 All three share one origin, the middle of the town's southern edge, on the
 ground of the town: placed at (0, 0, southern edge) they fit. Sea is towards +Z.
 
-- z 0-9 dune, up to 0.5 m high, with ragged grass over the sand (material
-  `turf`, a cutout with the picture of `ground_grass`: it continues a ground
-  whose texture repeats every 5 m from z = edge); then 1 in 12 down to z = 26,
-  steeper to -4 m at z = 40, about -6.3 m at z = 76.
-- Still water is at -0.6 m; the water line runs at z = 14 to 17.5.
-- At x = -60 and 60 the profile is plain. `beach_outer` (60 m wide, origin in
-  its middle) continues it at x = -90, 90, 150 ...
+- The cross-section is the same everywhere: a low dune, then 1 in 12 through the
+  water line, steeper from 10 m outside it, about -6.2 m at z = 76. Still water
+  is at -0.6 m.
+- The plan is not: `_LINE` in `beach.py` lists where the water line runs. From
+  west to east: a rocky head (x = -47, z = 23) with the mole, a wide bay
+  (x = -25, z = 10), a broad point (x = -8, z = 18), the bay of the pier
+  (z = 13), a sandy spit leaning east (x = 34, z = 27), a narrow bay (x = 48,
+  z = 11). Change the list and rebuild; smaller swings are added to it.
+  `from_line` keeps the slope across the line the same however it runs, and
+  lets the lines of equal depth get smoother farther out.
+- Under water: a sand bar 13 m outside the water line, cut by channels in the
+  two bays and at the pier, and uneven ground farther out.
+- The grass over the sand (material `turf`, a cutout with the picture of
+  `ground_grass`: it continues a ground whose texture repeats every 5 m from
+  z = edge) reaches 2 to 9 m (`turf_depth`).
+- The picture of the sand covers 5 m. `sand_place` bends it along the water line
+  and `sand_light` adds larger patches, so that its repetition is not seen.
+- At x = -60 and 60 the profile is plain. `beach_outer` (60 m wide, straight,
+  origin in its middle) continues it at x = -90, 90, 150 ...
 - `sand` is dry sand. For wet sand use about 0.55 x colour and roughness 0.35.
+- After a change of the ground rebuild `pier` too: its posts are cut to it.
+  `build.py -- --shore` does all. The height range -6.5..0.5 m and the
+  rectangle are also written in the engine's demo.
 
 `beach.height.png` is the same shape without grass: 16 bit grey PNG, linear,
 481 x 305 samples 0.25 m apart, row 0 at the land, column 0 at x = -60.
@@ -85,7 +100,9 @@ breakwater and pier are not in it. `beach.save_height_map` writes both files.
 | `pier` | middle of the land end, top of the deck (= town ground); belongs at x = 8, z = 8, as its posts are cut to the sea floor there | deck x -1.5..1.5, z 0..22, flat; posts beside it to x = +-1.86. `lantern_1`, `lantern_2`: middle of the glass; `moor_1`..`moor_4`: rope on the mooring posts |
 | `boat`, `boat_sail` | centre of buoyancy at the water line, bow +Z | 4.7 x 1.66 m, 0.2 m draught, displaces 0.47 m3. `float_fl`, `float_fr`, `float_bl`, `float_br` on the water line (left is +X), `moor`: ring at the bow |
 | `sea_rock`, `sea_rock_flat`, `shore_posts` | on the water line | 1.2, 0.8, 1.6 m deep |
-| `breakwater` | on the water line | 6 m long along Z; one every 5.6 m, every second turned by 180 degrees |
+| `rock_ledge` | on the water line | outcrop 7 x 5 m, 1.4 m above the water, 1.6 m deep |
+| `beach_stones` | on the ground | patch of 26 stones, 2.4 m wide, the outer ones up to 0.12 m in the ground |
+| `breakwater` | on the water line | 6 m long along Z; one every 5.6 m, every second turned by 180 degrees; may follow a curve |
 | all others | on the ground | |
 
 - The floor inside the boats is closed, 7.5 cm above the water line. Waves

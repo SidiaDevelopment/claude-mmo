@@ -609,6 +609,36 @@ def sea_rock_flat():
                                                ((0.55, 0.50, 0.45), (1.05, 0.45, -0.75), 14, (0, 0, 50), 0x88847D)])
 
 
+def rock_ledge():
+    """An outcrop, 7 x 5 m, tilted slabs up to 2 m above the water, where the
+    sand gives way to rock. Origin at the water line; 1.6 m deep."""
+    m = Model("rock_ledge", 336)
+    m.sinks = True
+    first = len(m.triangles)
+    for radii, (x, y, z), cuts, tilt, color in (
+            ((1.75, 1.25, 1.70), (-0.6, 0.3, -1.6), 26, (10, -12, 15), 0x938E85), ((1.45, 1.15, 1.35), (1.3, 0.7, -1.6), 24, (8, -14, 40), 0x8A857E),
+            ((1.30, 0.95, 1.10), (-2.2, -0.4, -1.6), 22, (6, -10, 70), 0x9C968A), ((1.35, 1.00, 0.95), (0.5, -1.3, -1.5), 22, (-6, -9, 5), 0x857F79),
+            ((0.95, 0.80, 0.90), (2.7, -0.3, -1.5), 18, (0, -12, 60), 0x989286), ((0.80, 0.70, 0.75), (-1.3, -1.7, -1.4), 16, (5, 0, 20), 0x8E8982),
+            ((0.70, 0.60, 0.70), (2.0, -1.7, -1.4), 16, (0, 8, 80), 0x99948A), ((0.75, 0.65, 0.80), (-3.1, 0.9, -1.4), 16, (0, 6, 35), 0x87827B),
+            ((0.85, 0.70, 0.80), (0.4, 1.9, -1.4), 16, (4, 4, 10), 0x958F84)):
+        boulder(m, radii, move(x, y, z), cuts=cuts, sink=0.10, tilt=tilt, color=color)
+    tide(m, first, 0.0, 0.24)
+    return m
+
+
+def beach_stones():
+    """Rounded stones between a fist and a bucket, lying close together."""
+    m = Model("beach_stones", 337)
+    m.sinks = True  # The larger ones outside, where a slope would leave them in the air.
+    sizes = sorted(m.random.choice((0.07, 0.10, 0.13, 0.17, 0.24)) * m.random.uniform(0.8, 1.2) for _ in range(26))
+    for i, size in enumerate(sizes):
+        a, q = i * 2.399963, 1.15 * math.sqrt((i + 0.4) / 26)
+        m.blob("rock", (0x918C84, 0xA39A8A, 0x7E8084, 0xAEA595, 0x86796B)[i % 5], (size, size * m.random.uniform(0.65, 0.95), size * 0.62),
+               move(q * math.cos(a) + m.random.uniform(-0.1, 0.1), 0.85 * q * math.sin(a) + m.random.uniform(-0.1, 0.1), size * 0.10)
+               @ turn(z=m.random.uniform(0, 180)), detail=1, rough=0.09, soft=50, vary=0.12, scale=0.8)
+    return m
+
+
 def breakwater():
     """6 m of a mole along the way into the sea (Y), 5.6 m from one to the
     next; the crest is 0.8 m above the water, the foot 2.4 m below."""
@@ -749,4 +779,4 @@ def grass_dune():
 
 
 ALL = [pier, boat, boat_sail, boat_upturned, rope_coil, fishing_net, fish_crate, net_rack, shore_posts, sea_rock, sea_rock_flat,
-       breakwater, beach_pebbles, beach_shells, driftwood, seaweed, seaweed_washed, grass_dune]
+       rock_ledge, beach_stones, breakwater, beach_pebbles, beach_shells, driftwood, seaweed, seaweed_washed, grass_dune]

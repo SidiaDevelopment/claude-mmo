@@ -53,7 +53,7 @@ MATERIALS = {
     "glow": (None, 1.0, False, False),
     "wet_wood": ("prop_wood", 1.3, True, False),  # Below the tide line; see shore.tide.
     "wet_rock": ("prop_rock", 2.4, True, False),
-    "sand": ("ground_sand", 4.0, False, False),
+    "sand": ("ground_sand", 5.0, False, False),
     "turf": ("ground_turf_edge", 5.0, False, True),  # Grass that ends raggedly on sand.
     "net": ("prop_net", 1.0, False, True),
     "seaweed": ("prop_seaweed", 1.0, False, True),
