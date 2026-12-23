@@ -967,47 +967,47 @@
   {
    "bufferView": 68,
    "componentType": 5126,
-   "count": 37559,
+   "count": 37561,
    "type": "VEC3",
    "min": [
-    -7.744999885559082,
+    -7.747529983520508,
     0.0,
-    -5.446244239807129
+    -5.448843955993652
    ],
    "max": [
-    7.744999885559082,
-    9.928400039672852,
+    7.747529983520508,
+    9.930866241455078,
     7.465000152587891
    ]
   },
   {
    "bufferView": 69,
    "componentType": 5126,
-   "count": 37559,
+   "count": 37561,
    "type": "VEC3"
   },
   {
    "bufferView": 70,
    "componentType": 5126,
-   "count": 37559,
+   "count": 37561,
    "type": "VEC4"
   },
   {
    "bufferView": 71,
    "componentType": 5126,
-   "count": 37559,
+   "count": 37561,
    "type": "VEC2"
   },
   {
    "bufferView": 72,
    "componentType": 5126,
-   "count": 37559,
+   "count": 37561,
    "type": "VEC2"
   },
   {
    "bufferView": 73,
    "componentType": 5123,
-   "count": 37559,
+   "count": 37561,
    "type": "VEC4",
    "normalized": true
   },
@@ -1430,49 +1430,49 @@
   {
    "buffer": 0,
    "byteOffset": 830596,
-   "byteLength": 450708,
+   "byteLength": 450732,
    "target": 34962
   },
   {
    "buffer": 0,
-   "byteOffset": 1281304,
-   "byteLength": 450708,
+   "byteOffset": 1281328,
+   "byteLength": 450732,
    "target": 34962
   },
   {
    "buffer": 0,
-   "byteOffset": 1732012,
-   "byteLength": 600944,
+   "byteOffset": 1732060,
+   "byteLength": 600976,
    "target": 34962
   },
   {
    "buffer": 0,
-   "byteOffset": 2332956,
-   "byteLength": 300472,
+   "byteOffset": 2333036,
+   "byteLength": 300488,
    "target": 34962
   },
   {
    "buffer": 0,
-   "byteOffset": 2633428,
-   "byteLength": 300472,
+   "byteOffset": 2633524,
+   "byteLength": 300488,
    "target": 34962
   },
   {
    "buffer": 0,
-   "byteOffset": 2933900,
-   "byteLength": 300472,
+   "byteOffset": 2934012,
+   "byteLength": 300488,
    "target": 34962
   },
   {
    "buffer": 0,
-   "byteOffset": 3234372,
+   "byteOffset": 3234500,
    "byteLength": 105864,
    "target": 34963
   }
  ],
  "buffers": [
   {
-   "byteLength": 3340236,
+   "byteLength": 3340364,
    "uri": "tavern.bin"
   }
  ],

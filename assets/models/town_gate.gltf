@@ -807,7 +807,7 @@
     -2.6500003337860107
    ],
    "max": [
-    5.5,
+    5.502500057220459,
     10.300000190734863,
     2.6500000953674316
    ]
@@ -852,15 +852,15 @@
   {
    "bufferView": 62,
    "componentType": 5126,
-   "count": 9461,
+   "count": 9462,
    "type": "VEC3",
    "min": [
-    -5.365000247955322,
+    -5.367500305175781,
     0.05999999865889549,
     -2.9187088012695312
    ],
    "max": [
-    5.994999885559082,
+    5.997529983520508,
     10.5,
     2.9187088012695312
    ]
@@ -868,31 +868,31 @@
   {
    "bufferView": 63,
    "componentType": 5126,
-   "count": 9461,
+   "count": 9462,
    "type": "VEC3"
   },
   {
    "bufferView": 64,
    "componentType": 5126,
-   "count": 9461,
+   "count": 9462,
    "type": "VEC4"
   },
   {
    "bufferView": 65,
    "componentType": 5126,
-   "count": 9461,
+   "count": 9462,
    "type": "VEC2"
   },
   {
    "bufferView": 66,
    "componentType": 5126,
-   "count": 9461,
+   "count": 9462,
    "type": "VEC2"
   },
   {
    "bufferView": 67,
    "componentType": 5123,
-   "count": 9461,
+   "count": 9462,
    "type": "VEC4",
    "normalized": true
   },
@@ -1279,49 +1279,49 @@
   {
    "buffer": 0,
    "byteOffset": 1385584,
-   "byteLength": 113532,
+   "byteLength": 113544,
    "target": 34962
   },
   {
    "buffer": 0,
-   "byteOffset": 1499116,
-   "byteLength": 113532,
+   "byteOffset": 1499128,
+   "byteLength": 113544,
    "target": 34962
   },
   {
    "buffer": 0,
-   "byteOffset": 1612648,
-   "byteLength": 151376,
+   "byteOffset": 1612672,
+   "byteLength": 151392,
    "target": 34962
   },
   {
    "buffer": 0,
-   "byteOffset": 1764024,
-   "byteLength": 75688,
+   "byteOffset": 1764064,
+   "byteLength": 75696,
    "target": 34962
   },
   {
    "buffer": 0,
-   "byteOffset": 1839712,
-   "byteLength": 75688,
+   "byteOffset": 1839760,
+   "byteLength": 75696,
    "target": 34962
   },
   {
    "buffer": 0,
-   "byteOffset": 1915400,
-   "byteLength": 75688,
+   "byteOffset": 1915456,
+   "byteLength": 75696,
    "target": 34962
   },
   {
    "buffer": 0,
-   "byteOffset": 1991088,
+   "byteOffset": 1991152,
    "byteLength": 26796,
    "target": 34963
   }
  ],
  "buffers": [
   {
-   "byteLength": 2017884,
+   "byteLength": 2017948,
    "uri": "town_gate.bin"
   }
  ],

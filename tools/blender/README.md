@@ -31,8 +31,24 @@ models after `--` it also makes sure that positions, normals and `TEXCOORD_1` ar
 same, which baked light maps rely on. `preview.py` renders pictures in light like
 the game's.
 
+Two faces in one plane on each other flicker. `Model.export` keeps the pieces of a
+model apart: where they share a plane in sight, the piece added later grows by 2.5 mm
+(`APART` in `kit.py`). `check_overlaps.py` looks for what is left, within the models and
+between the things that stand in the town:
+
+```powershell
+& $blender -b --factory-startup --python tools\blender\check_overlaps.py
+& $blender -b --factory-startup --python tools\blender\check_overlaps.py -- --only town_gate
+```
+
+It takes a minute and ends with an error if it finds something. Known and too small to
+be worth it: five joints of timbers in `tavern`, `town_hall`, `warehouse` and `woodcutter`
+(under 400 cm2 each), and between things a tavern table on its terrace, firewood at the
+warehouse, a sign at a fisher's hut and the two posts at the gate of the weaver's garden.
+
 | File | Contents |
 |---|---|
+| `coplanar.py` | finds faces in one plane, for `kit.py` and `check_overlaps.py` |
 | `paint.py` | image tools: periodic noise, cells, strokes, painterly filter, PNG |
 | `textures.py` | every texture |
 | `kit.py` | building pieces, shading, light map UVs, glTF export |
