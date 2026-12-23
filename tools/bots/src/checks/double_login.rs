@@ -76,6 +76,15 @@ pub async fn run(backend: &'static Backend) -> Result<String> {
         "inconclusive: the witness saw characters appear only {} times",
         seen.players_appeared
     );
+    println!(
+        "it also saw townspeople appear {} times and begin something else {} times",
+        seen.townsfolk_appeared, seen.townsfolk_changes
+    );
+    // At night most are at home, but the cat is always about.
+    ensure!(
+        seen.townsfolk_appeared > 0,
+        "a witness in the town saw nobody who lives there"
+    );
     for bot in witness.dismiss().await? {
         bot.disconnect().await;
     }
