@@ -11,19 +11,22 @@ struct WaterSettings {
     // How much a crest has to be squeezed together to break, 1 / until it is all
     // foam, how much of it is seen.
     crests: vec4<f32>,
-    // Where the three layers of ripples and the foam have moved to.
+    // Where the three layers of ripples have moved to; which way waves go.
     drift: array<vec4<f32>, 2>,
 }
 
 @group(1) @binding(0) var<uniform> settings: WaterSettings;
 @group(1) @binding(1) var scene_color: texture_2d<f32>;
 @group(1) @binding(2) var scene_distance: texture_2d<f32>;
-// Slope of ripples along x and z (in 1 / 8, 0.5 is level), foam, and the square of
-// the slope (in 1 / 32).
+// Slope of ripples along x and z (in 1 / 8, 0.5 is level), a web of light, and the
+// square of the slope (in 1 / 32).
 @group(1) @binding(3) var pattern: texture_2d<f32>;
 @group(1) @binding(4) var pattern_sampler: sampler;
 // The sky on the screen, small and blurred, times the share of it in each pixel.
 @group(1) @binding(5) var small_sky: texture_2d<f32>;
+// A film of foam: its height, evenly spread from 0 to 1, the slope of that (in
+// 1 / 128, 0.5 is level), thick and thin places. See `foam_pattern.rs`.
+@group(1) @binding(6) var foam_film: texture_2d<f32>;
 
 // Steps on the way of a reflected ray over the screen; 0: only the sky is
 // reflected.
@@ -42,11 +45,13 @@ struct WaterInput {
 
 struct WaterOutput {
     @builtin(position) clip_position: vec4<f32>,
-    @location(0) world: vec3<f32>,
+    // `centroid`: at the horizon the net covers only a part of a pixel, and the middle
+    // of that pixel can be a place behind the camera, without any haze.
+    @location(0) @interpolate(perspective, centroid) world: vec3<f32>,
     // Where this water would be without waves.
-    @location(1) rest: vec2<f32>,
+    @location(1) @interpolate(perspective, centroid) rest: vec2<f32>,
     // Height of the surface above the calm one.
-    @location(2) height: f32,
+    @location(2) @interpolate(perspective, centroid) height: f32,
 }
 
 @vertex
@@ -128,17 +133,18 @@ fn on_screen(world: vec3<f32>) -> OnScreen {
 }
 
 // What is on the screen, where the ray meets something of it; elsewhere the sky.
-// `rough`: how much the ray really is a bundle.
-fn reflection(world: vec3<f32>, ray: vec3<f32>, distance: f32, rough: f32, mirror: f32) -> vec3<f32> {
-    var seen = sky_above(ray);
+// `sky_ray`: for the sky, with all small slopes. `rough`: how much the ray really is
+// a bundle.
+fn reflection(world: vec3<f32>, sky_ray: vec3<f32>, ray: vec3<f32>, distance: f32, rough: f32, mirror: f32) -> vec3<f32> {
+    var seen = sky_above(sky_ray);
     // What is hardly seen is not worth a search.
-    let worth = smoothstep(0.03, 0.06, mirror) * (1.0 - smoothstep(90.0, 140.0, distance));
+    let worth = smoothstep(0.022, 0.04, mirror) * (1.0 - smoothstep(90.0, 140.0, distance));
     if STEPS == 0 || worth <= 0.0 {
         return seen;
     }
     // The picture of the sky itself, with its clouds. The sun in it would be there
     // twice.
-    let end = globals.view_projection * vec4<f32>(ray, 0.0);
+    let end = globals.view_projection * vec4<f32>(sky_ray, 0.0);
     if end.w > 0.0 {
         let uv = end.xy / end.w * vec2<f32>(0.5, -0.5) + 0.5;
         // Waves that face the eye reflect what is above the picture: over a small
@@ -187,14 +193,61 @@ fn reflection(world: vec3<f32>, ray: vec3<f32>, distance: f32, rough: f32, mirro
     }
     let place = on_screen(world + ray * after);
     let miss = abs(place.distance - distance_at(place.uv));
-    let share = inside(place.uv) * (1.0 - smoothstep(0.2, 0.6, miss / (1.0 + 0.02 * distance)));
+    let share = inside(place.uv) * (1.0 - smoothstep(0.2, 0.7, miss / (1.0 + 0.02 * distance)));
     return mix(seen, textureSampleLevel(scene_color, sky_sampler, place.uv, 0.0).rgb, share * worth);
 }
 
-// How much foam covers a place: `amount` from 0 to more than 1, in the shape of the
-// pattern.
-fn foam_cover(amount: f32, shape: f32) -> f32 {
-    return smoothstep(1.0 - amount, 1.35 - amount, shape) * saturate(amount * 6.0);
+struct Foam {
+    // How much of the place it covers; how thick it is there, 0 to 1.
+    cover: f32,
+    thick: f32,
+    // Of its surface, along x and z.
+    slope: vec2<f32>,
+}
+
+// Metres that the picture of foam covers along the crests; along the way of the
+// waves it is longer, because the water pulls foam into streaks.
+const FOAM_LARGE: f32 = 3.1;
+const FOAM_SMALL: f32 = 0.83;
+const FOAM_BUBBLES: f32 = 0.27;
+const FOAM_STREAKS: f32 = 1.8;
+
+// `amount`: the part of the water that is covered. `at`: moves with the water.
+// `crest`: number of the wave, each has foam of its own.
+fn foam_at(amount: f32, at: vec2<f32>, step_x: vec2<f32>, step_y: vec2<f32>, crest: f32) -> Foam {
+    let way = settings.drift[1].zw;
+    let across = vec2<f32>(-way.y, way.x);
+    let own = fract(crest * vec2<f32>(0.618034, 0.754878));
+    let place = vec2<f32>(dot(at, way) / FOAM_STREAKS, dot(at, across));
+    let dx = vec2<f32>(dot(step_x, way) / FOAM_STREAKS, dot(step_x, across));
+    let dy = vec2<f32>(dot(step_y, way) / FOAM_STREAKS, dot(step_y, across));
+    let large = textureSampleGrad(foam_film, pattern_sampler, place / FOAM_LARGE + own,
+        dx / FOAM_LARGE, dy / FOAM_LARGE);
+    // Turned a little, so that the two never meet in the same way again.
+    let small = textureSampleGrad(foam_film, pattern_sampler,
+        turned(place, 0.9211, 0.3894) / FOAM_SMALL - own,
+        turned(dx, 0.9211, 0.3894) / FOAM_SMALL, turned(dy, 0.9211, 0.3894) / FOAM_SMALL);
+    // Close to the eye it is seen that all of it is bubbles. They are not streaks.
+    let near = 1.0 - smoothstep(0.004, 0.02, max(length(step_x), length(step_y)));
+    var bubbles = 0.5;
+    if near > 0.0 {
+        bubbles = textureSampleGrad(foam_film, pattern_sampler, at / FOAM_BUBBLES,
+            step_x / FOAM_BUBBLES, step_y / FOAM_BUBBLES).r;
+    }
+    let grain = (bubbles - 0.5) * near;
+    // The mean of two is seldom near 0 or 1, so it is spread again.
+    let film = saturate((large.r * 0.6 + small.r * 0.4 - 0.5) * 1.35 + 0.5 + grain * 0.24);
+    let least = 1.0 - amount;
+    // From far away single threads are not seen, only how many there are.
+    let blurred = smoothstep(0.02, 0.6, max(length(dx), length(dy)));
+    let soft = mix(0.045, 0.5, blurred);
+    let leans = (large.gb - 0.5) * (128.0 * 0.6 / FOAM_LARGE)
+        + turned(small.gb - 0.5, 0.9211, -0.3894) * (128.0 * 0.4 / FOAM_SMALL);
+    return Foam(
+        smoothstep(least - soft, least + soft, film) * saturate(amount * 8.0),
+        saturate((film - least) * 1.6 + 0.1 + grain * 0.35),
+        (way * (leans.x / FOAM_STREAKS) + across * leans.y) * (1.0 - blurred),
+    );
 }
 
 @fragment
@@ -311,7 +364,12 @@ fn fs_water(in: WaterOutput) -> @location(0) vec4<f32> {
     // higher.
     ray.y = abs(ray.y) + slopes * 0.8;
     ray = normalize(ray);
-    let reflected = reflection(in.world, ray, distance, rough, mirror);
+    // Things that stand in the water are reflected by its larger slopes: the small
+    // ones would tear their picture into shreds.
+    let calm = normalize(mix(smooth_normal, normal, 0.45));
+    var calm_ray = reflect(view, calm);
+    calm_ray.y = abs(calm_ray.y) + 0.02;
+    let reflected = reflection(in.world, ray, normalize(calm_ray), distance, rough, mirror);
 
     // The highlight of the sun or moon, as in `shade_detailed`.
     let alpha = max(rough, 0.03);
@@ -323,56 +381,80 @@ fn fs_water(in: WaterOutput) -> @location(0) vec4<f32> {
     let grazing = 0.02 + 0.98 * pow(1.0 - saturate(dot(to_light, half_way)), 5.0);
     let glitter = sun * (grazing * min(alpha * alpha / (spread * spread) * hidden, 80.0) * n_l);
 
+    var color = mix(below_light, reflected, mirror) + glitter + lamps.highlight;
+
+    // --- Its edge ----------------------------------------------------------
+    // It gets thinner until there is nothing: no line where it meets the ground.
+    var film = through_here * max(-view.y, 0.15);
+    let on_beach = water.clock.z != 0.0 && coast.depth < water.place.z * 3.0;
+    var along = 0.0;
+    if on_beach {
+        // Grains and hollows hold it back here and let it pass there.
+        along = water_noise(rest * 1.7, 15u) * 0.6 + water_noise(rest * 6.0, 16u) * 0.4;
+        film = max(film - 0.03 * along, 0.0);
+    }
+    let edge = smoothstep(0.0, 0.03, film);
+    if edge < 1.0 {
+        color = mix(textureLoad(scene_color, vec2<i32>(in.clip_position.xy), 0).rgb, color, edge);
+    }
+
     // --- Foam --------------------------------------------------------------
     // On crests in open water.
     let folded = saturate((max(q.x + q.y, 0.0) - settings.crests.x) * settings.crests.y);
     var foam = folded * settings.crests.z;
-    // Where waves break, and what they leave behind them.
-    let since = (incoming.part - incoming.rise) * SURF_PERIOD;
-    var surf = 0.0;
-    if since < 0.0 {
-        surf = 0.95 * smoothstep(-incoming.rise * SURF_PERIOD, 0.0, since);
-    } else {
-        surf = 0.95 * exp(-since * 0.8) + 0.12;
+    let crest = floor(water.clock.x + coast.arrival / SURF_PERIOD) + water.clock.y;
+    if incoming.breaking > 0.0 {
+        // No wave breaks along a straight line. Only later, never earlier: before
+        // its foot is the end of the wave in front, which has other numbers.
+        let ragged = 0.7 * water_noise(rest * 0.45, 13u) + 0.3 * water_noise(rest * 1.9, 14u) - 1.0;
+        let front = incoming.rise * SURF_PERIOD;
+        let since = incoming.part * SURF_PERIOD - front + ragged * 0.6;
+        // Water that has broken tumbles down its whole front, down to its foot;
+        // before that only the crest is white.
+        let foot = -front * mix(0.15, 0.97, incoming.breaking);
+        let age = max(since, 0.0);
+        // Most bubbles burst at once, threads of them stay.
+        let left = 0.70 * exp(-age * 1.15) + 0.46 * exp(-age * 0.33);
+        let surf = smoothstep(foot, foot * 0.55, since) * left
+            * (1.0 - smoothstep(0.70, 1.0, incoming.part));
+        foam = max(foam, surf * incoming.breaking * (0.62 + 0.5 * incoming.size)
+            * smoothstep(-0.02, 0.08, coast.depth));
     }
-    foam = max(foam, surf * incoming.breaking * (0.55 + 0.6 * incoming.size) * smoothstep(-0.02, 0.1, coast.depth));
-    // The edge of the water on the beach: a line while it comes, shreds when it
-    // goes.
-    let film = incoming.height + coast.depth;
-    let coming = 1.0 - smoothstep(SURF_UP * 0.8, 0.75, incoming.part);
-    if water.clock.z != 0.0 && coast.depth < water.place.z * 3.0 {
-        let line = 1.0 - smoothstep(0.0, 0.04 + 0.10 * water.place.z, film);
-        foam = max(foam, line * (0.35 + 0.75 * coming));
-        foam = max(foam, 0.42 * (0.4 + 0.6 * coming) * (1.0 - smoothstep(0.0, water.place.z * 1.2, film)));
+    // The edge of the water on the beach: a thin line of bubbles while it comes,
+    // of which little is left when it goes.
+    if on_beach {
+        let coming = 1.0 - smoothstep(SURF_UP * 0.8, 0.8, incoming.part);
+        let line = 1.0 - smoothstep(0.002, 0.004 + 0.030 * along * along, film);
+        foam = max(foam, line * (0.2 + 0.7 * coming) * smoothstep(0.2, 0.7, along + 0.2 * coming));
+        // Shreds that the wave has carried up with it.
+        foam = max(foam, 0.30 * (0.3 + 0.7 * coming) * (1.0 - smoothstep(0.0, water.place.z * 1.3, film)));
     }
     // Around what stands in the water.
     if coast.depth > 0.35 {
         foam = max(foam, 0.55 * (1.0 - smoothstep(0.02, 0.22, through_here)));
     }
     foam *= settings.deep.w;
-    var color = mix(below_light, reflected, mirror) + glitter + lamps.highlight;
     if foam > 0.01 {
-        // It goes to and fro with the water.
-        // The ripples pull its web out of shape.
-        let moved = rest - coast.slowness * incoming.height * 1.5
-            + 0.5 * vec2<f32>(water_noise(rest * 0.9, 11u), water_noise(rest * 0.9, 12u));
+        // Eddies pull it out of shape; it goes to and fro with the water.
+        let eddies = vec2<f32>(water_noise(rest * 0.31, 11u), water_noise(rest * 0.31, 12u)) - 0.5;
+        let moved = rest - coast.slowness * incoming.height * 1.5 + eddies * 2.2;
         // Thicker here, thinner there.
-        foam *= 0.55 + 0.6 * water_noise(rest * 0.45, 13u) + 0.3 * water_noise(rest * 1.7, 14u);
-        let coarse = textureSampleGrad(pattern, pattern_sampler, moved / 1.9 + settings.drift[1].zw,
-            step_x / 1.9, step_y / 1.9).b;
-        let fine = textureSampleGrad(pattern, pattern_sampler, moved.yx / 0.67 + settings.drift[1].zw,
-            step_x.yx / 0.67, step_y.yx / 0.67).b;
-        let cover = foam_cover(foam, coarse * 0.65 + fine * 0.35);
-        let rounded = normalize(mix(up, normal, 0.7));
-        let light = ambient_from(rounded) + sun * max(dot(rounded, to_light), 0.0) + lamps.matte;
-        color = mix(color, light * 0.8, cover * 0.92);
-    }
-
-    // --- Its edge ----------------------------------------------------------
-    // No line where it meets the ground.
-    let edge = saturate(through_here * max(-view.y, 0.15) / 0.025);
-    if edge < 1.0 {
-        color = mix(textureLoad(scene_color, vec2<i32>(in.clip_position.xy), 0).rgb, color, edge);
+        foam *= 0.62 + 0.76 * water_noise(rest * 0.23, 17u);
+        let white = foam_at(foam, moved, step_x, step_y, crest);
+        // The last millimetres of water carry single bubbles.
+        let cover = white.cover * smoothstep(0.0, 0.0025, film);
+        if cover > 0.0 {
+            // A film of bubbles a few centimetres high: it has a side towards the
+            // light and one away from it.
+            let bumpy = normalize(mix(up, normal, 0.8) - vec3<f32>(white.slope.x, 0.0, white.slope.y) * 0.02);
+            // Lit like everything that is matte. Light of a low sun does not only
+            // graze it, it goes on from bubble to bubble. Some light gets lost
+            // between them, the more the thinner the foam is.
+            let grazed = saturate((dot(bumpy, to_light) + 0.3) / 1.3);
+            let light = (ambient_from(bumpy) * 0.75 + sun * grazed + lamps.matte)
+                * mix(0.42, 0.68, white.thick);
+            color = mix(color, light, cover * mix(0.72, 0.96, white.thick));
+        }
     }
     let shown = show_cascade(color, in.world);
     if has_sky() {
