@@ -173,6 +173,8 @@ pub struct MapState {
     pub(super) paths: PathFinder,
     /// Where players can get to from the spawn.
     walkable: Region,
+    /// See `EnteredWorld::world_time_at_tick_zero`.
+    world_time_at_tick_zero: f64,
     /// What happened since clients were last updated.
     pub(super) broadcasts: Vec<Broadcast>,
     pub(super) scratch: Scratch,
@@ -190,6 +192,7 @@ impl MapState {
         def: MapDef,
         data: Arc<GameData>,
         versions: OfferVersions,
+        world_time_at_tick_zero: f64,
     ) -> anyhow::Result<Self> {
         let collision = CollisionWorld::new(&def);
         let radius = data.game.player.radius;
@@ -216,6 +219,7 @@ impl MapState {
             respawns: Vec::new(),
             paths: PathFinder::default(),
             walkable,
+            world_time_at_tick_zero,
             broadcasts: Vec::new(),
             scratch: Scratch::default(),
             kills: Vec::new(),
@@ -382,6 +386,7 @@ impl MapState {
                 .map(item_view)
                 .collect(),
             next_input_seq: player.input.next_seq(),
+            world_time_at_tick_zero: self.world_time_at_tick_zero,
         })));
     }
 

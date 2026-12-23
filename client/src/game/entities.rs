@@ -11,11 +11,31 @@ use super::to_glam;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
-    Player { weapon: Option<String>, level: u8 },
-    Monster { key: String, elite: bool },
-    Loot { item: String, yours: bool },
-    Npc { key: String, sells: bool },
-    Portal { target_map: String },
+    Player {
+        weapon: Option<String>,
+        level: u8,
+    },
+    Monster {
+        key: String,
+        elite: bool,
+    },
+    Loot {
+        item: String,
+        yours: bool,
+    },
+    Npc {
+        key: String,
+        sells: bool,
+    },
+    /// Somebody of the town with a daily routine. `person`: key in the people file of
+    /// the map, `doing`: an activity key, or "walk".
+    Townsperson {
+        person: String,
+        doing: String,
+    },
+    Portal {
+        target_map: String,
+    },
 }
 
 #[derive(Debug)]
@@ -30,7 +50,8 @@ pub struct Entity {
 }
 
 impl Entity {
-    pub fn new(data: &GameData, spawn: EntitySpawn) -> Self {
+    /// `map`: key of the map it is on.
+    pub fn new(data: &GameData, map: &str, spawn: EntitySpawn) -> Self {
         let alive = |kind, name| (kind, name, 0, 0, false);
         let (kind, name, hp, max_hp, dead) = match spawn.kind {
             EntityKind::Player {
@@ -63,6 +84,11 @@ impl Entity {
                 let name = def.map_or_else(|| npc.clone(), |n| n.name.clone());
                 let sells = def.is_some_and(|n| !n.sells.is_empty());
                 alive(Kind::Npc { key: npc, sells }, name)
+            }
+            EntityKind::Townsperson { person, doing } => {
+                let def = data.people.get(map).and_then(|p| p.person(&person));
+                let name = def.map_or_else(|| person.clone(), |p| p.name.clone());
+                alive(Kind::Townsperson { person, doing }, name)
             }
             EntityKind::Portal { name, target_map } => alive(Kind::Portal { target_map }, name),
         };

@@ -38,7 +38,7 @@ pub mod view;
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::Context;
 use gamedata::GameData;
@@ -240,6 +240,12 @@ impl Sim {
         anyhow::ensure!(!map_keys.is_empty(), "CORE_MAPS names no map");
         let data = Arc::new(data.clone());
         let versions = OfferVersions::default();
+        // Noted once, before the first tick, and counted in ticks from then on: a clock
+        // that is set while the core runs must not make the world jump.
+        let world_time = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .context("the system clock is before 1970")?
+            .as_secs_f64();
         let maps = map_keys
             .iter()
             .map(|key| {
@@ -247,7 +253,7 @@ impl Sim {
                     .maps
                     .get(key)
                     .with_context(|| format!("CORE_MAPS: map {key:?} does not exist"))?;
-                MapState::new(def.clone(), data.clone(), versions.clone())
+                MapState::new(def.clone(), data.clone(), versions.clone(), world_time)
             })
             .collect::<anyhow::Result<_>>()?;
         Ok(Self {

@@ -334,6 +334,13 @@ impl WorldView {
             }
             GameEvent::Trade(event) => self.apply_trade(event),
             GameEvent::Logout(event) => self.logouts.push(event.clone()),
+            GameEvent::Doing { id, doing: new } => {
+                if let Some(EntityKind::Townsperson { doing, .. }) =
+                    self.entities.get_mut(id).map(|e| &mut e.kind)
+                {
+                    doing.clone_from(new);
+                }
+            }
             GameEvent::Appearance { id, weapon: new } => {
                 if let Some(EntityKind::Player { weapon, .. }) =
                     self.entities.get_mut(id).map(|e| &mut e.kind)
@@ -457,6 +464,7 @@ mod tests {
             dead: false,
             items: vec![],
             next_input_seq: 0,
+            world_time_at_tick_zero: 1.8e9,
         })));
         view
     }
@@ -562,6 +570,7 @@ mod tests {
             dead: false,
             items: vec![],
             next_input_seq: 1,
+            world_time_at_tick_zero: 1.8e9,
         };
         view.apply_msg(&ServerMsg::EnteredWorld(Box::new(there.clone())));
         assert!(view.entities.is_empty() && view.trading.partner.is_none());

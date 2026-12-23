@@ -186,6 +186,8 @@ impl Models {
             Kind::Player { .. } => Some(&self.player),
             Kind::Monster { key, .. } => self.monsters.get(key),
             Kind::Npc { key, .. } => self.npcs.get(key),
+            // All look the same as long as they have no looks of their own.
+            Kind::Townsperson { .. } => Some(&self.player),
             Kind::Loot { .. } | Kind::Portal { .. } => None,
         }
     }

@@ -989,6 +989,7 @@ mod tests {
             dead: false,
             items: vec![],
             next_input_seq: 1,
+            world_time_at_tick_zero: 1.8e9,
         })));
         let mut motion = Motion::new(Vec3::default(), 1, &data.game.player);
         for _ in 0..4 {

@@ -170,6 +170,7 @@ mod tests {
             dead: false,
             items: vec![],
             next_input_seq: 1,
+            world_time_at_tick_zero: 1.8e9,
         })));
         let mut dealer = Dealer::default();
         let belongings = Belongings::default();

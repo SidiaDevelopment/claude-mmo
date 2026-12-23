@@ -3,8 +3,8 @@ use super::*;
 use effects::HitKind;
 use inventory::Potion;
 use protocol::{
-    ActionError, ActionKind, EntityMove, GameEvent, ItemError, LogoutCancel, LogoutEvent, MoveAck,
-    MoveUpdate, ShopError, TradeEvent, TradeRequest,
+    ActionError, ActionKind, EntityKind, EntityMove, GameEvent, ItemError, LogoutCancel,
+    LogoutEvent, MoveAck, MoveUpdate, ShopError, TradeEvent, TradeRequest,
 };
 
 fn attack(attacker: u32, target: u32, damage: u32, target_hp: u32) -> GameEvent {
@@ -494,4 +494,40 @@ fn levels_and_gold_come_from_the_server() {
     w.on_event(GameEvent::LevelUp { id: YOU, level: 2 }, 0.0);
     assert_eq!(w.stats.level, 2);
     assert_eq!(w.banner.as_ref().unwrap().title, "Level 2");
+}
+
+#[test]
+fn the_time_of_the_server_is_world_time() {
+    let mut entered = entered("town");
+    entered.world_time_at_tick_zero = 1.8e9;
+    let mut w = World::new(Arc::new(data()), "Hero".into(), entered).unwrap();
+    assert_eq!(w.server_time(5.0), 1.8e9, "no tick is known yet");
+    w.on_moves(&moved(2000, 7, 0.0), 5.0);
+    let since = w.server_time(5.0) - 1.8e9;
+    assert!((99.8..=100.0).contains(&since), "{since}");
+    assert!((w.server_time(5.001) - w.server_time(5.0) - 0.001).abs() < 1e-6);
+}
+
+#[test]
+fn townsfolk_have_names_and_nothing_can_be_done_with_them() {
+    let mut w = world_on("town");
+    let kind = |person: &str| EntityKind::Townsperson {
+        person: person.into(),
+        doing: "walk".into(),
+    };
+    w.on_event(spawn(5, 2.0, kind("smith")), 0.0);
+    w.on_event(spawn(6, 3.0, kind("stranger")), 0.0);
+    let smith = &w.entities[&EntityId(5)];
+    assert_eq!(smith.name, "Bram Holt");
+    assert!(!smith.is_targetable() && !smith.is_shop());
+    assert_eq!(w.entities[&EntityId(6)].name, "stranger");
+    let doing = GameEvent::Doing {
+        id: EntityId(5),
+        doing: "hammer".into(),
+    };
+    w.on_event(doing, 1.0);
+    let entities::Kind::Townsperson { doing, .. } = &w.entities[&EntityId(5)].kind else {
+        panic!("still a townsperson");
+    };
+    assert_eq!(doing, "hammer");
 }

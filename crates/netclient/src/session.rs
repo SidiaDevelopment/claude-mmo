@@ -764,7 +764,9 @@ fn is_finite_update(update: &MoveUpdate) -> bool {
 
 fn is_finite_msg(msg: &ServerMsg) -> bool {
     match msg {
-        ServerMsg::EnteredWorld(e) => e.position.is_finite() && e.yaw.is_finite(),
+        ServerMsg::EnteredWorld(e) => {
+            e.position.is_finite() && e.yaw.is_finite() && e.world_time_at_tick_zero.is_finite()
+        }
         ServerMsg::Game(GameEvent::Spawn(s)) => s.position.is_finite() && s.yaw.is_finite(),
         ServerMsg::Game(GameEvent::Respawned { position, .. }) => position.is_finite(),
         _ => true,

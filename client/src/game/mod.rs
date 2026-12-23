@@ -98,6 +98,8 @@ pub struct World {
     target: Option<EntityId>,
     attacking: bool,
     clock: ServerClock,
+    /// See `EnteredWorld::world_time_at_tick_zero`.
+    world_time_at_tick_zero: f64,
     tab: TabCycle,
     /// Open shop window; closed when the merchant is out of reach.
     pub shop: Option<OpenShop>,
@@ -199,6 +201,7 @@ impl World {
             target: None,
             attacking: false,
             clock: ServerClock::default(),
+            world_time_at_tick_zero: entered.world_time_at_tick_zero,
             tab: TabCycle::default(),
             shop: None,
             trade: Trade::default(),
@@ -268,10 +271,11 @@ impl World {
         self.attacking
     }
 
-    /// Seconds on the clock of the server that hosts the map, a little in the
-    /// past; 0 until it is known.
+    /// World time, a little in the past: seconds since 1970 on the clock of the
+    /// server. That of tick 0 until its tick is known. Far too big for an `f32`: what
+    /// is calculated in one takes only differences or remainders of it.
     pub fn server_time(&self, now: f64) -> f64 {
-        self.clock.draw_time(now)
+        self.world_time_at_tick_zero + self.clock.draw_time(now)
     }
 
     /// The same place, on the ground that is drawn there. Between two steps of

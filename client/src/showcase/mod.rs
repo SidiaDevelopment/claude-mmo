@@ -223,6 +223,8 @@ impl FakeServer {
             dead: self.dead,
             items: self.bag.views(),
             next_input_seq: self.last_seq + 1,
+            // Always the same, so that the weather in its pictures is as well.
+            world_time_at_tick_zero: 0.0,
         };
         self.reply(ServerMsg::EnteredWorld(Box::new(entered)));
         self.populate();

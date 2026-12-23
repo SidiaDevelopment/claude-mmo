@@ -32,8 +32,8 @@ pub fn entity_at(
             }
             Kind::Npc { .. } => 0.55,
             Kind::Loot { .. } => 0.4,
-            // One walks into it.
-            Kind::Portal { .. } => return None,
+            // One walks into the one, and there is nothing to do with the other.
+            Kind::Portal { .. } | Kind::Townsperson { .. } => return None,
         };
         Some((*id, feet, radius, height))
     });

@@ -267,6 +267,7 @@ fn enter(
         dead: false,
         items: vec![],
         next_input_seq: 1,
+        world_time_at_tick_zero: 1.8e9,
     };
     out.send(ServerMsg::EnteredWorld(Box::new(entered)))
         .unwrap();

@@ -335,7 +335,7 @@ pub fn name_color(kind: &Kind) -> Color32 {
         Kind::Player { .. } => theme::PLAYER_NAME,
         Kind::Monster { elite: true, .. } => theme::PROBLEM,
         Kind::Monster { .. } => theme::MONSTER_NAME,
-        Kind::Npc { .. } => theme::NPC_NAME,
+        Kind::Npc { .. } | Kind::Townsperson { .. } => theme::NPC_NAME,
         Kind::Portal { .. } => theme::PORTAL_NAME,
         Kind::Loot { yours: true, .. } => theme::GOLD,
         Kind::Loot { yours: false, .. } => Color32::from_gray(150),

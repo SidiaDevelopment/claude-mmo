@@ -86,6 +86,7 @@ pub fn entered(map: &str) -> EnteredWorld {
         dead: false,
         items: Vec::new(),
         next_input_seq: 1,
+        world_time_at_tick_zero: 0.0,
     }
 }
 

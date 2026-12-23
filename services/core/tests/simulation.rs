@@ -5,7 +5,7 @@ mod common;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use common::harness::*;
 use common::{input, Event};
@@ -54,6 +54,25 @@ fn duplicated_and_reordered_datagrams_move_once() {
     assert!((acks[0].position.x - 10.9).abs() < 1e-4);
     assert_eq!(acks[1].position, acks[0].position);
     assert!((acks[2].position.x - 11.2).abs() < 1e-4);
+}
+
+#[test]
+fn world_time_is_the_wall_clock_at_the_start_whenever_one_enters() {
+    let clock = || SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let before = clock().as_secs_f64();
+    let mut h = Harness::new();
+    let after = clock().as_secs_f64();
+    h.open_link(1, 10_000);
+    h.enter(1, "a", 10.0, 10.0, 100);
+    h.tick();
+    let first = entered(&h.events(1), "a").world_time_at_tick_zero;
+    assert!((before..=after).contains(&first), "{first}");
+    for _ in 0..50 {
+        h.tick();
+    }
+    h.enter(1, "b", 12.0, 10.0, 100);
+    let later = entered(&h.events(1), "b").world_time_at_tick_zero;
+    assert_eq!(first, later);
 }
 
 #[test]
