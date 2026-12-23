@@ -13,6 +13,8 @@ struct WaterModel {
     clock: vec4<f32>,
     // Direction times 2 pi / length, height, angle at this moment.
     waves: array<vec4<f32>, 8>,
+    // Of high and low waves: direction times 2 pi / length, angle at this moment.
+    groups: array<vec4<f32>, 4>,
 }
 
 @group(3) @binding(7) var<uniform> water: WaterModel;
@@ -75,17 +77,43 @@ struct Swell {
     lost: f32,
 }
 
+// How high the four groups of higher and lower waves are, `GROUPING` in `waves.rs`;
+// 0 in shallow water. The last number says how deep it is, 0 to 1.
+struct Groups {
+    high: vec4<f32>,
+    deep: f32,
+}
+
+fn groups_at(rest: vec2<f32>, depth: f32) -> Groups {
+    let deep = smoothstep(2.5, 5.5, depth);
+    let angles = vec4<f32>(
+        dot(water.groups[0].xy, rest) + water.groups[0].z,
+        dot(water.groups[1].xy, rest) + water.groups[1].z,
+        dot(water.groups[2].xy, rest) + water.groups[2].z,
+        dot(water.groups[3].xy, rest) + water.groups[3].z,
+    );
+    return Groups(sin(angles) * deep, deep);
+}
+
 // The waves of open water. `footprint`: metres between two places that are asked
-// for; waves that are too short for it are left out.
-fn swell_at(rest: vec2<f32>, depth: f32, footprint: f32) -> Swell {
+// for; waves that are too short for it are left out. `chop`: how steep waves of 16
+// metres and less look, 1 as they are. Only for light: they are centimetres high, and
+// nothing that floats would notice. That a group itself has a slope is left out of
+// the light, but not in `waves.rs`: nobody sees it.
+fn swell_at(rest: vec2<f32>, depth: f32, footprint: f32, chop: f32, groups: Groups) -> Swell {
     var swell = Swell(vec2<f32>(0.0), 0.0, vec2<f32>(0.0), vec3<f32>(0.0), 0.0);
+    // Turned by one for each wave: looking them up by number is slow on graphics cards.
+    var high = groups.high;
     for (var i = 0; i < 8; i++) {
         let wave = water.waves[i];
         let k = length(wave.xy);
         let full = wave.z * smoothstep(0.05, 1.0, k * depth);
         let seen = 1.0 - smoothstep(0.125, 0.33, footprint * k * 0.15915494);
         let steep = full * k;
-        swell.lost += 0.5 * steep * steep * (1.0 - seen * seen);
+        let looks = select(1.0, chop, i >= 3);
+        let group = 1.0 - 0.07 * groups.deep + 0.465 * high.x + 0.3255 * select(high.y, high.z, i >= 4);
+        high = high.yzwx;
+        swell.lost += 0.5 * steep * steep * group * group * looks * looks * (1.0 - seen * seen);
         let amplitude = full * seen;
         if amplitude <= 0.0 {
             continue;
@@ -94,10 +122,12 @@ fn swell_at(rest: vec2<f32>, depth: f32, footprint: f32) -> Swell {
         let s = sin(angle);
         let c = cos(angle);
         let along = wave.xy / k;
-        swell.height += amplitude * s;
-        swell.offset += along * (WATER_CHOP * amplitude * c);
-        swell.slope += wave.xy * (amplitude * c);
-        swell.squeeze += vec3<f32>(along * along, along.x * along.y) * (WATER_CHOP * amplitude * k * s);
+        swell.height += amplitude * group * s;
+        swell.slope += wave.xy * (amplitude * group * c * looks);
+        // High waves are not more pointed: in a storm they would fold over.
+        let pointed = WATER_CHOP * amplitude * min(group, 1.0);
+        swell.offset += along * (pointed * c);
+        swell.squeeze += vec3<f32>(along * along, along.x * along.y) * (pointed * k * s);
     }
     return swell;
 }

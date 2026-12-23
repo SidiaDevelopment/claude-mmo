@@ -18,7 +18,7 @@ use super::stats::texture_bytes;
 use super::targets::{Targets, DEPTH_FORMAT, SAMPLES, SCENE_FORMAT};
 use super::Scene;
 use super::{foam_pattern, water_pattern};
-use crate::water::{Shore, Water, WaterQuality, Waves, WAVES};
+use crate::water::{Shore, Water, WaterQuality, Waves, GROUPS, WAVES};
 use crate::Camera;
 
 const DISTANCE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
@@ -48,6 +48,7 @@ pub(super) struct WaterModel {
     shore: [f32; 4],
     clock: [f32; 4],
     waves: [[f32; 4]; WAVES],
+    groups: [[f32; 4]; GROUPS],
 }
 
 impl WaterModel {
@@ -69,6 +70,10 @@ impl WaterModel {
                 let ([x, y, amplitude], angle) = numbers.next().unwrap_or_default();
                 [x, y, amplitude, angle]
             }),
+            groups: std::array::from_fn(|i| {
+                let number = waves.group_numbers()[i];
+                [number.x, number.y, sea.groups()[i], 0.0]
+            }),
         }
     }
 }
@@ -81,6 +86,7 @@ struct Settings {
     deep: [f32; 4],
     crests: [f32; 4],
     drift: [[f32; 4]; 2],
+    gusts: [f32; 4],
 }
 
 impl Settings {
@@ -105,8 +111,11 @@ impl Settings {
             moved(1.2, 0.40, 2.9),
             moved(-0.8, 0.30, 1.13),
         ];
+        // The wind goes faster than what it does to the water.
+        let [wide, narrow] = [moved(0.1, 2.3, 430.0), moved(-0.3, 1.3, 83.0)];
         let squeeze = waves.squeeze().max(1e-4);
-        let white = ((state - 0.15) / 0.45).clamp(0.0, 1.0);
+        // A calm sea has none: single threads of foam would look like litter.
+        let white = ((state - 0.35) / 0.3).clamp(0.0, 1.0);
         let ripples = number(look.ripples, 5.0) * (0.055 + 0.075 * state);
         let color = |c: crate::Color, last: f32| {
             [
@@ -121,6 +130,7 @@ impl Settings {
             deep: color(look.deep, number(look.foam, 3.0)),
             crests: [1.5 * squeeze, 1.0 / (1.6 * squeeze), white * white, 0.0],
             drift: [[a[0], a[1], b[0], b[1]], [c[0], c[1], along.x, along.y]],
+            gusts: [wide[0], wide[1], narrow[0], narrow[1]],
         }
     }
 }
@@ -485,7 +495,7 @@ impl Parts {
     ) -> Self {
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
             ty,
             count: None,
         };
@@ -1119,7 +1129,7 @@ mod tests {
                         let i = floor(at.x);
                         let rest = vec2<f32>(-20.0 + i * 0.17, 6.0 - i * 0.37);
                         let coast = coast_at(rest);
-                        let swell = swell_at(rest, coast.depth, 0.0);
+                        let swell = swell_at(rest, coast.depth, 0.0, 1.0, groups_at(rest, coast.depth));
                         let incoming = incoming_wave(coast, rest);
                         return vec4<f32>(swell.offset.x, swell.height + incoming.height,
                             swell.offset.y, 1.0);
