@@ -43,6 +43,11 @@ impl ServerClock {
         });
     }
 
+    /// Whether any update has arrived yet.
+    pub fn is_known(&self) -> bool {
+        self.offset.is_some()
+    }
+
     /// The server time to draw other entities at.
     pub fn draw_time(&self, now: f64) -> f64 {
         self.offset.map_or(0.0, |offset| now - offset - DELAY)

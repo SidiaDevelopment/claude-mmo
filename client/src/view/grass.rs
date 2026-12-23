@@ -5,6 +5,7 @@ use engine::{Color, Context, Grass, GrassPatch, GrassStyle, GrassView, ModelErro
 use gamedata::MapDef;
 
 use super::atmosphere::SkyTuning;
+use super::clock::WorldTime;
 use super::ground::{self, Floor};
 use super::layout::Layout;
 use super::plan::Object;
@@ -52,6 +53,8 @@ pub struct GrassOptions {
     pub scene: SceneOptions,
     pub sky: SkyTuning,
     pub weather: Shown,
+    /// `None` where no server has a time.
+    pub world_time: Option<WorldTime>,
 }
 
 /// The grass of one map.

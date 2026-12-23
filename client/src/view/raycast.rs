@@ -65,6 +65,9 @@ pub fn obstacle(ray: &Ray, obstacle: &Obstacle) -> Option<f32> {
             height,
             rotation,
         } => {
+            if misses(ray, *x, *z, hx.hypot(*hz)) {
+                return None;
+            }
             // As the box sees it, which stands along the axes around the origin.
             let from = ray.origin - Vec3::new(*x, 0.0, *z);
             let turned = Ray {
@@ -83,6 +86,22 @@ pub fn obstacle(ray: &Ray, obstacle: &Obstacle) -> Option<f32> {
             height,
         } => cylinder(ray, Vec3::new(*x, BOTTOM, *z), *radius, *height - BOTTOM),
     }
+}
+
+/// Whether the ray passes a circle around x and z, however high. Quickly told, for a
+/// town has hundreds of boxes and every name asks for all of them.
+fn misses(ray: &Ray, x: f32, z: f32, radius: f32) -> bool {
+    let (x, z) = (x - ray.origin.x, z - ray.origin.z);
+    let (along_x, along_z) = (ray.direction.x, ray.direction.z);
+    let length = along_x.hypot(along_z);
+    // A little more, so that rounding never loses one that is touched.
+    let radius = radius + 0.01;
+    if length < 1e-4 {
+        return x.hypot(z) > radius;
+    }
+    let aside = (x * along_z - z * along_x).abs();
+    let ahead = x * along_x + z * along_z;
+    aside > radius * length || ahead < -radius * length
 }
 
 /// Distance to the first obstacle on the ray.
@@ -155,6 +174,32 @@ mod tests {
             origin: origin.into(),
             direction: Vec3::from(direction).normalize(),
         }
+    }
+
+    #[test]
+    fn no_box_that_is_hit_is_passed_over() {
+        let block = Obstacle::Box {
+            center: [3.0, -2.0],
+            half_extents: [2.0, 0.4],
+            height: 3.0,
+            rotation: 33.0,
+        };
+        let (mut hits, mut passed) = (0, 0);
+        for i in 0..4000 {
+            let turn = i as f32 * 2.399;
+            let from = [(i % 13) as f32 - 6.0, 1.0, (i % 17) as f32 - 9.0];
+            let ray = ray(from, [turn.sin(), (i % 5) as f32 * 0.4 - 0.8, turn.cos()]);
+            let hit = obstacle(&ray, &block).is_some();
+            hits += u32::from(hit);
+            // The same without the short cut, by a circle that is far too large.
+            let origin = unturned(ray.origin - Vec3::new(3.0, 0.0, -2.0), 33.0);
+            let direction = unturned(ray.direction, 33.0);
+            let turned = Ray { origin, direction };
+            let (low, high) = (Vec3::new(-2.0, BOTTOM, -0.4), Vec3::new(2.0, 3.0, 0.4));
+            assert_eq!(hit, cuboid(&turned, low, high).is_some(), "{ray:?}");
+            passed += u32::from(misses(&ray, 3.0, -2.0, 2.04));
+        }
+        assert!(hits > 100 && passed > 1000, "{hits} {passed}");
     }
 
     #[test]

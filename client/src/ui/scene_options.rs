@@ -161,6 +161,7 @@ pub fn time(ui: &mut Ui, options: &mut SceneOptions) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().button_padding.x = 13.0;
         for (name, time) in [
+            ("World", TimeOfDay::World),
             ("Noon", TimeOfDay::Noon),
             ("Dusk", TimeOfDay::Dusk),
             ("Night", TimeOfDay::Night),

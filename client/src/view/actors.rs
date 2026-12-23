@@ -19,6 +19,7 @@ use super::raycast;
 use super::scenery::Scenery;
 use super::sparks::{Sparks, CHEST};
 use super::spell_light::SpellLights;
+use super::townsfolk::{self, Townsfolk, Villagers};
 use crate::game::effects::{Flare, CORPSE_SECONDS};
 use crate::game::entities::Kind;
 use crate::game::interpolation::lerp_angle;
@@ -81,6 +82,7 @@ pub struct Models {
     build: Build,
     monsters: HashMap<String, Figure>,
     npcs: HashMap<String, Figure>,
+    townsfolk: Townsfolk,
     /// By item template.
     weapons: HashMap<String, Weapon>,
     loot: Mesh,
@@ -158,11 +160,19 @@ impl Models {
             joint("chest").unwrap_or(top * 0.7),
             joint("head").unwrap_or(top * 0.84),
         );
+        let model = ctx.create_animated_model(&player)?;
+        let mut known = HashMap::from([("models/player.gltf".to_owned(), model.clone())]);
+        for npc in data.npcs.values() {
+            if let Some(figure) = npcs.get(&npc.key) {
+                known.insert(npc.model.clone(), figure.model.clone());
+            }
+        }
         Ok(Self {
             build,
+            townsfolk: Townsfolk::load(ctx, assets, known)?,
             faded_player: faded.collect::<Result<_, _>>()?,
             player: Figure {
-                model: ctx.create_animated_model(&player)?,
+                model,
                 scale: 1.0,
                 tint: Color::WHITE,
                 stride: 4.8,
@@ -186,9 +196,8 @@ impl Models {
             Kind::Player { .. } => Some(&self.player),
             Kind::Monster { key, .. } => self.monsters.get(key),
             Kind::Npc { key, .. } => self.npcs.get(key),
-            // All look the same as long as they have no looks of their own.
-            Kind::Townsperson { .. } => Some(&self.player),
-            Kind::Loot { .. } | Kind::Portal { .. } => None,
+            // The first are in `townsfolk`.
+            Kind::Townsperson { .. } | Kind::Loot { .. } | Kind::Portal { .. } => None,
         }
     }
 
@@ -214,6 +223,7 @@ impl Models {
         match kind {
             Kind::Loot { .. } => self.loot.bounds().1.y,
             Kind::Portal { .. } => self.portal.bounds().1.y,
+            Kind::Townsperson { person, .. } => self.townsfolk.height(person),
             _ => self.figure(kind).map_or(1.0, Figure::height),
         }
     }
@@ -349,6 +359,7 @@ pub struct Actors {
     leaving: HashMap<EntityId, (Body, f64)>,
     /// Facing of the player's own body.
     own_yaw: Option<f32>,
+    villagers: Villagers,
     sparks: Sparks,
     lights: SpellLights,
 }
@@ -360,6 +371,12 @@ struct Pose {
 }
 
 impl Actors {
+    /// Where the feet of somebody of the town are drawn. The picture takes the steps
+    /// for which they jump on the server.
+    pub fn villager(&self, id: EntityId) -> Option<Vec3> {
+        self.villagers.place(id)
+    }
+
     /// `own_position` is where the player is drawn in this frame.
     pub fn draw(
         &mut self,
@@ -418,6 +435,7 @@ impl Actors {
                     let sparks = scenery.particles().then_some(&mut self.sparks);
                     draw_portal(ctx, models, scenery, world, (*id, position), now, sparks);
                 }
+                Kind::Townsperson { .. } => {}
                 kind => {
                     let pose = Pose {
                         position,
@@ -429,6 +447,9 @@ impl Actors {
                 }
             }
         }
+        self.villagers.draw(ctx, &models.townsfolk, world, now);
+        let villagers = self.villagers.places();
+        in_grass.extend(villagers.map(|at| (at, townsfolk::IN_GRASS)));
         for corpse in &world.effects.corpses {
             let age = ((now - corpse.start) / CORPSE_SECONDS) as f32;
             // Lies there, and sinks into the ground at the end.

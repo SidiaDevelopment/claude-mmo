@@ -201,6 +201,10 @@ impl Network {
         }
     }
 
+    pub fn is_showcase(&self) -> bool {
+        self.showcase.is_some()
+    }
+
     /// Directs the pretend server. False if there is none or it does not know
     /// the cue.
     pub fn cue(&mut self, name: &str) -> bool {

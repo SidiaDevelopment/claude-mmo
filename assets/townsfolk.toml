@@ -1,0 +1,273 @@
+# How the townsfolk of data/maps/<map>.people.toml look and move in the client
+# (client/src/view/townsfolk/). The server knows nothing about it.
+#
+# [person.KEY]       KEY as in the people file. Who is missing here looks like a player.
+#   model            below assets/. If there is no such file the stand-in is drawn, so
+#                    a new model only has to be put there.
+#   scale            how much larger or smaller than its file the model is drawn
+#   stand_in         used while there is no model, stand_in_scale (else `scale`) its size
+#   walk             clip for walking. Without it "carry" for those who carry something
+#                    in the people file, and "walk" for the others
+#
+# [activity.KEY]     what the server says somebody is doing
+#   clip             plays while standing there; without one "idle"
+#   seated           the same on a seat (`pose = "seat"` of a spot); without one "sit"
+#   tool             below assets/, held in the right hand (joint "hand_r") meanwhile.
+#                    Nothing is held if there is no such file
+#
+# A clip that a model does not have is replaced by "idle", "sit" on a seat first.
+
+[person.smith]
+model = "models/folk_smith.gltf"
+scale = 1.04
+stand_in = "models/player.gltf"
+
+[person.smith_boy]
+model = "models/folk_smith_boy.gltf"
+scale = 0.9
+stand_in = "models/player.gltf"
+
+[person.baker]
+model = "models/folk_baker.gltf"
+scale = 0.98
+stand_in = "models/player.gltf"
+
+[person.greengrocer]
+model = "models/folk_greengrocer.gltf"
+scale = 0.97
+stand_in = "models/merchant.gltf"
+
+[person.weaver]
+model = "models/folk_weaver.gltf"
+scale = 1.02
+stand_in = "models/merchant.gltf"
+
+[person.porter]
+model = "models/folk_porter.gltf"
+scale = 1.05
+stand_in = "models/player.gltf"
+
+[person.netmaker]
+model = "models/folk_netmaker.gltf"
+scale = 0.93
+stand_in = "models/merchant.gltf"
+
+[person.fisher]
+model = "models/folk_fisher.gltf"
+scale = 1.01
+stand_in = "models/player.gltf"
+
+[person.fishwife]
+model = "models/folk_fishwife.gltf"
+scale = 0.99
+stand_in = "models/merchant.gltf"
+
+[person.captain]
+model = "models/folk_captain.gltf"
+scale = 1.02
+stand_in = "models/player.gltf"
+
+[person.priest]
+model = "models/folk_priest.gltf"
+scale = 1.0
+stand_in = "models/player.gltf"
+
+[person.washerwoman]
+model = "models/folk_washerwoman.gltf"
+scale = 0.98
+stand_in = "models/merchant.gltf"
+
+[person.farmer]
+model = "models/folk_farmer.gltf"
+scale = 1.0
+stand_in = "models/player.gltf"
+
+[person.farmwife]
+model = "models/folk_farmwife.gltf"
+scale = 1.0
+stand_in = "models/merchant.gltf"
+
+[person.miller]
+model = "models/folk_miller.gltf"
+scale = 1.03
+stand_in = "models/player.gltf"
+
+[person.beekeeper]
+model = "models/folk_beekeeper.gltf"
+scale = 0.98
+stand_in = "models/merchant.gltf"
+
+[person.tanner]
+model = "models/folk_tanner.gltf"
+scale = 1.01
+stand_in = "models/player.gltf"
+
+[person.woodcutter]
+model = "models/folk_woodcutter.gltf"
+scale = 1.06
+stand_in = "models/player.gltf"
+
+[person.herbalist]
+model = "models/folk_herbalist.gltf"
+scale = 0.98
+stand_in = "models/merchant.gltf"
+
+[person.innkeeper]
+model = "models/folk_innkeeper.gltf"
+scale = 1.03
+stand_in = "models/merchant.gltf"
+
+[person.clerk]
+model = "models/folk_clerk.gltf"
+scale = 0.97
+stand_in = "models/player.gltf"
+
+[person.guard]
+model = "models/folk_guard.gltf"
+scale = 0.99
+stand_in = "models/merchant.gltf"
+
+[person.watchman]
+model = "models/folk_watchman.gltf"
+scale = 1.02
+stand_in = "models/player.gltf"
+# The lantern hangs at the belt.
+walk = "walk"
+
+[person.nils]
+model = "models/folk_nils.gltf"
+scale = 1.0
+stand_in = "models/player.gltf"
+stand_in_scale = 0.66
+
+[person.pia]
+model = "models/folk_pia.gltf"
+scale = 0.95
+stand_in = "models/merchant.gltf"
+stand_in_scale = 0.62
+
+# The sitting cat of the town's props; it has no clips.
+[person.mouser]
+model = "models/folk_mouser.gltf"
+scale = 1.0
+stand_in = "models/cat.gltf"
+
+# On the ground nobody sits: the clip "sit" needs a seat below it. Notices are read standing.
+[activity.stand]
+clip = "idle"
+
+[activity.inside]
+clip = "idle"
+
+[activity.sit]
+clip = "idle"
+
+[activity.read]
+clip = "idle"
+
+[activity.chat]
+clip = "talk"
+
+[activity.gather]
+clip = "talk"
+
+[activity.carry]
+clip = "carry"
+
+[activity.lift_sacks]
+clip = "carry"
+
+[activity.bake]
+clip = "work_stand"
+
+[activity.sell]
+clip = "work_stand"
+
+[activity.serve]
+clip = "work_stand"
+
+[activity.stir]
+clip = "work_stand"
+
+[activity.spin]
+clip = "work_stand"
+
+[activity.mend_net]
+clip = "work_stand"
+
+[activity.scrape_hide]
+clip = "work_stand"
+
+[activity.hang_fish]
+clip = "work_stand"
+
+[activity.hang_laundry]
+clip = "work_stand"
+
+[activity.tend_bees]
+clip = "work_stand"
+
+[activity.light_lamp]
+clip = "work_stand"
+
+[activity.tend_garden]
+clip = "work_low"
+
+[activity.wash]
+clip = "work_low"
+
+[activity.feed_animals]
+clip = "work_low"
+
+[activity.tend_fire]
+clip = "work_low"
+
+[activity.tar_boat]
+clip = "work_low"
+
+[activity.fetch_water]
+clip = "work_low"
+
+[activity.hammer]
+clip = "hammer"
+tool = "models/tool_hammer.gltf"
+
+[activity.chop_wood]
+clip = "hammer"
+tool = "models/tool_axe.gltf"
+
+[activity.saw]
+clip = "saw"
+tool = "models/tool_saw.gltf"
+
+[activity.work_bellows]
+clip = "saw"
+
+[activity.sweep]
+clip = "sweep"
+tool = "models/tool_broom.gltf"
+
+[activity.pitch_hay]
+clip = "sweep"
+tool = "models/tool_fork.gltf"
+
+[activity.drink]
+clip = "drink"
+seated = "sit_drink"
+tool = "models/tool_cup.gltf"
+
+[activity.pray]
+clip = "pray"
+
+[activity.guard]
+clip = "look_out"
+
+[activity.look_out]
+clip = "look_out"
+
+[activity.fish]
+clip = "fish"
+tool = "models/tool_rod.gltf"
+
+[activity.play]
+clip = "play"

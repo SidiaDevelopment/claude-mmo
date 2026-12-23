@@ -509,6 +509,36 @@ fn the_time_of_the_server_is_world_time() {
 }
 
 #[test]
+fn world_time_does_not_jump_when_a_map_is_entered() {
+    let enter = |tick_zero| {
+        let mut entered = entered("town");
+        entered.world_time_at_tick_zero = tick_zero;
+        World::new(Arc::new(data()), "Hero".into(), entered).unwrap()
+    };
+    // The core has been running for two hours: tick 144,000.
+    let real = 1.8e9 + 7200.0;
+    let mut w = enter(1.8e9);
+    w.estimate_time(real + 0.3, 5.0);
+    let before = w.server_time(5.02);
+    assert!((before - real).abs() < 0.5, "{before}");
+    w.on_moves(&moved(144_000, 7, 0.0), 5.05);
+    assert!((w.server_time(5.05) - before).abs() < 0.5);
+
+    // Another core, which was started later.
+    let mut next = enter(real - 60.0);
+    let known = w.server_time(6.0);
+    next.follow(w, 6.0);
+    assert!((next.server_time(6.0) - known).abs() < 1e-3);
+
+    let mut w = enter(1.8e9);
+    w.estimate_time(1.7e9, 5.0);
+    assert_eq!(w.server_time(5.0), 1.8e9, "a clock that is wrong for sure");
+    let mut pretended = enter(0.0);
+    pretended.estimate_time(real, 5.0);
+    assert_eq!(pretended.server_time(5.0), 0.0);
+}
+
+#[test]
 fn townsfolk_have_names_and_nothing_can_be_done_with_them() {
     let mut w = world_on("town");
     let kind = |person: &str| EntityKind::Townsperson {
