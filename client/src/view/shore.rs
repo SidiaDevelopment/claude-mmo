@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::{bail, Context as _};
+use engine::glam::Vec3Swizzles;
 use engine::{
     boat_rim, load_gltf, load_gltf_marks, Appearance, Color, Context, Detail, Floating, Hull, Mark,
     Mat4, Material, Mesh, MeshData, ModelError, Mooring, Quat, Shore, Sway, TextureData, Vec2,
@@ -17,6 +18,7 @@ use super::coast::Coast;
 use super::lamps::{self, Lantern};
 use super::props::Props;
 use super::Scatter;
+use crate::sea_sound::{AtSea, Earshot};
 
 /// Where everything stands, seen from the middle of the land's edge.
 const LAYOUT: &str = include_str!("../../../tools/blender/shore_layout.json");
@@ -80,6 +82,7 @@ pub struct ShoreScene {
     /// Instead of the water, for those who have switched it off.
     flat: Mesh,
     time: Cell<Option<f64>>,
+    earshot: Earshot,
 }
 
 impl ShoreScene {
@@ -151,6 +154,7 @@ impl ShoreScene {
             drawn.push((mesh, places));
         }
 
+        let hulls: Vec<Vec2> = afloat.iter().map(|(_, at, _)| at.xz()).collect();
         let mut boats = Vec::new();
         for (name, place, yaw) in afloat {
             let model = load_gltf(path(&name))?;
@@ -166,7 +170,10 @@ impl ShoreScene {
 
         let picture = std::fs::read(models.join("beach.height.png"))?;
         let water = sea(coast, &heights, &picture)?;
+        let shore = water.shore.as_ref().context("the sea has no shore")?;
+        let earshot = Earshot::of_shore(shore, within_earshot(coast), pier_line(on_pier), hulls);
         Ok(Self {
+            earshot,
             things: drawn,
             glass,
             lanterns: lanterns.collect(),
@@ -176,6 +183,18 @@ impl ShoreScene {
             flat: ctx.create_mesh(&flat_sea(heights.water_level))?,
             time: Cell::new(None),
         })
+    }
+
+    /// What is heard of the sea by somebody at a place.
+    pub fn heard(&self, ears: Vec3) -> AtSea {
+        let at = ears.xz();
+        let shore = self.water.shore.as_ref();
+        let wet = shore.is_some_and(|s| s.depth_at(at.x, at.y) >= 0.0);
+        let nearest = self.earshot.nearest(at);
+        AtSea {
+            heard: self.earshot.heard(at, wet, self.water.sea_state),
+            to_shore: nearest.map_or(Vec2::ZERO, |p| p - at),
+        }
     }
 
     pub fn lanterns(&self) -> &[Lantern] {
@@ -235,6 +254,24 @@ impl ShoreScene {
             }
         }
     }
+}
+
+/// The part of the coast that somebody on the map can be near to. On both sides
+/// the height map goes on as it ends.
+fn within_earshot(coast: &Coast) -> (Vec2, Vec2) {
+    const SIDE: f32 = 100.0;
+    const OUT: f32 = 60.0;
+    (
+        Vec2::new(-SIDE, coast.edge),
+        Vec2::new(SIDE, coast.edge + OUT),
+    )
+}
+
+/// From the land end of the pier to the other.
+fn pier_line(at: Mat4) -> (Vec2, Vec2) {
+    const LENGTH: f32 = 22.0;
+    let end = |z: f32| at.transform_point3(Vec3::Z * z).xz();
+    (end(0.0), end(LENGTH))
 }
 
 fn sea(coast: &Coast, heights: &HeightFile, picture: &[u8]) -> Result<Water, ModelError> {

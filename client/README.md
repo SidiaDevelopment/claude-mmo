@@ -113,7 +113,7 @@ Everything but moving also has a button. Walk into a portal to change the map.
   goes on behind it. Keys other than Esc, M and F3, and the mouse outside the menu,
   do nothing while it is open; an attack that is under way continues.
 - **Options** fills the window. So far it has the volumes of music (the sound
-  of the place) and of sound effects, mute (also M), and whether the frame rate
+  of the place) and of sound effects (also the sea), mute (also M), and whether the frame rate
   (averaged over half a second, with the time per frame) is shown at the top
   right, next to the ping. Vertical sync and a frame rate limit count at once;
   with vertical sync the monitor limits the frame rate as well. "Unlimited"
@@ -197,6 +197,7 @@ window and saves 42 pictures to `client/screenshots/showcase/`.
 | `preferences.rs` | `settings.json`: the stored options |
 | `controls.rs` | keyboard and mouse, real or injected by a script |
 | `text.rs` | all error texts |
+| `sea_sound.rs` | the sea is heard: how loud surf, open water and lapping are at a place |
 | `sound.rs` | which file belongs to which event, volumes of music and effects, ambience per map |
 | `game/` | game state without drawing: `World` (server events in, requests out), prediction, interpolation, targeting, inventory, skills, shop, trade, progress, effects, log |
 | `social/` | chat, friends, party, guild |

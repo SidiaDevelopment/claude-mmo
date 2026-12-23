@@ -55,10 +55,10 @@ impl Track {
 }
 
 /// White noise with a fixed sequence, so the files are the same every time.
-struct Noise(u32);
+pub struct Noise(pub u32);
 
 impl Noise {
-    fn next(&mut self) -> f32 {
+    pub fn next(&mut self) -> f32 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 17;
         self.0 ^= self.0 << 5;
@@ -66,7 +66,7 @@ impl Noise {
     }
 
     /// 0 to 1
-    fn unit(&mut self) -> f32 {
+    pub fn unit(&mut self) -> f32 {
         self.next() * 0.5 + 0.5
     }
 }
@@ -104,7 +104,7 @@ fn effect(seconds: f32, peak: f32, mut sample: impl FnMut(f32) -> f32) -> Track 
     }
 }
 
-fn normalize(samples: &mut [f32], peak: f32) {
+pub fn normalize(samples: &mut [f32], peak: f32) {
     let loudest = samples.iter().fold(0.0f32, |max, s| max.max(s.abs()));
     if loudest > 0.0 {
         samples.iter_mut().for_each(|s| *s *= peak / loudest);
