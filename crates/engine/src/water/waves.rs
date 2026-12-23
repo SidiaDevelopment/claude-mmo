@@ -39,15 +39,39 @@ const SPECTRUM: [(f32, f32, f32, [f32; 3]); WAVES] = [
     (4.6, -48.0, 3.4, [0.008, 0.030, 0.06]),
     (3.0, 52.0, 1.1, [0.005, 0.018, 0.035]),
 ];
+pub(crate) const GROUPS: usize = 4;
+/// High and low waves come in groups that are much larger than a wave: length in
+/// metres, degrees beside the wind, metres in a second, where it begins. Those that
+/// go across cut the crests into pieces.
+const GROUPING: [(f32, f32, f32, f32); GROUPS] = [
+    (173.0, 8.0, 4.3, 0.4),
+    (97.0, 71.0, 1.1, 2.2),
+    (239.0, -38.0, 3.1, 5.0),
+    (61.0, -77.0, 0.9, 3.6),
+];
+/// By how much two of the groups change a wave, and a factor so that the sea is on
+/// average as rough as without them.
+const GROUPED: [f32; 2] = [0.50, 0.35];
+const GROUPED_MEAN: f32 = 0.93;
+/// Metres of water where this begins and where it is entirely so: the shore has
+/// waves of its own, and boats at a pier should lie as calm as before.
+const GROUPED_DEPTH: (f32, f32) = (2.5, 5.5);
+
 /// Whole height of the waves in front of the shore, and how high above the calm
 /// surface their water runs up the beach.
 const SURF_HEIGHT: [f32; 3] = [0.20, 0.55, 1.4];
 const RUN_UP: [f32; 3] = [0.17, 0.36, 0.8];
 
+/// Which two groups a wave belongs to: never the same two for two waves.
+fn groups_of(wave: usize) -> [usize; 2] {
+    [wave % GROUPS, (wave + 1 + wave / GROUPS) % GROUPS]
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Wave {
     /// Direction times 2 pi / length.
     number: Vec2,
+    /// Of the height; 1 for a group.
     amplitude: f32,
     /// Radians in a second, and at the time 0.
     speed: f64,
@@ -60,6 +84,7 @@ struct Wave {
 pub struct Waves {
     level: f32,
     waves: [Wave; WAVES],
+    groups: [Wave; GROUPS],
     surf_height: f32,
     run_up: f32,
     shore: Option<Arc<Shore>>,
@@ -92,6 +117,15 @@ impl Waves {
                     begin: f64::from(begin),
                 }
             }),
+            groups: GROUPING.map(|(length, turn, speed, begin)| {
+                let k = std::f32::consts::TAU / length;
+                Wave {
+                    number: Vec2::from_angle(turn.to_radians()).rotate(along) * k,
+                    amplitude: 1.0,
+                    speed: f64::from(speed * k),
+                    begin: f64::from(begin),
+                }
+            }),
             surf_height: at_state(SURF_HEIGHT, state) * factor,
             run_up: at_state(RUN_UP, state) * factor,
             shore: water.shore.clone(),
@@ -103,11 +137,11 @@ impl Waves {
         let time = if time.is_finite() { time } else { 0.0 };
         let period = f64::from(SURF_PERIOD);
         // Only angles: 32 bits would not be enough for a time of some days.
+        let angle = |w: Wave| (w.begin - w.speed * time).rem_euclid(TAU) as f32;
         Sea {
             waves: self,
-            angles: self
-                .waves
-                .map(|w| (w.begin - w.speed * time).rem_euclid(TAU) as f32),
+            angles: self.waves.map(angle),
+            groups: self.groups.map(angle),
             clock: (time / period).rem_euclid(1.0) as f32,
             crest: (time / period).floor().rem_euclid(f64::from(CRESTS)) as u32,
         }
@@ -127,7 +161,8 @@ impl Waves {
     /// lower than this below it.
     pub fn reach(&self) -> f32 {
         let sum: f32 = self.waves.iter().map(|w| w.amplitude).sum();
-        sum + self.surf_height * 1.8 + self.run_up
+        let most = GROUPED_MEAN * (1.0 + GROUPED[0] + GROUPED[1]);
+        sum * most + self.surf_height * 1.8 + self.run_up
     }
 
     pub(crate) fn shore(&self) -> Option<&Arc<Shore>> {
@@ -141,6 +176,11 @@ impl Waves {
     /// What `water_model.wgsl` wants to know: number and amplitude.
     pub(crate) fn numbers(&self) -> [[f32; 3]; WAVES] {
         self.waves.map(|w| [w.number.x, w.number.y, w.amplitude])
+    }
+
+    /// The same of the groups.
+    pub(crate) fn group_numbers(&self) -> [Vec2; GROUPS] {
+        self.groups.map(|g| g.number)
     }
 
     pub(crate) fn surf_height(&self) -> f32 {
@@ -160,6 +200,7 @@ impl Waves {
 pub struct Sea<'a> {
     waves: &'a Waves,
     angles: [f32; WAVES],
+    groups: [f32; GROUPS],
     clock: f32,
     crest: u32,
 }
@@ -206,6 +247,10 @@ pub(super) fn smoothstep(from: f32, to: f32, value: f32) -> f32 {
 impl Sea<'_> {
     pub(crate) fn angles(&self) -> [f32; WAVES] {
         self.angles
+    }
+
+    pub(crate) fn groups(&self) -> [f32; GROUPS] {
+        self.groups
     }
 
     pub(crate) fn clock(&self) -> (f32, u32) {
@@ -281,7 +326,11 @@ impl Sea<'_> {
             None => Coast::OPEN,
         };
         let mut point = Point::default();
-        for (wave, angle) in self.waves.waves.iter().zip(self.angles) {
+        let deep = smoothstep(GROUPED_DEPTH.0, GROUPED_DEPTH.1, coast.depth);
+        let numbers = self.waves.group_numbers();
+        let groups: [(f32, f32); GROUPS] =
+            std::array::from_fn(|i| (numbers[i].dot(rest) + self.groups[i]).sin_cos());
+        for (i, (wave, angle)) in self.waves.waves.iter().zip(self.angles).enumerate() {
             let k = wave.number.length();
             let amplitude = wave.amplitude * smoothstep(0.05, 1.0, k * coast.depth);
             if amplitude <= 0.0 {
@@ -289,9 +338,17 @@ impl Sea<'_> {
             }
             let (sin, cos) = (wave.number.dot(rest) + angle).sin_cos();
             let along = wave.number / k;
-            point.height += amplitude * sin;
+            let [a, b] = groups_of(i);
+            let [much, less] = GROUPED.map(|part| part * GROUPED_MEAN);
+            let group =
+                1.0 - deep + deep * (GROUPED_MEAN + much * groups[a].0 + less * groups[b].0);
+            let steeper =
+                (numbers[a] * (much * groups[a].1) + numbers[b] * (less * groups[b].1)) * deep;
+            point.height += amplitude * group * sin;
+            point.slope += wave.number * (amplitude * group * cos) + steeper * (amplitude * sin);
+            // High waves are not more pointed: in a storm they would fold over.
+            let amplitude = amplitude * group.min(1.0);
             point.offset += along * (CHOP * amplitude * cos);
-            point.slope += wave.number * (amplitude * cos);
             let squeeze = CHOP * amplitude * k * sin;
             point.squeeze +=
                 Vec3::new(along.x * along.x, along.y * along.y, along.x * along.y) * squeeze;

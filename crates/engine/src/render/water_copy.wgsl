@@ -39,7 +39,9 @@ fn fs_copy(@builtin(position) at: vec4<f32>) -> Copy {
         distance = settings.near * settings.far
             / (settings.far - depth * (settings.far - settings.near));
     }
-    return Copy(color, distance);
+    // Also beside the light, for whoever reads that anywhere else than here: 16 bits
+    // are enough to know what is in front of the water.
+    return Copy(vec4<f32>(color.rgb, min(distance, 60000.0)), distance);
 }
 
 // The sky alone, in an eighth of the size and blurred, times how much of it is seen

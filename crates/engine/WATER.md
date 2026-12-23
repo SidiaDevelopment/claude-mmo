@@ -58,6 +58,23 @@ The water ends where the drawn ground is, not where the map says: it fades out o
 last 3 cm of depth, a little earlier here than there. If the map is wrong, foam and wet sand are
 in the wrong place, but there is no gap.
 
+## Open water
+
+Where it is deeper than 2 to 5 m, no two places are alike:
+
+- **High and low waves come in groups.** Four slow, long waves (`GROUPING` in
+  `water/waves.rs`) say how high the others are, each a different two of them. This is real height:
+  boats, `height_at` and the shader all know it.
+- **Gusts and slicks**: patches of 10 to 200 m that drift with the wind. In a gust, short
+  waves and ripples are steeper, so it is darker and does not mirror; a slick mirrors the
+  sky, and the sun in it is a clear path. This only changes the light. The short waves are
+  centimetres high, and nothing that floats would notice.
+- **Clearer and darker water** in patches of the same kind, so the border between
+  turquoise and blue is not a line along the beach.
+- **White crests** only from a `sea_state` of 0.35, and only in gusts.
+
+All of it is calculated at the corners of the net, not in each pixel.
+
 ## Foam
 
 `render/foam_pattern.rs` makes a picture of a film with holes of all sizes, whose
@@ -106,6 +123,11 @@ Water is drawn after everything solid and before particles. It reads a copy of t
 picture and its distances (12 bytes for each pixel, 44 MB at 2560 x 1440), because no
 pass can read what it draws into. The copy takes one sample at each pixel.
 With no water in view there is neither copy nor pass.
+
+What stands in front of the water is in that copy too. The copy's alpha is the distance, so
+each place that is read can be checked: nothing closer than the surface is ever
+shown as if it were below it. Keep it that way for new samples; a lantern above the sea
+has a bright fringe otherwise.
 
 ## For later
 
