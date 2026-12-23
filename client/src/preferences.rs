@@ -227,6 +227,11 @@ pub fn time_named(name: &str) -> Option<TimeOfDay> {
 /// only is what the default used to be.
 const KNOWS_WORLD_TIME: &str = "knows_world_time";
 
+/// In the file: what wrote it chooses the number of lanterns with shadows by the lighting.
+/// In a file without it, one of the old defaults only is what nobody has changed.
+const LAMPS_BY_LIGHTING: &str = "lamp_shadows_by_lighting";
+const OLD_LIGHT_SHADOWS: [u32; 2] = [2, 8];
+
 /// The hours of scripts are not options and become the default.
 fn time_key(time: TimeOfDay) -> &'static str {
     let found = TIMES.iter().find(|(_, t)| *t == time);
@@ -342,6 +347,7 @@ impl Preferences {
         };
         let on = default.graphics.effects;
         let scene = default.graphics.scene;
+        let lighting = reader.lighting(scene.lighting);
         let graphics = Graphics {
             effects: Effects {
                 sky_light: reader.flag("graphics", "sky_light", on.sky_light),
@@ -357,13 +363,13 @@ impl Preferences {
                 glow: reader.flag("graphics", "glow", scene.glow),
                 particles: reader.flag("graphics", "particles", scene.particles),
                 view: reader.view(scene.view),
-                lighting: reader.lighting(scene.lighting),
+                lighting,
                 water: reader.water(scene.water),
                 clouds: reader.clouds(scene.clouds),
                 time: reader.time(scene.time),
                 day_minutes: reader.day_minutes(scene.day_minutes),
                 night_brightness: reader.night_brightness(scene.night_brightness),
-                light_shadows: reader.light_shadows(scene.light_shadows),
+                light_shadows: reader.light_shadows(SceneOptions::lamp_shadows(lighting)),
                 weather: reader.named(
                     "weather",
                     weather_named,
@@ -448,6 +454,7 @@ impl Preferences {
                 scene.night_brightness.into(),
             ),
             ("graphics", "light_shadows", scene.light_shadows.into()),
+            ("graphics", LAMPS_BY_LIGHTING, true.into()),
             ("graphics", "weather", weather_key(scene.weather).into()),
             (
                 "graphics",
@@ -689,7 +696,11 @@ impl Reader<'_> {
         let most = offered.iter().copied().max().unwrap_or(0) as f32;
         let number = self.number("graphics", "light_shadows", 0.0..=most, default as f32);
         let fitting = offered.into_iter().filter(|n| *n as f32 <= number);
-        fitting.max().unwrap_or(default)
+        let stored = fitting.max().unwrap_or(default);
+        if OLD_LIGHT_SHADOWS.contains(&stored) && !self.flag("graphics", LAMPS_BY_LIGHTING, false) {
+            return default;
+        }
+        stored
     }
 
     fn interface(&mut self) -> GraphicsInterface {
@@ -1085,6 +1096,48 @@ mod tests {
         for interface in GraphicsInterface::OFFERED {
             assert_eq!(interface_named(interface_key(*interface)), Some(*interface));
         }
+    }
+
+    #[test]
+    fn lamps_with_shadows_follow_the_lighting() {
+        let folder = Folder::new("lamps");
+        let lamps = |file: &PreferencesFile| file.preferences().graphics.scene.light_shadows;
+        let of = SceneOptions::lamp_shadows;
+        for (stored, expected) in [
+            (r#""lighting": "high""#, of(Lighting::High)),
+            // What used to be the default.
+            (
+                r#""lighting": "medium", "light_shadows": 2"#,
+                of(Lighting::Medium),
+            ),
+            (
+                r#""lighting": "high", "light_shadows": 8"#,
+                of(Lighting::High),
+            ),
+            // Somebody chose these.
+            (r#""lighting": "high", "light_shadows": 0"#, 0),
+            (r#""lighting": "high", "light_shadows": 4"#, 4),
+        ] {
+            folder.write(&format!(r#"{{"graphics": {{{stored}}}}}"#));
+            assert_eq!(lamps(&folder.open()), expected, "{stored}");
+        }
+        // Whoever wants 8 from now on keeps it.
+        let mut file = folder.open();
+        let mut chosen = file.preferences();
+        chosen.graphics.scene.light_shadows = 8;
+        file.update(chosen, 0.0);
+        file.save();
+        assert_eq!(lamps(&folder.open()), 8);
+
+        let mut scene = SceneOptions {
+            light_shadows: 0,
+            ..SceneOptions::default()
+        };
+        scene.follow_lighting(scene.lighting);
+        assert_eq!(scene.light_shadows, 0, "nothing was chosen");
+        scene.lighting = Lighting::Low;
+        scene.follow_lighting(Lighting::Medium);
+        assert_eq!(scene.light_shadows, of(Lighting::Low));
     }
 
     #[test]

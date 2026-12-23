@@ -300,6 +300,7 @@ impl Client {
                     hud::show(&egui, &game.world, &self.social, &status, now, &mut actions);
                 }
                 if !self.interface_hidden {
+                    let lighting = self.graphics.scene.lighting;
                     game.panels.draw(
                         &egui,
                         &game.world,
@@ -314,6 +315,7 @@ impl Client {
                         now,
                         &mut actions,
                     );
+                    self.graphics.scene.follow_lighting(lighting);
                 }
                 cues = game.world.take_cues();
                 let forward = game.camera.to_world(Vec2::Y);
