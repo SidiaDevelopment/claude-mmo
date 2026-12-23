@@ -906,6 +906,7 @@ dependencies = [
  "tracing",
  "uuid",
  "world-service",
+ "worldclock",
 ]
 
 [[package]]

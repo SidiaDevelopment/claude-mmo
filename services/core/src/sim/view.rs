@@ -168,6 +168,8 @@ impl MapState {
             }
         } else if let Some(fixture) = self.fixtures.get(&entry.id) {
             fixture.kind.clone()
+        } else if let Some(person) = self.townsfolk.person(entry.id) {
+            person.describe()
         } else {
             let drop = self.drops.get(&entry.id)?;
             EntityKind::Loot {
