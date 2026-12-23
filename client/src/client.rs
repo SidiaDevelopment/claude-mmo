@@ -38,7 +38,7 @@ use crate::view::actors::{Actors, Models};
 use crate::view::atmosphere::{Look, SkyTuning};
 use crate::view::backdrop::Backdrop;
 use crate::view::baked::Loading;
-use crate::view::camera::{Around, CameraOptions, OrbitCamera, Stage};
+use crate::view::camera::{Around as CameraAround, CameraOptions, OrbitCamera, Stage};
 use crate::view::grass::GrassOptions;
 use crate::view::nameplates::Nameplates;
 use crate::view::picking;
@@ -741,7 +741,7 @@ impl InGame {
         let (off, aside) = self.room_for_windows(ctx, options, position, now);
         self.camera.make_room(off, aside, ctx.frame_dt());
         let ground = |x, z| self.world.collision.height_at(x, z);
-        let around = Around {
+        let around = CameraAround {
             obstacles: &self.world.map.obstacle,
             ground: &ground,
             build: models.build(),
