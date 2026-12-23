@@ -785,7 +785,12 @@ unknown spot, a missing way, or a way over ground that cannot be walked):
 
 Ways exist between consecutive entries of a day and of a round, from each
 spot of a round to where the day goes on, and between every place of the day
-(and home) and both shelters. Who is late goes through the entries in order.
+(and home) and both shelters. Who is late or is caught by the weather takes
+the shortest way along their own routes, through other spots if needed, and
+skips what they missed (docs/core-behaviour.md, "Townsfolk").
+
+In rain or a night storm, whoever the day has at home or under a roof stays
+there; only the others go to their shelter.
 
 Whether it rains for the townsfolk is `worldclock`'s `is_raining`, which
 allows for the minutes a front needs to arrive in the client's picture.
