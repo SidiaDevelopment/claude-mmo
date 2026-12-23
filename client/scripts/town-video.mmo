@@ -90,7 +90,7 @@ cue townsfolk_put baker sell_bread
 cue townsfolk_put greengrocer sell_vegetables
 cue townsfolk_put weaver sell_cloth
 cue townsfolk_put fishwife sell_fish
-cue townsfolk_put porter hall_east
+cue townsfolk_walk porter drop_market crane_quay 2
 cue townsfolk_put beekeeper fountain_bench 0
 cue townsfolk_put herbalist fountain_bench 1
 cue townsfolk_put farmer hall_bench_s 0
@@ -114,7 +114,7 @@ time hour 14.3
 cue townsfolk 14
 # Along the bank, but no farther than this: then she would wade through the water. As
 # soon as his sack is to be seen, the miller again, who takes the bridge:
-#   cue townsfolk_walk miller bakehouse_door mill_door 6.9
+cue townsfolk_walk miller bakehouse_door mill_door 6.9
 cue townsfolk_walk washerwoman laundry_tavern stream_wash 30
 # Not among the herbs, where a tree hides him.
 cue townsfolk_put beekeeper bees
@@ -141,7 +141,7 @@ film_end
 time hour 16.8
 weather heavy_rain
 cue townsfolk 15
-cue townsfolk_gone porter
+cue townsfolk_walk porter crane_quay drop_market 50
 cue townsfolk_put baker sell_bread
 cue townsfolk_put greengrocer sell_vegetables
 cue townsfolk_put farmer hall_bench_s 0
