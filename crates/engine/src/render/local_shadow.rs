@@ -5,6 +5,7 @@
 //! remembers a number that follows from everything in it; as long as that is the
 //! same, the map is still right. A lantern in an empty street is drawn once.
 
+use std::collections::HashSet;
 use std::f32::consts::FRAC_PI_4;
 
 use glam::camera::rh;
@@ -13,7 +14,7 @@ use glam::{Mat4, Vec3};
 use super::batch::{Call, Caster, DrawList, Frustum, Instance};
 use super::lights::{GpuShadow, SeenLight};
 use super::shadow::ShadowMap;
-use crate::lights::MOST_LIGHT_SHADOWS;
+use crate::lights::{ShiningLight, MOST_LIGHT_SHADOWS};
 use crate::{LocalLighting, PointLight, ShadowQuality};
 
 /// Texels around the 90 degrees of each map, for the filter.
@@ -23,7 +24,7 @@ const NARROW: f32 = 65.0;
 /// How far a light may move before its maps count as wrong, in metres.
 const MOVED: f32 = 0.004;
 /// Seconds in which a shadow appears and disappears.
-const FADE: f64 = 0.25;
+const FADE: f64 = 0.6;
 /// A light that has shadows keeps them unless another is closer by this factor:
 /// otherwise two could take turns.
 const KEEP: f32 = 0.85;
@@ -55,11 +56,26 @@ struct Slot {
     light: PointLight,
     sides: Vec<Side>,
     strength: f32,
+    /// Whether its light is in view. If not, nobody sees its shadow come and go.
+    seen: bool,
+    /// Its shadow is there as soon as the maps are, because its light has only just
+    /// come into view.
+    at_once: bool,
     /// Where the light is now, if that is somewhere else, and for how many
     /// frames.
     moved: Option<(PointLight, u32)>,
-    /// Whether its light is in view. If not, the maps are left as they are.
+    /// Whether its light is among the chosen. If not, the maps are left as they are.
     active: bool,
+}
+
+/// A light that would have shadows.
+#[derive(Debug, Clone, Copy)]
+struct Wanted {
+    id: u64,
+    light: PointLight,
+    seen: bool,
+    /// From the middle of the picture.
+    distance: f32,
 }
 
 impl Slot {
@@ -69,6 +85,8 @@ impl Slot {
             light,
             sides: Vec::new(),
             strength: 0.0,
+            seen: true,
+            at_once: false,
             moved: None,
             active: true,
         };
@@ -137,6 +155,8 @@ pub(super) struct LocalShadows {
     slots: Vec<Option<Slot>>,
     resolution: u32,
     clock: f64,
+    /// The lights that were in view in the last frame.
+    seen: HashSet<u64>,
     /// Whether there are more maps than the one that is always bound.
     pub used: bool,
 }
@@ -159,29 +179,41 @@ impl LocalShadows {
             slots: Vec::new(),
             resolution: 1,
             clock: 0.0,
+            seen: HashSet::new(),
             used: false,
         }
     }
 
     /// Chooses the lights that get shadows and what has to be drawn for them,
     /// whose instances are added to `out`. Also returns whether there is a new
-    /// texture.
+    /// texture. `all`: every light that shines, `in_view`: those of them that may
+    /// reach something in the picture.
     #[allow(clippy::too_many_arguments)]
     pub fn prepare<'a>(
         &mut self,
         device: &wgpu::Device,
         settings: &LocalLighting,
-        lights: &[SeenLight],
+        all: impl Iterator<Item = ShiningLight>,
+        in_view: &[SeenLight],
         middle: Vec3,
         clock: f64,
         draws: &'a DrawList,
         out: &mut Vec<Instance>,
     ) -> (bool, Vec<SideDraw<'a>>) {
-        let casts = |seen: &&SeenLight| seen.shining.light.shadows && seen.shining.id.is_some();
-        let wanted: Vec<_> = lights.iter().filter(casts).collect();
+        let seen: HashSet<u64> = in_view.iter().filter_map(|l| l.shining.id).collect();
+        let casts = |shining: ShiningLight| {
+            let id = shining.id.filter(|_| shining.light.shadows)?;
+            Some(Wanted {
+                id,
+                light: shining.light,
+                seen: seen.contains(&id),
+                distance: shining.light.position.distance(middle),
+            })
+        };
+        let wanted: Vec<_> = all.filter_map(casts).collect();
         let count = settings.shadows as usize;
         // The maps are made when the first light needs them.
-        let needed = count > 0 && (self.used || !wanted.is_empty());
+        let needed = count > 0 && (self.used || wanted.iter().any(|w| w.seen));
         let mut new = false;
         let resolution = settings.shadow_resolution;
         if needed != self.used
@@ -199,34 +231,37 @@ impl LocalShadows {
         }
         let passed = (clock - self.clock).clamp(0.0, 0.1);
         self.clock = clock;
+        if needed {
+            self.assign(wanted, &seen, (passed / FADE) as f32);
+        }
+        self.seen = seen;
         if !needed {
             return (new, Vec::new());
         }
-        self.assign(&wanted, middle, (passed / FADE) as f32);
         (new, self.outdated(settings.shadow_updates, draws, out))
     }
 
-    /// Gives the maps to the closest lights. What is `fade` further on is seen
-    /// more, or less if it has to go.
-    fn assign(&mut self, wanted: &[&SeenLight], middle: Vec3, fade: f32) {
-        let mut closest: Vec<_> = wanted
-            .iter()
-            .filter_map(|seen| {
-                let id = seen.shining.id?;
-                let light = seen.shining.light;
-                let distance = light.position.distance(middle);
-                let held = self.slot(id).is_some();
-                Some((distance * if held { KEEP } else { 1.0 }, id, light))
-            })
-            .collect();
-        closest.sort_by(|a, b| a.0.total_cmp(&b.0));
+    /// Gives the maps to the closest lights in view. Those that are left over are made
+    /// ready for the closest that are not, so that they have their shadows when the
+    /// camera turns. What is `fade` further on is seen more, or less if it has to go.
+    fn assign(&mut self, mut closest: Vec<Wanted>, seen: &HashSet<u64>, fade: f32) {
+        for wanted in &mut closest {
+            if self.slot(wanted.id).is_some() {
+                wanted.distance *= KEEP;
+            }
+        }
+        closest.sort_by(|a, b| {
+            let by_distance = || a.distance.total_cmp(&b.distance);
+            b.seen.cmp(&a.seen).then_with(by_distance)
+        });
         closest.truncate(self.slots.len());
         let resolution = self.resolution;
         for slot in self.slots.iter_mut().flatten() {
             slot.active = false;
+            slot.seen = seen.contains(&slot.id);
         }
 
-        for (_, id, light) in &closest {
+        for Wanted { id, light, .. } in &closest {
             if let Some(slot) = self.slots.iter_mut().flatten().find(|s| s.id == *id) {
                 slot.active = true;
                 slot.moved = if slot.fits(light) {
@@ -234,14 +269,17 @@ impl LocalShadows {
                 } else {
                     Some((*light, slot.moved.map_or(0, |m| m.1) + 1))
                 };
-                if slot.complete() || slot.strength > 0.0 {
+                if slot.complete() && (slot.at_once || !slot.seen) {
+                    slot.strength = 1.0;
+                    slot.at_once = false;
+                } else if slot.complete() || slot.strength > 0.0 {
                     slot.strength = (slot.strength + fade).min(1.0);
                 }
                 continue;
             }
             let free = self.slots.iter().position(Option::is_none).or_else(|| {
                 // One that has already begun to go, or else any of them.
-                let unwanted = |s: &Slot| !closest.iter().any(|c| c.1 == s.id);
+                let unwanted = |s: &Slot| !closest.iter().any(|c| c.id == s.id);
                 let slots = self.slots.iter().enumerate();
                 slots
                     .filter_map(|(i, s)| s.as_ref().filter(|s| unwanted(s)).map(|s| (i, s)))
@@ -253,8 +291,14 @@ impl LocalShadows {
             };
             match &mut self.slots[place] {
                 // Its shadow goes before the next one comes.
-                Some(old) if old.strength > fade => old.strength -= fade,
-                slot => *slot = Some(Slot::new(*id, *light, resolution)),
+                Some(old) if old.seen && old.strength > fade => old.strength -= fade,
+                slot => {
+                    *slot = Some(Slot {
+                        seen: seen.contains(id),
+                        at_once: !self.seen.contains(id),
+                        ..Slot::new(*id, *light, resolution)
+                    });
+                }
             }
         }
     }
@@ -314,14 +358,14 @@ impl LocalShadows {
                 } else {
                     side.late += 1;
                     let first = side.contents.is_none();
-                    wrong.push((moved, first, side.late, i, j, contents));
+                    wrong.push((moved, slot.seen, first, side.late, i, j, contents));
                 }
             }
         }
-        // Then those that were never drawn.
-        wrong.sort_by_key(|w| std::cmp::Reverse((w.0, w.1, w.2)));
+        // Then those in view, and of them those that were never drawn.
+        wrong.sort_by_key(|w| std::cmp::Reverse((w.0, w.1, w.2, w.3)));
         let mut sides = Vec::new();
-        for (moved, _, _, i, j, contents) in wrong {
+        for (moved, _, _, _, i, j, contents) in wrong {
             if sides.len() >= updates as usize && !moved {
                 break;
             }
@@ -349,9 +393,10 @@ impl LocalShadows {
         self.slots.iter().position(holds)
     }
 
-    /// Lights that have shadows.
+    /// Lights in view that have shadows.
     pub fn shadowed(&self) -> usize {
-        self.slots.iter().flatten().filter(|s| s.active).count()
+        let slots = self.slots.iter().flatten();
+        slots.filter(|s| s.active && s.seen).count()
     }
 
     pub fn settings(&self) -> [GpuShadow; MOST_LIGHT_SHADOWS as usize] {
@@ -383,7 +428,6 @@ impl LocalShadows {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lights::ShiningLight;
     use crate::render::lights::lights_in_view;
     use crate::render::mesh::Uploader;
     use crate::render::Mesh;
@@ -463,7 +507,7 @@ mod tests {
                 },
                 now: 1.0,
             });
-            let lights = lights_in_view(lights, &camera, &frustum);
+            let in_view = lights_in_view(lights.clone(), &camera, &frustum);
             let mut draws = DrawList::default();
             for at in cubes {
                 draws.add(&self.mesh, [(Mat4::from_translation(*at), Color::WHITE)]);
@@ -473,7 +517,8 @@ mod tests {
             let (_, sides) = self.shadows.prepare(
                 &self.device,
                 &self.settings,
-                &lights,
+                lights,
+                &in_view,
                 Vec3::ZERO,
                 self.clock,
                 &draws,
@@ -558,6 +603,57 @@ mod tests {
         test.settings.shadows = 0;
         assert_eq!(test.frame(&lights, &[]), NONE);
         assert!(!test.shadows.used && test.strengths().is_empty());
+    }
+
+    #[test]
+    fn who_comes_into_view_has_its_shadow_at_once() {
+        let mut test = Test::new();
+        test.settings.shadows = 1;
+        // Behind the camera, which looks at the middle from there.
+        let (near, behind) = ((1, Vec3::ZERO), (2, Vec3::Z * 80.0));
+        test.frame(&[near, behind], &[]);
+        test.frame(&[near, behind], &[]);
+        assert_eq!(test.strengths(), [(1, 1.0)], "it was not there before");
+        // A place that is left over is made ready for one that is not in view.
+        test.settings.shadows = 2;
+        for _ in 0..2 {
+            test.frame(&[near, behind], &[]);
+        }
+        assert_eq!(test.strengths().last(), Some(&(2, 1.0)));
+        assert_eq!(test.shadows.shadowed(), 1, "one of them in view");
+        // It gives its place up without delay.
+        let other = (3, Vec3::X * 9.0);
+        test.frame(&[near, other, behind], &[]);
+        assert_eq!(test.shadows.slot(2), None);
+        assert_eq!(test.frame(&[near, other, behind], &[]), NONE);
+        assert_eq!(test.strengths().last(), Some(&(3, 1.0)));
+    }
+
+    #[test]
+    fn a_shadow_comes_slowly_to_a_light_that_was_there() {
+        let mut test = Test::new();
+        test.settings.shadows = 1;
+        let lights = |x: f32| [(1, Vec3::X * 3.0), (2, Vec3::X * x)];
+        for _ in 0..3 {
+            test.frame(&lights(9.0), &[]);
+        }
+        let mut last = 1.0;
+        let mut frames = [0, 0];
+        for _ in 0..20 {
+            test.frame(&lights(1.0), &[]);
+            let [(id, strength)] = test.strengths()[..] else {
+                panic!("one place");
+            };
+            let step = if id == 1 { last - strength } else { strength };
+            if id == 2 && strength == 1.0 {
+                break;
+            }
+            frames[id as usize - 1] += 1;
+            assert!(step < 0.2 || id == 2, "{step}");
+            last = strength;
+        }
+        // Tenths of a second, each way.
+        assert!(frames.iter().all(|n| (5..=7).contains(n)), "{frames:?}");
     }
 
     #[test]

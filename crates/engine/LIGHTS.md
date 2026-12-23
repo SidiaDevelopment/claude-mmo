@@ -65,8 +65,9 @@ with `create_light` do not flicker together.
 ## Shadows
 
 Of the lights with `shadows: true`, those closest to what the camera looks at get
-them: `LocalLighting::shadows`, 2 by default, 0 to 32. They fade in and out within
-a quarter of a second. Each map (six for a light, one for a cone up to 65 degrees
+them: `LocalLighting::shadows`, 2 by default, 0 to 32. They fade in and out, each way
+in 0.6 seconds. Places that are left over go to the closest lights that are not in view:
+when the camera turns, their shadows are there at once. Each map (six for a light, one for a cone up to 65 degrees
 at each side) is drawn again only when something in it changed, at most
 `shadow_updates` in a frame. A lantern in an empty street costs nothing after the
 first frame; one with a walking character costs the maps the character is in.
@@ -80,7 +81,14 @@ first frame; one with a walking character costs the maps the character is in.
 
 The maps of all these lights are kept, six of `shadow_resolution` squared for each:
 32 lights at 512 texels are 200 MB, at 256 texels 50 MB. For a place with many
-lanterns take more lights with smaller maps, so that none in view is without.
+lanterns take more lights with smaller maps, so that none in view is without: the game
+takes 32 from its "Lighting" Medium on. In the town at night (2560x1440, RTX 3090) that
+costs up to half a millisecond more than 8. With 8 some light jumps all the time while one
+walks, with 32 hardly any does.
+
+Shortening lights that have no shadow, instead of letting them shine through walls at
+their full reach, was tried: most of what they light is in the open, so their light then
+grew visibly with every shadow that came, and pictures were farther from the right one.
 
 A light with `capped: true`, as `PointLight::lantern` has it, lights nothing above
 itself while it has no shadow. That only helps against the roof it hangs under:
