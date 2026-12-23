@@ -1,0 +1,465 @@
+{
+ "asset": {
+  "generator": "Khronos glTF Blender I/O v5.2.41",
+  "version": "2.0"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "name": "Scene",
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "mesh": 0,
+   "name": "lobster_pots"
+  }
+ ],
+ "materials": [
+  {
+   "name": "net",
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 0.0,
+    "roughnessFactor": 1.0
+   },
+   "alphaMode": "MASK",
+   "alphaCutoff": 0.5
+  },
+  {
+   "name": "paint",
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 1
+    },
+    "metallicFactor": 1.0,
+    "roughnessFactor": 1.0,
+    "metallicRoughnessTexture": {
+     "index": 3
+    }
+   },
+   "normalTexture": {
+    "index": 2
+   }
+  },
+  {
+   "name": "wood",
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 4
+    },
+    "metallicFactor": 1.0,
+    "roughnessFactor": 1.0,
+    "metallicRoughnessTexture": {
+     "index": 6
+    }
+   },
+   "normalTexture": {
+    "index": 5
+   }
+  }
+ ],
+ "meshes": [
+  {
+   "name": "lobster_pots",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2,
+      "TEXCOORD_1": 3,
+      "COLOR_0": 4
+     },
+     "indices": 5,
+     "material": 0
+    },
+    {
+     "attributes": {
+      "POSITION": 6,
+      "NORMAL": 7,
+      "TANGENT": 8,
+      "TEXCOORD_0": 9,
+      "TEXCOORD_1": 10,
+      "COLOR_0": 11
+     },
+     "indices": 12,
+     "material": 1
+    },
+    {
+     "attributes": {
+      "POSITION": 13,
+      "NORMAL": 14,
+      "TANGENT": 15,
+      "TEXCOORD_0": 16,
+      "TEXCOORD_1": 17,
+      "COLOR_0": 18
+     },
+     "indices": 19,
+     "material": 2
+    }
+   ]
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 192,
+   "type": "VEC3",
+   "min": [
+    -0.37997889518737793,
+    0.02879999950528145,
+    -0.7346007823944092
+   ],
+   "max": [
+    0.44579461216926575,
+    0.4854999780654907,
+    0.2464798390865326
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 192,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 192,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5126,
+   "count": 192,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5123,
+   "count": 192,
+   "type": "VEC4",
+   "normalized": true
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5123,
+   "count": 396,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5126,
+   "count": 101,
+   "type": "VEC3",
+   "min": [
+    0.5506348609924316,
+    0.0030059777200222015,
+    0.17182563245296478
+   ],
+   "max": [
+    0.8705917596817017,
+    0.11699402332305908,
+    0.37694039940834045
+   ]
+  },
+  {
+   "bufferView": 7,
+   "componentType": 5126,
+   "count": 101,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 8,
+   "componentType": 5126,
+   "count": 101,
+   "type": "VEC4"
+  },
+  {
+   "bufferView": 9,
+   "componentType": 5126,
+   "count": 101,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 10,
+   "componentType": 5126,
+   "count": 101,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 11,
+   "componentType": 5123,
+   "count": 101,
+   "type": "VEC4",
+   "normalized": true
+  },
+  {
+   "bufferView": 12,
+   "componentType": 5123,
+   "count": 120,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 13,
+   "componentType": 5126,
+   "count": 1462,
+   "type": "VEC3",
+   "min": [
+    -0.3800398111343384,
+    0.0,
+    -0.7433236837387085
+   ],
+   "max": [
+    0.9068422317504883,
+    0.5095199942588806,
+    0.2569912374019623
+   ]
+  },
+  {
+   "bufferView": 14,
+   "componentType": 5126,
+   "count": 1462,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 15,
+   "componentType": 5126,
+   "count": 1462,
+   "type": "VEC4"
+  },
+  {
+   "bufferView": 16,
+   "componentType": 5126,
+   "count": 1462,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 17,
+   "componentType": 5126,
+   "count": 1462,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 18,
+   "componentType": 5123,
+   "count": 1462,
+   "type": "VEC4",
+   "normalized": true
+  },
+  {
+   "bufferView": 19,
+   "componentType": 5123,
+   "count": 3003,
+   "type": "SCALAR"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 2304,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 2304,
+   "byteLength": 2304,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 4608,
+   "byteLength": 1536,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 6144,
+   "byteLength": 1536,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 7680,
+   "byteLength": 1536,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 9216,
+   "byteLength": 792,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 10008,
+   "byteLength": 1212,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 11220,
+   "byteLength": 1212,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 12432,
+   "byteLength": 1616,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 14048,
+   "byteLength": 808,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 14856,
+   "byteLength": 808,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 15664,
+   "byteLength": 808,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 16472,
+   "byteLength": 240,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 16712,
+   "byteLength": 17544,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 34256,
+   "byteLength": 17544,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 51800,
+   "byteLength": 23392,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 75192,
+   "byteLength": 11696,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 86888,
+   "byteLength": 11696,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 98584,
+   "byteLength": 11696,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 110280,
+   "byteLength": 6006,
+   "target": 34963
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 116286,
+   "uri": "lobster_pots.bin"
+  }
+ ],
+ "images": [
+  {
+   "mimeType": "image/png",
+   "name": "prop_net",
+   "uri": "textures/prop_net.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_paint",
+   "uri": "textures/prop_paint.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_paint_n",
+   "uri": "textures/prop_paint_n.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_paint_orm",
+   "uri": "textures/prop_paint_orm.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_wood",
+   "uri": "textures/prop_wood.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_wood_n",
+   "uri": "textures/prop_wood_n.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_wood_orm",
+   "uri": "textures/prop_wood_orm.png"
+  }
+ ],
+ "textures": [
+  {
+   "sampler": 0,
+   "source": 0
+  },
+  {
+   "sampler": 0,
+   "source": 1
+  },
+  {
+   "sampler": 0,
+   "source": 2
+  },
+  {
+   "sampler": 0,
+   "source": 3
+  },
+  {
+   "sampler": 0,
+   "source": 4
+  },
+  {
+   "sampler": 0,
+   "source": 5
+  },
+  {
+   "sampler": 0,
+   "source": 6
+  }
+ ],
+ "samplers": [
+  {
+   "magFilter": 9729,
+   "minFilter": 9987
+  }
+ ]
+}

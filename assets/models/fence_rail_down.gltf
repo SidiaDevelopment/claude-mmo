@@ -1,0 +1,200 @@
+{
+ "asset": {
+  "generator": "Khronos glTF Blender I/O v5.2.41",
+  "version": "2.0"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "name": "Scene",
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "mesh": 0,
+   "name": "fence_rail_down"
+  }
+ ],
+ "materials": [
+  {
+   "name": "wood",
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 1.0,
+    "roughnessFactor": 1.0,
+    "metallicRoughnessTexture": {
+     "index": 2
+    }
+   },
+   "normalTexture": {
+    "index": 1
+   }
+  }
+ ],
+ "meshes": [
+  {
+   "name": "fence_rail_down",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TANGENT": 2,
+      "TEXCOORD_0": 3,
+      "TEXCOORD_1": 4,
+      "COLOR_0": 5
+     },
+     "indices": 6,
+     "material": 0
+    }
+   ]
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 305,
+   "type": "VEC3",
+   "min": [
+    -0.08298727869987488,
+    -0.5183029770851135,
+    -0.11065450310707092
+   ],
+   "max": [
+    2.0427746772766113,
+    1.2280348539352417,
+    0.08916831016540527
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 305,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 305,
+   "type": "VEC4"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5126,
+   "count": 305,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 305,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5123,
+   "count": 305,
+   "type": "VEC4",
+   "normalized": true
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5123,
+   "count": 552,
+   "type": "SCALAR"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 3660,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 3660,
+   "byteLength": 3660,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 7320,
+   "byteLength": 4880,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 12200,
+   "byteLength": 2440,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 14640,
+   "byteLength": 2440,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 17080,
+   "byteLength": 2440,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 19520,
+   "byteLength": 1104,
+   "target": 34963
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 20624,
+   "uri": "fence_rail_down.bin"
+  }
+ ],
+ "images": [
+  {
+   "mimeType": "image/png",
+   "name": "prop_wood",
+   "uri": "textures/prop_wood.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_wood_n",
+   "uri": "textures/prop_wood_n.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "prop_wood_orm",
+   "uri": "textures/prop_wood_orm.png"
+  }
+ ],
+ "textures": [
+  {
+   "sampler": 0,
+   "source": 0
+  },
+  {
+   "sampler": 0,
+   "source": 1
+  },
+  {
+   "sampler": 0,
+   "source": 2
+  }
+ ],
+ "samplers": [
+  {
+   "magFilter": 9729,
+   "minFilter": 9987
+  }
+ ]
+}

@@ -1,0 +1,165 @@
+{
+ "asset": {
+  "generator": "Khronos glTF Blender I/O v5.2.41",
+  "version": "2.0"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "name": "Scene",
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "mesh": 0,
+   "name": "shrub_tall"
+  }
+ ],
+ "materials": [
+  {
+   "name": "leaves",
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 0.0,
+    "roughnessFactor": 1.0
+   },
+   "alphaMode": "MASK",
+   "alphaCutoff": 0.5
+  }
+ ],
+ "meshes": [
+  {
+   "name": "shrub_tall",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2,
+      "TEXCOORD_1": 3,
+      "COLOR_0": 4
+     },
+     "indices": 5,
+     "material": 0
+    }
+   ]
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 382,
+   "type": "VEC3",
+   "min": [
+    -0.48738038539886475,
+    0.0,
+    -0.5965397357940674
+   ],
+   "max": [
+    0.5946439504623413,
+    1.943363070487976,
+    0.5307648181915283
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 382,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 382,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5126,
+   "count": 382,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5123,
+   "count": 382,
+   "type": "VEC4",
+   "normalized": true
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5123,
+   "count": 552,
+   "type": "SCALAR"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 4584,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 4584,
+   "byteLength": 4584,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 9168,
+   "byteLength": 3056,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 12224,
+   "byteLength": 3056,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 15280,
+   "byteLength": 3056,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 18336,
+   "byteLength": 1104,
+   "target": 34963
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 19440,
+   "uri": "shrub_tall.bin"
+  }
+ ],
+ "images": [
+  {
+   "mimeType": "image/png",
+   "name": "prop_leaves",
+   "uri": "textures/prop_leaves.png"
+  }
+ ],
+ "textures": [
+  {
+   "sampler": 0,
+   "source": 0
+  }
+ ],
+ "samplers": [
+  {
+   "magFilter": 9729,
+   "minFilter": 9987
+  }
+ ]
+}

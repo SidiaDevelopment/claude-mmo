@@ -5,6 +5,7 @@
 --only NAME,NAME   only these models (and no textures)
 --shore            only the shore: beach.py, shore.py and their textures
 --town             only town_buildings.py, with the textures as they are
+--props [NAME,..]  only props.py (or these of it), its atlas of plants and props.json
 --textures         only the textures
 --world            textures and world models, but not humanoids/ and animals/
 """
@@ -26,6 +27,9 @@ import textures  # noqa: E402
 def main(arguments):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     only = arguments[arguments.index("--only") + 1].split(",") if "--only" in arguments else None
+    if "--props" in arguments:
+        build_props(arguments[arguments.index("--props") + 1 :])
+        return
     if "--shore" in arguments:
         import beach
         import shore
@@ -55,6 +59,23 @@ def main(arguments):
     if not only or any(name.startswith("beach_") for name in only):
         beach.save_height_map()
         beach.save_layout()
+    if not only:
+        build_props([])
+
+
+def build_props(names):
+    """The models of props.py. Without names all of them and their textures."""
+    import props
+    names = names[0].split(",") if names else None
+    unknown = set(names or ()) - set(props.SPECS)
+    if unknown:
+        raise SystemExit(f"unknown: {sorted(unknown)}; known: {sorted(props.SPECS)}")
+    if not names:
+        textures.build(kit.TEXTURES, ["prop_garden"])
+    for make in props.ALL:
+        if not names or make.__name__ in names:
+            make().export()
+    props.save_list()
 
 
 def others():
