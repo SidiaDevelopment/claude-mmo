@@ -73,6 +73,10 @@ impl Stage {
     }
 
     fn put(&mut self, at: Vec3) {
+        self.turn_and_put(at, 0.0);
+    }
+
+    fn turn_and_put(&mut self, at: Vec3, yaw: f32) {
         self.tick += 1;
         let update = protocol::MoveUpdate {
             tick: self.tick,
@@ -80,7 +84,7 @@ impl Stage {
             entities: vec![protocol::EntityMove {
                 id: SMITH,
                 position: to_wire(at),
-                yaw: 0.0,
+                yaw,
             }],
         };
         self.world.on_moves(&update, self.now);
@@ -419,4 +423,63 @@ fn a_load_comes_with_the_arms_and_goes_with_them() {
     let smith = stage.smith();
     assert!(smith.standing.is_some_and(Standing::is_over));
     assert_eq!(smith.load.part, 1.0);
+}
+
+/// Along the lines of the people file, as the server walks them: they lean into curves
+/// instead of jerking from one direction to the next, and go where they look.
+#[test]
+fn on_their_ways_they_turn_smoothly() {
+    const FRAMES: u32 = 4;
+    let dt = protocol::TICK_DT / FRAMES as f32;
+    for (person, from, to) in [
+        ("smith", "table_square", "anvil"),
+        ("porter", "crane_quay", "drop_market"),
+        ("watchman", "lamp_quay_west", "lamp_church"),
+    ] {
+        let mut stage = Stage::new();
+        let people = stage.world.data.people["town"].clone();
+        let line = people.person(person).unwrap().way(from, to).unwrap();
+        stage.spawn(line[0], "walk");
+        let (mut at, mut next, mut yaw) = (Vec2::from(line[0]), 1, 0.0);
+        let mut before: Option<(Vec3, f32)> = None;
+        let mut walked = 0.0;
+        while next < line.len() {
+            let mut left = PACE * protocol::TICK_DT;
+            while let Some(goal) = line.get(next).copied().map(Vec2::from) {
+                let way = goal - at;
+                yaw = way.x.atan2(way.y);
+                if way.length() > left {
+                    at += way.normalize() * left;
+                    break;
+                }
+                left -= way.length();
+                at = goal;
+                next += 1;
+            }
+            stage.turn_and_put(Vec3::new(at.x, 0.0, at.y), yaw);
+            for _ in 0..FRAMES {
+                stage.now += f64::from(dt);
+                let (models, world) = (&stage.models, &stage.world);
+                let villagers = &mut stage.villagers;
+                villagers.advance(models, world, &stage.seats, stage.now, dt);
+                let (now, turned) = (stage.smith().at, stage.smith().yaw);
+                let last = before.replace((now, turned));
+                let Some((last, last_yaw)) = last.filter(|_| walked > 2.0) else {
+                    walked += PACE * dt;
+                    continue;
+                };
+                let off = |a: f32, b: f32| (a - b).sin().atan2((a - b).cos()).abs().to_degrees();
+                let rate = off(turned, last_yaw) / dt;
+                assert!(rate < 130.0, "{person} at {now}: {rate} degrees per second");
+                let way = now - last;
+                if way.length() > 1e-3 {
+                    let aside = off(way.x.atan2(way.z), turned);
+                    assert!(aside < 25.0, "{person} at {now}: {aside} degrees aside");
+                }
+                let speed = stage.smith().speed;
+                assert!((speed - PACE).abs() < 0.2, "{person} at {now}: {speed} m/s");
+            }
+        }
+        assert!(walked > 2.0);
+    }
 }

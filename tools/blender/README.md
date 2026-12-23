@@ -263,6 +263,7 @@ pictures. After a change run the first until it says `PROBLEMS 0`.
 |---|---|
 | `town_design.py` | all decisions: levels, streets, walls, houses and what stands round them |
 | `town_people.py` | townsfolk: activity spots, homes, days, days of rain, meeting places |
+| `town_ways.py` | the ways between their spots: smooth lines, checked against everything that blocks |
 | `town_layout.py` | ground, placing, walkability check, files |
 | `town_export.py` | the game's map from `town_layout.json` |
 | `town_scene_export.py` | what the client draws of it: `assets/maps/town/`. Run it (in Blender) after every change of the design |
@@ -286,6 +287,12 @@ pictures. After a change run the first until it says `PROBLEMS 0`.
   place, in the rain either. It looks at the models whether whoever sits has a seat
   below them (`BOARDS` says where the seats of each model are).
   Whoever does `inside` at a spot is not seen in the game.
+- Ways (`town_ways.py`) are searched on a grid, pulled taut and rounded, all by one price
+  per metre: cheap on streets and bridges, dearer on grass, dear close to walls and stalls (`COMFORT`),
+  closed in water, although players may wade. After the search every way is measured
+  against the things themselves; less room than a player needs or a sharp corner is a
+  problem in the report. A way is stored once and used in both directions, so people who
+  meet on it walk through each other.
 - `need_new_animations` lists activities the characters cannot act out yet.
 
 `town_layout.py` ends by running `town_export.py` (also runs alone, with plain

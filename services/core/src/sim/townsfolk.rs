@@ -780,7 +780,9 @@ mod tests {
         let smith = town.ways("smith").person;
         let distances: HashMap<&str, f32> = smith.distances_to("anvil");
         assert_eq!(distances["anvil"], 0.0);
-        assert!((distances[HOME] - 10.0).abs() < 1.0);
+        let way = smith.way(HOME, "anvil").unwrap();
+        let length: f32 = way.windows(2).map(|w| distance(w[0], w[1])).sum();
+        assert!(length > 5.0 && (distances[HOME] - length).abs() < 0.1);
         assert_eq!(distances.len(), 6);
     }
 }

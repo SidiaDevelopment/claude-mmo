@@ -8,7 +8,6 @@ Fixed NPCs, who never leave their post, are in town_design.NPCS and not here.
 """
 
 import base64
-import heapq
 import json
 import math
 import os
@@ -158,109 +157,7 @@ MEETINGS = {"fountain": (3.6, -16.0, 3.0), "gate_well": (8.0, -79.5, 3.0), "tave
 
 MIN_STAY = 20.0  # Seconds that everybody has at least at every place of their day.
 EXISTING = {"stand", "inside"}  # Need nothing but the standing pose, or nobody is seen.
-STEP = 0.5
-ROOM = 0.9  # Metres free on each side of a route, so that two can pass.
-
-
-class Ways:
-    """Shortest ways on the checked ground, that keep to the streets."""
-
-    def __init__(self, town, check):
-        from town_design import GATHER, SEA_EDGE
-        from town_export import PIER, on_the_shore
-        from town_layout import RADIUS, away
-        k = 2
-        # The check knows the town only; the game also has what lies on the beach and on the pier.
-        beach = [{"x": x, "z": z, "hx": hx, "hz": hz, "yaw": yaw} for _, x, z, hx, hz, _, yaw in on_the_shore(SEA_EDGE)]
-        beach += [{"x": p[1], "z": p[2], "yaw": 0.0, **({"r": p[3]} if p[0] == "cylinder" else {"hx": p[3], "hz": p[4]})} for p in PIER]
-        room = np.min([check.room] + [away(s, check.cx, check.cz) for s in beach], axis=0)
-        self.reached = check.reached & (room >= RADIUS)
-        self.cx, self.cz, self.fine = check.cx, check.cz, check.cx[0, 1] - check.cx[0, 0]
-        n, m = (check.reached.shape[0] // k) * k, (check.reached.shape[1] // k) * k
-        four = lambda a, f: f(f(a[:n, :m].reshape(n // k, k, m // k, k), 3), 1)
-        self.ok = four(self.reached, np.all)
-        self.room = four(room, np.min)
-        street = four(town.ground.street[:-1, :-1], np.mean) > 0.5
-        self.cost = np.where(street, 1.0, 1.7) * np.where(self.room < ROOM, 5.0, 1.0) * np.where(self.room < 0.55, 3.0, 1.0)
-        self.x = four(check.cx, np.mean)[0]
-        self.z = four(check.cz, np.mean)[:, 0]
-        gx, gz = np.meshgrid(self.x, self.z)
-        self.cost = np.where(np.hypot(gx - GATHER[0], gz - GATHER[1]) < GATHER[2] + 0.3, self.cost * 60, self.cost)
-        self.known = {}
-
-    def cell(self, x, z):
-        j, i = np.searchsorted(self.z, z), np.searchsorted(self.x, x)
-        s = np.s_[max(j - 8, 0):j + 8, max(i - 8, 0):i + 8]
-        d = np.where(self.ok[s], np.hypot(*np.meshgrid(self.x[s[1]] - x, self.z[s[0]] - z)), np.inf)
-        a, b = np.unravel_index(np.argmin(d), d.shape)
-        return (int(a + s[0].start), int(b + s[1].start)), float(d[a, b])
-
-    def find(self, a, b):
-        """The cells from a to b, or None."""
-        best, last, todo = {a: 0.0}, {}, [(0.0, a)]
-        ok, cost = self.ok, self.cost
-        while todo:
-            _, at = heapq.heappop(todo)
-            if at == b:
-                out = [b]
-                while out[-1] != a:
-                    out.append(last[out[-1]])
-                return out[::-1]
-            here = best[at]
-            for dj in (-1, 0, 1):
-                for di in (-1, 0, 1):
-                    q = (at[0] + dj, at[1] + di)
-                    if (dj or di) and 0 <= q[0] < ok.shape[0] and 0 <= q[1] < ok.shape[1] and ok[q] and ok[at[0] + dj, at[1]] and ok[at[0], at[1] + di]:
-                        c = here + (1.414 if dj and di else 1.0) * cost[q]
-                        if c < best.get(q, math.inf) - 1e-9:
-                            best[q], last[q] = c, at
-                            heapq.heappush(todo, (c + math.hypot(q[0] - b[0], q[1] - b[1]), q))
-        return None
-
-    def between(self, p, q):
-        key = (min(p, q), max(p, q))
-        if key not in self.known:
-            self.known[key] = self.find(self.cell(*key[0])[0], self.cell(*key[1])[0])
-        cells = self.known[key]
-        return cells if cells is None or key[0] == p else cells[::-1]
-
-    def line(self, cells):
-        p = np.array([(self.x[i], self.z[j]) for j, i in cells])
-        for most in (0.3, 0.2, 0.1, 0.0):  # A short cut must not go through a corner.
-            line = p[_simple(p, most)]
-            if all(self.free(a, b) for a, b in zip(line, line[1:])):
-                break
-        return [(float(a), float(b)) for a, b in line]
-
-    def free(self, a, b):
-        """Whether one can go straight from a to b."""
-        long = math.dist(a, b)
-        t = np.linspace(0, 1, int(long / 0.1) + 2)
-        for side in (-0.2, 0.0, 0.2):  # The cells are coarse: look beside it as well.
-            x = a[0] + (b[0] - a[0]) * t + (b[1] - a[1]) / long * side
-            z = a[1] + (b[1] - a[1]) * t - (b[0] - a[0]) / long * side
-            i, j = (np.round((v - c[0, 0]) / self.fine).astype(int) for v, c in ((x, self.cx), (z, self.cz)))
-            if not self.reached[j, i].all():
-                return False
-        return True
-
-
-def _simple(p, most):
-    """Douglas and Peucker: which points a line needs."""
-    keep, todo = {0, len(p) - 1}, [(0, len(p) - 1)]
-    while todo:
-        a, b = todo.pop()
-        if b - a < 2:
-            continue
-        d = p[b] - p[a]
-        long = math.hypot(*d) or 1
-        off = np.abs((p[a + 1:b, 0] - p[a, 0]) * d[1] - (p[a + 1:b, 1] - p[a, 1]) * d[0]) / long
-        k = int(np.argmax(off))
-        if off[k] > most:
-            k += a + 1
-            keep.add(k)
-            todo += [(a, k), (k, b)]
-    return sorted(keep)
+ROOM = 0.8  # Metres free on each side of a route, so that two can pass.
 
 
 def on_the_seat(things, x, z):
@@ -357,6 +254,8 @@ def seat_problems(town, spots):
 
 def build_people(town, check):
     from town_layout import HOUSES, to_world
+    from town_design import GATHER
+    from town_ways import Ways, turns
     g, bad, facts = town.ground, [], []
     ways = Ways(town, check)
     spots, stand = {}, {}
@@ -378,13 +277,26 @@ def build_people(town, check):
         if pose == "seat":
             places = [on_the_seat(town.things, *q) or q for q in places]
         spots[name] = {"x": x, "y": y, "z": z, "yaw": (yaw + 180) % 360 - 180, "do": do, "belongs_to": belongs, "roof": roof, "pose": pose, "places": places,
-                       "step_from": [float(ways.x[cell[1]]), float(ways.z[cell[0]])]}
-        stand[name] = (float(ways.x[cell[1]]), float(ways.z[cell[0]]))
+                       "step_from": list(ways.place(cell))}
+        stand[name] = ways.place(cell)
         if far > (3.0 if pose == "seat" else 1.7):
             bad.append(f"spot {name} at ({x:.1f}, {z:.1f}) is {far:.1f} m from walkable ground")
     cast, all_routes, narrow, crossed = [], [], 0.0, []
     metres = 0.0
     trail = {}
+    tightest, sharpest = [], []
+
+    def walk(who, a, c, p, q):
+        """The way from p to q, looked at."""
+        line = ways.between(p, q)
+        if line is None:
+            bad.append(f"no way for {who} from {a} to {c}")
+            return None
+        bad.extend(f"the way of {who} from {a} to {c} {what}" for what in ways.problems(line))
+        tightest.append((float(ways.least_room(line).min()), f"{who} {a} - {c}"))
+        sharpest.append(max((t[0] for t in turns(line)), default=0.0))
+        return line
+
     for who, p in PEOPLE.items():
         b = town.by_id[p["home"][0]]
         d = HOUSES[b["model"]]["doors"][p["home"][1]]
@@ -393,7 +305,7 @@ def build_people(town, check):
             lx, lz = -5.0, 4.0
         door = to_world(b["x"], b["z"], b["yaw"], lx, lz)
         cell, far = ways.cell(*door)
-        home = (float(ways.x[cell[1]]), float(ways.z[cell[0]]))
+        home = ways.place(cell)
         if far > 1.2:
             bad.append(f"home of {who}: door {far:.1f} m from walkable ground")
         at = lambda s: home if s == "home" else stand[s]
@@ -413,22 +325,20 @@ def build_people(town, check):
             if (a, c) in seen or (c, a) in seen:
                 continue
             seen.add((a, c))
-            cells = ways.between(at(a), at(c))
-            if cells is None:
-                bad.append(f"no way for {who} from {a} to {c}")
+            line = walk(who, a, c, at(a), at(c))
+            if line is None:
                 continue
             dry = (a, c) in list(zip(stops, stops[1:])) or a in loop and c in loop or (a, c) in ends
-            line = ways.line(cells)
             long = sum(math.dist(u, v) for u, v in zip(line, line[1:]))
             routes.append({"from": a, "to": c, "metres": long, "line": line, **({} if dry else {"only": "storm" if (a, c) in storms else "rain"})})
-            mid = cells[6:-6]
-            tight = sum(ways.room[q] < 0.8 for q in mid)
-            narrow += tight * STEP
+            points = ways.samples(line)
+            mid = points[30:-30]  # Not the last three metres to a door or a stall.
+            narrow += long * float((ways.least_room(line)[60:-60] < ROOM).sum()) / max(len(points) * 2, 1)
             metres += long
-            if any(ways.cost[q] >= 60 for q in mid):
+            if (np.hypot(mid[:, 0] - GATHER[0], mid[:, 1] - GATHER[1]) < GATHER[2]).any():
                 crossed.append(f"{who} {a} - {c}")
             if dry:
-                trail.setdefault(who, set()).update(cells)
+                trail.setdefault(who, []).append(points)
         cast.append({"id": who, "name": p["name"], "role": p["role"], "fixed": False, "home": {"building": p["home"][0], "door": p["home"][1], "at": list(home)},
                      "day": [{"from": t, "spot": s, "do": "sleep" if s == "home" else SPOTS[s][4]} for t, s in p["day"]], "rain": p["rain"], "storm_at_night": storm,
                      **({"loop": loop} if loop else {}), **({"carries": p["carries"]} if "carries" in p else {}), "routes": routes})
@@ -436,24 +346,12 @@ def build_people(town, check):
     for who, a in ANIMALS.items():
         line, pts = [], a["way"]
         for p, q in zip(pts, pts[1:] + pts[:1]):
-            cells = ways.between(*(tuple(float(v) for v in (ways.x[c[1]], ways.z[c[0]])) for c in (ways.cell(*p)[0], ways.cell(*q)[0])))
-            if cells is None:
-                bad.append(f"no way for {who} from {p} to {q}")
-                continue
-            line += ways.line(cells)
-        rain, dry_ways = ways.cell(*a["rain"])[0], []
-        for p in pts:
-            cells = ways.between(*(tuple(float(v) for v in (ways.x[c[1]], ways.z[c[0]])) for c in (ways.cell(*p)[0], rain)))
-            if cells is None:
-                bad.append(f"no way for {who} from {p} out of the rain")
-                continue
-            dry_ways.append(ways.line(cells))
+            line += walk(who, p, q, p, q) or []
+        dry_ways = [w for p in pts if (w := walk(who, p, "its shelter", p, a["rain"]))]
         animals.append({"id": who, "name": a["name"], "role": a["role"], "sits_at": pts, "line": line, "rain_at": a["rain"], "rain_lines": dry_ways})
     meeting = []
     for name, (x, z, r) in MEETINGS.items():
-        gx, gz = np.meshgrid(ways.x, ways.z)
-        near = set(zip(*np.nonzero(np.hypot(gx - x, gz - z) < r)))
-        who = [w for w, t in trail.items() if t & near]
+        who = [w for w, lines in trail.items() if any((np.hypot(p[:, 0] - x, p[:, 1] - z) < r).any() for p in lines)]
         meeting.append({"name": name, "x": x, "z": z, "radius": r, "people": who})
         if len(who) < 2:
             bad.append(f"at {name} only {who} pass")
@@ -482,6 +380,7 @@ def build_people(town, check):
                 bad.append(f"at {hour:.1f} h{' in the rain' if rain else ''} {who} share {s}")
     wide = 100 * (1 - narrow / max(metres, 1))
     facts.append(f"{len(cast)} townsfolk, {len(animals)} cat, {len(spots)} activity spots, {sum(len(p['routes']) for p in cast)} routes, {metres:.0f} m; {wide:.1f} % of their length is wide enough for two")
+    facts.append(f"sharpest turn {max(sharpest):.0f} degrees; closest to anything: " + ", ".join(f"{who} {room:.2f} m" for room, who in sorted(tightest)[:4]))
     facts.append("routes through the gathering place: " + (", ".join(crossed) or "none"))
     bad += [f"route through the gathering place: {c}" for c in crossed]
     figures, taken = [], {}

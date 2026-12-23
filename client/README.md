@@ -319,7 +319,10 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `film FILE` | the same, and every frame goes into this video (nearly lossless, by ffmpeg, which has to be on the search path). The sky of each frame is calculated some sixty times before it is taken, so that clouds and light belong to it alone; `film_end` waits until it is written. Needs `film_rate` |
 | `at SECONDS` | the flight or film is this far |
 | `time_to HOUR SECONDS` | at once; the hour changes smoothly in that time |
+| `hour_at SECONDS HOUR` | the hour at this second of the next flight or film; with several it goes on smoothly from one to the next, slower where they are close. After `time hour`, which forgets them |
 | `weather_to WEATHER SECONDS [WETNESS]` | at once; the weather changes smoothly in that time, and how wet the ground is (0 to 1) with it |
+| `front_to SECONDS TIME` | at once; the front that `weather_front` shows goes on evenly in this time, until so many seconds after it began |
+| `cloud_speed METRES`, `cloud_speed off` | at once; the clouds move this many metres a second, 0 to 1500. As fast as a front that goes by in a film, they come with it instead of growing where they are. They throw no shadows then, which would flicker |
 | `weather automatic\|clear\|fair\|overcast\|mist\|rain\|heavy_rain\|thunderstorm` | the weather. Scripts start with `fair`, whatever the schedule says |
 | `weather_change instant\|slow` | whether the next change is at once (at the start) or comes with a front, in 5 to 8 minutes |
 | `weather_front FROM TO SECONDS` | shows one weather on its way to another, so many seconds after its front began, and stands still there; `weather_front off` ends that |

@@ -108,6 +108,50 @@ fn ways_can_be_used_in_both_directions() {
     assert!(smith.way(HOME, "pier_end").is_none());
 }
 
+/// Metres from the start and turn to the left (or, below 0, to the right) in degrees of
+/// every point between the ends of a line.
+fn turns(line: &[[f32; 2]]) -> Vec<(f32, f32)> {
+    let mut at = 0.0;
+    let points = line.windows(3).map(|p| {
+        let [before, after] = [0, 1].map(|i| [p[i + 1][0] - p[i][0], p[i + 1][1] - p[i][1]]);
+        at += before[0].hypot(before[1]);
+        let turn = after[0].atan2(after[1]) - before[0].atan2(before[1]);
+        (at, (turn.to_degrees() + 540.0).rem_euclid(360.0) - 180.0)
+    });
+    points.collect()
+}
+
+/// Nobody walks as on a grid: corners are curves, and nobody sways to and fro.
+#[test]
+fn people_walk_in_smooth_lines() {
+    const AT_ONCE: f32 = 20.0;
+    // To both sides on the same few steps.
+    const STEPS: f32 = 1.5;
+    const SWAYING: f32 = 32.0;
+    let mut wrong = Vec::new();
+    for person in &town().persons {
+        for route in &person.routes {
+            let name = format!("{}, {} to {}", person.key, route.from, route.to);
+            let turns = turns(&route.line);
+            for (i, (at, turn)) in turns.iter().enumerate() {
+                if turn.abs() > AT_ONCE {
+                    wrong.push(format!(
+                        "{name}: turns by {turn:.0} degrees after {at:.1} m"
+                    ));
+                }
+                let near = turns[i..].iter().take_while(|(far, _)| far - at < STEPS);
+                let sides = near.fold([0.0f32; 2], |[left, right], (_, turn)| {
+                    [left + turn.max(0.0), right - turn.min(0.0)]
+                });
+                if sides[0].min(sides[1]) > SWAYING {
+                    wrong.push(format!("{name}: sways after {at:.1} m: {sides:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
+
 #[test]
 fn without_a_direct_way_one_goes_over_other_spots() {
     let town = town();

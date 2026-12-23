@@ -106,19 +106,19 @@ eye -21.10 2.30 34.83 -19.15 1.70 32.75 45
 screenshot ${out}/walk-netmaker-three-quarters.png
 
 cue townsfolk_gone
-cue townsfolk_walk washerwoman stream_wash laundry_row 33.4
+cue townsfolk_walk washerwoman stream_wash laundry_row 25.8
 wait 1.50
 eye 2.46 7.00 -11.15 2.85 6.40 -13.75 45
 screenshot ${out}/walk-washerwoman-side.png
 
 cue townsfolk_gone
-cue townsfolk_walk washerwoman stream_wash laundry_row 33.4
+cue townsfolk_walk washerwoman stream_wash laundry_row 25.8
 wait 1.67
 eye -0.23 7.00 -13.10 2.63 6.40 -13.75 45
 screenshot ${out}/walk-washerwoman-front.png
 
 cue townsfolk_gone
-cue townsfolk_walk washerwoman stream_wash laundry_row 33.4
+cue townsfolk_walk washerwoman stream_wash laundry_row 25.8
 wait 1.84
 eye 0.46 7.00 -11.67 2.41 6.40 -13.75 45
 screenshot ${out}/walk-washerwoman-three-quarters.png

@@ -113,6 +113,11 @@ impl Runner {
         self.film.frame(client, ctx);
     }
 
+    /// Call once per frame, after the client's own frame.
+    pub fn after_client(&self, client: &Client, ctx: &mut Context) {
+        self.film.move_clouds(client, ctx);
+    }
+
     fn advance(&mut self, client: &mut Client, ctx: &mut Context) {
         if self.result.is_some() {
             return;
@@ -311,6 +316,7 @@ impl Runner {
                 Ok(Progress::Done)
             }
             Step::WeatherFront(passage) => {
+                self.film.forget_front();
                 client.weather.frozen.passage = *passage;
                 Ok(Progress::Done)
             }
@@ -368,8 +374,20 @@ impl Runner {
                 self.film.change_hour(client, *hour, *time, now)?;
                 Ok(Progress::Done)
             }
+            Step::HourAt(at, hour) => {
+                self.film.add_hour(client, *at, *hour)?;
+                Ok(Progress::Done)
+            }
             Step::WeatherTo { state, time, wet } => {
                 self.film.change_weather(client, *state, *time, *wet, now);
+                Ok(Progress::Done)
+            }
+            Step::FrontTo { since, time } => {
+                self.film.move_front(client, *since, *time, now)?;
+                Ok(Progress::Done)
+            }
+            Step::CloudSpeed(speed) => {
+                self.film.set_cloud_speed(*speed);
                 Ok(Progress::Done)
             }
             Step::Wait(time) => done_if(elapsed >= time.as_secs_f64()),

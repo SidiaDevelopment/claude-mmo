@@ -247,12 +247,21 @@ pub enum Step {
     FlyEnd,
     /// Gradually on to this hour.
     TimeTo(f32, Duration),
+    /// The hour so many seconds after the flight began.
+    HourAt(f32, f32),
     /// Gradually, everywhere at once and without a front.
     WeatherTo {
         state: State,
         time: Duration,
         wet: Option<f32>,
     },
+    /// The front of `WeatherFront` goes on evenly, until so many seconds after it began.
+    FrontTo {
+        since: f64,
+        time: Duration,
+    },
+    /// How many metres a second the clouds move, without shadows. `None`: as fast as the wind.
+    CloudSpeed(Option<f32>),
     /// As in the options page.
     Weather(Choice),
     /// The schedule is as at this time of the server, in seconds. `None`: it goes on.
@@ -583,6 +592,12 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
             ensure!((0.0..=24.0).contains(&hour), "the hour is from 0 to 24");
             Step::TimeTo(hour, args.seconds()?)
         }
+        "hour_at" => {
+            let at = args.number("seconds since the flight began")?;
+            let hour = args.number("an hour")?;
+            ensure!((0.0..=24.0).contains(&hour), "the hour is from 0 to 24");
+            Step::HourAt(at, hour)
+        }
         "weather_to" => {
             let name = args.word("a weather")?;
             let Some(Choice::Always(state)) = weather_named(name) else {
@@ -596,6 +611,21 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
             );
             Step::WeatherTo { state, time, wet }
         }
+        "front_to" => {
+            let since = args.number("seconds since the front began")?;
+            Step::FrontTo {
+                since: since.into(),
+                time: args.seconds()?,
+            }
+        }
+        "cloud_speed" => match args.word("metres per second or off")? {
+            "off" => Step::CloudSpeed(None),
+            word => {
+                let speed = word.parse().ok().filter(|s| (0.0..=1500.0).contains(s));
+                let speed = speed.with_context(|| format!("{word:?} is not off or 0 to 1500"))?;
+                Step::CloudSpeed(Some(speed))
+            }
+        },
         "weather" => {
             let name = args.word("a weather")?;
             let choice = weather_named(name);
@@ -1246,8 +1276,9 @@ mod tests {
     fn steps_of_a_film() {
         let s = steps(
             "film_rate 60\ninterface off\nstand_still_at off\npose 0 1 2 3 4 5 6\n\
-             pose 2.5 1 2 4 4 5 6 40\nfilm a b.mkv\nat 1.5\ntime_to 12 1\n\
-             weather_to rain 2\nweather_to fair 1 0.5\nfilm_end\nfly\nfly_end",
+             pose 2.5 1 2 4 4 5 6 40\nfilm a b.mkv\nat 1.5\ntime_to 12 1\nhour_at 3 5.5\n\
+             weather_to rain 2\nweather_to fair 1 0.5\n\
+             front_to 190 8\ncloud_speed 870\ncloud_speed off\nfilm_end\nfly\nfly_end",
         );
         let pose = |at, z, fov| {
             Step::Pose(Pose {
@@ -1273,8 +1304,15 @@ mod tests {
                 Step::Fly(Some("a b.mkv".into())),
                 Step::At(Duration::from_millis(1500)),
                 Step::TimeTo(12.0, Duration::from_secs(1)),
+                Step::HourAt(3.0, 5.5),
                 weather(State::Rain, 2, None),
                 weather(State::Fair, 1, Some(0.5)),
+                Step::FrontTo {
+                    since: 190.0,
+                    time: Duration::from_secs(8),
+                },
+                Step::CloudSpeed(Some(870.0)),
+                Step::CloudSpeed(None),
                 Step::FlyEnd,
                 Step::Fly(None),
                 Step::FlyEnd,
@@ -1359,8 +1397,11 @@ mod tests {
             ("interface gone", "on or off"),
             ("pose 1 2 3", "where it looks"),
             ("time_to 25 1", "from 0 to 24"),
+            ("hour_at 3 25", "from 0 to 24"),
             ("time_to 12", "expected seconds"),
             ("weather_to automatic 1", "not a weather"),
+            ("front_to 190", "expected seconds"),
+            ("cloud_speed 1501", "not off or 0 to 1500"),
             ("weather_to rain 1 2", "from 0 to 1 wet"),
             ("effect clouds flat", "off, low, medium or high"),
             ("effect rain on", "off, low, medium or high"),
