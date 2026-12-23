@@ -112,6 +112,20 @@ pub struct Loop<'a> {
     pub from: Option<Vec3>,
 }
 
+/// A sound that can be ended before it is over; see [`Audio::play_from`].
+pub struct Playing(StaticSoundHandle);
+
+impl Playing {
+    pub fn goes_on(&self) -> bool {
+        self.0.state() != PlaybackState::Stopped
+    }
+
+    /// Fades out within `fade` seconds.
+    pub fn stop(mut self, fade: f32) {
+        self.0.stop(tween(seconds(fade)));
+    }
+}
+
 fn silenced(variable: Option<&OsStr>) -> bool {
     variable.is_some_and(|value| !value.is_empty() && value != "0")
 }
@@ -194,6 +208,14 @@ impl<B: Backend> Audio<B> {
                 volume,
             });
         }
+    }
+
+    /// Plays a sound once that comes from the direction of a place, as loud as it
+    /// is told: thunder. `None` if there is no audio device.
+    pub fn play_from(&mut self, sound: &Sound, volume: f32, place: Vec3) -> Option<Playing> {
+        let data = sound.0.volume(decibels(volume));
+        let data = data.panning(self.listener.panning(place));
+        self.start(data).map(Playing)
     }
 
     /// Where positional sounds are heard from; call it every frame. In a
@@ -411,6 +433,10 @@ mod tests {
         audio.set_loops(&[surf(0.5, None)], 1.0);
         audio.set_loops(&[surf(f32::NAN, Some(Vec3::X))], f32::NAN);
         audio.set_loops(&[], 1.0);
+        if let Some(thunder) = audio.play_from(&sound, 0.5, Vec3::X * 900.0) {
+            assert!(thunder.goes_on());
+            thunder.stop(f32::NAN);
+        }
         audio.set_master_volume(0.7);
         audio.set_muted(true);
         audio.stop_music(f32::NAN);
@@ -546,7 +572,7 @@ mod tests {
             let sound = Sound::load(&path).unwrap_or_else(|e| panic!("{e}"));
             playing.push((audio.start(sound.0).unwrap(), path));
         }
-        assert_eq!(playing.len(), 14);
+        assert_eq!(playing.len(), 21);
         let device = audio.manager.as_mut().unwrap().backend_mut();
         device.set_sample_rate(44_100);
         for _ in 0..4 {

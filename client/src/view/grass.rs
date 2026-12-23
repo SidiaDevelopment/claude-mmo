@@ -13,6 +13,7 @@ use super::plan::Object;
 use super::props::Textures;
 use super::scene_options::SceneOptions;
 use super::turf::{Sward, Turf, PLANT_RADIUS};
+use crate::weather::Shown;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum GrassLevel {
@@ -52,6 +53,7 @@ pub struct GrassOptions {
     pub wind_time: Option<f64>,
     pub scene: SceneOptions,
     pub sky: SkyTuning,
+    pub weather: Shown,
 }
 
 /// The grass of one map.

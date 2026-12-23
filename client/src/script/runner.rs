@@ -22,6 +22,7 @@ use crate::net::Mode;
 use crate::ui::menu::Page;
 use crate::ui::Action;
 use crate::view::picking;
+use crate::weather::schedule::Strike;
 
 /// Pause before something without an effect is tried again.
 const RETRY: f64 = 0.6;
@@ -280,6 +281,36 @@ impl Runner {
             }
             Step::StandStillAt(time) => {
                 client.wind_time = Some(*time);
+                Ok(Progress::Done)
+            }
+            Step::Weather(choice) => {
+                client.graphics.scene.weather = *choice;
+                Ok(Progress::Done)
+            }
+            Step::WeatherTime(time) => {
+                client.weather.frozen.time = *time;
+                Ok(Progress::Done)
+            }
+            Step::WeatherInstant(instant) => {
+                client.weather.instant = *instant;
+                Ok(Progress::Done)
+            }
+            Step::WeatherWindow(open) => {
+                client.weather.window = *open;
+                Ok(Progress::Done)
+            }
+            Step::Lightning { strike, age } => {
+                match age {
+                    Some(age) => client.weather.frozen.strike = Some((*strike, *age)),
+                    None => client.weather.strike_at(Strike {
+                        time: now,
+                        ..*strike
+                    }),
+                }
+                Ok(Progress::Done)
+            }
+            Step::NoLightning => {
+                client.weather.frozen.strike = None;
                 Ok(Progress::Done)
             }
             Step::Effect(effect) => {

@@ -1,9 +1,12 @@
 //! Which of the costlier effects the scene is drawn with, besides those that
 //! are [`engine::Effects`].
 
-use engine::{Bloom, CloudQuality, Context, LocalLighting, ShadowQuality, WaterQuality};
+use engine::{
+    Bloom, CloudQuality, Context, LocalLighting, RainQuality, ShadowQuality, WaterQuality,
+};
 
 use super::clock::TimeOfDay;
+use crate::weather::{Choice, Flashes};
 
 /// How bright glowing surfaces are while glow is on, compared with a white
 /// surface in the sun. From 4 on they get a glow around them.
@@ -91,6 +94,11 @@ pub struct SceneOptions {
     pub night_brightness: u32,
     /// How many lanterns throw shadows at the same time.
     pub light_shadows: u32,
+    /// Needs the calculated sky.
+    pub weather: Choice,
+    pub lightning: Flashes,
+    /// Off: no drops, but it still gets wet.
+    pub rain: RainQuality,
 }
 
 impl Default for SceneOptions {
@@ -107,6 +115,9 @@ impl Default for SceneOptions {
             day_minutes: 20,
             night_brightness: 60,
             light_shadows: 8,
+            weather: Choice::Automatic,
+            lightning: Flashes::Full,
+            rain: RainQuality::Medium,
         }
     }
 }
