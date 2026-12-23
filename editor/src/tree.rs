@@ -91,7 +91,7 @@ impl Editing {
             // Also for the fields of a button that take an element.
             let carried = crate::canvas::ElementDrag(reference.clone());
             egui::DragAndDrop::set_payload(ui.ctx(), carried);
-            self.doc.selected = Some(reference.clone());
+            // What is chosen stays: the dragged one may be for a field of it.
             self.list_drag = Some(reference);
         }
         if let Some(ask) = happened.asked {
@@ -225,6 +225,9 @@ impl Rows<'_> {
         if response.drag_started() {
             happened.dragged = Some(reference.to_owned());
         }
+        #[cfg(test)]
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(egui::Id::unique(("row", reference)), response.rect));
         if response.secondary_clicked() {
             happened.chosen = Some(reference.to_owned());
         }

@@ -611,27 +611,37 @@ fn script_fields(
         let now = attached.as_ref().map(|a| a.name.clone());
         let shown = match &now {
             None => "none".to_owned(),
-            Some(name) if script::find(name).is_some() => name.clone(),
-            Some(name) => format!("{name} (unknown)"),
+            Some(name) => match script::find(name) {
+                Some(found) => found.title().to_owned(),
+                None => format!("{name} (unknown)"),
+            },
         };
-        ComboBox::from_id_salt("script")
-            .selected_text(shown)
-            .width(FIELD)
-            .show_ui(ui, |ui| {
-                if ui.selectable_label(now.is_none(), "none").clicked() {
-                    *attached = None;
-                }
-                for found in script::SCRIPTS {
-                    let is = now.as_deref() == Some(found.name);
-                    let choice = ui.selectable_label(is, found.name);
-                    if choice.on_hover_text(found.about).clicked() && !is {
-                        *attached = Some(script::Attached {
-                            name: found.name.to_owned(),
-                            refs: BTreeMap::new(),
-                        });
-                    }
-                }
-            });
+        let mut picked = None;
+        let menu = ui.menu_button(format!("{shown}  ⏷"), |ui| {
+            if ui.selectable_label(now.is_none(), "none").clicked() {
+                picked = Some(None);
+                ui.close();
+            }
+            ui.separator();
+            script_menu(ui, "", now.as_deref(), &mut picked);
+        });
+        if let Some(found) = now.as_deref().and_then(script::find) {
+            let hint = format!(
+                "{}\n{}\nIn files: \"{}\"",
+                found.path, found.about, found.name
+            );
+            menu.response.on_hover_text(hint);
+        }
+        match picked {
+            Some(None) => *attached = None,
+            Some(Some(found)) if now.as_deref() != Some(found.name) => {
+                *attached = Some(script::Attached {
+                    name: found.name.to_owned(),
+                    refs: BTreeMap::new(),
+                });
+            }
+            _ => {}
+        }
         ui.end_row();
         let Some(attached) = attached else {
             return;
@@ -662,6 +672,43 @@ fn script_fields(
     });
 }
 
+/// The scripts under `folder` ("" or `Popup/`), folders first. `picked`:
+/// what was clicked.
+fn script_menu(
+    ui: &mut Ui,
+    folder: &str,
+    now: Option<&str>,
+    picked: &mut Option<Option<&'static script::Script>>,
+) {
+    let inside = script::SCRIPTS
+        .iter()
+        .filter_map(|found| Some((found, found.path.strip_prefix(folder)?)));
+    let mut folders: Vec<&str> = Vec::new();
+    let mut here = Vec::new();
+    for (found, rest) in inside {
+        match rest.split_once('/') {
+            Some((name, _)) if !folders.contains(&name) => folders.push(name),
+            Some(_) => {}
+            None => here.push((found, rest)),
+        }
+    }
+    folders.sort_unstable();
+    here.sort_by_key(|(_, name)| *name);
+    for name in folders {
+        ui.menu_button(name, |ui| {
+            script_menu(ui, &format!("{folder}{name}/"), now, picked);
+        });
+    }
+    for (found, name) in here {
+        let is = now == Some(found.name);
+        let choice = ui.selectable_label(is, name);
+        if choice.on_hover_text(found.about).clicked() {
+            *picked = Some(Some(found));
+            ui.close();
+        }
+    }
+}
+
 /// A field that holds another element: one is dragged onto it from the list
 /// of elements, or chosen. `kinds` are the types that fit.
 fn slot(
@@ -676,44 +723,68 @@ fn slot(
             .iter()
             .any(|(reference, kind)| reference == wanted && kinds.contains(kind))
     };
-    let shown = if reference.is_empty() {
-        "none: drag one here".to_owned()
-    } else if fits(reference) {
-        reference.clone()
-    } else {
-        format!("{reference} (does not fit)")
+    // A box as in the list of elements: what is in it, and of what type.
+    let (rect, field) = ui.allocate_exact_size(vec2(FIELD, 22.0), Sense::click());
+    #[cfg(test)]
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(egui::Id::unique(("slot", id)), rect));
+    let carried = egui::DragAndDrop::payload::<ElementDrag>(ui.ctx());
+    let over = field.dnd_hover_payload::<ElementDrag>().is_some();
+    // While one is carried, every field says whether it would take it.
+    let line = match &carried {
+        Some(carried) if fits(&carried.0) && over => Stroke::new(2.0, skin::GAIN),
+        Some(carried) if fits(&carried.0) => Stroke::new(1.0, skin::GAIN.gamma_multiply(0.6)),
+        Some(_) if over => Stroke::new(2.0, skin::PROBLEM),
+        _ => Stroke::new(1.0, Color32::from_gray(70)),
     };
-    let field = ComboBox::from_id_salt(id)
-        .selected_text(shown)
-        .width(FIELD)
-        .show_ui(ui, |ui| {
+    let painter = ui.painter();
+    painter.rect_filled(rect, 4.0, Color32::from_gray(18));
+    painter.rect_stroke(rect, 4.0, line, StrokeKind::Inside);
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let left = rect.left_center() + vec2(8.0, 0.0);
+    let kind = offered
+        .iter()
+        .find(|(r, _)| r == reference)
+        .map(|(_, k)| *k);
+    let (words, color) = match (reference.is_empty(), kind) {
+        (true, _) => ("none: drag one here".to_owned(), Color32::from_gray(120)),
+        (false, Some(_)) => (reference.clone(), Color32::from_gray(225)),
+        (false, None) => (format!("{reference} (does not fit)"), skin::PROBLEM),
+    };
+    let clip = rect.with_max_x(rect.right() - 26.0);
+    painter
+        .with_clip_rect(clip)
+        .text(left, egui::Align2::LEFT_CENTER, words, font, color);
+    if let Some(dropped) = field.dnd_release_payload::<ElementDrag>() {
+        if fits(&dropped.0) {
+            dropped.0.clone_into(reference);
+        }
+    }
+    let hint = match kind {
+        Some(kind) => format!("{reference}, {}. Drag another here.", kind.to_lowercase()),
+        None => "Drag an element from the list of elements here.".to_owned(),
+    };
+    field.on_hover_text(hint);
+    // The list of what fits, for choosing without dragging.
+    let corner = Rect::from_min_max(egui::pos2(rect.right() - 24.0, rect.top()), rect.max);
+    let builder = egui::UiBuilder::new().max_rect(corner).id_salt(id);
+    ui.scope_builder(builder, |ui| {
+        ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+        ui.menu_button("⏷", |ui| {
             if ui.selectable_label(reference.is_empty(), "none").clicked() {
                 reference.clear();
+                ui.close();
             }
             let fitting = offered.iter().filter(|(_, kind)| kinds.contains(kind));
             for (choice, kind) in fitting {
                 let label = format!("{choice}   ({})", kind.to_lowercase());
                 if ui.selectable_label(reference == choice, label).clicked() {
                     choice.clone_into(reference);
+                    ui.close();
                 }
             }
-        })
-        .response;
-    if let Some(carried) = field.dnd_hover_payload::<ElementDrag>() {
-        let color = if fits(&carried.0) {
-            skin::GAIN
-        } else {
-            skin::PROBLEM
-        };
-        let line = Stroke::new(2.0, color);
-        ui.painter()
-            .rect_stroke(field.rect.expand(2.0), 4.0, line, StrokeKind::Outside);
-    }
-    if let Some(carried) = field.dnd_release_payload::<ElementDrag>() {
-        if fits(&carried.0) {
-            carried.0.clone_into(reference);
-        }
-    }
+        });
+    });
 }
 
 /// What an instance has of its own: the words of the texts and what the
