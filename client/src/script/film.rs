@@ -20,10 +20,6 @@ use crate::weather::{lerp, Look, Numbers, State};
 
 /// Frames that wait for ffmpeg. One at 2560x1440 has 15 MB.
 const WAITING: usize = 8;
-/// While the light changes, so many frames for one of the film, of which the last is
-/// taken: the engine calculates a new sky in twelve, and the clouds need four more until
-/// all of them have its light. With fewer the light would go in steps.
-const SETTLING: u32 = 16;
 /// Nearer to the ground than this, in metres, or to a thing: worth a warning.
 const LOW: f32 = 1.0;
 const NARROW: f32 = 0.4;
@@ -125,9 +121,6 @@ struct Recorder {
 #[derive(Default)]
 pub struct Film {
     rate: Option<u32>,
-    /// Frames for one of the film, and how many of them are still to come.
-    parts: u32,
-    left: u32,
     poses: Vec<Pose>,
     /// When the flight began, and where the camera was in the frame before.
     began: Option<f64>,
@@ -142,15 +135,8 @@ impl Film {
     /// Frames for each second of the game's time; `None`: as they come.
     pub fn set_rate(&mut self, ctx: &mut Context, rate: Option<u32>) {
         self.rate = rate;
-        (self.parts, self.left) = (1, 1);
-        ctx.set_frame_step(self.step());
+        ctx.set_frame_step(rate.map(|rate| Duration::from_secs_f64(1.0 / f64::from(rate))));
         ctx.set_hidden_frame_interval(Duration::from_millis(if rate.is_some() { 1 } else { 16 }));
-    }
-
-    /// Time from one frame to the next.
-    fn step(&self) -> Option<Duration> {
-        let rate = f64::from(self.rate?);
-        Some(Duration::from_secs_f64(1.0 / rate / f64::from(self.parts)))
     }
 
     /// The first one after a flight begins another. The camera waits at it.
@@ -268,20 +254,8 @@ impl Film {
     /// Call in each frame, after the step of the script and before the client draws.
     pub fn frame(&mut self, client: &mut Client, ctx: &mut Context) {
         let now = ctx.elapsed();
-        self.left = self.left.saturating_sub(1);
-        let first = self.rate.is_none() || self.left + 1 >= self.parts;
-        if first {
-            // As it is in the frame that is taken.
-            let ahead = self.step().unwrap_or_default() * self.left;
-            self.change_light(client, now + ahead.as_secs_f64());
-        }
+        self.change_light(client, now);
         self.move_camera(client, ctx, now);
-        if self.rate.is_some() && self.left == 0 {
-            let changing = self.hour.is_some() || self.weather.is_some();
-            self.parts = if changing { SETTLING } else { 1 };
-            self.left = self.parts;
-            ctx.set_frame_step(self.step());
-        }
     }
 
     fn change_light(&mut self, client: &mut Client, now: f64) {
@@ -323,7 +297,7 @@ impl Film {
             self.warned = true;
         }
         self.last = Some(pose.from);
-        let recorder = self.recorder.as_ref().filter(|_| !over && self.left == 0);
+        let recorder = self.recorder.as_ref().filter(|_| !over);
         if let Some(frames) = recorder.and_then(|r| r.frames.clone()) {
             ctx.film_frame(frames);
         }

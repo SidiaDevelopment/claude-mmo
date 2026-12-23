@@ -125,6 +125,8 @@ pub(crate) struct Scene {
     pub lids: Vec<[f32; 3]>,
     /// Where waves hit something.
     pub contacts: Contacts,
+    /// The clouds do not go on from those of the last frame.
+    pub fresh_clouds: bool,
 }
 
 /// What the final pass does to dark tones. Only a calculated sky has a night.
@@ -441,6 +443,26 @@ impl Renderer {
         stats.gpu = self.timer.timing();
         self.stats = stats;
         Ok(())
+    }
+
+    /// Only the sky and its clouds of a scene that has just been [rendered](Self::render),
+    /// as another frame would do it in which nothing has moved.
+    pub fn go_on_with_sky(&mut self, scene: &Scene) {
+        let Gpu { device, queue, .. } = &self.gpu;
+        let mut encoder =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("sky") });
+        self.timer.begin_frame();
+        let targets = &self.targets;
+        self.mesh_pass
+            .record_sky(device, queue, &mut encoder, targets, scene, &self.timer);
+        self.timer.end_frame(&mut encoder);
+        queue.submit([encoder.finish()]);
+        self.timer.submitted();
+    }
+
+    /// Whether the light of the sky needs more frames to catch up with the sun.
+    pub fn is_sky_unfinished(&self) -> bool {
+        self.mesh_pass.is_sky_unfinished()
     }
 
     /// Shows the drawn frame if the window can be drawn to. Returns whether it

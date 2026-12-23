@@ -307,6 +307,37 @@ fn next_frame(due: Instant, now: Instant, interval: Duration) -> Instant {
     (due.min(now) + interval).max(now)
 }
 
+/// How often the sky of a frame of a film is calculated before it is taken. A pixel of
+/// the clouds is new in every fourth, and the mean of a dozen or more has no grain.
+const FILM_SKIES: u32 = 64;
+/// Until the light of the sky has caught up with the sun; it takes twelve.
+const FILM_SKY_LIGHTS: u32 = 16;
+
+/// Prepares the scene until nothing in it comes from an earlier frame: in the game the
+/// clouds are put together from several, which a moving camera frays and smears.
+fn settle(ctx: &mut Context, pixels_per_point: f32) -> Result<(), EngineError> {
+    let nothing = UiFrame {
+        primitives: Vec::new(),
+        textures: Default::default(),
+        pixels_per_point,
+    };
+    // Tells the graphics device where the camera is, on which the rest relies.
+    ctx.renderer.render(&ctx.scene, nothing, Vec::new(), None)?;
+    for _ in 0..FILM_SKY_LIGHTS {
+        if !ctx.renderer.is_sky_unfinished() {
+            break;
+        }
+        ctx.renderer.go_on_with_sky(&ctx.scene);
+    }
+    ctx.scene.fresh_clouds = true;
+    ctx.renderer.go_on_with_sky(&ctx.scene);
+    ctx.scene.fresh_clouds = false;
+    for _ in 1..FILM_SKIES {
+        ctx.renderer.go_on_with_sky(&ctx.scene);
+    }
+    Ok(())
+}
+
 impl<A: App> Running<A> {
     fn frame(&mut self) -> Result<(), EngineError> {
         let now = Instant::now();
@@ -369,6 +400,9 @@ impl<A: App> Running<A> {
         let screenshots = std::mem::take(&mut ctx.screenshots);
         let film = ctx.film.take();
         let ui_done = Instant::now();
+        if film.is_some() {
+            settle(ctx, output.pixels_per_point)?;
+        }
         ctx.renderer.render(&ctx.scene, ui, screenshots, film)?;
         let rendered = Instant::now();
         let presented = ctx.renderer.present()?;

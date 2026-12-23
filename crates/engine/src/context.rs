@@ -96,6 +96,7 @@ impl Context {
                 weather: Weather::default(),
                 lids: Vec::new(),
                 contacts: Default::default(),
+                fresh_clouds: false,
             },
             egui,
             frame_input: Input::default(),
@@ -811,6 +812,10 @@ impl Context {
 
     /// Sends the pixels of the frame being built to `film`, a few frames later but
     /// always in order. The game waits while the channel is full.
+    ///
+    /// What is otherwise calculated over several frames (clouds, the light of the sky)
+    /// is finished for this very moment first, by drawing it many times: slow, but
+    /// nothing in the picture is left over from another one.
     pub fn film_frame(&mut self, film: SyncSender<FilmFrame>) {
         self.film = Some(film);
     }

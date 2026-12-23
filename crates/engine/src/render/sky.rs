@@ -408,6 +408,11 @@ impl SkyPass {
         }
     }
 
+    /// Whether the light of the sky is still that of an earlier sun.
+    pub fn is_unfinished(&self) -> bool {
+        self.next.is_some()
+    }
+
     /// Call after [`prepare`](Self::prepare), in every frame. `globals`: group 0.
     #[allow(clippy::too_many_arguments)]
     pub fn prepare_clouds(
@@ -443,7 +448,7 @@ impl SkyPass {
             to_sun: self.to_sun,
             to_main_light: -scene.light.direction.normalize_or(Vec3::NEG_Y),
             light,
-            new_light: self.jumped,
+            new_light: self.jumped || scene.fresh_clouds,
             camera: &scene.camera,
             size,
             wind: scene.grass.wind.direction,

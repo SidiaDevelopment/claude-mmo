@@ -316,7 +316,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `interface on\|off` | whether names, bars, windows and messages are drawn |
 | `pose SECONDS X Y Z TO_X TO_Y TO_Z [FOV]` | adds a place of the camera to the next flight: there at this second, looking at that point. The first is at 0; the camera glides smoothly through all of them |
 | `fly` | the camera starts along the poses; `fly_end` waits until it is there. Warns if it comes too close to the ground or a wall |
-| `film FILE` | the same, and every frame goes into this video (nearly lossless, by ffmpeg, which has to be on the search path); `film_end` waits until it is written. Needs `film_rate` |
+| `film FILE` | the same, and every frame goes into this video (nearly lossless, by ffmpeg, which has to be on the search path). The sky of each frame is calculated some sixty times before it is taken, so that clouds and light belong to it alone; `film_end` waits until it is written. Needs `film_rate` |
 | `at SECONDS` | the flight or film is this far |
 | `time_to HOUR SECONDS` | at once; the hour changes smoothly in that time |
 | `weather_to WEATHER SECONDS [WETNESS]` | at once; the weather changes smoothly in that time, and how wet the ground is (0 to 1) with it |
@@ -359,7 +359,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `friend add\|remove NAME`, `ignore add\|remove NAME` | the server has done it |
 | `party invite\|kick NAME`, `party accept\|decline\|leave` | the server has done it |
 | `guild create NAME`, `guild invite\|kick NAME`, `guild accept\|decline\|leave` | the server has done it |
-| `cue NAME` | showcase only: the pretend server does something. `cue townsfolk HOUR`, `townsfolk_walk PERSON FROM TO [METRES]` (already so far on the way), `townsfolk_put PERSON SPOT [PLACE]`, `townsfolk_crowd DOING` and `townsfolk_gone [PERSON]` are about the people of the town (`showcase/folk.rs`) |
+| `cue NAME` | showcase only: the pretend server does something. `cue townsfolk HOUR`, `townsfolk_walk PERSON FROM TO [METRES]` (already so far on the way), `townsfolk_put PERSON SPOT [PLACE]`, `townsfolk_crowd DOING` and `townsfolk_gone [PERSON]` are about the people of the town (`showcase/folk.rs`); `cue players_gone` takes the other players away |
 | `move_item TEMPLATE SLOT`, `destroy TEMPLATE` | the server has done it |
 | `respawn` | alive |
 | `screenshot FILE` | the PNG is written |
@@ -400,6 +400,6 @@ world.
 | `showcase.mmo` | every window, offline (see above) |
 | `townsfolk.mmo` | townsfolk at work, walking and at their doors, offline; pictures in `screenshots/gfx/townsfolk/` |
 | `townsfolk-near.mmo` | the same from close by: names, light under roofs, tools in hands, seats; pictures in `screenshots/gfx/townsfolk-fixes/` |
-| `town-video.ps1` | makes the film about the town, `videos/town-tour.mp4`, offline and hidden (`town-video.mmo`); needs ffmpeg |
+| `town-video.ps1` | makes the film about the town, `videos/town-tour.mp4`, a small copy of it and pictures, offline and hidden (`town-video.mmo`), in about twenty minutes; needs ffmpeg |
 
 They save screenshots to `client/screenshots/` (`--var out=FOLDER`).
