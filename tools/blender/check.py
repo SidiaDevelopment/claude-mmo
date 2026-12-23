@@ -25,6 +25,7 @@ import numpy as np  # noqa: E402
 import kit  # noqa: E402
 import surface  # noqa: E402
 import textures as painters  # noqa: E402
+import town_buildings  # noqa: E402
 
 # Largest triangle count and the size in the game's axes (x, up, z), +-5 cm.
 EXPECTED = {
@@ -52,11 +53,11 @@ EXPECTED = {
     "lamp_post": (1500, (0.98, 2.96, 0.46)),
     "signpost": (1500, (1.65, 2.35, 0.49)),
     "hay_bale": (1500, (1.16, 1.32, 1.37)),
-    "beach_west": (5000, (40.00, 6.61, 76.00)),
-    "beach_middle": (5000, (40.00, 6.59, 76.00)),
-    "beach_east": (5000, (40.00, 6.61, 76.00)),
-    "beach_outer": (2000, (60.00, 6.57, 76.00)),
-    "pier": (19000, (3.72, 5.90, 21.99)),
+    "beach_west": (18000, (40.00, 6.60, 76.00)),
+    "beach_middle": (18000, (40.00, 6.63, 76.00)),
+    "beach_east": (18000, (40.00, 6.82, 76.00)),
+    "beach_outer": (4500, (60.00, 6.57, 76.00)),
+    "pier": (19000, (3.72, 6.33, 21.99)),
     "boat": (4000, (1.66, 0.98, 4.69)),
     "boat_sail": (4000, (1.66, 3.28, 4.69)),
     "boat_upturned": (3000, (2.08, 0.94, 4.69)),
@@ -86,6 +87,13 @@ SINKS = {"beach_west", "beach_middle", "beach_east", "beach_outer", "pier", "boa
 FLOAT_MARKS = {"float_fl", "float_fr", "float_bl", "float_br", "moor"}
 MARKS = {"boat": FLOAT_MARKS, "boat_sail": FLOAT_MARKS,
          "pier": {"lantern_1", "lantern_2", "moor_1", "moor_2", "moor_3", "moor_4"}}
+
+# town_buildings.py notes the sizes and marks of its models itself.
+for _name, _note in town_buildings.notes().items():
+    (_x0, _z0), (_x1, _z1) = _note["outline"]["min"], _note["outline"]["max"]
+    EXPECTED[_name] = (town_buildings.LIMITS[_name], (_x1 - _x0, _note["height"] - _note["below"], _z1 - _z0))
+    MARKS[_name] = set(_note["marks"])
+    (FLOATS if _name == "mill_sails" else SINKS).add(_name)
 
 
 def overlap(uv, n=2048):

@@ -55,6 +55,7 @@ MATERIALS = {
     "wet_rock": ("prop_rock", 2.4, True, False),
     "sand": ("ground_sand", 5.0, False, False),
     "turf": ("ground_turf_edge", 5.0, False, True),  # Grass that ends raggedly on sand.
+    "cobble": ("ground_cobble", 4.0, False, False),  # Paving that belongs to a building.
     "net": ("prop_net", 1.0, False, True),
     "seaweed": ("prop_seaweed", 1.0, False, True),
 }

@@ -4,6 +4,7 @@
 
 --only NAME,NAME   only these models (and no textures)
 --shore            only the shore: beach.py, shore.py and their textures
+--town             only town_buildings.py, with the textures as they are
 --textures         only the textures
 --world            textures and world models, but not humanoids/ and animals/
 """
@@ -30,6 +31,9 @@ def main(arguments):
         import shore
         textures.build(kit.TEXTURES, [t for t in textures.ALL if t in ("ground_sand", "ground_turf_edge", "prop_net", "prop_seaweed")])
         only = [make.__name__ for make in beach.ALL + shore.ALL]
+    if "--town" in arguments:
+        import town_buildings
+        only = [make.__name__ for make in town_buildings.ALL]
     if not only:
         textures.build(kit.TEXTURES)
     if "--textures" in arguments:
@@ -39,8 +43,9 @@ def main(arguments):
     import nature
     import shore
     import town
+    import town_buildings
 
-    makers = {make.__name__: make for module in (nature, buildings, town, beach, shore) for make in module.ALL}
+    makers = {make.__name__: make for module in (nature, buildings, town, beach, shore, town_buildings) for make in module.ALL}
     unknown = set(only or ()) - set(makers)
     if unknown:
         raise SystemExit(f"unknown: {sorted(unknown)}; known: {sorted(makers)}")
