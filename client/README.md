@@ -315,7 +315,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `interface on\|off` | whether names, bars, windows and messages are drawn |
 | `pose SECONDS X Y Z TO_X TO_Y TO_Z [FOV]` | adds a place of the camera to the next flight: there at this second, looking at that point. The first is at 0; the camera glides smoothly through all of them |
 | `fly` | the camera starts along the poses; `fly_end` waits until it is there. Warns if it comes too close to the ground or a wall |
-| `film FILE` | the same, and every frame goes into this video (nearly lossless, by ffmpeg, which has to be on the search path). Each frame is drawn some thirty times before it is taken, so that clouds and light belong to it alone; `film_end` waits until it is written. Needs `film_rate` |
+| `film FILE` | the same, and every frame goes into this video (nearly lossless, by ffmpeg, which has to be on the search path). The sky of each frame is calculated some sixty times before it is taken, so that clouds and light belong to it alone; `film_end` waits until it is written. Needs `film_rate` |
 | `at SECONDS` | the flight or film is this far |
 | `time_to HOUR SECONDS` | at once; the hour changes smoothly in that time |
 | `weather_to WEATHER SECONDS [WETNESS]` | at once; the weather changes smoothly in that time, and how wet the ground is (0 to 1) with it |

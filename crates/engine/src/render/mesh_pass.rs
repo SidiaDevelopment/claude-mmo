@@ -414,11 +414,7 @@ impl MeshPass {
         timer: &GpuTimer,
         detailed: bool,
     ) -> RenderStats {
-        // The weather does the same to the sun everywhere.
-        let sun = Light {
-            color: scene.light.color.scaled(scene.levels.sun),
-            ..scene.light
-        };
+        let sun = sun_of(scene);
         // A flash of lightning can take the place of the sun; the sky keeps its own.
         let eye = scene.camera.position;
         let light = &scene.weather.main_light(eye, &sun);
@@ -671,26 +667,7 @@ impl MeshPass {
             );
         }
 
-        self.calculated_sky.prepare(
-            queue,
-            encoder,
-            scene.calculated_sky.as_ref(),
-            scene.night.as_ref(),
-            &sun,
-            (&scene.weather, eye),
-            effects.sky_light,
-            levels,
-            scene.grass.clock,
-        );
-        self.calculated_sky.prepare_clouds(
-            device,
-            queue,
-            encoder,
-            scene,
-            targets.size(),
-            (&self.globals_layout, &self.globals_bind_group),
-            timer,
-        );
+        self.record_sky(device, queue, encoder, targets, scene, timer);
 
         let water = self.water.prepare(
             device,
@@ -891,6 +868,38 @@ impl MeshPass {
         }
     }
 
+    /// The sky and its clouds, for what is drawn afterwards. The globals have to be there.
+    pub fn record_sky(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        targets: &Targets,
+        scene: &Scene,
+        timer: &GpuTimer,
+    ) {
+        self.calculated_sky.prepare(
+            queue,
+            encoder,
+            scene.calculated_sky.as_ref(),
+            scene.night.as_ref(),
+            &sun_of(scene),
+            (&scene.weather, scene.camera.position),
+            scene.effects.sky_light,
+            &scene.levels,
+            scene.grass.clock,
+        );
+        self.calculated_sky.prepare_clouds(
+            device,
+            queue,
+            encoder,
+            scene,
+            targets.size(),
+            (&self.globals_layout, &self.globals_bind_group),
+            timer,
+        );
+    }
+
     /// Into the shadow map of a local light. Plants stand still in it: a map that
     /// moves with the wind would have to be drawn in every frame.
     fn draw_calm(&self, pass: &mut wgpu::RenderPass<'_>, calls: &[Call<'_>]) {
@@ -950,6 +959,14 @@ impl MeshPass {
                 }
             }
         }
+    }
+}
+
+/// The weather does the same to the sun everywhere.
+fn sun_of(scene: &Scene) -> Light {
+    Light {
+        color: scene.light.color.scaled(scene.levels.sun),
+        ..scene.light
     }
 }
 

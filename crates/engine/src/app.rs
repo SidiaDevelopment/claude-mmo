@@ -307,36 +307,33 @@ fn next_frame(due: Instant, now: Instant, interval: Duration) -> Instant {
     (due.min(now) + interval).max(now)
 }
 
-/// How often a frame of a film is drawn before it is taken. A pixel of the clouds is
-/// calculated in every fourth, and from the sixth time on it does without its neighbours.
-const FILM_DRAWS: u32 = 32;
-/// The light of the sky takes twelve.
-const FILM_SKY_DRAWS: u32 = 16;
+/// How often the sky of a frame of a film is calculated before it is taken. A pixel of
+/// the clouds is new in every fourth, and the mean of a dozen or more has no grain.
+const FILM_SKIES: u32 = 64;
+/// Until the light of the sky has caught up with the sun; it takes twelve.
+const FILM_SKY_LIGHTS: u32 = 16;
 
-/// Draws the scene until nothing in it comes from an earlier frame: in the game the
+/// Prepares the scene until nothing in it comes from an earlier frame: in the game the
 /// clouds are put together from several, which a moving camera frays and smears.
 fn settle(ctx: &mut Context, pixels_per_point: f32) -> Result<(), EngineError> {
-    let draw = |ctx: &mut Context| {
-        let nothing = UiFrame {
-            primitives: Vec::new(),
-            textures: Default::default(),
-            pixels_per_point,
-        };
-        ctx.renderer.render(&ctx.scene, nothing, Vec::new(), None)?;
-        Ok::<_, EngineError>(ctx.renderer.is_sky_unfinished())
+    let nothing = UiFrame {
+        primitives: Vec::new(),
+        textures: Default::default(),
+        pixels_per_point,
     };
-    for _ in 0..FILM_SKY_DRAWS {
-        if !draw(ctx)? {
+    // Tells the graphics device where the camera is, on which the rest relies.
+    ctx.renderer.render(&ctx.scene, nothing, Vec::new(), None)?;
+    for _ in 0..FILM_SKY_LIGHTS {
+        if !ctx.renderer.is_sky_unfinished() {
             break;
         }
+        ctx.renderer.go_on_with_sky(&ctx.scene);
     }
     ctx.scene.fresh_clouds = true;
-    let first = draw(ctx);
+    ctx.renderer.go_on_with_sky(&ctx.scene);
     ctx.scene.fresh_clouds = false;
-    first?;
-    // The last one is the frame itself.
-    for _ in 2..FILM_DRAWS {
-        draw(ctx)?;
+    for _ in 1..FILM_SKIES {
+        ctx.renderer.go_on_with_sky(&ctx.scene);
     }
     Ok(())
 }
