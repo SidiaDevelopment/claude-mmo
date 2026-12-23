@@ -264,8 +264,10 @@ def add_clip(thing, skeleton, name, seconds, pose_at, loop):
     return action
 
 
-def export(model, name, texture, skeleton=None, weights=None, clips=()):
-    """clips: (name, seconds, function(seconds) -> Pose, loops)"""
+def export(model, name, texture, skeleton=None, weights=None, clips=(), step=1, still=False):
+    """clips: (name, seconds, function(seconds) -> Pose, loops); `step`: a key on
+    every so many frames (the clips must last a multiple of it); `still`: keep joints that a clip
+    holds in one place. Without it they are left at rest."""
     clear()
     mesh = build_mesh(model, name)
     mesh.materials.append(surface_material(texture, os.path.join(TEXTURES, texture + ".png")))
@@ -288,8 +290,8 @@ def export(model, name, texture, skeleton=None, weights=None, clips=()):
     bpy.ops.export_scene.gltf(
         filepath=path, export_format="GLTF_SEPARATE", export_keep_originals=True, export_yup=True,
         export_apply=False, export_normals=True, export_tangents=False, export_materials="EXPORT",
-        export_animations=bool(clips), export_animation_mode="NLA_TRACKS", export_force_sampling=True,
-        export_optimize_animation_size=True, export_optimize_animation_keep_anim_armature=False,
+        export_animations=bool(clips), export_animation_mode="NLA_TRACKS", export_force_sampling=True, export_frame_step=step,
+        export_optimize_animation_size=True, export_optimize_animation_keep_anim_armature=still,
         export_skins=bool(skeleton), export_all_influences=False, export_def_bones=False,
         export_morph=False, export_lights=False, export_cameras=False, export_extras=False,
         export_vertex_color="NONE", export_rest_position_armature=True)
@@ -309,3 +311,45 @@ def tidy(path, order, texture):
         f.write("\n")
 
 
+_fresh = set()
+
+
+def share_clips(path, shared, fresh=False):
+    """Moves the clips of a file to `<shared>.bin`, one for all people with the
+    same skeleton and movements. The first of a run writes it (with `fresh`, or
+    if there is none); the others must have the very same clips."""
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    folder = os.path.dirname(path)
+    own = os.path.join(folder, data["buffers"][0]["uri"])
+    with open(own, "rb") as f:
+        content = f.read()
+    moving = []
+    for a in data["animations"]:
+        for s in a["samplers"]:
+            for i in (s["input"], s["output"]):
+                view = data["accessors"][i]["bufferView"]
+                if view not in moving:
+                    moving.append(view)
+    parts = [bytearray(), bytearray()]
+    for buffer, order in ((0, [i for i in range(len(data["bufferViews"])) if i not in moving]), (1, moving)):
+        for i in order:
+            v = data["bufferViews"][i]
+            start = v.get("byteOffset", 0)
+            piece = content[start : start + v["byteLength"]]
+            parts[buffer] += b"\0" * (-len(parts[buffer]) % 4)
+            v["buffer"], v["byteOffset"] = buffer, len(parts[buffer])
+            parts[buffer] += piece
+    target = os.path.join(folder, shared + ".bin")
+    if not os.path.exists(target) or fresh and shared not in _fresh:
+        with open(target, "wb") as f:
+            f.write(parts[1])
+        _fresh.add(shared)
+    with open(target, "rb") as f:
+        assert f.read() == parts[1], f"{path}: other clips than in {shared}.bin; build with --clips, and then everybody"
+    with open(own, "wb") as f:
+        f.write(parts[0])
+    data["buffers"] = [{"byteLength": len(parts[0]), "uri": os.path.basename(own)}, {"byteLength": len(parts[1]), "uri": shared + ".bin"}]
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(data, f, separators=(",", ":"))
+        f.write("\n")

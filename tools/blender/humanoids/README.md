@@ -20,6 +20,7 @@ running it replaces these models. Run `build.py` afterwards.
 | File | What |
 |---|---|
 | `player.py`, `merchant.py`, `bandit.py`, `weapons.py` | the models |
+| `folk.py`, `chores.py`, `tools.py` | the townsfolk, their clips, what they hold (below) |
 | `human.py` | parts all people share: head, face, hands, boots, arms |
 | `rig.py` | the shared skeleton, poses, inverse kinematics, skin weights |
 | `motions.py` | `idle`, `walk`, `attack`, `death` |
@@ -32,3 +33,38 @@ Things to keep: metres, Y up, facing +Z; the joint `hand_r` is where the game
 puts the weapon; clip names and their order; `walk` of the player and the
 bandit goes at 4.8 m/s (`PACE`), which the client counts on. The merchant's
 `walk` goes at 1.25 m/s, because she never walks in the game today.
+
+## Townsfolk
+
+25 people for `people.cast` of `tools/blender/town_layout.json`, one model each:
+`folk_<id>.gltf`, `.bin` and `textures/folk_<id>.png` (768 px). They are one body
+builder and a table: a line of `LOOKS` in `folk.py` says face, hair, beard,
+clothes, colours, hat and extras of a person. To add somebody, add a line, build,
+and add them to `assets/models/townsfolk.toml`, which says who looks how, how
+fast each kind walks and which clip and tool shows which activity.
+
+```
+blender -b --factory-startup --python tools/blender/humanoids/build.py -- folk_baker      # one, 20 s
+blender -b --factory-startup --python tools/blender/humanoids/build.py -- folk --clips    # all, 9 min
+blender -b --factory-startup --python tools/blender/humanoids/build.py -- tools
+blender -b --factory-startup --python tools/blender/humanoids/check.py -- folk
+blender -b --factory-startup --python tools/blender/humanoids/preview.py -- C:/pictures crowd faces:baker,smith acts:smith:hammer,saw
+```
+
+- **Clips are shared.** People of one kind (`moves`: man, woman, old, child)
+  have the same skeleton and keep their clips in one file, `folk_man.bin` and so
+  on; each `.gltf` names two buffers. After a change of `chores.py` or of the
+  skeleton build everybody with `--clips`; without it a build stops if its
+  clips are not those in the shared file.
+- Every person has the same 16 clips (`ORDER` in `chores.py`), all loops, with
+  20 keys a second. `walk` and `carry` go at 1.30 m/s. In `sit` and `sit_drink`
+  the place of the model is under the middle of a seat 0.45 m high; the feet of
+  children dangle. In `carry` the middle of the load is halfway between the
+  joints `hand_l` and `hand_r`, 0.45 m wide.
+- `hammer` strikes at 0.45 s of its 1.2 s, 0.75 m in front of the person and
+  0.9 m above the ground. In `sweep` the end of the broom is 1.27 m from the
+  right fist.
+- Tools (`tool_hammer`, `axe`, `saw`, `broom`, `fork`, `cup`, `rod`) are held at
+  `hand_r` like weapons; children hold them at 0.72 of their size.
+- A child is built as an adult and then shrunk (`Small` in `folk.py`): legs to
+  0.62, trunk and arms to 0.70, head to 0.93.

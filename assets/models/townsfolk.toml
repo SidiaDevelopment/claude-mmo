@@ -1,0 +1,97 @@
+# Who of the townsfolk looks how, and which clip shows which activity.
+#
+# The ids are those of `people.cast` and `people.animals` in
+# tools/blender/town_layout.json; the activities are those of
+# `people.activities`. Made by hand; tools/blender/humanoids/check.py compares
+# it with the models (`-- folk`). Nothing in the game reads it yet.
+#
+# Every person has a model of their own. Draw it at `scale` (times the
+# position's own scale); its `tint` stays white. All people have the same clips:
+#
+#   idle walk sit talk carry work_stand work_low hammer saw sweep drink pray
+#   look_out fish play sit_drink
+#
+# All of them loop. The place of the model is on the ground under the hips; for
+# `sit` and `sit_drink` it is the middle of the seat, 0.45 m above the ground at
+# the height of the place (add the difference for other seats: stone bench
+# +0.04, log -0.11).
+
+[moves]
+# Seconds and metres of one cycle (two steps) of `walk` and `carry`, at scale 1.
+# Played at speed 1 they pass 1.30 m/s times `scale`: play them at
+# (speed in m/s) / (1.30 * scale).
+man = { seconds = 1.05, metres = 1.365 }
+woman = { seconds = 1.00, metres = 1.300 }
+old = { seconds = 1.00, metres = 1.300 }
+child = { seconds = 0.75, metres = 0.975 }
+mouser = { seconds = 0.45, metres = 0.360 } # `walk`; its other clips: idle (sits), sleep
+
+[people]
+smith       = { model = "folk_smith", moves = "man", scale = 1.04 } # broad, bald, full dark beard, leather apron
+smith_boy   = { model = "folk_smith_boy", moves = "man", scale = 0.90 } # slim lad, tousled hair, short leather apron
+baker       = { model = "folk_baker", moves = "man", scale = 0.98 } # stout, white cap, long linen apron, red neckerchief
+greengrocer = { model = "folk_greengrocer", moves = "woman", scale = 0.97 } # green dress, straw hat, apron
+weaver      = { model = "folk_weaver", moves = "woman", scale = 1.02 } # violet dress with a woven hem, russet shawl, dark braid
+porter      = { model = "folk_porter", moves = "man", scale = 1.05 } # broad, leather vest, red cap and sash
+netmaker    = { model = "folk_netmaker", moves = "old", scale = 0.93 } # old, navy shawl, grey hair under a kerchief
+fisher      = { model = "folk_fisher", moves = "man", scale = 1.01 } # striped smock, knitted cap, high boots
+fishwife    = { model = "folk_fishwife", moves = "woman", scale = 0.99 } # stout, teal dress, red kerchief
+captain     = { model = "folk_captain", moves = "old", scale = 1.02 } # old, white beard, long navy coat with brass buttons, felt hat
+priest      = { model = "folk_priest", moves = "man", scale = 1.00 } # dark robe, tonsure, rope belt, cross
+washerwoman = { model = "folk_washerwoman", moves = "woman", scale = 0.98 } # light blue dress, white coif, rolled sleeves
+farmer      = { model = "folk_farmer", moves = "man", scale = 1.00 } # straw hat, olive vest, green neckerchief
+farmwife    = { model = "folk_farmwife", moves = "woman", scale = 1.00 } # rust dress, green kerchief, fair braid
+miller      = { model = "folk_miller", moves = "man", scale = 1.03 } # stout, dusty linen, grey cap, moustache
+beekeeper   = { model = "folk_beekeeper", moves = "woman", scale = 0.98 } # honey-yellow dress, straw hat with a veil
+tanner      = { model = "folk_tanner", moves = "man", scale = 1.01 } # long leather apron, green headcloth, black goatee
+woodcutter  = { model = "folk_woodcutter", moves = "man", scale = 1.06 } # broad, green tunic, brown hood on the back, red beard
+herbalist   = { model = "folk_herbalist", moves = "woman", scale = 0.98 } # green hood up, grey-brown dress, satchel with herbs
+innkeeper   = { model = "folk_innkeeper", moves = "woman", scale = 1.03 } # stout, burgundy dress, mustard bodice, red bun, keys
+clerk       = { model = "folk_clerk", moves = "man", scale = 0.97 } # long plum coat with a fur collar, feathered cap, satchel
+guard       = { model = "folk_guard", moves = "man", scale = 0.99 } # woman, kettle hat, mail, the town's tabard, sword at the hip
+watchman    = { model = "folk_watchman", moves = "man", scale = 1.02 } # kettle hat, long slate coat, lantern that glows at the left hip
+nils        = { model = "folk_nils", moves = "child", scale = 1.00 } # boy of seven, red tunic, fair mop of hair
+pia         = { model = "folk_pia", moves = "child", scale = 0.95 } # girl of seven, blue dress, two dark tails with red bows
+mouser      = { model = "mouser", moves = "mouser", scale = 1.00 } # the cat: ginger tabby, white bib
+
+[activities]
+# `clip`, and what is in the hand: drawn at the joint `hand_r` like a weapon
+# (children: at 0.72 of its size). `seated`: the clip at a spot whose `pose` is
+# "seat". Where a tool is missing the hand stays empty.
+bake         = { clip = "work_stand" }
+carry        = { clip = "carry" }
+chat         = { clip = "talk", seated = "sit" }
+chop_wood    = { clip = "hammer", tool = "tool_axe" }
+drink        = { clip = "drink", tool = "tool_cup", seated = "sit_drink" }
+feed_animals = { clip = "work_stand" }
+fetch_water  = { clip = "carry" }
+fish         = { clip = "fish", tool = "tool_rod" }
+gather       = { clip = "work_low" }
+guard        = { clip = "idle" }
+hammer       = { clip = "hammer", tool = "tool_hammer" }
+hang_fish    = { clip = "work_stand" } # as hang_laundry
+hang_laundry = { clip = "work_stand" } # hands stay at table height, not up at the line
+inside       = { clip = "" } # indoors, not drawn
+lift_sacks   = { clip = "work_stand" } # or `carry` on the way
+light_lamp   = { clip = "look_out" } # the nearest there is: one arm up at the lamp
+look_out     = { clip = "look_out" }
+mend_net     = { clip = "work_stand" }
+pitch_hay    = { clip = "sweep", tool = "tool_fork" }
+play         = { clip = "play" }
+pray         = { clip = "pray" }
+read         = { clip = "idle" } # looks about; nobody holds a page
+saw          = { clip = "saw", tool = "tool_saw" }
+scrape_hide  = { clip = "saw" }
+sell         = { clip = "talk" }
+serve        = { clip = "work_stand" }
+sit          = { clip = "sit" }
+spin         = { clip = "work_stand" }
+stand        = { clip = "idle" }
+stir         = { clip = "saw" }
+sweep        = { clip = "sweep", tool = "tool_broom" }
+tar_boat     = { clip = "work_low" }
+tend_bees    = { clip = "work_stand" }
+tend_fire    = { clip = "work_low" }
+tend_garden  = { clip = "work_low" }
+wash         = { clip = "work_low" }
+work_bellows = { clip = "saw" }
