@@ -38,7 +38,7 @@ $sounds = @(
     @{ File = 'ambient_town';       Shot = 2;  At = 0;   Last = 4;              Volume = 0.7 }
     @{ File = 'ambient_lapping';    Shot = 5;  At = 0;   Last = 5;              Volume = 0.45 }
     @{ File = 'ambient_field';      Shot = 5;  At = 0;   Last = 6;              Volume = 0.6 }
-    @{ File = 'ambient_wind';       Shot = 6;  At = 4;   Last = 8; Until = 13;  Volume = 0.35 }
+    @{ File = 'ambient_wind';       Shot = 6;  At = 3;   Last = 8; Until = 13;  Volume = 0.35 }
     @{ File = 'ambient_rain_heavy'; Shot = 7;  At = 0;   Last = 8; Until = 12;  Volume = 0.6 }
     @{ File = 'ambient_surf';       Shot = 8;  At = 0;   Last = 8;              Volume = 0.7 }
     # Eleven seconds after the lightning it would really be; nobody waits that long.
@@ -50,14 +50,14 @@ $sounds = @(
 # Pictures to look at: from which shot, how many seconds after it began.
 $stills = @(
     @{ Shot = 1;  At = 2;   Name = '01-night-pier' }
-    @{ Shot = 1;  At = 10;  Name = '02-sunrise-pier' }
+    @{ Shot = 1;  At = 6.5; Name = '02-sunrise-pier' }
     @{ Shot = 2;  At = 7.5; Name = '03-forge' }
     @{ Shot = 3;  At = 5;   Name = '04-high-street' }
-    @{ Shot = 4;  At = 3.5; Name = '05-market-at-noon' }
-    @{ Shot = 5;  At = 6;   Name = '06-stream' }
-    @{ Shot = 6;  At = 3;   Name = '07-mill-sun' }
-    @{ Shot = 6;  At = 11;  Name = '08-mill-clouds' }
-    @{ Shot = 7;  At = 6;   Name = '09-rain-market' }
+    @{ Shot = 4;  At = 5.8; Name = '05-market-at-noon' }
+    @{ Shot = 5;  At = 8;   Name = '06-stream' }
+    @{ Shot = 6;  At = 2;   Name = '07-mill-sun' }
+    @{ Shot = 6;  At = 7;   Name = '08-mill-clouds' }
+    @{ Shot = 7;  At = 7.5; Name = '09-rain-market' }
     @{ Shot = 8;  At = 4;   Name = '10-storm-harbour' }
     @{ Shot = 8;  At = 11;  Name = '11-storm-clears' }
     @{ Shot = 9;  At = 5;   Name = '12-tavern' }

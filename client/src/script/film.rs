@@ -9,7 +9,7 @@ use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use engine::{Camera, Context, FilmFrame, Ray, Vec3};
+use engine::{Camera, Cloudscape, Context, FilmFrame, Ray, Vec3};
 
 use crate::client::Client;
 use crate::game::World;
@@ -90,6 +90,37 @@ fn pose_at(poses: &[Pose], time: f32) -> Option<Pose> {
     })
 }
 
+/// Between the hours, without a jolt at any of them, never back, and slowly at both ends.
+/// `hours` are in the order of time.
+fn hour_at(hours: &[(f32, f32)], time: f32) -> Option<f32> {
+    let (first, last) = (hours.first()?, hours.last()?);
+    if time <= first.0 {
+        return Some(first.1);
+    }
+    if time >= last.0 {
+        return Some(last.1);
+    }
+    let i = hours.iter().rposition(|h| h.0 <= time)?;
+    let slope = |i: usize| {
+        let (a, b) = (hours.get(i)?, hours.get(i + 1)?);
+        Some((b.1 - a.1) / (b.0 - a.0))
+    };
+    // The harmonic mean of before and after: never so fast that it would go too far.
+    let speed = |i: usize| match (i.checked_sub(1).and_then(slope), slope(i)) {
+        (Some(a), Some(b)) if a > 0.0 && b > 0.0 => 2.0 * a * b / (a + b),
+        _ => 0.0,
+    };
+    let (a, b) = (hours[i], hours[i + 1]);
+    let seconds = b.0 - a.0;
+    let t = (time - a.0) / seconds;
+    let (t2, t3) = (t * t, t * t * t);
+    Some(
+        a.1 + (3.0 * t2 - 2.0 * t3) * (b.1 - a.1)
+            + (t3 - 2.0 * t2 + t) * seconds * speed(i)
+            + (t3 - t2) * seconds * speed(i + 1),
+    )
+}
+
 struct Change<T> {
     began: f64,
     seconds: f64,
@@ -111,6 +142,13 @@ fn second_at(from: f32, to: f32, part: f32) -> f32 {
     (from + way * part).rem_euclid(DAY)
 }
 
+fn evenly(from: f64, to: f64, passed: f64, seconds: f64) -> f64 {
+    if passed >= seconds {
+        return to;
+    }
+    from + (to - from) * (passed / seconds).max(0.0)
+}
+
 struct Recorder {
     /// `None`: the last frame has been taken.
     frames: Option<SyncSender<FilmFrame>>,
@@ -127,7 +165,13 @@ pub struct Film {
     last: Option<Vec3>,
     warned: bool,
     hour: Option<Change<f32>>,
+    /// Seconds since the flight began, and which hour it is then.
+    hours: Vec<(f32, f32)>,
     weather: Option<Change<(Numbers, f32)>>,
+    /// Seconds since the front began.
+    front: Option<Change<f64>>,
+    /// Metres per second.
+    cloud_speed: Option<f32>,
     recorder: Option<Recorder>,
 }
 
@@ -142,9 +186,7 @@ impl Film {
     /// The first one after a flight begins another. The camera waits at it.
     pub fn add_pose(&mut self, client: &mut Client, pose: Pose) -> Result<(), String> {
         let game = client.in_game_mut().ok_or("not in the world")?;
-        if self.began.take().is_some() {
-            self.poses.clear();
-        }
+        self.begin_another();
         match self.poses.last() {
             None => game.camera.fixed = Some(pose.camera()),
             Some(last) if last.at >= pose.at => {
@@ -154,6 +196,28 @@ impl Film {
         }
         self.poses.push(pose);
         Ok(())
+    }
+
+    /// Which hour it is at a moment of the next flight. For light that changes much in
+    /// some minutes and little in others.
+    pub fn add_hour(&mut self, client: &Client, at: f32, hour: f32) -> Result<(), String> {
+        if !matches!(client.graphics.scene.time, TimeOfDay::At { .. }) {
+            return Err("`time hour` comes first".into());
+        }
+        self.begin_another();
+        if self.hours.last().is_some_and(|l| l.0 >= at || l.1 >= hour) {
+            return Err("an hour must be later than the one before".into());
+        }
+        self.hours.push((at, hour));
+        Ok(())
+    }
+
+    /// What is said after a flight is about the next one.
+    fn begin_another(&mut self) {
+        if self.began.take().is_some() {
+            self.poses.clear();
+            self.hours.clear();
+        }
     }
 
     /// The camera begins to fly, and with a file each frame goes into it.
@@ -245,16 +309,64 @@ impl Film {
     /// The hour or the weather was set at once.
     pub fn forget_hour(&mut self) {
         self.hour = None;
+        self.hours.clear();
     }
 
     pub fn forget_weather(&mut self) {
         self.weather = None;
     }
 
+    /// Evenly: a line of clouds does not get slower on its way.
+    pub fn move_front(
+        &mut self,
+        client: &Client,
+        since: f64,
+        seconds: Duration,
+        now: f64,
+    ) -> Result<(), String> {
+        let passage = client.weather.frozen.passage;
+        let (.., from) = passage.ok_or("`weather_front` comes first")?;
+        self.front = Some(Change {
+            began: now,
+            seconds: seconds.as_secs_f64(),
+            from,
+            to: since,
+        });
+        Ok(())
+    }
+
+    pub fn forget_front(&mut self) {
+        self.front = None;
+    }
+
+    pub fn set_cloud_speed(&mut self, speed: Option<f32>) {
+        self.cloud_speed = speed;
+    }
+
+    /// Call in each frame after the client has said how its sky looks. A front whose
+    /// minutes go by in seconds needs clouds as fast as itself: else they do not come
+    /// with it, but grow where they are. Their shadows would cross the town in a tenth
+    /// of a second and flicker, so they throw none: the front itself dims the sun.
+    pub fn move_clouds(&self, client: &Client, ctx: &mut Context) {
+        let (Some(speed), Some(clouds)) = (self.cloud_speed, ctx.cloudscape()) else {
+            return;
+        };
+        let shown = client.weather.shown();
+        let toward = shown
+            .front
+            .map_or_else(|| shown.wind_direction(), |front| front.toward);
+        ctx.set_cloudscape(Some(Cloudscape {
+            velocity: Some(toward * speed),
+            shadows: 0.0,
+            ..clouds
+        }));
+    }
+
     /// Call in each frame, after the step of the script and before the client draws.
     pub fn frame(&mut self, client: &mut Client, ctx: &mut Context) {
         let now = ctx.elapsed();
         self.change_light(client, now);
+        self.go_on_with_front(client, now);
         self.move_camera(client, ctx, now);
     }
 
@@ -268,6 +380,14 @@ impl Film {
                 self.hour = None;
             }
         }
+        if let Some(hour) = self
+            .began
+            .and_then(|began| hour_at(&self.hours, (now - began) as f32))
+        {
+            if let TimeOfDay::At { second, .. } = &mut client.graphics.scene.time {
+                *second = (hour * 3600.0).round() as u32;
+            }
+        }
         if let Some(change) = &self.weather {
             let (part, over) = change.part(now);
             let ((from, dry), (to, wet)) = (&change.from, &change.to);
@@ -275,6 +395,19 @@ impl Film {
             if over {
                 self.weather = None;
             }
+        }
+    }
+
+    fn go_on_with_front(&mut self, client: &mut Client, now: f64) {
+        let Some(change) = &self.front else {
+            return;
+        };
+        let passed = now - change.began;
+        if let Some((.., since)) = &mut client.weather.frozen.passage {
+            *since = evenly(change.from, change.to, passed, change.seconds);
+        }
+        if passed >= change.seconds {
+            self.front = None;
         }
     }
 
@@ -412,6 +545,29 @@ mod tests {
         for time in [0.3, 1.0, 1.7, 2.9] {
             assert!((pose_at(&poses, time).unwrap().from.x - time).abs() < 1e-5);
         }
+    }
+
+    #[test]
+    fn the_hour_goes_through_all_that_are_given_and_never_back() {
+        let hours = [(1.0, 5.4), (3.0, 5.8), (6.0, 5.9), (9.0, 6.4)];
+        let at = |time| hour_at(&hours, time).unwrap();
+        for (time, hour) in hours {
+            assert!((at(time) - hour).abs() < 1e-5);
+        }
+        assert_eq!((at(0.0), at(20.0)), (5.4, 6.4));
+        let all: Vec<f32> = (0..1000).map(|i| at(i as f32 * 0.01)).collect();
+        for pair in all.windows(2) {
+            assert!((-1e-5..5e-3).contains(&(pair[1] - pair[0])), "{pair:?}");
+        }
+        assert_eq!(hour_at(&[], 1.0), None);
+    }
+
+    #[test]
+    fn a_front_goes_on_at_the_same_speed_and_stops_there() {
+        let at = |passed| evenly(50.0, 190.0, passed, 7.0);
+        assert_eq!([at(-1.0), at(0.0), at(1.0)], [50.0, 50.0, 70.0]);
+        assert_eq!([at(3.5), at(7.0), at(9.0)], [120.0, 190.0, 190.0]);
+        assert_eq!(evenly(50.0, 190.0, 0.0, 0.0), 190.0);
     }
 
     #[test]

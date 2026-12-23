@@ -159,6 +159,9 @@ impl App for Game {
             runner.frame(&mut self.client, ctx);
         }
         self.client.frame(ctx);
+        if let Some(runner) = &self.runner {
+            runner.after_client(&self.client, ctx);
+        }
         if let Some(runner) = self.runner.as_mut().filter(|_| self.client.quitting) {
             runner.client_quit();
         }
