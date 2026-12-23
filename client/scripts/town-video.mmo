@@ -82,7 +82,7 @@ time hour 9.5
 weather clear
 cue townsfolk 10
 cue townsfolk_gone porter
-cue townsfolk_walk smith table_square anvil 10
+cue townsfolk_walk smith table_square anvil
 cue townsfolk_walk weaver loom sell_cloth 59
 pose 0     6.9 10 -60      5.6 7.6 -34   55
 pose 4.5   6.9 9 -48       5.8 6.8 -24   55
