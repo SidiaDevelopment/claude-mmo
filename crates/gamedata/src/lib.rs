@@ -43,6 +43,7 @@ pub struct GameConfig {
     pub economy: EconomyConfig,
     pub logout: LogoutConfig,
     pub party: PartyConfig,
+    pub townsfolk: TownsfolkConfig,
     /// Matters only on maps with a height file.
     #[serde(default)]
     pub terrain: TerrainConfig,
@@ -115,6 +116,46 @@ pub struct PartyConfig {
     /// Each additional member in range adds this fraction to the total
     /// experience before it is split evenly.
     pub bonus_per_member: f32,
+}
+
+/// How the people of `maps/<key>.people.toml` go about their day.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TownsfolkConfig {
+    /// Metres per second.
+    pub walk_speed: f32,
+    pub child_speed: f32,
+    pub cat_speed: f32,
+    /// Who goes round some spots stays at each for so many seconds: a random
+    /// time in [min, max].
+    pub round_pause_secs: [u32; 2],
+    pub cat_pause_secs: [u32; 2],
+}
+
+impl TownsfolkConfig {
+    pub fn speed(&self, kind: PersonKind) -> f32 {
+        match kind {
+            PersonKind::Person => self.walk_speed,
+            PersonKind::Child => self.child_speed,
+            PersonKind::Cat => self.cat_speed,
+        }
+    }
+
+    pub fn pause_secs(&self, kind: PersonKind) -> [u32; 2] {
+        match kind {
+            PersonKind::Person | PersonKind::Child => self.round_pause_secs,
+            PersonKind::Cat => self.cat_pause_secs,
+        }
+    }
+
+    fn is_valid(&self) -> bool {
+        let speeds = [self.walk_speed, self.child_speed, self.cat_speed];
+        let pauses = [self.round_pause_secs, self.cat_pause_secs];
+        speeds.iter().all(|v| v.is_finite() && *v > 0.0)
+            && pauses
+                .iter()
+                .all(|[min, max]| 0 < *min && min <= max && *max <= 3600)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -633,6 +674,9 @@ impl GameData {
                 "game.toml [party]: share_range must be positive and bonus_per_member in 0..=1"
                     .into(),
             );
+        }
+        if !self.game.townsfolk.is_valid() {
+            return bad("game.toml [townsfolk]: speeds must be positive and pauses [min, max] from 1 to 3600 seconds".into());
         }
         let w = &self.game.world;
         if !self.maps.contains_key(&w.start_map) {

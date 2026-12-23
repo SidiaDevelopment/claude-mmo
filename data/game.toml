@@ -46,3 +46,10 @@ combat_seconds = 5           # in combat this long after hitting or being hit; n
 [party]
 share_range = 40.0           # members this close to a kill share its experience
 bonus_per_member = 0.10      # +10 % total experience per extra member in range
+
+[townsfolk]                  # the people of maps/<map>.people.toml
+walk_speed = 1.3             # metres per second
+child_speed = 1.7
+cat_speed = 0.9
+round_pause_secs = [20, 40]  # whoever goes round some spots stays this long at each
+cat_pause_secs = [60, 180]

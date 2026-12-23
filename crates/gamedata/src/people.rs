@@ -71,6 +71,16 @@ pub struct Route {
     pub line: Vec<[f32; 2]>,
 }
 
+impl Route {
+    /// Metres, and a little more: see [`Person::distances_to`].
+    fn length(&self) -> f32 {
+        let legs = self.line.iter().zip(self.line.iter().skip(1));
+        legs.map(|(a, b)| (b[0] - a[0]).hypot(b[1] - a[1]))
+            .sum::<f32>()
+            + 0.01
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Person {
@@ -136,6 +146,59 @@ impl Person {
                 None
             }
         })
+    }
+
+    /// How far it is to a spot (or [`HOME`]) from every other one that is connected with
+    /// it, along the ways of [`Person::way`] and through other spots where there is no
+    /// direct one. Each way counts a little more than its length, so that whoever always
+    /// goes on to the spot that makes this least arrives, even over ways of no length.
+    pub fn distances_to<'a>(&'a self, to: &'a str) -> HashMap<&'a str, f32> {
+        let mut distances = HashMap::from([(to, 0.0)]);
+        // Every round settles at least one more spot.
+        for _ in 0..=self.routes.len() {
+            let mut changed = false;
+            for route in &self.routes {
+                let length = route.length();
+                for (a, b) in [(&route.from, &route.to), (&route.to, &route.from)] {
+                    let Some(rest) = distances.get(b.as_str()) else {
+                        continue;
+                    };
+                    let through = length + rest;
+                    if distances
+                        .get(a.as_str())
+                        .is_none_or(|known| through < *known)
+                    {
+                        distances.insert(a, through);
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        distances
+    }
+
+    /// Where to go first on the shortest way from one spot (or [`HOME`]) to another, and
+    /// the points to there. None if they are the same or not connected.
+    pub fn first_way(&self, from: &str, to: &str) -> Option<(&str, Vec<[f32; 2]>)> {
+        if from == to {
+            return None;
+        }
+        let distances = self.distances_to(to);
+        let next = self.routes.iter().filter_map(|r| {
+            let next = if r.from == from {
+                r.to.as_str()
+            } else if r.to == from {
+                r.from.as_str()
+            } else {
+                return None;
+            };
+            Some((next, r.length() + distances.get(next)?))
+        });
+        let (next, _) = next.min_by(|a, b| a.1.total_cmp(&b.1))?;
+        Some((next, self.way(from, next)?))
     }
 
     /// All ways that [`Person::way`] promises.

@@ -2,7 +2,7 @@
 //! either played by [`FakeDb`] or the real one (see `run_jobs_on`).
 
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use core_service::persistence::{self, Job, JobResult, StayId};
 use core_service::sim::{Control, FromLink, Outputs, Sim};
@@ -196,6 +196,12 @@ impl Harness {
     }
 
     pub fn with_data(data: &GameData) -> Self {
+        let clock = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        Self::starting_at(clock.as_secs_f64(), data)
+    }
+
+    /// With this world time at tick 0.
+    pub fn starting_at(world_time: f64, data: &GameData) -> Self {
         let (jobs_out, jobs) = mpsc::unbounded_channel();
         let (releases_out, releases) = mpsc::unbounded_channel();
         let (transfers_out, transfers) = mpsc::unbounded_channel();
@@ -206,7 +212,7 @@ impl Harness {
         };
         let mut maps: Vec<String> = data.maps.keys().cloned().collect();
         maps.sort();
-        let sim = Sim::new(data, &maps, timings(), outputs).unwrap();
+        let sim = Sim::starting_at(world_time, data, &maps, timings(), outputs).unwrap();
         Self {
             sim,
             now: Instant::now(),

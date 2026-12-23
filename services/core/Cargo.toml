@@ -24,6 +24,7 @@ protocol.workspace = true
 gamedata.workspace = true
 rules.workspace = true
 collision.workspace = true
+worldclock.workspace = true
 
 anyhow.workspace = true
 thiserror.workspace = true
