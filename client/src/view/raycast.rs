@@ -53,6 +53,7 @@ pub fn obstacle(ray: &Ray, obstacle: &Obstacle) -> Option<f32> {
             center: [x, z],
             half_extents: [hx, hz],
             height,
+            ..
         } => cuboid(
             ray,
             Vec3::new(x - hx, BOTTOM, z - hz),
@@ -159,6 +160,7 @@ mod tests {
             center: [0.0, 10.0],
             half_extents: [2.0, 1.0],
             height: 3.0,
+            rotation: 0.0,
         };
         let tree = Obstacle::Cylinder {
             center: [0.0, 5.0],

@@ -12,7 +12,7 @@ use serde::Deserialize;
 
 mod terrain;
 
-pub use terrain::{Heightfield, Terrain, TerrainConfig};
+pub use terrain::{sin_cos_degrees, Heightfield, Terrain, TerrainConfig};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DataError {
@@ -310,11 +310,17 @@ struct SkillsFile {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "shape", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Obstacle {
-    /// Axis-aligned box. `center` and `half_extents` are [x, z].
+    /// Box. `center` and `half_extents` are [x, z].
     Box {
         center: [f32; 2],
         half_extents: [f32; 2],
         height: f32,
+        /// Turned by this many degrees around its centre, in the direction of
+        /// a character's yaw: +z turns towards +x. The point (a, b) of the box
+        /// lies at center + (a cos + b sin, b cos - a sin). The sine and
+        /// cosine of [`sin_cos_degrees`] are the same on every platform.
+        #[serde(default)]
+        rotation: f32,
     },
     Cylinder {
         center: [f32; 2],
@@ -816,8 +822,10 @@ impl GameData {
                         center,
                         half_extents,
                         height,
+                        rotation,
                     } => {
                         inside(*center)
+                            && rotation.abs() <= 360.0
                             && pos(half_extents[0])
                             && pos(half_extents[1])
                             && pos(*height)

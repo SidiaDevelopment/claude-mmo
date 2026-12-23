@@ -30,6 +30,7 @@ fn wall() -> Obstacle {
         center: [6.0, 0.0],
         half_extents: [1.0, 5.0],
         height: 2.0,
+        rotation: 0.0,
     }
 }
 
@@ -50,10 +51,13 @@ fn clearance(o: &Obstacle, p: Vec3) -> f32 {
         Obstacle::Box {
             center,
             half_extents,
+            rotation,
             ..
         } => {
-            let dx = (p.x - center[0]).abs() - half_extents[0];
-            let dz = (p.z - center[1]).abs() - half_extents[1];
+            let (sin, cos) = rotation.to_radians().sin_cos();
+            let (x, z) = (p.x - center[0], p.z - center[1]);
+            let dx = (x * cos - z * sin).abs() - half_extents[0];
+            let dz = (x * sin + z * cos).abs() - half_extents[1];
             if dx <= 0.0 && dz <= 0.0 {
                 dx.max(dz)
             } else {
@@ -127,6 +131,7 @@ fn pressing_against_a_wall_for_a_long_time_keeps_sliding() {
         center: [406.0, 0.0],
         half_extents: [1.0, 499.0],
         height: 2.0,
+        rotation: 0.0,
     }]);
     def.min = [-500.0; 2];
     def.max = [500.0; 2];
@@ -140,6 +145,56 @@ fn pressing_against_a_wall_for_a_long_time_keeps_sliding() {
             "lap {lap}: {p:?} -> {end:?}"
         );
         p = end;
+    }
+}
+
+/// A wall from (3, 7) to (7, 3) that stands across the diagonal.
+fn turned_wall(rotation: f32) -> Obstacle {
+    Obstacle::Box {
+        center: [5.0, 5.0],
+        half_extents: [8f32.sqrt(), 0.5],
+        height: 2.0,
+        rotation,
+    }
+}
+
+#[test]
+fn a_turned_wall_stops_and_deflects() {
+    // The direction of a yaw: +x turns towards -z.
+    let world = CollisionWorld::new(&map(vec![turned_wall(45.0)]));
+    let d = 0.5f32.sqrt();
+    let p = walk(&world, at(0.0, 0.0), [d, d], 100);
+    let expected = 5.0 - (0.5 + RADIUS) * d;
+    assert!(
+        (p.x - expected).abs() < 0.01 && (p.z - expected).abs() < 0.01,
+        "{p:?}"
+    );
+    // Walking east slides along it towards the north-east, past its end.
+    let p = walk(&world, at(2.0, 5.5), [1.0, 0.0], 100);
+    assert!(p.x > 15.0 && p.z < 2.5, "{p:?}");
+    // The other way round it lies along the diagonal and lets pass beside.
+    let world = CollisionWorld::new(&map(vec![turned_wall(-45.0)]));
+    let p = walk(&world, at(-1.0, 1.0), [d, d], 60);
+    assert!((p.x + 1.0 - 18.0 * d).abs() < 0.01, "{p:?}");
+}
+
+#[test]
+fn a_quarter_turn_swaps_the_sides_to_the_last_bit() {
+    let boxed = |half_extents, rotation| {
+        CollisionWorld::new(&map(vec![Obstacle::Box {
+            center: [6.0, 0.0],
+            half_extents,
+            height: 2.0,
+            rotation,
+        }]))
+    };
+    let (plain, turned) = (boxed([1.0, 5.0], 0.0), boxed([5.0, 1.0], 90.0));
+    let (mut a, mut b) = (at(0.0, 0.3), at(0.0, 0.3));
+    for n in 0..200 {
+        let dir = [1.0, if n < 100 { 0.7 } else { -0.4 }];
+        a = plain.step(a, dir, SPEED, RADIUS, TICK_DT);
+        b = turned.step(b, dir, SPEED, RADIUS, TICK_DT);
+        assert_eq!(a, b, "step {n}");
     }
 }
 
@@ -188,11 +243,13 @@ fn a_corner_between_two_walls_holds() {
         center: [6.0, 0.0],
         half_extents: [1.0, 5.0],
         height: 2.0,
+        rotation: 0.0,
     };
     let b = Obstacle::Box {
         center: [0.0, 6.0],
         half_extents: [8.0, 1.0],
         height: 2.0,
+        rotation: 0.0,
     };
     let world = CollisionWorld::new(&map(vec![a, b]));
     let p = walk(&world, at(0.0, 0.0), [1.0, 0.9], 100);
@@ -233,6 +290,7 @@ fn a_completely_blocked_map_is_reported() {
         center: [0.0, 0.0],
         half_extents: [30.0, 30.0],
         height: 1.0,
+        rotation: 0.0,
     }]));
     assert_eq!(world.nearest_free(at(0.0, 0.0), RADIUS), None);
     let p = world.step(at(1.0, 1.0), [1.0, 0.0], SPEED, RADIUS, TICK_DT);
@@ -256,7 +314,8 @@ prop_compose! {
         size in prop::array::uniform2(10f32..200.0),
         spawn in prop::array::uniform2(0.05f32..0.95),
         solids in prop::collection::vec(
-            (any::<bool>(), prop::array::uniform2(0.01f32..0.99), prop::array::uniform2(0.05f32..8.0)), 0..40),
+            (any::<bool>(), prop::array::uniform2(0.01f32..0.99), prop::array::uniform2(0.05f32..8.0),
+             prop_oneof![Just(0f32), -360f32..360.0]), 0..40),
     ) -> MapDef {
         let point = |f: [f32; 2]| [min[0] + size[0] * f[0], min[1] + size[1] * f[1]];
         MapDef {
@@ -266,11 +325,11 @@ prop_compose! {
             max: [min[0] + size[0], min[1] + size[1]],
             spawn: point(spawn),
             spawn_radius: 1.0,
-            obstacle: solids.into_iter().map(|(cylinder, c, s)| {
+            obstacle: solids.into_iter().map(|(cylinder, c, s, rotation)| {
                 if cylinder {
                     Obstacle::Cylinder { center: point(c), radius: s[0], height: 1.0 }
                 } else {
-                    Obstacle::Box { center: point(c), half_extents: s, height: 1.0 }
+                    Obstacle::Box { center: point(c), half_extents: s, height: 1.0, rotation }
                 }
             }).collect(),
             spawner: vec![],
@@ -379,7 +438,7 @@ proptest! {
     #[test]
     fn sliding_never_sticks(offset in -3f32..3.0, angle in 0.1f32..1.4, side in any::<bool>()) {
         let world = CollisionWorld::new(&map(vec![
-            Obstacle::Box { center: [6.0, 0.0], half_extents: [1.0, 19.0], height: 2.0 },
+            Obstacle::Box { center: [6.0, 0.0], half_extents: [1.0, 19.0], height: 2.0, rotation: 0.0 },
         ]));
         let sign = if side { 1.0 } else { -1.0 };
         let start = walk(&world, at(4.0, offset), [1.0, 0.0], 10);

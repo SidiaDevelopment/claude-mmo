@@ -347,7 +347,28 @@ fn mix(a: f32, b: f32, part: f32) -> f32 {
 
 /// The tangent of an angle in degrees, the same on every platform.
 fn tangent(degrees: f32) -> f32 {
-    let x = f64::from(degrees) * (std::f64::consts::PI / 180.0);
+    let (sin, cos) = series(f64::from(degrees));
+    (sin / cos) as f32
+}
+
+/// Sine and cosine of an angle in degrees, the same on every platform and
+/// exact for quarter turns. The angle must be finite.
+pub fn sin_cos_degrees(degrees: f32) -> (f32, f32) {
+    let turned = f64::from(degrees).rem_euclid(360.0);
+    let quarters = (turned / 90.0).floor();
+    let (sin, cos) = series(turned - quarters * 90.0);
+    let (sin, cos) = (sin as f32, cos as f32);
+    match quarters as u8 {
+        1 => (cos, -sin),
+        2 => (-sin, -cos),
+        3 => (-cos, sin),
+        _ => (sin, cos), // 4 only by rounding: a full turn.
+    }
+}
+
+/// Sine and cosine of an angle of 0 to 90 degrees.
+fn series(degrees: f64) -> (f64, f64) {
+    let x = degrees * (std::f64::consts::PI / 180.0);
     let (mut sin, mut cos, mut term) = (0.0, 0.0, 1.0);
     for n in 0..15 {
         // The series of both: term = x^k / k! with its sign.
@@ -357,7 +378,7 @@ fn tangent(degrees: f32) -> f32 {
         sin += term;
         term *= -x / (k + 2.0);
     }
-    (sin / cos) as f32
+    (sin, cos)
 }
 
 #[cfg(test)]
@@ -372,5 +393,24 @@ mod tests {
             assert!((found / expected - 1.0).abs() < 1e-7, "{degrees}: {found}");
         }
         assert_eq!(tangent(40.0).to_bits(), 0.839_099_63_f32.to_bits());
+    }
+
+    #[test]
+    fn sines_and_cosines_are_right() {
+        for degrees in -720..=720 {
+            let degrees = degrees as f32 * 0.75;
+            let (sin, cos) = sin_cos_degrees(degrees);
+            let expected = f64::from(degrees).to_radians().sin_cos();
+            assert!((f64::from(sin) - expected.0).abs() < 1e-7, "{degrees}");
+            assert!((f64::from(cos) - expected.1).abs() < 1e-7, "{degrees}");
+        }
+        for (degrees, expected) in [
+            (0.0, (0.0, 1.0)),
+            (90.0, (1.0, 0.0)),
+            (-180.0, (0.0, -1.0)),
+            (270.0, (-1.0, 0.0)),
+        ] {
+            assert_eq!(sin_cos_degrees(degrees), expected, "{degrees}");
+        }
     }
 }

@@ -492,6 +492,7 @@ mod tests {
             center: [0.0, 5.0],
             half_extents: [3.0, 1.0],
             height: 2.0,
+            rotation: 0.0,
         }];
         let wall = |ray: &Ray, _| raycast::first_obstacle(ray, &wall);
         let eye = Vec3::new(0.0, 1.5, 0.0);

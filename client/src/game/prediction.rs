@@ -201,6 +201,7 @@ mod tests {
                 center: [5.0, 0.0],
                 half_extents: [1.0, 2.0],
                 height: 2.0,
+                rotation: 0.0,
             }],
             spawner: vec![],
             safe: false,

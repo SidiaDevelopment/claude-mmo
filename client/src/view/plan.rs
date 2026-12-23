@@ -195,6 +195,7 @@ impl Plan {
                     center: [x, z],
                     half_extents: [hx, hz],
                     height,
+                    ..
                 } if !map.safe => {
                     let size = Vec3::new(hx * 2.0, *height, hz * 2.0);
                     let ruin = masonry::ruin(size, &mut random);
