@@ -720,3 +720,49 @@ ground. Without it the ground is flat at height 0, exactly as before.
   design.
 * A map does not load if its spawn, a portal, an arrival point, an NPC or the
   centre of a spawner lies on ground that cannot be walked on.
+
+## 22. World time and townsfolk (protocol 4)
+
+### World time
+
+World time is the server's wall clock in seconds since 1970. A core notes it
+at tick 0 and tells every entering player (`EnteredWorld::
+world_time_at_tick_zero`); from then on world time is counted in ticks, on
+both sides. Nothing else about time or weather is sent.
+
+The crate `worldclock` (no networking, no database, no engine) turns world
+time into what everybody must agree on:
+
+- the hour of the day: a day lasts `[world] day_minutes` of data/game.toml,
+  and world time 0 is midnight;
+- the weather on a map: which state (clear, rain, thunderstorm ...) holds at
+  a time, a pure function of the map's key and world time. The client's
+  picture of it (clouds, fronts, lightning) stays in the client and is built
+  on the same function.
+
+The client shows this hour by default. Its other choices of a time of day
+are for looking at things and change nothing but the own picture.
+
+### Townsfolk
+
+People (and animals) who live on a map are in data/maps/<map>.people.toml,
+written by tools/blender/town_export.py from the town design: places to be
+(`[[spot]]`), and for each `[[person]]` a name, a role, a home door, a day
+(from which hour they are at which spot doing what), where they go in rain
+and in a storm at night, and the ways between their spots as lines of
+points. The ways are found when the file is written; the server only walks
+along them.
+
+The core that hosts the map runs them in the simulation tick: each person is
+at the spot their day names for the current hour, or on the way there at
+walking pace. Rain and storms send them to their shelter. At home they are
+not in the world: they despawn at their door and spawn there again. Nothing
+about them is saved; after a restart each is put where the hour says.
+
+To clients a person is an entity of kind `Townsperson { person, doing }`
+that moves like any other (`MoveUpdate`), subject to the area of interest;
+`GameEvent::Doing` tells a change of activity. They cannot be attacked,
+traded with or bought from, and they do not block anybody. Merchants stay
+what they were (`Npc`, at a fixed place).
+
+The client decides how a person looks and which animation shows an activity.

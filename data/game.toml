@@ -17,6 +17,7 @@ start_map = "town"           # where new characters begin
 view_distance = 80.0         # metres; how far players see entities
 loot_lifetime_secs = 60      # unclaimed drops disappear after this
 loot_pickup_range = 3.0
+day_minutes = 60             # real minutes that one day of the world lasts
 
 [terrain]                    # matters only on maps with a height file
 max_slope_degrees = 40.0     # steeper ground cannot be entered
