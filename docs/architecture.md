@@ -750,7 +750,11 @@ written by tools/blender/town_export.py from the town design: places to be
 (`[[spot]]`), and for each `[[person]]` a name, a role, a home door, a day
 (from which hour they are at which spot doing what), where they go in rain
 and in a storm at night, and the ways between their spots as lines of
-points. The ways are found when the file is written; the server only walks
+points. The ways are found when the file is written. They are smooth lines
+(tools/blender/town_ways.py): straight where there is room, arcs at corners
+with turns of at most 20 degrees from point to point, at a comfortable
+distance from walls where possible, and never through water, although
+players may wade. One line serves both directions. So the server only walks
 along them.
 
 The core that hosts the map runs them in the simulation tick: each person is

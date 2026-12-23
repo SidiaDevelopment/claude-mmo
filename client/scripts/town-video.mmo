@@ -107,7 +107,7 @@ cue townsfolk_put farmwife hall_bench_s 1
 cue townsfolk_put nils hall_play 0
 cue townsfolk_put pia hall_play 1
 cue townsfolk_put innkeeper notice_board
-cue townsfolk_walk washerwoman stream_wash laundry_row 37.4
+cue townsfolk_walk washerwoman stream_wash laundry_row 29.7
 cue townsfolk_walk clerk hall_door balcony_bench 2
 cue townsfolk_walk captain balcony_rail hall_bench_s 3
 pose 0     13.4 7.7 -17    5 6.3 -20.5   52
