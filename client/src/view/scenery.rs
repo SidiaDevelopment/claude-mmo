@@ -55,7 +55,7 @@ struct Crown {
 /// Plants on a square of the ground.
 struct Patch {
     middle: Vec3,
-    plants: Vec<(Prop, Vec3, Mat4, Appearance)>,
+    plants: Vec<Plant>,
 }
 
 pub struct Scenery {
@@ -468,6 +468,9 @@ fn light_of(baked: &Baked, object: &Object) -> AmbientLight {
     }
 }
 
+/// One plant of a patch: where it stands, and how it is drawn.
+type Plant = (Prop, Vec3, Mat4, Appearance);
+
 fn patches(plants: &[(Object, Appearance)]) -> Vec<Patch> {
     let mut patches: HashMap<(i32, i32), Vec<_>> = HashMap::new();
     for (plant, look) in plants {
@@ -477,7 +480,7 @@ fn patches(plants: &[(Object, Appearance)]) -> Vec<Patch> {
         let entry = (plant.prop, at, plant.transform, *look);
         patches.entry(square).or_default().push(entry);
     }
-    let patch = |((x, z), plants): ((i32, i32), Vec<(Prop, Vec3, Mat4, Appearance)>)| {
+    let patch = |((x, z), plants): ((i32, i32), Vec<Plant>)| {
         let sum: f32 = plants.iter().map(|(_, at, ..)| at.y).sum();
         let height = sum / plants.len().max(1) as f32;
         let middle = Vec2::new(x as f32 + 0.5, z as f32 + 0.5) * PATCH;

@@ -99,8 +99,8 @@ pub struct Material {
     /// Moves the mesh by the height maps of all layers; for ground that is made
     /// of small enough triangles.
     pub displacement: Option<Displacement>,
-    /// `Some`: the second of the [`layers`](Self::layers) is rock on steep
-    /// ground. It is laid on from the sides instead of by
+    /// `Some`: the second of the [`layers`](Self::layers) is what steep
+    /// ground shows. It is laid on from the sides instead of by
     /// [`Vertex::uv`](crate::Vertex::uv), which would stretch it there. The
     /// number is how far the uv of the other textures gets in a metre. The mesh
     /// must not be turned.

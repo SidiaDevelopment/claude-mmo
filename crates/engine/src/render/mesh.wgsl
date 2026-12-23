@@ -9,7 +9,7 @@ struct GroundSettings {
     // The smaller version of the detail that a vertex reads.
     mip: vec4<f32>,
     // Distance at which the displacement begins to fade, 1 / (end - start); how
-    // far the uv gets in a metre if the second layer is rock, else 0.
+    // far the uv gets in a metre if the second layer is for steep ground, else 0.
     fade: vec4<f32>,
 }
 
@@ -509,7 +509,7 @@ fn on_cliff(texture: texture_2d<f32>, cliff: Cliff, across: vec4<f32>, down: vec
     return color;
 }
 
-// A bump in the rock's directions, in those of the other textures.
+// A bump in the cliff's directions, in those of the other textures.
 fn turned_to(in: VertexOutput, cliff: Cliff, texel: vec4<f32>) -> vec4<f32> {
     let lean = (texel.xy * 255.0 - 128.0) / 127.0;
     let normal = normalize(in.normal);

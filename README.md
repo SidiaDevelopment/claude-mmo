@@ -263,7 +263,7 @@ crates/     protocol, rpc, gamedata, svc-common, rules, collision, engine, netcl
 services/   login, gateway, world, core, social, chat
 client/     the game client
 editor/     the editor for the screens of the interface
-tools/      bots (checks), migrate, devcert, assetgen, blender (models, baked light)
+tools/      bots (checks), migrate, devcert, assetgen, terraingen (heights of the meadow), blender (models, baked light)
 data/       game rules, items, monsters, skills, npcs, maps
 docs/       architecture, decisions, the guide for the agents
 ```

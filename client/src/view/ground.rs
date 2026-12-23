@@ -24,6 +24,7 @@ pub const FINE: u32 = 10;
 /// One repetition of the textures in metres.
 const GRASS: f32 = 5.0;
 const PAVED: f32 = 4.0;
+/// Of the earth on steep banks.
 const CLIFF: f32 = 3.4;
 const CLIFF_DIMMED: f32 = 0.35;
 /// How far the ground may be from where the heights have it, in metres. Less than

@@ -435,12 +435,30 @@ mod tests {
             } else {
                 built.mesh.clone()
             };
-            // The file has one list of vertices for each texture.
+            // The file has one list of vertices for each texture. It has no
+            // tangents, which only hilly ground brings along and the light does
+            // not need. The loader normalizes the normals once more, which may
+            // change their last digit on a slope.
             let corners = |mesh: &MeshData| -> Vec<engine::Vertex> {
-                let indices = mesh.indices.iter();
-                indices.map(|i| mesh.vertices[*i as usize]).collect()
+                let corner = |i: &u32| engine::Vertex {
+                    normal: [0.0; 3],
+                    tangent: [0.0; 4],
+                    ..mesh.vertices[*i as usize]
+                };
+                mesh.indices.iter().map(corner).collect()
             };
             assert!(corners(&read) == corners(&written), "{}", built.name);
+            let normals = |mesh: &MeshData| -> Vec<Vec3> {
+                let indices = mesh.indices.iter();
+                let normal = |i: &u32| Vec3::from(mesh.vertices[*i as usize].normal);
+                indices.map(normal).collect()
+            };
+            let mut normals = normals(&read).into_iter().zip(normals(&written));
+            assert!(
+                normals.all(|(a, b)| a.abs_diff_eq(b, 1e-6)),
+                "{}",
+                built.name
+            );
             assert_eq!(read.textured.len(), written.textured.len());
             for (a, b) in read.textured.iter().zip(&written.textured) {
                 assert!(a.indices == b.indices && a.material == b.material);
