@@ -59,6 +59,7 @@ const GROUPED_DEPTH: (f32, f32) = (2.5, 5.5);
 
 /// Whole height of the waves in front of the shore, and how high above the calm
 /// surface their water runs up the beach.
+/// A wave is this much of it in one place and in another, see [`Stretch`].
 const SURF_HEIGHT: [f32; 3] = [0.20, 0.55, 1.4];
 const RUN_UP: [f32; 3] = [0.17, 0.36, 0.8];
 
@@ -164,7 +165,7 @@ impl Waves {
     pub fn reach(&self) -> f32 {
         let sum: f32 = self.waves.iter().map(|w| w.amplitude).sum();
         let most = GROUPED_MEAN * (1.0 + GROUPED[0] + GROUPED[1]);
-        sum * most + self.surf_height * 1.8 + self.run_up
+        sum * most + self.surf_height * 2.8 + self.run_up
     }
 
     pub(crate) fn shore(&self) -> Option<&Arc<Shore>> {
@@ -232,7 +233,7 @@ pub struct Surf {
     /// Where it moves to on the map, length 1, and metres in a second.
     pub direction: Vec2,
     pub speed: f32,
-    /// From its foot to its crest, in metres; differs along the crest.
+    /// From its foot to its crest, in metres; differs a lot along the crest.
     pub height: f32,
     /// 0: it is still smooth; 1: it has broken.
     pub breaking: f32,
@@ -316,9 +317,38 @@ impl Sea<'_> {
             arrival: coast.arrival,
             direction: -coast.slowness / slowness,
             speed: 1.0 / slowness,
-            height: wave.size * wave.amplitude,
-            breaking: 1.0 - smoothstep(0.7, 1.3, wave.left),
+            height: wave.amplitude,
+            breaking: wave.breaking(),
         })
+    }
+
+    /// How much is breaking around a place right now, for its sound: 0 where all is
+    /// smooth, 1 where everything within `radius` metres has just broken. It swells and
+    /// fades as waves come in, differently in each place. Asks for 48 places.
+    pub fn breaking_near(&self, x: f32, z: f32, radius: f32) -> f32 {
+        const PLACES: u32 = 48;
+        let broken = |i: u32| {
+            // Evenly spread over the circle.
+            let away = radius * ((i as f32 + 0.5) / PLACES as f32).sqrt();
+            let at = Vec2::new(x, z) + Vec2::from_angle(i as f32 * 2.399_963) * away;
+            let Some(coast) = self.waves.shore.as_ref().map(|s| s.coast(at)) else {
+                return 0.0;
+            };
+            if coast.depth <= 0.0 || coast.depth >= SURF_DEPTH.1 {
+                return 0.0;
+            }
+            let wave = self.incoming(&coast, at);
+            let since = wave.part * SURF_PERIOD - 0.6;
+            let loud = if since < 0.0 {
+                (1.0 + since / 0.6).max(0.0)
+            } else {
+                (-since).exp()
+            };
+            loud * wave.breaking() * wave.stretch.strength()
+        };
+        // The surf is a narrow line: a fifth of the circle is already all of it.
+        let sum: f32 = (0..PLACES).map(broken).sum();
+        (sum / PLACES as f32 * 5.0).min(1.0)
     }
 
     /// Where the water that is here now would be without waves. Each step gets
@@ -374,7 +404,7 @@ impl Sea<'_> {
             let wave = self.incoming(&coast, rest);
             point.height += wave.height;
             point.sinks = wave.sinks;
-            point.slope += coast.slowness * (wave.change / SURF_PERIOD);
+            point.slope += coast.slowness * ((1.0 - coast.still()) * wave.change / SURF_PERIOD);
         }
         point
     }
@@ -383,15 +413,20 @@ impl Sea<'_> {
     fn incoming(&self, coast: &Coast, at: Vec2) -> Incoming {
         let phase = self.clock + coast.arrival / SURF_PERIOD;
         let whole = phase.floor();
-        let part = phase - whole;
         let crest = (self.crest as i32 + whole as i32) as u32 & (CRESTS - 1);
-        // No wave is like the one before, and none the same all along.
-        let size = 0.45 + 0.55 * noise(at / 18.0, crest);
+        let stretch = Stretch::new(at, crest);
+        // The higher stretches run ahead of the others.
+        let time = phase - whole;
+        let part = time.powf(stretch.late);
+        let hurry = stretch.late * time.powf(stretch.late - 1.0);
+        // Behind a ridge on the beach the water lies still.
+        let still = coast.still();
 
         // It gets higher where the water gets shallow, until it is about half as
-        // high as the water is deep: then it breaks.
+        // high as the water is deep: then it breaks. High stretches do so far out, low
+        // ones only at the beach, or not at all where a channel is.
         let depth = coast.depth.max(0.0);
-        let tall = self.waves.surf_height * (3.0 / depth.max(0.3)).powf(0.25);
+        let tall = self.waves.surf_height * stretch.size * (3.0 / depth.max(0.3)).powf(0.25);
         let limit = 0.55 * depth;
         let left = limit / tall.max(1e-4);
         let squared = left * left;
@@ -421,25 +456,31 @@ impl Sea<'_> {
             (cos * cos, -2.0 * sin * cos * HALF / (1.0 - UP))
         };
         let run_up = self.waves.run_up;
-        let near = (1.0 - smoothstep(0.0, 3.0 * run_up + 1e-3, coast.depth)) * run_up;
-        let high = weight * size * amplitude;
-        let height = high * shape + near * (1.25 * size * up - 0.25);
+        let near =
+            (1.0 - smoothstep(0.0, 3.0 * run_up + 1e-3, coast.depth)) * run_up * (1.0 - still);
+        let high = weight * amplitude * (1.0 - still);
+        let runs = if near > 0.0 {
+            1.25 * stretch.runs(at, crest)
+        } else {
+            0.0
+        };
+        let height = high * shape + near * (runs * up - 0.25);
         // Where it does not reach the ground it sinks: the ground behind a dune can
         // be lower than the dune.
         let sinks = if coast.depth < 0.0 {
-            (height + coast.depth + 0.15).min(0.0) * 20.0
+            (height + coast.depth + 0.15).min(0.0) * 20.0 * (1.0 - still)
         } else {
             0.0
         };
         Incoming {
             crest,
             part,
-            size,
-            amplitude,
+            stretch,
+            amplitude: weight * amplitude,
             left,
             height,
             sinks,
-            change: high * change + near * 1.25 * size * up_change,
+            change: (high * change + near * runs * up_change) * hurry,
         }
     }
 }
@@ -448,7 +489,7 @@ struct Incoming {
     crest: u32,
     /// Of its time that has passed at this place, 0 to 1.
     part: f32,
-    size: f32,
+    stretch: Stretch,
     amplitude: f32,
     /// How high it could be, relative to how high it wants to be.
     left: f32,
@@ -456,6 +497,49 @@ struct Incoming {
     sinks: f32,
     /// Of the height while `part` goes from 0 to 1.
     change: f32,
+}
+
+impl Incoming {
+    fn breaking(&self) -> f32 {
+        1.0 - smoothstep(0.7, 1.3, self.left)
+    }
+}
+
+/// What a wave is like around one place. No wave is like the one before, and none is the
+/// same all along: high stretches break first, and the break runs sideways from there
+/// to where the wave is lower. Real seas come from several directions at once, so crests
+/// are only some ten metres long. `stretch_at` in the shader.
+#[derive(Debug, Clone, Copy)]
+struct Stretch {
+    /// Of the height of the waves: 0.2 to 1.4, on average about 0.72.
+    size: f32,
+    /// How much it lags behind: 1 not at all.
+    late: f32,
+}
+
+impl Stretch {
+    fn new(at: Vec2, crest: u32) -> Self {
+        let high = smoothstep(0.12, 0.88, noise(at / 17.0, crest));
+        // After some high waves there are some low ones. It fits into `CRESTS`.
+        let set = 1.0 + 0.18 * (crest as f32 * (std::f32::consts::TAU * 150.0 / 1024.0)).sin();
+        Self {
+            size: (0.25 + 0.95 * high) * set,
+            late: 1.45 - 0.45 * high,
+        }
+    }
+
+    /// How far it runs up the beach, 0 to 1: in tongues of a few metres.
+    fn runs(&self, at: Vec2, crest: u32) -> f32 {
+        let far = self.size * (0.6 + 0.95 * noise(at / 4.3, crest + CRESTS));
+        // The higher it gets the harder it is.
+        let squared = far * far;
+        0.9 * far / (1.0 + squared * squared).sqrt().sqrt()
+    }
+
+    /// How white it gets where it breaks.
+    fn strength(&self) -> f32 {
+        smoothstep(0.12, 0.75, self.size)
+    }
 }
 
 /// From 0 to 1, a different one for each `n`. The same in the shader, bit by bit.
@@ -609,6 +693,40 @@ mod tests {
         assert!(surf(-2.0).breaking > 0.9 && surf(-50.0).breaking < 0.1);
         assert!(sea.surf(0.0, 5.0).is_none(), "on land");
         assert!(sea.surf(0.0, -90.0).is_none(), "deep");
+    }
+
+    #[test]
+    fn a_wave_breaks_here_and_not_there_and_every_one_elsewhere() {
+        let water = Water {
+            shore: Some(beach()),
+            sea_state: 0.35,
+            ..Water::default()
+        };
+        let waves = water.waves(Vec2::X);
+        // How much of each wave has broken where the water is 0.8 m deep.
+        let mut parts = Vec::new();
+        for wave in 0..12 {
+            let sea = waves.at(f64::from(wave) * f64::from(SURF_PERIOD));
+            let broken = (-39..39).filter(|x| {
+                let surf = sea.surf(*x as f32, -9.6).unwrap();
+                surf.breaking > 0.5
+            });
+            parts.push(broken.count() as f32 / 78.0);
+        }
+        let gaps = parts.iter().filter(|p| (0.1..0.9).contains(*p)).count();
+        assert!(gaps >= 6, "waves with holes: {parts:?}");
+
+        // Its sound swells and fades, and there is none on land.
+        let loud: Vec<f32> = (0..240)
+            .map(|i| waves.at(f64::from(i) * 0.25).breaking_near(0.0, -4.0, 12.0))
+            .collect();
+        let (low, high) = loud
+            .iter()
+            .fold((1.0f32, 0.0f32), |(l, h), v| (l.min(*v), h.max(*v)));
+        assert!(low < 0.15 && high > 0.4, "{low} to {high}");
+        let jump = loud.windows(2).map(|w| (w[1] - w[0]).abs());
+        assert!(jump.fold(0.0, f32::max) < 0.4, "it does not crackle");
+        assert_eq!(waves.at(3.0).breaking_near(0.0, 30.0, 10.0), 0.0);
     }
 
     #[test]

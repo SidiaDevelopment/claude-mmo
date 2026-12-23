@@ -17,6 +17,15 @@ const FASTEST_DEPTH: f32 = 8.0;
 /// many metres that changes.
 const UNEVEN: f32 = 2.0;
 const UNEVEN_LENGTH: f32 = 70.0;
+/// The slowness along X at a pool on the beach, and this many cells around it: no wave
+/// gets there. Elsewhere it is less than 1, as no wave is slower than a metre a second.
+const STILL: f32 = 8.0;
+const AROUND_POOLS: usize = 2;
+/// Smaller or shallower hollows hold no water: square metres, metres.
+const POOL: (f32, f32) = (1.0, 0.05);
+/// By how much water has to rise further for each metre that it flows on in a hollow of
+/// the beach: so it comes into a hollow from the side of the sea, and not from below.
+const FLOWS: f32 = 0.03;
 /// Cells along each side, at most.
 const MOST: usize = 4096;
 /// Cells along one side of the tiles for [`Shore::has_sea`].
@@ -44,7 +53,7 @@ pub(crate) struct Coast {
     pub depth: f32,
     /// Seconds that a wave takes from here to the beach.
     pub arrival: f32,
-    /// By how much that grows for each metre along X and Z.
+    /// By how much that grows for each metre along X and Z; [`STILL`] where none comes.
     pub slowness: Vec2,
 }
 
@@ -54,6 +63,11 @@ impl Coast {
         arrival: 0.0,
         slowness: Vec2::ZERO,
     };
+
+    /// 1 in a pool that has no way to the sea, 0 elsewhere.
+    pub fn still(&self) -> f32 {
+        ((self.slowness.x - 2.0) / 4.0).clamp(0.0, 1.0)
+    }
 }
 
 impl Shore {
@@ -96,7 +110,8 @@ impl Shore {
             )));
         }
         let mut depth: Vec<f32> = heights.iter().map(|h| level - h).collect();
-        dam(&mut depth, cells.0);
+        let pools = pools(&mut depth, cells.0, cell);
+        dam(&mut depth, cells.0, &pools, cell * FLOWS);
         let mut arrival = arrival(&depth, cells, cell);
         soften(&mut arrival, cells.0);
         for (i, seconds) in arrival.iter_mut().enumerate() {
@@ -116,6 +131,13 @@ impl Shore {
             .enumerate()
             .map(|(i, depth)| {
                 let (x, z) = place(i);
+                if pools[i] {
+                    return Coast {
+                        depth: *depth,
+                        arrival: arrival[i],
+                        slowness: Vec2::X * STILL,
+                    };
+                }
                 Coast {
                     depth: *depth,
                     arrival: arrival[i],
@@ -325,19 +347,81 @@ fn raise(heights: &mut [f32], (width, height): (usize, usize), corners: [Vec3; 3
     }
 }
 
+/// Which cells are water without a way to the sea, or next to such water. The sea is the
+/// largest water, and all that goes on beyond the edge. Hollows that are too small to
+/// be a pool become land.
+fn pools(depth: &mut [f32], width: usize, cell: f32) -> Vec<bool> {
+    let height = depth.len() / width;
+    let mut seen = vec![false; depth.len()];
+    let mut found: Vec<(bool, Vec<usize>)> = Vec::new();
+    for first in 0..depth.len() {
+        if depth[first] <= 0.0 || seen[first] {
+            continue;
+        }
+        seen[first] = true;
+        let (mut cells, mut at_edge, mut next) = (vec![first], false, 0);
+        while let Some(&i) = cells.get(next) {
+            next += 1;
+            let (x, z) = (i % width, i / width);
+            at_edge |= x == 0 || z == 0 || x + 1 == width || z + 1 == height;
+            let beside = [
+                (x > 0).then(|| i - 1),
+                (x + 1 < width).then_some(i + 1),
+                i.checked_sub(width),
+                Some(i + width).filter(|i| *i < depth.len()),
+            ];
+            for other in beside.into_iter().flatten() {
+                if depth[other] > 0.0 && !std::mem::replace(&mut seen[other], true) {
+                    cells.push(other);
+                }
+            }
+        }
+        found.push((at_edge, cells));
+    }
+    let largest = found.iter().map(|f| f.1.len()).max().unwrap_or(0);
+    let mut pools = vec![false; depth.len()];
+    let mut closed: Vec<usize> = Vec::new();
+    for (_, cells) in found.iter().filter(|f| !f.0 && f.1.len() < largest) {
+        let deepest = cells.iter().map(|i| depth[*i]).fold(0.0, f32::max);
+        if cells.len() as f32 * cell * cell < POOL.0 || deepest < POOL.1 {
+            cells.iter().for_each(|i| depth[*i] = -1e-4);
+        } else {
+            closed.extend(cells);
+        }
+    }
+    for i in &closed {
+        let (x, z) = (i % width, i / width);
+        let around = |at: usize, end: usize| {
+            at.saturating_sub(AROUND_POOLS)..(at + AROUND_POOLS + 1).min(end)
+        };
+        for z in around(z, height) {
+            for x in around(x, width) {
+                let other = z * width + x;
+                // Never a part of the sea on the other side of a thin ridge.
+                pools[other] |= depth[other] <= 0.0 || other == *i;
+            }
+        }
+    }
+    pools
+}
+
 /// Land that lies lower than what is between it and the sea becomes as high as
 /// that: no wave gets there. From the sea on, always over the lowest place next.
-fn dam(depth: &mut [f32], width: usize) {
+///
+/// `more`: how much higher each further cell of a hollow is.
+fn dam(depth: &mut [f32], width: usize, pools: &[bool], more: f32) {
     /// Depths can be compared as whole numbers of a tenth of a millimetre.
     fn key(depth: f32) -> i64 {
         (f64::from(depth) * 10_000.0) as i64
     }
-    if !depth.iter().any(|d| *d > 0.0) {
+    let is_sea = |i: &usize| depth[*i] > 0.0 && !pools[*i];
+    let sea: Vec<usize> = (0..depth.len()).filter(is_sea).collect();
+    if sea.is_empty() {
         return;
     }
+    // Pools keep their depth, but the way to them leads over what is around them.
     let mut seen: Vec<bool> = depth.iter().map(|d| *d > 0.0).collect();
-    let sea = (0..depth.len()).filter(|i| depth[*i] > 0.0);
-    let mut next: BinaryHeap<(i64, usize)> = sea.map(|i| (0, i)).collect();
+    let mut next: BinaryHeap<(i64, usize)> = sea.into_iter().map(|i| (0, i)).collect();
     while let Some((_, i)) = next.pop() {
         let (x, reach) = (i % width, depth[i].min(0.0));
         let beside = [
@@ -348,7 +432,9 @@ fn dam(depth: &mut [f32], width: usize) {
         ];
         for other in beside.into_iter().flatten() {
             if !std::mem::replace(&mut seen[other], true) {
-                depth[other] = depth[other].min(reach);
+                if depth[other] > reach {
+                    depth[other] = reach - more;
+                }
                 next.push((key(depth[other]), other));
             }
         }
@@ -539,8 +625,41 @@ mod tests {
         };
         let shore = Shore::from_heights(Vec2::ZERO, 1.0, (60, 20), 0.0, ground).unwrap();
         assert!((shore.depth_at(10.0, 9.0) + 0.3).abs() < 1e-5);
-        assert!((shore.depth_at(40.0, 9.0) + 1.5).abs() < 1e-5, "the dune");
+        let behind = [24.0, 40.0].map(|x| -shore.depth_at(x, 9.0));
+        assert!(behind[0] > 1.5 && behind[1] < 2.5, "the dune: {behind:?}");
+        assert!(
+            behind[0] < behind[1],
+            "it is filled from the side of the sea"
+        );
         assert_eq!(shore.depth_at(2.0, 9.0), 4.0);
+    }
+
+    #[test]
+    fn a_pool_on_the_beach_lies_still() {
+        // Sea, a ridge, a hollow that is 0.2 deep, and the beach.
+        let ground = |x: f32, z: f32| {
+            let hollow = Vec2::new(x - 20.0, z - 20.0).length() < 4.0;
+            if hollow {
+                -0.2
+            } else {
+                (x - 10.0) * 0.1
+            }
+        };
+        let shore = Shore::from_heights(Vec2::ZERO, 0.5, (80, 80), 0.0, ground).unwrap();
+        let pool = shore.coast(Vec2::new(20.0, 20.0));
+        assert!((pool.depth - 0.2).abs() < 1e-5 && pool.still() == 1.0);
+        assert_eq!(shore.coast(Vec2::new(2.0, 20.0)).still(), 0.0);
+        assert!(shore.depth_at(26.0, 20.0) < -1.0, "still dry behind it");
+        let water = crate::Water {
+            shore: Some(std::sync::Arc::new(shore)),
+            sea_state: 0.5,
+            ..crate::Water::default()
+        };
+        let waves = water.waves(Vec2::NEG_X);
+        for i in 0..40 {
+            let height = waves.height_at(20.0, 20.0, f64::from(i) * 0.3);
+            assert!(height.abs() < 0.03, "{height}");
+        }
     }
 
     #[test]

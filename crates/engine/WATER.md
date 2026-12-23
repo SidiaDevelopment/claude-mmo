@@ -47,11 +47,37 @@ Leave out piers, posts, rocks and boats: waves would treat them as land.
 | `Shore::new` | heights in rows |
 
 Cells of 0.25 to 1 m are right. Each time a new `Arc<Shore>` is set it is uploaded,
-so keep one. Land that lies lower than the dune in front of it stays dry.
+so keep one.
+
+**Water is only where it could have come from the sea.** Land that lies lower than the
+ridge in front of it stays dry until a wave gets over that ridge, and is then filled from
+that side, a little later with each metre. Hollows below the level of the sea without a
+way to it, of at least 1 m² and 5 cm, are pools: they always hold still water at the level
+of the sea, without waves, surf or foam, and do not fill or empty. Smaller ones are dry.
 
 Below 6 m of depth, waves of their own run to the beach, one every 6 seconds. They get slower,
 shorter and steeper, break where they are half as high as the water is deep, and run
-up the sand. Everything drawn as a mesh gets darker where they were and dries within
+up the sand.
+
+No wave breaks along a line. Real seas come from several directions at once, which makes
+crests short; and high stretches break further out than low ones. Here (`Stretch` in
+`water/waves.rs`):
+
+- Each wave has high and low stretches of 10 to 30 m, others than the wave before. The
+  break begins at the highest place and runs sideways. Over a bar high stretches
+  break and low ones pass; over a channel nothing breaks; behind the bar it is deeper, the
+  wave closes again and breaks once more at the beach. All of this follows from the depth.
+- Waves come in sets: some higher ones, then some lower ones, about 40 seconds.
+- High stretches run a little ahead, so crests are bent, also where the ground is even.
+- The water runs up the beach in tongues of a few metres. The wet sand keeps the outline of
+  the last five waves.
+- Foam stays for about ten seconds, drifts out, is pulled apart, and is covered by the next
+  wave where that one breaks. `Low` leaves out the foam of the wave before.
+
+`Sea::breaking_near(x, z, radius)` says how much is breaking around a place right now, 0 to
+1, for its sound. It asks for 48 places, so once in a frame for the listener is fine.
+
+Everything drawn as a mesh gets darker where they were and dries within
 24 seconds; for the first 3 of them it also shines. This needs nothing from the client.
 
 The water ends where the drawn ground is, not where the map says: it fades out over its
@@ -166,6 +192,7 @@ has a bright fringe otherwise.
   passes 0.3, move it with `direction` and `speed`, and lower the plain wave there. That
   place is marked with `BREAKERS` in `render/water_model.wgsl`; whatever is changed there
   has to be changed in `water/waves.rs` as well (a test compares them).
+- A strong storm (`sea_state` above 0.9) runs up 0.6 m and more: flat land must be higher.
 - **Weather** only has to move `sea_state`; `Water::look` has colours and foam.
 
 ## What it cannot do
