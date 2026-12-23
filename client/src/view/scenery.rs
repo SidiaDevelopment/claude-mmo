@@ -14,6 +14,7 @@ use gamedata::MapDef;
 use super::atmosphere::{Look, HORIZON};
 use super::baked::{Baked, Loading, Problem};
 use super::clock::Clock;
+use super::coast::Coast;
 use super::cobbles::Cobbles;
 use super::grass::{Field, GrassOptions};
 use super::lamps::{self, Lamps, Lantern};
@@ -21,8 +22,9 @@ use super::layout::Layout;
 use super::plan::{Class, Object, Plan, Role, OAK_ROOTS};
 use super::props::{Prop, Props};
 use super::scene_options::ViewDistance;
+use super::shore::ShoreScene;
 use super::smoke::Chimneys;
-use super::{beyond, forest, ground, raycast};
+use super::{beyond, forest, ground, masonry, raycast};
 
 /// Plants are drawn up to this distance and shrink away from the first on.
 /// The ground texture has grass of its own farther out.
@@ -79,6 +81,8 @@ pub struct Scenery {
     grass: Field,
     /// Where smoke rises.
     chimney_tops: Vec<Vec3>,
+    /// The sea and what is at it.
+    shore: Option<ShoreScene>,
     /// Where the light of lanterns comes from.
     lanterns: Vec<Lantern>,
     shared: Rc<Shared>,
@@ -141,6 +145,10 @@ impl Scenery {
         baked: &mut Loading,
         map: &MapDef,
     ) -> Result<Self, ModelError> {
+        let map = &*Coast::land(map);
+        let shore = Coast::of(&map.key).map(|coast| ShoreScene::new(ctx, props, coast));
+        let shore = shore.transpose();
+        let shore = shore.map_err(|e| ModelError::InvalidMesh(format!("the shore: {e:#}")))?;
         let plan = Plan::new(map, &props.textures, |prop| props.bounds(prop))?;
         let baked = baked.finish(ctx, &map.key, &plan.lightmapped(map));
         if let Err(problem) = &baked {
@@ -226,6 +234,14 @@ impl Scenery {
                 built.push((mesh, Mat4::from_translation(thing.at), look));
             }
         }
+        if let (Some(coast), Some(shore)) = (layout.coast, &shore) {
+            lanterns.extend(shore.lanterns());
+            let gate = masonry::gate(coast.edge, coast.opening);
+            let textures = &props.textures;
+            let mut gate = gate.textured(&textures.stone, &textures.plain_stone);
+            props.surfaces.apply(textures, &mut gate);
+            built.push((ctx.create_mesh(&gate)?, Mat4::IDENTITY, Color::WHITE.into()));
+        }
         let cobbles = Cobbles::new(ctx, map, grounds)?;
         // Between houses there is more pavement than grass.
         let ground_texture = if map.safe {
@@ -251,6 +267,7 @@ impl Scenery {
             tufts,
             grass,
             chimney_tops,
+            shore,
             lanterns,
             shared: shared.clone(),
             particles: Cell::new(false),
@@ -284,8 +301,9 @@ impl Scenery {
         self.dark.get()
     }
 
-    /// `subject` is what the camera looks at and must stay visible.
-    pub fn draw(&self, ctx: &mut Context, subject: Vec3, grass: GrassOptions) {
+    /// `subject` is what the camera looks at and must stay visible. `time`: that
+    /// of the server in seconds, from which the sea follows.
+    pub fn draw(&self, ctx: &mut Context, subject: Vec3, grass: GrassOptions, time: f64) {
         // Every frame: this way the login screen gets its own back as well.
         let scene = grass.scene;
         let shared = &self.shared;
@@ -324,6 +342,14 @@ impl Scenery {
         }
         if let Some((mesh, look)) = &self.ground_beyond {
             ctx.draw(mesh, Mat4::IDENTITY, *look);
+        }
+        match &self.shore {
+            Some(shore) => {
+                let frozen = grass.wind_time.is_some();
+                let time = grass.wind_time.unwrap_or(time);
+                shore.draw(ctx, scene.water, time, frozen, lamps);
+            }
+            None => ctx.set_water(None),
         }
         for (mesh, transform, look) in &self.built {
             ctx.draw(mesh, *transform, *look);
@@ -445,7 +471,7 @@ mod tests {
 
     #[test]
     fn plants_are_all_in_the_patch_that_is_looked_up() {
-        let data = testing::data();
+        let data = testing::lands();
         let map = &data.maps["meadow"];
         let textures = Textures::load(&testing::assets()).unwrap();
         // The bounds only matter for buildings.

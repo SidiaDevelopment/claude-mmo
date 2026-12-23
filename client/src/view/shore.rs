@@ -1,0 +1,522 @@
+//! The beach, the pier, the boats and the sea of a [`Coast`]. None of it is in
+//! the dump, and it has no baked light.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use anyhow::{bail, Context as _};
+use engine::{
+    boat_rim, load_gltf, load_gltf_marks, Appearance, Color, Context, Detail, Floating, Hull, Mark,
+    Mat4, Material, Mesh, MeshData, ModelError, Mooring, Quat, Shore, Sway, TextureData, Vec2,
+    Vec3, Water, WaterQuality,
+};
+use serde::Deserialize;
+
+use super::coast::Coast;
+use super::lamps::{self, Lantern};
+use super::props::Props;
+use super::Scatter;
+
+/// Where everything stands, seen from the middle of the land's edge.
+const LAYOUT: &str = include_str!("../../../tools/blender/shore_layout.json");
+/// How the height map of the beach is to be read, for the same place.
+const HEIGHTS: &str = include_str!("../../../assets/models/beach.height.json");
+/// A calm day: waves break gently and run up the sand.
+const SEA_STATE: f32 = 0.35;
+/// Where the waves go: to the beach, a little aslant.
+const TOWARDS: Vec2 = Vec2::new(0.35, -1.0);
+/// How deep the boats lie, and how high their sides stand out of the water.
+const DRAFT: f32 = 0.2;
+const RIM: f32 = 0.42;
+/// Metres of rope that are more than needed.
+const SLACK: f32 = 0.5;
+/// The layout has one piece of plain coast on each side. More of them, this far
+/// apart, go on beyond where the fog ends.
+const OUTER: &str = "beach_outer";
+const OUTER_LENGTH: f32 = 60.0;
+const OUTER_PIECES: u32 = 5;
+/// What the sea looks like without waves: water of some depth.
+const FLAT: Color = Color::linear(0.035, 0.14, 0.17);
+/// Pieces of a rope, and its thickness in metres.
+const ROPE: usize = 10;
+const ROPE_THICK: f32 = 0.035;
+/// The sea's clock runs this much faster or slower to catch up with the
+/// server's, and jumps if it is farther off than the second, in seconds.
+const CATCH_UP: f64 = 0.05;
+const JUMP: f64 = 2.0;
+
+#[derive(Deserialize)]
+struct LayoutFile {
+    version: u32,
+    /// Model, x, y, z, degrees, scale.
+    things: Vec<(String, f32, f32, f32, f32, f32)>,
+}
+
+#[derive(Deserialize)]
+struct HeightFile {
+    min: [f32; 2],
+    max: [f32; 2],
+    height_min: f32,
+    height_max: f32,
+    water_level: f32,
+}
+
+struct Boat {
+    mesh: Mesh,
+    rim: Vec<Vec3>,
+    floating: Floating,
+    yaw: f32,
+}
+
+pub struct ShoreScene {
+    things: Vec<(Mesh, Vec<Mat4>)>,
+    /// The glass of the pier's lanterns.
+    glass: Option<(Mesh, Mat4)>,
+    lanterns: Vec<Lantern>,
+    boats: RefCell<Vec<Boat>>,
+    rope: Mesh,
+    water: Water,
+    /// Instead of the water, for those who have switched it off.
+    flat: Mesh,
+    time: Cell<Option<f64>>,
+}
+
+impl ShoreScene {
+    pub fn new(ctx: &Context, props: &Props, coast: &Coast) -> anyhow::Result<Self> {
+        let layout: LayoutFile = serde_json::from_str(LAYOUT)?;
+        let heights: HeightFile = serde_json::from_str(HEIGHTS)?;
+        if layout.version != 1 {
+            bail!("version {} of the shore's layout", layout.version);
+        }
+        let origin = Vec3::new(0.0, 0.0, coast.edge);
+        let models = props.assets.join("models");
+        let path = |name: &str| models.join(format!("{name}.gltf"));
+        let mut things: HashMap<String, Vec<Mat4>> = HashMap::new();
+        let mut afloat = Vec::new();
+        for (name, x, y, z, degrees, scale) in layout.things {
+            let (place, yaw) = (Vec3::new(x, y, z) + origin, degrees.to_radians());
+            if name.starts_with("boat") && name != "boat_upturned" {
+                afloat.push((name, place, yaw));
+                continue;
+            }
+            let at = |place: Vec3| {
+                Mat4::from_translation(place)
+                    * Mat4::from_rotation_y(yaw)
+                    * Mat4::from_scale(Vec3::splat(scale))
+            };
+            let pieces = if name == OUTER { OUTER_PIECES } else { 1 };
+            let places = things.entry(name).or_default();
+            let step = Vec3::X * OUTER_LENGTH * x.signum();
+            places.extend((0..pieces).map(|i| at(place + step * i as f32)));
+        }
+
+        let mut pier = load_gltf(path("pier"))?;
+        let on_pier = things.remove("pier").and_then(|p| p.first().copied());
+        let on_pier = on_pier.context("the shore has no pier")?;
+        let marks = load_gltf_marks(path("pier"))?;
+        let marked = |begin: &str| -> Vec<Vec3> {
+            let marks = marks.iter().filter(|m| m.name.starts_with(begin));
+            let places = marks.map(|m| on_pier.transform_point3(m.position()));
+            places.collect()
+        };
+        // The marks say where the lights are: both lanterns are one glass.
+        let glass = lamps::split_glass(&mut pier).map(|glass| ctx.create_mesh(&glass));
+        let glass = glass.transpose()?.map(|mesh| (mesh, on_pier));
+        let lanterns = marked("lantern_").into_iter();
+        let lanterns = lanterns.map(|place| Lantern {
+            place,
+            strength: 1.0,
+        });
+        let posts = marked("moor_");
+
+        let mut drawn = vec![
+            (ctx.create_mesh(&pier)?, vec![on_pier]),
+            (
+                ctx.create_mesh(&boardwalk(coast, &pier))?,
+                vec![Mat4::IDENTITY],
+            ),
+            (ctx.create_mesh(&sea_floor())?, vec![at_edge(coast)]),
+        ];
+        for (name, places) in things {
+            let mut model = load_gltf(path(&name))?;
+            if name.starts_with("beach_middle") {
+                make_way(&mut model, coast);
+            }
+            let mesh = ctx.create_mesh(&model)?;
+            let mesh = match sway(&name) {
+                Some(sway) => mesh.swaying(sway),
+                None => mesh,
+            };
+            drawn.push((mesh, places));
+        }
+
+        let mut boats = Vec::new();
+        for (name, place, yaw) in afloat {
+            let model = load_gltf(path(&name))?;
+            let marks = load_gltf_marks(path(&name))?;
+            let floating = moored(&marks, place, yaw, &posts);
+            boats.push(Boat {
+                rim: boat_rim(&model),
+                mesh: ctx.create_mesh(&model)?,
+                floating,
+                yaw,
+            });
+        }
+
+        let picture = std::fs::read(models.join("beach.height.png"))?;
+        let water = sea(coast, &heights, &picture)?;
+        Ok(Self {
+            things: drawn,
+            glass,
+            lanterns: lanterns.collect(),
+            boats: RefCell::new(boats),
+            rope: ctx.create_mesh(&rope_piece())?,
+            water,
+            flat: ctx.create_mesh(&flat_sea(heights.water_level))?,
+            time: Cell::new(None),
+        })
+    }
+
+    pub fn lanterns(&self) -> &[Lantern] {
+        &self.lanterns
+    }
+
+    /// `time`: the server's, so that everybody sees the same sea. `frozen`:
+    /// takes it as it is. `lit`: of the lanterns, as for [`lamps::glass_look`].
+    pub fn draw(
+        &self,
+        ctx: &mut Context,
+        quality: WaterQuality,
+        time: f64,
+        frozen: bool,
+        lit: Option<f32>,
+    ) {
+        let passed = f64::from(ctx.frame_dt());
+        let time = match self.time.get() {
+            Some(before) if !frozen => caught_up(before, time, passed),
+            _ => time,
+        };
+        self.time.set(Some(time));
+        let wet = quality != WaterQuality::Off;
+        ctx.set_water(wet.then(|| Water {
+            quality,
+            time: Some(time),
+            ..self.water.clone()
+        }));
+        if !wet {
+            ctx.draw(&self.flat, Mat4::IDENTITY, Color::WHITE);
+        }
+        for (mesh, places) in &self.things {
+            ctx.draw_instanced(mesh, places.iter().map(|at| (*at, Color::WHITE)));
+        }
+        if let Some((glass, at)) = &self.glass {
+            let look: Appearance = lamps::glass_look(ctx, lit);
+            ctx.draw(glass, *at, look);
+        }
+        let waves = ctx.water_waves();
+        for boat in self.boats.borrow_mut().iter_mut() {
+            let at = match &waves {
+                Some(waves) => boat.floating.follow(waves, time),
+                None => {
+                    let place = boat.floating.place();
+                    let place = Vec3::new(place.x, self.water.level, place.y);
+                    Mat4::from_rotation_translation(Quat::from_rotation_y(boat.yaw), place)
+                }
+            };
+            ctx.draw(&boat.mesh, at, Color::WHITE);
+            if wet {
+                ctx.keep_dry(&boat.rim, at);
+            }
+            if let Some(mooring) = boat.floating.mooring() {
+                let ring = at.transform_point3(mooring.on_hull);
+                let pieces = hanging(mooring.post, ring, mooring.rope);
+                ctx.draw_instanced(&self.rope, pieces.map(|at| (at, Color::WHITE)));
+            }
+        }
+    }
+}
+
+fn sea(coast: &Coast, heights: &HeightFile, picture: &[u8]) -> Result<Water, ModelError> {
+    let edge = Vec2::new(0.0, coast.edge);
+    let rectangle = (
+        Vec2::from(heights.min) + edge,
+        Vec2::from(heights.max) + edge,
+    );
+    let range = (heights.height_min, heights.height_max);
+    let level = heights.water_level;
+    let shore = Shore::from_height_map(picture, rectangle, range, level)?;
+    Ok(Water {
+        level,
+        sea_state: SEA_STATE,
+        direction: Some(TOWARDS),
+        shore: Some(Arc::new(shore)),
+        ..Water::default()
+    })
+}
+
+/// A boat at its place, tied to the nearest post. `marks`: of its model.
+fn moored(marks: &[Mark], place: Vec3, yaw: f32, posts: &[Vec3]) -> Floating {
+    let floats = marks.iter().filter(|m| m.name.starts_with("float_"));
+    let hull = Hull::on_floats(floats.map(Mark::position), DRAFT, DRAFT + RIM);
+    let floating = Floating::new(hull, place.x, place.z, yaw);
+    let Some(ring) = marks.iter().find(|m| m.name == "moor") else {
+        return floating;
+    };
+    let on_hull = ring.position();
+    let bow = Mat4::from_rotation_translation(Quat::from_rotation_y(yaw), place);
+    let bow = bow.transform_point3(on_hull);
+    let distance = |post: &&Vec3| post.distance(bow);
+    let nearest = posts
+        .iter()
+        .min_by(|a, b| distance(a).total_cmp(&distance(b)));
+    match nearest {
+        Some(post) => floating.moored(Mooring {
+            post: *post,
+            on_hull,
+            rope: post.distance(bow) + SLACK,
+        }),
+        None => floating,
+    }
+}
+
+/// Follows the server's clock without ever going back: that would let the boats
+/// begin anew.
+fn caught_up(before: f64, server: f64, passed: f64) -> f64 {
+    let off = server - (before + passed);
+    if off.abs() > JUMP {
+        return server;
+    }
+    let most = passed * CATCH_UP;
+    before + passed + off.clamp(-most, most)
+}
+
+fn at_edge(coast: &Coast) -> Mat4 {
+    Mat4::from_translation(Vec3::Z * coast.edge)
+}
+
+fn sway(name: &str) -> Option<Sway> {
+    let (strength, flutter) = match name {
+        "grass_dune" => (0.5, 0.01),
+        "seaweed" => (0.3, 0.0),
+        _ => return None,
+    };
+    Some(Sway {
+        strength,
+        flutter,
+        ..Sway::default()
+    })
+}
+
+/// Where the models of the beach end, the ground sinks slowly out of sight.
+/// Seen from the middle of the edge.
+fn sea_floor() -> MeshData {
+    const FROM: (f32, f32) = (75.5, -6.6);
+    const TO: (f32, f32) = (700.0, -30.0);
+    const HALF: f32 = 1500.0;
+    let mut floor = MeshData::default();
+    floor.push_quad([
+        Vec3::new(-HALF, TO.1, TO.0),
+        Vec3::new(HALF, TO.1, TO.0),
+        Vec3::new(HALF, FROM.1, FROM.0),
+        Vec3::new(-HALF, FROM.1, FROM.0),
+    ]);
+    floor.colored(Color::linear(0.42, 0.33, 0.21))
+}
+
+fn flat_sea(level: f32) -> MeshData {
+    let mut material = Material::new(TextureData::white());
+    material.detail = Detail {
+        roughness: 0.25,
+        ..Detail::default()
+    };
+    let sea = MeshData::plane(3000.0).colored(FLAT).textured(material);
+    sea.transformed(Mat4::from_translation(Vec3::Y * level))
+}
+
+/// Lowers sand and grass a little under the [`boardwalk`], or blades stand out
+/// of it. `beach`: seen from the middle of the edge.
+fn make_way(beach: &mut MeshData, coast: &Coast) {
+    const DEPTH: f32 = 0.12;
+    /// Metres over which it goes back to its height at the sides.
+    const SIDE: f32 = 0.8;
+    let (half, length) = coast.way;
+    for v in &mut beach.vertices {
+        let [x, y, z] = &mut v.position;
+        let off = ((*x - coast.gate().x).abs() - half).max(*z - length);
+        // Not below the water: only the first metres are that high.
+        *y -= DEPTH * (1.0 - off / SIDE).clamp(0.0, 1.0);
+    }
+}
+
+/// Planks from the wall to the pier, level with both. `pier`: they are made of
+/// its wood.
+fn boardwalk(coast: &Coast, pier: &MeshData) -> MeshData {
+    const WIDTH: f32 = 0.2;
+    const THICK: f32 = 0.045;
+    /// Metres that one repetition of the wood covers.
+    const WOOD: f32 = 1.3;
+    let (half, length) = coast.way;
+    let gate = coast.gate();
+    let mut random = Scatter(77);
+    let count = (length / WIDTH).round() as u32;
+    let mut planks = MeshData::default();
+    for i in 0..count {
+        let size = Vec3::new(
+            2.0 * half + random.range(-0.12, 0.1),
+            THICK,
+            WIDTH - random.range(0.008, 0.02),
+        );
+        let middle = Vec3::new(
+            gate.x + random.range(-0.04, 0.04),
+            -THICK * 0.5 - random.range(0.0, 0.006),
+            gate.y + (i as f32 + 0.5) * WIDTH,
+        );
+        let start = Vec2::new(random.unit(), random.unit());
+        let light = random.range(0.78, 1.05);
+        let mut plank = MeshData::cuboid(size).colored(Color::WHITE.scaled(light));
+        // The grain goes along the plank.
+        for v in &mut plank.vertices {
+            let [x, y, z] = v.position;
+            v.uv = (start + Vec2::new(x, z + y) / WOOD).to_array();
+        }
+        let turn = Mat4::from_rotation_y(random.range(-0.008, 0.008));
+        // The middle of a cuboid's bottom is its origin.
+        let low = middle - Vec3::Y * THICK * 0.5;
+        planks.append(&plank.transformed(Mat4::from_translation(low) * turn));
+    }
+    // The pier's largest part is dry wood. Its colour is in the vertices.
+    let Some(wood) = pier.textured.iter().max_by_key(|p| p.indices.len()) else {
+        return planks;
+    };
+    let used = wood.indices.start as usize..wood.indices.end as usize;
+    let used = pier.indices.get(used).unwrap_or_default();
+    let mut mean = Vec3::ZERO;
+    for v in used.iter().filter_map(|i| pier.vertices.get(*i as usize)) {
+        mean += Vec3::from_slice(&v.color[..3]) / used.len() as f32;
+    }
+    for v in &mut planks.vertices {
+        for (channel, mean) in v.color.iter_mut().zip(mean.to_array()) {
+            *channel *= mean;
+        }
+    }
+    planks.textured(wood.material.clone())
+}
+
+/// A piece of rope from the origin one metre along +Z.
+fn rope_piece() -> MeshData {
+    let along = Mat4::from_rotation_x(std::f32::consts::FRAC_PI_2);
+    let rope = MeshData::cylinder(ROPE_THICK * 0.5, 1.0, 6);
+    rope.transformed(along)
+        .colored(Color::linear(0.30, 0.22, 0.12))
+}
+
+/// The pieces of a rope of this length between two points.
+fn hanging(from: Vec3, to: Vec3, length: f32) -> impl Iterator<Item = Mat4> {
+    let distance = from.distance(to);
+    // Flat curves: how far the middle hangs follows from what is left over.
+    let sag = (0.375 * distance * (length - distance).max(0.0)).sqrt();
+    let point = move |i: usize| {
+        let part = i as f32 / ROPE as f32;
+        from.lerp(to, part) - Vec3::Y * 4.0 * sag * part * (1.0 - part)
+    };
+    (0..ROPE).map(move |i| {
+        let (a, b) = (point(i), point(i + 1));
+        let turn = Quat::from_rotation_arc(Vec3::Z, (b - a).normalize_or(Vec3::Z));
+        Mat4::from_scale_rotation_translation(Vec3::new(1.0, 1.0, a.distance(b)), turn, a)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::testing;
+
+    #[test]
+    fn everything_in_the_layout_is_there() {
+        let layout: LayoutFile = serde_json::from_str(LAYOUT).unwrap();
+        let _: HeightFile = serde_json::from_str(HEIGHTS).unwrap();
+        for (name, ..) in &layout.things {
+            let file = testing::assets().join(format!("models/{name}.gltf"));
+            assert!(file.is_file(), "{name}");
+        }
+        for name in ["pier", "boat", "boat_sail", OUTER] {
+            assert!(layout.things.iter().any(|t| t.0 == name), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_clock_never_goes_back() {
+        // A little behind, a little ahead, and in another world.
+        assert!(caught_up(10.0, 10.5, 0.01) > 10.01);
+        let slower = caught_up(10.0, 9.9, 0.01);
+        assert!((10.0..10.01).contains(&slower));
+        assert_eq!(caught_up(10.0, 500.0, 0.01), 500.0);
+    }
+
+    #[test]
+    fn boats_stay_at_the_pier_and_out_of_it() {
+        let coast = Coast::of("town").unwrap();
+        let models = testing::assets().join("models");
+        let picture = std::fs::read(models.join("beach.height.png")).unwrap();
+        let heights: HeightFile = serde_json::from_str(HEIGHTS).unwrap();
+        let waves = sea(coast, &heights, &picture).unwrap().waves(Vec2::X);
+        let layout: LayoutFile = serde_json::from_str(LAYOUT).unwrap();
+        let place = |name: &str| {
+            let thing = layout.things.iter().find(|t| t.0 == name).unwrap();
+            let at = Vec3::new(thing.1, thing.2, thing.3 + coast.edge);
+            (at, thing.4.to_radians())
+        };
+        let marks = |name: &str| load_gltf_marks(models.join(format!("{name}.gltf"))).unwrap();
+        let (pier, _) = place("pier");
+        let posts = marks("pier");
+        let posts = posts.iter().filter(|m| m.name.starts_with("moor_"));
+        let posts: Vec<Vec3> = posts.map(|m| m.position() + pier).collect();
+        for name in ["boat", "boat_sail"] {
+            let (home, yaw) = place(name);
+            let mut boat = moored(&marks(name), home, yaw, &posts);
+            let (mut nearest, mut farthest) = (f32::INFINITY, 0.0f32);
+            for i in 0..4_000 {
+                let at = boat.follow(&waves, f64::from(i) * 0.1);
+                farthest = farthest.max(boat.place().distance(Vec2::new(home.x, home.z)));
+                for z in [-2.3, -1.2, 0.0, 1.2, 2.3f32] {
+                    // Roughly a hull that gets narrower at both ends.
+                    let half = 0.83 * (1.0 - (z / 2.5).powi(4));
+                    for x in [-half, half] {
+                        let side = at.transform_point3(Vec3::new(x, 0.2, z));
+                        if side.z < pier.z + 22.0 {
+                            nearest = nearest.min((side.x - pier.x).abs());
+                        }
+                    }
+                }
+            }
+            println!("{name}: {nearest} m from the middle of the pier, {farthest} m away");
+            assert!(
+                nearest > 1.5 && farthest < 3.0,
+                "{name} {nearest} {farthest}"
+            );
+        }
+    }
+
+    #[test]
+    fn ropes_end_where_they_are_tied() {
+        let (a, b) = (Vec3::new(1.0, 0.5, 2.0), Vec3::new(3.0, 0.0, 2.5));
+        let pieces: Vec<Mat4> = hanging(a, b, 2.6).collect();
+        assert!(pieces[0].transform_point3(Vec3::ZERO).distance(a) < 1e-4);
+        assert!(pieces[ROPE - 1].transform_point3(Vec3::Z).distance(b) < 1e-4);
+        let middle = pieces[ROPE / 2].transform_point3(Vec3::ZERO);
+        assert!(middle.y < 0.0);
+    }
+
+    #[test]
+    fn the_boardwalk_is_level_and_as_wide_as_the_pier() {
+        let coast = Coast::of("town").unwrap();
+        let pier = load_gltf(testing::assets().join("models/pier.gltf")).unwrap();
+        let walk = boardwalk(coast, &pier);
+        walk.validate().unwrap();
+        let (low, high) = walk.bounds().unwrap();
+        assert!(high.y <= 0.0 && low.y > -0.06);
+        assert!((low.z - 40.0).abs() < 0.05 && (high.z - 48.0).abs() < 0.05);
+        assert!((high.x - low.x - 3.0).abs() < 0.25);
+    }
+}

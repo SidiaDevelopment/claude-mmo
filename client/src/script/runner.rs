@@ -278,6 +278,10 @@ impl Runner {
                 client.graphics.interface = *interface;
                 Ok(Progress::Done)
             }
+            Step::StandStillAt(time) => {
+                client.wind_time = Some(*time);
+                Ok(Progress::Done)
+            }
             Step::Effect(effect) => {
                 effect.apply(&mut client.graphics);
                 Ok(Progress::Done)

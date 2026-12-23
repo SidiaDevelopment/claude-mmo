@@ -90,7 +90,7 @@ mod tests {
 
     #[test]
     fn a_mixed_forest_outside_the_border() {
-        let data = crate::game::testing::data();
+        let data = crate::game::testing::lands();
         for map in data.maps.values() {
             let layout = Layout::new(map);
             let trees = plant(map, &layout, 70.0);

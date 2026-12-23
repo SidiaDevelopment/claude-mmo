@@ -18,6 +18,7 @@ use serde_json::json;
 
 use super::actors::portal_transform;
 use super::atmosphere::Look;
+use super::coast::Coast;
 use super::layout::Layout;
 use super::plan::{Built, Class, Plan};
 use super::props::{Prop, Textures};
@@ -155,6 +156,7 @@ fn dump_map(
     models: &Models,
     folder: &Path,
 ) -> anyhow::Result<()> {
+    let map = &*Coast::land(map);
     let plan = Plan::new(map, textures, |prop| models.bounds(prop.name()))?;
     let mut everything = Bounds::NOTHING;
     let mut counts: BTreeMap<Class, usize> = BTreeMap::new();
@@ -383,7 +385,7 @@ mod tests {
 
     #[test]
     fn the_dump_is_the_same_every_time_and_complete() {
-        let (data, assets) = (testing::data(), testing::assets());
+        let (data, assets) = (testing::lands(), testing::assets());
         let (one, two) = (Folder::new("one"), Folder::new("two"));
         dump(&data, &assets, &one.0).unwrap();
         dump(&data, &assets, &two.0).unwrap();
@@ -416,7 +418,7 @@ mod tests {
 
     #[test]
     fn a_written_mesh_reads_back_as_it_was() {
-        let (data, assets) = (testing::data(), testing::assets());
+        let (data, assets) = (testing::lands(), testing::assets());
         let textures = Textures::load(&assets).unwrap();
         let map = &data.maps["meadow"];
         let plan = Plan::new(map, &textures, |_| (Vec3::ZERO, Vec3::ONE)).unwrap();

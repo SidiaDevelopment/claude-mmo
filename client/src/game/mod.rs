@@ -249,6 +249,12 @@ impl World {
         self.attacking
     }
 
+    /// Seconds on the clock of the server that hosts the map, a little in the
+    /// past; 0 until it is known.
+    pub fn server_time(&self, now: f64) -> f64 {
+        self.clock.draw_time(now)
+    }
+
     /// Where another entity is drawn now. The server lets a monster stand so
     /// close that it would be drawn inside the player's body, and hidden by it;
     /// the picture keeps some space. Nothing but the picture uses this.

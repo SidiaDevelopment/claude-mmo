@@ -136,6 +136,8 @@ pub struct Props {
     pub textures: Textures,
     pub surfaces: Surfaces,
     pub grass: Grass,
+    /// The folder with everything, for what only one map needs.
+    pub assets: PathBuf,
 }
 
 /// Textures of what the client builds itself.
@@ -209,6 +211,7 @@ impl Props {
             grass: ctx.create_grass(&grass::style(&textures))?,
             textures,
             surfaces: Surfaces::load(assets),
+            assets: assets.to_owned(),
         })
     }
 

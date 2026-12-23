@@ -3,7 +3,7 @@
 use engine::egui::scroll_area::ScrollBarVisibility;
 use engine::egui::style::ScrollStyle;
 use engine::egui::{Button, ScrollArea, Slider, Ui};
-use engine::CloudQuality;
+use engine::{CloudQuality, WaterQuality};
 
 use super::theme;
 use crate::view::clock::TimeOfDay;
@@ -56,6 +56,25 @@ pub fn show(ui: &mut Ui, options: &mut SceneOptions) {
     theme::note(
         ui,
         "Clouds with a thickness, which throw shadows on the ground. Off: a flat layer. Needs Sky.",
+    );
+    theme::caption(ui, "Water");
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().button_padding.x = 13.0;
+        for (name, quality) in [
+            ("Off", WaterQuality::Off),
+            ("Low", WaterQuality::Low),
+            ("Medium", WaterQuality::Medium),
+            ("High", WaterQuality::High),
+        ] {
+            let button = Button::new(name).selected(quality == options.water);
+            if ui.add(button).clicked() {
+                options.water = quality;
+            }
+        }
+    });
+    theme::note(
+        ui,
+        "Waves, and from Medium on reflections of what is around. Off: a still, plain surface.",
     );
     theme::caption(ui, "Shadows");
     ui.horizontal_wrapped(|ui| {

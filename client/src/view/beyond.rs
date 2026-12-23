@@ -42,7 +42,8 @@ pub fn ground(textures: &Textures, map: &MapDef, layout: &Layout, floor: &Floor)
             vertex.tangent = ground::TANGENT;
             mesh.vertices.push(vertex);
             let inside = floor.contains(at + BLOCK / 2.0);
-            if !inside && ix + 1 < columns && iz + 1 < rows {
+            let sea = layout.coast.is_some_and(|c| at.y >= c.edge);
+            if !inside && !sea && ix + 1 < columns && iz + 1 < rows {
                 let a = iz * columns + ix;
                 let quad = ground::two_triangles(a, a + 1, a + columns, a + columns + 1);
                 mesh.indices.extend(quad);
@@ -112,7 +113,8 @@ pub fn trees(map: &MapDef, layout: &Layout) -> Vec<Object> {
         scale: tree.scale,
         light: tree.light,
     };
-    trees.iter().enumerate().map(object).collect()
+    let trees = trees.iter().enumerate().map(object);
+    trees.filter(|tree| layout.keeps(tree)).collect()
 }
 
 #[cfg(test)]
@@ -122,7 +124,7 @@ mod tests {
 
     #[test]
     fn the_ground_goes_on_around_that_of_the_plan() {
-        let data = testing::data();
+        let data = testing::lands();
         let textures = Textures::load(&testing::assets()).unwrap();
         for map in data.maps.values() {
             let layout = Layout::new(map);
@@ -146,10 +148,12 @@ mod tests {
                 }
             }
             let (lo, hi) = mesh.bounds().unwrap();
-            let all = (hi.x - lo.x) * (hi.z - lo.z);
-            let expected = all - floor.size.x * floor.size.y;
+            // Vertices beyond the coast stay unused.
+            let end = layout.coast.map_or(hi.z, |c| c.edge);
+            let hole = end.min(floor.corner.y + floor.size.y) - floor.corner.y;
+            let expected = (hi.x - lo.x) * (end - lo.z) - floor.size.x * hole;
             assert!((area - expected).abs() < 1.0, "{area} of {expected}");
-            assert!(lo.x < map.min[0] - 230.0 && hi.z > map.max[1] + 230.0);
+            assert!(lo.x < map.min[0] - 230.0 && lo.z < map.min[1] - 230.0);
         }
     }
 
@@ -172,7 +176,7 @@ mod tests {
 
     #[test]
     fn the_forest_goes_on_outside_that_of_the_plan() {
-        let data = testing::data();
+        let data = testing::lands();
         for map in data.maps.values() {
             let trees = trees(map, &Layout::new(map));
             assert!((500..3500).contains(&trees.len()), "{}", trees.len());

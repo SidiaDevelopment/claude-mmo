@@ -5,7 +5,7 @@ key = "town"
 name = "Stonebridge"
 safe = true
 min = [-40.0, -40.0]
-max = [40.0, 40.0]
+max = [40.0, 70.0]          # the town ends at z = 40; beyond is the way to the pier
 spawn = [0.0, 0.0]
 spawn_radius = 3.0
 
@@ -46,6 +46,34 @@ shape = "cylinder"
 center = [24.0, -10.0]
 radius = 1.2
 height = 6.0
+
+# The beach, on both sides of the way from the opening in the southern wall
+# (z = 40) to the end of the pier (z = 70). Low, so that they only stop feet.
+# The client knows the coast (client/src/view/coast.rs) and draws no houses here.
+[[obstacle]]
+shape = "box"
+center = [-16.75, 55.0]
+half_extents = [23.25, 15.0]
+height = 0.1
+
+[[obstacle]]
+shape = "box"
+center = [24.75, 55.0]
+half_extents = [15.25, 15.0]
+height = 0.1
+
+# What stands on the pier: a barrel and two crates; one steps over the rest
+[[obstacle]]
+shape = "cylinder"
+center = [9.1, 54.0]
+radius = 0.36
+height = 0.95
+
+[[obstacle]]
+shape = "box"
+center = [7.0, 61.65]
+half_extents = [0.5, 0.95]
+height = 0.8
 
 [[npc]]
 npc = "merchant"

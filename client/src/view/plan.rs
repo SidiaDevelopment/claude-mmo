@@ -162,6 +162,9 @@ impl Plan {
         let mut build_stones = |name: String, stones: Stones, at: Vec3| {
             let mut mesh = stones.textured(&textures.stone, &textures.plain_stone);
             let metres = unwrap::unwrap(&mut mesh);
+            if let (Some(coast), "town_wall") = (layout.coast, &name[..]) {
+                masonry::open(&mut mesh, coast.edge, coast.opening);
+            }
             built.push(Built {
                 name,
                 mesh,
@@ -233,6 +236,9 @@ impl Plan {
         objects.add_placed(Role::Plant, &plants.green);
         let mut tufts = Objects::default();
         tufts.add_placed(Role::Plant, &plants.tufts);
+        // Only now: what is left keeps its number.
+        objects.all.retain(|o| layout.keeps(o));
+        tufts.all.retain(|o| layout.keeps(o));
         Ok(Self {
             objects: objects.all,
             floors,

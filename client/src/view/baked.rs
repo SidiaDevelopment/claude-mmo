@@ -487,7 +487,7 @@ mod tests {
     fn the_files_in_the_repository_can_be_read() {
         // Whether they still fit is only said in the game: maps may change
         // before somebody has computed the light again.
-        let data = testing::data();
+        let data = testing::lands();
         let textures = Textures::load(&testing::assets()).unwrap();
         for map in data.maps.values() {
             let files = match read(&testing::assets().join("lightmaps"), &map.key) {

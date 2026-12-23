@@ -37,7 +37,8 @@ impl Backdrop {
         let offset = Vec3::new(angle.sin() * 26.0, 9.0, angle.cos() * 26.0);
         ctx.set_camera(Camera::look_at(self.center + offset, self.center));
         if let Some(scenery) = &self.scenery {
-            scenery.draw(ctx, self.center, grass);
+            let time = ctx.elapsed();
+            scenery.draw(ctx, self.center, grass, time);
         }
         let size = ctx.viewport();
         let egui = ctx.egui();

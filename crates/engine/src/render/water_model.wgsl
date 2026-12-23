@@ -184,17 +184,24 @@ fn incoming_wave(coast: Coast, rest: vec2<f32>) -> Incoming {
 }
 
 // How wet a place is: 1 while water is over it, and then for some seconds less and
-// less. The second number is 1 only right after that, while it still shines.
+// less. The second number is 1 only right after that, while there is still a film of
+// water on it, and 0 again below the water, which has a surface of its own.
 fn wetness_at(world: vec3<f32>) -> vec2<f32> {
     let coast = coast_at(world.xz);
     // What stands in deeper water has a tide line in its own colours.
     let beach = 1.0 - smoothstep(0.3, 0.8, coast.depth);
     // Behind a dune the ground is dry, however low it is.
-    let above = max(world.y - water.place.x, -coast.depth - 0.04);
+    let ground = max(world.y - water.place.x, -coast.depth - 0.04);
+    // Water creeps further into the sand here than there: no sharp line.
+    let creeps = water_noise(world.xz * 1.3, 21u) * 0.6 + water_noise(world.xz * 5.1, 22u) * 0.4;
+    let above = ground + (creeps - 0.35) * 0.09 * water.place.z;
     let phase = water.clock.x + coast.arrival / SURF_PERIOD;
     let whole = floor(phase);
     let part = phase - whole;
     var wet = 0.0;
+    var fresh = 0.0;
+    // Of the water that is here now.
+    var over = 0.0;
     // This wave and those before it, for 24 seconds.
     for (var i = 0; i < 5; i++) {
         let crest = u32((i32(water.clock.y) + i32(whole) - i) & SURF_CRESTS);
@@ -209,12 +216,18 @@ fn wetness_at(world: vec3<f32>) -> vec2<f32> {
             let angle = acos(sqrt(saturate(place)));
             left_at = SURF_UP + (1.0 - SURF_UP) * angle / HALF_TURN;
         }
-        let reached = 1.0 - smoothstep(highest - 0.05, highest + 0.02, place);
-        let age = max(part + f32(i) - left_at, 0.0) * 0.25;
-        wet = max(wet, reached * saturate(1.0 - age));
+        // Far up there was only little water, and it was there only shortly.
+        let reached = 1.0 - smoothstep(highest - 0.30, highest + 0.03, place);
+        let age = max(part + f32(i) - left_at, 0.0);
+        wet = max(wet, reached * saturate(1.0 - age * 0.25));
+        // The film is gone after 3 seconds.
+        fresh = max(fresh, reached * reached * (1.0 - smoothstep(0.0, 0.5, age)));
+        if i == 0 {
+            over = water.place.z * (size * run_up_at(part) - 0.25) - ground;
+        }
     }
-    let fresh = smoothstep(0.55, 1.0, wet);
-    return vec2<f32>(sqrt(wet), fresh) * beach;
+    fresh *= 1.0 - smoothstep(0.0, 0.03, over);
+    return vec2<f32>(wet * (2.0 - wet), fresh) * beach;
 }
 
 // Sand that a wave has left is darker, and shines as long as there is water on it.
@@ -234,17 +247,16 @@ fn with_wetness(color: vec3<f32>, world: vec3<f32>, smooth_normal: vec3<f32>) ->
     let grey = sky_brightness(color);
     let dark = (color + (color - grey) * 0.15) * 0.55;
     var seen = mix(color, dark, wet.x);
-    // Not under water.
-    let dry = smoothstep(-0.25, -0.1, above / water.place.z);
-    if has_sky() && wet.y * dry > 0.0 {
+    if has_sky() && wet.y > 0.0 {
         let normal = normalize(smooth_normal);
         let view = normalize(world - globals.camera_position.xyz);
         let grazing = 1.0 - saturate(-dot(view, normal));
         let square = grazing * grazing;
-        let mirror = 0.02 + 0.7 * square * square * grazing;
+        // Sand is rough also with water between its grains.
+        let mirror = 0.02 + 0.45 * square * square * grazing;
         let above_ground = reflect(view, normal);
         let there = textureSampleLevel(sky_cube, sky_sampler, above_ground, 1.0).rgb;
-        seen = mix(seen, there, mirror * wet.y * dry * saturate(normal.y));
+        seen = mix(seen, there, mirror * wet.y * saturate(normal.y));
     }
     return seen;
 }

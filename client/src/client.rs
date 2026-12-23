@@ -351,6 +351,7 @@ impl Client {
                 particles: ctx.particle_count(),
                 lights: ctx.local_light_stats(),
                 clouds: ctx.cloud_time(),
+                water: ctx.water_time(),
                 baked_light: self
                     .in_game()
                     .map(|game| (game.world.map.key.clone(), game.scenery.baked_light())),
@@ -679,7 +680,8 @@ impl InGame {
             }
         }
 
-        self.scenery.draw(ctx, position, grass);
+        let time = self.world.server_time(now);
+        self.scenery.draw(ctx, position, grass, time);
         self.actors
             .draw(ctx, models, &self.scenery, &self.world, position, now);
         self.nameplates
