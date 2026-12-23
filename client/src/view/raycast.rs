@@ -4,6 +4,13 @@
 use engine::{Ray, Vec3};
 use gamedata::Obstacle;
 
+use crate::game::World;
+
+/// Obstacles go down to here, below the lowest ground.
+const BOTTOM: f32 = -100.0;
+/// Metres between two looks at the ground along a ray. Hills are far wider.
+const STEP: f32 = 1.0;
+
 /// Distance along the ray to an upright cylinder from `base` (centre of its
 /// bottom), 0 if the ray starts inside.
 pub fn cylinder(ray: &Ray, base: Vec3, radius: f32, height: f32) -> Option<f32> {
@@ -39,6 +46,7 @@ pub fn cuboid(ray: &Ray, min: Vec3, max: Vec3) -> Option<f32> {
     ])
 }
 
+/// `height`: of its top, from height 0.
 pub fn obstacle(ray: &Ray, obstacle: &Obstacle) -> Option<f32> {
     match obstacle {
         Obstacle::Box {
@@ -47,14 +55,14 @@ pub fn obstacle(ray: &Ray, obstacle: &Obstacle) -> Option<f32> {
             height,
         } => cuboid(
             ray,
-            Vec3::new(x - hx, 0.0, z - hz),
+            Vec3::new(x - hx, BOTTOM, z - hz),
             Vec3::new(x + hx, *height, z + hz),
         ),
         Obstacle::Cylinder {
             center: [x, z],
             radius,
             height,
-        } => cylinder(ray, Vec3::new(*x, 0.0, *z), *radius, *height),
+        } => cylinder(ray, Vec3::new(*x, BOTTOM, *z), *radius, *height - BOTTOM),
     }
 }
 
@@ -63,6 +71,42 @@ pub fn first_obstacle(ray: &Ray, obstacles: &[Obstacle]) -> Option<f32> {
     obstacles
         .iter()
         .filter_map(|o| obstacle(ray, o))
+        .min_by(f32::total_cmp)
+}
+
+/// Distance along the ray, up to `reach`, to where it goes into the ground.
+/// `height`: that of the ground at x and z.
+pub fn ground(ray: &Ray, reach: f32, height: impl Fn(f32, f32) -> f32) -> Option<f32> {
+    let below = |distance: f32| {
+        let at = ray.origin + ray.direction * distance;
+        at.y < height(at.x, at.z)
+    };
+    let steps = (1..).map(|i| i as f32 * STEP).take_while(|d| *d < reach);
+    let mut inside = steps.chain([reach]).find(|d| below(*d))?;
+    let mut outside = (inside - STEP).max(0.0);
+    for _ in 0..8 {
+        let middle = (inside + outside) / 2.0;
+        if below(middle) {
+            inside = middle;
+        } else {
+            outside = middle;
+        }
+    }
+    Some(inside)
+}
+
+/// Distance to the first thing on the ray that one cannot see through, up to
+/// `reach`: an obstacle or a hill.
+pub fn first_opaque(ray: &Ray, world: &World, reach: f32) -> Option<f32> {
+    let obstacle = first_obstacle(ray, &world.obstacles).filter(|d| *d < reach);
+    // Flat ground hides nobody who stands on it.
+    let hills = world.collision.terrain().is_some();
+    let hill = hills
+        .then(|| ground(ray, reach, |x, z| world.collision.height_at(x, z)))
+        .flatten();
+    [obstacle, hill]
+        .into_iter()
+        .flatten()
         .min_by(f32::total_cmp)
 }
 
@@ -125,5 +169,17 @@ mod tests {
         assert!((obstacle(&north, &wall).unwrap() - 9.0).abs() < 1e-4);
         assert!((first_obstacle(&north, &[wall, tree]).unwrap() - 4.0).abs() < 1e-4);
         assert_eq!(first_obstacle(&north, &[]), None);
+    }
+
+    #[test]
+    fn a_hill_is_in_the_way() {
+        // Rises from z = 10 on by 1 in 2.
+        let hill = |_: f32, z: f32| ((z - 10.0) * 0.5).max(0.0);
+        let level = ray([0., 2., 0.], [0., 0., 1.]);
+        assert!((ground(&level, 50.0, hill).unwrap() - 14.0).abs() < 0.01);
+        assert_eq!(ground(&level, 13.5, hill), None, "in front of it");
+        assert_eq!(ground(&ray([0., 2., 0.], [0., 1., 1.]), 50.0, hill), None);
+        let down = ground(&ray([0., 2., 0.], [0., -1., 0.]), 2.5, hill);
+        assert!((down.unwrap() - 2.0).abs() < 0.01);
     }
 }

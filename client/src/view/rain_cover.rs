@@ -10,6 +10,7 @@ use gamedata::MapDef;
 use serde::Deserialize;
 
 use super::coast::Coast;
+use super::land::Land;
 use super::props::Prop;
 
 /// Side of a cell in metres.
@@ -65,6 +66,7 @@ pub struct Things {
     size: (usize, usize),
     /// From this z on the ground is that of the shore.
     edge: f32,
+    land: Land,
     meshes: Vec<(MeshData, Mat4)>,
 }
 
@@ -96,6 +98,7 @@ impl Things {
             corner,
             size: (size.x as usize, size.y as usize),
             edge: Coast::of(&map.key).map_or(f32::INFINITY, |c| c.edge),
+            land: Land::of(map),
             meshes,
         }
     }
@@ -121,6 +124,8 @@ impl Things {
                     level + (-shore.depth_at(x, z)).max(0.0)
                 }
             });
+        } else if !self.land.is_flat() {
+            cover = cover.with_ground(|x, z| self.land.height(Vec2::new(x, z)));
         }
         for (mesh, place) in &self.meshes {
             cover.add(mesh, *place);
@@ -167,6 +172,15 @@ mod tests {
         assert!(cover.height_at(3.0, 2.0) > 2.0);
         assert!(has_roof(&cover, Vec3::new(3.0, 0.0, 2.0)));
         assert!(!has_roof(&cover, Vec3::new(-20.0, 0.0, 2.0)));
+        // Drops end on the hills, which are no roofs.
+        let meadow = &data.maps["meadow"];
+        let hills = Things::new(meadow, &shelters, std::iter::empty(), &assets);
+        let hills = hills.cover(None).unwrap();
+        let knoll = Vec2::new(36.0, -30.0);
+        let top = Land::of(meadow).on(knoll);
+        assert!(top.y > 5.0);
+        assert!((hills.height_at(top.x, top.z) - top.y).abs() < 0.3);
+        assert!(!has_roof(&hills, top));
         // The deck is as high as the land, and so only shows above lower ground.
         let (pier, place) = pier(Coast::of("town").unwrap(), &assets).unwrap();
         let mut sea = RainCover::new(Vec2::new(0.0, 40.0), CELL, (50, 100), -3.0).unwrap();

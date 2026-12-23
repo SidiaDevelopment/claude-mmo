@@ -10,6 +10,8 @@ use crate::game::World;
 
 /// Entities are a little easier to hit than they look.
 const MARGIN: f32 = 0.15;
+/// Nobody is seen farther away than this.
+const PICKED: f32 = 150.0;
 
 /// The nearest entity under a window position that is not behind an obstacle.
 pub fn entity_at(
@@ -36,7 +38,7 @@ pub fn entity_at(
         Some((*id, feet, radius, height))
     });
     let shapes = shapes.flatten();
-    let blocked = raycast::first_obstacle(&ray, &world.map.obstacle);
+    let blocked = raycast::first_opaque(&ray, world, PICKED);
     nearest_hit(&ray, shapes, blocked)
 }
 

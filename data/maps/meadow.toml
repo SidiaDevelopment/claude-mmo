@@ -25,6 +25,15 @@ max = [64.0, 64.0]
 spawn = [0.0, 0.0]          # where players appear and respawn
 spawn_radius = 3.0          # players are scattered this far around `spawn`
 
+# Written by `cargo run -p terraingen`, which knows this file's spawn, portal,
+# obstacles and spawners: change the hills there when moving one of them.
+[terrain]
+heights = "meadow.height.png"
+min = [-64.0, -64.0]
+max = [64.0, 64.0]
+height_min = -4.0
+height_max = 8.0
+
 # Solid obstacles. shape = "box" (center, half_extents, height) or
 # shape = "cylinder" (center, radius, height).
 [[obstacle]]

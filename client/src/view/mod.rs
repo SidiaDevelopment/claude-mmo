@@ -18,6 +18,7 @@ mod forest;
 pub mod grass;
 mod ground;
 mod lamps;
+pub mod land;
 mod layout;
 mod masonry;
 pub mod nameplates;

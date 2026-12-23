@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gamedata::{GameData, Heightfield, Terrain, TerrainConfig};
+use gamedata::{GameData, Heightfield, MapDef, Obstacle, Terrain, TerrainConfig};
 
 /// Three by two samples, two metres apart.
 fn small() -> Heightfield {
@@ -115,6 +115,10 @@ impl Folder {
     fn load(&self, section: &str) -> Result<GameData, String> {
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/maps/meadow.toml");
         let text = std::fs::read_to_string(data).unwrap();
+        // Without the section it has itself, up to the next one.
+        let (before, own) = text.split_once("\n[terrain]\n").unwrap();
+        let after = own.find("\n[[").unwrap();
+        let text = before.to_string() + &own[after..];
         std::fs::write(self.0.join("maps/meadow.toml"), text + section).unwrap();
         GameData::load(&self.0).map_err(|e| e.to_string())
     }
@@ -180,4 +184,105 @@ fn the_real_rules_are_these() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let rules = GameData::load(dir).unwrap().game.terrain;
     assert_eq!((rules.max_slope_degrees, rules.wading_depth), (40.0, 0.5));
+}
+
+fn real_data() -> GameData {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    GameData::load(dir).unwrap()
+}
+
+/// The town stays as it was; the meadow has hills to walk up, and its middle
+/// and its edge are at height 0.
+#[test]
+fn the_real_meadow_has_hills() {
+    let data = real_data();
+    assert!(data.maps["town"].terrain.is_none());
+    let meadow = &data.maps["meadow"];
+    let heights = meadow.terrain.as_ref().unwrap().heights();
+    assert!(heights.height_at(36.0, -30.0) > 6.0);
+    assert!(heights.height_at(-28.0, 31.0) < -1.0);
+    let arrival = &data.maps["town"].portal[0];
+    assert_eq!(arrival.target_map, "meadow");
+    let level = [meadow.spawn, meadow.portal[0].center, arrival.target_pos];
+    for [x, z] in level.into_iter().chain([[64.0, 9.0], [-31.0, -64.0]]) {
+        assert_eq!(heights.height_at(x, z), 0.0, "{x} {z}");
+        assert!(heights.slope_at(x, z) < 1e-3, "{x} {z}");
+    }
+    for spawner in &meadow.spawner {
+        let [x, z] = spawner.center;
+        assert!(heights.slope_at(x, z) < 0.1, "{:?}", spawner.center);
+    }
+}
+
+/// Whoever stands somewhere on the meadow can walk to every other place on it.
+#[test]
+fn everywhere_on_the_real_meadow_can_be_reached() {
+    let data = real_data();
+    let map = &data.maps["meadow"];
+    let open = open_places(map, data.game.player.radius);
+    let side = (open.len() as f32).sqrt() as usize;
+    let index = |[x, z]: [f32; 2]| {
+        let place = |v: f32, min: f32| ((v - min) / STEP) as usize;
+        place(z, map.min[1]) * side + place(x, map.min[0])
+    };
+
+    let mut reached = vec![false; open.len()];
+    let mut next = vec![index(map.spawn)];
+    while let Some(i) = next.pop() {
+        if !open[i] || std::mem::replace(&mut reached[i], true) {
+            continue;
+        }
+        let (x, z) = (i % side, i / side);
+        next.extend((x > 0).then(|| i - 1));
+        next.extend((x + 1 < side).then(|| i + 1));
+        next.extend((z > 0).then(|| i - side));
+        next.extend((z + 1 < side).then(|| i + side));
+    }
+
+    for spawner in &map.spawner {
+        assert!(reached[index(spawner.center)], "{:?}", spawner.center);
+    }
+    for portal in &map.portal {
+        assert!(reached[index(portal.center)], "{:?}", portal.center);
+    }
+    let closed = open.iter().filter(|open| !**open).count();
+    assert!(closed > 0, "the ruins and the bank are in the way");
+    let pockets = (0..open.len()).filter(|i| open[*i] && !reached[*i]);
+    let pockets: Vec<_> = pockets.map(|i| (i % side, i / side)).collect();
+    assert!(pockets.is_empty(), "{pockets:?}");
+}
+
+/// Distance between the places looked at, in metres.
+const STEP: f32 = 0.25;
+
+/// Row by row, whether someone this wide can stand there.
+fn open_places(map: &MapDef, radius: f32) -> Vec<bool> {
+    let terrain = map.terrain.as_ref().unwrap();
+    let side = [0, 1].map(|i| ((map.max[i] - map.min[i]) / STEP) as usize);
+    let is_open = |x: f32, z: f32| {
+        let around = (-2..=2).flat_map(|i| (-2..=2).map(move |j| (i as f32, j as f32)));
+        let mut around = around.map(|(i, j)| (i * 0.5 * radius, j * 0.5 * radius));
+        let ground = around.all(|(dx, dz)| {
+            dx * dx + dz * dz > radius * radius || terrain.is_walkable(x + dx, z + dz)
+        });
+        let free = |o: &Obstacle| match o {
+            Obstacle::Box {
+                center,
+                half_extents,
+                ..
+            } => {
+                (x - center[0]).abs() > half_extents[0] + radius
+                    || (z - center[1]).abs() > half_extents[1] + radius
+            }
+            Obstacle::Cylinder {
+                center, radius: r, ..
+            } => (x - center[0]).hypot(z - center[1]) > r + radius,
+        };
+        ground && map.obstacle.iter().all(free)
+    };
+    let places = (0..side[1]).flat_map(|j| (0..side[0]).map(move |i| (i as f32, j as f32)));
+    places
+        .map(|(i, j)| (map.min[0] + (i + 0.5) * STEP, map.min[1] + (j + 0.5) * STEP))
+        .map(|(x, z)| is_open(x, z))
+        .collect()
 }

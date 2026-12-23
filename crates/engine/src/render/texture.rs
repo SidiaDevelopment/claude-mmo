@@ -111,7 +111,8 @@ struct GroundSettings {
     level: [f32; 4],
     /// The smaller version of the detail that a vertex reads.
     mip: [f32; 4],
-    /// Distance at which the displacement begins to fade, 1 / (end - start).
+    /// Distance at which the displacement begins to fade, 1 / (end - start);
+    /// [`Material::cliff`] or 0.
     fade: [f32; 4],
 }
 
@@ -337,12 +338,17 @@ impl Textures {
                 let (width, height) = pictures[i].size;
                 (fade.2 * scale * width.max(height) as f32).max(1.0).log2()
             };
+            // Without a second layer nothing would read it.
+            let cliff = material
+                .cliff
+                .filter(|_| layers.len() == LAYERS)
+                .unwrap_or(0.0);
             settings = Some(GroundSettings {
                 layers: [scale(0), relief(0), scale(1), relief(1)],
                 metres: [a, b, c, f32::from(u8::from(detailed))],
                 level: [la, lb, lc, 0.0],
                 mip: [mip(1, 1.0), mip(4, scale(0)), mip(5, scale(1)), 0.0],
-                fade: [fade.0, 1.0 / (fade.1 - fade.0).max(1e-3), 0.0, 0.0],
+                fade: [fade.0, 1.0 / (fade.1 - fade.0).max(1e-3), cliff, 0.0],
             });
             if displacement.is_some() {
                 reach = a.abs().max(b.abs()).max(c.abs());

@@ -5,7 +5,6 @@ use std::collections::HashMap;
 
 use engine::egui::{self, Align2, Color32, FontId, Painter, Pos2, Rect, Stroke};
 use engine::{Context, Ray, Vec3};
-use gamedata::Obstacle;
 use protocol::EntityId;
 
 use super::actors::{portal_covers_player, Models};
@@ -176,7 +175,9 @@ impl Nameplates {
                 models.height(&entity.kind)
             };
             let at = project(ctx, feet + Vec3::Y * (height + 0.25))?;
-            let hidden = is_hidden(eye, feet, height, &world.map.obstacle);
+            let hidden = is_hidden(eye, feet, height, |ray, reach| {
+                raycast::first_opaque(ray, world, reach)
+            });
             let at_its_place = self.plates.get(id).is_some_and(|s| s.lift < 1.0);
             Some(Plate {
                 id: *id,
@@ -217,7 +218,9 @@ impl Nameplates {
         }
         let mut offsets = HashMap::new();
         for number in &world.effects.numbers {
-            if is_hidden(eye, number.at, 1.0, &world.map.obstacle) {
+            if is_hidden(eye, number.at, 1.0, |ray, reach| {
+                raycast::first_opaque(ray, world, reach)
+            }) {
                 continue;
             }
             let Some(start) = project(ctx, number.at + Vec3::Y * 1.2) else {
@@ -305,14 +308,20 @@ fn overlap(a: &Rect, b: &Rect) -> bool {
 }
 
 /// Neither the upper nor the lower half of a body can be seen from `eye`.
-fn is_hidden(eye: Vec3, feet: Vec3, height: f32, obstacles: &[Obstacle]) -> bool {
+/// `opaque`: the distance to the first thing on a ray, up to a distance.
+fn is_hidden(
+    eye: Vec3,
+    feet: Vec3,
+    height: f32,
+    opaque: impl Fn(&Ray, f32) -> Option<f32>,
+) -> bool {
     [0.9, 0.35].iter().all(|part| {
         let to = feet + Vec3::Y * height * *part - eye;
         let ray = Ray {
             origin: eye,
             direction: to.normalize_or_zero(),
         };
-        raycast::first_obstacle(&ray, obstacles).is_some_and(|d| d < to.length())
+        opaque(&ray, to.length()).is_some_and(|d| d < to.length())
     })
 }
 
@@ -412,6 +421,8 @@ pub fn bar(painter: &Painter, rect: Rect, part: f32, color: Color32) {
 
 #[cfg(test)]
 mod tests {
+    use gamedata::Obstacle;
+
     use super::*;
 
     fn rect(x: f32, y: f32) -> Rect {
@@ -482,11 +493,12 @@ mod tests {
             half_extents: [3.0, 1.0],
             height: 2.0,
         }];
+        let wall = |ray: &Ray, _| raycast::first_obstacle(ray, &wall);
         let eye = Vec3::new(0.0, 1.5, 0.0);
         let behind = Vec3::new(0.0, 0.0, 10.0);
-        assert!(is_hidden(eye, behind, 1.8, &wall));
-        assert!(!is_hidden(eye, Vec3::new(0.0, 0.0, 3.0), 1.8, &wall));
-        assert!(!is_hidden(eye.with_y(20.0), behind, 1.8, &wall));
-        assert!(!is_hidden(eye, Vec3::new(8.0, 0.0, 10.0), 1.8, &wall));
+        assert!(is_hidden(eye, behind, 1.8, wall));
+        assert!(!is_hidden(eye, Vec3::new(0.0, 0.0, 3.0), 1.8, wall));
+        assert!(!is_hidden(eye.with_y(20.0), behind, 1.8, wall));
+        assert!(!is_hidden(eye, Vec3::new(8.0, 0.0, 10.0), 1.8, wall));
     }
 }

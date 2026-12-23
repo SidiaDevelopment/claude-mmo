@@ -4,9 +4,11 @@
 
 use std::collections::HashMap;
 
-use engine::{Color, Context, Emitter, Mat4, ParticleStyle, SpawnArea, Vec3};
+use engine::{Color, Context, Emitter, Mat4, ParticleStyle, Quat, SpawnArea, Vec2, Vec3};
 use protocol::EntityId;
 
+use super::land::{self, Land};
+use super::scenery::Scenery;
 use crate::game::effects::{Flare, HitKind};
 use crate::game::World;
 
@@ -53,11 +55,12 @@ impl Sparks {
         ctx: &mut Context,
         world: &World,
         now: f64,
-        on: bool,
+        scenery: &Scenery,
         length: impl Fn(&str) -> f32,
     ) {
         let last = self.last.replace(now).unwrap_or(now);
-        if !on {
+        let land = scenery.land();
+        if !scenery.particles() {
             *self = Self {
                 last: self.last,
                 ..Self::default()
@@ -68,7 +71,7 @@ impl Sparks {
         let new = |start: f64| start > last && start <= now;
         for (flare, start) in &world.effects.flares {
             if new(*start) {
-                self.flare(ctx, flare, *start);
+                self.flare(ctx, land, flare, *start);
             }
         }
         for number in &world.effects.numbers {
@@ -89,7 +92,7 @@ impl Sparks {
         }
         self.falls.retain(|fall| {
             if fall.time <= now {
-                ctx.burst(&dust(fall.radius), up(fall.at, 0.1), 12);
+                ctx.burst(&dust(fall.radius), along(land, fall.at, 0.1), 12);
             }
             fall.time > now
         });
@@ -115,13 +118,13 @@ impl Sparks {
         ctx.set_emitting(emitter, visible);
     }
 
-    fn flare(&mut self, ctx: &mut Context, flare: &Flare, start: f64) {
+    fn flare(&mut self, ctx: &mut Context, land: &Land, flare: &Flare, start: f64) {
         match *flare {
             Flare::Burst { center, radius } => {
-                ctx.burst(&whirl(radius), up(center, 0.5), 44);
-                ctx.burst(&swept(radius), up(center, 0.1), 16);
+                ctx.burst(&whirl(radius), along(land, center, 0.5), 44);
+                ctx.burst(&swept(radius), along(land, center, 0.1), 16);
             }
-            Flare::Glow { center } => ctx.burst(&healing(), up(center, 0.15), 26),
+            Flare::Glow { center } => ctx.burst(&healing(), along(land, center, 0.15), 26),
             Flare::Bolt { from, to } => self.bolts.push(Bolt {
                 from,
                 to,
@@ -135,6 +138,12 @@ impl Sparks {
 
 fn up(at: Vec3, height: f32) -> Mat4 {
     Mat4::from_translation(at + Vec3::Y * height)
+}
+
+/// The same for what spreads along the ground.
+fn along(land: &Land, at: Vec3, height: f32) -> Mat4 {
+    let slope = land.gradient(Vec2::new(at.x, at.z));
+    up(at, height) * Mat4::from_quat(Quat::from_rotation_arc(Vec3::Y, land::normal(slope)))
 }
 
 fn hit(ctx: &mut Context, at: Vec3, kind: HitKind) {

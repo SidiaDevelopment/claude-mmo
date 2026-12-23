@@ -18,6 +18,7 @@ use engine::{Vec2, Vec3};
 use gamedata::MapDef;
 
 use super::ground::{self, Block, Floor, BLOCK, FINE};
+use super::land::{self, Land};
 use super::layout::Layout;
 
 /// Vertices along each of the ground's finer squares: 5 cm apart.
@@ -61,7 +62,7 @@ impl Sink {
 
     fn apply(self, mesh: &mut MeshData) {
         for vertex in &mut mesh.vertices {
-            vertex.position[1] = self.at(vertex.layers);
+            vertex.position[1] += self.at(vertex.layers);
         }
     }
 }
@@ -111,12 +112,12 @@ impl Cobbles {
     pub fn draw(&self, ctx: &mut Context, looks: &[Appearance]) {
         let eye = ctx.camera().position;
         let mut tiles = self.tiles.borrow_mut();
-        tiles.retain(|block, _| distance(eye, *block) < FADE.1 + AHEAD + KEPT);
+        tiles.retain(|block, _| distance(&self.layout.land, eye, *block) < FADE.1 + AHEAD + KEPT);
         let mut missing = Vec::new();
         for ((ground, floor), look) in self.grounds.iter().zip(looks) {
             ctx.draw(ground, Mat4::IDENTITY, *look);
             for block in &floor.paved {
-                let distance = distance(eye, *block);
+                let distance = distance(&self.layout.land, eye, *block);
                 match tiles.get(block) {
                     Some(Some(tile)) if distance < FADE.1 => {
                         ctx.draw(tile, Mat4::IDENTITY, *look);
@@ -168,10 +169,10 @@ fn raised(mut material: Material) -> Material {
 }
 
 /// From a place to the nearest point of a block.
-fn distance(from: Vec3, block: Block) -> f32 {
+fn distance(land: &Land, from: Vec3, block: Block) -> f32 {
     let corner = ground::corner_of(block);
     let nearest = Vec2::new(from.x, from.z).clamp(corner, corner + BLOCK);
-    from.distance(Vec3::new(nearest.x, 0.0, nearest.y))
+    from.distance(land.on(nearest))
 }
 
 /// Fine ground exactly in the plane of the coarse one: each of its triangles
@@ -183,8 +184,11 @@ fn tile(layout: &Layout, floor: &Floor, block: Block, sink: Sink) -> MeshData {
     let shades = ground::shades(layout, corner);
     let at = |i: u32, j: u32| {
         let part = Vec2::new(i as f32, j as f32) / FINE as f32;
-        let layers = ground::covers(layout, corner + part * BLOCK);
-        [layers[0], layers[1], sink.at(layers)]
+        let at = corner + part * BLOCK;
+        let layers = ground::covers(layout, at);
+        let height = layout.land.height(at) + sink.at(layers);
+        let slope = layout.land.gradient(at);
+        [layers[0], layers[1], height, slope.x, slope.y]
     };
     let mut mesh = MeshData::default();
     let mut known = vec![None; SIDE * SIDE];
@@ -192,7 +196,7 @@ fn tile(layout: &Layout, floor: &Floor, block: Block, sink: Sink) -> MeshData {
         let corners = [at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1)];
         if corners
             .iter()
-            .all(|[dirt, stone, _]| dirt.max(*stone) <= 0.0)
+            .all(|[dirt, stone, ..]| dirt.max(*stone) <= 0.0)
         {
             continue;
         }
@@ -201,12 +205,11 @@ fn tile(layout: &Layout, floor: &Floor, block: Block, sink: Sink) -> MeshData {
             let slot = &mut known[down as usize * SIDE + across as usize];
             *slot.get_or_insert_with(|| {
                 let inside = Vec2::new(x as f32, z as f32) / SPLIT as f32;
-                let [dirt, stone, height] = between(&corners, inside);
+                let [dirt, stone, height, along_x, along_z] = between(&corners, inside);
                 let part = Vec2::new(across as f32, down as f32) / (FINE * SPLIT) as f32;
                 let color = ground::blend(&shades, part);
                 let mut vertex = floor.vertex(corner + part * BLOCK, color, [dirt, stone]);
-                vertex.position[1] = height;
-                vertex.tangent = ground::TANGENT;
+                land::raise(&mut vertex, height, Vec2::new(along_x, along_z));
                 mesh.vertices.push(vertex);
                 mesh.vertices.len() as u32 - 1
             })
@@ -221,8 +224,8 @@ fn tile(layout: &Layout, floor: &Floor, block: Block, sink: Sink) -> MeshData {
 }
 
 /// Between the corners of a square as [`ground::two_triangles`] has them.
-fn between([a, b, c, d]: &[[f32; 3]; 4], at: Vec2) -> [f32; 3] {
-    [0, 1, 2].map(|i| {
+fn between<const N: usize>([a, b, c, d]: &[[f32; N]; 4], at: Vec2) -> [f32; N] {
+    std::array::from_fn(|i| {
         if at.x + at.y <= 1.0 {
             a[i] + at.x * (b[i] - a[i]) + at.y * (c[i] - a[i])
         } else {
@@ -239,7 +242,8 @@ mod tests {
     use crate::view::surface::Surfaces;
 
     fn material(textures: &Textures) -> Material {
-        let mut mesh = MeshData::cuboid(Vec3::ONE).textured(ground::material(textures));
+        let mut mesh =
+            MeshData::cuboid(Vec3::ONE).textured(ground::material(textures, &Land::default()));
         Surfaces::load(&testing::assets()).apply(textures, &mut mesh);
         mesh.textured.remove(0).material
     }
@@ -309,13 +313,19 @@ mod tests {
     #[test]
     fn without_height_maps_the_ground_stays_where_it_is() {
         let textures = Textures::load(&testing::assets()).unwrap();
-        let sink = Sink::of(&ground::material(&textures));
+        let sink = Sink::of(&ground::material(&textures, &Land::default()));
         assert_eq!(sink.at([1.0, 1.0]), 0.0);
     }
 
     #[test]
     fn the_distance_is_to_the_nearest_point() {
-        assert_eq!(distance(Vec3::new(1.0, 3.0, 2.0), (0, 0)), 3.0);
-        assert_eq!(distance(Vec3::new(-3.0, 0.0, 8.0), (0, 0)), 5.0);
+        assert_eq!(
+            distance(&Land::default(), Vec3::new(1.0, 3.0, 2.0), (0, 0)),
+            3.0
+        );
+        assert_eq!(
+            distance(&Land::default(), Vec3::new(-3.0, 0.0, 8.0), (0, 0)),
+            5.0
+        );
     }
 }

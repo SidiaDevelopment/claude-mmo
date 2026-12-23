@@ -30,7 +30,7 @@ use std::sync::Arc;
 use anyhow::Context as _;
 use collision::CollisionWorld;
 use engine::Vec3;
-use gamedata::{GameData, MapDef};
+use gamedata::{GameData, MapDef, Obstacle};
 use protocol::{EnteredWorld, EntityId, GameRequest, ItemRequest, SelfStats, ShopRequest};
 
 use cues::{Cue, Sound};
@@ -76,6 +76,9 @@ pub struct World {
     pub data: Arc<GameData>,
     pub map: MapDef,
     pub collision: CollisionWorld,
+    /// Those of the map, as high as their tops are above height 0, wherever the
+    /// ground is that they stand on: what rays are compared with.
+    pub obstacles: Vec<Obstacle>,
     pub name: String,
     pub you: EntityId,
     pub me: Predictor,
@@ -145,6 +148,20 @@ pub struct Banner {
 
 pub const BANNER_SECONDS: f64 = 4.0;
 
+fn raised(obstacles: &[Obstacle], collision: &CollisionWorld) -> Vec<Obstacle> {
+    let ground = |[x, z]: [f32; 2]| collision.height_at(x, z);
+    let raise = |obstacle: &Obstacle| {
+        let mut obstacle = obstacle.clone();
+        match &mut obstacle {
+            Obstacle::Box { center, height, .. } | Obstacle::Cylinder { center, height, .. } => {
+                *height += ground(*center);
+            }
+        }
+        obstacle
+    };
+    obstacles.iter().map(raise).collect()
+}
+
 impl World {
     pub fn new(data: Arc<GameData>, name: String, entered: EnteredWorld) -> anyhow::Result<Self> {
         let map = data.maps.get(&entered.map).cloned().with_context(|| {
@@ -155,8 +172,10 @@ impl World {
             )
         })?;
         let player = &data.game.player;
+        let collision = CollisionWorld::new(&map);
         Ok(Self {
-            collision: CollisionWorld::new(&map),
+            obstacles: raised(&map.obstacle, &collision),
+            collision,
             map,
             name,
             you: entered.you,
@@ -255,10 +274,22 @@ impl World {
         self.clock.draw_time(now)
     }
 
+    /// The same place, on the ground that is drawn there. Between two steps of
+    /// the simulation, and when the picture moves somebody a little, the height
+    /// that came with the position is not exactly that.
+    pub fn on_ground(&self, at: Vec3) -> Vec3 {
+        at.with_y(self.collision.height_at(at.x, at.z))
+    }
+
     /// Where another entity is drawn now. The server lets a monster stand so
     /// close that it would be drawn inside the player's body, and hidden by it;
     /// the picture keeps some space. Nothing but the picture uses this.
     pub fn drawn(&self, entity: &Entity, now: f64) -> (Vec3, f32) {
+        let (position, yaw) = self.spaced(entity, now);
+        (self.on_ground(position), yaw)
+    }
+
+    fn spaced(&self, entity: &Entity, now: f64) -> (Vec3, f32) {
         let (position, yaw) = entity.track.at(self.clock.draw_time(now));
         let attacker = matches!(entity.kind, entities::Kind::Monster { .. });
         if !attacker || self.dead || entity.dead {

@@ -40,6 +40,7 @@ pub fn ground(textures: &Textures, map: &MapDef, layout: &Layout, floor: &Floor)
             let lit_like = folded(at, floor);
             vertex.lightmap_uv = floor.vertex(lit_like, color, [0.0; 2]).lightmap_uv;
             vertex.tangent = ground::TANGENT;
+            layout.land.raise(&mut vertex);
             mesh.vertices.push(vertex);
             let inside = floor.contains(at + BLOCK / 2.0);
             let sea = layout.coast.is_some_and(|c| at.y >= c.edge);
@@ -50,7 +51,7 @@ pub fn ground(textures: &Textures, map: &MapDef, layout: &Layout, floor: &Floor)
             }
         }
     }
-    mesh.textured(ground::material(textures))
+    mesh.textured(ground::material(textures, &layout.land))
 }
 
 /// The place on the floor whose light is the light of `at`: the same on it, and
@@ -108,8 +109,9 @@ pub fn trees(map: &MapDef, layout: &Layout) -> Vec<Object> {
         id: format!("beyond-{i}"),
         prop: tree.prop,
         role: Role::Forest,
-        transform: tree.transform(),
+        transform: tree.transform(&layout.land),
         at: tree.at,
+        lift: 0.0,
         scale: tree.scale,
         light: tree.light,
     };
