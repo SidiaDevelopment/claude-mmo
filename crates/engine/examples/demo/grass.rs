@@ -163,6 +163,7 @@ fn patches(ctx: &Context, options: &Options, grass: &Grass) -> Result<Vec<GrassP
                 height: options.blade.0 * (0.65 + 0.25 * field + 0.25 * look[3]) * edge.min(1.0),
                 width: options.blade.1,
                 tint: Color::linear(shade * (0.9 + 0.3 * field), shade, shade * 0.9),
+                dry: 0.0,
             });
         }
         if !plants.is_empty() {

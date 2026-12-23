@@ -52,11 +52,14 @@ pub fn split_glass(model: &mut MeshData) -> Option<MeshData> {
 }
 
 /// How bright the glass is. `lit`: as of [`Moment::lamps`](super::clock::Moment::lamps),
-/// `None` in the eternal noon, where lanterns burn all the time.
+/// `None` in the eternal noon, where lanterns burn all the time. Below zero: the same,
+/// but lit that much because of dark clouds.
 pub fn glass_look(ctx: &Context, lit: Option<f32>) -> Color {
     let strength = ctx.emissive_strength().max(1.0);
-    let bright = lit.map_or(AT_NOON, |lit| UNLIT + (AT_NIGHT - UNLIT) * lit);
-    let warm = lit.unwrap_or(0.0);
+    let by_day = lit.is_none_or(|lit| lit < 0.0);
+    let unlit = if by_day { AT_NOON } else { UNLIT };
+    let warm = lit.unwrap_or(0.0).abs();
+    let bright = unlit + (AT_NIGHT - unlit) * warm;
     let part = |warm_part: f32| 1.0 + (warm_part - 1.0) * warm;
     let color = Color::linear(part(WARM.r), part(WARM.g), part(WARM.b));
     // Without glow nothing is brighter than white.

@@ -51,6 +51,7 @@ struct PatchSettings {
     form: [f32; 4],
     root: [f32; 4],
     tip: [f32; 4],
+    dry: [f32; 4],
     ground: [f32; 4],
     /// A bit for each pusher that is near.
     near: [u32; 4],
@@ -598,6 +599,7 @@ impl GrassPass {
             form: [packed.height, packed.width, 0.0, 0.0],
             root: style.root.to_array(),
             tip: style.tip.to_array(),
+            dry: style.dry.to_array(),
             ground: style.ground.to_array(),
             near: [0; 4],
         };
@@ -716,6 +718,7 @@ mod tests {
             height: 0.3,
             width: 0.01,
             tint: Color::WHITE,
+            dry: 0.0,
         };
         (0..1000).map(|_| plant()).collect()
     }
@@ -813,7 +816,7 @@ mod tests {
         let (device, queue) = device();
         let pass = pass(&device, &queue).grass;
         let grass = pass.create_style(&device, &GrassStyle::default()).unwrap();
-        let patch = pass.create_patch(&device, &grass, &plants(Vec3::ZERO), &light);
+        let patch = pass.create_patch(&device, &grass, &plants(Vec3::ZERO));
         let mut list = GrassList::default();
         list.add(&patch.unwrap(), 1.0);
         let visible = choose(&list, &Camera::default(), 0.001);

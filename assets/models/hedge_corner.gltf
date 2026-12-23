@@ -1,0 +1,165 @@
+{
+ "asset": {
+  "generator": "Khronos glTF Blender I/O v5.2.41",
+  "version": "2.0"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "name": "Scene",
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "mesh": 0,
+   "name": "hedge_corner"
+  }
+ ],
+ "materials": [
+  {
+   "name": "leaves",
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 0.0,
+    "roughnessFactor": 1.0
+   },
+   "alphaMode": "MASK",
+   "alphaCutoff": 0.5
+  }
+ ],
+ "meshes": [
+  {
+   "name": "hedge_corner",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2,
+      "TEXCOORD_1": 3,
+      "COLOR_0": 4
+     },
+     "indices": 5,
+     "material": 0
+    }
+   ]
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 506,
+   "type": "VEC3",
+   "min": [
+    -0.6700658798217773,
+    -0.5,
+    -0.6664478778839111
+   ],
+   "max": [
+    0.7084840536117554,
+    2.085550546646118,
+    0.7030455470085144
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 506,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 506,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5126,
+   "count": 506,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5123,
+   "count": 506,
+   "type": "VEC4",
+   "normalized": true
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5123,
+   "count": 774,
+   "type": "SCALAR"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 6072,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 6072,
+   "byteLength": 6072,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 12144,
+   "byteLength": 4048,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 16192,
+   "byteLength": 4048,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 20240,
+   "byteLength": 4048,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 24288,
+   "byteLength": 1548,
+   "target": 34963
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 25836,
+   "uri": "hedge_corner.bin"
+  }
+ ],
+ "images": [
+  {
+   "mimeType": "image/png",
+   "name": "prop_leaves",
+   "uri": "textures/prop_leaves.png"
+  }
+ ],
+ "textures": [
+  {
+   "sampler": 0,
+   "source": 0
+  }
+ ],
+ "samplers": [
+  {
+   "magFilter": 9729,
+   "minFilter": 9987
+  }
+ ]
+}

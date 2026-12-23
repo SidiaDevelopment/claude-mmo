@@ -159,26 +159,30 @@ spread over frames.
 
 # For the weather
 
-One call each frame, `ctx.set_light_levels`:
+Two calls each frame. In the game both are in `client/src/view/weather.rs`:
+`change_light`, and `Ground::show` for the flash.
 
 ```rust
 ctx.set_light_levels(LightLevels {
-    sun: 0.15,                        // factor on sun or moon
-    sky: 0.5,                         // factor on the light of the sky
-    flash: Color::linear(1.5, 1.7, 2.2).scaled(strength),  // lightning
+    sun: 0.15,   // factor on sun or moon
+    sky: 1.0,    // factor on the light of the sky
+});
+ctx.set_weather(Weather {
+    lightning: Some(Lightning { place, light: 0.7, color: Lightning::WHITE, bolt }),
+    ..weather
 });
 ```
 
-- `sun` also counts for highlights and for the light that sunlit ground throws
-  back; shadows keep their shape and get fainter by themselves.
-- `sky` counts for ambient light and for reflections.
-- `flash` is light from the whole sky on top, in the unit of `Light::color`: it
-  lights everything that sees the sky, also at night, and hardly a room. 1 to 3 for
-  about a tenth of a second, then falling. It throws no shadows.
-- They stay until they are changed; `LightLevels::default()` is fine weather.
-  Nothing is calculated anew, so they may change in every frame.
-- They do **not** change how the sky, the clouds, the fog and the sea's own colour
-  look: that is `Sky`, `Clouds` and `Atmosphere` (`SKY.md`). A flash in the clouds
-  has to be drawn there. The day of `Sky` does not become darker either: with a
-  thick cover of clouds it already gets greyer, so do not count that twice.
-- To try it: the demo with `--outdoors --sky --levels 0.2,0.5 --lightning 2`.
+- `sun` counts for everything that comes from the sun or moon: light, highlights,
+  the light on clouds, and what sunlit ground and walls throw back. Shadows keep
+  their shape and get fainter by themselves.
+- `sky` counts for the ambient light and for reflections of the sky, not for how
+  the sky looks. `Sky::brightness` changes both, so an overcast day needs only that.
+  The game uses `sky` to keep a little more light on stormy nights than the black
+  sky would give, or nobody away from a lamp would be seen.
+- `Lightning` has a place, a strength and a colour. While it is stronger than the
+  sun it is the light that throws shadows. The rest of its light comes from the
+  whole sky: it gets to where the sky is seen, and hardly under a roof.
+- All of it counts in the same frame. The factors stay until they are changed;
+  `LightLevels::default()` is fine weather.
+- To try it: the demo with `--outdoors --sky --levels 0.2,0.5`.

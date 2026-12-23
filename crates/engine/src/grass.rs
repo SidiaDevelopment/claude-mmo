@@ -21,6 +21,9 @@ pub struct GrassStyle {
     pub root: Color,
     /// ...and at the top.
     pub tip: Color,
+    /// Colour of the top of a blade that has turned to straw: see
+    /// [`GrassPlant::dry`].
+    pub dry: Color,
     /// Colour of the ground texture under the grass, seen from far away. The
     /// blades take it on towards the end of the grass, so that it cannot be
     /// seen where that is.
@@ -36,6 +39,7 @@ impl Default for GrassStyle {
             radius: 0.0,
             root: Color::linear(0.035, 0.08, 0.015),
             tip: Color::linear(0.16, 0.30, 0.06),
+            dry: Color::linear(0.34, 0.32, 0.12),
             ground: Color::linear(0.09, 0.18, 0.04),
             bend: 0.35,
         }
@@ -54,6 +58,8 @@ pub struct GrassPlant {
     pub width: f32,
     /// Multiplies all colours of the style; components up to 2.
     pub tint: Color,
+    /// How far its tips have turned to straw, from 0 to 1.
+    pub dry: f32,
 }
 
 /// How far grass is drawn. Distances are in metres from the camera.
@@ -117,7 +123,7 @@ pub(crate) struct PackedPlant {
     pub place: [u16; 4],
     /// Height and width as parts of the largest ones, and two random numbers.
     pub form: [u8; 4],
-    /// Square root of half the tint; the last number is not used.
+    /// Square root of half the tint, and how dry the tips are.
     pub tint: [u8; 4],
 }
 
@@ -136,7 +142,7 @@ impl PackedPatch {
     pub fn new(plants: &[GrassPlant]) -> Result<Self, ModelError> {
         let usable = |p: &GrassPlant| {
             let Color { r, g, b, .. } = p.tint;
-            let numbers = [p.rotation, r, g, b];
+            let numbers = [p.rotation, r, g, b, p.dry];
             p.position.is_finite()
                 && numbers.iter().all(|n| n.is_finite())
                 && [p.height, p.width]
@@ -182,7 +188,7 @@ impl PackedPatch {
                         noise as u8,
                         (noise >> 8) as u8,
                     ],
-                    tint: [r, g, b, 0],
+                    tint: [r, g, b, (plant.dry.clamp(0.0, 1.0) * 255.0).round() as u8],
                 }
             })
             .collect();
@@ -228,6 +234,7 @@ mod tests {
             height: 0.6 + 0.1 * x,
             width: 0.01,
             tint: Color::WHITE,
+            dry: 0.2,
         }
     }
 
@@ -248,6 +255,7 @@ mod tests {
             assert!((height - original.height).abs() < 2e-3);
             let tint = (f32::from(packed.tint[0]) / 255.0).powi(2) * 2.0;
             assert!((tint - 1.0).abs() < 0.01);
+            assert_eq!(packed.tint[3], 51);
         }
     }
 

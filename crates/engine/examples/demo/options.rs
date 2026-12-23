@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use engine::{
-    AmbientOcclusion, Bloom, CloudQuality, Cloudscape, Color, Effects, LightLevels, Lighting,
+    AmbientOcclusion, Bloom, CloudQuality, Cloudscape, Effects, LightLevels, Lighting,
     LocalLighting, Night, NightLook, ShadowQuality, Sky, SurfaceDetail, Vec3, WaterQuality,
 };
 
@@ -97,7 +97,6 @@ pub const USAGE: &str = "options:
                        (default 0.5,0.4)
   --lighting <level>   with --outdoors: low, medium (default) or high
   --levels <sun>,<sky> factors on the light of both (default 1,1)
-  --lightning <n>      with --levels: light of the whole sky on top of it
   --lit <what>         instead of the scene: local lights with a fire, a wall that
                        spells fly along, a portal, a spot, or many; goes with
                        --sky --night 22,0.5
@@ -368,9 +367,6 @@ impl Options {
                 }
                 "--levels" => {
                     (options.levels.sun, options.levels.sky) = pair(&arg, &value()?, ',')?;
-                }
-                "--lightning" => {
-                    options.levels.flash = Color::WHITE.scaled(number(&arg, &value()?)?);
                 }
                 "--surface" => options.surface = true,
                 "--sun" => options.sun = pair(&arg, &value()?, ',')?,

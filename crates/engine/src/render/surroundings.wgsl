@@ -182,6 +182,9 @@ fn look(at: vec3<f32>, direction: vec3<f32>, level: f32) -> Found {
 
 // --- The sky -------------------------------------------------------------------
 
+// Rays at least this high tell what is inside of something.
+const STEEP: f32 = 0.4;
+
 @compute @workgroup_size(4, 4, 4)
 fn cs_see(@builtin(global_invocation_id) id: vec3<u32>) {
     let cell = id + vec3<u32>(0u, 0u, place.rays.z);
@@ -201,12 +204,13 @@ fn cs_see(@builtin(global_invocation_id) id: vec3<u32>) {
         from_where += direction * path.left;
         if path.left < 0.5 {
             let hit = look(origin + direction * path.stopped, direction, path.level);
-            behind += f32(hit.front < 0.3);
+            // Low rays graze the ground that the cell is on and say nothing.
+            behind += f32(hit.front < 0.3 && direction.y > STEEP);
         }
     }
     // Who sees the back of things is inside of them. Nobody asks for the light
     // there, but the cells beside it would mix it into theirs.
-    if behind > 0.35 * f32(count) {
+    if behind > 0.35 * (1.0 - STEEP) * f32(count) {
         textureStore(out_a, cell, vec4<f32>(0.0));
         return;
     }

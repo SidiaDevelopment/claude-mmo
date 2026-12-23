@@ -139,7 +139,8 @@
 //! `crates/engine/SHADOWS.md`. Lanterns, fires and spells light what is around them
 //! with [`Context::create_light`]; see `crates/engine/LIGHTS.md`. A sea with waves,
 //! a beach and boats comes from [`Context::set_water`]; see
-//! `crates/engine/WATER.md`.
+//! `crates/engine/WATER.md`. Rain, wet ground and lightning come from
+//! [`Context::set_weather`]; see `crates/engine/WEATHER.md`.
 //!
 //! # Conventions
 //!
@@ -186,6 +187,7 @@ mod sway;
 mod time;
 mod ui_focus;
 mod water;
+mod weather;
 
 pub use egui;
 pub use glam;
@@ -196,7 +198,7 @@ pub use winit::keyboard::KeyCode;
 
 pub use animation::{AnimatedModelData, Animator, PlayMode, Rig};
 pub use app::{run, App, AppConfig};
-pub use audio::{Audio, Loop, Sound};
+pub use audio::{Audio, Loop, Playing, Sound};
 pub use camera::{Camera, Projected, Ray};
 pub use cloudscape::{CloudQuality, Cloudscape};
 pub use color::Color;
@@ -228,3 +230,4 @@ pub use time::FixedTimestep;
 pub use water::{
     boat_rim, Floating, Hull, Mooring, Sea, Shore, Surf, Water, WaterLook, WaterQuality, Waves,
 };
+pub use weather::{Lightning, RainCover, RainQuality, Weather};

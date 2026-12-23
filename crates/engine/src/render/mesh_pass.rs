@@ -8,6 +8,7 @@ use super::lights::{lights_in_view, LightBuffers};
 use super::local_shadow::LocalShadows;
 use super::occlusion::Occlusion;
 use super::particle_pass::ParticlePass;
+use super::rain::{Layouts, RainPass};
 use super::shadow::{Cascade, Cascades, ShadowMap, ShadowSettings};
 use super::sky::SkyPass;
 use super::stats::{distinct, PassStats, RenderStats};
@@ -99,6 +100,7 @@ pub(super) struct MeshPass {
     sky: wgpu::RenderPipeline,
     calculated_sky: SkyPass,
     water: WaterPass,
+    rain: RainPass,
     globals: wgpu::Buffer,
     globals_layout: wgpu::BindGroupLayout,
     globals_bind_group: wgpu::BindGroup,
@@ -292,6 +294,7 @@ impl MeshPass {
                     include_str!("lights.wgsl"),
                     include_str!("wind.wgsl"),
                     include_str!("water_model.wgsl"),
+                    include_str!("wet.wgsl"),
                     include_str!("mesh.wgsl"),
                     include_str!("sway.wgsl")
                 )
@@ -336,6 +339,7 @@ impl MeshPass {
             sky: sky_pipeline(device, &shader, &globals_layout),
             calculated_sky,
             water: WaterPass::default(),
+            rain: RainPass::default(),
             globals_bind_group: globals_bind_group(device, &globals_layout, &globals, &palette),
             globals,
             globals_layout,
@@ -368,6 +372,7 @@ impl MeshPass {
             + self.particles.buffer_bytes()
             + self.calculated_sky.buffer_bytes()
             + self.water.buffer_bytes()
+            + self.rain.buffer_bytes()
     }
 
     /// The shadow map, the sprites, those of the ambient occlusion and of the
@@ -388,6 +393,7 @@ impl MeshPass {
             + self.calculated_sky.textures().1
             + self.surroundings.textures().1
             + self.water.textures().1
+            + self.rain.texture_bytes()
     }
 
     /// Returns what it knows of the statistics. `detailed`: also what takes
@@ -405,10 +411,13 @@ impl MeshPass {
         detailed: bool,
     ) -> RenderStats {
         // The weather does the same to the sun everywhere.
-        let light = &Light {
+        let sun = Light {
             color: scene.light.color.scaled(scene.levels.sun),
             ..scene.light
         };
+        // A flash of lightning can take the place of the sun; the sky keeps its own.
+        let eye = scene.camera.position;
+        let light = &scene.weather.main_light(eye, &sun);
         let direction = light.direction.normalize_or(Vec3::NEG_Y);
         let view_projection = scene.camera.view_projection(targets.aspect());
         let quality = &scene.shadow_quality;
@@ -520,9 +529,10 @@ impl MeshPass {
             // colour.
             (light.ambient, light.ambient.scaled(0.5))
         };
-        let above = |color: Color, flash: f32| {
-            let (color, flash) = (color.scaled(levels.sky), levels.flash.scaled(flash));
-            Color::linear(color.r + flash.r, color.g + flash.g, color.b + flash.b)
+        let flash = scene.weather.lightning.map_or(Vec3::ZERO, |l| l.around());
+        let above = |color: Color, part: f32| {
+            let (color, flash) = (color.scaled(levels.sky), flash * part);
+            Color::linear(color.r + flash.x, color.g + flash.y, color.b + flash.z)
         };
         // About a sixth is thrown back, as by a calculated sky's ground.
         let (sky_light, ground_light) = (above(sky_light, 1.0), above(ground_light, 0.16));
@@ -533,7 +543,7 @@ impl MeshPass {
             textures,
             scene.surroundings.as_ref(),
             scene.lighting,
-            -direction,
+            -sun.direction.normalize_or(Vec3::NEG_Y),
             timer,
         );
         // The first two cascades reach about as far as the grass.
@@ -662,7 +672,8 @@ impl MeshPass {
             encoder,
             scene.calculated_sky.as_ref(),
             scene.night.as_ref(),
-            &scene.light,
+            &sun,
+            (&scene.weather, eye),
             effects.sky_light,
             levels,
             scene.grass.clock,
@@ -684,6 +695,21 @@ impl MeshPass {
             targets,
             [&self.globals_layout, &self.arriving_layout],
             &mut self.calculated_sky,
+        );
+
+        let rain = self.rain.prepare(
+            device,
+            queue,
+            &scene.weather,
+            camera,
+            targets.size().1,
+            scene.grass.clock,
+            scene.calculated_sky.is_some(),
+            &Layouts {
+                globals: &self.globals_layout,
+                arriving: &self.arriving_layout,
+                sky: self.calculated_sky.layout(),
+            },
         );
 
         // All cascades of the frame are measured as one.
@@ -784,7 +810,7 @@ impl MeshPass {
             })],
             depth_stencil_attachment: Some(depth_attachment(
                 targets.depth(),
-                if particles > 0 || water {
+                if particles > 0 || water || rain {
                     wgpu::StoreOp::Store
                 } else {
                     wgpu::StoreOp::Discard
@@ -814,9 +840,13 @@ impl MeshPass {
         if water {
             let groups = [groups[0], groups[1], sky.bind_group()];
             self.water
-                .record(encoder, targets, groups, particles > 0, timer);
+                .record(encoder, targets, groups, particles > 0 || rain, timer);
         }
         let lamps = !lights.is_empty();
+        if rain {
+            self.rain
+                .record(encoder, targets, groups, sky, lamps, timer);
+        }
         self.particles
             .record(encoder, targets, groups, sky, lamps, timer);
 
@@ -1275,6 +1305,7 @@ mod tests {
             particles: Default::default(),
             lights: Default::default(),
             water: None,
+            weather: Default::default(),
             lids: Vec::new(),
         };
         let targets = Targets::new(&device, (64, 64));

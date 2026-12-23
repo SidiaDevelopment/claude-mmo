@@ -11,6 +11,7 @@ use engine::{load_gltf, Context, Grass, Mesh, ModelError, Sway, TextureData, Vec
 
 use super::grass;
 use super::lamps::{self, Glass};
+use super::rain_cover::Shelters;
 use super::smoke::chimney;
 use super::surface::Surfaces;
 
@@ -133,6 +134,8 @@ pub struct Props {
     chimneys: Vec<(Prop, Vec3)>,
     /// What glows of a model, which is not in its mesh.
     glasses: Vec<(Prop, Glass)>,
+    /// The shape of what keeps the rain off.
+    pub shelters: Shelters,
     pub textures: Textures,
     pub surfaces: Surfaces,
     pub grass: Grass,
@@ -187,6 +190,7 @@ impl Textures {
 impl Props {
     pub fn load(ctx: &Context, assets: &Path) -> anyhow::Result<Self> {
         let (mut chimneys, mut glasses) = (Vec::new(), Vec::new());
+        let mut shelters = Shelters::default();
         let mut model = |prop: Prop| {
             let mut data = load_gltf(prop.path(assets))?;
             let top = chimney(&data).filter(|_| prop.is_house());
@@ -196,6 +200,7 @@ impl Props {
                 let middle = lamps::middle(&glass);
                 glasses.push((prop, Glass::new(mesh, middle, prop.is_house())));
             }
+            shelters.add(prop, &data);
             let mesh = ctx.create_mesh(&data)?;
             Ok(prop
                 .sway()
@@ -208,6 +213,7 @@ impl Props {
             meshes,
             chimneys,
             glasses,
+            shelters,
             grass: ctx.create_grass(&grass::style(&textures))?,
             textures,
             surfaces: Surfaces::load(assets),

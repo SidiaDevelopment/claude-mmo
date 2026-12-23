@@ -54,26 +54,21 @@ impl Lighting {
 
 /// Factors on the light of a scene, for the weather. Set them with
 /// [`Context::set_light_levels`](crate::Context::set_light_levels), in every
-/// frame if they change: nothing has to be calculated anew.
+/// frame if they change. A flash of lightning is a part of
+/// [`Weather`](crate::Weather).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LightLevels {
-    /// On the sun or the moon, its highlights and what surfaces throw back of it.
+    /// On the sun or the moon: its light, its highlights, what surfaces throw back
+    /// of it, and the clouds that it lights.
     pub sun: f32,
     /// On the light of the sky and on what is reflected of it. Not on how the sky
     /// itself looks.
     pub sky: f32,
-    /// Light that comes from the whole sky in addition: a flash of lightning. It
-    /// does not get to where the sky is not seen.
-    pub flash: Color,
 }
 
 impl Default for LightLevels {
     fn default() -> Self {
-        Self {
-            sun: 1.0,
-            sky: 1.0,
-            flash: Color::BLACK,
-        }
+        Self { sun: 1.0, sky: 1.0 }
     }
 }
 
@@ -87,11 +82,9 @@ impl LightLevels {
                 0.0
             }
         };
-        let Color { r, g, b, .. } = self.flash;
         Self {
             sun: number(self.sun),
             sky: number(self.sky),
-            flash: Color::linear(number(r), number(g), number(b)),
         }
     }
 }
@@ -171,11 +164,9 @@ mod tests {
         let odd = LightLevels {
             sun: f32::NAN,
             sky: -3.0,
-            flash: Color::linear(f32::INFINITY, 2.0, -1.0),
         };
         let odd = odd.checked();
         assert_eq!((odd.sun, odd.sky), (0.0, 0.0));
-        assert_eq!(odd.flash, Color::linear(0.0, 2.0, 0.0));
         assert_eq!(LightLevels::default().checked(), LightLevels::default());
     }
 

@@ -7,7 +7,7 @@ use std::f32::consts::{PI, TAU};
 use glam::{Vec2, Vec3};
 
 use crate::scattering::Air;
-use crate::{Color, Light, LightLevels, Night};
+use crate::{Color, Light, Night};
 
 /// A calculated sky, for the game to set for each scene with
 /// [`Context::set_sky`](crate::Context::set_sky). The sun is where
@@ -241,8 +241,10 @@ impl Cause {
         self.to_sun.dot(other.to_sun) > 0.9994
             && self.to_moon.dot(other.to_moon) > 0.9994
             && self.has_night == other.has_night
-            && (self.brightness, self.haze, self.cover)
-                == (other.brightness, other.haze, other.cover)
+            && self.haze == other.haze
+            // Weather that is changing.
+            && (self.brightness - other.brightness).abs() <= 0.06 * self.brightness
+            && (self.cover - other.cover).abs() <= 0.06
             && (self.ground, self.night) == (other.ground, other.night)
     }
 }
@@ -317,10 +319,9 @@ pub(crate) fn cloud_fade(up: f32) -> f32 {
 
 impl SkyLight {
     /// What the ground throws back: of the sky, and of the sun as well.
-    pub fn ground(&self, cause: &Cause, levels: &LightLevels) -> (Vec3, Vec3) {
-        let Color { r, g, b, .. } = levels.flash;
-        let by_sky = cause.ground * (self.on_ground * levels.sky + Vec3::new(r, g, b));
-        (by_sky, by_sky + cause.ground * cause.arriving * levels.sun)
+    pub fn ground(&self, cause: &Cause, sky: f32, flash: Vec3) -> (Vec3, Vec3) {
+        let by_sky = cause.ground * (self.on_ground * sky + flash);
+        (by_sky, by_sky + cause.ground * cause.arriving)
     }
 }
 
@@ -549,7 +550,7 @@ mod tests {
         assert!(calculation.go_on(air, UP));
         let light = calculation.finish(air);
         Lit {
-            ground: light.ground(&cause, &LightLevels::default()).1,
+            ground: light.ground(&cause, 1.0, Vec3::ZERO).1,
             ambient: light.ambient,
             picture: light.picture,
             cloud_mean: light.cloud_mean,

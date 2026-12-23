@@ -9,17 +9,18 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use engine::{
-    AmbientOcclusion, CloudQuality, Effects, GraphicsInterface, Lighting, SurfaceDetail,
-    WaterQuality,
+    AmbientOcclusion, CloudQuality, Effects, GraphicsInterface, Lighting, RainQuality,
+    SurfaceDetail, WaterQuality,
 };
 use serde_json::{Map, Value};
 
 use crate::fps::FrameLimit;
 use crate::ui::menu::{Display, Graphics};
-use crate::view::camera::CameraOptions;
+use crate::view::camera::{CameraOptions, Stage};
 use crate::view::clock::TimeOfDay;
 use crate::view::grass::GrassLevel;
 use crate::view::scene_options::{SceneOptions, ShadowLevel, ViewDistance};
+use crate::weather::{Choice, Flashes, State, RAIN_DETAILS};
 
 /// Saved this long after the last change, not in every frame of a drag.
 const PAUSE: f64 = 0.5;
@@ -129,6 +130,17 @@ fn view_key(view: ViewDistance) -> &'static str {
     found.map_or("normal", |(key, _)| key)
 }
 
+const CLOSE_UPS: [(&str, Stage); 3] = [
+    ("off", Stage::World),
+    ("body", Stage::Body),
+    ("face", Stage::Face),
+];
+
+fn close_up_key(closest: Stage) -> &'static str {
+    let found = CLOSE_UPS.iter().find(|(_, s)| *s == closest);
+    found.map_or("face", |(key, _)| key)
+}
+
 const WATERS: [(&str, WaterQuality); 4] = [
     ("off", WaterQuality::Off),
     ("low", WaterQuality::Low),
@@ -216,6 +228,55 @@ fn time_key(time: TimeOfDay) -> &'static str {
     found.map_or("noon", |(key, _)| key)
 }
 
+/// In the file and in scripts.
+const WEATHERS: [(&str, Choice); 8] = [
+    ("automatic", Choice::Automatic),
+    ("clear", Choice::Always(State::Clear)),
+    ("fair", Choice::Always(State::Fair)),
+    ("overcast", Choice::Always(State::Overcast)),
+    ("mist", Choice::Always(State::Mist)),
+    ("rain", Choice::Always(State::Rain)),
+    ("heavy_rain", Choice::Always(State::HeavyRain)),
+    ("thunderstorm", Choice::Always(State::Thunderstorm)),
+];
+
+pub fn weather_named(name: &str) -> Option<Choice> {
+    let found = WEATHERS.iter().find(|(key, _)| *key == name);
+    found.map(|(_, weather)| *weather)
+}
+
+fn weather_key(weather: Choice) -> &'static str {
+    let found = WEATHERS.iter().find(|(_, w)| *w == weather);
+    found.map_or("automatic", |(key, _)| key)
+}
+
+/// In the file and in scripts.
+const FLASHES: [(&str, Flashes); 3] = [
+    ("full", Flashes::Full),
+    ("soft", Flashes::Soft),
+    ("off", Flashes::Off),
+];
+
+pub fn flashes_named(name: &str) -> Option<Flashes> {
+    let found = FLASHES.iter().find(|(key, _)| *key == name);
+    found.map(|(_, flashes)| *flashes)
+}
+
+fn flashes_key(flashes: Flashes) -> &'static str {
+    let found = FLASHES.iter().find(|(_, f)| *f == flashes);
+    found.map_or("full", |(key, _)| key)
+}
+
+pub fn rain_named(name: &str) -> Option<RainQuality> {
+    let found = RAIN_DETAILS.iter().find(|(key, ..)| *key == name);
+    found.map(|(.., quality)| *quality)
+}
+
+fn rain_key(quality: RainQuality) -> &'static str {
+    let found = RAIN_DETAILS.iter().find(|(.., q)| *q == quality);
+    found.map_or("medium", |(key, ..)| key)
+}
+
 /// `None` also for what does not exist on this system.
 pub fn interface_named(name: &str) -> Option<GraphicsInterface> {
     let found = INTERFACES.iter().find(|(key, _)| *key == name);
@@ -266,6 +327,7 @@ impl Preferences {
                 ),
                 1.0,
             ),
+            close_up: reader.close_up(default.camera.close_up),
         };
         let display = Display {
             show_fps: reader.flag("display", "show_fps", default.display.show_fps),
@@ -297,6 +359,24 @@ impl Preferences {
                 day_minutes: reader.day_minutes(scene.day_minutes),
                 night_brightness: reader.night_brightness(scene.night_brightness),
                 light_shadows: reader.light_shadows(scene.light_shadows),
+                weather: reader.named(
+                    "weather",
+                    weather_named,
+                    scene.weather,
+                    "automatic or the name of a weather",
+                ),
+                lightning: reader.named(
+                    "lightning_flashes",
+                    flashes_named,
+                    scene.lightning,
+                    "full, soft or off",
+                ),
+                rain: reader.named(
+                    "rain_detail",
+                    rain_named,
+                    scene.rain,
+                    "off, low, medium or high",
+                ),
             },
             interface: reader.interface(),
         };
@@ -362,6 +442,13 @@ impl Preferences {
                 scene.night_brightness.into(),
             ),
             ("graphics", "light_shadows", scene.light_shadows.into()),
+            ("graphics", "weather", weather_key(scene.weather).into()),
+            (
+                "graphics",
+                "lightning_flashes",
+                flashes_key(scene.lightning).into(),
+            ),
+            ("graphics", "rain_detail", rain_key(scene.rain).into()),
             ("graphics", "tone_mapping", lighting.tone_mapping.into()),
             ("graphics", "fog", lighting.fog.into()),
             // Older than the section it is shown in.
@@ -372,6 +459,11 @@ impl Preferences {
             ),
             ("camera", "look_at_height", number(self.camera.height)),
             ("camera", "field_of_view", number(self.camera.fov)),
+            (
+                "camera",
+                "close_up",
+                close_up_key(self.camera.close_up).into(),
+            ),
         ] {
             let section = document.entry(section).or_insert(Value::Null);
             if !section.is_object() {
@@ -469,6 +561,19 @@ impl Reader<'_> {
         default
     }
 
+    fn close_up(&mut self, default: Stage) -> Stage {
+        let Some(value) = self.find("camera", "close_up") else {
+            return default;
+        };
+        let found = CLOSE_UPS.iter().find(|(key, _)| value == key);
+        if let Some((_, closest)) = found {
+            return *closest;
+        }
+        self.problems
+            .push("camera.close_up is not off, body or face".into());
+        default
+    }
+
     fn water(&mut self, default: WaterQuality) -> WaterQuality {
         let (section, key) = ("graphics", "water");
         let Some(value) = self.find(section, key) else {
@@ -531,6 +636,25 @@ impl Reader<'_> {
         }
         self.problems
             .push(format!("{section}.{key} is not noon, dusk, night or cycle"));
+        default
+    }
+
+    /// One of several names. `expected`: them, in words.
+    fn named<T>(
+        &mut self,
+        key: &str,
+        known: impl Fn(&str) -> Option<T>,
+        default: T,
+        expected: &str,
+    ) -> T {
+        let Some(value) = self.find("graphics", key) else {
+            return default;
+        };
+        if let Some(found) = value.as_str().and_then(known) {
+            return found;
+        }
+        self.problems
+            .push(format!("graphics.{key} is not {expected}"));
         default
     }
 
@@ -775,12 +899,16 @@ mod tests {
                     day_minutes: 45,
                     night_brightness: 80,
                     light_shadows: 4,
+                    weather: Choice::Always(State::HeavyRain),
+                    lightning: Flashes::Soft,
+                    rain: RainQuality::High,
                 },
                 interface: GraphicsInterface::Vulkan,
             },
             camera: CameraOptions {
                 height: 2.3,
                 fov: 85.0,
+                close_up: Stage::Body,
             },
         }
     }
@@ -826,7 +954,7 @@ mod tests {
         let text = r#"{
             "sound": {"muted": "yes", "music": 7, "effects": 0.254},
             "display": 3,
-            "camera": {"look_at_height": -1, "field_of_view": 85, "roll": 1}
+            "camera": {"look_at_height": -1, "field_of_view": 85, "close_up": 3, "roll": 1}
         }"#;
         let document = serde_json::from_str(text).unwrap();
         let mut problems = Vec::new();
@@ -837,11 +965,12 @@ mod tests {
             camera: CameraOptions {
                 height: 0.0,
                 fov: 85.0,
+                close_up: Stage::Face,
             },
             ..Preferences::default()
         };
         assert_eq!(read, expected);
-        assert_eq!(problems.len(), 4, "{problems:?}");
+        assert_eq!(problems.len(), 5, "{problems:?}");
     }
 
     #[test]

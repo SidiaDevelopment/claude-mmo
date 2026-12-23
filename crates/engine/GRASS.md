@@ -13,6 +13,7 @@ let grass = ctx.create_grass(&GrassStyle {
     blades: 3,        // per plant
     radius: 0.05,     // metres in which they stand
     root, tip,        // linear colours at the bottom and the top of a blade
+    dry,              // the top of a blade that has turned to straw
     ground,           // mean colour of the ground texture below
     bend: 0.35,
 })?;
@@ -38,13 +39,14 @@ one comparison each. Without `draw_grass` nothing of this costs anything.
 
 A `GrassPlant` has a position, a rotation, the height of its tallest blade, the
 width of a blade at the bottom, and a tint that multiplies all colours of the
-style (up to 2). On the graphics device it takes **16 bytes**:
+style (up to 2), and `dry`: how far its tips have turned to the style's straw
+colour, 0 to 1. On the graphics device it takes **16 bytes**:
 
 | Bytes | Contents |
 |---|---|
 | 8 | X, Y, Z in the box of the patch, rotation: 16 bit each |
 | 4 | height and width as parts of the largest in the patch, two random numbers for wind and lean: 8 bit each |
-| 4 | tint, 8 bit for each colour, one byte unused |
+| 4 | tint, 8 bit for each colour, and `dry` |
 
 The engine puts the plants of a patch in random order. The first half of them is
 therefore the same patch at half the density, and no density needs new data.
@@ -56,7 +58,7 @@ The same list always gives the same patch.
 |---|---|
 | Patch | 8 x 8 m. Smaller ones cost draw calls, larger ones are drawn when only a corner is in view |
 | Meadow | 60 to 100 plants of 3 blades per square metre. Below about 40 the ground shows clearly between them |
-| Blade | 0.2 to 0.4 m high, 0.010 to 0.015 m wide |
+| Blade | 0.1 (lawn) to 0.6 m (wild meadow) high, 0.010 to 0.025 m wide |
 | Distances | `full` 12, `fade_start` 35, `fade_end` 55 m. For a weak card 8, 20, 30 |
 | Pushers | radius 0.6 to 0.9 m for a person or a wolf |
 | Wind | strength 0.2 to 0.5; 0.8 is a storm |
@@ -68,6 +70,14 @@ The same list always gives the same patch.
   is for variation: its average should be about 1.
 - Where the ground changes (paths, stones), leave plants out or make them
   shorter towards the edge. The engine does not know what the ground is made of.
+- **Different lengths** make a field look natural: patches of lawn beside patches
+  of tall grass, from smooth noise of the place on two or three scales. Give tall
+  plants wider blades, a lighter and warmer tint, some `dry`, and about a quarter
+  fewer of them: they cover more, and the cost stays the same. The engine looks at
+  the height in metres, not at the other plants of the patch: from 0.1 to 0.5 m
+  blades lean and sway more and more (0.7 to 1.25 times), and up to 0.35 m their
+  tips get lighter. The game does all this in `client/src/view/turf/length.rs`,
+  where `PATH_EDGE` says how much taller the grass is along paths.
 - **Height**: a root is 3 cm below `position`, so put plants on the undisplaced
   ground. Slopes are fine; blades always grow straight up.
 

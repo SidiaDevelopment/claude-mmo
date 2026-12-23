@@ -9,7 +9,7 @@ use super::{theme, window, Action};
 use crate::fps::FrameLimit;
 use crate::game::Destination;
 use crate::sound::Sounds;
-use crate::view::camera::CameraOptions;
+use crate::view::camera::{CameraOptions, Stage};
 use crate::view::grass::GrassLevel;
 use crate::view::scene_options::SceneOptions;
 
@@ -340,12 +340,33 @@ fn graphics(ui: &mut Ui, options: &mut Graphics, in_use: &GraphicsInUse) {
 
 fn camera(ui: &mut Ui, options: &mut CameraOptions) {
     ui.spacing_mut().slider_width = 440.0;
-    theme::caption(ui, "Look-at height above the feet");
+    theme::caption(ui, "Camera height (far)");
     ui.add(
         Slider::new(&mut options.height, CameraOptions::HEIGHT)
             .step_by(0.1)
             .fixed_decimals(1)
             .suffix(" m"),
+    );
+    theme::note(
+        ui,
+        "How high above your feet the camera looks, except in close-ups.",
+    );
+    theme::caption(ui, "Close-up zoom");
+    ui.horizontal(|ui| {
+        for (name, closest) in [
+            ("Off", Stage::World),
+            ("Upper body", Stage::Body),
+            ("Upper body and face", Stage::Face),
+        ] {
+            let button = Button::new(name).selected(closest == options.close_up);
+            if ui.add(button).clicked() {
+                options.close_up = closest;
+            }
+        }
+    });
+    theme::note(
+        ui,
+        "Zoom in past the nearest distance and the camera moves to your upper body, then to your face.",
     );
     theme::caption(ui, "Field of view");
     ui.add(

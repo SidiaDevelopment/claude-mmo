@@ -13,6 +13,8 @@ struct WaterSettings {
     crests: vec4<f32>,
     // Where the three layers of ripples have moved to; which way waves go.
     drift: array<vec4<f32>, 2>,
+    // Where the large and the smaller gusts have moved to.
+    gusts: vec4<f32>,
 }
 
 @group(1) @binding(0) var<uniform> settings: WaterSettings;
@@ -52,6 +54,11 @@ struct WaterOutput {
     @location(1) @interpolate(perspective, centroid) rest: vec2<f32>,
     // Height of the surface above the calm one.
     @location(2) @interpolate(perspective, centroid) height: f32,
+    // See `gusts_at`, and 1 in open water: the shore has its own.
+    @location(3) @interpolate(perspective, centroid) gusts: vec3<f32>,
+    // `Groups`.
+    @location(4) @interpolate(perspective, centroid) high: vec4<f32>,
+    @location(5) @interpolate(perspective, centroid) deep: f32,
 }
 
 @vertex
@@ -74,11 +81,16 @@ fn vs_water(@builtin(vertex_index) index: u32, in: WaterInput) -> WaterOutput {
 
     let coast = coast_at(rest);
     let spacing = max(length(rest - globals.camera_position.xz) / f32(CELLS), 0.25);
-    let swell = swell_at(rest, coast.depth, spacing);
+    let groups = groups_at(rest, coast.depth);
+    let swell = swell_at(rest, coast.depth, spacing, 1.0, groups);
     let incoming = incoming_wave(coast, rest);
     var out: WaterOutput;
     out.height = swell.height + incoming.height;
     out.rest = rest;
+    let gusts = gusts_at(rest, spacing);
+    out.gusts = vec3<f32>(gusts.rough, gusts.tint, smoothstep(1.7, 3.8, coast.depth));
+    out.high = groups.high;
+    out.deep = groups.deep;
     out.world = vec3<f32>(rest.x + swell.offset.x, water.place.x + out.height, rest.y + swell.offset.y);
     out.clip_position = globals.view_projection * vec4<f32>(out.world, 1.0);
     // The sea reaches the horizon, also where the camera sees nothing else any more.
@@ -250,6 +262,37 @@ fn foam_at(amount: f32, at: vec2<f32>, step_x: vec2<f32>, step_y: vec2<f32>, cre
     );
 }
 
+// What the wind does to open water. Calm seas are never the same everywhere: gusts
+// roughen some places, others lie there like oil.
+struct Gusts {
+    // 0: a slick; 1: in a gust.
+    rough: f32,
+    // Clearer or darker water, 0 to 1.
+    tint: f32,
+}
+
+// Large and smaller clouds. Read at the corners of the net: they are wide and soft,
+// and in every pixel they would cost as much as all the waves.
+fn gusts_at(rest: vec2<f32>, spacing: f32) -> Gusts {
+    let level = log2(spacing * f32(textureDimensions(foam_film).x));
+    let wide = textureSampleLevel(foam_film, pattern_sampler, rest / 430.0 + settings.gusts.xy,
+        level - log2(430.0)).a;
+    let narrow = textureSampleLevel(foam_film, pattern_sampler,
+        turned(rest, 0.8253, 0.5646) / 83.0 + settings.gusts.zw, level - log2(83.0)).a;
+    return Gusts(
+        smoothstep(0.32, 0.68, wide * 0.45 + narrow * 0.55),
+        saturate(0.5 + 0.9 * (narrow - wide)),
+    );
+}
+
+// The scene below the water at a place on the screen, and 1; all 0 where something
+// in front of the water is there, or a part of it: that is not seen through it.
+// `least`: the distance of what may be seen.
+fn below_at(uv: vec2<f32>, least: f32) -> vec4<f32> {
+    let there = textureSampleLevel(scene_color, sky_sampler, uv, 0.0);
+    return vec4<f32>(there.rgb, 1.0) * step(least, there.a);
+}
+
 @fragment
 fn fs_water(in: WaterOutput) -> @location(0) vec4<f32> {
     let eye = globals.camera_position.xyz;
@@ -265,7 +308,11 @@ fn fs_water(in: WaterOutput) -> @location(0) vec4<f32> {
 
     // --- Shape -------------------------------------------------------------
     let coast = coast_at(rest);
-    let swell = swell_at(rest, coast.depth, max(length(step_x), length(step_y)) * 0.7);
+    let open = in.gusts.z;
+    let gusts = Gusts(in.gusts.x, in.gusts.y);
+    let footprint = max(length(step_x), length(step_y));
+    let swell = swell_at(rest, coast.depth, footprint * 0.7,
+        mix(1.0, mix(0.12, 1.6, gusts.rough), open), Groups(in.high, in.deep));
     let incoming = incoming_wave(coast, rest);
     let s = swell.slope + incoming.slope;
     let q = swell.squeeze;
@@ -274,9 +321,17 @@ fn fs_water(in: WaterOutput) -> @location(0) vec4<f32> {
         max((1.0 - q.x) * (1.0 - q.y) - q.z * q.z, 0.15),
         -s.x * q.z - (1.0 - q.x) * s.y,
     ));
-    // Gusts, and quiet water where it is only a film.
-    let strength = settings.absorption.w
-        * (0.55 + 0.75 * water_noise(rest / 37.0, 7u))
+    // White crests in open water: where the wind is, and the waves are high.
+    let folded = saturate((max(q.x + q.y, 0.0) - settings.crests.x) * settings.crests.y);
+    let white = folded * settings.crests.z * mix(1.0, 1.6 * gusts.rough * gusts.rough, open);
+    // How much less can be seen through it than usual: 1 near the shore.
+    let murky = mix(1.0, mix(1.9, 0.55, gusts.tint), open);
+    // Quiet water where it is only a film.
+    var windy = mix(0.2, 1.8, gusts.rough);
+    if open < 1.0 {
+        windy = mix(0.55 + 0.75 * water_noise(rest / 37.0, 7u), windy, open);
+    }
+    let strength = settings.absorption.w * windy
         * (0.25 + 0.75 * smoothstep(-0.05, 0.6, coast.depth));
     let a = textureSampleGrad(pattern, pattern_sampler, rest / 7.3 + settings.drift[0].xy,
         step_x / 7.3, step_y / 7.3);
@@ -290,7 +345,8 @@ fn fs_water(in: WaterOutput) -> @location(0) vec4<f32> {
     let ripples_b = ripples_from(b, strength * 0.9, 0.7986, 0.6018);
     let ripples_c = ripples_from(c, strength * 0.6, 0.4848, -0.8746);
     let ripple = ripples_a.slope + ripples_b.slope + ripples_c.slope;
-    let lost = swell.lost + ripples_a.lost + ripples_b.lost + ripples_c.lost;
+    let lost = swell.lost + ripples_a.lost + ripples_b.lost + ripples_c.lost
+        + open * gusts.rough * gusts.rough * 0.016;
     let normal = normalize(smooth_normal - vec3<f32>(ripple.x, 0.0, ripple.y) * smooth_normal.y);
     // Slopes that are too small to be seen make it matte instead.
     let rough = sqrt(lost + 0.0006);
@@ -308,7 +364,26 @@ fn fs_water(in: WaterOutput) -> @location(0) vec4<f32> {
 
     // --- What is below -----------------------------------------------------
     let uv = in.clip_position.xy / vec2<f32>(textureDimensions(scene_color));
-    let straight = textureLoad(scene_distance, vec2<i32>(in.clip_position.xy), 0).r;
+    var pixel = vec2<i32>(in.clip_position.xy);
+    var straight = textureLoad(scene_distance, pixel, 0).r;
+    // At the outline of something in front of the water the copy has that instead of
+    // what is below. The pixel next to it knows more.
+    if straight < depth * 0.98 - 0.1 {
+        let at = pixel;
+        for (var i = 0; i < 4; i++) {
+            let next = at + vec2<i32>(select(-1, 1, (i & 1) == 1), select(-1, 1, i > 1));
+            let there = textureLoad(scene_distance, next, 0).r;
+            if there > straight {
+                straight = there;
+                pixel = next;
+            }
+        }
+        if straight < depth {
+            // Nothing is known: open water, without anything close below it.
+            straight = depth + 4.0;
+        }
+    }
+    let straight_uv = (vec2<f32>(pixel) + 0.5) / vec2<f32>(textureDimensions(scene_color));
     let through_here = max(straight - depth, 0.0) * distance / depth;
     // Bent, but never so far that something in front of the water is seen in it.
     let bend = (normal.xz - normal.xz * smoothstep(60.0, 200.0, distance)) * min(through_here, 3.0) * 0.25;
@@ -321,22 +396,30 @@ fn fs_water(in: WaterOutput) -> @location(0) vec4<f32> {
     var below = distance_at(below_uv);
     if below < depth {
         below = straight;
-        below_uv = uv;
+        below_uv = straight_uv;
     }
     let through = max(below - depth, 0.0) * distance / depth;
     let deep = through * max(-view.y, 0.0);
-    var ground = textureSampleLevel(scene_color, sky_sampler, below_uv, 0.0).rgb;
+    let least = mix(depth, min(below, 50000.0), 0.7);
+    let straight_below = below_at(below_uv, least);
+    var ground = straight_below.rgb;
+    if straight_below.w == 0.0 {
+        // Between two pixels, one of which is something else.
+        let there = textureLoad(scene_color, vec2<i32>(below_uv * vec2<f32>(textureDimensions(scene_color))), 0);
+        ground = select(settings.deep.rgb * arriving, there.rgb, there.a >= depth);
+    }
     // To the ground and back up to the eye.
-    let clear = exp(-settings.absorption.rgb * (through + deep));
+    // Sand and weeds make patches, so the shallow water does not end in a line.
+    let clear = exp(-settings.absorption.rgb * ((through + deep) * murky));
     if STEPS > 0 && clear.g > 0.02 {
         // Water is never entirely clear.
         let blur = min(through * 0.006, 0.06) / depth / length(globals.view_up.xyz);
         let wide = vec2<f32>(blur * globals_aspect(), blur);
-        ground = ground * 0.4 + 0.15 * (
-            textureSampleLevel(scene_color, sky_sampler, below_uv + wide * vec2<f32>(0.4, 1.0), 0.0).rgb
-            + textureSampleLevel(scene_color, sky_sampler, below_uv + wide * vec2<f32>(-1.0, 0.4), 0.0).rgb
-            + textureSampleLevel(scene_color, sky_sampler, below_uv + wide * vec2<f32>(-0.4, -1.0), 0.0).rgb
-            + textureSampleLevel(scene_color, sky_sampler, below_uv + wide * vec2<f32>(1.0, -0.4), 0.0).rgb);
+        let near = below_at(below_uv + wide * vec2<f32>(0.4, 1.0), least)
+            + below_at(below_uv + wide * vec2<f32>(-1.0, 0.4), least)
+            + below_at(below_uv + wide * vec2<f32>(-0.4, -1.0), least)
+            + below_at(below_uv + wide * vec2<f32>(1.0, -0.4), least);
+        ground = (ground * 0.4 + 0.15 * near.rgb) / (0.4 + 0.15 * near.w);
         // Bright lines that the waves throw on the ground.
         let on_ground = (in.world + view * through).xz;
         let first = textureSampleGrad(pattern, pattern_sampler, on_ground / 2.3 + settings.drift[0].zw,
@@ -350,7 +433,8 @@ fn fs_water(in: WaterOutput) -> @location(0) vec4<f32> {
     // A crest with the sun behind it lets light through.
     let behind_crest = pow(saturate(dot(view, to_light) * 0.5 + 0.5), 4.0)
         * saturate(in.height / 0.8) * saturate(length(s) * 2.0);
-    let body = settings.deep.rgb * (arriving + sun * behind_crest * 2.5);
+    let body = settings.deep.rgb * (1.0 + (1.0 - murky) * vec3<f32>(0.41, 0.78, 0.52))
+        * (arriving + sun * behind_crest * 2.5);
     let below_light = ground * clear + body * (1.0 - clear);
 
     // --- What it reflects --------------------------------------------------
@@ -395,13 +479,11 @@ fn fs_water(in: WaterOutput) -> @location(0) vec4<f32> {
     }
     let edge = smoothstep(0.0, 0.03, film);
     if edge < 1.0 {
-        color = mix(textureLoad(scene_color, vec2<i32>(in.clip_position.xy), 0).rgb, color, edge);
+        color = mix(textureLoad(scene_color, pixel, 0).rgb, color, edge);
     }
 
     // --- Foam --------------------------------------------------------------
-    // On crests in open water.
-    let folded = saturate((max(q.x + q.y, 0.0) - settings.crests.x) * settings.crests.y);
-    var foam = folded * settings.crests.z;
+    var foam = white;
     let crest = floor(water.clock.x + coast.arrival / SURF_PERIOD) + water.clock.y;
     if incoming.breaking > 0.0 {
         // No wave breaks along a straight line. Only later, never earlier: before

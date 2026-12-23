@@ -16,8 +16,8 @@ pub use floating::{Floating, Hull, Mooring};
 pub use rim::boat_rim;
 pub(crate) use rim::lid;
 pub use shore::Shore;
-pub(crate) use waves::WAVES;
 pub use waves::{Sea, Surf, Waves};
+pub(crate) use waves::{GROUPS, WAVES};
 
 use crate::Color;
 

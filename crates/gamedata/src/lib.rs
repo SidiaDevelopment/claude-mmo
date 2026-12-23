@@ -6,8 +6,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::Deserialize;
+
+mod terrain;
+
+pub use terrain::{Heightfield, Terrain, TerrainConfig};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DataError {
@@ -36,6 +41,9 @@ pub struct GameConfig {
     pub economy: EconomyConfig,
     pub logout: LogoutConfig,
     pub party: PartyConfig,
+    /// Matters only on maps with a height file.
+    #[serde(default)]
+    pub terrain: TerrainConfig,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -366,6 +374,25 @@ pub struct MapDef {
     pub portal: Vec<Portal>,
     #[serde(default)]
     pub npc: Vec<NpcPlacement>,
+    /// The ground, if the map file has a `[terrain]` section with a height
+    /// file. None: flat at height 0. Set by [`GameData::load`].
+    #[serde(default, deserialize_with = "loaded_later")]
+    pub terrain: Option<Arc<Terrain>>,
+}
+
+/// The section is read as a [`MapTerrain`], because the pictures in it are
+/// files of their own.
+fn loaded_later<'de, D: serde::Deserializer<'de>>(
+    section: D,
+) -> Result<Option<Arc<Terrain>>, D::Error> {
+    serde::de::IgnoredAny::deserialize(section)?;
+    Ok(None)
+}
+
+/// The part of a map file that [`MapDef`] leaves out.
+#[derive(Deserialize)]
+struct MapTerrain {
+    terrain: Option<terrain::TerrainFile>,
 }
 
 // ------------------------------------------------------------- npcs.toml ---
@@ -462,6 +489,13 @@ impl GameData {
             &n.key
         })?;
 
+        if !game.terrain.is_valid() {
+            return Err(DataError::Invalid(
+                "game.toml [terrain]: max_slope_degrees must be 1..=85 and wading_depth not negative"
+                    .into(),
+            ));
+        }
+
         let maps_dir = dir.join("maps");
         let mut map_list = Vec::new();
         let entries = std::fs::read_dir(&maps_dir).map_err(|source| DataError::Io {
@@ -474,7 +508,7 @@ impl GameData {
             .collect();
         paths.sort();
         for path in paths {
-            let map: MapDef = read(&path)?;
+            let mut map: MapDef = read(&path)?;
             let stem = path
                 .file_stem()
                 .and_then(|s| s.to_str())
@@ -484,6 +518,12 @@ impl GameData {
                     "map file {path:?} must be named {}.toml",
                     map.key
                 )));
+            }
+            if let Some(file) = read::<MapTerrain>(&path)?.terrain {
+                let terrain = file
+                    .load(&maps_dir, &game.terrain)
+                    .map_err(|e| DataError::Invalid(format!("map {}: terrain: {e}", map.key)))?;
+                map.terrain = Some(Arc::new(terrain));
             }
             map_list.push(map);
         }
@@ -736,6 +776,39 @@ impl GameData {
             };
             if !inside(map.spawn) || map.spawn_radius < 0.0 {
                 return bad(format!("map {}: spawn must be inside the map", map.key));
+            }
+            if let Some(terrain) = &map.terrain {
+                let (low, high) = terrain.heights().bounds();
+                if (0..2).any(|i| low[i] > map.min[i] || high[i] < map.max[i]) {
+                    return bad(format!(
+                        "map {}: the height file must cover the whole map",
+                        map.key
+                    ));
+                }
+            }
+            // What characters have to get to must not lie on ground that is
+            // too steep or under water.
+            let on_ground = |what: &str, map: &MapDef, [x, z]: [f32; 2]| {
+                match &map.terrain {
+                Some(t) if !t.is_walkable(x, z) => Err(DataError::Invalid(format!(
+                    "map {}: {what} at [{x}, {z}] is on ground that is too steep or too deep under water",
+                    map.key
+                ))),
+                _ => Ok(()),
+            }
+            };
+            on_ground("the spawn", map, map.spawn)?;
+            for p in &map.portal {
+                on_ground("a portal", map, p.center)?;
+                if let Some(target) = self.maps.get(&p.target_map) {
+                    on_ground("the arrival from a portal", target, p.target_pos)?;
+                }
+            }
+            for n in &map.npc {
+                on_ground("an npc", map, n.position)?;
+            }
+            for s in &map.spawner {
+                on_ground("a spawner", map, s.center)?;
             }
             for o in &map.obstacle {
                 let ok = match o {

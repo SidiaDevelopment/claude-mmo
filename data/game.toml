@@ -18,6 +18,10 @@ view_distance = 80.0         # metres; how far players see entities
 loot_lifetime_secs = 60      # unclaimed drops disappear after this
 loot_pickup_range = 3.0
 
+[terrain]                    # matters only on maps with a height file
+max_slope_degrees = 40.0     # steeper ground cannot be entered
+wading_depth = 0.5           # metres; how deep one can walk into the water
+
 [progression]
 max_level = 10
 # Experience needed to go from level 1 to 2, 2 to 3, ... 9 to 10.
