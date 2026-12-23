@@ -52,7 +52,20 @@ so keep one. Land that lies lower than the dune in front of it stays dry.
 Below 6 m of depth, waves of their own run to the beach, one every 6 seconds. They get slower,
 shorter and steeper, break where they are half as high as the water is deep, and run
 up the sand. Everything drawn as a mesh gets darker where they were and dries within
-24 seconds; this needs nothing from the client.
+24 seconds; for the first 3 of them it also shines. This needs nothing from the client.
+
+The water ends where the drawn ground is, not where the map says: it fades out over its
+last 3 cm of depth, a little earlier here than there. If the map is wrong, foam and wet sand are
+in the wrong place, but there is no gap.
+
+## Foam
+
+`render/foam_pattern.rs` makes a picture of a film with holes of all sizes, whose
+heights are evenly spread: where the shader wants 30 % foam it shows the highest
+30 %. So foam does not fade out, it tears into threads. The picture is read at two sizes,
+drawn out along `Water::direction`, and once more for bubbles close to the eye; each wave has
+its own part of it. Foam depends only on the clock and the place. It is lit like
+everything matte, and has no light of its own. `WaterLook::foam` is how much there is.
 
 ## Boats
 

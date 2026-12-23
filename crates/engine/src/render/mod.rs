@@ -31,6 +31,7 @@ mod batch;
 mod capture;
 mod clouds;
 mod detail;
+mod foam_pattern;
 mod gpu;
 mod gpu_timer;
 mod grass;

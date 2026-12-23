@@ -1,18 +1,19 @@
 //! A picture that repeats, for everything on the water that is smaller than its
-//! waves: slopes of ripples, and the web that foam leaves behind.
+//! waves: slopes of ripples, and the web of light that they throw on the ground.
 
 use std::f32::consts::TAU;
 
 use crate::grass::Random;
 
-pub(super) const SIDE: usize = 256;
-pub(super) const LEVELS: u32 = SIDE.ilog2() + 1;
+const SIDE: usize = 256;
+#[cfg(test)]
+const LEVELS: u32 = SIDE.ilog2() + 1;
 const RIPPLES: usize = 56;
 /// Of the web, along one side.
 const CELLS: usize = 14;
 
 /// All sizes, from the largest on. For each pixel the slope along both sides
-/// (`0.5 + slope / 8`), foam, and the square of the slope (`/ 32`); on average the
+/// (`0.5 + slope / 8`), the web, and the square of the slope (`/ 32`); on average the
 /// square is 1.
 pub(super) fn pictures() -> Vec<Vec<u8>> {
     let slopes = ripples();
@@ -33,18 +34,23 @@ pub(super) fn pictures() -> Vec<Vec<u8>> {
         if side == 1 {
             return levels;
         }
-        let half = side / 2;
-        pixels = (0..half * half)
-            .map(|i| {
-                let first = i / half * 2 * side + i % half * 2;
-                let four = [first, first + 1, first + side, first + side + 1];
-                std::array::from_fn(|channel| {
-                    four.iter().map(|i| pixels[*i][channel]).sum::<f32>() * 0.25
-                })
-            })
-            .collect();
-        side = half;
+        pixels = half(&pixels, side);
+        side /= 2;
     }
+}
+
+/// The same picture with half as many pixels on each side.
+pub(super) fn half(pixels: &[[f32; 4]], side: usize) -> Vec<[f32; 4]> {
+    let half = side / 2;
+    (0..half * half)
+        .map(|i| {
+            let first = i / half * 2 * side + i % half * 2;
+            let four = [first, first + 1, first + side, first + side + 1];
+            std::array::from_fn(|channel| {
+                four.iter().map(|i| pixels[*i][channel]).sum::<f32>() * 0.25
+            })
+        })
+        .collect()
 }
 
 /// A sum of waves of all directions that fit into the picture a whole number of

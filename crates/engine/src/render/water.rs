@@ -16,8 +16,8 @@ use super::gpu_timer::{GpuTimer, Pass};
 use super::sky::SkyPass;
 use super::stats::texture_bytes;
 use super::targets::{Targets, DEPTH_FORMAT, SAMPLES, SCENE_FORMAT};
-use super::water_pattern;
 use super::Scene;
+use super::{foam_pattern, water_pattern};
 use crate::water::{Shore, Water, WaterQuality, Waves, WAVES};
 use crate::Camera;
 
@@ -100,11 +100,10 @@ impl Settings {
             let way = Vec2::from_angle(turn).rotate(along) * speed;
             [way.x, way.y].map(|v| (-f64::from(v) * time / size).rem_euclid(1.0) as f32)
         };
-        let [a, b, c, foam] = [
+        let [a, b, c] = [
             moved(0.0, 0.55, 7.3),
             moved(1.2, 0.40, 2.9),
             moved(-0.8, 0.30, 1.13),
-            moved(0.0, 0.05, 1.9),
         ];
         let squeeze = waves.squeeze().max(1e-4);
         let white = ((state - 0.15) / 0.45).clamp(0.0, 1.0);
@@ -121,7 +120,7 @@ impl Settings {
             absorption: color(look.absorption, ripples),
             deep: color(look.deep, number(look.foam, 3.0)),
             crests: [1.5 * squeeze, 1.0 / (1.6 * squeeze), white * white, 0.0],
-            drift: [[a[0], a[1], b[0], b[1]], [c[0], c[1], foam[0], foam[1]]],
+            drift: [[a[0], a[1], b[0], b[1]], [c[0], c[1], along.x, along.y]],
         }
     }
 }
@@ -248,6 +247,7 @@ struct Parts {
     layout: wgpu::BindGroupLayout,
     settings: wgpu::Buffer,
     pattern: wgpu::Texture,
+    foam: wgpu::Texture,
     pattern_sampler: wgpu::Sampler,
     shader: wgpu::ShaderModule,
     pipeline_layout: wgpu::PipelineLayout,
@@ -466,8 +466,8 @@ impl WaterPass {
             bytes += shore;
         }
         if let Some(parts) = &self.parts {
-            count += 1;
-            bytes += texture_bytes(&parts.pattern) * 4 / 3;
+            count += 2;
+            bytes += (texture_bytes(&parts.pattern) + texture_bytes(&parts.foam)) * 4 / 3;
             if let Some(copies) = &parts.copies {
                 count += 3;
                 bytes += copies.bytes;
@@ -520,6 +520,7 @@ impl Parts {
                     wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 ),
                 entry(5, texture(float(true), false)),
+                entry(6, texture(float(true), false)),
             ],
         });
         let buffer = |label, size: usize, usage| {
@@ -557,7 +558,8 @@ impl Parts {
             copy_layout,
             copy_settings: buffer("copy for water", 16, wgpu::BufferUsages::UNIFORM),
             settings: buffer("water", size_of::<Settings>(), wgpu::BufferUsages::UNIFORM),
-            pattern: upload_pattern(device, queue),
+            pattern: upload_pattern(device, queue, "water pattern", &water_pattern::pictures()),
+            foam: upload_pattern(device, queue, "foam", &foam_pattern::pictures()),
             pattern_sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("water pattern"),
                 address_mode_u: wgpu::AddressMode::Repeat,
@@ -680,6 +682,7 @@ impl Parts {
         let color = color.create_view(&Default::default());
         let distance = distance.create_view(&Default::default());
         let pattern = self.pattern.create_view(&Default::default());
+        let foam = self.foam.create_view(&Default::default());
         let group = |label, layout, resources: &[wgpu::BindingResource]| {
             let entries: Vec<_> = (0..)
                 .zip(resources)
@@ -716,6 +719,7 @@ impl Parts {
                     TextureView(&pattern),
                     Sampler(&self.pattern_sampler),
                     TextureView(&sky),
+                    TextureView(&foam),
                 ],
             ),
             color,
@@ -841,29 +845,36 @@ fn copy_pipeline(
     })
 }
 
-fn upload_pattern(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture {
+/// `levels`: a square picture of four bytes for each pixel, in all sizes.
+fn upload_pattern(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    levels: &[Vec<u8>],
+) -> wgpu::Texture {
+    let side = 1u32 << (levels.len() - 1);
     let size = |level: u32| wgpu::Extent3d {
-        width: (water_pattern::SIDE as u32) >> level,
-        height: (water_pattern::SIDE as u32) >> level,
+        width: side >> level,
+        height: side >> level,
         depth_or_array_layers: 1,
     };
     let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("water pattern"),
+        label: Some(label),
         size: size(0),
-        mip_level_count: water_pattern::LEVELS,
+        mip_level_count: levels.len() as u32,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    for (level, pixels) in (0..).zip(water_pattern::pictures()) {
+    for (level, pixels) in (0..).zip(levels) {
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 mip_level: level,
                 ..texture.as_image_copy()
             },
-            &pixels,
+            pixels,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(size(level).width * 4),
