@@ -211,6 +211,9 @@ Where these differ from the sections above, these apply.
      interruption the round goes on where it was. In 1, a round counts with the spot it is at.
 - They always take the shortest way along the lines of their own `routes`, through other
   spots of theirs (or past their door) if there is no direct one, without stopping there.
+- The lines are smooth: curves are points a few decimetres apart, with turns of at most 20
+  degrees, never through water. They face along the piece of the line they are on; the
+  client's own smoothing of the yaw makes one turn of it.
 - If the target changes while they walk, they go on to the end of the line they are on or
   turn round to its beginning, whichever makes the whole way shorter, and go on from there.
   They never leave the lines and never jump. So whoever is late for an entry of the day

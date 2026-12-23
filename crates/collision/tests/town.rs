@@ -341,6 +341,104 @@ fn the_ways_of_the_townsfolk_are_free() {
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
 
+/// Points every 10 cm along a line.
+fn samples(line: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    let pieces = line.windows(2).flat_map(|w| {
+        let count = ((w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]) / 0.1).ceil();
+        let part =
+            move |n: u16| [0, 1].map(|i| w[0][i] + (w[1][i] - w[0][i]) * f32::from(n) / count);
+        (0..count as u16).map(part)
+    });
+    pieces.chain(line.last().copied()).collect()
+}
+
+/// Whether there is water at a place: stream, pond or sea, but not under a bridge.
+fn water() -> impl Fn([f32; 2]) -> bool {
+    let stream: Vec<[f32; 2]> = list(&layout()["stream"]["line"]).iter().map(pair).collect();
+    let half = layout()["stream"]["width"].as_f64().unwrap() as f32 / 2.0;
+    let of_pond = |key: &str| layout()["stream"]["pond"][key].as_f64().unwrap() as f32;
+    let bridges: Vec<[f32; 2]> = list(&layout()["buildings"])
+        .iter()
+        .filter(|b| b["model"].as_str().unwrap().starts_with("bridge"))
+        .map(|b| [&b["x"], &b["z"]].map(|v| v.as_f64().unwrap() as f32))
+        .collect();
+    assert_eq!(bridges.len(), 2);
+    let ground = data().maps["town"].terrain.as_ref().unwrap();
+    let sea = layout()["terrain"]["water_level"].as_f64().unwrap() as f32;
+    move |[x, z]| {
+        let in_stream = stream
+            .windows(2)
+            .any(|w| from_line([x, z], w[0], w[1]) < half);
+        let on_bridge = bridges
+            .iter()
+            .any(|b| (x - b[0]).abs() < 7.0 && (z - b[1]).abs() < 1.7);
+        let across =
+            [("x", "rx", x), ("z", "rz", z)].map(|(k, r, v)| (v - of_pond(k)) / of_pond(r));
+        let in_pond = across[0].hypot(across[1]) < 0.96;
+        let in_sea = z > 40.0 && ground.heights().height_at(x, z) < sea;
+        in_stream && !on_bridge || in_pond || in_sea
+    }
+}
+
+/// Players may wade, the townsfolk have more sense.
+#[test]
+fn the_townsfolk_keep_their_feet_dry() {
+    let wet = water();
+    let mut wrong = vec![];
+    for person in &data().people["town"].persons {
+        for route in &person.routes {
+            if let Some(at) = samples(&route.line).into_iter().find(|at| wet(*at)) {
+                wrong.push(format!(
+                    "{}, {} to {}: {at:?}",
+                    person.key, route.from, route.to
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
+
+/// The shortest line over some of the points of a way that a player could walk with dry feet.
+fn taut(world: &CollisionWorld, line: &[[f32; 2]], wet: impl Fn([f32; 2]) -> bool) -> f32 {
+    let radius = data().game.player.radius;
+    let points: Vec<Vec3> = line.iter().map(|at| world.ground_at(*at)).collect();
+    let mut best = vec![f32::MAX; points.len()];
+    best[0] = 0.0;
+    for to in 1..points.len() {
+        for from in 0..to {
+            let long = best[from] + distance(points[from], points[to]);
+            if long < best[to]
+                && world.is_path_free(points[from], points[to], radius)
+                && !samples(&[line[from], line[to]]).into_iter().any(&wet)
+            {
+                best[to] = long;
+            }
+        }
+    }
+    best[points.len() - 1]
+}
+
+/// They go round things with some room and stay on the streets, but make no detours.
+#[test]
+fn the_ways_of_the_townsfolk_are_hardly_longer_than_a_taut_string() {
+    let (world, wet) = (&Walk::town().world, water());
+    let (mut all, mut least) = (0.0, 0.0);
+    for person in &data().people["town"].persons {
+        for route in &person.routes {
+            let pieces = route.line.windows(2);
+            let long: f32 = pieces
+                .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+                .sum();
+            let short = taut(world, &route.line, &wet);
+            let name = format!("{}, {} to {}", person.key, route.from, route.to);
+            assert!(long < short * 1.2 + 1.5, "{name}: {long} m, not {short} m");
+            all += long;
+            least += short;
+        }
+    }
+    assert!(all < least * 1.05, "{all} m, not {least} m");
+}
+
 fn from_line(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
     let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
     let t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / (dx * dx + dz * dz).max(1e-9);
