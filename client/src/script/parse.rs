@@ -256,6 +256,9 @@ pub enum Step {
     /// As in the options page.
     CameraOptions(CameraOptions),
     CameraStage(Stage),
+    /// From where to where, and the field of view in degrees. `None`: behind the
+    /// character again.
+    Eye(Option<([f32; 3], [f32; 3], f32)>),
     Drag {
         right: f32,
         down: f32,
@@ -583,6 +586,23 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
                 ..CameraOptions::default()
             })
         }
+        "eye" => match args.optional_word().as_deref() {
+            Some("off") => Step::Eye(None),
+            Some(other) => bail!("expected a place or off, not {other:?}"),
+            None => {
+                let mut next = || args.number("where the camera is and where it looks");
+                let from = [next()?, next()?, next()?];
+                let to = [next()?, next()?, next()?];
+                ensure!(from != to, "the camera cannot look at itself");
+                let fov = args.optional_number("a field of view in degrees")?;
+                let fov = fov.unwrap_or(CameraOptions::default().fov);
+                ensure!(
+                    (10.0..=120.0).contains(&fov),
+                    "the field of view is 10 to 120 degrees"
+                );
+                Step::Eye(Some((from, to, fov)))
+            }
+        },
         "camera_stage" => Step::CameraStage(match args.word("world, body or face")? {
             "world" => Stage::World,
             "body" => Stage::Body,
@@ -1125,6 +1145,9 @@ mod tests {
             ("trade eat", "cannot trade"),
             ("camera_options 9", "the height is"),
             ("camera_stage feet", "no stage"),
+            ("eye up", "a place or off"),
+            ("eye 1 2 3 4 5", "where it looks"),
+            ("eye 1 2 3 1 2 3", "look at itself"),
             ("camera_options 1 20", "the field of view"),
             ("menu save", "the menu has no"),
             ("panel sound", "no panel"),

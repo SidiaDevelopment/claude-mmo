@@ -4,12 +4,11 @@
 //! is dirt and how much is stone, and the engine mixes the textures so that
 //! grass grows into the joints of the stones instead of ending at a line.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use engine::{Color, Layer, Material, MeshData, ModelError, TextureData, Vec2, Vertex};
 use gamedata::MapDef;
 
-use super::land::Land;
 use super::layout::Layout;
 use super::props::Textures;
 
@@ -27,6 +26,8 @@ const CLIFF_DIMMED: f32 = 0.35;
 /// How far the ground may be from where the heights have it, in metres. Less than
 /// the raised stones and the grass hide.
 const CLOSE: f32 = 0.01;
+/// In a town with hundreds of small slopes: that is as deep as things stand in it.
+const CLOSE_DESIGNED: f32 = 0.025;
 /// Squares outside the playable area that still count as near.
 const NEAR: f32 = 2.0;
 
@@ -115,7 +116,7 @@ pub fn create(
         }
     }
     // The same for both parts, so that it is stored once.
-    let material = material(textures, &layout.land);
+    let material = material(textures, has_cliffs(layout));
     let build = |wanted: bool, from: Vec2, to: Vec2| {
         let mut part = Part {
             mesh: MeshData::default(),
@@ -144,24 +145,64 @@ pub fn create(
     [build(true, near[0], near[1]), build(false, first, last)]
 }
 
-pub fn material(textures: &Textures, land: &Land) -> Material {
+/// Cuts a ground of more than a few triangles into squares, so that only those that
+/// are seen have to be drawn.
+pub fn pieces(mesh: &MeshData) -> Vec<MeshData> {
+    const SIDE: f32 = 9.0 * BLOCK;
+    const FEW: usize = 40_000;
+    let [part] = mesh.textured.as_slice() else {
+        return vec![mesh.clone()];
+    };
+    if mesh.indices.len() / 3 < FEW {
+        return vec![mesh.clone()];
+    }
+    let mut squares: BTreeMap<Block, (MeshData, HashMap<u32, u32>)> = BTreeMap::new();
+    for triangle in mesh.indices.as_chunks::<3>().0 {
+        let corners = triangle.map(|i| mesh.vertices[i as usize].position);
+        let middle = |axis: usize| (corners[0][axis] + corners[1][axis] + corners[2][axis]) / 3.0;
+        let square = (
+            (middle(0) / SIDE).floor() as i32,
+            (middle(2) / SIDE).floor() as i32,
+        );
+        let (piece, known) = squares.entry(square).or_default();
+        for index in triangle {
+            let new = *known.entry(*index).or_insert_with(|| {
+                piece.vertices.push(mesh.vertices[*index as usize]);
+                piece.vertices.len() as u32 - 1
+            });
+            piece.indices.push(new);
+        }
+    }
+    let pieces = squares.into_values();
+    pieces
+        .map(|(piece, _)| piece.textured(part.material.clone()))
+        .collect()
+}
+
+/// `has_cliffs`: as of [`has_cliffs`].
+pub fn material(textures: &Textures, has_cliffs: bool) -> Material {
     let layer = |texture: &_, metres, relief| Layer {
         texture: std::sync::Arc::clone(texture),
         scale: GRASS / metres,
         relief,
         detail: engine::Detail::default(),
     };
-    // No map has both a paved square and hills, and the engine has two layers.
-    let second = if land.is_flat() {
+    // The engine has two layers. In a town the slopes are as bare as its paths.
+    let second = if !has_cliffs {
         layer(&textures.cobble, PAVED, COBBLE.relief)
     } else {
         layer(&textures.dirt, CLIFF, BARE.relief)
     };
     Material {
         layers: vec![layer(&textures.dirt, PAVED, DIRT.relief), second],
-        cliff: (!land.is_flat()).then_some(1.0 / GRASS),
+        cliff: has_cliffs.then_some(1.0 / GRASS),
         ..Material::new(textures.grass.clone())
     }
+}
+
+/// Whether steep ground is bare rock instead of stones being laid somewhere.
+pub fn has_cliffs(layout: &Layout) -> bool {
+    !layout.land.is_flat() && layout.design.is_none()
 }
 
 pub fn corner_of((ix, iz): (i32, i32)) -> Vec2 {
@@ -211,6 +252,10 @@ fn split(layout: &Layout, block: Block, edge: bool, paved: bool) -> u32 {
     if places(4).any(|place| land.bare(at(place, 4)) > -0.5) {
         return FINE;
     }
+    let close = match layout.design {
+        Some(_) => CLOSE_DESIGNED,
+        None => CLOSE,
+    };
     // Twice as fine as the heights.
     const PLACES: u32 = 16;
     let fits = |n: u32| {
@@ -231,7 +276,7 @@ fn split(layout: &Layout, block: Block, edge: bool, paved: bool) -> u32 {
                 let d = height(1.0, 1.0);
                 d + (1.0 - part.x) * (c - d) + (1.0 - part.y) * (b - d)
             };
-            (laid - land.height(at)).abs() < CLOSE
+            (laid - land.height(at)).abs() < close
         })
     };
     [1, FINE / 2].into_iter().find(|n| fits(*n)).unwrap_or(FINE)
@@ -386,6 +431,10 @@ pub fn covers(layout: &Layout, at: Vec2) -> [f32; 2] {
     if layout.land.is_flat() {
         return [dirt, stones];
     }
+    if layout.design.is_some() {
+        let bare = BARE.cover(layout.land.bare(at) - 0.5);
+        return [dirt.max(bare), stones];
+    }
     // The edge is not a line of the same slope.
     let wander = 1.1 * (layout.noise(at, 1.9, 31) - 0.5) + 0.7 * (layout.noise(at, 0.8, 32) - 0.5);
     [dirt, BARE.cover(layout.land.bare(at) - 0.5 + wander)]
@@ -431,7 +480,7 @@ pub fn picture(
     const PLACES: u32 = 4;
     let grass = Linear::new(&textures.grass, GRASS);
     let dirt = Linear::new(&textures.dirt, PAVED);
-    let hills = !layout.land.is_flat();
+    let hills = has_cliffs(layout);
     let (stones, metres, relief) = if hills {
         (&textures.dirt, CLIFF, BARE.relief)
     } else {
@@ -555,7 +604,7 @@ mod tests {
     #[test]
     fn each_kind_of_ground_is_where_it_belongs() {
         let data = testing::lands();
-        let layout = Layout::new(&data.maps["town"]);
+        let layout = testing::layout(&data.maps["town"]);
         assert!(!has_edge(&layout, Vec2::ZERO));
         assert!(covers(&layout, Vec2::ONE)[1] > 1.0, "the square");
         assert!(!has_edge(&layout, Vec2::new(28.0, 28.0)));
@@ -570,8 +619,8 @@ mod tests {
     fn there_are_no_gaps_and_every_side_has_a_neighbour() {
         let textures = Textures::load(&testing::assets()).unwrap();
         let data = testing::lands();
-        for map in data.maps.values() {
-            let parts = create(&textures, map, &Layout::new(map), 70.0);
+        for map in data.maps.values().chain([&testing::designed()]) {
+            let parts = create(&textures, map, &testing::layout(map), 70.0);
             // Every inner edge of a triangle is used once in each direction.
             let mut edges: HashMap<_, i32> = HashMap::new();
             let mut area = 0.0f64;
@@ -596,7 +645,7 @@ mod tests {
                 }
             }
             let mut whole = parts[1].floor.size;
-            if let Some(coast) = Layout::new(map).coast {
+            if let Some(coast) = testing::layout(map).coast {
                 whole.y = coast.edge - parts[1].floor.corner.y;
             }
             assert!((area - f64::from(whole.x * whole.y)).abs() < 1.0, "{area}");

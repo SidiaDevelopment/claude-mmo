@@ -171,6 +171,7 @@ mod tests {
             center: [0.0, 3.0],
             half_extents: [10.0, 0.5],
             height: 1.0,
+            rotation: 0.0,
         });
         let world = CollisionWorld::new(&map);
         let dir = open_direction(&world, origin, 5.0, 0.4).unwrap();

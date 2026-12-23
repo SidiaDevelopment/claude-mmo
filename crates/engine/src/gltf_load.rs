@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use glam::{Mat4, Quat};
 use gltf::accessor::{DataType, Dimensions};
@@ -37,8 +37,45 @@ type Buffers = [gltf::buffer::Data];
 /// [`Context::load_model`](crate::Context::load_model) does this and uploads
 /// the result.
 pub fn load_gltf(path: impl AsRef<Path>) -> Result<MeshData, ModelError> {
+    load_gltf_sharing(path, &Pictures::default())
+}
+
+/// Pictures that several models have in common. Each file is read only once, and
+/// is only once in the memory of the graphics device: worth it for a whole village of
+/// models that are painted with the same few textures. Clones share the same
+/// pictures. They are kept until the last clone is gone.
+#[derive(Clone, Default)]
+pub struct Pictures(Arc<Mutex<HashMap<PathBuf, Slot>>>);
+
+/// `None` in it if the picture is broken.
+type Slot = Arc<OnceLock<Option<Arc<TextureData>>>>;
+
+impl Pictures {
+    /// Only one thread reads it; others that want the same one wait for it.
+    fn get(
+        &self,
+        file: PathBuf,
+        read: impl FnOnce() -> Option<Arc<TextureData>>,
+    ) -> Option<Arc<TextureData>> {
+        let slot = {
+            let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            known.entry(file).or_default().clone()
+        };
+        slot.get_or_init(read).clone()
+    }
+}
+
+/// The same as [`load_gltf`], with the pictures that were read for other models.
+/// Models can be loaded on several threads at once this way.
+pub fn load_gltf_sharing(
+    path: impl AsRef<Path>,
+    pictures: &Pictures,
+) -> Result<MeshData, ModelError> {
     let path = path.as_ref();
-    let file = File::open(path)?;
+    let file = File {
+        shared: pictures.clone(),
+        ..File::open(path)?
+    };
     let mut mesh = MeshData::default();
     file.visit(|node, transform| {
         // By the specification, a skinned mesh ignores its node's transform.
@@ -121,6 +158,8 @@ struct File {
     buffers: Vec<gltf::buffer::Data>,
     /// Pictures by their number in the file; `None` if they are broken.
     images: RefCell<HashMap<usize, Option<Arc<TextureData>>>>,
+    /// Those that are files of their own.
+    shared: Pictures,
     warned_of_tangents: Cell<bool>,
 }
 
@@ -142,6 +181,7 @@ impl File {
             document,
             buffers,
             images: RefCell::default(),
+            shared: Pictures::default(),
             warned_of_tangents: Cell::default(),
         })
     }
@@ -152,17 +192,24 @@ impl File {
         let mut images = self.images.borrow_mut();
         let entry = images.entry(image.index());
         let texture = entry.or_insert_with(|| {
-            let source = match image.source() {
-                gltf::image::Source::Uri { uri, .. } if !uri.starts_with("data:") => uri,
-                _ => "embedded",
+            let (source, file) = match image.source() {
+                gltf::image::Source::Uri { uri, .. } if !uri.starts_with("data:") => {
+                    let folder = self.path.parent().unwrap_or(Path::new(""));
+                    (uri, Some(folder.join(uri)))
+                }
+                _ => ("embedded", None),
             };
-            match self.read_image(image) {
+            let read = || match self.read_image(image) {
                 Ok(texture) => Some(Arc::new(texture)),
                 Err(reason) => {
                     let model = self.path.display();
                     tracing::warn!(%model, texture = source, reason, "cannot load a texture; drawing without it");
                     None
                 }
+            };
+            match file {
+                Some(file) => self.shared.get(file, read),
+                None => read(),
             }
         });
         texture.clone()

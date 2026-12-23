@@ -5,6 +5,7 @@
 
 mod contact;
 mod floating;
+mod inland;
 mod rim;
 mod shore;
 mod waves;
@@ -16,6 +17,7 @@ use glam::Vec2;
 pub use contact::WaterObstacle;
 pub(crate) use contact::{Contacts, ObstacleRecord, CELL, CELLS, HULLS, MOST};
 pub use floating::{Floating, Hull, Mooring};
+pub use inland::{InlandVertex, InlandWater};
 pub use rim::boat_rim;
 pub(crate) use rim::lid;
 pub use shore::Shore;
@@ -67,6 +69,8 @@ pub struct Water {
     /// where waves hit them. Keep the list: a new one is looked at from the start.
     pub obstacles: Arc<[WaterObstacle]>,
     pub look: WaterLook,
+    /// Streams and ponds, at heights of their own.
+    pub inland: Option<Arc<InlandWater>>,
 }
 
 impl Default for Water {
@@ -81,6 +85,7 @@ impl Default for Water {
             shore: None,
             obstacles: Arc::new([]),
             look: WaterLook::default(),
+            inland: None,
         }
     }
 }

@@ -25,7 +25,8 @@ use super::props::{Prop, Props};
 use super::rain_cover::Things;
 use super::scene_options::ViewDistance;
 use super::shore::ShoreScene;
-use super::smoke::Chimneys;
+use super::smoke::{Chimneys, Rising};
+use super::town::{fresh_water, Design, Moment as TownMoment, TownScene};
 use super::weather::Ground;
 use super::{beyond, forest, ground, masonry, raycast};
 use crate::sea_sound::AtSea;
@@ -49,6 +50,10 @@ const LIT_BEYOND: f32 = 30.0;
 const LIT_HEIGHTS: (f32, f32) = (-2.5, 14.0);
 /// As far out from the edge of the land as the pier reaches, and a little more.
 const LIT_AT_SEA: f32 = 40.0;
+/// A designed town is so large that the light around it has to be worked out in a
+/// smaller space, or it would be coarse: only over the near ground, from below its lowest
+/// to above its highest place, where only a spire is higher.
+const LIT_DESIGNED_HEIGHTS: (f32, f32) = (-2.0, 15.0);
 
 struct Crown {
     transform: Mat4,
@@ -80,6 +85,8 @@ pub struct Scenery {
     ground: Vec<Mesh>,
     /// Around both, for those who see far.
     ground_beyond: Option<Mesh>,
+    /// What was designed by hand.
+    town: Option<TownScene>,
     /// Takes the place of `ground` if stones are to stand out of it.
     cobbles: Option<Cobbles>,
     /// The wall around a town, ruins.
@@ -91,8 +98,8 @@ pub struct Scenery {
     /// Drawn instead of the grass if there is to be none.
     tufts: Vec<Patch>,
     grass: Field,
-    /// Where smoke rises.
-    chimney_tops: Vec<Vec3>,
+    /// Where smoke and sparks rise.
+    rising: Vec<(Rising, Vec3)>,
     /// The sea and what is at it.
     shore: Option<ShoreScene>,
     /// Where rain falls.
@@ -154,22 +161,38 @@ impl Scenery {
         let map = &*Coast::land(map);
         let shore = Coast::of(&map.key).map(|coast| ShoreScene::new(ctx, props, coast));
         let shore = shore.transpose();
-        let shore = shore.map_err(|e| ModelError::InvalidMesh(format!("the shore: {e:#}")))?;
-        let layout = Layout::new(map);
-        let plan = Plan::new(map, &props.textures, |prop| props.bounds(prop))?;
+        let mut shore = shore.map_err(|e| ModelError::InvalidMesh(format!("the shore: {e:#}")))?;
+        let design = Design::of(map, &props.assets);
+        let design = design.map_err(|e| ModelError::InvalidMesh(format!("{e:#}")))?;
+        let town = design.as_deref();
+        let town = town.map(|d| TownScene::new(ctx, props, d)).transpose()?;
+        if let (Some(design), Some(shore)) = (&design, &mut shore) {
+            let (water, flat) = fresh_water(design)?;
+            shore.add_fresh_water(water, ctx.create_mesh(&flat)?);
+        }
+        let layout = Rc::new(Layout::of(map, design));
+        let plan = Plan::new(map, &layout, &props.textures, |prop| props.bounds(prop))?;
         let things = plan.objects.iter().map(|o| (o.prop, o.transform));
-        let things = Things::new(whole, &props.shelters, things, &props.assets);
+        let things = Things::new(
+            whole,
+            layout.clone(),
+            &props.shelters,
+            things,
+            town.iter().flat_map(TownScene::shelters),
+            &props.assets,
+        );
         let rained_on = Ground::new(things, shore.is_some());
         let corners = plan
             .floors
             .first()
             .map(|floor| lit_space(floor, &layout, &layout.land));
-        let grass = Field::new(ctx, &props.grass, map, &plan.floors, &plan.objects)?;
+        let grass = Field::new(ctx, &props.grass, map, &layout, &plan.floors, &plan.objects)?;
         let look = |object: &Object| Color::WHITE.scaled(object.light);
         let tufts = patches(&plan.tufts);
         let mut models: HashMap<Prop, Vec<(Mat4, Color)>> = HashMap::new();
         let mut crowns = Vec::new();
-        let (mut chimney_tops, mut lanterns) = (Vec::new(), Vec::new());
+        let mut rising = town.as_ref().map_or_else(Vec::new, TownScene::rising);
+        let mut lanterns = town.as_ref().map_or_else(Vec::new, TownScene::lanterns);
         let (mut forest, mut plants) = (Vec::new(), Vec::new());
         for object in plan.objects {
             let look = look(&object);
@@ -186,7 +209,8 @@ impl Scenery {
                 Role::Plant => plants.push(object),
                 Role::Building | Role::Trunk | Role::Dressing | Role::Beyond => {
                     let top = props.chimney(object.prop);
-                    chimney_tops.extend(top.map(|top| object.transform.transform_point3(top)));
+                    let top = top.map(|top| object.transform.transform_point3(top));
+                    rising.extend(top.map(|top| (Rising::Smoke, top)));
                     let glass = props.glass(object.prop);
                     lanterns.extend(glass.map(|g| g.lantern(&object.transform)));
                     let places = models.entry(object.prop).or_default();
@@ -213,16 +237,21 @@ impl Scenery {
                 let level = vertices.filter(|v| v.tangent == [0.0; 4]);
                 level.for_each(|v| v.tangent = ground::TANGENT);
             }
-            let mesh = ctx.create_mesh(&thing.mesh)?;
             if let Some(floor) = floor {
-                flat.push(mesh);
+                for piece in ground::pieces(&thing.mesh) {
+                    flat.push(ctx.create_mesh(&piece)?);
+                }
                 grounds.push((thing.mesh, floor));
             } else {
+                let mesh = ctx.create_mesh(&thing.mesh)?;
                 built.push((mesh, Mat4::from_translation(thing.at)));
             }
         }
-        if let (Some(coast), Some(shore)) = (layout.coast, &shore) {
+        if let Some(shore) = &shore {
             lanterns.extend(shore.lanterns());
+        }
+        // A designed town has no wall towards the sea.
+        if let Some(coast) = layout.coast.filter(|_| layout.design.is_none()) {
             let gate = masonry::gate(coast.edge, coast.opening);
             let textures = &props.textures;
             let mut gate = gate.textured(&textures.stone, &textures.plain_stone);
@@ -235,6 +264,7 @@ impl Scenery {
         let walls = built.iter().cloned();
         around.extend(walls.map(|(mesh, at)| (mesh, at, Color::WHITE)));
         around.extend(shore.iter().flat_map(ShoreScene::things));
+        around.extend(town.iter().flat_map(TownScene::things));
         for (prop, places) in &models {
             let mesh = props.mesh(*prop);
             around.extend(places.iter().map(|(at, look)| (mesh.clone(), *at, *look)));
@@ -247,7 +277,7 @@ impl Scenery {
         around.extend(green.map(|o| (props.mesh(o.prop).clone(), o.transform, look(o))));
         let (low, high) = corners.unwrap_or((Vec3::ZERO, Vec3::ONE));
         let surroundings = Surroundings::new(low, high, around);
-        let cobbles = Cobbles::new(ctx, map, grounds)?;
+        let cobbles = Cobbles::new(ctx, layout.clone(), grounds)?;
         // Between houses there is more pavement than grass.
         let ground_texture = if map.safe {
             &props.textures.cobble
@@ -261,6 +291,7 @@ impl Scenery {
             ground_color: ground::mean_color(ground_texture),
             props: props.clone(),
             ground: flat,
+            town,
             ground_beyond,
             cobbles,
             built,
@@ -271,7 +302,7 @@ impl Scenery {
             patches: patches(&plants),
             tufts,
             grass,
-            chimney_tops,
+            rising,
             shore,
             rained_on,
             lanterns,
@@ -340,7 +371,7 @@ impl Scenery {
         self.particles.set(scene.particles);
         shared
             .chimneys
-            .show(ctx, &self.map, &self.chimney_tops, scene.particles);
+            .show(ctx, &self.map, &self.rising, scene.particles);
         ctx.set_grass_pushers([]);
         ctx.set_surroundings(Some(&self.surroundings));
         let raised = ctx.effects().surface_detail == SurfaceDetail::Displacement;
@@ -383,6 +414,17 @@ impl Scenery {
             origin: eye,
             direction: to_subject.normalize_or(Vec3::Y),
         };
+        if let Some(town) = &self.town {
+            let now = TownMoment {
+                sight,
+                distance,
+                farther: scene.view.plants(),
+                lit: lamps,
+                wind: self.look.wind().max(grass.weather.numbers.wind),
+                passed,
+            };
+            town.draw(ctx, &now);
+        }
         let crowns = self.crowns.iter().filter(|crown| {
             let hit = raycast::cylinder(&sight, crown.base, crown.radius, crown.height);
             hit.is_none_or(|d| d > distance)
@@ -448,6 +490,14 @@ impl Scenery {
 /// The corners of the space in which the light is worked out.
 fn lit_space(ground: &Floor, layout: &Layout, land: &Land) -> (Vec3, Vec3) {
     let (low, high) = (ground.corner, ground.corner + ground.size);
+    if let (Some(_), Some(coast)) = (&layout.design, layout.coast) {
+        let (lowest, highest) = land.extent();
+        let (bottom, top) = LIT_DESIGNED_HEIGHTS;
+        return (
+            Vec3::new(low.x, lowest + bottom, low.y),
+            Vec3::new(high.x, highest + top, coast.edge + LIT_AT_SEA),
+        );
+    }
     let mut south = high.y + LIT_BEYOND;
     if let Some(coast) = layout.coast {
         south = south.max(coast.edge + LIT_AT_SEA);
@@ -497,7 +547,10 @@ mod tests {
         let map = &data.maps["meadow"];
         let textures = Textures::load(&testing::assets()).unwrap();
         // The bounds only matter for buildings.
-        let plan = Plan::new(map, &textures, |_| (Vec3::ZERO, Vec3::ONE)).unwrap();
+        let plan = Plan::new(map, &testing::layout(map), &textures, |_| {
+            (Vec3::ZERO, Vec3::ONE)
+        })
+        .unwrap();
         let mut plants = plan.objects;
         plants.retain(|o| o.role == Role::Plant);
         plants.extend(plan.tufts);

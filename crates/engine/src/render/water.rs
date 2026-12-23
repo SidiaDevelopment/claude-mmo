@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec2, Vec4};
+use wgpu::util::DeviceExt;
 
 use super::gpu_timer::{GpuTimer, Pass};
 use super::sky::SkyPass;
@@ -19,8 +20,8 @@ use super::targets::{Targets, DEPTH_FORMAT, SAMPLES, SCENE_FORMAT};
 use super::Scene;
 use super::{foam_pattern, water_pattern};
 use crate::water::{
-    Contacts, ObstacleRecord, Shore, Water, WaterQuality, Waves, CELL as CELL_OF_MAP, CELLS,
-    GROUPS, HULLS, MOST, WAVES,
+    Contacts, InlandVertex, InlandWater, ObstacleRecord, Shore, Water, WaterQuality, Waves,
+    CELL as CELL_OF_MAP, CELLS, GROUPS, HULLS, MOST, WAVES,
 };
 use crate::Camera;
 
@@ -42,6 +43,8 @@ const RINGS: i32 = 10;
 const CELL: f32 = 0.25;
 /// The net reaches this far, whatever the camera does.
 const HORIZON: f32 = 12_000.0;
+/// Farther away than this in metres nobody sees a stream.
+const INLAND_REACH: f32 = 160.0;
 
 /// `WaterModel` in `water_model.wgsl`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Pod, Zeroable)]
@@ -133,7 +136,13 @@ impl Settings {
         Self {
             absorption: color(look.absorption, ripples),
             deep: color(look.deep, number(look.foam, 3.0)),
-            crests: [1.5 * squeeze, 1.0 / (1.6 * squeeze), white * white, 0.0],
+            // The last one is the clock of `water_inland.wgsl`.
+            crests: [
+                1.5 * squeeze,
+                1.0 / (1.6 * squeeze),
+                white * white,
+                time.rem_euclid(60.0) as f32,
+            ],
             drift: [[a[0], a[1], b[0], b[1]], [c[0], c[1], along.x, along.y]],
             gusts: [wide[0], wide[1], narrow[0], narrow[1]],
         }
@@ -261,6 +270,31 @@ fn in_view(seen: &Mat4, low: Vec2, high: Vec2, level: f32, reach: f32) -> bool {
     !edges.iter().any(|beyond| corners.iter().all(beyond))
 }
 
+/// Whether a stream or pond can be on the screen.
+fn shows_inland(camera: &Camera, aspect: f32, inland: &InlandWater) -> bool {
+    let seen = camera.view_projection(aspect);
+    let mut pieces = inland.pieces().iter();
+    pieces.any(|(low, high)| {
+        let (middle, half) = ((low.y + high.y) * 0.5, (high.y - low.y) * 0.5);
+        let near = camera.position.clamp(*low, *high);
+        near.distance(camera.position) < INLAND_REACH
+            && in_view(
+                &seen,
+                Vec2::new(low.x, low.z),
+                Vec2::new(high.x, high.z),
+                middle,
+                half + 0.01,
+            )
+    })
+}
+
+/// Streams and ponds on the graphics device.
+struct Inland {
+    from: Arc<InlandWater>,
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+}
+
 /// Copies of the scene, as large as the frame.
 struct Copies {
     size: (u32, u32),
@@ -292,6 +326,8 @@ struct Parts {
     shader: wgpu::ShaderModule,
     pipeline_layout: wgpu::PipelineLayout,
     pipelines: Vec<(WaterQuality, wgpu::RenderPipeline)>,
+    inland_pipelines: Vec<(WaterQuality, wgpu::RenderPipeline)>,
+    inland: Option<Inland>,
     indices: wgpu::Buffer,
     instances: wgpu::Buffer,
     /// Writes only depth: water behind it is not seen.
@@ -310,6 +346,8 @@ pub(super) struct WaterPass {
     quality: WaterQuality,
     /// Corners of lids that were uploaded.
     lids: u32,
+    /// Whether a stream or pond is in view.
+    inland: bool,
 }
 
 /// Bind group layouts of group 0, 2 and 3.
@@ -329,6 +367,7 @@ impl WaterPass {
         sky: &mut SkyPass,
     ) -> bool {
         self.blocks.clear();
+        self.inland = false;
         let water = scene.water.as_ref();
         let Some(water) = water.filter(|w| w.quality != WaterQuality::Off) else {
             self.upload_model(queue, sky, WaterModel::default());
@@ -360,7 +399,12 @@ impl WaterPass {
             side,
             &mut self.blocks,
         );
-        if self.blocks.is_empty() {
+        let inland = water
+            .inland
+            .as_ref()
+            .filter(|inland| shows_inland(&scene.camera, targets.aspect(), inland));
+        self.inland = inland.is_some();
+        if self.is_unseen() {
             return false;
         }
         self.quality = water.quality;
@@ -368,6 +412,9 @@ impl WaterPass {
             .parts
             .get_or_insert_with(|| Parts::new(device, queue, [globals, arriving, sky.layout()]));
         parts.ensure_pipeline(device, water.quality);
+        if let Some(inland) = inland {
+            parts.ensure_inland(device, water.quality, inland);
+        }
         parts.ensure_size(device, targets);
         let settings = Settings::new(water, &waves, wind, time);
         queue.write_buffer(&parts.settings, 0, bytemuck::bytes_of(&settings));
@@ -401,6 +448,10 @@ impl WaterPass {
         true
     }
 
+    fn is_unseen(&self) -> bool {
+        self.blocks.is_empty() && !self.inland
+    }
+
     fn upload_model(&mut self, queue: &wgpu::Queue, sky: &SkyPass, model: WaterModel) {
         if model != self.model {
             queue.write_buffer(sky.water(), 0, bytemuck::bytes_of(&model));
@@ -418,7 +469,7 @@ impl WaterPass {
         keep_depth: bool,
         timer: &GpuTimer,
     ) {
-        let Some(parts) = self.parts.as_ref().filter(|_| !self.blocks.is_empty()) else {
+        let Some(parts) = self.parts.as_ref().filter(|_| !self.is_unseen()) else {
             return;
         };
         let pipeline = parts.pipelines.iter().find(|p| p.0 == self.quality);
@@ -492,10 +543,22 @@ impl WaterPass {
             pass.set_vertex_buffer(0, parts.lids.slice(..));
             pass.draw(0..self.lids, 0..1);
         }
-        pass.set_pipeline(pipeline);
         pass.set_bind_group(1, &copies.group, &[]);
         pass.set_bind_group(2, arriving, &[]);
         pass.set_bind_group(3, sky, &[]);
+        if let Some(inland) = parts.inland.as_ref().filter(|_| self.inland) {
+            let mut pipelines = parts.inland_pipelines.iter();
+            if let Some((_, pipeline)) = pipelines.find(|p| p.0 == self.quality) {
+                pass.set_pipeline(pipeline);
+                pass.set_vertex_buffer(0, inland.vertices.slice(..));
+                pass.set_index_buffer(inland.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..inland.from.indices().len() as u32, 0, 0..1);
+            }
+        }
+        if self.blocks.is_empty() {
+            return;
+        }
+        pass.set_pipeline(pipeline);
         pass.set_vertex_buffer(0, parts.instances.slice(..));
         pass.set_index_buffer(parts.indices.slice(..), wgpu::IndexFormat::Uint16);
         let (many, all) = (index_count(32), index_count(32) + index_count(16));
@@ -515,6 +578,9 @@ impl WaterPass {
                 + p.indices.size()
                 + p.instances.size()
                 + p.lids.size()
+                + p.inland
+                    .as_ref()
+                    .map_or(0, |i| i.vertices.size() + i.indices.size())
         };
         self.parts.as_ref().map_or(0, of)
     }
@@ -665,7 +731,8 @@ impl Parts {
                         include_str!("shadow.wgsl"),
                         include_str!("lights.wgsl"),
                         include_str!("water_model.wgsl"),
-                        include_str!("water.wgsl")
+                        include_str!("water.wgsl"),
+                        include_str!("water_inland.wgsl")
                     )
                     .into(),
                 ),
@@ -677,6 +744,8 @@ impl Parts {
             }),
             layout,
             pipelines: Vec::new(),
+            inland_pipelines: Vec::new(),
+            inland: None,
             indices: index_buffer,
             instances: buffer("water blocks", most, wgpu::BufferUsages::VERTEX),
             lid: lid_pipeline(device, globals),
@@ -689,27 +758,79 @@ impl Parts {
         if self.pipelines.iter().any(|p| p.0 == quality) {
             return;
         }
+        let buffer = wgpu::VertexBufferLayout {
+            array_stride: size_of::<Block>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4],
+        };
+        let pipeline = self.pipeline(device, quality, ["vs_water", "fs_water"], buffer);
+        self.pipelines.push((quality, pipeline));
+    }
+
+    /// What is needed to draw these streams and ponds.
+    fn ensure_inland(
+        &mut self,
+        device: &wgpu::Device,
+        quality: WaterQuality,
+        inland: &Arc<InlandWater>,
+    ) {
+        if !self.inland_pipelines.iter().any(|p| p.0 == quality) {
+            let buffer = wgpu::VertexBufferLayout {
+                array_stride: size_of::<InlandVertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32x2, 3 => Float32x2],
+            };
+            let pipeline = self.pipeline(device, quality, ["vs_inland", "fs_inland"], buffer);
+            self.inland_pipelines.push((quality, pipeline));
+        }
+        let known = self.inland.as_ref();
+        if known.is_some_and(|known| Arc::ptr_eq(&known.from, inland)) {
+            return;
+        }
+        let buffer = |contents, usage| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("streams and ponds"),
+                contents,
+                usage,
+            })
+        };
+        self.inland = Some(Inland {
+            vertices: buffer(
+                bytemuck::cast_slice(inland.vertices()),
+                wgpu::BufferUsages::VERTEX,
+            ),
+            indices: buffer(
+                bytemuck::cast_slice(inland.indices()),
+                wgpu::BufferUsages::INDEX,
+            ),
+            from: inland.clone(),
+        });
+    }
+
+    fn pipeline(
+        &self,
+        device: &wgpu::Device,
+        quality: WaterQuality,
+        [vertex, fragment]: [&str; 2],
+        buffer: wgpu::VertexBufferLayout<'_>,
+    ) -> wgpu::RenderPipeline {
         let steps = match quality {
             WaterQuality::Off | WaterQuality::Low => 0.0,
             WaterQuality::Medium => 10.0,
             WaterQuality::High => 24.0,
         };
         let constants = [("STEPS", steps), ("CELLS", f64::from(cells(quality)))];
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("water"),
             layout: Some(&self.pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &self.shader,
-                entry_point: Some("vs_water"),
+                entry_point: Some(vertex),
                 compilation_options: wgpu::PipelineCompilationOptions {
                     constants: &constants,
                     ..Default::default()
                 },
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: size_of::<Block>() as u64,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4],
-                })],
+                buffers: &[Some(buffer)],
             },
             primitive: wgpu::PrimitiveState {
                 cull_mode: Some(wgpu::Face::Back),
@@ -722,7 +843,7 @@ impl Parts {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &self.shader,
-                entry_point: Some("fs_water"),
+                entry_point: Some(fragment),
                 compilation_options: wgpu::PipelineCompilationOptions {
                     constants: &constants,
                     ..Default::default()
@@ -731,8 +852,7 @@ impl Parts {
             }),
             multiview_mask: None,
             cache: None,
-        });
-        self.pipelines.push((quality, pipeline));
+        })
     }
 
     fn ensure_size(&mut self, device: &wgpu::Device, targets: &Targets) {

@@ -18,7 +18,7 @@ pub mod grass;
 mod ground;
 mod lamps;
 pub mod land;
-mod layout;
+pub mod layout;
 mod masonry;
 pub mod nameplates;
 pub mod picking;
@@ -33,6 +33,7 @@ mod smoke;
 mod sparks;
 mod spell_light;
 mod surface;
+pub mod town;
 mod turf;
 mod unwrap;
 pub mod weather;
@@ -40,7 +41,7 @@ pub mod weather;
 use std::f32::consts::TAU;
 
 /// Repeatable pseudo-random numbers for decoration (xorshift).
-struct Scatter(u32);
+pub struct Scatter(u32);
 
 impl Scatter {
     /// 0..1

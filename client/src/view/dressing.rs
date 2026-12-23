@@ -5,12 +5,14 @@
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
+use engine::glam::Vec3Swizzles;
 use engine::{Mat4, Vec2, Vec3};
 use gamedata::{MapDef, Obstacle};
 
 use super::land::{self, Land};
 use super::layout::Layout;
 use super::props::Prop;
+use super::raycast::unturned;
 use super::Scatter;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -442,7 +444,11 @@ pub fn plants(map: &MapDef, layout: &Layout, beyond: f32) -> Plants {
             let outside = (min - at).max(at - max).max_element();
             let thick = layout.noise(at, 9.0, 31);
             let near_path = layout.on_way(at);
-            if near_path > -0.15 || !is_open(map, at) {
+            let is_open = match layout.free(at) {
+                Some(free) => free > 0.25,
+                None => is_open(map, at),
+            };
+            if near_path > -0.15 || !is_open {
                 continue;
             }
             // In patches, a little more beside the paths.
@@ -470,6 +476,13 @@ pub fn plants(map: &MapDef, layout: &Layout, beyond: f32) -> Plants {
             } else {
                 (Prop::GrassTuft, 0.7 + 0.5 * size)
             };
+            // The gardens of a design have their own flowers.
+            if layout.design.is_some()
+                && !matches!(prop, Prop::GrassTuft | Prop::GrassTall)
+                && layout.outside(map, at) < 1.5
+            {
+                continue;
+            }
             let list = match prop {
                 Prop::GrassTuft | Prop::GrassTall => &mut plants.tufts,
                 _ => &mut plants.green,
@@ -536,9 +549,12 @@ pub fn distance_to(obstacle: &Obstacle, at: Vec2) -> f32 {
         Obstacle::Box {
             center,
             half_extents,
+            rotation,
             ..
         } => {
-            let d = (at - Vec2::from(*center)).abs() - Vec2::from(*half_extents);
+            let away = at - Vec2::from(*center);
+            let away = unturned(Vec3::new(away.x, 0.0, away.y), *rotation).xz();
+            let d = away.abs() - Vec2::from(*half_extents);
             d.max(Vec2::ZERO).length() + d.max_element().min(0.0)
         }
         Obstacle::Cylinder { center, radius, .. } => at.distance(Vec2::from(*center)) - radius,
@@ -562,7 +578,7 @@ mod tests {
     fn solid_things_stand_against_what_blocks_and_out_of_the_way() {
         let data = testing::lands();
         for map in data.maps.values() {
-            let layout = Layout::new(map);
+            let layout = testing::layout(map);
             let placed = solid(map, &layout);
             assert!(placed.len() > 10, "{}: {}", map.key, placed.len());
             for p in &placed {
@@ -582,7 +598,7 @@ mod tests {
     fn a_town_has_a_market_beside_the_merchant() {
         let data = testing::lands();
         let map = &data.maps["town"];
-        let placed = solid(map, &Layout::new(map));
+        let placed = solid(map, &testing::layout(map));
         let stall = placed.iter().find(|p| p.prop == Prop::MarketStall);
         let merchant = Vec2::from(map.npc[0].position);
         assert!(stall.unwrap().at.distance(merchant) < 8.0, "{stall:?}");
@@ -596,7 +612,7 @@ mod tests {
         let data = testing::lands();
         for map in data.maps.values() {
             let all = || {
-                let layout = Layout::new(map);
+                let layout = testing::layout(map);
                 let mut all = solid(map, &layout);
                 all.extend(fence(map, &layout));
                 let plants = plants(map, &layout, 20.0);
@@ -606,7 +622,7 @@ mod tests {
             };
             assert_eq!(all(), all());
         }
-        let seeds = |key: &str| Layout::new(&data.maps[key]).random(1).0;
+        let seeds = |key: &str| testing::layout(&data.maps[key]).random(1).0;
         assert_ne!(seeds("town"), seeds("meadow"));
     }
 
@@ -614,7 +630,7 @@ mod tests {
     fn only_small_plants_grow_where_players_walk() {
         let data = testing::lands();
         for map in data.maps.values() {
-            let layout = Layout::new(map);
+            let layout = testing::layout(map);
             let plants = plants(map, &layout, 20.0);
             for p in plants.green.into_iter().chain(plants.tufts) {
                 let (min, max) = (Vec2::from(map.min), Vec2::from(map.max));

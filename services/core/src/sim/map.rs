@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use collision::path::{PathFinder, Region};
 use collision::CollisionWorld;
 use gamedata::{GameData, MapDef};
 use protocol::{
@@ -25,7 +26,6 @@ use super::input::InputQueue;
 use super::loot::Drop;
 use super::monsters::{Monster, Respawn, Spawner};
 use super::outbox::Session;
-use super::path::PathFinder;
 use super::progress::{Earned, Kill};
 use super::timers::{Arrival, Timers};
 use super::trade::{Deal, OfferVersions};
@@ -171,6 +171,8 @@ pub struct MapState {
     pub(super) spawners: Vec<Spawner>,
     pub(super) respawns: Vec<Respawn>,
     pub(super) paths: PathFinder,
+    /// Where players can get to from the spawn.
+    walkable: Region,
     /// What happened since clients were last updated.
     pub(super) broadcasts: Vec<Broadcast>,
     pub(super) scratch: Scratch,
@@ -190,12 +192,11 @@ impl MapState {
         versions: OfferVersions,
     ) -> anyhow::Result<Self> {
         let collision = CollisionWorld::new(&def);
-        if collision
-            .nearest_free(collision.ground_at(def.spawn), data.game.player.radius)
-            .is_none()
-        {
+        let radius = data.game.player.radius;
+        let Some(start) = collision.nearest_free(collision.ground_at(def.spawn), radius) else {
             anyhow::bail!("map {}: there is no free place for a player", def.key);
-        }
+        };
+        let walkable = Region::around(&def, &collision, radius, start);
         let spawners = Spawner::load(&def, &data, &collision)?;
         let mut map = Self {
             key: def.key.as_str().into(),
@@ -214,6 +215,7 @@ impl MapState {
             spawners,
             respawns: Vec::new(),
             paths: PathFinder::default(),
+            walkable,
             broadcasts: Vec::new(),
             scratch: Scratch::default(),
             kills: Vec::new(),
@@ -259,11 +261,14 @@ impl MapState {
     /// Where a character that should be at `wanted` enters the map: there or
     /// close to it, but if that is impossible at the map's spawn. Its height is
     /// always that of the ground: the map may have changed since it was saved.
+    /// A place from which one cannot walk to the spawn, such as the inside of
+    /// a new building, does not count.
     pub fn entry_position(&self, wanted: Vec3) -> Vec3 {
         let nearest = Some(wanted)
             .filter(Vec3::is_finite)
             .and_then(|p| self.collision.nearest_free(p, self.data.game.player.radius))
-            .filter(|p| collision::distance(*p, wanted) <= ENTRY_SEARCH);
+            .filter(|p| collision::distance(*p, wanted) <= ENTRY_SEARCH)
+            .filter(|p| self.walkable.contains(&self.collision, *p));
         nearest.unwrap_or_else(|| self.spawn_position())
     }
 

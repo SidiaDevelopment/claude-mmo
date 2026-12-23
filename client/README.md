@@ -303,6 +303,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `camera_stage world\|body\|face` | the camera begins to glide there (0.3 s); `camera` with a distance goes back to the world |
 | `camera_options HEIGHT [FOV]` | at once; look-at height in metres and field of view in degrees (60), as in the options |
 | `effect sky_light\|tone_mapping\|fog\|all on\|off`, `effect ambient_occlusion off\|low\|high`, `effect surface_detail off\|normal_maps\|displacement`, `effect grass off\|low\|medium\|high`, `effect shadows old\|low\|medium\|high`, `effect sky\|glow\|particles on\|off`, `effect light_shadows 0\|2\|4\|8\|16\|32`, `effect night_brightness 0-100`, `effect view_distance near\|normal\|far`, `effect lighting low\|medium\|high`, `effect water off\|low\|medium\|high`, `effect clouds off\|low\|medium\|high` | at once, as in the options; `all` leaves these last three groups and the grass as they are |
+| `eye X Y Z TO_X TO_Y TO_Z [FOV]`, `eye off` | looks from a place in the world to another, for pictures of the scenery; the character stays where it is |
 | `stand_still_at SECONDS` | wind, clouds, flickering lights and the sea are as at this time (10 from the start on). With one step after the other this makes a film |
 | `weather automatic\|clear\|fair\|overcast\|mist\|rain\|heavy_rain\|thunderstorm` | the weather. Scripts start with `fair`, whatever the schedule says |
 | `weather_change instant\|slow` | whether the next change is at once (at the start) or comes with a front, in 5 to 8 minutes |

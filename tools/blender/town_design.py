@@ -72,7 +72,7 @@ ROWS = [(-64, -97, 12.6), (-36, -97, 11.9), (-14, -97, 11.0), (20, -97, 10.2), (
 
 STREAM = {"width": 2.2, "water_width": 2.6, "depth": 0.32,
           "points": [(31, -94.5, 8.9), (28.6, -86, 8.0), (28, -73.5, 6.85), (31, -58, 5.6), (29.6, -42, 4.4), (30, -16, 2.75), (34, 0, 1.6), (37, 10, 0.5), (38, 16, -0.1)],
-          "pond": {"x": 38.0, "z": 20.0, "rx": 6.2, "rz": 4.6, "bed": -0.55, "rim": 0.6, "water": 0.28}}
+          "pond": {"x": 38.0, "z": 20.0, "rx": 6.2, "rz": 4.6, "bed": -0.2, "rim": 0.6, "water": 0.28}}
 
 # Decks over the stream. foot: how far the land reaches under each end; deck: width between the rails.
 BRIDGES = [{"model": "bridge_stone", "x": 28.0, "z": -73.5, "yaw": 0.0, "y": 8.9, "deck": 3.0, "rise": 0.7, "foot": 1.4},
@@ -330,7 +330,7 @@ LOOSE = [
     ("ladder", 39.4, -57.0, 90), ("basket_apples", 40.4, -46.6, 0), ("basket_apples", 40.6, -58.6, 0), ("beehives", 40.6, 1.6, 20), ("beehives", 44.0, 1.2, 0), ("patch_lavender", 42.4, -1.4, 0), ("patch_poppy", 45.6, -1.2, 0), ("patch_delphinium", 38.6, 0.4, 0), ("bed_lavender", 46.6, 2.6, 0), ("tree_apple", 48.4, 7.4, 0),
     ("hay_bale", 60.4, -40.4, 10), ("hay_bale", 60.2, -39.0, 60), ("hay_wagon", 55.4, -39.6, 95), ("trough_stone", 49.7, -36.8, 90), ("chicken_coop", 60.8, -37.0, -90), ("chickens", 58.8, -37.4, 0), ("chickens", 51.4, -41.2, 120), ("doghouse", 49.4, -25.4 - 0.7, -80), ("hay_rick", 61.0, -54.0, 0), ("hay_rick_small", 58.4, -55.0, 0),
     ("hay_rick", 45.0, -84.0, 0), ("hay_rick", 52.4, -88.4, 0), ("hay_sheaves", 48.6, -82.4, 0), ("hay_sheaves", 42.0, -88.0, 0), ("hay_sheaves", 47.4, -90.4, 0), ("hay_sheaves", 56.4, -84.0, 0), ("hay_sheaves", 39.0, -82.8, 0), ("hay_wagon", 50.8, -79.6, 80), ("scarecrow", 44.4, -93.0, 20),
-    ("tree_oak", 58.8, -93.6, 0), ("tree", 38.6, -95.4, 0), ("tree_conifer", 62.2, -82.0, 0), ("sacks_a", 53.6, -62.4, 60), ("wheels_stacked", 60.6, -61.0, 0), ("hand_cart_sacks", 52.4, -56.4, 200), ("bench", 60.6, -68.0, -30), ("bush", 53.0, -70.4, 0),
+    ("tree_oak", 58.8, -93.6, 0), ("tree", 38.6, -95.4, 0), ("tree_conifer", 62.2, -82.0, 0), ("sacks_a", 53.6, -62.4, 60), ("wheels_stacked", 60.6, -61.0, 0), ("hand_cart_sacks", 51.0, -54.3, 200), ("bench", 60.6, -68.0, -30), ("bush", 53.0, -70.4, 0),
     ("tree", 41.0, -23.6, 0), ("bush", 41.2, -26.4, 0), ("bench_log", 42.0, -20.6, 0), ("tree_conifer", 62.0, 0.2, 0), ("bush", 53.6, 10.4, 0),
     # Along the stream
     ("rock", 32.6, -95.8, 0), ("rock_tall", 30.2, -96.8, 20), ("rock_flat", 28.4, -95.0, 70), ("rock", 33.2, -92.6, 200), ("bush", 26.0, -78.6, 0), ("bush", 33.4, -67.6, 0), ("tree", 26.0, -63.6 - 1.2, 0), ("rock_flat", 34.0, -60.8 + 2.4, 0),

@@ -8,9 +8,9 @@ use std::sync::Arc;
 use anyhow::{bail, Context as _};
 use engine::glam::Vec3Swizzles;
 use engine::{
-    boat_rim, load_gltf, load_gltf_marks, Color, Context, Detail, Floating, Hull, Mark, Mat4,
-    Material, Mesh, MeshData, ModelError, Mooring, Quat, Shore, Sway, TextureData, Vec2, Vec3,
-    Water, WaterObstacle, WaterQuality,
+    boat_rim, load_gltf, load_gltf_marks, Color, Context, Detail, Floating, Hull, InlandWater,
+    Mark, Mat4, Material, Mesh, MeshData, ModelError, Mooring, Quat, Shore, Sway, TextureData,
+    Vec2, Vec3, Water, WaterObstacle, WaterQuality,
 };
 use serde::Deserialize;
 
@@ -86,6 +86,8 @@ pub struct ShoreScene {
     water: Water,
     /// Instead of the water, for those who have switched it off.
     flat: Mesh,
+    /// The same of streams and ponds, if the map has any.
+    flat_inland: Option<Mesh>,
     time: Cell<Option<f64>>,
     earshot: Earshot,
 }
@@ -196,8 +198,16 @@ impl ShoreScene {
             rope: ctx.create_mesh(&rope_piece())?,
             water,
             flat: ctx.create_mesh(&flat_sea(heights.water_level))?,
+            flat_inland: None,
             time: Cell::new(None),
         })
+    }
+
+    /// Streams and ponds of the map, which are drawn together with the sea. `flat`:
+    /// what is seen of them without water.
+    pub fn add_fresh_water(&mut self, water: InlandWater, flat: Mesh) {
+        self.water.inland = Some(Arc::new(water));
+        self.flat_inland = Some(flat);
     }
 
     /// What is heard of the sea by somebody at a place.
@@ -248,7 +258,12 @@ impl ShoreScene {
             ..self.water.clone()
         }));
         if !wet {
-            ctx.draw(&self.flat, Mat4::IDENTITY, Color::WHITE);
+            for flat in [Some(&self.flat), self.flat_inland.as_ref()]
+                .into_iter()
+                .flatten()
+            {
+                ctx.draw(flat, Mat4::IDENTITY, Color::WHITE);
+            }
         }
         for (mesh, places) in &self.things {
             ctx.draw_instanced(mesh, places.iter().map(|at| (*at, Color::WHITE)));
@@ -437,6 +452,15 @@ fn boardwalk(coast: &Coast, pier: &MeshData) -> MeshData {
     let mut random = Scatter(77);
     let count = (length / WIDTH).round() as u32;
     let mut planks = MeshData::default();
+    // A beam where the land ends, because the sand beside the planks lies lower.
+    let beam = Vec3::new(2.0 * (half + 0.95), 0.2, 0.08);
+    let mut plank = MeshData::cuboid(beam);
+    for v in &mut plank.vertices {
+        let [x, y, z] = v.position;
+        v.uv = (Vec2::new(x, z + y) / WOOD).to_array();
+    }
+    let below = Vec3::new(gate.x, -beam.y - 0.006, gate.y);
+    planks.append(&plank.transformed(Mat4::from_translation(below)));
     for i in 0..count {
         let size = Vec3::new(
             2.0 * half + random.range(-0.12, 0.1),
@@ -591,8 +615,17 @@ mod tests {
         let walk = boardwalk(coast, &pier);
         walk.validate().unwrap();
         let (low, high) = walk.bounds().unwrap();
-        assert!(high.y <= 0.0 && low.y > -0.06);
+        assert!(high.y <= 0.0);
         assert!((low.z - 40.0).abs() < 0.05 && (high.z - 48.0).abs() < 0.05);
+        // The beam at the land's end reaches lower and further than the planks.
+        assert!(low.y > -0.25, "{low}");
+        let planks: Vec<Vec3> = (walk.vertices.iter())
+            .map(|v| Vec3::from(v.position))
+            .filter(|p| p.z > 40.1)
+            .collect();
+        let low = planks.iter().copied().reduce(Vec3::min).unwrap();
+        let high = planks.iter().copied().reduce(Vec3::max).unwrap();
+        assert!(low.y > -0.06, "{low}");
         assert!((high.x - low.x - 3.0).abs() < 0.25);
     }
 }

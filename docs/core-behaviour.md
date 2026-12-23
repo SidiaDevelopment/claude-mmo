@@ -214,4 +214,4 @@ Where these differ from the sections above, these apply.
 - `LeftWorld { TransferFailed }`: enter again. The character is on exactly one of the
   two maps with everything it had.
 - A position that is blocked becomes the nearest free one within 10 m, otherwise the
-  map's spawn.
+  map's spawn. A position from which one cannot walk to the spawn becomes the spawn.

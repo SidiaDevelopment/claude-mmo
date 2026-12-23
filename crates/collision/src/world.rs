@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use gamedata::{MapDef, Obstacle, Terrain};
+use gamedata::{sin_cos_degrees, MapDef, Obstacle, Terrain};
 use parry2d::bounding_volume::Aabb;
 use parry2d::math::Vector;
 use parry2d::partitioning::{Bvh, BvhBuildStrategy};
@@ -24,6 +24,9 @@ enum Shape {
 pub(crate) struct Solid {
     center: Vector,
     shape: Shape,
+    /// Sine and cosine of the angle the shape is turned by; none if it lies
+    /// along the axes.
+    turn: Option<(f32, f32)>,
 }
 
 /// The nearest point of an obstacle seen from some position.
@@ -39,6 +42,7 @@ impl Solid {
         Self {
             center: (low + high) * 0.5,
             shape: Shape::Box(Cuboid::new((high - low) * 0.5)),
+            turn: None,
         }
     }
 
@@ -48,6 +52,7 @@ impl Solid {
         Self {
             center: (corner + opposite) * 0.5,
             shape: Shape::Wedge(Wedge::new((corner - opposite) * 0.5)),
+            turn: None,
         }
     }
 
@@ -56,28 +61,54 @@ impl Solid {
             Obstacle::Box {
                 center,
                 half_extents,
+                rotation,
                 ..
             } => Self {
                 center: Vector::new(center[0], center[1]),
                 shape: Shape::Box(Cuboid::new(Vector::new(half_extents[0], half_extents[1]))),
+                turn: (*rotation != 0.0).then(|| sin_cos_degrees(*rotation)),
             },
             Obstacle::Cylinder { center, radius, .. } => Self {
                 center: Vector::new(center[0], center[1]),
                 shape: Shape::Cylinder(Ball::new(*radius)),
+                turn: None,
             },
         }
     }
 
+    /// Of the rectangle along the axes around it.
     fn half_size(&self) -> Vector {
-        match &self.shape {
+        let half = match &self.shape {
             Shape::Box(c) => c.half_extents,
             Shape::Cylinder(b) => Vector::new(b.radius, b.radius),
             Shape::Wedge(w) => w.half_size(),
-        }
+        };
+        let Some((sin, cos)) = self.turn.map(|(sin, cos)| (sin.abs(), cos.abs())) else {
+            return half;
+        };
+        // A little more, so that rounding never leaves out a corner.
+        Vector::new(
+            half.x * cos + half.y * sin + 1e-3,
+            half.x * sin + half.y * cos + 1e-3,
+        )
     }
 
     fn contact(&self, p: Vector) -> Contact {
-        let local = p - self.center;
+        let away = p - self.center;
+        let Some((sin, cos)) = self.turn else {
+            return self.local_contact(away);
+        };
+        let local = Vector::new(away.x * cos - away.y * sin, away.x * sin + away.y * cos);
+        let Contact { distance, normal } = self.local_contact(local);
+        let normal = Vector::new(
+            normal.x * cos + normal.y * sin,
+            normal.y * cos - normal.x * sin,
+        );
+        Contact { distance, normal }
+    }
+
+    /// The same around the origin and before turning.
+    fn local_contact(&self, local: Vector) -> Contact {
         // `solid = false`: from inside, project to the nearest boundary.
         let projection = match &self.shape {
             Shape::Box(c) => c.project_local_point(local, false),

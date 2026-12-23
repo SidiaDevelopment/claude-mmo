@@ -1,6 +1,8 @@
 //! Where the square, the paths and the houses of a map are. Everything is
 //! derived from the map file, so it is the same on every client.
 
+use std::sync::Arc;
+
 use engine::Vec2;
 use gamedata::{MapDef, Obstacle};
 
@@ -8,8 +10,11 @@ use super::coast::Coast;
 use super::land::Land;
 use super::plan::{Object, Role};
 use super::props::Prop;
+use super::town::Design;
 use super::Scatter;
 
+/// How much less the edges of a designed town wander: kerbs and walls lie along them.
+const DESIGNED: f32 = 0.2;
 /// The square of a town around the place where characters appear.
 const SQUARE: f32 = 11.0;
 /// Half the width of a main path and of the one to a house door.
@@ -98,21 +103,30 @@ pub struct Layout {
     /// Where the land ends, if it does.
     pub coast: Option<&'static Coast>,
     pub houses: Vec<House>,
+    /// Of a town that was drawn by hand. Then paths, square and houses above are empty:
+    /// all of them come from it.
+    pub design: Option<Arc<Design>>,
     /// Places that must stay clear of anything solid, with their radius.
     clear: Vec<(Vec2, f32)>,
 }
 
 impl Layout {
+    /// Of a map without a design.
     pub fn new(map: &MapDef) -> Self {
+        Self::of(map, None)
+    }
+
+    pub fn of(map: &MapDef, design: Option<Arc<Design>>) -> Self {
         let seed = seed(&map.key);
+        let derived = design.is_none();
         let spawn = Vec2::from(map.spawn);
-        let houses = if map.safe {
+        let houses = if map.safe && derived {
             houses(map, spawn, seed)
         } else {
             Vec::new()
         };
         let mut paths = Vec::new();
-        for portal in &map.portal {
+        for portal in map.portal.iter().filter(|_| derived) {
             let from = Vec2::from(portal.center);
             // In the wild the path goes on to the other end of the map.
             let to = if map.safe {
@@ -145,7 +159,7 @@ impl Layout {
             }
         }
         let coast = Coast::of(&map.key);
-        let way = coast.map(|coast| {
+        let way = coast.filter(|_| derived).map(|coast| {
             let gate = coast.gate();
             Path {
                 from: gate + Vec2::Y * 2.0,
@@ -159,12 +173,13 @@ impl Layout {
         clear.extend(portals.map(|p| (Vec2::from(p.center), p.radius + 1.0)));
         Self {
             seed,
-            land: Land::of(map),
-            square: map.safe.then_some(spawn),
+            land: design.clone().map_or_else(|| Land::of(map), Land::designed),
+            square: (map.safe && derived).then_some(spawn),
             paths,
             way,
             coast,
             houses,
+            design,
             clear,
         }
     }
@@ -177,6 +192,9 @@ impl Layout {
     /// Metres from the edge of the paved square, positive inside, and from the
     /// edge of the nearest path, positive on it.
     pub fn depths(&self, at: Vec2) -> (f32, f32) {
+        if let Some(design) = &self.design {
+            return design.depths(at + (self.wander(at) - at) * DESIGNED);
+        }
         let at = self.wander(at);
         let square = self
             .square
@@ -216,8 +234,24 @@ impl Layout {
         }
     }
 
+    /// Metres to the next thing that a design has put there; `None` without one.
+    pub fn free(&self, at: Vec2) -> Option<f32> {
+        self.design.as_ref().map(|design| design.free(at))
+    }
+
+    /// Metres outside of where people live or walk, below 0 inside.
+    pub fn outside(&self, map: &MapDef, at: Vec2) -> f32 {
+        let (min, max) = (Vec2::from(map.min), Vec2::from(map.max));
+        let of_map = (min - at).max(at - max).max_element();
+        self.design.as_ref().map_or(of_map, |d| d.outside(at))
+    }
+
     /// The larger of [`Self::depths`], without the path to the sea.
     pub fn on_way(&self, at: Vec2) -> f32 {
+        if self.design.is_some() {
+            let (square, path) = self.depths(at);
+            return square.max(path);
+        }
         let square = self.square;
         let at = self.wander(at);
         let square = square.map_or(f32::NEG_INFINITY, |middle| SQUARE - middle.distance(at));
@@ -278,6 +312,7 @@ fn houses(map: &MapDef, spawn: Vec2, seed: u32) -> Vec<House> {
             center,
             half_extents,
             height,
+            ..
         } => Some((Vec2::from(*center), Vec2::from(*half_extents), *height)),
         Obstacle::Cylinder { .. } => None,
     });
@@ -343,8 +378,8 @@ mod tests {
     fn all_house_models_are_used_and_face_the_square() {
         let data = testing::lands();
         let map = &data.maps["town"];
-        let layout = Layout::new(map);
-        assert_eq!(layout.houses, Layout::new(map).houses);
+        let layout = testing::layout(map);
+        assert_eq!(layout.houses, testing::layout(map).houses);
         for model in [Prop::House, Prop::HouseStone, Prop::HouseThatched] {
             assert!(layout.houses.iter().any(|h| h.model == model), "{model:?}");
         }
@@ -374,7 +409,7 @@ mod tests {
     fn paths_lead_to_the_portals_and_nothing_solid_stands_there() {
         let data = testing::lands();
         for map in data.maps.values() {
-            let layout = Layout::new(map);
+            let layout = testing::layout(map);
             let spawn = Vec2::from(map.spawn);
             for portal in &map.portal {
                 let portal = Vec2::from(portal.center);

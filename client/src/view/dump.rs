@@ -23,6 +23,7 @@ use super::land::Land;
 use super::layout::Layout;
 use super::plan::{Built, Class, Plan};
 use super::props::{Prop, Textures};
+use super::town::Design;
 use super::{ground, unwrap};
 
 /// Increased when a reader has to change.
@@ -142,6 +143,11 @@ pub fn dump(data: &GameData, assets: &Path, folder: &Path) -> anyhow::Result<()>
     let mut maps: Vec<&MapDef> = data.maps.values().collect();
     maps.sort_by(|a, b| a.key.cmp(&b.key));
     for map in maps {
+        if Design::of(map, assets)?.is_some() {
+            // It would have to be written in another way, and no tool asks for it.
+            tracing::warn!(map = map.key, "left out: it follows from its design");
+            continue;
+        }
         dump_map(map, &textures, &models, folder)?;
     }
     Ok(())
@@ -158,7 +164,9 @@ fn dump_map(
     folder: &Path,
 ) -> anyhow::Result<()> {
     let map = &*Coast::land(map);
-    let plan = Plan::new(map, textures, |prop| models.bounds(prop.name()))?;
+    let plan = Plan::new(map, &Layout::new(map), textures, |prop| {
+        models.bounds(prop.name())
+    })?;
     let mut everything = Bounds::NOTHING;
     let mut counts: BTreeMap<Class, usize> = BTreeMap::new();
 
@@ -422,7 +430,10 @@ mod tests {
         let (data, assets) = (testing::lands(), testing::assets());
         let textures = Textures::load(&assets).unwrap();
         let map = &data.maps["meadow"];
-        let plan = Plan::new(map, &textures, |_| (Vec3::ZERO, Vec3::ONE)).unwrap();
+        let plan = Plan::new(map, &testing::layout(map), &textures, |_| {
+            (Vec3::ZERO, Vec3::ONE)
+        })
+        .unwrap();
         let folder = Folder::new("meshes");
         dump(&data, &assets, &folder.0).unwrap();
         assert!(plan.built.len() >= 4);
