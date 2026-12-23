@@ -7,6 +7,7 @@ use engine::{
 
 use super::clock::Moment;
 use super::grass::GrassOptions;
+use super::weather;
 
 /// Nothing is visible beyond this many metres from the camera, times
 /// [`ViewDistance::fog`](super::scene_options::ViewDistance::fog).
@@ -128,6 +129,11 @@ impl Look {
         }
     }
 
+    /// Strength of the wind in good weather.
+    pub fn wind(&self) -> f32 {
+        self.wind
+    }
+
     pub fn sky(&self) -> Color {
         self.sky
     }
@@ -148,43 +154,49 @@ impl Look {
     ) {
         let mut air = self.air;
         let farther = options.scene.view.fog();
-        air.fog_start *= farther;
-        air.fog_end *= farther;
+        // In rain and mist it begins nearer still than it ends.
+        let shown = &options.weather;
+        let view = shown.numbers.view;
+        air.fog_start *= farther * view * view;
+        air.fog_end *= farther * view;
         let mut light = Light::default();
         let quality = options.scene.clouds;
         let thick = quality != CloudQuality::Off;
-        let sky = options.scene.calculated_sky(ctx).then(|| {
-            let weather = self.weather;
+        let mut baked = moment.map_or(1.0, Moment::baked);
+        let mut sky = options.scene.calculated_sky(ctx).then(|| {
+            let own = self.weather;
             Sky {
-                brightness: weather.brightness,
-                haze: weather.haze,
+                brightness: own.brightness,
+                haze: own.haze,
                 ground,
                 clouds: Clouds {
                     cover: options
                         .sky
                         .clouds
-                        .unwrap_or_else(|| self.cloud_cover(thick))
+                        .unwrap_or_else(|| weather::cover(shown, self.cloud_cover(thick)))
                         .clamp(0.0, 1.0),
-                    velocity: weather.drift,
+                    velocity: own.drift * (1.0 + 1.6 * shown.numbers.wind),
                     time: options.wind_time,
                 },
                 fog: SkyFog::default(),
                 ..Sky::default()
             }
         });
-        if let Some(sky) = &sky {
+        if let Some(sky) = &mut sky {
             air.exposure = self.weather.exposure;
             light.color = sky.sunlight(light.direction);
             if let Some(moment) = moment {
                 (light.direction, light.color) = moment.night.main_light(sky);
             }
+            let night = moment.map_or(0.0, Moment::lamps);
+            weather::change_light(shown, night, sky, &mut light, &mut baked);
         }
         ctx.set_night(moment.map(|m| engine::Night {
             time: options.wind_time,
             ..m.night
         }));
         ctx.set_night_look(moment.map(Moment::colours).unwrap_or_default());
-        ctx.set_baked_brightness(moment.map_or(1.0, Moment::baked));
+        ctx.set_baked_brightness(baked);
         ctx.set_light(light);
         ctx.set_sky(sky);
         // The login screen has a sky as well: what clouds need is made there.
@@ -195,7 +207,8 @@ impl Look {
         ctx.set_sky_color(self.sky);
         ctx.set_atmosphere(air);
         ctx.set_wind(Wind {
-            strength: self.wind,
+            direction: shown.wind_direction(),
+            strength: shown.wind_strength(self.wind),
             time: options.wind_time,
             ..Wind::default()
         });

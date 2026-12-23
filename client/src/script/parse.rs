@@ -7,15 +7,15 @@ use std::time::Duration;
 
 use anyhow::{bail, ensure, Context, Result};
 use engine::{
-    AmbientOcclusion, CloudQuality, Effects, GraphicsInterface, KeyCode, SurfaceDetail,
-    WaterQuality,
+    AmbientOcclusion, CloudQuality, Effects, GraphicsInterface, KeyCode, RainQuality,
+    SurfaceDetail, WaterQuality,
 };
 
 use super::condition::{Condition, Number, TradeState};
 use crate::game::Destination;
 use crate::preferences::{
-    clouds_named, detail_named, grass_named, interface_named, occlusion_named, shadows_named,
-    time_named, view_named, water_named,
+    clouds_named, detail_named, flashes_named, grass_named, interface_named, occlusion_named,
+    rain_named, shadows_named, time_named, view_named, water_named, weather_named,
 };
 use crate::ui::menu::{Graphics, Section};
 use crate::ui::social::Tab;
@@ -24,6 +24,8 @@ use crate::view::camera::CameraOptions;
 use crate::view::clock::TimeOfDay;
 use crate::view::grass::GrassLevel;
 use crate::view::scene_options::{SceneOptions, ShadowLevel, ViewDistance};
+use crate::weather::schedule::Strike;
+use crate::weather::{Choice, Flashes};
 use protocol::{ChatChannel, SocialRequest};
 
 const DEFAULT_STEP_TIMEOUT: Duration = Duration::from_secs(20);
@@ -49,6 +51,8 @@ pub enum Effect {
     ToneMapping(bool),
     BakedLight(bool),
     Fog(bool),
+    Lightning(Flashes),
+    Rain(RainQuality),
 }
 
 impl Effect {
@@ -73,6 +77,8 @@ impl Effect {
             Self::ToneMapping(on) => effects.tone_mapping = on,
             Self::BakedLight(on) => effects.baked_light = on,
             Self::Fog(on) => effects.fog = on,
+            Self::Lightning(flashes) => graphics.scene.lightning = flashes,
+            Self::Rain(quality) => graphics.scene.rain = quality,
         }
     }
 }
@@ -115,6 +121,17 @@ fn effect(name: &str, value: &str) -> Result<Effect> {
         let quality =
             quality.with_context(|| format!("{value:?} is not off, low, medium or high"))?;
         return Ok(Effect::Clouds(quality));
+    }
+    if name == "lightning" {
+        let flashes = flashes_named(value);
+        let flashes = flashes.with_context(|| format!("{value:?} is not full, soft or off"))?;
+        return Ok(Effect::Lightning(flashes));
+    }
+    if name == "rain" {
+        let quality = rain_named(value);
+        let quality =
+            quality.with_context(|| format!("{value:?} is not off, low, medium or high"))?;
+        return Ok(Effect::Rain(quality));
     }
     if name == "night_brightness" {
         let percent = value.parse().ok();
@@ -212,6 +229,19 @@ pub enum Step {
     CameraBehind,
     /// Wind, clouds and sea are as at this time, in seconds.
     StandStillAt(f64),
+    /// As in the options page.
+    Weather(Choice),
+    /// The schedule is as at this time of the server, in seconds. `None`: it goes on.
+    WeatherTime(Option<f64>),
+    /// Whether another weather comes at once.
+    WeatherInstant(bool),
+    WeatherWindow(bool),
+    /// Lightning; with an age in seconds it stays as it is then.
+    Lightning {
+        strike: Strike,
+        age: Option<f64>,
+    },
+    NoLightning,
     /// As in the options page.
     CameraOptions(CameraOptions),
     Drag {
@@ -466,6 +496,43 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
         },
         "camera_behind" => Step::CameraBehind,
         "stand_still_at" => Step::StandStillAt(args.number("seconds")?.into()),
+        "weather" => {
+            let name = args.word("a weather")?;
+            let choice = weather_named(name);
+            Step::Weather(choice.with_context(|| {
+                format!("{name:?} is not automatic, clear, fair, overcast, mist, rain, heavy_rain or thunderstorm")
+            })?)
+        }
+        "weather_time" => match args.word("seconds or running")? {
+            "running" => Step::WeatherTime(None),
+            word => {
+                let time = word.parse().ok().filter(|t: &f64| t.is_finite());
+                let time = time.with_context(|| format!("{word:?} is not a number or running"))?;
+                Step::WeatherTime(Some(time))
+            }
+        },
+        "weather_change" => match args.word("instant or slow")? {
+            "instant" => Step::WeatherInstant(true),
+            "slow" => Step::WeatherInstant(false),
+            other => bail!("{other:?} is not instant or slow"),
+        },
+        "weather_window" => match args.word("on or off")? {
+            "on" => Step::WeatherWindow(true),
+            "off" => Step::WeatherWindow(false),
+            other => bail!("expected on or off, not {other:?}"),
+        },
+        "lightning" => {
+            let distance = args.number("metres from the middle of the map")?;
+            let degrees = args.number("a direction in degrees")?;
+            let age = args.optional_number("seconds since it struck")?;
+            ensure!((0.0..=20_000.0).contains(&distance), "no strike is there");
+            Step::Lightning {
+                // Always the same shape.
+                strike: Strike::at(0.0, distance, degrees, 0x9a71_5c3e),
+                age: age.map(f64::from),
+            }
+        }
+        "no_lightning" => Step::NoLightning,
         "camera_options" => {
             let height = args.number("a look-at height")?;
             let fov = args.optional_number("a field of view in degrees")?;
@@ -1029,6 +1096,13 @@ mod tests {
             ("effect water deep", "off, low, medium or high"),
             ("stand_still_at noon", "number"),
             ("effect clouds flat", "off, low, medium or high"),
+            ("effect rain on", "off, low, medium or high"),
+            ("effect lightning on", "full, soft or off"),
+            ("weather snow", "not automatic, clear"),
+            ("weather_time noon", "number or running"),
+            ("weather_change now", "instant or slow"),
+            ("lightning -5 0", "no strike"),
+            ("lightning 500", "expected a direction"),
             ("effect light_shadows 3", "0, 2, 4, 8, 16 or 32"),
             ("effect shadows off", "old, low, medium or"),
             ("friend eat Bob", "cannot friend"),

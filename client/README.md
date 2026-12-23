@@ -60,7 +60,7 @@ another file.
 {
   "camera": { "field_of_view": 60.0, "look_at_height": 1.5 },
   "display": { "frame_limit": 500, "graphics_interface": "automatic", "performance_window": false, "show_fps": true, "vsync": true },
-  "graphics": { "ambient_occlusion": "high", "baked_light": true, "clouds": "medium", "day_minutes": 20, "fog": true, "glow": true, "grass": "high", "light_shadows": 2, "night_brightness": 60, "particles": true, "shadows": "medium", "sky": true, "sky_light": true, "surface_detail": "displacement", "time_of_day": "noon", "tone_mapping": true, "view_distance": "normal", "water": "medium" },
+  "graphics": { "ambient_occlusion": "high", "baked_light": true, "clouds": "medium", "day_minutes": 20, "fog": true, "glow": true, "grass": "high", "light_shadows": 2, "lightning_flashes": "full", "night_brightness": 60, "particles": true, "rain_detail": "medium", "shadows": "medium", "sky": true, "sky_light": true, "surface_detail": "displacement", "time_of_day": "noon", "tone_mapping": true, "view_distance": "normal", "water": "medium", "weather": "automatic" },
   "sound": { "effects": 0.7, "music": 0.7, "muted": false }
 }
 ```
@@ -69,6 +69,9 @@ another file.
 `ambient_occlusion` is `"off"`, `"low"` or `"high"`; `surface_detail` is
 `"off"`, `"normal_maps"` or `"displacement"`; `grass` is `"off"`, `"low"`,
 `"medium"` or `"high"`; `shadows` is `"old"`, `"low"`, `"medium"` or `"high"`.
+`weather` is `"automatic"`, `"clear"`, `"fair"`, `"overcast"`, `"mist"`, `"rain"`,
+`"heavy_rain"` or `"thunderstorm"`; `lightning_flashes` is `"full"`, `"soft"` or
+`"off"`; `rain_detail` is `"off"`, `"low"`, `"medium"` or `"high"`.
 `graphics_interface` is `"automatic"`, `"vulkan"` or, on Windows, `"dx12"`. It
 is read once, at the start. If the chosen one cannot be used, the client starts
 with another one and logs a warning. The environment variable `WGPU_BACKEND`
@@ -98,6 +101,7 @@ itself stays as it is until an option is changed. Unknown keys are kept. With
 | M | sound on / off |
 | H | show / hide the help |
 | F3 | show / hide the performance window |
+| F4 | show / hide the weather window |
 | Esc | stop leaving the world, else close what is open, then clear the target, then open the menu |
 | R | respawn when dead |
 
@@ -135,6 +139,24 @@ Everything but moving also has a button. Walk into a portal to change the map.
   60 at first); the world behind the page shows the change. All of it is
   stored (see above). A new group of options is a new `Section` in
   `ui/menu.rs`, and is stored by `preferences.rs`.
+- **Weather** is the same for everybody on a map, without the server knowing
+  of it: it follows from the server's clock and the map's name
+  (`weather/schedule.rs`). A front lasts 5 to 20 minutes and blends into the next
+  one for 75 seconds. Most are clear or fair, about one in seventeen is a
+  thunderstorm. Under Options > Graphics: *Weather* (automatic, or one that stays,
+  only on this screen), *Lightning flashes* (Full; Soft is a faint glow that does
+  not flicker; Off leaves only the thunder) and *Rain detail* (Off, Low, Medium,
+  High; with Off it only gets wet). Thunder comes 3 seconds later for each
+  kilometre. Rain, wind and thunder follow the volume of sound effects.
+- **Weather window** (F4, or the button in the Sky window), for watching and trying out:
+  what it is now and what it turns into, how far it is, the time to the next
+  change and the next lightning, and the schedule of the next hour; choose any
+  weather, *Back to automatic*, *Next front* (jumps in the schedule), changes at
+  once or within a minute, *Lightning now* (near) and *Lightning far*; sliders for single numbers
+  (clouds, daylight, rain, wind and its direction, sight in the fog, wetness,
+  sea, strikes a minute), which count while the window is open, with a reset; the time of
+  day. All of it is only on this screen, and only the choice of weather and time of
+  day is stored.
 - **Performance window** (F3, or Options > Display; off at first, stored). The
   mouse goes through it. The numbers change twice a second:
   - *Frames* of the last 10 s: average; the time that 95 % and 99 % of the
@@ -197,6 +219,7 @@ window and saves 42 pictures to `client/screenshots/showcase/`.
 | `preferences.rs` | `settings.json`: the stored options |
 | `controls.rs` | keyboard and mouse, real or injected by a script |
 | `text.rs` | all error texts |
+| `weather/` | which weather it is: `schedule.rs` (fronts, lightning, wetness; pure functions of time and map), `mod.rs` (the numbers of each weather, what is chosen or overridden), `sound.rs` (rain, wind, thunder). `view/weather.rs` puts it into the scene, and its `change_light` is the one place where weather changes the light; `view/rain_cover.rs` knows the roofs; `ui/weather.rs` is the window. See also [WEATHER.md](../crates/engine/WEATHER.md) |
 | `sea_sound.rs` | the sea is heard: how loud surf, open water and lapping are at a place |
 | `sound.rs` | which file belongs to which event, volumes of music and effects, ambience per map |
 | `game/` | game state without drawing: `World` (server events in, requests out), prediction, interpolation, targeting, inventory, skills, shop, trade, progress, effects, log |
@@ -263,6 +286,13 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `camera_options HEIGHT [FOV]` | at once; look-at height in metres and field of view in degrees (60), as in the options |
 | `effect sky_light\|tone_mapping\|fog\|baked_light\|all on\|off`, `effect ambient_occlusion off\|low\|high`, `effect surface_detail off\|normal_maps\|displacement`, `effect grass off\|low\|medium\|high`, `effect shadows old\|low\|medium\|high`, `effect sky\|glow\|particles on\|off`, `effect light_shadows 0\|2\|4\|8\|16\|32`, `effect night_brightness 0-100`, `effect view_distance near\|normal\|far`, `effect water off\|low\|medium\|high`, `effect clouds off\|low\|medium\|high` | at once, as in the options; `all` leaves these last three groups and the grass as they are |
 | `stand_still_at SECONDS` | wind, clouds, flickering lights and the sea are as at this time (10 from the start on). With one step after the other this makes a film |
+| `weather automatic\|clear\|fair\|overcast\|mist\|rain\|heavy_rain\|thunderstorm` | the weather. Scripts start with `fair`, whatever the schedule says |
+| `weather_change instant\|slow` | whether the next change is at once (at the start) or takes 75 seconds |
+| `weather_time SECONDS\|running` | the time of the schedule, of gusts and of rain stands still at this many seconds (10 at the start), so that pictures are repeatable, or runs |
+| `lightning DISTANCE DEGREES [AGE]` | a strike this many metres away in this direction. With an age it stands still that many seconds after it began, without thunder; else it runs and thunders |
+| `no_lightning` | ends one that stands still |
+| `weather_window on\|off` | the weather window |
+| `effect lightning full\|soft\|off`, `effect rain off\|low\|medium\|high` | as in the options |
 | `time noon\|dusk\|night\|midnight\|cycle`, `time hour HOUR [MOON]` | the time of day. Midnight is the darkest: no moon, and about a third of the light of the night. The hour is from 0 to 24, the age of the moon from 0 to 1 (0.5 is full, and the default). The day cycle stands still in scripts, like flickering lights and stars |
 | `graphics_interface automatic\|vulkan\|dx12` | at once; stored with `--settings` and used from the next start on, as in the options |
 | `drag RIGHT DOWN`, `scroll STEPS` | the camera was turned / zoomed as with the mouse |

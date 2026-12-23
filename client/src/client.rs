@@ -26,7 +26,7 @@ use crate::net::{Mode, NetEvent, Network};
 use crate::performance::Performance;
 use crate::preferences::{Preferences, PreferencesFile};
 use crate::social::{Channel, Social};
-use crate::sound::Sounds;
+use crate::sound::{Around, Sounds};
 use crate::text;
 use crate::ui::characters::{CharacterScreen, Waiting};
 use crate::ui::hud::{self, Status};
@@ -44,6 +44,7 @@ use crate::view::nameplates::Nameplates;
 use crate::view::picking;
 use crate::view::props::Props;
 use crate::view::scenery::{Sceneries, Scenery};
+use crate::weather::{Control, Place, Shown};
 
 /// Everything that exists only while a character is in the world.
 pub struct InGame {
@@ -95,6 +96,7 @@ pub struct Client {
     /// The sky window is open (F4).
     sky_window: bool,
     sky: SkyTuning,
+    pub weather: Control,
     /// Spent on the user interface in the last frame.
     ui_time: Duration,
     pub camera_options: CameraOptions,
@@ -151,6 +153,7 @@ impl Client {
             performance_window: PerformanceWindow::default(),
             sky_window: false,
             sky: SkyTuning::default(),
+            weather: Control::default(),
             ui_time: Duration::ZERO,
             camera_options: chosen.camera,
             preferences,
@@ -219,11 +222,13 @@ impl Client {
             self.ui_time,
             &ctx.render_stats(),
         );
+        let shown = self.weather(ctx, now);
         let grass = GrassOptions {
             level: self.graphics.grass,
             wind_time: self.wind_time,
             scene: self.graphics.scene,
             sky: self.sky,
+            weather: shown,
         };
         let ui_began;
         let egui = ctx.egui();
@@ -326,7 +331,16 @@ impl Client {
                 .map_or("", |game| game.world.map.key.as_str());
             let thick = self.graphics.scene.clouds != CloudQuality::Off;
             let own = Look::of(map).cloud_cover(thick);
-            ui::sky::show(&egui, &mut self.sky_window, &mut self.sky, own);
+            let weather = &mut self.weather.window;
+            ui::sky::show(&egui, &mut self.sky_window, &mut self.sky, own, weather);
+        }
+        if self.weather.window {
+            let place = match &self.screen {
+                Screen::InGame(game) => Some(game.place(now)),
+                _ => None,
+            };
+            let options = &mut self.graphics.scene;
+            ui::weather::show(&egui, &mut self.weather, options, place, now);
         }
         self.ui_time = ui_began.elapsed();
         if clicked_something(&egui) {
@@ -338,11 +352,19 @@ impl Client {
         self.sounds.play(ctx, &cues, ears);
         let safe_place = self.in_game().map(|game| game.world.map.safe);
         self.sounds.ambient(ctx, safe_place);
-        let sea = self.in_game().and_then(|game| {
-            let ears = game.world.own_drawn;
-            Some((game.scenery.at_sea(ears)?, ears))
-        });
-        self.sounds.sea(ctx, sea);
+        let around = match &self.screen {
+            Screen::InGame(game) => {
+                let ears = game.world.own_drawn;
+                Some(Around {
+                    ears,
+                    sea: game.scenery.at_sea(ears, &shown),
+                    weather: game.scenery.weather_at(ears, &shown),
+                    thunder: self.weather.thunder(),
+                })
+            }
+            _ => None,
+        };
+        self.sounds.around(ctx, around);
         self.send_requests(now);
         let chosen = Preferences {
             muted: self.sounds.muted,
@@ -358,6 +380,25 @@ impl Client {
         ctx.set_frame_interval(self.display.frame_limit.interval());
         if self.quitting {
             ctx.exit();
+        }
+    }
+
+    /// Outside the world it is always fair. So it is without a calculated sky,
+    /// which could not get dark.
+    fn weather(&mut self, ctx: &Context, now: f64) -> Shown {
+        let scene = &self.graphics.scene;
+        match &self.screen {
+            Screen::InGame(game) if scene.calculated_sky(ctx) => self.weather.advance(
+                game.place(now),
+                scene.weather,
+                scene.lightning,
+                now,
+                ctx.frame_dt(),
+            ),
+            _ => {
+                self.weather.leave();
+                Shown::default()
+            }
         }
     }
 
@@ -712,6 +753,14 @@ impl InGame {
             .draw(ctx, models, &self.scenery, &self.world, position, now);
         self.nameplates
             .draw(ctx, models, &self.world, position, grass.scene.view);
+    }
+
+    /// Where and when it is, for the weather.
+    fn place(&self, now: f64) -> Place<'_> {
+        Place {
+            map: &self.world.map.key,
+            time: self.world.server_time(now),
+        }
     }
 
     /// While a trade or a shop covers the middle of the window, the player and

@@ -9,7 +9,8 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use engine::{
-    AmbientOcclusion, CloudQuality, Effects, GraphicsInterface, SurfaceDetail, WaterQuality,
+    AmbientOcclusion, CloudQuality, Effects, GraphicsInterface, RainQuality, SurfaceDetail,
+    WaterQuality,
 };
 use serde_json::{Map, Value};
 
@@ -19,6 +20,7 @@ use crate::view::camera::CameraOptions;
 use crate::view::clock::TimeOfDay;
 use crate::view::grass::GrassLevel;
 use crate::view::scene_options::{SceneOptions, ShadowLevel, ViewDistance};
+use crate::weather::{Choice, Flashes, State, RAIN_DETAILS};
 
 /// Saved this long after the last change, not in every frame of a drag.
 const PAUSE: f64 = 0.5;
@@ -199,6 +201,55 @@ fn time_key(time: TimeOfDay) -> &'static str {
     found.map_or("noon", |(key, _)| key)
 }
 
+/// In the file and in scripts.
+const WEATHERS: [(&str, Choice); 8] = [
+    ("automatic", Choice::Automatic),
+    ("clear", Choice::Always(State::Clear)),
+    ("fair", Choice::Always(State::Fair)),
+    ("overcast", Choice::Always(State::Overcast)),
+    ("mist", Choice::Always(State::Mist)),
+    ("rain", Choice::Always(State::Rain)),
+    ("heavy_rain", Choice::Always(State::HeavyRain)),
+    ("thunderstorm", Choice::Always(State::Thunderstorm)),
+];
+
+pub fn weather_named(name: &str) -> Option<Choice> {
+    let found = WEATHERS.iter().find(|(key, _)| *key == name);
+    found.map(|(_, weather)| *weather)
+}
+
+fn weather_key(weather: Choice) -> &'static str {
+    let found = WEATHERS.iter().find(|(_, w)| *w == weather);
+    found.map_or("automatic", |(key, _)| key)
+}
+
+/// In the file and in scripts.
+const FLASHES: [(&str, Flashes); 3] = [
+    ("full", Flashes::Full),
+    ("soft", Flashes::Soft),
+    ("off", Flashes::Off),
+];
+
+pub fn flashes_named(name: &str) -> Option<Flashes> {
+    let found = FLASHES.iter().find(|(key, _)| *key == name);
+    found.map(|(_, flashes)| *flashes)
+}
+
+fn flashes_key(flashes: Flashes) -> &'static str {
+    let found = FLASHES.iter().find(|(_, f)| *f == flashes);
+    found.map_or("full", |(key, _)| key)
+}
+
+pub fn rain_named(name: &str) -> Option<RainQuality> {
+    let found = RAIN_DETAILS.iter().find(|(key, ..)| *key == name);
+    found.map(|(.., quality)| *quality)
+}
+
+fn rain_key(quality: RainQuality) -> &'static str {
+    let found = RAIN_DETAILS.iter().find(|(.., q)| *q == quality);
+    found.map_or("medium", |(key, ..)| key)
+}
+
 /// `None` also for what does not exist on this system.
 pub fn interface_named(name: &str) -> Option<GraphicsInterface> {
     let found = INTERFACES.iter().find(|(key, _)| *key == name);
@@ -280,6 +331,24 @@ impl Preferences {
                 day_minutes: reader.day_minutes(scene.day_minutes),
                 night_brightness: reader.night_brightness(scene.night_brightness),
                 light_shadows: reader.light_shadows(scene.light_shadows),
+                weather: reader.named(
+                    "weather",
+                    weather_named,
+                    scene.weather,
+                    "automatic or the name of a weather",
+                ),
+                lightning: reader.named(
+                    "lightning_flashes",
+                    flashes_named,
+                    scene.lightning,
+                    "full, soft or off",
+                ),
+                rain: reader.named(
+                    "rain_detail",
+                    rain_named,
+                    scene.rain,
+                    "off, low, medium or high",
+                ),
             },
             interface: reader.interface(),
         };
@@ -344,6 +413,13 @@ impl Preferences {
                 scene.night_brightness.into(),
             ),
             ("graphics", "light_shadows", scene.light_shadows.into()),
+            ("graphics", "weather", weather_key(scene.weather).into()),
+            (
+                "graphics",
+                "lightning_flashes",
+                flashes_key(scene.lightning).into(),
+            ),
+            ("graphics", "rain_detail", rain_key(scene.rain).into()),
             ("graphics", "tone_mapping", lighting.tone_mapping.into()),
             ("graphics", "fog", lighting.fog.into()),
             ("graphics", "baked_light", lighting.baked_light.into()),
@@ -501,6 +577,25 @@ impl Reader<'_> {
         }
         self.problems
             .push(format!("{section}.{key} is not noon, dusk, night or cycle"));
+        default
+    }
+
+    /// One of several names. `expected`: them, in words.
+    fn named<T>(
+        &mut self,
+        key: &str,
+        known: impl Fn(&str) -> Option<T>,
+        default: T,
+        expected: &str,
+    ) -> T {
+        let Some(value) = self.find("graphics", key) else {
+            return default;
+        };
+        if let Some(found) = value.as_str().and_then(known) {
+            return found;
+        }
+        self.problems
+            .push(format!("graphics.{key} is not {expected}"));
         default
     }
 
@@ -745,6 +840,9 @@ mod tests {
                     day_minutes: 45,
                     night_brightness: 80,
                     light_shadows: 4,
+                    weather: Choice::Always(State::HeavyRain),
+                    lightning: Flashes::Soft,
+                    rain: RainQuality::High,
                 },
                 interface: GraphicsInterface::Vulkan,
             },

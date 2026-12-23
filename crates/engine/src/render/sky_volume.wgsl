@@ -31,5 +31,6 @@ fn fs_volume(in: VolumeOutput) -> @location(0) vec4<f32> {
         color = with_night(color, direction, pixel, above, 1.0 - clouds.a);
     }
     // The sun is so bright that its disc would be seen through all of them.
-    return vec4<f32>(color * clouds.a + sun * clouds.a * clouds.a * clouds.a + clouds.rgb, 1.0);
+    return vec4<f32>(color * clouds.a + sun * clouds.a * clouds.a * clouds.a + clouds.rgb
+        + flash_in_clouds(direction, 1.0 - clouds.a), 1.0);
 }
