@@ -19,13 +19,17 @@ const COUNTED: f32 = 32.0;
 // After how many times a pixel does without its neighbours.
 const ALONE: f32 = 6.0;
 
-// The mean of sixteen new pixels: a single one is only a few places in a cloud.
+// The mean of sixty-four new pixels: a single one is only a few places in a cloud,
+// and sixteen of them still show as grains.
 fn smoothed(place: vec2<f32>) -> vec4<f32> {
     let step = 1.0 / clouds.sizes.zw;
-    return 0.25 * (textureSampleLevel(new_color, smoothly, place + step * vec2<f32>(-1.0, -1.0), 0.0)
-        + textureSampleLevel(new_color, smoothly, place + step * vec2<f32>(1.0, -1.0), 0.0)
-        + textureSampleLevel(new_color, smoothly, place + step * vec2<f32>(-1.0, 1.0), 0.0)
-        + textureSampleLevel(new_color, smoothly, place + step, 0.0));
+    var sum = vec4<f32>(0.0);
+    for (var y = -3; y <= 3; y += 2) {
+        for (var x = -3; x <= 3; x += 2) {
+            sum += textureSampleLevel(new_color, smoothly, place + step * vec2<f32>(f32(x), f32(y)), 0.0);
+        }
+    }
+    return sum / 16.0;
 }
 
 @fragment

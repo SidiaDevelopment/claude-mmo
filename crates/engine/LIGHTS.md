@@ -59,7 +59,7 @@ with `create_light` do not flicker together.
 ## Shadows
 
 Of the lights with `shadows: true`, those closest to what the camera looks at get
-them: `LocalLighting::shadows`, 2 by default, 0 to 8. They fade in and out within
+them: `LocalLighting::shadows`, 2 by default, 0 to 32. They fade in and out within
 a quarter of a second. Each map (six for a light, one for a cone up to 65 degrees
 at each side) is drawn again only when something in it changed, at most
 `shadow_updates` in a frame. A lantern in an empty street costs nothing after the
@@ -71,6 +71,14 @@ first frame; one with a walking character costs the maps the character is in.
 - `draw_light` and `flash` never have them.
 - Grass receives shadows but throws none. Plants throw the shadow of calm air.
   Particles ignore shadows.
+
+The maps of all these lights are kept, six of `shadow_resolution` squared for each:
+32 lights at 512 texels are 200 MB, at 256 texels 50 MB. For a place with many
+lanterns take more lights with smaller maps, so that none in view is without.
+
+A light with `capped: true`, as `PointLight::lantern` has it, lights nothing above
+itself while it has no shadow. That only helps against the roof it hangs under:
+to the sides its light still passes through walls.
 
 Without a shadow, light passes through walls. Keep the radius of lights in rooms
 small.

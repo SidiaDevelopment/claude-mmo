@@ -14,6 +14,8 @@ pub enum TimeOfDay {
     Noon,
     Dusk,
     Night,
+    /// The darkest there is: no moon, and little light from the sky.
+    Midnight,
     /// A whole day passes, again and again.
     Cycle,
     /// For scripts only: minutes after midnight, and the age of the moon in
@@ -30,6 +32,9 @@ const DUSK: f32 = 17.7;
 const NIGHT: f32 = 22.0;
 /// Nearly full, so that it still looks like a ball.
 const MOON: f32 = 0.46;
+/// Light of the night at [`TimeOfDay::Midnight`], compared with what the chosen
+/// brightness of the night gives otherwise. There is no moon either.
+const MIDNIGHT: f32 = 0.35;
 /// Days from one full moon to the next. The real ones would hardly ever show
 /// anybody all phases.
 const LUNATION: f64 = 8.0;
@@ -73,6 +78,8 @@ pub struct Moment {
     sun: f32,
     /// Light of the night, compared with the brightest on offer.
     light: f32,
+    /// A factor on that, which the chosen brightness leaves as it is.
+    dimmed: f32,
 }
 
 impl Moment {
@@ -95,17 +102,29 @@ impl Moment {
             night,
             sun,
             light: 1.0,
+            dimmed: 1.0,
         }
+    }
+
+    /// A night with this much of its light, whatever brightness is chosen.
+    fn dimmed(self, factor: f32) -> Self {
+        Self {
+            dimmed: factor,
+            ..self
+        }
+        .with_night_brightness(100)
     }
 
     /// `percent`: from the darkest night on offer to the brightest. In equal
     /// steps for the eye.
     pub fn with_night_brightness(self, percent: u32) -> Self {
-        let light = DARKEST.powf(1.0 - percent.min(100) as f32 / 100.0);
+        let chosen = DARKEST.powf(1.0 - percent.min(100) as f32 / 100.0);
+        let light = chosen * self.dimmed;
         let night = Night {
             brightness: light,
-            // The darker the night, the more stars.
-            stars: light.powf(-0.5),
+            // The darker the night, the more stars; a dimmed one has no more
+            // of them, or they would be all there is to see.
+            stars: chosen.powf(-0.5),
             ..self.night
         };
         Self {
@@ -178,6 +197,10 @@ impl Clock {
             }
             TimeOfDay::Dusk => (DUSK, MOON),
             TimeOfDay::Night => (NIGHT, MOON),
+            TimeOfDay::Midnight => {
+                at(0.0);
+                return Some(Moment::new(0.0, 0.0).dimmed(MIDNIGHT));
+            }
             TimeOfDay::At { minute, moon } => (f32::from(minute) / 60.0, f32::from(moon) / 100.0),
             TimeOfDay::Cycle => {
                 let day = 60.0 * f64::from(minutes.max(1));
@@ -225,6 +248,26 @@ mod tests {
         assert_eq!(at(12.0, 0).baked(), 1.0);
         let baked = [0, 25, 50, 75, 100].map(|percent| at(22.0, percent).baked());
         assert!(baked.is_sorted_by(|a, b| a < b), "{baked:?}");
+    }
+
+    #[test]
+    fn midnight_is_much_darker_than_the_night() {
+        let clock = Clock::default();
+        let shown = |time, percent| {
+            let moment = clock.show(time, 20, 0.0).unwrap();
+            moment.with_night_brightness(percent)
+        };
+        for percent in [0, 60, 100] {
+            let night = shown(TimeOfDay::Night, percent);
+            let midnight = shown(TimeOfDay::Midnight, percent);
+            assert!(midnight.baked() < night.baked() * 0.4, "{percent}");
+            assert!(midnight.night.brightness < night.night.brightness * 0.4);
+            assert_eq!(midnight.night.stars, night.night.stars);
+            assert!(midnight.night.moon_phase() < 0.01);
+            assert_eq!(midnight.lamps(), 1.0);
+        }
+        let darker = shown(TimeOfDay::Midnight, 0).baked();
+        assert!(darker < shown(TimeOfDay::Midnight, 100).baked());
     }
 
     #[test]

@@ -6,6 +6,7 @@ use std::path::Path;
 use engine::{Context, SoundError, Vec3};
 
 use crate::game::cues::{Cue, Sound};
+use crate::sea_sound::{AtSea, SeaSounds};
 
 const AMBIENT_VOLUME: f32 = 0.35;
 const FADE: f32 = 2.0;
@@ -41,6 +42,7 @@ pub struct Sounds {
     files: HashMap<Sound, engine::Sound>,
     town: engine::Sound,
     field: engine::Sound,
+    sea: SeaSounds,
     /// Of the sound of the place, 0..=1.
     pub music: f32,
     /// Of everything else, 0..=1.
@@ -59,6 +61,7 @@ impl Sounds {
             files,
             town: load("ambient_town")?,
             field: load("ambient_field")?,
+            sea: SeaSounds::load(ctx, &assets.join("sounds"))?,
             music: 1.0,
             effects: 1.0,
             muted: false,
@@ -91,6 +94,14 @@ impl Sounds {
             Some(false) => ctx.audio().play_music(&self.field, volume, FADE),
             None => ctx.audio().stop_music(FADE),
         }
+    }
+
+    /// As loud as the effects. `None` on maps without a sea and outside the
+    /// world. Call every frame, after [`Self::play`].
+    pub fn sea(&mut self, ctx: &mut Context, heard: Option<(AtSea, Vec3)>) {
+        let (coast, ears) = heard.unzip();
+        self.sea
+            .play(ctx, coast, ears.unwrap_or_default(), self.effects);
     }
 }
 

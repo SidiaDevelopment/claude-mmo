@@ -19,6 +19,7 @@ mod humanoid;
 mod props;
 mod quadruped;
 mod rig;
+mod sea;
 mod shape;
 mod sounds;
 mod weapons;
@@ -49,7 +50,7 @@ fn main() -> anyhow::Result<()> {
     }
 
     let sounds = dir.join("sounds");
-    for (name, track) in sounds::all() {
+    for (name, track) in sounds::all().into_iter().chain(sea::all()) {
         let seconds = track.samples.len() as f32 / track.rate as f32;
         let detail = format!("{seconds:.2} s");
         write(&sounds, &format!("{name}.wav"), &track.to_wav(), &detail)?;

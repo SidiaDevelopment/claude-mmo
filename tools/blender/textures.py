@@ -149,21 +149,21 @@ def ground_sand(n=1024):
     broad, mid, fine = noise(n, 161, 2.5, 2.2), noise(n, 162, 7, 1.8), noise(n, 163, 60, 0.8)
     # Crests that wander, and fork where the shift changes quickly.
     shift = 2.4 * (noise(n, 164, 2.5, 3.0) - 0.5) + 0.8 * (noise(n, 165, 7, 2.6, (0.7, 1.6)) - 0.5)
-    phase = (y * 18 + shift) % 1.0
+    phase = (y * 22 + shift) % 1.0
     crest = np.where(phase < 0.64, phase / 0.64, (1 - phase) / 0.36)  # Steeper on one side.
     crest = blur(smooth(0.0, 1.0, crest), 2.0)
-    strong = 0.12 + 0.88 * smooth(0.40, 0.70, noise(n, 166, 3, 2.4))
+    strong = 0.05 + 0.75 * smooth(0.44, 0.78, noise(n, 166, 4, 2.0))  # In patches, so that few stand out.
     ripple = crest * strong
-    t = 0.42 * broad + 0.28 * mid + 0.22 * ripple + 0.08 * fine
-    image = ramp(0.5 + 1.5 * (t - 0.42), 0xB99C70, 0xCBAF82, 0xD9BF92, 0xE3CDA3)
+    t = 0.26 * broad + 0.30 * mid + 0.20 * ripple + 0.16 * fine
+    image = ramp(0.5 + 1.5 * (t - 0.41), 0xB99C70, 0xCBAF82, 0xD9BF92, 0xE3CDA3)
     image = painterly(times(image, 0.97 + 0.06 * ripple), 3)
     c = Canvas(n, image)
     for _ in range(420):  # Coarse grains and crumbs of shell.
         x, q = rng.uniform(0, n, 2)
         color = rgb((0x9A8060, 0xEADBBB, 0xB08E68)[rng.integers(3)])
         c.stroke(x, q, rng.uniform(0, TAU), rng.uniform(3, 6), rng.uniform(3, 5), color, shape="dab", opacity=0.6)
-    high = 0.012 * ripple + 0.010 * broad + 0.0012 * blur(fine, 1.0)
-    return Surface(c.color, high, 4.0, 0.95 - 0.05 * fine, 1.2, mean=0.36)
+    high = 0.012 * ripple + 0.006 * broad + 0.0012 * blur(fine, 1.0)
+    return Surface(c.color, high, 5.0, 0.95 - 0.05 * fine, 1.2, mean=0.36)
 
 
 def ground_turf_edge(n=1024):

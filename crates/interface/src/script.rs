@@ -25,6 +25,13 @@ pub enum Wants {
     Any,
 }
 
+impl Script {
+    /// The name the editor shows: the last part of the path.
+    pub fn title(&self) -> &'static str {
+        self.path.rsplit('/').next().unwrap_or(self.path)
+    }
+}
+
 impl Wants {
     pub fn label(self) -> &'static str {
         match self {
@@ -58,7 +65,11 @@ pub struct Slot {
 /// A script as the game declares it.
 #[derive(Clone, Copy, Debug)]
 pub struct Script {
+    /// What screen files call it. It stays when the script is moved.
     pub name: &'static str,
+    /// Where the editor lists it and under which name: folders and the name,
+    /// as in `Popup/DeathView`.
+    pub path: &'static str,
     pub about: &'static str,
     pub slots: &'static [Slot],
 }
@@ -258,19 +269,23 @@ pub trait Bound: Sized {
 /// ```ignore
 /// script! {
 ///     /// Asks before the character is deleted.
-///     pub struct Deleting = "deleting", "Asks before a character is deleted" {
+///     pub struct Deleting = "deleting" at "Popup/DeletingView",
+///         "Asks before a character is deleted" {
 ///         yes: Button, "Deletes the character";
 ///         name: Text, "The name of the character";
 ///     }
 /// }
 /// ```
 ///
-/// A new script is also added to [`SCRIPTS`], so that the editor offers it.
+/// `"deleting"` is what screen files call the script. `at` says where the
+/// editor lists it and under which name, with folders; without it the editor
+/// lists it by the first name. A new script is also added to [`SCRIPTS`], so
+/// that the editor offers it.
 #[macro_export]
 macro_rules! script {
     (
         $(#[$meta:meta])*
-        $vis:vis struct $name:ident = $key:literal, $about:literal {
+        $vis:vis struct $name:ident = $key:literal $(at $path:literal)?, $about:literal {
             $($slot:ident: $wants:ident, $slot_about:literal;)*
         }
     ) => {
@@ -283,6 +298,7 @@ macro_rules! script {
         impl $crate::script::Bound for $name {
             const SCRIPT: $crate::script::Script = $crate::script::Script {
                 name: $key,
+                path: $crate::__script_path!($key $(, $path)?),
                 about: $about,
                 slots: &[$($crate::script::Slot {
                     name: stringify!($slot),
@@ -303,11 +319,24 @@ macro_rules! script {
     };
 }
 
+/// The path of a script: the one given, else its name.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __script_path {
+    ($key:literal) => {
+        $key
+    };
+    ($key:literal, $path:literal) => {
+        $path
+    };
+}
+
 // The scripts of the game.
 
 script! {
     /// The countdown before the character leaves the world.
-    pub struct Leaving = "leaving", "The countdown before the character leaves the world" {
+    pub struct Leaving = "leaving" at "Popup/LeavingView",
+        "The countdown before the character leaves the world" {
         title: Text, "Where to, and in how many seconds";
         cancel: Button, "Stops leaving";
         quit_now: Button, "Closes the game at once";
@@ -316,14 +345,16 @@ script! {
 
 script! {
     /// A question to another player that waits for its answer.
-    pub struct Asking = "asking", "A question to another player that waits for its answer" {
+    pub struct Asking = "asking" at "Popup/AskingView",
+        "A question to another player that waits for its answer" {
         cancel: Button, "Takes the question back";
     }
 }
 
 script! {
     /// The characters of the account.
-    pub struct Characters = "characters", "The characters of the account" {
+    pub struct Characters = "characters" at "Account/CharactersView",
+        "The characters of the account" {
         enter: Button, "Enters the world with the chosen character";
         logout: Button, "Back to the login";
     }
@@ -331,14 +362,16 @@ script! {
 
 script! {
     /// Shown while the character is dead.
-    pub struct Death = "death", "Shown while the character is dead" {
+    pub struct Death = "death" at "Popup/DeathView",
+        "Shown while the character is dead" {
         respawn: Button, "Brings the character back to life in the town";
     }
 }
 
 script! {
     /// Asks before an item is destroyed.
-    pub struct Destroy = "destroy", "Asks before an item is destroyed" {
+    pub struct Destroy = "destroy" at "Popup/DestroyView",
+        "Asks before an item is destroyed" {
         destroy: Button, "Destroys the item for good";
         keep: Button, "Closes the question";
     }
@@ -346,21 +379,24 @@ script! {
 
 script! {
     /// The keys and what there is to do.
-    pub struct Help = "help", "The keys and what there is to do" {
+    pub struct Help = "help" at "Window/HelpView",
+        "The keys and what there is to do" {
         close: Button, "Closes the window";
     }
 }
 
 script! {
     /// The bag and what is worn.
-    pub struct Inventory = "inventory", "The bag and what is worn" {
+    pub struct Inventory = "inventory" at "Window/InventoryView",
+        "The bag and what is worn" {
         close: Button, "Closes the window";
     }
 }
 
 script! {
     /// An invitation of another player.
-    pub struct Invitation = "invitation", "An invitation of another player" {
+    pub struct Invitation = "invitation" at "Popup/InvitationView",
+        "An invitation of another player" {
         accept: Button, "Accepts the invitation";
         decline: Button, "Declines the invitation";
     }
@@ -368,7 +404,8 @@ script! {
 
 script! {
     /// Logging in and creating an account.
-    pub struct Login = "login", "Logging in and creating an account" {
+    pub struct Login = "login" at "Account/LoginView",
+        "Logging in and creating an account" {
         submit: Button, "Sends what was typed";
         other: Button, "To the other of the two: creating an account or logging in";
         cancel: Button, "Stops logging in";
@@ -377,7 +414,8 @@ script! {
 
 script! {
     /// The menu of the game.
-    pub struct Menu = "menu", "The menu of the game" {
+    pub struct Menu = "menu" at "Menu/MenuView",
+        "The menu of the game" {
         resume: Button, "Closes the menu";
         options: Button, "Opens the options";
         logout: Button, "Leaves to the login";
@@ -388,7 +426,8 @@ script! {
 
 script! {
     /// The options and their sections.
-    pub struct Options = "options", "The options and their sections" {
+    pub struct Options = "options" at "Menu/OptionsView",
+        "The options and their sections" {
         back: Button, "Back to the menu";
         sound: Button, "Opens the sound options";
         display: Button, "Opens the display options";
@@ -399,7 +438,8 @@ script! {
 
 script! {
     /// Buying from and selling to a merchant.
-    pub struct Shop = "shop", "Buying from and selling to a merchant" {
+    pub struct Shop = "shop" at "Window/ShopView",
+        "Buying from and selling to a merchant" {
         close: Button, "Closes the window";
         buy: Button, "Shows the goods of the merchant";
         sell: Button, "Shows what can be sold";
@@ -408,7 +448,8 @@ script! {
 
 script! {
     /// Friends, party and guild.
-    pub struct Social = "social", "Friends, party and guild" {
+    pub struct Social = "social" at "Window/SocialView",
+        "Friends, party and guild" {
         close: Button, "Closes the window";
         friends: Button, "Shows the friends";
         party: Button, "Shows the party";
@@ -418,7 +459,8 @@ script! {
 
 script! {
     /// A trade with another player.
-    pub struct Trade = "trade", "A trade with another player" {
+    pub struct Trade = "trade" at "Window/TradeView",
+        "A trade with another player" {
         confirm: Button, "Confirms the offers as they are shown";
         cancel: Button, "Ends the trade";
     }
@@ -426,14 +468,16 @@ script! {
 
 script! {
     /// How a trade ended.
-    pub struct TradeEnded = "trade_ended", "How a trade ended" {
+    pub struct TradeEnded = "trade_ended" at "Popup/TradeEndedView",
+        "How a trade ended" {
         dismiss: Button, "Closes the window";
     }
 }
 
 script! {
     /// The screen in the world.
-    pub struct Hud = "hud", "The screen in the world" {
+    pub struct Hud = "hud" at "World/HudView",
+        "The screen in the world" {
         help: Button, "Opens the help";
         menu: Button, "Opens the menu";
     }
@@ -502,6 +546,9 @@ mod tests {
         let shown = expand(&stored, &mut built_in);
         assert_eq!(problems(&shown, true), Vec::<String>::new());
         let leaving = Leaving::of(&shown).unwrap();
+        assert_eq!(Leaving::SCRIPT.path, "Popup/LeavingView");
+        assert_eq!(Leaving::SCRIPT.title(), "LeavingView");
+        assert_eq!(find("leaving").unwrap().name, "leaving");
         assert_eq!(leaving.title.reference(), Some("notice/title"));
         // The instance of a button component stands for the button in it.
         assert_eq!(leaving.cancel.reference(), Some("notice/cancel/button"));

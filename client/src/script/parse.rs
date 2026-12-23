@@ -125,7 +125,7 @@ fn effect(name: &str, value: &str) -> Result<Effect> {
     if name == "light_shadows" {
         let count = value.parse().ok();
         let count = count.filter(|n| SceneOptions::LIGHT_SHADOWS.contains(n));
-        let count = count.with_context(|| format!("{value:?} is not 0, 2 or 4"))?;
+        let count = count.with_context(|| format!("{value:?} is not 0, 2, 4, 8, 16 or 32"))?;
         return Ok(Effect::LightShadows(count));
     }
     let on = match value {
@@ -482,7 +482,7 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
             let name = args.word("an effect or all")?;
             Step::Effect(effect(name, args.word("on, off, low or high")?)?)
         }
-        "time" => match args.word("noon, dusk, night, cycle or hour")? {
+        "time" => match args.word("noon, dusk, night, midnight, cycle or hour")? {
             "hour" => {
                 let hour = args.number("an hour")?;
                 let moon = args.optional_number("the age of the moon, 0.5 is full")?;
@@ -496,10 +496,9 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
                     moon: (moon * 100.0).round() as u8,
                 })
             }
-            name => Step::Time(
-                time_named(name)
-                    .with_context(|| format!("{name:?} is not noon, dusk, night, cycle or hour"))?,
-            ),
+            name => Step::Time(time_named(name).with_context(|| {
+                format!("{name:?} is not noon, dusk, night, midnight, cycle or hour")
+            })?),
         },
         "graphics_interface" => {
             let name = args.word("automatic, vulkan or dx12")?;
@@ -783,6 +782,7 @@ fn key(name: &str) -> Result<KeyCode> {
         "tab" => KeyCode::Tab,
         "esc" => KeyCode::Escape,
         "f3" => KeyCode::F3,
+        "f4" => KeyCode::F4,
         other => bail!("unknown key {other:?}"),
     })
 }
@@ -1029,7 +1029,7 @@ mod tests {
             ("effect water deep", "off, low, medium or high"),
             ("stand_still_at noon", "number"),
             ("effect clouds flat", "off, low, medium or high"),
-            ("effect light_shadows 3", "0, 2 or 4"),
+            ("effect light_shadows 3", "0, 2, 4, 8, 16 or 32"),
             ("effect shadows off", "old, low, medium or"),
             ("friend eat Bob", "cannot friend"),
             ("skill 999", "too large"),

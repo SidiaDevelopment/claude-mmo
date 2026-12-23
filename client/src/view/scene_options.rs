@@ -106,7 +106,7 @@ impl Default for SceneOptions {
             time: TimeOfDay::default(),
             day_minutes: 20,
             night_brightness: 60,
-            light_shadows: 2,
+            light_shadows: 8,
         }
     }
 }
@@ -115,7 +115,7 @@ impl SceneOptions {
     /// In minutes.
     pub const DAY: std::ops::RangeInclusive<u32> = 2..=120;
     pub const NIGHT_BRIGHTNESS: std::ops::RangeInclusive<u32> = 0..=100;
-    pub const LIGHT_SHADOWS: [u32; 3] = [0, 2, 4];
+    pub const LIGHT_SHADOWS: [u32; 6] = [0, 2, 4, 8, 16, 32];
 
     /// Without tone mapping the bright sky would be cut off to plain white, so
     /// the old one is shown then.
@@ -133,6 +133,12 @@ impl SceneOptions {
         });
         ctx.set_local_lighting(LocalLighting {
             shadows: self.light_shadows,
+            // All maps are kept: the more lanterns, the smaller each.
+            shadow_resolution: match self.light_shadows {
+                0..=4 => 512,
+                5..=8 => 384,
+                _ => 256,
+            },
             ..LocalLighting::default()
         });
         ctx.set_bloom(self.glow.then(Bloom::default));

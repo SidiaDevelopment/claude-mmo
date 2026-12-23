@@ -10,6 +10,7 @@ mod net;
 mod performance;
 mod preferences;
 mod script;
+mod sea_sound;
 mod showcase;
 mod social;
 mod sound;

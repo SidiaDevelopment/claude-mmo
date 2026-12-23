@@ -160,10 +160,10 @@ def single(folder, name):
     high = Vector([max(c[i] for c in corners) for i in range(3)])
     wet = low.z < -0.15  # Stands in water: its 0 is the water line, except for the pier.
     if wet:
-        ground("ground_sand", square(60), 4.0, low.z + 0.3 if low.z < -0.5 else low.z - 0.4)
+        ground("ground_sand", square(60), 5.0, low.z + 0.3 if low.z < -0.5 else low.z - 0.4)
         water(-0.6 if model == "pier" else 0.0, square(60))
     elif model in SHORE:
-        ground("ground_sand", square(60), 4.0)
+        ground("ground_sand", square(60), 5.0)
     else:
         ground("ground_grass", square(60), 5.0)
     middle = (low + high) / 2
@@ -215,13 +215,15 @@ def shore():
 
 # Eye and target in Blender's axes: the sea is at -Y; and the field of view.
 SHORE_VIEWS = {
-    "shore_player": ((1.0, 5.5, 3.6), (6.5, -16.0, -0.6), 55),
-    "shore_beach": ((-24.0, -9.5, 2.2), (-6.0, -14.0, 0.0), 55),
-    "shore_pier": ((8.0, -5.0, 2.6), (8.0, -26.0, 0.2), 55),
-    "shore_back": ((8.6, -31.5, 2.4), (-4.0, -4.0, 0.2), 60),
-    "shore_water": ((17.0, -29.0, 0.9), (8.0, -20.0, 0.0), 50),
-    "shore_mole": ((40.0, -11.0, 2.2), (51.0, -26.0, -0.4), 55),
+    "shore_plan": ((0.0, -30.0, 150.0), (0.0, -29.99, 0.0), 34),
     "shore_above": ((0.0, -78.0, 62.0), (0.0, -16.0, 0.0), 50),
+    "shore_opening": ((7.0, 4.5, 3.4), (8.5, -16.0, -0.6), 60),
+    "shore_back": ((8.6, -31.5, 2.6), (-6.0, -4.0, 0.0), 60),
+    "shore_bay": ((8.6, -31.0, 2.6), (-32.0, -14.0, -0.4), 50),
+    "shore_spit": ((8.6, -27.0, 2.6), (34.0, -18.0, -0.4), 50),
+    "shore_from_west": ((-58.0, -5.0, 3.2), (-20.0, -17.0, -0.6), 55),
+    "shore_from_east": ((58.0, -4.5, 3.2), (20.0, -17.0, -0.6), 55),
+    "shore_rocks": ((-33.0, -10.0, 2.4), (-46.0, -20.0, -0.2), 55),
 }
 
 

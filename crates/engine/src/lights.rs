@@ -10,8 +10,9 @@ use glam::Vec3;
 
 use crate::Color;
 
-/// Shadows of local lights at most at the same time.
-pub(crate) const MOST_LIGHT_SHADOWS: u32 = 8;
+/// Shadows of local lights at most at the same time. `lights.wgsl` has the same
+/// number; six maps each must fit into one texture, which has 256 layers at most.
+pub(crate) const MOST_LIGHT_SHADOWS: u32 = 32;
 
 /// A light at a place, shining to all sides or as a [`Cone`]. Keep one with
 /// [`Context::create_light`](crate::Context::create_light), or give it for one
@@ -43,6 +44,10 @@ pub struct PointLight {
     /// What is closer to the light than this throws no shadow: the housing of a
     /// lantern, the logs of a fire.
     pub shadow_start: f32,
+    /// While it has no shadows of its own, it lights nothing above itself: a
+    /// lantern far away does not shine through the roof that it hangs under.
+    /// Only together with [`shadows`](Self::shadows), and not for a cone.
+    pub capped: bool,
     pub flicker: Flicker,
 }
 
@@ -132,6 +137,7 @@ impl Default for PointLight {
             cone: None,
             shadows: false,
             shadow_start: 0.3,
+            capped: false,
             flicker: Flicker::NONE,
         }
     }
@@ -148,6 +154,7 @@ impl PointLight {
             size: 0.3,
             shadows: true,
             shadow_start: 0.45,
+            capped: true,
             flicker: Flicker::LANTERN,
             ..Self::default()
         }
@@ -266,10 +273,11 @@ impl PointLight {
 /// [`Context::set_local_lighting`](crate::Context::set_local_lighting).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LocalLighting {
-    /// How many lights may have shadows at the same time, 0 to 8: of those with
+    /// How many lights may have shadows at the same time, 0 to 32: of those with
     /// [`PointLight::shadows`] the ones closest to what the camera looks at.
     pub shadows: u32,
-    /// Texels along each side of a shadow map. A light has six.
+    /// Texels along each side of a shadow map. A light has six, and all of them
+    /// are kept: with many lights, take fewer texels.
     pub shadow_resolution: u32,
     /// Shadow maps that are drawn in one frame at most. What did not change is
     /// not drawn again; what is left over waits for the next frame.

@@ -19,6 +19,16 @@ A small 3D MMORPG in Rust. Start with [README.md](README.md),
   occasional failure with reruns: report it.
 - When something was not tested, say so plainly in the report.
 
+## Worktrees
+
+- **An agent that worked in its own git worktree removes it when it is
+  done.** Once the work is committed and merged or handed over, run
+  `git worktree remove <path>` from `D:/MMO` (this deletes the folder and
+  unregisters it). Say so in every brief that gives an agent a worktree.
+- Remove only your own worktree, never one another agent may still be
+  using. If it still holds uncommitted or unmerged work, do not force the
+  removal: leave it and say so in the report.
+
 ## Windows on the user's screen
 
 - Scripted client runs (`mmo-client --script ...`) are hidden by default.

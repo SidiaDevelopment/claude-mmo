@@ -28,6 +28,8 @@ struct Patch {
     map_z: vec4<f32>,
     root: vec4<f32>,
     tip: vec4<f32>,
+    // Of tips that have turned to straw.
+    dry: vec4<f32>,
     // Colour of the ground; how far the blades lean.
     ground: vec4<f32>,
     cube_xy: vec4<u32>,
@@ -50,6 +52,7 @@ struct GrassInput {
     @location(2) place: vec4<f32>,
     // Height, width, two random numbers.
     @location(3) form: vec4<f32>,
+    // And how dry the tips are.
     @location(4) tint: vec4<f32>,
 }
 
@@ -61,6 +64,12 @@ struct GrassVertex {
     normal: vec3<f32>,
     // 0 near the camera, 1 where the grass ends.
     fade: f32,
+}
+
+// Metres, as it has grown: not smaller far away, and the same whatever else
+// stands in the patch, or the squares could be told apart.
+fn grown_height(in: GrassInput) -> f32 {
+    return grass.form.x * in.form.x * in.blade.z;
 }
 
 // Where the wind bends a blade to.
@@ -104,7 +113,10 @@ fn grow(in: GrassInput) -> GrassVertex {
     let fade = saturate((distance - scene.view.y) * scene.view.z);
     let size = left * (1.0 - fade * fade);
 
-    let height = grass.form.x * in.form.x * in.blade.z * size;
+    let grown = grown_height(in);
+    let height = grown * size;
+    // Short grass is stiff; long blades hang over and give way to the wind.
+    let supple = mix(0.7, 1.25, smoothstep(0.1, 0.5, grown));
     // Fewer blades are wider ones, and none is much narrower than a pixel: that
     // would glitter.
     let width = max(
@@ -114,9 +126,9 @@ fn grow(in: GrassInput) -> GrassVertex {
 
     let lean = turned * in.blade.xy;
     let push = pushed(root);
-    var bend = lean * in.blade.w * (0.5 + in.form.w) * (1.0 - push.z);
+    var bend = lean * in.blade.w * (0.5 + in.form.w) * supple * (1.0 - push.z);
     let calm = bend;
-    bend += wind_at(root.xz, in.form.z) * (1.0 - 0.8 * push.z) + push.xy * 0.95;
+    bend += wind_at(root.xz, in.form.z) * supple * (1.0 - 0.8 * push.z) + push.xy * 0.95;
     bend *= min(1.0, 0.95 / max(length(bend), 1e-3));
 
     // The blade keeps about its length when it bends.
@@ -173,9 +185,10 @@ fn vs_grass(in: GrassInput) -> GrassOutput {
     // Far away nearly only tips are seen; what is left has to be the ground.
     let far = smoothstep(0.0, 0.8, blade.fade);
     let tint = in.tint.rgb * in.tint.rgb * 2.0;
-    let height = in.form.x * in.blade.z;
+    let height = saturate(grown_height(in) / 0.35);
+    let tip = mix(grass.tip.rgb, grass.dry.rgb, in.tint.a * smoothstep(0.3, 1.0, t));
     let color = mix(
-        mix(grass.root.rgb, grass.tip.rgb, t * mix(0.75, 1.0, height)),
+        mix(grass.root.rgb, tip, t * mix(0.75, 1.0, height)),
         grass.ground.rgb,
         far,
     ) * tint;

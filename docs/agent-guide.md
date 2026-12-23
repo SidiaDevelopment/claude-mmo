@@ -36,8 +36,10 @@ paths.
 * Rust 1.99.1 (pinned in `rust-toolchain.toml`). `protoc` is configured
   through `.cargo/config.toml`; you do not need to do anything.
 * **Use your own build directory** so parallel agents do not block each
-  other: set `CARGO_TARGET_DIR=D:/MMO/target-<your agent name>` for every
-  cargo command (the name is in your brief).
+  other: set `CARGO_TARGET_DIR=D:/MMO/target-agents/<your agent name>` for
+  every cargo command (the name is in your brief). All agent builds live
+  under that one folder, so it can be deleted in one go; do not create
+  `target-<name>` folders in the repository root.
 * Library versions on this machine are newer than you may remember. Before
   using an API you are not sure of, read the real source under
   `~/.cargo/registry/src/` (after a first `cargo build` or `cargo fetch`) or

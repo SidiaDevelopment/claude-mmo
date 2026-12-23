@@ -195,7 +195,7 @@ pub use winit::keyboard::KeyCode;
 
 pub use animation::{AnimatedModelData, Animator, PlayMode, Rig};
 pub use app::{run, App, AppConfig};
-pub use audio::{Audio, Sound};
+pub use audio::{Audio, Loop, Sound};
 pub use baked::{load_lightmap, AmbientCube, AmbientLight, Appearance, LightmapData, LightmapRect};
 pub use camera::{Camera, Projected, Ray};
 pub use cloudscape::{CloudQuality, Cloudscape};

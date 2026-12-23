@@ -1099,6 +1099,11 @@ mod tests {
 
         fn drag(&mut self, from: Pos2, to: Pos2) {
             let (from, to) = (self.on_monitor(from), self.on_monitor(to));
+            self.drag_in_window(from, to);
+        }
+
+        /// As [`Self::drag`], between points of the window.
+        fn drag_in_window(&mut self, from: Pos2, to: Pos2) {
             self.frame(vec![egui::Event::PointerMoved(from)]);
             self.frame(vec![Self::button(from, true)]);
             for part in [0.3, 0.7, 1.0] {
@@ -1147,6 +1152,44 @@ mod tests {
         assert_eq!(run.rect("action_bar"), moved);
         run.workspace.editing().doc.undo();
         assert_eq!(run.rect("action_bar"), before);
+    }
+
+    #[test]
+    fn an_element_is_dragged_from_the_list_into_a_slot_of_a_script() {
+        let mut run = Run::new();
+        // With the components of the game: the buttons are instances of them.
+        let folder = interface::file::locate("assets/ui").expect("the screens of the game");
+        run.workspace = Workspace::new(folder);
+        run.workspace.open("leaving");
+        let slot_of = |run: &mut Run| {
+            let notice = run.workspace.editing().doc.screen.find("notice").unwrap();
+            notice.script.as_ref().unwrap().refs.get("cancel").cloned()
+        };
+        {
+            let doc = &mut run.workspace.editing().doc;
+            doc.selected = Some("notice".to_owned());
+            let notice = doc.screen.find_mut("notice").unwrap();
+            notice.script.as_mut().unwrap().refs.remove("cancel");
+        }
+        for _ in 0..3 {
+            run.frame(Vec::new());
+        }
+        assert_eq!(slot_of(&mut run), None);
+        let at = |run: &Run, id: egui::Id| -> Rect {
+            run.ctx
+                .data(|data| data.get_temp(id))
+                .expect("it was drawn")
+        };
+        let slot = at(&run, egui::Id::unique(("slot", "slot cancel"))).center();
+        // A text does not fit where a button is wanted.
+        let title = at(&run, egui::Id::unique(("row", "notice/title"))).center();
+        run.drag_in_window(title, slot);
+        assert_eq!(slot_of(&mut run), None);
+        // The instance of a button does, and what was chosen stays chosen.
+        let cancel = at(&run, egui::Id::unique(("row", "notice/cancel"))).center();
+        run.drag_in_window(cancel, slot);
+        assert_eq!(slot_of(&mut run).as_deref(), Some("notice/cancel"));
+        assert_eq!(run.chosen().as_deref(), Some("notice"));
     }
 
     #[test]

@@ -53,6 +53,7 @@ struct PatchSettings {
     map_z: [f32; 4],
     root: [f32; 4],
     tip: [f32; 4],
+    dry: [f32; 4],
     ground: [f32; 4],
     cube_xy: [u32; 4],
     cube_z: [u32; 4],
@@ -618,6 +619,7 @@ impl GrassPass {
             map_z,
             root: style.root.to_array(),
             tip: style.tip.to_array(),
+            dry: style.dry.to_array(),
             ground: style.ground.to_array(),
             cube_xy: [a, b, c, d],
             cube_z: [z, minus_z, 0, 0],
@@ -737,6 +739,7 @@ mod tests {
             height: 0.3,
             width: 0.01,
             tint: Color::WHITE,
+            dry: 0.0,
         };
         (0..1000).map(|_| plant()).collect()
     }

@@ -15,6 +15,7 @@ pub mod performance;
 pub mod prompts;
 pub mod scene_options;
 pub mod shop;
+pub mod sky;
 pub mod social;
 pub mod theme;
 pub mod trade;

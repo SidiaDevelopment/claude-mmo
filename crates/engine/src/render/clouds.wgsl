@@ -70,7 +70,8 @@ fn cover_at(at: vec2<f32>) -> f32 {
     let mass = textureSampleLevel(cloud_noise, repeating, place / MAP_SMALL + clouds.map_offsets.zw, 2.0).g;
     let share = clouds.layer.w;
     let least = 0.80 - 0.85 * share + 0.5 * saturate(1.0 - share / 0.15);
-    return smoothstep(least, least + 0.42, 0.55 * group + 0.95 * mass - 0.25);
+    // A wide rise: the masses grow together, and thin out slowly at their sides.
+    return smoothstep(least - 0.12, least + 0.55, 1.3 * group + 0.3 * mass - 0.3);
 }
 
 // Part of the height of the layer that a cloud reaches: those in the middle of a
@@ -99,11 +100,18 @@ fn cloud_density(at: vec3<f32>, part: f32, fine: bool) -> f32 {
     if cover <= 0.0 || part >= top {
         return 0.0;
     }
-    // It begins slowly, so that the lumps hang down to different heights.
-    let form = smoothstep(-0.02, 0.1, part) * (1.0 - smoothstep(top * 0.45, top, part));
+    // Not one flat floor: at the sides of a mass the underside is higher, and it
+    // begins slowly, so that the lumps hang down to different heights.
+    let aside = 1.0 - cover;
+    let low = 0.16 * aside * aside;
+    if part <= low - 0.03 {
+        return 0.0;
+    }
+    let form = smoothstep(low - 0.03, low + 0.2, part)
+        * (1.0 - smoothstep(mix(low, top, 0.45), top, part));
     let place = at / clouds.slope.w;
     let shape = textureSampleLevel(cloud_shape, repeating, place / SHAPE + clouds.shape_offset.xyz, 0.0).r;
-    let least = 0.9 - 0.72 * cover;
+    let least = 0.86 - 0.72 * cover;
     let whole = (shape * form - least) / (1.0 - least);
     if whole <= 0.0 {
         return 0.0;
@@ -118,7 +126,9 @@ fn cloud_density(at: vec3<f32>, part: f32, fine: bool) -> f32 {
         + textureSampleLevel(cloud_detail, repeating, near * 4.0, 0.0).r * 0.34;
     // Threads below, round heads above.
     let frayed = mix(small, 1.0 - small, saturate(part * 25.0));
-    return saturate((whole - 0.55 * frayed * (1.0 - whole)) * 4.2);
+    // A slow rise from nothing: the edges fade into the air.
+    let rest = saturate((whole - 0.9 * frayed * (1.0 - whole)) * 1.7);
+    return rest * rest * (3.0 - 2.0 * rest) * mix(0.55, 1.0, smoothstep(low, low + 0.25, part));
 }
 
 fn phase(cos_angle: f32, g: f32) -> f32 {

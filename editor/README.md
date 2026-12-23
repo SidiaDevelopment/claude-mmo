@@ -79,7 +79,8 @@ A script is declared in `crates/interface/src/script.rs`:
 
 ```rust
 script! {
-    pub struct Leaving = "leaving", "The countdown before the character leaves the world" {
+    pub struct Leaving = "leaving" at "Popup/LeavingView",
+        "The countdown before the character leaves the world" {
         title: Text, "Where to, and in how many seconds";
         cancel: Button, "Stops leaving";
         quit_now: Button, "Closes the game at once";
@@ -87,7 +88,9 @@ script! {
 }
 ```
 
-and added to `SCRIPTS` there. Every panel and the screen in the world has
+and added to `SCRIPTS` there. `"leaving"` is what screen files call it;
+`at` is where the editor lists it and under which name, with folders, and can
+be changed at any time. Every panel and the screen in the world has
 one for its buttons; buttons have no actions by name any more. The client asks its slots
 (`client/src/ui/leaving.rs`): `script.cancel.clicked(&sheet.clicked)`,
 `Values::new().put(&script.title, ...)`. A new script or slot needs the

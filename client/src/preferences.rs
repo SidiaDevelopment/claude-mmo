@@ -180,10 +180,11 @@ fn shadows_key(level: ShadowLevel) -> &'static str {
 }
 
 /// In the file and in scripts.
-const TIMES: [(&str, TimeOfDay); 4] = [
+const TIMES: [(&str, TimeOfDay); 5] = [
     ("noon", TimeOfDay::Noon),
     ("dusk", TimeOfDay::Dusk),
     ("night", TimeOfDay::Night),
+    ("midnight", TimeOfDay::Midnight),
     ("cycle", TimeOfDay::Cycle),
 ];
 
