@@ -985,11 +985,11 @@
       "size": [
         [
           0,
-          8
+          6
         ],
         [
           1,
-          42,
+          34,
           "out"
         ]
       ],
@@ -1001,7 +1001,7 @@
       "alpha": [
         [
           0,
-          0.9
+          0.7
         ],
         [
           1,
@@ -1009,7 +1009,8 @@
           "out"
         ]
       ],
-      "picture": "glow"
+      "picture": "glow",
+      "softness": 4
     },
     {
       "name": "flash rays",
@@ -1051,7 +1052,8 @@
           0.0,
           "out"
         ]
-      ]
+      ],
+      "softness": 2
     },
     {
       "name": "fireball",
