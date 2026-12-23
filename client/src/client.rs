@@ -38,7 +38,7 @@ use crate::view::actors::{Actors, Models};
 use crate::view::atmosphere::{Look, SkyTuning};
 use crate::view::backdrop::Backdrop;
 use crate::view::baked::Loading;
-use crate::view::camera::{CameraOptions, OrbitCamera};
+use crate::view::camera::{Around, CameraOptions, OrbitCamera, Stage};
 use crate::view::grass::GrassOptions;
 use crate::view::nameplates::Nameplates;
 use crate::view::picking;
@@ -689,14 +689,25 @@ impl InGame {
         self.world.expire(now);
         self.world.me.smooth(ctx.frame_dt());
 
-        self.camera.control(controls.orbit, controls.scroll);
+        self.camera
+            .control(controls.orbit, controls.scroll, options);
+        if self.world.dead {
+            // Nobody stands there for a portrait.
+            self.camera.go_to(Stage::World);
+        }
         let position = self.world.me.drawn_position(ctx.alpha());
         self.world.own_drawn = position;
         let (off, aside) = self.room_for_windows(ctx, options, position, now);
         self.camera.make_room(off, aside, ctx.frame_dt());
+        let ground = |x, z| self.world.collision.height_at(x, z);
+        let around = Around {
+            obstacles: &self.world.map.obstacle,
+            ground: &ground,
+            build: models.build(),
+        };
         let camera = self
             .camera
-            .place(position, options, &self.world.map.obstacle, ctx.frame_dt());
+            .place(position, options, &around, ctx.frame_dt());
         ctx.set_camera(camera);
         if let Some(click) = controls.click {
             let hit = picking::entity_at(ctx, models, &self.world, click, now);
