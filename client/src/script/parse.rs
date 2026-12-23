@@ -12,6 +12,7 @@ use engine::{
 };
 
 use super::condition::{Condition, Number, TradeState};
+use super::film::Pose;
 use crate::game::Destination;
 use crate::preferences::{
     clouds_named, detail_named, flashes_named, grass_named, interface_named, lighting_named,
@@ -231,8 +232,27 @@ pub enum Step {
         distance: Option<f32>,
     },
     CameraBehind,
-    /// Wind, clouds and sea are as at this time, in seconds.
-    StandStillAt(f64),
+    /// Wind, clouds and sea are as at this time, in seconds. `None`: they go on.
+    StandStillAt(Option<f64>),
+    /// Names, bars and windows.
+    Interface(bool),
+    /// Frames for each second of the game's time, however long they take.
+    FilmRate(Option<u32>),
+    /// One of the poses that the camera flies through.
+    Pose(Pose),
+    /// Begins to fly, into this film if there is one, while the script goes on.
+    Fly(Option<PathBuf>),
+    /// Until so long after the flight began.
+    At(Duration),
+    FlyEnd,
+    /// Gradually on to this hour.
+    TimeTo(f32, Duration),
+    /// Gradually, everywhere at once and without a front.
+    WeatherTo {
+        state: State,
+        time: Duration,
+        wet: Option<f32>,
+    },
     /// As in the options page.
     Weather(Choice),
     /// The schedule is as at this time of the server, in seconds. `None`: it goes on.
@@ -510,7 +530,56 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
             distance: args.optional_number("a distance")?,
         },
         "camera_behind" => Step::CameraBehind,
-        "stand_still_at" => Step::StandStillAt(args.number("seconds")?.into()),
+        "stand_still_at" => Step::StandStillAt(match args.optional_word().as_deref() {
+            Some("off") => None,
+            Some(other) => bail!("expected a number of seconds or off, not {other:?}"),
+            None => Some(args.number("seconds")?.into()),
+        }),
+        "interface" => match args.word("on or off")? {
+            "on" => Step::Interface(true),
+            "off" => Step::Interface(false),
+            other => bail!("expected on or off, not {other:?}"),
+        },
+        "film_rate" => match args.word("frames per second or off")? {
+            "off" => Step::FilmRate(None),
+            word => {
+                let rate = word.parse().ok().filter(|rate| (1..=240).contains(rate));
+                let rate = rate.with_context(|| format!("{word:?} is not off or 1 to 240"))?;
+                Step::FilmRate(Some(rate))
+            }
+        },
+        "pose" => {
+            let at = args.number("seconds since the flight began")?;
+            let (from, to, fov) = view(args)?;
+            Step::Pose(Pose {
+                at,
+                from: from.into(),
+                to: to.into(),
+                fov,
+            })
+        }
+        "fly" => Step::Fly(None),
+        "film" => Step::Fly(Some(args.remaining("a file name")?.into())),
+        "at" => Step::At(args.seconds()?),
+        "fly_end" | "film_end" => Step::FlyEnd,
+        "time_to" => {
+            let hour = args.number("an hour")?;
+            ensure!((0.0..=24.0).contains(&hour), "the hour is from 0 to 24");
+            Step::TimeTo(hour, args.seconds()?)
+        }
+        "weather_to" => {
+            let name = args.word("a weather")?;
+            let Some(Choice::Always(state)) = weather_named(name) else {
+                bail!("{name:?} is not a weather such as fair or thunderstorm");
+            };
+            let time = args.seconds()?;
+            let wet = args.optional_number("how wet the ground gets")?;
+            ensure!(
+                wet.is_none_or(|wet| (0.0..=1.0).contains(&wet)),
+                "the ground is from 0 to 1 wet"
+            );
+            Step::WeatherTo { state, time, wet }
+        }
         "weather" => {
             let name = args.word("a weather")?;
             let choice = weather_named(name);
@@ -589,19 +658,7 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
         "eye" => match args.optional_word().as_deref() {
             Some("off") => Step::Eye(None),
             Some(other) => bail!("expected a place or off, not {other:?}"),
-            None => {
-                let mut next = || args.number("where the camera is and where it looks");
-                let from = [next()?, next()?, next()?];
-                let to = [next()?, next()?, next()?];
-                ensure!(from != to, "the camera cannot look at itself");
-                let fov = args.optional_number("a field of view in degrees")?;
-                let fov = fov.unwrap_or(CameraOptions::default().fov);
-                ensure!(
-                    (10.0..=120.0).contains(&fov),
-                    "the field of view is 10 to 120 degrees"
-                );
-                Step::Eye(Some((from, to, fov)))
-            }
+            None => Step::Eye(Some(view(args)?)),
         },
         "camera_stage" => Step::CameraStage(match args.word("world, body or face")? {
             "world" => Stage::World,
@@ -623,7 +680,7 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
                     "the hour is from 0 to 24, the age of the moon from 0 to 1"
                 );
                 Step::Time(TimeOfDay::At {
-                    minute: (hour * 60.0).round() as u16,
+                    second: (hour * 3600.0).round() as u32,
                     moon: (moon * 100.0).round() as u8,
                 })
             }
@@ -756,6 +813,21 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
         "exit" => Step::Exit,
         _ => bail!("unknown step {name:?}"),
     })
+}
+
+/// From where to where one looks, and the field of view in degrees.
+fn view(args: &mut Args) -> Result<([f32; 3], [f32; 3], f32)> {
+    let mut next = || args.number("where the camera is and where it looks");
+    let from = [next()?, next()?, next()?];
+    let to = [next()?, next()?, next()?];
+    ensure!(from != to, "the camera cannot look at itself");
+    let fov = args.optional_number("a field of view in degrees")?;
+    let fov = fov.unwrap_or(CameraOptions::default().fov);
+    ensure!(
+        (10.0..=120.0).contains(&fov),
+        "the field of view is 10 to 120 degrees"
+    );
+    Ok((from, to, fov))
 }
 
 fn trade_step(args: &mut Args) -> Result<Step> {
@@ -1101,6 +1173,46 @@ mod tests {
     }
 
     #[test]
+    fn steps_of_a_film() {
+        let s = steps(
+            "film_rate 60\ninterface off\nstand_still_at off\npose 0 1 2 3 4 5 6\n\
+             pose 2.5 1 2 4 4 5 6 40\nfilm a b.mkv\nat 1.5\ntime_to 12 1\n\
+             weather_to rain 2\nweather_to fair 1 0.5\nfilm_end\nfly\nfly_end",
+        );
+        let pose = |at, z, fov| {
+            Step::Pose(Pose {
+                at,
+                from: [1.0, 2.0, z].into(),
+                to: [4.0, 5.0, 6.0].into(),
+                fov,
+            })
+        };
+        let weather = |state, seconds, wet| Step::WeatherTo {
+            state,
+            time: Duration::from_secs(seconds),
+            wet,
+        };
+        assert_eq!(
+            s,
+            [
+                Step::FilmRate(Some(60)),
+                Step::Interface(false),
+                Step::StandStillAt(None),
+                pose(0.0, 3.0, 60.0),
+                pose(2.5, 4.0, 40.0),
+                Step::Fly(Some("a b.mkv".into())),
+                Step::At(Duration::from_millis(1500)),
+                Step::TimeTo(12.0, Duration::from_secs(1)),
+                weather(State::Rain, 2, None),
+                weather(State::Fair, 1, Some(0.5)),
+                Step::FlyEnd,
+                Step::Fly(None),
+                Step::FlyEnd,
+            ]
+        );
+    }
+
+    #[test]
     fn loops_know_both_ends() {
         let s = steps("repeat_until item x\nrepeat_until dead\nwait 1\nend\nkill\nend\nexit");
         assert!(matches!(s[0], Step::RepeatUntil { end: 5, .. }));
@@ -1164,6 +1276,14 @@ mod tests {
             ("effect lighting off", "low, medium or high"),
             ("effect water deep", "off, low, medium or high"),
             ("stand_still_at noon", "number"),
+            ("film_rate fast", "off or 1 to 240"),
+            ("film", "a file name"),
+            ("interface gone", "on or off"),
+            ("pose 1 2 3", "where it looks"),
+            ("time_to 25 1", "from 0 to 24"),
+            ("time_to 12", "expected seconds"),
+            ("weather_to automatic 1", "not a weather"),
+            ("weather_to rain 1 2", "from 0 to 1 wet"),
             ("effect clouds flat", "off, low, medium or high"),
             ("effect rain on", "off, low, medium or high"),
             ("effect lightning on", "full, soft or off"),

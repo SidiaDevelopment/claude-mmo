@@ -1,0 +1,181 @@
+# The film about the harbour town: eleven shots, each into its own file. The camera
+# glides, and light and weather change while it does. `town-video.ps1` runs this and
+# joins the shots with short dissolves:
+#   client\scripts\town-video.ps1
+#
+# Each shot: hour, weather and people, the poses (seconds, from where, to where, field
+# of view), a moment for the light to settle, then the film with what happens on the way.
+set fps 60
+set dir target/town-video
+overall_timeout 3600
+timeout 120
+
+film_rate ${fps}
+login showcase showcase1
+character Mira
+enter
+expect map town
+panel none
+interface off
+stand_still_at off
+weather_time running
+effect view_distance far
+effect clouds high
+effect shadows high
+effect lighting high
+effect water high
+effect rain high
+effect grass high
+effect ambient_occlusion high
+effect light_shadows 16
+effect lightning soft
+
+# --- 1. The pier before sunrise: from the lighthouse round to the waking town
+time hour 5.2
+weather fair
+cue townsfolk 6
+pose 0     17 2.6 79   -36 6 88    50
+pose 3.5   17 2.7 78   -22 6 74    50
+pose 7     15.5 2.9 76   -4 6 40   50
+pose 10    14.6 3.1 73.5  4 6 20   50
+wait 3
+film ${dir}/01.mkv
+at 3.2
+time_to 6.2 2.2
+film_end
+
+# --- 2. Morning at the gate and the forge
+time hour 6.6
+cue townsfolk 9
+pose 0     6 12.4 -106     5.4 11 -84    55
+pose 3     5.8 12.4 -101   4.5 11 -84    55
+pose 6     5.4 12.2 -96    -0.5 11 -89   52
+pose 9     5.0 12.0 -92.5  -2.4 11 -91.2 48
+wait 2
+film ${dir}/02.mkv
+at 2.8
+time_to 8.8 1.8
+film_end
+
+# --- 3. Down the High Street to the square
+time hour 9.3
+cue townsfolk 10
+cue townsfolk_walk smith table_square anvil 10
+cue townsfolk_walk weaver loom sell_cloth 59
+pose 0     5.6 10 -60      5 7.6 -34     55
+pose 4.5   5.6 9 -48       5.2 6.8 -24   55
+pose 9     5.8 7.9 -36     6 6.4 -14     55
+wait 2
+film ${dir}/03.mkv
+at 3.6
+time_to 12 2
+film_end
+
+# --- 4. Noon at the market
+time hour 12
+cue townsfolk 13
+cue townsfolk_put beekeeper fountain_bench 0
+cue townsfolk_put herbalist fountain_bench 1
+cue townsfolk_walk washerwoman stream_wash laundry_row 33.4
+pose 0     13.4 7.7 -17    5 6.3 -20.5   52
+pose 3     10 7.6 -12.2    0 6.3 -19     52
+pose 6     4.5 7.4 -10.4   -6 6.3 -17    52
+pose 9     -2.5 7.2 -9.8   -12.5 6.2 -12.2 52
+wait 2
+film ${dir}/04.mkv
+at 4
+time_to 14.5 2
+film_end
+
+# --- 5. Down the stream
+time hour 13
+cue townsfolk 14
+cue townsfolk_put beekeeper stream_herbs
+cue townsfolk_walk miller bakehouse_door mill_door 6.9
+pose 0     30.6 6.9 -50    29.5 5.2 -28  55
+pose 4.5   29.6 6.2 -38    29.4 4.8 -18  55
+pose 9     29.4 5.6 -27    29.6 4.8 -8   55
+wait 2
+film ${dir}/05.mkv
+at 3.5
+time_to 15.5 2
+film_end
+
+# --- 6. The mill, and clouds draw in
+time hour 17
+cue townsfolk 14
+pose 0     37 11.3 -73     55 16 -62     55
+pose 7.5   44.5 11.9 -70   56 17 -62     55
+wait 2
+film ${dir}/06.mkv
+at 2.6
+weather_to overcast 2 0
+film_end
+
+# --- 7. Rain on the square, and people under the roof of the market hall
+time hour 15
+weather overcast
+cue townsfolk 15
+cue townsfolk_put baker sell_bread
+cue townsfolk_put greengrocer sell_vegetables
+cue townsfolk_put captain hall_bench_s 0
+cue townsfolk_put washerwoman hall_bench_s 1
+cue townsfolk_put nils hall_play
+cue townsfolk_walk porter crane_quay drop_market 50
+pose 0     14.4 8.2 -6     -3 6.6 -20    55
+pose 4.5   10 7.7 -9       -5 6.5 -19    54
+pose 9     4.4 7.3 -11.4   -7 6.4 -18.4  52
+wait 2
+film ${dir}/07.mkv
+at 1.5
+weather_to heavy_rain 2.2
+film_end
+
+# --- 8. A storm over the harbour at dusk, then a clear night
+time hour 18.2
+weather thunderstorm
+cue townsfolk_gone
+pose 0     26 3.1 42       10 3.2 57     52
+pose 5     20.5 3 41.6     3 3.6 59      52
+pose 10    15.5 2.9 41.2   -6 4.4 61.5   52
+wait 3
+film ${dir}/08.mkv
+at 2.6
+lightning 3500 289
+at 5.6
+weather_to clear 2.2 0.5
+time_to 19.6 2.2
+film_end
+
+# --- 9. Evening before the tavern
+weather clear
+time hour 19.6
+cue townsfolk 20
+pose 0     11.8 7.3 -28.6  18 6.6 -33.2    50
+pose 7.5   16.4 6.9 -29.6  20.4 6.3 -33.2  50
+wait 2
+film ${dir}/09.mkv
+film_end
+
+# --- 10. Stars over the church
+time hour 22.3
+cue townsfolk_put watchman lamp_church
+pose 0     -43 14.7 -18.6   -47 18 -36   60
+pose 8     -47.5 15.2 -17.2 -47 24 -36   60
+wait 2
+film ${dir}/10.mkv
+film_end
+
+# --- 11. Up over the roofs, until the sun rises again. Not higher: from there one would
+# see where the sea ends
+time hour 4.6
+cue townsfolk 20
+cue townsfolk_walk watchman lamp_square lamp_balcony 4
+pose 0     4.5 8 -31        3 6.8 -8     58
+pose 5     3.8 12.3 -29.5   2 5.5 2      58
+pose 12    3 17 -26         1 4.5 18     58
+wait 2
+film ${dir}/11.mkv
+at 4.2
+time_to 6.3 3.4
+film_end

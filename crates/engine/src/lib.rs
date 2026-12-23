@@ -221,7 +221,7 @@ pub use particles::{
 };
 pub use post::{Bloom, NightLook};
 pub use render::{
-    AnimatedModel, CpuTimes, DisplayInfo, GpuTimes, GpuTiming, GraphicsInterface, Grass,
+    AnimatedModel, CpuTimes, DisplayInfo, FilmFrame, GpuTimes, GpuTiming, GraphicsInterface, Grass,
     GrassPatch, Mesh, PassStats, PostTimes, RenderStats,
 };
 pub use shadow_quality::ShadowQuality;

@@ -1,7 +1,7 @@
 use std::fs;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender, SyncSender};
 
 use crate::ScreenshotError;
 
@@ -11,13 +11,22 @@ pub(crate) struct ScreenshotDone {
     pub result: Result<(), ScreenshotError>,
 }
 
-/// A frame on its way from the graphics device to one or more files.
+/// The pixels of one frame of a film.
+pub struct FilmFrame {
+    pub width: u32,
+    pub height: u32,
+    /// Red, green, blue and an unused byte for each pixel, row by row from the top.
+    pub rgba: Vec<u8>,
+}
+
+/// A frame on its way from the graphics device to one or more files, or into a film.
 pub(super) struct FrameCopy {
     buffer: wgpu::Buffer,
     width: u32,
     height: u32,
     bytes_per_row: u32,
     paths: Vec<PathBuf>,
+    film: Option<SyncSender<FilmFrame>>,
 }
 
 /// Records copying the frame into a buffer the CPU can read.
@@ -26,6 +35,7 @@ pub(super) fn copy_frame(
     encoder: &mut wgpu::CommandEncoder,
     frame: &wgpu::Texture,
     paths: Vec<PathBuf>,
+    film: Option<SyncSender<FilmFrame>>,
 ) -> FrameCopy {
     let (width, height) = (frame.width(), frame.height());
     let bytes_per_row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
@@ -53,6 +63,7 @@ pub(super) fn copy_frame(
         height,
         bytes_per_row,
         paths,
+        film,
     }
 }
 
@@ -65,6 +76,8 @@ pub(super) struct Capturer {
     done: (Sender<ScreenshotDone>, Receiver<ScreenshotDone>),
     /// Requested files whose result has not been handed out yet.
     outstanding: usize,
+    /// Frames of a film that are not readable yet.
+    filming: usize,
 }
 
 impl Default for Capturer {
@@ -73,6 +86,7 @@ impl Default for Capturer {
             mapped: channel(),
             done: channel(),
             outstanding: 0,
+            filming: 0,
         }
     }
 }
@@ -81,6 +95,7 @@ impl Capturer {
     /// Call after submitting the commands recorded by [`copy_frame`].
     pub fn begin(&mut self, copy: FrameCopy) {
         self.outstanding += copy.paths.len();
+        self.filming += usize::from(copy.film.is_some());
         let sender = self.mapped.0.clone();
         let buffer = copy.buffer.clone();
         buffer.map_async(wgpu::MapMode::Read, .., move |result| {
@@ -90,7 +105,7 @@ impl Capturer {
     }
 
     pub fn pending(&self) -> bool {
-        self.outstanding > 0
+        self.outstanding > 0 || self.filming > 0
     }
 
     pub fn poll(&mut self, device: &wgpu::Device) -> Vec<ScreenshotDone> {
@@ -100,7 +115,22 @@ impl Capturer {
         if let Err(error) = device.poll(wgpu::PollType::Poll) {
             tracing::warn!(%error, "polling the graphics device failed");
         }
-        for (copy, result) in self.mapped.1.try_iter() {
+        for (mut copy, result) in self.mapped.1.try_iter() {
+            if let Some(film) = copy.film.take() {
+                self.filming -= 1;
+                // Here and not in a thread, which could overtake the one before.
+                let failed = result.as_ref().err().map(ToString::to_string);
+                match failed
+                    .map_or_else(|| film_frame(&copy), |e| Err(ScreenshotError::Readback(e)))
+                {
+                    // Nobody may be listening any more.
+                    Ok(frame) => _ = film.send(frame),
+                    Err(error) => tracing::error!(%error, "a frame of the film is missing"),
+                }
+                if copy.paths.is_empty() {
+                    continue;
+                }
+            }
             let sender = self.done.0.clone();
             std::thread::spawn(move || {
                 let pixels = result
@@ -119,6 +149,23 @@ impl Capturer {
         self.outstanding -= done.len();
         done
     }
+}
+
+fn film_frame(copy: &FrameCopy) -> Result<FilmFrame, ScreenshotError> {
+    let mapped = copy
+        .buffer
+        .get_mapped_range(..)
+        .map_err(|e| ScreenshotError::Readback(e.to_string()))?;
+    let row = (copy.width * 4) as usize;
+    let mut rgba = Vec::with_capacity(row * copy.height as usize);
+    for padded in mapped.chunks_exact(copy.bytes_per_row as usize) {
+        rgba.extend_from_slice(&padded[..row]);
+    }
+    Ok(FilmFrame {
+        width: copy.width,
+        height: copy.height,
+        rgba,
+    })
 }
 
 /// Tightly packed RGB rows.

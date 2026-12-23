@@ -65,6 +65,7 @@ use egui_wgpu::ScreenDescriptor;
 use winit::window::Window;
 
 pub(crate) use batch::DrawList;
+pub use capture::FilmFrame;
 pub(crate) use capture::ScreenshotDone;
 pub use gpu::GraphicsInterface;
 pub(crate) use grass::GrassList;
@@ -325,6 +326,7 @@ impl Renderer {
         scene: &Scene,
         mut ui: UiFrame,
         screenshots: Vec<std::path::PathBuf>,
+        film: Option<std::sync::mpsc::SyncSender<FilmFrame>>,
     ) -> Result<(), EngineError> {
         if let Some(reason) = self.gpu.lost_reason() {
             ui.textures.clear();
@@ -399,8 +401,10 @@ impl Renderer {
             self.egui.render(&mut pass, &ui.primitives, &screen);
         }
         self.timer.end_frame(&mut encoder);
-        let capture = (!screenshots.is_empty())
-            .then(|| capture::copy_frame(device, &mut encoder, self.targets.frame(), screenshots));
+        let capture = (!screenshots.is_empty() || film.is_some()).then(|| {
+            let frame = self.targets.frame();
+            capture::copy_frame(device, &mut encoder, frame, screenshots, film)
+        });
 
         commands.push(encoder.finish());
         queue.submit(commands);

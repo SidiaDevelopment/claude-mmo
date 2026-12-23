@@ -54,6 +54,8 @@ pub struct InGame {
     scenery: Rc<Scenery>,
     actors: Actors,
     nameplates: Nameplates,
+    /// Nameplates are not drawn.
+    nameless: bool,
     /// Movement keys of the last frame, applied in the fixed steps.
     movement: Vec2,
 }
@@ -88,6 +90,8 @@ pub struct Client {
     pub graphics: Graphics,
     /// Every pass is timed, as with the performance window, but without showing it.
     pub measuring: bool,
+    /// Only the world is drawn: no names, bars or windows.
+    pub interface_hidden: bool,
     /// See [`GrassOptions`].
     pub wind_time: Option<f64>,
     graphics_in_use: GraphicsInUse,
@@ -145,6 +149,7 @@ impl Client {
             display: chosen.display,
             graphics: chosen.graphics,
             measuring: false,
+            interface_hidden: false,
             wind_time: None,
             graphics_in_use: GraphicsInUse::new(chosen.graphics.interface, ctx.display_info()),
             performance: Performance::default(),
@@ -270,6 +275,7 @@ impl Client {
                     game.world.log.add(Tone::Info, line, now);
                 }
                 self.social.expire(now);
+                game.nameless = self.interface_hidden;
                 game.frame(
                     ctx,
                     &self.models,
@@ -290,23 +296,25 @@ impl Client {
                     ping: self.network.ping(),
                     fps: self.fps.average().filter(|_| self.display.show_fps),
                 };
-                if !game.panels.only_options(&game.world) {
+                if !self.interface_hidden && !game.panels.only_options(&game.world) {
                     hud::show(&egui, &game.world, &self.social, &status, now, &mut actions);
                 }
-                game.panels.draw(
-                    &egui,
-                    &game.world,
-                    &self.social,
-                    &mut Settings {
-                        sounds: &mut self.sounds,
-                        display: &mut self.display,
-                        camera: &mut self.camera_options,
-                        graphics: &mut self.graphics,
-                        graphics_in_use: &self.graphics_in_use,
-                    },
-                    now,
-                    &mut actions,
-                );
+                if !self.interface_hidden {
+                    game.panels.draw(
+                        &egui,
+                        &game.world,
+                        &self.social,
+                        &mut Settings {
+                            sounds: &mut self.sounds,
+                            display: &mut self.display,
+                            camera: &mut self.camera_options,
+                            graphics: &mut self.graphics,
+                            graphics_in_use: &self.graphics_in_use,
+                        },
+                        now,
+                        &mut actions,
+                    );
+                }
                 cues = game.world.take_cues();
                 let forward = game.camera.to_world(Vec2::Y);
                 let forward = Vec3::new(forward[0], 0.0, forward[1]);
@@ -659,6 +667,7 @@ impl Client {
             panels: Panels::new(),
             actors: Actors::default(),
             nameplates: Nameplates::default(),
+            nameless: false,
             movement: Vec2::ZERO,
             world,
         };
@@ -793,13 +802,15 @@ impl InGame {
         self.scenery.draw(ctx, subject, grass, time);
         self.actors
             .draw(ctx, models, &self.scenery, &self.world, position, now);
-        self.nameplates.draw(
-            ctx,
-            (models, &self.actors),
-            (&self.world, self.scenery.open()),
-            position,
-            grass.scene.view,
-        );
+        if !self.nameless {
+            self.nameplates.draw(
+                ctx,
+                (models, &self.actors),
+                (&self.world, self.scenery.open()),
+                position,
+                grass.scene.view,
+            );
+        }
     }
 
     /// Where and when it is, for the weather.

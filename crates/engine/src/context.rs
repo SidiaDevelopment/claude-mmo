@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::SyncSender;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,11 +18,11 @@ use crate::time::FixedTimestep;
 use crate::ui_focus::UiFocus;
 use crate::{
     load_animated_gltf, load_gltf, AnimatedModel, AnimatedModelData, Atmosphere, Bloom, Camera,
-    Cloudscape, Color, CpuTimes, DisplayInfo, Effects, Emitter, Grass, GrassPatch, GrassPlant,
-    GrassStyle, GrassView, Input, Light, LightLevels, Lighting, LocalLight, LocalLightStats,
-    LocalLighting, Mesh, MeshData, ModelError, Night, NightLook, ParticleStyle, PointLight,
-    PostTimes, Projected, Ray, RenderStats, ShadowQuality, Sky, SoundError, Surroundings,
-    SurroundingsStats, Water, Waves, Weather, Wind,
+    Cloudscape, Color, CpuTimes, DisplayInfo, Effects, Emitter, FilmFrame, Grass, GrassPatch,
+    GrassPlant, GrassStyle, GrassView, Input, Light, LightLevels, Lighting, LocalLight,
+    LocalLightStats, LocalLighting, Mesh, MeshData, ModelError, Night, NightLook, ParticleStyle,
+    PointLight, PostTimes, Projected, Ray, RenderStats, ShadowQuality, Sky, SoundError,
+    Surroundings, SurroundingsStats, Water, Waves, Weather, Wind,
 };
 
 /// Default for [`Context::set_shadow_radius`].
@@ -48,7 +49,9 @@ pub struct Context {
     pub(crate) cpu_times: CpuTimes,
     pub(crate) frame_interval: Duration,
     pub(crate) hidden_interval: Duration,
+    pub(crate) frame_step: Option<Duration>,
     pub(crate) screenshots: Vec<PathBuf>,
+    pub(crate) film: Option<SyncSender<FilmFrame>>,
     pub(crate) exit: bool,
     audio: Audio,
     ui_focus: UiFocus,
@@ -104,7 +107,9 @@ impl Context {
             cpu_times: CpuTimes::default(),
             frame_interval: FRAME_INTERVAL,
             hidden_interval: HIDDEN_FRAME,
+            frame_step: None,
             screenshots: Vec::new(),
+            film: None,
             exit: false,
             audio: Audio::open(sound),
             ui_focus: UiFocus::default(),
@@ -153,6 +158,12 @@ impl Context {
     /// little to do, and then takes longer for the same work.
     pub fn set_hidden_frame_interval(&mut self, interval: Duration) {
         self.hidden_interval = interval.max(SHORTEST_FRAME_INTERVAL);
+    }
+
+    /// From the next frame on every frame counts as this long, however long it
+    /// really takes: for films. `None`: time is real again.
+    pub fn set_frame_step(&mut self, step: Option<Duration>) {
+        self.frame_step = step;
     }
 
     // --- Input ------------------------------------------------------------
@@ -796,6 +807,12 @@ impl Context {
     /// at least two frames after opening one.
     pub fn save_screenshot(&mut self, path: impl Into<PathBuf>) {
         self.screenshots.push(path.into());
+    }
+
+    /// Sends the pixels of the frame being built to `film`, a few frames later but
+    /// always in order. The game waits while the channel is full.
+    pub fn film_frame(&mut self, film: SyncSender<FilmFrame>) {
+        self.film = Some(film);
     }
 
     /// Ends the application after this frame. Screenshots already requested
