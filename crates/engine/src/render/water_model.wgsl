@@ -36,6 +36,7 @@ const HALF_TURN: f32 = 1.5707964;
 struct Coast {
     depth: f32,
     arrival: f32,
+    // Along x more than 2 in a pool on the beach, where no wave comes.
     slowness: vec2<f32>,
 }
 
@@ -134,6 +135,42 @@ fn swell_at(rest: vec2<f32>, depth: f32, footprint: f32, chop: f32, groups: Grou
     return swell;
 }
 
+// What a wave is like around one place, `Stretch` in `waves.rs`: high and low
+// stretches of ten metres and more, and waves that are higher or lower as a whole.
+struct Stretch {
+    size: f32,
+    late: f32,
+}
+
+fn stretch_at(rest: vec2<f32>, crest: u32) -> Stretch {
+    let high = smoothstep(0.12, 0.88, water_noise(rest / 17.0, crest));
+    let turn = 1.0 + 0.18 * sin(f32(crest) * 0.92038816);
+    return Stretch((0.25 + 0.95 * high) * turn, 1.45 - 0.45 * high);
+}
+
+// How far it runs up the beach, 0 to 1, in tongues of a few metres.
+fn runs_up(size: f32, rest: vec2<f32>, crest: u32) -> f32 {
+    let far = size * (0.6 + 0.95 * water_noise(rest / 4.3, crest + 1024u));
+    let squared = far * far;
+    return 0.9 * far / sqrt(sqrt(1.0 + squared * squared));
+}
+
+fn stillness(coast: Coast) -> f32 {
+    return saturate((coast.slowness.x - 2.0) * 0.25);
+}
+
+// `Coast::slowness_of_waves` in `shore.rs`.
+fn slowness_of_waves(coast: Coast) -> vec2<f32> {
+    return coast.slowness * (1.0 - smoothstep(1.0, 1.6, coast.slowness.x));
+}
+
+// 1 where a wave of this size has broken. It is as high as the water lets it be.
+fn breaking_at(size: f32, depth: f32) -> f32 {
+    let tall = water.place.w * size * pow(3.0 / max(depth, 0.3), 0.25);
+    return (1.0 - smoothstep(0.7, 1.3, 0.55 * max(depth, 0.0) / max(tall, 1e-4)))
+        * min(water.place.w * 8.0, 1.0);
+}
+
 // How far the water runs up at this part of a wave's time: 0 to 1.
 fn run_up_at(part: f32) -> f32 {
     if part < SURF_UP {
@@ -153,6 +190,8 @@ struct Incoming {
     size: f32,
     // 1 where it has broken.
     breaking: f32,
+    // Its number.
+    crest: u32,
 }
 
 // The wave that is on its way to the beach. BREAKERS: shapes that curl over would
@@ -161,16 +200,20 @@ struct Incoming {
 // then has to be lower there. See `WATER.md`.
 fn incoming_wave(coast: Coast, rest: vec2<f32>) -> Incoming {
     if water.clock.z == 0.0 || coast.depth >= SURF_DEEP {
-        return Incoming(0.0, vec2<f32>(0.0), 0.0, 1.0, 0.0, 0.0);
+        return Incoming(0.0, vec2<f32>(0.0), 0.0, 1.0, 0.0, 0.0, 0u);
     }
     let phase = water.clock.x + coast.arrival / SURF_PERIOD;
     let whole = floor(phase);
-    let part = phase - whole;
     let crest = u32((i32(water.clock.y) + i32(whole)) & SURF_CRESTS);
-    let size = 0.45 + 0.55 * water_noise(rest / 18.0, crest);
+    let stretch = stretch_at(rest, crest);
+    let time = max(phase - whole, 1e-6);
+    let part = pow(time, stretch.late);
+    let hurry = stretch.late * part / time;
+    let size = stretch.size;
+    let moves = 1.0 - stillness(coast);
 
     let depth = max(coast.depth, 0.0);
-    let tall = water.place.w * pow(3.0 / max(depth, 0.3), 0.25);
+    let tall = water.place.w * size * pow(3.0 / max(depth, 0.3), 0.25);
     let limit = 0.55 * depth;
     let left = limit / max(tall, 1e-4);
     let squared = left * left;
@@ -197,21 +240,26 @@ fn incoming_wave(coast: Coast, rest: vec2<f32>) -> Incoming {
         up_change = -sin(2.0 * HALF_TURN * (part - SURF_UP) / (1.0 - SURF_UP))
             * HALF_TURN / (1.0 - SURF_UP);
     }
-    let near = (1.0 - smoothstep(0.0, 3.0 * water.place.z + 1e-3, coast.depth)) * water.place.z;
-    let high = weight * size * amplitude;
-    var height = high * shape + near * (1.25 * size * run_up_at(part) - 0.25);
+    let near = (1.0 - smoothstep(0.0, 3.0 * water.place.z + 1e-3, coast.depth)) * water.place.z * moves;
+    let high = weight * amplitude * moves;
+    var runs = 0.0;
+    if near > 0.0 {
+        runs = 1.25 * runs_up(size, rest, crest);
+    }
+    var height = high * shape + near * (runs * run_up_at(part) - 0.25);
     // Where it does not reach the ground it sinks: the ground behind a dune can be
     // lower than the dune.
     if coast.depth < 0.0 {
-        height += min(height + coast.depth + 0.15, 0.0) * 20.0;
+        height += min(height + coast.depth + 0.15, 0.0) * 20.0 * moves;
     }
     return Incoming(
         height,
-        coast.slowness * ((high * change + near * 1.25 * size * up_change) / SURF_PERIOD),
+        slowness_of_waves(coast) * (moves * (high * change + near * runs * up_change) * hurry / SURF_PERIOD),
         part,
         rise,
         size,
-        (1.0 - smoothstep(0.7, 1.3, left)) * min(water.place.w * 8.0, 1.0),
+        breaking_at(size, coast.depth) * moves,
+        crest,
     );
 }
 
@@ -229,15 +277,21 @@ fn wetness_at(world: vec3<f32>) -> vec2<f32> {
     let above = ground + (creeps - 0.35) * 0.09 * water.place.z;
     let phase = water.clock.x + coast.arrival / SURF_PERIOD;
     let whole = floor(phase);
-    let part = phase - whole;
-    var wet = 0.0;
+    let time = phase - whole;
+    // The sand around a pool is always damp.
+    var wet = stillness(coast) * (1.0 - smoothstep(0.0, 0.06, world.y - water.place.x + creeps * 0.03));
     var fresh = 0.0;
     // Of the water that is here now.
     var over = 0.0;
     // This wave and those before it, for 24 seconds.
     for (var i = 0; i < 5; i++) {
         let crest = u32((i32(water.clock.y) + i32(whole) - i) & SURF_CRESTS);
-        let size = 1.25 * (0.45 + 0.55 * water_noise(world.xz / 18.0, crest));
+        let stretch = stretch_at(world.xz, crest);
+        let size = 1.25 * runs_up(stretch.size, world.xz, crest);
+        var part = time + f32(i);
+        if i == 0 {
+            part = pow(max(time, 1e-6), stretch.late);
+        }
         var highest = 1.0;
         var left_at = 1.0;
         // As a part of how far this one gets.
@@ -250,7 +304,7 @@ fn wetness_at(world: vec3<f32>) -> vec2<f32> {
         }
         // Far up there was only little water, and it was there only shortly.
         let reached = 1.0 - smoothstep(highest - 0.30, highest + 0.03, place);
-        let age = max(part + f32(i) - left_at, 0.0);
+        let age = max(part - left_at, 0.0);
         wet = max(wet, reached * saturate(1.0 - age * 0.25));
         // The film is gone after 3 seconds.
         fresh = max(fresh, reached * reached * (1.0 - smoothstep(0.0, 0.5, age)));

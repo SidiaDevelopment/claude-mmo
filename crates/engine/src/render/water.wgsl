@@ -78,6 +78,8 @@ struct WaterOutput {
     // `Groups`.
     @location(4) @interpolate(perspective, centroid) high: vec4<f32>,
     @location(5) @interpolate(perspective, centroid) deep: f32,
+    // How white the wave before the one that is here now has broken.
+    @location(6) @interpolate(perspective, centroid) before: f32,
 }
 
 @vertex
@@ -110,6 +112,11 @@ fn vs_water(@builtin(vertex_index) index: u32, in: WaterInput) -> WaterOutput {
     out.gusts = vec3<f32>(gusts.rough, gusts.tint, smoothstep(1.7, 3.8, coast.depth));
     out.high = groups.high;
     out.deep = groups.deep;
+    out.before = 0.0;
+    if coast.depth < breaks_from() && coast.depth > -0.5 && incoming.rise < 1.0 {
+        let size = stretch_at(rest, (incoming.crest + 1023u) & 1023u).size;
+        out.before = breaking_at(size, coast.depth) * whiteness(size) * (1.0 - stillness(coast));
+    }
     out.world = vec3<f32>(rest.x + swell.offset.x, water.place.x + out.height, rest.y + swell.offset.y);
     out.clip_position = globals.view_projection * vec4<f32>(out.world, 1.0);
     // The sea reaches the horizon, also where the camera sees nothing else any more.
@@ -365,6 +372,22 @@ fn contact_at(at: vec2<f32>) -> Contact {
     return contact;
 }
 
+// How much of the foam of a breaking wave is left after some seconds: most bubbles
+// burst at once, threads of them stay until the wave after the next.
+fn foam_left(age: f32) -> f32 {
+    return (0.68 * exp(-age * 1.15) + 0.48 * exp(-age * 0.21)) * (1.0 - smoothstep(7.5, 10.5, age));
+}
+
+// Metres of water in which the highest waves of all begin to break.
+fn breaks_from() -> f32 {
+    return pow(5.3 * water.place.w, 0.8);
+}
+
+// Low stretches of a wave hardly get white where they break.
+fn whiteness(size: f32) -> f32 {
+    return smoothstep(0.12, 0.75, size) * (0.75 + 0.3 * size);
+}
+
 // The scene below the water at a place on the screen, and 1; all 0 where something
 // in front of the water is there, or a part of it: that is not seen through it.
 // `least`: the distance of what may be seen.
@@ -500,15 +523,31 @@ fn fs_water(in: WaterOutput) -> @location(0) vec4<f32> {
             + below_at(below_uv + wide * vec2<f32>(-0.4, -1.0), least)
             + below_at(below_uv + wide * vec2<f32>(1.0, -0.4), least);
         ground = (ground * 0.4 + 0.15 * near.rgb) / (0.4 + 0.15 * near.w);
-        // Bright lines that the waves throw on the ground.
-        let on_ground = (in.world + view * through).xz;
-        let first = textureSampleGrad(pattern, pattern_sampler, on_ground / 2.3 + settings.drift[0].zw,
-            step_x / 2.3, step_y / 2.3).b;
-        let second = textureSampleGrad(pattern, pattern_sampler, on_ground.yx / 2.9 - settings.drift[0].xy,
-            step_x / 2.9, step_y / 2.9).b;
-        let lines = min(first, second);
-        let lit = sky_brightness(sun) * max(facing, 0.0) / max(sky_brightness(arriving), 1e-4);
-        ground *= 1.0 + lit * (lines * 2.2 - 0.45) * smoothstep(0.05, 0.5, deep) * exp(-deep * 0.5);
+        // Light that the waves have gathered into a net of bright lines.
+        let shown = smoothstep(0.02, 0.22, deep) * exp(-deep * 0.35) * (1.0 - smoothstep(3.0, 4.8, deep))
+            // None under the moon, and hardly any when clouds hide the sun.
+            * smoothstep(0.25, 1.3, sky_brightness(sun)) * (1.0 - smoothstep(25.0, 60.0, distance));
+        if shown > 0.01 {
+            // Where the light that is on the ground there came through the surface.
+            let bent = to_light.xz / 1.33;
+            let on_ground = (in.world + view * through).xz
+                + bent * (deep / sqrt(max(1.0 - dot(bent, bent), 0.1))) + s * 0.35;
+            // The deeper, the less sharp: the sun is no point, and the lines cross.
+            let soft = 0.003 + 0.010 * deep;
+            let dx = step_x + vec2<f32>(soft, 0.0);
+            let dy = step_y + vec2<f32>(0.0, soft);
+            // Two nets that move past each other, one times the other: lines appear and go
+            // where they cross, so it never looks like a picture that slides.
+            let first = textureSampleGrad(pattern, pattern_sampler,
+                on_ground / 1.9 + settings.drift[0].zw * 0.5, dx / 1.9, dy / 1.9).b;
+            let second = textureSampleGrad(pattern, pattern_sampler,
+                turned(on_ground, 0.7071, 0.7071) / 2.6 - settings.drift[1].xy * 0.5, dx / 2.6, dy / 2.6).b;
+            let lines = max(first * second * 16.0 - 0.35, 0.0);
+            // Water bends blue light more than red: cold edges around a warm middle.
+            let colors = pow(vec3<f32>(lines), vec3<f32>(1.12, 1.0, 0.88));
+            let lit = sky_brightness(sun) * max(facing, 0.0) / max(sky_brightness(arriving), 1e-4);
+            ground *= 1.0 + lit * shown * (min(colors, vec3<f32>(4.0)) * 0.95 - 0.42);
+        }
     }
     // A crest with the sun behind it lets light through.
     let behind_crest = pow(saturate(dot(view, to_light) * 0.5 + 0.5), 4.0)
@@ -557,6 +596,11 @@ fn fs_water(in: WaterOutput) -> @location(0) vec4<f32> {
         along = water_noise(rest * 1.7, 15u) * 0.6 + water_noise(rest * 6.0, 16u) * 0.4;
         film = max(film - 0.03 * along, 0.0);
     }
+    if coast.depth < 0.0 {
+        // On land there is only water that has come from the sea: it has to be higher
+        // than all that lies between. A hollow is not filled from below.
+        film = mix(min(film, max(in.height + coast.depth + 0.02, 0.0)), film, stillness(coast));
+    }
     let edge = smoothstep(0.0, 0.03, film);
     if edge < 1.0 {
         color = mix(textureLoad(scene_color, pixel, 0).rgb, color, edge);
@@ -564,23 +608,41 @@ fn fs_water(in: WaterOutput) -> @location(0) vec4<f32> {
 
     // --- Foam --------------------------------------------------------------
     var foam = white;
-    let crest = floor(water.clock.x + coast.arrival / SURF_PERIOD) + water.clock.y;
-    if incoming.breaking > 0.0 {
+    // Each wave has foam of its own, which gets older, drifts and is pulled apart.
+    var crest = select(0.0, f32(incoming.crest), on_beach);
+    var old = 0.0;
+    // Where even the highest waves do not break yet, there is none.
+    if coast.depth < breaks_from() && coast.depth > -0.02 && incoming.rise < 1.0 {
         // No wave breaks along a straight line. Only later, never earlier: before
         // its foot is the end of the wave in front, which has other numbers.
         let ragged = 0.7 * water_noise(rest * 0.45, 13u) + 0.3 * water_noise(rest * 1.9, 14u) - 1.0;
         let front = incoming.rise * SURF_PERIOD;
         let since = incoming.part * SURF_PERIOD - front + ragged * 0.6;
+        let there = smoothstep(-0.02, 0.08, coast.depth) * (1.0 - stillness(coast));
         // Water that has broken tumbles down its whole front, down to its foot;
         // before that only the crest is white.
         let foot = -front * mix(0.15, 0.97, incoming.breaking);
         let age = max(since, 0.0);
         // Most bubbles burst at once, threads of them stay.
-        let left = 0.70 * exp(-age * 1.15) + 0.46 * exp(-age * 0.33);
-        let surf = smoothstep(foot, foot * 0.55, since) * left
-            * (1.0 - smoothstep(0.70, 1.0, incoming.part));
-        foam = max(foam, surf * incoming.breaking * (0.62 + 0.5 * incoming.size)
-            * smoothstep(-0.02, 0.08, coast.depth));
+        let surf = smoothstep(foot, foot * 0.55, since) * foam_left(age) * incoming.breaking
+            * whiteness(incoming.size) * there;
+        foam = max(foam, surf);
+        if surf > 0.0 {
+            crest = f32(incoming.crest);
+            old = age;
+        }
+        let older = max(fract(water.clock.x + coast.arrival / SURF_PERIOD) * SURF_PERIOD
+            + SURF_PERIOD - front + ragged * 0.6, 0.0);
+        if STEPS > 0 {
+            // What the wave before has left, until this one covers it. Where this one does
+            // not break it stays, and is lifted as the wave goes through below.
+            let rest_of_it = foam_left(older) * in.before * there;
+            if rest_of_it > surf {
+                foam = max(foam, rest_of_it);
+                crest = f32((incoming.crest + 1023u) & 1023u);
+                old = older;
+            }
+        }
     }
     // The edge of the water on the beach: a thin line of bubbles while it comes,
     // of which little is left when it goes.
@@ -600,13 +662,17 @@ fn fs_water(in: WaterOutput) -> @location(0) vec4<f32> {
         let edge = 0.55 * (1.0 - smoothstep(0.02, 0.22, through_here));
         foam = max(foam, edge * mix(1.0, 0.25 + contact.now, contact.near));
     }
-    foam *= settings.deep.w;
-    if foam > 0.01 {
+    foam *= settings.deep.w * (1.0 - stillness(coast));
+    if foam > 0.03 {
         // Eddies pull it out of shape; it goes to and fro with the water.
         let eddies = vec2<f32>(water_noise(rest * 0.31, 11u), water_noise(rest * 0.31, 12u)) - 0.5;
-        let moved = rest - coast.slowness * incoming.height * 1.5 + eddies * 2.2;
-        // Thicker here, thinner there.
-        foam *= 0.62 + 0.76 * water_noise(rest * 0.23, 17u);
+        // Old foam is pulled into longer shreds, and the water that runs back off the
+        // beach takes it out to sea.
+        // One direction for the whole beach: `coast.slowness` jumps at the edge of a pool,
+        // and the foam would be pulled into stripes there.
+        let moved = rest + settings.drift[1].zw * (0.9 * incoming.height + 0.2 * old) + eddies * 2.0;
+        // Thicker here, thinner there, in other places for each wave.
+        foam *= 0.42 + 1.16 * water_noise(rest * 0.23, 17u + u32(crest));
         let white = foam_at(foam, moved, step_x, step_y, crest);
         // The last millimetres of water carry single bubbles.
         let cover = white.cover * smoothstep(0.0, 0.0025, film);
