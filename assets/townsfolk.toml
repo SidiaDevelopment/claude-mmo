@@ -33,6 +33,13 @@ pia = { model = "models/merchant.gltf", scale = 0.62 }
 mouser = { model = "models/cat.gltf", scale = 1.0 }
 
 # The clip somebody walks with, if it is not the usual one: "carry" for those who carry
-# something in data/maps/<map>.people.toml, "walk" for the others.
+# something in data/maps/<map>.people.toml, "walk" for the others. What they carry is in
+# `own_loads` of assets/models/townsfolk.toml.
 [walk]
+baker = "carry"
+fishwife = "carry"
+greengrocer = "carry"
+netmaker = "carry"
+washerwoman = "carry"
+woodcutter = "carry"
 watchman = "walk" # his lantern hangs at the belt

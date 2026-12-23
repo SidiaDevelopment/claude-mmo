@@ -2,6 +2,7 @@
 //! come out of their doors. Where they are and what they do says the server; which
 //! model and which animation shows it, [`Looks`].
 
+mod carrying;
 mod looks;
 
 use std::collections::{HashMap, HashSet};
@@ -18,7 +19,8 @@ use super::town::Seat;
 use crate::game::entities::{Entity, Kind};
 use crate::game::interpolation::lerp_angle;
 use crate::game::{ground_distance, yaw_towards, World};
-use looks::Looks;
+use carrying::{Load, Standing};
+use looks::{Hold, Looks};
 
 /// Metres per second through a door: as they walk on the server.
 const PACE: f32 = 1.3;
@@ -99,6 +101,7 @@ struct Figure {
     /// See [`looks::Chosen`].
     pace: f32,
     tools: f32,
+    hold: Hold,
 }
 
 impl Figure {
@@ -117,7 +120,8 @@ pub struct Townsfolk {
     looks: Looks,
     figures: HashMap<String, Figure>,
     stranger: Figure,
-    tools: HashMap<String, Mesh>,
+    /// What is held in a hand, and what is carried in both arms.
+    things: HashMap<String, Mesh>,
 }
 
 impl Townsfolk {
@@ -151,6 +155,7 @@ impl Townsfolk {
                 scale: chosen.scale,
                 pace: chosen.pace,
                 tools: chosen.tools,
+                hold: chosen.hold,
             })
         };
         let mut figures = HashMap::new();
@@ -158,16 +163,17 @@ impl Townsfolk {
             figures.insert(person.to_owned(), figure(person)?);
         }
         let stranger = figure("")?;
-        let mut tools = HashMap::new();
-        for path in looks.tools().into_iter().filter(|path| exists(path)) {
-            let tool = ctx.load_model(assets.join(&path))?;
-            tools.insert(path, tool);
+        let mut things = HashMap::new();
+        let paths = looks.tools().into_iter().chain(looks.loads());
+        for path in paths.filter(|path| exists(path)) {
+            let thing = ctx.load_model(assets.join(&path))?;
+            things.insert(path, thing);
         }
         Ok(Self {
             looks,
             figures,
             stranger,
-            tools,
+            things,
         })
     }
 
@@ -296,6 +302,9 @@ struct Villager {
     walked: f32,
     clip: String,
     animator: Option<Animator>,
+    load: Load,
+    /// Only while they stand with a load.
+    standing: Option<Standing>,
     /// On the way in, or out; and since when.
     passing: Option<(Passing, f64)>,
 }
@@ -319,6 +328,8 @@ impl Villager {
             walked: 0.0,
             clip: looks::IDLE.to_owned(),
             animator,
+            load: Load::default(),
+            standing: None,
             passing: None,
         };
         new.start_somewhere(id);
@@ -330,6 +341,17 @@ impl Villager {
         if let Some(animator) = &mut self.animator {
             let length = animator.rig().clip_duration(&self.clip).unwrap_or(0.0);
             animator.seek((id.0 as f32 * 0.618).fract() * length);
+        }
+    }
+
+    /// Seen for the first time they do not begin to lift it.
+    fn has_a_load_already(&mut self, models: &Townsfolk) {
+        let load = models.looks.carried(&self.person, &self.doing, &self.clip);
+        self.load = Load::of(load);
+        if let Some(animator) = &mut self.animator {
+            if self.clip == looks::CARRY && self.doing != "walk" {
+                self.standing = Some(Standing::at_rest(animator));
+            }
         }
     }
 
@@ -384,14 +406,26 @@ impl Villager {
 
     fn animate(&mut self, models: &Townsfolk, people: Option<&People>, dt: f32) {
         let wanted = self.wanted(models, people);
+        let walks = self.speed > STANDING;
         let Some(animator) = &mut self.animator else {
             return;
         };
         if let Some(clip) = wanted.filter(|clip| *clip != self.clip) {
             animator.play(clip, PlayMode::Loop, FADE);
             clip.clone_into(&mut self.clip);
+            self.standing = None;
         }
-        let walks = self.speed > STANDING;
+        let load = models.looks.carried(&self.person, &self.doing, &self.clip);
+        self.load.change(load.as_deref(), dt);
+        // On their way they may stop for a moment, see `PAUSE`.
+        if self.clip == looks::CARRY && !walks && self.doing != "walk" {
+            let standing = self.standing.get_or_insert(Standing::Step);
+            standing.update(animator, dt);
+            return;
+        }
+        if self.standing.take().is_some() {
+            animator.play(&self.clip, PlayMode::Loop, FADE);
+        }
         let pace = models.figure(&self.person).pace;
         animator.set_speed(if walks {
             (self.speed / pace).min(2.5)
@@ -512,6 +546,7 @@ impl Villagers {
                     clip.clone_into(&mut new.clip);
                     new.start_somewhere(id);
                 }
+                new.has_a_load_already(models);
                 new
             });
             if villager.doing != *doing {
@@ -582,10 +617,17 @@ fn draw(
             let transform = Mat4::from_translation(feet - Vec3::Y * deeper) * turned * scaled;
             ctx.draw_animated(model, animator, transform, Color::WHITE);
             let tool = models.looks.tool(&villager.doing, &villager.clip);
-            let tool = tool.and_then(|path| models.tools.get(&path));
+            let tool = tool.and_then(|path| models.things.get(&path));
             if let (Some(tool), Some(hand)) = (tool, animator.joint(HAND)) {
                 let size = Mat4::from_scale(Vec3::splat(figure.tools));
                 ctx.draw(tool, transform * hand * size, Color::WHITE);
+            }
+            let load = villager.load.model.as_ref();
+            let load = load.and_then(|path| models.things.get(path));
+            let part = villager.load.part;
+            let place = carrying::between_hands(animator, figure.hold, part);
+            if let (Some(load), Some(place), true) = (load, place, part > 0.01) {
+                ctx.draw(load, transform * place, Color::WHITE);
             }
         }
         (Shape::Still(mesh), _) => {

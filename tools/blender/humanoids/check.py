@@ -3,7 +3,8 @@ and reports what `crates/engine/tests/gltf.rs` would reject, and more:
 
     blender -b --factory-startup --python tools/blender/humanoids/check.py [-- NAME...]
 
-Names: also `folk` (all townsfolk and their tools), `folk_smith`, `tool_broom`.
+Names: also `folk` (all townsfolk, their tools and loads), `folk_smith`,
+`tool_broom`, `load_sack`.
 """
 
 import json
@@ -224,6 +225,14 @@ def table(complain):
     for a in t["activities"].values():
         if not {a["clip"], a.get("seated", "idle")} <= {"", *chores.ORDER} or "tool" in a and not os.path.exists(os.path.join(MODELS, a["tool"] + ".gltf")):
             complain(f"no such clip or tool: {a}")
+    for a, does in t["activities"].items():
+        if ("load" in does) != (does["clip"] == "carry"):
+            complain(f"{a}: `load` belongs to the clip `carry`, and it needs one")
+    for load_ in {a["load"] for a in t["activities"].values() if "load" in a} | set(t["own_loads"].values()):
+        if not os.path.exists(os.path.join(MODELS, load_ + ".gltf")):
+            complain(f"no such load: {load_}")
+    if not set(t["own_loads"]) <= set(LOOKS) or set(t["hold"]) != set(chores.KINDS):
+        complain("loads for strangers, or a kind that does not know how to hold them")
     print(f"townsfolk.toml: {len(t['people'])} looks, {len(t['activities'])} activities")
 
 
@@ -234,6 +243,51 @@ def tool(name, complain):
     print(f"{name}: {f.triangles} triangles, from {low.round(3)} to {high.round(3)}")
     if not (low[1] < -0.03 < 0.03 < high[1]):
         complain("the fist does not hold it")
+
+
+def load(name, complain):
+    """Lies on the fists of everybody who may carry it, and is in nobody's body."""
+    import tomllib
+
+    from folk import LOOKS
+
+    f = File(name)
+    f.mesh()
+    low, high = f.points.min(0), f.points.max(0)
+    print(f"{name}: {f.triangles} triangles, from {low.round(3)} to {high.round(3)}")
+    if not (low[0] < -0.17 and high[0] > 0.17 and high[0] - low[0] < 0.75) or f.triangles > 1200:
+        complain("not as wide as the arms are apart, or too many triangles")
+    with open(os.path.join(MODELS, "townsfolk.toml"), "rb") as file:
+        t = tomllib.load(file)
+    activities = [a for a in t["activities"].values() if "load" in a]
+    for who in LOOKS:
+        if name not in [t["own_loads"].get(who, a["load"]) if a.get("own") else a["load"] for a in activities]:
+            continue
+        hold = t["hold"][LOOKS[who]["moves"]]
+        p = File("folk_" + who)
+        p.mesh()
+        main = np.array([p.names[p.joints[i]] for i in p.ids[np.arange(len(p.ids)), p.weights.argmax(1)]])
+        body = ~np.array([m[:-2] in ("hand", "wrist", "forearm", "upper_arm") for m in main])
+        tracks, length = p.clip("carry")
+        deepest = (-9.0, "")
+        for step in range(8):
+            pose = p.pose(tracks, length * step / 8)
+            # As client/src/view/townsfolk/carrying.rs does it.
+            left, right = (pose[p.names.index(j)][:3, 3] for j in ("hand_l", "hand_r"))
+            x = (left - right) / np.linalg.norm(left - right)
+            z = np.cross(x, (0, 1, 0))
+            z /= np.linalg.norm(z)
+            y = np.cross(z, x)
+            to = (p.posed(pose)[body] - (left + right) / 2 - y * hold["up"] - z * hold["forward"]) @ np.array([x, y, z]).T / hold["size"]
+            # Its back, row by row: what is behind it at the same place is free.
+            for q, m in zip(to, main[body]):
+                if low[0] < q[0] < high[0] and low[1] < q[1] < high[1] and q[2] < high[2]:
+                    near = f.points[np.hypot(f.points[:, 0] - q[0], f.points[:, 1] - q[1]) < 0.045]
+                    if len(near) and q[2] - near[:, 2].min() > deepest[0]:
+                        deepest = (q[2] - near[:, 2].min(), m)
+        print(f"  {who}: {-deepest[0] * hold['size'] * 100:.1f} cm from it to {deepest[1]}")
+        if deepest[0] > 0.02 or deepest[0] < -0.15:
+            complain(f"goes into {who}, or is far from them")
 
 
 def weapon(name, complain):
@@ -249,12 +303,13 @@ def main(names):
     bad = []
     if "folk" in names:
         from folk import LOOKS
+        from loads import ALL as LOADS
         from tools import ALL
-        names = [n for n in names if n != "folk"] + ["folk_" + who for who in LOOKS] + ["tool_" + what for what in ALL]
+        names = [n for n in names if n != "folk"] + ["folk_" + who for who in LOOKS] + ["tool_" + what for what in ALL] + ["load_" + what for what in LOADS]
         table(lambda text: bad.append("townsfolk.toml: " + text))
     for name in names or [*HEIGHTS, "sword", "saber", "fang_blade"]:
         complain = lambda what, name=name: (bad.append(name), print(f"  WRONG {name}: {what}"))
-        (townsman if name.startswith("folk_") else tool if name.startswith("tool_") else human if name in HEIGHTS else weapon)(name, complain)
+        (townsman if name.startswith("folk_") else tool if name.startswith("tool_") else load if name.startswith("load_") else human if name in HEIGHTS else weapon)(name, complain)
         f = File(name)
         for image in f.data["images"]:
             print(f"  texture {image['uri']}")

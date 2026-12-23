@@ -3,7 +3,8 @@
     blender -b --factory-startup --python tools/blender/humanoids/build.py [-- NAME... --parts]
 
 --parts lists the triangles of every part. Other names: `folk` (all townsfolk),
-`folk_smith` (one of them), `tools` (what they hold), `tool_broom` (one).
+`folk_smith` (one of them), `tools` (what they hold), `tool_broom` (one),
+`loads` (what they carry), `load_sack` (one).
 """
 
 import importlib
@@ -88,6 +89,18 @@ def tool(name):
     print(f"BUILT {path}: {model.triangles()} triangles, {model.density:.0f} texels per metre", flush=True)
 
 
+def load(name):
+    import loads
+
+    model = getattr(loads, name[5:])()
+    model.pack(384, gap=2)
+    points = np.concatenate([p.points for p in model.parts])
+    stage.clear()
+    stage.paint_texture(model, os.path.join(stage.TEXTURES, name + ".png"), points, reach=0.08)
+    path = stage.export(model, name, name)
+    print(f"BUILT {path}: {model.triangles()} triangles, {model.density:.0f} texels per metre", flush=True)
+
+
 def weapon(name):
     import weapons
 
@@ -110,10 +123,13 @@ if __name__ == "__main__":
     if "tools" in names:
         import tools
         names = [n for n in names if n != "tools"] + ["tool_" + what for what in tools.ALL]
+    if "loads" in names:
+        import loads
+        names = [n for n in names if n != "loads"] + ["load_" + what for what in loads.ALL]
     try:
         for name in names:
             start = time.time()
-            make = townsman if name.startswith("folk_") else tool if name.startswith("tool_") else human if name in HUMANS else weapon
+            make = townsman if name.startswith("folk_") else tool if name.startswith("tool_") else load if name.startswith("load_") else human if name in HUMANS else weapon
             make(name)
             print(f"  {time.time() - start:.1f} s", flush=True)
     except Exception:

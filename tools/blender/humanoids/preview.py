@@ -8,7 +8,8 @@ WHAT: `views:player` (front, side, back, 3/4), `face:player`, `clip:player:walk`
 Townsfolk: `crowd` or `crowd:180` (everybody, from the front or turned by so many
 degrees), `faces:smith,baker` (close up), `acts:smith:walk,sit:-35` (eight
 frames of each of these clips, with tools and seats, turned by so many degrees),
-`tools`. OUT_FOLDER must be an absolute path.
+`tools`, `loads` (what they carry), `carrying:baker=bread,nils=bucket` (the clip
+`carry` from the side, the front and above). OUT_FOLDER must be an absolute path.
 """
 
 import math
@@ -314,6 +315,54 @@ def tools(folder):
     for i, what in enumerate(ALL):
         put(Actor("tool_" + what).frozen(), x=(i - 3) * 0.42, turn=65)
     shoot(os.path.join(folder, "tools.png"), (0, -8, 1.0), (0, 0, 0.62), field=21)
+
+
+def loads(folder):
+    from loads import ALL
+
+    reset(2000, 1100)
+    plane(-0.25)
+    for i, what in enumerate(ALL):
+        put(Actor("load_" + what).frozen(), x=(i % 5 - 2) * 0.85, y=(i // 5) * 1.0, turn=-20)
+    shoot(os.path.join(folder, "loads.png"), (0, -8, 4.6), (0, 0.45, 0.0), field=16)
+
+
+def between(actor, up, forward, size):
+    """Where the client puts a load (client/src/view/townsfolk/carrying.rs), in Blender's axes."""
+    bones = actor.rig.pose.bones
+    left, right = ((actor.rig.matrix_world @ bones[n].matrix).translation for n in ("hand_l", "hand_r"))
+    x = (left - right).normalized()
+    front = x.cross(Vector((0, 0, 1))).normalized()
+    above = front.cross(x)
+    m = Matrix((x, -front, above)).transposed().to_4x4()
+    m.translation = (left + right) / 2 + above * up + front * forward
+    return m @ Matrix.Scale(size, 4)
+
+
+def carrying(folder, pairs):
+    import tomllib
+
+    import folk
+
+    with open(os.path.join(stage.MODELS, "townsfolk.toml"), "rb") as f:
+        hold = tomllib.load(f)["hold"]
+    rows = []
+    for pair in pairs.split(","):
+        who, what = pair.split("=")
+        reset(2000, 560, 24)
+        plane()
+        actor, thing = Actor("folk_" + who), Actor("load_" + what).frozen()
+        h = hold[folk.LOOKS[who]["moves"]]
+        for i, turn in enumerate((90, 90, 90, 90, 0, -35, -35, 180)):
+            actor.pose("carry", actor.length("carry") * (i % 4) / 4)
+            where = dict(x=(i - 3.5) * 1.0, turn=turn)
+            put(actor.frozen(), **where)
+            put(thing, own=between(actor, h["up"], h["forward"], h["size"]), **where)
+        path = os.path.join(folder, "part.png")
+        shoot(path, (0, -30, 9), (0, 0, 0.98), ortho=8.0)
+        rows.append(picture(path))
+        os.remove(path)
+    painting.save_png(os.path.join(folder, "carrying-" + "-".join(p.split("=")[0] for p in pairs.split(",")) + ".png"), np.concatenate(rows))
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 # The ids are those of `people.cast` and `people.animals` in
 # tools/blender/town_layout.json; the activities are those of
 # `people.activities`. Made by hand; tools/blender/humanoids/check.py compares
-# it with the models (`-- folk`). Nothing in the game reads it yet.
+# it with the models (`-- folk`).
 #
 # Every person has a model of their own. Draw it at `scale` (times the
 # position's own scale); its `tint` stays white. All people have the same clips:
@@ -57,14 +57,15 @@ mouser      = { model = "mouser", moves = "mouser", scale = 1.00 } # the cat: gi
 [activities]
 # `clip`, and what is in the hand: drawn at the joint `hand_r` like a weapon
 # (children: at 0.72 of its size). `seated`: the clip at a spot whose `pose` is
-# "seat". Where a tool is missing the hand stays empty.
+# "seat". Where a tool is missing the hand stays empty. `load`: what is carried in
+# both arms in the clip `carry`, unless `own_loads` has something for the person.
 bake         = { clip = "work_stand" }
-carry        = { clip = "carry" }
+carry        = { clip = "carry", load = "load_crate", own = true }
 chat         = { clip = "talk", seated = "sit" }
 chop_wood    = { clip = "hammer", tool = "tool_axe" }
 drink        = { clip = "drink", tool = "tool_cup", seated = "sit_drink" }
 feed_animals = { clip = "work_stand" }
-fetch_water  = { clip = "carry" }
+fetch_water  = { clip = "carry", load = "load_bucket" }
 fish         = { clip = "fish", tool = "tool_rod" }
 gather       = { clip = "work_low" }
 guard        = { clip = "idle" }
@@ -72,7 +73,7 @@ hammer       = { clip = "hammer", tool = "tool_hammer" }
 hang_fish    = { clip = "work_stand" } # as hang_laundry
 hang_laundry = { clip = "work_stand" } # hands stay at table height, not up at the line
 inside       = { clip = "" } # indoors, not drawn
-lift_sacks   = { clip = "work_stand" } # or `carry` on the way
+lift_sacks   = { clip = "carry", load = "load_sack" }
 light_lamp   = { clip = "look_out" } # the nearest there is: one arm up at the lamp
 look_out     = { clip = "look_out" }
 mend_net     = { clip = "work_stand" }
@@ -95,3 +96,35 @@ tend_fire    = { clip = "work_low" }
 tend_garden  = { clip = "work_low" }
 wash         = { clip = "work_low" }
 work_bellows = { clip = "saw" }
+
+[own_loads]
+# What somebody carries on their ways, and in activities with `own = true`. Whoever
+# is not here has the load of `carry`. Who carries something on their ways at all is
+# in assets/townsfolk.toml (`walk`) and data/maps/town.people.toml (`carries`).
+baker       = "load_bread"
+greengrocer = "load_vegetables"
+fisher      = "load_fish"
+fishwife    = "load_fish"
+porter      = "load_crate"
+miller      = "load_sack"
+farmer      = "load_sack"
+farmwife    = "load_vegetables"
+beekeeper   = "load_vegetables"
+herbalist   = "load_vegetables"
+woodcutter  = "load_firewood"
+smith       = "load_coal"
+smith_boy   = "load_coal"
+netmaker    = "load_net"
+washerwoman = "load_laundry"
+weaver      = "load_laundry"
+innkeeper   = "load_bread"
+nils        = "load_bread"
+pia         = "load_vegetables"
+
+[hold]
+# Where the middle of a load is, from halfway between the joints `hand_l` and
+# `hand_r`: metres `up` and `forward` (off the belly) at scale 1, and its `size`.
+man = { up = 0.0, forward = -0.02, size = 1.00 }
+woman = { up = 0.0, forward = 0.0, size = 1.00 }
+old = { up = 0.0, forward = 0.0, size = 1.00 }
+child = { up = 0.0, forward = -0.01, size = 0.76 }
