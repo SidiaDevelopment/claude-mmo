@@ -7,7 +7,7 @@ use std::f32::consts::TAU;
 pub(super) const SIDE: u32 = 128;
 /// Pictures beside and below each other.
 pub(super) const COLUMNS: u32 = 4;
-pub(super) const ROWS: u32 = 2;
+pub(super) const ROWS: u32 = 3;
 /// Down to 16 pixels for each picture. They end before their edges, so that
 /// neighbours do not mix.
 pub(super) const MIPS: u32 = 4;
@@ -65,6 +65,29 @@ fn picture(number: u32, x: f32, y: f32) -> f32 {
             let ball = 1.0 - smooth(0.15, 0.9, r + (lumps - 0.5) * 0.75);
             ball * (0.55 + 0.45 * smooth(0.25, 0.75, fine))
         }
+        // Ring: thin, so that it stays one when it is large.
+        8 => (-((r - 0.6) / 0.06).powi(2)).exp(),
+        // Shard: a splinter with straight edges and a point at each end, the
+        // second one crooked.
+        9 | 10 => {
+            let lean = if number == 9 { 0.0 } else { 0.22 };
+            let (x, y) = (x - lean * y, y + lean * 0.5);
+            let wide = 0.2 * (1.0 - (y / 0.72).abs()).max(0.0) * if y > 0.0 { 1.0 } else { 0.7 };
+            let inside = 1.0 - x.abs() / wide.max(1e-3);
+            smooth(0.0, 0.35, inside) * (0.7 + 0.3 * smooth(0.0, 1.0, inside))
+        }
+        // Flare: two long rays, two short ones across them, and a core.
+        11 => {
+            let ray = |along: f32, across: f32, long: f32, thin: f32| {
+                (-along.abs() * long).exp() * (-across * across * thin).exp()
+            };
+            let (d, e) = ((x + y) * 0.707, (x - y) * 0.707);
+            (-r * r * 60.0).exp()
+                + 0.3 * (-r * 6.0).exp()
+                + ray(x, y, 2.6, 2500.0)
+                + 0.8 * ray(y, x, 4.5, 2500.0)
+                + 0.45 * (ray(d, e, 7.0, 1800.0) + ray(e, d, 7.0, 1800.0))
+        }
         // Flame: round below, pointed above, with gaps.
         _ => {
             let sway = (clouds(y * 1.3 + seed, seed) - 0.5) * 0.7 * (y + 0.9);
@@ -119,11 +142,11 @@ fn noise(x: f32, y: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ParticleSprite::{Dot, Flame, Smoke, Spark, Star};
+    use crate::ParticleSprite::{Dot, Flame, Flare, Ring, Shard, Smoke, Spark, Star};
 
     #[test]
     fn every_picture_shows_something_and_ends_before_its_edge() {
-        let last = [Dot, Smoke, Flame, Spark, Star].map(|s| s.pictures().end);
+        let last = [Dot, Smoke, Flame, Spark, Star, Ring, Shard, Flare].map(|s| s.pictures().end);
         assert_eq!(last.iter().max(), Some(&(COLUMNS * ROWS)));
         let atlas = atlas();
         assert_eq!(atlas.len(), MIPS as usize);

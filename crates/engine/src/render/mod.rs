@@ -16,7 +16,8 @@
 //!    prepares its light before that.
 //!    After it, water ([`water`]) in a pass of its own, which reads a copy of
 //!    the finished scene.
-//! 4. particles ([`particle_pass`]): blended over that, if there are any
+//! 4. particles ([`particle_pass`]) and surfaces of light ([`effect_pass`]):
+//!    blended over that, if there are any
 //! 5. bloom, exposure and tone mapping ([`post`]): the frame. The tone mapping
 //!    comes before the samples of a pixel are averaged; that keeps edges
 //!    against a bright background smooth.
@@ -34,6 +35,8 @@ mod batch;
 mod capture;
 mod clouds;
 mod detail;
+mod effect_pass;
+mod effect_picture;
 mod foam_pattern;
 mod gpu;
 mod gpu_timer;
@@ -67,6 +70,7 @@ use winit::window::Window;
 pub(crate) use batch::DrawList;
 pub use capture::FilmFrame;
 pub(crate) use capture::ScreenshotDone;
+pub use effect_picture::EffectPicture;
 pub use gpu::GraphicsInterface;
 pub(crate) use grass::GrassList;
 pub use grass::{Grass, GrassPatch};
@@ -74,6 +78,7 @@ pub use mesh::{AnimatedModel, Mesh};
 pub use stats::{CpuTimes, GpuTimes, GpuTiming, PassStats, PostTimes, RenderStats};
 
 use crate::animation::AnimatedModelData;
+use crate::effects::EffectList;
 use crate::lights::LightSystem;
 use crate::particles::ParticleSystem;
 use crate::post::PostSettings;
@@ -118,6 +123,8 @@ pub(crate) struct Scene {
     pub show_cascades: bool,
     pub post: PostSettings,
     pub particles: ParticleSystem,
+    /// The surfaces and ribbons of this frame; see `effects`.
+    pub surfaces: EffectList,
     pub lights: LightSystem,
     pub water: Option<Water>,
     pub weather: Weather,
@@ -274,6 +281,21 @@ impl Renderer {
     ) -> Result<GrassPatch, ModelError> {
         let pass = &self.mesh_pass.grass;
         pass.create_patch(&self.gpu.device, grass, plants)
+    }
+
+    /// `rgba`: four bytes for each pixel, rows from the top.
+    pub fn create_effect_picture(
+        &self,
+        size: (u32, u32),
+        rgba: &[u8],
+    ) -> Result<EffectPicture, ModelError> {
+        let memory = &self.uploader.textures.memory;
+        EffectPicture::upload(&self.gpu.device, &self.gpu.queue, memory, size, rgba)
+    }
+
+    pub fn load_effect_picture(&self, path: &std::path::Path) -> Result<EffectPicture, ModelError> {
+        let (size, rgba) = effect_picture::read_png(path)?;
+        self.create_effect_picture(size, &rgba)
     }
 
     pub fn stats(&self) -> RenderStats {

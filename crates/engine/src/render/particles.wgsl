@@ -19,7 +19,7 @@ struct ParticleSettings {
 override LAMPS: bool = false;
 
 const COLUMNS: f32 = 4.0;
-const ROWS: f32 = 2.0;
+const ROWS: f32 = 3.0;
 
 struct ParticleInput {
     @location(0) place: vec4<f32>,

@@ -18,11 +18,12 @@ use crate::time::FixedTimestep;
 use crate::ui_focus::UiFocus;
 use crate::{
     load_animated_gltf, load_gltf, AnimatedModel, AnimatedModelData, Atmosphere, Bloom, Camera,
-    Cloudscape, Color, CpuTimes, DisplayInfo, Effects, Emitter, FilmFrame, Grass, GrassPatch,
-    GrassPlant, GrassStyle, GrassView, Input, Light, LightLevels, Lighting, LocalLight,
-    LocalLightStats, LocalLighting, Mesh, MeshData, ModelError, Night, NightLook, ParticleStyle,
-    PointLight, PostTimes, Projected, Ray, RenderStats, ShadowQuality, Sky, SoundError,
-    Surroundings, SurroundingsStats, Water, Waves, Weather, Wind,
+    Cloudscape, Color, CpuTimes, DisplayInfo, EffectLook, EffectPicture, EffectShape, Effects,
+    Emitter, FilmFrame, Grass, GrassPatch, GrassPlant, GrassStyle, GrassView, Input, Light,
+    LightLevels, Lighting, LocalLight, LocalLightStats, LocalLighting, Mesh, MeshData, ModelError,
+    Night, NightLook, ParticleStyle, PointLight, PostTimes, Projected, Ray, RenderStats,
+    RibbonPoint, ShadowQuality, Sky, SoundError, Surroundings, SurroundingsStats, Water, Waves,
+    Weather, Wind,
 };
 
 /// Default for [`Context::set_shadow_radius`].
@@ -91,6 +92,7 @@ impl Context {
                 show_cascades: false,
                 post: PostSettings::default(),
                 particles: ParticleSystem::default(),
+                surfaces: Default::default(),
                 lights: LightSystem::default(),
                 water: None,
                 weather: Weather::default(),
@@ -456,6 +458,45 @@ impl Context {
     /// Alive at the moment, in view or not.
     pub fn particle_count(&self) -> usize {
         self.scene.particles.len()
+    }
+
+    /// Uploads a picture for the surfaces of [`draw_effect`](Self::draw_effect)
+    /// and [`draw_ribbon`](Self::draw_ribbon): `rgba` holds four bytes for each
+    /// pixel, rows from the top, colours in sRGB. It repeats in both directions.
+    /// Do this once and keep the [`EffectPicture`].
+    ///
+    /// A picture that is grey everywhere and has no alpha is a mask: its grey
+    /// says how much is seen, and the colour comes from the
+    /// [`EffectLook`]. See `crates/engine/EFFECTS.md`.
+    pub fn create_effect_picture(
+        &self,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) -> Result<EffectPicture, ModelError> {
+        self.renderer.create_effect_picture((width, height), rgba)
+    }
+
+    /// The same from a PNG file, grey or coloured, with or without alpha.
+    pub fn load_effect_picture(&self, path: impl AsRef<Path>) -> Result<EffectPicture, ModelError> {
+        self.renderer.load_effect_picture(path.as_ref())
+    }
+
+    /// Draws a surface of light in this frame: a circle of runes, a beam, a
+    /// shockwave, a dome. The shape has the radius 1; `transform` makes it
+    /// larger, turns it and puts it in the world. Call from `frame`, for as long
+    /// as it should be seen, and change the numbers of the look to let it move
+    /// and end. It casts no light: see [`draw_light`](Self::draw_light).
+    pub fn draw_effect(&mut self, shape: EffectShape, transform: Mat4, look: &EffectLook) {
+        self.scene.surfaces.add(shape, transform, look);
+    }
+
+    /// Draws a ribbon in this frame: the trail of a blade. Each point is an
+    /// edge across it, in the world; the game keeps the last ones, drops those
+    /// that are too old and says with [`RibbonPoint::along`] how old each is.
+    /// The strip between them is rounded. Fewer than two points draw nothing.
+    pub fn draw_ribbon(&mut self, points: &[RibbonPoint], look: &EffectLook) {
+        self.scene.surfaces.add_ribbon(points, look);
     }
 
     /// A lantern, a fire, a portal: a light that shines until the

@@ -2,7 +2,8 @@
 
 Smoke, dust, fire, sparks and magic: squares with a soft picture that face the
 camera. To see them: `cargo run -p engine --example demo -- --glow --emissive 5
---bloom 0.2`.
+--bloom 0.2`, and for what spells use of them `-- --vfx --bloom 0.25`. Circles,
+beams, domes and trails are surfaces: `EFFECTS.md`.
 
 ## Use
 
@@ -54,6 +55,24 @@ Take the closest one and change it:
 
 Nothing collides: particles go through the ground and are then hidden by it.
 
+## For spells
+
+| Field | |
+|---|---|
+| `sprite` | `Dot`, `Smoke`, `Flame`, `Spark`, `Star`, and `Ring` (a thin circle: let `size` grow), `Shard` (a sharp splinter, two kinds: with `spin` or `stretch`), `Flare` (a point with long thin rays) |
+| `area` | where they begin: `Point`, `Ball(r)`, `Disc(r)`, `Ring(r)`, `Gate(r)`, and `Shell(r)`, the surface of a ball |
+| `radial` | metres per second away from the middle of the emitter, along the line from there to where the particle began; negative is towards it. It adds to `direction` and `speed`. From a `Point` the way is a random one: an even burst to all sides |
+| `gather` | 0 to 1: the part of the way to the middle of the emitter that a particle has gone by the end of its life, slowly at first and then faster. It is applied last, so with 1 they all end in the middle whatever else moves them |
+| `size_middle` | the diameter half way through their life, for what swells and shrinks: `size: [0.3, 0.3], size_middle: Some(2.5)` |
+
+- **Light that is drawn in**: `area: Shell(1.7)`, `gather: 1.0`, `speed: 0.0..0.0`,
+  `sprite: Spark` with `stretch: 0.06`; a little `swirl` makes it a spiral. The
+  middle is where the emitter was when the particle began.
+- **An explosion**: a burst with `area: Shell(0.3)` and `radial: 4.0..9.0`, with
+  `drag: 2.0` so that it slows down.
+- `stretch` shows the way that a particle really goes, with `gather` too.
+- Styles that do not use `radial` fly exactly as they did before it existed.
+
 ## How it works
 
 - A particle keeps how it began; its place follows from its age. The picture does
@@ -61,11 +80,13 @@ Nothing collides: particles go through the ground and are then hidden by it.
 - The main thread calculates all particles once for each frame, leaves out what is
   not in view, sorts the rest from far to near and uploads them (64 bytes each).
   One draw call for everything; additive and other ones may lie in between each
-  other.
+  other. With surfaces of `EFFECTS.md` in the frame, the particles are drawn in
+  as many parts as it takes to put each surface between those behind it and those
+  in front of it.
 - They are blended into the multisampled scene before bloom and tone mapping. The
   fade reads the scene's own depth, so it includes grass.
 - At most `MAX_PARTICLES` (16,384) are alive; further ones are not begun. A few
-  thousand is a sensible amount. **What is close costs most**: a few clouds that
+  thousand is a sensible amount, also for one large explosion. **What is close costs most**: a few clouds that
   fill the screen cost more than thousands of sparks.
 - Without particles there is no pass, and nothing is uploaded.
 

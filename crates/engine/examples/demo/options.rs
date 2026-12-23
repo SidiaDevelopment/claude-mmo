@@ -70,6 +70,9 @@ pub const USAGE: &str = "options:
   --particles <n>      with --glow: this many clouds instead of everything else
   --hard               with --glow: particles do not fade in front of things
   --chimney <x>,<z>    with --glow: where the smoke comes from (default 6.4,-13.2)
+  --vfx                instead of the scene: surfaces of light, a ribbon and
+                       particles for spells; also takes --look-at, --day, --fog,
+                       --no-particles and --time; best with --bloom 0.25
   --bloom <part>       glow around bright things, everywhere (default: none)
   --bloom-from <n>     how bright they have to be (default 4)
   --bloom-radius <n>   0 to 1 (default 0.7)
@@ -179,6 +182,7 @@ pub struct Options {
     pub spacing: f32,
     pub fade: (f32, f32),
     pub glow: bool,
+    pub vfx: bool,
     pub day: bool,
     pub fog: Option<(f32, f32)>,
     pub no_particles: bool,
@@ -258,6 +262,7 @@ impl Options {
             spacing: 0.05,
             fade: (7.0, 10.0),
             glow: false,
+            vfx: false,
             day: false,
             fog: None,
             no_particles: false,
@@ -382,6 +387,7 @@ impl Options {
                 "--through" => options.through = number(&arg, &value()?)?,
                 "--shift" => options.shift = pair(&arg, &value()?, ',')?,
                 "--glow" => options.glow = true,
+                "--vfx" => options.vfx = true,
                 "--day" => options.day = true,
                 "--fog" => options.fog = Some(pair(&arg, &value()?, ',')?),
                 "--hard" => options.hard = true,

@@ -33,6 +33,13 @@ pub enum ParticleSprite {
     Spark,
     /// A point with four rays.
     Star,
+    /// A thin circle: a ripple, a halo.
+    Ring,
+    /// A sharp splinter; there are several. Use it with [`ParticleStyle::spin`]
+    /// or [`ParticleStyle::stretch`].
+    Shard,
+    /// A point with long thin rays: the brightest moment of something.
+    Flare,
 }
 
 /// How a particle covers what is behind it.
@@ -59,6 +66,8 @@ pub enum SpawnArea {
     Ring(f32),
     /// Standing, like a portal: the edge of a disc across the Z axis.
     Gate(f32),
+    /// The surface of a ball with this radius.
+    Shell(f32),
 }
 
 /// What the particles of an emitter or a burst are like. The functions, such as
@@ -86,6 +95,11 @@ pub struct ParticleStyle {
     pub spread: f32,
     /// Metres per second, at first.
     pub speed: Range<f32>,
+    /// Metres per second, at first, away from the middle of the emitter along
+    /// the line from there to where the particle begins; negative is towards it.
+    /// It adds to `direction` and `speed`. From a [`SpawnArea::Point`] the way is
+    /// a random one.
+    pub radial: Range<f32>,
     /// Metres per second squared, downwards. Negative for what rises.
     pub gravity: f32,
     /// How fast the air slows them down, per second: 0 does not, 3 is a lot.
@@ -96,8 +110,15 @@ pub struct ParticleStyle {
     pub turbulence: f32,
     /// Turns their path around the Y axis of the emitter, in radians per second.
     pub swirl: f32,
-    /// Diameter in metres.
+    /// Draws them to where the middle of the emitter was when they began: the
+    /// part of the way there that they have gone by the end of their life, 0 to
+    /// 1. Slowly at first, then faster.
+    pub gather: f32,
+    /// Diameter in metres, at the beginning and at the end.
     pub size: [f32; 2],
+    /// Diameter in the middle of their life, for what grows and shrinks again.
+    /// `None`: half way between the two of `size`.
+    pub size_middle: Option<f32>,
     /// Linear, and brighter than 1 for what should glow; the alpha is how much
     /// is seen.
     pub color: [Color; 3],
@@ -133,12 +154,15 @@ impl Default for ParticleStyle {
             direction: Vec3::Y,
             spread: 15.0,
             speed: 0.5..1.0,
+            radial: 0.0..0.0,
             gravity: 0.0,
             drag: 0.0,
             wind: Vec3::ZERO,
             turbulence: 0.0,
             swirl: 0.0,
+            gather: 0.0,
             size: [0.1, 0.1],
+            size_middle: None,
             color: [
                 Color::WHITE,
                 color(1.0, 1.0, 1.0, 0.8),
@@ -302,12 +326,15 @@ impl ParticleStyle {
             direction: vector(self.direction).normalize_or(Vec3::Y),
             spread: number(self.spread, 0.0, 180.0),
             speed: range(&self.speed, 0.0, 1000.0),
+            radial: range(&self.radial, -1000.0, 1000.0),
             gravity: number(self.gravity, -1000.0, 1000.0),
             drag: number(self.drag, 0.0, 100.0),
             wind: vector(self.wind),
             turbulence: number(self.turbulence, 0.0, 100.0),
             swirl: number(self.swirl, -100.0, 100.0),
+            gather: number(self.gather, 0.0, 1.0),
             size: self.size.map(|s| number(s, 0.0, 1000.0)),
+            size_middle: self.size_middle.map(|s| number(s, 0.0, 1000.0)),
             fade_in: number(self.fade_in, 0.0, 1.0),
             lit: number(self.lit, 0.0, 1.0),
             spin: number(self.spin, 0.0, 1000.0),
@@ -559,13 +586,16 @@ impl ParticleSystem {
     }
 
     /// What the camera sees, the farthest first. `seen` decides about a ball.
+    /// `depths`: how far each of them is along the camera's axis, in metres.
     pub fn collect(
         &self,
         camera: &Camera,
         seen: impl Fn(Vec3, f32) -> bool,
         instances: &mut Vec<ParticleInstance>,
+        depths: &mut Vec<f32>,
     ) {
         instances.clear();
+        depths.clear();
         let now = self.now();
         let forward = (camera.target - camera.position).normalize_or(Vec3::NEG_Z);
         let mut found = Vec::new();
@@ -586,6 +616,7 @@ impl ParticleSystem {
         let mut order: Vec<_> = (0u32..).zip(&found).map(|(i, f)| (f.0, i)).collect();
         order.sort_by(|a, b| b.0.total_cmp(&a.0));
         instances.extend(order.iter().map(|(_, i)| found[*i as usize].1));
+        depths.extend(order.iter().map(|(depth, _)| *depth));
     }
 }
 
@@ -682,6 +713,7 @@ impl Group {
             SpawnArea::Disc(radius) => Vec3::new(cos, 0.0, sin) * radius * from_middle.sqrt(),
             SpawnArea::Ring(radius) => Vec3::new(cos, 0.0, sin) * radius,
             SpawnArea::Gate(radius) => Vec3::new(cos, sin, 0.0) * radius,
+            SpawnArea::Shell(radius) => on_ball(within(&(-1.0..1.0)), turn) * radius,
         };
         let at = |local: Vec3| {
             let (a, b) = (from.transform_point3(local), to.transform_point3(local));
@@ -695,12 +727,13 @@ impl Group {
         let axis = |local: Vec3| to.transform_vector3(local).normalize_or(local);
         let direction =
             axis(Vec3::X) * direction.x + axis(Vec3::Y) * direction.y + axis(Vec3::Z) * direction.z;
-        self.particles.push(Particle {
+        let (origin, center) = (at(local), at(Vec3::ZERO));
+        let mut particle = Particle {
             birth,
             life: within(&style.life),
-            origin: at(local),
+            origin,
             velocity: direction * within(&style.speed),
-            center: at(Vec3::ZERO),
+            center,
             up: axis(Vec3::Y),
             scale: within(&(0.8..1.2)),
             angle: if style.stretch > 0.0 {
@@ -716,7 +749,14 @@ impl Group {
             },
             spin: within(&(-style.spin..style.spin)),
             chance: within(&(0.0..1.0)),
-        });
+        };
+        // After everything else, so that styles without it fly as they always did.
+        if style.radial != (0.0..0.0) {
+            let anywhere = on_ball(within(&(-1.0..1.0)), within(&(0.0..TAU)));
+            let outwards = (origin - center).try_normalize().unwrap_or(anywhere);
+            particle.velocity += outwards * within(&style.radial);
+        }
+        self.particles.push(particle);
     }
 }
 
@@ -749,6 +789,14 @@ impl Particle {
             let stray = Vec3::new(wave(1.9, 0.0), wave(1.3, 2.0) * 0.5, wave(1.6, 4.0));
             position += stray * style.turbulence * part;
         }
+        let mut velocity = velocity;
+        if style.gather > 0.0 {
+            let left = 1.0 - gathered(style.gather, part);
+            let out = position - self.center;
+            position = self.center + out * left;
+            // What `stretch` sees: the way that it really goes.
+            velocity = velocity * left - out * (style.gather * 2.0 * part / self.life);
+        }
         let [first, middle, last] = style.color.map(|c| glam::Vec4::from_array(c.to_array()));
         let mut color = if part < 0.5 {
             first.lerp(middle, part * 2.0)
@@ -762,7 +810,7 @@ impl Particle {
         let picture = (self.chance * pictures.len() as f32) as u32;
         Some(ParticleInstance {
             position,
-            size: (style.size[0] + (style.size[1] - style.size[0]) * part) * self.scale,
+            size: size_at(style, part) * self.scale,
             trail: velocity * style.stretch,
             angle: self.angle + self.spin * age,
             color: color.to_array(),
@@ -771,6 +819,22 @@ impl Particle {
             additive: f32::from(u8::from(style.blend == ParticleBlend::Additive)),
             softness: style.softness,
         })
+    }
+}
+
+/// The part of the way to the middle that a particle has gone at this part of
+/// its life.
+fn gathered(gather: f32, part: f32) -> f32 {
+    gather * part * part
+}
+
+/// Diameter at this part of a particle's life, before its own factor.
+fn size_at(style: &ParticleStyle, part: f32) -> f32 {
+    let [first, last] = style.size;
+    match style.size_middle {
+        Some(middle) if part < 0.5 => first + (middle - first) * part * 2.0,
+        Some(middle) => middle + (last - middle) * (part * 2.0 - 1.0),
+        None => first + (last - first) * part,
     }
 }
 
@@ -783,6 +847,9 @@ impl ParticleSprite {
             Self::Star => 2..3,
             Self::Smoke => 3..6,
             Self::Flame => 6..8,
+            Self::Ring => 8..9,
+            Self::Shard => 9..11,
+            Self::Flare => 11..12,
         }
     }
 }
@@ -800,8 +867,9 @@ mod tests {
     }
 
     fn picture(system: &ParticleSystem) -> Vec<ParticleInstance> {
-        let mut instances = Vec::new();
-        system.collect(&camera(), |_, _| true, &mut instances);
+        let (mut instances, mut depths) = (Vec::new(), Vec::new());
+        system.collect(&camera(), |_, _| true, &mut instances, &mut depths);
+        assert!(depths.is_sorted_by(|a, b| a >= b) && depths.len() == instances.len());
         instances
     }
 
@@ -824,6 +892,14 @@ mod tests {
             ParticleStyle::dust(),
             ParticleStyle::sparks(),
             ParticleStyle::magic(Color::WHITE),
+            ParticleStyle {
+                area: SpawnArea::Shell(2.0),
+                radial: -1.0..3.0,
+                gather: 0.8,
+                size_middle: Some(1.0),
+                stretch: 0.1,
+                ..ParticleStyle::magic(Color::WHITE)
+            },
         ] {
             let slow = run(&style, 3.0, 7);
             assert!(slow.len() > 10, "{style:?}");
@@ -966,6 +1042,175 @@ mod tests {
         assert_eq!(order, [-40.0, 3.0, 10.0], "30 is behind the camera");
     }
 
+    /// A burst of 200 around (1, 0, 0) that began this long ago.
+    fn burst(style: &ParticleStyle, age: f64) -> Vec<ParticleInstance> {
+        let mut system = ParticleSystem::default();
+        system.set_time(Some(0.0));
+        system.burst(style, place(1.0), 200);
+        system.set_time(Some(age));
+        picture(&system)
+    }
+
+    /// Nothing moves them, and all live for two seconds.
+    fn still() -> ParticleStyle {
+        ParticleStyle {
+            speed: 0.0..0.0,
+            life: 2.0..2.0,
+            ..ParticleStyle::default()
+        }
+    }
+
+    #[test]
+    fn a_shell_is_the_surface_of_a_ball() {
+        let style = ParticleStyle {
+            area: SpawnArea::Shell(3.0),
+            ..still()
+        };
+        let particles = burst(&style, 0.5);
+        assert_eq!(particles.len(), 200);
+        let (mut low, mut high) = (Vec3::MAX, Vec3::MIN);
+        for particle in &particles {
+            let out = particle.position - Vec3::X;
+            assert!((out.length() - 3.0).abs() < 1e-3);
+            (low, high) = (low.min(out), high.max(out));
+        }
+        // All around, not only a ring.
+        assert!(
+            low.max_element() < -2.5 && high.min_element() > 2.5,
+            "{low} {high}"
+        );
+    }
+
+    #[test]
+    fn radial_speed_leads_away_from_the_middle_or_to_it() {
+        let from = |area, radial: Range<f32>, age| {
+            let style = ParticleStyle {
+                area,
+                radial,
+                ..still()
+            };
+            let particles = burst(&style, age);
+            let far = |p: &ParticleInstance| (p.position - Vec3::X).length();
+            let all: Vec<f32> = particles.iter().map(far).collect();
+            let least = all.iter().copied().fold(f32::MAX, f32::min);
+            (
+                least,
+                all.iter().copied().fold(f32::MIN, f32::max),
+                particles,
+            )
+        };
+        let (least, most, _) = from(SpawnArea::Shell(1.0), 2.0..2.0, 1.5);
+        assert!((least - 4.0).abs() < 1e-3 && (most - 4.0).abs() < 1e-3);
+        let (least, most, _) = from(SpawnArea::Shell(4.0), -2.0..-1.0, 1.0);
+        assert!(least > 1.99 && most < 3.01 && most - least > 0.8, "inwards");
+        // From a point: evenly to all sides.
+        let (least, most, particles) = from(SpawnArea::Point, 1.0..1.0, 1.0);
+        assert!((least - 1.0).abs() < 1e-3 && (most - 1.0).abs() < 1e-3);
+        let sum: Vec3 = particles.iter().map(|p| p.position - Vec3::X).sum();
+        assert!(sum.length() / 200.0 < 0.15, "{sum}");
+        // It adds to the speed along the direction.
+        let style = ParticleStyle {
+            area: SpawnArea::Ring(1.0),
+            radial: 1.0..1.0,
+            speed: 3.0..3.0,
+            spread: 0.0,
+            ..still()
+        };
+        for particle in burst(&style, 1.0) {
+            let out = particle.position - Vec3::X;
+            assert!((out.y - 3.0).abs() < 1e-3 && (out.with_y(0.0).length() - 2.0).abs() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn gathering_draws_them_to_the_middle_slowly_at_first() {
+        let far = |gather, age| {
+            let style = ParticleStyle {
+                area: SpawnArea::Shell(2.0),
+                gather,
+                ..still()
+            };
+            let particles = burst(&style, age);
+            let sum: f32 = particles
+                .iter()
+                .map(|p| (p.position - Vec3::X).length())
+                .sum();
+            sum / 200.0
+        };
+        // A quarter of the way in half the time, and all of it at the end.
+        assert!((far(1.0, 0.0) - 2.0).abs() < 1e-3);
+        assert!((far(1.0, 1.0) - 1.5).abs() < 1e-3);
+        assert!(far(1.0, 1.999) < 0.01);
+        assert!((far(0.5, 1.999) - 1.0).abs() < 0.01, "half the way");
+        assert!((far(0.0, 1.0) - 2.0).abs() < 1e-3);
+        // It wins over what else moves them: they end where the emitter was.
+        let style = ParticleStyle {
+            speed: 2.0..6.0,
+            spread: 180.0,
+            gravity: 9.0,
+            turbulence: 1.0,
+            gather: 1.0,
+            stretch: 0.1,
+            ..still()
+        };
+        for particle in burst(&style, 1.999) {
+            assert!(particle.position.distance(Vec3::X) < 0.05);
+        }
+        // What `stretch` shows is the way that they really go. The first of them,
+        // which the others may hide by turns.
+        let first = |age: f64| {
+            let mut system = ParticleSystem::default();
+            system.set_time(Some(0.0));
+            system.burst(&style, place(1.0), 1);
+            system.set_time(Some(age));
+            picture(&system)[0]
+        };
+        for age in [0.4, 1.2, 1.7] {
+            let (before, after) = (first(age), first(age + 1e-3));
+            let speed = (after.position - before.position) / 1e-3;
+            // Without the turbulence, which the trail leaves out.
+            let shown = before.trail / 0.1;
+            assert!(
+                shown.distance(speed) < 2.5 && shown.dot(speed) > 0.0,
+                "{shown} {speed}"
+            );
+        }
+        assert!(gathered(0.7, 0.0) == 0.0 && gathered(0.7, 1.0) == 0.7);
+    }
+
+    #[test]
+    fn a_size_in_the_middle_lets_them_swell_and_shrink() {
+        let style = ParticleStyle {
+            size: [1.0, 2.0],
+            size_middle: Some(5.0),
+            ..still()
+        };
+        let sizes: Vec<f32> = [0.0, 0.25, 0.5, 0.75, 1.0]
+            .iter()
+            .map(|part| size_at(&style, *part))
+            .collect();
+        assert_eq!(sizes, [1.0, 3.0, 5.0, 3.5, 2.0]);
+        let plain = ParticleStyle {
+            size_middle: None,
+            ..style
+        };
+        assert_eq!(size_at(&plain, 0.5), 1.5);
+    }
+
+    #[test]
+    fn old_styles_fly_as_they_did_before_radial_speed() {
+        // The random numbers of what was there before are not used up by it.
+        let old = burst(&ParticleStyle::sparks(), 0.3);
+        let with = ParticleStyle {
+            radial: 0.0..1e-6,
+            ..ParticleStyle::sparks()
+        };
+        for (old, new) in old.iter().zip(&burst(&with, 0.3)) {
+            assert!(old.position.distance(new.position) < 1e-4);
+            assert_eq!((old.size, old.angle), (new.size, new.angle));
+        }
+    }
+
     #[test]
     fn broken_numbers_do_no_harm() {
         let style = ParticleStyle {
@@ -975,6 +1220,10 @@ mod tests {
             size: [f32::INFINITY, -1.0],
             color: [Color::linear(f32::NAN, -1.0, 1.0); 3],
             rate: f32::INFINITY,
+            radial: f32::NAN..f32::INFINITY,
+            gather: f32::NAN,
+            size_middle: Some(f32::NAN),
+            area: SpawnArea::Shell(1.0),
             ..ParticleStyle::default()
         };
         let mut system = ParticleSystem::default();

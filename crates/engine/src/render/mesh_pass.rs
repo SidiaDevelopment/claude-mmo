@@ -2,6 +2,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 
 use super::batch::{Call, Frustum, Instance};
+use super::effect_pass::EffectPass;
 use super::gpu_timer::{GpuTimer, Pass};
 use super::grass::{wind_settings, GrassPass};
 use super::lights::{lights_in_view, LightBuffers};
@@ -94,6 +95,7 @@ const SKIN_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout 
 pub(super) struct MeshPass {
     pub grass: GrassPass,
     particles: ParticlePass,
+    surfaces: EffectPass,
     lit: Pipelines,
     shadows: Pipelines,
     depth: Pipelines,
@@ -312,6 +314,13 @@ impl MeshPass {
                 &arriving_layout,
                 &calculated_sky,
             ),
+            surfaces: EffectPass::new(
+                device,
+                queue,
+                &globals_layout,
+                &arriving_layout,
+                &calculated_sky,
+            ),
             lit: Pipelines::new(
                 device,
                 &shader,
@@ -370,6 +379,7 @@ impl MeshPass {
             + self.occlusion.buffer_bytes()
             + self.grass.buffer_bytes()
             + self.particles.buffer_bytes()
+            + self.surfaces.buffer_bytes()
             + self.calculated_sky.buffer_bytes()
             + self.water.buffer_bytes()
             + self.rain.buffer_bytes()
@@ -387,6 +397,7 @@ impl MeshPass {
             + self.water.textures().0
             + self.surroundings.textures().0
             + usize::from(self.local_shadows.used)
+            + self.surfaces.textures().0
     }
 
     pub fn texture_bytes(&self) -> u64 {
@@ -398,6 +409,7 @@ impl MeshPass {
             + self.surroundings.textures().1
             + self.water.textures().1
             + self.rain.texture_bytes()
+            + self.surfaces.textures().1
     }
 
     /// Returns what it knows of the statistics. `detailed`: also what takes
@@ -777,6 +789,10 @@ impl MeshPass {
             &camera_frustum,
             targets,
         );
+        let surfaces = self
+            .surfaces
+            .prepare(device, queue, &scene.surfaces, camera, targets);
+        let particles_or_surfaces = particles + surfaces.instances;
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("scene"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -792,7 +808,7 @@ impl MeshPass {
             })],
             depth_stencil_attachment: Some(depth_attachment(
                 targets.depth(),
-                if particles > 0 || water || rain {
+                if particles_or_surfaces > 0 || water || rain {
                     wgpu::StoreOp::Store
                 } else {
                     wgpu::StoreOp::Discard
@@ -821,8 +837,13 @@ impl MeshPass {
         let groups = [&self.globals_bind_group, &self.arriving_bind_group];
         if water {
             let groups = [groups[0], groups[1], sky.bind_group()];
-            self.water
-                .record(encoder, targets, groups, particles > 0 || rain, timer);
+            self.water.record(
+                encoder,
+                targets,
+                groups,
+                particles_or_surfaces > 0 || rain,
+                timer,
+            );
         }
         let lamps = !lights.is_empty();
         if rain {
@@ -830,7 +851,7 @@ impl MeshPass {
                 .record(encoder, targets, groups, sky, lamps, timer);
         }
         self.particles
-            .record(encoder, targets, groups, sky, lamps, timer);
+            .record(encoder, targets, groups, sky, lamps, &self.surfaces, timer);
 
         let grass_shadows = (0..shadow_calls.len().min(2)).map(|_| grass.shadows.stats());
         let shadow_calls: Vec<Call> = shadow_calls.into_iter().flatten().flatten().collect();
@@ -838,6 +859,7 @@ impl MeshPass {
             scene: PassStats::of_calls(&calls, false),
             grass: grass.seen.stats(),
             particles: PassStats::of_particles(particles),
+            surfaces,
             shadows: grass_shadows.fold(PassStats::of_calls(&shadow_calls, true), |sum, more| {
                 sum + more
             }),
@@ -1325,6 +1347,7 @@ mod tests {
             show_cascades: false,
             post: Default::default(),
             particles: Default::default(),
+            surfaces: Default::default(),
             lights: Default::default(),
             water: None,
             weather: Default::default(),
@@ -1425,6 +1448,118 @@ mod tests {
         let stats = record(&scene);
         assert_eq!((stats.seen, stats.shadowed, stats.shadow_maps), (1, 1, 0));
         assert!(stats.entries > 0);
+    }
+
+    /// On a pretend device: the shaders and the layouts fit, and what is drawn
+    /// is counted.
+    #[test]
+    fn surfaces_of_light_are_drawn_with_the_particles() {
+        use crate::render::EffectPicture;
+        use crate::{EffectLook, EffectShape, ParticleStyle, RibbonPoint};
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let uploader = Uploader::new(&device, &queue);
+        let memory = &uploader.textures.memory;
+        let picture = EffectPicture::upload(&device, &queue, memory, (2, 2), &[255; 16]).unwrap();
+        let mut scene = Scene {
+            camera: Camera::look_at(Vec3::new(0.0, 3.0, 10.0), Vec3::ZERO),
+            light: Light::default(),
+            sky: Color::WHITE,
+            calculated_sky: None,
+            night: None,
+            cloudscape: None,
+            atmosphere: Atmosphere::default(),
+            effects: Effects::NONE,
+            surroundings: None,
+            lighting: Default::default(),
+            levels: Default::default(),
+            draws: DrawList::default(),
+            grass: Default::default(),
+            shadows: false,
+            shadow_radius: 40.0,
+            shadow_quality: ShadowQuality::SINGLE,
+            show_cascades: false,
+            post: Default::default(),
+            particles: Default::default(),
+            surfaces: Default::default(),
+            lights: Default::default(),
+            water: None,
+            weather: Default::default(),
+            lids: Vec::new(),
+            contacts: Default::default(),
+            fresh_clouds: false,
+        };
+        let targets = Targets::new(&device, (64, 64));
+        let timer = GpuTimer::new(&device, &queue);
+        let mut pass = MeshPass::new(&device, &queue, &uploader.textures);
+        let mut record = |scene: &Scene, targets: &Targets| {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            let textures = &uploader.textures;
+            let stats = pass.record(
+                &device,
+                &queue,
+                &mut encoder,
+                targets,
+                textures,
+                scene,
+                &timer,
+                false,
+            );
+            queue.submit([encoder.finish()]);
+            (stats.surfaces, pass.surfaces.textures().0)
+        };
+        assert_eq!(record(&scene, &targets), (PassStats::default(), 0));
+
+        let with_picture = EffectLook {
+            picture: Some(picture.clone()),
+            mask: Some(picture.clone()),
+            ..EffectLook::default()
+        };
+        // From far to near: two with the same pictures, then one without.
+        for (shape, z, look) in [
+            (EffectShape::Quad, -2.0, &with_picture),
+            (EffectShape::Ring { inner: 0.5 }, -1.0, &with_picture),
+            (EffectShape::Sphere, 0.0, &EffectLook::default()),
+        ] {
+            let place = Mat4::from_translation(Vec3::Z * z);
+            scene.surfaces.add(shape, place, look);
+        }
+        let seen = PassStats {
+            draw_calls: 2,
+            instances: 3,
+            triangles: 2 + 64 * 2 + 32 * 16 * 2,
+            vertices: 4 + 65 * 2 + 33 * 17,
+        };
+        assert_eq!(record(&scene, &targets), (seen, 0));
+        // With particles between them, and with something that bends: that needs
+        // a copy of the scene, which stays for the next time.
+        scene
+            .particles
+            .burst(&ParticleStyle::sparks(), Mat4::IDENTITY, 30);
+        let lens = EffectLook {
+            alpha: 0.0,
+            distort: 0.5,
+            ..EffectLook::default()
+        };
+        scene.surfaces.add(EffectShape::Dome, Mat4::IDENTITY, &lens);
+        let edge = |x: f32| RibbonPoint {
+            a: Vec3::new(x, 0.0, 1.0),
+            b: Vec3::new(x, 1.0, 1.0),
+            along: x,
+        };
+        scene
+            .surfaces
+            .add_ribbon(&[edge(0.0), edge(0.5), edge(1.0)], &with_picture);
+        let (stats, copies) = record(&scene, &targets);
+        // The ribbon is the closest, and has the pictures of the farthest two.
+        assert_eq!((stats.instances, stats.draw_calls, copies), (5, 3, 1));
+        // Another size of the frame, and nothing more to draw.
+        let larger = Targets::new(&device, (128, 64));
+        assert_eq!(record(&scene, &larger).0.instances, 5);
+        scene.surfaces.clear();
+        assert_eq!(record(&scene, &larger), (PassStats::default(), 1));
+        // The picture is not held by the pass once nothing shows it.
+        drop((with_picture, picture));
+        assert_eq!(memory.count(), 0);
     }
 
     #[test]

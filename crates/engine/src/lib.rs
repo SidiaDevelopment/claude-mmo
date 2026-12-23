@@ -132,7 +132,9 @@
 //! with clouds, and light, reflections and fog that come from it, is switched on
 //! with [`Context::set_sky`], its stars and moon with [`Context::set_night`]; see `crates/engine/SKY.md`. Smoke, fire and sparks
 //! come from [`Context::create_emitter`] and [`Context::burst`]
-//! (`crates/engine/PARTICLES.md`), glow around bright things from
+//! (`crates/engine/PARTICLES.md`), circles of runes, beams, shockwaves and the
+//! trail of a blade from [`Context::draw_effect`] and [`Context::draw_ribbon`]
+//! (`crates/engine/EFFECTS.md`), glow around bright things from
 //! [`Context::set_bloom`] (`crates/engine/POST.md`).
 //! Sharper shadows that reach further ([`Context::set_shadow_quality`]) and trees
 //! that move in the wind ([`Mesh::swaying`]) are described in
@@ -166,6 +168,7 @@ mod camera;
 mod cloudscape;
 mod color;
 mod context;
+mod effects;
 mod error;
 mod gltf_load;
 mod grass;
@@ -203,6 +206,7 @@ pub use camera::{Camera, Projected, Ray};
 pub use cloudscape::{CloudQuality, Cloudscape};
 pub use color::Color;
 pub use context::Context;
+pub use effects::{EffectBlend, EffectLook, EffectShape, RibbonPoint};
 pub use error::{EngineError, ModelError, ScreenshotError, SoundError};
 pub use gltf_load::{
     load_animated_gltf, load_gltf, load_gltf_marks, load_gltf_sharing, Mark, Pictures,
@@ -221,8 +225,8 @@ pub use particles::{
 };
 pub use post::{Bloom, NightLook};
 pub use render::{
-    AnimatedModel, CpuTimes, DisplayInfo, FilmFrame, GpuTimes, GpuTiming, GraphicsInterface, Grass,
-    GrassPatch, Mesh, PassStats, PostTimes, RenderStats,
+    AnimatedModel, CpuTimes, DisplayInfo, EffectPicture, FilmFrame, GpuTimes, GpuTiming,
+    GraphicsInterface, Grass, GrassPatch, Mesh, PassStats, PostTimes, RenderStats,
 };
 pub use shadow_quality::ShadowQuality;
 pub use sky::{CloudFront, CloudSide, Clouds, Sky, SkyFog};
