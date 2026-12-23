@@ -40,18 +40,30 @@ walk_to -37.3 -80.8
 film_rate ${fps}
 
 # --- 1. Night on the pier, and the sun rises: from the lighthouse round to the town
+# The clouds go from grey to red within six minutes of the morning (5.84 to 5.94) and
+# change little before and after, so those minutes get as much of the film as the others
+# together: the colours go on evenly.
 time hour 5.48
 weather fair
 cue townsfolk 5.5
+hour_at 0.9  5.48
+hour_at 2.2  5.66
+hour_at 3.3  5.77
+hour_at 4.3  5.845
+hour_at 5.2  5.872
+hour_at 6.0  5.892
+hour_at 6.8  5.92
+hour_at 7.6  5.965
+hour_at 8.5  6.035
+hour_at 9.4  6.14
+hour_at 10.6 6.33
 pose 0     17 2.6 79     -33 6 88     50
-pose 4     17 2.65 78.6  -29 6 78     50
-pose 9     16.4 2.75 77.4  -20 6 60   50
-pose 14.5  15.2 2.95 75  -8 6 44      50
-pose 20    14.4 3.1 73.4  0 6 34      50
+pose 2.6   17 2.65 78.6  -29 6 78     50
+pose 5.8   16.4 2.75 77.4  -20 6 60   50
+pose 9.2   15.2 2.95 75  -8 6 44      50
+pose 12.5  14.4 3.1 73.4  0 6 34      50
 wait 3
 film ${dir}/01.mkv
-at 1
-time_to 6.33 17.5
 film_end
 
 # --- 2. Morning at the gate and the forge
@@ -80,9 +92,6 @@ film ${dir}/03.mkv
 film_end
 
 # --- 4. Noon at the market
-# Whoever carries something may walk here again once there is something to be seen in
-# their hands, for example the porter instead of standing at the hall:
-#   cue townsfolk_walk porter drop_market crane_quay 2
 time hour 12.3
 weather fair
 cue townsfolk 13
@@ -90,7 +99,7 @@ cue townsfolk_put baker sell_bread
 cue townsfolk_put greengrocer sell_vegetables
 cue townsfolk_put weaver sell_cloth
 cue townsfolk_put fishwife sell_fish
-cue townsfolk_walk porter drop_market crane_quay 2
+cue townsfolk_put porter drop_market
 cue townsfolk_put beekeeper fountain_bench 0
 cue townsfolk_put herbalist fountain_bench 1
 cue townsfolk_put farmer hall_bench_s 0
@@ -98,7 +107,7 @@ cue townsfolk_put farmwife hall_bench_s 1
 cue townsfolk_put nils hall_play 0
 cue townsfolk_put pia hall_play 1
 cue townsfolk_put innkeeper notice_board
-cue townsfolk_walk washerwoman stream_wash laundry_row 33.4
+cue townsfolk_walk washerwoman stream_wash laundry_row 37.4
 cue townsfolk_walk clerk hall_door balcony_bench 2
 cue townsfolk_walk captain balcony_rail hall_bench_s 3
 pose 0     13.4 7.7 -17    5 6.3 -20.5   52
@@ -107,15 +116,17 @@ pose 6.6   4.5 7.4 -10.4   -6 6.3 -17    52
 pose 10    -2.5 7.2 -9.8   -12.5 6.2 -12.2 52
 wait 2
 film ${dir}/04.mkv
+# Only now, so that he passes the camera and does not walk into it.
+cue townsfolk_walk porter drop_market crane_quay
 film_end
 
 # --- 5. Afternoon, down the stream
 time hour 14.3
 cue townsfolk 14
-# Along the bank, but no farther than this: then she would wade through the water. As
-# soon as his sack is to be seen, the miller again, who takes the bridge:
-cue townsfolk_walk miller bakehouse_door mill_door 6.9
-cue townsfolk_walk washerwoman laundry_tavern stream_wash 30
+# The miller takes the bridge. The washerwoman comes along the bank towards the camera,
+# and not from farther away or any farther: there her way leads through the water.
+cue townsfolk_walk miller bakehouse_door mill_door 8
+cue townsfolk_walk washerwoman stream_wash laundry_tavern 7.2
 # Not among the herbs, where a tree hides him.
 cue townsfolk_put beekeeper bees
 pose 0     30.6 6.9 -50    29.5 5.2 -28  55
@@ -126,30 +137,37 @@ film ${dir}/05.mkv
 film_end
 
 # --- 6. The mill, and clouds draw in
+# A front as in the game, whose minutes go by nine times as fast. It comes from behind the
+# town, where the camera looks to, and is overhead at about 8 s. The clouds move as fast
+# as its line does (14 km in 150 s, times nine): so they come with it, and none appears in
+# the middle of the sky.
 time hour 16
 weather clear
+weather_front clear overcast 80
+cloud_speed 0
 cue townsfolk 14
-pose 0     37 11.3 -73     55 16 -62     55
-pose 13    44.5 11.9 -70   56 17 -62     55
+cue townsfolk_walk miller bakehouse_door mill_door 63
+pose 0     66.8 16.2 -48.2  53 19.5 -64    58
+pose 10.5  65.6 14.6 -50.8  52.5 20.5 -64  58
 wait 2
 film ${dir}/06.mkv
-at 1.5
-weather_to overcast 9.5 0
+front_to 170 10.5
+cloud_speed 800
 film_end
+cloud_speed off
+weather_front off
 
 # --- 7. Rain on the square, and people under the roof of the market hall
 time hour 16.8
 weather heavy_rain
 cue townsfolk 15
-cue townsfolk_walk porter crane_quay drop_market 50
+cue townsfolk_walk porter crane_quay drop_market 52
 cue townsfolk_put baker sell_bread
 cue townsfolk_put greengrocer sell_vegetables
 cue townsfolk_put farmer hall_bench_s 0
 cue townsfolk_put washerwoman hall_bench_s 1
 cue townsfolk_put nils hall_play
-# As soon as his crate is to be seen:
-#   cue townsfolk_walk porter crane_quay drop_market 50
-cue townsfolk_walk clerk balcony_bench hall_door 14
+cue townsfolk_gone clerk
 pose 0     14.4 8.2 -6     -3 6.6 -20    55
 pose 4.5   10 7.7 -9       -5 6.5 -19    54
 pose 9     4.4 7.3 -11.4   -7 6.4 -18.4  52
@@ -160,6 +178,8 @@ film_end
 # --- 8. A storm over the harbour at dusk, and how it clears for the night
 time hour 18.2
 weather thunderstorm
+# No lightning but the one below: with its time running the storm would add its own.
+weather_time 10
 cue townsfolk_gone
 pose 0     26 3.1 42       10 3.2 57     52
 pose 8     20.5 3 41.6     3 3.6 59      52
@@ -174,6 +194,7 @@ time_to 19.6 9
 film_end
 
 # --- 9. Evening before the tavern
+weather_time running
 weather clear
 time hour 20.3
 cue townsfolk 20
