@@ -5,12 +5,14 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use clap::Args;
+use collision::path::NavGrid;
 use collision::CollisionWorld;
 use gamedata::GameData;
 use netclient::TrustedCa;
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 
 use crate::docker::Docker;
+use crate::nav::way_grid;
 
 #[derive(Args, Clone)]
 pub struct BackendArgs {
@@ -73,6 +75,8 @@ pub struct Backend {
     pub data: GameData,
     /// The solid parts of each map, for predicting movement.
     pub solids: HashMap<String, CollisionWorld>,
+    /// Where a player can walk on each map, for finding the way.
+    pub ways: HashMap<String, NavGrid>,
     pub movement_only: bool,
     pub docker: Docker,
     database: Option<PgConnectOptions>,
@@ -97,10 +101,13 @@ impl Backend {
         let ca = TrustedCa::from_file(&args.ca)?;
         let dir = args.data.clone().or_else(GameData::locate_dir);
         let data = GameData::load(dir.context("no data directory found; use --data")?)?;
-        let solids = data
-            .maps
-            .iter()
-            .map(|(key, map)| (key.clone(), CollisionWorld::new(map)));
+        let mut solids = HashMap::new();
+        let mut ways = HashMap::new();
+        for (key, map) in &data.maps {
+            let world = CollisionWorld::new(map);
+            ways.insert(key.clone(), way_grid(map, &world, &data.game.player));
+            solids.insert(key.clone(), world);
+        }
         let pick = |given: &Option<String>, choices: [&str; 3]| {
             given
                 .clone()
@@ -117,7 +124,8 @@ impl Backend {
             ),
             ca,
             gateway: args.gateway.clone(),
-            solids: solids.collect(),
+            solids,
+            ways,
             data,
             movement_only: args.movement_only,
             docker: Docker::new(pick(&args.project, ["mmo", "mmo-test", "mmo-p2"])),

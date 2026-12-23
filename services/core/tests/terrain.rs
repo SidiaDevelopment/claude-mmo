@@ -14,6 +14,17 @@ const EAST: [f32; 2] = [1.0, 0.0];
 
 /// The field of the other tests, 60 x 50 metres, with these heights.
 fn hilly(water: Option<f32>, wolf: Option<[f32; 2]>, height: impl Fn(f32, f32) -> f32) -> Harness {
+    hilly_around([10.0; 2], water, wolf, height)
+}
+
+/// The same with another spawn. Characters only enter where one can walk to
+/// it.
+fn hilly_around(
+    spawn: [f32; 2],
+    water: Option<f32>,
+    wolf: Option<[f32; 2]>,
+    height: impl Fn(f32, f32) -> f32,
+) -> Harness {
     let mut data = GameData::load(data_dir()).unwrap();
     let size = [121, 101];
     let heights = (0..size[0] * size[1])
@@ -25,7 +36,7 @@ fn hilly(water: Option<f32>, wolf: Option<[f32; 2]>, height: impl Fn(f32, f32) -
         key: "field".into(),
         min: [0.0; 2],
         max: [60.0, 50.0],
-        spawn: [10.0; 2],
+        spawn,
         obstacle: vec![],
         npc: vec![],
         portal: vec![],
@@ -121,6 +132,23 @@ fn a_position_that_became_unwalkable_is_left() {
 }
 
 #[test]
+fn a_position_that_was_built_around_is_left_for_the_spawn() {
+    // A ring that cannot be climbed, with level ground inside.
+    let ring = |x: f32, z: f32| (4.0..6.0).contains(&(x - 40.0).hypot(z - 30.0));
+    let mut h = hilly(None, None, |x, z| if ring(x, z) { 5.0 } else { 0.0 });
+    h.enter(1, "inside", 40.0, 30.0, 100);
+    let p = entered(&h.events(1), "inside").position;
+    assert!((p.x - 10.0).hypot(p.z - 10.0) <= 3.1, "{p:?}");
+    h.enter(1, "beside", 40.0, 20.0, 100);
+    let p = entered(&h.events(1), "beside").position;
+    assert_eq!((p.x, p.z), (40.0, 20.0));
+    // Outside of the map: far from any place on it.
+    h.enter(1, "beyond", 500.0, 20.0, 100);
+    let p = entered(&h.events(1), "beyond").position;
+    assert!((p.x - 10.0).hypot(p.z - 10.0) <= 3.1, "{p:?}");
+}
+
+#[test]
 fn a_wolf_goes_around_a_cliff() {
     // A ridge across the way, with an end at z = 14.
     let ridge = |x: f32, z: f32| (29.9..32.1).contains(&x) && z < 14.1;
@@ -141,7 +169,7 @@ fn a_wolf_goes_around_a_cliff() {
 #[test]
 fn a_wolf_does_not_climb_to_a_player_on_a_plateau() {
     let on_top = |x: f32, z: f32| (x - 25.0).abs() < 5.1 && (z - 25.0).abs() < 5.1;
-    let mut h = hilly(None, Some([33.0, 25.0]), |x, z| {
+    let mut h = hilly_around([25.0; 2], None, Some([33.0, 25.0]), |x, z| {
         if on_top(x, z) {
             4.0
         } else {
@@ -158,7 +186,7 @@ fn a_wolf_does_not_climb_to_a_player_on_a_plateau() {
 #[test]
 fn a_wolf_does_not_swim() {
     // Half a metre deep at x = 31, and deeper to the west of it.
-    let mut h = hilly(Some(1.0), Some([36.0, 10.0]), |x, _| {
+    let mut h = hilly_around([45.0, 10.0], Some(1.0), Some([36.0, 10.0]), |x, _| {
         ((x - 26.0) * 0.1).max(-1.0) + if x < 20.0 { 5.0 } else { 0.0 }
     });
     h.enter(1, "a", 28.0, 10.0, 100);

@@ -233,7 +233,7 @@ breakwater and pier are not in it. `beach.save_height_map` writes both files.
 - Do not rebuild the town's models with `build.py` while a baked light map is
   in use: their light map UVs are older than the scripts' layout.
 
-## The new town (a proposal, not in the game yet)
+## The new town
 
     blender -b --factory-startup --python tools/blender/town_layout.py
     blender -b --factory-startup --python tools/blender/town_plan.py -- FOLDER all
@@ -248,6 +248,7 @@ pictures. After a change run the first until it says `PROBLEMS 0`.
 | `town_design.py` | all decisions: levels, streets, walls, houses and what stands round them |
 | `town_people.py` | townsfolk: activity spots, homes, days, days of rain, meeting places |
 | `town_layout.py` | ground, placing, walkability check, files |
+| `town_export.py` | the game's map from `town_layout.json` |
 | `town_layout.json` | the result. `things` is a table, its columns are in `columns` |
 | `town.height.png` | ground for feet, with the decks of both bridges and the pier |
 | `town.ground.png` | ground to draw, open under the decks |
@@ -257,18 +258,18 @@ pictures. After a change run the first until it says `PROBLEMS 0`.
   heights, so one map file covers town and shore.
 - Fences follow the ground: `slope` shears a piece (metres up per metre along
   its +x), `stretch` lengthens it along its x.
-- `obstacles` are what blocks feet: boxes with `yaw`, or circles with `r`. The
-  game's boxes cannot turn yet. Open buildings (market hall, forge, tavern yard)
+- `obstacles` are what blocks feet: boxes with `yaw`, or circles with `r`. Open buildings (market hall, forge, tavern yard)
   use the hand-written boxes `SOLID` in `town_layout.py`, because
   `town_buildings.json` only has their outline.
 - Stairs are only to look at: the ground under them is a ramp.
 - Stream and pond lie above the sea and need water surfaces of their own.
 - `need_new_animations` lists activities the characters cannot act out yet.
 
-To load it, the game needs in `data/maps/town.toml`: a `terrain` section on
-`town.height.png`, `bounds`, spawn, portal and the merchant's place from the
-json, `obstacles` made from its list, and no boxes that close the beach; in
-`meadow.toml` the portal's `target_pos` becomes `arrival`. The client places
-its scenery in `client/src/view` (`layout`, `plan`, `dressing`, `masonry`,
-`coast`, `ground`, `forest`, `lamps`, `smoke`): for this map these would read
-the json instead. The baked light has to be made again.
+`town_layout.py` ends by running `town_export.py` (also runs alone, with plain
+Python), if it found no problem. That writes the game's map: `data/maps/town.toml`
+between its marker lines, `data/maps/town.height.png` and in `meadow.toml` the
+place where the portal to the town leads. Of `obstacles`, buildings, walls, fences,
+trees and large or tall props block (`blocks`); small ones do not. It adds what
+stands on the beach from `shore_layout.json`, and the edge of the woods. Afterwards
+run `cargo test -p collision --test town`: it walks through the result with the
+game's own rules.

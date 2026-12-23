@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use collision::path::Region;
 use collision::{distance, CollisionWorld};
 use gamedata::{GameData, Heightfield, MapDef};
 use protocol::Vec3;
@@ -234,6 +235,26 @@ fn no_place_inside_the_walls_is_cut_off_and_nobody_gets_behind_them() {
             p.z < 30.0 && !way_out && !inside_the_walls([p.x, p.z])
         });
     assert_eq!(behind, None);
+}
+
+/// Characters whose saved place is outside of the region are moved to the
+/// spawn, so it has to be everything that one can get to.
+#[test]
+fn the_region_around_the_spawn_is_what_one_can_reach() {
+    let (walk, map) = (Walk::town(), &data().maps["town"]);
+    let radius = data().game.player.radius;
+    let start = walk.world.ground_at(map.spawn);
+    let region = Region::around(map, &walk.world, radius, start);
+    for i in (0..walk.free.len()).filter(|i| walk.free[*i]) {
+        let p = walk.place(i);
+        let inside = region.contains(&walk.world, p);
+        assert!(inside || !walk.reached[i], "{p:?} would be left");
+        // The region also knows ways that lead diagonally.
+        assert!(
+            !inside || walk.reached[i] || walk.way_to([p.x, p.z]) < 0.5,
+            "{p:?}"
+        );
+    }
 }
 
 /// A single steep square would be a post that nobody sees.

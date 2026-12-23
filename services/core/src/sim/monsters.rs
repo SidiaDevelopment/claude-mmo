@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::Context;
+use collision::path::{NavGrid, PathFinder};
 use collision::{distance, CollisionWorld};
 use gamedata::{GameData, MapDef, MonsterDef};
 use protocol::{EntityId, GameEvent, Vec3, TICK_DT, TICK_HZ};
@@ -21,7 +22,6 @@ use uuid::Uuid;
 
 use super::grid::GridEntry;
 use super::map::{facing, ticks, MapState};
-use super::path::{NavGrid, PathFinder};
 use super::view::Audience;
 
 /// An idle monster looks for players every this many ticks.

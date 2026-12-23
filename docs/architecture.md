@@ -703,6 +703,20 @@ ground. Without it the ground is flat at height 0, exactly as before.
   height. There are no line-of-sight rules.
 * **Saved positions**: the saved height is ignored. A place that cannot be
   walked on any more is left for the nearest one that can, up to 10 m away,
-  and otherwise for the map's spawn.
+  and otherwise for the map's spawn. The same goes for a place from which one
+  cannot walk to the spawn (`collision::path::Region`, computed once when the
+  map starts): nobody comes back inside a new building or behind a wall.
+* **Turned boxes**: a box obstacle may have a `rotation` in degrees around the
+  vertical axis, counted like yaw (+z turns towards +x). `gamedata` computes its
+  sine and cosine without the platform's functions, for the same reason.
+* **The town is generated** from its design: `tools/blender/town_layout.py`
+  checks the design and `town_export.py` writes `data/maps/town.toml` (between
+  its two marker lines), `town.height.png` and the meadow's arrival point.
+  Change `tools/blender/town_design.py`, not these files. The height map is the
+  ground for feet, with the decks of the bridges and the pier; it goes on into
+  the sea, where the wading depth stops players. `water_level` is the sea's: the
+  stream and the pond lie higher, are at most 0.5 m deep and can be waded
+  through. `crates/collision/tests/town.rs` compares the loaded map with the
+  design.
 * A map does not load if its spawn, a portal, an arrival point, an NPC or the
   centre of a spawner lies on ground that cannot be walked on.
