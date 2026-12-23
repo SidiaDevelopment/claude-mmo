@@ -445,6 +445,7 @@ async fn newer_session_evicts_then_kicks(pool: PgPool) {
     let mut events = env.watch("g1").await;
     let (account, first, character) = env.player("Alice").await;
     env.enter(account, first, character).await.unwrap();
+    let before = position_x(&env.pool).await;
 
     let second = env.open("g2", account).await;
     assert_eq!(next_kick(&mut events).await, first);
@@ -456,11 +457,8 @@ async fn newer_session_evicts_then_kicks(pool: PgPool) {
         }]
     );
     assert_eq!(env.owner(character).await, (None, 2));
-    let saved_x: f32 = sqlx::query_scalar("SELECT pos_x FROM characters")
-        .fetch_one(&env.pool)
-        .await
-        .unwrap();
-    assert_eq!(saved_x, 1.0, "the eviction saved");
+    let saved = position_x(&env.pool).await;
+    assert_eq!(saved, before + 1.0, "the eviction saved");
 
     assert_eq!(
         env.enter(account, first, character)
@@ -482,6 +480,13 @@ async fn newer_session_evicts_then_kicks(pool: PgPool) {
             .owner_epoch,
         3
     );
+}
+
+async fn position_x(pool: &PgPool) -> f32 {
+    sqlx::query_scalar("SELECT pos_x FROM characters")
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 
 #[sqlx::test(migrations = "../../migrations")]
