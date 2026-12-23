@@ -150,7 +150,9 @@ flash count in the same frame without any work. Only the *direction* of the sun 
 in the picture. After it has moved by 0.4 degrees that part is calculated again,
 spread over frames.
 
-- One bounce, and no light of lamps in it.
+- One bounce, and no light of lamps in it. What was thrown back more often is a share of
+  the light of the open sky (`MORE_BOUNCES` in `sky.wgsl`), larger where less of the sky
+  is seen: it is what one sees by deep under a roof.
 - A wall thinner than a cell is one cell thick, and very thin things (a fence, a
   rope) hide only a part. Light does not leak through closed walls of houses, but
   corners are as soft as the cells are large. What is smaller than that is the job
