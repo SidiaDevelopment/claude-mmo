@@ -134,9 +134,18 @@ pub fn ground(ray: &Ray, reach: f32, height: impl Fn(f32, f32) -> f32) -> Option
 }
 
 /// Distance to the first thing on the ray that one cannot see through, up to
-/// `reach`: an obstacle or a hill.
-pub fn first_opaque(ray: &Ray, world: &World, reach: f32) -> Option<f32> {
-    let obstacle = first_obstacle(ray, &world.obstacles).filter(|d| *d < reach);
+/// `reach`: an obstacle or a hill. `open`: which obstacles do not count.
+pub fn first_opaque(
+    ray: &Ray,
+    world: &World,
+    reach: f32,
+    open: impl Fn(&Obstacle) -> bool,
+) -> Option<f32> {
+    let hits = world.obstacles.iter().filter_map(|o| {
+        let hit = obstacle(ray, o).filter(|d| *d < reach)?;
+        (!open(o)).then_some(hit)
+    });
+    let obstacle = hits.min_by(f32::total_cmp);
     // Flat ground hides nobody who stands on it.
     let hills = world.collision.terrain().is_some();
     let hill = hills

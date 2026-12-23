@@ -1,5 +1,6 @@
 //! The models of a designed town: what is drawn of them, and what their marks say.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -36,6 +37,8 @@ pub struct TownModel {
     pub bounds: (Vec3, Vec3),
     /// Its shape, if it is a roof.
     pub shelter: Option<Arc<MeshData>>,
+    /// The same of those that were asked for.
+    pub shape: Option<MeshData>,
     pub sways: bool,
 }
 
@@ -49,20 +52,23 @@ impl TownModel {
     }
 }
 
-/// Loads models in the order of their names, on all processor cores.
+/// Loads models in the order of their names, on all processor cores. `shapes`: of which
+/// the shape is needed as well.
 pub fn load(
     ctx: &Context,
     folder: &Path,
     pictures: &Pictures,
     models: &[(&str, Option<Sway>)],
+    shapes: &HashSet<&str>,
 ) -> Result<Vec<TownModel>, ModelError> {
     let parsed = parse_all(folder, pictures, models)?;
     let models = parsed.into_iter().zip(models);
-    let upload = |(Parsed { mut shape, marks }, (_, sway)): (Parsed, &(_, Option<Sway>))| {
+    let upload = |(Parsed { mut shape, marks }, (name, sway)): (Parsed, &(_, Option<Sway>))| {
         let bounds = shape.bounds().unwrap_or_default();
         let size = bounds.1 - bounds.0;
         let is_roof = sway.is_none() && size.cmpge(ROOF).all();
         let shelter = is_roof.then(|| Arc::new(rain_cover::shape(&shape)));
+        let kept = shapes.contains(name).then(|| rain_cover::shape(&shape));
         let glass = lamps::split_glass(&mut shape);
         let windows: Vec<Vec3> = marks
             .iter()
@@ -82,6 +88,7 @@ pub fn load(
             marks,
             bounds,
             shelter,
+            shape: kept,
             sways: sway.is_some(),
         })
     };

@@ -9,7 +9,7 @@ use std::rc::Rc;
 use engine::{
     Color, Context, Mat4, Mesh, ModelError, Ray, SurfaceDetail, Surroundings, Vec2, Vec3,
 };
-use gamedata::MapDef;
+use gamedata::{GameData, MapDef};
 
 use super::atmosphere::{Look, HORIZON};
 use super::clock::Clock;
@@ -26,9 +26,9 @@ use super::rain_cover::Things;
 use super::scene_options::ViewDistance;
 use super::shore::ShoreScene;
 use super::smoke::{Chimneys, Rising};
-use super::town::{fresh_water, Design, Moment as TownMoment, TownScene};
+use super::town::{fresh_water, Design, Moment as TownMoment, Seat, TownScene};
 use super::weather::Ground;
-use super::{beyond, forest, ground, masonry, raycast};
+use super::{beyond, forest, ground, masonry, raycast, townsfolk};
 use crate::sea_sound::AtSea;
 use crate::weather::sound::Heard;
 use crate::weather::{lamps_at, Shown};
@@ -126,12 +126,18 @@ struct Shared {
 pub struct Sceneries {
     props: Rc<Props>,
     shared: Rc<Shared>,
+    /// By map, where townsfolk sit.
+    sitting: HashMap<String, Vec<Vec2>>,
     known: HashMap<String, Rc<Scenery>>,
 }
 
 impl Sceneries {
-    pub fn new(props: Props) -> Self {
+    pub fn new(props: Props, data: &GameData) -> Self {
+        let people = data.people.iter();
         Self {
+            sitting: people
+                .map(|(map, people)| (map.clone(), townsfolk::sitting(people)))
+                .collect(),
             props: Rc::new(props),
             shared: Rc::default(),
             known: HashMap::new(),
@@ -143,7 +149,13 @@ impl Sceneries {
             return Ok(scenery.clone());
         }
         let start = std::time::Instant::now();
-        let scenery = Rc::new(Scenery::new(ctx, &self.props, &self.shared, map)?);
+        let scenery = Rc::new(Scenery::new(
+            ctx,
+            &self.props,
+            &self.shared,
+            map,
+            self.sitting.get(&map.key).map_or(&[], Vec::as_slice),
+        )?);
         tracing::info!(map = map.key, took = ?start.elapsed(), "built the scenery");
         self.known.insert(map.key.clone(), scenery.clone());
         Ok(scenery)
@@ -156,6 +168,7 @@ impl Scenery {
         props: &Rc<Props>,
         shared: &Rc<Shared>,
         map: &MapDef,
+        sitting: &[Vec2],
     ) -> Result<Self, ModelError> {
         let whole = map;
         let map = &*Coast::land(map);
@@ -165,7 +178,9 @@ impl Scenery {
         let design = Design::of(map, &props.assets);
         let design = design.map_err(|e| ModelError::InvalidMesh(format!("{e:#}")))?;
         let town = design.as_deref();
-        let town = town.map(|d| TownScene::new(ctx, props, d)).transpose()?;
+        let town = town
+            .map(|d| TownScene::new(ctx, props, d, sitting))
+            .transpose()?;
         if let (Some(design), Some(shore)) = (&design, &mut shore) {
             let (water, flat) = fresh_water(design)?;
             shore.add_fresh_water(water, ctx.create_mesh(&flat)?);
@@ -316,6 +331,16 @@ impl Scenery {
         &self.land
     }
 
+    /// The seats of the townsfolk.
+    pub fn seats(&self) -> &[Seat] {
+        self.town.as_ref().map_or(&[], |town| &town.seats)
+    }
+
+    /// Where things stand that are in the way of feet, but not of eyes.
+    pub fn open(&self) -> &[Vec2] {
+        self.town.as_ref().map_or(&[], |town| &town.open)
+    }
+
     /// See [`Self::particles`](field@Self::particles).
     pub fn particles(&self) -> bool {
         self.particles.get()
@@ -367,9 +392,9 @@ impl Scenery {
         };
         ctx.set_light_time(grass.wind_time);
         self.dark.set(lamps.unwrap_or(0.0).abs());
-        shared
-            .lamps
-            .show(ctx, &self.map, &self.lanterns, self.dark());
+        let daylight = moment.map_or(1.0, |m| m.daylight());
+        let light = (self.dark(), daylight);
+        shared.lamps.show(ctx, &self.map, &self.lanterns, light);
         self.particles.set(scene.particles);
         shared
             .chimneys

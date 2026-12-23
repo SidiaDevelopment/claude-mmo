@@ -372,8 +372,8 @@ struct Pose {
 
 impl Actors {
     /// Where the feet of somebody of the town are drawn. The picture takes the steps
-    /// for which they jump on the server.
-    pub fn villager(&self, id: EntityId) -> Option<Vec3> {
+    /// for which they jump on the server. And how much lower the head is of who sits.
+    pub fn villager(&self, id: EntityId) -> Option<(Vec3, f32)> {
         self.villagers.place(id)
     }
 
@@ -447,7 +447,8 @@ impl Actors {
                 }
             }
         }
-        self.villagers.draw(ctx, &models.townsfolk, world, now);
+        self.villagers
+            .draw(ctx, &models.townsfolk, world, scenery.seats(), now);
         let villagers = self.villagers.places();
         in_grass.extend(villagers.map(|at| (at, townsfolk::IN_GRASS)));
         for corpse in &world.effects.corpses {

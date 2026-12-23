@@ -5,6 +5,7 @@
 
 mod models;
 mod scene;
+mod seats;
 mod stream;
 
 use std::collections::BTreeMap;
@@ -17,6 +18,7 @@ use gamedata::{Heightfield, MapDef};
 use serde::Deserialize;
 
 pub use scene::{Moment, TownScene};
+pub use seats::Seat;
 pub use stream::fresh_water;
 
 /// Maps that have such files.

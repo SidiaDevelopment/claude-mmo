@@ -135,6 +135,7 @@ impl ShoreScene {
         let glass = glass.transpose()?.map(|mesh| (mesh, on_pier));
         let lanterns = marked("lantern_").into_iter();
         let lanterns = lanterns.map(|place| Lantern {
+            fire: false,
             place,
             strength: 1.0,
         });

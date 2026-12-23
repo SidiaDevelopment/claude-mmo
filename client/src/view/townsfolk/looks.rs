@@ -14,12 +14,18 @@ pub const IDLE: &str = "idle";
 const WALK: &str = "walk";
 const CARRY: &str = "carry";
 const SIT: &str = "sit";
+const SIT_DRINK: &str = "sit_drink";
 /// Who is in neither file looks like this.
 const STRANGER: &str = "models/player.gltf";
 /// Metres per second at which the feet of players and merchants do not slide.
 const STAND_IN_PACE: f32 = 4.8;
 /// Tools are made for adults.
 const TOOL_OF_CHILD: f32 = 0.72;
+
+/// Whether the clip is one for a seat.
+pub fn is_seated(clip: &str) -> bool {
+    [SIT, SIT_DRINK].contains(&clip)
+}
 
 /// The table of the models. Fields that only their makers need are not read.
 #[derive(Debug, Clone, Default, Deserialize)]

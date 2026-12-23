@@ -14,6 +14,7 @@ use gamedata::{MapDef, Obstacle, People, Pose};
 use protocol::EntityId;
 
 use super::land;
+use super::town::Seat;
 use crate::game::entities::{Entity, Kind};
 use crate::game::interpolation::lerp_angle;
 use crate::game::{ground_distance, yaw_towards, World};
@@ -48,6 +49,12 @@ const HOUSE: f32 = 4.0;
 const INSIDE: f32 = 0.5;
 /// How near one is to a seat that one sits on.
 const ON_SEAT: f32 = 0.4;
+/// Metres above the ground of the seat that the clips are made for, at scale 1; and how
+/// much lower than standing the head is then.
+const SEAT: f32 = 0.45;
+const HEAD_LOWER: f32 = 0.42;
+/// How fast they get onto a seat of another height, per second.
+const SETTLING: f32 = 6.0;
 /// Joint for tools.
 const HAND: &str = "hand_r";
 /// Half the distance between two feet, as for players.
@@ -235,6 +242,14 @@ fn to_house(map: &MapDef, at: Vec2) -> Option<Vec2> {
     ways.min_by(|a, b| a.length().total_cmp(&b.length()))
 }
 
+/// All places where somebody sits.
+pub fn sitting(people: &People) -> Vec<Vec2> {
+    let seats = people.spots.values().filter(|s| s.pose == Pose::Seat);
+    seats
+        .flat_map(|spot| spot.places.iter().copied().map(Vec2::from))
+        .collect()
+}
+
 fn on_seat(people: Option<&People>, at: Vec3) -> bool {
     let at = Vec2::new(at.x, at.z);
     let mut seats = people
@@ -273,6 +288,10 @@ struct Villager {
     speed: f32,
     /// Seconds since they last moved.
     still: f32,
+    /// How far they sit, from 0 to 1.
+    seated: f32,
+    /// Metres that they are lifted up for the seat below them, or down.
+    raised: f32,
     /// Metres walked, for hops.
     walked: f32,
     clip: String,
@@ -295,6 +314,8 @@ impl Villager {
             yaw,
             speed: 0.0,
             still: PAUSE,
+            seated: 0.0,
+            raised: 0.0,
             walked: 0.0,
             clip: looks::IDLE.to_owned(),
             animator,
@@ -380,6 +401,18 @@ impl Villager {
         animator.update(dt);
     }
 
+    /// Onto the seat that is there. `part`: of the way to it, from 0 to 1.
+    fn settle(&mut self, models: &Townsfolk, seats: &[Seat], part: f32) {
+        let sits = looks::is_seated(&self.clip);
+        let away = |seat: &&Seat| seat.at.distance(Vec2::new(self.at.x, self.at.z));
+        let seat = seats.iter().filter(|seat| sits && away(seat) < ON_SEAT);
+        let seat = seat.min_by(|a, b| away(a).total_cmp(&away(b)));
+        let made_for = SEAT * models.figure(&self.person).scale;
+        let raised = seat.map_or(0.0, |seat| seat.height - self.at.y - made_for);
+        self.raised += (raised - self.raised) * part;
+        self.seated += (f32::from(u8::from(sits)) - self.seated) * part;
+    }
+
     /// Where the feet are and how much of the full size there is.
     fn seen(&self, leaving: bool, now: f64) -> (Vec3, f32) {
         let Some((passing, start)) = self.passing else {
@@ -414,17 +447,26 @@ pub struct Villagers {
 }
 
 impl Villagers {
-    /// Where somebody is drawn, on the ground.
-    pub fn place(&self, id: EntityId) -> Option<Vec3> {
-        self.here.get(&id).map(|v| v.at)
+    /// Where somebody is drawn, and how much lower the head is than standing.
+    pub fn place(&self, id: EntityId) -> Option<(Vec3, f32)> {
+        let villager = self.here.get(&id)?;
+        let at = villager.at + Vec3::Y * villager.raised;
+        Some((at, villager.seated * HEAD_LOWER))
     }
 
     pub fn places(&self) -> impl Iterator<Item = Vec3> + '_ {
         self.here.values().map(|v| v.at)
     }
 
-    pub fn draw(&mut self, ctx: &mut Context, models: &Townsfolk, world: &World, now: f64) {
-        self.advance(models, world, now, ctx.frame_dt());
+    pub fn draw(
+        &mut self,
+        ctx: &mut Context,
+        models: &Townsfolk,
+        world: &World,
+        seats: &[Seat],
+        now: f64,
+    ) {
+        self.advance(models, world, seats, now, ctx.frame_dt());
         for (villager, leaving) in (self.here.values().map(|v| (v, false)))
             .chain(self.leaving.iter().map(|villager| (villager, true)))
         {
@@ -432,7 +474,7 @@ impl Villagers {
         }
     }
 
-    fn advance(&mut self, models: &Townsfolk, world: &World, now: f64, dt: f32) {
+    fn advance(&mut self, models: &Townsfolk, world: &World, seats: &[Seat], now: f64, dt: f32) {
         let people = world.data.people.get(&world.map.key);
         let townsfolk = world.entities.iter().filter_map(|(id, entity)| {
             let Kind::Townsperson { person, doing } = &entity.kind else {
@@ -445,6 +487,12 @@ impl Villagers {
             present.insert(id);
             let (wanted, yaw) = world.drawn(entity, now);
             let begun = self.begun;
+            // Who is seen for the first time sits already.
+            let settling = if self.here.contains_key(&id) {
+                1.0 - (-SETTLING * dt).exp()
+            } else {
+                1.0
+            };
             let villager = self.here.entry(id).or_insert_with(|| {
                 let mut new = Villager::new(models, id, person, wanted, yaw);
                 if begun {
@@ -479,6 +527,7 @@ impl Villagers {
                 villager.speed = villager.speed.max(PACE);
             }
             villager.animate(models, people, dt);
+            villager.settle(models, seats, settling);
         }
         for (_, mut gone) in self.here.extract_if(|id, _| !present.contains(id)) {
             let door = Door::of(world, &gone.person, gone.at);
@@ -524,7 +573,8 @@ fn draw(
         ground(0.0, reach) - ground(0.0, -reach),
     ) / (2.0 * reach);
     // Beside a wall or the edge of a pier it is no slope.
-    let deeper = slope.length().min(1.0) * STANCE;
+    let deeper = slope.length().min(1.0) * STANCE * (1.0 - villager.seated);
+    let feet = feet + Vec3::Y * villager.raised;
     let turned = Mat4::from_rotation_y(villager.yaw);
     let scaled = Mat4::from_scale(Vec3::splat(figure.scale * size));
     match (&figure.shape, &villager.animator) {

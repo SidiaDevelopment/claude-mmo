@@ -18,6 +18,13 @@ const LIGHT: Color = Color::linear(1.0, 0.42, 0.19);
 /// to its wall that the wall would be white.
 const AT_WALL: f32 = 0.45;
 
+/// How much stronger a fire is at noon than at night. The engine lets daylight outshine
+/// lamps wherever they are, but a hearth stands in the shade of its roof, where one works
+/// in its light by day as well.
+const FIRE_AT_NOON: f32 = 1.7;
+/// Smaller changes of the light are not worth telling the engine.
+const STEP: f32 = 0.01;
+
 /// The part of a model that glows, for the game to turn up and down.
 pub struct Glass {
     pub mesh: Mesh,
@@ -31,6 +38,20 @@ pub struct Glass {
 pub struct Lantern {
     pub place: Vec3,
     pub strength: f32,
+    /// Burns by day as well.
+    pub fire: bool,
+}
+
+impl Lantern {
+    /// `lit`: how far lanterns are turned up, `daylight`: how much of it there is, both
+    /// from 0 to 1.
+    fn brightness(&self, lit: f32, daylight: f32) -> f32 {
+        if self.fire {
+            self.strength * (1.0 + (FIRE_AT_NOON - 1.0) * daylight)
+        } else {
+            self.strength * lit
+        }
+    }
 }
 
 /// Takes what glows out of a model. `None` if nothing does.
@@ -76,41 +97,48 @@ struct Shining {
     map: String,
     lights: Vec<(LocalLight, Lantern)>,
     lit: f32,
+    daylight: f32,
 }
 
 impl Lamps {
-    /// Call every frame. `lit`: 0 to 1.
-    pub fn show(&self, ctx: &mut Context, map: &str, lanterns: &[Lantern], lit: f32) {
+    /// Call every frame. `lit`: 0 to 1. `daylight`: as of
+    /// [`Moment::daylight`](super::clock::Moment::daylight).
+    pub fn show(
+        &self,
+        ctx: &mut Context,
+        map: &str,
+        lanterns: &[Lantern],
+        (lit, daylight): (f32, f32),
+    ) {
         let mut shining = self.shining.borrow_mut();
-        if lit <= 0.0 {
-            *shining = None;
-            return;
-        }
         let shine = |lantern: &Lantern| {
             let light = PointLight::lantern(lantern.place);
             PointLight {
                 color: LIGHT,
-                intensity: light.intensity * lantern.strength * lit,
+                intensity: light.intensity * lantern.brightness(lit, daylight),
                 ..light
             }
         };
         match &mut *shining {
-            Some(now) if now.map == map => {
-                if now.lit != lit {
-                    now.lit = lit;
+            Some(now) if now.map == map && (now.lit > 0.0) == (lit > 0.0) => {
+                let changed = (now.lit - lit).abs().max((now.daylight - daylight).abs());
+                if changed > STEP || (changed > 0.0 && [0.0, 1.0].contains(&lit)) {
+                    (now.lit, now.daylight) = (lit, daylight);
                     for (light, lantern) in &now.lights {
                         ctx.change_light(light, shine(lantern));
                     }
                 }
             }
             other => {
-                let lights = lanterns.iter();
+                // By day only the fires.
+                let lights = lanterns.iter().filter(|l| l.fire || lit > 0.0);
                 *other = Some(Shining {
                     map: map.to_owned(),
                     lights: lights
                         .map(|lantern| (ctx.create_light(shine(lantern)), *lantern))
                         .collect(),
                     lit,
+                    daylight,
                 });
             }
         }
@@ -138,6 +166,7 @@ impl Glass {
         Lantern {
             place: model.transform_point3(self.middle),
             strength: self.strength,
+            fire: false,
         }
     }
 }
@@ -146,6 +175,23 @@ impl Glass {
 mod tests {
     use super::super::props::Prop;
     use super::*;
+
+    #[test]
+    fn fires_burn_by_day_and_lanterns_do_not() {
+        let lantern = Lantern {
+            place: Vec3::ZERO,
+            strength: 1.0,
+            fire: false,
+        };
+        let fire = Lantern {
+            fire: true,
+            ..lantern
+        };
+        assert_eq!(lantern.brightness(0.0, 1.0), 0.0);
+        assert_eq!(fire.brightness(0.0, 1.0), FIRE_AT_NOON);
+        // At night as any other light.
+        assert_eq!(lantern.brightness(1.0, 0.0), fire.brightness(1.0, 0.0));
+    }
 
     #[test]
     fn lamp_posts_and_houses_have_one_lantern_each() {

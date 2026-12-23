@@ -114,8 +114,9 @@ fn ambient_from(normal: vec3<f32>) -> vec3<f32> {
     return ambient_of_sky(normal) + ground_glow() * (0.5 - 0.5 * normal.y);
 }
 
-// Part of the light of the open sky.
-const MORE_BOUNCES: f32 = 0.13;
+// Part of the light of the open sky. Only the first bounce is worked out, so this stands for
+// all others: with less, whoever is a few steps under a roof is black beside a sunny street.
+const MORE_BOUNCES: f32 = 0.26;
 
 // The ambient light at a place: of the sky what is seen of it from there, and what
 // the ground and the walls around throw back of the light that they get. All

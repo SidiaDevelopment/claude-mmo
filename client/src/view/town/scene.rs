@@ -1,15 +1,16 @@
 //! Everything that stands in a designed town, and how much of it is drawn.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use engine::{Color, Context, Mat4, Mesh, MeshData, ModelError, Ray, Sway, Vec3};
+use engine::{Color, Context, Mat4, Mesh, MeshData, ModelError, Ray, Sway, Vec2, Vec3};
 
 use super::super::lamps::{self, Lantern};
 use super::super::props::Props;
 use super::super::raycast;
 use super::super::smoke::Rising;
 use super::models::{self, TownModel};
+use super::seats::{self, Seat};
 use super::{Design, Thing};
 
 /// The sails of the windmill turn around their Z axis.
@@ -34,6 +35,15 @@ const WINDOW: f32 = 0.3;
 const BEFORE_WINDOW: f32 = 0.55;
 /// Brightness of a lit window next to white, at night.
 const PANE: Color = Color::linear(0.72, 0.31, 0.085);
+/// Things with these names have a box around them in which nobody can walk, but one sees
+/// through them: over the counter of a stall, below its cloth.
+const OPEN: [&str; 5] = [
+    "stall_",
+    "market_stall",
+    "market_barrow",
+    "net_rack",
+    "fish_rack",
+];
 /// Part of the houses in which somebody is up.
 const AWAKE: f32 = 0.75;
 
@@ -56,6 +66,10 @@ struct Kind {
 
 pub struct TownScene {
     kinds: Vec<Kind>,
+    /// Of the places where somebody sits.
+    pub seats: Vec<Seat>,
+    /// Where things stand that one sees through.
+    pub open: Vec<Vec2>,
     /// Of the sails.
     angle: Cell<f32>,
 }
@@ -76,7 +90,13 @@ pub struct Moment {
 }
 
 impl TownScene {
-    pub fn new(ctx: &Context, props: &Props, design: &Design) -> Result<Self, ModelError> {
+    /// `sitting`: the places where somebody sits.
+    pub fn new(
+        ctx: &Context,
+        props: &Props,
+        design: &Design,
+        sitting: &[Vec2],
+    ) -> Result<Self, ModelError> {
         let start = std::time::Instant::now();
         let mut placed: HashMap<&str, Vec<&Thing>> = HashMap::new();
         for thing in &design.things {
@@ -88,7 +108,17 @@ impl TownScene {
             .collect();
         names.sort_by_key(|(name, _)| *name);
         let folder = props.assets.join("models");
-        let models = models::load(ctx, &folder, &props.pictures, &names)?;
+        let near: HashSet<&str> = seats::near(design, sitting).map(Thing::model).collect();
+        let mut models = models::load(ctx, &folder, &props.pictures, &names, &near)?;
+        let shapes: HashMap<&str, MeshData> = models
+            .iter_mut()
+            .zip(&names)
+            .filter_map(|(model, (name, _))| Some((*name, model.shape.take()?)))
+            .collect();
+        let seats = seats::measure(design, sitting, |name| shapes.get(name));
+        let stands = |thing: &Thing| Vec2::new(thing.place().x, thing.place().z);
+        let is_open = |thing: &&Thing| OPEN.iter().any(|name| thing.model().starts_with(name));
+        let open = design.things.iter().filter(is_open).map(stands).collect();
         let kinds = models.into_iter().zip(&names).map(|(model, (name, _))| {
             let (low, high) = model.bounds;
             let things = placed.get(name).into_iter().flatten();
@@ -114,6 +144,8 @@ impl TownScene {
         tracing::info!(things, models = kinds.len(), took = ?start.elapsed(), "furnished the town");
         Ok(Self {
             kinds,
+            seats,
+            open,
             angle: Cell::new(AT_REST),
         })
     }
@@ -148,14 +180,15 @@ impl TownScene {
                 POST
             };
             for placed in &kind.places {
-                let mut add = |places: &mut dyn Iterator<Item = Vec3>, strength: f32| {
+                let mut add = |places: &mut dyn Iterator<Item = Vec3>, strength: f32, fire| {
                     lanterns.extend(places.map(|at| Lantern {
                         place: placed.transform.transform_point3(at),
                         strength,
+                        fire,
                     }));
                 };
-                add(&mut model.marked("lantern"), at_wall);
-                add(&mut model.marked("fire"), FIRE);
+                add(&mut model.marked("lantern"), at_wall, false);
+                add(&mut model.marked("fire"), FIRE, true);
                 if placed.awake {
                     // One for a house: the panes show the others.
                     let mut before = model.marked("window").take(1).map(|at| {
@@ -166,7 +199,7 @@ impl TownScene {
                         };
                         at + out * BEFORE_WINDOW
                     });
-                    add(&mut before, WINDOW);
+                    add(&mut before, WINDOW, false);
                 }
             }
         }
