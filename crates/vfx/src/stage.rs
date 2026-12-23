@@ -1,0 +1,232 @@
+//! What the player needs of the thing that draws. The engine is one; a
+//! [`Recording`] is another, for tests without a graphics card.
+
+use engine::{Context, EffectLook, EffectShape, Mat4, ParticleStyle, PointLight, RibbonPoint};
+
+/// The names of the pictures of a look, as the file has them. The look itself
+/// has the pictures only once the [`Library`](crate::Library) has loaded them
+/// with a graphics card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PictureNames<'a> {
+    pub picture: Option<&'a str>,
+    pub mask: Option<&'a str>,
+}
+
+/// Where effects are shown. Surfaces, ribbons and lights are for one frame and
+/// are given again in the next; particles live on by themselves once begun.
+pub trait Stage {
+    /// A surface in this frame; see `Context::draw_effect`.
+    fn surface(
+        &mut self,
+        shape: EffectShape,
+        transform: Mat4,
+        look: &EffectLook,
+        names: PictureNames<'_>,
+    );
+
+    /// A ribbon in this frame, the newest edge first; see `Context::draw_ribbon`.
+    fn ribbon(&mut self, points: &[RibbonPoint], look: &EffectLook, names: PictureNames<'_>);
+
+    /// A light in this frame; see `Context::draw_light`.
+    fn light(&mut self, light: PointLight);
+
+    /// So many particles that began at `time`, which is now or a little
+    /// earlier, on the clock that [`particle_time`](Self::particle_time) sets.
+    fn burst(&mut self, style: &ParticleStyle, place: Mat4, count: u32, time: f64);
+
+    /// What time it is for the particles. The player says so at the end of
+    /// every update and every seek.
+    fn particle_time(&mut self, time: f64);
+
+    /// Removes every particle at once, before an effect is played again from
+    /// its beginning.
+    fn clear_particles(&mut self);
+}
+
+/// The engine. Mind that this takes over the clock of **all** particles of the
+/// context: after [`Player::update`](crate::Player::update) it stands at the
+/// time that was given there, as with `Context::set_particle_time(Some(time))`.
+/// A game that gives `ctx.elapsed()` in every frame notices nothing.
+impl Stage for Context {
+    fn surface(
+        &mut self,
+        shape: EffectShape,
+        transform: Mat4,
+        look: &EffectLook,
+        _names: PictureNames<'_>,
+    ) {
+        self.draw_effect(shape, transform, look);
+    }
+
+    fn ribbon(&mut self, points: &[RibbonPoint], look: &EffectLook, _names: PictureNames<'_>) {
+        self.draw_ribbon(points, look);
+    }
+
+    fn light(&mut self, light: PointLight) {
+        self.draw_light(light);
+    }
+
+    fn burst(&mut self, style: &ParticleStyle, place: Mat4, count: u32, time: f64) {
+        // The engine begins a burst at the time of its clock.
+        self.set_particle_time(Some(time));
+        Context::burst(self, style, place, count);
+    }
+
+    fn particle_time(&mut self, time: f64) {
+        self.set_particle_time(Some(time));
+    }
+
+    fn clear_particles(&mut self) {
+        Context::clear_particles(self);
+    }
+}
+
+/// One thing that a [`Recording`] was asked to do.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Call {
+    Surface {
+        shape: EffectShape,
+        transform: Mat4,
+        look: EffectLook,
+        picture: Option<String>,
+        mask: Option<String>,
+    },
+    Ribbon {
+        points: Vec<RibbonPoint>,
+        look: EffectLook,
+        picture: Option<String>,
+        mask: Option<String>,
+    },
+    Light(PointLight),
+    Burst {
+        style: ParticleStyle,
+        place: Mat4,
+        count: u32,
+        time: f64,
+    },
+    ParticleTime(f64),
+    ClearParticles,
+}
+
+/// A stage that draws nothing and writes down what it was asked for, in order.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Recording {
+    pub calls: Vec<Call>,
+}
+
+impl Recording {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Forgets everything, as the engine forgets surfaces and lights after a
+    /// frame.
+    pub fn clear(&mut self) {
+        self.calls.clear();
+    }
+
+    /// The surfaces: shape, transform and look.
+    pub fn surfaces(&self) -> Vec<(EffectShape, Mat4, &EffectLook)> {
+        let mut found = Vec::new();
+        for call in &self.calls {
+            if let Call::Surface {
+                shape,
+                transform,
+                look,
+                ..
+            } = call
+            {
+                found.push((*shape, *transform, look));
+            }
+        }
+        found
+    }
+
+    /// The points of each ribbon.
+    pub fn ribbons(&self) -> Vec<&[RibbonPoint]> {
+        let mut found = Vec::new();
+        for call in &self.calls {
+            if let Call::Ribbon { points, .. } = call {
+                found.push(points.as_slice());
+            }
+        }
+        found
+    }
+
+    pub fn lights(&self) -> Vec<PointLight> {
+        let mut found = Vec::new();
+        for call in &self.calls {
+            if let Call::Light(light) = call {
+                found.push(*light);
+            }
+        }
+        found
+    }
+
+    /// The bursts: how many, where and when.
+    pub fn bursts(&self) -> Vec<(u32, Mat4, f64)> {
+        let mut found = Vec::new();
+        for call in &self.calls {
+            if let Call::Burst {
+                count, place, time, ..
+            } = call
+            {
+                found.push((*count, *place, *time));
+            }
+        }
+        found
+    }
+
+    /// How many particles were begun in all.
+    pub fn particles(&self) -> u32 {
+        self.bursts().iter().map(|(count, ..)| count).sum()
+    }
+}
+
+impl Stage for Recording {
+    fn surface(
+        &mut self,
+        shape: EffectShape,
+        transform: Mat4,
+        look: &EffectLook,
+        names: PictureNames<'_>,
+    ) {
+        self.calls.push(Call::Surface {
+            shape,
+            transform,
+            look: look.clone(),
+            picture: names.picture.map(str::to_owned),
+            mask: names.mask.map(str::to_owned),
+        });
+    }
+
+    fn ribbon(&mut self, points: &[RibbonPoint], look: &EffectLook, names: PictureNames<'_>) {
+        self.calls.push(Call::Ribbon {
+            points: points.to_vec(),
+            look: look.clone(),
+            picture: names.picture.map(str::to_owned),
+            mask: names.mask.map(str::to_owned),
+        });
+    }
+
+    fn light(&mut self, light: PointLight) {
+        self.calls.push(Call::Light(light));
+    }
+
+    fn burst(&mut self, style: &ParticleStyle, place: Mat4, count: u32, time: f64) {
+        self.calls.push(Call::Burst {
+            style: style.clone(),
+            place,
+            count,
+            time,
+        });
+    }
+
+    fn particle_time(&mut self, time: f64) {
+        self.calls.push(Call::ParticleTime(time));
+    }
+
+    fn clear_particles(&mut self) {
+        self.calls.push(Call::ClearParticles);
+    }
+}
