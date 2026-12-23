@@ -2,6 +2,8 @@
 and reports what `crates/engine/tests/gltf.rs` would reject, and more:
 
     blender -b --factory-startup --python tools/blender/humanoids/check.py [-- NAME...]
+
+Names: also `folk` (all townsfolk and their tools), `folk_smith`, `tool_broom`.
 """
 
 import json
@@ -11,6 +13,8 @@ import sys
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.dont_write_bytecode = True
 MODELS = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(HERE))), "assets", "models")
 KINDS = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
 SIZES = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
@@ -22,8 +26,11 @@ class File:
     def __init__(self, name):
         with open(os.path.join(MODELS, name + ".gltf"), encoding="utf-8") as f:
             self.data = json.load(f)
-        with open(os.path.join(MODELS, self.data["buffers"][0]["uri"]), "rb") as f:
-            self.bytes = f.read()
+        self.bytes = []
+        for b in self.data["buffers"]:
+            with open(os.path.join(MODELS, b["uri"]), "rb") as f:
+                self.bytes.append(f.read())
+            assert len(self.bytes[-1]) == b["byteLength"]
         self.nodes = self.data["nodes"]
         self.names = [n.get("name", "") for n in self.nodes]
         self.parent = {c: i for i, n in enumerate(self.nodes) for c in n.get("children", [])}
@@ -34,7 +41,7 @@ class File:
         kind, size = KINDS[a["componentType"]], SIZES[a["type"]]
         start = v.get("byteOffset", 0) + a.get("byteOffset", 0)
         assert "byteStride" not in v or v["byteStride"] == size * kind().itemsize
-        out = np.frombuffer(self.bytes, kind, a["count"] * size, start).reshape(a["count"], size)
+        out = np.frombuffer(self.bytes[v["buffer"]], kind, a["count"] * size, start).reshape(a["count"], size)
         return out if kind is np.float32 or a["type"] != "VEC4" or not a.get("normalized") else out / np.iinfo(kind).max
 
     def mesh(self):
@@ -142,6 +149,93 @@ def human(name, complain):
                 complain("feet slide")
 
 
+def slip(f, tracks, length, main):
+    """Speeds at which the soles go back while they are flat on the ground: the
+    left one early in a cycle, the right one half a cycle later."""
+    out = []
+    for side in "lr":
+        sole = (main == f"toe_{side}") & (f.points[:, 1] < 0.004)
+        times = np.linspace(0, length, 141)
+        track = np.array([f.posed(f.pose(tracks, t))[sole].mean(0) for t in times])
+        phase = (times / length + (0.5 if side == "r" else 0.0)) % 1.0
+        out += list(-np.gradient(track[:, 2], times)[(phase > 0.14) & (phase < 0.50)])
+    return out
+
+
+def townsman(name, complain):
+    import chores
+    from folk import LOOKS
+
+    kind = LOOKS[name[5:]]["moves"]
+    f = File(name)
+    f.mesh()
+    low, high = f.points.min(0), f.points.max(0)
+    print(f"{name} ({kind}): {f.triangles} triangles, {len(f.points)} vertices, {len(f.joints)} joints, {high[1]:.2f} m high")
+    if abs(f.posed(f.pose()) - f.points).max() > 1e-4:
+        complain("does not rest in the shape it was bound in")
+    if abs(low[1]) > 1e-3 or not (1.2 < high[1] < 1.4 if kind == "child" else 1.75 < high[1] < 1.96) or f.triangles > 8500:
+        complain(f"height, place or size: {low} {high}")
+    if [a["name"] for a in f.data["animations"]] != list(chores.ORDER):
+        complain("clips: " + str([a["name"] for a in f.data["animations"]]))
+    if any(a["name"] == "" for a in f.data["animations"]) or "hand_r" not in f.names:
+        complain("no hand_r")
+    main = np.array([f.names[f.joints[i]] for i in f.ids[np.arange(len(f.ids)), f.weights.argmax(1)]])
+    for clip in chores.ORDER:
+        tracks, length = f.clip(clip)
+        lows = []
+        for step in range(25):
+            p = f.posed(f.pose(tracks, length * step / 24))
+            i = p[:, 1].argmin()
+            lows.append((p[i, 1], main[i], round(step / 24 * length, 2)))
+        jump = abs(f.posed(f.pose(tracks, 0)) - f.posed(f.pose(tracks, length))).max()
+        limit = 0.15 if clip == "play" else 0.25 if kind == "child" and clip.startswith("sit") else 0.03
+        text = f"  {clip}: {length:.2f} s, lowest {min(lows)[0]:+.3f} ({min(lows)[1]} at {min(lows)[2]} s) to {max(lows)[0]:+.3f}"
+        if clip in ("walk", "carry"):
+            speeds = slip(f, tracks, length, main)
+            text += f"; feet go back at {np.mean(speeds):.2f} m/s ({min(speeds):.2f} to {max(speeds):.2f}), {chores.PACE * length:.3f} m a cycle"
+            if abs(np.mean(speeds) - chores.PACE) > 0.05:
+                complain("feet slide")
+        print(text)
+        if jump > 1e-3:
+            complain(f"{clip} jumps by {jump}")
+        if min(lows)[0] < -0.02 or max(lows)[0] > limit:
+            complain(f"{clip} leaves the ground")
+
+
+def table(complain):
+    """townsfolk.toml agrees with the scripts, the files and the town's plan."""
+    import tomllib
+
+    import chores
+    from folk import LOOKS
+
+    with open(os.path.join(MODELS, "townsfolk.toml"), "rb") as f:
+        t = tomllib.load(f)
+    with open(os.path.join(HERE, "..", "town_layout.json"), encoding="utf-8") as f:
+        plan = json.load(f)["people"]
+    if set(t["people"]) != {p["id"] for p in plan["cast"] + plan["animals"]} or set(t["activities"]) != set(plan["activities"]):
+        complain("other people or activities than in the plan")
+    for who, look in LOOKS.items():
+        if t["people"][who] != dict(model="folk_" + who, moves=look["moves"], scale=look["scale"]):
+            complain(f"{who} differs from folk.py")
+    for kind, k in chores.KINDS.items():
+        if abs(t["moves"][kind]["seconds"] - k["walk"]) > 1e-9 or abs(t["moves"][kind]["metres"] - k["walk"] * chores.PACE) > 1e-6:
+            complain(f"the walk of {kind} differs from chores.py")
+    for a in t["activities"].values():
+        if not {a["clip"], a.get("seated", "idle")} <= {"", *chores.ORDER} or "tool" in a and not os.path.exists(os.path.join(MODELS, a["tool"] + ".gltf")):
+            complain(f"no such clip or tool: {a}")
+    print(f"townsfolk.toml: {len(t['people'])} looks, {len(t['activities'])} activities")
+
+
+def tool(name, complain):
+    f = File(name)
+    f.mesh()
+    low, high = f.points.min(0), f.points.max(0)
+    print(f"{name}: {f.triangles} triangles, from {low.round(3)} to {high.round(3)}")
+    if not (low[1] < -0.03 < 0.03 < high[1]):
+        complain("the fist does not hold it")
+
+
 def weapon(name, complain):
     f = File(name)
     f.mesh()
@@ -153,9 +247,14 @@ def weapon(name, complain):
 
 def main(names):
     bad = []
+    if "folk" in names:
+        from folk import LOOKS
+        from tools import ALL
+        names = [n for n in names if n != "folk"] + ["folk_" + who for who in LOOKS] + ["tool_" + what for what in ALL]
+        table(lambda text: bad.append("townsfolk.toml: " + text))
     for name in names or [*HEIGHTS, "sword", "saber", "fang_blade"]:
         complain = lambda what, name=name: (bad.append(name), print(f"  WRONG {name}: {what}"))
-        (human if name in HEIGHTS else weapon)(name, complain)
+        (townsman if name.startswith("folk_") else tool if name.startswith("tool_") else human if name in HEIGHTS else weapon)(name, complain)
         f = File(name)
         for image in f.data["images"]:
             print(f"  texture {image['uri']}")

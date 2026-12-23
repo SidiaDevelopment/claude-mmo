@@ -208,7 +208,7 @@ def cowl(m, red):
         lambda k, p: k.cowl(p), n=24, level=True, shape=shape, caps=(False, False))
 
 
-def hood(m, red):
+def hood(m, red, color=HOOD, trim=0x5E241E):
     #        z      half width, height, middle y
     rows = [(0.118, 0.112, 0.158, 1.662), (0.104, 0.124, 0.170, 1.664), (0.050, 0.134, 0.182, 1.664), (-0.020, 0.138, 0.186, 1.662),
             (-0.080, 0.130, 0.176, 1.660), (-0.130, 0.104, 0.146, 1.662), (-0.168, 0.066, 0.094, 1.672), (-0.200, 0.028, 0.040, 1.668), (-0.214, 0.002, 0.004, 1.655)]
@@ -221,7 +221,7 @@ def hood(m, red):
         wrinkle = 0.004 * math.sin(7 * a + z * 40) * min(1.0, w / 0.12) ** 2
         lean = 0.030 * (0.5 + 0.5 * math.cos(a)) if z > 0.09 else 0.0
         return (math.sin(a) * (w + wrinkle), y + math.cos(a) * high * peak, z + lean - 0.030 * (1 - math.cos(a)) * (z > 0.0) * 0.5)
-    m.sheet("hood", at, 18, len(rows) - 1, 0.011, layers(pt.cloth(HOOD, folds=0.4, fold_scale=(22, 14, 22), seed=53), pt.band(0x5E241E, 0.006, 0.016)),
+    m.sheet("hood", at, 18, len(rows) - 1, 0.011, layers(pt.cloth(color, folds=0.4, fold_scale=(22, 14, 22), seed=53), pt.band(trim, 0.006, 0.016)),
             "head", around=(0, 1.66, -0.04), detail=1.1)
 
 

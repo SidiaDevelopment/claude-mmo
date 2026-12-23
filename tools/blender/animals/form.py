@@ -106,11 +106,11 @@ class Body:
             shade += weight * np.clip(free, 0, 1)
         return shade
 
-    def surface(self, cell):
-        """The whole surface as quads ("surface nets")."""
+    def surface(self, cell, bounds=((-0.45, -0.05, -1.0), (0.45, 1.2, 1.0))):
+        """The whole surface as quads ("surface nets"); the body has to be within `bounds`."""
         import openvdb
 
-        lo, hi = np.array([-0.45, -0.05, -1.0]), np.array([0.45, 1.2, 1.0])
+        lo, hi = np.array(bounds[0]), np.array(bounds[1])
         n = np.ceil((hi - lo) / cell).astype(int)
         axes = [lo[i] + cell * np.arange(n[i]) for i in range(3)]
         field = np.empty(n, np.float32)
@@ -196,10 +196,10 @@ class Mesh:
         return p, unit(np.array(self.n)), np.array(self.w), np.array(self.tip)
 
 
-def body_mesh(mesh, body, triangles, cell=0.009, softness=0.02, fine=None, smooth=6, kind=lambda p, n: "fur"):
+def body_mesh(mesh, body, triangles, cell=0.009, softness=0.02, fine=None, smooth=6, kind=lambda p, n: "fur", **more):
     """Adds the body, reduced to `triangles`. fine(p) -> 0..1: where triangles
     are to be kept."""
-    p, faces = body.surface(cell)
+    p, faces = body.surface(cell, **more)
     data = bpy.data.meshes.new("body")
     data.from_pydata([tuple(v) for v in p], [], faces)
     o = bpy.data.objects.new("body", data)

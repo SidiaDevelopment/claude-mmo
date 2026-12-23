@@ -194,9 +194,9 @@ def scarf(m):
            n=16, level=True, shape=folds, caps=(False, False))
 
 
-def haircut(m):
+def haircut(m, color=HAIR, crown=0.0):
     """Thick, swept back, down to the nape."""
-    paint = pt.hair(HAIR, strands=170)
+    paint = pt.hair(color, strands=170)
     grid = m.head_grid[:-1]
     heights = grid[:, 0, 1]
     half = abs(grid).max(1)[:, 0]
@@ -212,12 +212,12 @@ def haircut(m):
         y = low + (1.7925 - low) * math.sin(t * math.pi / 2)
         rx, zf, zb = (np.interp(y, heights, k) for k in (half, ahead, behind))
         if t > 0.999:
-            return (0, 1.832, -0.012)
+            return (0, 1.832 + crown, -0.012)
         # Strands as ridges, thicker on top.
         out = 0.010 + 0.014 * smooth(0.0, 0.45, t) + 0.0045 * math.sin(a * 8.5 + 5 * t) * smooth(1.0, 0.8, t)
         s, c = math.sin(a), math.cos(a)
-        return ((rx + out) * s, y + 0.030 * smooth(0.45, 1.0, t), ((zf if c > 0 else zb) + out) * c - 0.004)
-    m.sheet("hair", cap, 26, 7, 0.012, pt.hair(HAIR, strands=150), "head", around=(0, 1.66, 0), back_too=False)
+        return ((rx + out) * s, y + 0.030 * smooth(0.45, 1.0, t) + crown * 0.4 * smooth(0.6, 1.0, t), ((zf if c > 0 else zb) + out) * c - 0.004)
+    m.sheet("hair", cap, 26, 7, 0.012, pt.hair(color, strands=150), "head", around=(0, 1.66, 0), back_too=False)
     # The fringe falls to both sides of a parting.
     for i, (x0, x1, y1, w) in enumerate(((0.020, 0.066, 1.708, 0.024), (0.052, 0.094, 1.690, 0.022), (0.004, -0.036, 1.722, 0.020),
                                          (-0.018, -0.072, 1.712, 0.024), (-0.054, -0.095, 1.692, 0.022))):

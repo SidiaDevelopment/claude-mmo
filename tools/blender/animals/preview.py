@@ -4,7 +4,8 @@
 
 WHAT: `wolf` (front, side, three-quarter view, back), `wolf:walk` (contact sheet of a
 clip: side view above, three-quarter view below), `wolf:face`, `wolf:alpha`
-(tinted and scaled like the alpha wolf). The floor's stripes are 0.5 m apart
+(tinted and scaled like the alpha wolf). The cat: `mouser`, `mouser:idle`,
+`mouser:walk`, `mouser:sleep`; it is shown three times as large. The floor's stripes are 0.5 m apart
 and move with the animal's speed, so sliding feet can be seen.
 """
 
@@ -22,6 +23,7 @@ from mathutils import Vector  # noqa: E402
 import rig  # noqa: E402
 
 SPEED = 4.2
+LARGER = {"mouser": 1 / 0.30}
 
 
 def scene(width, height, samples):
@@ -89,6 +91,7 @@ def load(name):
     for o in new:
         if o.type == "MESH" and o.parent is None:  # The importer's bone shapes.
             o.hide_render = True
+    figure.scale = (LARGER.get(name, 1.0),) * 3
     for track in figure.animation_data.nla_tracks:
         track.mute = True
     return figure, [o for o in new if o.type == "MESH" and o.parent is not None]
@@ -171,11 +174,11 @@ def sheet(name, clip, out, count):
     figure, _ = load(name)
     end = play(figure, clip)
     shots = []
-    for angle, pitch in ((90, 6), (35, 16)):
+    for angle, pitch in ((90, 6), (35, 16) if clip != "sleep" else (-60, 45)):
         for i in range(count):
-            t = end * (i / count if clip in ("idle", "walk") else i / (count - 1))
+            t = end * (i / count if clip in ("idle", "walk", "sleep") else i / (count - 1))
             s.frame_set(int(t), subframe=t % 1)
-            floor.location.y = (SPEED * t / rig.FPS) % 1.0 if clip == "walk" else 0
+            floor.location.y = ((0.8 / 0.30 if name in LARGER else SPEED) * t / rig.FPS) % 1.0 if clip == "walk" else 0
             look(camera, (0, 0.42, 0.08), angle, pitch, 3.6)
             shots.append(shot(s))
     columns = count // 2
@@ -189,7 +192,7 @@ if __name__ == "__main__":
     os.makedirs(out, exist_ok=True)
     for what in args[1:]:
         name, _, more = what.partition(":")
-        if more in ("idle", "walk", "attack", "death"):
+        if more in ("idle", "walk", "attack", "death", "sleep"):
             sheet(name, more, out, 10 if more != "attack" and more != "death" else 12)
         else:
             views(name, out, more)

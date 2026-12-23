@@ -10,7 +10,12 @@ import numpy as np
 CLIPS = {"idle": 3.2, "walk": None, "attack": 0.7, "death": 1.2}
 
 
-def check(path, clips=None):
+HEIGHT = (0.90, 1.0)
+
+
+def check(path, clips=None, height=HEIGHT, own=False):
+    """own: the animal has clips of its own, `clips`: name -> frames."""
+    expected = {k: (len(v) - 1) / 60 for k, v in clips.items()} if own else CLIPS
     folder = os.path.dirname(path)
     with open(path, encoding="utf-8") as f:
         g = json.load(f)
@@ -35,9 +40,9 @@ def check(path, clips=None):
         names[a["name"]] = max(t["max"][0] for t in times)
         assert min(t["min"][0] for t in times) == 0, a["name"]
     print("  clips", {k: round(v, 3) for k, v in names.items()})
-    assert list(names) == list(CLIPS)  # The engine's test wants this order.
-    assert abs(lo[1]) < 0.001 and 0.90 < hi[1] < 1.0
-    for k, v in CLIPS.items():
+    assert list(names) == list(expected)  # The engine's test wants this order.
+    assert abs(lo[1]) < 0.001 and height[0] < hi[1] < height[1]
+    for k, v in expected.items():
         assert v is None or abs(names[k] - v) < 0.002, k
     for i in g["images"]:
         assert not os.path.isabs(i["uri"]) and os.path.exists(os.path.join(folder, i["uri"])), i
