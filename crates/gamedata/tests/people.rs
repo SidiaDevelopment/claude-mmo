@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gamedata::{GameData, People, PersonKind, HOME};
+use gamedata::{GameData, People, Person, PersonKind, HOME};
 
 fn repository_data() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data")
@@ -21,7 +21,7 @@ fn the_town_has_its_people_and_the_meadow_none() {
     let count = |kind| town.persons.iter().filter(|p| p.kind == kind).count();
     let kinds = [PersonKind::Person, PersonKind::Child, PersonKind::Cat].map(count);
     assert_eq!(kinds, [23, 2, 1]);
-    assert_eq!(town.spots.len(), 78 + 8, "the cat has its own");
+    assert_eq!(town.spots.len(), 80 + 9, "the cat has its own");
     assert_eq!(data.game.world.day_minutes, 60);
 }
 
@@ -50,6 +50,49 @@ fn rounds_begin_at_their_first_spot() {
     assert_eq!(watchman, [None, None, None, Some(6), Some(6), None]);
     assert_eq!([0.0, 13.0].map(|h| round("mouser", h)), [Some(8), Some(8)]);
     assert_eq!(round("smith", 12.0), None);
+}
+
+fn shortest(person: &Person, from: &str, to: &str) -> f32 {
+    person.distances_to(to)[from]
+}
+
+/// Nobody has a day that they can only run after.
+#[test]
+fn everybody_has_time_for_every_place_of_their_day() {
+    const STAY: f64 = 15.0;
+    let data = GameData::load(repository_data()).unwrap();
+    let town = &data.people["town"];
+    let hour = f64::from(data.game.world.day_minutes) * 60.0 / 24.0;
+    for person in town.persons.iter().filter(|p| p.day.len() > 1) {
+        let speed = data.game.townsfolk.speed(person.kind);
+        for (i, now) in person.day.iter().enumerate() {
+            let last = (i + person.day.len() - 1) % person.day.len();
+            let before = &person.day[last].spot;
+            let after = &person.day[(i + 1) % person.day.len()];
+            // A round ends wherever they just are.
+            let ends = person.round.contains(before) && !person.round.contains(&now.spot);
+            let from = if ends { &person.round[..] } else { &[] };
+            let way = from.iter().chain([before]);
+            let way = way.map(|from| shortest(person, from, &now.spot));
+            // Between the step and the place on both sides, and until they look at the clock.
+            let walk = f64::from(way.fold(0.0, f32::max) / speed) + 3.0;
+            let stay = (after.from - now.from).rem_euclid(24.0) * hour - walk;
+            let (who, spot) = (&person.key, &now.spot);
+            assert!(stay >= STAY, "{who} has {stay:.0} s at {spot}");
+        }
+    }
+}
+
+#[test]
+fn shelters_have_a_roof() {
+    let town = town();
+    for person in &town.persons {
+        for shelter in person.rain.iter().chain(&person.storm_at_night) {
+            let dry = shelter == HOME || town.spots[shelter].roof;
+            assert!(dry, "{} at {shelter}", person.key);
+        }
+        assert!(person.rain.is_some(), "{}", person.key);
+    }
 }
 
 #[test]
