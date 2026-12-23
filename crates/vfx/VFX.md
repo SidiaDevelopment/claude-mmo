@@ -45,7 +45,7 @@ number was out of range and the nearest allowed one is used.
 | `description` | a few words that say what it shows | required | not empty |
 | `length` | seconds from its beginning to its end | required | 0.05 to 600, else error |
 | `loop` | `true`: at its end it begins again, until the game stops it | `false` | |
-| `fade_out` | seconds over which surfaces, lights and shake go out when the game stops it early | 0.3 | 0 to 10, else clamped |
+| `fade_out` | seconds over which surfaces, lights, shake and the darkening go out when the game stops it early | 0.3 | 0 to 10, else clamped |
 | `points` | names of the places it expects besides `origin` | `[]` | no name twice |
 | `layers` | what it shows; at least one | required | |
 | `version` | the version of this format | 1 | only 1 |
@@ -54,7 +54,7 @@ number was out of range and the nearest allowed one is used.
 When an effect that does not loop reaches its end, it is over. Particles that
 were begun before live on to the end of their lives, and a ribbon runs out, so
 `length` only has to cover the last moment at which something *begins* or a
-surface, light or shake is still shown.
+surface, light, shake or darkening is still shown.
 
 ## Points
 
@@ -127,12 +127,12 @@ Every layer:
 | Field | | Default |
 |---|---|---|
 | `name` | its own name, to tell layers apart in messages and in the editor | required, no name twice |
-| `kind` | `particles`, `surface`, `ribbon`, `light` or `shake` | required |
+| `kind` | `particles`, `surface`, `ribbon`, `light`, `shake` or `dim` | required |
 | `start`, `length` | seconds; see "Time" | 0, to the end |
 | `enabled` | `false`: checked, but not played. To try an effect without one layer | `true` |
 | `note` | anything | |
 
-`particles`, `surface`, `light` and `shake` are at a place:
+`particles`, `surface`, `light`, `shake` and `dim` are at a place:
 
 | Field | | Default |
 |---|---|---|
@@ -177,6 +177,12 @@ where the picture's left to right (`u`, 0 to 1) and its first row to its last
 
 - A picture of a circle (`rune_circle_a` ...) goes on a `quad`: the circle is
   0.9 of the half side, so `"size": 3` is a circle of 2.7 m radius.
+- The magic circles in layers (`rune_a_core`, `rune_a_inner`, `rune_a_middle`,
+  `rune_a_outer`, and the same for `b` to `f`) are four pictures for four
+  `quad`s of the same `size` at the same place, each turning on its own. The
+  core is a filled disc of 0.20 of the half side, the outer ring reaches 0.97
+  and hangs free of the rest; the bands of all layers are in the README of the
+  pictures.
 - `sphere`, `dome`, `tube`: `v` runs upwards, so the **first row of a picture is
   below**. `"uv_scale": [1, -1]` turns it over. For noise it makes no difference.
 - `scale` stretches: a pillar is a `tube` with `"size": 1.2, "scale": [1, 8, 1]`
@@ -368,6 +374,46 @@ two above the ground (`"offset": [0, 2, 0]`), not in it.
 A camera at the point feels all of it; at half the reach a quarter; at the
 reach nothing. Always let `strength` end at 0 with a curve, or the shake stops
 with a jerk.
+
+### `dim`: the world goes dark
+
+For a spell that draws the light to itself: the whole scene gets darker while
+the effect stays as bright as it is, so that it stands out.
+
+```json
+{"name": "the world darkens", "kind": "dim", "start": 0.2, "length": 3.2, "at": "target",
+ "amount": [[0, 0.0], [0.3, 0.6, "out"], [0.95, 0.7], [1, 0.0]], "reach": 80}
+```
+
+| Field | | Default | Range |
+|---|---|---|---|
+| `amount` | **curve**: how much darker the world looks for a camera at the point. 0 changes nothing, 1 leaves it black, 0.5 looks about half as bright; 0.3 is a cloud in front of the sun, 0.6 dusk, 0.8 night, and from 0.9 on little is left but what the effect lights | required | 0 to 1, else clamped |
+| `reach` | metres from the point beyond which nothing gets darker | 60 | 0.1 to 10000, else error |
+
+- **What gets darker**: the sun or the moon, the light of the sky, the sky
+  itself with its clouds and stars, the fog, and with them everything that
+  they light: ground, grass, water, buildings, characters, rain, and smoke and
+  dust that are `lit`.
+- **What does not**: surfaces, ribbons and particles that shine by themselves,
+  every `light` layer and what it lights on the ground, the lamps and fires of
+  the world, glowing materials, and the interface. A `light` at the caster is
+  what makes a darkened scene look charged rather than merely dim; by day the
+  lamps even gain a little, as they do at dusk.
+- It is the whole picture that gets darker, not a place: `at` and `reach` only
+  say how much of it a viewer sees. As with a shake, a camera at the point sees
+  all of `amount`, at half the reach a quarter, at the reach nothing. Somebody
+  who stands 15 m from a point with `"reach": 80` sees two thirds of it, so
+  give a little more than you want to see.
+- **Several at once do not add up: the strongest counts**, among the `dim`
+  layers of one effect and among all effects that play. Ten casters make the
+  world no darker than one.
+- Always let `amount` begin and end at 0 with a curve, or the light jumps. A
+  quarter of a second is enough to go dark, half a second or more looks better
+  for the light to come back.
+- A world that is dark already is black sooner: an `amount` that leaves a dusk
+  by day leaves next to nothing at night. Look at both (the editor's `--day`).
+- `offset` and `upright` move the point as for any layer; here that hardly
+  ever matters.
 
 ## A complete example
 
@@ -576,7 +622,8 @@ its bursts.
   the whole length of a long effect.
 - A light costs by the part of the screen inside its `radius`. One or two large
   lights per effect; let `intensity` fall to 0 rather than keeping a dim one.
-- A shape itself is cheap: 30 surfaces are nothing.
+- A shape itself is cheap: 30 surfaces are nothing. So is `dim`: it costs
+  nothing.
 
 **What is drawn in front of what.**
 
@@ -604,8 +651,8 @@ left on the ground.
 - The game starts an effect by name with its points, moves the points while
   it plays, and may stop it (it goes out softly within `fade_out`, particles
   live on) or cut it.
-- Surfaces, lights and shake follow from the time alone: the same time always
-  gives the same picture, and the editor can show any moment.
+- Surfaces, lights, shake and the darkening follow from the time alone: the
+  same time always gives the same picture, and the editor can show any moment.
 - Particles begin at fixed moments, 120 in a second, whatever the frame rate,
   so a `rate` or a `burst` gives the same particles in every run. Which way each
   flies is random.

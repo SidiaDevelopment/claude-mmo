@@ -28,3 +28,32 @@ seam in that direction; everywhere else it is black at its border.
 | `noise_fire.png` | 512 x 512 | Flame-like noise with more contrast, its shapes stretched along v. | v is the direction the flames rise in; scroll v. | in u and v |
 | `noise_cells.png` | 512 x 512 | Cells with bright borders, like energy or cracks. | Any. | in u and v |
 | `noise_streaks.png` | 512 x 512 | Long streaks along v. | v along the streaks; scroll v. | in u and v |
+
+## Magic circles in layers
+
+Six designs, `a` to `f`, each as four pictures of 1024 x 1024 that an effect
+lays on top of each other as flat quads of the same size and turns one by
+one (one part locks in place while the others keep turning). Every layer is
+centred and keeps to its own band of radii, glow included; the radius is a
+fraction of the half width of the picture (1 is its edge). No line runs on
+from one layer into the next, so they can turn against each other.
+
+| Layer | File | Band of radii | Shows |
+| --- | --- | --- | --- |
+| core | `rune_<x>_core.png` | 0 to 0.25 | A filled glowing disc of radius 0.20, the same in all six; its halo is gone by 0.25. |
+| inner | `rune_<x>_inner.png` | 0.28 to 0.52 | See below. |
+| middle | `rune_<x>_middle.png` | 0.54 to 0.80 | See below. |
+| outer | `rune_<x>_outer.png` | 0.87 to 0.98 | The outer ring. It is attached to nothing: from 0.80 to 0.87 every one of these pictures is black. |
+
+| Design | Core | Inner | Middle | Outer |
+| --- | --- | --- | --- | --- |
+| `a` hexagram | Disc with a brighter rim. | 16 marks between two rings. | The six points of a hexagram between two rings, a small circle with a dot in each gap. | 64 small marks between a thin and a strong circle. |
+| `b` pentagram | Disc with a small pentagram. | Two pentagons as a ten-pointed star, five dots on its points, a ring with 30 ticks. | A pentagon and the points of a pentagram on a ring, a small circle on each of the five points, pieces of a ring and diamonds between them. One point at the top. | Three thin circles, 90 ticks in the inner gap, 30 dots in the outer one. |
+| `c` two squares | Disc with a bright rim and a small square. | Two squares as an eight-pointed star around two thin rings, eight dots. | A wide band of 16 large marks with dots between, two rings on each side. | A thin and a strong circle, 32 diamonds and 32 dots between. |
+| `d` clockwork | Disc with a crosshair. | A ring with 12 teeth outwards, four strong arcs with a thin arc under each and dots in the gaps. | A dial: 72 ticks under the rim, 12 of them long, four bars with range marks, four heavy arcs between the bars. | A thin circle broken into eight pieces, a strong circle, 120 ticks between, every fifth longer. |
+| `e` flower | Plain disc, the brightest. | Eight wide petals that overlap, on a ring, a dot on every tip. | Twelve petals that overlap to a lattice, on a ring, a diamond in every tip. | 48 beads (small circles) with dots between, between two thin circles. |
+| `f` triangle | Disc with a triangle and a dot. | Six crescents, all open the same way round, dots between, between two thin rings. | The three points of a double triangle on a ring, a satellite of two circles and a dot in each of the three gaps, short arcs and dots beside them. | Three lines of 11 small marks between two circles, parted by three studs. |
+
+`cargo run --release -p assetgen -- --vfx-rune-sheet <folder>` writes
+coloured previews of the six designs (all layers together) into a folder,
+for looking at; the game does not use them.

@@ -46,7 +46,9 @@ struct Globals {
     /// Exposure, 1 if there is tone mapping, 1 if there is ambient occlusion,
     /// strength of glowing surfaces.
     tone: [f32; 4],
-    /// 1 if there are local lights; the others are not used.
+    /// 1 if there are local lights; how much of the light of sun, moon and sky
+    /// an effect leaves (`Scene::dim`), which the five colours above already
+    /// have in them; the others are not used.
     switches: [f32; 4],
     /// 1 if materials have detail, 1 if ground is displaced.
     detail: [f32; 4],
@@ -576,15 +578,23 @@ impl MeshPass {
         let forward = (camera.target - camera.position).normalize_or(Vec3::NEG_Z);
         let right = forward.cross(camera.up).normalize_or(Vec3::X);
         let tan = (camera.fov_y * 0.5).tan();
+        // An effect that darkens the world takes from what shines on it and from
+        // what is seen of sky and fog; local lights are not in here. What a
+        // calculated sky gives is darkened in the shaders, by the same factor.
+        let left = scene_light_left(scene.dim);
+        let darkened = |color: Color| {
+            let [r, g, b, a] = color.to_array();
+            [r * left, g * left, b * left, a]
+        };
         let globals = Globals {
             view_projection,
             light_view_projection: shadow.map_or(Mat4::IDENTITY, |s| s.view_projection),
             light_direction: direction.extend(0.0).to_array(),
-            light_color: light.color.to_array(),
-            sky_light: sky_light.to_array(),
-            ground_light: ground_light.to_array(),
-            sky_color: scene.sky.to_array(),
-            fog_color: atmosphere.fog_color.to_array(),
+            light_color: darkened(light.color),
+            sky_light: darkened(sky_light),
+            ground_light: darkened(ground_light),
+            sky_color: darkened(scene.sky),
+            fog_color: darkened(atmosphere.fog_color),
             camera_position: camera.position.extend(1.0).to_array(),
             view_forward: forward.extend(0.0).to_array(),
             view_right: (right * tan * targets.aspect()).extend(0.0).to_array(),
@@ -601,7 +611,7 @@ impl MeshPass {
                 switch(effects.ambient_occlusion != AmbientOcclusion::Off),
                 scene.post.emissive,
             ],
-            switches: [switch(!lights.is_empty()), 0.0, 0.0, 0.0],
+            switches: [switch(!lights.is_empty()), left, 0.0, 0.0],
             detail: [
                 switch(effects.surface_detail != SurfaceDetail::Off),
                 switch(effects.surface_detail == SurfaceDetail::Displacement),
@@ -985,6 +995,18 @@ impl MeshPass {
     }
 }
 
+/// The part of the light of sun, moon and sky that `Scene::dim` leaves. The
+/// amount is meant roughly as the eye sees it, on the screen: with the light
+/// itself, 0.5 would hardly show; with the curve of the screen (2.2), the tone
+/// mapping would have swallowed everything dark long before 1.
+fn scene_light_left(dim: f32) -> f32 {
+    if dim.is_finite() {
+        (1.0 - dim.clamp(0.0, 1.0)).powf(1.5)
+    } else {
+        1.0
+    }
+}
+
 /// The weather does the same to the sun everywhere.
 fn sun_of(scene: &Scene) -> Light {
     Light {
@@ -1265,6 +1287,29 @@ fn palette_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
 }
 
 #[cfg(test)]
+mod dim_tests {
+    use super::scene_light_left;
+
+    #[test]
+    fn a_darkened_world_keeps_less_light_the_more_it_is_dimmed() {
+        assert_eq!(scene_light_left(0.0), 1.0);
+        assert_eq!(scene_light_left(1.0), 0.0);
+        // About half as bright to the eye is a third of the light.
+        assert!((scene_light_left(0.5) - 0.3536).abs() < 1e-3);
+        let mut before = 1.0;
+        for step in 1..=10 {
+            let left = scene_light_left(step as f32 / 10.0);
+            assert!(left < before);
+            before = left;
+        }
+        // Impossible numbers darken nothing, or no more than everything.
+        assert_eq!(scene_light_left(f32::NAN), 1.0);
+        assert_eq!(scene_light_left(-3.0), 1.0);
+        assert_eq!(scene_light_left(7.0), 0.0);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
@@ -1349,6 +1394,7 @@ mod tests {
             particles: Default::default(),
             surfaces: Default::default(),
             lights: Default::default(),
+            dim: 0.0,
             water: None,
             weather: Default::default(),
             lids: Vec::new(),
@@ -1482,6 +1528,7 @@ mod tests {
             particles: Default::default(),
             surfaces: Default::default(),
             lights: Default::default(),
+            dim: 0.0,
             water: None,
             weather: Default::default(),
             lids: Vec::new(),

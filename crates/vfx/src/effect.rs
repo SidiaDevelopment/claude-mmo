@@ -16,7 +16,8 @@ pub struct Effect {
     pub length: f64,
     /// Begins again at its end until it is stopped.
     pub looping: bool,
-    /// Seconds over which surfaces, lights and shake go out when it is stopped.
+    /// Seconds over which surfaces, lights, shake and the darkening go out when
+    /// it is stopped.
     pub fade_out: f64,
     /// The points it expects besides `origin`, which always exists.
     pub points: Vec<String>,
@@ -89,6 +90,7 @@ pub enum LayerKind {
     Ribbon(RibbonLayer),
     Light(LightLayer),
     Shake(ShakeLayer),
+    Dim(DimLayer),
 }
 
 impl LayerKind {
@@ -100,6 +102,7 @@ impl LayerKind {
             LayerKind::Ribbon(_) => "ribbon",
             LayerKind::Light(_) => "light",
             LayerKind::Shake(_) => "shake",
+            LayerKind::Dim(_) => "dim",
         }
     }
 }
@@ -229,5 +232,15 @@ pub struct ShakeLayer {
     /// Movements in a second, roughly.
     pub frequency: f32,
     /// Metres from the point beyond which nothing is felt.
+    pub reach: f32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DimLayer {
+    pub place: Placement,
+    /// How much of the light of the world is taken away for a camera at the
+    /// point: 0 none of it, 1 all.
+    pub amount: Curve<f32>,
+    /// Metres from the point beyond which nothing gets darker.
     pub reach: f32,
 }

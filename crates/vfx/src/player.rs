@@ -14,8 +14,8 @@ use engine::{
 };
 
 use crate::effect::{
-    Effect, LayerKind, LightLayer, Look, ParticlesLayer, Placement, RibbonLayer, ShakeLayer, Shape,
-    SurfaceLayer,
+    DimLayer, Effect, LayerKind, LightLayer, Look, ParticlesLayer, Placement, RibbonLayer,
+    ShakeLayer, Shape, SurfaceLayer,
 };
 use crate::library::Library;
 use crate::parse::MOST_IN_A_BURST;
@@ -62,6 +62,13 @@ struct LayerState {
     given: f64,
     /// The trail of a ribbon, the oldest first.
     samples: VecDeque<Sample>,
+}
+
+/// What an effect does to whoever looks on, besides what it shows.
+struct Felt {
+    shake: Shake,
+    /// How much of the light of the world it takes away, 0 to 1.
+    dim: f32,
 }
 
 struct Instance {
@@ -371,9 +378,11 @@ impl Instance {
         }
     }
 
-    /// Shows what there is at `t`, and says how the camera shakes.
-    fn draw(&self, stage: &mut dyn Stage, library: &Library, t: f64, camera: Vec3) -> Shake {
+    /// Shows what there is at `t`, and says how the camera shakes and how much
+    /// darker the world is for it.
+    fn draw(&self, stage: &mut dyn Stage, library: &Library, t: f64, camera: Vec3) -> Felt {
         let mut shake = Shake::NONE;
+        let mut dim = 0.0_f32;
         let effect = &self.effect;
         let fade = match self.stopped {
             Some(stopped) if effect.fade_out > 0.0 => {
@@ -400,6 +409,9 @@ impl Instance {
                 (LayerKind::Shake(shaking), Some(_), Some(part)) if fade > 0.0 => {
                     shake += self.shake(shaking, number, part, t, camera) * fade;
                 }
+                (LayerKind::Dim(dimming), Some(_), Some(part)) if fade > 0.0 => {
+                    dim = dim.max(self.dim(dimming, part, camera) * fade);
+                }
                 (LayerKind::Ribbon(ribbon), ..) => {
                     let seconds = local.unwrap_or(layer.length) as f32;
                     let part = part.unwrap_or(1.0);
@@ -408,7 +420,7 @@ impl Instance {
                 _ => {}
             }
         }
-        shake
+        Felt { shake, dim }
     }
 
     fn surface(
@@ -509,6 +521,17 @@ impl Instance {
                 * shake.turn.at(part).max(0.0).to_radians()
                 * felt,
         }
+    }
+
+    /// How much of the light of the world this layer takes away for a camera
+    /// there: all of its amount at the point, less further away as a shake
+    /// gets weaker, nothing beyond its reach.
+    fn dim(&self, dim: &DimLayer, part: f32, camera: Vec3) -> f32 {
+        let (position, _) = place_of(&dim.place, &self.points, part);
+        let near = (1.0 - camera.distance(position) / dim.reach).clamp(0.0, 1.0);
+        // Not a number, if the camera is nowhere.
+        let felt = if near.is_finite() { near * near } else { 0.0 };
+        dim.amount.at(part).clamp(0.0, 1.0) * felt
     }
 
     /// Nothing more will come of it.
@@ -661,7 +684,7 @@ impl Player {
     }
 
     /// Ends an effect softly: no new particles, those that fly live on, trails
-    /// run out, and surfaces, lights and shake go out within the effect's
+    /// run out, and surfaces, lights, shake and darkening go out within the effect's
     /// `fade_out`. Then it is forgotten.
     pub fn stop(&mut self, id: EffectId) {
         if let Some(instance) = self.find(id) {
@@ -710,9 +733,11 @@ impl Player {
     }
 
     /// Call once in every frame: begins the particles that are due, draws the
-    /// surfaces, ribbons and lights of this moment, and returns how the camera
-    /// shakes for a camera at `camera`. `time` is in seconds on any clock that
-    /// only runs forwards; the stage's particles are set to it.
+    /// surfaces, ribbons and lights of this moment, darkens the world as far as
+    /// a camera at `camera` sees it darkened (the strongest of all `dim` layers
+    /// of all effects counts), and returns how that camera shakes. `time` is in
+    /// seconds on any clock that only runs forwards; the stage's particles are
+    /// set to it.
     pub fn update<S: Stage>(
         &mut self,
         stage: &mut S,
@@ -721,6 +746,7 @@ impl Player {
         camera: Vec3,
     ) -> Shake {
         let mut shake = Shake::NONE;
+        let mut dim = 0.0_f32;
         let warnings = &mut self.warnings;
         let before = warnings.len();
         self.instances.retain_mut(|instance| {
@@ -736,11 +762,16 @@ impl Player {
             if t >= instance.last.unwrap_or(0.0) {
                 instance.advance(stage, t, t);
             }
-            shake += instance.draw(stage, library, t, camera);
+            let felt = instance.draw(stage, library, t, camera);
+            shake += felt.shake;
+            dim = dim.max(felt.dim);
             !instance.finished(t)
         });
         for warning in &warnings[before..] {
             tracing::warn!("{warning}");
+        }
+        if dim > 0.0 {
+            stage.dim(dim);
         }
         stage.particle_time(time);
         shake

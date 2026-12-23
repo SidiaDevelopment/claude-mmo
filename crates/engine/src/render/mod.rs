@@ -126,6 +126,9 @@ pub(crate) struct Scene {
     /// The surfaces and ribbons of this frame; see `effects`.
     pub surfaces: EffectList,
     pub lights: LightSystem,
+    /// How much of the light of sun, moon and sky an effect takes away in this
+    /// frame, 0 to 1; see `Context::dim_scene`.
+    pub dim: f32,
     pub water: Option<Water>,
     pub weather: Weather,
     /// Corners of triangles that hide the water behind them.

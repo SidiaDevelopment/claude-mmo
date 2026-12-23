@@ -63,7 +63,7 @@ fn flash_in_clouds(direction: vec3<f32>, thick: f32) -> vec3<f32> {
 fn fs_model_sky(in: SkyOutput) -> @location(0) vec4<f32> {
     let direction = normalize(in.direction);
     let cos_sun = dot(direction, sky.to_sun.xyz);
-    var color = haze_color(direction);
+    var color = bright_haze(direction);
     let above = smoothstep(-0.004, 0.004, direction.y);
     let sun = sun_at(direction, above);
 
@@ -90,5 +90,5 @@ fn fs_model_sky(in: SkyOutput) -> @location(0) vec4<f32> {
 
     color = mix(color + sun, cloud, share) + flash_in_clouds(direction, share);
     // Light, as it is: not `shown_as`, which is for colours that were chosen.
-    return vec4<f32>(color, 1.0);
+    return vec4<f32>(color * scene_light(), 1.0);
 }

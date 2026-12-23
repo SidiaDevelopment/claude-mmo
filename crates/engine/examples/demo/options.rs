@@ -100,6 +100,8 @@ pub const USAGE: &str = "options:
                        (default 0.5,0.4)
   --lighting <level>   with --outdoors: low, medium (default) or high
   --levels <sun>,<sky> factors on the light of both (default 1,1)
+  --dim <part>         darkens the world as a spell does, in every scene: 0 not
+                       at all (default), 1 black; lamps and effects stay bright
   --lit <what>         instead of the scene: local lights with a fire, a wall that
                        spells fly along, a portal, a spot, or many; goes with
                        --sky --night 22,0.5
@@ -167,6 +169,7 @@ pub struct Options {
     pub night_look: NightLook,
     pub lighting: Lighting,
     pub levels: LightLevels,
+    pub dim: f32,
     pub grass: bool,
     pub plants: f32,
     pub blades: u32,
@@ -247,6 +250,7 @@ impl Options {
             night_look: NightLook::default(),
             lighting: Lighting::default(),
             levels: LightLevels::default(),
+            dim: 0.0,
             grass: false,
             plants: 90.0,
             blades: 3,
@@ -373,6 +377,7 @@ impl Options {
                 "--levels" => {
                     (options.levels.sun, options.levels.sky) = pair(&arg, &value()?, ',')?;
                 }
+                "--dim" => options.dim = number::<f32>(&arg, &value()?)?.clamp(0.0, 1.0),
                 "--surface" => options.surface = true,
                 "--sun" => options.sun = pair(&arg, &value()?, ',')?,
                 "--relief" => options.relief = pair(&arg, &value()?, ',')?,

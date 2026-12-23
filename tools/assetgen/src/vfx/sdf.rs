@@ -174,6 +174,41 @@ impl Ink {
         self.fill(spike(local, base, tip, half));
     }
 
+    /// `count` pieces of a circle line, each reaching `half_angle` to both
+    /// sides of its direction.
+    pub fn arcs(&mut self, count: usize, turn: f32, radius: f32, half_angle: f32, half: f32) {
+        let (local, _) = fold(self.p, count, turn);
+        let mark = if local.x.atan2(local.y).abs() <= half_angle {
+            (local.length() - radius).abs()
+        } else {
+            (Vec2::new(local.x.abs(), local.y) - direction(half_angle) * radius).length()
+        };
+        self.stroke(mark, half);
+    }
+
+    /// `count` small circle lines on a circle.
+    pub fn circles(&mut self, count: usize, turn: f32, at: f32, radius: f32, half: f32) {
+        let (local, _) = fold(self.p, count, turn);
+        self.stroke(((local - Vec2::new(0.0, at)).length() - radius).abs(), half);
+    }
+
+    /// `count` filled diamonds on a circle, `half.y` long towards the centre.
+    pub fn diamonds(&mut self, count: usize, turn: f32, at: f32, half: Vec2) {
+        let (local, _) = fold(self.p, count, turn);
+        self.fill(diamond(local - Vec2::new(0.0, at), half));
+    }
+
+    /// `count` filled crescents on a circle, all open towards the same side:
+    /// a disc of `radius` with a disc of `bite.1` at `bite.0` from its centre
+    /// taken out.
+    pub fn crescents(&mut self, count: usize, turn: f32, at: f32, radius: f32, bite: (Vec2, f32)) {
+        let (local, _) = fold(self.p, count, turn);
+        let from_centre = local - Vec2::new(0.0, at);
+        let moon = from_centre.length() - radius;
+        let shadow = (from_centre - bite.0).length() - bite.1;
+        self.fill(moon.max(-shadow));
+    }
+
     /// 0 to 1: full inside the strokes, the halo around them.
     pub fn light(&self, glow: Glow) -> f32 {
         let cover = 1.0 - smoothstep(-RIM, RIM, self.distance);

@@ -1,6 +1,6 @@
 //! Playing effects on a stage that only writes down what it is asked for:
 //! what is shown at which time, loops, stop and cut, particles, ribbons,
-//! shake and seeking.
+//! shake, the darkening of the world and seeking.
 
 use engine::{Camera, EffectShape, Mat4, Quat, Vec2, Vec3};
 use vfx::{Call, Effect, Library, PlayError, Player, Point, Points, Recording, Shake, Stage};
@@ -652,6 +652,80 @@ fn the_shake_of_several_effects_adds_up_and_moves_the_camera() {
     );
 }
 
+const DUSK: &str = r#"{
+  "description": "the world goes dark around the target",
+  "length": 2,
+  "fade_out": 0.5,
+  "points": ["target"],
+  "layers": [
+    {"name": "dark", "kind": "dim", "at": "target", "start": 0.5, "length": 1,
+     "amount": [[0, 0], [0.5, 0.8], [1, 0.4]], "reach": 20},
+    {"name": "a little", "kind": "dim", "at": "target", "amount": 0.1, "reach": 20}
+  ]
+}"#;
+
+#[test]
+fn the_world_is_darkest_at_the_point_and_as_bright_as_ever_beyond_the_reach() {
+    let library = library(&[("dusk", DUSK)]);
+    let target = Vec3::new(100.0, 0.0, 0.0);
+    let dim_at = |distance: f32, time: f64| {
+        let mut player = Player::new();
+        let points = Points::default().with("target", Point::at(target));
+        player.play(&library, "dusk", points, 0.0).unwrap();
+        frame(&mut player, &library, time, target + Vec3::Z * distance).0
+    };
+    let near = |a: f32, b: f32| (a - b).abs() < 1e-5;
+    // Of two layers the stronger counts, not their sum, and it is asked for once.
+    let dark = dim_at(0.0, 1.0);
+    assert!(near(dark.dimmed(), 0.8), "{}", dark.dimmed());
+    let asked = |stage: &Recording| {
+        let dims = stage.calls.iter().filter(|c| matches!(c, Call::Dim(_)));
+        dims.count()
+    };
+    assert_eq!(asked(&dark), 1);
+    // Before and after the strong layer only the weak one is left.
+    assert!(near(dim_at(0.0, 0.25).dimmed(), 0.1));
+    assert!(near(dim_at(0.0, 1.75).dimmed(), 0.1));
+    // The curve: half way up to its peak.
+    assert!(near(dim_at(0.0, 0.75).dimmed(), 0.4));
+    // Half way to its reach a quarter is left, as with a shake.
+    assert!(near(dim_at(10.0, 1.0).dimmed(), 0.2));
+    // Beyond it nothing is asked of the stage at all.
+    for distance in [20.0, 500.0] {
+        let far = dim_at(distance, 1.0);
+        assert_eq!((far.dimmed(), asked(&far)), (0.0, 0));
+    }
+}
+
+#[test]
+fn darkness_ends_with_its_effect_and_fades_when_that_is_stopped() {
+    let library = library(&[("dusk", DUSK)]);
+    let near = |a: f32, b: f32| (a - b).abs() < 1e-5;
+    let mut player = Player::new();
+    let points = || Points::default().with("target", Point::at(Vec3::ZERO));
+    // Two effects at once are no darker than one.
+    let id = player.play(&library, "dusk", points(), 0.0).unwrap();
+    let other = player.play(&library, "dusk", points(), 0.0).unwrap();
+    let (stage, _) = frame(&mut player, &library, 1.0, Vec3::ZERO);
+    assert!(near(stage.dimmed(), 0.8));
+    player.cut(other);
+    // Stopped, it goes out within `fade_out`...
+    player.stop(id);
+    let (stage, _) = frame(&mut player, &library, 1.25, Vec3::ZERO);
+    assert!(near(stage.dimmed(), 0.6 * 0.5), "{}", stage.dimmed());
+    // ...and then nothing asks for darkness any more.
+    let (stage, _) = frame(&mut player, &library, 1.6, Vec3::ZERO);
+    assert_eq!(stage.calls, vec![Call::ParticleTime(1.6)]);
+
+    // The same at the end of an effect that plays to its end.
+    let mut player = Player::new();
+    player.play(&library, "dusk", points(), 0.0).unwrap();
+    let (stage, _) = frame(&mut player, &library, 1.9, Vec3::ZERO);
+    assert!(near(stage.dimmed(), 0.1));
+    let (stage, _) = frame(&mut player, &library, 2.0, Vec3::ZERO);
+    assert_eq!(stage.calls, vec![Call::ParticleTime(2.0)]);
+}
+
 const SPELL: &str = r#"{
   "description": "a bit of everything, to seek in",
   "length": 3,
@@ -663,7 +737,8 @@ const SPELL: &str = r#"{
     {"name": "stream", "kind": "particles", "start": 0, "length": 3, "rate": [[0, 10], [1, 90]], "at": "tip", "style": {"life": 0.5}},
     {"name": "trail", "kind": "ribbon", "from": "base", "to": "tip", "trail": 0.3},
     {"name": "light", "kind": "light", "start": 1, "length": 2, "intensity": [[0, 8], [1, 0]], "flicker": 0.3},
-    {"name": "shake", "kind": "shake", "start": 1, "length": 1, "strength": 0.2}
+    {"name": "shake", "kind": "shake", "start": 1, "length": 1, "strength": 0.2},
+    {"name": "dark", "kind": "dim", "start": 0.5, "length": 2, "amount": [[0, 0], [0.5, 0.8], [1, 0]]}
   ]
 }"#;
 

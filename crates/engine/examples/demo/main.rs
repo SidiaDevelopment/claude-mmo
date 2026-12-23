@@ -132,6 +132,8 @@ impl App for Demo {
 
     fn frame(&mut self, ctx: &mut Context) {
         self.frames += 1;
+        // For one frame only, like a surface of light.
+        ctx.dim_scene(self.options.dim);
         self.seconds = ctx.elapsed();
         self.grass = ctx.render_stats().grass;
         let shadows = ctx.render_stats().shadows;

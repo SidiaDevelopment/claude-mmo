@@ -12,8 +12,9 @@ pub struct PictureNames<'a> {
     pub mask: Option<&'a str>,
 }
 
-/// Where effects are shown. Surfaces, ribbons and lights are for one frame and
-/// are given again in the next; particles live on by themselves once begun.
+/// Where effects are shown. Surfaces, ribbons, lights and the darkening are for
+/// one frame and are given again in the next; particles live on by themselves
+/// once begun.
 pub trait Stage {
     /// A surface in this frame; see `Context::draw_effect`.
     fn surface(
@@ -29,6 +30,13 @@ pub trait Stage {
 
     /// A light in this frame; see `Context::draw_light`.
     fn light(&mut self, light: PointLight);
+
+    /// Darkens the world in this frame, 0 (not at all) to 1 (black); see
+    /// `Context::dim_scene`. The player asks once in a frame, and only when
+    /// something is darkened: it has already chosen the strongest of all
+    /// layers and effects for the camera that it was given. Not asked again,
+    /// the world is as bright as ever.
+    fn dim(&mut self, amount: f32);
 
     /// So many particles that began at `time`, which is now or a little
     /// earlier, on the clock that [`particle_time`](Self::particle_time) sets.
@@ -66,6 +74,10 @@ impl Stage for Context {
         self.draw_light(light);
     }
 
+    fn dim(&mut self, amount: f32) {
+        self.dim_scene(amount);
+    }
+
     fn burst(&mut self, style: &ParticleStyle, place: Mat4, count: u32, time: f64) {
         // The engine begins a burst at the time of its clock.
         self.set_particle_time(Some(time));
@@ -98,6 +110,7 @@ pub enum Call {
         mask: Option<String>,
     },
     Light(PointLight),
+    Dim(f32),
     Burst {
         style: ParticleStyle,
         place: Mat4,
@@ -163,6 +176,15 @@ impl Recording {
         found
     }
 
+    /// By how much the world was darkened: 0 if nothing asked for it.
+    pub fn dimmed(&self) -> f32 {
+        let amounts = self.calls.iter().filter_map(|call| match call {
+            Call::Dim(amount) => Some(*amount),
+            _ => None,
+        });
+        amounts.fold(0.0, f32::max)
+    }
+
     /// The bursts: how many, where and when.
     pub fn bursts(&self) -> Vec<(u32, Mat4, f64)> {
         let mut found = Vec::new();
@@ -211,6 +233,10 @@ impl Stage for Recording {
 
     fn light(&mut self, light: PointLight) {
         self.calls.push(Call::Light(light));
+    }
+
+    fn dim(&mut self, amount: f32) {
+        self.calls.push(Call::Dim(amount));
     }
 
     fn burst(&mut self, style: &ParticleStyle, place: Mat4, count: u32, time: f64) {

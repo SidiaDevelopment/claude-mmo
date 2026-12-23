@@ -221,6 +221,11 @@ pub fn layer(effect: &Effect, layer: &Layer) -> Vec<(&'static str, String)> {
             facts.push(("How often", format!("{often} times a second")));
             facts.push(("Felt within", format!("{} m", number(shake.reach.into()))));
         }
+        LayerKind::Dim(dim) => {
+            facts.push(("At", place(effect, &dim.place)));
+            facts.push(("Darkens by", range(&dim.amount)));
+            facts.push(("Seen within", format!("{} m", number(dim.reach.into()))));
+        }
         _ => {}
     }
     facts
@@ -270,7 +275,9 @@ mod tests {
                "rate": [[0, 10], [1, 90]], "style": {"preset": "sparks", "life": [0.2, 0.4]}},
               {"name": "trail", "kind": "ribbon", "from": "blade_base", "to": "blade_tip", "trail": 0.25},
               {"name": "lamp", "kind": "light", "intensity": 3, "radius": 6},
-              {"name": "rumble", "kind": "shake", "strength": 0.2, "enabled": false}
+              {"name": "rumble", "kind": "shake", "strength": 0.2, "enabled": false},
+              {"name": "dusk", "kind": "dim", "at": "target",
+               "amount": [[0, 0], [0.5, 0.6], [1, 0]], "reach": 80}
             ]}"#,
         );
         let circle = layer(&effect, &effect.layers[0]);
@@ -295,6 +302,10 @@ mod tests {
         let rumble = layer(&effect, &effect.layers[4]);
         assert_eq!(value(&rumble, "Moves by"), "0.2 m");
         assert!(rumble.iter().any(|(name, _)| *name == "Switched off"));
+        let dusk = layer(&effect, &effect.layers[5]);
+        assert_eq!(value(&dusk, "At"), "target");
+        assert!(value(&dusk, "Darkens by").contains("0.6"), "{dusk:?}");
+        assert_eq!(value(&dusk, "Seen within"), "80 m");
     }
 
     #[test]

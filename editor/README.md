@@ -226,8 +226,9 @@ with an effect.
   the view, right drag moves it, the wheel zooms, F puts it back. "Near" (1)
   shows the caster, "Mid" (2) 8 m around it, "Far" (3) the caster, the target
   and 20 m around them. "Dusk" is dark enough for light to glow, "Day" is
-  daylight. "Camera shake" lets the effect shake the view as in the game. Tab
-  hides and shows the panels.
+  daylight. "Camera shake" lets the effect shake the view as in the game. A
+  `dim` layer darkens the scene as it does the game's, as far as this camera is
+  within its reach. Tab hides and shows the panels.
 * **Bottom:** play and pause (Space), restart (Home), "Loop" (begins again once
   the last particles are gone), the speed, and the time: drag the slider or
   the timeline to go to any moment, the arrow keys step by a thirtieth of a

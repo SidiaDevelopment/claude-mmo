@@ -377,6 +377,7 @@ impl<A: App> Running<A> {
 
         ctx.scene.draws.clear();
         ctx.scene.surfaces.clear();
+        ctx.scene.dim = 0.0;
         ctx.scene.lids.clear();
         ctx.scene.grass.clear();
         ctx.scene.grass.clock = ctx.elapsed;

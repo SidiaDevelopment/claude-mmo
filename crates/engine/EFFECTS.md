@@ -158,6 +158,51 @@ count, `alpha` and `color` do not). The way it is pushed:
 - Of a `Sphere`, `Dome` or `Tube` only one wall bends: the near one for a camera
   outside, the far one for a camera inside.
 
+## Darkening the world
+
+```rust
+// In every frame in which it should be darker: 0 changes nothing, 1 is black.
+ctx.dim_scene(0.6);
+```
+
+The amount is meant roughly as the eye sees it: with 0.5 the picture of the
+world looks about half as bright, for which a third of the light is left
+(`(1 - amount)` to the power of 1.5). From 0.9 on the tone mapping leaves
+little but black of what no lamp lights.
+
+For a spell that draws the light to itself. Like surfaces it is for one frame:
+not called again, the world is as bright as ever. Of several calls in a frame
+the strongest counts (they do not add up), and `ctx.scene_dim()` says what was
+asked for so far.
+
+- **Darker**: the light of the sun or moon with its highlights (also a flash of
+  lightning that stands in for it), the ambient light of sky and ground and
+  what the surroundings throw back, the sky itself with sun, moon, stars and
+  clouds, the fog, what water and wet or shiny things reflect of the sky, and
+  with all that everything lit by it: meshes, ground, grass, water, rain, and
+  particles as far as they are `lit`.
+- **Not darker**: local lights (`create_light`, `draw_light`, `flash`) and what
+  they light, glowing materials (`Vertex::glow`), surfaces of light, ribbons
+  and particles that are not `lit`, lightning bolts, and the interface. So a
+  circle of runes keeps its brightness and its bloom, and a `draw_light` beside
+  it still lights the ground of the darkened world.
+- Local lights are weaker beside daylight (`LocalLighting::daylight`), and that
+  follows the darkened light: by day a lamp gains while the world is dim, up to
+  what it has at night. At night nothing changes for them.
+- There is no automatic exposure that could undo it: `Atmosphere::exposure` is a
+  fixed number, and the colours of the night (`PostSettings::night`) follow the
+  night and the weather, not how bright the frame is.
+- It is done where the light is added up, not afterwards on the picture: the
+  five colours of the scene (sun, sky light, ground light, sky and fog) are
+  multiplied before they reach the shaders, and what a calculated sky gives
+  (ambient light, haze, reflections, the picture of the sky and clouds) is
+  multiplied in the shaders with `scene_light()` of `common.wgsl`. What is kept
+  from frame to frame (the light of the sky, the clouds, the surroundings) is
+  not touched, so nothing has to be worked out again and nothing lags behind.
+  It costs nothing.
+- Fog over a surface of light or a lamp far away is as dark as the rest of the
+  fog.
+
 ## What is drawn when
 
 After everything solid, water and rain, in one pass with the particles, before

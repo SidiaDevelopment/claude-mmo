@@ -1,7 +1,8 @@
 //! Effects from `.vfx` files: the format and what plays it.
 //!
 //! An effect is a few layers on a line of time: particles, surfaces of light,
-//! a ribbon behind a blade, a light, a shake of the camera. `VFX.md` describes
+//! a ribbon behind a blade, a light, a shake of the camera, a darkening of the
+//! world. `VFX.md` describes
 //! the file for whoever writes one. A [`Library`] reads a folder of them, a
 //! [`Player`] plays them on a [`Stage`], which the engine is.
 //!
@@ -33,8 +34,8 @@ mod stage;
 
 pub use curve::{Curve, Ease, Key, Piece};
 pub use effect::{
-    Effect, Layer, LayerKind, LightLayer, Look, ParticlesLayer, Placement, RibbonLayer, ShakeLayer,
-    Shape, SurfaceLayer,
+    DimLayer, Effect, Layer, LayerKind, LightLayer, Look, ParticlesLayer, Placement, RibbonLayer,
+    ShakeLayer, Shape, SurfaceLayer,
 };
 pub use library::{Library, Report};
 pub use parse::MOST_IN_A_BURST;

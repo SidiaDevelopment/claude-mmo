@@ -403,8 +403,11 @@ over; what is wrong with a file is in the log, and the effect stays as it was.
   0.54 s. Its points `blade_base` and `blade_tip` are the two ends of the blade
   in every frame, `origin` is the feet. Skills that are shown as a blow trail
   too. Fists and animals leave none.
-- **Particles** off (Options > Graphics) leaves the surfaces, trails, lights
-  and shake of an effect and begins none of its particles.
+- **Particles** off (Options > Graphics) leaves the surfaces, trails, lights,
+  shake and darkening of an effect and begins none of its particles.
+- **A `dim` layer** of an effect darkens the whole picture of the world (not
+  the interface) for as long as it lasts, less the further the camera is from
+  its point; of several effects at once the strongest counts.
 - **Camera shake** of effects moves the camera of the picture only; Options >
   Camera switches it off.
 - The effects run on the engine's clock, like all particles; `film_rate`

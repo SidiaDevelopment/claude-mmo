@@ -68,7 +68,8 @@ fn a_file_with_every_kind_of_layer_is_read() {
             "particles",
             "light",
             "shake",
-            "surface"
+            "surface",
+            "dim"
         ]
     );
     let names: BTreeSet<&str> = effect.pictures();
@@ -168,6 +169,17 @@ fn a_file_with_every_kind_of_layer_is_read() {
     // A layer without a length lasts to the end of the effect.
     let off = &effect.layers[9];
     assert_eq!((off.start, off.length, off.enabled), (0.0, 4.0, false));
+
+    let dark = &effect.layers[10];
+    assert_eq!((dark.start, dark.length), (0.2, 3.2));
+    let LayerKind::Dim(dim) = &dark.kind else {
+        panic!()
+    };
+    assert_eq!((dim.place.at, dim.reach), (1, 80.0));
+    assert_eq!(
+        (dim.amount.at(0.0), dim.amount.at(0.3), dim.amount.at(1.0)),
+        (0.0, 0.6, 0.0)
+    );
 }
 
 #[test]
@@ -337,7 +349,7 @@ fn unknown_names_are_errors_with_the_names_that_exist() {
     );
     assert_eq!(
         error_of(r#"{"name": "a", "kind": "sound"}"#),
-        "layer \"a\": \"kind\": unknown kind \"sound\"; there are: particles, surface, ribbon, light, shake"
+        "layer \"a\": \"kind\": unknown kind \"sound\"; there are: particles, surface, ribbon, light, shake, dim"
     );
     assert_eq!(
         error_of(r#"{"name": "a", "kind": "surface", "shape": "cube"}"#),
@@ -379,7 +391,7 @@ fn a_layer_must_fit_into_the_effect_and_have_what_it_needs() {
     );
     assert_eq!(
         error_of(r#"{"name": "a"}"#),
-        "layer \"a\": \"kind\": is missing; expected one of: particles, surface, ribbon, light, shake"
+        "layer \"a\": \"kind\": is missing; expected one of: particles, surface, ribbon, light, shake, dim"
     );
     let (_, problems) =
         with_layers(r#"{"name": "a", "kind": "light"}, {"name": "a", "kind": "light"}"#);
@@ -405,6 +417,11 @@ fn a_layer_must_fit_into_the_effect_and_have_what_it_needs() {
     assert!(
         error.starts_with("layer \"a\": \"strength\": is missing"),
         "{error}"
+    );
+    assert_eq!(
+        error_of(r#"{"name": "a", "kind": "dim"}"#),
+        "layer \"a\": \"amount\": is missing; expected how much of the light of the world is \
+         taken away, from 0 to 1 (0.5 is dusk, 0.8 is nearly night)"
     );
 }
 
@@ -526,6 +543,10 @@ fn numbers_a_little_out_of_range_are_put_right_with_a_warning() {
         "layer \"a\": \"strength\": 5 is not from 0 to 2; 2 is used"
     );
     assert_eq!(
+        warning_of(r#"{"name": "a", "kind": "dim", "amount": [[0, 0], [1, 1.5]]}"#),
+        "layer \"a\": \"amount\": 1.5 is not from 0 to 1; 1 is used"
+    );
+    assert_eq!(
         warning_of(r#"{"name": "a", "kind": "light", "flicker": 2}"#),
         "layer \"a\": \"flicker\": 2 is not from 0 to 1; 1 is used"
     );
@@ -555,4 +576,30 @@ fn every_mistake_of_a_file_is_reported_at_once() {
             "{error}"
         );
     }
+}
+
+#[test]
+fn a_darkening_has_its_defaults_and_its_own_mistakes() {
+    let (effect, problems) = with_layers(r#"{"name": "a", "kind": "dim", "amount": 0.5}"#);
+    assert_eq!(problems, Problems::default());
+    let effect = effect.unwrap();
+    let LayerKind::Dim(dim) = &effect.layers[0].kind else {
+        panic!()
+    };
+    assert_eq!(
+        (dim.place.at, dim.place.upright, dim.reach),
+        (0, false, 60.0)
+    );
+    assert_eq!(dim.amount.at(0.7), 0.5);
+
+    let error = error_of(r#"{"name": "a", "kind": "dim", "amount": 0.5, "reach": 0}"#);
+    assert!(error.starts_with("layer \"a\": \"reach\":"), "{error}");
+    let error = error_of(r#"{"name": "a", "kind": "dim", "amount": 0.5, "strength": 1}"#);
+    assert_eq!(
+        error,
+        "layer \"a\": unknown field \"strength\"; there are: name, note, enabled, start, length, \
+         kind, at, offset, upright, amount, reach"
+    );
+    let error = error_of(r#"{"name": "a", "kind": "dim", "amount": 0.5, "at": "targit"}"#);
+    assert!(error.contains("unknown point \"targit\""), "{error}");
 }

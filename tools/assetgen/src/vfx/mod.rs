@@ -12,8 +12,12 @@
 mod circles;
 mod glyphs;
 mod noise;
+mod runes;
 mod sdf;
 mod shapes;
+mod sheet;
+
+pub use sheet::write_rune_sheet;
 
 use engine::Vec2;
 
@@ -120,7 +124,7 @@ impl Picture {
 
 pub fn all() -> Vec<Picture> {
     let plain = |paint: fn(Vec2) -> f32| -> Paint { Box::new(paint) };
-    vec![
+    let mut pictures = vec![
         Picture::new("rune_circle_a", 1024, 1024, circles::rune_circle_a()),
         Picture::new("rune_circle_b", 1024, 1024, circles::rune_circle_b()),
         Picture::new("rune_circle_c", 1024, 1024, circles::rune_circle_c()),
@@ -137,7 +141,14 @@ pub fn all() -> Vec<Picture> {
         Picture::new("noise_fire", 512, 512, plain(noise::fire)).noise(),
         Picture::new("noise_cells", 512, 512, plain(noise::cell_edges)).noise(),
         Picture::new("noise_streaks", 512, 512, plain(noise::streaks)).noise(),
-    ]
+    ];
+    // The magic circles in layers, see [`runes`].
+    for design in 0..runes::LETTERS.len() {
+        for layer in runes::layers(design) {
+            pictures.push(Picture::new(layer.name, 1024, 1024, layer.paint));
+        }
+    }
+    pictures
 }
 
 #[cfg(test)]

@@ -10,8 +10,8 @@ use serde_json::Value;
 
 use crate::curve::{describe, number, Curve, Piece};
 use crate::effect::{
-    Effect, Layer, LayerKind, LightLayer, Look, ParticlesLayer, Placement, RibbonLayer, ShakeLayer,
-    Shape, SurfaceLayer,
+    DimLayer, Effect, Layer, LayerKind, LightLayer, Look, ParticlesLayer, Placement, RibbonLayer,
+    ShakeLayer, Shape, SurfaceLayer,
 };
 use crate::read::{unknown, Fields, Limit, Problems, ANY};
 
@@ -22,7 +22,7 @@ pub const MOST_IN_A_BURST: u32 = 5000;
 /// Above this many alive at once, a layer is warned about.
 const MANY_PARTICLES: f32 = 6000.0;
 
-const KINDS: [&str; 5] = ["particles", "surface", "ribbon", "light", "shake"];
+const KINDS: [&str; 6] = ["particles", "surface", "ribbon", "light", "shake", "dim"];
 const BLENDS: [(&str, EffectBlend); 2] = [
     ("additive", EffectBlend::Additive),
     ("alpha", EffectBlend::Alpha),
@@ -248,6 +248,7 @@ fn layer(
         Some("ribbon") => Some(LayerKind::Ribbon(ribbon(&mut f, shared))),
         Some("light") => Some(LayerKind::Light(light(&mut f, shared))),
         Some("shake") => Some(LayerKind::Shake(shake(&mut f, shared))),
+        Some("dim") => Some(LayerKind::Dim(dim(&mut f, shared))),
         Some(other) => {
             f.error("kind", unknown("kind", other, &KINDS));
             None
@@ -526,6 +527,22 @@ fn shake(f: &mut Fields, shared: &Shared) -> ShakeLayer {
         turn: f.curve("turn", 0.0, Limit::Clamp(0.0, 15.0)),
         frequency: f.number_or("frequency", 20.0, Limit::Clamp(0.5, 60.0)),
         reach: f.number_or("reach", 30.0, Limit::Error(0.1, 10_000.0)),
+    }
+}
+
+fn dim(f: &mut Fields, shared: &Shared) -> DimLayer {
+    let place = placement(f, shared);
+    if !f.has("amount") {
+        f.missing(
+            "amount",
+            "how much of the light of the world is taken away, from 0 to 1 (0.5 is dusk, 0.8 is \
+             nearly night)",
+        );
+    }
+    DimLayer {
+        place,
+        amount: f.curve("amount", 0.0, Limit::Clamp(0.0, 1.0)),
+        reach: f.number_or("reach", 60.0, Limit::Error(0.1, 10_000.0)),
     }
 }
 

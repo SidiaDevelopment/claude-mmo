@@ -94,6 +94,7 @@ impl Context {
                 particles: ParticleSystem::default(),
                 surfaces: Default::default(),
                 lights: LightSystem::default(),
+                dim: 0.0,
                 water: None,
                 weather: Weather::default(),
                 lids: Vec::new(),
@@ -527,6 +528,26 @@ impl Context {
     /// such as spells in flight. It has no shadows. Call from `frame`.
     pub fn draw_light(&mut self, light: PointLight) {
         self.scene.lights.draw(light);
+    }
+
+    /// Darkens the world in this frame, for a spell that draws the light to
+    /// itself: 0 changes nothing, 1 leaves the scene black, and in between it
+    /// is roughly how much darker the picture looks (at 0.5 about half as
+    /// bright, for which a third of the light is left). Sun, moon, sky, clouds,
+    /// ambient light and fog get darker, and with them everything they light.
+    /// Local lights, glowing materials, surfaces of light and particles
+    /// that shine by themselves stay as bright as they are, so they stand out.
+    /// Call from `frame` for as long as it should last; of several calls in a
+    /// frame the strongest counts. See `crates/engine/EFFECTS.md`.
+    pub fn dim_scene(&mut self, amount: f32) {
+        if amount.is_finite() {
+            self.scene.dim = self.scene.dim.max(amount.clamp(0.0, 1.0));
+        }
+    }
+
+    /// What [`dim_scene`](Self::dim_scene) was asked for in this frame so far.
+    pub fn scene_dim(&self) -> f32 {
+        self.scene.dim
     }
 
     /// A light that is bright at once and fades within these seconds: a spell

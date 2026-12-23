@@ -101,12 +101,12 @@ fn ambient_of_sky(normal: vec3<f32>) -> vec3<f32> {
         + sky.ambient[6].rgb * (3.0 * n.z * n.z - 1.0)
         + sky.ambient[7].rgb * (n.x * n.z)
         + sky.ambient[8].rgb * (n.x * n.x - n.y * n.y);
-    return max(sum, vec3<f32>(0.0));
+    return max(sum, vec3<f32>(0.0)) * scene_light();
 }
 
 // Light of the ground in the open.
 fn ground_glow() -> vec3<f32> {
-    return select(globals.ground_light.rgb, sky.ground.rgb, sky.ground.w != 0.0);
+    return select(globals.ground_light.rgb, sky.ground.rgb * scene_light(), sky.ground.w != 0.0);
 }
 
 // Ambient light on a surface that faces this way and has nothing around it.
@@ -160,7 +160,7 @@ fn ambient_at(world: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
         let turned = max(1.0 + 2.0 * dot(more.rgb * 2.0 - 1.0, normal), 0.0);
         var by_sky = globals.ground_light.rgb;
         if sky.ground.w != 0.0 {
-            by_sky = sky.ground_by_sky.rgb / max(sky.ground_by_sky.w, 1e-3);
+            by_sky = sky.ground_by_sky.rgb / max(sky.ground_by_sky.w, 1e-3) * scene_light();
         }
         back = (light * light * globals.light_color.rgb * below_clouds(world)
             + by_sky * more.a * more.a) * turned;
@@ -172,8 +172,14 @@ fn ambient_at(world: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
 }
 
 // The clear sky without its sun, and what far things fade into. Below the
-// horizon it is the same as at the horizon.
+// horizon it is the same as at the horizon. As dark as an effect makes the
+// world; `bright_haze` is without that.
 fn haze_color(direction: vec3<f32>) -> vec3<f32> {
+    return bright_haze(direction) * scene_light();
+}
+
+// For the picture of the sky, which is darkened as a whole.
+fn bright_haze(direction: vec3<f32>) -> vec3<f32> {
     return calm_haze(direction) + flash_in_air(direction);
 }
 
@@ -233,8 +239,8 @@ fn sky_reflection(
     ambient: vec3<f32>,
 ) -> vec3<f32> {
     let level = roughness * f32(textureNumLevels(sky_cube) - 1u);
-    let seen = textureSampleLevel(sky_cube, sky_sampler, direction, level).rgb * sky.levels.x
-        + flash_in_air(direction);
+    let seen = (textureSampleLevel(sky_cube, sky_sampler, direction, level).rgb * sky.levels.x
+        + flash_in_air(direction)) * scene_light();
     let open = sky_brightness(ambient) / max(sky_brightness(ambient_from(normal)), 1e-4);
     return mix(ambient * 0.5, seen, saturate(open));
 }

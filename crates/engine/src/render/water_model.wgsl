@@ -372,7 +372,7 @@ fn with_wetness(color: vec3<f32>, world: vec3<f32>, smooth_normal: vec3<f32>) ->
         // Sand is rough also with water between its grains.
         let mirror = 0.02 + 0.45 * square * square * grazing;
         let above_ground = reflect(view, normal);
-        let there = textureSampleLevel(sky_cube, sky_sampler, above_ground, 1.0).rgb;
+        let there = textureSampleLevel(sky_cube, sky_sampler, above_ground, 1.0).rgb * scene_light();
         seen = mix(seen, there, mirror * wet.y * saturate(normal.y));
     }
     return seen;
