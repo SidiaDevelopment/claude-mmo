@@ -754,8 +754,8 @@ points. The ways are found when the file is written. They are smooth lines
 (tools/blender/town_ways.py): straight where there is room, arcs at corners
 with turns of at most 20 degrees from point to point, at a comfortable
 distance from walls where possible, and never through water, although
-players may wade. One line serves both directions. So the server only walks
-along them.
+players may wade. One line serves both directions. The server walks along them
+and leaves them only to let others pass.
 
 The core that hosts the map runs them in the simulation tick: each person is
 at the spot their day names for the current hour, or on the way there at
@@ -765,6 +765,19 @@ holds for whoever does `inside` at a spot (school, tavern, barn): they
 despawn at its step and spawn there again, and clients are never told the
 activity `inside`. Nothing
 about them is saved; after a restart each is put where the hour says.
+
+**Meeting each other.** Two townsfolk who walk never come closer than 0.5 m:
+a step that would do so is not taken. So that this is rarely needed, all who
+walk decide five times a second, in the order of the file, how far beside
+their line and how fast they go on, looking 4 s ahead along everybody's
+lines. Oncoming people both keep to the right, faster ones overtake on the
+left, and where there is no free, dry ground beside the line they wait.
+Whoever is held up squeezes past people who stand there, and after 15 s walks
+through, so nobody is stuck for good. There is no path search, and everything
+follows from the clock and the files. Clients only see the resulting
+movement. For this the people file also names the stream and the pond
+(`[[water]]`: `line`, `half_width`) and the dry decks over them
+(`[[bridge]]`: `min`, `max`); the sea is known from the map's `water_level`.
 
 To clients a person is an entity of kind `Townsperson { person, doing }`
 that moves like any other (`MoveUpdate`), subject to the area of interest;
