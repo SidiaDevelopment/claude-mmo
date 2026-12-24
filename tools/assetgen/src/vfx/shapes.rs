@@ -1,11 +1,11 @@
-//! Glows, flares, the sword trail, the beam and the wave front.
+//! Glows, flares, lightning, the sword trail, the beam and the wave front.
 
 use std::f32::consts::TAU;
 
 use engine::Vec2;
 
 use super::noise::gradient;
-use super::sdf::{direction, smoothstep};
+use super::sdf::{direction, segment, smoothstep};
 use super::Paint;
 
 fn centred(uv: Vec2) -> Vec2 {
@@ -148,4 +148,83 @@ pub fn wave(uv: Vec2) -> f32 {
         tail + (streaked - tail) * blend
     };
     light.min(1.0) * smoothstep(0.01, 0.4, v) * (1.0 - smoothstep(0.95, 0.99, v))
+}
+
+/// A jagged line from `from` to `to`: the middle of every piece is pushed
+/// aside, again and again, by less each time.
+fn jagged(noise: &mut crate::sounds::Noise, from: Vec2, to: Vec2, rough: f32) -> Vec<Vec2> {
+    let mut points = vec![from, to];
+    let mut push = (to - from).length() * rough;
+    for _ in 0..6 {
+        let mut finer = Vec::with_capacity(points.len() * 2);
+        for pair in points.windows(2) {
+            let along = pair[1] - pair[0];
+            let aside = Vec2::new(-along.y, along.x).normalize_or_zero();
+            finer.push(pair[0]);
+            finer.push((pair[0] + pair[1]) * 0.5 + aside * (noise.next() * push));
+        }
+        finer.push(to);
+        points = finer;
+        push *= 0.52;
+    }
+    points
+}
+
+/// A bolt of lightning from the top of the picture to the bottom, with a few
+/// thinner branches that leave it downwards. Every seed is another bolt.
+pub fn lightning(seed: u32) -> Paint {
+    struct Stroke {
+        a: Vec2,
+        b: Vec2,
+        width: f32,
+        brightness: f32,
+    }
+    let mut noise = crate::sounds::Noise(seed);
+    let mut strokes = Vec::new();
+    let top = Vec2::new(0.25 * noise.next(), 0.84);
+    let bottom = Vec2::new(0.3 * noise.next(), -0.84);
+    let trunk = jagged(&mut noise, top, bottom, 0.22);
+    for pair in trunk.windows(2) {
+        strokes.push(Stroke {
+            a: pair[0],
+            b: pair[1],
+            width: 0.011,
+            brightness: 1.0,
+        });
+    }
+    for _ in 0..5 {
+        let start = trunk[4 + (noise.unit() * (trunk.len() - 16) as f32) as usize];
+        let side = if noise.next() < 0.0 { -1.0 } else { 1.0 };
+        // Downwards, 25 to 65 degrees off to one side.
+        let toward = direction((180.0 + side * (25.0 + 40.0 * noise.unit())).to_radians());
+        let mut end = start + toward * (0.22 + 0.3 * noise.unit());
+        end = end.clamp(Vec2::splat(-0.8), Vec2::splat(0.8));
+        let branch = jagged(&mut noise, start, end, 0.25);
+        let count = (branch.len() - 1) as f32;
+        for (i, pair) in branch.windows(2).enumerate() {
+            // A branch thins out and dims towards its end.
+            let left = 1.0 - i as f32 / count;
+            strokes.push(Stroke {
+                a: pair[0],
+                b: pair[1],
+                width: 0.003 + 0.005 * left,
+                brightness: 0.25 + 0.5 * left,
+            });
+        }
+    }
+    Box::new(move |uv| {
+        let p = centred(uv);
+        let mut light = 0.0f32;
+        for stroke in &strokes {
+            let away = segment(p, stroke.a, stroke.b);
+            if away > 0.2 {
+                continue;
+            }
+            let core = (-(away / stroke.width).powi(2)).exp();
+            let halo = 0.22 * (-away / 0.035).exp();
+            light = light.max(stroke.brightness * (core + halo));
+        }
+        let edge = p.x.abs().max(p.y.abs());
+        light.min(1.0) * (1.0 - smoothstep(0.86, 0.98, edge))
+    })
 }

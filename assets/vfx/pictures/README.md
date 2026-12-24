@@ -21,6 +21,7 @@ seam in that direction; everywhere else it is black at its border.
 | `ring_soft.png` | 512 x 512 | Soft thin ring at 0.72 of the half width. | Centre in the middle. | no |
 | `flare.png` | 512 x 512 | Bright point with long thin rays left, right, up and down and shorter diagonal ones. | Centre in the middle. | no |
 | `rays.png` | 1024 x 1024 | Burst of 96 thin rays of uneven length and brightness, fading outwards. | Centre in the middle. | no |
+| `lightning_a.png`, `lightning_b.png`, `lightning_c.png` | 512 x 1024 | A bolt of lightning: one jagged bright line from the top to the bottom with five thinner branches that leave it downwards and fade. Three different bolts. | The bolt runs along v, from v = 0.08 down to v = 0.92; turn the surface to aim it. | no |
 | `slash.png` | 1024 x 256 | Sword trail: a thin bright line near the tip, a softer body towards the base, breaking up into streaks towards the tail. | u along the trail: 0 at the blade (brightest, after a fade-in over the first 2.5 %), 1 at the faded tail. v along the blade: 0 at its base, 1 at its tip (the bright line is at v = 0.87). | no |
 | `beam.png` | 256 x 1024 | Beam of energy: bright core, soft falloff to both sides, faint streaks along it. | u across the beam (core at 0.5), v along it; scroll v to make it flow. | in v |
 | `wave.png` | 1024 x 256 | Cross-section of an expanding wave front: a sharp bright leading edge and a long streaked tail. | u around the wave, v from the inside (0, end of the tail) to the outside (1); the leading edge is at v = 0.885. | in u |
