@@ -5,14 +5,14 @@ use std::path::Path;
 
 use engine::{Context, SoundError, Vec3};
 
+use crate::ambience::heard::{Now, Sources};
+use crate::ambience::PlaceSounds;
 use crate::game::cues::{Cue, Sound};
 use crate::sea_sound::{AtSea, SeaSounds};
 use crate::weather::schedule::Strike;
 use crate::weather::sound::{Heard, WeatherSounds};
 
-const AMBIENT_VOLUME: f32 = 0.35;
-const FADE: f32 = 2.0;
-/// Seconds in which the sea and the weather end when a place is left.
+/// Seconds in which the sounds of the place, the sea and the weather end when a place is left.
 const AROUND_FADE: f32 = 1.0;
 
 const ALL: [Sound; 9] = [
@@ -50,15 +50,19 @@ pub struct Around<'a> {
     pub weather: Heard,
     /// Of the strikes that are heard from this frame on.
     pub thunder: &'a [Strike],
+    /// Of voices, animals, water and work.
+    pub sources: &'a Sources,
+    pub now: Now,
+    /// Where a hammer strikes an anvil in this frame.
+    pub blows: &'a [Vec3],
 }
 
 pub struct Sounds {
     files: HashMap<Sound, engine::Sound>,
-    town: engine::Sound,
-    field: engine::Sound,
+    place: PlaceSounds,
     sea: SeaSounds,
     weather: WeatherSounds,
-    /// Of the sound of the place, 0..=1.
+    /// Of music, 0..=1. At the moment none is played.
     pub music: f32,
     /// Of everything else, 0..=1.
     pub effects: f32,
@@ -74,8 +78,7 @@ impl Sounds {
         }
         Ok(Self {
             files,
-            town: load("ambient_town")?,
-            field: load("ambient_field")?,
+            place: PlaceSounds::load(ctx, &assets.join("sounds"))?,
             sea: SeaSounds::load(ctx, &assets.join("sounds"))?,
             weather: WeatherSounds::load(ctx, &assets.join("sounds"))?,
             music: 1.0,
@@ -102,33 +105,34 @@ impl Sounds {
         }
     }
 
-    /// `None` outside the world. Call every frame: a new volume counts at once.
-    pub fn ambient(&self, ctx: &mut Context, safe_place: Option<bool>) {
-        let volume = AMBIENT_VOLUME * self.music;
-        match safe_place {
-            Some(true) => ctx.audio().play_music(&self.town, volume, FADE),
-            Some(false) => ctx.audio().play_music(&self.field, volume, FADE),
-            None => ctx.audio().stop_music(FADE),
-        }
-    }
-
-    /// The sea and the weather, as loud as the effects. `None` outside the world.
+    /// The place, the sea and the weather, as loud as the effects. `None` outside the world.
     /// Call every frame, after [`Self::play`]. All that goes on is in this one
     /// call, so nothing can play twice or be forgotten.
     pub fn around(&mut self, ctx: &mut Context, heard: Option<Around>) {
         let seconds = ctx.frame_dt();
         let (volume, ears) = (self.effects, heard.as_ref().map(|h| h.ears));
         let sea = heard.as_ref().and_then(|h| h.sea);
-        let weather = heard.as_ref().map(|h| h.weather);
+        let place = heard.as_ref().map(|h| h.sources.heard(h.ears, &h.now));
+        let weather = heard.as_ref().zip(place.as_ref()).map(|(h, place)| Heard {
+            // In open country there is always a little wind.
+            wind: h.weather.wind.max(place.breeze),
+            ..h.weather
+        });
         let mut loops = self
             .sea
             .loops(seconds, sea, ears.unwrap_or_default(), volume);
         loops.extend(self.weather.loops(seconds, weather, volume));
+        loops.extend(self.place.loops(seconds, place.as_ref(), volume));
         ctx.audio().set_loops(&loops, AROUND_FADE);
-        match heard {
-            Some(heard) => self.weather.thunder(ctx, heard.thunder, heard.ears, volume),
-            None => self.weather.stop(),
-        }
+        let (Some(heard), Some(place)) = (heard, place) else {
+            self.weather.stop();
+            self.place.stop();
+            return;
+        };
+        self.weather.thunder(ctx, heard.thunder, heard.ears, volume);
+        let at = (heard.ears, heard.sea.map(|sea| sea.to_shore));
+        self.place
+            .single(ctx, (&place, &heard.now), at, heard.blows, volume);
     }
 }
 

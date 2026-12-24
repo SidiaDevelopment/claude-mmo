@@ -509,3 +509,40 @@ fn on_their_ways_they_turn_smoothly() {
         assert!(walked > 2.0);
     }
 }
+
+/// Seconds at which the hammer strikes while the smith does something for a while.
+fn blows(stage: &mut Stage, seconds: f32) -> Vec<f64> {
+    let mut all = Vec::new();
+    for _ in 0..(seconds / FRAME) as u32 {
+        stage.frames(1);
+        all.extend(stage.villagers.blows().map(|_| stage.now));
+    }
+    all
+}
+
+#[test]
+fn the_hammer_is_heard_when_it_strikes_the_anvil() {
+    let mut stage = Stage::new();
+    let smith = load_animated_gltf(testing::assets().join("models/folk_smith.gltf")).unwrap();
+    let length = smith.rig.clip_duration(HAMMER).unwrap();
+    assert!(STRIKES < length);
+    stage.models.stranger.shape = Shape::Unseen(smith.rig, 1.8);
+    stage.models.figures.clear();
+    let place = stage.world.data.people["town"].spots["anvil"].places[0];
+    stage.spawn(place, "hammer");
+    let struck = blows(&mut stage, 10.0 * length);
+    assert!((9..=11).contains(&struck.len()), "{struck:?}");
+    for two in struck.windows(2) {
+        let apart = (two[1] - two[0]) as f32;
+        assert!((apart - length).abs() < 1.5 * FRAME, "{apart}");
+    }
+    let animator = stage.smith().animator.as_ref().unwrap();
+    let since = (stage.now - struck.last().unwrap()) as f32;
+    let expected = (animator.time() - STRIKES).rem_euclid(length);
+    assert!((since - expected).abs() < 1.5 * FRAME, "{since} {expected}");
+    // The same clip shows somebody who chops wood.
+    for other in ["chop_wood", "stand"] {
+        stage.doing(other);
+        assert!(blows(&mut stage, 5.0).is_empty(), "{other}");
+    }
+}

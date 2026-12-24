@@ -29,6 +29,7 @@ use super::smoke::{Chimneys, Rising};
 use super::town::{fresh_water, Design, Moment as TownMoment, Seat, TownScene};
 use super::weather::Ground;
 use super::{beyond, forest, ground, masonry, raycast, townsfolk};
+use crate::ambience::heard::{Now, Sources};
 use crate::sea_sound::AtSea;
 use crate::weather::sound::Heard;
 use crate::weather::{lamps_at, Shown};
@@ -54,6 +55,8 @@ const LIT_AT_SEA: f32 = 40.0;
 /// smaller space, or it would be coarse: only over the near ground, from below its lowest
 /// to above its highest place, where only a spire is higher.
 const LIT_DESIGNED_HEIGHTS: (f32, f32) = (-2.0, 15.0);
+
+const NOON: f32 = 12.0;
 
 struct Crown {
     transform: Mat4,
@@ -111,6 +114,10 @@ pub struct Scenery {
     particles: Cell<bool>,
     /// How dark it is, from 0 to 1; see [`Moment::lamps`](super::clock::Moment::lamps).
     dark: Cell<f32>,
+    /// Of the day that is shown, 0 to 24. Without a sky that can get dark it is noon.
+    hour: Cell<f32>,
+    /// Where sounds come from.
+    sources: Sources,
 }
 
 /// What goes on from one map to the next.
@@ -185,6 +192,10 @@ impl Scenery {
             let (water, flat) = fresh_water(design)?;
             shore.add_fresh_water(water, ctx.create_mesh(&flat)?);
         }
+        let forges = town.iter().flat_map(TownScene::rising);
+        let forges = forges.filter(|(rising, _)| *rising == Rising::Sparks);
+        let forges = forges.map(|(_, at)| at).collect();
+        let sources = design.clone().map(|design| Sources::new(design, forges));
         let layout = Rc::new(Layout::of(map, design));
         let plan = Plan::new(map, &layout, &props.textures, |prop| props.bounds(prop))?;
         let things = plan.objects.iter().map(|o| (o.prop, o.transform));
@@ -324,6 +335,8 @@ impl Scenery {
             shared: shared.clone(),
             particles: Cell::new(false),
             dark: Cell::new(0.0),
+            hour: Cell::new(NOON),
+            sources: sources.unwrap_or_default(),
         })
     }
 
@@ -361,6 +374,20 @@ impl Scenery {
         self.rained_on.heard(shown, self.look.wind(), ears)
     }
 
+    /// The hour and the weather that are shown, for the sounds of [`Self::sources`].
+    pub fn now(&self, shown: &Shown, sea: Option<&AtSea>) -> Now {
+        Now {
+            hour: self.hour.get(),
+            rain: shown.numbers.rain,
+            wind: shown.numbers.wind,
+            sea: sea.map_or(0.0, |sea| sea.heard.sea),
+        }
+    }
+
+    pub fn sources(&self) -> &Sources {
+        &self.sources
+    }
+
     /// `subject` is what the camera looks at and must stay visible. `time`: that
     /// of the server in seconds, from which the sea follows.
     pub fn draw(&self, ctx: &mut Context, subject: Vec3, grass: GrassOptions, time: f64) {
@@ -375,6 +402,7 @@ impl Scenery {
         let moment = moment
             .filter(|_| scene.calculated_sky(ctx))
             .map(|m| m.with_night_brightness(scene.night_brightness));
+        self.hour.set(moment.map_or(NOON, |_| shared.clock.hour()));
         self.look
             .apply(ctx, self.ground_color, &grass, moment.as_ref());
         scene.apply(ctx);

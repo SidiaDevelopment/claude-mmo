@@ -58,6 +58,10 @@ const SEAT: f32 = 0.45;
 const HEAD_LOWER: f32 = 0.42;
 /// How fast they get onto a seat of another height, per second.
 const SETTLING: f32 = 6.0;
+/// The clip and the activity of a smith at the anvil, and when in the clip, in seconds,
+/// the hammer strikes: see `hammer` in `tools/blender/humanoids/chores.py`.
+const HAMMER: &str = "hammer";
+const STRIKES: f32 = 0.45;
 /// Joint for tools.
 const HAND: &str = "hand_r";
 /// Half the distance between two feet, as for players.
@@ -306,6 +310,8 @@ struct Villager {
     load: Load,
     /// Only while they stand with a load.
     standing: Option<Standing>,
+    /// The hammer has struck in this frame.
+    struck: bool,
     /// On the way in, or out; and since when.
     passing: Option<(Passing, f64)>,
 }
@@ -331,6 +337,7 @@ impl Villager {
             animator,
             load: Load::default(),
             standing: None,
+            struck: false,
             passing: None,
         };
         new.start_somewhere(id);
@@ -409,6 +416,7 @@ impl Villager {
     }
 
     fn animate(&mut self, models: &Townsfolk, people: Option<&People>, dt: f32) {
+        self.struck = false;
         let wanted = self.wanted(models, people);
         let walks = self.speed > STANDING;
         let Some(animator) = &mut self.animator else {
@@ -437,7 +445,12 @@ impl Villager {
         } else {
             1.0
         });
+        let before = animator.time();
         animator.update(dt);
+        // Wood is chopped with the same clip, but not on an anvil.
+        self.struck = self.doing == HAMMER
+            && self.clip == HAMMER
+            && has_passed(STRIKES, before, animator.time());
     }
 
     /// Onto the seat that is there. `part`: of the way to it, from 0 to 1.
@@ -495,6 +508,11 @@ impl Villagers {
 
     pub fn places(&self) -> impl Iterator<Item = Vec3> + '_ {
         self.here.values().map(|v| v.at)
+    }
+
+    /// Where a hammer has struck in this frame.
+    pub fn blows(&self) -> impl Iterator<Item = Vec3> + '_ {
+        self.here.values().filter(|v| v.struck).map(|v| v.at)
     }
 
     pub fn draw(
@@ -587,6 +605,15 @@ impl Villagers {
             gone.animate(models, people, dt);
         }
         self.begun = true;
+    }
+}
+
+/// Whether a clip that repeats has come past a moment between two others.
+fn has_passed(moment: f32, before: f32, now: f32) -> bool {
+    if now >= before {
+        before < moment && moment <= now
+    } else {
+        before < moment || moment <= now
     }
 }
 

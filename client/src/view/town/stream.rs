@@ -45,6 +45,13 @@ pub fn fresh_water(design: &Design) -> Result<(InlandWater, MeshData), ModelErro
     Ok((InlandWater::new(vertices, indices)?, flat))
 }
 
+impl Stream {
+    /// Points on its water less than a metre apart, from the spring to the pond.
+    pub fn course(&self) -> Vec<Vec3> {
+        middle(self).into_iter().map(|(at, _)| at).collect()
+    }
+}
+
 /// A point of the middle of the stream: its place with the height of the water, and
 /// metres from the spring.
 type Row = (Vec3, f32);

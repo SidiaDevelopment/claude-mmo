@@ -160,6 +160,11 @@ pub struct Clock {
 }
 
 impl Clock {
+    /// The one that is shown, 0 to 24.
+    pub fn hour(&self) -> f32 {
+        (self.time.get().rem_euclid(1.0) * 24.0) as f32
+    }
+
     /// `None`: the eternal noon, without a night to come. `passed`: seconds
     /// since the last frame; `minutes`: length of a day of the day cycle. `world`:
     /// `None` where no server has a time, for which it is noon.

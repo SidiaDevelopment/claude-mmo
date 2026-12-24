@@ -67,6 +67,17 @@ impl Sound {
         Self(self.0.start_position(f64::from(begin)))
     }
 
+    /// The same sound faster or slower, and with that higher or lower. For
+    /// [`Audio::set_loops`] it is still the same.
+    #[must_use]
+    pub fn at_speed(&self, factor: f32) -> Self {
+        let usable = factor.is_finite() && factor > 0.0;
+        Self(
+            self.0
+                .playback_rate(if usable { f64::from(factor) } else { 1.0 }),
+        )
+    }
+
     fn same_as(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0.frames, &other.0.frames)
     }
@@ -522,6 +533,28 @@ mod tests {
     }
 
     #[test]
+    fn a_faster_sound_is_shorter() {
+        let mut audio = mock();
+        let played = |audio: &mut Audio<MockBackend>, factor| {
+            let sound = beep().at_speed(factor);
+            let handle = audio.start(sound.0).unwrap();
+            let device = audio.manager.as_mut().unwrap().backend_mut();
+            device.set_sample_rate(44_100);
+            for _ in 0..8 {
+                device.on_start_processing();
+                device.process();
+            }
+            device.on_start_processing();
+            handle.position()
+        };
+        let usual = played(&mut audio, 1.0);
+        assert!(played(&mut audio, 2.0) > usual * 1.5, "{usual}");
+        assert_eq!(played(&mut audio, f32::NAN), usual);
+        let sound = beep();
+        assert!(sound.at_speed(1.1).same_as(&sound));
+    }
+
+    #[test]
     fn loops_never_play_twice_and_end_when_they_are_left_out() {
         let mut audio = mock();
         let (surf, sea) = (beep(), beep());
@@ -606,7 +639,7 @@ mod tests {
             let sound = Sound::load(&path).unwrap_or_else(|e| panic!("{e}"));
             playing.push((audio.start(sound.0).unwrap(), path));
         }
-        assert_eq!(playing.len(), 30);
+        assert!(playing.len() > 40, "{}", playing.len());
         let device = audio.manager.as_mut().unwrap().backend_mut();
         device.set_sample_rate(44_100);
         for _ in 0..4 {

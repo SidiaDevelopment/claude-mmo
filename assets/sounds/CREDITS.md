@@ -37,10 +37,10 @@ All thunder is mono, left channel, faded out over 8 s, with peaks held down to
 -5 dB: `near` 32 kHz; `roll` 22.05 kHz with less above 2500 Hz; `far` 22.05 kHz
 with little left above 700 Hz.
 
-## In the film about the town
+### The sounds of a place
 
-`client/scripts/town-video.ps1` uses these, and some of the ones above. The game does not
-use them yet. The ones from "SSE", "Gold" and "Red" are sound effects of film studios on
+`client/src/ambience/` plays these, and `client/scripts/town-video.ps1` mixes them into the
+film about the town. The ones from "SSE" and "GOLD" are sound effects of film studios on
 tapes that the USC film school had kept and Craig Smith digitised; the pages of all of
 them at archive.org say CC0 1.0. Every loop has its end faded into its beginning (0.4 to
 3 s, equal power), and single peaks are held down.
@@ -53,7 +53,6 @@ them at archive.org say CC0 1.0. Every loop has its end faded into its beginning
 | `ambient_tavern_chatter.wav` | Hinter der Grieb 10, 93047 Regensburg, Deutschland - Biergarten Grevenreuther | sb | <https://archive.org/details/aporee_44778_50890> | Public domain (PDM 1.0) | cut 1.5 s + 30 s, loop, stereo, 32 kHz, nothing below 130 Hz, -24 LUFS |
 | `ambient_town_bustle.wav` | SSE Library: AMBIENCE, "Western town murmuring; wagons; movement" | Sunset Editorial, digitised by Craig Smith (USC) | <https://archive.org/details/SSE_Library_AMBIENCE> | CC0 1.0 | cut 2.0 s + 28.5 s, loop, mono, 32 kHz, nothing below 90 Hz, -24 LUFS |
 | `ambient_night_crickets.wav` | GOLD TAPE: 16 17 18 Ambience, "G16-07-Crickets Near and Far" | USC Cinema, digitised by Craig Smith | <https://archive.org/details/GOLD_TAPE_16_17_18_Ambience> | CC0 1.0 | cut 8.0 s + 43 s, loop, mono, 24 kHz, nothing below 450 Hz (mains hum), -26 LUFS |
-| `footsteps_cobbles.wav` | Red Library: Footsteps 4, "R20-06-Crowd Walks on Sidewalk" | USC Cinema, digitised by Craig Smith | <https://archive.org/details/Red_Library_Footsteps_4> | CC0 1.0 | cut 10.15 s + 9.7 s, loop, mono, 24 kHz, nothing below 120 Hz, -24 LUFS |
 | `forge_hammer_1.wav` to `forge_hammer_6.wav` | SSE Library: METAL, "Blacksmith hitting anvil with hammer; two" | Sunset Editorial, digitised by Craig Smith (USC) | <https://archive.org/details/SSE_Library_METAL> | CC0 1.0 | one blow each, with the hammer's bounce: from 15.51 s, 17.66 s, 18.59 s, 19.42 s, 20.38 s and 13.72 s, 0.8 to 0.9 s long, faded out, mono, 44.1 kHz, peak -6 dB |
 | `forge_fire.wav` | Siegburg, Deutschland - Schmied auf dem mittelalterlichen Weihnachtsmarkt / Blacksmith on the medieval Christmas market | Matthes | <https://archive.org/details/aporee_26643_30744> | Public domain (PDM 1.0) | cut 21.0 s + 34 s (the fire and the foot bellows), loop, mono, 24 kHz, nothing below 120 Hz, -26 LUFS |
 | `fountain.wav` | Stans, Tyrol, Austria - Water fountain with birds | nicolas.rich | <https://archive.org/details/aporee_74066_86645> | Public domain (PDM 1.0) | cut 5.0 s + 27 s, loop, mono, 32 kHz, nothing below 300 Hz, -24 LUFS |
@@ -62,7 +61,18 @@ them at archive.org say CC0 1.0. Every loop has its end faded into its beginning
 | `dog_far.wav` | Colonel's House (west side), Kłodzko, Poland - 937 distant dog barking | Piotrek Zyla | <https://archive.org/details/aporee_60406_69378> | Public domain (PDM 1.0) | cut 43.6 s + 7 s, faded in and out, mono, 16 kHz, 180 to 2500 Hz, peak -6 dB |
 | `church_bell_far.wav` | GOLD TAPE: 19 20 Bells Buzzers, "G20-07-Church Bell" | USC Cinema, digitised by Craig Smith | <https://archive.org/details/GOLD_TAPE_19_20_Bells_Buzzers> | CC0 1.0 | one stroke: cut 50.7 s + 4.4 s, faded out, mono, 32 kHz, little left above 1800 Hz, peak -6 dB |
 
+## Only in the film about the town
+
+Also a film studio's sound effect that Craig Smith digitised, as above.
+
+| File | Title | Author | Source | Licence | Changed |
+|---|---|---|---|---|---|
+| `footsteps_cobbles.wav` | Red Library: Footsteps 4, "R20-06-Crowd Walks on Sidewalk" | USC Cinema, digitised by Craig Smith | <https://archive.org/details/Red_Library_Footsteps_4> | CC0 1.0 | cut 10.15 s + 9.7 s, loop, mono, 24 kHz, nothing below 120 Hz, -24 LUFS |
+
 ## Not used by the game
+
+`ambient_town.wav` and `ambient_field.wav` are generated: a plucked tune and slow chords.
+The game played them before it had the recordings; now only the engine's demo does.
 
 In `weather_candidates/`, in case another wind is wanted.
 
