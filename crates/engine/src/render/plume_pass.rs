@@ -1,12 +1,14 @@
 //! Draws the clouds of `plume` over the finished scene, in the pass of the
-//! particles ([`particle_pass`](super::particle_pass) owns it) and before
-//! them: light that is added later shines over the smoke.
+//! particles ([`particle_pass`](super::particle_pass) owns it and decides what
+//! comes when): a cloud counts as one place, the middle of its box, and is
+//! drawn after everything that is farther away than that.
 //!
 //! Each cloud is one triangle over the whole picture; the shader finds out
 //! where its box is. The lumps come from the two pictures that the clouds of
 //! the sky are made of, made a second time when the first cloud is drawn.
 
 use bytemuck::{Pod, Zeroable};
+use glam::{Mat4, Vec3};
 
 use super::clouds::make_noise;
 use super::sky::SkyPass;
@@ -39,6 +41,8 @@ pub(super) struct PlumePass {
     bind_group: Option<((u32, u32), wgpu::BindGroup)>,
     /// Kept between frames to reuse its memory.
     staging: Vec<PlumeData>,
+    /// How far the middle of each is along the camera's axis.
+    depths: Vec<f32>,
 }
 
 impl PlumePass {
@@ -163,6 +167,7 @@ impl PlumePass {
             noise: None,
             bind_group: None,
             staging: Vec::new(),
+            depths: Vec::new(),
         }
     }
 
@@ -186,8 +191,15 @@ impl PlumePass {
         targets: &Targets,
     ) -> usize {
         list.build(&mut self.staging);
+        self.depths.clear();
         if self.staging.is_empty() {
             return 0;
+        }
+        let forward = (camera.target - camera.position).normalize_or(Vec3::NEG_Z);
+        for plume in &self.staging {
+            let middle = (Vec3::from_slice(&plume.low) + Vec3::from_slice(&plume.high)) * 0.5;
+            let world = Mat4::from_cols_array_2d(&plume.to_world).transform_point3(middle);
+            self.depths.push((world - camera.position).dot(forward));
         }
         let size = targets.size();
         let mut settings = Settings {
@@ -231,22 +243,27 @@ impl PlumePass {
         self.staging.len()
     }
 
-    /// Whether [`draw`](Self::draw) has something to do.
-    pub fn any(&self) -> bool {
-        !self.staging.is_empty() && self.bind_group.is_some()
+    /// How far each of what was prepared is, in the order it was asked for;
+    /// nothing if there is nothing to draw with.
+    pub fn depths(&self) -> &[f32] {
+        if self.bind_group.is_some() {
+            &self.depths
+        } else {
+            &[]
+        }
     }
 
-    /// Draws what was prepared, in the order it was asked for.
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+    /// Draws one of what was prepared.
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, plume: usize) {
         let Some((_, group)) = &self.bind_group else {
             return;
         };
-        if self.staging.is_empty() {
+        if plume >= self.staging.len() {
             return;
         }
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(1, group, &[]);
-        pass.draw(0..3, 0..self.staging.len() as u32);
+        pass.draw(0..3, plume as u32..plume as u32 + 1);
     }
 }
 
@@ -256,9 +273,9 @@ mod tests {
 
     #[test]
     fn the_settings_are_as_the_shader_reads_them() {
-        // Eight numbers, then the clouds: each two matrices and six times four numbers.
-        assert_eq!(size_of::<PlumeData>(), 224);
-        assert_eq!(size_of::<Settings>(), 32 + MOST_PLUMES * 224);
+        // Eight numbers, then the clouds: each two matrices and seven times four numbers.
+        assert_eq!(size_of::<PlumeData>(), 240);
+        assert_eq!(size_of::<Settings>(), 32 + MOST_PLUMES * 240);
         assert_eq!(std::mem::offset_of!(Settings, plumes), 32);
     }
 }

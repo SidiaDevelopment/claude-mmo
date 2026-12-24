@@ -20,6 +20,8 @@ struct Plume {
     color: vec4<f32>,
     // The heat is in the alpha.
     fire: vec4<f32>,
+    // Height and radius of the ring around the stem; the others are not used.
+    collar: vec4<f32>,
 }
 
 struct PlumeSettings {
@@ -109,6 +111,8 @@ struct Smoke {
     lumps: f32,
     // How much of the heat of the cloud this part has.
     burns: f32,
+    // How much of it is pale mist instead of smoke.
+    pale: f32,
 }
 
 // The lumps of smoke that rolls around a ring; see `rolled`. Turned far, the
@@ -207,7 +211,21 @@ fn smoke_at(plume: Plume, p: vec3<f32>, fine: bool) -> Smoke {
         let foot_away = length(vec2<f32>(far - middle, p.y - round * 0.55)) - round;
         if foot_away < 0.0 {
             let lumps = rolling_lumps(p, round * 0.55, middle, angle * 0.6, plume.high.w, fine);
-            smoke = more(smoke, smoke_of(plume, foot_away, lumps, round, 0.15));
+            smoke = more(smoke, smoke_of(plume, foot_away, lumps, round, 0.1));
+        }
+    }
+    // A ring of pale mist around the stem, flatter than it is wide.
+    let collar = plume.collar.y;
+    if collar > 0.0 {
+        let round = collar * 0.24;
+        let collar_away = length(vec2<f32>(far - collar, (p.y - plume.collar.x) * 1.35)) - round;
+        if collar_away < 0.0 {
+            let lumps = rolling_lumps(p + vec3<f32>(31.0, 0.0, 9.0), plume.collar.x, collar, angle * 0.5, plume.high.w, fine);
+            // Softer than smoke: its lumps eat only half as deep.
+            var mist = smoke_of(plume, collar_away, 0.5 + 0.5 * lumps, round, 0.0);
+            mist.amount *= 0.7;
+            mist.pale = 0.85;
+            smoke = more(smoke, mist);
         }
     }
     return smoke;
@@ -281,16 +299,27 @@ fn fs_plume(in: PlumeOutput) -> @location(0) vec4<f32> {
             // Deep inside, little of the sky is seen.
             let open = 0.3 + 0.7 * (1.0 - smoke.inside) * (1.0 - smoke.inside);
             let sky_part = mix(from_below, from_above, 0.35 + 0.65 * sunlit) * open;
-            var here = plume.color.rgb * (sun * sunlit * 0.85 + sky_part);
+            let body = mix(plume.color.rgb, vec3<f32>(0.82, 0.83, 0.86), smoke.pale);
+            var here = body * (sun * sunlit * 0.85 + sky_part);
 
             // It burns from the depth that the heat leaves cold, and shows in
             // the gaps between the lumps: on them lies a cold crust. Only when
             // it is at its hottest, all of it glows.
             let heat_here = heat * smoke.burns;
             let hot = saturate((smoke.inside - (1.0 - heat_here) * 0.8) / 0.2) * heat_here;
-            let gaps = pow(1.0 - smoke.lumps, 2.5) * 3.5;
-            let all = saturate((heat_here - 0.85) / 0.15) * 0.5;
-            here += plume.fire.rgb * hot * (gaps + all);
+            let gaps = pow(1.0 - smoke.lumps, 2.2) * 3.2;
+            let all = saturate((heat_here - 0.85) / 0.15) * 0.6;
+            // How hot: dark red where it is going out, the colour of the fire
+            // in between, nearly white where it is hottest.
+            let warm = saturate(hot * (gaps + all));
+            let ember = plume.fire.rgb * vec3<f32>(0.75, 0.16, 0.03);
+            let blaze = plume.fire.rgb * vec3<f32>(1.5, 1.9, 2.6) + vec3<f32>(2.0);
+            var flame = mix(ember, plume.fire.rgb, smoothstep(0.1, 0.5, warm));
+            flame = mix(flame, blaze, smoothstep(0.62, 1.0, warm));
+            here += flame * warm * 1.6;
+            // The fire lights the smoke that lies on it from within.
+            let lit_within = smoke.inside * heat_here * (0.4 + 0.6 * (1.0 - smoke.lumps));
+            here += body * plume.fire.rgb * lit_within * 0.05;
 
             let hidden = 1.0 - exp(-smoke.amount * thickness * step_long);
             light += here * hidden * left;

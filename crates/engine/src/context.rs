@@ -507,9 +507,9 @@ impl Context {
     /// its thin parts; the sun lights one side, and what burns inside glows
     /// through the gaps. `transform` puts the form in the world. Call from
     /// `frame`, for as long as it should be seen, and change the numbers to let
-    /// it grow, roll and cool. It is drawn before particles and surfaces of
-    /// light, so those shine over it, and costs far more than they do: a few
-    /// at a time, not hundreds.
+    /// it grow, roll and cool. Among particles and surfaces of light it counts
+    /// as one place, the middle of its box. It costs far more than they do: a
+    /// few at a time, not hundreds.
     pub fn draw_plume(&mut self, transform: Mat4, plume: &Plume) {
         self.scene.plumes.add(transform, plume);
     }

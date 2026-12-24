@@ -592,7 +592,15 @@ fn plume(f: &mut Fields, shared: &Shared) -> PlumeLayer {
         }
     };
     let metres = Limit::Error(0.0, 1000.0);
-    let only_mushroom = ["cap_height", "cap_radius", "cap_thickness", "stem", "foot"];
+    let only_mushroom = [
+        "cap_height",
+        "cap_radius",
+        "cap_thickness",
+        "stem",
+        "foot",
+        "collar_height",
+        "collar_radius",
+    ];
     let shape = if name == "mushroom" {
         if f.has("radius") {
             f.error(
@@ -617,6 +625,8 @@ fn plume(f: &mut Fields, shared: &Shared) -> PlumeLayer {
             cap_thickness: f.curve("cap_thickness", 2.0, metres),
             stem: f.curve("stem", 1.5, metres),
             foot: f.curve("foot", 0.0, metres),
+            collar_height: f.curve("collar_height", 0.0, metres),
+            collar_radius: f.curve("collar_radius", 0.0, metres),
         }
     } else {
         for field in only_mushroom {

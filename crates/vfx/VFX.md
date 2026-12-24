@@ -503,6 +503,8 @@ lumps, and what burns inside shows through the gaps between them.
 | `cap_thickness` | **curve**, `mushroom` only: half of how thick the cap is, in metres | 2 | 0 to 1000, else error |
 | `stem` | **curve**, `mushroom` only: radius of the stem in metres; 0 leaves it out | 1.5 | 0 to 1000, else error |
 | `foot` | **curve**, `mushroom` only: radius of the ring of dust on the ground; 0 leaves it out | 0 | 0 to 1000, else error |
+| `collar_height` | **curve**, `mushroom` only: metres up to a ring of pale mist that hangs around the stem | 0 | 0 to 1000, else error |
+| `collar_radius` | **curve**, `mushroom` only: radius of that ring; 0 leaves it out | 0 | 0 to 1000, else error |
 | `size` | **curve**: a factor on every length above and on `lumps` and `rough` | 1 | 0 to 1000, else error |
 | `tilt` | degrees around X, Y and Z | `[0, 0, 0]` | |
 | `color` | **curve** of a colour: what the smoke looks like in white light (alpha is not used). Not a brightness: the sun and the sky light it | `[0.35, 0.35, 0.36]` | 0 to 1, else clamped |
@@ -522,9 +524,10 @@ lumps, and what burns inside shows through the gaps between them.
 - **Let it cool.** Start `heat` at 1 and end it at 0 before the layer ends;
   the cloud goes from a ball of fire to a dark cloud with glowing cracks to
   plain smoke.
-- A plume is drawn before particles and surfaces. Light that only adds
-  (`additive`) shines over it wherever it is, also from behind; a surface
-  with `"blend": "alpha"` covers it.
+- A plume counts as one place, the middle of its box: particles and surfaces
+  that are farther from the camera than that are drawn behind it, nearer ones
+  in front. Smoke particles around a mushroom are right that way; something
+  small deep inside the cloud is not hidden by the smoke in front of it.
 - It does not react to `light` layers, only to sun, sky and `dim`.
 - It costs far more than any other layer: the graphics card walks through it
   for every pixel it covers. One or two in an effect, not ten; at most 8 are

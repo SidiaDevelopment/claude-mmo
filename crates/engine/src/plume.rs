@@ -35,6 +35,11 @@ pub enum PlumeForm {
         stem: f32,
         /// Radius of the dust on the ground; 0 leaves it out.
         foot: f32,
+        /// How high a ring of pale smoke hangs around the stem, as the blast
+        /// leaves one behind in damp air...
+        collar_height: f32,
+        /// ...and its radius; 0 leaves it out.
+        collar_radius: f32,
     },
 }
 
@@ -121,6 +126,8 @@ pub(crate) struct PlumeData {
     pub color: [f32; 4],
     /// The heat is in the alpha.
     pub fire: [f32; 4],
+    /// Height and radius of the ring around the stem; the others are not used.
+    pub collar: [f32; 4],
 }
 
 /// What the game wants drawn in this frame.
@@ -154,18 +161,21 @@ impl PlumeList {
             let Some((low, high)) = bounds(plume) else {
                 continue;
             };
-            let (kind, cap, foot) = match plume.form {
-                PlumeForm::Ball { radius } => (0.0, [radius, 0.0, 0.0, 0.0], 0.0),
+            let (kind, cap, foot, collar) = match plume.form {
+                PlumeForm::Ball { radius } => (0.0, [radius, 0.0, 0.0, 0.0], 0.0, [0.0; 2]),
                 PlumeForm::Mushroom {
                     cap_height,
                     cap_radius,
                     cap_thickness,
                     stem,
                     foot,
+                    collar_height,
+                    collar_radius,
                 } => (
                     1.0,
                     [cap_height, cap_radius, cap_thickness, stem.max(0.0)],
                     foot.max(0.0),
+                    [collar_height, collar_radius.max(0.0)],
                 ),
             };
             let [r, g, b, _] = plume.color.to_array();
@@ -194,6 +204,7 @@ impl PlumeList {
                     fb.max(0.0),
                     plume.heat.clamp(0.0, 1.0),
                 ],
+                collar: [collar[0], collar[1], 0.0, 0.0],
             });
         }
     }
@@ -220,12 +231,19 @@ fn bounds(plume: &Plume) -> Option<(Vec3, Vec3)> {
             cap_thickness,
             stem,
             foot,
+            collar_height,
+            collar_radius,
         } => {
-            if !all(&[cap_height, cap_radius, cap_thickness, stem, foot]) {
+            let parts = [cap_height, cap_radius, cap_thickness, stem, foot];
+            if !all(&parts) || !all(&[collar_height, collar_radius]) {
                 return None;
             }
             // The cap bulges upwards in the middle; see `plumes.wgsl`.
-            let wide = cap_radius.max(stem).max(foot);
+            // The ring is a little thicker than it is wide; see `plumes.wgsl`.
+            let wide = cap_radius
+                .max(stem * 2.0)
+                .max(foot)
+                .max(collar_radius * 1.25);
             let high = cap_height + cap_thickness * 1.5;
             (wide > 0.0 && high > 0.0)
                 .then(|| (Vec3::new(-wide, 0.0, -wide), Vec3::new(wide, high, wide)))
@@ -245,6 +263,8 @@ mod tests {
                 cap_thickness: 5.0,
                 stem: 4.0,
                 foot: 20.0,
+                collar_height: 12.0,
+                collar_radius: 10.0,
             },
             ..Plume::default()
         }
@@ -321,6 +341,7 @@ mod tests {
         assert_eq!(plume.moves[3], 7.0);
         assert_eq!(plume.color[3], 1.0);
         assert_eq!(plume.fire[3], 0.25);
-        assert_eq!(size_of::<PlumeData>(), 224);
+        assert_eq!(plume.collar, [12.0, 10.0, 0.0, 0.0]);
+        assert_eq!(size_of::<PlumeData>(), 240);
     }
 }

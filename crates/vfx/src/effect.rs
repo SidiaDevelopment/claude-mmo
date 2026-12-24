@@ -264,6 +264,8 @@ pub struct FlashLayer {
 
 /// The outline of a cloud of smoke, in metres; the engine's `PlumeForm` with
 /// curves.
+// An effect has one or two of them: their size does not matter.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum PlumeShape {
     Ball {
@@ -275,6 +277,8 @@ pub enum PlumeShape {
         cap_thickness: Curve<f32>,
         stem: Curve<f32>,
         foot: Curve<f32>,
+        collar_height: Curve<f32>,
+        collar_radius: Curve<f32>,
     },
 }
 

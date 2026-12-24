@@ -539,12 +539,16 @@ impl Instance {
                 cap_thickness,
                 stem,
                 foot,
+                collar_height,
+                collar_radius,
             } => PlumeForm::Mushroom {
                 cap_height: cap_height.at(part),
                 cap_radius: cap_radius.at(part),
                 cap_thickness: cap_thickness.at(part),
                 stem: stem.at(part),
                 foot: foot.at(part),
+                collar_height: collar_height.at(part),
+                collar_radius: collar_radius.at(part),
             },
         };
         let [r, g, b, _] = layer.color.at(part);

@@ -269,8 +269,8 @@ After everything solid, water and rain, in one pass with the particles, before
 bloom and tone mapping. Nothing here writes depth; solid things in front hide it.
 
 1. Everything that bends, the farthest first.
-2. The plumes, in the order they were asked for.
-3. All surfaces, ribbons and particles as one list from far to near. A surface or
+2. All surfaces, ribbons, plumes and particles as one list from far to near.
+   A plume counts by the middle of its box. A surface or
    ribbon counts as a whole by one place: where its transform puts it (a beam:
    its middle; a ribbon: the middle of its points). Each is drawn after the
    particles that are farther than that, and before those that are closer.

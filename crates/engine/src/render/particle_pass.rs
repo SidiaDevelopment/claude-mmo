@@ -3,9 +3,10 @@
 //! scene is only read here, by the depth test and by the shader, which fades
 //! particles close to something solid.
 //!
-//! The surfaces of [`effect_pass`](super::effect_pass) are drawn in the same pass:
-//! each of them after the particles that are farther away than its middle, and
-//! before those that are closer.
+//! The surfaces of [`effect_pass`](super::effect_pass) and the clouds of
+//! [`plume_pass`](super::plume_pass) are drawn in the same pass: each of them
+//! after the particles that are farther away than its middle, and before those
+//! that are closer.
 
 use std::ops::Range;
 
@@ -259,8 +260,8 @@ impl ParticlePass {
         self.staging.len()
     }
 
-    /// Draws what was prepared, the clouds of `plumes` before it and the
-    /// surfaces of `effects` in between; without any of them, there is no pass.
+    /// Draws what was prepared, and the surfaces of `effects` and the clouds of
+    /// `plumes` in between; without any of them, there is no pass.
     #[allow(clippy::too_many_arguments)]
     pub fn record(
         &self,
@@ -279,7 +280,8 @@ impl ParticlePass {
             _ => None,
         };
         let surfaces = effects.draws();
-        if particles.is_none() && surfaces.is_empty() && !plumes.any() {
+        let clouds = plumes.depths();
+        if particles.is_none() && surfaces.is_empty() && clouds.is_empty() {
             return;
         }
         // Measured as one with the copy that some surfaces need.
@@ -322,8 +324,9 @@ impl ParticlePass {
         pass.set_bind_group(2, arriving, &[]);
         pass.set_bind_group(3, sky.bind_group(), &[]);
         effects.draw_bends(&mut pass);
-        plumes.draw(&mut pass);
         let depths: Vec<f32> = surfaces.iter().map(|surface| surface.depth).collect();
+        let things = together(&depths, clouds);
+        let depths: Vec<f32> = things.iter().map(|thing| thing.0).collect();
         for step in in_order(&self.depths, &depths) {
             match (step, particles) {
                 (Step::Particles(range), Some((instances, group))) => {
@@ -332,11 +335,55 @@ impl ParticlePass {
                     pass.set_vertex_buffer(0, instances.slice(..));
                     pass.draw(0..6, range.start as u32..range.end as u32);
                 }
-                (Step::Surfaces(range), _) => effects.draw(&mut pass, range),
+                (Step::Surfaces(range), _) => {
+                    // Surfaces that follow one another are drawn in one go.
+                    let mut from = range.start;
+                    while from < range.end {
+                        match things[from].1 {
+                            Thing::Cloud(cloud) => {
+                                plumes.draw(&mut pass, cloud);
+                                from += 1;
+                            }
+                            Thing::Surface(first) => {
+                                let rest = &things[from..range.end];
+                                let count = rest
+                                    .iter()
+                                    .take_while(|thing| matches!(thing.1, Thing::Surface(_)))
+                                    .count();
+                                effects.draw(&mut pass, first..first + count);
+                                from += count;
+                            }
+                        }
+                    }
+                }
                 (Step::Particles(_), None) => {}
             }
         }
     }
+}
+
+/// A surface or a cloud, by its number among its kind.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Thing {
+    Surface(usize),
+    Cloud(usize),
+}
+
+/// Surfaces (the farthest first) and clouds (in any order) as one list from far
+/// to near, each with how far it is. The surfaces keep their order.
+fn together(surfaces: &[f32], clouds: &[f32]) -> Vec<(f32, Thing)> {
+    let mut order: Vec<usize> = (0..clouds.len()).collect();
+    order.sort_by(|a, b| clouds[*b].total_cmp(&clouds[*a]));
+    let mut things = Vec::with_capacity(surfaces.len() + clouds.len());
+    let mut next = order.into_iter().peekable();
+    for (number, depth) in surfaces.iter().enumerate() {
+        while let Some(cloud) = next.next_if(|cloud| clouds[*cloud] > *depth) {
+            things.push((clouds[cloud], Thing::Cloud(cloud)));
+        }
+        things.push((*depth, Thing::Surface(number)));
+    }
+    things.extend(next.map(|cloud| (clouds[cloud], Thing::Cloud(cloud))));
+    things
 }
 
 /// What is drawn in one go.
@@ -408,6 +455,27 @@ fn upload_sprites(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clouds_take_their_place_among_the_surfaces() {
+        use Thing::{Cloud, Surface};
+        assert_eq!(together(&[], &[]), []);
+        assert_eq!(
+            together(&[9.0, 5.0, 1.0], &[3.0, 12.0]),
+            [
+                (12.0, Cloud(1)),
+                (9.0, Surface(0)),
+                (5.0, Surface(1)),
+                (3.0, Cloud(0)),
+                (1.0, Surface(2)),
+            ]
+        );
+        // Equally far: the surface first, so its light is not lost in the smoke.
+        assert_eq!(
+            together(&[4.0], &[4.0]),
+            [(4.0, Surface(0)), (4.0, Cloud(0))]
+        );
+    }
 
     #[test]
     fn surfaces_are_drawn_between_the_particles_around_them() {
