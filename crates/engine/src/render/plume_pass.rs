@@ -1,7 +1,7 @@
 //! Draws the clouds of `plume` over the finished scene, in the pass of the
 //! particles ([`particle_pass`](super::particle_pass) owns it and decides what
-//! comes when): a cloud counts as one place, the middle of its box, and is
-//! drawn after everything that is farther away than that.
+//! comes when): a cloud counts as one place, where its transform puts it, and
+//! is drawn after everything that is farther away than that.
 //!
 //! Each cloud is one triangle over the whole picture; the shader finds out
 //! where its box is. The lumps come from the two pictures that the clouds of
@@ -41,7 +41,7 @@ pub(super) struct PlumePass {
     bind_group: Option<((u32, u32), wgpu::BindGroup)>,
     /// Kept between frames to reuse its memory.
     staging: Vec<PlumeData>,
-    /// How far the middle of each is along the camera's axis.
+    /// How far each is along the camera's axis.
     depths: Vec<f32>,
 }
 
@@ -197,8 +197,9 @@ impl PlumePass {
         }
         let forward = (camera.target - camera.position).normalize_or(Vec3::NEG_Z);
         for plume in &self.staging {
-            let middle = (Vec3::from_slice(&plume.low) + Vec3::from_slice(&plume.high)) * 0.5;
-            let world = Mat4::from_cols_array_2d(&plume.to_world).transform_point3(middle);
+            // Where it stands. Two that stand at one place, a cloud and the
+            // wall of dust around it, are then drawn in the order asked for.
+            let world = Mat4::from_cols_array_2d(&plume.to_world).transform_point3(Vec3::ZERO);
             self.depths.push((world - camera.position).dot(forward));
         }
         let size = targets.size();

@@ -701,7 +701,8 @@ fn a_cloud_of_smoke_has_its_defaults_and_its_own_mistakes() {
     };
     assert_eq!(cap_height.at(0.5), 17.0);
     assert_eq!(stem.at(0.0), 1.5);
-    assert_eq!((plume.lumps, plume.roll_speed), (1.0, 0.2));
+    assert_eq!((plume.lumps.at(0.0), plume.roll_speed), (1.0, 0.2));
+    assert_eq!(plume.fizzle.at(1.0), 0.0);
     assert_eq!(plume.heat.at(1.0), 0.0);
 
     assert_eq!(

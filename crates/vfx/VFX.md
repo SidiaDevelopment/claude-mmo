@@ -503,6 +503,7 @@ lumps, and what burns inside shows through the gaps between them.
 | `cap_thickness` | **curve**, `mushroom` only: half of how thick the cap is, in metres | 2 | 0 to 1000, else error |
 | `stem` | **curve**, `mushroom` only: radius of the stem in metres; 0 leaves it out | 1.5 | 0 to 1000, else error |
 | `foot` | **curve**, `mushroom` only: radius of the ring of dust on the ground; 0 leaves it out | 0 | 0 to 1000, else error |
+| `foot_thickness` | **curve**, `mushroom` only: half of how thick that ring is, in metres; 0 takes a sixth of `foot` | 0 | 0 to 1000, else error |
 | `collar_height` | **curve**, `mushroom` only: metres up to a ring of pale mist that hangs around the stem | 0 | 0 to 1000, else error |
 | `collar_radius` | **curve**, `mushroom` only: radius of that ring; 0 leaves it out | 0 | 0 to 1000, else error |
 | `size` | **curve**: a factor on every length above and on `lumps` and `rough` | 1 | 0 to 1000, else error |
@@ -511,7 +512,8 @@ lumps, and what burns inside shows through the gaps between them.
 | `density` | **curve**: how thick the smoke is. 0.3 is haze, 1 hides what is behind after a metre or two | 1 | 0 to 20, else clamped |
 | `alpha` | **curve**: a factor on the density, to fade the whole in and out | 1 | 0 to 1, else clamped |
 | `rough` | **curve**: metres that the lumps eat into the outline. 0 is a smooth body; about a third to a half of `cap_thickness` looks like a cloud | 0.35 | 0 to 100, else clamped |
-| `lumps` | metres: the size of the largest lumps | 1 | 0.05 to 200, else clamped |
+| `lumps` | **curve**, metres: the size of the largest lumps. Let it grow with the cloud (about a third of `cap_radius`), or the lumps swim through a cloud that grows | 1 | 0.05 to 200, else clamped |
+| `fizzle` | **curve**: how much of it has fizzled out. Holes open between the lumps and grow until only wisps are left, and at 1 nothing. What is still there stays thick, unlike with `alpha` | 0 | 0 to 1, else clamped |
 | `fire` | **curve** of a colour: the light of what burns inside, brighter than 1 (alpha is not used) | `[8, 2.5, 0.5]` | 0 to 1000, else clamped |
 | `heat` | **curve**: how much of the inside burns. At 1 the whole body glows, around 0.5 fire shows only in the gaps between the lumps, at 0 it is cold smoke | 0 | 0 to 1, else clamped |
 | `roll` | **curve**: turns that the cap has rolled around itself (up in the middle, down on the outside) | 0 | |
@@ -521,13 +523,21 @@ lumps, and what burns inside shows through the gaps between them.
 
 - **Let it grow with curves.** A mushroom that stands up is `cap_height`,
   `cap_radius` and `foot` going from small to large, fast at first (`"out"`).
+- **A wall of dust that runs out** is a second plume with next to no cap and
+  no stem: only a `foot` that grows fast, with its own `foot_thickness`, a
+  quick `roll_speed`, and `fizzle` going to 1 as it runs out of force.
+- **Let it end.** A cloud that only fades with `alpha` looks like a picture
+  going out. Let `fizzle` go to 1 instead while the cap keeps rising and the
+  stem gets thin: it breaks up into wisps.
 - **Let it cool.** Start `heat` at 1 and end it at 0 before the layer ends;
   the cloud goes from a ball of fire to a dark cloud with glowing cracks to
   plain smoke.
-- A plume counts as one place, the middle of its box: particles and surfaces
+- A plume counts as one place, its point with its `offset`: particles and surfaces
   that are farther from the camera than that are drawn behind it, nearer ones
   in front. Smoke particles around a mushroom are right that way; something
-  small deep inside the cloud is not hidden by the smoke in front of it.
+  small deep inside the cloud is not hidden by the smoke in front of it. Of
+  two plumes at the same place the one earlier in the file is drawn first: put
+  a wall of dust around a cloud before the cloud.
 - It does not react to `light` layers, only to sun, sky and `dim`.
 - It costs far more than any other layer: the graphics card walks through it
   for every pixel it covers. One or two in an effect, not ten; at most 8 are

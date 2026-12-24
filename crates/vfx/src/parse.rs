@@ -598,6 +598,7 @@ fn plume(f: &mut Fields, shared: &Shared) -> PlumeLayer {
         "cap_thickness",
         "stem",
         "foot",
+        "foot_thickness",
         "collar_height",
         "collar_radius",
     ];
@@ -625,6 +626,7 @@ fn plume(f: &mut Fields, shared: &Shared) -> PlumeLayer {
             cap_thickness: f.curve("cap_thickness", 2.0, metres),
             stem: f.curve("stem", 1.5, metres),
             foot: f.curve("foot", 0.0, metres),
+            foot_thickness: f.curve("foot_thickness", 0.0, metres),
             collar_height: f.curve("collar_height", 0.0, metres),
             collar_radius: f.curve("collar_radius", 0.0, metres),
         }
@@ -648,7 +650,8 @@ fn plume(f: &mut Fields, shared: &Shared) -> PlumeLayer {
         density: f.curve("density", 1.0, Limit::Clamp(0.0, 20.0)),
         alpha: f.curve("alpha", 1.0, Limit::Clamp(0.0, 1.0)),
         rough: f.curve("rough", 0.35, Limit::Clamp(0.0, 100.0)),
-        lumps: f.number_or("lumps", 1.0, Limit::Clamp(0.05, 200.0)),
+        lumps: f.curve("lumps", 1.0, Limit::Clamp(0.05, 200.0)),
+        fizzle: f.curve("fizzle", 0.0, Limit::Clamp(0.0, 1.0)),
         fire: color(f, "fire", [8.0, 2.5, 0.5, 1.0], 1000.0),
         heat: f.curve("heat", 0.0, Limit::Clamp(0.0, 1.0)),
         roll: f.curve("roll", 0.0, ANY),

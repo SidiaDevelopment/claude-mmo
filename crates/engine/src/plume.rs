@@ -33,8 +33,10 @@ pub enum PlumeForm {
         cap_thickness: f32,
         /// Radius of the stem; 0 leaves it out.
         stem: f32,
-        /// Radius of the dust on the ground; 0 leaves it out.
+        /// Radius of the ring of dust on the ground; 0 leaves it out.
         foot: f32,
+        /// Half of how thick that ring is; 0 takes a sixth of its radius.
+        foot_thickness: f32,
         /// How high a ring of pale smoke hangs around the stem, as the blast
         /// leaves one behind in damp air...
         collar_height: f32,
@@ -87,6 +89,10 @@ pub struct Plume {
     /// How far the smoke of stem and foot has risen, in units of length. Add
     /// to it to let it rise.
     pub rise: f32,
+    /// How much of it has fizzled out, from 0 to 1: holes open between the
+    /// lumps and grow until only wisps are left, and at 1 nothing. Unlike
+    /// `alpha`, what is still there stays as thick as it was.
+    pub fizzle: f32,
 }
 
 impl Default for Plume {
@@ -103,6 +109,7 @@ impl Default for Plume {
             heat: 0.0,
             roll: 0.0,
             rise: 0.0,
+            fizzle: 0.0,
         }
     }
 }
@@ -126,7 +133,8 @@ pub(crate) struct PlumeData {
     pub color: [f32; 4],
     /// The heat is in the alpha.
     pub fire: [f32; 4],
-    /// Height and radius of the ring around the stem; the others are not used.
+    /// Height and radius of the ring around the stem, how much has fizzled
+    /// out, half the thickness of the foot.
     pub collar: [f32; 4],
 }
 
@@ -147,7 +155,7 @@ impl PlumeList {
     }
 
     pub fn add(&mut self, transform: Mat4, plume: &Plume) {
-        let seen = plume.alpha > 0.0 && plume.density > 0.0;
+        let seen = plume.alpha > 0.0 && plume.density > 0.0 && plume.fizzle < 1.0;
         let usable = transform.is_finite() && transform.determinant().abs() > 1e-9;
         if seen && usable && bounds(plume).is_some() && self.items.len() < MOST_PLUMES {
             self.items.push((transform, plume.clone()));
@@ -162,20 +170,25 @@ impl PlumeList {
                 continue;
             };
             let (kind, cap, foot, collar) = match plume.form {
-                PlumeForm::Ball { radius } => (0.0, [radius, 0.0, 0.0, 0.0], 0.0, [0.0; 2]),
+                PlumeForm::Ball { radius } => (0.0, [radius, 0.0, 0.0, 0.0], 0.0, [0.0; 3]),
                 PlumeForm::Mushroom {
                     cap_height,
                     cap_radius,
                     cap_thickness,
                     stem,
                     foot,
+                    foot_thickness,
                     collar_height,
                     collar_radius,
                 } => (
                     1.0,
                     [cap_height, cap_radius, cap_thickness, stem.max(0.0)],
                     foot.max(0.0),
-                    [collar_height, collar_radius.max(0.0)],
+                    [
+                        collar_height,
+                        collar_radius.max(0.0),
+                        foot_round(foot, foot_thickness),
+                    ],
                 ),
             };
             let [r, g, b, _] = plume.color.to_array();
@@ -204,9 +217,23 @@ impl PlumeList {
                     fb.max(0.0),
                     plume.heat.clamp(0.0, 1.0),
                 ],
-                collar: [collar[0], collar[1], 0.0, 0.0],
+                collar: [
+                    collar[0],
+                    collar[1],
+                    plume.fizzle.clamp(0.0, 1.0),
+                    collar[2],
+                ],
             });
         }
+    }
+}
+
+/// Half of how thick the ring of dust on the ground is.
+fn foot_round(foot: f32, thickness: f32) -> f32 {
+    if thickness > 0.0 {
+        thickness.min(foot.max(0.0) * 0.5)
+    } else {
+        foot.max(0.0) / 6.0
     }
 }
 
@@ -219,6 +246,7 @@ fn bounds(plume: &Plume) -> Option<(Vec3, Vec3)> {
         plume.density,
         plume.roll,
         plume.rise,
+        plume.fizzle,
     ]) {
         return None;
     }
@@ -231,10 +259,18 @@ fn bounds(plume: &Plume) -> Option<(Vec3, Vec3)> {
             cap_thickness,
             stem,
             foot,
+            foot_thickness,
             collar_height,
             collar_radius,
         } => {
-            let parts = [cap_height, cap_radius, cap_thickness, stem, foot];
+            let parts = [
+                cap_height,
+                cap_radius,
+                cap_thickness,
+                stem,
+                foot,
+                foot_thickness,
+            ];
             if !all(&parts) || !all(&[collar_height, collar_radius]) {
                 return None;
             }
@@ -244,7 +280,9 @@ fn bounds(plume: &Plume) -> Option<(Vec3, Vec3)> {
                 .max(stem * 2.0)
                 .max(foot)
                 .max(collar_radius * 1.25);
-            let high = cap_height + cap_thickness * 1.5;
+            let high = (cap_height + cap_thickness * 1.5)
+                .max(foot_round(foot, foot_thickness) * 1.6)
+                .max(collar_height + collar_radius * 0.25);
             (wide > 0.0 && high > 0.0)
                 .then(|| (Vec3::new(-wide, 0.0, -wide), Vec3::new(wide, high, wide)))
         }
@@ -263,6 +301,7 @@ mod tests {
                 cap_thickness: 5.0,
                 stem: 4.0,
                 foot: 20.0,
+                foot_thickness: 0.0,
                 collar_height: 12.0,
                 collar_radius: 10.0,
             },
@@ -326,6 +365,7 @@ mod tests {
                 roll: 0.5,
                 rise: 7.0,
                 lumps: 4.0,
+                fizzle: 0.5,
                 ..mushroom()
             },
         );
@@ -341,7 +381,7 @@ mod tests {
         assert_eq!(plume.moves[3], 7.0);
         assert_eq!(plume.color[3], 1.0);
         assert_eq!(plume.fire[3], 0.25);
-        assert_eq!(plume.collar, [12.0, 10.0, 0.0, 0.0]);
+        assert_eq!(plume.collar, [12.0, 10.0, 0.5, 20.0 / 6.0]);
         assert_eq!(size_of::<PlumeData>(), 240);
     }
 }

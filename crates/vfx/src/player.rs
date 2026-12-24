@@ -539,6 +539,7 @@ impl Instance {
                 cap_thickness,
                 stem,
                 foot,
+                foot_thickness,
                 collar_height,
                 collar_radius,
             } => PlumeForm::Mushroom {
@@ -547,6 +548,7 @@ impl Instance {
                 cap_thickness: cap_thickness.at(part),
                 stem: stem.at(part),
                 foot: foot.at(part),
+                foot_thickness: foot_thickness.at(part),
                 collar_height: collar_height.at(part),
                 collar_radius: collar_radius.at(part),
             },
@@ -559,11 +561,12 @@ impl Instance {
             density: layer.density.at(part),
             alpha,
             rough: layer.rough.at(part),
-            lumps: layer.lumps,
+            lumps: layer.lumps.at(part),
             fire: Color::linear(fire_r, fire_g, fire_b),
             heat: layer.heat.at(part),
             roll: layer.roll.at(part) + layer.roll_speed * seconds,
             rise: layer.rise.at(part) + layer.rise_speed * seconds,
+            fizzle: layer.fizzle.at(part),
         };
         let (position, rotation) = place_of(&layer.place, &self.points, part);
         let turned = rotation * tilted(layer.tilt);

@@ -508,7 +508,7 @@ impl Context {
     /// through the gaps. `transform` puts the form in the world. Call from
     /// `frame`, for as long as it should be seen, and change the numbers to let
     /// it grow, roll and cool. Among particles and surfaces of light it counts
-    /// as one place, the middle of its box. It costs far more than they do: a
+    /// as one place, where the transform puts it. It costs far more than they do: a
     /// few at a time, not hundreds.
     pub fn draw_plume(&mut self, transform: Mat4, plume: &Plume) {
         self.scene.plumes.add(transform, plume);

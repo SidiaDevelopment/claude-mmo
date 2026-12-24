@@ -277,6 +277,7 @@ pub enum PlumeShape {
         cap_thickness: Curve<f32>,
         stem: Curve<f32>,
         foot: Curve<f32>,
+        foot_thickness: Curve<f32>,
         collar_height: Curve<f32>,
         collar_radius: Curve<f32>,
     },
@@ -298,7 +299,9 @@ pub struct PlumeLayer {
     /// Metres that the lumps eat into the outline.
     pub rough: Curve<f32>,
     /// Metres: the size of the largest lumps.
-    pub lumps: f32,
+    pub lumps: Curve<f32>,
+    /// How much of it has fizzled out, 0 to 1.
+    pub fizzle: Curve<f32>,
     /// Its fourth number is not used.
     pub fire: Curve<[f32; 4]>,
     pub heat: Curve<f32>,

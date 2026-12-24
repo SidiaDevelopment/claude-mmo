@@ -270,7 +270,8 @@ bloom and tone mapping. Nothing here writes depth; solid things in front hide it
 
 1. Everything that bends, the farthest first.
 2. All surfaces, ribbons, plumes and particles as one list from far to near.
-   A plume counts by the middle of its box. A surface or
+   A plume counts by the place its transform puts it (a mushroom: where it
+   stands); of two at one place, the one asked for first is drawn first. A surface or
    ribbon counts as a whole by one place: where its transform puts it (a beam:
    its middle; a ribbon: the middle of its points). Each is drawn after the
    particles that are farther than that, and before those that are closer.

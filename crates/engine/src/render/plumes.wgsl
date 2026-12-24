@@ -20,7 +20,8 @@ struct Plume {
     color: vec4<f32>,
     // The heat is in the alpha.
     fire: vec4<f32>,
-    // Height and radius of the ring around the stem; the others are not used.
+    // Height and radius of the ring around the stem, how much has fizzled out,
+    // half the thickness of the foot.
     collar: vec4<f32>,
 }
 
@@ -145,8 +146,12 @@ fn smoke_of(plume: Plume, away: f32, lumps: f32, thick: f32, burns: f32) -> Smok
     var smoke: Smoke;
     let rough = min(plume.moves.y, thick * 0.9);
     smoke.lumps = lumps;
-    let soft = rough * 0.14 + thick * 0.02 + 1e-3;
-    smoke.amount = saturate((-away - rough * (1.0 - smoke.lumps)) / soft);
+    // What fizzles out is eaten from the gaps between the lumps inwards, until
+    // the lumps themselves are gone, and its edge gets softer.
+    let gone = plume.collar.z;
+    let eaten = rough * (1.0 - lumps) + thick * max(gone * 1.35 - lumps * 0.65, 0.0) / 0.6;
+    let soft = (rough * 0.14 + thick * 0.02) * (1.0 + 3.0 * gone) + 1e-3;
+    smoke.amount = saturate((-away - eaten) / soft);
     smoke.inside = saturate(-away / max(thick, 1e-3));
     smoke.burns = burns;
     return smoke;
@@ -201,13 +206,14 @@ fn smoke_at(plume: Plume, p: vec3<f32>, fine: bool) -> Smoke {
         if stem_away < 0.0 {
             let risen = p - vec3<f32>(0.0, plume.moves.w, 0.0);
             let lumps = plume_lumps(risen, plume.high.w, fine);
-            smoke = more(smoke, smoke_of(plume, stem_away, lumps, wide, 0.8));
+            // It is thin: lumps that ate as deep as in the cap would cut it through.
+            smoke = more(smoke, smoke_of(plume, stem_away, 0.35 + 0.65 * lumps, wide, 0.8));
         }
     }
     // The foot: a ring of dust on the ground that rolls outwards.
     if foot > 0.0 {
-        let round = foot * 0.17;
-        let middle = foot * 0.8;
+        let round = plume.collar.w;
+        let middle = foot - round;
         let foot_away = length(vec2<f32>(far - middle, p.y - round * 0.55)) - round;
         if foot_away < 0.0 {
             let lumps = rolling_lumps(p, round * 0.55, middle, angle * 0.6, plume.high.w, fine);
