@@ -16,7 +16,7 @@ use engine::{Context, Loop, Shore, Sound, SoundError, Vec2, Vec3};
 const CALM: f32 = 0.35;
 /// With the volume of the sound effects at its highest. The sea is background:
 /// at the waterline and on the pier all of it together is about 8 dB quieter
-/// than the music of the town. The files are all equally loud.
+/// than the town was with its first, generated sounds. The files are all equally loud.
 const VOLUMES: Heard = Heard {
     surf: 0.22,
     sea: 0.11,
@@ -165,7 +165,7 @@ fn strength(sea_state: f32) -> f32 {
 
 /// How far a loop is from its usual loudness after some seconds. `begin`: where
 /// it was at first, 0 to 1.
-fn drift(seconds: f32, begin: f32) -> f32 {
+pub fn drift(seconds: f32, begin: f32) -> f32 {
     let swing = |length: f32, begin: f32| (TAU * (seconds / length + begin)).sin();
     let decibels = 0.55 * swing(SWINGS.0, begin) + 0.45 * swing(SWINGS.1, begin * 3.7);
     10.0f32.powf(DRIFT * decibels / 20.0)

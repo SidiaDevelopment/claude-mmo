@@ -359,16 +359,20 @@ impl Client {
             self.perform(action, now);
         }
         self.sounds.play(ctx, &cues, ears);
-        let safe_place = self.in_game().map(|game| game.world.map.safe);
-        self.sounds.ambient(ctx, safe_place);
+        let blows = self.in_game().map(|game| game.actors.blows());
+        let blows = blows.unwrap_or_default();
         let around = match &self.screen {
             Screen::InGame(game) => {
                 let ears = game.world.own_drawn;
+                let sea = game.scenery.at_sea(ears, &shown);
                 Some(Around {
                     ears,
-                    sea: game.scenery.at_sea(ears, &shown),
+                    sea,
                     weather: game.scenery.weather_at(ears, &shown),
                     thunder: self.weather.thunder(),
+                    sources: game.scenery.sources(),
+                    now: game.scenery.now(&shown, sea.as_ref()),
+                    blows: &blows,
                 })
             }
             _ => None,

@@ -377,6 +377,11 @@ impl Actors {
         self.villagers.place(id)
     }
 
+    /// Where a hammer has struck an anvil in this frame.
+    pub fn blows(&self) -> Vec<Vec3> {
+        self.villagers.blows().collect()
+    }
+
     /// `own_position` is where the player is drawn in this frame.
     pub fn draw(
         &mut self,
