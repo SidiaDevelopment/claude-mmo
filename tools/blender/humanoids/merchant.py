@@ -117,9 +117,8 @@ def neckline(s, c):
     """Skin above the blouse."""
     y, z = s.p[..., 1], s.p[..., 2]
     line = 1.385 + 0.5 * np.clip(0.06 - z, 0, 0.12) + 0.15 * abs(s.p[..., 0])
-    bare = pt.skin(SKIN)(s)
     c = pt.shade(c, 1 - 0.35 * np.exp(-((y - line) / 0.004) ** 2))
-    return pt.mix(c, bare, pt.smooth(line - 0.001, line + 0.001, y))
+    return s.cover(c, pt.skin(SKIN), pt.smooth(line - 0.001, line + 0.001, y))
 
 
 def laces(s, c):
@@ -130,12 +129,15 @@ def laces(s, c):
     c = pt.shade(c, 1 - 0.4 * np.exp(-((abs(x) - 0.018) / 0.003) ** 2) * front)
     k = (y % 0.036) / 0.036
     cross = np.minimum(abs(k - 0.5 - x / 0.044), abs(k - 0.5 + x / 0.044))
-    return pt.mix(c, rgb(DARK), pt.smooth(0.075, 0.045, cross) * pt.smooth(0.024, 0.021, abs(x)) * front)
+    lace = pt.smooth(0.075, 0.045, cross) * pt.smooth(0.024, 0.021, abs(x)) * front
+    s.h = s.h - 0.0020 * gap + 0.0024 * lace
+    return pt.mix(c, rgb(DARK), lace)
 
 
 def apron_pocket(s, c):
     x, y = s.p[..., 0], s.p[..., 1]
     d = np.maximum(abs(x) / 0.075, abs(y - 0.76) / 0.060)
+    pt.sewn_on(s, d, 0.070)
     c = pt.shade(c, 1 - 0.30 * np.exp(-((d - 1.0) / 0.035) ** 2) + 0.05 * (d < 1))
     return pt.shade(c, 1 - 0.18 * (d < 0.97) * pt.smooth(0.800, 0.818, y))
 
@@ -153,7 +155,11 @@ def shawl(m, at_trunk, color=PLUM, trim=MUSTARD, knot=0x8A5470):
     def weight(k, p):
         # Follows the raised elbow behind; in front it would only crumple.
         return k.cowl(p, 0.10 + 0.82 * float(smooth(0.10, -0.08, p[2])))
-    fringe = lambda s, c: pt.mix(c, rgb(trim), pt.smooth(0.075, 0.072, s.height - s.y) * (0.65 + 0.35 * (np.sin(s.x * 2 * np.pi / 0.012) > -0.2)))
+
+    def fringe(s, c):
+        on, thread = pt.smooth(0.075, 0.072, s.height - s.y), np.sin(s.x * 2 * np.pi / 0.012)
+        s.h = s.h + on * (0.0012 + 0.0010 * thread)
+        return pt.mix(c, rgb(trim), on * (0.65 + 0.35 * (thread > -0.2)))
     m.tube("shawl", h.full([
         (0, 1.470, -0.012, 0.086, 0.068, 0.084, 2.0), (0, 1.494, -0.012, 0.104, 0.086, 0.100, 2.0), (0, 1.496, -0.010, 0.158, 0.104, 0.114, 2.1),
         (0, 1.482, -0.004, 0.232, 0.134, 0.138, 2.3), (0, 1.400, 0.000, 0.310, 0.171, 0.182, 2.8), (0, 1.285, 0.000, 0.350, 0.196, 0.192, 2.8),
@@ -196,7 +202,9 @@ def hairdo(m, color=HAIR, ribbon=0xB5604A, bun=True, lift=0.014):
 def coil(s, c):
     a = np.arctan2(s.p[..., 0], s.p[..., 1] - 1.640)
     r = np.hypot(s.p[..., 0], s.p[..., 1] - 1.640)
-    return pt.shade(c, 1 - 0.40 * np.exp(-((((r / 0.018 + a / (2 * np.pi)) % 1.0) - 0.5) / 0.13) ** 2))
+    between = np.exp(-((((r / 0.018 + a / (2 * np.pi)) % 1.0) - 0.5) / 0.13) ** 2)
+    s.h = s.h - 0.0040 * between
+    return pt.shade(c, 1 - 0.40 * between)
 
 
 def cap(m, gold, color=PLUM, trim=MUSTARD, feathered=True):
@@ -229,6 +237,8 @@ def cap(m, gold, color=PLUM, trim=MUSTARD, feathered=True):
 def quill(s):
     c = s.base(0xD9C9A0)
     side = (s.u - 0.5) * 2
-    c = pt.shade(c, 0.92 + 0.20 * np.sin((s.y + abs(side) * 0.02) * 2 * np.pi / 0.010) * 0.5)
+    barb = np.sin((s.y + abs(side) * 0.02) * 2 * np.pi / 0.010)
+    s.feel(0.0005 * barb + 0.0016 * pt.smooth(0.16, 0.04, abs(side)), 0.70)
+    c = pt.shade(c, 0.92 + 0.20 * barb * 0.5)
     c = pt.mix(c, rgb(0xB5604A), pt.smooth(0.70, 0.82, s.v))
     return pt.mix(c, rgb(0x8A6A45), pt.smooth(0.12, 0.05, abs(side)))

@@ -122,12 +122,17 @@ def centre_seam(s, c):
     line = np.exp(-(x / 0.003) ** 2) * front
     lace = front * pt.smooth(0.017, 0.014, abs(x)) * pt.smooth(0.004, 0.0025, abs((s.p[..., 1] + abs(x) * 0.55) % 0.034 - 0.017))
     c = pt.shade(c, 1 - 0.5 * line)
-    return pt.mix(c, rgb(CREAM) * 0.9, lace * (s.p[..., 1] < 1.33) * (s.p[..., 1] > 1.08))
+    lace = lace * (s.p[..., 1] < 1.33) * (s.p[..., 1] > 1.08)
+    s.h = s.h - 0.0020 * line + 0.0020 * lace
+    s.turn(lace, rough=0.85)
+    return pt.mix(c, rgb(CREAM) * 0.9, lace)
 
 
 def knee_rim(s, c):
     r = np.hypot((s.p[..., 0] - 0.106) / 0.050, (s.p[..., 1] - 0.510) / 0.060)
-    return pt.mix(c, rgb(LEATHER), pt.smooth(0.80, 0.86, r))
+    rim = pt.smooth(0.80, 0.86, r)
+    s.turn(rim, rough=0.65, metal=0.0)
+    return pt.mix(c, rgb(LEATHER), rim)
 
 
 def pauldrons(m, steel, gold):
@@ -180,6 +185,7 @@ def emblem(s, c):
     reach = 0.040 + 0.040 * pt.smooth(0.45, 1.0, ray) + 0.018 * pt.smooth(0.6, 1.0, long)
     on = np.maximum(pt.smooth(0.030, 0.0285, r), pt.smooth(0.0015, -0.0005, r - reach) * pt.smooth(0.036, 0.0375, r))
     gold = pt.shade(s.base(GOLD), 1 + 0.4 * (pt.cloud(s.p, 40, 51, 2) - 0.5))
+    pt.ribbon(s, on, s.y)
     return pt.mix(c, gold, on * 0.92)
 
 

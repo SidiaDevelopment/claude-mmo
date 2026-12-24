@@ -26,6 +26,7 @@ def wicker(color, seed, row=0.022, stake=0.050):
         level = np.floor(s.y / row)
         over = np.abs(np.sin(np.pi * (s.x / stake + 0.5 * (level % 2))))
         strand = np.sin(np.pi * ((s.y / row) % 1.0))
+        s.feel(0.0045 * over**0.7 * strand**0.6 + 0.0005 * np.sin(6 * np.pi * s.y / row), 0.74)
         tone = 0.70 + 0.42 * over**0.7 * strand**0.6 + 0.16 * (pt.noise(np.stack([level, s.x * 6, s.x * 0], -1), 1.0, seed) - 0.5)
         return pt.shade(s.base(color), tone + 0.08 * s.n[..., 1])
     return paint
@@ -37,7 +38,11 @@ def basket(m, half=0.225, deep=0.165, low=-0.090, high=0.065, fill=0.030, color=
     m.tube("basket", [(0, low, 0, half * k - 0.015, deep * k - 0.015), (0, low + 0.010, 0, half * k, deep * k), (0, (low + high) / 2, 0, half * 0.93, deep * 0.93),
                       (0, high, 0, half, deep), (0, high, 0, half - 0.014, deep - 0.014), (0, fill, 0, half - 0.022, deep - 0.022)],
            wicker(color, seed), ONE, n=18, level=True, caps=(True, False))
-    rope = lambda s: pt.shade(s.base(color), 0.86 + 0.34 * np.abs(np.sin(np.pi * (s.y / 0.030 + s.u))))
+
+    def rope(s):
+        strand = np.abs(np.sin(np.pi * (s.y / 0.030 + s.u)))
+        s.feel(0.0030 * strand, 0.76)
+        return pt.shade(s.base(color), 0.86 + 0.34 * strand)
     around = [(half * math.sin(a), high + 0.002, deep * math.cos(a), 0.013, 0.013) for a in np.linspace(0, 2 * math.pi, 19)]
     m.tube("rim", around, rope, ONE, n=4, front=(0, 1, 0), caps=(False, False))
     for x in (1, -1):
@@ -60,6 +65,7 @@ def sack():
         # Gathered towards the string.
         pleats = np.sin(s.u * 2 * np.pi * 11) * pt.smooth(0.10, 0.27, s.p[..., 0])
         c = pt.shade(c, 1 + 0.05 * weave + 0.22 * pleats)
+        s.h = s.h + pt.weave(s, 0.011, 0.040) + 0.0045 * pleats
         # The mill's mark on the side that shows: a wheel with four spokes.
         x, y = s.p[..., 0] + 0.050, s.p[..., 1] - 0.085
         far = np.hypot(x, y)
@@ -88,6 +94,7 @@ def bread():
         def paint(s):
             c = pt.shade(s.base(0xB9783A), 0.86 + 0.34 * pt.cloud(s.p, 22, seed) + 0.10 * s.n[..., 1])
             cut = np.exp(-(((s.v * 4.0) % 1.0 - 0.5) / 0.13) ** 2) * pt.smooth(0.45, 0.85, s.n[..., 1])
+            s.feel(0.0025 * pt.cloud(s.p, 45, seed + 1) - 0.0045 * cut, 0.70 + 0.2 * cut)
             return pt.mix(c, pt.rgb(0xE9CB94), 0.85 * cut)
         return paint
     for i, (x, y, z, long, thick, turned) in enumerate(((-0.105, 0.070, 0.055, 0.115, 0.050, (0, 12, 0)), (0.100, 0.070, 0.060, 0.110, 0.048, (0, -16, 0)), (-0.095, 0.070, -0.060, 0.110, 0.050, (0, -14, 0)),
@@ -122,11 +129,14 @@ def crate():
 
 def bucket():
     m = Model("load_bucket")
-    staves = lambda s: pt.shade(pt.wood(0x8A5D36, seed=351)(s), (1 - 0.35 * np.exp(-((((s.u * 14) % 1.0) - 0.5) / 0.06) ** 2)) * (0.92 + 0.16 * pt.noise(np.stack([np.floor(s.u * 14 + 0.5), s.u * 0, s.u * 0], -1), 1.0, 352)))
+    def staves(s):
+        c, joint = pt.wood(0x8A5D36, seed=351)(s), np.exp(-((((s.u * 14) % 1.0) - 0.5) / 0.06) ** 2)
+        s.h = s.h - 0.0030 * joint
+        return pt.shade(c, (1 - 0.35 * joint) * (0.92 + 0.16 * pt.noise(np.stack([np.floor(s.u * 14 + 0.5), s.u * 0, s.u * 0], -1), 1.0, 352)))
     r = lambda y: 0.158 + 0.18 * (y + 0.110) / 1.55
     m.tube("staves", [(0, -0.110, 0, 0.150, 0.150), (0, -0.108, 0, r(-0.108), r(-0.108)), (0, 0.160, 0, r(0.160), r(0.160)), (0, 0.160, 0, r(0.160) - 0.018, r(0.160) - 0.018), (0, 0.105, 0, 0.162, 0.162)],
            staves, ONE, n=16, level=True, caps=(True, False))
-    ripple = lambda s: pt.shade(s.base(0x6C93A0), 0.92 + 0.25 * pt.cloud(s.p, (14, 1, 30), 353, 2))
+    ripple = lambda s: pt.wet(s, pt.shade(s.base(0x6C93A0), 0.92 + 0.25 * pt.cloud(s.p, (14, 1, 30), 353, 2)))
     m.tube("water", [(0, 0.108, 0, 0.166, 0.166), (0, 0.112, 0, 0.166, 0.166)], ripple, ONE, n=16, level=True, detail=0.7, caps=(False, True))
     for y in (-0.070, 0.115):
         m.tube("hoop", [(0, y - 0.013, 0, r(y - 0.013), r(y - 0.013)), (0, y - 0.012, 0, r(y) + 0.005, r(y) + 0.005), (0, y + 0.012, 0, r(y) + 0.007, r(y) + 0.007), (0, y + 0.013, 0, r(y + 0.013), r(y + 0.013))],
@@ -145,7 +155,11 @@ def firewood():
 
     def log(i):
         rings = lambda s: pt.shade(s.base(0xCBA06A), 0.80 + 0.25 * np.abs(np.sin(np.hypot(s.u - 0.5, s.v) * 40)))
-        bark = lambda s: pt.shade(pt.wood(barks[i % 4], seed=360 + i)(s), 0.80 + 0.40 * pt.cloud(s.p, (5, 40, 40), 370 + i, 2))
+
+        def bark(s):
+            c, rough = pt.wood(barks[i % 4], seed=360 + i)(s), pt.cloud(s.p, (5, 40, 40), 370 + i, 2)
+            s.feel(s.h + 0.0100 * rough * (s.ry > 0.040), 0.88)
+            return pt.shade(c, 0.80 + 0.40 * rough)
         # The cut ends: the first and last centimetre of the way along.
         return lambda s: pt.mix(bark(s), rings(s), (s.ry < 0.040) * 1.0)
     LIFT = 0.080  # They lie on the arms.
@@ -171,6 +185,11 @@ def fish():
             up = pt.smooth(-0.35, 0.65, s.n[..., 1])
             c = pt.mix(s.base(0xD5DAD8), s.base(0x5F7F94), up)
             c = pt.shade(c, 0.90 + 0.28 * pt.cloud(s.p, 45, seed, 2))
+            # Scales lie over each other towards the tail.
+            size = max(0.009, 4 * s.texel)
+            row = np.floor(s.y / size)
+            place = np.stack([(s.x / size + 0.5 * (row % 2)) % 1.0 - 0.5, (s.y / size) % 1.0], -1)
+            s.feel(0.10 * size * place[..., 1] * pt.smooth(0.55, 0.30, abs(place[..., 0])), 0.34)
             eye = np.exp(-(((s.v - 0.10) / 0.022) ** 2 + ((np.abs(s.u - 0.5) - 0.17) / 0.035) ** 2))
             return pt.mix(c, pt.rgb(0x24252A), np.clip(1.5 * eye, 0, 1))
         return paint
@@ -187,7 +206,13 @@ def vegetables():
     m = Model("load_vegetables")
     basket(m, seed=401)
     cover(m, 0x4F7A38, 0.034, seed=402)
-    leaf = lambda color, seed: (lambda s: pt.shade(s.base(color), 0.78 + 0.45 * np.abs(np.sin(s.u * 7 * np.pi + 2 * pt.noise(s.p, 30, seed))) + 0.12 * s.n[..., 1]))
+
+    def leaf(color, seed):
+        def paint(s):
+            vein = np.abs(np.sin(s.u * 7 * np.pi + 2 * pt.noise(s.p, 30, seed)))
+            s.feel(0.0040 * vein, 0.62)
+            return pt.shade(s.base(color), 0.78 + 0.45 * vein + 0.12 * s.n[..., 1])
+        return paint
     crinkle = lambda p: p * (1 + 0.07 * math.sin(40 * p[0]) * math.sin(38 * p[2]))
     for i, (x, y, z, r) in enumerate(((-0.110, 0.090, 0.030, 0.082), (0.030, 0.092, -0.066, 0.076))):
         m.ball(f"cabbage{i}", (x, y, z), (r, r * 0.86, r), leaf((0x86AE58, 0x7AA552)[i], 403 + i), ONE, n=9, rows=5, shape=crinkle)
@@ -197,14 +222,20 @@ def vegetables():
         m.tube(f"carrot{i}", [(*way(-0.115), 0.004, 0.004), (*way(-0.030), 0.017, 0.017), (*way(0.065), 0.024, 0.024), (*way(0.078), 0.010, 0.010)], pt.cloth(0xD07A32, seed=406 + i), ONE, n=7, front=(0, 1, 0))
         m.tube(f"green{i}", [(*way(0.070), 0.007, 0.007), (way(0.12)[0], 0.092 + 0.012 * i, way(0.12)[2], 0.024, 0.012), (way(0.175)[0], 0.100 + 0.012 * i, way(0.175)[2], 0.008, 0.005)], leaf(0x5E8C40, 409), ONE, n=5, front=(0, 1, 0))
     for i, (x, y, z) in enumerate(((0.155, 0.070, -0.050), (0.125, 0.076, -0.098), (-0.060, 0.082, -0.098), (-0.150, 0.066, -0.060))):
-        m.ball(f"apple{i}", (x, y, z), (0.037, 0.034, 0.037), lambda s: pt.shade(pt.mix(s.base(0xB5402F), s.base(0xD9A24C), 0.6 * pt.cloud(s.p, 18, 410)), 0.92 + 0.2 * s.v), ONE, n=7, rows=5)
+        m.ball(f"apple{i}", (x, y, z), (0.037, 0.034, 0.037), lambda s: pt.wet(s, pt.shade(pt.mix(s.base(0xB5402F), s.base(0xD9A24C), 0.6 * pt.cloud(s.p, 18, 410)), 0.92 + 0.2 * s.v), 0.42), ONE, n=7, rows=5)
     return m
 
 
 def coal():
     m = Model("load_coal")
     basket(m, color=DARK_WICKER, high=0.075, seed=421)
-    soot = lambda seed: (lambda s: pt.shade(s.base(0x35343A), 0.75 + 0.55 * pt.noise(s.p, 26, seed) + 0.28 * s.n[..., 1]))
+
+    def soot(seed):
+        def paint(s):
+            break_ = pt.noise(s.p, 26, seed)
+            s.feel(0.0070 * break_, 0.52 + 0.3 * break_)
+            return pt.shade(s.base(0x35343A), 0.75 + 0.55 * break_ + 0.28 * s.n[..., 1])
+        return paint
     cover(m, 0x2C2A2E, 0.045, bulge=0.045, seed=422)
     for i in range(11):
         a, far = i * 2.4, 0.13 * math.sqrt((i + 0.3) / 11)
@@ -234,6 +265,7 @@ def net():
         def paint(s):
             along, up = s.p[..., 0], s.p[..., 1] + s.p[..., 2]
             lines = [np.exp(-(((((along + k * 0.8 * up) / 0.036) % 1.0) - 0.5) / 0.15) ** 2) for k in (1, -1)]
+            s.feel(0.0040 * np.maximum(*lines), 0.88)
             deep = pt.shade(s.base(0x453E2A), 0.70 + 0.7 * pt.cloud(s.p, (9, 24, 24), seed))
             return pt.mix(deep, pt.shade(s.base(color), 0.88 + 0.30 * s.n[..., 1]), 0.85 * np.maximum(*lines))
         return paint
@@ -250,7 +282,11 @@ def net():
            threads(464, 0x8A7A4E), ONE, n=9, front=(0, 0, 1))
     rope = [(-0.240, 0.050, 0.085, 0.009, 0.009), (-0.150, 0.068, 0.142, 0.009, 0.009), (-0.040, 0.060, 0.165, 0.009, 0.009), (0.040, 0.085, 0.165, 0.009, 0.009), (0.110, 0.030, 0.196, 0.009, 0.009), (0.150, -0.060, 0.196, 0.009, 0.009), (0.120, -0.170, 0.188, 0.009, 0.009)]
     m.tube("rope", rope, pt.cloth(0xD9C8A4, seed=466), ONE, n=5, front=(0, 1, 0))
-    cork = lambda s: pt.shade(s.base(0xB9824C), 0.85 + 0.35 * pt.cloud(s.p, 50, 465, 2))
+
+    def cork(s):
+        pores = pt.cloud(s.p, 50, 465, 2)
+        s.feel(0.0030 * pores, 0.86)
+        return pt.shade(s.base(0xB9824C), 0.85 + 0.35 * pores)
     for i, (x, y, z) in enumerate(((-0.190, 0.062, 0.122), (-0.085, 0.068, 0.162), (0.012, 0.074, 0.168), (0.122, 0.000, 0.202), (0.142, -0.095, 0.198), (-0.080, 0.185, 0.040), (0.060, 0.160, -0.030))):
         m.ball(f"cork{i}", (x, y, z), (0.026, 0.020, 0.020), cork, ONE, n=6, rows=4)
     return m

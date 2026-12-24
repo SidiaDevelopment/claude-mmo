@@ -10,6 +10,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.append(os.path.dirname(sys.path[0]))
 sys.dont_write_bytecode = True
 
 import bpy  # noqa: E402
@@ -19,6 +20,7 @@ import check  # noqa: E402
 import form  # noqa: E402
 import fur  # noqa: E402
 import motion  # noqa: E402
+import relief  # noqa: E402
 import rig as rigging  # noqa: E402
 
 TEXTURE = 1024
@@ -63,6 +65,7 @@ def make(name):
     picture = os.path.join(rigging.MODELS, "textures", f"animal_{name}.png")
     os.makedirs(os.path.dirname(picture), exist_ok=True)
     t.picture(picture)
+    t.relief(picture)
     print(f"{name}: texture {time.time() - began:.0f} s, {len(t.p) / texture ** 2:.0%} used")
 
     clips = motion.clips(rig, animal, p, w)
@@ -74,6 +77,7 @@ def make(name):
         clips = {k: [(r, {j: at[j] * scale for j in at}) for r, at in frames] for k, frames in clips.items()}
     figure, o = rigging.build(name, rig, p, n, w, mesh.faces, uvs, glow, clips, picture)
     path = rigging.export(name, figure, o)
+    relief.dress(path)
     print(f"{name}: written after {time.time() - began:.0f} s")
     check.check(path, clips, getattr(animal, "HEIGHT", check.HEIGHT), hasattr(animal, "clips"))
 

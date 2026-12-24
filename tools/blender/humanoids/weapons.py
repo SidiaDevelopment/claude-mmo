@@ -49,6 +49,10 @@ def steel_blade(color, edge=0xE6ECF2, fuller=None, nicks=0.0, rust=0.0):
         c = base(s)
         # Around the section: 0 and 1 the back, 0.5 the edge.
         near = np.abs(s.u - 0.5)
+        ground = pt.smooth(0.145, 0.115, near)
+        # Beaten flat, then ground along the edge: long fine marks across it.
+        s.h = 0.45 * s.h + 0.00012 * ground * pt.noise(s.p, (1, 260, 30), 67) - 0.0004 * np.exp(-((near - 0.140) / 0.012) ** 2)
+        s.turn(ground, rough=0.24)
         c = pt.mix(c, rgb(edge), pt.smooth(0.145, 0.115, near) * 0.75)
         c = pt.shade(c, 1 - 0.28 * np.exp(-((near - 0.140) / 0.012) ** 2))
         c = pt.shade(c, 1 + 0.10 * pt.smooth(0.2, 1.0, s.v))
@@ -56,9 +60,12 @@ def steel_blade(color, edge=0xE6ECF2, fuller=None, nicks=0.0, rust=0.0):
             z = s.p[..., 2]
             a, b, width = fuller
             on = pt.smooth(width, width * 0.8, abs(z)) * pt.smooth(b, b - 0.02, s.p[..., 1]) * pt.smooth(a, a + 0.01, s.p[..., 1])
+            s.h = s.h - 0.0017 * on * (1 - (np.minimum(abs(z), width) / width) ** 2)
             c = pt.shade(c, 1 - 0.34 * on + 0.22 * on * pt.smooth(0, width, z))
         if nicks:
-            c = pt.mix(c, rgb(0x59606A), nicks * pt.smooth(0.72, 0.8, pt.noise(s.p, (1, 130, 1), 66)) * pt.smooth(0.10, 0.03, near))
+            nick = pt.smooth(0.72, 0.8, pt.noise(s.p, (1, 130, 1), 66)) * pt.smooth(0.10, 0.03, near)
+            s.h = s.h - 0.0008 * nicks * nick
+            c = pt.mix(c, rgb(0x59606A), nicks * nick)
         return c
     return paint
 
@@ -138,6 +145,7 @@ def fang_blade():
         c = base(s.base(bone_color), 0.92 + 0.30 * (pt.cloud(s.p, (40, 7, 40), 81) - 0.5) + 0.06 * s.n[..., 1])
         crack = pt.smooth(0.035, 0.012, abs(pt.noise(s.p, (60, 11, 60), 83) - 0.5)) * pt.smooth(0.45, 0.7, pt.cloud(s.p, 14, 84))
         c = pt.shade(c, 1 - 0.38 * crack)
+        s.feel(0.0030 * pt.cloud(s.p, (40, 7, 40), 81) - 0.0016 * crack + 0.0005 * pt.cloud(s.p, (150, 30, 150), 86, 2), 0.52 + 0.3 * crack)
         c = pt.mix(c, rgb(0x8A6A45), pt.smooth(0.30, 0.09, s.p[..., 1]) * 0.65)
         near = np.abs(s.u - 0.5)
         c = pt.mix(c, rgb(0xFFF7E2), pt.smooth(0.13, 0.05, near) * 0.8 * (s.width > 0.05))
