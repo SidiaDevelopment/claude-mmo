@@ -25,9 +25,6 @@ struct Obstacles {
 @group(1) @binding(7) var<uniform> obstacles: Obstacles;
 // For each cell the numbers of up to four obstacles near it, plus one.
 @group(1) @binding(8) var obstacle_cells: texture_2d<u32>;
-// Sunlight below the waves, 1 is as bright as below a flat surface: in the small square
-// and in the large one.
-@group(1) @binding(9) var light_map: texture_2d<f32>;
 
 // Steps on the way of a reflected ray over the screen; 0: only the sky is
 // reflected.
@@ -364,9 +361,9 @@ fn light_through_waves(at: vec2<f32>, step_x: vec2<f32>, step_y: vec2<f32>, soft
     // The large one, and over it the small one. Both come from the same waves, so nobody
     // sees where one becomes the other.
     for (var i = 1; i >= 0; i--) {
-        let area = settings.light_areas[i];
+        let area = water.light_areas[i];
         let size = area.z * side;
-        let middle = select(settings.light_middles.zw, settings.light_middles.xy, i == 0);
+        let middle = select(water.light_middles.zw, water.light_middles.xy, i == 0);
         let away = abs(at - middle) / size;
         let share = 1.0 - smoothstep(0.36, 0.47, max(away.x, away.y));
         if share > 0.0 {
@@ -536,7 +533,14 @@ fn fs_water(in: WaterOutput) -> @location(0) vec4<f32> {
             let soft = 0.003 + 0.010 * deep;
             var gathered: f32;
             if GATHERED {
-                gathered = light_through_waves(through_at, step_x, step_y, soft);
+                // The net is as sharp as on the ground of the sea. On something that stands
+                // higher the light has had less way to come together: its lines are wider
+                // and weaker, and just below the surface there are none.
+                let own = bends(max(water.place.x + in.height - seen.y, 0.0));
+                let ground_there = lit_depth(coast_at(through_at).depth) + in.height;
+                let together = saturate(own / max(bends(max(ground_there, 0.0)), 1e-3));
+                gathered = light_through_waves(through_at, step_x, step_y, soft + 0.12 * (1.0 - together));
+                gathered = mix(1.0, gathered, together);
             } else {
                 gathered = net_of_light(through_at, step_x, step_y, soft, swell, incoming);
             }

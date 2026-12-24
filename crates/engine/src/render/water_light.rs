@@ -17,6 +17,11 @@ const LEVELS: u32 = 5;
 const SIZES: [f32; 2] = [20.48, 81.92];
 /// The shader shows no net of light that is farther away from the camera than this.
 pub(super) const REACH: f32 = 60.0;
+/// Nor on anything higher above the calm water, `GLINTS_END` in `glint.wgsl`.
+pub(super) const HIGHEST: f32 = 2.4;
+/// Metres between a place on the water and what it throws light onto, at most.
+pub(super) const ASIDE: f32 = HIGHEST * MOST_ASIDE;
+const MOST_ASIDE: f32 = 2.5;
 const GRAVITY: f64 = 9.81;
 
 pub(super) const CROSSING: usize = 12;
@@ -62,12 +67,23 @@ pub(super) fn lean(to_light: Vec3) -> Vec2 {
     }
 }
 
+/// Metres towards the light, for each metre of height, from a place above the water to
+/// where on it light is thrown up to that place. A low sun would reach far below a pier.
+pub(super) fn thrown(to_light: Vec3) -> Vec2 {
+    let aside = Vec2::new(to_light.x, to_light.z) / to_light.y.max(0.05);
+    if aside.is_finite() {
+        aside.clamp_length_max(MOST_ASIDE)
+    } else {
+        Vec2::ZERO
+    }
+}
+
 /// Whether light of this colour throws a net at all: the shader shows none of the moon.
 pub(super) fn is_bright(light: Color) -> bool {
     light.r * 0.2126 + light.g * 0.7152 + light.b * 0.0722 > 0.25
 }
 
-/// `light_areas` and `light_middles` in the shader. The squares lie in front of the camera
+/// `light_areas` and `light_middles` in `water_model.wgsl`. The squares lie in front of the camera
 /// and move by whole texels, also of their smaller versions: so their lines stay where
 /// they are.
 pub(super) fn areas(camera: &Camera) -> ([[f32; 4]; 2], [f32; 4]) {
@@ -93,7 +109,8 @@ pub(super) fn areas(camera: &Camera) -> ([[f32; 4]; 2], [f32; 4]) {
 
 pub(super) struct WaterLight {
     texture: wgpu::Texture,
-    /// How much light each texel has got, 1024 for as much as below flat water.
+    /// How much light each texel has got, 1024 for as much as below flat water. The two
+    /// squares below the water, then the same two above it.
     pub arrived: wgpu::Buffer,
     rays: wgpu::ComputePipeline,
     picture: wgpu::ComputePipeline,
@@ -129,7 +146,7 @@ impl WaterLight {
         });
         let arrived = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("rays below water"),
-            size: u64::from(SIDE * SIDE) * 2 * 4,
+            size: u64::from(SIDE * SIDE) * 4 * 4,
             // A test reads it.
             usage: wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::COPY_DST
@@ -358,5 +375,10 @@ mod tests {
         let low = lean(Vec3::new(1.0, 0.0, 0.0));
         assert!(low.x > 1.0 && low.x < 1.3 && low.y == 0.0, "{low}");
         assert_eq!(lean(Vec3::NAN), Vec2::ZERO);
+        assert_eq!(thrown(Vec3::Y), Vec2::ZERO);
+        let slanted = thrown(Vec3::new(0.0, 0.8, 0.6));
+        assert!((slanted - Vec2::new(0.0, 0.75)).length() < 1e-6);
+        assert!((thrown(Vec3::X).length() - MOST_ASIDE).abs() < 1e-5);
+        assert_eq!(thrown(Vec3::NAN), Vec2::ZERO);
     }
 }

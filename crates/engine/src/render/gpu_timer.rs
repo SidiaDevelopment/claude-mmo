@@ -277,10 +277,8 @@ impl Slot {
         ))
     }
 
+    /// All passes of this kind together.
     fn read_one(&self, pass: Pass, period: f32) -> Duration {
-        let Some(place) = self.passes.iter().position(|p| *p == pass) else {
-            return Duration::ZERO;
-        };
         let Ok(bytes) = self.buffer.get_mapped_range(..) else {
             return Duration::ZERO;
         };
@@ -288,10 +286,14 @@ impl Slot {
             let stamp = bytes.as_chunks::<8>().0.get(i);
             stamp.map_or(0, |s| u64::from_le_bytes(*s))
         };
-        // As in `times`, without what it waits for the pass before it.
-        let before = place.checked_sub(1).map_or(0, |i| stamp(i * 2 + 1));
-        let begin = stamp(place * 2).max(before);
-        let steps = stamp(place * 2 + 1).saturating_sub(begin);
+        let places = self.passes.iter().enumerate().filter(|(_, p)| **p == pass);
+        let steps: u64 = places
+            .map(|(place, _)| {
+                // As in `times`, without what it waits for the pass before it.
+                let before = place.checked_sub(1).map_or(0, |i| stamp(i * 2 + 1));
+                stamp(place * 2 + 1).saturating_sub(stamp(place * 2).max(before))
+            })
+            .sum();
         Duration::from_nanos((steps as f64 * f64::from(period)) as u64)
     }
 }
