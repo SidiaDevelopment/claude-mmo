@@ -14,6 +14,7 @@ use bytemuck::{Pod, Zeroable};
 use super::batch::Frustum;
 use super::effect_pass::EffectPass;
 use super::gpu_timer::{GpuTimer, Pass};
+use super::plume_pass::PlumePass;
 use super::sky::SkyPass;
 use super::sprites;
 use super::stats::texture_bytes;
@@ -258,8 +259,8 @@ impl ParticlePass {
         self.staging.len()
     }
 
-    /// Draws what was prepared, and the surfaces of `effects` in between; without
-    /// either, there is no pass.
+    /// Draws what was prepared, the clouds of `plumes` before it and the
+    /// surfaces of `effects` in between; without any of them, there is no pass.
     #[allow(clippy::too_many_arguments)]
     pub fn record(
         &self,
@@ -268,7 +269,7 @@ impl ParticlePass {
         [globals, arriving]: [&wgpu::BindGroup; 2],
         sky: &SkyPass,
         lamps: bool,
-        effects: &EffectPass,
+        (effects, plumes): (&EffectPass, &PlumePass),
         timer: &GpuTimer,
     ) {
         let particles = match (&self.instances, &self.bind_group) {
@@ -278,7 +279,7 @@ impl ParticlePass {
             _ => None,
         };
         let surfaces = effects.draws();
-        if particles.is_none() && surfaces.is_empty() {
+        if particles.is_none() && surfaces.is_empty() && !plumes.any() {
             return;
         }
         // Measured as one with the copy that some surfaces need.
@@ -321,6 +322,7 @@ impl ParticlePass {
         pass.set_bind_group(2, arriving, &[]);
         pass.set_bind_group(3, sky.bind_group(), &[]);
         effects.draw_bends(&mut pass);
+        plumes.draw(&mut pass);
         let depths: Vec<f32> = surfaces.iter().map(|surface| surface.depth).collect();
         for step in in_order(&self.depths, &depths) {
             match (step, particles) {

@@ -1101,3 +1101,44 @@ fn a_recording_is_a_stage() {
         [Call::ClearParticles, Call::ParticleTime(1.0)]
     );
 }
+
+const CLOUD: &str = r#"{
+  "description": "a cloud that stands up", "length": 4, "points": ["target"],
+  "layers": [
+    {"name": "cloud", "kind": "plume", "form": "mushroom", "at": "target", "offset": [0, 1, 0],
+     "start": 1, "length": 2, "size": 2, "cap_height": [[0, 4], [1, 30]], "cap_radius": 12,
+     "alpha": [[0, 1], [1, 0]], "heat": [[0, 1], [1, 0]], "roll_speed": 0.5, "rise": [[0, 0], [1, 6]]}
+  ]
+}"#;
+
+#[test]
+fn a_cloud_of_smoke_is_shown_as_its_curves_say() {
+    let library = library(&[("cloud", CLOUD)]);
+    let mut player = Player::new();
+    let points = Points::new(Point::at(Vec3::ZERO)).with("target", Point::at(Vec3::X * 5.0));
+    player.play(&library, "cloud", points, 0.0).unwrap();
+    let (before, _) = frame(&mut player, &library, 0.5, FAR);
+    assert!(before.plumes().is_empty());
+    let (stage, _) = frame(&mut player, &library, 2.0, FAR);
+    let plumes = stage.plumes();
+    let (place, plume) = plumes[0];
+    assert!(close(
+        place.transform_point3(Vec3::ZERO),
+        Vec3::new(5.0, 1.0, 0.0)
+    ));
+    assert!(close(place.transform_vector3(Vec3::Y), Vec3::Y * 2.0));
+    let engine::PlumeForm::Mushroom {
+        cap_height,
+        cap_radius,
+        ..
+    } = plume.form
+    else {
+        panic!("not a mushroom");
+    };
+    assert!((cap_height - 17.0).abs() < 1e-3 && cap_radius == 12.0);
+    assert!((plume.alpha - 0.5).abs() < 1e-3 && (plume.heat - 0.5).abs() < 1e-3);
+    // One second of the layer has passed.
+    assert!((plume.roll - 0.5).abs() < 1e-3 && (plume.rise - 3.0).abs() < 1e-3);
+    let (after, _) = frame(&mut player, &library, 3.5, FAR);
+    assert!(after.plumes().is_empty());
+}

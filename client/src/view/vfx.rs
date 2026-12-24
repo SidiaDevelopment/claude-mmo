@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use engine::{
-    Context, EffectLook, EffectShape, Mat4, MeshData, ParticleStyle, PointLight, Quat, RibbonPoint,
-    Vec3,
+    Context, EffectLook, EffectShape, Mat4, MeshData, ParticleStyle, Plume, PointLight, Quat,
+    RibbonPoint, Vec3,
 };
 use protocol::EntityId;
 use vfx::{EffectId, Library, PictureNames, PlayError, Player, Point, Points, Shake, Stage};
@@ -125,6 +125,10 @@ impl Stage for NoParticles<'_> {
 
     fn light(&mut self, light: PointLight) {
         Stage::light(self.0, light);
+    }
+
+    fn plume(&mut self, transform: Mat4, plume: &Plume) {
+        Stage::plume(self.0, transform, plume);
     }
 
     fn dim(&mut self, amount: f32) {

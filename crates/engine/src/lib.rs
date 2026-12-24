@@ -179,6 +179,7 @@ mod material;
 mod mesh_data;
 mod night;
 mod particles;
+mod plume;
 mod post;
 mod render;
 mod rgb9e5;
@@ -223,6 +224,7 @@ pub use night::Night;
 pub use particles::{
     Emitter, ParticleBlend, ParticleSprite, ParticleStyle, SpawnArea, MAX_PARTICLES,
 };
+pub use plume::{Plume, PlumeForm};
 pub use post::{Bloom, NightLook};
 pub use render::{
     AnimatedModel, CpuTimes, DisplayInfo, EffectPicture, FilmFrame, GpuTimes, GpuTiming,

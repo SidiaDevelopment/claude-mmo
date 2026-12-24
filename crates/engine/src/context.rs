@@ -21,7 +21,7 @@ use crate::{
     Cloudscape, Color, CpuTimes, DisplayInfo, EffectLook, EffectPicture, EffectShape, Effects,
     Emitter, FilmFrame, Grass, GrassPatch, GrassPlant, GrassStyle, GrassView, Input, Light,
     LightLevels, Lighting, LocalLight, LocalLightStats, LocalLighting, Mesh, MeshData, ModelError,
-    Night, NightLook, ParticleStyle, PointLight, PostTimes, Projected, Ray, RenderStats,
+    Night, NightLook, ParticleStyle, Plume, PointLight, PostTimes, Projected, Ray, RenderStats,
     RibbonPoint, ShadowQuality, Sky, SoundError, Surroundings, SurroundingsStats, Water, Waves,
     Weather, Wind,
 };
@@ -93,6 +93,7 @@ impl Context {
                 post: PostSettings::default(),
                 particles: ParticleSystem::default(),
                 surfaces: Default::default(),
+                plumes: Default::default(),
                 lights: LightSystem::default(),
                 dim: 0.0,
                 flash: [0.0; 4],
@@ -499,6 +500,18 @@ impl Context {
     /// The strip between them is rounded. Fewer than two points draw nothing.
     pub fn draw_ribbon(&mut self, points: &[RibbonPoint], look: &EffectLook) {
         self.scene.surfaces.add_ribbon(points, look);
+    }
+
+    /// Draws a cloud of smoke with a body in this frame: the mushroom of a
+    /// huge explosion, a puff that rolls. The camera looks into it and through
+    /// its thin parts; the sun lights one side, and what burns inside glows
+    /// through the gaps. `transform` puts the form in the world. Call from
+    /// `frame`, for as long as it should be seen, and change the numbers to let
+    /// it grow, roll and cool. It is drawn before particles and surfaces of
+    /// light, so those shine over it, and costs far more than they do: a few
+    /// at a time, not hundreds.
+    pub fn draw_plume(&mut self, transform: Mat4, plume: &Plume) {
+        self.scene.plumes.add(transform, plume);
     }
 
     /// A lantern, a fire, a portal: a light that shines until the

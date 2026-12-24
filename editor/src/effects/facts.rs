@@ -2,7 +2,7 @@
 //! Nothing here can be changed; effects are written as files.
 
 use engine::{EffectBlend, ParticleBlend, SpawnArea};
-use vfx::{Curve, Effect, Layer, LayerKind, Look, Piece, Placement, Shape};
+use vfx::{Curve, Effect, Layer, LayerKind, Look, Piece, Placement, PlumeShape, Shape};
 
 /// A number without needless digits.
 pub fn number(value: f64) -> String {
@@ -231,6 +231,31 @@ pub fn layer(effect: &Effect, layer: &Layer) -> Vec<(&'static str, String)> {
             facts.push(("Colour", several(&flash.color)));
             facts.push(("Fills the picture by", range(&flash.amount)));
             facts.push(("Seen within", format!("{} m", number(flash.reach.into()))));
+        }
+        LayerKind::Plume(plume) => {
+            facts.push(("At", place(effect, &plume.place)));
+            match &plume.shape {
+                PlumeShape::Ball { radius } => {
+                    facts.push(("Form", "ball".to_owned()));
+                    facts.push(("Radius", format!("{} m", range(radius))));
+                }
+                PlumeShape::Mushroom {
+                    cap_height,
+                    cap_radius,
+                    stem,
+                    foot,
+                    ..
+                } => {
+                    facts.push(("Form", "mushroom".to_owned()));
+                    facts.push(("Cap at", format!("{} m", range(cap_height))));
+                    facts.push(("Cap radius", format!("{} m", range(cap_radius))));
+                    facts.push(("Stem", format!("{} m", range(stem))));
+                    facts.push(("Foot", format!("{} m", range(foot))));
+                }
+            }
+            facts.push(("Colour", several(&plume.color)));
+            facts.push(("Density", range(&plume.density)));
+            facts.push(("Heat", range(&plume.heat)));
         }
         _ => {}
     }

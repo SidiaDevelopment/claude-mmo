@@ -47,6 +47,7 @@ mod mesh;
 mod mesh_pass;
 mod occlusion;
 mod particle_pass;
+mod plume_pass;
 mod post;
 mod rain;
 mod shadow;
@@ -81,6 +82,7 @@ use crate::animation::AnimatedModelData;
 use crate::effects::EffectList;
 use crate::lights::LightSystem;
 use crate::particles::ParticleSystem;
+use crate::plume::PlumeList;
 use crate::post::PostSettings;
 use crate::water::Contacts;
 use crate::{
@@ -125,6 +127,8 @@ pub(crate) struct Scene {
     pub particles: ParticleSystem,
     /// The surfaces and ribbons of this frame; see `effects`.
     pub surfaces: EffectList,
+    /// The clouds of smoke of this frame; see `plume`.
+    pub plumes: PlumeList,
     pub lights: LightSystem,
     /// How much of the light of sun, moon and sky an effect takes away in this
     /// frame, 0 to 1; see `Context::dim_scene`.

@@ -35,7 +35,7 @@ mod stage;
 pub use curve::{Curve, Ease, Key, Piece};
 pub use effect::{
     DimLayer, Effect, FlashLayer, Layer, LayerKind, LightLayer, Look, ParticlesLayer, Placement,
-    RibbonLayer, ShakeLayer, Shape, SurfaceLayer,
+    PlumeLayer, PlumeShape, RibbonLayer, ShakeLayer, Shape, SurfaceLayer,
 };
 pub use library::{Library, Report};
 pub use parse::MOST_IN_A_BURST;

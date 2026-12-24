@@ -92,6 +92,7 @@ pub enum LayerKind {
     Shake(ShakeLayer),
     Dim(DimLayer),
     Flash(FlashLayer),
+    Plume(PlumeLayer),
 }
 
 impl LayerKind {
@@ -105,6 +106,7 @@ impl LayerKind {
             LayerKind::Shake(_) => "shake",
             LayerKind::Dim(_) => "dim",
             LayerKind::Flash(_) => "flash",
+            LayerKind::Plume(_) => "plume",
         }
     }
 }
@@ -258,4 +260,50 @@ pub struct FlashLayer {
     pub amount: Curve<f32>,
     /// Metres from the point beyond which nothing is seen of it.
     pub reach: f32,
+}
+
+/// The outline of a cloud of smoke, in metres; the engine's `PlumeForm` with
+/// curves.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PlumeShape {
+    Ball {
+        radius: Curve<f32>,
+    },
+    Mushroom {
+        cap_height: Curve<f32>,
+        cap_radius: Curve<f32>,
+        cap_thickness: Curve<f32>,
+        stem: Curve<f32>,
+        foot: Curve<f32>,
+    },
+}
+
+/// Smoke with a body; see the engine's `Plume`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlumeLayer {
+    pub place: Placement,
+    /// Degrees around X, Y and Z.
+    pub tilt: [f32; 3],
+    /// Factor on every length of the form and of its lumps.
+    pub size: Curve<f32>,
+    pub shape: PlumeShape,
+    /// Its fourth number is not used.
+    pub color: Curve<[f32; 4]>,
+    pub density: Curve<f32>,
+    pub alpha: Curve<f32>,
+    /// Metres that the lumps eat into the outline.
+    pub rough: Curve<f32>,
+    /// Metres: the size of the largest lumps.
+    pub lumps: f32,
+    /// Its fourth number is not used.
+    pub fire: Curve<[f32; 4]>,
+    pub heat: Curve<f32>,
+    /// Turns that the cap has rolled...
+    pub roll: Curve<f32>,
+    /// ...and more of them with every second.
+    pub roll_speed: f32,
+    /// Metres that the smoke of stem and foot has risen...
+    pub rise: Curve<f32>,
+    /// ...and more of them with every second.
+    pub rise_speed: f32,
 }

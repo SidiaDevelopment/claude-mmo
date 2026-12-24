@@ -127,12 +127,12 @@ Every layer:
 | Field | | Default |
 |---|---|---|
 | `name` | its own name, to tell layers apart in messages and in the editor | required, no name twice |
-| `kind` | `particles`, `surface`, `ribbon`, `light`, `shake`, `dim` or `flash` | required |
+| `kind` | `particles`, `surface`, `ribbon`, `light`, `shake`, `dim`, `flash` or `plume` | required |
 | `start`, `length` | seconds; see "Time" | 0, to the end |
 | `enabled` | `false`: checked, but not played. To try an effect without one layer | `true` |
 | `note` | anything | |
 
-`particles`, `surface`, `light`, `shake`, `dim` and `flash` are at a place:
+`particles`, `surface`, `light`, `shake`, `dim`, `flash` and `plume` are at a place:
 
 | Field | | Default |
 |---|---|---|
@@ -476,6 +476,59 @@ effect are covered alike, in front of the point and behind it.
   darker under it than a bright one. Look at both (the editor's `--day`).
 - `offset` and `upright` move the point as for any layer; here that hardly
   ever matters.
+
+### `plume`: smoke with a body
+
+A cloud that the camera looks into: the mushroom of a huge explosion, a puff
+that rolls. Smoke `particles` are flat pictures that face the camera; a plume
+is one body. It has a lit side and a dark side, its edge is made of round
+lumps, and what burns inside shows through the gaps between them.
+
+```json
+{"name": "mushroom cloud", "kind": "plume", "start": 6.5, "length": 7.6, "at": "target",
+ "form": "mushroom", "lumps": 6, "roll_speed": 0.16, "rise_speed": 5,
+ "cap_height": [[0, 6], [0.42, 33, "out"], [1, 41]], "cap_radius": [[0, 7], [1, 21]],
+ "cap_thickness": 7, "stem": 4.5, "foot": [[0, 8], [1, 28]], "rough": 4.5,
+ "color": [0.33, 0.3, 0.28], "fire": [14, 4.2, 0.7],
+ "heat": [[0, 1.0], [0.55, 0.45], [0.8, 0.0]],
+ "alpha": [[0, 0.0], [0.04, 1.0], [0.72, 1.0], [1, 0.0]]}
+```
+
+| Field | | Default | Range |
+|---|---|---|---|
+| `form` | `ball` or `mushroom` | required | |
+| `radius` | **curve**, `ball` only: metres | 1 | 0 to 1000, else error |
+| `cap_height` | **curve**, `mushroom` only: metres from the point up to the middle of the cap | required | 0 to 1000, else error |
+| `cap_radius` | **curve**, `mushroom` only: metres from the axis to the outer edge of the cap | required | 0 to 1000, else error |
+| `cap_thickness` | **curve**, `mushroom` only: half of how thick the cap is, in metres | 2 | 0 to 1000, else error |
+| `stem` | **curve**, `mushroom` only: radius of the stem in metres; 0 leaves it out | 1.5 | 0 to 1000, else error |
+| `foot` | **curve**, `mushroom` only: radius of the ring of dust on the ground; 0 leaves it out | 0 | 0 to 1000, else error |
+| `size` | **curve**: a factor on every length above and on `lumps` and `rough` | 1 | 0 to 1000, else error |
+| `tilt` | degrees around X, Y and Z | `[0, 0, 0]` | |
+| `color` | **curve** of a colour: what the smoke looks like in white light (alpha is not used). Not a brightness: the sun and the sky light it | `[0.35, 0.35, 0.36]` | 0 to 1, else clamped |
+| `density` | **curve**: how thick the smoke is. 0.3 is haze, 1 hides what is behind after a metre or two | 1 | 0 to 20, else clamped |
+| `alpha` | **curve**: a factor on the density, to fade the whole in and out | 1 | 0 to 1, else clamped |
+| `rough` | **curve**: metres that the lumps eat into the outline. 0 is a smooth body; about a third to a half of `cap_thickness` looks like a cloud | 0.35 | 0 to 100, else clamped |
+| `lumps` | metres: the size of the largest lumps | 1 | 0.05 to 200, else clamped |
+| `fire` | **curve** of a colour: the light of what burns inside, brighter than 1 (alpha is not used) | `[8, 2.5, 0.5]` | 0 to 1000, else clamped |
+| `heat` | **curve**: how much of the inside burns. At 1 the whole body glows, around 0.5 fire shows only in the gaps between the lumps, at 0 it is cold smoke | 0 | 0 to 1, else clamped |
+| `roll` | **curve**: turns that the cap has rolled around itself (up in the middle, down on the outside) | 0 | |
+| `roll_speed` | more turns with every second. 0.1 to 0.2 is slow and heavy | 0 | |
+| `rise` | **curve**: metres that the smoke of the stem has risen | 0 | |
+| `rise_speed` | more metres with every second | 0 | |
+
+- **Let it grow with curves.** A mushroom that stands up is `cap_height`,
+  `cap_radius` and `foot` going from small to large, fast at first (`"out"`).
+- **Let it cool.** Start `heat` at 1 and end it at 0 before the layer ends;
+  the cloud goes from a ball of fire to a dark cloud with glowing cracks to
+  plain smoke.
+- A plume is drawn before particles and surfaces. Light that only adds
+  (`additive`) shines over it wherever it is, also from behind; a surface
+  with `"blend": "alpha"` covers it.
+- It does not react to `light` layers, only to sun, sky and `dim`.
+- It costs far more than any other layer: the graphics card walks through it
+  for every pixel it covers. One or two in an effect, not ten; at most 8 are
+  drawn at once, over all effects.
 
 ## A complete example
 

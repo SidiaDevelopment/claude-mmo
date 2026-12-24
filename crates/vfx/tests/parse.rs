@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use engine::{EffectBlend, ParticleBlend, ParticleSprite, SpawnArea, Vec3};
-use vfx::{Effect, LayerKind, Problems, Shape};
+use vfx::{Effect, LayerKind, PlumeShape, Problems, Shape};
 
 fn pictures() -> BTreeSet<String> {
     ["rune_circle_a", "noise_cloud", "beam", "slash"]
@@ -349,7 +349,7 @@ fn unknown_names_are_errors_with_the_names_that_exist() {
     );
     assert_eq!(
         error_of(r#"{"name": "a", "kind": "sound"}"#),
-        "layer \"a\": \"kind\": unknown kind \"sound\"; there are: particles, surface, ribbon, light, shake, dim, flash"
+        "layer \"a\": \"kind\": unknown kind \"sound\"; there are: particles, surface, ribbon, light, shake, dim, flash, plume"
     );
     assert_eq!(
         error_of(r#"{"name": "a", "kind": "surface", "shape": "cube"}"#),
@@ -391,7 +391,7 @@ fn a_layer_must_fit_into_the_effect_and_have_what_it_needs() {
     );
     assert_eq!(
         error_of(r#"{"name": "a"}"#),
-        "layer \"a\": \"kind\": is missing; expected one of: particles, surface, ribbon, light, shake, dim, flash"
+        "layer \"a\": \"kind\": is missing; expected one of: particles, surface, ribbon, light, shake, dim, flash, plume"
     );
     let (_, problems) =
         with_layers(r#"{"name": "a", "kind": "light"}, {"name": "a", "kind": "light"}"#);
@@ -678,4 +678,42 @@ fn a_flash_has_its_defaults_and_its_own_mistakes() {
     );
     let error = error_of(r#"{"name": "a", "kind": "flash", "amount": 0.5, "at": "targit"}"#);
     assert!(error.contains("unknown point \"targit\""), "{error}");
+}
+
+#[test]
+fn a_cloud_of_smoke_has_its_defaults_and_its_own_mistakes() {
+    let (effect, problems) = with_layers(
+        r#"{"name": "cloud", "kind": "plume", "form": "mushroom", "at": "target",
+            "cap_height": [[0, 4], [1, 30]], "cap_radius": 12, "heat": [[0, 1], [1, 0]],
+            "roll_speed": 0.2}"#,
+    );
+    assert!(problems.errors.is_empty(), "{:?}", problems.errors);
+    let effect = effect.unwrap();
+    let LayerKind::Plume(plume) = &effect.layers[0].kind else {
+        panic!("not a plume");
+    };
+    assert_eq!(plume.place.at, 1);
+    let PlumeShape::Mushroom {
+        cap_height, stem, ..
+    } = &plume.shape
+    else {
+        panic!("not a mushroom");
+    };
+    assert_eq!(cap_height.at(0.5), 17.0);
+    assert_eq!(stem.at(0.0), 1.5);
+    assert_eq!((plume.lumps, plume.roll_speed), (1.0, 0.2));
+    assert_eq!(plume.heat.at(1.0), 0.0);
+
+    assert_eq!(
+        error_of(r#"{"name": "a", "kind": "plume", "form": "pillar"}"#),
+        "layer \"a\": \"form\": unknown form \"pillar\"; there are: ball, mushroom"
+    );
+    assert!(
+        error_of(r#"{"name": "a", "kind": "plume", "form": "ball", "stem": 2}"#)
+            .contains("is only for the form \"mushroom\"")
+    );
+    assert!(
+        error_of(r#"{"name": "a", "kind": "plume", "form": "mushroom", "cap_height": 9}"#)
+            .contains("\"cap_radius\"")
+    );
 }

@@ -11,7 +11,7 @@ use serde_json::Value;
 use crate::curve::{describe, number, Curve, Piece};
 use crate::effect::{
     DimLayer, Effect, FlashLayer, Layer, LayerKind, LightLayer, Look, ParticlesLayer, Placement,
-    RibbonLayer, ShakeLayer, Shape, SurfaceLayer,
+    PlumeLayer, PlumeShape, RibbonLayer, ShakeLayer, Shape, SurfaceLayer,
 };
 use crate::read::{unknown, Fields, Limit, Problems, ANY};
 
@@ -22,7 +22,7 @@ pub const MOST_IN_A_BURST: u32 = 5000;
 /// Above this many alive at once, a layer is warned about.
 const MANY_PARTICLES: f32 = 6000.0;
 
-const KINDS: [&str; 7] = [
+const KINDS: [&str; 8] = [
     "particles",
     "surface",
     "ribbon",
@@ -30,7 +30,9 @@ const KINDS: [&str; 7] = [
     "shake",
     "dim",
     "flash",
+    "plume",
 ];
+const FORMS: [&str; 2] = ["ball", "mushroom"];
 const BLENDS: [(&str, EffectBlend); 2] = [
     ("additive", EffectBlend::Additive),
     ("alpha", EffectBlend::Alpha),
@@ -258,6 +260,7 @@ fn layer(
         Some("shake") => Some(LayerKind::Shake(shake(&mut f, shared))),
         Some("dim") => Some(LayerKind::Dim(dim(&mut f, shared))),
         Some("flash") => Some(LayerKind::Flash(flash(&mut f, shared))),
+        Some("plume") => Some(LayerKind::Plume(plume(&mut f, shared))),
         Some(other) => {
             f.error("kind", unknown("kind", other, &KINDS));
             None
@@ -570,6 +573,78 @@ fn flash(f: &mut Fields, shared: &Shared) -> FlashLayer {
         color: color(f, "color", [1.0; 4], 1.0),
         amount: f.curve("amount", 0.0, Limit::Clamp(0.0, 1.0)),
         reach: f.number_or("reach", 60.0, Limit::Error(0.1, 10_000.0)),
+    }
+}
+
+fn plume(f: &mut Fields, shared: &Shared) -> PlumeLayer {
+    let place = placement(f, shared);
+    let name = match f.text("form") {
+        Some(name) if FORMS.contains(&name) => name,
+        Some(other) => {
+            f.error("form", unknown("form", other, &FORMS));
+            "ball"
+        }
+        None => {
+            if !f.has("form") {
+                f.missing("form", &format!("one of: {}", FORMS.join(", ")));
+            }
+            "ball"
+        }
+    };
+    let metres = Limit::Error(0.0, 1000.0);
+    let only_mushroom = ["cap_height", "cap_radius", "cap_thickness", "stem", "foot"];
+    let shape = if name == "mushroom" {
+        if f.has("radius") {
+            f.error(
+                "radius",
+                "is only for the form \"ball\"; a mushroom has \"cap_radius\"",
+            );
+        }
+        for (field, what) in [
+            ("cap_height", "how high the middle of the cap is, in metres"),
+            (
+                "cap_radius",
+                "how far the cap reaches from the axis, in metres",
+            ),
+        ] {
+            if !f.has(field) {
+                f.missing(field, what);
+            }
+        }
+        PlumeShape::Mushroom {
+            cap_height: f.curve("cap_height", 10.0, metres),
+            cap_radius: f.curve("cap_radius", 5.0, metres),
+            cap_thickness: f.curve("cap_thickness", 2.0, metres),
+            stem: f.curve("stem", 1.5, metres),
+            foot: f.curve("foot", 0.0, metres),
+        }
+    } else {
+        for field in only_mushroom {
+            if f.has(field) {
+                f.error(field, "is only for the form \"mushroom\"");
+            }
+        }
+        PlumeShape::Ball {
+            radius: f.curve("radius", 1.0, metres),
+        }
+    };
+    PlumeLayer {
+        place,
+        tilt: f.list("tilt", ANY).unwrap_or([0.0; 3]),
+        size: f.curve("size", 1.0, Limit::Error(0.0, 1000.0)),
+        shape,
+        // What is seen in white light, not a brightness.
+        color: color(f, "color", [0.35, 0.35, 0.36, 1.0], 1.0),
+        density: f.curve("density", 1.0, Limit::Clamp(0.0, 20.0)),
+        alpha: f.curve("alpha", 1.0, Limit::Clamp(0.0, 1.0)),
+        rough: f.curve("rough", 0.35, Limit::Clamp(0.0, 100.0)),
+        lumps: f.number_or("lumps", 1.0, Limit::Clamp(0.05, 200.0)),
+        fire: color(f, "fire", [8.0, 2.5, 0.5, 1.0], 1000.0),
+        heat: f.curve("heat", 0.0, Limit::Clamp(0.0, 1.0)),
+        roll: f.curve("roll", 0.0, ANY),
+        roll_speed: f.number_or("roll_speed", 0.0, ANY),
+        rise: f.curve("rise", 0.0, ANY),
+        rise_speed: f.number_or("rise_speed", 0.0, ANY),
     }
 }
 

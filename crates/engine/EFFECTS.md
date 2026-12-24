@@ -247,13 +247,30 @@ What an amount `a` does to the light `c` of a pixel, with the flash colour `f`:
 - It costs a few multiplications in a pass that is there anyway, and nothing
   while there is no flash.
 
+## Smoke with a body
+
+`Context::draw_plume(transform, &Plume)` draws a cloud that the camera looks
+into, for one frame: a `PlumeForm::Ball` or a `PlumeForm::Mushroom` (foot, stem
+and a cap that rolls). The fragment shader walks along the line of sight
+through the box of the form (`plumes.wgsl`, 72 steps), asks at each step how
+much smoke is there (the distance to the outline, eaten into by the lumps of
+the two noise pictures that the sky's clouds are made of), takes four steps
+towards the sun for the shadow the cloud throws on itself, and adds the light
+of `fire` where `heat` says it burns: deep inside, and seen through the gaps
+between the lumps. It stops at whatever solid thing is in front.
+
+`roll` turns the lumps of the cap around the ring it is made of and `rise`
+moves those of the stem upwards; add to them in every frame. Sun, sky,
+`dim_scene` and fog change it; local lights do not. Up to 8 in a frame.
+
 ## What is drawn when
 
 After everything solid, water and rain, in one pass with the particles, before
 bloom and tone mapping. Nothing here writes depth; solid things in front hide it.
 
 1. Everything that bends, the farthest first.
-2. All surfaces, ribbons and particles as one list from far to near. A surface or
+2. The plumes, in the order they were asked for.
+3. All surfaces, ribbons and particles as one list from far to near. A surface or
    ribbon counts as a whole by one place: where its transform puts it (a beam:
    its middle; a ribbon: the middle of its points). Each is drawn after the
    particles that are farther than that, and before those that are closer.

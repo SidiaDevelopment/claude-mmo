@@ -2,7 +2,7 @@
 //! [`Recording`] is another, for tests without a graphics card.
 
 use engine::{
-    Color, Context, EffectLook, EffectShape, Mat4, ParticleStyle, PointLight, RibbonPoint,
+    Color, Context, EffectLook, EffectShape, Mat4, ParticleStyle, Plume, PointLight, RibbonPoint,
 };
 
 /// The names of the pictures of a look, as the file has them. The look itself
@@ -32,6 +32,9 @@ pub trait Stage {
 
     /// A light in this frame; see `Context::draw_light`.
     fn light(&mut self, light: PointLight);
+
+    /// A cloud of smoke with a body in this frame; see `Context::draw_plume`.
+    fn plume(&mut self, transform: Mat4, plume: &Plume);
 
     /// Darkens the world in this frame, 0 (not at all) to 1 (black); see
     /// `Context::dim_scene`. The player asks once in a frame, and only when
@@ -83,6 +86,10 @@ impl Stage for Context {
         self.draw_light(light);
     }
 
+    fn plume(&mut self, transform: Mat4, plume: &Plume) {
+        self.draw_plume(transform, plume);
+    }
+
     fn dim(&mut self, amount: f32) {
         self.dim_scene(amount);
     }
@@ -123,6 +130,10 @@ pub enum Call {
         mask: Option<String>,
     },
     Light(PointLight),
+    Plume {
+        transform: Mat4,
+        plume: Plume,
+    },
     Dim(f32),
     Flash {
         color: [f32; 3],
@@ -188,6 +199,17 @@ impl Recording {
         for call in &self.calls {
             if let Call::Light(light) = call {
                 found.push(*light);
+            }
+        }
+        found
+    }
+
+    /// The clouds of smoke: where and what.
+    pub fn plumes(&self) -> Vec<(Mat4, &Plume)> {
+        let mut found = Vec::new();
+        for call in &self.calls {
+            if let Call::Plume { transform, plume } = call {
+                found.push((*transform, plume));
             }
         }
         found
@@ -263,6 +285,13 @@ impl Stage for Recording {
 
     fn light(&mut self, light: PointLight) {
         self.calls.push(Call::Light(light));
+    }
+
+    fn plume(&mut self, transform: Mat4, plume: &Plume) {
+        self.calls.push(Call::Plume {
+            transform,
+            plume: plume.clone(),
+        });
     }
 
     fn dim(&mut self, amount: f32) {

@@ -9,6 +9,7 @@ use super::lights::{lights_in_view, LightBuffers};
 use super::local_shadow::LocalShadows;
 use super::occlusion::Occlusion;
 use super::particle_pass::ParticlePass;
+use super::plume_pass::PlumePass;
 use super::rain::{Layouts, RainPass};
 use super::shadow::{Cascade, Cascades, ShadowMap, ShadowSettings};
 use super::sky::SkyPass;
@@ -98,6 +99,7 @@ pub(super) struct MeshPass {
     pub grass: GrassPass,
     particles: ParticlePass,
     surfaces: EffectPass,
+    plumes: PlumePass,
     lit: Pipelines,
     shadows: Pipelines,
     depth: Pipelines,
@@ -323,6 +325,7 @@ impl MeshPass {
                 &arriving_layout,
                 &calculated_sky,
             ),
+            plumes: PlumePass::new(device, &globals_layout, &arriving_layout, &calculated_sky),
             lit: Pipelines::new(
                 device,
                 &shader,
@@ -381,6 +384,7 @@ impl MeshPass {
             + self.occlusion.buffer_bytes()
             + self.grass.buffer_bytes()
             + self.particles.buffer_bytes()
+            + self.plumes.buffer_bytes()
             + self.surfaces.buffer_bytes()
             + self.calculated_sky.buffer_bytes()
             + self.water.buffer_bytes()
@@ -406,6 +410,7 @@ impl MeshPass {
         self.shadow_map.bytes
             + self.local_shadows.map.bytes
             + self.particles.texture_bytes()
+            + self.plumes.texture_bytes()
             + self.occlusion.textures().1
             + self.calculated_sky.textures().1
             + self.surroundings.textures().1
@@ -802,7 +807,10 @@ impl MeshPass {
         let surfaces = self
             .surfaces
             .prepare(device, queue, &scene.surfaces, camera, targets);
-        let particles_or_surfaces = particles + surfaces.instances;
+        let plumes = self
+            .plumes
+            .prepare(device, queue, encoder, &scene.plumes, camera, targets);
+        let particles_or_surfaces = particles + surfaces.instances + plumes;
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("scene"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -860,8 +868,15 @@ impl MeshPass {
             self.rain
                 .record(encoder, targets, groups, sky, lamps, timer);
         }
-        self.particles
-            .record(encoder, targets, groups, sky, lamps, &self.surfaces, timer);
+        self.particles.record(
+            encoder,
+            targets,
+            groups,
+            sky,
+            lamps,
+            (&self.surfaces, &self.plumes),
+            timer,
+        );
 
         let grass_shadows = (0..shadow_calls.len().min(2)).map(|_| grass.shadows.stats());
         let shadow_calls: Vec<Call> = shadow_calls.into_iter().flatten().flatten().collect();
@@ -1393,6 +1408,7 @@ mod tests {
             post: Default::default(),
             particles: Default::default(),
             surfaces: Default::default(),
+            plumes: Default::default(),
             lights: Default::default(),
             dim: 0.0,
             flash: [0.0; 4],
@@ -1528,6 +1544,7 @@ mod tests {
             post: Default::default(),
             particles: Default::default(),
             surfaces: Default::default(),
+            plumes: Default::default(),
             lights: Default::default(),
             dim: 0.0,
             flash: [0.0; 4],

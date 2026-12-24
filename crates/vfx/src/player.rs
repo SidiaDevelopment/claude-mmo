@@ -10,12 +10,13 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use engine::{
-    Color, EffectLook, EffectShape, Flicker, Mat4, PointLight, Quat, RibbonPoint, Vec2, Vec3,
+    Color, EffectLook, EffectShape, Flicker, Mat4, Plume, PlumeForm, PointLight, Quat, RibbonPoint,
+    Vec2, Vec3,
 };
 
 use crate::effect::{
     DimLayer, Effect, FlashLayer, LayerKind, LightLayer, Look, ParticlesLayer, Placement,
-    RibbonLayer, ShakeLayer, Shape, SurfaceLayer,
+    PlumeLayer, PlumeShape, RibbonLayer, ShakeLayer, Shape, SurfaceLayer,
 };
 use crate::library::Library;
 use crate::parse::MOST_IN_A_BURST;
@@ -410,6 +411,9 @@ impl Instance {
                 (LayerKind::Light(light), Some(_), Some(part)) if fade > 0.0 => {
                     self.light(stage, light, number, part, t, fade);
                 }
+                (LayerKind::Plume(plume), Some(local), Some(part)) if fade > 0.0 => {
+                    self.plume(stage, plume, part, local as f32, fade);
+                }
                 (LayerKind::Shake(shaking), Some(_), Some(part)) if fade > 0.0 => {
                     shake += self.shake(shaking, number, part, t, camera) * fade;
                 }
@@ -517,6 +521,50 @@ impl Instance {
                 ..PointLight::default()
             });
         }
+    }
+
+    fn plume(&self, stage: &mut dyn Stage, layer: &PlumeLayer, part: f32, seconds: f32, fade: f32) {
+        let size = layer.size.at(part);
+        let alpha = layer.alpha.at(part) * fade;
+        if size <= 0.0 || alpha <= 0.0 {
+            return;
+        }
+        let form = match &layer.shape {
+            PlumeShape::Ball { radius } => PlumeForm::Ball {
+                radius: radius.at(part),
+            },
+            PlumeShape::Mushroom {
+                cap_height,
+                cap_radius,
+                cap_thickness,
+                stem,
+                foot,
+            } => PlumeForm::Mushroom {
+                cap_height: cap_height.at(part),
+                cap_radius: cap_radius.at(part),
+                cap_thickness: cap_thickness.at(part),
+                stem: stem.at(part),
+                foot: foot.at(part),
+            },
+        };
+        let [r, g, b, _] = layer.color.at(part);
+        let [fire_r, fire_g, fire_b, _] = layer.fire.at(part);
+        let plume = Plume {
+            form,
+            color: Color::linear(r, g, b),
+            density: layer.density.at(part),
+            alpha,
+            rough: layer.rough.at(part),
+            lumps: layer.lumps,
+            fire: Color::linear(fire_r, fire_g, fire_b),
+            heat: layer.heat.at(part),
+            roll: layer.roll.at(part) + layer.roll_speed * seconds,
+            rise: layer.rise.at(part) + layer.rise_speed * seconds,
+        };
+        let (position, rotation) = place_of(&layer.place, &self.points, part);
+        let turned = rotation * tilted(layer.tilt);
+        let transform = Mat4::from_scale_rotation_translation(Vec3::splat(size), turned, position);
+        stage.plume(transform, &plume);
     }
 
     fn shake(&self, shake: &ShakeLayer, number: usize, part: f32, t: f64, camera: Vec3) -> Shake {
