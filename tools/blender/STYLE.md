@@ -41,8 +41,8 @@ Reference: `screenshots/blender/style-reference.png` (made by `preview.py`).
 - World textures have no light painted in: no light upper edges, no shadows
   under tiles. The normal map does that. What stays in the colour is material:
   a different tone per stone or board, dirt and moss in joints, and at most
-  5-25 % darker in hollows. (Characters and animals without maps still need
-  weak painted light, about 15 %, from above.)
+  5-25 % darker in hollows. (Characters and animals have weak painted light,
+  about 15 %, from above, beside their maps: it keeps them readable from afar.)
 - About 400-500 pixels per metre on props. Features smaller than 1 cm are lost.
 
 ## One source for every pattern
@@ -100,6 +100,27 @@ texture, never from both: two patterns that do not line up look broken.
   hooks, bollards, chains.
 - Rough surfaces also reflect some sky and get paler. The colours are a little
   darker for that; slate is tinted `5E6F87` to look like the palette.
+
+## Relief and shine (people, animals, what they hold)
+
+Every model has one picture and its two maps, `_n` and `_orm`, made by the same
+scripts that paint the picture (`relief.py`). The relief only supports the
+painting: from a few metres away nobody should notice it.
+
+| | Relief | Roughness |
+|---|---|---|
+| Cloth | folds 5 mm, weave 0.3 mm with threads at least 4.6 pixels wide, hems and side seams | 0.96 |
+| Leather | grain and wrinkles 1 mm, stitches, grooves 1-2 mm | 0.76-0.95 |
+| Skin | none; only lids, brows and the line of the mouth | 0.88, eyes 0.74 |
+| Hair | strands | 0.84-0.92 |
+| Fur | every brush stroke is a lock, 0.16 of its width high | 0.86-0.95 |
+| Metal | dents of the hammer, very soft | 0.32-0.54, blades' edges 0.24; metallic 0.55 |
+| Wood, bone, wicker | grain, cracks, strands | 0.5-0.8 |
+
+- Dark, strong colours (hair, leather, skin) turn pale and grey where they
+  mirror the sky. Below a roughness of about 0.75 that is plain to see.
+- Metal here is only half a mirror (0.55), unlike the world's: its colours have
+  light and shade painted in and would be too dark otherwise.
 
 ## Shapes
 

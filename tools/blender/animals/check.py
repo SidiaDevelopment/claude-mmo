@@ -7,6 +7,8 @@ import struct
 import bpy
 import numpy as np
 
+import relief
+
 CLIPS = {"idle": 3.2, "walk": None, "attack": 0.7, "death": 1.2}
 
 
@@ -50,6 +52,7 @@ def check(path, clips=None, height=HEIGHT, own=False):
             print("  picture", i["uri"], struct.unpack(">II", f.read(24)[16:]))
     for m in g["materials"]:
         assert m.get("alphaMode", "OPAQUE") == "OPAQUE" and not m.get("doubleSided"), m
+    assert not relief.check(path), relief.check(path)
     before = set(bpy.data.objects)
     bpy.ops.import_scene.gltf(filepath=path)
     kinds = [o.type for o in bpy.data.objects if o not in before]

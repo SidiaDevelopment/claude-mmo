@@ -72,6 +72,7 @@ def head(m, paint, wide=1.0, jaw=1.0, nose=1.0, soft=0.0, deep=1.0):
 
 
 def paint_ear(s, paint):
+    s.feel(0.0, 0.88)
     return pt.shade(np.broadcast_to(paint.color, s.p.shape), 0.92 - 0.25 * pt.smooth(0.75, 1.0, s.v))
 
 
@@ -119,6 +120,12 @@ def face(color, iris=0x4A6E8C, brow=0x5A3820, lips=0xB06A55, brow_width=0.0048, 
         ex, ey = (ax - EYE[0]) / (0.0158 * eye), (y - EYE[1]) / (0.0082 * eye)
         lid = np.where(ey > 0, ex**2 + ey**2, ex**2 + (ey * 1.30) ** 2)
         white = pt.smooth(1.06, 0.88, lid) * front
+        # Wet eyes and lips; the lids and the brows stand out a little. The rest of
+        # the skin stays smooth.
+        s.turn(np.maximum(upper, lower) * on, rough=0.70)
+        s.turn(white, rough=0.74)
+        s.h = s.h - 0.0010 * np.exp(-((y - MOUTH - 0.0025 * t**2) / 0.0022) ** 2) * pt.smooth(1.12, 0.9, ax / width) * front
+        s.h = s.h + 0.0010 * pt.smooth(1.70, 1.20, lid) * front * (1 - white)
         c = over(c, lashes, pt.smooth(1.62, 1.15, np.where(ey > -0.15, ex**2 * 0.92 + (ey * 0.86) ** 2, 9)) * front * 0.95)
         c = over(c, 0xEFE8DC, white)
         c = over(c, 0x9A8A80, white * pt.smooth(0.1, 0.9, ey) * 0.75)
@@ -132,7 +139,9 @@ def face(color, iris=0x4A6E8C, brow=0x5A3820, lips=0xB06A55, brow_width=0.0048, 
         middle = 1.6905 + brow_tilt * (ax - 0.034) - 0.0045 * np.clip(along, 0, 2) ** 2
         thick = brow_width * (1 - 0.45 * np.clip(along, -0.2, 1.2))
         hairs = 0.75 + 0.4 * pt.noise(s.p, (420, 160, 1), 44)
-        c = over(c, brow, pt.smooth(1.25, 0.7, abs(y - middle) / thick) * pt.smooth(1.1, 0.88, abs(along)) * front * hairs)
+        on = pt.smooth(1.25, 0.7, abs(y - middle) / thick) * pt.smooth(1.1, 0.88, abs(along)) * front * hairs
+        s.h = s.h + 0.0011 * on
+        c = over(c, brow, on)
         return pt.shade(c, 1 - 0.28 * pt.smooth(1.54, 1.50, y + 0.15 * np.clip(z, 0, 1)))
     paint.color = rgb(color)
     return paint
@@ -200,6 +209,8 @@ def boots(m, paint, top=0.43, cuff=None, size=1.0, shaft=1.0):
 def sole(s, c):
     y = s.p[..., 1]
     c = pt.mix(c, rgb(0x2B2019) * 1.0, pt.smooth(0.022, 0.017, y))
+    s.h = s.h - 0.0030 * np.exp(-((y - 0.024) / 0.004) ** 2)
+    s.turn(pt.smooth(0.022, 0.017, y), rough=0.88)
     return pt.shade(c, 1 - 0.35 * np.exp(-((y - 0.024) / 0.004) ** 2))
 
 

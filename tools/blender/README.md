@@ -59,6 +59,7 @@ warehouse, a sign at a fisher's hut and the two posts at the gate of the weaver'
 | `props.py` | 281 props and plants for the town; `props.json` lists them |
 | `props_preview.py` | labelled pictures of them, and a dressed street corner |
 | `surface.py` | tangents, normal maps and roughness in the exported files; run by itself with a folder of older models it changes only colours, materials and texture coordinates |
+| `relief.py` | the same for people, animals, weapons, tools and loads: maps from heights, tangents, their check |
 | `surface_preview.py` | old and new surfaces side by side |
 | `STYLE.md` | colours and rules shared with the characters and animals |
 

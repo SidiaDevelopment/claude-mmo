@@ -15,7 +15,11 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+sys.path.append(os.path.dirname(HERE))
 sys.dont_write_bytecode = True
+
+import relief  # noqa: E402
+
 MODELS = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(HERE))), "assets", "models")
 KINDS = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
 SIZES = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
@@ -310,6 +314,8 @@ def main(names):
     for name in names or [*HEIGHTS, "sword", "saber", "fang_blade"]:
         complain = lambda what, name=name: (bad.append(name), print(f"  WRONG {name}: {what}"))
         (townsman if name.startswith("folk_") else tool if name.startswith("tool_") else load if name.startswith("load_") else human if name in HEIGHTS else weapon)(name, complain)
+        for wrong in relief.check(os.path.join(MODELS, name + ".gltf")):
+            complain(wrong)
         f = File(name)
         for image in f.data["images"]:
             print(f"  texture {image['uri']}")

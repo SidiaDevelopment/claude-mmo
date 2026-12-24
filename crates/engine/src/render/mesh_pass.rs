@@ -295,6 +295,7 @@ impl MeshPass {
                     include_str!("wind.wgsl"),
                     include_str!("water_model.wgsl"),
                     include_str!("wet.wgsl"),
+                    include_str!("glint.wgsl"),
                     include_str!("mesh.wgsl"),
                     include_str!("sway.wgsl")
                 )
@@ -678,6 +679,9 @@ impl MeshPass {
             [&self.globals_layout, &self.arriving_layout],
             &mut self.calculated_sky,
         );
+
+        self.water
+            .record_light(encoder, &self.calculated_sky, timer);
 
         let rain = self.rain.prepare(
             device,

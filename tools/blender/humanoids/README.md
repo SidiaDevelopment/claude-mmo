@@ -2,7 +2,7 @@
 
 Scripts that make `player`, `merchant`, `bandit`, `sword`, `saber` and
 `fang_blade` in `assets/models/` (`.gltf`, `.bin`, and `textures/char_*.png`,
-`textures/weapon_*.png`). There are no `.blend` files; the scripts are the source.
+`textures/weapon_*.png`, each with its maps `_n.png` and `_orm.png`). There are no `.blend` files; the scripts are the source.
 
 Made with Blender 5.2, always in the background (`-b`), from the repository root:
 
@@ -28,6 +28,14 @@ running it replaces these models. Run `build.py` afterwards.
 | `stage.py` | everything that talks to Blender: shade baking, export |
 | `check.py` | the engine test's rules, and whether feet slide |
 | `preview.py` | pictures (jobs are listed at its top) |
+
+**Relief.** A paint returns colours and writes down on its `Spot` how the place
+feels: `h` (height in metres), `rough`, `metal`. Materials set them for the whole
+part (`feel`), what is sewn or cut into them adds to `h` or changes a share of the
+place (`turn`); `cover` lays another material over a part of it. `stage.py` makes
+the two maps of that, `../relief.py` puts them and the tangents into the `.gltf`.
+Patterns must be at least 4 texels (`s.texel`) wide. A new paint that writes down
+nothing is flat and matte. Numbers: "Relief and shine" in `../STYLE.md`.
 
 Things to keep: metres, Y up, facing +Z; the joint `hand_r` is where the game
 puts the weapon; clip names and their order; `walk` of the player and the

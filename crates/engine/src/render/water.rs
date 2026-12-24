@@ -57,6 +57,9 @@ pub(super) struct WaterModel {
     waves: [[f32; 4]; WAVES],
     groups: [[f32; 4]; GROUPS],
     hulls: [[f32; 8]; HULLS],
+    light_areas: [[f32; 4]; 2],
+    light_middles: [f32; 4],
+    glints: [f32; 4],
 }
 
 impl WaterModel {
@@ -83,6 +86,19 @@ impl WaterModel {
                 [number.x, number.y, sea.groups()[i], 0.0]
             }),
             hulls,
+            ..Self::default()
+        }
+    }
+
+    /// With the light that is gathered for this camera.
+    fn with_light(self, camera: &Camera, to_light: Vec3) -> Self {
+        let (light_areas, light_middles) = water_light::areas(camera);
+        let aside = water_light::thrown(to_light);
+        Self {
+            light_areas,
+            light_middles,
+            glints: [aside.x, aside.y, 1.0, 0.0],
+            ..self
         }
     }
 }
@@ -98,20 +114,11 @@ struct Settings {
     gusts: [f32; 4],
     nets: [f32; 4],
     lean: [f32; 4],
-    light_areas: [[f32; 4]; 2],
-    light_middles: [f32; 4],
     crossing: [[f32; 4]; water_light::CROSSING],
 }
 
 impl Settings {
-    fn new(
-        water: &Water,
-        waves: &Waves,
-        wind: Vec2,
-        time: f64,
-        camera: &Camera,
-        to_light: Vec3,
-    ) -> Self {
+    fn new(water: &Water, waves: &Waves, wind: Vec2, time: f64, to_light: Vec3) -> Self {
         let number = |value: f32, most: f32| {
             if value.is_finite() {
                 value.clamp(0.0, most)
@@ -135,7 +142,6 @@ impl Settings {
         // The nets of light hardly drift: the waves move them. They have numbers of their
         // own: a part of one that begins again at 1 would jump by a part of a picture.
         let [first, second] = [moved(1.2, 0.20, 2.9), moved(-0.8, 0.05, 2.6)];
-        let (light_areas, light_middles) = water_light::areas(camera);
         // The wind goes faster than what it does to the water.
         let [wide, narrow] = [moved(0.1, 2.3, 430.0), moved(-0.3, 1.3, 83.0)];
         let squeeze = waves.squeeze().max(1e-4);
@@ -167,8 +173,6 @@ impl Settings {
                 .extend(0.0)
                 .extend(0.0)
                 .to_array(),
-            light_areas,
-            light_middles,
             crossing: water_light::crossing(along, time),
         }
     }
@@ -206,15 +210,6 @@ fn index_count(side: u32) -> u32 {
 struct Block {
     ring: [f32; 4],
     block: [f32; 4],
-}
-
-impl Block {
-    /// Metres from a place to the nearest part of this one, on the map.
-    fn distance(&self, from: Vec2, side: i32) -> f32 {
-        let [x, z, size, _] = self.ring;
-        let low = Vec2::new(x, z) + Vec2::new(self.block[0], self.block[1]) * size;
-        from.distance(from.clamp(low, low + side as f32 * size))
-    }
 }
 
 /// The blocks that are in view and may have water in them.
@@ -282,6 +277,35 @@ fn shows_water(seen: &Mat4, waves: &Waves, low: Vec2, high: Vec2) -> bool {
         ]
         .into_iter()
         .any(|(low, high)| shows_water(seen, waves, low, high))
+}
+
+/// Whether something that the waves shed light on can be on the screen: the ground below
+/// them, or what stands a little above. That can be so where the water itself is not in
+/// view, below a pier for example.
+fn shows_lit(camera: &Camera, aspect: f32, waves: &Waves) -> bool {
+    let seen = camera.view_projection(aspect);
+    let eye = Vec2::new(camera.position.x, camera.position.z);
+    // In pieces, as light goes only a few metres from the water to what it falls on.
+    const PIECE: f32 = 12.0;
+    let reach = water_light::REACH;
+    let count = (reach / PIECE).ceil() as i32;
+    (-count..count).any(|x| {
+        (-count..count).any(|z| {
+            let low = eye + Vec2::new(x as f32, z as f32) * PIECE;
+            let high = low + PIECE;
+            eye.distance(eye.clamp(low, high)) < reach
+                && in_view(
+                    &seen,
+                    low - water_light::ASIDE,
+                    high + water_light::ASIDE,
+                    waves.level(),
+                    waves.reach().max(water_light::HIGHEST),
+                )
+                && waves
+                    .shore()
+                    .is_none_or(|shore| shore.has_sea(low, high, waves.run_up() + 0.1))
+        })
+    })
 }
 
 /// Whether something of a box can be on the screen: not if all of its corners are
@@ -370,8 +394,6 @@ struct Parts {
     copies: Option<Copies>,
     /// Once there was water of the best quality.
     light: Option<WaterLight>,
-    /// In place of it.
-    no_light: wgpu::Texture,
 }
 
 #[derive(Default)]
@@ -427,12 +449,6 @@ impl WaterPass {
                 self.shore = Some((shore.clone(), texture_bytes(&texture)));
             }
         }
-        self.upload_model(
-            queue,
-            sky,
-            WaterModel::new(&waves, time, scene.contacts.hulls),
-        );
-
         let side = cells(water.quality);
         blocks(
             &scene.camera,
@@ -446,7 +462,15 @@ impl WaterPass {
             .as_ref()
             .filter(|inland| shows_inland(&scene.camera, targets.aspect(), inland));
         self.inland = inland.is_some();
-        if self.is_unseen() {
+        self.gathers = water.quality == WaterQuality::High
+            && water_light::is_bright(light.0)
+            && shows_lit(&scene.camera, targets.aspect(), &waves);
+        let mut model = WaterModel::new(&waves, time, scene.contacts.hulls);
+        if self.gathers {
+            model = model.with_light(&scene.camera, -light.1);
+        }
+        self.upload_model(queue, sky, model);
+        if self.is_unseen() && !self.gathers {
             return false;
         }
         self.quality = water.quality;
@@ -457,20 +481,13 @@ impl WaterPass {
         if let Some(inland) = inland {
             parts.ensure_inland(device, water.quality, inland);
         }
-        let eye = Vec2::new(scene.camera.position.x, scene.camera.position.z);
-        self.gathers = water.quality == WaterQuality::High
-            && water_light::is_bright(light.0)
-            && self
-                .blocks
-                .iter()
-                .any(|b| b.distance(eye, side) < water_light::REACH);
         if self.gathers && parts.light.is_none() {
-            parts.light = Some(parts.new_light(device, sky.layout()));
-            // They hold what is in its place.
-            parts.copies = None;
+            let light = parts.new_light(device, sky.layout());
+            sky.set_water_light(device, light.texture().create_view(&Default::default()));
+            parts.light = Some(light);
         }
         parts.ensure_size(device, targets);
-        let settings = Settings::new(water, &waves, wind, time, &scene.camera, -light.1);
+        let settings = Settings::new(water, &waves, wind, time, -light.1);
         queue.write_buffer(&parts.settings, 0, bytemuck::bytes_of(&settings));
         let contacts = &scene.contacts;
         let obstacles = Obstacles::new(contacts);
@@ -499,7 +516,22 @@ impl WaterPass {
         if !lids.is_empty() {
             queue.write_buffer(&parts.lids, 0, lids);
         }
-        true
+        !self.is_unseen()
+    }
+
+    /// Gathers the light that goes through the waves and that they throw back. Call before
+    /// anything that it falls on is drawn.
+    pub fn record_light(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        sky: &SkyPass,
+        timer: &GpuTimer,
+    ) {
+        let light = self.parts.as_ref().and_then(|p| p.light.as_ref());
+        if let Some(light) = light.filter(|_| self.gathers) {
+            let times = timer.compute_writes(Pass::Water);
+            light.record(encoder, sky.bare_bind_group(), times);
+        }
     }
 
     fn is_unseen(&self) -> bool {
@@ -530,16 +562,7 @@ impl WaterPass {
         let (Some((_, pipeline)), Some(copies)) = (pipeline, &parts.copies) else {
             return;
         };
-        let (mut begin, end) = timer.span(Pass::Water);
-        if let Some(light) = parts.light.as_ref().filter(|_| self.gathers) {
-            // The first pass of all that is measured as water.
-            let times = begin.take().map(|b| wgpu::ComputePassTimestampWrites {
-                query_set: b.query_set,
-                beginning_of_pass_write_index: b.beginning_of_pass_write_index,
-                end_of_pass_write_index: None,
-            });
-            light.record(encoder, sky, times);
-        }
+        let (begin, end) = timer.span(Pass::Water);
         // Nothing of what was there is needed, but there is no way to say so.
         let whole = |view| {
             Some(wgpu::RenderPassColorAttachment {
@@ -657,8 +680,8 @@ impl WaterPass {
             bytes += shore;
         }
         if let Some(parts) = &self.parts {
-            count += 4;
-            bytes += texture_bytes(&parts.cells) + texture_bytes(&parts.no_light);
+            count += 3;
+            bytes += texture_bytes(&parts.cells);
             if let Some(light) = &parts.light {
                 count += 1;
                 bytes += light.texture_bytes();
@@ -719,7 +742,6 @@ impl Parts {
                 entry(6, texture(float(true), false)),
                 entry(7, uniform),
                 entry(8, texture(wgpu::TextureSampleType::Uint, false)),
-                entry(9, texture(float(true), false)),
             ],
         });
         let buffer = |label, size: usize, usage| {
@@ -822,16 +844,6 @@ impl Parts {
             lids: lid_buffer(device, 4096),
             copies: None,
             light: None,
-            no_light: device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("no light below water"),
-                size: Default::default(),
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: water_light::FORMAT,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            }),
         }
     }
 
@@ -984,11 +996,6 @@ impl Parts {
         let pattern = self.pattern.create_view(&Default::default());
         let foam = self.foam.create_view(&Default::default());
         let cells = self.cells.create_view(&Default::default());
-        let light = self
-            .light
-            .as_ref()
-            .map_or(&self.no_light, WaterLight::texture);
-        let light = light.create_view(&Default::default());
         let group = |label, layout, resources: &[wgpu::BindingResource]| {
             let entries: Vec<_> = (0..)
                 .zip(resources)
@@ -1028,7 +1035,6 @@ impl Parts {
                     TextureView(&foam),
                     self.obstacles.as_entire_binding(),
                     TextureView(&cells),
-                    TextureView(&light),
                 ],
             ),
             color,
@@ -1336,6 +1342,25 @@ mod tests {
         assert_eq!(count(Vec3::new(0.01, 1.0, 0.0), &waves), 0, "the sky");
     }
 
+    #[test]
+    fn light_is_gathered_where_something_above_the_water_is_in_view() {
+        let water = Water {
+            shore: Some(beach()),
+            level: 0.5,
+            ..Water::default()
+        };
+        let waves = water.waves(Vec2::X);
+        let lit = |eye: Vec3, way: Vec3| shows_lit(&Camera::look_at(eye, eye + way), 1.8, &waves);
+        let low = Vec3::new(0.0, 1.0, -60.0);
+        // The underside of a pier above the eye, without any water in the picture.
+        assert!(lit(low, Vec3::new(0.0, 1.0, -0.3)));
+        assert!(lit(low, Vec3::new(0.0, -0.1, -1.0)));
+        // From high above there is nothing but sky, and from the land only land.
+        assert!(!lit(low + Vec3::Y * 9.0, Vec3::new(0.0, 1.0, -0.3)));
+        assert!(!lit(Vec3::new(0.0, 6.0, 38.0), Vec3::new(0.0, -0.1, 1.0)));
+        assert!(!lit(Vec3::NAN, Vec3::X));
+    }
+
     /// The real graphics card, if there is one.
     fn graphics_card() -> Option<(wgpu::Device, wgpu::Queue)> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
@@ -1371,10 +1396,11 @@ mod tests {
             };
             water.look.ripples = waves;
             let (waves, time) = (water.waves(Vec2::X), 1.8e9 + 0.7);
-            let model = WaterModel::new(&waves, time, [[0.0; 8]; HULLS]);
-            queue.write_buffer(sky.water(), 0, bytemuck::bytes_of(&model));
             let to_light = Vec3::new(0.4, 0.8, 0.3).normalize();
-            let settings = Settings::new(&water, &waves, Vec2::X, time, &camera, to_light);
+            let model =
+                WaterModel::new(&waves, time, [[0.0; 8]; HULLS]).with_light(&camera, to_light);
+            queue.write_buffer(sky.water(), 0, bytemuck::bytes_of(&model));
+            let settings = Settings::new(&water, &waves, Vec2::X, time, to_light);
             queue.write_buffer(&parts.settings, 0, bytemuck::bytes_of(&settings));
             let size = light.arrived.size();
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1384,7 +1410,7 @@ mod tests {
                 mapped_at_creation: false,
             });
             let mut encoder = device.create_command_encoder(&Default::default());
-            light.record(&mut encoder, sky.bind_group(), None);
+            light.record(&mut encoder, sky.bare_bind_group(), None);
             encoder.copy_buffer_to_buffer(&light.arrived, 0, &buffer, 0, size);
             queue.submit([encoder.finish()]);
             buffer.map_async(wgpu::MapMode::Read, .., |result| result.unwrap());

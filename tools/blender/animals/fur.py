@@ -1,13 +1,24 @@
 """Paints an animal's texture. The colours are computed for the places on the
 animal, not in the flat picture: brush strokes run across the seams of the
-texture coordinates, so the seams cannot be seen."""
+texture coordinates, so the seams cannot be seen. Every stroke also is a lock of
+hair with a height, from which the maps for the light are made (../relief.py)."""
 
+import os
 import struct
+import sys
 import zlib
 
 import numpy as np
 
 from form import unit
+
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import relief  # noqa: E402
+
+# How rough each kind of place is; the rest is fur. Eyes glow and have no maps.
+ROUGH = {"nose": 0.60, "mouth": 0.66, "tooth": 0.62, "claw": 0.66}
+FUR = 0.95
 
 
 def rgb(value):
@@ -26,6 +37,10 @@ def ramp(t, *colors):
 def mix(a, b, t):
     t = np.asarray(t, float)[..., None]
     return a * (1 - t) + b * t
+
+
+# How high a stroke of fur stands out, as a share of its width.
+HIGH = 0.16
 
 
 def smooth(low, high, x):
@@ -56,7 +71,7 @@ class Texels:
     def __init__(self, size, p, n, tip, faces, kinds, uvs):
         self.size = size
         self.kind_names = sorted(set(kinds))
-        rows, cols, pos, nor, tips, kind = [], [], [], [], [], []
+        rows, cols, pos, nor, tips, kind, across = [], [], [], [], [], [], []
         for f, k, uv in zip(faces, kinds, uvs):
             for a in range(1, len(f) - 1):
                 i = [f[0], f[a], f[a + 1]]
@@ -82,11 +97,18 @@ class Texels:
                 pos.append(w @ p[i])
                 nor.append(w @ n[i])
                 tips.append(w @ tip[i])
+                metres = np.linalg.norm(np.cross(p[i[1]] - p[i[0]], p[i[2]] - p[i[0]])) / abs(det)
+                across.append(np.full(len(w), np.sqrt(metres)))
                 kind.append(np.full(len(w), self.kind_names.index(k)))
         self.row, self.col = np.concatenate(rows), np.concatenate(cols)
         self.p, self.n = np.concatenate(pos), unit(np.concatenate(nor))
         self.tip, self.kind = np.concatenate(tips), np.concatenate(kind)
         self.color = np.full((len(self.p), 3), 0.5)
+        # Metres per pixel, and the relief: metres above the skin.
+        self.across = np.concatenate(across)
+        self.h, self.rough = np.zeros(len(self.p)), np.full(len(self.p), FUR)
+        for name, rough in ROUGH.items():
+            self.rough[self.of(name)] = rough
 
     def of(self, *names):
         known = [self.kind_names.index(n) for n in names if n in self.kind_names]
@@ -106,7 +128,7 @@ class Texels:
         starts_of = np.nonzero(np.r_[True, code[1:] != code[:-1]])[0]
         for a, b in zip(starts_of, np.r_[starts_of[1:], len(code)]):
             first[int(code[a])] = order[a:b]
-        color = self.color[where]
+        color, height, rough = self.color[where], self.h[where], self.rough[where]
         for s, d, m, l, w, c in zip(starts, directions, normals, length, width, colors):
             side = np.cross(m, d)
             samples = s + d * np.linspace(0, l, max(2, int(l / cell * 1.5) + 1))[:, None]
@@ -129,18 +151,33 @@ class Texels:
             light = 1 - contrast + 2 * contrast * u + 0.10 * (v / shape)
             cover = (edge * np.clip(u * 6, 0, 1) * 0.92)[:, None]
             color[i] = color[i] * (1 - cover) + np.clip(c * light[:, None], 0, 1) * cover
-        self.color[where] = color
+            # Round across, and lying on the strokes behind it with its end.
+            cover = cover[:, 0]
+            lock = HIGH * w * (np.sqrt(1 - (v / shape) ** 2) + 0.8 * u)
+            height[i] = height[i] * (1 - cover) + lock * cover
+            rough[i] = rough[i] * (1 - cover) + (FUR - 0.09 * u) * cover
+        self.color[where], self.h[where], self.rough[where] = color, height, rough
 
     def picture(self, path):
-        """Writes the PNG; the gaps between the pieces take on the colour of
-        their surroundings."""
+        save(path, self.flat(self.color))
+
+    def relief(self, path):
+        """Writes the two maps that go with the picture `path`."""
+        flat = self.flat(np.stack([self.h, self.across, self.rough], -1))
+        across = np.maximum(flat[..., 1], 1e-5)
+        save(path[:-4] + "_n.png", relief.normals(relief.lean(flat[..., 0], across, across)))
+        save(path[:-4] + "_orm.png", relief.smaller(relief.shine(flat[..., 2], np.zeros_like(across))))
+
+    def flat(self, values):
+        """As a picture; the gaps between the pieces take on what is around
+        them."""
         n = self.size
         image, have = np.zeros((n, n, 3)), np.zeros((n, n))
-        np.add.at(image, (self.row, self.col), self.color)
+        np.add.at(image, (self.row, self.col), values)
         np.add.at(have, (self.row, self.col), 1)
         image /= np.maximum(have, 1)[..., None]
         have = (have > 0).astype(float)
-        mean = self.color.mean(0)
+        mean = values.mean(0)
         for _ in range(24):
             total, count = np.zeros_like(image), np.zeros_like(have)
             for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)):
@@ -151,15 +188,20 @@ class Texels:
             image[new] = total[new] / count[new][:, None]
             have[new] = 1
         image[have == 0] = mean
-        data = (np.clip(image, 0, 1) * 255 + 0.5).astype(np.uint8)
-        raw = b"".join(b"\0" + row.tobytes() for row in data)
+        return image
 
-        def chunk(name, body):
-            return struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
 
-        with open(path, "wb") as f:
-            f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", n, n, 8, 2, 0, 0, 0))
-                    + chunk(b"sRGB", b"\0") + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+def save(path, image):
+    """Writes a PNG."""
+    data = (np.clip(image, 0, 1) * 255 + 0.5).astype(np.uint8)
+    raw = b"".join(b"\0" + row.tobytes() for row in data)
+
+    def chunk(name, body):
+        return struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
+
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", image.shape[1], image.shape[0], 8, 2, 0, 0, 0))
+                + chunk(b"sRGB", b"\0") + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
 
 
 def scatter(rng, p, normals, faces, count, density=lambda c: np.ones(len(c))):

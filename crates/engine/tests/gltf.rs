@@ -223,6 +223,34 @@ fn weapons_have_the_blade_up_and_the_edge_forward() {
     }
 }
 
+/// Whoever has a skeleton and whatever they hold catch the light like the world:
+/// maps, and a direction for them at every vertex.
+#[test]
+fn people_animals_and_weapons_have_relief() {
+    for name in [
+        "player.gltf",
+        "bandit.gltf",
+        "merchant.gltf",
+        "folk_smith.gltf",
+        "wolf.gltf",
+        "boar.gltf",
+        "mouser.gltf",
+        "sword.gltf",
+        "tool_hammer.gltf",
+        "load_sack.gltf",
+    ] {
+        let mesh = model(name);
+        let mut details = mesh.textured.iter().map(|part| &part.material.detail);
+        assert!(
+            details.any(|d| d.normal.is_some() && d.metallic_roughness.is_some()),
+            "{name}"
+        );
+        let along = mesh.vertices.iter().filter(|v| v.tangent != [0.0; 4]);
+        // Only glowing eyes and lamps go without.
+        assert!(along.count() > mesh.vertices.len() * 9 / 10, "{name}");
+    }
+}
+
 #[test]
 fn a_model_without_a_skeleton_loads_as_animated_too() {
     let model = animated("sword.gltf");
