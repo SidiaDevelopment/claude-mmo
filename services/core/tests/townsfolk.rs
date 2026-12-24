@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use collision::CollisionWorld;
 use common::harness::*;
 use common::{input, real_data_dir, Event};
 use gamedata::{GameData, People, Person, HOME};
@@ -43,6 +44,7 @@ struct Seen {
 struct Town {
     h: Harness,
     data: Arc<GameData>,
+    collision: CollisionWorld,
     start: f64,
     ticks: u32,
     character: Uuid,
@@ -87,6 +89,7 @@ impl Town {
         h.join(1, "a", character, 1);
         let mut town = Self {
             h,
+            collision: CollisionWorld::new(&data.maps["town"]),
             data: Arc::new(data),
             start,
             ticks: 0,
@@ -172,11 +175,20 @@ impl Town {
         let height = ground.heights().height_at(position.x, position.z);
         assert!((position.y - height).abs() < 1e-3);
         assert!(yaw.abs() <= std::f32::consts::PI + 1e-4);
+        // Beside their way they are only where there is dry ground.
+        let aside = off_ways(people, person, flat(position));
         assert!(
-            on_ways(people, person, flat(position)),
-            "{} left the ways at {position:?}",
+            aside < 0.9,
+            "{} left the ways at {position:?}: {aside}",
             seen.person
         );
+        if aside > 0.051 {
+            let sea = ground.water_level().unwrap();
+            let dry = position.y > sea && !people.is_in_water(flat(position));
+            assert!(dry, "{} is in the water at {position:?}", seen.person);
+            let free = self.collision.is_free(position, 0.29);
+            assert!(free, "{} is in a wall at {position:?}", seen.person);
+        }
         (seen.position, seen.yaw) = (position, yaw);
     }
 
@@ -242,20 +254,25 @@ fn from_a_door(people: &People, person: &str, at: Vec3) -> f32 {
     far.fold(f32::INFINITY, f32::min)
 }
 
-/// On a way of theirs, between a step and a place, or around a step.
-fn on_ways(people: &People, person: &Person, at: [f32; 2]) -> bool {
-    let mut lines = person.routes.iter().flat_map(|r| r.line.windows(2));
-    if lines.any(|w| off_line(at, w[0], w[1]) < 0.01) {
-        return true;
-    }
+/// How far somebody is from every way of theirs, and from the lines between a step and
+/// its places. 0 around a step where all places are taken.
+fn off_ways(people: &People, person: &Person, at: [f32; 2]) -> f32 {
+    let lines = person.routes.iter().flat_map(|r| r.line.windows(2));
+    let way = lines.map(|w| off_line(at, w[0], w[1]));
     let ends = person.routes.iter().flat_map(|r| [&r.from, &r.to]);
-    let mut spots = ends.filter_map(|key| people.spots.get(key));
-    spots.any(|spot| {
-        let places = &spot.places;
-        let short = places.iter().any(|p| off_line(at, spot.step, *p) < 0.01);
+    let spots = ends.filter_map(|key| people.spots.get(key));
+    let short = spots.map(|spot| {
+        let places = spot.places.iter().map(|p| off_line(at, spot.step, *p));
+        let nearest = places.fold(f32::INFINITY, f32::min);
         // All places taken.
-        short || distance(at, spot.step) < 2.7
-    })
+        let around = spot.key == "table_square" || spot.key == "bakehouse_door";
+        if around && distance(at, spot.step) < 2.7 {
+            0.0
+        } else {
+            nearest
+        }
+    });
+    way.chain(short).fold(f32::INFINITY, f32::min)
 }
 
 /// The first time from `from` on at which `wanted` holds, by the hour and the weather.
@@ -680,4 +697,196 @@ fn the_tick_hardly_notices_them() {
     let (without, with) = (measure(false), measure(true));
     println!("100 players, tick median and p99: {without:?} without townsfolk, {with:?} with");
     assert!(with.0 < without.0 + Duration::from_millis(5));
+}
+
+/// Closer than this, two people walk through each other.
+const BODY_WIDTH: f32 = 0.45;
+
+/// Two people who are, or were, closer than that.
+struct Meeting {
+    who: [String; 2],
+    since: f64,
+    least: f32,
+    at: [f32; 2],
+    /// Else one of them stands there.
+    both_walk: bool,
+}
+
+/// Somebody on the way to a place of their day.
+struct Journey {
+    from: f64,
+    spot: String,
+    doing: String,
+    /// Seconds that it takes with nobody in the way.
+    alone: f64,
+}
+
+/// What a client sees of the days: who came too near to whom, who had to wait, and how
+/// much later than without the others everybody arrived.
+#[derive(Default)]
+struct Watch {
+    close: HashMap<[String; 2], Meeting>,
+    meetings: Vec<Meeting>,
+    /// Where they were, and since when they have not moved.
+    still: HashMap<String, ([f32; 2], f64)>,
+    /// Seconds, who and where.
+    waits: Vec<(f64, String, [f32; 2])>,
+    journeys: HashMap<String, Journey>,
+    /// Seconds too late, who and for what.
+    delays: Vec<(f64, String, String)>,
+}
+
+impl Watch {
+    fn look(&mut self, town: &Town) {
+        let time = town.time();
+        let mut seen: Vec<&Seen> = town.seen.values().collect();
+        seen.sort_by(|a, b| a.person.cmp(&b.person));
+        let mut now = HashMap::new();
+        for (i, b) in seen.iter().enumerate() {
+            for a in &seen[..i] {
+                let walking = [a, b].iter().filter(|s| s.doing == "walk").count();
+                let far = distance(flat(a.position), flat(b.position));
+                if walking == 0 || far >= BODY_WIDTH {
+                    continue;
+                }
+                let who = [a.person.clone(), b.person.clone()];
+                let old = self.close.remove(&who);
+                let mut meeting = old.unwrap_or_else(|| Meeting {
+                    who: who.clone(),
+                    since: time,
+                    least: f32::INFINITY,
+                    at: flat(a.position),
+                    both_walk: false,
+                });
+                meeting.least = meeting.least.min(far);
+                meeting.both_walk |= walking == 2;
+                now.insert(who, meeting);
+            }
+        }
+        let over = std::mem::replace(&mut self.close, now);
+        self.meetings.extend(over.into_values());
+
+        self.still
+            .retain(|who, _| seen.iter().any(|s| s.person == *who));
+        for one in seen {
+            let at = flat(one.position);
+            let (last, since) = self.still.entry(one.person.clone()).or_insert((at, time));
+            if one.doing != "walk" || distance(*last, at) > 0.01 {
+                if one.doing == "walk" && time - *since > 0.3 {
+                    self.waits.push((time - *since, one.person.clone(), *last));
+                }
+                (*last, *since) = (at, time);
+            }
+        }
+    }
+
+    /// Notes when the day has somebody at another place and when they are there. Only those
+    /// who were at the last one: whoever is on the way anyway has no time to compare with.
+    fn arrivals(&mut self, town: &Town, was: f64) {
+        let (time, people) = (town.time(), town.people());
+        let sky = Schedule::of("town");
+        for person in &people.persons {
+            let (old, new) = (
+                person.at(hour(was)).unwrap(),
+                person.at(hour(time)).unwrap(),
+            );
+            let rain = person.rain.is_some() && (sky.is_raining(time) || sky.is_raining(was));
+            if rain || person.round_at(hour(time)).is_some() {
+                self.journeys.remove(&person.key);
+                continue;
+            }
+            if old.spot != new.spot && town.is_at(&person.key, &old.spot, &old.doing) {
+                let speed = town.data.game.townsfolk.speed(person.kind);
+                let aside = |spot: &str| {
+                    let spot = people.spots.get(spot);
+                    spot.map_or(0.0, |s| {
+                        let places = s.places.iter().map(|p| distance(*p, s.step));
+                        places.fold(0.0, f32::max)
+                    })
+                };
+                let way = person.distances_to(&new.spot)[old.spot.as_str()];
+                let metres = way + aside(&old.spot) + aside(&new.spot);
+                let journey = Journey {
+                    from: time,
+                    spot: new.spot.clone(),
+                    doing: new.doing.clone(),
+                    // They look at the clock once a second.
+                    alone: f64::from(metres / speed) + 1.0,
+                };
+                self.journeys.insert(person.key.clone(), journey);
+            }
+            let Some(journey) = self.journeys.get(&person.key) else {
+                continue;
+            };
+            if town.is_at(&person.key, &journey.spot, &journey.doing) {
+                let late = time - journey.from - journey.alone;
+                self.delays
+                    .push((late, person.key.clone(), journey.spot.clone()));
+                self.journeys.remove(&person.key);
+            }
+        }
+    }
+}
+
+/// Days of all kinds of weather. On the last two somebody has to squeeze past another who
+/// is already there.
+const DAYS: [u32; 6] = [0, 5, 7, 10, 12, 54];
+
+#[test]
+fn nobody_walks_through_another_and_nobody_is_late_for_it() {
+    // For looking at more of them.
+    let days = std::env::var("MMO_DAYS").map(|d| (0..d.parse().unwrap()).collect());
+    for day in days.unwrap_or(DAYS.to_vec()) {
+        let start = START + f64::from(day) * DAY;
+        let mut town = Town::at(start);
+        let mut watch = Watch::default();
+        while town.time() < start + DAY {
+            let was = town.time();
+            town.tick();
+            watch.look(&town);
+            watch.arrivals(&town, was);
+        }
+        // Never two who walk; those who stand are passed as near as it takes.
+        let wrong = |m: &&Meeting| m.both_walk || m.least < 0.24;
+        let wrong = watch.meetings.iter().filter(wrong).map(|m| {
+            let (who, least, at) = (m.who.join(" and "), m.least, m.at);
+            format!("{who}: {least:.2} m at {at:.1?}, {:.0} s", m.since - start)
+        });
+        let wrong: Vec<String> = wrong.collect();
+        assert!(wrong.is_empty(), "day {day}: {wrong:?}");
+        let wait = watch.waits.iter().map(|w| w.0).fold(0.0, f64::max);
+        let late = watch.delays.iter().map(|d| d.0).fold(0.0, f64::max);
+        println!(
+            "day {day}: {} times close to somebody who stands, {} waits of up to {wait:.1} s, \
+             {} journeys, up to {late:.1} s late",
+            watch.meetings.len(),
+            watch.waits.len(),
+            watch.delays.len(),
+        );
+        assert!(wait < 10.0, "day {day}: {:?}", watch.waits);
+        assert!(late < 10.0, "day {day}: {:?}", watch.delays);
+        assert!(watch.journeys.is_empty(), "day {day}: not all arrived");
+    }
+}
+
+/// The same clock and the same files: everybody is at the same place in every tick.
+#[test]
+fn the_same_hours_are_the_same_every_time() {
+    let noon = START + 12.0 * HOUR - 10.0;
+    let walk = || {
+        let mut town = Town::at(noon);
+        let mut all = Vec::new();
+        for _ in 0..(HOUR * 20.0) as u32 {
+            town.tick();
+            let seen = town.seen.values();
+            let mut now: Vec<(String, [f32; 2])> =
+                seen.map(|s| (s.person.clone(), flat(s.position))).collect();
+            now.sort_by(|a, b| a.0.cmp(&b.0));
+            all.push(now);
+        }
+        all
+    };
+    let first = walk();
+    assert!(first[0] != first[first.len() - 1]);
+    assert!(first == walk());
 }

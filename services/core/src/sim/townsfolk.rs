@@ -10,8 +10,12 @@
 //!
 //! Whoever does "inside" at a spot (school, tavern) is gone there like at home: Indoors.
 //!
-//! Nothing about them is saved. They only ever walk along the ways of the people file,
-//! which were checked when it was written, so there is no collision and no path search.
+//! Nothing about them is saved. They walk along the ways of the people file, which were
+//! checked when it was written, so there is no path search. Beside a way they go only to
+//! let others pass ([`manners`]), and only where there is ground.
+
+mod manners;
+mod track;
 
 use collision::CollisionWorld;
 use gamedata::{People, Person, TownsfolkConfig, HOME};
@@ -21,6 +25,8 @@ use worldclock::weather::Schedule;
 use super::grid::GridEntry;
 use super::map::MapState;
 use super::view::Audience;
+use manners::{Mood, Plan, Walker};
+use track::{distance, Track};
 
 /// The activity of everybody who is on the way.
 const WALK: &str = "walk";
@@ -33,14 +39,26 @@ const ELBOW_ROOM: f32 = 0.4;
 /// Who finds all places taken looks around the step in rings of these radii.
 const RINGS: [f32; 4] = [0.8, 1.4, 2.0, 2.6];
 const RING_PLACES: u8 = 8;
-/// Free space around those who stand there.
+/// Free space around those who stand there, or who walk beside their way.
 const BODY_RADIUS: f32 = 0.3;
+/// They look out for others once in this many ticks.
+const DECIDE_INTERVAL: u32 = 4;
+/// Who cannot get to the end of a way because somebody is there goes on from this near.
+const NEAR_ENOUGH: f32 = 0.8;
+/// Then they are back on their next way after one of these many metres.
+const REJOIN: [f32; 4] = [1.2, 2.0, 3.0, 0.6];
+/// How far from somebody who stands there they walk past them to a place.
+const PASSING: f32 = 0.6;
+/// How fast they slow down and get going again: shares of their speed per second.
+const EASE: f32 = 3.0;
+/// Below this share of it they are held up.
+const HELD_UP: f32 = 0.3;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum State {
     /// Not in the world: at home, or inside at a spot. Their position is its step.
     Indoors,
-    /// Towards point `next` of `line`, from the step of `spot` to that of `to`.
+    /// Along `line`, from the step of `spot` to that of `to`.
     Walking,
     /// From the step to the own place.
     Settling,
@@ -64,8 +82,16 @@ pub(super) struct Townsperson {
     /// Where they are; while walking, where they come from.
     spot: String,
     to: String,
+    /// What they walk along, while on the way or at a spot.
     line: Vec<[f32; 2]>,
-    next: usize,
+    track: Track,
+    /// How they mean to go on because of others.
+    plan: Plan,
+    /// Share of their speed now.
+    pace: f32,
+    /// Ticks that others have held them up; less again with every tick that they walk.
+    held_up: u32,
+    mood: Mood,
     /// Where they stand or are about to; nobody else does.
     place: Option<[f32; 2]>,
 
@@ -122,6 +148,56 @@ impl Townsfolk {
         }
     }
 
+    /// Where everybody in the world is but one person, and whether they stand.
+    fn bodies(&self, except: usize) -> Vec<([f32; 2], bool)> {
+        let others = self.persons.iter().enumerate();
+        others
+            .filter(|(i, p)| *i != except && p.state != State::Indoors)
+            .map(|(_, p)| (p.position, p.state == State::Standing))
+            .collect()
+    }
+
+    /// Lets all who walk look out for each other.
+    fn look_out(&mut self, people: &People, config: &TownsfolkConfig, collision: &CollisionWorld) {
+        let walks = |p: &Townsperson| !matches!(p.state, State::Indoors | State::Standing);
+        if !self.persons.iter().any(walks) {
+            return;
+        }
+        let persons = self.persons.iter().zip(&people.persons);
+        let mut walkers: Vec<Option<Walker>> = persons
+            .enumerate()
+            .map(|(index, (one, person))| {
+                let speed = config.speed(person.kind);
+                one.as_walker(speed, one.stops_short(&self.bodies(index)))
+            })
+            .collect();
+        manners::decide(&mut walkers, |p| is_dry_ground(people, collision, p));
+        let plans: Vec<Option<Plan>> = walkers.iter().map(|w| w.as_ref().map(|w| w.plan)).collect();
+        for (one, plan) in self.persons.iter_mut().zip(plans) {
+            one.plan = plan.unwrap_or_default();
+        }
+    }
+
+    /// One tick of one person. Where they were before; None if they have nothing to do.
+    fn move_one(&mut self, index: usize, ways: &Ways, moment: &Moment) -> Option<([f32; 2], f32)> {
+        let looks = moment
+            .tick
+            .wrapping_add(index as u32)
+            .is_multiple_of(LOOK_INTERVAL);
+        let one = self.persons.get(index)?;
+        if !looks && matches!(one.state, State::Indoors | State::Standing) {
+            return None;
+        }
+        let (taken, bodies) = (self.taken(index), self.bodies(index));
+        let one = self.persons.get_mut(index)?;
+        let before = (one.position, one.yaw);
+        if looks {
+            one.look(ways, moment, &taken, &bodies);
+        }
+        one.walk(ways, moment, &taken, &bodies);
+        Some(before)
+    }
+
     /// Where everybody but one person stands or is about to.
     fn taken(&self, except: usize) -> Vec<[f32; 2]> {
         let others = self
@@ -170,6 +246,10 @@ impl MapState {
             return;
         };
         let moment = self.moment();
+        if self.tick.is_multiple_of(DECIDE_INTERVAL) {
+            let config = &data.game.townsfolk;
+            self.townsfolk.look_out(people, config, &self.collision);
+        }
         for (index, person) in people.persons.iter().enumerate() {
             let ways = Ways {
                 people,
@@ -177,24 +257,12 @@ impl MapState {
                 config: &data.game.townsfolk,
                 collision: &self.collision,
             };
-            let due = self.tick.wrapping_add(index as u32);
-            let looks = due.is_multiple_of(LOOK_INTERVAL);
+            let Some((from, from_yaw)) = self.townsfolk.move_one(index, &ways, &moment) else {
+                continue;
+            };
             let Some(one) = self.townsfolk.persons.get(index) else {
                 return;
             };
-            if !looks && matches!(one.state, State::Indoors | State::Standing) {
-                continue;
-            }
-            let taken = self.townsfolk.taken(index);
-            let Some(one) = self.townsfolk.persons.get_mut(index) else {
-                return;
-            };
-            let (from, from_yaw) = (one.position, one.yaw);
-            if looks {
-                one.look(&ways, &moment, &taken);
-            }
-            one.walk(&ways, &moment, &taken);
-
             let (at, yaw) = (one.position, one.yaw);
             if self.show_or_hide(index, from) && (at != from || yaw != from_yaw) {
                 self.move_shown(index, from);
@@ -266,7 +334,11 @@ impl Townsperson {
             spot: HOME.into(),
             to: HOME.into(),
             line: Vec::new(),
-            next: 0,
+            track: Track::default(),
+            plan: Plan::default(),
+            pace: 1.0,
+            held_up: 0,
+            mood: Mood::Patient,
             place: None,
             target: HOME.into(),
             target_doing: String::new(),
@@ -290,6 +362,30 @@ impl Townsperson {
             one.arrive(ways, moment);
         }
         one
+    }
+
+    fn as_walker(&self, speed: f32, stops_short: bool) -> Option<Walker<'_>> {
+        let stands = match self.state {
+            State::Indoors => return None,
+            State::Standing => true,
+            State::Walking | State::Settling | State::Rising => false,
+        };
+        Some(Walker {
+            position: self.position,
+            line: &self.line,
+            track: self.track,
+            speed: if stands { 0.0 } else { speed },
+            leaves: self.goes_to_a_door(),
+            stops_at: if stops_short { NEAR_ENOUGH } else { 0.0 },
+            mood: self.mood,
+            plan: self.plan,
+        })
+    }
+
+    /// Sets out along a line that begins where they are.
+    fn set_out(&mut self, line: Vec<[f32; 2]>) {
+        self.track = Track::start(&line);
+        self.line = line;
     }
 
     pub fn describe(&self) -> EntityKind {
@@ -351,7 +447,13 @@ impl Townsperson {
     }
 
     /// Looks at the clock and the sky, and changes plans if need be.
-    fn look(&mut self, ways: &Ways, moment: &Moment, taken: &[[f32; 2]]) {
+    fn look(
+        &mut self,
+        ways: &Ways,
+        moment: &Moment,
+        taken: &[[f32; 2]],
+        bodies: &[([f32; 2], bool)],
+    ) {
         let (target, doing) = self.wanted(ways, moment);
         self.target_doing = doing;
         let changed = self.target != target;
@@ -367,9 +469,18 @@ impl Townsperson {
                 self.place = None;
                 self.state = State::Rising;
                 self.set_doing(WALK);
+                let step = ways.step(&self.spot).unwrap_or(self.position);
+                self.set_out(ways.past(self.position, step, there, taken));
             }
             State::Rising if there && !inside => self.settle(ways, taken),
             State::Indoors if !there || !inside => {
+                // Out of the door only once nobody passes it.
+                let blocked = |(at, stands): &([f32; 2], bool)| {
+                    !stands && distance(*at, self.position) < manners::GAP
+                };
+                if bodies.iter().any(blocked) {
+                    return;
+                }
                 self.set_doing(WALK);
                 self.go_on(ways, moment, taken);
             }
@@ -380,24 +491,24 @@ impl Townsperson {
 
     /// Between two spots with a new target: on or back, whichever is shorter from here.
     fn reconsider(&mut self, ways: &Ways) {
-        let Some(ahead) = self.line.get(self.next) else {
-            return;
-        };
-        let along =
-            |line: &[[f32; 2]]| -> f32 { line.windows(2).map(|w| distance(w[0], w[1])).sum() };
-        let passed = self.line.get(..self.next).unwrap_or_default();
-        let on =
-            distance(self.position, *ahead) + along(self.line.get(self.next..).unwrap_or_default());
-        let back = passed
-            .last()
-            .map_or(0.0, |behind| distance(self.position, *behind))
-            + along(passed);
+        let whole: f32 = self
+            .line
+            .windows(2)
+            .map(|w| distance(w[0], w[1]))
+            .sum::<f32>();
+        let on = self.track.rest(&self.line, whole);
+        let back = whole - on;
         let distances = ways.person.distances_to(&self.target);
         let rest = |spot: &str| distances.get(spot).copied().unwrap_or(f32::INFINITY);
-        if !passed.is_empty() && back + rest(&self.spot) < on + rest(&self.to) {
+        if back + rest(&self.spot) < on + rest(&self.to) {
+            self.track = self.track.reversed(self.line.len());
             self.line.reverse();
-            self.next = self.line.len() - self.next;
             std::mem::swap(&mut self.spot, &mut self.to);
+            self.plan.aside = -self.plan.aside;
+            // They may have set out from beside the step.
+            let step = ways.step(&self.to);
+            self.line
+                .extend(step.filter(|step| self.line.last() != Some(step)));
         }
     }
 
@@ -412,14 +523,47 @@ impl Townsperson {
             }
         } else if let Some((to, line)) = ways.person.first_way(&self.spot, &self.target) {
             self.to = to.into();
-            self.line = line;
-            // The first point is where they are.
-            self.next = 1.min(self.line.len().saturating_sub(1));
+            let line = self.rejoining(ways, line, taken);
+            self.set_out(line);
             self.state = State::Walking;
         } else if self.spot != HOME {
             // Cannot happen with a file that `gamedata` accepts. They stay.
             self.settle(ways, taken);
         }
+    }
+
+    /// The way along a line for whoever stands near its first point.
+    fn rejoining(&self, ways: &Ways, mut line: Vec<[f32; 2]>, taken: &[[f32; 2]]) -> Vec<[f32; 2]> {
+        let Some(first) = line.first().copied() else {
+            return line;
+        };
+        if distance(self.position, first) < 1e-4 {
+            return line;
+        }
+        // Not back to where somebody else is, if there is room to go on.
+        let ground = |p: [f32; 2]| ways.collision.ground_at(p);
+        let joins = REJOIN.into_iter().filter_map(|metres| {
+            let mut track = Track::start(&line);
+            track.go(&line, metres, 0.0, 0.0);
+            let (from, to) = (self.position, track.on_line);
+            let clear = taken.iter().all(|them| {
+                let least = manners::GAP.min(distance(from, *them) - 0.01);
+                track::from_leg(*them, from, to) >= least
+            });
+            let free = ways
+                .collision
+                .is_path_free(ground(from), ground(to), BODY_RADIUS);
+            free.then_some((clear, track))
+        });
+        // The first that is clear of others, or else the first.
+        let joins: Vec<(bool, Track)> = joins.collect();
+        let clear = joins.iter().find(|(clear, _)| *clear);
+        if let Some((_, track)) = clear.or(joins.first()) {
+            line.drain(..track.next);
+            line.insert(0, track.on_line);
+        }
+        line.insert(0, self.position);
+        line
     }
 
     /// Whether they will not be seen at the target.
@@ -438,13 +582,20 @@ impl Townsperson {
     /// Those on a round stay at a spot for a while.
     fn pause(&mut self, ways: &Ways, moment: &Moment) {
         let [min, max] = ways.config.pause_secs(ways.person.kind);
-        let pause = fastrand::u32(min..=max.max(min)).saturating_mul(TICK_HZ);
+        // By chance, but the same whenever the same happens.
+        let seed = (self.key.bytes().chain(self.spot.bytes())).fold(moment.tick, |all, byte| {
+            (all ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+        });
+        let mut chance = fastrand::Rng::with_seed(u64::from(seed));
+        let pause = chance.u32(min..=max.max(min)).saturating_mul(TICK_HZ);
         self.pause_until = moment.tick.saturating_add(pause);
     }
 
     fn settle(&mut self, ways: &Ways, taken: &[[f32; 2]]) {
         self.place = ways.free_place(&self.spot, taken);
         self.state = State::Settling;
+        let place = self.place.unwrap_or(self.position);
+        self.set_out(ways.past(self.position, place, true, taken));
     }
 
     /// Now at the own place.
@@ -459,21 +610,32 @@ impl Townsperson {
     }
 
     /// Moves for one tick.
-    fn walk(&mut self, ways: &Ways, moment: &Moment, taken: &[[f32; 2]]) {
-        let mut left = ways.config.speed(ways.person.kind) * TICK_DT;
-        // More turns than anybody can pass in one tick; the rest waits for the next.
-        for _ in 0..32 {
-            let goal = match self.state {
-                State::Indoors | State::Standing => return,
-                State::Walking => self.line.get(self.next).copied(),
-                State::Settling => self.place,
-                State::Rising => ways.step(&self.spot),
-            };
-            if !self.approach(goal.unwrap_or(self.position), &mut left) {
-                return;
+    fn walk(
+        &mut self,
+        ways: &Ways,
+        moment: &Moment,
+        taken: &[[f32; 2]],
+        bodies: &[([f32; 2], bool)],
+    ) {
+        if matches!(self.state, State::Indoors | State::Standing) {
+            return;
+        }
+        let ease = EASE * TICK_DT;
+        self.pace += (self.plan.pace - self.pace).clamp(-ease, ease);
+        let from = self.position;
+        let mut left = ways.config.speed(ways.person.kind) * TICK_DT * self.pace;
+        let whole = ways.config.speed(ways.person.kind) * TICK_DT;
+        // More ends of lines than anybody can pass in one tick; the rest waits for the next.
+        for _ in 0..8 {
+            if matches!(self.state, State::Indoors | State::Standing) {
+                break;
+            }
+            let went = self.go(ways, left, bodies);
+            left -= went.unwrap_or(left);
+            if !self.is_at_end(bodies) {
+                break;
             }
             match self.state {
-                State::Walking if self.next + 1 < self.line.len() => self.next += 1,
                 State::Walking => {
                     self.spot = std::mem::take(&mut self.to);
                     self.go_on(ways, moment, taken);
@@ -483,24 +645,83 @@ impl Townsperson {
                 State::Indoors | State::Standing => {}
             }
         }
+        if matches!(self.state, State::Indoors | State::Standing) {
+            (self.pace, self.held_up, self.plan) = (1.0, 0, Plan::default());
+        } else if distance(from, self.position) < whole * HELD_UP {
+            self.held_up += 1;
+        } else {
+            self.held_up = self.held_up.saturating_sub(1);
+        }
+        self.mood = self.mood.after(self.held_up as f32 * TICK_DT);
     }
 
-    /// Straight towards a point, by at most `left`. Whether it is reached.
-    fn approach(&mut self, goal: [f32; 2], left: &mut f32) -> bool {
-        let way = distance(self.position, goal);
-        let [x, z] = [goal[0] - self.position[0], goal[1] - self.position[1]];
-        if way > 1e-4 {
-            self.yaw = x.atan2(z);
+    /// Whether they are at the end of their line, or as near as others let them.
+    fn is_at_end(&self, bodies: &[([f32; 2], bool)]) -> bool {
+        let end = self.line.last().copied().unwrap_or(self.position);
+        self.track.is_at_end(&self.line)
+            || distance(self.position, end) < NEAR_ENOUGH && self.stops_short(bodies)
+    }
+
+    /// Whether their line ends in a door where they vanish.
+    fn goes_to_a_door(&self) -> bool {
+        let last = match self.state {
+            State::Walking => self.to == self.target,
+            State::Rising => self.spot == self.target,
+            _ => false,
+        };
+        last && self.is_going_inside()
+    }
+
+    /// Whether somebody is at the end of their line and near it will do: to their own place
+    /// and to a door they go all the way.
+    fn stops_short(&self, bodies: &[([f32; 2], bool)]) -> bool {
+        let passes = matches!(self.state, State::Walking | State::Rising);
+        let Some(end) = self
+            .line
+            .last()
+            .filter(|_| passes && !self.goes_to_a_door())
+        else {
+            return false;
+        };
+        bodies
+            .iter()
+            .any(|(at, _)| distance(*at, *end) < manners::GAP)
+    }
+
+    /// Along the line and to the side as planned, by at most `most` metres and only where
+    /// others and the ground let them. How far they went; None if not at all.
+    fn go(&mut self, ways: &Ways, most: f32, bodies: &[([f32; 2], bool)]) -> Option<f32> {
+        let end = self.line.last().copied().unwrap_or(self.position);
+        // As planned; only on; only to the side.
+        for (on, side) in [(1.0, 1.0), (1.0, 0.0), (0.0, 1.0)] {
+            let mut share = 1.0;
+            for _ in 0..4 {
+                let mut track = self.track;
+                let metres = most * on * share;
+                track.go(&self.line, metres, self.plan.aside, TICK_DT * side * share);
+                let body = track.body(&self.line);
+                let far = distance(self.position, body);
+                if far > most + 1e-5 {
+                    // Round the outside of a curve, or to the side as well.
+                    share *= most / far * 0.99;
+                    continue;
+                }
+                let on_ground = track.aside.abs() < 0.05
+                    || track.aside.abs() < self.track.aside.abs()
+                    || is_dry_ground(ways.people, ways.collision, body);
+                let others = bodies.iter().copied();
+                if !on_ground || !manners::may_go(self.position, body, self.mood, end, others) {
+                    break;
+                }
+                if far > 1e-3 {
+                    let [x, z] = [body[0] - self.position[0], body[1] - self.position[1]];
+                    self.yaw = x.atan2(z);
+                }
+                (self.track, self.position) = (track, body);
+                return Some(far);
+            }
         }
-        if way <= *left {
-            self.position = goal;
-            *left -= way;
-            return true;
-        }
-        let share = *left / way;
-        self.position = [self.position[0] + x * share, self.position[1] + z * share];
-        *left = 0.0;
-        false
+        None
     }
 }
 
@@ -511,6 +732,44 @@ impl Ways<'_> {
 
     fn is_dry(&self, spot: &str) -> bool {
         spot == HOME || self.people.spots.get(spot).is_some_and(|s| s.roof)
+    }
+
+    /// The short way between a step and a place: straight, or around whoever stands there.
+    /// `ends`: exactly there, however near others are; else as near as others let them,
+    /// since they go on anyway.
+    fn past(&self, from: [f32; 2], to: [f32; 2], ends: bool, taken: &[[f32; 2]]) -> Vec<[f32; 2]> {
+        let in_the_way = |a: [f32; 2], b: [f32; 2]| {
+            taken.iter().find(|them| {
+                // Not nearer than one is already, or has to come.
+                let at_end = if ends {
+                    distance(to, **them)
+                } else {
+                    f32::INFINITY
+                };
+                let least = distance(from, **them).min(at_end) - 0.01;
+                track::from_leg(**them, a, b) < manners::GAP.min(least)
+            })
+        };
+        let Some(them) = in_the_way(from, to) else {
+            return vec![from, to];
+        };
+        let [x, z] = Track::start(&[from, to]).direction(&[from, to]);
+        // On the right, or else on the left.
+        let sides = [PASSING, -PASSING].map(|side| [them[0] - z * side, them[1] + x * side]);
+        let is_open = |via: &[f32; 2]| {
+            let middle = self.collision.ground_at(*via);
+            is_dry_ground(self.people, self.collision, *via)
+                && in_the_way(from, *via).is_none()
+                && (!ends || in_the_way(*via, to).is_none())
+                && [from, to].into_iter().all(|end| {
+                    let end = self.collision.ground_at(end);
+                    self.collision.is_path_free(end, middle, BODY_RADIUS)
+                })
+        };
+        match sides.into_iter().find(is_open) {
+            Some(via) => vec![from, via, to],
+            None => vec![from, to],
+        }
     }
 
     /// What one does at a spot when the day does not say it.
@@ -544,8 +803,13 @@ impl Ways<'_> {
     }
 }
 
-fn distance(a: [f32; 2], b: [f32; 2]) -> f32 {
-    (b[0] - a[0]).hypot(b[1] - a[1])
+/// Whether one can stand there, and with dry feet.
+fn is_dry_ground(people: &People, collision: &CollisionWorld, at: [f32; 2]) -> bool {
+    let ground = collision.ground_at(at);
+    let sea = collision.terrain().and_then(|t| t.water_level());
+    collision.is_free(ground, BODY_RADIUS)
+        && sea.is_none_or(|level| ground.y > level)
+        && !people.is_in_water(at)
 }
 
 #[cfg(test)]
@@ -553,7 +817,7 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
-    use gamedata::GameData;
+    use gamedata::{DayEntry, GameData, Obstacle, PersonKind, Route, Spot};
 
     struct Town {
         data: GameData,
@@ -590,12 +854,12 @@ mod tests {
 
     /// Seconds until a person stands at the spot (or is at home).
     fn arrive_at(one: &mut Townsperson, ways: &Ways, moment: &Moment, spot: &str) -> f32 {
-        one.look(ways, moment, &[]);
+        one.look(ways, moment, &[], &[]);
         for tick in 0..10_000u16 {
             if one.spot == spot && matches!(one.state, State::Standing | State::Indoors) {
                 return f32::from(tick) * TICK_DT;
             }
-            one.walk(ways, moment, &[]);
+            one.walk(ways, moment, &[], &[]);
         }
         panic!("{} never came to {spot}", one.key);
     }
@@ -608,12 +872,12 @@ mod tests {
         let start = || {
             let mut one = Townsperson::settled(&ways, &at(9.0, false), &[]);
             assert_eq!((one.spot.as_str(), one.state), ("loom", State::Standing));
-            one.look(&ways, &at(10.0, false), &[]);
+            one.look(&ways, &at(10.0, false), &[], &[]);
             one
         };
         let walk = |one: &mut Townsperson, seconds: u32| {
             for _ in 0..seconds * TICK_HZ {
-                one.walk(&ways, &at(10.0, false), &[]);
+                one.walk(&ways, &at(10.0, false), &[], &[]);
             }
         };
         let mut early = start();
@@ -623,7 +887,7 @@ mod tests {
         // Home is 5 m from the loom and 79 m from the market.
         let mut late = start();
         walk(&mut late, 55);
-        late.look(&ways, &at(19.0, false), &[]);
+        late.look(&ways, &at(19.0, false), &[], &[]);
         assert_eq!(
             (late.spot.as_str(), late.to.as_str()),
             ("sell_cloth", "loom")
@@ -698,6 +962,7 @@ mod tests {
                 ..at(13.0, false)
             },
             &[],
+            &[],
         );
         assert_eq!(one.state, State::Standing);
         arrive_at(&mut one, &ways, &later, "warehouse_door");
@@ -760,16 +1025,16 @@ mod tests {
             ..ways
         };
         let mut one = Townsperson::settled(&ways, &at(15.0, false), &[]);
-        one.look(&ways, &at(18.0, false), &[]);
+        one.look(&ways, &at(18.0, false), &[], &[]);
         assert_eq!((one.state, one.doing.as_str()), (State::Settling, WALK));
         while one.state != State::Standing {
-            one.walk(&ways, &at(18.0, false), &[]);
+            one.walk(&ways, &at(18.0, false), &[], &[]);
         }
         assert_eq!(one.doing, "serve");
-        one.look(&ways, &at(15.0, false), &[]);
+        one.look(&ways, &at(15.0, false), &[], &[]);
         assert_eq!((one.state, one.place), (State::Rising, None));
         while one.state == State::Rising {
-            one.walk(&ways, &at(15.0, false), &[]);
+            one.walk(&ways, &at(15.0, false), &[], &[]);
         }
         assert_eq!((one.state, one.position), (State::Indoors, step));
     }
@@ -784,5 +1049,242 @@ mod tests {
         let length: f32 = way.windows(2).map(|w| distance(w[0], w[1])).sum();
         assert!(length > 5.0 && (distances[HOME] - length).abs() < 0.1);
         assert_eq!(distances.len(), 6);
+    }
+
+    /// Some people between two places, 20 m apart in the open, and what is built there.
+    struct Street {
+        people: People,
+        config: TownsfolkConfig,
+        collision: CollisionWorld,
+        folk: Townsfolk,
+        tick: u32,
+    }
+
+    const WEST: [f32; 2] = [-10.0, 0.0];
+    const EAST: [f32; 2] = [10.0, 0.0];
+
+    impl Street {
+        /// `persons`: who comes from where on which line. All set out at once.
+        fn new(persons: &[(PersonKind, Vec<[f32; 2]>)], boxes: &[([f32; 2], [f32; 2])]) -> Self {
+            let town = Town::new();
+            let mut map = town.data.maps["town"].clone();
+            (map.terrain, map.portal, map.npc) = (None, vec![], vec![]);
+            let solid = |(center, half_extents): &([f32; 2], [f32; 2])| Obstacle::Box {
+                center: *center,
+                half_extents: *half_extents,
+                height: 3.0,
+                rotation: 0.0,
+            };
+            map.obstacle = boxes.iter().map(solid).collect();
+            let mut people = town.data.people["town"].clone();
+            let (spot, person) = (people.spots["anvil"].clone(), people.persons[0].clone());
+            people.spots.clear();
+            people.persons.clear();
+            for (i, (kind, line)) in persons.iter().enumerate() {
+                let [from, to] = ["from", "to"].map(|end| format!("{end}{i}"));
+                for (key, at) in [(&from, line[0]), (&to, line[line.len() - 1])] {
+                    let spot = Spot {
+                        key: key.clone(),
+                        places: vec![at],
+                        step: at,
+                        ..spot.clone()
+                    };
+                    people.spots.insert(key.clone(), spot);
+                }
+                let entry = |hour: f64, spot: &String| DayEntry {
+                    from: hour,
+                    spot: spot.clone(),
+                    doing: "stand".into(),
+                };
+                people.persons.push(Person {
+                    key: format!("p{i}"),
+                    kind: *kind,
+                    home: None,
+                    rain: None,
+                    storm_at_night: None,
+                    round: vec![],
+                    day: vec![entry(6.0, &from), entry(12.0, &to)],
+                    routes: vec![Route {
+                        from,
+                        to,
+                        line: line.clone(),
+                    }],
+                    ..person.clone()
+                });
+            }
+            let mut street = Self {
+                collision: CollisionWorld::new(&map),
+                config: town.data.game.townsfolk.clone(),
+                people,
+                folk: Townsfolk::of("town"),
+                tick: 0,
+            };
+            for person in &street.people.persons {
+                let ways = Ways {
+                    people: &street.people,
+                    person,
+                    config: &street.config,
+                    collision: &street.collision,
+                };
+                let one = Townsperson::settled(&ways, &at(7.0, false), &[]);
+                street.folk.persons.push(one);
+            }
+            street
+        }
+
+        fn tick(&mut self) {
+            self.tick += 1;
+            if self.tick.is_multiple_of(DECIDE_INTERVAL) {
+                self.folk
+                    .look_out(&self.people, &self.config, &self.collision);
+            }
+            let moment = Moment {
+                tick: self.tick,
+                ..at(12.0, false)
+            };
+            for (index, person) in self.people.persons.iter().enumerate() {
+                let ways = Ways {
+                    people: &self.people,
+                    person,
+                    config: &self.config,
+                    collision: &self.collision,
+                };
+                self.folk.move_one(index, &ways, &moment);
+            }
+        }
+
+        /// Until all have arrived: seconds, how close any two came, and where all were
+        /// in every tick.
+        fn run(&mut self) -> (f32, f32, Vec<Vec<[f32; 2]>>) {
+            let (mut least, mut places) = (f32::INFINITY, Vec::new());
+            let is_there = |p: &Townsperson| p.state == State::Standing && p.spot == p.target;
+            for tick in 1..4000u16 {
+                self.tick();
+                let persons = &self.folk.persons;
+                let now: Vec<[f32; 2]> = persons.iter().map(|p| p.position).collect();
+                for (i, a) in now.iter().enumerate() {
+                    for b in &now[..i] {
+                        least = least.min(distance(*a, *b));
+                    }
+                }
+                places.push(now);
+                if tick > 40 && persons.iter().all(is_there) {
+                    return (f32::from(tick) * TICK_DT, least, places);
+                }
+            }
+            panic!("not all arrived: {:?}", places.last());
+        }
+    }
+
+    /// Seconds for 20 m, and until everybody has looked at the clock.
+    const ALONE: f32 = 20.0 / 1.3 + 1.0;
+
+    use PersonKind::{Cat, Child, Person as Adult};
+
+    #[test]
+    fn who_comes_towards_another_keeps_to_the_right_without_a_jump() {
+        let line = vec![WEST, EAST];
+        let back = vec![EAST, WEST];
+        let mut street = Street::new(&[(Adult, line), (Adult, back)], &[]);
+        let (seconds, least, places) = street.run();
+        assert!(least > 0.6, "{least}");
+        assert!(seconds < ALONE + 0.5, "{seconds} s");
+        // Towards +x, +z is on the right.
+        let most = |who: usize| places.iter().map(|p| p[who][1]).fold(0.0, f32::max);
+        let least = |who: usize| places.iter().map(|p| p[who][1]).fold(0.0, f32::min);
+        assert!((0.3..0.4).contains(&most(0)) && (-0.4..-0.3).contains(&least(1)));
+        assert!(least(0) > -0.01 && most(1) < 0.01);
+        for two in places.windows(2) {
+            for (a, b) in two[0].iter().zip(&two[1]) {
+                assert!((b[1] - a[1]).abs() <= track::SIDEWAYS * TICK_DT + 1e-4);
+                assert!(distance(*a, *b) <= 1.3 * TICK_DT + 1e-4);
+            }
+        }
+    }
+
+    #[test]
+    fn who_is_faster_overtakes_on_the_left() {
+        let slow = vec![[-6.0, 0.0], EAST];
+        let mut street = Street::new(&[(Cat, slow), (Child, vec![WEST, [14.0, 0.0]])], &[]);
+        let (_, least, places) = street.run();
+        assert!(least >= manners::GAP - 1e-3, "{least}");
+        let left = places.iter().map(|p| p[1][1]).fold(0.0, f32::min);
+        assert!(left < -0.3, "{left}");
+    }
+
+    #[test]
+    fn who_is_faster_follows_where_there_is_no_room() {
+        // An alley one metre wide.
+        let walls = [([0.0, 1.5], [9.0, 1.0]), ([0.0, -1.5], [9.0, 1.0])];
+        let slow = vec![[-8.5, 0.0], [10.5, 0.0], [12.0, 4.0]];
+        let mut street = Street::new(&[(Cat, slow), (Child, vec![WEST, [14.0, 0.0]])], &walls);
+        let (seconds, least, places) = street.run();
+        assert!(least >= manners::GAP - 1e-3, "{least}");
+        assert!(places.iter().all(|p| p[1][0] > 8.0 || p[1][1].abs() < 0.21));
+        assert!(seconds < 35.0, "{seconds} s");
+    }
+
+    #[test]
+    fn crossing_ways_and_crowds_come_to_no_collision() {
+        let north = vec![[0.0, -10.0], [0.0, 10.0]];
+        let south = vec![[0.4, 10.0], [0.4, -10.0]];
+        let east = vec![WEST, EAST];
+        let west = vec![[10.0, 0.3], [-10.0, 0.3]];
+        let cases = [
+            vec![(Adult, east.clone()), (Adult, north.clone())],
+            vec![(Adult, north.clone()), (Adult, east.clone())],
+            vec![
+                (Adult, east),
+                (Child, west),
+                (Adult, north),
+                (Adult, south),
+                (Cat, vec![[-7.0, -7.0], [7.0, 7.0]]),
+            ],
+        ];
+        for persons in cases {
+            let (seconds, least, _) = Street::new(&persons, &[]).run();
+            assert!(least >= manners::GAP - 1e-3, "{least}");
+            assert!(seconds < ALONE + 10.0, "{seconds} s");
+        }
+    }
+
+    #[test]
+    fn who_meets_another_before_a_narrow_place_waits() {
+        // A gate one metre wide and three long, nearer to one of them.
+        let walls = [([3.0, 3.5], [1.5, 3.0]), ([3.0, -3.5], [1.5, 3.0])];
+        let persons = [(Adult, vec![WEST, EAST]), (Adult, vec![EAST, WEST])];
+        let (seconds, least, _) = Street::new(&persons, &walls).run();
+        println!("{seconds} s, {least} m");
+        assert!(least >= manners::GAP - 1e-3, "{least}");
+        assert!(seconds < ALONE + 10.0, "{seconds} s");
+    }
+
+    #[test]
+    fn who_stands_in_the_way_is_passed() {
+        let still = (Adult, vec![[0.0, 0.0], [0.0, 0.05]]);
+        let walks = (Adult, vec![WEST, EAST]);
+        let (seconds, least, _) = Street::new(&[still.clone(), walks.clone()], &[]).run();
+        assert!(least >= manners::GAP - 1e-3 && seconds < ALONE + 1.0);
+        // In an alley with room for one only: in the end, through them.
+        let walls = [([0.0, 1.5], [9.0, 1.0]), ([0.0, -1.5], [9.0, 1.0])];
+        let (seconds, _, _) = Street::new(&[still, walks], &walls).run();
+        assert!(seconds < ALONE + manners::PUSHES + 5.0, "{seconds} s");
+    }
+
+    /// The worst there can be: an alley without room, entered from both ends at once.
+    #[test]
+    fn nobody_is_stuck_for_good() {
+        let walls = [([0.0, 1.5], [9.0, 1.0]), ([0.0, -1.5], [9.0, 1.0])];
+        let persons = [
+            (Adult, vec![WEST, EAST]),
+            (Adult, vec![EAST, WEST]),
+            (Child, vec![[12.0, 0.0], [-12.0, 0.0]]),
+        ];
+        let mut street = Street::new(&persons, &walls);
+        let (seconds, least, places) = street.run();
+        println!("{seconds} s, {least} m");
+        assert!(seconds < 60.0, "{seconds} s");
+        // The same every time.
+        assert_eq!(places, Street::new(&persons, &walls).run().2);
     }
 }

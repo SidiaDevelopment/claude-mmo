@@ -27,7 +27,8 @@ const PACE: f32 = 1.3;
 /// Slower than this is standing.
 const STANDING: f32 = 0.25;
 /// On their way they may stop this long, in seconds, without the walk ending: the
-/// server says that they go a moment before they are seen to.
+/// server says that they go a moment before they are seen to. If it is longer, somebody is
+/// in their way, and they stand; with what they carry.
 const PAUSE: f32 = 0.35;
 /// How fast they turn towards where they face, per second.
 const TURN_RATE: f32 = 7.0;
@@ -392,13 +393,16 @@ impl Villager {
     fn wanted<'a>(&self, models: &'a Townsfolk, people: Option<&People>) -> Option<&'a str> {
         let figure = models.figure(&self.person);
         let has = |clip: &str| figure.has(clip);
-        if self.speed > STANDING {
+        if self.speed > STANDING || self.doing == "walk" {
             let person = people.and_then(|p| p.person(&self.person));
             let carries = person.is_some_and(|p| p.carries.is_some());
-            return Some(models.looks.walk(&self.person, carries, has));
-        }
-        if self.doing == "walk" && self.still < PAUSE {
-            return None;
+            let clip = models.looks.walk(&self.person, carries, has);
+            if self.speed > STANDING || clip == looks::CARRY {
+                return Some(clip);
+            }
+            if self.still < PAUSE {
+                return None;
+            }
         }
         let seated = on_seat(people, self.at);
         Some(models.looks.doing(&self.doing, seated, has))
@@ -418,7 +422,8 @@ impl Villager {
         let load = models.looks.carried(&self.person, &self.doing, &self.clip);
         self.load.change(load.as_deref(), dt);
         // On their way they may stop for a moment, see `PAUSE`.
-        if self.clip == looks::CARRY && !walks && self.doing != "walk" {
+        let stands = self.doing != "walk" || self.still >= PAUSE;
+        if self.clip == looks::CARRY && !walks && stands {
             let standing = self.standing.get_or_insert(Standing::Step);
             standing.update(animator, dt);
             return;

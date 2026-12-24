@@ -108,6 +108,23 @@ fn ways_can_be_used_in_both_directions() {
     assert!(smith.way(HOME, "pier_end").is_none());
 }
 
+#[test]
+fn stream_and_pond_are_wet_and_bridges_are_dry() {
+    let town = town();
+    // The stream, the pond, and the stream beside the footbridge.
+    for wet in [[31.0, -94.5], [38.0, 20.0], [30.0, -19.0]] {
+        assert!(town.is_in_water(wet), "{wet:?}");
+    }
+    for dry in [[28.0, -73.5], [30.0, -16.0], [2.0, -7.5], [38.0, 25.0]] {
+        assert!(!town.is_in_water(dry), "{dry:?}");
+    }
+    for person in &town.persons {
+        for at in person.routes.iter().flat_map(|r| &r.line) {
+            assert!(!town.is_in_water(*at), "{} at {at:?}", person.key);
+        }
+    }
+}
+
 /// Metres from the start and turn to the left (or, below 0, to the right) in degrees of
 /// every point between the ends of a line.
 fn turns(line: &[[f32; 2]]) -> Vec<(f32, f32)> {
@@ -282,6 +299,11 @@ fn mistakes_are_refused() {
         ("key = \"b\"", "key = \"home\"", "cannot be called"),
         ("places = [[3.0, -20.0]]", "places = []", "needs places"),
         ("step = [3.0, -20.0]", "step = [3.0, nan]", "walkable"),
+        (
+            "[[person]]",
+            "[[water]]\nline = [[0.0, 0.0]]\nhalf_width = 1.0\n[[person]]",
+            "water needs",
+        ),
     ] {
         assert!(TWO_SPOTS.contains(old), "{old}");
         let error = folder.load(&TWO_SPOTS.replacen(old, new, 1)).unwrap_err();

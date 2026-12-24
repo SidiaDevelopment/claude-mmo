@@ -216,11 +216,28 @@ Where these differ from the sections above, these apply.
   client's own smoothing of the yaw makes one turn of it.
 - If the target changes while they walk, they go on to the end of the line they are on or
   turn round to its beginning, whichever makes the whole way shorter, and go on from there.
-  They never leave the lines and never jump. So whoever is late for an entry of the day
+  They leave the lines only for others (below) and never jump. So whoever is late for an entry of the day
   skips it once the next one begins; every place can be reached from every other.
+- Two of them who walk never come closer than 0.5 m to each other, from middle to middle:
+  whoever would does not move. So that this is rare, all who walk decide five times a second
+  how to go on, one after the other in the order of the file: they look 4 s ahead along
+  everybody's lines and choose how far beside their own line they go (up to 0.85 m) and how
+  fast (all, half, not at all). Towards each other both keep 0.33 m to the right; others are
+  overtaken on the left. They drift aside at up to 0.45 m/s, slowly at first and at the end,
+  and never walk faster for it.
+- Beside a line they go only where a circle of 0.3 m is free, above the sea and outside of
+  the `[[water]]` of the people file. Where there is no room, they wait.
+- They pass whoever stands there in the same way, or around them on the short way between a
+  step and a place. If somebody is at the step, 0.8 m from it is near enough to go on. Who
+  cannot get past waits: after 3 s they squeeze past at 0.38 m, after 6 s at 0.25 m.
+- Nobody is stuck for good: who has been held up for 15 s, less what they have walked since,
+  walks through whoever is in the way. The real town has not needed it in 60 simulated days.
+- Nobody comes out of a door while somebody walks past it.
+- The pause at a spot of a round is by chance, but the same for the same person, spot and
+  tick: everything they do follows from the clock and the files.
 - At a spot each takes a free place; if there is none, the step in front of it or up to
   2.6 m around that, at least 0.4 m from everybody who stands. The move between the step
-  and the place is a straight line that may cross things. They keep `doing: "walk"` until
+  and the place is a straight line that may cross things (or goes around somebody). They keep `doing: "walk"` until
   they stand.
 - Order: `Doing { "walk" }`, movement, then `Doing` with the activity in the tick in which
   they arrive; the last `MoveUpdate`s carry the final place and yaw. An activity can also

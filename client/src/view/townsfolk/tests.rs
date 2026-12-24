@@ -393,12 +393,38 @@ fn a_load_comes_with_the_arms_and_goes_with_them() {
         hold: chosen.hold,
     };
     stage.models.figures.insert("smith".into(), figure);
+    let people = Arc::make_mut(&mut stage.world.data).people.get_mut("town");
+    let persons = &mut people.unwrap().persons;
+    let smith = persons.iter_mut().find(|p| p.key == "smith");
+    smith.unwrap().carries = Some("coal".into());
     stage.spawn([2.0, -12.0], "carry");
     stage.frames(1);
     let smith = stage.smith();
     assert_eq!(smith.load.model.as_deref(), Some("models/load_coal.gltf"));
     assert_eq!(smith.load.part, 1.0);
     assert!(smith.standing.is_some_and(Standing::is_over));
+
+    // On the way they wait for somebody, and do not put it down.
+    let mut at = Vec3::new(2.0, 0.0, -12.0);
+    stage.doing("walk");
+    let mut walk = |stage: &mut Stage, steps: u32| {
+        for _ in 0..steps {
+            at.x += 1.3 * 2.0 * FRAME;
+            stage.put(at);
+            stage.frames(2);
+            assert_eq!(stage.smith().clip, "carry");
+            assert_eq!(stage.smith().load.part, 1.0);
+        }
+    };
+    walk(&mut stage, 30);
+    assert_eq!(stage.smith().standing, None);
+    for _ in 0..100 {
+        stage.frames(1);
+        assert_eq!(stage.smith().load.part, 1.0);
+    }
+    assert!(stage.smith().standing.is_some_and(Standing::is_over));
+    walk(&mut stage, 30);
+    assert_eq!(stage.smith().standing, None);
 
     // One thing goes, another one comes.
     stage.doing("fetch_water");

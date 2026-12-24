@@ -28,6 +28,8 @@ FEET_ONLY = 0.1  # Height of what stops feet but nothing else, like the edge of 
 SHORE = {"rock": 0.75, "rock_flat": 0.75, "sea_rock": 0.8, "sea_rock_flat": 0.8, "rock_ledge": 0.8, "breakwater": 0.9, "boat_upturned": 0.85, "net_rack": 0.9}
 # On the pier: a barrel and two crates; one steps over the rest.
 PIER = [("cylinder", 9.1, 54.0, 0.36, 0.95), ("box", 7.0, 61.65, 0.5, 0.95, 0.8)]
+# Half the length along x and half the width between the railings of both bridges.
+BRIDGE = (7.0, 1.7)
 # Between the woods and the outside of the wall on both sides of the gate: a gap just wide
 # enough to squeeze along. x0, z0, x1, z1.
 GAPS = [(-30.0, -103.0, -4.0, -101.4), (15.0, -103.0, 38.0, -101.4)]
@@ -159,6 +161,11 @@ PEOPLE_HEAD = """\
 #   rain, storm_at_night  where they go then. Without it they do not care.
 #   carries  what they have with them on their ways
 #   routes   lines from one spot (or "home") to another; the way back is the same line.
+# [[water]]: the stream and the pond, which nobody steps into to let others pass. (The sea is
+# where the ground lies below the water_level of town.toml.)
+#   line     its middle
+#   half_width  from there to the shore
+# [[bridge]]: a deck over them, along x and z: dry.
 """
 
 
@@ -190,6 +197,24 @@ def cat(animal):
                    + [{"from": a, "to": shelter, "line": part} for a, part in zip(names, dry)]}
 
 
+def water(d):
+    """The stream, the pond and the decks above them, as town_ways.py keeps to the shore."""
+    stream = d["stream"]
+    pond = stream["pond"]
+    # The pond is wider than long: a short line along the wide side with round ends.
+    beyond = pond["rx"] - pond["rz"]
+    wet = [([p[:2] for p in stream["line"]], stream["width"] / 2),
+           ([[pond["x"] - beyond, pond["z"]], [pond["x"] + beyond, pond["z"]]], pond["rz"])]
+    out = []
+    for line, half in wet:
+        out += ["[[water]]", f"line = {lines_of(line)}", f"half_width = {number(half)}", ""]
+    for b in d["buildings"]:
+        if b["model"].startswith("bridge"):
+            hx, hz = BRIDGE
+            out += ["[[bridge]]", f"min = {pair(b['x'] - hx, b['z'] - hz)}", f"max = {pair(b['x'] + hx, b['z'] + hz)}", ""]
+    return out
+
+
 def people(d):
     spots = dict(d["people"]["spots"])
     cast = [{**p, "kind": "child" if p["role"] == "child" else "person"} for p in d["people"]["cast"]]
@@ -197,7 +222,7 @@ def people(d):
         more, one = cat(animal)
         spots.update(more)
         cast.append(one)
-    out = [PEOPLE_HEAD]
+    out = [PEOPLE_HEAD, *water(d)]
     for key, s in spots.items():
         out += ["[[spot]]", f"key = {text(key)}", f"places = {lines_of(s['places'])}", f"step = {pair(*s['step_from'])}", f"yaw_degrees = {number(s['yaw'])}",
                 f"pose = {text(s['pose'])}", f"roof = {text(s['roof'])}", f"doing = {text(s['do'])}", ""]

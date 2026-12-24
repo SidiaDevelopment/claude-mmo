@@ -228,12 +228,32 @@ impl Person {
     }
 }
 
+/// A stream or a pond that players may wade through. The people of the map do not.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Water {
+    /// Its middle, [x, z].
+    line: Vec<[f32; 2]>,
+    /// Metres from there to the shore.
+    half_width: f32,
+}
+
+/// A dry deck over a [`Water`], along the axes.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Bridge {
+    min: [f32; 2],
+    max: [f32; 2],
+}
+
 /// Everybody who lives on one map.
 #[derive(Debug, Clone)]
 pub struct People {
     pub spots: HashMap<String, Spot>,
     /// As in the file.
     pub persons: Vec<Person>,
+    water: Vec<Water>,
+    bridges: Vec<Bridge>,
 }
 
 #[derive(Deserialize)]
@@ -243,6 +263,10 @@ pub(crate) struct PeopleFile {
     spot: Vec<Spot>,
     #[serde(default)]
     person: Vec<Person>,
+    #[serde(default)]
+    water: Vec<Water>,
+    #[serde(default)]
+    bridge: Vec<Bridge>,
 }
 
 impl People {
@@ -251,10 +275,23 @@ impl People {
         let people = Self {
             spots: index("spot", file.spot, |s| &s.key)?,
             persons: file.person,
+            water: file.water,
+            bridges: file.bridge,
         };
         let checked = people.check(map);
         checked.map_err(|e| DataError::Invalid(format!("people of map {}: {e}", map.key)))?;
         Ok(people)
+    }
+
+    /// Whether the middle of somebody at a place is in the water of a stream or a pond. The
+    /// sea is not known here: see [`crate::Terrain::water_level`].
+    pub fn is_in_water(&self, [x, z]: [f32; 2]) -> bool {
+        let on = |b: &Bridge| x > b.min[0] && x < b.max[0] && z > b.min[1] && z < b.max[1];
+        let within = |w: &Water| {
+            let mut legs = w.line.iter().zip(w.line.iter().skip(1));
+            legs.any(|(a, b)| from_leg([x, z], *a, *b) < w.half_width)
+        };
+        self.water.iter().any(within) && !self.bridges.iter().any(on)
     }
 
     pub fn person(&self, key: &str) -> Option<&Person> {
@@ -290,6 +327,12 @@ impl People {
             }
             if !spot.yaw_degrees.is_finite() || spot.doing.is_empty() {
                 return Err(format!("spot {key}: yaw_degrees or doing is invalid"));
+            }
+        }
+        for water in &self.water {
+            let numbers = water.line.iter().flatten().chain([&water.half_width]);
+            if water.line.len() < 2 || !numbers.copied().all(f32::is_finite) {
+                return Err("water needs a line of points and a half_width".into());
             }
         }
         for person in &self.persons {
@@ -369,4 +412,16 @@ impl People {
             Err(format!("routes are missing: {}", missing.join(", ")))
         }
     }
+}
+
+/// From a point to a straight piece between two others.
+fn from_leg(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let along = [b[0] - a[0], b[1] - a[1]];
+    let square = along[0] * along[0] + along[1] * along[1];
+    let share = if square > 0.0 {
+        (((p[0] - a[0]) * along[0] + (p[1] - a[1]) * along[1]) / square).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (a[0] + along[0] * share - p[0]).hypot(a[1] + along[1] * share - p[1])
 }
