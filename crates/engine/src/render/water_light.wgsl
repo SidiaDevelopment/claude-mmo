@@ -8,22 +8,25 @@
 //
 // A place in the squares is not the one where a ray hits the ground but the one above it
 // where a ray through flat water would have come in, so it is the same in any depth.
+//
+// The same rays are also thrown back up by the surface, onto hulls and the underside of
+// piers. Those are counted by themselves, in the same way: at the place on flat water that
+// would have thrown the ray there.
 
 // Texels and rays along each side of a square.
 const SIDE: i32 = 1024;
 // What one ray adds up to.
 const WHOLE: f32 = 1024.0;
 
-// For each texel of the small square and then of the large one.
+// For each texel of the small square and then of the large one: below the water, and then
+// the same above it.
 @group(1) @binding(10) var<storage, read_write> arrived: array<atomic<u32>>;
 @group(1) @binding(11) var smaller: texture_storage_2d<rgba16float, write>;
 @group(1) @binding(12) var larger: texture_2d<f32>;
 
-// Metres that a slope of 1 moves light aside, for the depth of the water. In shallow water
-// more than in nature, and in deep water less: the net should be sharp in all of it.
-fn bends(depth: f32) -> f32 {
-    return 1.8 * (1.0 - exp(-3.2 * depth));
-}
+// Metres that a slope of 1 moves light aside that the surface throws back up, as it is
+// about a metre above the water.
+const THROWS: f32 = 1.5;
 
 // Along x and z, for ripples of a strength of 1.
 fn ripple_slope(rest: vec2<f32>, texel: f32) -> vec2<f32> {
@@ -45,7 +48,7 @@ fn ripple_slope(rest: vec2<f32>, texel: f32) -> vec2<f32> {
 
 @compute @workgroup_size(8, 8)
 fn cs_rays(@builtin(global_invocation_id) id: vec3<u32>) {
-    let area = settings.light_areas[id.z];
+    let area = water.light_areas[id.z];
     let rest = area.xy + (vec2<f32>(id.xy) + 0.5) * area.z;
     let coast = coast_at(rest);
     // On land, where no wave gets.
@@ -63,20 +66,29 @@ fn cs_rays(@builtin(global_invocation_id) id: vec3<u32>) {
     // On the beach it is drawn far below the ground where it does not reach it.
     let coming = max(incoming.height, -max(coast.depth, 0.0));
     let height = swell.height + coming;
-    // Where the ground is too deep to be seen there may still be posts and hulls.
-    let ground = mix(max(coast.depth, 0.0), 1.5, smoothstep(4.0, 6.0, coast.depth));
-    let depth = max(ground + height, 0.0);
+    let depth = max(lit_depth(coast.depth) + height, 0.0);
 
     // Long waves are weak lenses. They are made stronger, so that light runs along with them.
-    let slope = (swell.slope + incoming.slope) * 2.5
-        + ripple_slope(rest, area.z) * ripples_at(rest, coast.depth, rough, open);
+    let long = swell.slope + incoming.slope;
+    let short = ripple_slope(rest, area.z) * ripples_at(rest, coast.depth, rough, open);
+    let slope = long * 2.5 + short;
     var moved = slope * bends(depth);
     // Light that comes in at an angle has a longer way.
     moved += settings.lean.xy * dot(settings.lean.xy, moved);
     // The water goes to and fro below the waves, and takes its ripples along.
     let surge = swell.offset - slowness_of_waves(coast) * (coming * 2.0 * smoothstep(0.0, 0.5, coast.depth));
-    let place = rest + surge + moved - settings.lean.xy * height;
+    count(rest + surge + moved - settings.lean.xy * height, area, id.z);
+    // A slope that opens a ray downwards closes the one that goes up. No light comes from
+    // sand that has no water on it.
+    if coast.depth + height > 0.0 {
+        // Long waves as they are: a mirror turns light much further than water bends it, and
+        // with more the net would flash over a hull with each wave.
+        count(rest + surge - (long + short) * THROWS + water.glints.xy * height, area, id.z + 2u);
+    }
+}
 
+// Shares a ray among the four texels around where it arrives.
+fn count(place: vec2<f32>, area: vec4<f32>, square: u32) {
     let at = (place - area.xy) / area.z - 0.5;
     let low = floor(at);
     let part = at - low;
@@ -88,7 +100,7 @@ fn cs_rays(@builtin(global_invocation_id) id: vec3<u32>) {
             continue;
         }
         let share = mix(1.0 - part, part, vec2<f32>(step));
-        atomicAdd(&arrived[(i32(id.z) * SIDE + texel.y) * SIDE + texel.x],
+        atomicAdd(&arrived[(i32(square) * SIDE + texel.y) * SIDE + texel.x],
             u32(share.x * share.y * WHOLE + 0.5));
     }
 }
@@ -103,13 +115,14 @@ fn arrived_at(texel: vec2<i32>, square: i32) -> f32 {
 @compute @workgroup_size(8, 8)
 fn cs_picture(@builtin(global_invocation_id) id: vec3<u32>) {
     let texel = vec2<i32>(id.xy);
-    var light = vec2<f32>(0.0);
+    var light = vec4<f32>(0.0);
     for (var i = 0; i < 9; i++) {
         let step = vec2<i32>(i % 3 - 1, i / 3 - 1);
         let share = f32((2 - abs(step.x)) * (2 - abs(step.y))) / (16.0 * WHOLE);
-        light += share * vec2<f32>(arrived_at(texel + step, 0), arrived_at(texel + step, 1));
+        let at = texel + step;
+        light += share * vec4<f32>(arrived_at(at, 0), arrived_at(at, 1), arrived_at(at, 2), arrived_at(at, 3));
     }
-    textureStore(smaller, texel, vec4<f32>(light, 0.0, 0.0));
+    textureStore(smaller, texel, light);
 }
 
 // The same picture with half as many texels on each side.

@@ -20,11 +20,6 @@ struct WaterSettings {
     // How far sunlight goes sideways for each metre that it goes down in the water, along
     // x and z.
     lean: vec4<f32>,
-    // Of the squares in which `water_light.wgsl` gathers light, a small and a large one:
-    // corner, size of a texel.
-    light_areas: array<vec4<f32>, 2>,
-    // Their middles, without steps: they fade out around these.
-    light_middles: vec4<f32>,
     // Short waves that cross each other: direction times 2 pi / length, height, angle at
     // this moment.
     crossing: array<vec4<f32>, 12>,
@@ -75,6 +70,19 @@ fn ripples_at(rest: vec2<f32>, depth: f32, rough: f32, open: f32) -> f32 {
         windy = mix(0.55 + 0.75 * water_noise(rest / 37.0, 7u), windy, open);
     }
     return settings.absorption.w * windy * (0.25 + 0.75 * smoothstep(-0.05, 0.6, depth));
+}
+
+// Metres that a slope of 1 moves light aside on the ground, for the depth of the water. In
+// shallow water more than in nature, and in deep water less: the net should be sharp in all
+// of it.
+fn bends(depth: f32) -> f32 {
+    return 1.8 * (1.0 - exp(-3.2 * depth));
+}
+
+// How deep the ground is for the rays in `water_light.wgsl`. Where it is too deep to be seen
+// there may still be posts and hulls.
+fn lit_depth(depth: f32) -> f32 {
+    return mix(max(depth, 0.0), 1.5, smoothstep(4.0, 6.0, depth));
 }
 
 // 1 in open water.

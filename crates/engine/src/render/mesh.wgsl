@@ -261,6 +261,7 @@ fn shade(in: VertexOutput, dry: vec3<f32>) -> vec3<f32> {
     if has_local_lights() {
         light += local_light(in.world, normal);
     }
+    light += light_from_water(in.world, normal);
     return finish(in, in.color * base * mix(light, vec3<f32>(glow_strength(in)), min(in.glow, 1.0)));
 }
 
@@ -357,6 +358,7 @@ fn shade_detailed(in: VertexOutput, dry: vec3<f32>, dry_detail: Detail) -> vec3<
     // a material without detail.
     let shiny = mix(1.0 - pow(detail.roughness, 4.0), 1.0, detail.metallic);
     var light = matte + (highlight + surroundings) * shiny;
+    light += albedo * (1.0 - detail.metallic) * light_from_water(in.world, normal);
     if has_local_lights() {
         let lamps = local_light_detailed(
             in.world,

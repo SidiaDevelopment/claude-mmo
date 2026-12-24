@@ -17,12 +17,23 @@ struct WaterModel {
     groups: array<vec4<f32>, 4>,
     // Of boats: middle and half of the line through it; then how wide it is beside that.
     hulls: array<vec4<f32>, 8>,
+    // Of the squares in which `water_light.wgsl` gathers light, a small and a large one:
+    // corner, size of a texel.
+    light_areas: array<vec4<f32>, 2>,
+    // Their middles, without steps: they fade out around these.
+    light_middles: vec4<f32>,
+    // Metres towards the sun, along x and z, from a place to where on the water light is
+    // thrown up to it, for each metre that it is higher; 1 if light was gathered.
+    glints: vec4<f32>,
 }
 
 @group(3) @binding(7) var<uniform> water: WaterModel;
 // Depth of the water, seconds until a wave from there is at the beach, and by how
 // much those grow for each metre along x and z. See `Coast`.
 @group(3) @binding(8) var shore_map: texture_2d<f32>;
+// Sunlight that the waves have gathered, 1 is as much as a flat surface gives: below the
+// water in the small square and in the large one, and above it in both.
+@group(3) @binding(9) var light_map: texture_2d<f32>;
 
 const WATER_CHOP: f32 = 0.9;
 const SURF_PERIOD: f32 = 6.0;
