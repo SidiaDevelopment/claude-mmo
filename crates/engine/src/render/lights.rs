@@ -11,7 +11,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 
 use super::batch::Frustum;
-use crate::lights::{ShiningLight, MOST_LIGHT_SHADOWS};
+use crate::lights::{ShiningLight, MOST_LIGHT_SHADOWS, MOST_PLAIN_SHADOWS};
 use crate::{Camera, PointLight};
 
 const CELLS: [u32; 3] = [20, 12, 24];
@@ -46,7 +46,10 @@ pub(super) struct GpuShadow {
     pub maps: [Mat4; 6],
 }
 
-/// See `LocalLights` in `lights.wgsl`; the lights follow.
+/// The sharp shadows, and then the plain ones.
+pub(super) const ALL_SHADOWS: usize = (MOST_LIGHT_SHADOWS + MOST_PLAIN_SHADOWS) as usize;
+
+/// See `LocalLights` in `lights.wgsl`; the shadows and then the lights follow.
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 struct Header {
@@ -54,8 +57,10 @@ struct Header {
     up: [f32; 4],
     slices: [f32; 4],
     size: [u32; 4],
-    shadows: [GpuShadow; MOST_LIGHT_SHADOWS as usize],
 }
+
+/// Where the lights begin.
+const BEFORE_LIGHTS: usize = size_of::<Header>() + ALL_SHADOWS * size_of::<GpuShadow>();
 
 /// A light that may reach something in view.
 #[derive(Debug, Clone, Copy)]
@@ -263,7 +268,7 @@ pub(super) struct LightBuffers {
 
 impl LightBuffers {
     pub fn new(device: &wgpu::Device) -> Self {
-        let size = size_of::<Header>() + MOST_LIGHTS * size_of::<GpuLight>();
+        let size = BEFORE_LIGHTS + MOST_LIGHTS * size_of::<GpuLight>();
         Self {
             lights: buffer(device, "local lights", size as u64),
             cells: buffer(device, "local light cells", 1 << 16),
@@ -282,8 +287,8 @@ impl LightBuffers {
         self.lists.data.len().saturating_sub(cells)
     }
 
-    /// Uploads the lights of a frame, if there are any. `slot`: which of the
-    /// shadows a light has. Returns whether there is a new buffer.
+    /// Uploads the lights of a frame, if there are any. `slots`: which sharp
+    /// and which plain shadow a light has. Returns whether there is a new buffer.
     #[allow(clippy::too_many_arguments)]
     pub fn upload(
         &mut self,
@@ -292,8 +297,8 @@ impl LightBuffers {
         camera: &Camera,
         aspect: f32,
         lights: &[SeenLight],
-        shadows: [GpuShadow; MOST_LIGHT_SHADOWS as usize],
-        slot: impl Fn(u64) -> Option<usize>,
+        shadows: &[GpuShadow],
+        slots: [&dyn Fn(u64) -> Option<usize>; 2],
         daylight: f32,
     ) -> bool {
         if lights.is_empty() {
@@ -303,8 +308,8 @@ impl LightBuffers {
         self.staging.clear();
         self.staging.extend(lights.iter().map(|seen| {
             let ShiningLight { id, light, now } = seen.shining;
-            let slot = id.and_then(&slot).map_or(-1.0, |slot| slot as f32);
-            gpu_light(&light, now, slot)
+            let slots = slots.map(|slot| id.and_then(slot).map_or(-1.0, |slot| slot as f32));
+            gpu_light(&light, now, slots)
         }));
         let view = View::new(camera, aspect);
         self.lists.fill(&view, lights);
@@ -314,11 +319,12 @@ impl LightBuffers {
             // At 1, little is left of a lantern at noon.
             slices: [FIRST, slices_per_doubling(), 6.0 * daylight, 0.0],
             size: [CELLS[0], CELLS[1], CELLS[2], 0],
-            shadows,
         };
         queue.write_buffer(&self.lights, 0, bytemuck::bytes_of(&header));
+        let shadows: &[u8] = bytemuck::cast_slice(shadows);
+        queue.write_buffer(&self.lights, size_of::<Header>() as u64, shadows);
         let lights: &[u8] = bytemuck::cast_slice(&self.staging);
-        queue.write_buffer(&self.lights, size_of::<Header>() as u64, lights);
+        queue.write_buffer(&self.lights, BEFORE_LIGHTS as u64, lights);
         let lists: &[u8] = bytemuck::cast_slice(&self.lists.data);
         let grown = lists.len() as u64 > self.cells.size();
         if grown {
@@ -330,7 +336,7 @@ impl LightBuffers {
     }
 }
 
-fn gpu_light(light: &PointLight, now: f32, slot: f32) -> GpuLight {
+fn gpu_light(light: &PointLight, now: f32, [sharp, plain]: [f32; 2]) -> GpuLight {
     let [r, g, b, _] = light.color.scaled(light.intensity * now).to_array();
     let (cone, fade) = light.cone.map_or(([0.0, 0.0, 0.0, -2.0], 0.0), |cone| {
         let edge = cone.outer.to_radians().cos();
@@ -345,7 +351,7 @@ fn gpu_light(light: &PointLight, now: f32, slot: f32) -> GpuLight {
         place: light.position.extend(1.0 / light.radius).to_array(),
         color: [r, g, b, light.size * light.size],
         cone,
-        more: [fade, slot, light.size, f32::from(u8::from(capped))],
+        more: [fade, sharp, plain, f32::from(u8::from(capped))],
     }
 }
 

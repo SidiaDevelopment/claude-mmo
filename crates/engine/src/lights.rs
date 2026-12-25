@@ -10,9 +10,12 @@ use glam::Vec3;
 
 use crate::Color;
 
-/// Shadows of local lights at most at the same time. `lights.wgsl` has the same
-/// number; six maps each must fit into one texture, which has 256 layers at most.
+/// Sharp shadows of local lights at most at the same time. `lights.wgsl` has the
+/// same number.
 pub(crate) const MOST_LIGHT_SHADOWS: u32 = 32;
+/// The same for the plain ones, which all other lights have; see
+/// `render/local_shadow.rs`. Also in `lights.wgsl`.
+pub(crate) const MOST_PLAIN_SHADOWS: u32 = 128;
 
 /// A light at a place, shining to all sides or as a [`Cone`]. Keep one with
 /// [`Context::create_light`](crate::Context::create_light), or give it for one
@@ -37,8 +40,8 @@ pub struct PointLight {
     pub size: f32,
     /// Shines only into a cone.
     pub cone: Option<Cone>,
-    /// Whether things throw shadows. Only the most important of these lights
-    /// get to; see [`LocalLighting::shadows`]. Not for lights that exist for
+    /// Whether things throw shadows. Only the closest of these lights have sharp
+    /// ones; see [`LocalLighting::shadows`]. Not for lights that exist for
     /// one frame only, or for flashes.
     pub shadows: bool,
     /// What is closer to the light than this throws no shadow: the housing of a
@@ -273,8 +276,10 @@ impl PointLight {
 /// [`Context::set_local_lighting`](crate::Context::set_local_lighting).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LocalLighting {
-    /// How many lights may have shadows at the same time, 0 to 32: of those with
-    /// [`PointLight::shadows`] the ones closest to what the camera looks at.
+    /// How many lights may have sharp shadows at the same time, 0 to 32: of those
+    /// with [`PointLight::shadows`] the ones closest to what the camera looks at.
+    /// The others have soft ones, in which nobody who walks is. With 0 no light
+    /// has any.
     pub shadows: u32,
     /// Texels along each side of a shadow map. A light has six, and all of them
     /// are kept: with many lights, take fewer texels.

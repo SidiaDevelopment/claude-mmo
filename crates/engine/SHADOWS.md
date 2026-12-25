@@ -34,8 +34,10 @@ Changing `cascades` or `resolution` allocates new maps: not every frame.
   the camera. The size of the sphere does not change when the camera moves or
   turns, and it moves in whole texels, so edges stay where they are in the world.
 - Which cascade a place uses depends only on its distance from the camera, not on
-  where the camera looks. The last 15 % of each blend into the next one, and at
-  the end into light.
+  where the camera looks. The last 35 % of the first, 60 % of the
+  others blend into the next one, and the last 30 % of the last into light. Where that
+  took only some metres, a line went over the roofs with the camera, at which the
+  small shadows of the tiles came and went.
 - Bias grows with the texel: a surface is looked up 0.5 to 3.5 texels above
   itself. The filter is 5 x 5 texels everywhere, so edges are softer far away.
 - A cascade only draws what it covers *and* what can throw a shadow into the
@@ -47,8 +49,11 @@ Changing `cascades` or `resolution` allocates new maps: not every frame.
   fourth, never both in the same frame. A map is always drawn when the camera
   has moved or turned by more than its spare border (2 % of its radius) or the
   light by 0.1 degrees. Things moving there lag by up to three frames.
-- Casters up to 60 m outside a map towards the sun count. With the sun lower
-  than about 8 degrees, the ends of the shadows of tall trees can be missing.
+- What stands between a map and the sun counts as long as it is up to 60 m higher
+  than what the map covers: at 60 degrees that is 70 m away, at 10 degrees 350 m, and
+  never more than 600 m. (It was 60 m away at any height of the sun once. In the
+  morning whole roofs then lay in the sun or in the shade depending on where the camera
+  was, and differently in each cascade.)
 - If the **sun moves** all the time, the edges of all shadows crawl. Move it in
   steps, or slowly enough.
 - Grass receives shadows from all cascades. If it casts them

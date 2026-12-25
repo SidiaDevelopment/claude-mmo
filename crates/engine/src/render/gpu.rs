@@ -71,6 +71,30 @@ pub(super) struct Gpu {
     lost: Arc<Mutex<Option<String>>>,
 }
 
+/// What the engine asks of a graphics card. Every desktop card can do more.
+fn limits(card: &wgpu::Limits) -> wgpu::Limits {
+    wgpu::Limits {
+        // For the shadows of many lamps.
+        max_texture_array_layers: card.max_texture_array_layers.min(2048),
+        max_sampled_textures_per_shader_stage: card.max_sampled_textures_per_shader_stage.min(24),
+        ..wgpu::Limits::downlevel_defaults().using_resolution(card.clone())
+    }
+}
+
+/// A device that draws nothing, with the limits of a real one.
+#[cfg(test)]
+pub(super) fn noop() -> (wgpu::Device, wgpu::Queue) {
+    let card = wgpu::Limits {
+        max_texture_array_layers: 2048,
+        max_sampled_textures_per_shader_stage: 128,
+        ..Default::default()
+    };
+    wgpu::Device::noop(&wgpu::DeviceDescriptor {
+        required_limits: limits(&card),
+        ..Default::default()
+    })
+}
+
 impl Gpu {
     /// `WGPU_BACKEND` (`vulkan`, `dx12`) and similar wgpu variables are
     /// honoured, to work around a broken driver without a new build.
@@ -121,8 +145,7 @@ impl Gpu {
                 label: Some("engine"),
                 // Only for performance displays; does without.
                 required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
-                required_limits:
-                    wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
+                required_limits: limits(&adapter.limits()),
                 ..Default::default()
             }))?;
 
