@@ -16,14 +16,25 @@ use super::targets::DEPTH_FORMAT;
 use crate::shadow_quality::MOST_CASCADES;
 use crate::{Camera, ShadowQuality};
 
-/// Things this far outside the covered area still cast shadows into it.
-const CASTER_MARGIN: f32 = 60.0;
+/// Things up to this much higher than the covered area still cast shadows into
+/// it. How far away they may be follows from how low the light stands...
+const CASTER_HEIGHT: f32 = 60.0;
+/// ...up to this distance: at 6 degrees. Lower still, there is little direct
+/// light left, and it comes through the most haze.
+const FARTHEST_CASTER: f32 = 600.0;
 /// How much of the covered area lies in front of the camera's target instead
 /// of around it: more of what is ahead is visible than of what is behind.
 const AHEAD: f32 = 0.45;
 /// Which part of a cascade's distance it has for itself, before it begins to
-/// change into the next one.
-const OWN: f32 = 0.85;
+/// change into the next one. The next has larger texels, so small shadows such as
+/// those of the tiles on a roof get lost in it. If that happened within a few
+/// metres, one would see a line go over the roofs with the camera. So a cascade
+/// begins to change about where the one before ends, and there is no line.
+const OWN: f32 = 0.4;
+/// The first one is for the player and who is next to them: longer sharp.
+const OWN_OF_FIRST: f32 = 0.65;
+/// In the last one shadows fade to light: only near its end.
+const OWN_OF_LAST: f32 = 0.7;
 /// How much larger a cascade is than what it has to cover, as a part of its
 /// radius: for the filter, and for using it again while the camera moves...
 const SLACK: f32 = 0.05;
@@ -57,7 +68,8 @@ impl ShadowView {
         Self::around(center, light_direction, radius, resolution)
     }
 
-    /// Covers a sphere.
+    /// Covers a sphere, and what stands between it and the light. What is left out
+    /// there would leave holes in shadows that open and close as the camera moves.
     fn around(center: Vec3, light_direction: Vec3, radius: f32, resolution: u32) -> Self {
         let direction = light_direction.normalize_or(Vec3::NEG_Y);
         let up = if direction.y.abs() > 0.99 {
@@ -68,8 +80,9 @@ impl ShadowView {
         let view = rh::view::look_at_mat4(Vec3::ZERO, direction, up);
         let texel = 2.0 * radius / resolution as f32;
         let center = (view.transform_point3(center) / texel).floor() * texel;
+        let before = (CASTER_HEIGHT / direction.y.abs().max(1e-3)).min(FARTHEST_CASTER);
         // The light looks along -Z.
-        let (near, far) = (-center.z - radius - CASTER_MARGIN, -center.z + radius);
+        let (near, far) = (-center.z - radius - before, -center.z + radius);
         let projection = rh::proj::directx::orthographic(
             center.x - radius,
             center.x + radius,
@@ -241,10 +254,16 @@ impl ShadowSettings {
             ],
             ..Self::default()
         };
-        for (slot, cascade) in settings.maps.iter_mut().zip(cascades) {
+        let last = cascades.len().saturating_sub(1);
+        for (i, (slot, cascade)) in settings.maps.iter_mut().zip(cascades).enumerate() {
+            let own = match i {
+                0 => OWN_OF_FIRST,
+                _ if i == last => OWN_OF_LAST,
+                _ => OWN,
+            };
             let (begin, per_metre) = cascade
                 .end
-                .map_or((0.0, 0.0), |end| (end * OWN, 1.0 / (end * (1.0 - OWN))));
+                .map_or((0.0, 0.0), |end| (end * own, 1.0 / (end * (1.0 - own))));
             *slot = CascadeSettings {
                 view_projection: cascade.view.view_projection,
                 size: [
@@ -487,6 +506,43 @@ mod tests {
         let sun = Vec3::new(0.7, -1.0, 0.3).normalize();
         let found = cascades.update(&camera, WIDE, sun, RADIUS, &ShadowQuality::HIGH);
         assert!(found.iter().all(|c| c.draw), "nothing to use again");
+    }
+
+    #[test]
+    fn a_cascade_changes_into_the_next_without_a_line() {
+        for quality in [
+            ShadowQuality::LOW,
+            ShadowQuality::MEDIUM,
+            ShadowQuality::HIGH,
+        ] {
+            let mut cascades = Cascades::default();
+            let found = cascades.update(&camera(Vec3::ZERO), WIDE, SUN, RADIUS, &quality);
+            let settings = ShadowSettings::new(found, quality.resolution, false);
+            for (map, cascade) in settings.maps.iter().zip(found) {
+                let ([.., begin, per_metre], end) = (map.size, cascade.end.unwrap());
+                assert!((begin + 1.0 / per_metre - end).abs() < 1e-2);
+                assert!(end - begin > 0.25 * end, "{begin} {end}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_low_sun_reaches_far_away_casters() {
+        let camera = camera(Vec3::ZERO);
+        // About as at seven in the morning; the clock tower of the town is 20 m high.
+        for degrees in [10.0_f32, 15.0, 40.0, 90.0] {
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            let sun = Vec3::new(-cos, -sin, 0.0);
+            let mut cascades = Cascades::default();
+            let first = cascades.update(&camera, WIDE, sun, RADIUS, &ShadowQuality::HIGH)[0];
+            // The top of something whose shadow ends at the feet of the player.
+            let top = -sun * 20.0 / sin;
+            let at = first.view.view_projection.project_point3(top);
+            assert!(at.z > 0.0 && at.z < 1.0, "{degrees}: {at}");
+            let light = Frustum::new(first.view.view_projection);
+            let seen = Frustum::new(camera.view_projection(WIDE));
+            assert!(first.wants(&seen, &light, top, 0.1), "{degrees}");
+        }
     }
 
     #[test]

@@ -10,9 +10,9 @@ struct LocalLight {
     color: vec4<f32>,
     // Direction of the cone; cosine of its edge, -2 without one.
     cone: vec4<f32>,
-    // 1 / (cosine of where the cone begins to fade - that of its edge); shadow,
-    // -1 without; how large it is; 1 if it lights nothing above itself while it
-    // has no shadow.
+    // 1 / (cosine of where the cone begins to fade - that of its edge); sharp
+    // shadow, -1 without; plain shadow, -1 without; 1 if it lights nothing above
+    // itself while it has no shadow.
     more: vec4<f32>,
 }
 
@@ -36,7 +36,8 @@ struct LocalLights {
     slices: vec4<f32>,
     // Cells to the right, up and forwards.
     size: vec4<u32>,
-    shadows: array<LocalShadow, 32>,
+    // 32 sharp ones, then 128 plain ones.
+    shadows: array<LocalShadow, 160>,
     lights: array<LocalLight>,
 }
 
@@ -44,7 +45,9 @@ struct LocalLights {
 // For each cell where its list begins (24 bits) and how long it is; then the
 // lists.
 @group(2) @binding(6) var<storage, read> local_cells: array<u32>;
-@group(2) @binding(7) var local_shadow_map: texture_depth_2d_array;
+@group(2) @binding(7) var sharp_shadow_map: texture_depth_2d_array;
+@group(2) @binding(8) var plain_shadow_map: texture_depth_2d_array;
+const FIRST_PLAIN: i32 = 32;
 
 fn has_local_lights() -> bool {
     return globals.switches.x != 0.0;
@@ -100,12 +103,17 @@ fn ray_to(index: u32, world: vec3<f32>) -> LocalRay {
     return LocalRay(to_light, distance, light.color.rgb * amount);
 }
 
-fn locally_lit_at(map: i32, uv: vec2<f32>, depth: f32) -> f32 {
-    return textureSampleCompareLevel(local_shadow_map, shadow_sampler, uv, map, depth);
+fn locally_lit_at(maps: texture_depth_2d_array, map: i32, uv: vec2<f32>, depth: f32) -> f32 {
+    return textureSampleCompareLevel(maps, shadow_sampler, uv, map, depth);
 }
 
 // The same filter as `soft_lit_at`.
-fn soft_locally_lit_at(map: i32, clip: vec2<f32>, depth: f32, size: f32) -> f32 {
+fn soft_locally_lit_at(
+    map: i32,
+    clip: vec2<f32>,
+    depth: f32,
+    size: f32,
+) -> f32 {
     let at = (clip * vec2<f32>(0.5, -0.5) + 0.5) * size;
     let base = floor(at + 0.5);
     let f = at + 0.5 - base;
@@ -117,15 +125,15 @@ fn soft_locally_lit_at(map: i32, clip: vec2<f32>, depth: f32, size: f32) -> f32 
     let p1 = ((3.0 + f) / w1) / size;
     let p2 = (f / w2 + 2.0) / size;
     var sum = 0.0;
-    sum += w0.x * w0.y * locally_lit_at(map, origin + vec2<f32>(p0.x, p0.y), depth);
-    sum += w1.x * w0.y * locally_lit_at(map, origin + vec2<f32>(p1.x, p0.y), depth);
-    sum += w2.x * w0.y * locally_lit_at(map, origin + vec2<f32>(p2.x, p0.y), depth);
-    sum += w0.x * w1.y * locally_lit_at(map, origin + vec2<f32>(p0.x, p1.y), depth);
-    sum += w1.x * w1.y * locally_lit_at(map, origin + vec2<f32>(p1.x, p1.y), depth);
-    sum += w2.x * w1.y * locally_lit_at(map, origin + vec2<f32>(p2.x, p1.y), depth);
-    sum += w0.x * w2.y * locally_lit_at(map, origin + vec2<f32>(p0.x, p2.y), depth);
-    sum += w1.x * w2.y * locally_lit_at(map, origin + vec2<f32>(p1.x, p2.y), depth);
-    sum += w2.x * w2.y * locally_lit_at(map, origin + vec2<f32>(p2.x, p2.y), depth);
+    sum += w0.x * w0.y * locally_lit_at(sharp_shadow_map, map, origin + vec2<f32>(p0.x, p0.y), depth);
+    sum += w1.x * w0.y * locally_lit_at(sharp_shadow_map, map, origin + vec2<f32>(p1.x, p0.y), depth);
+    sum += w2.x * w0.y * locally_lit_at(sharp_shadow_map, map, origin + vec2<f32>(p2.x, p0.y), depth);
+    sum += w0.x * w1.y * locally_lit_at(sharp_shadow_map, map, origin + vec2<f32>(p0.x, p1.y), depth);
+    sum += w1.x * w1.y * locally_lit_at(sharp_shadow_map, map, origin + vec2<f32>(p1.x, p1.y), depth);
+    sum += w2.x * w1.y * locally_lit_at(sharp_shadow_map, map, origin + vec2<f32>(p2.x, p1.y), depth);
+    sum += w0.x * w2.y * locally_lit_at(sharp_shadow_map, map, origin + vec2<f32>(p0.x, p2.y), depth);
+    sum += w1.x * w2.y * locally_lit_at(sharp_shadow_map, map, origin + vec2<f32>(p1.x, p2.y), depth);
+    sum += w2.x * w2.y * locally_lit_at(sharp_shadow_map, map, origin + vec2<f32>(p2.x, p2.y), depth);
     return sum / 144.0;
 }
 
@@ -141,19 +149,27 @@ fn under_cap(index: u32, world: vec3<f32>) -> f32 {
     return 1.0 - smoothstep(0.0, 0.3, up);
 }
 
-// How much of a light arrives. `facing`: cosine of the angle between the normal
-// and the way to the light. `soft`: with the good filter.
-fn local_visibility(
-    index: u32,
+// From four samples: a plain map is seen from far away or for a moment.
+fn plainly_lit_at(map: i32, clip: vec2<f32>, depth: f32, size: f32) -> f32 {
+    let uv = clip * vec2<f32>(0.5, -0.5) + 0.5;
+    let step = 0.75 / size;
+    var sum = 0.0;
+    sum += locally_lit_at(plain_shadow_map, map, uv + vec2<f32>(-step, -step), depth);
+    sum += locally_lit_at(plain_shadow_map, map, uv + vec2<f32>(step, -step), depth);
+    sum += locally_lit_at(plain_shadow_map, map, uv + vec2<f32>(-step, step), depth);
+    sum += locally_lit_at(plain_shadow_map, map, uv + vec2<f32>(step, step), depth);
+    return 0.25 * sum;
+}
+
+// How much of a light its shadow `slot` lets through. `facing`: cosine of the angle
+// between the normal and the way to the light. `soft`: a sharp one with the good filter.
+fn past_things(
+    slot: i32,
     world: vec3<f32>,
     normal: vec3<f32>,
     facing: f32,
     soft: bool,
 ) -> f32 {
-    let slot = i32(local.lights[index].more.y);
-    if slot < 0 {
-        return under_cap(index, world);
-    }
     let origin = local.shadows[slot].origin;
     let numbers = local.shadows[slot].numbers;
     var way = world - origin.xyz;
@@ -187,17 +203,50 @@ fn local_visibility(
         return 1.0;
     }
     let map = i32(numbers.x) + face;
-    var lit: f32;
+    if slot >= FIRST_PLAIN {
+        return plainly_lit_at(map, at.xy, at.z, numbers.w);
+    }
     if soft {
-        lit = soft_locally_lit_at(map, at.xy, at.z, numbers.w);
-    } else {
-        lit = locally_lit_at(map, at.xy * vec2<f32>(0.5, -0.5) + 0.5, at.z);
+        return soft_locally_lit_at(map, at.xy, at.z, numbers.w);
     }
-    // Its shadow comes in place of the cap.
-    if origin.w < 1.0 {
-        return mix(under_cap(index, world), lit, origin.w);
+    return locally_lit_at(sharp_shadow_map, map, at.xy * vec2<f32>(0.5, -0.5) + 0.5, at.z);
+}
+
+// How much of a light arrives: behind its sharp shadow if it has one, else behind
+// its plain one, else as far as its cap says. One comes gradually in place of the
+// other.
+fn local_visibility(
+    index: u32,
+    world: vec3<f32>,
+    normal: vec3<f32>,
+    facing: f32,
+    soft: bool,
+) -> f32 {
+    let sharp = i32(local.lights[index].more.y);
+    var sharpness = 0.0;
+    var lit = 1.0;
+    if sharp >= 0 {
+        sharpness = local.shadows[sharp].origin.w;
+        if sharpness > 0.0 {
+            lit = past_things(sharp, world, normal, facing, soft);
+        }
+        if sharpness >= 1.0 {
+            return lit;
+        }
     }
-    return lit;
+    let plain = i32(local.lights[index].more.z);
+    var other = 1.0;
+    var strength = 0.0;
+    if plain >= 0 {
+        strength = local.shadows[FIRST_PLAIN + plain].origin.w;
+        if strength > 0.0 {
+            other = past_things(FIRST_PLAIN + plain, world, normal, facing, soft);
+        }
+    }
+    if strength < 1.0 {
+        other = mix(under_cap(index, world), other, strength);
+    }
+    return mix(other, lit, sharpness);
 }
 
 // On a matte surface.
@@ -254,7 +303,7 @@ fn local_light_detailed(
 
         // Something large and close is reflected as something large: the
         // highlight gets wider, and so less bright.
-        let wide = min(a + 0.35 * local.lights[index].more.z / ray.distance, 1.0);
+        let wide = min(a + 0.35 * sqrt(local.lights[index].color.w) / ray.distance, 1.0);
         let half_way = normalize(ray.to_light + to_eye);
         let n_h = saturate(dot(normal, half_way));
         let spread = n_h * n_h * (wide * wide - 1.0) + 1.0;
