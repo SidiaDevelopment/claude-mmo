@@ -13,6 +13,8 @@ static MIGRATOR: Migrator = sqlx::migrate!("../../migrations");
 /// The last migration before the one tested here.
 const BEFORE: i64 = 2;
 const TESTED: i64 = 3;
+/// The highest id of an item that had a key in the database before.
+const LAST_ITEM: u16 = 15;
 
 fn data() -> GameData {
     GameData::load(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data")).unwrap()
@@ -40,7 +42,7 @@ async fn count(db: &PgPool, view: &'static str) -> i64 {
     sqlx::query_scalar(query).fetch_one(db).await.unwrap()
 }
 
-/// Two characters, one on each map. Each has one item of every kind there is;
+/// Two characters, one on each map. Each has one item of every kind there was;
 /// some of them have been moved, traded, used up or destroyed.
 async fn fill(db: &PgPool, data: &GameData) {
     let account: Uuid = sqlx::query_scalar(
@@ -73,7 +75,8 @@ async fn fill(db: &PgPool, data: &GameData) {
     }
     for (n, owner) in owners.iter().enumerate() {
         let other = owners[(n + 1) % owners.len()];
-        for (slot, item) in data.items.iter().enumerate() {
+        let known = data.items.iter().filter(|i| i.id.0 <= LAST_ITEM);
+        for (slot, item) in known.enumerate() {
             let slot = i16::try_from(slot).unwrap();
             let id = Uuid::from_u128((n as u128) << 64 | u128::from(item.id.0));
             audit(
