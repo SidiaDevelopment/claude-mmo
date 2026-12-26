@@ -60,7 +60,7 @@ another file.
 {
   "camera": { "close_up": "face", "field_of_view": 60.0, "look_at_height": 1.5, "shake": true },
   "display": { "frame_limit": 500, "graphics_interface": "automatic", "performance_window": false, "quest_tracker": true, "show_fps": true, "vsync": true },
-  "graphics": { "ambient_occlusion": "high", "clouds": "medium", "day_minutes": 20, "knows_world_time": true, "fog": true, "glow": true, "grass": "high", "light_shadows": 2, "lighting": "medium", "lightning_flashes": "full", "night_brightness": 60, "particles": true, "smoke_lights": false, "rain_detail": "medium", "shadows": "medium", "sky": true, "sky_light": true, "surface_detail": "displacement", "time_of_day": "world", "tone_mapping": true, "view_distance": "normal", "water": "medium", "weather": "automatic" },
+  "graphics": { "ambient_occlusion": "high", "clouds": "medium", "day_minutes": 20, "knows_world_time": true, "fog": true, "glow": true, "grass": "high", "light_shadows": 2, "lighting": "medium", "lightning_flashes": "full", "night_brightness": 60, "particles": true, "smoke_lights": false, "rain_detail": "medium", "shadows": "medium", "textures": "full", "sky": true, "sky_light": true, "surface_detail": "displacement", "time_of_day": "world", "tone_mapping": true, "view_distance": "normal", "water": "medium", "weather": "automatic" },
   "sound": { "effects": 0.7, "music": 0.7, "muted": false }
 }
 ```
@@ -68,7 +68,7 @@ another file.
 `frame_limit` is 30, 60, 120, 144, 240, 500 or `"unlimited"`.
 `ambient_occlusion` is `"off"`, `"low"` or `"high"`; `surface_detail` is
 `"off"`, `"normal_maps"` or `"displacement"`; `grass` is `"off"`, `"low"`,
-`"medium"` or `"high"`; `lighting` is `"low"`, `"medium"` or `"high"`; `shadows` is `"old"`, `"low"`, `"medium"` or `"high"`.
+`"medium"` or `"high"`; `lighting` is `"low"`, `"medium"` or `"high"`; `shadows` is `"old"`, `"low"`, `"medium"` or `"high"`; `textures` is `"full"`, `"half"` or `"quarter"` and counts from the next start.
 `weather` is `"automatic"`, `"clear"`, `"fair"`, `"overcast"`, `"mist"`, `"rain"`,
 `"heavy_rain"` or `"thunderstorm"`; `lightning_flashes` is `"full"`, `"soft"` or
 `"off"`; `rain_detail` is `"off"`, `"low"`, `"medium"` or `"high"`.
@@ -137,7 +137,8 @@ Everything but moving also has a button. Walk into a portal to change the map.
   with vertical sync the monitor limits the frame rate as well. "Unlimited"
   stops at 1000. Under Graphics: view distance (near, normal or
   far: fog, reach of shadows and grass, and up to where monsters have names), shadows (how sharp and
-  how far; Old has one shadow map around the player), sky (the calculated one with
+  how far; Old has one shadow map around the player), textures (full, half or a quarter of
+  the size of the pictures on models; less saves video memory; counts from the next start), sky (the calculated one with
   clouds, its light and its fog; without tone mapping the plain one is shown all
   the same), lighting (less light under roofs and trees; from medium on sunlit
   ground and walls also light what is near them; choosing it also sets how many lanterns
@@ -343,6 +344,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `no_lightning` | ends one that stands still |
 | `weather_window on\|off` | the weather window |
 | `effect lightning full\|soft\|off`, `effect rain off\|low\|medium\|high` | as in the options |
+| `effect textures full\|half\|quarter` | only kept, as in the options: the pictures on models get that size at the next start |
 | `time world\|noon\|dusk\|night\|midnight\|cycle`, `time hour HOUR [MOON]` | the time of day. Scripts start at noon. World is the hour of the server; the showcase has none and shows noon. Midnight is the darkest: no moon, and about a third of the light of the night. The hour is from 0 to 24, the age of the moon from 0 to 1 (0.5 is full, and the default). The day cycle stands still in scripts, like flickering lights and stars |
 | `graphics_interface automatic\|vulkan\|dx12` | at once; stored with `--settings` and used from the next start on, as in the options |
 | `drag RIGHT DOWN`, `scroll STEPS` | the camera was turned / zoomed as with the mouse |

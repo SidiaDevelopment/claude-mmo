@@ -90,6 +90,8 @@ impl Context {
                 shadow_radius: SHADOW_RADIUS,
                 shadow_quality: ShadowQuality::default(),
                 show_cascades: false,
+                levels_of_detail: true,
+                forced_level: None,
                 post: PostSettings::default(),
                 particles: ParticleSystem::default(),
                 surfaces: Default::default(),
@@ -481,6 +483,7 @@ impl Context {
     }
 
     /// The same from a PNG file, grey or coloured, with or without alpha.
+    /// It is imported as the file says: see [`import::texture`](crate::import::texture).
     pub fn load_effect_picture(&self, path: impl AsRef<Path>) -> Result<EffectPicture, ModelError> {
         self.renderer.load_effect_picture(path.as_ref())
     }
@@ -685,6 +688,14 @@ impl Context {
         }
     }
 
+    /// Pictures of models that are loaded from now on are without so many of
+    /// their largest versions: 0, as at the start, for all of them, 1 for
+    /// half the size and a quarter of the memory, 2 for a quarter of the
+    /// size. Set it before anything is loaded: what is there stays as it is.
+    pub fn set_texture_skip(&mut self, levels: u32) {
+        self.renderer.set_texture_skip(levels.min(4));
+    }
+
     /// Sharpness and range of the shadows; [`ShadowQuality::SINGLE`] at the
     /// start. Stays in effect until changed. Changing the number of cascades or
     /// their resolution allocates new shadow maps, so do not do it every frame.
@@ -700,6 +711,27 @@ impl Context {
     /// closest one: red, green, blue, yellow. What has no shadows stays as it is.
     pub fn set_show_cascades(&mut self, show: bool) {
         self.scene.show_cascades = show;
+    }
+
+    /// Whether a mesh with many triangles is drawn with fewer of them where it
+    /// is small in the picture. On from the start. The coarser levels are made
+    /// when a mesh is created, and are chosen so that they are at most about a
+    /// pixel off; switch it off to compare, with the triangles in
+    /// [`render_stats`](Self::render_stats).
+    pub fn set_levels_of_detail(&mut self, on: bool) {
+        self.scene.forced_level = None;
+        self.scene.levels_of_detail = on;
+    }
+
+    /// For development: draws every mesh at this level of detail (0 is the
+    /// full one) or at its coarsest, however large it is in the picture.
+    /// `None` and [`set_levels_of_detail`](Self::set_levels_of_detail) end it.
+    pub fn force_level_of_detail(&mut self, level: Option<u32>) {
+        self.scene.forced_level = level;
+    }
+
+    pub fn levels_of_detail(&self) -> bool {
+        self.scene.levels_of_detail
     }
 
     /// What the previous frame drew, for performance displays.

@@ -7,7 +7,7 @@ use glam::Vec3;
 use kira::backend::Backend;
 use kira::sound::static_sound::{StaticSoundData, StaticSoundHandle};
 use kira::sound::PlaybackState;
-use kira::{AudioManager, AudioManagerSettings, Decibels, Panning, Tween};
+use kira::{AudioManager, AudioManagerSettings, Decibels, Frame, Panning, Tween};
 
 use crate::SoundError;
 
@@ -50,7 +50,53 @@ impl Sound {
         if sound.frames.is_empty() {
             return Err(error("the file contains no sound".into()));
         }
-        Ok(Self(sound))
+        // As the file wants to be imported.
+        let how = crate::import::sound(path);
+        let mut frames: Vec<[f32; 2]> = sound.frames.iter().map(|f| [f.left, f.right]).collect();
+        if how.trim {
+            let (from, to) = sounding(&frames);
+            frames = frames[from..to].to_vec();
+        }
+        if how.normalize {
+            let factor = factor_to(LOUDNESS, &frames);
+            frames.iter_mut().flatten().for_each(|v| *v *= factor);
+        }
+        if !how.trim && !how.normalize {
+            return Ok(Self(sound));
+        }
+        let frames: Vec<Frame> = frames.iter().map(|f| Frame::new(f[0], f[1])).collect();
+        Ok(Self(StaticSoundData {
+            frames: frames.into(),
+            ..sound
+        }))
+    }
+
+    /// How loud it is over its whole length, in decibels below the loudest a
+    /// file can be; see [`loudness`].
+    pub fn loudness(&self) -> f32 {
+        loudness(&self.samples())
+    }
+
+    /// The largest sample, in decibels below the largest a file can hold.
+    pub fn peak(&self) -> f32 {
+        let peak = self
+            .samples()
+            .iter()
+            .flatten()
+            .fold(0.0f32, |m, v| m.max(v.abs()));
+        level_db(peak)
+    }
+
+    /// The seconds that are silent before it begins and after it ends.
+    pub fn silence(&self) -> (f32, f32) {
+        let samples = self.samples();
+        let (from, to) = sounding(&samples);
+        let rate = self.0.sample_rate.max(1) as f32;
+        (from as f32 / rate, (samples.len() - to) as f32 / rate)
+    }
+
+    fn samples(&self) -> Vec<[f32; 2]> {
+        self.0.frames.iter().map(|f| [f.left, f.right]).collect()
     }
 
     /// Length in seconds.
@@ -81,6 +127,60 @@ impl Sound {
     fn same_as(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0.frames, &other.0.frames)
     }
+}
+
+/// Decibels: what a sound with [`SoundImport::normalize`](crate::import::SoundImport::normalize)
+/// is made as loud as.
+pub const LOUDNESS: f32 = -20.0;
+/// Decibels: what is quieter than this at the ends of a sound is silence.
+const SILENT: f32 = -60.0;
+
+fn level_db(level: f32) -> f32 {
+    20.0 * level.max(1e-6).log10()
+}
+
+/// How loud samples are, in decibels below the loudest a file can be: the
+/// mean of their squares, over the parts of 50 ms that are not near silent,
+/// so that pauses do not make a sound seem quieter than it is. This is not
+/// what broadcasting measures, but it puts sounds in the same order.
+pub fn loudness(samples: &[[f32; 2]]) -> f32 {
+    const PART: usize = 2048;
+    let power = |part: &[[f32; 2]]| {
+        let sum: f32 = part.iter().flatten().map(|v| v * v).sum();
+        sum / (part.len() * 2).max(1) as f32
+    };
+    let parts: Vec<f32> = samples.chunks(PART).map(power).collect();
+    let heard: Vec<f32> = parts.iter().copied().filter(|p| *p > 1e-5).collect();
+    let of = if heard.is_empty() { &parts } else { &heard };
+    let mean = of.iter().sum::<f32>() / of.len().max(1) as f32;
+    level_db(mean.sqrt())
+}
+
+/// The factor that makes samples as loud as `wanted`, and no sample larger
+/// than a file can hold.
+fn factor_to(wanted: f32, samples: &[[f32; 2]]) -> f32 {
+    let peak = samples.iter().flatten().fold(0.0f32, |m, v| m.max(v.abs()));
+    if peak < 1e-6 {
+        return 1.0;
+    }
+    let factor = 10f32.powf((wanted - loudness(samples)) / 20.0);
+    factor.min(0.98 / peak)
+}
+
+/// From where to where samples are not silent. A few milliseconds stay at
+/// both ends, so that nothing begins or ends with a click.
+fn sounding(samples: &[[f32; 2]]) -> (usize, usize) {
+    const KEPT: usize = 128;
+    let least = 10f32.powf(SILENT / 20.0);
+    let heard = |frame: &[f32; 2]| frame[0].abs().max(frame[1].abs()) > least;
+    let Some(first) = samples.iter().position(heard) else {
+        return (0, samples.len());
+    };
+    let last = samples.iter().rposition(heard).unwrap_or(first);
+    (
+        first.saturating_sub(KEPT),
+        (last + 1 + KEPT).min(samples.len()),
+    )
 }
 
 /// Plays sounds; get it from [`Context::audio`](crate::Context::audio).
@@ -407,6 +507,48 @@ fn tween(duration: Duration) -> Tween {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_sound_is_measured_trimmed_and_made_as_loud_as_wanted() {
+        let tone = |level: f32, frames: usize| -> Vec<[f32; 2]> {
+            (0..frames)
+                .map(|i| {
+                    let v = level * (i as f32 * 0.3).sin();
+                    [v, v]
+                })
+                .collect()
+        };
+        let quiet = tone(0.05, 8192);
+        let loud = tone(0.5, 8192);
+        // Ten times the level is 20 decibels.
+        assert!((super::loudness(&loud) - super::loudness(&quiet) - 20.0).abs() < 0.2);
+        // Pauses do not make it quieter.
+        let mut paused = loud.clone();
+        paused.extend(vec![[0.0; 2]; 40_000]);
+        assert!((super::loudness(&paused) - super::loudness(&loud)).abs() < 1.5);
+
+        let factor = super::factor_to(super::LOUDNESS, &quiet);
+        let made: Vec<[f32; 2]> = quiet
+            .iter()
+            .map(|f| [f[0] * factor, f[1] * factor])
+            .collect();
+        assert!((super::loudness(&made) - super::LOUDNESS).abs() < 0.2);
+        // Never louder than a file can hold.
+        let mut spike = quiet.clone();
+        spike[10] = [0.9, 0.9];
+        assert!(super::factor_to(0.0, &spike) <= 0.98 / 0.9 + 1e-6);
+        assert_eq!(super::factor_to(0.0, &[[0.0; 2]; 8]), 1.0);
+
+        let mut padded = vec![[0.0; 2]; 1000];
+        padded.extend(tone(0.5, 500));
+        padded.extend(vec![[0.0001; 2]; 2000]);
+        let (from, to) = super::sounding(&padded);
+        assert!(
+            (860..=880).contains(&from) && (1620..=1640).contains(&to),
+            "{from} {to}"
+        );
+        assert_eq!(super::sounding(&[[0.0; 2]; 9]), (0, 9));
+    }
+
     use super::*;
     use kira::backend::mock::MockBackend;
     use kira::backend::Renderer;

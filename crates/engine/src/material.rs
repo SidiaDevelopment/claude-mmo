@@ -3,8 +3,10 @@
 use std::fmt;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
+use std::path::Path;
 use std::sync::{Arc, LazyLock, OnceLock};
 
+use crate::import::TextureImport;
 use crate::ModelError;
 
 /// A picture in main memory: 8 bit RGBA, rows from the top. Colours are in sRGB;
@@ -13,6 +15,7 @@ use crate::ModelError;
 pub struct TextureData {
     size: (u32, u32),
     pixels: Vec<u8>,
+    import: TextureImport,
     /// See [`content_hash`](Self::content_hash).
     hash: OnceLock<u64>,
 }
@@ -20,7 +23,7 @@ pub struct TextureData {
 impl PartialEq for TextureData {
     fn eq(&self, other: &Self) -> bool {
         // Whether the hash is known yet makes no difference.
-        self.size == other.size && self.pixels == other.pixels
+        self.size == other.size && self.import == other.import && self.pixels == other.pixels
     }
 }
 
@@ -40,8 +43,44 @@ impl TextureData {
         Ok(Self {
             size: (width, height),
             pixels,
+            import: TextureImport::default(),
             hash: OnceLock::new(),
         })
+    }
+
+    /// The picture of a file as the file wants to be imported: made smaller
+    /// if it is too large, and with what it says about the rest. See
+    /// [`import::texture`](crate::import::texture).
+    pub fn imported(
+        width: u32,
+        height: u32,
+        pixels: Vec<u8>,
+        file: &Path,
+    ) -> Result<Self, ModelError> {
+        let import = crate::import::texture(file);
+        let ((width, height), pixels) =
+            if import.max_size > 0 && width.max(height) > import.max_size {
+                crate::import::shrink((width, height), &pixels, import.max_size)
+            } else {
+                ((width, height), pixels)
+            };
+        // The size is done with here; what goes on says how it is shown.
+        let import = TextureImport {
+            max_size: 0,
+            ..import
+        };
+        Ok(Self::new(width, height, pixels)?.with_import(import))
+    }
+
+    /// How the graphics device is to keep and to show it.
+    pub fn with_import(mut self, import: TextureImport) -> Self {
+        self.import = import;
+        self.hash = OnceLock::new();
+        self
+    }
+
+    pub fn import(&self) -> TextureImport {
+        self.import
     }
 
     /// One white pixel, for a [`Material`] that has only a [`Detail`].
@@ -50,6 +89,7 @@ impl TextureData {
             Arc::new(TextureData {
                 size: (1, 1),
                 pixels: vec![255; 4],
+                import: TextureImport::default(),
                 hash: OnceLock::new(),
             })
         });
@@ -69,7 +109,7 @@ impl TextureData {
     pub(crate) fn content_hash(&self) -> u64 {
         *self.hash.get_or_init(|| {
             let mut hasher = DefaultHasher::new();
-            (self.size, &self.pixels).hash(&mut hasher);
+            (self.size, &self.pixels, self.import).hash(&mut hasher);
             hasher.finish()
         })
     }

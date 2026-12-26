@@ -1,0 +1,7 @@
+{
+  "folders": [
+    { "folder": "", "texture": { "max_size": 2048 } },
+    { "folder": "ui", "texture": { "compress": false, "mipmaps": false, "wrap": "clamp" } },
+    { "folder": "vfx", "texture": { "max_size": 1024 } }
+  ]
+}

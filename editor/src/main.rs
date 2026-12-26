@@ -130,6 +130,15 @@ struct Options {
     /// From the folder above the assets, or a whole path
     #[arg(long, value_name = "FILE")]
     open: Option<PathBuf>,
+    /// Import every model and every picture of an effect now, without a
+    /// window, and stop: what a run would otherwise do when it first needs
+    /// them
+    #[arg(long)]
+    import_all: bool,
+    /// Show a model at this level of detail: 0 is the full one, 3 the
+    /// coarsest
+    #[arg(long, value_name = "LEVEL")]
+    level: Option<u32>,
     /// For pictures of what only shows after a click: question (an element
     /// is deleted and the editor asks about it on closing), new-panel,
     /// shortcuts, or search=TEXT in the Project panel.
@@ -398,6 +407,12 @@ impl Editor {
                     note = format!("{note} {users} files that use it were written again.");
                 } else {
                     std::fs::rename(&from, &to).map_err(|e| failed(&from, e))?;
+                    // How it is imported goes with it.
+                    let meta = engine::import::meta_path(&from);
+                    if meta.is_file() {
+                        std::fs::rename(&meta, engine::import::meta_path(&to))
+                            .map_err(|e| failed(&meta, e))?;
+                    }
                     if let Some(variants) = variants {
                         std::fs::rename(&variants, to.with_extension("variants"))
                             .map_err(|e| failed(&variants, e))?;
@@ -422,6 +437,10 @@ impl Editor {
                 let variants = Self::variants_of(&path);
                 let was_current = self.current().as_deref() == Some(path.as_path());
                 trash::delete(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                let meta = engine::import::meta_path(&path);
+                if meta.is_file() {
+                    trash::delete(&meta).map_err(|e| format!("{}: {e}", meta.display()))?;
+                }
                 if let Some(variants) = variants {
                     trash::delete(&variants).map_err(|e| format!("{}: {e}", variants.display()))?;
                 }
@@ -908,9 +927,63 @@ fn fit(ctx: &egui::Context) {
     }
 }
 
+/// Loads every model and every picture of an effect once, so that what is
+/// imported of them is kept. Says how many there were.
+fn import_all(ctx: &mut Context, assets: &Path) -> String {
+    let started = std::time::Instant::now();
+    let (mut models, mut pictures, mut failed) = (0, 0, Vec::new());
+    let mut folders = vec![assets.join("models"), assets.join("vfx")];
+    while let Some(folder) = folders.pop() {
+        let mut inside: Vec<PathBuf> = std::fs::read_dir(&folder)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .collect();
+        inside.sort();
+        for path in inside {
+            let ending = path.extension().unwrap_or_default().to_string_lossy();
+            let in_effects = path.starts_with(assets.join("vfx"));
+            let result = match ending.to_ascii_lowercase().as_str() {
+                _ if path.is_dir() => {
+                    folders.push(path);
+                    continue;
+                }
+                "gltf" | "glb" => {
+                    models += 1;
+                    ctx.load_model(&path).map(drop).map_err(|e| e.to_string())
+                }
+                "png" if in_effects => {
+                    pictures += 1;
+                    let loaded = ctx.load_effect_picture(&path);
+                    loaded.map(drop).map_err(|e| e.to_string())
+                }
+                _ => continue,
+            };
+            if let Err(error) = result {
+                failed.push(format!("{}: {error}", path.display()));
+            }
+        }
+    }
+    let kept = engine::import::cache().map_or("nowhere".to_owned(), |c| c.display().to_string());
+    let mut said = format!(
+        "imported {models} models and {pictures} pictures of effects in {:.1} s; kept in {kept}",
+        started.elapsed().as_secs_f32()
+    );
+    for line in failed {
+        said.push('\n');
+        said.push_str(&line);
+    }
+    said
+}
+
 fn run(options: Options) -> anyhow::Result<()> {
     let assets = file::locate("assets");
     let assets_folder = assets.clone();
+    // What is imported is made once and kept beside the assets.
+    if let Some(assets) = &assets {
+        engine::import::set_cache(Some(engine::import::cache_beside(assets)));
+    }
     let folder = match &options.folder {
         Some(folder) => folder.clone(),
         None => {
@@ -1027,7 +1100,7 @@ fn run(options: Options) -> anyhow::Result<()> {
         }
     }
 
-    let hidden = shots.wanted();
+    let hidden = shots.wanted() || options.import_all;
     let config = AppConfig {
         title: "MMO editor".to_owned(),
         size: options.size,
@@ -1097,9 +1170,15 @@ fn run(options: Options) -> anyhow::Result<()> {
             frames: 0,
             title: String::new(),
         };
+        if options.import_all {
+            println!("{}", import_all(ctx, &editor.base.join("assets")));
+            ctx.exit();
+            return Ok(editor);
+        }
         if let Some(last) = &last {
             editor.restore(last);
         }
+        editor.viewer.level = options.level;
         if let Some(file) = &options.open {
             let path = editor.base.join(file);
             editor.open(&path, None);

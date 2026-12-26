@@ -144,7 +144,9 @@ impl Gpu {
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
                 label: Some("engine"),
                 // Only for performance displays; does without.
-                required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
+                // Nor without compressed pictures: they are then kept as they are.
+                required_features: adapter.features()
+                    & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TEXTURE_COMPRESSION_BC),
                 required_limits: limits(&adapter.limits()),
                 ..Default::default()
             }))?;

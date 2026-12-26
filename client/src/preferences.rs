@@ -19,7 +19,7 @@ use crate::ui::menu::{Display, Graphics};
 use crate::view::camera::{CameraOptions, Stage};
 use crate::view::clock::TimeOfDay;
 use crate::view::grass::GrassLevel;
-use crate::view::scene_options::{SceneOptions, ShadowLevel, ViewDistance};
+use crate::view::scene_options::{SceneOptions, ShadowLevel, TextureLevel, ViewDistance};
 use crate::weather::{Choice, Flashes, State, RAIN_DETAILS};
 
 /// Saved this long after the last change, not in every frame of a drag.
@@ -208,6 +208,22 @@ fn shadows_key(level: ShadowLevel) -> &'static str {
     found.map_or("medium", |(key, _)| key)
 }
 
+const TEXTURES: [(&str, TextureLevel); 3] = [
+    ("full", TextureLevel::Full),
+    ("half", TextureLevel::Half),
+    ("quarter", TextureLevel::Quarter),
+];
+
+pub fn textures_named(name: &str) -> Option<TextureLevel> {
+    let found = TEXTURES.iter().find(|(key, _)| *key == name);
+    found.map(|(_, level)| *level)
+}
+
+fn textures_key(level: TextureLevel) -> &'static str {
+    let found = TEXTURES.iter().find(|(_, l)| *l == level);
+    found.map_or("full", |(key, _)| key)
+}
+
 /// In the file and in scripts.
 const TIMES: [(&str, TimeOfDay); 6] = [
     ("world", TimeOfDay::World),
@@ -362,6 +378,12 @@ impl Preferences {
             scene: SceneOptions {
                 sky: reader.flag("graphics", "sky", scene.sky),
                 shadows: reader.shadows(scene.shadows),
+                textures: reader.named(
+                    "textures",
+                    textures_named,
+                    scene.textures,
+                    "full, half or quarter",
+                ),
                 glow: reader.flag("graphics", "glow", scene.glow),
                 particles: reader.flag("graphics", "particles", scene.particles),
                 smoke_lights: reader.flag("graphics", "smoke_lights", scene.smoke_lights),
@@ -451,6 +473,7 @@ impl Preferences {
             ("graphics", "water", water_key(scene.water).into()),
             ("graphics", "clouds", clouds_key(scene.clouds).into()),
             ("graphics", "shadows", shadows_key(scene.shadows).into()),
+            ("graphics", "textures", textures_key(scene.textures).into()),
             ("graphics", "glow", scene.glow.into()),
             ("graphics", "particles", scene.particles.into()),
             ("graphics", "smoke_lights", scene.smoke_lights.into()),
@@ -923,6 +946,7 @@ mod tests {
                 scene: SceneOptions {
                     sky: false,
                     shadows: ShadowLevel::Old,
+                    textures: TextureLevel::Quarter,
                     glow: false,
                     particles: false,
                     smoke_lights: true,
@@ -1110,6 +1134,30 @@ mod tests {
         for interface in GraphicsInterface::OFFERED {
             assert_eq!(interface_named(interface_key(*interface)), Some(*interface));
         }
+    }
+
+    #[test]
+    fn textures_are_full_half_or_quarter() {
+        for (stored, expected, problems) in [
+            ("{}", TextureLevel::Full, 0),
+            (r#"{"textures": "full"}"#, TextureLevel::Full, 0),
+            (r#"{"textures": "half"}"#, TextureLevel::Half, 0),
+            (r#"{"textures": "quarter"}"#, TextureLevel::Quarter, 0),
+            (r#"{"textures": "tiny"}"#, TextureLevel::Full, 1),
+            (r#"{"textures": 2}"#, TextureLevel::Full, 1),
+        ] {
+            let document = serde_json::from_str(&format!(r#"{{"graphics": {stored}}}"#)).unwrap();
+            let mut found = Vec::new();
+            let read = Preferences::read(&document, &mut found);
+            assert_eq!(read.graphics.scene.textures, expected, "{stored}");
+            assert_eq!(found.len(), problems, "{stored}: {found:?}");
+        }
+        for (name, level) in TEXTURES {
+            assert_eq!(textures_named(textures_key(level)), Some(level), "{name}");
+        }
+        let skipped = TEXTURES.map(|(_, level)| level.skip());
+        assert_eq!(skipped, [0, 1, 2]);
+        assert_eq!(textures_named("Full"), None);
     }
 
     #[test]

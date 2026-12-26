@@ -13,6 +13,7 @@ use wgpu::util::{DeviceExt, TextureDataOrder};
 use super::detail::{pack, Last, LinearColor};
 use super::stats::Memory;
 use crate::color::{linear_to_srgb, srgb_to_linear};
+use crate::import::{self, TextureImport, Wrap};
 use crate::{Detail, Material, TextureData};
 
 /// Keeps ground that is seen at a flat angle sharp.
@@ -127,7 +128,12 @@ pub(super) struct Textures {
     pub white: Arc<GpuTexture>,
     /// For layers that have no detail, or do not exist.
     flat: Arc<Picture>,
-    sampler: wgpu::Sampler,
+    /// For each of [`sampler_of`].
+    samplers: [wgpu::Sampler; 4],
+    /// The device can read compressed pictures.
+    blocks: bool,
+    /// How many of the largest versions of a picture are left out.
+    skip: std::cell::Cell<u32>,
     /// Both by a hash of the contents.
     known: RefCell<HashMap<u64, Weak<GpuTexture>>>,
     pictures: RefCell<HashMap<u64, Weak<Picture>>>,
@@ -177,22 +183,38 @@ impl Textures {
                 entries,
             })
         };
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("material"),
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::Repeat,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: ANISOTROPY,
-            ..Default::default()
-        });
+        let sampler = |index: usize| {
+            let (sharp, clamp) = (index & 2 != 0, index & 1 != 0);
+            let wrap = if clamp {
+                wgpu::AddressMode::ClampToEdge
+            } else {
+                wgpu::AddressMode::Repeat
+            };
+            device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("material"),
+                address_mode_u: wrap,
+                address_mode_v: wrap,
+                mag_filter: if sharp {
+                    wgpu::FilterMode::Nearest
+                } else {
+                    wgpu::FilterMode::Linear
+                },
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                // The device wants every filter to be linear for this.
+                anisotropy_clamp: if sharp { 1 } else { ANISOTROPY },
+                ..Default::default()
+            })
+        };
+        let samplers = std::array::from_fn(sampler);
+        let sampler = &samplers[0];
         // Not of the game, so these are not counted.
         let one_pixel = |pixel: [u8; 4], format| {
             let mips = Mips {
                 size: (1, 1),
                 count: 1,
                 pixels: pixel.to_vec(),
+                blocks: false,
             };
             Arc::new(Picture::new(device, queue, &mips, format, Arc::default()))
         };
@@ -202,7 +224,7 @@ impl Textures {
         let white = bind(
             device,
             &plain_layout,
-            &sampler,
+            sampler,
             Surface::Solid,
             vec![white],
             None,
@@ -214,7 +236,11 @@ impl Textures {
             memory: Arc::default(),
             white: Arc::new(white),
             flat,
-            sampler,
+            blocks: device
+                .features()
+                .contains(wgpu::Features::TEXTURE_COMPRESSION_BC),
+            skip: std::cell::Cell::new(0),
+            samplers,
             known: RefCell::default(),
             pictures: RefCell::default(),
         }
@@ -226,6 +252,12 @@ impl Textures {
             Surface::Detailed | Surface::DetailedMasked => &self.detailed_layout,
             Surface::Layered | Surface::Displaced => &self.ground_layout,
         }
+    }
+
+    /// Pictures that are uploaded from now on are without so many of their
+    /// largest versions: 1 for half the size and a quarter of the memory.
+    pub fn set_skip(&self, levels: u32) {
+        self.skip.set(levels);
     }
 
     /// `None` if the device cannot hold it. `skinned`: only the first texture
@@ -272,8 +304,13 @@ impl Textures {
         // In the order of the bindings.
         let color = |texture: &Arc<TextureData>| {
             let key = hash(|h| (0u8, texture.content_hash(), cutoff.map(f32::to_bits)).hash(h));
-            self.picture(device, queue, key, COLORS, || Mips::new(texture, cutoff))
+            let how = texture.import();
+            self.picture(device, queue, key, COLORS, how, || {
+                Mips::new(texture, cutoff)
+            })
         };
+        // The maps of a surface go with its colours.
+        let of_surface = material.texture.import();
         let detail = |detail: &Detail, color: Option<&Arc<TextureData>>| {
             if !detailed {
                 return self.flat.clone();
@@ -299,7 +336,12 @@ impl Textures {
                     .map(|texture| texture.map(|t| t.content_hash()))
                     .hash(h);
             });
-            self.picture(device, queue, key, NUMBERS, || pack(detail, &last))
+            // Numbers are read as they are: blocks would show in the light.
+            let how = TextureImport {
+                compress: false,
+                ..of_surface
+            };
+            self.picture(device, queue, key, NUMBERS, how, || pack(detail, &last))
         };
         let mut pictures = vec![color(&material.texture)];
         if detailed || ground {
@@ -356,7 +398,7 @@ impl Textures {
         }
 
         let key = hash(|h| {
-            (surface as u8).hash(h);
+            (surface as u8, sampler_of(&of_surface)).hash(h);
             pictures.iter().for_each(|p| p.id.hash(h));
             settings.as_ref().map(bytemuck::bytes_of).hash(h);
         });
@@ -367,7 +409,8 @@ impl Textures {
             return Some(texture);
         }
         let layout = self.layout(surface);
-        let mut texture = bind(device, layout, &self.sampler, surface, pictures, settings);
+        let sampler = &self.samplers[sampler_of(&of_surface)];
+        let mut texture = bind(device, layout, sampler, surface, pictures, settings);
         texture.reach = reach;
         let texture = Arc::new(texture);
         *entry = Arc::downgrade(&texture);
@@ -381,14 +424,30 @@ impl Textures {
         queue: &wgpu::Queue,
         key: u64,
         format: wgpu::TextureFormat,
+        how: TextureImport,
         make: impl FnOnce() -> Mips,
     ) -> Arc<Picture> {
+        let skip = self.skip.get();
+        let key = hash(|h| (key, how.compress, how.mipmaps, skip).hash(h));
         let mut pictures = self.pictures.borrow_mut();
         pictures.retain(|_, picture| picture.strong_count() > 0);
         let entry = pictures.entry(key).or_default();
         entry.upgrade().unwrap_or_else(|| {
             let memory = self.memory.clone();
-            let new = Arc::new(Picture::new(device, queue, &make(), format, memory));
+            let make = || {
+                let mut mips = make();
+                if !how.mipmaps {
+                    mips.only_first();
+                }
+                mips
+            };
+            let cache = import::cache().filter(|_| how.compress && self.blocks);
+            let mut mips = match cache {
+                Some(cache) => Mips::imported(&cache, key, make),
+                None => make(),
+            };
+            mips.skip(skip);
+            let new = Arc::new(Picture::new(device, queue, &mips, format, memory));
             *entry = Arc::downgrade(&new);
             new
         })
@@ -398,6 +457,11 @@ impl Textures {
 /// The device turns sRGB into linear light when it reads it.
 const COLORS: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const NUMBERS: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+/// Which of the samplers shows a picture that is imported like this.
+fn sampler_of(import: &TextureImport) -> usize {
+    usize::from(import.sharp) * 2 + usize::from(import.wrap == Wrap::Clamp)
+}
 
 fn hash(write: impl FnOnce(&mut DefaultHasher)) -> u64 {
     let mut hasher = DefaultHasher::new();
@@ -483,7 +547,7 @@ impl Picture {
                 mip_level_count: mips.count,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format,
+                format: mips.format(format),
                 usage: wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             },
@@ -506,10 +570,88 @@ impl Picture {
 pub(super) struct Mips {
     pub size: (u32, u32),
     pub count: u32,
+    /// Four bytes for each pixel, or BC7 blocks.
     pub pixels: Vec<u8>,
+    pub blocks: bool,
 }
 
 impl Mips {
+    /// The format of the device for it, if it would be `plain` as pixels.
+    pub fn format(&self, plain: wgpu::TextureFormat) -> wgpu::TextureFormat {
+        match (self.blocks, plain.is_srgb()) {
+            (false, _) => plain,
+            (true, true) => wgpu::TextureFormat::Bc7RgbaUnormSrgb,
+            (true, false) => wgpu::TextureFormat::Bc7RgbaUnorm,
+        }
+    }
+
+    /// The bytes of a level of this size.
+    fn level_len(&self, (width, height): (u32, u32)) -> usize {
+        if self.blocks {
+            import::bc7_len(width, height)
+        } else {
+            width as usize * height as usize * 4
+        }
+    }
+
+    /// Without its smaller versions.
+    pub fn only_first(&mut self) {
+        self.pixels.truncate(self.level_len(self.size));
+        self.count = 1;
+    }
+
+    /// Without so many of its largest versions, as far as what is left is
+    /// still a picture the device takes.
+    pub fn skip(&mut self, levels: u32) {
+        /// Smaller pictures than this are not worth it.
+        const LEAST: u32 = 64;
+        for _ in 0..levels {
+            let (width, height) = self.size;
+            let next = (width / 2, height / 2);
+            let whole = !self.blocks || (next.0 % 4 == 0 && next.1 % 4 == 0);
+            if self.count < 2 || next.0.min(next.1) < LEAST || !whole {
+                break;
+            }
+            self.pixels.drain(..self.level_len(self.size));
+            self.size = next;
+            self.count -= 1;
+        }
+    }
+
+    /// As BC7 blocks: read from `cache` if it was made before, and made and
+    /// kept there otherwise. A picture whose sides are not multiples of
+    /// four stays as it is, which is all the device takes.
+    pub fn imported(cache: &std::path::Path, key: u64, make: impl FnOnce() -> Self) -> Self {
+        if let Some((size, count, pixels)) = import::kept_texture(cache, key) {
+            return Self {
+                size,
+                count,
+                pixels,
+                blocks: true,
+            };
+        }
+        let plain = make();
+        let (mut width, mut height) = plain.size;
+        if plain.blocks || width % 4 != 0 || height % 4 != 0 {
+            return plain;
+        }
+        let mut pixels = Vec::with_capacity(plain.pixels.len() / 4);
+        let mut at = 0;
+        for _ in 0..plain.count {
+            let len = width as usize * height as usize * 4;
+            pixels.extend(import::bc7(width, height, &plain.pixels[at..at + len]));
+            at += len;
+            (width, height) = ((width / 2).max(1), (height / 2).max(1));
+        }
+        import::keep_texture(cache, key, plain.size, plain.count, &pixels);
+        Self {
+            size: plain.size,
+            count: plain.count,
+            pixels,
+            blocks: true,
+        }
+    }
+
     /// `halve` makes the next level from one of the given size.
     pub fn build(
         size: (u32, u32),
@@ -530,6 +672,7 @@ impl Mips {
             size,
             count,
             pixels,
+            blocks: false,
         }
     }
 
@@ -565,6 +708,7 @@ impl Mips {
             size,
             count,
             pixels,
+            blocks: false,
         }
     }
 }
@@ -703,6 +847,73 @@ mod tests {
             }
             at += level.len();
         }
+    }
+
+    #[test]
+    fn a_picture_is_kept_as_blocks_and_read_again() {
+        let cache = std::env::temp_dir().join(format!("mmo-blocks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&cache);
+        let smooth = picture(16, 8, |x, y| [(x * 16) as u8, (y * 30) as u8, 90, 255]);
+        let made = std::cell::Cell::new(0);
+        let make = || {
+            made.set(made.get() + 1);
+            Mips::new(&smooth, None)
+        };
+        let first = Mips::imported(&cache, 3, make);
+        // 16x8, 8x4, 4x2, 2x1, 1x1: eight blocks, two, and one for each of the rest.
+        assert!(first.blocks);
+        assert_eq!((first.count, first.pixels.len()), (5, (8 + 2 + 3) * 16));
+        assert_eq!(first.format(COLORS), wgpu::TextureFormat::Bc7RgbaUnormSrgb);
+        let again = Mips::imported(&cache, 3, make);
+        assert_eq!(made.get(), 1);
+        assert_eq!((again.size, again.pixels), (first.size, first.pixels));
+        // The device takes no blocks of a picture with such sides.
+        let odd = Mips::imported(&cache, 4, || Mips::new(&picture(6, 4, |_, _| [9; 4]), None));
+        assert!(!odd.blocks);
+        std::fs::remove_dir_all(cache).unwrap();
+    }
+
+    #[test]
+    fn the_largest_versions_can_be_left_out() {
+        let large = picture(256, 128, |x, _| [x as u8, 0, 0, 255]);
+        let whole = Mips::new(&large, None);
+        let mut half = Mips::new(&large, None);
+        half.skip(1);
+        assert_eq!((half.size, half.count), ((128, 64), whole.count - 1));
+        assert_eq!(half.pixels, whole.pixels[256 * 128 * 4..]);
+        // Not smaller than is worth it, however much is asked for.
+        half.skip(5);
+        assert_eq!(half.size, (128, 64));
+        let mut only = Mips::new(&large, None);
+        only.only_first();
+        assert_eq!((only.count, only.pixels.len()), (1, 256 * 128 * 4));
+        only.skip(1);
+        assert_eq!(only.size, (256, 128));
+    }
+
+    #[test]
+    fn a_picture_is_shown_as_it_is_imported() {
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let textures = Textures::new(&device, &queue);
+        let material = |import| {
+            let texture = picture(4, 4, |x, _| [x as u8, 0, 0, 255]).with_import(import);
+            Material::new(Arc::new(texture))
+        };
+        let upload = |m| textures.upload(&device, &queue, &m, false).unwrap();
+        let usual = upload(material(TextureImport::default()));
+        let sharp = upload(material(TextureImport {
+            sharp: true,
+            ..Default::default()
+        }));
+        let alone = upload(material(TextureImport {
+            mipmaps: false,
+            ..Default::default()
+        }));
+        assert_ne!(usual.id, sharp.id);
+        let one = (16 + 4 + 1) * 4;
+        assert_eq!(textures.memory.bytes(), one + one + 16 * 4);
+        drop((usual, sharp, alone));
+        assert_eq!(textures.memory.bytes(), 0);
     }
 
     #[test]

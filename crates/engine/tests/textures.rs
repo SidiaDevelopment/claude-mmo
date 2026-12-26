@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use engine::{load_animated_gltf, load_gltf, Detail, MeshData};
+use engine::{inspect_model, load_animated_gltf, load_gltf, Detail, FindingKind, MeshData};
 
 struct TempDir(PathBuf);
 
@@ -321,4 +321,64 @@ fn models_can_share_their_pictures() {
     let (barrel, bench) = (of(&barrel), of(&bench));
     let same = |a: &std::sync::Arc<_>| bench.iter().any(|b| std::sync::Arc::ptr_eq(a, b));
     assert!(barrel.iter().any(same), "both are of the same wood");
+}
+
+#[test]
+fn the_report_names_pictures_that_are_missing_or_of_an_odd_size() {
+    let dir = TempDir::new("report");
+    dir.write("model.bin", buffer());
+    let report = |image: &str| {
+        let path = dir.write(
+            "model.gltf",
+            document(image, PLAIN, r#""uri": "model.bin","#),
+        );
+        let report = inspect_model(path);
+        assert_eq!(
+            (report.vertices, report.triangles, report.textures),
+            (3, 1, 1)
+        );
+        assert_eq!(report.joints, 0);
+        let findings = report.findings.into_iter();
+        findings.map(|f| (f.kind, f.text)).collect::<Vec<_>>()
+    };
+    // The picture of the tests is 2x1 pixels.
+    dir.write(
+        "textures/oak wood.png",
+        png(png::ColorType::Rgba, 8, &PIXELS),
+    );
+    let odd = "is 2x1 pixels; both sides should be a multiple of 4.";
+    for uri in ["textures/oak%20wood.png", "textures/oak wood.png"] {
+        let found = report(&format!(r#""uri": "{uri}""#));
+        let text = format!("The texture textures/oak wood.png {odd}");
+        assert_eq!(found, [(FindingKind::TextureSize, text)]);
+    }
+    let inside = report(r#""bufferView": 3, "mimeType": "image/png""#);
+    let text = format!("The texture number 0 (inside the model) {odd}");
+    assert_eq!(inside, [(FindingKind::TextureSize, text)]);
+
+    let missing = report(r#""uri": "textures/gone.png""#);
+    let text = "The texture file textures/gone.png is missing.".to_owned();
+    assert_eq!(missing, [(FindingKind::MissingTexture, text)]);
+    dir.write("textures/broken.png", b"not a picture");
+    let broken = report(r#""uri": "textures/broken.png""#);
+    assert_eq!(broken.len(), 1);
+    assert_eq!(broken[0].0, FindingKind::MissingTexture);
+    assert!(broken[0]
+        .1
+        .starts_with("The texture file textures/broken.png cannot be read: "));
+
+    // A picture of a usual size: nothing to say.
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, 8, 4);
+    encoder.set_color(png::ColorType::Rgba);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[255; 8 * 4 * 4]).unwrap();
+    writer.finish().unwrap();
+    dir.write("textures/fine.png", bytes);
+    assert_eq!(report(r#""uri": "textures/fine.png""#), []);
+
+    let none = inspect_model(dir.0.join("nothing.gltf"));
+    assert_eq!(none.findings.len(), 1);
+    assert_eq!(none.findings[0].kind, FindingKind::Unreadable);
+    assert!(!none.is_clean());
 }

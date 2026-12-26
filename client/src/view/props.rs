@@ -169,7 +169,12 @@ pub fn read_png(path: &Path) -> anyhow::Result<Arc<TextureData>> {
             png::ColorType::Grayscale => data.iter().flat_map(|c| [*c, *c, *c, 255]).collect(),
             other => bail!("{other:?} instead of RGB or grey"),
         };
-        Ok(TextureData::new(info.width, info.height, pixels)?)
+        Ok(TextureData::imported(
+            info.width,
+            info.height,
+            pixels,
+            path,
+        )?)
     };
     let texture = read().with_context(|| format!("cannot read {}", path.display()))?;
     Ok(Arc::new(texture))

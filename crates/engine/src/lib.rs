@@ -172,11 +172,14 @@ mod effects;
 mod error;
 mod gltf_load;
 mod grass;
+pub mod import;
 mod input;
+mod inspect;
 mod lighting;
 mod lights;
 mod material;
 mod mesh_data;
+mod model_import;
 mod night;
 mod particles;
 mod plume;
@@ -214,12 +217,17 @@ pub use gltf_load::{
 };
 pub use grass::{GrassPlant, GrassStyle, GrassView, Wind, GRASS_PUSHERS};
 pub use input::Input;
+pub use inspect::{
+    inspect_mesh, inspect_model, inspect_model_sharing, inspect_texture_size, Finding, FindingKind,
+    ModelReport, LEAST_SIZE, MOST_SIZE, MOST_TEXTURE_SIDE, MOST_TRIANGLES, TEXTURE_BLOCK,
+};
 pub use lighting::{AmbientOcclusion, Atmosphere, Effects, Light, SurfaceDetail};
 pub use lights::{Cone, Flicker, LocalLight, LocalLightStats, LocalLighting, PointLight};
 pub use material::{
     Detail, Displacement, HeightMap, Layer, Material, NormalMap, TextureData, TexturedPart,
 };
 pub use mesh_data::{MeshData, Vertex};
+pub use model_import::ImportStats;
 pub use night::Night;
 pub use particles::{
     longest_life, ChildAt, Emitter, ParticleBlend, ParticleChild, ParticleSprite, ParticleStyle,

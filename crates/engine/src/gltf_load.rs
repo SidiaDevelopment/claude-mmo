@@ -76,6 +76,10 @@ pub fn load_gltf_sharing(
         shared: pictures.clone(),
         ..File::open(path)?
     };
+    read_static(&file).map_err(|reason| unsupported(path, reason))
+}
+
+fn read_static(file: &File) -> Result<MeshData, String> {
     let mut mesh = MeshData::default();
     file.visit(|node, transform| {
         // By the specification, a skinned mesh ignores its node's transform.
@@ -84,14 +88,101 @@ pub fn load_gltf_sharing(
             None => transform,
         };
         for primitive in node.mesh().iter().flat_map(|m| m.primitives()) {
-            let part = read_primitive(&primitive, &file)?.mesh;
+            let part = read_primitive(&primitive, file)?.mesh;
             mesh.append(&part.transformed(transform));
         }
         Ok(())
-    })
-    .and_then(|()| mesh.validate().map_err(|e| e.to_string()))
-    .map_err(|reason| unsupported(path, reason))?;
+    })?;
+    mesh.validate().map_err(|e| e.to_string())?;
     Ok(mesh)
+}
+
+/// A file name as it is written in a glTF file may have `%20` for a space.
+fn percent_decoded(uri: &str) -> String {
+    let mut bytes = Vec::with_capacity(uri.len());
+    let mut rest = uri.as_bytes();
+    while let [first, tail @ ..] = rest {
+        let hex = |b: u8| char::from(b).to_digit(16);
+        match (first, tail) {
+            (b'%', [high, low, after @ ..]) if hex(*high).is_some() && hex(*low).is_some() => {
+                let value = hex(*high).unwrap_or(0) * 16 + hex(*low).unwrap_or(0);
+                bytes.push(value as u8);
+                rest = after;
+            }
+            _ => {
+                bytes.push(*first);
+                rest = tail;
+            }
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// What [`inspect_model`](crate::inspect_model) looks at.
+pub(crate) struct Facts {
+    /// As [`load_gltf`] reads it.
+    pub mesh: Result<MeshData, String>,
+    /// As [`load_animated_gltf`] reads it, if the file has a skin.
+    pub animated: Option<Result<AnimatedModelData, String>>,
+    pub pictures: Vec<PictureFact>,
+    /// For each vertex with joint weights their sum, as the file has them.
+    pub weight_sums: Vec<f32>,
+}
+
+pub(crate) struct PictureFact {
+    /// As the file calls it.
+    pub name: String,
+    /// If it is a file of its own.
+    pub file: Option<PathBuf>,
+    /// Of one that is inside the model, if it can be read.
+    pub size: Option<(u32, u32)>,
+}
+
+pub(crate) fn facts(path: &Path, pictures: &Pictures) -> Result<Facts, ModelError> {
+    let file = File {
+        shared: pictures.clone(),
+        ..File::open(path)?
+    };
+    let folder = path.parent().unwrap_or(Path::new(""));
+    let picture = |image: gltf::Image<'_>| match image.source() {
+        gltf::image::Source::Uri { uri, .. } if !uri.starts_with("data:") => {
+            let name = percent_decoded(uri);
+            PictureFact {
+                file: Some(folder.join(&name)),
+                name,
+                size: None,
+            }
+        }
+        _ => PictureFact {
+            name: match image.name() {
+                Some(name) => format!("{name} (inside the model)"),
+                None => format!("number {} (inside the model)", image.index()),
+            },
+            file: None,
+            size: file.image(&image).map(|texture| texture.size()),
+        },
+    };
+    let mut weight_sums = Vec::new();
+    let primitives = file.document.meshes().flat_map(|m| m.primitives());
+    for primitive in primitives {
+        let Some(accessor) = primitive.get(&Semantic::Weights(0)) else {
+            continue;
+        };
+        let types = [DataType::F32, DataType::U8, DataType::U16];
+        if check(&accessor, &types, &[Dimensions::Vec4], &file.buffers).is_err() {
+            continue;
+        }
+        let reader = primitive.reader(|b| file.buffers.get(b.index()).map(|d| &d[..]));
+        let weights = reader.read_weights(0).map(|w| w.into_f32());
+        weight_sums.extend(weights.into_iter().flatten().map(|w| w.iter().sum::<f32>()));
+    }
+    let skinned = file.document.skins().next().is_some();
+    Ok(Facts {
+        mesh: read_static(&file),
+        animated: skinned.then(|| read_animated(&file)),
+        pictures: file.document.images().map(picture).collect(),
+        weight_sums,
+    })
 }
 
 /// A named place in a model that has no shape: an empty node.
@@ -199,7 +290,7 @@ impl File {
                 }
                 _ => ("embedded", None),
             };
-            let read = || match self.read_image(image) {
+            let read = || match self.read_image(image, file.as_deref()) {
                 Ok(texture) => Some(Arc::new(texture)),
                 Err(reason) => {
                     let model = self.path.display();
@@ -207,7 +298,7 @@ impl File {
                     None
                 }
             };
-            match file {
+            match file.clone() {
                 Some(file) => self.shared.get(file, read),
                 None => read(),
             }
@@ -215,7 +306,12 @@ impl File {
         texture.clone()
     }
 
-    fn read_image(&self, image: &gltf::Image<'_>) -> Result<TextureData, String> {
+    /// `file`: where the picture is, if it is a file of its own.
+    fn read_image(
+        &self,
+        image: &gltf::Image<'_>,
+        file: Option<&Path>,
+    ) -> Result<TextureData, String> {
         // The gltf crate panics if the picture lies outside of its buffer.
         if let gltf::image::Source::View { view, .. } = image.source() {
             let end = view.offset().checked_add(view.length());
@@ -235,7 +331,12 @@ impl File {
         let data = std::panic::catch_unwind(read)
             .map_err(|_| "the picture cannot be read".to_owned())?
             .map_err(|e| e.to_string())?;
-        TextureData::new(data.width, data.height, rgba8(&data)).map_err(|e| e.to_string())
+        let (width, height, pixels) = (data.width, data.height, rgba8(&data));
+        match file {
+            Some(file) => TextureData::imported(width, height, pixels, file),
+            None => TextureData::new(width, height, pixels),
+        }
+        .map_err(|e| e.to_string())
     }
 
     /// The textures of a primitive and where on them the vertices are. `None`

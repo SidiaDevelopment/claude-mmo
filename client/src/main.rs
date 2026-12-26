@@ -212,6 +212,8 @@ fn run(options: Options) -> anyhow::Result<()> {
     let data = data.context("cannot find the data directory; use --data")?;
     let assets = options.assets.clone().or_else(|| locate("assets"));
     let assets = assets.context("cannot find the assets directory; use --assets")?;
+    // What is imported is made once and kept beside the assets.
+    engine::import::set_cache(Some(engine::import::cache_beside(&assets)));
     let preferences = PreferencesFile::open(options.settings_file(&data));
     let graphics_interface = preferences.preferences().graphics.interface;
     let data_dir = data;
@@ -247,6 +249,8 @@ fn run(options: Options) -> anyhow::Result<()> {
         ..Default::default()
     };
     let mut game = engine::run(config, |ctx| {
+        // Before anything is loaded, and only here: what is loaded keeps its size.
+        ctx.set_texture_skip(preferences.preferences().graphics.scene.textures.skip());
         let mut client = Client::new(ctx, (data, data_dir), &assets, network, preferences)?;
         if let Some(account) = account {
             client.use_account(account);

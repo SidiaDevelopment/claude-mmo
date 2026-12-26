@@ -8,7 +8,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3, Vec4, Vec4Swizzles};
 
 use super::mesh::Mesh;
-use crate::Color;
+use crate::{model_import, Camera, Color};
 
 /// How far beyond its bind pose an animated model may reach (a fallen body,
 /// an outstretched arm), as a factor on its size.
@@ -44,6 +44,58 @@ pub(super) struct Caster {
     pub contents: u64,
     /// Somebody who walks, not a thing.
     pub animated: bool,
+}
+
+/// From where the picture is taken and how large it is, to choose the level
+/// of detail of each mesh.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct LevelView {
+    eye: Vec3,
+    fov_y: f32,
+    /// Of the picture, in pixels. 0: everything in full detail.
+    height: f32,
+    /// For development: every mesh at this level, or at its coarsest.
+    forced: Option<usize>,
+}
+
+impl LevelView {
+    /// Everything in full detail.
+    pub const FULL: Self = Self {
+        eye: Vec3::ZERO,
+        fov_y: 0.0,
+        height: 0.0,
+        forced: None,
+    };
+
+    /// Every mesh at this level, or at its coarsest.
+    pub fn forced(level: usize) -> Self {
+        Self {
+            forced: Some(level),
+            ..Self::FULL
+        }
+    }
+
+    pub fn new(camera: &Camera, height: u32) -> Self {
+        Self {
+            eye: camera.position,
+            fov_y: camera.fov_y,
+            height: height as f32,
+            forced: None,
+        }
+    }
+
+    /// For a mesh whose bounds have this middle and radius in the world.
+    fn level(&self, mesh: &Mesh, middle: Vec3, radius: f32) -> usize {
+        if let Some(level) = self.forced {
+            return level.min(mesh.levels().saturating_sub(1));
+        }
+        if self.height <= 0.0 {
+            return 0;
+        }
+        let distance = self.eye.distance(middle);
+        let pixels = model_import::radius_in_pixels(radius, distance, self.fov_y, self.height);
+        mesh.level(pixels)
+    }
 }
 
 struct Batch {
@@ -148,30 +200,53 @@ impl DrawList {
     pub(super) fn visible<'a>(
         &'a self,
         frustum: &Frustum,
+        view: &LevelView,
         out: &mut Vec<Instance>,
     ) -> Vec<Call<'a>> {
-        self.chosen(|center, radius| frustum.touches(center, radius), out)
+        self.chosen(|center, radius| frustum.touches(center, radius), view, out)
     }
 
-    /// The same for any choice by the sphere around an instance.
+    /// The same for any choice by the sphere around an instance. Instances of
+    /// a mesh that are drawn at different levels of detail get a call each.
     pub(super) fn chosen<'a>(
         &'a self,
         wanted: impl Fn(Vec3, f32) -> bool,
+        view: &LevelView,
         out: &mut Vec<Instance>,
     ) -> Vec<Call<'a>> {
         let mut calls = Vec::new();
+        let mut by_level: Vec<(usize, Instance)> = Vec::new();
         for Batch { mesh, instances } in &self.batches {
             let sphere = sphere_of(mesh);
             let first = out.len() as u32;
-            out.extend(instances.iter().filter(|i| {
-                let (center, radius) = sphere(i);
-                wanted(center, radius)
+            if mesh.levels() < 2 || (view.height <= 0.0 && view.forced.is_none()) {
+                out.extend(instances.iter().filter(|i| {
+                    let (center, radius, _) = sphere(i);
+                    wanted(center, radius)
+                }));
+                let end = out.len() as u32;
+                if end > first {
+                    calls.push(Call {
+                        mesh,
+                        instances: first..end,
+                        level: 0,
+                    });
+                }
+                continue;
+            }
+            by_level.clear();
+            by_level.extend(instances.iter().filter_map(|i| {
+                let (center, radius, own) = sphere(i);
+                wanted(center, radius).then(|| (view.level(mesh, center, own), *i))
             }));
-            let end = out.len() as u32;
-            if end > first {
+            by_level.sort_by_key(|(level, _)| *level);
+            for run in by_level.chunk_by(|a, b| a.0 == b.0) {
+                let first = out.len() as u32;
+                out.extend(run.iter().map(|(_, instance)| *instance));
                 calls.push(Call {
                     mesh,
-                    instances: first..end,
+                    instances: first..out.len() as u32,
+                    level: run[0].0,
                 });
             }
         }
@@ -187,7 +262,7 @@ impl DrawList {
         for (batch, Batch { mesh, instances }) in self.batches.iter().enumerate() {
             let sphere = sphere_of(mesh);
             for (i, instance) in instances.iter().enumerate() {
-                let (middle, radius) = sphere(instance);
+                let (middle, radius, _) = sphere(instance);
                 // Only calculated for what lies in one of them.
                 let mut contents = None;
                 for (list, (at, reach)) in near.iter_mut().zip(spheres) {
@@ -245,9 +320,12 @@ impl DrawList {
             out.push(instances[caster.instance]);
             match calls.last_mut().filter(|_| last == Some(caster.batch)) {
                 Some(call) => call.instances.end = place + 1,
+                // The map of a light is kept while nothing in it moves, wherever
+                // the camera goes: it has to be right from close by.
                 None => calls.push(Call {
                     mesh,
                     instances: place..place + 1,
+                    level: 0,
                 }),
             }
             last = Some(caster.batch);
@@ -256,12 +334,14 @@ impl DrawList {
     }
 }
 
-/// Finds the sphere around an instance of a mesh.
-fn sphere_of(mesh: &Mesh) -> impl Fn(&Instance) -> (Vec3, f32) {
+/// Finds the sphere around an instance of a mesh: its middle, its radius with
+/// everything that can move the mesh, and the radius of the bounds alone.
+fn sphere_of(mesh: &Mesh) -> impl Fn(&Instance) -> (Vec3, f32, f32) {
     let (lo, hi) = mesh.bounds();
     let center = (lo + hi) * 0.5;
     let reach = if mesh.is_skinned() { POSE_REACH } else { 1.0 };
-    let radius = (hi - lo).length() * 0.5 * reach;
+    let own = (hi - lo).length() * 0.5;
+    let radius = own * reach;
     let (sway, reach) = (mesh.sway_reach(), mesh.reach());
     move |instance| {
         let model = Mat4::from_cols_array_2d(&instance.model);
@@ -271,6 +351,7 @@ fn sphere_of(mesh: &Mesh) -> impl Fn(&Instance) -> (Vec3, f32) {
         (
             model.transform_point3(center),
             (radius + sway) * scale + reach,
+            own * scale,
         )
     }
 }
@@ -278,6 +359,8 @@ fn sphere_of(mesh: &Mesh) -> impl Fn(&Instance) -> (Vec3, f32) {
 pub(super) struct Call<'a> {
     pub mesh: &'a Mesh,
     pub instances: Range<u32>,
+    /// The level of detail; 0 is the full one.
+    pub level: usize,
 }
 
 /// The space a camera or a light sees, as planes pointing inwards.

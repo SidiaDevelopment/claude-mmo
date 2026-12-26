@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 
-use super::batch::{Call, Frustum, Instance};
+use super::batch::{Call, Frustum, Instance, LevelView};
 use super::effect_pass::EffectPass;
 use super::gpu_timer::{GpuTimer, Pass};
 use super::grass::{wind_settings, GrassPass};
@@ -490,7 +490,18 @@ impl MeshPass {
 
         self.staging.clear();
         let camera_frustum = Frustum::new(view_projection);
-        let calls = scene.draws.visible(&camera_frustum, &mut self.staging);
+        // Shadows are of the same triangles as the picture: other ones would
+        // throw shadows onto their own surface.
+        let level_view = if let Some(level) = scene.forced_level {
+            LevelView::forced(level as usize)
+        } else if scene.levels_of_detail {
+            LevelView::new(&scene.camera, targets.size().1)
+        } else {
+            LevelView::FULL
+        };
+        let calls = scene
+            .draws
+            .visible(&camera_frustum, &level_view, &mut self.staging);
         let seen = self.staging.len();
         // One list for each cascade; `None` if it is not drawn in this frame.
         let shadow_calls: Vec<Option<Vec<Call>>> = cascades
@@ -503,7 +514,7 @@ impl MeshPass {
                         && cascade.wants(&camera_frustum, &light, center, radius)
                 };
                 cascade.draw.then(|| {
-                    let mut calls = scene.draws.chosen(wants, &mut self.staging);
+                    let mut calls = scene.draws.chosen(wants, &level_view, &mut self.staging);
                     // Hundreds of thousands of triangles for the shadows of single
                     // stones, which are only seen from close by.
                     if i > 0 {
@@ -1015,7 +1026,7 @@ impl MeshPass {
                 call.mesh.bind(pass);
                 for part in parts {
                     pass.set_bind_group(1, &part.texture.bind_group, &[]);
-                    pass.draw_indexed(part.indices.clone(), 0, call.instances.clone());
+                    pass.draw_indexed(part.at(call.level), 0, call.instances.clone());
                 }
             }
         }
@@ -1048,7 +1059,7 @@ impl MeshPass {
                 call.mesh.bind(pass);
                 for part in parts {
                     pass.set_bind_group(1, &part.texture.bind_group, &[]);
-                    pass.draw_indexed(part.indices.clone(), 0, call.instances.clone());
+                    pass.draw_indexed(part.at(call.level), 0, call.instances.clone());
                 }
             }
         }
@@ -1455,6 +1466,8 @@ mod tests {
             shadow_radius: 40.0,
             shadow_quality: ShadowQuality::SINGLE,
             show_cascades: false,
+            levels_of_detail: true,
+            forced_level: None,
             post: Default::default(),
             particles: Default::default(),
             surfaces: Default::default(),
@@ -1561,6 +1574,171 @@ mod tests {
         let stats = record(&scene);
         assert_eq!((stats.seen, stats.shadowed, stats.shadow_maps), (1, 1, 0));
         assert!(stats.entries > 0);
+
+        // A ball with many triangles is small in this picture of 64 pixels:
+        // it is drawn with fewer of them, in the shadows too.
+        let ball = mesh(&MeshData::sphere(1.0, 48));
+        let full = ball.triangles();
+        assert!(ball.levels() > 1 && full > 2000);
+        scene.draws.clear();
+        for at in [Vec3::ZERO, Vec3::X * 3.0] {
+            scene
+                .draws
+                .add(&ball, [(Mat4::from_translation(at), Color::WHITE)]);
+        }
+        scene.shadow_quality = ShadowQuality::SINGLE;
+        let mut record = |scene: &Scene| {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            let (device, textures) = (&device, &uploader.textures);
+            pass.record(
+                device,
+                &queue,
+                &mut encoder,
+                &targets,
+                textures,
+                scene,
+                &timer,
+                false,
+            )
+        };
+        let coarse = record(&scene);
+        assert_eq!((coarse.scene.instances, coarse.scene.draw_calls), (2, 1));
+        assert!(coarse.scene.triangles < full, "{:?}", coarse.scene);
+        assert_eq!(coarse.shadows.triangles, coarse.scene.triangles);
+        scene.levels_of_detail = false;
+        let fine = record(&scene);
+        assert_eq!(fine.scene.triangles, 2 * full);
+        assert_eq!(fine.shadows.triangles, 2 * full);
+        assert_eq!(fine.scene.vertices, coarse.scene.vertices);
+    }
+
+    #[test]
+    fn instances_are_drawn_at_the_level_of_their_size() {
+        let (device, queue) = crate::render::gpu::noop();
+        let uploader = Uploader::new(&device, &queue);
+        let ball = Mesh::upload(&uploader, &MeshData::sphere(1.0, 48), None).unwrap();
+        let cube = Mesh::upload(&uploader, &MeshData::cuboid(Vec3::ONE), None).unwrap();
+        assert!(ball.levels() >= 3);
+        assert_eq!((cube.levels(), cube.level(0.1)), (1, 0));
+        // Coarser as it gets smaller, and never more triangles.
+        let sizes = [1e6, 1000.0, 300.0, 100.0, 30.0, 10.0, 3.0, 0.0];
+        let levels = sizes.map(|pixels| ball.level(pixels));
+        assert!(levels.is_sorted(), "{levels:?}");
+        assert_eq!((levels[0], levels[7]), (0, ball.levels() - 1));
+        for pair in levels.windows(2) {
+            assert!(ball.triangles_at(pair[1]) <= ball.triangles_at(pair[0]));
+        }
+        assert_eq!(ball.triangles_at(0), ball.triangles());
+        assert_eq!(ball.triangles_at(99), ball.triangles());
+
+        let mut draws = DrawList::default();
+        let distances = [3.0, 4000.0, 5.0, 4100.0, 40.0, 0.5];
+        for distance in distances {
+            let at = Mat4::from_translation(Vec3::NEG_Z * distance);
+            draws.add(&ball, [(at, Color::WHITE)]);
+            draws.add(&cube, [(at, Color::WHITE)]);
+        }
+        let camera = Camera::look_at(Vec3::ZERO, Vec3::NEG_Z);
+        let view = LevelView::new(&camera, 1440);
+        let mut out = Vec::new();
+        let calls = draws.chosen(|_, _| true, &view, &mut out);
+        // The ball has a call for each level in use, the cube one.
+        let (balls, cubes) = calls.split_at(calls.len() - 1);
+        assert_eq!((cubes[0].level, cubes[0].instances.len()), (0, 6));
+        assert!(balls.len() >= 2);
+        let mut end = 0;
+        let mut seen = 0;
+        for call in balls {
+            assert_eq!(call.instances.start, end);
+            end = call.instances.end;
+            for instance in &out[call.instances.start as usize..end as usize] {
+                let distance = -instance.model[3][2];
+                assert!(distances.contains(&distance));
+                let pixels = crate::model_import::radius_in_pixels(
+                    (ball.bounds().1 - ball.bounds().0).length() * 0.5,
+                    distance,
+                    camera.fov_y,
+                    1440.0,
+                );
+                assert_eq!(call.level, ball.level(pixels), "at {distance} m");
+                seen += 1;
+            }
+        }
+        assert_eq!(seen, 6);
+        let closest = &out[balls[0].instances.start as usize..balls[0].instances.end as usize];
+        assert_eq!(balls[0].level, 0);
+        // The eye is inside the one at half a metre.
+        assert!(closest.iter().any(|i| i.model[3][2] == -0.5));
+        let farthest = balls.last().unwrap();
+        assert_eq!(
+            (farthest.level, farthest.instances.len()),
+            (ball.levels() - 1, 2)
+        );
+        let stats = PassStats::of_calls(balls, false);
+        assert!(stats.triangles < 6 * ball.triangles());
+        assert!(stats.triangles > 2 * ball.triangles());
+
+        // Switched off: one call in full detail.
+        out.clear();
+        let calls = draws.chosen(|_, _| true, &LevelView::FULL, &mut out);
+        assert_eq!(calls.len(), 2);
+        assert_eq!((calls[0].level, calls[0].instances.len()), (0, 6));
+    }
+
+    #[test]
+    fn every_level_has_all_parts_and_the_shape_in_one_piece() {
+        let (device, queue) = crate::render::gpu::noop();
+        let uploader = Uploader::new(&device, &queue);
+        let material = |shade: u8, alpha_cutoff| Material {
+            alpha_cutoff,
+            ..Material::new(Arc::new(TextureData::new(1, 1, vec![shade; 4]).unwrap()))
+        };
+        let ball =
+            |x: f32| MeshData::sphere(1.0, 32).transformed(Mat4::from_translation(Vec3::X * x));
+        let mut data = ball(0.0).textured(material(200, Some(0.5)));
+        data.append(&ball(3.0).textured(material(90, None)));
+        data.append(&ball(6.0));
+        let mesh = Mesh::upload(&uploader, &data, None).unwrap();
+        assert!(mesh.levels() > 1);
+        let (parts, shape) = (mesh.parts(false), mesh.parts(true));
+        assert_eq!((parts.len(), shape.len()), (3, 2));
+        let mut end = 0;
+        for level in 0..mesh.levels() {
+            let ranges: Vec<_> = parts.iter().map(|p| p.at(level)).collect();
+            for range in &ranges {
+                assert_eq!(range.start, end);
+                assert!(range.end > range.start && (range.end - range.start) % 3 == 0);
+                end = range.end;
+            }
+            assert_eq!(
+                u64::from(end - ranges[0].start) / 3,
+                mesh.triangles_at(level)
+            );
+            // Both plain parts as one, and the one with holes.
+            assert_eq!(shape[0].at(level), ranges[0].start..ranges[1].end);
+            assert_eq!(shape[1].at(level), ranges[2]);
+        }
+        assert_eq!(parts[0].at(0), parts[0].indices);
+        assert_eq!(parts[0].at(99), parts[0].indices);
+        // It moves in the wind with the same levels.
+        let swaying = mesh.swaying(Sway::default());
+        assert_eq!(swaying.levels(), mesh.levels());
+        assert_eq!(swaying.parts(false)[2].at(1), parts[2].at(1));
+
+        // Ground keeps every triangle.
+        let layer = crate::Layer {
+            texture: TextureData::white(),
+            scale: 1.0,
+            relief: 0.0,
+            detail: Default::default(),
+        };
+        let ground = ball(0.0).textured(Material {
+            layers: vec![layer],
+            ..material(90, None)
+        });
+        let ground = Mesh::upload(&uploader, &ground, None).unwrap();
+        assert_eq!(ground.parts(false)[0].texture.surface, Surface::Layered);
+        assert_eq!(ground.levels(), 1);
     }
 
     /// On a pretend device: the shaders and the layouts fit, and what is drawn
@@ -1580,7 +1758,15 @@ mod tests {
         });
         let uploader = Uploader::new(&device, &queue);
         let memory = &uploader.textures.memory;
-        let picture = EffectPicture::upload(&device, &queue, memory, (2, 2), &[255; 16]).unwrap();
+        let picture = EffectPicture::upload(
+            &device,
+            &queue,
+            memory,
+            (2, 2),
+            &[255; 16],
+            Default::default(),
+        )
+        .unwrap();
         let mut scene = Scene {
             camera: Camera::look_at(Vec3::new(0.0, 3.0, 10.0), Vec3::ZERO),
             light: Light::default(),
@@ -1599,6 +1785,8 @@ mod tests {
             shadow_radius: 40.0,
             shadow_quality: ShadowQuality::SINGLE,
             show_cascades: false,
+            levels_of_detail: true,
+            forced_level: None,
             post: Default::default(),
             particles: Default::default(),
             surfaces: Default::default(),
@@ -1825,6 +2013,7 @@ mod tests {
         let calls = [Call {
             mesh: &mesh,
             instances: 0..10,
+            level: 0,
         }];
         let stats = PassStats::of_calls(&calls, false);
         assert_eq!((stats.draw_calls, stats.triangles), (3, 600));

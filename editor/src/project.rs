@@ -235,7 +235,10 @@ impl Project {
                 let path = entry.path();
                 let name = entry.file_name().to_string_lossy().into_owned();
                 // The variants of an effect are shown under it.
-                let hidden = name.starts_with('.') || name.ends_with(".variants");
+                let hidden = name.starts_with('.')
+                    || name.ends_with(".variants")
+                    // How a file is imported: shown with the file, in the Inspector.
+                    || name.ends_with(".meta");
                 let folder = path.is_dir();
                 (!hidden).then_some(Node { path, name, folder })
             })

@@ -124,6 +124,10 @@ pub(crate) struct Scene {
     pub shadow_quality: ShadowQuality,
     /// Colours the cascades.
     pub show_cascades: bool,
+    /// See `Context::set_levels_of_detail`.
+    pub levels_of_detail: bool,
+    /// See `Context::force_level_of_detail`.
+    pub forced_level: Option<u32>,
     pub post: PostSettings,
     pub particles: ParticleSystem,
     /// The surfaces and ribbons of this frame; see `effects`.
@@ -301,13 +305,33 @@ impl Renderer {
         size: (u32, u32),
         rgba: &[u8],
     ) -> Result<EffectPicture, ModelError> {
+        // Made in the run, so there is nothing to keep of it.
+        let how = crate::import::TextureImport {
+            compress: false,
+            ..Default::default()
+        };
+        self.upload_effect_picture(size, rgba, how)
+    }
+
+    fn upload_effect_picture(
+        &self,
+        size: (u32, u32),
+        rgba: &[u8],
+        how: crate::import::TextureImport,
+    ) -> Result<EffectPicture, ModelError> {
         let memory = &self.uploader.textures.memory;
-        EffectPicture::upload(&self.gpu.device, &self.gpu.queue, memory, size, rgba)
+        EffectPicture::upload(&self.gpu.device, &self.gpu.queue, memory, size, rgba, how)
     }
 
     pub fn load_effect_picture(&self, path: &std::path::Path) -> Result<EffectPicture, ModelError> {
         let (size, rgba) = effect_picture::read_png(path)?;
-        self.create_effect_picture(size, &rgba)
+        let how = crate::import::texture(path);
+        let (size, rgba) = crate::import::shrink(size, &rgba, how.max_size);
+        self.upload_effect_picture(size, &rgba, how)
+    }
+
+    pub fn set_texture_skip(&mut self, levels: u32) {
+        self.uploader.textures.set_skip(levels);
     }
 
     pub fn stats(&self) -> RenderStats {
