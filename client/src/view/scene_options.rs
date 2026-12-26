@@ -88,6 +88,8 @@ pub struct SceneOptions {
     pub shadows: ShadowLevel,
     pub glow: bool,
     pub particles: bool,
+    /// Lanterns, fires and spells light smoke that has a body.
+    pub smoke_lights: bool,
     /// Needs the calculated sky.
     pub time: TimeOfDay,
     /// Length of a day of the day cycle.
@@ -115,6 +117,7 @@ impl Default for SceneOptions {
             shadows: ShadowLevel::default(),
             glow: true,
             particles: true,
+            smoke_lights: false,
             time: TimeOfDay::default(),
             day_minutes: 20,
             night_brightness: 60,
@@ -174,6 +177,7 @@ impl SceneOptions {
             ..LocalLighting::default()
         });
         ctx.set_lighting(self.lighting);
+        ctx.set_plume_lights(self.smoke_lights);
         ctx.set_bloom(self.glow.then(Bloom::default));
         ctx.set_emissive_strength(if self.glow { GLOWING } else { 1.0 });
     }

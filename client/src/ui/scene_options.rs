@@ -150,6 +150,12 @@ pub fn show(ui: &mut Ui, options: &mut SceneOptions) {
             "Particles",
             "Smoke, dust, sparks and the traces of magic.",
         ),
+        (
+            &mut options.smoke_lights,
+            "Lights in smoke",
+            "Lanterns, fires and spells light the large clouds of smoke too. \
+             Costs more while such a cloud is in view.",
+        ),
     ] {
         ui.checkbox(on, name);
         theme::note(ui, note);

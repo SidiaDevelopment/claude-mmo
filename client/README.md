@@ -60,7 +60,7 @@ another file.
 {
   "camera": { "close_up": "face", "field_of_view": 60.0, "look_at_height": 1.5, "shake": true },
   "display": { "frame_limit": 500, "graphics_interface": "automatic", "performance_window": false, "show_fps": true, "vsync": true },
-  "graphics": { "ambient_occlusion": "high", "clouds": "medium", "day_minutes": 20, "knows_world_time": true, "fog": true, "glow": true, "grass": "high", "light_shadows": 2, "lighting": "medium", "lightning_flashes": "full", "night_brightness": 60, "particles": true, "rain_detail": "medium", "shadows": "medium", "sky": true, "sky_light": true, "surface_detail": "displacement", "time_of_day": "world", "tone_mapping": true, "view_distance": "normal", "water": "medium", "weather": "automatic" },
+  "graphics": { "ambient_occlusion": "high", "clouds": "medium", "day_minutes": 20, "knows_world_time": true, "fog": true, "glow": true, "grass": "high", "light_shadows": 2, "lighting": "medium", "lightning_flashes": "full", "night_brightness": 60, "particles": true, "smoke_lights": false, "rain_detail": "medium", "shadows": "medium", "sky": true, "sky_light": true, "surface_detail": "displacement", "time_of_day": "world", "tone_mapping": true, "view_distance": "normal", "water": "medium", "weather": "automatic" },
   "sound": { "effects": 0.7, "music": 0.7, "muted": false }
 }
 ```
@@ -308,7 +308,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `camera_behind` | the camera is behind the character |
 | `camera_stage world\|body\|face` | the camera begins to glide there (0.3 s); `camera` with a distance goes back to the world |
 | `camera_options HEIGHT [FOV]` | at once; look-at height in metres and field of view in degrees (60), as in the options |
-| `effect sky_light\|tone_mapping\|fog\|all on\|off`, `effect ambient_occlusion off\|low\|high`, `effect surface_detail off\|normal_maps\|displacement`, `effect grass off\|low\|medium\|high`, `effect shadows old\|low\|medium\|high`, `effect sky\|glow\|particles on\|off`, `effect light_shadows 0\|2\|4\|8\|16\|32`, `effect night_brightness 0-100`, `effect view_distance near\|normal\|far`, `effect lighting low\|medium\|high`, `effect water off\|low\|medium\|high`, `effect clouds off\|low\|medium\|high` | at once, as in the options; `all` leaves these last three groups and the grass as they are |
+| `effect sky_light\|tone_mapping\|fog\|all on\|off`, `effect ambient_occlusion off\|low\|high`, `effect surface_detail off\|normal_maps\|displacement`, `effect grass off\|low\|medium\|high`, `effect shadows old\|low\|medium\|high`, `effect sky\|glow\|particles\|smoke_lights on\|off`, `effect light_shadows 0\|2\|4\|8\|16\|32`, `effect night_brightness 0-100`, `effect view_distance near\|normal\|far`, `effect lighting low\|medium\|high`, `effect water off\|low\|medium\|high`, `effect clouds off\|low\|medium\|high` | at once, as in the options; `all` leaves these last three groups and the grass as they are |
 | `eye X Y Z TO_X TO_Y TO_Z [FOV]`, `eye off` | looks from a place in the world to another, for pictures of the scenery; the character stays where it is |
 | `stand_still_at SECONDS` | wind, clouds, flickering lights and the sea are as at this time (10 from the start on). With one step after the other this makes a film |
 | `stand_still_at off` | they go on with the clock, as in the game |

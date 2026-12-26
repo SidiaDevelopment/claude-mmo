@@ -341,7 +341,7 @@ impl ParticlePass {
                     while from < range.end {
                         match things[from].1 {
                             Thing::Cloud(cloud) => {
-                                plumes.draw(&mut pass, cloud);
+                                plumes.draw(&mut pass, cloud, lamps);
                                 from += 1;
                             }
                             Thing::Surface(first) => {

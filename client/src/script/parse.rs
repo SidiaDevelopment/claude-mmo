@@ -44,6 +44,7 @@ pub enum Effect {
     Shadows(ShadowLevel),
     Glow(bool),
     Particles(bool),
+    SmokeLights(bool),
     LightShadows(u32),
     Clouds(CloudQuality),
     Lighting(Lighting),
@@ -70,6 +71,7 @@ impl Effect {
             Self::Shadows(level) => graphics.scene.shadows = level,
             Self::Glow(on) => graphics.scene.glow = on,
             Self::Particles(on) => graphics.scene.particles = on,
+            Self::SmokeLights(on) => graphics.scene.smoke_lights = on,
             Self::NightBrightness(percent) => graphics.scene.night_brightness = percent,
             Self::View(view) => graphics.scene.view = view,
             Self::Lighting(lighting) => graphics.scene.lighting = lighting,
@@ -162,6 +164,7 @@ fn effect(name: &str, value: &str) -> Result<Effect> {
         "sky" => Effect::Sky(on),
         "glow" => Effect::Glow(on),
         "particles" => Effect::Particles(on),
+        "smoke_lights" => Effect::SmokeLights(on),
         "tone_mapping" => Effect::ToneMapping(on),
         "fog" => Effect::Fog(on),
         other => bail!("there is no effect {other:?}"),
@@ -1480,6 +1483,7 @@ mod tests {
             ("shadows", "old"),
             ("glow", "off"),
             ("particles", "off"),
+            ("smoke_lights", "on"),
         ] {
             effect(name, value).unwrap().apply(&mut graphics);
         }
@@ -1488,6 +1492,7 @@ mod tests {
             shadows: ShadowLevel::Old,
             glow: false,
             particles: false,
+            smoke_lights: true,
             ..SceneOptions::default()
         };
         assert_eq!(graphics.scene, old);

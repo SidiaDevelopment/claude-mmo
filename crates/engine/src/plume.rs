@@ -142,6 +142,8 @@ pub(crate) struct PlumeData {
 #[derive(Default)]
 pub(crate) struct PlumeList {
     items: Vec<(Mat4, Plume)>,
+    /// Lanterns, fires and spells light them too. Stays over `clear`.
+    pub lamps: bool,
 }
 
 impl PlumeList {

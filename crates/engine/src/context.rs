@@ -514,6 +514,18 @@ impl Context {
         self.scene.plumes.add(transform, plume);
     }
 
+    /// Whether smoke with a body is lit by local lights as well: the fire
+    /// under it, a lantern beside it, the flash of a spell. Off at first. On, a
+    /// cloud costs up to a third more where lights reach it, and nothing more
+    /// where none does. They throw no shadows in it.
+    pub fn set_plume_lights(&mut self, on: bool) {
+        self.scene.plumes.lamps = on;
+    }
+
+    pub fn plume_lights(&self) -> bool {
+        self.scene.plumes.lamps
+    }
+
     /// A lantern, a fire, a portal: a light that shines until the
     /// [`LocalLight`] is dropped. Several hundred may exist; only those near a
     /// place cost something there. See `crates/engine/LIGHTS.md`.

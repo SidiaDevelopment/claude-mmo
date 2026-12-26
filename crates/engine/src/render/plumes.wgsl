@@ -49,6 +49,25 @@ const PLUME_STEPS: i32 = 72;
 const SUN_STEPS: i32 = 4;
 // The angle over which one pattern of lumps is turned before the next takes over.
 const ROLL_PART: f32 = 1.3;
+// With the light of lanterns, fires and spells. Off: nothing of them is read.
+override LAMPS: bool = false;
+// So many of the lights near a place light the smoke there.
+const MOST_LAMPS: u32 = 8u;
+
+// What the local lights give smoke at a place: it has no side that faces them,
+// so less than a surface would get. `inside`: how deep in the cloud, 0 to 1;
+// little gets there.
+fn lamps_in_smoke(world: vec3<f32>, inside: f32) -> vec3<f32> {
+    let near = lights_near(world);
+    var sum = vec3<f32>(0.0);
+    for (var i = 0u; i < min(near.y, MOST_LAMPS); i++) {
+        sum += ray_to(local_cells[near.x + i], world).color;
+    }
+    sum *= beside_daylight() * 0.3 * mix(1.0, 0.12, inside);
+    // A light that stands in the cloud is far too bright for what is next to
+    // it: the more there is, the less of it counts.
+    return sum / (1.0 + 1.5 * max(sum.r, max(sum.g, sum.b)));
+}
 
 struct PlumeOutput {
     @builtin(position) clip_position: vec4<f32>,
@@ -307,6 +326,12 @@ fn fs_plume(in: PlumeOutput) -> @location(0) vec4<f32> {
             let sky_part = mix(from_below, from_above, 0.35 + 0.65 * sunlit) * open;
             let body = mix(plume.color.rgb, vec3<f32>(0.82, 0.83, 0.86), smoke.pale);
             var here = body * (sun * sunlit * 0.85 + sky_part);
+            if LAMPS {
+                if has_local_lights() {
+                    let place = (plume.to_world * vec4<f32>(p, 1.0)).xyz;
+                    here += body * lamps_in_smoke(place, smoke.inside);
+                }
+            }
 
             // It burns from the depth that the heat leaves cold, and shows in
             // the gaps between the lumps: on them lies a cold crust. Only when

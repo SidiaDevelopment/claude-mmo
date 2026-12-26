@@ -270,6 +270,12 @@ between the lumps. It stops at whatever solid thing is in front.
 moves those of the stem upwards; add to them in every frame. Sun, sky,
 `dim_scene` and fog change it; local lights do not. Up to 8 in a frame.
 
+Lanterns, fires and the lights of spells light such smoke only after
+`ctx.set_plume_lights(true)` (off at first; the client's option "Lights in
+smoke"). Up to eight of the lights near each place in the cloud count; they
+throw no shadows in it, and deep inside little of them arrives. A cloud then
+costs up to a third more where lights reach it.
+
 ## What is drawn when
 
 After everything solid, water and rain, in one pass with the particles, before

@@ -31,7 +31,10 @@ struct Settings {
 }
 
 pub(super) struct PlumePass {
-    pipeline: wgpu::RenderPipeline,
+    /// Without and with local lights.
+    pipelines: [wgpu::RenderPipeline; 2],
+    /// Whether local lights are wanted on what was prepared.
+    lamps: bool,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     settings: wgpu::Buffer,
@@ -97,6 +100,8 @@ impl PlumePass {
                     include_str!("tone.wgsl"),
                     include_str!("common.wgsl"),
                     include_str!("sky.wgsl"),
+                    include_str!("shadow.wgsl"),
+                    include_str!("lights.wgsl"),
                     include_str!("plumes.wgsl")
                 )
                 .into(),
@@ -112,42 +117,49 @@ impl PlumePass {
             ],
             immediate_size: 0,
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("plumes"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_plume"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: Default::default(),
-            // The shader reads how far the scene is and stops there.
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::Always),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: wgpu::MultisampleState {
-                count: SAMPLES,
+        let pipeline = |constants: &[(&str, f64)]| {
+            let options = wgpu::PipelineCompilationOptions {
+                constants,
                 ..Default::default()
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_plume"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    ..SCENE_FORMAT.into()
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+            };
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("plumes"),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_plume"),
+                    compilation_options: options.clone(),
+                    buffers: &[],
+                },
+                primitive: Default::default(),
+                // The shader reads how far the scene is and stops there.
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(wgpu::CompareFunction::Always),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: wgpu::MultisampleState {
+                    count: SAMPLES,
+                    ..Default::default()
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_plume"),
+                    compilation_options: options,
+                    targets: &[Some(wgpu::ColorTargetState {
+                        blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                        ..SCENE_FORMAT.into()
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
         Self {
-            pipeline,
+            pipelines: [pipeline(&[]), pipeline(&[("LAMPS", 1.0)])],
+            lamps: false,
             layout,
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("plumes"),
@@ -191,6 +203,7 @@ impl PlumePass {
         targets: &Targets,
     ) -> usize {
         list.build(&mut self.staging);
+        self.lamps = list.lamps;
         self.depths.clear();
         if self.staging.is_empty() {
             return 0;
@@ -254,15 +267,15 @@ impl PlumePass {
         }
     }
 
-    /// Draws one of what was prepared.
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, plume: usize) {
+    /// Draws one of what was prepared. `lamps`: there are local lights.
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, plume: usize, lamps: bool) {
         let Some((_, group)) = &self.bind_group else {
             return;
         };
         if plume >= self.staging.len() {
             return;
         }
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(&self.pipelines[usize::from(lamps && self.lamps)]);
         pass.set_bind_group(1, group, &[]);
         pass.draw(0..3, plume as u32..plume as u32 + 1);
     }
