@@ -11,8 +11,8 @@ use collision::path::{PathFinder, Region};
 use collision::CollisionWorld;
 use gamedata::{GameData, MapDef};
 use protocol::{
-    EnteredWorld, EntityId, GameEvent, ItemLocation, ItemView, MoveInput, ServerMsg, TradeClosed,
-    Vec3, EQUIP_SLOT_WEAPON, TICK_DT,
+    EnteredWorld, EntityId, GameEvent, ItemId, ItemLocation, ItemView, MapId, MoveInput, ServerMsg,
+    TradeClosed, Vec3, EQUIP_SLOT_WEAPON, TICK_DT,
 };
 use rules::{Item, Place};
 use uuid::Uuid;
@@ -156,7 +156,7 @@ pub(super) struct Scratch {
 }
 
 pub struct MapState {
-    pub key: Arc<str>,
+    pub id: MapId,
     pub(super) data: Arc<GameData>,
     pub(super) def: MapDef,
     pub(super) collision: CollisionWorld,
@@ -203,9 +203,9 @@ impl MapState {
         };
         let walkable = Region::around(&def, &collision, radius, start);
         let spawners = Spawner::load(&def, &data, &collision)?;
-        let townsfolk = Townsfolk::of(&def.key);
+        let townsfolk = Townsfolk::of(&def);
         let mut map = Self {
-            key: def.key.as_str().into(),
+            id: def.id,
             grid: Grid::new(def.min, def.max, data.game.world.view_distance),
             data,
             def,
@@ -378,7 +378,7 @@ impl MapState {
         };
         player.send(&ServerMsg::EnteredWorld(Box::new(EnteredWorld {
             character_id: player.character.id,
-            map: self.key.to_string(),
+            map: self.id,
             you: id,
             position: player.character.position,
             yaw: player.character.yaw,
@@ -468,13 +468,13 @@ impl MapState {
     }
 }
 
-/// Template key of the weapon others see.
-pub fn weapon(character: &Character) -> Option<String> {
+/// The weapon others see.
+pub fn weapon(character: &Character) -> Option<ItemId> {
     character
         .belongings
         .inventory()
         .at(Place::Equipped(EQUIP_SLOT_WEAPON))
-        .map(|i| i.template.clone())
+        .map(|i| i.template)
 }
 
 pub fn item_view(item: &Item) -> ItemView {
@@ -484,7 +484,7 @@ pub fn item_view(item: &Item) -> ItemView {
     };
     ItemView {
         id: item.id,
-        template: item.template.clone(),
+        template: item.template,
         location,
         slot,
         quantity: item.quantity,

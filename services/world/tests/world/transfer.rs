@@ -8,7 +8,7 @@ use tonic::Code;
 use uuid::Uuid;
 
 use crate::env::{open_and_enter, owned_by, wait_until, Env, Row};
-use crate::fake_core::{Behaviour, Event, FakeCore, Outcome};
+use crate::fake_core::{map_id, map_key, Behaviour, Event, FakeCore, Outcome};
 use crate::isolated::{HEARTBEAT_TIMEOUT, PATIENCE};
 
 const TARGET: (f32, f32) = (5.0, -6.5);
@@ -49,10 +49,10 @@ impl Scene {
             core_id: "core-1".into(),
             character_id: self.character.to_string(),
             owner_epoch: 1,
-            target_map: "meadow".into(),
+            target_map_id: map_id("meadow"),
             target_x: TARGET.0,
             target_z: TARGET.1,
-            source_map: "town".into(),
+            source_map_id: map_id("town"),
             source_x: 1.5,
             source_z: -30.0,
         }
@@ -76,7 +76,7 @@ impl Scene {
             .await;
         let core = if map == "town" { "core-1" } else { "core-2" };
         assert_eq!(
-            (reply.core_id.as_str(), reply.map_key.as_str()),
+            (reply.core_id.as_str(), map_key(reply.map_id).as_str()),
             (core, map)
         );
         assert!(reply.owner_epoch > before.epoch);
@@ -193,23 +193,30 @@ async fn refusals_change_nothing(pool: PgPool) {
             }
         }),
         ("unknown map", {
-            let target_map = "atlantis".into();
+            let target_map_id = map_id("atlantis");
             TransferCharacterRequest {
-                target_map,
+                target_map_id,
                 ..good.clone()
             }
         }),
         ("no map", {
-            let target_map = String::new();
+            let target_map_id = 0;
             TransferCharacterRequest {
-                target_map,
+                target_map_id,
+                ..good.clone()
+            }
+        }),
+        ("a number that is no id", {
+            let target_map_id = 65_537;
+            TransferCharacterRequest {
+                target_map_id,
                 ..good.clone()
             }
         }),
         ("unknown source map", {
-            let source_map = "atlantis".into();
+            let source_map_id = map_id("atlantis");
             TransferCharacterRequest {
-                source_map,
+                source_map_id,
                 ..good.clone()
             }
         }),
@@ -331,7 +338,7 @@ async fn destination_restarts_during_the_admit(pool: PgPool) {
         core_id: "core-2".into(),
         boot_id: Uuid::new_v4().to_string(),
         grpc_addr: format!("http://{}", s.meadow.addr),
-        maps: vec!["meadow".into()],
+        map_ids: vec![map_id("meadow")],
     };
     s.env.registry().register_core(restarted).await.unwrap();
     let row = s.row().await;
@@ -363,7 +370,7 @@ async fn world_dies_before_the_transaction(pool: PgPool) {
             core_id: "core-2".into(),
             boot_id: s.meadow.boot_id.to_string(),
             grpc_addr: format!("http://{}", s.meadow.addr),
-            maps: vec!["meadow".into()],
+            map_ids: vec![map_id("meadow")],
         })
         .await
         .unwrap();
@@ -518,7 +525,7 @@ async fn racing_a_second_login(pool: PgPool) {
             (
                 Some(&entered.core_id),
                 entered.owner_epoch,
-                &entered.map_key
+                &map_key(entered.map_id)
             )
         );
         assert!(row.epoch > here.epoch);
@@ -543,8 +550,8 @@ async fn racing_a_release(pool: PgPool) {
         let request = TransferCharacterRequest {
             core_id: core.into(),
             owner_epoch: before.epoch,
-            target_map: to.into(),
-            source_map: before.map.clone(),
+            target_map_id: map_id(to),
+            source_map_id: map_id(&before.map),
             ..s.request()
         };
         let release = ReleaseCharacterRequest {
@@ -584,8 +591,8 @@ async fn two_transfers_at_once(pool: PgPool) {
         let request = |to: &str| TransferCharacterRequest {
             core_id: before.owner.clone().unwrap(),
             owner_epoch: before.epoch,
-            target_map: to.into(),
-            source_map: before.map.clone(),
+            target_map_id: map_id(to),
+            source_map_id: map_id(&before.map),
             ..s.request()
         };
         let (mut a, mut b) = (s.env.registry(), s.env.registry());

@@ -4,13 +4,13 @@
 mod common;
 
 use common::harness::*;
-use common::{data_dir, input, Event};
+use common::{data_dir, input, item, Event};
 use core_service::persistence::Job;
 use core_service::sim::Control;
 use gamedata::GameData;
 use protocol::{
     ActionError, ActionKind, EnteredWorld, EntityId, EntityKind, GameEvent, GameRequest, ItemError,
-    ItemRequest, ServerMsg, Vec3,
+    ItemId, ItemRequest, ServerMsg, Vec3,
 };
 use rules::Place;
 use tokio::sync::oneshot;
@@ -33,7 +33,8 @@ impl Arena {
 
     fn with(change: impl FnOnce(&mut GameData)) -> Self {
         let mut data = GameData::load(data_dir()).unwrap();
-        data.maps.retain(|key, _| key == "arena" || key == "meadow");
+        data.maps
+            .retain(|map| map.key == "arena" || map.key == "meadow");
         change(&mut data);
         let mut h = Harness::with_data(&data);
         h.open_link(1, 1_000_000);
@@ -82,7 +83,7 @@ impl Arena {
             character,
             session,
             GameRequest::UseSkill {
-                skill: skill.into(),
+                skill: common::skill(skill),
                 target: Some(target),
             },
         );
@@ -120,7 +121,7 @@ fn monster(events: &[Event], session: &str) -> EntityId {
         .id
 }
 
-fn loot(events: &[Event], session: &str) -> Vec<(EntityId, String, bool)> {
+fn loot(events: &[Event], session: &str) -> Vec<(EntityId, ItemId, bool)> {
     let pick = |s: protocol::EntitySpawn| match s.kind {
         EntityKind::Loot { item, yours } => Some((s.id, item, yours)),
         _ => None,
@@ -155,7 +156,7 @@ fn position_of(events: &[Event], session: &str, id: EntityId) -> Option<Vec3> {
 }
 
 fn tough(data: &mut GameData) {
-    data.monsters.get_mut("dummy").unwrap().max_hp = 100_000;
+    data.monsters.by_key_mut("dummy").unwrap().max_hp = 100_000;
 }
 
 #[test]
@@ -204,7 +205,7 @@ fn skill_cooldown_range_and_multiplier() {
     );
     assert_eq!(attacks(&events, "far", me), hit, "bystanders see it too");
     let use_skill = |skill: &str| GameRequest::UseSkill {
-        skill: skill.into(),
+        skill: common::skill(skill),
         target: Some(dummy),
     };
     let cooldown = Some((ActionKind::UseSkill, ActionError::OnCooldown));
@@ -219,7 +220,7 @@ fn skill_cooldown_range_and_multiplier() {
     );
     let refused = |reason| Some((ActionKind::UseSkill, reason));
     assert_eq!(
-        a.refusal(c, "a", use_skill("fireball")),
+        a.refusal(c, "a", use_skill("nonsense")),
         refused(ActionError::UnknownSkill)
     );
     assert_eq!(
@@ -242,7 +243,7 @@ fn invalid_targets_and_states_are_refused() {
         monster(&start, "a"),
     );
     let skill = |target| GameRequest::UseSkill {
-        skill: SKILL.into(),
+        skill: common::skill(SKILL),
         target: Some(target),
     };
     for target in [
@@ -297,7 +298,7 @@ fn invalid_targets_and_states_are_refused() {
 
 #[test]
 fn a_kill_drops_loot_for_the_one_who_did_most() {
-    let mut a = Arena::with(|d| d.monsters.get_mut("dummy").unwrap().max_hp = 25);
+    let mut a = Arena::with(|d| d.monsters.by_key_mut("dummy").unwrap().max_hp = 25);
     let strong = a.enter("strong", near(DUMMY, 2.0), 100);
     let weak = a.enter("weak", near(DUMMY, -2.0), 100);
     let sword = a.h.db.give(strong, "wolf_fang_blade", Place::Equipped(0));
@@ -341,7 +342,7 @@ fn a_kill_drops_loot_for_the_one_who_did_most() {
     items.sort();
     assert_eq!(
         items,
-        [("rusty_sword".into(), true), ("wolf_pelt".into(), true)]
+        [(item("rusty_sword"), true), (item("wolf_pelt"), true)]
     );
     let drops = loot(&events, "weak");
     assert!(drops.len() == 2 && drops.iter().all(|l| !l.2), "not theirs");
@@ -358,7 +359,7 @@ fn hunt(
     character: Uuid,
     session: &str,
     dummy: EntityId,
-) -> Vec<(EntityId, String, bool)> {
+) -> Vec<(EntityId, ItemId, bool)> {
     a.attack(character, session, dummy);
     let mut events = Vec::new();
     for _ in 0..120 {
@@ -377,7 +378,7 @@ fn pick_up_only_after_the_commit_and_only_once() {
     let c = a.enter("a", near(DUMMY, 2.0), 100);
     let dummy = monster(&a.run(1), "a");
     let drops = hunt(&mut a, c, "a", dummy);
-    let (drop, ..) = drops[0].clone();
+    let (drop, ..) = drops[0];
     a.h.game(c, "a", GameRequest::PickUp { drop });
     a.h.game(c, "a", GameRequest::PickUp { drop });
     a.h.tick();
@@ -416,10 +417,10 @@ fn pick_up_range_expiry_and_a_full_bag() {
         (
             upserts.len(),
             upserts[0].slot,
-            &upserts[0].template,
+            upserts[0].template,
             removed.len()
         ),
-        (1, 29, &drops[0].1, 0)
+        (1, 29, drops[0].1, 0)
     );
     assert!(events.contains(&GameEvent::Despawn { id: drops[0].0 }));
     let other = GameRequest::PickUp { drop: drops[1].0 };
@@ -452,7 +453,7 @@ fn a_failed_pick_up_gives_the_drop_back() {
     let mut a = Arena::new();
     let c = a.enter("a", near(DUMMY, 2.0), 100);
     let dummy = monster(&a.run(1), "a");
-    let (drop, ..) = hunt(&mut a, c, "a", dummy)[0].clone();
+    let (drop, ..) = hunt(&mut a, c, "a", dummy)[0];
     a.h.game(c, "a", GameRequest::PickUp { drop });
     let Ok(Job::Write {
         stays,
@@ -697,7 +698,7 @@ fn a_wolf_gives_up_goes_home_and_heals() {
     );
     // On the way home it cannot be hurt or provoked.
     let skill = GameRequest::UseSkill {
-        skill: SKILL.into(),
+        skill: common::skill(SKILL),
         target: Some(wolf),
     };
     assert_eq!(
@@ -717,7 +718,7 @@ fn a_wolf_gives_up_goes_home_and_heals() {
 #[test]
 fn being_hit_provokes_and_a_leaving_target_is_forgotten() {
     // Aggro radius smaller than the reach of a player.
-    let mut a = Arena::with(|d| d.monsters.get_mut("wolf").unwrap().aggro_radius = 1.0);
+    let mut a = Arena::with(|d| d.monsters.by_key_mut("wolf").unwrap().aggro_radius = 1.0);
     let c = a.enter("a", near(WOLF, 2.4), 100);
     let start = a.run(1);
     let wolf = monster(&start, "a");
@@ -856,7 +857,7 @@ fn equipping_changes_stats_and_what_others_see() {
     assert_eq!(mine.len(), 3);
     let weapon = |w: Option<&str>| GameEvent::Appearance {
         id: me,
-        weapon: w.map(Into::into),
+        weapon: w.map(item),
     };
     assert_eq!(game_events(&events, "b"), [weapon(Some("wolf_fang_blade"))]);
     // A newcomer sees it at once.
@@ -866,7 +867,9 @@ fn equipping_changes_stats_and_what_others_see() {
         .find(|s| s.id == me)
         .unwrap()
         .kind;
-    assert!(matches!(kind, EntityKind::Player { weapon: Some(w), .. } if w == "wolf_fang_blade"));
+    assert!(
+        matches!(kind, EntityKind::Player { weapon: Some(w), .. } if w == item("wolf_fang_blade"))
+    );
     a.h.game(
         c,
         "a",

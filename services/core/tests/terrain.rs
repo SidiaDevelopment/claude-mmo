@@ -33,6 +33,7 @@ fn hilly_around(
     let field = Heightfield::new([0.0; 2], [60.0, 50.0], size, heights).unwrap();
     let terrain = Terrain::new(field, water, &data.game.terrain);
     let field = MapDef {
+        id: common::FIELD,
         key: "field".into(),
         min: [0.0; 2],
         max: [60.0, 50.0],
@@ -42,7 +43,7 @@ fn hilly_around(
         portal: vec![],
         spawner: wolf
             .map(|center| Spawner {
-                monster: "wolf".into(),
+                monster: common::monster("wolf"),
                 center,
                 radius: 0.01,
                 count: 1,
@@ -52,7 +53,7 @@ fn hilly_around(
         terrain: Some(Arc::new(terrain)),
         ..data.maps["meadow"].clone()
     };
-    data.maps.insert("field".into(), field);
+    data.maps.insert(field);
     let mut h = Harness::with_data(&data);
     h.open_link(1, 100_000);
     h

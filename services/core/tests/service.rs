@@ -74,7 +74,7 @@ async fn admit_and_attach_enter_at_the_saved_position(pool: PgPool) {
         (entered.stats.hp, entered.stats.max_hp, entered.stats.attack),
         (80, 100, 5)
     );
-    assert!(!entered.dead && entered.items.is_empty() && entered.map == "meadow");
+    assert!(!entered.dead && entered.items.is_empty() && entered.map == map("meadow"));
     assert_eq!(core.stats(false).await.players, 1);
 }
 
@@ -137,7 +137,7 @@ async fn admission_is_refused_with_the_documented_codes(pool: PgPool) {
         core.admit(character, 3).await.unwrap_err().code(),
         Code::FailedPrecondition
     );
-    sqlx::query("UPDATE characters SET owner_core = $1, map_key = 'elsewhere'")
+    sqlx::query("UPDATE characters SET owner_core = $1, map_id = 60000")
         .bind(CORE_ID)
         .execute(&pool)
         .await
@@ -698,7 +698,7 @@ async fn world_may_be_absent_restart_and_forget(pool: PgPool) {
     .await;
     let registrations = world.registrations.lock().unwrap().clone();
     assert_eq!(registrations[0], registrations[1], "same boot id");
-    assert_eq!(registrations[0].maps, ["meadow", "arena", "crowd"]);
+    assert_eq!(registrations[0].map_ids, [2, 1001, 1003]);
     assert_eq!(
         registrations[0].grpc_addr,
         format!("http://{}", core.address)

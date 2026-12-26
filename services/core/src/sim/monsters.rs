@@ -56,14 +56,12 @@ impl Spawner {
             .map(|s| {
                 let def = data
                     .monsters
-                    .get(&s.monster)
+                    .get(s.monster)
                     .with_context(|| format!("unknown monster {:?}", s.monster))?;
                 let center = Vec3::new(s.center[0], 0.0, s.center[1]);
                 collision
                     .nearest_free(center, def.radius)
-                    .with_context(|| {
-                        format!("map {}: no free place for {:?}", map.key, s.monster)
-                    })?;
+                    .with_context(|| format!("map {}: no free place for {}", map.key, def.key))?;
                 let nav = grids
                     .entry(def.radius.to_bits())
                     .or_insert_with(|| Arc::new(NavGrid::new(map, collision, def.radius)))
@@ -389,9 +387,9 @@ mod tests {
 
     #[test]
     fn the_first_attacker_wins_a_tie() {
-        let mut data = GameData::load(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data")).unwrap();
+        let data = GameData::load(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data")).unwrap();
         let mut monster = Monster {
-            def: Arc::new(data.monsters.remove("wolf").unwrap()),
+            def: Arc::new(data.monsters["wolf"].clone()),
             position: Vec3::default(),
             hp: 40,
             state: State::Idle,

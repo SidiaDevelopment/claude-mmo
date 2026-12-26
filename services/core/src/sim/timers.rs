@@ -53,7 +53,7 @@ impl Arrival {
 
 /// After this many ticks without acting, no timer can still be running.
 pub fn longest(data: &GameData) -> u32 {
-    let cooldowns = data.skills.values().map(|s| s.cooldown_ms);
+    let cooldowns = data.skills.iter().map(|s| s.cooldown_ms);
     cooldowns
         .chain([
             data.game.economy.potion_cooldown_ms,

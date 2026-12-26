@@ -69,7 +69,7 @@ fn info(row: db::CharacterRow) -> CharacterInfo {
     CharacterInfo {
         id: row.id.to_string(),
         name: row.name,
-        map_key: row.map_key,
+        map_id: row.map_id.into(),
     }
 }
 

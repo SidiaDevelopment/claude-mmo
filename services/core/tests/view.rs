@@ -33,8 +33,8 @@ fn measure(view_distance: f32) -> Cost {
     const TICKS: usize = 200;
     let mut data = GameData::load(real_data_dir()).unwrap();
     data.game.world.view_distance = view_distance;
-    data.maps.retain(|key, _| key == "meadow");
-    data.maps.get_mut("meadow").unwrap().portal.clear();
+    data.maps.retain(|map| map.key == "meadow");
+    data.maps.by_key_mut("meadow").unwrap().portal.clear();
     // Nobody dies: the dead do not move and would make it cheaper.
     data.game.player.max_hp = 1_000_000;
     let mut h = Harness::with_data(&data);

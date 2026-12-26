@@ -16,13 +16,13 @@ mod sessions;
 mod sessions_api;
 mod transfer;
 
-use std::collections::HashSet;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
+use gamedata::{MapDef, Registry};
 use rpc::world::world_registry_server::WorldRegistryServer;
 use rpc::world::world_sessions_server::WorldSessionsServer;
 use sqlx::postgres::{PgPool, PgPoolOptions};
@@ -40,8 +40,8 @@ struct Shared {
     sessions: sessions::Sessions,
     locks: account_locks::AccountLocks,
     new_character: db::NewCharacter,
-    /// Keys of all maps in the game data.
-    maps: HashSet<String>,
+    /// All maps in the game data.
+    maps: Registry<MapDef>,
     core_call_timeout: Duration,
     evict_timeout: Duration,
 }
@@ -79,7 +79,7 @@ impl World {
             sessions: sessions::Sessions::default(),
             locks: account_locks::AccountLocks::default(),
             new_character,
-            maps: data.maps.into_keys().collect(),
+            maps: data.maps,
             core_call_timeout: config.core_call_timeout,
             evict_timeout: config.evict_timeout,
         });

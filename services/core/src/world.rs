@@ -1,6 +1,7 @@
 //! Client side of the world service: registration, heartbeat, releasing
 //! characters and moving them to other maps. The simulation runs on whether or not world is reachable.
 
+use protocol::MapId;
 use std::collections::VecDeque;
 use std::future::Future;
 use std::sync::Arc;
@@ -150,9 +151,9 @@ pub async fn report_releases(
 pub struct TransferCall {
     pub stay: StayId,
     pub epoch: i64,
-    pub source_map: Arc<str>,
+    pub source_map: MapId,
     pub source: Vec3,
-    pub target_map: Arc<str>,
+    pub target_map: MapId,
     pub target: [f32; 2],
 }
 
@@ -184,10 +185,10 @@ pub async fn transfer_characters(
             core_id: core_id.clone(),
             character_id: call.stay.character.to_string(),
             owner_epoch: call.epoch,
-            target_map: call.target_map.to_string(),
+            target_map_id: call.target_map.into(),
             target_x: call.target[0],
             target_z: call.target[1],
-            source_map: call.source_map.to_string(),
+            source_map_id: call.source_map.into(),
             source_x: call.source.x,
             source_z: call.source.z,
         };

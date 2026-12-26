@@ -29,7 +29,7 @@ impl Attributes {
         };
         let inventory = character.belongings.inventory();
         let worn = (0..EQUIP_SLOTS).filter_map(|slot| inventory.at(Place::Equipped(slot)));
-        for item in worn.filter_map(|i| data.items.get(&i.template)) {
+        for item in worn.filter_map(|i| data.items.get(i.template)) {
             sum.max_hp = sum.max_hp.saturating_add(item.max_hp);
             sum.attack = sum.attack.saturating_add(item.attack);
             sum.defense = sum.defense.saturating_add(item.defense);

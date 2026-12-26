@@ -43,7 +43,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::Context;
 use gamedata::GameData;
-use protocol::{EntityId, GameRequest, MoveInput};
+use protocol::{EntityId, GameRequest, MapId, MoveInput};
 use rpc::core::DropReason;
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
@@ -84,8 +84,8 @@ pub enum Control {
     Shutdown,
 }
 
-/// Answered with the key of the character's map.
-pub type AdmitReply = oneshot::Sender<Result<String, AdmitError>>;
+/// Answered with the character's map.
+pub type AdmitReply = oneshot::Sender<Result<MapId, AdmitError>>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AdmitError {
@@ -93,7 +93,7 @@ pub enum AdmitError {
     NotFound,
     #[error("this core does not own the character at that epoch")]
     NotOwner,
-    #[error("this core does not host map {0:?}")]
+    #[error("this core does not host map {0}")]
     MapNotHosted(String),
     #[error("the character is being unloaded")]
     Unloading,
@@ -234,7 +234,7 @@ pub struct Sim {
 impl Sim {
     pub fn new(
         data: &GameData,
-        map_keys: &[String],
+        map_ids: &[MapId],
         timings: Timings,
         outputs: Outputs,
     ) -> anyhow::Result<Self> {
@@ -244,27 +244,27 @@ impl Sim {
             .duration_since(UNIX_EPOCH)
             .context("the system clock is before 1970")?
             .as_secs_f64();
-        Self::starting_at(world_time, data, map_keys, timings, outputs)
+        Self::starting_at(world_time, data, map_ids, timings, outputs)
     }
 
     /// The same at any world time, for tests.
     pub fn starting_at(
         world_time: f64,
         data: &GameData,
-        map_keys: &[String],
+        map_ids: &[MapId],
         timings: Timings,
         outputs: Outputs,
     ) -> anyhow::Result<Self> {
-        anyhow::ensure!(!map_keys.is_empty(), "CORE_MAPS names no map");
+        anyhow::ensure!(!map_ids.is_empty(), "CORE_MAPS names no map");
         let data = Arc::new(data.clone());
         let versions = OfferVersions::default();
-        let maps = map_keys
+        let maps = map_ids
             .iter()
-            .map(|key| {
+            .map(|id| {
                 let def = data
                     .maps
-                    .get(key)
-                    .with_context(|| format!("CORE_MAPS: map {key:?} does not exist"))?;
+                    .get(*id)
+                    .with_context(|| format!("{} does not exist", data.maps.label(*id)))?;
                 MapState::new(def.clone(), data.clone(), versions.clone(), world_time)
             })
             .collect::<anyhow::Result<_>>()?;
@@ -430,7 +430,7 @@ impl Sim {
                 match &mut stay.phase {
                     Phase::Loading { replies } => replies.push(reply),
                     Phase::Waiting { map, .. } | Phase::Active { map, .. } => {
-                        let _ = reply.send(Ok(self.maps[*map].key.to_string()));
+                        let _ = reply.send(Ok(self.maps[*map].id));
                     }
                     Phase::Leaving(_) => {
                         let _ = reply.send(Err(AdmitError::Unloading));
@@ -496,7 +496,7 @@ impl Sim {
         let replies = std::mem::take(replies);
         match outcome {
             Ok((map, restored, last_save)) => {
-                let key = &self.maps[map].key;
+                let map_id = self.maps[map].id;
                 stay.saving.last = Some(last_save.id);
                 stay.phase = Phase::Waiting {
                     character: Box::new(restored),
@@ -505,9 +505,10 @@ impl Sim {
                     last_save,
                 };
                 for reply in replies {
-                    let _ = reply.send(Ok(key.to_string()));
+                    let _ = reply.send(Ok(map_id));
                 }
-                tracing::info!(%character, epoch = stay.epoch, map = %key, "character admitted");
+                let map = self.data.maps.label(map_id);
+                tracing::info!(%character, epoch = stay.epoch, %map, "character admitted");
             }
             Err(error) => {
                 tracing::warn!(%character, epoch = stay.epoch, %error, "character not admitted");
@@ -527,8 +528,10 @@ impl Sim {
         id: Uuid,
         stored: StoredCharacter,
     ) -> Result<(usize, Character, LastSave), AdmitError> {
-        let map = self.maps.iter().position(|m| *m.key == *stored.map_key);
-        let map = map.ok_or(AdmitError::MapNotHosted(stored.map_key))?;
+        let map = self.maps.iter().position(|m| m.id == stored.map);
+        let map = map.ok_or_else(|| {
+            AdmitError::MapNotHosted(self.data.maps.label(stored.map).into_owned())
+        })?;
         // Never play with items that are not certain: refuse instead.
         let belongings = Belongings::new(stored.possessions)
             .map_err(|e| AdmitError::LoadFailed(e.to_string()))?;
@@ -1020,7 +1023,7 @@ fn snapshot(character: &Character, epoch: i64, map: &MapState) -> CharacterSave 
     CharacterSave {
         character: character.id,
         epoch,
-        map_key: map.key.clone(),
+        map: map.id,
         position: character.position,
         yaw: character.yaw,
         hp: character.hp,

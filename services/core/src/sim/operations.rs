@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use gamedata::{GameData, ItemKind};
 use protocol::{
-    ActionError, ActionKind, EntityId, GameEvent, GameRequest, ItemError, ItemRequest,
+    ActionError, ActionKind, EntityId, GameEvent, GameRequest, ItemError, ItemId, ItemRequest,
     LogoutCancel, LogoutEvent, ServerMsg, ShopError, TradeClosed, TradeError, TradeEvent,
 };
 use rpc::core::DropReason;
@@ -55,7 +55,7 @@ pub(super) enum Refusal {
     Failed,
 }
 
-pub(super) fn template_rules(data: &GameData, template: &str) -> TemplateRules {
+pub(super) fn template_rules(data: &GameData, template: ItemId) -> TemplateRules {
     let item = data.items.get(template);
     TemplateRules {
         equipment_slot: item.and_then(|i| i.kind.equip_slot()),
@@ -143,7 +143,7 @@ impl MapState {
                 return Err(ItemError::WrongState);
             }
             let item = inventory.get(*item).ok_or(ItemError::NoSuchItem)?;
-            let kind = data.items.get(&item.template).map(|i| i.kind);
+            let kind = data.items.get(item.template).map(|i| i.kind);
             if kind != Some(ItemKind::Consumable) {
                 return Err(ItemError::NotUsable);
             }
@@ -162,7 +162,7 @@ impl MapState {
     fn plan_pick_up(&mut self, entity: EntityId, drop: PickedDrop) -> Result<Plan, ActionError> {
         let data = self.data.clone();
         let gone = ActionError::InvalidTarget;
-        let template = self.drop_template(drop).ok_or(gone)?.to_owned();
+        let template = self.drop_template(drop).ok_or(gone)?;
         let inventory = self
             .player(entity)
             .ok_or(gone)?
@@ -171,7 +171,7 @@ impl MapState {
             .inventory();
         let plan = inventory.plan_add(
             drop.drop_id,
-            &template,
+            template,
             1,
             Reason::Loot,
             |t| template_rules(&data, t),
@@ -209,7 +209,7 @@ impl MapState {
         let gold_changed = old.gold != after.gold;
         let worn = |i: &Inventory| -> Vec<_> {
             let equipped = i.items().filter(|i| matches!(i.place, Place::Equipped(_)));
-            equipped.map(|i| (i.place, i.template.clone())).collect()
+            equipped.map(|i| (i.place, i.template)).collect()
         };
         let old_worn = worn(&old.inventory);
         let equipment_changed = old_worn != worn(&after.inventory);
@@ -249,7 +249,7 @@ impl MapState {
     }
 
     /// The effect of a consumable, one unit of which has just been used up.
-    fn use_consumable(&mut self, entity: EntityId, template: &str) {
+    fn use_consumable(&mut self, entity: EntityId, template: ItemId) {
         let data = self.data.clone();
         let ready = self.tick + ticks(data.game.economy.potion_cooldown_ms);
         let (Some(item), Some(player)) = (data.items.get(template), self.players.get_mut(&entity))
@@ -418,10 +418,9 @@ impl Sim {
             GameRequest::CancelLogout => {
                 return state.cancel_logout(entity, LogoutCancel::Requested)
             }
-            GameRequest::UseSkill { skill, target } => (
-                ActionKind::UseSkill,
-                state.use_skill(entity, &skill, target),
-            ),
+            GameRequest::UseSkill { skill, target } => {
+                (ActionKind::UseSkill, state.use_skill(entity, skill, target))
+            }
             GameRequest::Respawn => (ActionKind::Respawn, state.respawn_player(entity)),
             GameRequest::PickUp { drop } => {
                 let reserved = state.reserve_drop(entity, drop);
@@ -675,7 +674,7 @@ impl Sim {
                 ..
             } => state.player(entity).and_then(|p| {
                 let item = p.character.belongings.inventory().get(*item)?;
-                Some(item.template.clone())
+                Some(item.template)
             }),
             _ => None,
         };
@@ -686,7 +685,7 @@ impl Sim {
         }
         state.commit(entity, truth.unwrap_or(running.after));
         if let Some(template) = used {
-            state.use_consumable(entity, &template);
+            state.use_consumable(entity, template);
         }
         state.finish(entity, running.request, Ok(()));
     }

@@ -42,9 +42,10 @@ struct Client {
 
 fn data() -> GameData {
     let mut data = GameData::load(data_dir()).unwrap();
-    data.maps.retain(|key, _| key == "arena" || key == "meadow");
-    data.monsters.get_mut("dummy").unwrap().max_hp = 1;
-    data.monsters.get_mut("dummy").unwrap().respawn_secs = 1;
+    data.maps
+        .retain(|map| map.key == "arena" || map.key == "meadow");
+    data.monsters.by_key_mut("dummy").unwrap().max_hp = 1;
+    data.monsters.by_key_mut("dummy").unwrap().respawn_secs = 1;
     data.game.world.loot_lifetime_secs = 100_000;
     data
 }
@@ -149,13 +150,13 @@ impl World {
         let inventory = self.h.sim.inventory(client.character).unwrap();
         let memory: HashMap<_, _> = inventory
             .items()
-            .map(|i| (i.id, (i.template.clone(), i.place)))
+            .map(|i| (i.id, (item_key(i.template), i.place)))
             .collect();
         assert_eq!(memory, rows);
         let believed: HashMap<_, _> = client
             .items
             .iter()
-            .map(|(id, v)| (*id, (v.template.clone(), place(v))))
+            .map(|(id, v)| (*id, (item_key(v.template), place(v))))
             .collect();
         assert_eq!(believed, rows);
         assert_audit_clean(&self.pool).await;
@@ -493,9 +494,9 @@ async fn contradicting_rows_abort_and_the_truth_is_read_again(pool: PgPool) {
     // Somebody edits the database by hand, properly.
     sqlx::query(
         "WITH moved AS (UPDATE items SET slot = 20)
-         INSERT INTO item_audit (item_id, template_key, action, reason, character_id, from_location, from_slot,
+         INSERT INTO item_audit (item_id, template_id, action, reason, character_id, from_location, from_slot,
              to_location, to_slot, core_id, owner_epoch)
-         SELECT id, template_key, 'move', 'rearrange', owner_character_id, 'bag', 0, 'bag', 20, 'hand', 0 FROM items",
+         SELECT id, template_id, 'move', 'rearrange', owner_character_id, 'bag', 0, 'bag', 20, 'hand', 0 FROM items",
     )
     .execute(&pool)
     .await
@@ -536,7 +537,7 @@ async fn waiting_for_a_connection_does_not_use_up_the_time_to_write(pool: PgPool
             previous_owner: None,
             change: rules::Change {
                 item,
-                template: "wolf_pelt".into(),
+                template: common::item("wolf_pelt"),
                 action: rules::Action::Move {
                     from: Place::Bag(0),
                     to: Place::Bag(3),
