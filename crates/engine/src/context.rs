@@ -481,6 +481,7 @@ impl Context {
     }
 
     /// The same from a PNG file, grey or coloured, with or without alpha.
+    /// It is imported as the file says: see [`import::texture`](crate::import::texture).
     pub fn load_effect_picture(&self, path: impl AsRef<Path>) -> Result<EffectPicture, ModelError> {
         self.renderer.load_effect_picture(path.as_ref())
     }
@@ -683,6 +684,14 @@ impl Context {
         if metres.is_finite() && metres > 0.0 {
             self.scene.shadow_radius = metres;
         }
+    }
+
+    /// Pictures of models that are loaded from now on are without so many of
+    /// their largest versions: 0, as at the start, for all of them, 1 for
+    /// half the size and a quarter of the memory, 2 for a quarter of the
+    /// size. Set it before anything is loaded: what is there stays as it is.
+    pub fn set_texture_skip(&mut self, levels: u32) {
+        self.renderer.set_texture_skip(levels.min(4));
     }
 
     /// Sharpness and range of the shadows; [`ShadowQuality::SINGLE`] at the

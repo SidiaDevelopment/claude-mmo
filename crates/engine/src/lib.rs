@@ -172,6 +172,7 @@ mod effects;
 mod error;
 mod gltf_load;
 mod grass;
+pub mod import;
 mod input;
 mod lighting;
 mod lights;

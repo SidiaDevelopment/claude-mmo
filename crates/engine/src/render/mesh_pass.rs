@@ -1580,7 +1580,15 @@ mod tests {
         });
         let uploader = Uploader::new(&device, &queue);
         let memory = &uploader.textures.memory;
-        let picture = EffectPicture::upload(&device, &queue, memory, (2, 2), &[255; 16]).unwrap();
+        let picture = EffectPicture::upload(
+            &device,
+            &queue,
+            memory,
+            (2, 2),
+            &[255; 16],
+            Default::default(),
+        )
+        .unwrap();
         let mut scene = Scene {
             camera: Camera::look_at(Vec3::new(0.0, 3.0, 10.0), Vec3::ZERO),
             light: Light::default(),

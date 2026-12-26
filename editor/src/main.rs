@@ -911,6 +911,10 @@ fn fit(ctx: &egui::Context) {
 fn run(options: Options) -> anyhow::Result<()> {
     let assets = file::locate("assets");
     let assets_folder = assets.clone();
+    // What is imported is made once and kept beside the assets.
+    if let Some(assets) = &assets {
+        engine::import::set_cache(Some(engine::import::cache_beside(assets)));
+    }
     let folder = match &options.folder {
         Some(folder) => folder.clone(),
         None => {

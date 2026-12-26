@@ -2,6 +2,7 @@
 //! versions for what is far away.
 
 use std::fmt;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -10,6 +11,7 @@ use wgpu::util::{DeviceExt, TextureDataOrder};
 
 use super::stats::Memory;
 use super::texture::{halve, Mips};
+use crate::import::{self, TextureImport};
 use crate::ModelError;
 
 /// A picture for an [`EffectLook`](crate::EffectLook), on the graphics device.
@@ -67,6 +69,7 @@ impl EffectPicture {
         memory: &Arc<Memory>,
         (width, height): (u32, u32),
         rgba: &[u8],
+        how: TextureImport,
     ) -> Result<Self, ModelError> {
         let expected = u64::from(width) * u64::from(height) * 4;
         let most = device.limits().max_texture_dimension_2d;
@@ -76,9 +79,26 @@ impl EffectPicture {
                 rgba.len()
             )));
         }
-        let mips = Mips::build((width, height), as_mask(rgba), |pixels, size| {
-            halve(pixels, size, false)
-        });
+        let make = || {
+            let mut mips = Mips::build((width, height), as_mask(rgba), |pixels, size| {
+                halve(pixels, size, false)
+            });
+            if !how.mipmaps {
+                mips.only_first();
+            }
+            mips
+        };
+        let blocks = device
+            .features()
+            .contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
+        let mips = match import::cache().filter(|_| how.compress && blocks) {
+            Some(cache) => {
+                let mut hasher = DefaultHasher::new();
+                ("effect", width, height, rgba, how.mipmaps).hash(&mut hasher);
+                Mips::imported(&cache, hasher.finish(), make)
+            }
+            None => make(),
+        };
         static NEXT_ID: AtomicU64 = AtomicU64::new(1);
         let texture = device.create_texture_with_data(
             queue,
@@ -93,7 +113,7 @@ impl EffectPicture {
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 // Colours as they are painted; the alpha is a plain number.
-                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                format: mips.format(wgpu::TextureFormat::Rgba8UnormSrgb),
                 usage: wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             },
@@ -182,8 +202,9 @@ mod tests {
     fn a_picture_is_uploaded_with_its_smaller_versions_and_counted() {
         let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
         let memory = Arc::new(Memory::default());
+        let how = TextureImport::default();
         let upload = |size: (u32, u32), bytes: usize| {
-            EffectPicture::upload(&device, &queue, &memory, size, &vec![200; bytes])
+            EffectPicture::upload(&device, &queue, &memory, size, &vec![200; bytes], how)
         };
         let picture = upload((8, 4), 8 * 4 * 4).unwrap();
         assert_eq!(picture.size(), (8, 4));

@@ -217,6 +217,8 @@ fn run(options: Options) -> anyhow::Result<()> {
     let data = data.context("cannot find the data directory; use --data")?;
     let assets = options.assets.clone().or_else(|| locate("assets"));
     let assets = assets.context("cannot find the assets directory; use --assets")?;
+    // What is imported is made once and kept beside the assets.
+    engine::import::set_cache(Some(engine::import::cache_beside(&assets)));
     if let Some(folder) = &options.dump_layout {
         return view::dump::dump(&GameData::load(data)?, &assets, folder);
     }

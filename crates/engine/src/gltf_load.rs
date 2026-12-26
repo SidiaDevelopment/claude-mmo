@@ -199,7 +199,7 @@ impl File {
                 }
                 _ => ("embedded", None),
             };
-            let read = || match self.read_image(image) {
+            let read = || match self.read_image(image, file.as_deref()) {
                 Ok(texture) => Some(Arc::new(texture)),
                 Err(reason) => {
                     let model = self.path.display();
@@ -207,7 +207,7 @@ impl File {
                     None
                 }
             };
-            match file {
+            match file.clone() {
                 Some(file) => self.shared.get(file, read),
                 None => read(),
             }
@@ -215,7 +215,12 @@ impl File {
         texture.clone()
     }
 
-    fn read_image(&self, image: &gltf::Image<'_>) -> Result<TextureData, String> {
+    /// `file`: where the picture is, if it is a file of its own.
+    fn read_image(
+        &self,
+        image: &gltf::Image<'_>,
+        file: Option<&Path>,
+    ) -> Result<TextureData, String> {
         // The gltf crate panics if the picture lies outside of its buffer.
         if let gltf::image::Source::View { view, .. } = image.source() {
             let end = view.offset().checked_add(view.length());
@@ -235,7 +240,12 @@ impl File {
         let data = std::panic::catch_unwind(read)
             .map_err(|_| "the picture cannot be read".to_owned())?
             .map_err(|e| e.to_string())?;
-        TextureData::new(data.width, data.height, rgba8(&data)).map_err(|e| e.to_string())
+        let (width, height, pixels) = (data.width, data.height, rgba8(&data));
+        match file {
+            Some(file) => TextureData::imported(width, height, pixels, file),
+            None => TextureData::new(width, height, pixels),
+        }
+        .map_err(|e| e.to_string())
     }
 
     /// The textures of a primitive and where on them the vertices are. `None`

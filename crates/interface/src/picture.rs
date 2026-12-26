@@ -129,12 +129,13 @@ pub fn get(ctx: &egui::Context, name: &str) -> Option<TextureHandle> {
         }
     }
     let texture = read(&file).ok().map(|(width, height, rgba)| {
-        let image = egui::ColorImage::from_rgba_unmultiplied([width, height], &rgba);
-        ctx.load_texture(
-            format!("picture {name}"),
-            image,
-            egui::TextureOptions::LINEAR,
-        )
+        // As the file wants to be imported. The interface never compresses.
+        let how = engine::import::texture(&file);
+        let size = (width as u32, height as u32);
+        let ((width, height), rgba) = engine::import::shrink(size, &rgba, how.max_size);
+        let size = [width as usize, height as usize];
+        let image = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
+        ctx.load_texture(format!("picture {name}"), image, options(&how))
     });
     let new = Read {
         texture: texture.clone(),
@@ -143,6 +144,24 @@ pub fn get(ctx: &egui::Context, name: &str) -> Option<TextureHandle> {
     };
     pictures.read.insert(name.to_owned(), new);
     texture
+}
+
+/// How the interface shows a picture that is imported like this.
+pub fn options(how: &engine::import::TextureImport) -> egui::TextureOptions {
+    let enlarged = if how.sharp {
+        egui::TextureFilter::Nearest
+    } else {
+        egui::TextureFilter::Linear
+    };
+    egui::TextureOptions {
+        magnification: enlarged,
+        minification: egui::TextureFilter::Linear,
+        wrap_mode: match how.wrap {
+            engine::import::Wrap::Repeat => egui::TextureWrapMode::Repeat,
+            engine::import::Wrap::Clamp => egui::TextureWrapMode::ClampToEdge,
+        },
+        mipmap_mode: how.mipmaps.then_some(egui::TextureFilter::Linear),
+    }
 }
 
 /// The parts a picture is drawn in, so that its borders keep their size and
