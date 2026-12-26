@@ -100,7 +100,7 @@ pieces are put together from them:
   is shown that much of its width.
 * **Group**: holds elements together.
 
-"Fills" under "Place" lets an element be as wide or as high as what it is
+"Fills" under "Transform" lets an element be as wide or as high as what it is
 in: that is how the face of a button follows the size of the button.
 
 ## Scripts

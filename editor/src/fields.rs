@@ -138,50 +138,10 @@ impl Editing {
             return;
         };
 
-        let mut ask = None;
-        let label = element.kind.label();
-        card(ui, label, |ui| {
-            if let Kind::Instance { component, set } = &mut element.kind {
-                let known = shared.components.contains_key(component.as_str());
-                ui.horizontal(|ui| {
-                    ui.label("of");
-                    ui.strong(component.as_str());
-                    if !known {
-                        ui.colored_label(skin::PROBLEM, "missing");
-                    }
-                    let hint = "Opens the component. What is changed there changes every \
-                                instance of it.";
-                    let open = egui::Button::new("Open");
-                    if ui.add_enabled(known, open).on_hover_text(hint).clicked() {
-                        ask = Some(Ask::OpenComponent);
-                    }
-                    let hint = "Puts the elements of the component here. They no longer follow it.";
-                    let unpack = egui::Button::new("Unpack");
-                    if ui.add_enabled(known, unpack).on_hover_text(hint).clicked() {
-                        ask = Some(Ask::Unpack);
-                    }
-                });
-                if let Some(found) = shared.components.get(component.as_str()) {
-                    overrides(ui, found, set, catalogue);
-                }
-            }
-            kind_fields(
-                ui,
-                element,
-                catalogue,
-                focus_text,
-                &offered,
-                &shared.pictures,
-            );
-        });
-
-        card(ui, "Script", |ui| {
-            script_fields(ui, &mut element.script, &fitting)
-        });
-
+        // Where it is and how big: first, as it is the same for every type.
         let mut anchor = element.anchor;
         let mut attach = element.attach.clone();
-        card(ui, "Place", |ui| {
+        card(ui, "Transform", |ui| {
             grid("place").show(ui, |ui| {
                 let wide = element.fill.width();
                 let high = element.fill.height();
@@ -260,6 +220,47 @@ impl Editing {
                     ui.end_row();
                 }
             });
+        });
+
+        let mut ask = None;
+        let label = element.kind.label();
+        card(ui, label, |ui| {
+            if let Kind::Instance { component, set } = &mut element.kind {
+                let known = shared.components.contains_key(component.as_str());
+                ui.horizontal(|ui| {
+                    ui.label("of");
+                    ui.strong(component.as_str());
+                    if !known {
+                        ui.colored_label(skin::PROBLEM, "missing");
+                    }
+                    let hint = "Opens the component. What is changed there changes every \
+                                instance of it.";
+                    let open = egui::Button::new("Open");
+                    if ui.add_enabled(known, open).on_hover_text(hint).clicked() {
+                        ask = Some(Ask::OpenComponent);
+                    }
+                    let hint = "Puts the elements of the component here. They no longer follow it.";
+                    let unpack = egui::Button::new("Unpack");
+                    if ui.add_enabled(known, unpack).on_hover_text(hint).clicked() {
+                        ask = Some(Ask::Unpack);
+                    }
+                });
+                if let Some(found) = shared.components.get(component.as_str()) {
+                    overrides(ui, found, set, catalogue);
+                }
+            }
+            kind_fields(
+                ui,
+                element,
+                catalogue,
+                focus_text,
+                &offered,
+                &shared.pictures,
+            );
+        });
+
+        card(ui, "Script", |ui| {
+            script_fields(ui, &mut element.script, &fitting)
         });
 
         card(ui, "Children", |ui| {
