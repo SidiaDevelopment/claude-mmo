@@ -650,10 +650,11 @@ fn run(options: Options) -> anyhow::Result<()> {
         }
         Some("new-panel") => workspace.run(&Command::NewPanel),
         Some("shortcuts") => shell.open_shortcuts(),
+        Some("add-behaviour") => fields::OPEN_ADD.store(true, std::sync::atomic::Ordering::Relaxed),
         Some(other) => match other.strip_prefix("search=") {
             Some(text) => shell.project.search(text),
             None => {
-                anyhow::bail!("--stage {other}: not question, new-panel, shortcuts or search=TEXT")
+                anyhow::bail!("--stage {other}: not question, new-panel, shortcuts, add-behaviour or search=TEXT")
             }
         },
     }

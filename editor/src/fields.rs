@@ -466,6 +466,9 @@ fn opened_id(title: &str, of: &str) -> egui::Id {
     egui::Id::unique(("opened part", title, of))
 }
 
+/// Set for a picture of the list of [`add_behaviour`]: it opens by itself once.
+pub static OPEN_ADD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The button below the parts of an element, with what it does not have yet.
 fn add_behaviour(ui: &mut Ui, of: &str, offered: &[(&'static str, &'static str)]) {
     if offered.is_empty() {
@@ -478,6 +481,9 @@ fn add_behaviour(ui: &mut Ui, of: &str, offered: &[(&'static str, &'static str)]
     #[cfg(test)]
     ui.ctx()
         .data_mut(|data| data.insert_temp(egui::Id::unique("add behaviour"), button.rect));
+    if OPEN_ADD.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&button));
+    }
     egui::Popup::menu(&button).show(|ui| {
         ui.set_min_width(220.0);
         for (title, hint) in offered {
