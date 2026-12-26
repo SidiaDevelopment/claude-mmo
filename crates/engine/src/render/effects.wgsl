@@ -26,8 +26,13 @@ struct Look {
     dissolve: vec4<f32>,
     // 1 if it only adds light, softness in metres, metres by which it bends
     // what is behind it; 1 for a mask + 2 for normals of something round + 4 if
-    // only the wall that faces the camera bends + 8 if only the other one.
+    // only the wall that faces the camera bends + 8 if only the other one + 16
+    // for a decal.
     kind: vec4<f32>,
+    // For a decal: the rows that take a place of the world into its box.
+    decal_x: vec4<f32>,
+    decal_y: vec4<f32>,
+    decal_z: vec4<f32>,
 }
 
 @group(1) @binding(0) var<uniform> settings: EffectSettings;
@@ -85,13 +90,35 @@ struct Seen {
     part: f32,
     // Metres along the camera's axis.
     depth: f32,
+    // Where in the world it is.
+    world: vec3<f32>,
 }
 
 fn seen_of(in: EffectOutput) -> Seen {
     let look = looks[in.look];
     let flags = u32(look.kind.w);
-    let first = textureSample(picture, effect_sampler, in.uv * look.uv.xy + look.uv.zw);
-    let second = textureSample(mask, effect_sampler, in.uv * look.mask_uv.xy + look.mask_uv.zw);
+    var uv = in.uv;
+    var world = in.world;
+    // How much of a decal is at this place: nothing outside its box.
+    var laid = 1.0;
+    let decal = (flags & 16u) != 0u;
+    if decal {
+        // The sheet is close before the camera: the place is what the world
+        // shows behind it.
+        let d = textureLoad(scene_depth, vec2<i32>(in.clip_position.xy), 0);
+        let behind = settings.near * settings.far
+            / (settings.far - d * (settings.far - settings.near));
+        let ray = in.world - globals.camera_position.xyz;
+        world = globals.camera_position.xyz
+            + ray * (behind / max(dot(ray, globals.view_forward.xyz), 1e-6));
+        let place = vec4<f32>(world, 1.0);
+        let local = vec3<f32>(dot(look.decal_x, place), dot(look.decal_y, place), dot(look.decal_z, place));
+        let within = all(abs(local) <= vec3<f32>(1.0));
+        laid = select(0.0, 1.0 - smoothstep(0.6, 1.0, abs(local.y)), within);
+        uv = local.xz * 0.5 + 0.5;
+    }
+    let first = textureSample(picture, effect_sampler, uv * look.uv.xy + look.uv.zw);
+    let second = textureSample(mask, effect_sampler, uv * look.mask_uv.xy + look.mask_uv.zw);
     var color = look.color.rgb * first.rgb;
     var part = first.a;
     var value = strength(first);
@@ -115,13 +142,13 @@ fn seen_of(in: EffectOutput) -> Seen {
 
     // Soft towards the ends. Not where nothing fades: at the edge of a triangle
     // a pixel can be a little outside it, and would be missing there.
-    let ends = vec4<f32>(in.uv.x, 1.0 - in.uv.x, in.uv.y, 1.0 - in.uv.y);
+    let ends = vec4<f32>(uv.x, 1.0 - uv.x, uv.y, 1.0 - uv.y);
     let faded = smoothstep(vec4<f32>(0.0), vec4<f32>(1.0), ends / max(look.fade, vec4<f32>(1e-5)));
     let ended = select(vec4<f32>(1.0), faded, look.fade > vec4<f32>(0.0));
     part *= ended.x * ended.y * ended.z * ended.w;
 
     let rim = look.dissolve.w;
-    if rim != 0.0 {
+    if rim != 0.0 && !decal {
         // 1 where the surface is seen face on, 0 at its outline.
         var facing = sqrt(max(1.0 - dot(in.normal, in.normal), 0.0));
         if (flags & 2u) == 0u {
@@ -137,9 +164,11 @@ fn seen_of(in: EffectOutput) -> Seen {
     }
 
     var seen: Seen;
-    seen.depth = dot(in.world - globals.camera_position.xyz, globals.view_forward.xyz);
+    seen.depth = dot(world - globals.camera_position.xyz, globals.view_forward.xyz);
+    seen.world = world;
+    part *= laid;
     let softness = look.kind.y;
-    if softness > 0.0 {
+    if softness > 0.0 && !decal {
         let d = textureLoad(scene_depth, vec2<i32>(in.clip_position.xy), 0);
         let behind = settings.near * settings.far
             / (settings.far - d * (settings.far - settings.near));
@@ -158,17 +187,17 @@ fn fs_effect(in: EffectOutput) -> @location(0) vec4<f32> {
     if alpha <= 0.0 {
         discard;
     }
-    let distance = length(in.world - globals.camera_position.xyz);
+    let distance = length(seen.world - globals.camera_position.xyz);
     if look.kind.x > 0.5 {
         // The fog hides its light, but has no light of its own to add here.
         var hidden = fog_part(distance);
         if has_sky() {
-            hidden = sky_fog_share(in.world, distance);
+            hidden = sky_fog_share(seen.world, distance);
         }
         return vec4<f32>(seen.color * alpha * (1.0 - hidden), 0.0);
     }
     if has_sky() {
-        return vec4<f32>(with_sky_fog(seen.color, in.world) * alpha, alpha);
+        return vec4<f32>(with_sky_fog(seen.color, seen.world) * alpha, alpha);
     }
     return vec4<f32>(with_fog(seen.color, distance) * alpha, alpha);
 }

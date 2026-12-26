@@ -19,7 +19,7 @@ struct ParticleSettings {
 override LAMPS: bool = false;
 
 const COLUMNS: f32 = 4.0;
-const ROWS: f32 = 3.0;
+const ROWS: f32 = 7.0;
 
 struct ParticleInput {
     @location(0) place: vec4<f32>,
@@ -42,6 +42,8 @@ struct ParticleOutput {
     @location(5) @interpolate(flat) middle: vec3<f32>,
     // Of local lights.
     @location(6) lamps: vec3<f32>,
+    // Where the picture after this one is, and how much of it is seen already.
+    @location(7) next: vec3<f32>,
 }
 
 @vertex
@@ -73,8 +75,13 @@ fn vs_particle(@builtin(vertex_index) index: u32, in: ParticleInput) -> Particle
     var out: ParticleOutput;
     let world = in.place.xyz + right * offset.x + up * offset.y;
     out.clip_position = globals.view_projection * vec4<f32>(world, 1.0);
-    let picture = vec2<f32>(in.kind.x % COLUMNS, floor(in.kind.x / COLUMNS));
-    out.uv = (picture + vec2<f32>(corner.x, -corner.y) * 0.5 + 0.5) / vec2<f32>(COLUMNS, ROWS);
+    // The number of the picture, and how far it is on the way to the next one.
+    let number = floor(in.kind.x);
+    let in_picture = vec2<f32>(corner.x, -corner.y) * 0.5 + 0.5;
+    let picture = vec2<f32>(number % COLUMNS, floor(number / COLUMNS));
+    let next = vec2<f32>((number + 1.0) % COLUMNS, floor((number + 1.0) / COLUMNS));
+    out.uv = (picture + in_picture) / vec2<f32>(COLUMNS, ROWS);
+    out.next = vec3<f32>((next + in_picture) / vec2<f32>(COLUMNS, ROWS), in.kind.x - number);
     out.across = vec2<f32>(axis.y, -axis.x) * corner.x + axis * corner.y;
     out.color = vec4<f32>(in.color.rgb, in.color.a * faint);
     out.distances = vec2<f32>(depth, length(from_camera));
@@ -105,7 +112,9 @@ fn particle_light(across: vec2<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_particle(in: ParticleOutput) -> @location(0) vec4<f32> {
-    var alpha = in.color.a * textureSample(sprites, sprite_sampler, in.uv).r;
+    let this_one = textureSample(sprites, sprite_sampler, in.uv).r;
+    let next_one = textureSample(sprites, sprite_sampler, in.next.xy).r;
+    var alpha = in.color.a * mix(this_one, next_one, in.next.z);
     let softness = in.kind.z;
     if softness > 0.0 {
         let d = textureLoad(scene_depth, vec2<i32>(in.clip_position.xy), 0);

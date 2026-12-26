@@ -222,7 +222,8 @@ pub use material::{
 pub use mesh_data::{MeshData, Vertex};
 pub use night::Night;
 pub use particles::{
-    Emitter, ParticleBlend, ParticleSprite, ParticleStyle, SpawnArea, MAX_PARTICLES,
+    longest_life, ChildAt, Emitter, ParticleBlend, ParticleChild, ParticleSprite, ParticleStyle,
+    SpawnArea, MAX_PARTICLES,
 };
 pub use plume::{Plume, PlumeForm};
 pub use post::{Bloom, NightLook};

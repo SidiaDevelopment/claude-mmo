@@ -378,6 +378,7 @@ impl Client {
                     sea: game.scenery.at_sea(ears, &shown),
                     weather: game.scenery.weather_at(ears, &shown),
                     thunder: self.weather.thunder(),
+                    effects: self.vfx.heard(),
                 })
             }
             _ => None,

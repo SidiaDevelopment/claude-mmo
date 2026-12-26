@@ -8,18 +8,63 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use engine::{
-    Context, EffectLook, EffectShape, Mat4, MeshData, ParticleStyle, Plume, PointLight, Quat,
-    RibbonPoint, Vec3,
-};
+use engine::{Context, Mat4, MeshData, Quat, Vec3};
 use protocol::EntityId;
-use vfx::{EffectId, Library, PictureNames, PlayError, Player, Point, Points, Shake, Stage};
+pub use vfx::EffectSound;
+use vfx::{EffectId, Library, Listening, PlayError, Player, Point, Points, Shake};
 
 /// The effect behind a blade that swings.
 pub const SWORD_TRAIL: &str = "sword_trail";
 /// The two ends of the blade, as that effect calls them.
 const BLADE_BASE: &str = "blade_base";
 const BLADE_TIP: &str = "blade_tip";
+
+/// The parts of a body that an effect can follow: what an effect calls the
+/// point in its `points`, and the joint of the model that it is. Besides
+/// these, `origin` is at the feet and faces as the body does, and
+/// `blade_base` and `blade_tip` are the two ends of a drawn weapon.
+pub const BODY_POINTS: [(&str, &str); 4] = [
+    ("hand_right", "hand_r"),
+    ("hand_left", "hand_l"),
+    ("head", "head"),
+    ("chest", "chest"),
+];
+
+/// Where a body is in a frame, for the effects that it carries.
+#[derive(Debug, Clone)]
+pub struct Carrier {
+    /// The feet, and where the body faces.
+    pub feet: Point,
+    /// The points of [`BODY_POINTS`] that this body has, and its blade.
+    pub parts: Vec<(&'static str, Point)>,
+}
+
+impl Carrier {
+    /// `body`: where the model is drawn. `joint`: where a joint of this name
+    /// is in the model. `blade`: base and tip of a drawn weapon in the world.
+    pub fn of(
+        (feet, yaw): (Vec3, f32),
+        body: Mat4,
+        joint: impl Fn(&str) -> Option<Mat4>,
+        blade: Option<(Vec3, Vec3)>,
+    ) -> Self {
+        let mut parts = Vec::new();
+        for (point, name) in BODY_POINTS {
+            if let Some(joint) = joint(name) {
+                let (_, turn, place) = (body * joint).to_scale_rotation_translation();
+                parts.push((point, Point::new(place, turn)));
+            }
+        }
+        if let Some((base, tip)) = blade {
+            let (base, tip) = blade_points(base, tip);
+            parts.extend([(BLADE_BASE, base), (BLADE_TIP, tip)]);
+        }
+        Self {
+            feet: Point::new(feet, Quat::from_rotation_y(yaw)),
+            parts,
+        }
+    }
+}
 
 /// Where the blade of every weapon leaves the guard, in metres along its +Y
 /// from the middle of the grip, which is the origin of the model. The grip
@@ -105,51 +150,6 @@ pub struct Swing {
     pub yaw: f32,
 }
 
-/// The engine without new particles, for when they are switched off.
-struct NoParticles<'a>(&'a mut Context);
-
-impl Stage for NoParticles<'_> {
-    fn surface(
-        &mut self,
-        shape: EffectShape,
-        transform: Mat4,
-        look: &EffectLook,
-        names: PictureNames<'_>,
-    ) {
-        self.0.surface(shape, transform, look, names);
-    }
-
-    fn ribbon(&mut self, points: &[RibbonPoint], look: &EffectLook, names: PictureNames<'_>) {
-        self.0.ribbon(points, look, names);
-    }
-
-    fn light(&mut self, light: PointLight) {
-        Stage::light(self.0, light);
-    }
-
-    fn plume(&mut self, transform: Mat4, plume: &Plume) {
-        Stage::plume(self.0, transform, plume);
-    }
-
-    fn dim(&mut self, amount: f32) {
-        Stage::dim(self.0, amount);
-    }
-
-    fn flash(&mut self, color: [f32; 3], amount: f32) {
-        Stage::flash(self.0, color, amount);
-    }
-
-    fn burst(&mut self, _: &ParticleStyle, _: Mat4, _: u32, _: f64) {}
-
-    fn particle_time(&mut self, time: f64) {
-        self.0.particle_time(time);
-    }
-
-    fn clear_particles(&mut self) {
-        Stage::clear_particles(self.0);
-    }
-}
-
 /// Shared by all maps.
 pub struct Vfx {
     library: Library,
@@ -157,8 +157,12 @@ pub struct Vfx {
     /// The trail of each blade that swings, and whether its body was drawn in
     /// this frame.
     trails: HashMap<EntityId, (EffectId, bool)>,
+    /// The effects that a body carries, and whether it was drawn in this frame.
+    carried: HashMap<EffectId, (EntityId, bool)>,
     /// What was wrong with the files when that was last said.
     reported: Vec<String>,
+    /// The sounds of the last frame; see [`Self::heard`].
+    heard: Vec<EffectSound>,
 }
 
 impl Vfx {
@@ -171,7 +175,9 @@ impl Vfx {
             library,
             player: Player::new(),
             trails: HashMap::new(),
+            carried: HashMap::new(),
             reported: Vec::new(),
+            heard: Vec::new(),
         };
         vfx.report();
         vfx
@@ -207,15 +213,53 @@ impl Vfx {
         self.player.play(&self.library, name, points, now)
     }
 
+    /// Starts an effect that a body carries: its origin stays at the feet of
+    /// `who` and faces as the body does, and those of its points that are
+    /// named in [`BODY_POINTS`], or are the ends of the blade, follow hands,
+    /// head, chest and weapon. `points`: the others, such as `target`. One
+    /// that loops goes out when the body is no longer drawn.
+    pub fn play_on(
+        &mut self,
+        name: &str,
+        who: EntityId,
+        points: Points,
+        now: f64,
+    ) -> Result<EffectId, PlayError> {
+        let effect = self.player.play(&self.library, name, points, now)?;
+        self.carried.insert(effect, (who, true));
+        Ok(effect)
+    }
+
+    /// Whether this body carries an effect: only then is [`carry`](Self::carry)
+    /// worth the asking.
+    pub fn carries(&self, who: EntityId) -> bool {
+        self.carried.values().any(|(carrier, _)| *carrier == who)
+    }
+
+    /// Call for a body that [`carries`](Self::carries) something in every
+    /// frame in which it is drawn, before [`update`](Self::update).
+    pub fn carry(&mut self, who: EntityId, body: &Carrier) {
+        let mine = self.carried.iter_mut();
+        for (effect, (_, seen)) in mine.filter(|(_, (carrier, _))| *carrier == who) {
+            *seen = true;
+            self.player.set_point(*effect, "origin", body.feet);
+            for (name, point) in &body.parts {
+                self.player.set_point(*effect, name, *point);
+            }
+        }
+    }
+
     /// Everything goes out softly.
     pub fn stop_all(&mut self) {
         self.player.stop_all();
+        self.carried.clear();
         self.trails.clear();
     }
 
     /// Everything is gone at once: the world is left.
     pub fn cut_all(&mut self) {
         self.player.cut_all();
+        self.carried.clear();
         self.trails.clear();
     }
 
@@ -288,11 +332,35 @@ impl Vfx {
             }
             std::mem::take(seen)
         });
-        if particles {
-            player.update(ctx, &self.library, now, camera)
-        } else {
-            player.update(&mut NoParticles(ctx), &self.library, now, camera)
-        }
+        // A body that went out of view takes along what goes on without an
+        // end; what plays once plays to its end where the body last was.
+        let library = &self.library;
+        self.carried.retain(|effect, (_, seen)| {
+            let name = player.playing().find(|(id, _)| id == effect);
+            let Some((_, name)) = name else {
+                return false;
+            };
+            let goes_on = library.get(name).is_some_and(|effect| effect.looping);
+            if !*seen && goes_on {
+                player.stop(*effect);
+                return false;
+            }
+            *seen = false;
+            true
+        });
+        self.heard.clear();
+        let mut stage = Listening {
+            stage: ctx,
+            particles,
+            heard: &mut self.heard,
+        };
+        player.update(&mut stage, &self.library, now, camera)
+    }
+
+    /// What the effects sounded like in the last [`update`](Self::update):
+    /// sounds that began then, and those that go on.
+    pub fn heard(&self) -> &[EffectSound] {
+        &self.heard
     }
 }
 
@@ -414,7 +482,9 @@ mod tests {
             library: library(),
             player: Player::new(),
             trails: HashMap::new(),
+            carried: HashMap::new(),
             reported: Vec::new(),
+            heard: Vec::new(),
         };
         let mut stage = vfx::Recording::default();
         let (me, other) = (EntityId(1), EntityId(2));

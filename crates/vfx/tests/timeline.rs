@@ -1142,3 +1142,99 @@ fn a_cloud_of_smoke_is_shown_as_its_curves_say() {
     let (after, _) = frame(&mut player, &library, 3.5, FAR);
     assert!(after.plumes().is_empty());
 }
+
+const HEARD: &str = r#"{
+  "description": "a bang, and a hum that goes on",
+  "length": 4,
+  "points": ["target"],
+  "layers": [
+    {"name": "bang", "kind": "sound", "start": 1, "length": 1, "at": "target", "sound": "bang",
+     "volume": 0.8, "reach": 100},
+    {"name": "hum", "kind": "sound", "start": 2, "length": 2, "sound": "hum", "loop": true,
+     "volume": [[0, 0], [0.5, 1], [1, 0]]}
+  ]
+}"#;
+
+#[test]
+fn a_sound_begins_once_and_one_that_goes_on_is_heard_in_every_frame() {
+    let library = library(&[("heard", HEARD)]);
+    let mut player = Player::new();
+    let points = Points::new(Point::at(Vec3::ZERO)).with("target", Point::at(Vec3::X * 5.0));
+    let id = player.play(&library, "heard", points, 10.0).unwrap();
+    let (before, _) = frame(&mut player, &library, 10.9, FAR);
+    assert!(before.sounds().is_empty() && before.hums().is_empty());
+    // The frame in which its layer starts.
+    let (stage, _) = frame(&mut player, &library, 11.05, FAR);
+    assert_eq!(stage.sounds(), ["bang"]);
+    let bang = stage.calls.iter().find_map(|call| match call {
+        Call::Sound {
+            place,
+            volume,
+            reach,
+            ..
+        } => Some((*place, *volume, *reach)),
+        _ => None,
+    });
+    assert_eq!(bang, Some((Vec3::X * 5.0, 0.8, 100.0)));
+    // Not again while the layer lasts.
+    let (after, _) = frame(&mut player, &library, 11.5, FAR);
+    assert!(after.sounds().is_empty());
+    // The other one in every frame, as loud as its curve says.
+    let (stage, _) = frame(&mut player, &library, 12.5, FAR);
+    assert_eq!(stage.hums(), [("hum", 0.5)]);
+    let (stage, _) = frame(&mut player, &library, 13.0, FAR);
+    assert_eq!(stage.hums(), [("hum", 1.0)]);
+    // Set back to before the bang, nothing is heard of the way there...
+    let mut stage = Recording::new();
+    player.seek(&mut stage, &library, id, 3.0, 20.0);
+    assert!(stage.sounds().is_empty());
+    // ...and one that would have begun long ago is left out after a long frame.
+    player.seek(&mut stage, &library, id, 0.0, 30.0);
+    let (late, _) = frame(&mut player, &library, 33.0, FAR);
+    assert!(late.sounds().is_empty());
+}
+
+#[test]
+fn a_decal_and_what_comes_of_particles_are_read() {
+    let text = r#"{"description": "stones", "length": 3, "layers": [
+      {"name": "mark", "kind": "surface", "shape": "decal", "size": 4, "scale": [1, 0.25, 1]},
+      {"name": "stones", "kind": "particles", "burst": 10, "style": {"sprite": "shard", "life": 2,
+       "floor": -1, "bounce": 0.4, "then_at": "landing", "then_count": 3,
+       "then": {"sprite": "puff", "life": [0.5, 1.5]}}}]}"#;
+    let library = library(&[("stones", text)]);
+    let mut player = Player::new();
+    player
+        .play(&library, "stones", Points::at(Vec3::ZERO), 0.0)
+        .unwrap();
+    let (stage, _) = frame(&mut player, &library, 0.1, FAR);
+    let surfaces = stage.surfaces();
+    assert_eq!(surfaces[0].0, EffectShape::Decal);
+    assert!(close(
+        surfaces[0].1.transform_vector3(Vec3::ONE),
+        Vec3::new(4.0, 1.0, 4.0)
+    ));
+    let style = stage.calls.iter().find_map(|call| match call {
+        Call::Burst { style, .. } => Some(style.clone()),
+        _ => None,
+    });
+    let style = style.expect("a burst");
+    assert_eq!((style.floor, style.bounce), (Some(-1.0), 0.4));
+    // The stones and their dust: so long is something of them there.
+    assert_eq!(engine::longest_life(&style), 3.5);
+    let child = style.child.expect("what comes of them");
+    assert_eq!((child.count, child.at), (3, engine::ChildAt::Landing));
+    assert_eq!(child.style.sprite, engine::ParticleSprite::Puff);
+
+    let wrong = |style: &str| {
+        let text = format!(
+            r#"{{"description": "x", "length": 1, "layers": [{{"name": "a", "kind": "particles", "burst": 1, "style": {style}}}]}}"#
+        );
+        let (effect, problems) = Effect::parse(&text, None);
+        assert!(effect.is_none(), "{style}");
+        problems.errors.join("\n")
+    };
+    assert!(wrong(r#"{"bounce": 0.5}"#).contains("without a \"floor\""));
+    assert!(wrong(r#"{"then_at": "landing", "then": {}}"#).contains("needs a \"floor\""));
+    assert!(wrong(r#"{"then_count": 2}"#).contains("without \"then\""));
+    assert!(wrong(r#"{"then": {"then": {}}}"#).contains("cannot leave particles behind"));
+}

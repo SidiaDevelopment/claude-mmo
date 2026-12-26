@@ -35,7 +35,7 @@ mod stage;
 pub use curve::{Curve, Ease, Key, Piece};
 pub use effect::{
     DimLayer, Effect, FlashLayer, Layer, LayerKind, LightLayer, Look, ParticlesLayer, Placement,
-    PlumeLayer, PlumeShape, RibbonLayer, ShakeLayer, Shape, SurfaceLayer,
+    PlumeLayer, PlumeShape, RibbonLayer, ShakeLayer, Shape, SoundLayer, SurfaceLayer,
 };
 pub use library::{Library, Report};
 pub use parse::MOST_IN_A_BURST;
@@ -43,4 +43,4 @@ pub use player::{EffectId, PlayError, Player, REPLAY_STEPS, SLICES};
 pub use point::{Point, Points};
 pub use read::Problems;
 pub use shake::Shake;
-pub use stage::{Call, PictureNames, Recording, Stage};
+pub use stage::{Call, EffectSound, Listening, PictureNames, Recording, Stage};

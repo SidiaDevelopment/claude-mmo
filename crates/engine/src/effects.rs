@@ -51,6 +51,13 @@ pub enum EffectShape {
     /// radius 1 below and `top` above (0 is a cone, 1 a pipe, more a funnel).
     /// `u` once around, `v` from below (0) to above (1).
     Tube { top: f32 },
+    /// A picture laid on whatever is there: the ground with its slopes, walls,
+    /// stones. A box from -1 to 1 along X, Y and Z; everything of the world
+    /// inside it shows the picture as seen from above, `u` along X and `v`
+    /// along Z as on a [`Quad`](Self::Quad), fading out towards the top and the
+    /// bottom of the box. Keep the box low (a small scale along Y), or what
+    /// stands in it is painted too. No `rim`, `softness` or `distort`.
+    Decal,
 }
 
 /// What a surface or a ribbon looks like. Plain numbers: change them from frame
@@ -182,6 +189,9 @@ pub(crate) struct LookData {
     pub dissolve: [f32; 4],
     /// 1 if it only adds light, softness, distort, and what else is true of it.
     pub kind: [f32; 4],
+    /// For a decal: the three rows that take a place of the world into its
+    /// box, where it reaches from -1 to 1.
+    pub decal: [[f32; 4]; 3],
 }
 
 /// The look has a mask.
@@ -195,6 +205,8 @@ const ROUND: u32 = 2;
 const BENDS_IN_FRONT: u32 = 4;
 /// ... and the inside from within.
 const BENDS_BEHIND: u32 = 8;
+/// It is a picture laid on the world; see [`EffectShape::Decal`].
+const DECAL: u32 = 16;
 
 /// What is drawn in one go.
 #[derive(Debug, Clone, PartialEq)]
@@ -335,7 +347,12 @@ impl EffectList {
                     0
                 }
             };
-            out.looks.push(look_data(look, flags));
+            let mut data = look_data(look, flags);
+            if let Kind::Shape(EffectShape::Decal, place) = kind {
+                let into = place.inverse();
+                data.decal = [into.row(0), into.row(1), into.row(2)].map(|row| row.to_array());
+            }
+            out.looks.push(data);
             out.draws.push(EffectDraw {
                 depth,
                 indices: first..out.indices.len() as u32,
@@ -392,11 +409,14 @@ fn look_data(look: &EffectLook, mut flags: u32) -> LookData {
             number(look.distort, -100.0, 100.0, 0.0),
             flags as f32,
         ],
+        decal: [[0.0; 4]; 3],
     }
 }
 
 /// Where the camera is and how it is turned.
 struct Eye {
+    /// Metres in front of it at which a decal's sheet is drawn.
+    close: f32,
     position: Vec3,
     forward: Vec3,
     right: Vec3,
@@ -408,6 +428,7 @@ impl Eye {
         let forward = (camera.target - camera.position).normalize_or(Vec3::NEG_Z);
         let right = forward.cross(camera.up).normalize_or(Vec3::X);
         Self {
+            close: camera.near.max(1e-3) * 1.5,
             position: camera.position,
             forward,
             right,
@@ -496,6 +517,41 @@ fn shape_corners(
             wall(&|eye| {
                 (0.0..=1.0).contains(&eye.y) && eye.with_y(0.0).length() < 1.0 + (top - 1.0) * eye.y
             })
+        }
+        EffectShape::Decal => {
+            // A sheet close before the camera that covers the box as the camera
+            // sees it. The shader looks through it at the world behind.
+            let known = turn.determinant().abs() > 1e-12;
+            let corner = |n: u32| {
+                let side = |bit: u32| if n >> bit & 1 == 1 { 1.0 } else { -1.0 };
+                at(Vec3::new(side(0), side(1), side(2))) - eye.position
+            };
+            let corners: Vec<Vec3> = (0..8).map(corner).collect();
+            let deep = |c: &Vec3| c.dot(eye.forward);
+            let before = corners.iter().filter(|c| deep(c) > eye.close).count();
+            if !known || before == 0 {
+                return DECAL;
+            }
+            // With a corner behind the camera, the box can be anywhere on the
+            // screen: then the sheet is wider than any view.
+            let wide = eye.close * 12.0;
+            let (mut low, mut high) = (Vec2::splat(-wide), Vec2::splat(wide));
+            if before == 8 {
+                (low, high) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+                for corner in &corners {
+                    let on = Vec2::new(corner.dot(eye.right), corner.dot(eye.up)) * eye.close
+                        / deep(corner);
+                    (low, high) = (low.min(on), high.max(on));
+                }
+                (low, high) = (low.max(Vec2::splat(-wide)), high.min(Vec2::splat(wide)));
+            }
+            out.grid(look, (1, 1), |u, v| {
+                let on = low + (high - low) * Vec2::new(u, v);
+                let position =
+                    eye.position + eye.forward * eye.close + eye.right * on.x + eye.up * on.y;
+                [position, Vec3::ZERO, Vec3::ZERO]
+            });
+            DECAL
         }
         EffectShape::Billboard => {
             let middle = place.w_axis.truncate();
@@ -977,5 +1033,55 @@ mod tests {
         );
         let billboard = geometry.looks[1];
         assert_eq!((billboard.kind[0], billboard.kind[3]), (1.0, ROUND as f32));
+    }
+
+    #[test]
+    fn a_decal_is_a_sheet_before_the_camera_and_knows_its_box() {
+        // A box 4 m wide and 1 m high, 10 m in front of the camera.
+        let place = Mat4::from_scale_rotation_translation(
+            Vec3::new(2.0, 0.5, 2.0),
+            glam::Quat::IDENTITY,
+            Vec3::new(0.0, 0.0, -10.0),
+        );
+        let camera = Camera {
+            position: Vec3::ZERO,
+            target: Vec3::NEG_Z,
+            ..Camera::default()
+        };
+        let mut list = EffectList::default();
+        list.add(EffectShape::Decal, place, &EffectLook::default());
+        let mut geometry = EffectGeometry::default();
+        list.build(&camera, &mut geometry);
+        assert_eq!(geometry.looks[0].kind[3], DECAL as f32);
+        // The middle of the box is the middle of its own space, a corner is at 1.
+        let rows = geometry.looks[0].decal;
+        let into = |p: Vec3| rows.map(|row| glam::Vec4::from_array(row).dot(p.extend(1.0)));
+        assert_eq!(into(Vec3::new(0.0, 0.0, -10.0)), [0.0, 0.0, 0.0]);
+        assert_eq!(into(Vec3::new(2.0, 0.5, -8.0)), [1.0, 1.0, 1.0]);
+        // The sheet is close before the camera and as wide as the box looks:
+        // its nearest face is 8 m away and 2 m to each side.
+        let close = camera.near * 1.5;
+        assert_eq!(geometry.vertices.len(), 4);
+        for vertex in &geometry.vertices {
+            assert!((vertex.position.z + close).abs() < 1e-6, "{vertex:?}");
+            assert!((vertex.position.x.abs() - 2.0 / 8.0 * close).abs() < 1e-6);
+        }
+        // From inside the box it covers every view.
+        let within = Camera {
+            position: Vec3::new(0.0, 0.2, -10.0),
+            target: Vec3::new(0.0, 0.2, -11.0),
+            ..Camera::default()
+        };
+        list.build(&within, &mut geometry);
+        let widest = geometry.vertices.iter().map(|v| v.position.x.abs());
+        assert!(widest.fold(0.0, f32::max) > close * 10.0);
+        // Behind the camera there is nothing of it.
+        let away = Camera {
+            position: Vec3::ZERO,
+            target: Vec3::Z,
+            ..Camera::default()
+        };
+        list.build(&away, &mut geometry);
+        assert!(geometry.vertices.is_empty());
     }
 }

@@ -368,10 +368,12 @@ pub enum Step {
 pub enum VfxStep {
     /// Plays the effect of this name. `at`: where its origin is on the map
     /// (x, z), the player's feet if left out; `target`: its point `target`.
+    /// `carried`: the player carries it, and it follows hands, head and blade.
     Play {
         name: String,
         at: Option<[f32; 2]>,
         target: Option<[f32; 2]>,
+        carried: bool,
     },
     /// Everything that plays goes out.
     Stop,
@@ -1052,7 +1054,7 @@ fn substitute(text: &str, variables: &HashMap<String, String>) -> Result<String>
     Ok(out + rest)
 }
 
-/// `stop`, or `NAME [at X Z] [target X Z]`.
+/// `stop`, or `NAME [carried] [at X Z] [target X Z]`.
 fn vfx(args: &mut Args) -> Result<VfxStep> {
     let name = args.word("the name of an effect, or stop")?;
     if name == "stop" {
@@ -1064,20 +1066,30 @@ fn vfx(args: &mut Args) -> Result<VfxStep> {
         name.chars().all(plain),
         "{name:?} is not the name of an effect: the name of a file in assets/vfx without .vfx"
     );
-    let (mut at, mut target) = (None, None);
+    let (mut at, mut target, mut carried) = (None, None, false);
     while let Some(word) = args.next() {
+        if word == "carried" {
+            ensure!(!carried, "`carried` is there twice");
+            carried = true;
+            continue;
+        }
         let place = match word {
             "at" => &mut at,
             "target" => &mut target,
-            other => bail!("expected at X Z or target X Z, not {other:?}"),
+            other => bail!("expected carried, at X Z or target X Z, not {other:?}"),
         };
         ensure!(place.is_none(), "`{word}` is there twice");
         *place = Some([args.number("x")?, args.number("z")?]);
     }
+    ensure!(
+        !(carried && at.is_some()),
+        "an effect that the player carries is where the player is: leave out `at`"
+    );
     Ok(VfxStep::Play {
         name: name.to_owned(),
         at,
         target,
+        carried,
     })
 }
 
@@ -1173,6 +1185,7 @@ mod tests {
                 name: name.into(),
                 at,
                 target,
+                carried: false,
             })
         };
         assert_eq!(
@@ -1188,6 +1201,16 @@ mod tests {
                 Step::Vfx(VfxStep::Stop),
             ]
         );
+        assert_eq!(
+            steps("vfx charge carried target 9 4"),
+            vec![Step::Vfx(VfxStep::Play {
+                name: "charge".into(),
+                at: None,
+                target: Some([9.0, 4.0]),
+                carried: true,
+            })]
+        );
+        assert!(parse("vfx charge carried at 1 2", &HashMap::new()).is_err());
     }
 
     fn error(text: &str) -> String {

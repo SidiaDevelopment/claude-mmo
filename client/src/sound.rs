@@ -1,12 +1,13 @@
 //! Plays what [`crate::game::cues`] asks for, and the sound of the place.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use engine::{Context, SoundError, Vec3};
 
 use crate::game::cues::{Cue, Sound};
 use crate::sea_sound::{AtSea, SeaSounds};
+use crate::view::vfx::EffectSound;
 use crate::weather::schedule::Strike;
 use crate::weather::sound::{Heard, WeatherSounds};
 
@@ -50,6 +51,8 @@ pub struct Around<'a> {
     pub weather: Heard,
     /// Of the strikes that are heard from this frame on.
     pub thunder: &'a [Strike],
+    /// What the effects sound like in this frame.
+    pub effects: &'a [EffectSound],
 }
 
 pub struct Sounds {
@@ -58,6 +61,11 @@ pub struct Sounds {
     field: engine::Sound,
     sea: SeaSounds,
     weather: WeatherSounds,
+    /// Where the files are.
+    folder: PathBuf,
+    /// The sounds of effects by their names, read when first heard; `None`
+    /// for one that could not be read.
+    of_effects: HashMap<String, Option<engine::Sound>>,
     /// Of the sound of the place, 0..=1.
     pub music: f32,
     /// Of everything else, 0..=1.
@@ -78,6 +86,8 @@ impl Sounds {
             field: load("ambient_field")?,
             sea: SeaSounds::load(ctx, &assets.join("sounds"))?,
             weather: WeatherSounds::load(ctx, &assets.join("sounds"))?,
+            folder: assets.join("sounds"),
+            of_effects: HashMap::new(),
             music: 1.0,
             effects: 1.0,
             muted: false,
@@ -124,6 +134,47 @@ impl Sounds {
             .sea
             .loops(seconds, sea, ears.unwrap_or_default(), volume);
         loops.extend(self.weather.loops(seconds, weather, volume));
+        let effects = heard.as_ref().map_or(&[][..], |h| h.effects);
+        for effect in effects {
+            let known = self.of_effects.entry(effect.name.clone());
+            known.or_insert_with(|| {
+                let path = self.folder.join(format!("{}.wav", effect.name));
+                let sound = ctx.load_sound(&path);
+                if let Err(error) = &sound {
+                    tracing::error!("cannot load the sound {}: {error}", path.display());
+                }
+                sound.ok()
+            });
+        }
+        let loud = |effect: &EffectSound| effect.heard_at(ears.unwrap_or_default()) * volume;
+        let mut hums: Vec<(&str, &engine::Sound, f32, Vec3)> = Vec::new();
+        for effect in effects {
+            let (Some(Some(sound)), gain) = (self.of_effects.get(&effect.name), loud(effect))
+            else {
+                continue;
+            };
+            if !effect.goes_on {
+                if gain > 0.0 {
+                    // It ends by itself.
+                    let _ = ctx.audio().play_from(sound, gain, effect.place);
+                }
+                continue;
+            }
+            // A sound goes on only once: the loudest place of it counts.
+            match hums.iter_mut().find(|(name, ..)| *name == effect.name) {
+                Some(known) if known.2 >= gain => {}
+                Some(known) => (known.2, known.3) = (gain, effect.place),
+                None => hums.push((&effect.name, sound, gain, effect.place)),
+            }
+        }
+        loops.extend(
+            hums.into_iter()
+                .map(|(_, sound, volume, from)| engine::Loop {
+                    sound,
+                    volume,
+                    from: Some(from),
+                }),
+        );
         ctx.audio().set_loops(&loops, AROUND_FADE);
         match heard {
             Some(heard) => self.weather.thunder(ctx, heard.thunder, heard.ears, volume),

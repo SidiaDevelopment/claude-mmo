@@ -348,12 +348,12 @@ fn unknown_names_are_errors_with_the_names_that_exist() {
          (a point must be listed in \"points\" of the effect)"
     );
     assert_eq!(
-        error_of(r#"{"name": "a", "kind": "sound"}"#),
-        "layer \"a\": \"kind\": unknown kind \"sound\"; there are: particles, surface, ribbon, light, shake, dim, flash, plume"
+        error_of(r#"{"name": "a", "kind": "smell"}"#),
+        "layer \"a\": \"kind\": unknown kind \"smell\"; there are: particles, surface, ribbon, light, shake, dim, flash, plume, sound"
     );
     assert_eq!(
         error_of(r#"{"name": "a", "kind": "surface", "shape": "cube"}"#),
-        "layer \"a\": \"shape\": unknown shape \"cube\"; did you mean \"tube\"? there are: quad, billboard, beam, ring, sphere, dome, tube"
+        "layer \"a\": \"shape\": unknown shape \"cube\"; did you mean \"tube\"? there are: quad, billboard, beam, ring, sphere, dome, tube, decal"
     );
     let error = error_of(
         r#"{"name": "a", "kind": "particles", "burst": 5, "style": {"preset": "sparkles"}}"#,
@@ -391,7 +391,7 @@ fn a_layer_must_fit_into_the_effect_and_have_what_it_needs() {
     );
     assert_eq!(
         error_of(r#"{"name": "a"}"#),
-        "layer \"a\": \"kind\": is missing; expected one of: particles, surface, ribbon, light, shake, dim, flash, plume"
+        "layer \"a\": \"kind\": is missing; expected one of: particles, surface, ribbon, light, shake, dim, flash, plume, sound"
     );
     let (_, problems) =
         with_layers(r#"{"name": "a", "kind": "light"}, {"name": "a", "kind": "light"}"#);
@@ -401,7 +401,7 @@ fn a_layer_must_fit_into_the_effect_and_have_what_it_needs() {
     );
     assert_eq!(
         error_of(r#"{"name": "a", "kind": "surface"}"#),
-        "layer \"a\": \"shape\": is missing; expected one of: quad, billboard, beam, ring, sphere, dome, tube"
+        "layer \"a\": \"shape\": is missing; expected one of: quad, billboard, beam, ring, sphere, dome, tube, decal"
     );
     let error = error_of(r#"{"name": "a", "kind": "particles"}"#);
     assert!(

@@ -67,7 +67,7 @@ impl Default for Playback {
 /// longest life of a particle or the longest trail.
 pub fn tail(effect: &Effect) -> f64 {
     let of = |layer: &vfx::Layer| match &layer.kind {
-        LayerKind::Particles(particles) => f64::from(particles.style.life.end),
+        LayerKind::Particles(particles) => f64::from(engine::longest_life(&particles.style)),
         LayerKind::Ribbon(ribbon) => ribbon.trail,
         _ => 0.0,
     };

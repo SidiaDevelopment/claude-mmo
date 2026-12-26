@@ -3,6 +3,7 @@
 
 use engine::{
     Color, Context, EffectLook, EffectShape, Mat4, ParticleStyle, Plume, PointLight, RibbonPoint,
+    Vec3,
 };
 
 /// The names of the pictures of a look, as the file has them. The look itself
@@ -49,6 +50,16 @@ pub trait Stage {
     /// [`dim`](Self::dim) the player asks once in a frame, with the strongest
     /// of all layers and effects for its camera, and only when there is one.
     fn flash(&mut self, color: [f32; 3], amount: f32);
+
+    /// A sound begins now and is played once to its end: the name of a file in
+    /// `sounds`, where it comes from, how loud it is there (0 to 1) and the
+    /// metres beyond which nothing of it is heard. The engine alone does not
+    /// know the files and plays nothing: a game that has them takes this.
+    fn sound(&mut self, _name: &str, _place: Vec3, _volume: f32, _reach: f32) {}
+
+    /// A sound that goes on is heard in this frame; given again in the next
+    /// for as long as it lasts. As [`sound`](Self::sound) otherwise.
+    fn hum(&mut self, _name: &str, _place: Vec3, _volume: f32, _reach: f32) {}
 
     /// So many particles that began at `time`, which is now or a little
     /// earlier, on the clock that [`particle_time`](Self::particle_time) sets.
@@ -135,6 +146,17 @@ pub enum Call {
         plume: Plume,
     },
     Dim(f32),
+    Sound {
+        name: String,
+        place: Vec3,
+        volume: f32,
+        reach: f32,
+    },
+    Hum {
+        name: String,
+        place: Vec3,
+        volume: f32,
+    },
     Flash {
         color: [f32; 3],
         amount: f32,
@@ -237,6 +259,24 @@ impl Recording {
         })
     }
 
+    /// The sounds that began, by their names.
+    pub fn sounds(&self) -> Vec<&str> {
+        let sounds = self.calls.iter().filter_map(|call| match call {
+            Call::Sound { name, .. } => Some(name.as_str()),
+            _ => None,
+        });
+        sounds.collect()
+    }
+
+    /// The sounds that went on, with how loud they were.
+    pub fn hums(&self) -> Vec<(&str, f32)> {
+        let hums = self.calls.iter().filter_map(|call| match call {
+            Call::Hum { name, volume, .. } => Some((name.as_str(), *volume)),
+            _ => None,
+        });
+        hums.collect()
+    }
+
     /// The bursts: how many, where and when.
     pub fn bursts(&self) -> Vec<(u32, Mat4, f64)> {
         let mut found = Vec::new();
@@ -302,6 +342,23 @@ impl Stage for Recording {
         self.calls.push(Call::Flash { color, amount });
     }
 
+    fn sound(&mut self, name: &str, place: Vec3, volume: f32, reach: f32) {
+        self.calls.push(Call::Sound {
+            name: name.to_owned(),
+            place,
+            volume,
+            reach,
+        });
+    }
+
+    fn hum(&mut self, name: &str, place: Vec3, volume: f32, _reach: f32) {
+        self.calls.push(Call::Hum {
+            name: name.to_owned(),
+            place,
+            volume,
+        });
+    }
+
     fn burst(&mut self, style: &ParticleStyle, place: Mat4, count: u32, time: f64) {
         self.calls.push(Call::Burst {
             style: style.clone(),
@@ -317,5 +374,108 @@ impl Stage for Recording {
 
     fn clear_particles(&mut self) {
         self.calls.push(Call::ClearParticles);
+    }
+}
+
+/// A sound of an effect, as a [`Listening`] stage heard it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EffectSound {
+    /// The name of a file in `sounds`, without `.wav`.
+    pub name: String,
+    pub place: Vec3,
+    /// 0 to 1 at its place.
+    pub volume: f32,
+    /// Metres beyond which nothing of it is heard.
+    pub reach: f32,
+    /// Goes on: heard in this frame, and given again in the next.
+    pub goes_on: bool,
+}
+
+impl EffectSound {
+    /// How loud it is for ears at this place, 0 to 1: all of its volume at its
+    /// own place, less further away as a shake gets weaker, nothing beyond its
+    /// reach.
+    pub fn heard_at(&self, ears: Vec3) -> f32 {
+        let near = (1.0 - ears.distance(self.place) / self.reach).clamp(0.0, 1.0);
+        if near.is_finite() {
+            self.volume * near * near
+        } else {
+            0.0
+        }
+    }
+}
+
+/// Another stage that also keeps the sounds, for a game to play them: the
+/// engine knows no files. Clear `heard` before every update.
+pub struct Listening<'a, S: Stage> {
+    pub stage: &'a mut S,
+    /// `false`: no new particles begin.
+    pub particles: bool,
+    pub heard: &'a mut Vec<EffectSound>,
+}
+
+impl<S: Stage> Stage for Listening<'_, S> {
+    fn surface(
+        &mut self,
+        shape: EffectShape,
+        transform: Mat4,
+        look: &EffectLook,
+        names: PictureNames<'_>,
+    ) {
+        self.stage.surface(shape, transform, look, names);
+    }
+
+    fn ribbon(&mut self, points: &[RibbonPoint], look: &EffectLook, names: PictureNames<'_>) {
+        self.stage.ribbon(points, look, names);
+    }
+
+    fn light(&mut self, light: PointLight) {
+        self.stage.light(light);
+    }
+
+    fn plume(&mut self, transform: Mat4, plume: &Plume) {
+        self.stage.plume(transform, plume);
+    }
+
+    fn dim(&mut self, amount: f32) {
+        self.stage.dim(amount);
+    }
+
+    fn flash(&mut self, color: [f32; 3], amount: f32) {
+        self.stage.flash(color, amount);
+    }
+
+    fn sound(&mut self, name: &str, place: Vec3, volume: f32, reach: f32) {
+        self.heard.push(EffectSound {
+            name: name.to_owned(),
+            place,
+            volume,
+            reach,
+            goes_on: false,
+        });
+    }
+
+    fn hum(&mut self, name: &str, place: Vec3, volume: f32, reach: f32) {
+        self.heard.push(EffectSound {
+            name: name.to_owned(),
+            place,
+            volume,
+            reach,
+            goes_on: true,
+        });
+    }
+
+    fn burst(&mut self, style: &ParticleStyle, place: Mat4, count: u32, time: f64) {
+        if self.particles {
+            self.stage.burst(style, place, count, time);
+        }
+    }
+
+    fn particle_time(&mut self, time: f64) {
+        self.stage.particle_time(time);
+    }
+
+    fn clear_particles(&mut self) {
+        self.stage.clear_particles();
     }
 }

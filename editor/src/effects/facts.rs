@@ -181,6 +181,7 @@ pub fn layer(effect: &Effect, layer: &Layer) -> Vec<(&'static str, String)> {
                 Shape::Ring { inner } => format!("ring, inner edge at {}", range(inner)),
                 Shape::Sphere => "sphere".to_owned(),
                 Shape::Dome => "dome".to_owned(),
+                Shape::Decal => "decal (laid on the ground)".to_owned(),
                 Shape::Tube { top } => format!("tube, top {}", range(top)),
             };
             facts.push(("Shape", shape));
@@ -231,6 +232,14 @@ pub fn layer(effect: &Effect, layer: &Layer) -> Vec<(&'static str, String)> {
             facts.push(("Colour", several(&flash.color)));
             facts.push(("Fills the picture by", range(&flash.amount)));
             facts.push(("Seen within", format!("{} m", number(flash.reach.into()))));
+        }
+        LayerKind::Sound(sound) => {
+            facts.push(("At", place(effect, &sound.place)));
+            facts.push(("Sound", format!("{}.wav", sound.sound)));
+            let how = if sound.looping { "goes on" } else { "once" };
+            facts.push(("Played", how.to_owned()));
+            facts.push(("Volume", range(&sound.volume)));
+            facts.push(("Heard within", format!("{} m", number(sound.reach.into()))));
         }
         LayerKind::Plume(plume) => {
             facts.push(("At", place(effect, &plume.place)));

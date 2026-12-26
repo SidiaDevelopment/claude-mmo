@@ -46,6 +46,16 @@ impl Effect {
             .collect()
     }
 
+    /// The sounds its layers name: files of `sounds` beside the folder of
+    /// the effects, without `.wav`.
+    pub fn sounds(&self) -> BTreeSet<&str> {
+        let sounds = self.layers.iter().filter_map(|layer| match &layer.kind {
+            LayerKind::Sound(sound) => Some(sound.sound.as_str()),
+            _ => None,
+        });
+        sounds.collect()
+    }
+
     /// The name of a point by its number: 0 is `origin`, then [`Self::points`].
     pub fn point_name(&self, point: usize) -> &str {
         match point.checked_sub(1).and_then(|i| self.points.get(i)) {
@@ -58,7 +68,7 @@ impl Effect {
     /// life of a particle or the longest trail.
     pub(crate) fn memory(&self) -> f64 {
         let of = |layer: &Layer| match &layer.kind {
-            LayerKind::Particles(particles) => f64::from(particles.style.life.end),
+            LayerKind::Particles(particles) => f64::from(engine::longest_life(&particles.style)),
             LayerKind::Ribbon(ribbon) => ribbon.trail,
             _ => 0.0,
         };
@@ -79,7 +89,7 @@ pub struct Layer {
     pub kind: LayerKind,
 }
 
-/// More kinds may come (a sound, a decal on the ground).
+/// More kinds may come.
 // An effect has a handful of layers: their size does not matter.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
@@ -93,6 +103,7 @@ pub enum LayerKind {
     Dim(DimLayer),
     Flash(FlashLayer),
     Plume(PlumeLayer),
+    Sound(SoundLayer),
 }
 
 impl LayerKind {
@@ -107,6 +118,7 @@ impl LayerKind {
             LayerKind::Dim(_) => "dim",
             LayerKind::Flash(_) => "flash",
             LayerKind::Plume(_) => "plume",
+            LayerKind::Sound(_) => "sound",
         }
     }
 }
@@ -144,10 +156,16 @@ pub enum Shape {
     Quad,
     Billboard,
     Beam,
-    Ring { inner: Curve<f32> },
+    Ring {
+        inner: Curve<f32>,
+    },
     Sphere,
     Dome,
-    Tube { top: Curve<f32> },
+    Tube {
+        top: Curve<f32>,
+    },
+    /// A picture laid on the ground and whatever else is in its box.
+    Decal,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -313,4 +331,20 @@ pub struct PlumeLayer {
     pub rise: Curve<f32>,
     /// ...and more of them with every second.
     pub rise_speed: f32,
+}
+
+/// Something that is heard.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SoundLayer {
+    pub place: Placement,
+    /// The name of a file in `sounds`, without `.wav`.
+    pub sound: String,
+    /// 0 to 1 at the point. One that is played once takes the volume of its
+    /// beginning.
+    pub volume: Curve<f32>,
+    /// Metres from the point beyond which nothing is heard.
+    pub reach: f32,
+    /// Goes on, again and again, for as long as the layer lasts; otherwise it
+    /// is played once from the start of the layer to its own end.
+    pub looping: bool,
 }

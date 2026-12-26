@@ -20,7 +20,7 @@ use super::scenery::Scenery;
 use super::sparks::{Sparks, CHEST};
 use super::spell_light::SpellLights;
 use super::townsfolk::{self, Townsfolk, Villagers};
-use super::vfx::{Blade, Swing, Vfx};
+use super::vfx::{Blade, Carrier, Swing, Vfx};
 use crate::game::effects::{Flare, CORPSE_SECONDS};
 use crate::game::entities::Kind;
 use crate::game::interpolation::lerp_angle;
@@ -539,12 +539,19 @@ impl Actors {
         }
         let size = body.arrived.map_or(1.0, |start| grown(start, now));
         let flash = flashed(Color::WHITE, world.effects.flash(id, now));
-        let weapon = draw_body(ctx, models, scenery, body, size, pose.position, flash);
+        let drawn = draw_body(ctx, models, scenery, body, size, pose.position, flash);
+        let weapon = drawn.and_then(|(_, weapon)| weapon);
         let blade = models.weapon(&body.kind).and_then(|weapon| weapon.blade);
+        let blade = blade.zip(weapon).map(|(blade, held)| blade.ends(held));
+        if let (Some((place, _)), true) = (drawn, vfx.carries(id)) {
+            let joint = |name: &str| body.animator.joint(name);
+            let carrier = Carrier::of((pose.position, pose.yaw), place, joint, blade);
+            vfx.carry(id, &carrier);
+        }
         let swing = Swing {
             struck,
             swinging: body.playing.clip() == Clip::Attack,
-            blade: blade.zip(weapon).map(|(blade, held)| blade.ends(held)),
+            blade,
             feet: pose.position,
             yaw: pose.yaw,
         };
@@ -568,7 +575,7 @@ fn draw_body(
     size: f32,
     at: Vec3,
     flash: Color,
-) -> Option<Mat4> {
+) -> Option<(Mat4, Option<Mat4>)> {
     let figure = models.figure(&body.kind).filter(|_| size > 0.01)?;
     // Only the player's own body ever has less than everything.
     let faded = match fading::step(body.seen) {
@@ -595,9 +602,9 @@ fn draw_body(
         let mesh = faded.and_then(|step| weapon.faded.get(step));
         let mesh = mesh.unwrap_or(&weapon.mesh);
         ctx.draw(mesh, transform * hand, Color::WHITE);
-        return Some(transform * hand);
+        return Some((transform, Some(transform * hand)));
     }
-    None
+    Some((transform, None))
 }
 
 /// With darker colours where it glows.

@@ -51,6 +51,7 @@ bottom end up, both from 0 to 1.
 | `Sphere` | a ball | once around | 0 at the lowest point, 1 at the highest |
 | `Dome` | its upper half | once around | 0 at the rim, 1 at the top |
 | `Tube { top }` | a wall around the Y axis from the origin to 1 along Y, open at both ends: radius 1 below and `top` above (0 a cone, 1 a pipe, more a funnel) | once around | 0 below, 1 above |
+| `Decal` | nowhere itself: a box of -1 to 1 along X, Y and Z, and the picture is laid on whatever of the world is inside it, as seen from above | along X | along Z |
 
 - `u` goes around from +X towards +Z.
 - On `Sphere`, `Dome` and `Tube` the top row of a picture is **below**, because
@@ -63,6 +64,12 @@ bottom end up, both from 0 to 1.
   `Mat4::from_translation(from) * Mat4::from_quat(Quat::from_rotation_arc(Vec3::Y,
   direction)) * Mat4::from_scale(Vec3::new(0.2, length, 1.0))`. Seen from the end
   it is a line; put a billboard there.
+- **Decal**: for marks on the ground. It is drawn as a sheet close before the
+  camera that looks up the depth of the world behind each pixel, so it lies on
+  slopes and steps and is seen from inside its box as well. It fades out
+  towards the top and the bottom of the box; keep the box low (a small scale
+  along Y), or what stands in it is painted too. `rim`, `softness` and
+  `distort` do nothing on it.
 - A flat shape that should stand is turned by the transform
   (`Mat4::from_rotation_x(PI / 2.0)` for a gate).
 
@@ -316,6 +323,7 @@ are those of the whole pass, particles included:
 
 - Light what is around: add a `draw_light` or a `flash`.
 - Shapes of its own: a mesh as a surface, or a beam that bends.
-- Sheets of several pictures that are played as a film.
+- Sheets of several pictures that are played as a film (particles have two
+  that do: `ParticleSprite::Blaze` and `Puff`).
 - Sort the triangles within one shape.
 - Bend other surfaces and particles.

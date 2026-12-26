@@ -40,6 +40,33 @@ pub enum ParticleSprite {
     Shard,
     /// A point with long thin rays: the brightest moment of something.
     Flare,
+    /// A ball of fire that rolls upwards and breaks apart: eight pictures that
+    /// each particle plays through once in its life, one fading into the next.
+    Blaze,
+    /// A puff of smoke that billows out and thins: eight pictures, played
+    /// through like those of [`Blaze`](Self::Blaze).
+    Puff,
+}
+
+/// When a particle leaves others behind; see [`ParticleStyle::child`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ChildAt {
+    /// When its life is over, where it is then.
+    #[default]
+    End,
+    /// When it first comes down on its [`floor`](ParticleStyle::floor). Without
+    /// a floor, never.
+    Landing,
+}
+
+/// What comes of each particle of a style.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParticleChild {
+    /// Their `rate` and `started` are not used.
+    pub style: Arc<ParticleStyle>,
+    /// So many for each particle.
+    pub count: u32,
+    pub at: ChildAt,
 }
 
 /// How a particle covers what is behind it.
@@ -136,6 +163,16 @@ pub struct ParticleStyle {
     pub softness: f32,
     /// A new emitter looks as if it had been on all the time.
     pub started: bool,
+    /// The ground for them: metres above the middle of the emitter (negative:
+    /// below it) at which they come down. It is level, whatever the land is
+    /// like. `None`: nothing stops them.
+    pub floor: Option<f32>,
+    /// The part of its speed that a particle keeps when it comes down on the
+    /// floor: with 0 it lies where it fell, with 0.5 it jumps a few times.
+    pub bounce: f32,
+    /// What each particle leaves behind: dust where a stone comes down, sparks
+    /// where a rocket ends.
+    pub child: Option<ParticleChild>,
 }
 
 const fn color(r: f32, g: f32, b: f32, a: f32) -> Color {
@@ -174,6 +211,9 @@ impl Default for ParticleStyle {
             stretch: 0.0,
             softness: 0.1,
             started: true,
+            floor: None,
+            bounce: 0.0,
+            child: None,
         }
     }
 }
@@ -340,6 +380,8 @@ impl ParticleStyle {
             spin: number(self.spin, 0.0, 1000.0),
             stretch: number(self.stretch, 0.0, 10.0),
             softness: number(self.softness, 0.0, 100.0),
+            floor: self.floor.filter(|floor| floor.is_finite()),
+            bounce: number(self.bounce, 0.0, 0.95),
             color: self.color.map(|c| {
                 let [r, g, b, a] = c.to_array().map(|n| number(n, 0.0, 10_000.0));
                 color(r, g, b, a.min(1.0))
@@ -364,6 +406,83 @@ impl ParticleStyle {
             last * age + (velocity - last) * ((1.0 - left) / self.drag),
             last + (velocity - last) * left,
         )
+    }
+}
+
+/// The longest that anything lives that comes of one particle of this style,
+/// in seconds: its own life and that of what it leaves behind.
+pub fn longest_life(style: &ParticleStyle) -> f32 {
+    let children = style.child.as_ref();
+    style.life.end + children.map_or(0.0, |child| longest_life(&child.style))
+}
+
+/// A particle that also knows the floor: where it is and how fast.
+struct Flight {
+    way: Vec3,
+    velocity: Vec3,
+    /// The age at which it first came down, if it has.
+    landed: Option<f32>,
+    /// The age at which it came to lie, if it has.
+    lies_since: Option<f32>,
+}
+
+/// More jumps than this are not followed: then it lies.
+const JUMPS: usize = 4;
+/// Slower than this, in metres per second, it does not jump again.
+const TOO_SLOW: f32 = 0.4;
+
+impl ParticleStyle {
+    /// As [`fly`](Self::fly), with the floor `height` metres below where the
+    /// particle began (negative: it began below it).
+    fn fly_over_floor(&self, velocity: Vec3, age: f32, height: f32) -> Flight {
+        let mut flight = Flight {
+            way: Vec3::ZERO,
+            velocity,
+            landed: None,
+            lies_since: None,
+        };
+        // Since the last time it left the floor, or since it began.
+        let (mut from, mut begun, mut speed, mut above) = (Vec3::ZERO, 0.0, velocity, height);
+        for _ in 0..=JUMPS {
+            let (way, now) = self.fly(speed, age - begun);
+            if above + way.y >= 0.0 {
+                (flight.way, flight.velocity) = (from + way, now);
+                return flight;
+            }
+            // It is below the floor now and was not at `low`: the moment in
+            // between. Past the highest point, so that it is the way down.
+            let (mut low, mut high) = (0.0, age - begun);
+            let top = if self.drag < 1e-3 {
+                speed.y / self.gravity.max(1e-6)
+            } else {
+                let last = self.wind.y - self.gravity / self.drag;
+                ((speed.y - last) / (-last).max(1e-6)).max(1.0).ln() / self.drag
+            };
+            if top > 0.0 && top < high && above + self.fly(speed, top).0.y > 0.0 {
+                low = top;
+            }
+            for _ in 0..18 {
+                let middle = (low + high) * 0.5;
+                if above + self.fly(speed, middle).0.y >= 0.0 {
+                    low = middle;
+                } else {
+                    high = middle;
+                }
+            }
+            let (way, down) = self.fly(speed, high);
+            from += way.with_y(-above);
+            begun += high;
+            above = 0.0;
+            flight.landed.get_or_insert(begun);
+            let keeps = 0.4 + 0.6 * self.bounce;
+            speed = Vec3::new(down.x * keeps, -down.y * self.bounce, down.z * keeps);
+            if speed.y < TOO_SLOW {
+                break;
+            }
+        }
+        (flight.way, flight.velocity) = (from, Vec3::ZERO);
+        flight.lies_since = Some(begun);
+        flight
     }
 }
 
@@ -392,6 +511,8 @@ struct Particle {
     spin: f32,
     /// 0 to 1, for everything else that should differ.
     chance: f32,
+    /// The age at which it leaves its children behind; never, if infinite.
+    leaves: f32,
 }
 
 /// The particles of one emitter or burst.
@@ -407,6 +528,19 @@ struct Group {
     /// So far.
     born: u64,
     particles: Vec<Particle>,
+    /// The time up to which its particles have left their children behind.
+    since: f64,
+    /// The group of those children, once there was one.
+    children: Option<u64>,
+}
+
+/// A particle has left children behind.
+struct Left {
+    /// The group of the particle.
+    parent: u64,
+    child: ParticleChild,
+    place: Vec3,
+    time: f64,
 }
 
 struct Emission {
@@ -467,6 +601,7 @@ impl ParticleSystem {
 
     fn add_group(&mut self, style: &ParticleStyle, emits: Option<Emission>) -> &mut Group {
         self.next_id += 1;
+        let since = self.now();
         self.groups.push(Group {
             id: self.next_id,
             style: Arc::new(style.checked()),
@@ -475,6 +610,8 @@ impl ParticleSystem {
             splash: false,
             born: 0,
             particles: Vec::new(),
+            since,
+            children: None,
         });
         self.groups.last_mut().expect("just added")
     }
@@ -572,10 +709,36 @@ impl ParticleSystem {
     /// placed its emitters.
     pub fn update(&mut self) {
         let now = self.now();
+        let mut left = Vec::new();
         for group in &mut self.groups {
+            if !group.splash {
+                group.leave(now, &mut left);
+            }
             group.end_old(if group.splash { self.water } else { now });
         }
         let mut free = MAX_PARTICLES.saturating_sub(self.len());
+        for left in left {
+            let known = |groups: &[Group]| {
+                let parent = groups.iter().find(|g| g.id == left.parent)?;
+                groups.iter().position(|g| Some(g.id) == parent.children)
+            };
+            let group = match known(&self.groups) {
+                Some(group) => group,
+                None => {
+                    let id = self.add_group(&left.child.style, None).id;
+                    let mut parents = self.groups.iter_mut();
+                    if let Some(parent) = parents.find(|g| g.id == left.parent) {
+                        parent.children = Some(id);
+                    }
+                    self.groups.len() - 1
+                }
+            };
+            let place = Mat4::from_translation(left.place);
+            for _ in 0..(left.child.count as usize).min(free) {
+                self.groups[group].spawn(left.time, (place, place), 0.0);
+                free -= 1;
+            }
+        }
         for group in &mut self.groups {
             group.emit(now, &mut free);
         }
@@ -626,6 +789,25 @@ impl Group {
         self.born = 0;
         if let Some(emission) = &mut self.emits {
             emission.previous = None;
+        }
+    }
+
+    /// What its particles have left behind since the last time.
+    fn leave(&mut self, now: f64, left: &mut Vec<Left>) {
+        let since = std::mem::replace(&mut self.since, now);
+        let Some(child) = &self.style.child else {
+            return;
+        };
+        for particle in &self.particles {
+            let time = particle.birth + f64::from(particle.leaves);
+            if time > since && time <= now {
+                left.push(Left {
+                    parent: self.id,
+                    child: child.clone(),
+                    place: particle.place(&self.style, particle.leaves).0,
+                    time,
+                });
+            }
         }
     }
 
@@ -749,6 +931,7 @@ impl Group {
             },
             spin: within(&(-style.spin..style.spin)),
             chance: within(&(0.0..1.0)),
+            leaves: f32::INFINITY,
         };
         // After everything else, so that styles without it fly as they always did.
         if style.radial != (0.0..0.0) {
@@ -756,6 +939,15 @@ impl Group {
             let outwards = (origin - center).try_normalize().unwrap_or(anywhere);
             particle.velocity += outwards * within(&style.radial);
         }
+        particle.leaves = match (&style.child, style.floor) {
+            (Some(child), _) if child.at == ChildAt::End => particle.life,
+            (Some(_), Some(floor)) => {
+                let height = particle.origin.y - particle.center.y - floor;
+                let flight = style.fly_over_floor(particle.velocity, particle.life, height);
+                flight.landed.unwrap_or(f32::INFINITY)
+            }
+            _ => f32::INFINITY,
+        };
         self.particles.push(particle);
     }
 }
@@ -768,13 +960,22 @@ fn on_ball(height: f32, turn: f32) -> Vec3 {
 }
 
 impl Particle {
-    fn at(&self, style: &ParticleStyle, now: f64) -> Option<ParticleInstance> {
-        let age = (now - self.birth) as f32;
-        if !(0.0..self.life).contains(&age) {
-            return None;
-        }
+    /// Where it is at this age, how fast it seems to go, and for how long it
+    /// has turned.
+    fn place(&self, style: &ParticleStyle, age: f32) -> (Vec3, Vec3, f32) {
         let part = age / self.life;
-        let (way, velocity) = style.fly(self.velocity, age);
+        let ground = style.floor.map(|floor| self.center.y + floor);
+        let (way, velocity, turned) = match ground {
+            Some(ground) => {
+                let flight = style.fly_over_floor(self.velocity, age, self.origin.y - ground);
+                let turned = flight.lies_since.unwrap_or(age);
+                (flight.way, flight.velocity, turned)
+            }
+            None => {
+                let (way, velocity) = style.fly(self.velocity, age);
+                (way, velocity, age)
+            }
+        };
         let mut position = self.origin + way;
         if style.swirl != 0.0 {
             let turned = Quat::from_axis_angle(self.up, style.swirl * age);
@@ -797,6 +998,19 @@ impl Particle {
             // What `stretch` sees: the way that it really goes.
             velocity = velocity * left - out * (style.gather * 2.0 * part / self.life);
         }
+        if let Some(ground) = ground {
+            position.y = position.y.max(ground);
+        }
+        (position, velocity, turned)
+    }
+
+    fn at(&self, style: &ParticleStyle, now: f64) -> Option<ParticleInstance> {
+        let age = (now - self.birth) as f32;
+        if !(0.0..self.life).contains(&age) {
+            return None;
+        }
+        let part = age / self.life;
+        let (position, velocity, turned) = self.place(style, age);
         let [first, middle, last] = style.color.map(|c| glam::Vec4::from_array(c.to_array()));
         let mut color = if part < 0.5 {
             first.lerp(middle, part * 2.0)
@@ -807,14 +1021,21 @@ impl Particle {
             color.w *= part / style.fade_in;
         }
         let pictures = style.sprite.pictures();
-        let picture = (self.chance * pictures.len() as f32) as u32;
+        let last_picture = pictures.len() as u32 - 1;
+        let picture = if style.sprite.plays() {
+            // One after the other, with how far it is on the way to the next.
+            pictures.start as f32 + (part * last_picture as f32).min(last_picture as f32 - 1e-3)
+        } else {
+            let picture = (self.chance * pictures.len() as f32) as u32;
+            (pictures.start + picture.min(last_picture)) as f32
+        };
         Some(ParticleInstance {
             position,
             size: size_at(style, part) * self.scale,
             trail: velocity * style.stretch,
-            angle: self.angle + self.spin * age,
+            angle: self.angle + self.spin * turned,
             color: color.to_array(),
-            sprite: (pictures.start + picture.min(pictures.len() as u32 - 1)) as f32,
+            sprite: picture,
             lit: style.lit,
             additive: f32::from(u8::from(style.blend == ParticleBlend::Additive)),
             softness: style.softness,
@@ -850,7 +1071,15 @@ impl ParticleSprite {
             Self::Ring => 8..9,
             Self::Shard => 9..11,
             Self::Flare => 11..12,
+            Self::Blaze => 12..20,
+            Self::Puff => 20..28,
         }
+    }
+
+    /// Its pictures are one thing that changes: each particle shows them one
+    /// after the other. Of the others, each particle shows one.
+    pub(crate) fn plays(self) -> bool {
+        matches!(self, Self::Blaze | Self::Puff)
     }
 }
 
@@ -1236,5 +1465,135 @@ mod tests {
             assert!(p.position.is_finite() && p.size.is_finite());
             assert!(p.color.iter().all(|c| c.is_finite() && *c >= 0.0));
         }
+    }
+
+    /// Stones thrown up over a floor one metre below the emitter.
+    fn stones() -> ParticleStyle {
+        ParticleStyle {
+            speed: 4.0..4.0,
+            spread: 20.0,
+            gravity: 10.0,
+            life: 4.0..4.0,
+            floor: Some(-1.0),
+            bounce: 0.5,
+            ..ParticleStyle::default()
+        }
+    }
+
+    #[test]
+    fn they_come_down_on_the_floor_jump_and_lie() {
+        let floor = place(1.0).transform_point3(Vec3::ZERO).y - 1.0;
+        let mut highest_late = 0.0_f32;
+        for step in 0..80 {
+            let age = f64::from(step) * 0.05 + 0.01;
+            for stone in burst(&stones(), age) {
+                assert!(
+                    stone.position.y >= floor - 1e-3,
+                    "{age}: {}",
+                    stone.position
+                );
+                if age > 1.3 && age < 2.0 {
+                    highest_late = highest_late.max(stone.position.y - floor);
+                }
+            }
+        }
+        // They are down after about 1.1 s and jump up again, less high than before.
+        assert!(highest_late > 0.2 && highest_late < 1.0, "{highest_late}");
+        // In the end they lie still, wherever the frames fell.
+        let (late, later) = (burst(&stones(), 3.6), burst(&stones(), 3.9));
+        for (a, b) in late.iter().zip(&later) {
+            assert!((a.position.y - floor).abs() < 1e-3);
+            assert!(a.position.abs_diff_eq(b.position, 1e-4) && a.angle == b.angle);
+        }
+        // Without a jump they stay where they fell.
+        let dull = ParticleStyle {
+            bounce: 0.0,
+            ..stones()
+        };
+        for stone in burst(&dull, 1.5) {
+            assert!((stone.position.y - floor).abs() < 1e-3 && stone.trail == Vec3::ZERO);
+        }
+    }
+
+    #[test]
+    fn each_leaves_others_behind_where_it_lands_or_ends() {
+        let dust = ParticleStyle {
+            speed: 0.0..0.0,
+            life: 1.0..1.0,
+            ..ParticleStyle::default()
+        };
+        let child = |at| ParticleChild {
+            style: Arc::new(dust.clone()),
+            count: 3,
+            at,
+        };
+        let run = |style: &ParticleStyle, until: f64, step: f64| {
+            let mut system = ParticleSystem::default();
+            system.set_time(Some(0.0));
+            system.burst(style, place(1.0), 10);
+            let mut time = 0.0;
+            while time < until {
+                time = (time + step).min(until);
+                system.set_time(Some(time));
+                system.update();
+            }
+            system
+        };
+        let floor = place(1.0).transform_point3(Vec3::ZERO).y - 1.0;
+        let landing = ParticleStyle {
+            child: Some(child(ChildAt::Landing)),
+            ..stones()
+        };
+        for step in [0.016, 0.21] {
+            // All are down by 1.4 s: ten stones and three of dust for each.
+            let system = run(&landing, 1.4, step);
+            assert_eq!(system.len(), 40, "step {step}");
+            let dust: Vec<_> = system.groups[1].particles.iter().collect();
+            for particle in &dust {
+                assert!((particle.origin.y - floor).abs() < 1e-3);
+                // It began when its stone came down, not when the frame was.
+                assert!((0.9..1.3).contains(&particle.birth), "{}", particle.birth);
+            }
+            // A second later the dust is gone and none has come again.
+            assert_eq!(run(&landing, 2.6, step).len(), 10);
+        }
+        let ending = ParticleStyle {
+            child: Some(child(ChildAt::End)),
+            floor: None,
+            ..stones()
+        };
+        assert_eq!(run(&ending, 3.9, 0.1).len(), 10);
+        let system = run(&ending, 4.5, 0.1);
+        assert_eq!(system.len(), 30);
+        assert!(system
+            .groups
+            .iter()
+            .all(|g| g.particles.iter().all(|p| p.birth == 4.0)));
+        assert_eq!(longest_life(&ending), 5.0);
+    }
+
+    #[test]
+    fn pictures_that_play_go_from_the_first_to_the_last() {
+        let style = ParticleStyle {
+            sprite: ParticleSprite::Blaze,
+            ..still()
+        };
+        let shown = |age: f64| burst(&style, age)[0].sprite;
+        assert_eq!(shown(0.0), 12.0);
+        assert!((shown(1.0) - 15.5).abs() < 1e-3);
+        assert!(shown(1.999) > 18.9 && shown(1.999) < 19.0);
+        // Of the others, each particle keeps one.
+        let smoke = ParticleStyle {
+            sprite: ParticleSprite::Smoke,
+            ..still()
+        };
+        let (early, late) = (burst(&smoke, 0.1), burst(&smoke, 1.9));
+        assert!(early.iter().all(|p| p.sprite.fract() == 0.0));
+        let sprites = |all: &[ParticleInstance]| {
+            let mut sprites: Vec<u32> = all.iter().map(|p| p.sprite as u32).collect();
+            sprites.sort_unstable();
+            sprites
+        };
+        assert_eq!(sprites(&early), sprites(&late));
     }
 }

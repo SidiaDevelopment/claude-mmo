@@ -459,12 +459,23 @@ impl Runner {
                 client.vfx.stop_all();
                 Ok(Progress::Done)
             }
-            Step::Vfx(VfxStep::Play { name, at, target }) => {
+            Step::Vfx(VfxStep::Play {
+                name,
+                at,
+                target,
+                carried,
+            }) => {
                 let world = &game(client)?.world;
                 let ground = |[x, z]: [f32; 2]| world.on_ground(Vec3::new(x, 0.0, z));
                 let caster = (world.own_drawn, world.me.yaw());
                 let points = effect_points(caster, at.map(ground), target.map(ground));
-                match client.vfx.play(name, points, now) {
+                let played = if *carried {
+                    let who = world.you;
+                    client.vfx.play_on(name, who, points, now)
+                } else {
+                    client.vfx.play(name, points, now)
+                };
+                match played {
                     Ok(_) => Ok(Progress::Done),
                     Err(_) => Err(no_effect(name, &client.vfx.names())),
                 }

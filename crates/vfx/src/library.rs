@@ -150,6 +150,12 @@ impl Library {
         changed |= pictures != self.known_pictures;
         self.known_pictures = pictures;
         let names: BTreeSet<String> = self.known_pictures.keys().cloned().collect();
+        // The sounds are beside the folder of the effects. Where there is no such
+        // folder, nothing is said about them. A sound that comes or goes is only
+        // noticed when the effect's own file is read again.
+        let sounds = self.folder.parent().map(|above| above.join("sounds"));
+        let sounds = sounds.and_then(|folder| files_of(&folder, "wav").ok());
+        let sounds: Option<BTreeSet<String>> = sounds.map(|files| files.into_keys().collect());
 
         let files = match files_of(&self.folder, "vfx") {
             Ok(files) => files,
@@ -172,7 +178,7 @@ impl Library {
             }
             changed = true;
             let before = known.and_then(|entry| entry.effect.clone());
-            let entry = read(&name, &path, now, before, &names);
+            let entry = read(&name, &path, now, before, (&names, sounds.as_ref()));
             for warning in &entry.report.warnings {
                 tracing::warn!("{warning}");
             }
@@ -283,7 +289,7 @@ fn read(
     path: &Path,
     stamp: Stamp,
     before: Option<Arc<Effect>>,
-    pictures: &BTreeSet<String>,
+    (pictures, sounds): (&BTreeSet<String>, Option<&BTreeSet<String>>),
 ) -> Entry {
     let file = path
         .file_name()
@@ -307,7 +313,20 @@ fn read(
             let named = |message: String| format!("{file}: {message}");
             report.errors = problems.errors.into_iter().map(named).collect();
             report.warnings = problems.warnings.into_iter().map(named).collect();
-            effect.map(Arc::new)
+            let missing: Vec<String> = match (&effect, sounds) {
+                (Some(effect), Some(sounds)) => {
+                    let named = effect.sounds().into_iter();
+                    let missing = named.filter(|name| !sounds.contains(*name));
+                    missing.map(str::to_owned).collect()
+                }
+                _ => Vec::new(),
+            };
+            for name in &missing {
+                report.errors.push(format!(
+                    "{file}: there is no sound \"{name}\": no file {name}.wav in the folder \"sounds\" beside the effects"
+                ));
+            }
+            effect.filter(|_| missing.is_empty()).map(Arc::new)
         }
     };
     Entry {

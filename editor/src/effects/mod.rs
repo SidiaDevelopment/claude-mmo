@@ -48,6 +48,10 @@ pub struct Effects {
     library: Library,
     assets: Option<PathBuf>,
     playback: Playback,
+    /// The sounds of the effect in this frame, and the files of those that
+    /// were heard so far; `None` for one that could not be read.
+    heard: Vec<vfx::EffectSound>,
+    sounds: std::collections::HashMap<String, Option<engine::Sound>>,
     /// Made with the first frame, which has the graphics card.
     scene: Option<Scene>,
     scene_problem: Option<String>,
@@ -80,6 +84,43 @@ pub fn switch(ui: &mut Ui, in_effects: bool) -> bool {
 }
 
 impl Effects {
+    /// Lets the sounds of this frame be heard, as loud as they are for
+    /// somebody where the camera is.
+    fn play_sounds(&mut self, ctx: &mut Context, ears: engine::Vec3) {
+        let folder = self.assets.as_ref().map(|assets| assets.join("sounds"));
+        for heard in &self.heard {
+            let known = self.sounds.entry(heard.name.clone());
+            known.or_insert_with(|| {
+                let path = folder.as_ref()?.join(format!("{}.wav", heard.name));
+                ctx.load_sound(path).ok()
+            });
+        }
+        let mut loops = Vec::new();
+        for heard in &self.heard {
+            let (Some(Some(sound)), volume) = (self.sounds.get(&heard.name), heard.heard_at(ears))
+            else {
+                continue;
+            };
+            if heard.goes_on {
+                loops.push((heard.name.as_str(), sound, volume));
+            } else if volume > 0.0 {
+                ctx.audio().play(sound, volume);
+            }
+        }
+        // A sound goes on only once: the loudest of it counts.
+        loops.sort_by(|a, b| a.0.cmp(b.0).then(b.2.total_cmp(&a.2)));
+        loops.dedup_by(|later, first| later.0 == first.0);
+        let loops: Vec<engine::Loop> = loops
+            .into_iter()
+            .map(|(_, sound, volume)| engine::Loop {
+                sound,
+                volume,
+                from: None,
+            })
+            .collect();
+        ctx.audio().set_loops(&loops, 0.3);
+    }
+
     /// Reads the folder. An effect or a layer that was asked for and is not
     /// there is an error.
     pub fn new(start: Start) -> Result<Self, String> {
@@ -122,6 +163,8 @@ impl Effects {
             library,
             assets: start.assets,
             playback,
+            heard: Vec::new(),
+            sounds: std::collections::HashMap::new(),
             scene: None,
             scene_problem: None,
             orbit: start.orbit,
@@ -188,9 +231,16 @@ impl Effects {
 
         let camera = self.orbit.camera(&self.room);
         let seconds = f64::from(ctx.frame_dt());
+        self.heard.clear();
+        let mut stage = vfx::Listening {
+            stage: ctx,
+            particles: true,
+            heard: &mut self.heard,
+        };
         let shake = self
             .playback
-            .step(ctx, &mut self.library, seconds, camera.position);
+            .step(&mut stage, &mut self.library, seconds, camera.position);
+        self.play_sounds(ctx, camera.position);
         // Pictures that an effect names since this frame.
         self.library.load_pictures(ctx);
         let shaken = if self.shake {

@@ -73,6 +73,11 @@ an orientation, which it may move in every frame.
   the point**: if the point is a character, `[0, 1.5, 0]` is 1.5 m above its feet
   and `[0, 0, -1]` is one metre along its -Z, wherever it looks. Shapes are
   turned with the point as well.
+- An effect that **a body carries** (a charge in a hand, an aura) names the
+  parts of the body as points, and the game fills them in for whoever carries
+  it: `hand_right`, `hand_left`, `head`, `chest`, and `blade_base` and
+  `blade_tip` for the two ends of a drawn weapon. `origin` is then at the feet
+  and faces as the body does. A body without that part gives `origin`.
 - `"upright": true` ignores the turn of the point: the offset is along the
   axes of the world and the shape stands upright. Use it for what must stay level
   on the ground while its point (a blade, a hand) tumbles.
@@ -127,12 +132,12 @@ Every layer:
 | Field | | Default |
 |---|---|---|
 | `name` | its own name, to tell layers apart in messages and in the editor | required, no name twice |
-| `kind` | `particles`, `surface`, `ribbon`, `light`, `shake`, `dim`, `flash` or `plume` | required |
+| `kind` | `particles`, `surface`, `ribbon`, `light`, `shake`, `dim`, `flash`, `plume` or `sound` | required |
 | `start`, `length` | seconds; see "Time" | 0, to the end |
 | `enabled` | `false`: checked, but not played. To try an effect without one layer | `true` |
 | `note` | anything | |
 
-`particles`, `surface`, `light`, `shake`, `dim`, `flash` and `plume` are at a place:
+`particles`, `surface`, `light`, `shake`, `dim`, `flash`, `plume` and `sound` are at a place:
 
 | Field | | Default |
 |---|---|---|
@@ -174,6 +179,7 @@ where the picture's left to right (`u`, 0 to 1) and its first row to its last
 | `sphere` | a ball | once around | 0 at the lowest point, 1 at the highest |
 | `dome` | the upper half of a ball, its rim on the ground | once around | 0 at the rim, 1 at the top |
 | `tube` | a wall around Y from its place up to 1, open at both ends, radius 1 below and `top` above | once around | 0 below, 1 above |
+| `decal` | no surface of its own: the picture is **laid on whatever is there**, the ground with its slopes, stones, walls. A box of -1 to 1 along X, Y and Z; what of the world is inside shows the picture as seen from above, fading out towards the top and the bottom of the box | along X | along Z |
 
 - A picture of a circle (`rune_circle_a` ...) goes on a `quad`: the circle is
   0.9 of the half side, so `"size": 3` is a circle of 2.7 m radius.
@@ -238,6 +244,21 @@ where the picture's left to right (`u`, 0 to 1) and its first row to its last
   mask, fades and `rim` count; `alpha` and `color` do not): `"alpha": 0` with
   `distort` is only the bending, a shockwave in the air. It bends the world, not
   other surfaces or particles.
+
+A **mark on the ground** (scorched earth, a crack, a glowing rune that follows
+the slope, a puddle) is a `decal`:
+
+- `size` is its radius. Keep the box low with `"scale": [1, 0.3, 1]`: high
+  enough for the bumps of the land under it (a quarter to a half of the
+  radius on hills), or whoever stands in it is painted too.
+- For something dark use `"blend": "alpha"` with a dark `color`; `additive`
+  makes the ground glow. `"picture": "glow"` gives a round mark that is
+  strongest in the middle; a noise as `mask` with a little `dissolve` tears
+  its edge.
+- It is there for as long as its layer lasts. For a mark that stays after the
+  rest, let the layer run to the end of the effect, make the effect that much
+  longer, and let `alpha` go to 0 at the end.
+- `rim`, `softness` and `distort` do nothing on it (an error).
 
 ### `ribbon`: a trail between two points
 
@@ -306,7 +327,7 @@ particle; one number is the same for all.
 
 | Field | | `default` preset | Range |
 |---|---|---|---|
-| `sprite` | `dot` (round, soft), `smoke` (a cloud), `flame`, `spark` (small and sharp; use with `stretch`), `star` (a point with four rays), `ring` (a thin circle; let `size` grow), `shard` (a sharp splinter; use with `spin` or `stretch`), `flare` (a point with long thin rays) | `dot` | |
+| `sprite` | `dot` (round, soft), `smoke` (a cloud), `flame`, `spark` (small and sharp; use with `stretch`), `star` (a point with four rays), `ring` (a thin circle; let `size` grow), `shard` (a sharp splinter; use with `spin` or `stretch`), `flare` (a point with long thin rays), and two that **move**: `blaze` (a ball of fire that rolls upwards and breaks apart) and `puff` (smoke that billows out and thins). Each particle of these plays eight pictures once in its life, one fading into the next | `dot` | |
 | `blend` | `additive` for what glows, `alpha` for smoke and dust | `alpha` | |
 | `life` | seconds; number or `[least, most]` | `[1, 2]` | 0.01 to 600, else error |
 | `area` | where they begin, around the emitter: `"point"`, or one of `{"ball": r}` (anywhere inside), `{"disc": r}` (lying flat), `{"ring": r}` (the edge of a disc), `{"gate": r}` (a ring that stands, across Z), `{"shell": r}` (the surface of a ball); `r` in metres | `"point"` | 0 to 1000 |
@@ -328,6 +349,11 @@ particle; one number is the same for all.
 | `spin` | degrees per second that each turns on the screen, to either side | 0 | 0 to 50000 |
 | `stretch` | makes it as long as the way it flies in this many seconds: 0.03 to 0.06 for sparks | 0 | 0 to 10 |
 | `softness` | metres in front of something solid over which it fades: 0.3 to 0.5 for clouds, 0 for sparks | 0.1 | 0 to 100 |
+| `floor` | the ground for them: metres above the middle of the emitter (negative: below it) at which they come down. It is level, whatever the land is like; `null` for none | none | -1000 to 1000 |
+| `bounce` | the part of its speed that a particle keeps when it comes down on the `floor`: 0 it lies where it fell, 0.3 to 0.5 it jumps a few times and lies. Needs `floor` | 0 | 0 to 0.95, else clamped |
+| `then` | a style like this one: what **each particle leaves behind**. Dust where a stone lands, sparks where a rocket ends. It cannot have a `then` itself | none | |
+| `then_count` | how many for each particle | 1 | 1 to 50 |
+| `then_at` | `"end"`: when the particle's life is over, where it is then. `"landing"`: when it first comes down on its `floor` | `"end"` | |
 
 Recipes:
 
@@ -339,10 +365,17 @@ Recipes:
   9]`, `"drag": 2` so that it slows down; `"gravity": 6` for debris.
 - **A ring that spreads on the ground**: `"area": {"ring": 1}` with
   `"area_scale"` rising, or `"sprite": "ring"` with a `size` that grows.
+- **Stones that are thrown out, jump and lie**: `"sprite": "shard"`,
+  `"gravity": 16`, `"floor": -0.5` (the emitter is half a metre over the
+  ground), `"bounce": 0.35`, a `life` long enough to see them lie, and
+  `"then_at": "landing"` with a `then` of two `puff`s of dust.
+- **Fire that moves**: `"sprite": "blaze"`, additive, `"gravity": -1.5`, a
+  life of 0.6 to 1 s and a `size_middle` larger than both ends.
 - **Rising motes over an area**: `"area": {"disc": 6}`, `"direction": [0, 1,
   0]`, `"speed": [0.3, 0.8]`, `"gravity": -0.3`.
 
-Nothing collides: particles go through the ground and are hidden by it.
+Nothing collides but with the `floor`: without one, particles go through the
+ground and are hidden by it, and they go through walls and bodies always.
 
 ### `light`: light on the surroundings
 
@@ -476,6 +509,24 @@ effect are covered alike, in front of the point and behind it.
   darker under it than a bright one. Look at both (the editor's `--day`).
 - `offset` and `upright` move the point as for any layer; here that hardly
   ever matters.
+
+### `sound`: something is heard
+
+| Field | | Default | Range |
+|---|---|---|---|
+| `sound` | the name of a file in `assets/sounds`, without `.wav` | required | a file that is not there is an error |
+| `volume` | **curve**: 0 to 1 at its place | 1 | 0 to 1, else clamped |
+| `reach` | metres from its place beyond which nothing is heard; nearer it gets louder as a `shake` gets stronger | 45 | 0.1 to 10000, else error |
+| `loop` | `true`: it goes on, again and again, for as long as the layer lasts, and `volume` is followed. Its end has to fit its beginning | `false` | |
+
+- Without `loop` the sound begins at the `start` of the layer and plays to its
+  own end, however long the layer is; it takes the `volume` of the beginning.
+  Give the layer any short `length`.
+- A bang that is far away is not later than its flash: there is no speed of
+  sound. Start the layer later if it should be.
+- Only one of each sound goes on at a time: of two fires near each other, the
+  louder is heard.
+- The effect is silent where nobody plays sounds (the checker, the tests).
 
 ### `plume`: smoke with a body
 

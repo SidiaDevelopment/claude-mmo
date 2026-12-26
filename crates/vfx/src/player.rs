@@ -30,6 +30,9 @@ pub const SLICES: f64 = 120.0;
 pub const REPLAY_STEPS: f64 = 60.0;
 /// A ribbon keeps about this many edges of its trail.
 const RIBBON_EDGES: f64 = 48.0;
+/// A sound that should have begun longer ago than this, in seconds, is left
+/// out: after a long frame, or when the time was set.
+const LATE_SOUND: f64 = 0.5;
 /// After a pause longer than this, in slices, what was missed is left out.
 const LONGEST_GAP: i64 = 120 * 3600;
 
@@ -258,6 +261,7 @@ impl Instance {
             slice += 1;
         }
         self.slices_done = self.slices_done.max(target);
+        self.sounds(stage, t, horizon);
         self.sample(t);
         self.previous.clone_from(&self.points);
         self.last = Some(t);
@@ -317,7 +321,7 @@ impl Instance {
                     count += due;
                 }
             }
-            let dead = end + f64::from(particles.style.life.end) <= horizon;
+            let dead = end + f64::from(engine::longest_life(&particles.style)) <= horizon;
             if count < 1.0 || dead {
                 continue;
             }
@@ -333,6 +337,40 @@ impl Instance {
             let place = emitter_place(particles, &points, life);
             let count = count.min(f64::from(MOST_IN_A_BURST)) as u32;
             stage.burst(&particles.style, place, count, self.began + end);
+        }
+    }
+
+    /// Begins the sounds whose layers have started since the last update.
+    fn sounds(&self, stage: &mut dyn Stage, t: f64, horizon: f64) {
+        if self.stopped.is_some() {
+            return;
+        }
+        let effect = &self.effect;
+        // Before the first update nothing has begun, not even what starts at 0.
+        let from = self.last.unwrap_or(-1.0);
+        let length = effect.length;
+        for layer in &effect.layers {
+            let LayerKind::Sound(sound) = &layer.kind else {
+                continue;
+            };
+            if sound.looping || !layer.enabled {
+                continue;
+            }
+            // The last start that is not after `t`, this time around or the one before.
+            let round = if effect.looping {
+                ((t - layer.start) / length).floor()
+            } else {
+                0.0
+            };
+            let began = round * length + layer.start;
+            let within = effect.looping || began < length;
+            if within && began > from && began <= t && began > horizon - LATE_SOUND {
+                let (place, _) = place_of(&sound.place, &self.points, 0.0);
+                let volume = sound.volume.at(0.0).clamp(0.0, 1.0);
+                if volume > 0.0 {
+                    stage.sound(&sound.sound, place, volume, sound.reach);
+                }
+            }
         }
     }
 
@@ -414,6 +452,13 @@ impl Instance {
                 (LayerKind::Plume(plume), Some(local), Some(part)) if fade > 0.0 => {
                     self.plume(stage, plume, part, local as f32, fade);
                 }
+                (LayerKind::Sound(sound), Some(_), Some(part)) if fade > 0.0 && sound.looping => {
+                    let (place, _) = place_of(&sound.place, &self.points, part);
+                    let volume = sound.volume.at(part).clamp(0.0, 1.0) * fade;
+                    if volume > 0.0 {
+                        stage.hum(&sound.sound, place, volume, sound.reach);
+                    }
+                }
                 (LayerKind::Shake(shaking), Some(_), Some(part)) if fade > 0.0 => {
                     shake += self.shake(shaking, number, part, t, camera) * fade;
                 }
@@ -464,6 +509,7 @@ impl Instance {
                 inner: inner.at(part).clamp(0.0, 0.99),
             },
             Shape::Sphere => EffectShape::Sphere,
+            Shape::Decal => EffectShape::Decal,
             Shape::Dome => EffectShape::Dome,
             Shape::Tube { top } => EffectShape::Tube {
                 top: top.at(part).max(0.0),

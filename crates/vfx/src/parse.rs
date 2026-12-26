@@ -5,13 +5,17 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
 
-use engine::{Color, EffectBlend, ParticleSprite, ParticleStyle, SpawnArea, Vec3};
+use std::sync::Arc;
+
+use engine::{
+    ChildAt, Color, EffectBlend, ParticleChild, ParticleSprite, ParticleStyle, SpawnArea, Vec3,
+};
 use serde_json::Value;
 
 use crate::curve::{describe, number, Curve, Piece};
 use crate::effect::{
     DimLayer, Effect, FlashLayer, Layer, LayerKind, LightLayer, Look, ParticlesLayer, Placement,
-    PlumeLayer, PlumeShape, RibbonLayer, ShakeLayer, Shape, SurfaceLayer,
+    PlumeLayer, PlumeShape, RibbonLayer, ShakeLayer, Shape, SoundLayer, SurfaceLayer,
 };
 use crate::read::{unknown, Fields, Limit, Problems, ANY};
 
@@ -22,7 +26,7 @@ pub const MOST_IN_A_BURST: u32 = 5000;
 /// Above this many alive at once, a layer is warned about.
 const MANY_PARTICLES: f32 = 6000.0;
 
-const KINDS: [&str; 8] = [
+const KINDS: [&str; 9] = [
     "particles",
     "surface",
     "ribbon",
@@ -31,13 +35,14 @@ const KINDS: [&str; 8] = [
     "dim",
     "flash",
     "plume",
+    "sound",
 ];
 const FORMS: [&str; 2] = ["ball", "mushroom"];
 const BLENDS: [(&str, EffectBlend); 2] = [
     ("additive", EffectBlend::Additive),
     ("alpha", EffectBlend::Alpha),
 ];
-const SPRITES: [(&str, ParticleSprite); 8] = [
+const SPRITES: [(&str, ParticleSprite); 10] = [
     ("dot", ParticleSprite::Dot),
     ("smoke", ParticleSprite::Smoke),
     ("flame", ParticleSprite::Flame),
@@ -46,9 +51,14 @@ const SPRITES: [(&str, ParticleSprite); 8] = [
     ("ring", ParticleSprite::Ring),
     ("shard", ParticleSprite::Shard),
     ("flare", ParticleSprite::Flare),
+    ("blaze", ParticleSprite::Blaze),
+    ("puff", ParticleSprite::Puff),
 ];
+const CHILD_AT: [(&str, ChildAt); 2] = [("end", ChildAt::End), ("landing", ChildAt::Landing)];
+/// So many particles at most come of one.
+const MOST_CHILDREN: f32 = 50.0;
 const PRESETS: [&str; 6] = ["default", "smoke", "fire", "dust", "sparks", "magic"];
-const SHAPES: [&str; 7] = [
+const SHAPES: [&str; 8] = [
     "quad",
     "billboard",
     "beam",
@@ -56,6 +66,7 @@ const SHAPES: [&str; 7] = [
     "sphere",
     "dome",
     "tube",
+    "decal",
 ];
 const AREAS: [&str; 5] = ["ball", "disc", "ring", "gate", "shell"];
 
@@ -261,6 +272,7 @@ fn layer(
         Some("dim") => Some(LayerKind::Dim(dim(&mut f, shared))),
         Some("flash") => Some(LayerKind::Flash(flash(&mut f, shared))),
         Some("plume") => Some(LayerKind::Plume(plume(&mut f, shared))),
+        Some("sound") => Some(LayerKind::Sound(sound(&mut f, shared))),
         Some(other) => {
             f.error("kind", unknown("kind", other, &KINDS));
             None
@@ -437,6 +449,7 @@ fn surface(f: &mut Fields, shared: &Shared) -> SurfaceLayer {
             inner: f.curve("inner", 0.5, Limit::Clamp(0.0, 0.99)),
         },
         "sphere" => Shape::Sphere,
+        "decal" => Shape::Decal,
         "dome" => Shape::Dome,
         "tube" => Shape::Tube {
             top: f.curve("top", 1.0, Limit::Clamp(0.0, 10.0)),
@@ -460,6 +473,17 @@ fn surface(f: &mut Fields, shared: &Shared) -> SurfaceLayer {
                     field,
                     "does nothing on a beam that runs \"to\" a point: its direction is the line \
                      between the two",
+                );
+            }
+        }
+    }
+    if name == "decal" {
+        for field in ["rim", "softness", "distort"] {
+            if f.has(field) {
+                f.error(
+                    field,
+                    "does nothing on a decal, which is no surface of its own but a picture on \
+                     what is there",
                 );
             }
         }
@@ -539,6 +563,38 @@ fn shake(f: &mut Fields, shared: &Shared) -> ShakeLayer {
         turn: f.curve("turn", 0.0, Limit::Clamp(0.0, 15.0)),
         frequency: f.number_or("frequency", 20.0, Limit::Clamp(0.5, 60.0)),
         reach: f.number_or("reach", 30.0, Limit::Error(0.1, 10_000.0)),
+    }
+}
+
+fn sound(f: &mut Fields, shared: &Shared) -> SoundLayer {
+    let place = placement(f, shared);
+    let name = match f.text("sound") {
+        Some(name) if name.contains(['.', '/', '\\']) || name.trim().is_empty() => {
+            f.error(
+                "sound",
+                format!(
+                    "\"{name}\": give the name of the file without folder and without \".wav\""
+                ),
+            );
+            String::new()
+        }
+        Some(name) => name.to_owned(),
+        None => {
+            if !f.has("sound") {
+                f.missing(
+                    "sound",
+                    "the name of a file in assets/sounds, without \".wav\"",
+                );
+            }
+            String::new()
+        }
+    };
+    SoundLayer {
+        place,
+        sound: name,
+        volume: f.curve("volume", 1.0, Limit::Clamp(0.0, 1.0)),
+        reach: f.number_or("reach", 45.0, Limit::Error(0.1, 10_000.0)),
+        looping: f.flag("loop", false),
     }
 }
 
@@ -719,7 +775,13 @@ fn particles(f: &mut Fields, shared: &Shared) -> ParticlesLayer {
         }
     };
     let fastest = rate.as_ref().map_or(0.0, |rate| rate.extent().1);
-    let alive = fastest * style.life.end + burst.unwrap_or(0) as f32;
+    let children = style.child.as_ref();
+    // Each may leave some behind that live on after it.
+    let with_children = 1.0
+        + children.map_or(0.0, |child| {
+            child.count as f32 * (child.style.life.end / style.life.end).min(1.0)
+        });
+    let alive = (fastest * style.life.end + burst.unwrap_or(0) as f32) * with_children;
     if alive > MANY_PARTICLES {
         f.warn(
             "style",
@@ -778,6 +840,11 @@ fn range(f: &mut Fields, field: &'static str, low: f32, high: f32) -> Option<Ran
 }
 
 fn style(f: &mut Fields) -> ParticleStyle {
+    style_of(f, 0)
+}
+
+/// `deep`: 0 for the style of a layer, 1 for what comes of its particles.
+fn style_of(f: &mut Fields, deep: u32) -> ParticleStyle {
     let tint = f.list::<3>("tint", Limit::Clamp(0.0, 100.0));
     let preset = match f.text("preset") {
         Some(name) if PRESETS.contains(&name) => name,
@@ -888,6 +955,62 @@ fn style(f: &mut Fields) -> ParticleStyle {
     }
     if let Some(colors) = colors(f) {
         style.color = colors;
+    }
+    match f.raw("floor") {
+        None => {}
+        Some(Value::Null) => style.floor = None,
+        Some(_) => style.floor = f.number("floor", Limit::Error(-1000.0, 1000.0)),
+    }
+    if f.has("bounce") && style.floor.is_none() {
+        f.error("bounce", "does nothing without a \"floor\" to come down on");
+    }
+    set(f, "bounce", Limit::Clamp(0.0, 0.95), &mut style.bounce);
+    let at = f.choice("then_at", &CHILD_AT);
+    let count = f.number("then_count", Limit::Error(1.0, MOST_CHILDREN));
+    match f.raw("then") {
+        None => {
+            for field in ["then_at", "then_count"] {
+                if f.has(field) {
+                    f.error(
+                        field,
+                        "does nothing without \"then\", the style of what comes of each particle",
+                    );
+                }
+            }
+        }
+        Some(Value::Object(map)) => {
+            let mut inner = Fields::new(map, format!("{}, then", f.place()));
+            let child = style_of(&mut inner, deep + 1);
+            let found = inner.finish();
+            f.problems.errors.extend(found.errors);
+            f.problems.warnings.extend(found.warnings);
+            let at = at.unwrap_or_default();
+            if at == ChildAt::Landing && style.floor.is_none() {
+                f.error("then_at", "\"landing\" needs a \"floor\" to land on");
+            }
+            if deep >= 1 {
+                f.error(
+                    "then",
+                    "what comes of a particle cannot leave particles behind itself",
+                );
+            }
+            style.child = Some(ParticleChild {
+                style: Arc::new(ParticleStyle {
+                    rate: 0.0,
+                    started: false,
+                    ..child
+                }),
+                count: count.unwrap_or(1.0).round() as u32,
+                at,
+            });
+        }
+        Some(other) => {
+            let found = describe(other);
+            f.error(
+                "then",
+                format!("expected a style like {{\"preset\": \"dust\"}}, found {found}"),
+            );
+        }
     }
     style
 }
