@@ -59,6 +59,7 @@ Each box is its own binary. PostgreSQL is the only infrastructure.
 
 ```
 crates/ids          the numeric ids, one type per kind of thing        (lead)
+crates/story        stories: format, checks, interpreter. Pure.        (lead)
 crates/protocol     client <-> gateway wire types and codec          (lead)
 crates/rpc          generated gRPC code from proto/                  (lead)
 crates/gamedata     formats + loader for data/                       (lead)
@@ -844,3 +845,22 @@ activities. The types are in `crates/ids` (`ItemId`, `MonsterId`, `NpcId`,
   scenarios, `CORE_MAPS`), the client's per-map looks and asset folders, and
   the seeds of weather, plant layout and townsfolk pauses, which are taken
   from the holder's key so that today's pictures did not change.
+
+## 24. Stories: conversations and quests (protocol 6)
+
+`docs/story-graphs.md` is the contract. In short:
+
+* `crates/story` (pure, like `rules`) holds the file format, the checks,
+  the compiled form, the interpreter and the quest bookkeeping. `gamedata`
+  loads `data/stories/*.json` and refuses to start with a faulty story.
+  `scripts\mmo.ps1 stories` checks them without a server.
+* The core runs conversations and counts objectives. Quests and story
+  variables belong to the character like XP and are written only by the
+  core that owns it (migration `0004_stories.sql`: `character_quests`,
+  `character_story_vars`, `characters.progress_rev`; decision 23).
+* Protocol 6 adds `Talk`, `TalkContinue`, `TalkChoose`, `TalkLeave` and the
+  events `TalkLine`, `TalkOptions`, `TalkEnded`, `Quest`, `Notice`. Lines
+  are sent as text; quest names and stage texts are read by the client from
+  its own copy of the stories.
+* The editor's workspace "Stories" draws, checks and plays them
+  (`editor/src/stories`).

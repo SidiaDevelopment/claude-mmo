@@ -154,6 +154,16 @@ interpretations listed in `crates/story/README.md` are accepted, except:
   a notice, and the server logs it. The editor warns before a stage node is
   deleted.
 
+* **Crash between steps.** What must not be lost in a crash belongs before
+  an exchange or into a stage: if the server crashes in the middle of a run,
+  the steps after the last exchange are lost, the exchange itself is neither
+  lost nor doubled.
+* **A `Talk` that cannot be granted gets no answer**; the client lets the
+  player ask again after 2 s. `collect` counts only the bag, not worn
+  items. An open trade blocks talking. Only talk requests reset the 60 s
+  limit. `data/game.toml` names the activity shown while spoken to
+  (`talking`).
+
 ## Server (core)
 
 * **A conversation** belongs to one player; several players can talk to the
