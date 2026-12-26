@@ -133,10 +133,84 @@ It holds the file format, the checks, the compiled form and the interpreter.
 * A view is a trait, so tests and the editor's "try it" run stories without
   a server.
 
-## Server, protocol, database, client
+## Rulings after phase 1
 
-Specified by the lead after the runtime exists: conversations in the core
-(distance, time limit, the townsperson pausing), quest state and variables
-in the database (migration 0004), protocol 6 (talk to, continue, choose,
-leave; line, options, ended, quest changes), a dialogue window and a quest
-log in the client.
+Where this section and the text above differ, this section holds. The
+interpretations listed in `crates/story/README.md` are accepted, except:
+
+* **Topics.** When at least one `talk` entry with a topic holds, the player
+  chooses among all entries that hold, including the one without a topic,
+  which is shown as "Something else.". So a merchant with a quest topic still
+  offers the shop. A single entry that holds begins at once.
+* **What is saved together.** `set`, `start`, `stage` and `finish` nodes that
+  follow an `exchange` directly on its `ok` output, up to the first node of
+  another kind, are part of that exchange: the interpreter hands them out in
+  the one exchange effect, and the server saves them in the same database
+  transaction as the items and gold. So nothing a story hands out can be
+  given twice or lost by a crash.
+* **Variables** have `last_var` in the file, like `last_node`.
+* **A stored stage that no longer exists** (the story was edited): when the
+  character is loaded the quest goes back to `none`, the player is told with
+  a notice, and the server logs it. The editor warns before a stage node is
+  deleted.
+
+## Server (core)
+
+* **A conversation** belongs to one player; several players can talk to the
+  same one at once. It begins with `Talk` if the player is alive, not
+  trading, not logging out, and within 4 m of the target. It ends on
+  `TalkLeave`, when the player is more than 6 m away, is hit, dies, changes
+  map, logs out, or sends nothing for 60 s. Requests that do not fit the
+  state are refused without effect; all are rate limited like the others.
+* **A townsperson who is spoken to** stands and faces the player for as long
+  as a conversation with them runs, at most 60 s past the moment their day
+  would have them leave; then the conversations with them end. The avoidance
+  treats them as standing. NPCs with a fixed place just talk.
+* **Quest state and variables** live in the core's character state like XP:
+  loaded with the character, saved periodically and on logout, transfer and
+  shutdown, fenced by the ownership epoch, and carried through a map
+  transfer like the rest. Changes that belong to an exchange (see above) are
+  saved in its transaction.
+* **Credit.** A kill counts for everyone who gets XP for it. `reach` is met
+  within 3 m of the spot's `step`. `talk` is met by beginning to speak to
+  them.
+* **The shop** opens only through a story's `shop` node; buying and selling
+  are checked as before.
+* Database work never blocks the tick: exchanges go the way purchases go.
+
+## Protocol 6
+
+Requests: `Talk { target: EntityId }`, `TalkContinue`, `TalkChoose { option:
+u8 }` (position in the list last sent), `TalkLeave`.
+
+Events:
+
+* `TalkLine { speaker, text }` with speaker `Entity(EntityId)`, `Player` or
+  `Narrator`.
+* `TalkOptions { options: Vec<String> }`, also used for choosing a topic.
+* `TalkEnded { shop: Option<EntityId> }`: over; open that NPC's shop if set.
+* `Quest { story: StoryId, phase, stage: Option<u16>, counts: Vec<u16> }`:
+  sent for every quest that is not `none` after entering the world, and on
+  every change.
+* `Notice { text }`.
+
+Lines and options are sent as text with the placeholders filled in: they
+are words to show, not identifiers, and the server decides them. Names of
+quests, stage texts and objectives are not sent: the client reads them from
+its own copy of `data/stories` by story and node id.
+
+## Database (migration 0004)
+
+* `character_quests (character_id, story_id, phase, stage, counts,
+  updated_at)`, primary key (character, story); `phase` 1 active, 2 done,
+  3 failed (no row: none); `stage` the node id or NULL; `counts` an integer
+  array, one per objective.
+* `character_story_vars (character_id, story_id, var_id, value)`, primary
+  key of the first three.
+* Both are deleted with the character and checked for ranges.
+
+## Client
+
+A dialogue window (line, speaker's name, "continue", options), a quest log,
+notices, and `E` or a click on a person or NPC to speak. The panels are
+screens of `crates/interface` like the others.
