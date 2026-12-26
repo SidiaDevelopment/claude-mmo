@@ -7,17 +7,22 @@ use engine::egui::{
 use story::NodeId;
 
 use super::canvas::color;
-use super::graph::{self, Group, Offer, Pin};
+use super::graph::{self, End, Join, Offer, Slot, Wire};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum What {
-    /// `from`: the output that will lead to the new box.
+    /// `from`: where the line begins that will lead to the new box.
     Add {
-        from: Option<(NodeId, Pin)>,
+        from: Option<End>,
     },
     /// The chosen boxes.
     Boxes,
-    Line(NodeId, Pin),
+    Line(Wire),
+    /// The pin has a condition already, and this is another one.
+    Join {
+        pin: (NodeId, Slot),
+        logic: NodeId,
+    },
 }
 
 pub struct Menu {
@@ -42,7 +47,8 @@ pub enum Ask {
     Delete,
     /// Take away all lines of the chosen boxes.
     Isolate,
-    Disconnect(NodeId, Pin),
+    Disconnect(Wire),
+    Join(Join),
     FrameChosen,
 }
 
@@ -71,12 +77,13 @@ impl Menu {
                 egui::Frame::popup(ui.style()).show(ui, |ui| match self.what {
                     What::Add { from } => self.offers(ui, from, copied, &mut ask),
                     What::Boxes => boxes(ui, copied, &mut ask),
-                    What::Line(from, pin) => {
+                    What::Line(line) => {
                         ui.set_width(200.0);
                         item(ui, "Take away this line", "Del", &mut ask, || {
-                            Ask::Disconnect(from, pin)
+                            Ask::Disconnect(line)
                         });
                     }
+                    What::Join { .. } => joins(ui, &mut ask),
                 });
             });
         let rect: Rect = area.response.rect;
@@ -91,13 +98,7 @@ impl Menu {
         (ask, open)
     }
 
-    fn offers(
-        &mut self,
-        ui: &mut Ui,
-        from: Option<(NodeId, Pin)>,
-        copied: usize,
-        ask: &mut Option<Ask>,
-    ) {
+    fn offers(&mut self, ui: &mut Ui, from: Option<End>, copied: usize, ask: &mut Option<Ask>) {
         ui.set_width(380.0);
         // Before the field gets them.
         let (up, down, enter) = ui.input_mut(|i| {
@@ -116,10 +117,7 @@ impl Menu {
             field.request_focus();
         }
         let mut offers = graph::search(&self.search);
-        if from.is_some() {
-            // Nothing can lead to where a run begins.
-            offers.retain(|offer| offer.group != Group::Begins);
-        }
+        offers.retain(|offer| graph::fits(offer, from));
         if field.changed() {
             self.marked = 0;
         }
@@ -207,6 +205,30 @@ fn item(ui: &mut Ui, text: &str, keys: &str, ask: &mut Option<Ask>, what: impl F
     let button = button.min_size(egui::vec2(ui.available_width(), 0.0));
     if ui.add(button).clicked() {
         *ask = Some(what());
+    }
+}
+
+/// The question when a pin has a condition already.
+fn joins(ui: &mut Ui, ask: &mut Option<Ask>) {
+    ui.set_width(330.0);
+    ui.strong("There is a condition already.");
+    ui.weak("How do the two belong together?");
+    ui.add_space(4.0);
+    for (join, name, about) in [
+        (Join::And, "and", "Only if both say yes"),
+        (Join::Or, "or", "If at least one of them says yes"),
+        (Join::Replace, "replace", "Only the new one counts"),
+    ] {
+        ui.horizontal(|ui| {
+            let button = egui::Button::new(RichText::new(name).size(15.0));
+            let button = ui.add(button.min_size(egui::vec2(90.0, 28.0)));
+            // For tests: where it is.
+            ui.data_mut(|d| d.insert_temp(row_id(name), button.rect));
+            if button.clicked() {
+                *ask = Some(Ask::Join(join));
+            }
+            ui.weak(about);
+        });
     }
 }
 

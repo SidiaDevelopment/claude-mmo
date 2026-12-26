@@ -16,7 +16,10 @@ pub enum Tone {
     Text,
     /// Something is missing.
     Empty,
+    /// When it is offered.
     Condition,
+    /// What an output is called.
+    Output,
 }
 
 /// What a box shows, before it is known where the lines break.
@@ -114,13 +117,6 @@ pub fn objective_kind(kind: ObjectiveKind) -> &'static str {
     }
 }
 
-pub fn outcome(outcome: Outcome) -> &'static str {
-    match outcome {
-        Outcome::Done => "done",
-        Outcome::Failed => "failed",
-    }
-}
-
 /// So much of a text, on one line.
 pub fn short(text: &str, most: usize) -> String {
     let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -177,12 +173,14 @@ impl Words<'_> {
         story::Words::new(self.story, &self.facts.titles)
     }
 
-    /// When an entry is offered. Empty for one that always is.
-    pub fn offered(&self, during: During, when: Option<NodeId>) -> Vec<String> {
-        let plain = self.plain();
-        let during = (during != During::Always).then(|| plain.during(during));
-        let when = when.map(|_| format!("if {}", plain.condition(when)));
-        during.into_iter().chain(when).collect()
+    /// In which part of the quest an entry is offered.
+    pub fn during(&self, during: During) -> String {
+        self.plain().during(during)
+    }
+
+    /// All that is behind a condition pin, as one sentence.
+    pub fn condition(&self, when: Option<NodeId>) -> String {
+        self.plain().condition(when)
     }
 
     fn stacks(&self, stacks: &[Stack], gold: u32, xp: u32) -> Option<String> {
@@ -248,39 +246,31 @@ impl Words<'_> {
                 (Tone::Text, self.text(text))
             }
         };
-        let holds = |during, when: &Option<NodeId>| {
-            let words = self.offered(during, *when).into_iter();
-            words.map(|words| (Tone::Condition, words))
+        // Which part of the quest it is, the lane says that it is in.
+        let ready = |during: &During| {
+            let ready = matches!(during, During::Stage { ready: true, .. });
+            ready.then(|| (Tone::Condition, "when all objectives are met".to_owned()))
         };
         match kind {
             Kind::Talk {
-                who,
-                topic,
-                during,
-                when,
-                ..
+                who, topic, during, ..
             } => {
                 rows.push((Tone::Name, label(&self.facts.who, who).to_owned()));
                 if !topic.trim().is_empty() {
                     rows.push((Tone::Text, format!("\"{}\"", self.text(topic))));
                 }
-                rows.extend(holds(*during, when));
+                rows.extend(ready(during));
             }
             Kind::OnKill {
-                monster,
-                during,
-                when,
-                ..
+                monster, during, ..
             } => {
                 let monster = label(&self.facts.monsters, monster);
                 rows.push((Tone::Name, monster.to_owned()));
-                rows.extend(holds(*during, when));
+                rows.extend(ready(during));
             }
-            Kind::OnPickup {
-                item, during, when, ..
-            } => {
+            Kind::OnPickup { item, during, .. } => {
                 rows.push((Tone::Name, label(&self.facts.items, item).to_owned()));
-                rows.extend(holds(*during, when));
+                rows.extend(ready(during));
             }
             Kind::Say { speaker, text, .. } => {
                 if !speaker.is_empty() {
@@ -288,8 +278,7 @@ impl Words<'_> {
                 }
                 rows.push(written(text));
             }
-            Kind::Choice { .. } | Kind::Random { .. } | Kind::Shop {} => {}
-            Kind::Branch { when, .. } => rows.extend(holds(During::Always, when)),
+            Kind::Choice { .. } | Kind::Random { .. } | Kind::Shop {} | Kind::Branch { .. } => {}
             Kind::Check { .. } | Kind::And { .. } | Kind::Or { .. } | Kind::Not { .. } => {
                 let words = self.plain().logic_box(kind);
                 rows.extend(words.map(|words| (Tone::Text, words)));
@@ -332,7 +321,11 @@ impl Words<'_> {
                 }
             }
             Kind::Finish { outcome: how } => {
-                rows.push((Tone::Text, format!("The quest is {}", outcome(*how))));
+                let words = match how {
+                    Outcome::Done => "The quest is done",
+                    Outcome::Failed => "The quest has failed",
+                };
+                rows.push((Tone::Text, words.to_owned()));
             }
             Kind::Notify { text, .. } => rows.push(written(text)),
         }
@@ -349,14 +342,9 @@ impl Words<'_> {
                 let Some(option) = options.get(i) else {
                     return String::new();
                 };
-                let text = match self.text(&option.text) {
+                match self.text(&option.text) {
                     text if text.trim().is_empty() => "(no words yet)".to_owned(),
                     text => text,
-                };
-                if option.when.is_none() {
-                    text
-                } else {
-                    format!("(if) {text}")
                 }
             }
             (_, Pin::Yes) => "yes".to_owned(),
@@ -457,8 +445,6 @@ mod tests {
             [
                 (Tone::Name, "Berta Pike".to_owned()),
                 (Tone::Text, "\"Is there any work for me?\"".to_owned()),
-                (Tone::Condition, "before it begins".to_owned()),
-                (Tone::Condition, "if this quest is not done".to_owned()),
             ]
         );
         assert_eq!(talk.pins, [(Pin::Next, String::new())]);
@@ -470,9 +456,10 @@ mod tests {
         let reward = content("flour_for_the_baker", 19);
         assert_eq!(reward.rows[0].1, "Takes 2 x Sack of Flour");
         assert!(reward.rows[1].1.ends_with("40 gold, 80 experience"));
-        let other = content("merchant_shop", 2);
-        assert_eq!(other.rows[0].1, "if \"Wolves at the gate\" is active");
-        assert_eq!(other.pins[0].1, "yes");
+        let other = content("merchant_shop", 8);
+        assert_eq!(other.rows[0].1, "\"Wolves at the gate\" is active");
+        let report = content("wolves_at_the_gate", 21);
+        assert_eq!(report.rows[2].1, "when all objectives are met");
     }
 
     #[test]

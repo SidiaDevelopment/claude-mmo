@@ -2,7 +2,7 @@
 //! data, and from the other stories.
 
 use gamedata::GameData;
-use story::file::{Kind, StoryFile};
+use story::file::{Kind, Objective, StoryFile};
 use story::{NodeId, StoryTitle, Titles};
 
 /// Something of the game that is chosen from a list.
@@ -21,6 +21,8 @@ pub struct StoryFacts {
     pub name: String,
     pub quest: bool,
     pub stages: Vec<(NodeId, String)>,
+    /// The objectives of each stage that has some.
+    pub goals: Vec<Vec<Objective>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -46,6 +48,7 @@ impl StoryFacts {
             name: story.name.clone(),
             quest: story.quest.is_some(),
             stages: stages.collect(),
+            goals: goals_of(story),
         }
     }
 }
@@ -117,6 +120,14 @@ impl Facts {
     pub fn story(&self, key: &str) -> Option<&StoryFacts> {
         self.stories.iter().find(|story| story.key == key)
     }
+}
+
+pub fn goals_of(story: &StoryFile) -> Vec<Vec<Objective>> {
+    let goals = story.nodes.iter().filter_map(|node| match &node.kind {
+        Kind::Stage { objectives, .. } if !objectives.is_empty() => Some(objectives.clone()),
+        _ => None,
+    });
+    goals.collect()
 }
 
 fn thing(key: &str, label: &str, about: &str) -> Thing {

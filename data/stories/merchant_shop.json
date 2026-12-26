@@ -57,7 +57,7 @@
       "kind": "say",
       "at": [
         1200,
-        820
+        780
       ],
       "speaker": "",
       "text": "You are lucky that I am still here, {player}. What will it be?",
@@ -68,7 +68,7 @@
       "kind": "say",
       "at": [
         1200,
-        960
+        900
       ],
       "speaker": "",
       "text": "Good day, {player}! Have a look around.",
@@ -86,7 +86,7 @@
       "id": 8,
       "kind": "check",
       "at": [
-        240,
+        260,
         0
       ],
       "what": "quest",
@@ -109,8 +109,8 @@
       "id": 10,
       "kind": "check",
       "at": [
-        720,
-        480
+        740,
+        500
       ],
       "what": "gold",
       "op": "<",
@@ -121,7 +121,7 @@
       "kind": "branch",
       "at": [
         960,
-        820
+        780
       ],
       "when": 12,
       "yes": 5,
@@ -131,8 +131,8 @@
       "id": 12,
       "kind": "check",
       "at": [
-        960,
-        720
+        980,
+        700
       ],
       "what": "hour",
       "op": ">=",
@@ -143,7 +143,7 @@
       "kind": "branch",
       "at": [
         480,
-        340
+        360
       ],
       "when": 14,
       "yes": 15,
@@ -153,7 +153,7 @@
       "id": 14,
       "kind": "check",
       "at": [
-        480,
+        500,
         240
       ],
       "what": "stage",
@@ -166,7 +166,7 @@
       "kind": "say",
       "at": [
         720,
-        340
+        360
       ],
       "speaker": "",
       "text": "Those men took a crate of mine on the road, {player}. If you find them, give them my regards. Not the friendly ones.",

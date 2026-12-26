@@ -7,8 +7,8 @@ use story::file::{
 use story::{NodeId, Outcome, Phase, VarId, Weather, MAX_PARTS};
 
 use super::canvas::color;
-use super::facts::{Facts, Thing};
-use super::graph::{self, offer, Pin};
+use super::facts::{goals_of, Facts, Thing};
+use super::graph::{self, offer, Join, Pin, Slot, Wire};
 use super::pick::{card, field, inner, number, one_of, pick, text, tools, Move};
 use super::vars;
 use super::words::{self, Words};
@@ -28,6 +28,53 @@ impl<'a> Side<'a> {
 
     fn vars(&self) -> &'a [Var] {
         &self.words.story.vars
+    }
+}
+
+/// What was clicked that is about more than the box itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wish {
+    Go(NodeId),
+    /// A new check at a condition pin; how it is joined with what is there.
+    Check(Slot, Join),
+    Detach(Slot),
+}
+
+/// Does what was wished for, and returns the box to go to.
+pub fn grant(story: &mut StoryFile, id: NodeId, wish: Wish) -> Option<NodeId> {
+    match wish {
+        Wish::Go(id) => Some(id),
+        Wish::Detach(slot) => {
+            graph::disconnect(story, Wire::Logic(id, slot));
+            None
+        }
+        Wish::Check(slot, how) => {
+            let node = graph::node(story, id)?;
+            // Above the box, and beside what is there already.
+            let [x, y] = node.at;
+            let beside = match (graph::asked(&node.kind, slot), slot) {
+                (Some(_), _) => 200,
+                (None, Slot::Input(i)) => i32::try_from(i).unwrap_or(0) * 200,
+                (None, Slot::Answer(_)) => -200,
+                (None, Slot::When) => 20,
+            };
+            let at = [x.saturating_add(beside), y.saturating_sub(100)];
+            let check = Kind::Check {
+                test: Check::Quest {
+                    story: None,
+                    op: Op::Equal,
+                    value: Phase::Active,
+                },
+            };
+            let new = graph::add(story, check, at, None)?;
+            let done = if graph::is_taken(story, (id, slot)) {
+                graph::join(story, (id, slot), new, how).map(|_| ())
+            } else {
+                graph::attach(story, (id, slot), new)
+            };
+            done.ok()?;
+            Some(new)
+        }
     }
 }
 
@@ -55,7 +102,8 @@ pub fn node(
         ui.weak(format!("box {id}"));
     });
     ui.weak(offer.about);
-    fields(ui, &mut node.kind, side, focus);
+    let mut wish = None;
+    fields(ui, &mut node.kind, side, focus, &mut wish);
 
     let mut go = None;
     let content = words.content(&node.kind);
@@ -67,7 +115,41 @@ pub fn node(
             ui.weak("Drag from a dot at the right side of the box to draw a line.");
         });
     }
-    go
+    if node.kind.is_logic() {
+        card(ui, "Asked by", |ui| {
+            let mut users = graph::users(&before, id);
+            users.dedup_by_key(|(id, _)| *id);
+            if users.is_empty() {
+                ui.weak(
+                    "Nothing yet. Drag from the diamond at its lower edge to that of another box.",
+                );
+            }
+            for (user, _) in users {
+                if ui.link(called(words, user)).clicked() {
+                    go = Some(user);
+                }
+            }
+        });
+    }
+    match wish {
+        Some(wish) => grant(story, id, wish),
+        None => go,
+    }
+}
+
+/// A box in a few words, for a link to it.
+fn called(words: Words, id: NodeId) -> String {
+    let Some(node) = graph::node(words.story, id) else {
+        return "a box that is gone".to_owned();
+    };
+    let content = words.content(&node.kind);
+    let row = content.rows.first().map_or("", |(_, row)| row.as_str());
+    let title = format!("{} {id}", content.title);
+    if row.is_empty() {
+        title
+    } else {
+        format!("{title}: {}", words::short(row, 30))
+    }
 }
 
 fn leads(
@@ -90,19 +172,7 @@ fn leads(
             });
             return;
         };
-        let what = graph::node(words.story, to).map_or_else(
-            || "a box that is gone".to_owned(),
-            |node| {
-                let content = words.content(&node.kind);
-                let row = content.rows.first().map_or("", |(_, row)| row.as_str());
-                let title = format!("{} {to}", content.title);
-                if row.is_empty() {
-                    title
-                } else {
-                    format!("{title}: {}", words::short(row, 22))
-                }
-            },
-        );
+        let what = called(words, to);
         if ui.link(what).on_hover_text("Shows that box").clicked() {
             *go = Some(to);
         }
@@ -115,16 +185,15 @@ fn leads(
     });
 }
 
-fn fields(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool) {
+fn fields(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool, wish: &mut Option<Wish>) {
+    if let Some(during) = graph::during_mut(kind) {
+        part(ui, during, side);
+    }
     let facts = side.facts();
     let id = side.id;
     match kind {
         Kind::Talk {
-            who,
-            topic,
-            during,
-            when,
-            ..
+            who, topic, when, ..
         } => {
             card(ui, "Who", |ui| {
                 field(ui, "Spoken to", |ui| pick(ui, "who", who, &facts.who, &[]));
@@ -137,30 +206,23 @@ fn fields(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool) {
                      chooses among these words.",
                 );
             });
-            only_if(ui, *during, *when, side);
+            only_if(ui, *when, side, wish);
         }
-        Kind::OnKill {
-            monster,
-            during,
-            when,
-            ..
-        } => {
+        Kind::OnKill { monster, when, .. } => {
             card(ui, "Which monster", |ui| {
                 field(ui, "Killed", |ui| {
                     pick(ui, "monster", monster, &facts.monsters, &[])
                 });
             });
-            only_if(ui, *during, *when, side);
+            only_if(ui, *when, side, wish);
         }
-        Kind::OnPickup {
-            item, during, when, ..
-        } => {
+        Kind::OnPickup { item, when, .. } => {
             card(ui, "Which item", |ui| {
                 field(ui, "Received", |ui| {
                     pick(ui, "item", item, &facts.items, &[])
                 });
             });
-            only_if(ui, *during, *when, side);
+            only_if(ui, *when, side, wish);
         }
         Kind::Say {
             speaker,
@@ -182,12 +244,12 @@ fn fields(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool) {
         }
         Kind::Choice { options } => {
             card(ui, "Answers", |ui| {
-                let (mut wish, len) = (None, options.len());
+                let (mut order, len) = (None, options.len());
                 for (i, option) in options.iter_mut().enumerate() {
                     inner(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.strong(format!("Answer {}", i + 1));
-                            tools(ui, i, len, &mut wish);
+                            tools(ui, i, len, &mut order);
                         });
                         let salt = (id, "answer", i);
                         let hint = "What the player says";
@@ -199,15 +261,15 @@ fn fields(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool) {
                             focus && i == 0,
                             hint,
                         );
-                        offered(ui, During::Always, option.when, side, "Always shown.");
+                        condition(ui, Slot::Answer(i), option.when, side, wish);
                     });
                     ui.add_space(4.0);
                 }
                 more(ui, "Add an answer", options, graph::new_option);
-                apply(wish, options);
+                apply(order, options);
             });
         }
-        Kind::Branch { when, .. } => only_if(ui, During::Always, *when, side),
+        Kind::Branch { when, .. } => only_if(ui, *when, side, wish),
         Kind::Check { test } => {
             card(ui, "Asks for", |ui| {
                 let mut now = sort(test);
@@ -215,7 +277,10 @@ fn fields(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool) {
                 if one_of(ui, (id, "sort"), 175.0, &mut now, &sorts, "?") {
                     *test = new_check(now, side.words);
                 }
-                ui.horizontal_wrapped(|ui| check_fields(ui, id, test, side));
+                ui.add_space(4.0);
+                check_fields(ui, id, test, side);
+                ui.add_space(4.0);
+                ui.label(RichText::new(side.words.condition(Some(id))).color(CHOSEN));
             });
         }
         Kind::Random { outs } => {
@@ -273,11 +338,18 @@ fn fields(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool) {
                 );
             });
         }
-        Kind::Shop {}
-        | Kind::Start { .. }
-        | Kind::And { .. }
-        | Kind::Or { .. }
-        | Kind::Not { .. } => {}
+        Kind::And { inputs } => {
+            joined(ui, "All of these", inputs, side, wish);
+        }
+        Kind::Or { inputs } => {
+            joined(ui, "At least one of these", inputs, side, wish);
+        }
+        Kind::Not { input } => {
+            card(ui, "The opposite of", |ui| {
+                condition(ui, Slot::Input(0), *input, side, wish);
+            });
+        }
+        Kind::Shop {} | Kind::Start { .. } => {}
         Kind::Stage {
             text: words,
             objectives,
@@ -304,21 +376,109 @@ fn fields(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool) {
     }
 }
 
-fn only_if(ui: &mut Ui, during: During, when: Option<NodeId>, side: Side) {
-    card(ui, "Only if", |ui| {
-        offered(ui, during, when, side, "No conditions: always.");
+/// In which part of the quest something begins.
+fn part(ui: &mut Ui, during: &mut During, side: Side) {
+    let story = side.words.story;
+    if story.quest.is_none() && *during == During::Always {
+        return;
+    }
+    let mut all = vec![During::Before, During::Active];
+    for node in &story.nodes {
+        if let Kind::Stage { objectives, .. } = &node.kind {
+            let of = |ready| During::Stage {
+                stage: node.id,
+                ready,
+            };
+            all.push(of(false));
+            if !objectives.is_empty() {
+                all.push(of(true));
+            }
+        }
+    }
+    all.extend([During::Done, During::Failed, During::Always]);
+    let named = |during: During| match during {
+        During::Always => "always, whether there is a quest or not".to_owned(),
+        During::Stage { stage, ready } => {
+            let stage = side.words.stage(None, stage, 40);
+            if ready {
+                format!("when all is done in {stage}")
+            } else {
+                format!("in {stage}")
+            }
+        }
+        during => side.words.during(during),
+    };
+    let all: Vec<(During, String)> = all.into_iter().map(|part| (part, named(part))).collect();
+    card(ui, "In which part of the quest", |ui| {
+        let unknown = "a stage that is gone";
+        one_of(ui, "during", ui.available_width(), during, &all, unknown);
+        ui.weak("The same as the lane it is in: drag it into another lane, or choose here.");
     });
 }
 
-/// Only to be read. The lines to logic boxes are drawn on the canvas.
-fn offered(ui: &mut Ui, during: During, when: Option<NodeId>, side: Side, empty: &str) {
-    let words = side.words.offered(during, when);
-    if words.is_empty() {
-        ui.weak(empty);
-    }
-    for words in words {
-        ui.label(words);
-    }
+fn only_if(ui: &mut Ui, when: Option<NodeId>, side: Side, wish: &mut Option<Wish>) {
+    card(ui, "Only if", |ui| {
+        condition(ui, Slot::When, when, side, wish);
+    });
+}
+
+/// What is attached to a condition pin, as a sentence.
+fn condition(ui: &mut Ui, slot: Slot, when: Option<NodeId>, side: Side, wish: &mut Option<Wish>) {
+    let Some(id) = when else {
+        ui.horizontal(|ui| {
+            ui.weak("No condition: always.");
+            let hint = "Makes a new check and attaches it here";
+            if ui.button("+ Condition").on_hover_text(hint).clicked() {
+                *wish = Some(Wish::Check(slot, Join::Replace));
+            }
+        });
+        return;
+    };
+    ui.label(side.words.condition(when));
+    ui.horizontal(|ui| {
+        if ui.button("Show it").clicked() {
+            *wish = Some(Wish::Go(id));
+        }
+        for (join, name) in [(Join::And, "+ and"), (Join::Or, "+ or")] {
+            let hint = "Makes a new check and joins it with this condition";
+            if ui.button(name).on_hover_text(hint).clicked() {
+                *wish = Some(Wish::Check(slot, join));
+            }
+        }
+        let hint = "Takes the line to the condition away";
+        if ui.button("Take away").on_hover_text(hint).clicked() {
+            *wish = Some(Wish::Detach(slot));
+        }
+    });
+}
+
+/// What an "and" or an "or" joins.
+fn joined(ui: &mut Ui, title: &str, inputs: &mut Vec<NodeId>, side: Side, wish: &mut Option<Wish>) {
+    card(ui, title, |ui| {
+        if inputs.is_empty() {
+            ui.weak(
+                "Nothing yet. Drag from the diamond below a check to one at the top of this box.",
+            );
+        }
+        let (mut order, len) = (None, inputs.len());
+        for (i, input) in inputs.iter().enumerate() {
+            inner(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if ui.link(format!("box {input}")).clicked() {
+                        *wish = Some(Wish::Go(*input));
+                    }
+                    tools(ui, i, len, &mut order);
+                });
+                ui.label(side.words.condition(Some(*input)));
+            });
+            ui.add_space(3.0);
+        }
+        apply(order, inputs);
+        let button = egui::Button::new("+ Add a check");
+        if ui.add_enabled(len < MAX_PARTS, button).clicked() {
+            *wish = Some(Wish::Check(Slot::Input(len), Join::And));
+        }
+    });
 }
 
 fn more<T>(ui: &mut Ui, label: &str, list: &mut Vec<T>, new: impl Fn() -> T) {
@@ -524,7 +684,7 @@ fn ops(ui: &mut Ui, salt: impl std::hash::Hash, op: &mut Op, only_equal: bool) {
         .iter()
         .map(|op| (*op, words::op(*op).to_owned()))
         .collect();
-    one_of(ui, (salt, "op"), 88.0, op, &all, words::op(*op));
+    one_of(ui, (salt, "op"), 100.0, op, &all, words::op(*op));
 }
 
 /// Which story a check is about. True if it is another one now.
@@ -539,55 +699,114 @@ fn whose(
     let others = others.filter(|other| other.quest && other.key != words.story.key);
     all.extend(others.map(|other| (Some(other.key.clone()), other.name.clone())));
     let unknown = story.clone().unwrap_or_default();
-    ui.label("of");
-    one_of(ui, (salt, "story"), 140.0, story, &all, &unknown)
+    ui.horizontal(|ui| {
+        ui.label("of");
+        one_of(ui, (salt, "story"), 270.0, story, &all, &unknown)
+    })
+    .inner
 }
 
-/// A number can be changed here, a variable only be read.
-fn amount(ui: &mut Ui, value: &mut Amount, range: std::ops::RangeInclusive<i64>) {
-    match value {
-        Amount::Number(value) => {
-            number(ui, value, range);
-        }
-        Amount::Var { var } => {
-            ui.label(format!("the variable {var}"));
-        }
+/// What something is compared with: a number, or a variable of the story.
+/// `but`: the variable that is itself compared.
+fn amount(
+    ui: &mut Ui,
+    salt: impl std::hash::Hash,
+    value: &mut Amount,
+    range: std::ops::RangeInclusive<i64>,
+    (side, but): (Side, Option<VarId>),
+) {
+    let mut var = match value {
+        Amount::Number(_) => None,
+        Amount::Var { var } => Some(*var),
+    };
+    let mut all = vec![(None, "the number".to_owned())];
+    let vars = side.vars().iter().filter(|var| Some(var.id) != but);
+    all.extend(vars.map(|var| (Some(var.id), format!("the variable \"{}\"", var.name))));
+    let start = *range.start();
+    if one_of(
+        ui,
+        (salt, "amount"),
+        170.0,
+        &mut var,
+        &all,
+        "a variable that is gone",
+    ) {
+        *value = match var {
+            Some(var) => Amount::Var { var },
+            None => start.max(1).into(),
+        };
     }
+    if let Amount::Number(value) = value {
+        number(ui, value, range);
+    }
+}
+
+/// The objectives that a stage of this story, or of another one, has: the
+/// first ones of all stages, the second ones, and so on.
+fn goals_list(words: Words, story: Option<&str>) -> Vec<(u16, String)> {
+    let stages = match story {
+        Some(key) if key != words.story.key => words
+            .facts
+            .story(key)
+            .map_or_else(Vec::new, |s| s.goals.clone()),
+        _ => goals_of(words.story),
+    };
+    let most = stages.iter().map(Vec::len).max().unwrap_or(0);
+    let numbers = (1..).take(most);
+    let named = numbers.map(|number: u16| {
+        let same = stages
+            .iter()
+            .filter_map(|goals| goals.get(usize::from(number) - 1));
+        let mut names: Vec<String> = same.map(|goal| words.objective(goal)).collect();
+        names.dedup();
+        (number, format!("{number}: {}", names.join(" / ")))
+    });
+    named.collect()
 }
 
 fn check_fields(ui: &mut Ui, salt: impl std::hash::Hash + Copy, check: &mut Check, side: Side) {
     const MOST: i64 = 1_000_000_000;
     let words = side.words;
+    let compared = |ui: &mut Ui, op: &mut Op, value: &mut Amount, most: i64, but: Option<VarId>| {
+        ui.horizontal(|ui| {
+            ops(ui, salt, op, false);
+            let least = if but.is_none() { 0 } else { -MOST };
+            amount(ui, salt, value, least..=most, (side, but));
+        });
+    };
     match check {
         Check::Hour { op, value } => {
-            ops(ui, salt, op, false);
-            amount(ui, value, 0..=23);
-            ui.weak("o'clock");
+            compared(ui, op, value, 23, None);
+            ui.weak("The hour in the game, from 0 to 23.");
         }
         Check::Weather { op, value } => {
-            ops(ui, salt, op, true);
-            let all = words::WEATHERS.map(|w| (w, words::weather(w).to_owned()));
-            one_of(ui, (salt, "weather"), 110.0, value, &all, "?");
+            ui.horizontal(|ui| {
+                ops(ui, salt, op, true);
+                let all = words::WEATHERS.map(|w| (w, words::weather(w).to_owned()));
+                one_of(ui, (salt, "weather"), 170.0, value, &all, "?");
+            });
         }
         Check::Level { op, value } | Check::Gold { op, value } => {
-            ops(ui, salt, op, false);
-            amount(ui, value, 0..=MOST);
+            compared(ui, op, value, MOST, None);
         }
         Check::Item { item, op, value } => {
             pick(ui, (salt, "item"), item, &words.facts.items, &[]);
-            ops(ui, salt, op, false);
-            amount(ui, value, 0..=MOST);
+            compared(ui, op, value, MOST, None);
         }
         Check::Var { var, op, value } => {
-            variable(ui, salt, 120.0, var, side);
-            ops(ui, salt, op, false);
-            amount(ui, value, -MOST..=MOST);
+            variable(ui, salt, 270.0, var, side);
+            compared(ui, op, value, MOST, Some(*var));
+            if side.vars().is_empty() {
+                ui.weak("The story has no variables yet. Add one under \"Story\".");
+            }
         }
         Check::Quest { story, op, value } => {
             whose(ui, salt, story, words);
-            ops(ui, salt, op, true);
-            let all = words::PHASES.map(|p| (p, words::phase(p).to_owned()));
-            one_of(ui, (salt, "phase"), 92.0, value, &all, "?");
+            ui.horizontal(|ui| {
+                ops(ui, salt, op, true);
+                let all = words::PHASES.map(|p| (p, words::phase(p).to_owned()));
+                one_of(ui, (salt, "phase"), 170.0, value, &all, "?");
+            });
         }
         Check::Stage { story, op, value } => {
             if whose(ui, salt, story, words) {
@@ -596,8 +815,8 @@ fn check_fields(ui: &mut Ui, salt: impl std::hash::Hash + Copy, check: &mut Chec
             }
             ops(ui, salt, op, true);
             let all = stages(words, story.as_deref());
-            let unknown = format!("{value} is no stage");
-            one_of(ui, (salt, "stage"), 290.0, value, &all, &unknown);
+            let unknown = "choose a stage";
+            one_of(ui, (salt, "stage"), 300.0, value, &all, unknown);
         }
         Check::StageReady { story, op, value } => {
             whose(ui, salt, story, words);
@@ -606,13 +825,15 @@ fn check_fields(ui: &mut Ui, salt: impl std::hash::Hash + Copy, check: &mut Chec
                 (true, "is fulfilled".to_owned()),
                 (false, "is not fulfilled".to_owned()),
             ];
-            if one_of(ui, (salt, "ready"), 130.0, &mut ready, &all, "?") {
+            if one_of(ui, (salt, "ready"), 170.0, &mut ready, &all, "?") {
                 (*op, *value) = (Op::Equal, ready);
             }
         }
         Check::Chance { value } => {
-            amount(ui, value, 0..=100);
-            ui.weak("times out of 100");
+            ui.horizontal(|ui| {
+                amount(ui, salt, value, 0..=100, (side, None));
+                ui.weak("times out of 100");
+            });
         }
         Check::Objective {
             story,
@@ -620,24 +841,117 @@ fn check_fields(ui: &mut Ui, salt: impl std::hash::Hash + Copy, check: &mut Chec
             op,
             value,
         } => {
-            whose(ui, salt, story, words);
-            ui.label("number");
-            number(ui, objective, 1..=MAX_PARTS as u16);
-            ops(ui, salt, op, false);
-            amount(ui, value, 0..=MOST);
+            if whose(ui, salt, story, words) {
+                *objective = 1;
+            }
+            let all = goals_list(words, story.as_deref());
+            let unknown = "choose an objective";
+            one_of(ui, (salt, "goal"), 300.0, objective, &all, unknown);
+            compared(ui, op, value, MOST, None);
+            ui.weak("How much of it is done. In a stage without such an objective it is 0.");
         }
     }
 }
 
-/// What the settings of the story ask for.
-#[derive(Default)]
-pub struct Asked {
-    pub change_key: bool,
+/// What the settings of the story ask for: things that are about other stories
+/// too.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Asked {
+    ChangeKey,
+    /// Put the quest into this storyline, at this place from 0 on.
+    Line(String, usize),
+    NewLine,
+    Require(String),
+    RemoveRequired(String),
+}
+
+/// How the quest stands among the others.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Among {
+    /// The names of all storylines.
+    pub lines: Vec<String>,
+    /// Its place in its line from 0 on, and how many there are.
+    pub place: (usize, usize),
+    /// Key and name of all other quests.
+    pub quests: Vec<(String, String)>,
+}
+
+fn storyline(ui: &mut Ui, info: &mut QuestInfo, among: &Among, asked: &mut Option<Asked>) {
+    field(ui, "Storyline", |ui| {
+        let mut all = vec![(String::new(), "none".to_owned())];
+        all.extend(among.lines.iter().map(|line| (line.clone(), line.clone())));
+        let mut line = info.line.trim().to_owned();
+        let unknown = line.clone();
+        if one_of(ui, "story line", 200.0, &mut line, &all, &unknown) {
+            *asked = Some(Asked::Line(line, usize::MAX));
+        }
+        if ui.button("New").on_hover_text("A new storyline").clicked() {
+            *asked = Some(Asked::NewLine);
+        }
+    });
+    if !info.line.trim().is_empty() {
+        field(ui, "Place", |ui| {
+            let (place, many) = among.place;
+            ui.label(format!("{} of {many}", place + 1));
+            for (text, hint, there, to) in [
+                ("\u{23f6}", "Earlier", place > 0, place.saturating_sub(1)),
+                ("\u{23f7}", "Later", place + 1 < many, place + 1),
+            ] {
+                let button = ui.add_enabled(there, egui::Button::new(text).small());
+                if button.on_hover_text(hint).clicked() {
+                    *asked = Some(Asked::Line(info.line.clone(), to));
+                }
+            }
+        });
+    }
+    field(ui, "Level", |ui| {
+        number(ui, &mut info.level, 0..=1000);
+        ui.weak(if info.level == 0 {
+            "0: none is recommended"
+        } else {
+            "recommended, not required"
+        });
+    });
+    ui.add_space(4.0);
+    ui.label("Only after these quests are done");
+    if info.requires.is_empty() {
+        ui.weak("None: it can begin at once.");
+    }
+    for key in &info.requires {
+        ui.horizontal(|ui| {
+            match among.quests.iter().find(|(other, _)| other == key) {
+                Some((_, name)) => ui.label(name),
+                None => ui.colored_label(interface::skin::PROBLEM, format!("{key}: unknown")),
+            };
+            if ui
+                .small_button("X")
+                .on_hover_text("Not required any more")
+                .clicked()
+            {
+                *asked = Some(Asked::RemoveRequired(key.clone()));
+            }
+        });
+    }
+    let free = among
+        .quests
+        .iter()
+        .filter(|(key, _)| !info.requires.contains(key));
+    let free: Vec<(String, String)> = free.cloned().collect();
+    if !free.is_empty() {
+        ui.menu_button("+ Add a quest", |ui| {
+            for (key, name) in free {
+                if ui.button(name).clicked() {
+                    *asked = Some(Asked::Require(key));
+                    ui.close();
+                }
+            }
+        });
+    }
 }
 
 /// The story as a whole.
-pub fn settings(ui: &mut Ui, story: &mut StoryFile) -> Asked {
-    let mut asked = Asked::default();
+pub fn settings(ui: &mut Ui, story: &mut StoryFile, among: &Among) -> Option<Asked> {
+    let mut asked = None;
     card(ui, "Story", |ui| {
         field(ui, "Name", |ui| {
             let edit = egui::TextEdit::singleline(&mut story.name)
@@ -648,7 +962,9 @@ pub fn settings(ui: &mut Ui, story: &mut StoryFile) -> Asked {
         field(ui, "Key", |ui| {
             ui.monospace(&story.key);
             let hint = "The name of its file, and what other stories call it";
-            asked.change_key = ui.small_button("Change").on_hover_text(hint).clicked();
+            if ui.small_button("Change").on_hover_text(hint).clicked() {
+                asked = Some(Asked::ChangeKey);
+            }
         });
         field(ui, "Number", |ui| {
             let hint = "What the game stores for players. It is never given to another story.";
@@ -671,6 +987,11 @@ pub fn settings(ui: &mut Ui, story: &mut StoryFile) -> Asked {
             ui.checkbox(&mut info.repeatable, "It can be done again and again");
         }
     });
+    if let Some(info) = &mut story.quest {
+        card(ui, "Among the other quests", |ui| {
+            storyline(ui, info, among, &mut asked);
+        });
+    }
     card(ui, "Variables", |ui| {
         ui.weak("Numbers that the story remembers for each player. They begin at 0.");
         let mut remove = None;
@@ -712,4 +1033,51 @@ pub fn settings(ui: &mut Ui, story: &mut StoryFile) -> Asked {
         }
     });
     asked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stories::testing::{example, facts};
+
+    #[test]
+    fn a_new_check_is_attached_or_joined() {
+        let mut story = example("wolves_at_the_gate");
+        let asked = |story: &StoryFile| {
+            let node = graph::node(story, NodeId(1)).unwrap();
+            graph::asked(&node.kind, Slot::When)
+        };
+        assert_eq!(asked(&story), None);
+        let first = grant(
+            &mut story,
+            NodeId(1),
+            Wish::Check(Slot::When, Join::Replace),
+        )
+        .unwrap();
+        assert_eq!(asked(&story), Some(first));
+        let second = grant(&mut story, NodeId(1), Wish::Check(Slot::When, Join::And)).unwrap();
+        let and = asked(&story).unwrap();
+        let kind = &graph::node(&story, and).unwrap().kind;
+        assert_eq!(kind.asks(), [first, second]);
+        // One more at the "and" itself.
+        let third = grant(&mut story, and, Wish::Check(Slot::Input(2), Join::And)).unwrap();
+        let kind = &graph::node(&story, and).unwrap().kind;
+        assert_eq!(kind.asks(), [first, second, third]);
+        assert_eq!(grant(&mut story, NodeId(1), Wish::Detach(Slot::When)), None);
+        assert_eq!(asked(&story), None);
+    }
+
+    #[test]
+    fn objectives_are_offered_by_their_words() {
+        let (story, facts) = (example("the_men_behind_the_wolves"), facts());
+        let words = Words {
+            story: &story,
+            facts: &facts,
+        };
+        let other = goals_list(words, Some("wolves_at_the_gate"));
+        assert_eq!(other.len(), 1);
+        assert_eq!(other[0].0, 1);
+        assert!(other[0].1.contains("Kill 8 x Wolf"), "{}", other[0].1);
+        assert!(goals_list(words, Some("baker_greetings")).is_empty());
+    }
 }

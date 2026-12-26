@@ -13,7 +13,9 @@ mod layout;
 mod library;
 mod menu;
 mod pick;
+mod plan;
 mod playing;
+mod storylines;
 mod tryit;
 mod vars;
 mod words;
@@ -24,13 +26,15 @@ use engine::egui::{
     self, vec2, Align, Color32, Id, Key, LayerId, Layout, Modifiers, RichText, Ui, UiBuilder,
 };
 use interface::skin;
-use story::NodeId;
+use story::{outline, NodeId};
 
 use canvas::{Around, Canvas, Frame};
 use dialogs::Dialog;
-use graph::{Clip, Defaults, Pin};
+use graph::{Clip, Defaults, End, Wire};
+use inspector::{Among, Asked};
 use library::{Library, NotSaved};
 use menu::{Ask, Menu, What};
+use storylines::Storylines;
 use tryit::{Labels, Try};
 use words::Words;
 
@@ -56,6 +60,38 @@ pub struct StoryOptions {
     /// kill:wolf,item:flour_sack,go:gate_post
     #[arg(long, value_name = "STEPS", requires = "story")]
     play: Option<String>,
+    /// Stories: show the storylines, not the boxes of one story
+    #[arg(long, requires = "story")]
+    storylines: bool,
+    /// Stories: put all boxes in order first. Nothing is saved.
+    #[arg(long, requires = "story")]
+    tidy_up: bool,
+    /// Stories: without the panels at the sides
+    #[arg(long, requires = "story")]
+    wide: bool,
+    /// Stories: show only this part of the canvas: x,y,width,height
+    #[arg(long, value_name = "PART", requires = "story", value_parser = part_of_canvas)]
+    part: Option<egui::Rect>,
+    /// Stories: ask how the condition with the second number is to be joined
+    /// with the one that the box with the first number has already: 22,48
+    #[arg(long, value_name = "BOX,CONDITION", requires = "story", value_parser = two_boxes)]
+    join: Option<(u16, u16)>,
+}
+
+fn part_of_canvas(text: &str) -> Result<egui::Rect, String> {
+    let numbers: Result<Vec<f32>, _> = text.split(',').map(|n| n.trim().parse()).collect();
+    match numbers.as_deref() {
+        Ok([x, y, w, h]) if *w > 0.0 && *h > 0.0 => {
+            Ok(egui::Rect::from_min_size(egui::pos2(*x, *y), vec2(*w, *h)))
+        }
+        _ => Err("four numbers are needed: x,y,width,height".to_owned()),
+    }
+}
+
+fn two_boxes(text: &str) -> Result<(u16, u16), String> {
+    let numbers = text.split_once(',');
+    let numbers = numbers.and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse().ok()?)));
+    numbers.ok_or_else(|| "two numbers of boxes are needed".to_owned())
 }
 
 impl StoryOptions {
@@ -99,6 +135,9 @@ pub struct Stories {
     /// The key of the open story.
     open: String,
     canvas: Canvas,
+    lines: Storylines,
+    /// All storylines are shown, not the boxes of the open story.
+    in_lines: bool,
     clip: Clip,
     tab: Tab,
     play: Try,
@@ -106,6 +145,10 @@ pub struct Stories {
     note: String,
     /// The text of the chosen box wants the keyboard.
     focus: bool,
+    /// The panels at the sides are hidden.
+    wide: bool,
+    /// Put the boxes in order as soon as it is known how big they are.
+    tidy_first: Option<Frame>,
     shortcuts_open: bool,
     /// The window may close, whatever is not saved.
     pub leave: bool,
@@ -149,12 +192,16 @@ impl Stories {
             folder,
             library,
             canvas: Canvas::default(),
+            lines: Storylines::default(),
+            in_lines: false,
             clip: Clip::default(),
             tab: Tab::Story,
             play: Try::default(),
             dialog: None,
             note: String::new(),
             focus: false,
+            wide: false,
+            tidy_first: None,
             shortcuts_open: false,
             leave: false,
         }
@@ -168,14 +215,27 @@ impl Stories {
         let Ok(library) = &mut self.library else {
             return Ok(());
         };
+        self.in_lines = options.storylines;
+        self.wide = options.wide;
+        library.entries[index].look.frame = options.part.map(Frame::Part);
         if let Some(id) = options.chosen.map(NodeId) {
             let story = library.entries[index].story();
             if story.is_none_or(|story| graph::node(story, id).is_none()) {
                 return Err(format!("the story has no box {id}"));
             }
             library.entries[index].look.choose([id]);
-            library.entries[index].look.frame = Some(Frame::Reveal);
+            if options.part.is_none() {
+                library.entries[index].look.frame = Some(Frame::Reveal);
+            }
             self.tab = Tab::Box;
+        }
+        if let Some((id, logic)) = options.join {
+            let pin = (NodeId(id), graph::Slot::When);
+            let logic = NodeId(logic);
+            // The middle of the canvas, in a window for a picture.
+            let at = egui::pos2(1240.0, 560.0);
+            let menu = Menu::new(What::Join { pin, logic }, at, egui::Pos2::ZERO);
+            self.canvas.menu = Some(menu);
         }
         if let Some(steps) = &options.play {
             self.tab = Tab::Try;
@@ -187,6 +247,10 @@ impl Stories {
             let mut menu = Menu::new(What::Add { from: None }, at, egui::Pos2::ZERO);
             menu.search.clone_from(search);
             self.canvas.menu = Some(menu);
+        }
+        if options.tidy_up {
+            let frame = library.entries[index].look.frame;
+            self.tidy_first = Some(frame.unwrap_or(Frame::All));
         }
         Ok(())
     }
@@ -258,16 +322,22 @@ impl Stories {
             egui::CentralPanel::default().show(&mut root, |ui| self.broken_data(ui, &problem));
             return;
         }
-        egui::Panel::left("story list")
-            .exact_size(320.0)
-            .show(&mut root, |ui| self.list(ui));
-        egui::Panel::right("story side")
-            .exact_size(440.0)
-            .show(&mut root, |ui| self.side(ui));
+        if !self.wide {
+            egui::Panel::left("story list")
+                .exact_size(380.0)
+                .show(&mut root, |ui| self.list(ui));
+            egui::Panel::right("story side")
+                .exact_size(440.0)
+                .show(&mut root, |ui| self.side(ui));
+        }
         egui::Panel::bottom("story problems").show(&mut root, |ui| self.problems(ui));
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(Color32::from_rgb(24, 24, 27)))
             .show(&mut root, |ui| self.middle(ui));
+        if let Some(frame) = self.tidy_first.take() {
+            self.arrange();
+            self.frame(frame);
+        }
         self.menus(ctx);
         self.dialogs(ctx);
         self.shortcuts(ctx);
@@ -303,8 +373,12 @@ impl Stories {
             let entry = entry.map(|(library, index)| &library.entries[index]);
             let changed = entry.is_some_and(library::Entry::changed);
             let history = entry.and_then(|entry| entry.history.as_ref());
-            let (undo, redo) = history.map_or((false, false), |h| (h.can_undo(), h.can_redo()));
-            let there = history.is_some();
+            let (mut undo, mut redo) =
+                history.map_or((false, false), |h| (h.can_undo(), h.can_redo()));
+            let there = history.is_some() && !self.in_lines;
+            if let (true, Ok(library)) = (self.in_lines, &self.library) {
+                (undo, redo) = (library.can_step(false), library.can_step(true));
+            }
             let save = egui::Button::new(if changed { "Save *" } else { "Save" });
             let hint = "Writes the story to its file (Ctrl+S)";
             if ui.add_enabled(changed, save).on_hover_text(hint).clicked() {
@@ -336,7 +410,8 @@ impl Stories {
             {
                 self.add_menu(ui.cursor().left_bottom());
             }
-            let hint = "Puts all boxes in order: from left to right, branches below each other";
+            let hint =
+                "Puts all boxes in order: the stages in one row, and below each what belongs to it";
             if ui
                 .add_enabled(there, egui::Button::new("Tidy up"))
                 .on_hover_text(hint)
@@ -346,11 +421,17 @@ impl Stories {
             }
             ui.toggle_value(&mut self.canvas.snap, "Snap")
                 .on_hover_text("Boxes are pulled onto the grid. Hold Alt to drag freely.");
+            ui.toggle_value(&mut self.wide, "Wide")
+                .on_hover_text("Hides the panels at the sides, for more room (W)");
             ui.separator();
-            let scale = entry_scale(self.library.as_ref().ok(), index);
+            let scale = if self.in_lines {
+                self.lines.view.map_or(1.0, |view| view.scale)
+            } else {
+                entry_scale(self.library.as_ref().ok(), index)
+            };
             if ui
-                .add_enabled(there, egui::Button::new(format!("{:.0} %", scale * 100.0)))
-                .on_hover_text("Scroll to zoom. Click to show the whole story (F).")
+                .button(format!("{:.0} %", scale * 100.0))
+                .on_hover_text("Scroll to zoom. Click to show all of it (F).")
                 .clicked()
             {
                 self.frame(Frame::All);
@@ -403,7 +484,7 @@ impl Stories {
         let (mut open, mut dialog, mut copy) = (None, None, None);
         egui::ScrollArea::vertical()
             .id_salt("stories")
-            .max_height(ui.available_height() * 0.6)
+            .max_height(ui.available_height() * 0.35)
             .show(ui, |ui| {
                 for (index, entry) in library.entries.iter().enumerate() {
                     let response = story_row(ui, entry, entry.key == self.open);
@@ -445,36 +526,14 @@ impl Stories {
             });
         }
         ui.separator();
-        ui.strong("Where it begins");
         let mut go = None;
-        if let Some(story) = self
-            .index()
-            .and_then(|index| library.entries[index].story())
-        {
-            let words = Words {
-                story,
-                facts: &library.facts,
-            };
-            egui::ScrollArea::vertical()
-                .id_salt("begins")
-                .show(ui, |ui| {
-                    let begins = story.nodes.iter().filter(|n| n.kind.is_entry());
-                    let mut begins: Vec<_> = begins.collect();
-                    begins.sort_by_key(|node| (node.at[1], node.at[0]));
-                    for node in begins {
-                        let content = words.content(&node.kind);
-                        let rows: Vec<&str> = content
-                            .rows
-                            .iter()
-                            .take(2)
-                            .map(|(_, row)| row.as_str())
-                            .collect();
-                        let text = format!("{}: {}", content.title, rows.join(" "));
-                        let label = egui::Button::selectable(false, text).truncate();
-                        if ui.add(label).on_hover_text("Shows this box").clicked() {
-                            go = Some(node.id);
-                        }
-                    }
+        let entry = self.index().map(|index| &library.entries[index]);
+        if let Some(entry) = entry {
+            let title = RichText::new("Outline").strong();
+            egui::CollapsingHeader::new(title)
+                .default_open(true)
+                .show_unindented(ui, |ui| {
+                    go = outline_rows(ui, entry, &library.facts);
                 });
         }
         if let Some(index) = copy {
@@ -520,19 +579,20 @@ impl Stories {
             playing::show(ui, play, library, index);
             return;
         }
+        let among = among(library, index);
         let Library { entries, facts, .. } = library;
         let entry = &mut entries[index];
         let Some(history) = &mut entry.history else {
             ui.colored_label(skin::PROBLEM, "The file of this story cannot be read.");
             return;
         };
-        let (mut go, mut change_key) = (None, false);
+        let (mut go, mut asked) = (None, None);
         egui::ScrollArea::vertical()
             .id_salt(("story fields", self.tab == Tab::Box))
             .auto_shrink(false)
             .show(ui, |ui| {
                 if self.tab == Tab::Story {
-                    change_key = inspector::settings(ui, &mut history.story).change_key;
+                    asked = inspector::settings(ui, &mut history.story, &among);
                 } else if let Some(id) = entry.look.only() {
                     go = inspector::node(ui, &mut history.story, id, facts, focus);
                 } else {
@@ -553,13 +613,32 @@ impl Stories {
                                 ui.weak("Click a box to change it.");
                                 ui.weak("Right click beside the boxes adds one there.");
                                 ui.weak("Drag from a dot at the right side of a box to say what comes next.");
+                                ui.weak("Drag from a diamond at a box to say when it is possible.");
                             }
                         },
                     );
                 }
             });
-        if change_key {
-            self.dialog = Some(Dialog::rename(entry));
+        let key = entry.key.clone();
+        match asked {
+            None => {}
+            Some(Asked::ChangeKey) => self.dialog = Some(Dialog::rename(entry)),
+            Some(Asked::NewLine) => {
+                self.dialog = Some(Dialog::Line {
+                    of: None,
+                    name: String::new(),
+                    put: Some(key),
+                });
+            }
+            Some(Asked::Line(line, place)) => {
+                self.edit(|library| story::put_in_line(library.stories(), &key, &line, place));
+            }
+            Some(Asked::Require(other)) => {
+                self.edit(|library| story::require(library.stories(), &key, &other));
+            }
+            Some(Asked::RemoveRequired(other)) => {
+                self.edit(|library| story::remove_requirement(library.stories(), &key, &other));
+            }
         }
         if let Some(id) = go {
             self.go(id);
@@ -629,7 +708,156 @@ impl Stories {
         }
     }
 
+    /// What is shown in the middle, and all storylines if they are.
+    fn views(&mut self, ui: &mut Ui) {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            let name = self.index().zip(self.library.as_ref().ok());
+            let name = name.map_or("Story", |(index, library)| library.entries[index].name());
+            let story = RichText::new(format!("Story: {name}")).size(15.0);
+            let hint = "The boxes of the open story";
+            if ui
+                .selectable_label(!self.in_lines, story)
+                .on_hover_text(hint)
+                .clicked()
+            {
+                self.in_lines = false;
+            }
+            let lines = RichText::new("Storylines").size(15.0);
+            let hint = "All quests, and which come after which";
+            if ui
+                .selectable_label(self.in_lines, lines)
+                .on_hover_text(hint)
+                .clicked()
+            {
+                self.show_lines();
+            }
+            if self.in_lines {
+                ui.separator();
+                if ui.button("+ New storyline").clicked() {
+                    self.dialog = Some(Dialog::Line {
+                        of: None,
+                        name: String::new(),
+                        put: None,
+                    });
+                }
+            }
+        });
+        ui.add_space(4.0);
+    }
+
+    fn show_lines(&mut self) {
+        self.in_lines = true;
+        self.canvas.menu = None;
+        if self.tab == Tab::Box {
+            self.tab = Tab::Story;
+        }
+    }
+
+    fn storylines(&mut self, ui: &mut Ui) {
+        let Ok(library) = &self.library else {
+            return;
+        };
+        let marks = library.entries.iter().map(|entry| {
+            let story = entry.story().and_then(|story| story.quest.as_ref());
+            let mark = storylines::Mark {
+                problem: (!entry.problems.is_empty()).then_some(entry.errors() > 0),
+                unsaved: entry.changed(),
+                summary: story.map_or_else(String::new, |quest| quest.summary.clone()),
+            };
+            (entry.key.clone(), mark)
+        });
+        let ask = self
+            .lines
+            .show(ui, &library.overview(), &marks.collect(), &self.open);
+        match ask {
+            None => {}
+            Some(storylines::Ask::Choose(key)) => {
+                self.open(&key);
+                if self.tab == Tab::Box {
+                    self.tab = Tab::Story;
+                }
+            }
+            Some(storylines::Ask::Open(key)) => {
+                self.open(&key);
+                self.in_lines = false;
+            }
+            Some(storylines::Ask::Put { key, line, place }) => {
+                self.edit(|library| story::put_in_line(library.stories(), &key, &line, place));
+            }
+            Some(storylines::Ask::Require(arrow)) => {
+                let done =
+                    self.edit(|library| story::require(library.stories(), &arrow.to, &arrow.from));
+                if done {
+                    self.lines.arrow = Some(arrow);
+                }
+            }
+            Some(storylines::Ask::Rename(name)) => {
+                self.dialog = Some(Dialog::Line {
+                    of: Some(name.clone()),
+                    name,
+                    put: None,
+                });
+            }
+            Some(storylines::Ask::Say(words)) => words.clone_into(&mut self.note),
+        }
+    }
+
+    /// Changes what quests say about each other, as one step. What the rules
+    /// refuse is said at the bottom.
+    fn edit(
+        &mut self,
+        what: impl FnOnce(&Library) -> Result<Vec<story::Edit>, story::Refused>,
+    ) -> bool {
+        let Ok(library) = &mut self.library else {
+            return false;
+        };
+        match what(library) {
+            Ok(edits) => {
+                let many = edits.len();
+                if library.edit(edits) {
+                    self.note = format!("Changed {}. Ctrl+Z takes it back.", count(many, "quest"));
+                }
+                true
+            }
+            Err(refused) => {
+                self.note = refused.to_string();
+                false
+            }
+        }
+    }
+
+    /// Makes a storyline, or gives one another name.
+    fn name_line(&mut self, of: Option<String>, name: &str, put: Option<String>) {
+        if let Some(of) = of {
+            let new = self.lines.new_lines.iter().position(|line| *line == of);
+            if let Some(line) = new.and_then(|at| self.lines.new_lines.get_mut(at)) {
+                name.clone_into(line);
+            } else {
+                self.edit(|library| story::rename_line(library.stories(), &of, name));
+            }
+        } else if let Some(key) = put {
+            self.edit(|library| story::put_in_line(library.stories(), &key, name, usize::MAX));
+        } else {
+            let known = self.library.as_ref().map(Library::overview);
+            let known = known.is_ok_and(|all| all.lines.iter().any(|line| line.name == name));
+            if known || self.lines.new_lines.iter().any(|line| line == name) {
+                self.note = format!("There is a storyline \"{name}\" already.");
+                return;
+            }
+            self.lines.new_lines.push(name.to_owned());
+            self.lines.view = None;
+            self.note = "Drag a quest into the new storyline: it is kept only with one.".to_owned();
+        }
+    }
+
     fn middle(&mut self, ui: &mut Ui) {
+        self.views(ui);
+        if self.in_lines {
+            self.storylines(ui);
+            return;
+        }
         let index = self.index();
         let Self {
             library: Ok(library),
@@ -688,11 +916,11 @@ impl Stories {
             self.canvas.menu = Some(menu);
         }
         if let Some(ask) = ask {
-            let from = match what {
-                What::Add { from } => from,
-                _ => None,
-            };
-            self.apply(ask, Some(at), from);
+            match (ask, what) {
+                (Ask::Join(how), What::Join { pin, logic }) => self.join(pin, logic, how),
+                (_, What::Add { from }) => self.apply(ask, Some(at), from),
+                _ => self.apply(ask, Some(at), None),
+            }
         }
     }
 
@@ -704,6 +932,13 @@ impl Stories {
             self.save(false);
         }
         if ctx.egui_wants_keyboard_input() || self.canvas.menu.is_some() {
+            return;
+        }
+        if pressed(Modifiers::NONE, Key::W) {
+            self.wide = !self.wide;
+        }
+        if self.in_lines {
+            self.line_keys(&pressed);
             return;
         }
         let (copy, cut, paste) = ctx.input(|input| {
@@ -777,6 +1012,30 @@ impl Stories {
         });
     }
 
+    /// The keys while all storylines are shown.
+    fn line_keys(&mut self, pressed: &impl Fn(Modifiers, Key) -> bool) {
+        if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
+            || pressed(Modifiers::COMMAND, Key::Y)
+        {
+            self.step(true);
+        } else if pressed(Modifiers::COMMAND, Key::Z) {
+            self.step(false);
+        }
+        if pressed(Modifiers::NONE, Key::Delete) || pressed(Modifiers::NONE, Key::Backspace) {
+            if let Some(arrow) = self.lines.arrow.take() {
+                self.edit(|library| {
+                    story::remove_requirement(library.stories(), &arrow.to, &arrow.from)
+                });
+            }
+        }
+        if pressed(Modifiers::NONE, Key::F) || pressed(Modifiers::COMMAND, Key::Num0) {
+            self.frame(Frame::All);
+        }
+        if pressed(Modifiers::NONE, Key::Escape) {
+            self.lines.arrow = None;
+        }
+    }
+
     fn boxes_copied(&self) -> String {
         count(self.clip.len(), "box")
     }
@@ -792,22 +1051,30 @@ impl Stories {
     }
 
     fn step(&mut self, redo: bool) {
-        self.with_story(|history, look| {
-            if redo {
-                history.redo();
-            } else {
-                history.undo();
-            }
-            look.keep(&history.story);
-        });
+        let index = self.index().filter(|_| !self.in_lines);
+        let Ok(library) = &mut self.library else {
+            return;
+        };
+        if index.is_none() && !self.in_lines {
+            return;
+        }
+        if let Err(problem) = library.step(index, redo) {
+            self.note = problem;
+        }
+        self.with_story(|history, look| look.keep(&history.story));
     }
 
     fn frame(&mut self, frame: Frame) {
+        if self.in_lines {
+            self.lines.view = None;
+            return;
+        }
         self.with_story(|_, look| look.frame = Some(frame));
     }
 
     /// Chooses a box and brings it into view.
     fn go(&mut self, id: NodeId) {
+        self.in_lines = false;
         self.with_story(|_, look| {
             look.choose([id]);
             look.frame = Some(Frame::Reveal);
@@ -833,16 +1100,38 @@ impl Stories {
     }
 
     fn arrange(&mut self) {
-        let boxes = std::mem::take(&mut self.canvas.boxes);
-        self.with_story(|history, look| {
-            layout::arrange(&mut history.story, |id| boxes.size(id).y);
-            look.frame = Some(Frame::All);
-        });
-        self.canvas.boxes = boxes;
+        let index = self.index();
+        let Some((library, index)) = self.library.as_mut().ok().zip(index) else {
+            return;
+        };
+        let Library { entries, facts, .. } = library;
+        let entry = &mut entries[index];
+        if let Some(history) = &mut entry.history {
+            // Anew: where the boxes stand says which entry is the first.
+            let plan = plan::Plan::of(&history.story, &facts.titles);
+            let boxes = &self.canvas.boxes;
+            layout::arrange(&mut history.story, &plan, |id| boxes.size(id));
+            entry.look.frame = Some(Frame::All);
+        }
         self.note = "Put all boxes in order. Ctrl+Z takes it back.".to_owned();
     }
 
-    fn apply(&mut self, ask: Ask, at: Option<egui::Pos2>, from: Option<(NodeId, Pin)>) {
+    fn join(&mut self, pin: (NodeId, graph::Slot), logic: NodeId, how: graph::Join) {
+        let joined = self.with_story(|history, look| {
+            let joined = graph::join(&mut history.story, pin, logic, how)?;
+            look.choose(joined);
+            if joined.is_none() {
+                look.line = Some(Wire::Logic(pin.0, pin.1));
+            }
+            Ok(())
+        });
+        if let Some(Err(refused)) = joined {
+            let refused: graph::Refused = refused;
+            refused.words().clone_into(&mut self.note);
+        }
+    }
+
+    fn apply(&mut self, ask: Ask, at: Option<egui::Pos2>, from: Option<End>) {
         match ask {
             Ask::Add(name) => {
                 let Ok(library) = &self.library else {
@@ -856,14 +1145,21 @@ impl Stories {
                     monster: first(&library.facts.monsters),
                     item: first(&library.facts.items),
                 };
-                let at = canvas::place(at.unwrap_or_default(), from.is_some());
+                let on = at.unwrap_or_default();
+                let at = canvas::place(on, from);
+                let part = self.canvas.lane_at(on).and_then(plan::Part::during);
                 let added = self.with_story(|history, look| {
-                    let kind = graph::new_kind(name, &history.story, &defaults)?;
+                    let mut kind = graph::new_kind(name, &history.story, &defaults)?;
+                    // In the part of the quest in whose lane it is put.
+                    if let (Some(during), Some(part)) = (graph::during_mut(&mut kind), part) {
+                        *during = part;
+                    }
                     let id = graph::add(&mut history.story, kind, at, from)?;
                     look.choose([id]);
                     Some(id)
                 });
-                if added.flatten().is_some() {
+                if let Some(new) = added.flatten() {
+                    self.ask_join(new, from, on);
                     self.tab = Tab::Box;
                     self.focus = true;
                 } else {
@@ -898,10 +1194,28 @@ impl Stories {
                     }
                 });
             }
-            Ask::Disconnect(from, pin) => {
-                self.with_story(|h, _| graph::disconnect(&mut h.story, from, pin));
+            Ask::Disconnect(line) => {
+                self.with_story(|h, _| graph::disconnect(&mut h.story, line));
             }
+            // Done by `menus`, which knows of what.
+            Ask::Join(_) => {}
             Ask::FrameChosen => self.frame(Frame::Chosen),
+        }
+    }
+
+    /// A new check was drawn from a condition pin that has something already.
+    fn ask_join(&mut self, new: NodeId, from: Option<End>, at: egui::Pos2) {
+        let Some(End::Slot(id, slot)) = from else {
+            return;
+        };
+        let pin = (id, slot);
+        let waits = self.with_story(|history, look| {
+            let alone = graph::users(&history.story, new).is_empty();
+            let view = look.view?;
+            (alone && graph::is_taken(&history.story, pin)).then(|| view.to_window(at))
+        });
+        if let Some(window) = waits.flatten() {
+            self.canvas.menu = Some(Menu::new(What::Join { pin, logic: new }, window, at));
         }
     }
 
@@ -941,8 +1255,8 @@ impl Stories {
             return;
         }
         self.with_story(|history, look| {
-            if let Some((from, pin)) = look.line.take() {
-                graph::disconnect(&mut history.story, from, pin);
+            if let Some(line) = look.line.take() {
+                graph::disconnect(&mut history.story, line);
             } else {
                 graph::delete(&mut history.story, &look.chosen);
                 look.choose([]);
@@ -1056,9 +1370,18 @@ impl Stories {
             ),
             ("Drag a box", "Move the chosen boxes"),
             ("Alt + drag", "Move without the grid"),
-            ("Drag from a dot to a box", "Draw a line"),
+            (
+                "Drag the beginning of something into another lane",
+                "It belongs to that part of the quest",
+            ),
+            ("Drag from a dot to a box", "Draw a line: what comes next"),
             ("Drag from a dot to nowhere", "Add the box that comes next"),
-            ("Alt + click a dot", "Take its line away"),
+            (
+                "Drag from a diamond to a condition, or back",
+                "Attach the condition. If there is one: and, or, replace",
+            ),
+            ("Drag from a diamond to nowhere", "Add a condition"),
+            ("Alt + click a dot or diamond", "Take its line away"),
             (
                 "Right click",
                 "Menu: add a box, or what can be done with one",
@@ -1067,6 +1390,7 @@ impl Stories {
             ("Scroll", "Zoom"),
             ("Drag beside the boxes, middle drag", "Move the view"),
             ("F, Shift+F", "Show the whole story, the chosen boxes"),
+            ("W", "Hide or show the panels at the sides"),
             ("Arrows", "Move the chosen boxes by one step of the grid"),
             ("Ctrl+C, X, V, D", "Copy, cut, paste, duplicate"),
             ("Ctrl+A, Esc", "Choose all, nothing"),
@@ -1092,6 +1416,89 @@ impl Stories {
                     });
             });
     }
+}
+
+/// The story told as text. Returns the box of a line that was clicked.
+fn outline_rows(ui: &mut Ui, entry: &library::Entry, facts: &facts::Facts) -> Option<NodeId> {
+    let story = entry.story()?;
+    let mut go = None;
+    let lines = outline(story, &facts.titles).lines();
+    if lines.is_empty() {
+        ui.weak("Nothing happens in this story yet.");
+    }
+    egui::ScrollArea::vertical()
+        .id_salt("outline")
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            for line in lines {
+                // The marks of the checks, where the box is told about.
+                let problems = entry.problems.iter().filter(|p| p.node.is_some());
+                let mut problems = problems.filter(|p| p.node == line.node);
+                let problem = problems.next();
+                let size = if line.indent == 0 { 14.0 } else { 12.5 };
+                let mut text = RichText::new(&line.text).size(size);
+                if line.indent == 0 {
+                    ui.add_space(6.0);
+                    text = text.strong().color(CHOSEN);
+                }
+                if line.problem || problem.is_some_and(story::Problem::is_error) {
+                    text = text.color(skin::PROBLEM);
+                }
+                let chosen = line.node.is_some_and(|id| entry.look.chosen.contains(&id));
+                ui.horizontal(|ui| {
+                    ui.add_space(f32::from(line.indent) * 13.0);
+                    let Some(id) = line.node else {
+                        ui.add(egui::Label::new(text).wrap());
+                        return;
+                    };
+                    let mark = if line.problem || problem.is_some() {
+                        "!  "
+                    } else {
+                        ""
+                    };
+                    if !mark.is_empty() {
+                        ui.label(RichText::new("!").strong().color(skin::PROBLEM));
+                    }
+                    let row = egui::Button::selectable(chosen, text).wrap();
+                    let row = ui.add(row).on_hover_ui(|ui| {
+                        ui.label(format!("Shows box {id}"));
+                        if let Some(problem) = problem {
+                            ui.colored_label(skin::PROBLEM, words::problem(problem));
+                        }
+                    });
+                    ui.data_mut(|d| d.insert_temp(outline_id(id), row.rect));
+                    if row.clicked() {
+                        go = Some(id);
+                    }
+                });
+            }
+        });
+    go
+}
+
+/// For tests: where the last line about a box is.
+fn outline_id(id: NodeId) -> Id {
+    Id::unique(("outline", id.0))
+}
+
+/// How the quest of a story stands among all others.
+fn among(library: &Library, index: usize) -> Among {
+    let key = &library.entries[index].key;
+    let all = library.overview();
+    let mut among = Among {
+        lines: all.lines.iter().map(|line| line.name.clone()).collect(),
+        ..Among::default()
+    };
+    for line in &all.lines {
+        if let Some(place) = line.quests.iter().position(|quest| quest.key == *key) {
+            among.place = (place, line.quests.len());
+        }
+    }
+    let others = library.stories();
+    let others = others.filter(|story| story.quest.is_some() && story.key != *key);
+    among.quests = others.map(|s| (s.key.clone(), s.name.clone())).collect();
+    among
 }
 
 fn entry_scale(library: Option<&Library>, index: Option<usize>) -> f32 {

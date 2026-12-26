@@ -8,14 +8,22 @@ use super::vars;
 /// How many steps back are kept.
 const STEPS: usize = 200;
 
+/// The story before a step.
+struct Step {
+    story: StoryFile,
+    /// The same number in several stories: they were changed together. 0: only
+    /// this one was changed.
+    group: u64,
+}
+
 pub struct History {
     pub story: StoryFile,
     /// The story as [`Self::settle`] last saw it.
     last: StoryFile,
     /// As in the file. None: there is no file yet.
     saved: Option<StoryFile>,
-    undo: Vec<StoryFile>,
-    redo: Vec<StoryFile>,
+    undo: Vec<Step>,
+    redo: Vec<Step>,
     /// A change is going on that counts as one step, like a drag.
     in_gesture: bool,
     /// Grows with every change: for what is worked out from the story.
@@ -62,7 +70,10 @@ impl History {
         if self.story != self.last {
             let before = std::mem::replace(&mut self.last, self.story.clone());
             if !self.in_gesture {
-                self.undo.push(before);
+                self.undo.push(Step {
+                    story: before,
+                    group: 0,
+                });
                 if self.undo.len() > STEPS {
                     self.undo.remove(0);
                 }
@@ -79,18 +90,44 @@ impl History {
     pub fn undo(&mut self) {
         // What has changed in this frame is a step as well.
         self.settle(false);
-        if let Some(story) = self.undo.pop() {
-            let now = self.put(story);
-            self.redo.push(now);
+        if let Some(Step { story, group }) = self.undo.pop() {
+            let story = self.put(story);
+            self.redo.push(Step { story, group });
         }
     }
 
     pub fn redo(&mut self) {
         self.settle(false);
-        if let Some(story) = self.redo.pop() {
-            let now = self.put(story);
-            self.undo.push(now);
+        if let Some(Step { story, group }) = self.redo.pop() {
+            let story = self.put(story);
+            self.undo.push(Step { story, group });
         }
+    }
+
+    /// Makes a change that is a part of a step over several stories. What was
+    /// changed before it is a step of its own.
+    pub fn change(&mut self, group: u64, change: impl FnOnce(&mut StoryFile)) {
+        self.settle(false);
+        change(&mut self.story);
+        if self.story != self.last {
+            self.settle(false);
+            if let Some(step) = self.undo.last_mut() {
+                step.group = group;
+            }
+        }
+    }
+
+    /// The group of the step that comes next. None: there is no step.
+    pub fn next_group(&self, redo: bool) -> Option<u64> {
+        let steps = if redo { &self.redo } else { &self.undo };
+        steps.last().map(|step| step.group)
+    }
+
+    /// Whether a step of this group is among those that can be taken back, or
+    /// made again.
+    pub fn has_group(&self, group: u64, redo: bool) -> bool {
+        let steps = if redo { &self.redo } else { &self.undo };
+        steps.iter().any(|step| step.group == group)
     }
 
     fn put(&mut self, mut story: StoryFile) -> StoryFile {

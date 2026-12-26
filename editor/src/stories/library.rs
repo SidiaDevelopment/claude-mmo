@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use gamedata::GameData;
 use story::file::{parse, QuestInfo, StoryFile};
-use story::{KnownStory, Names, NodeId, Problem, StoryId};
+use story::{overview, Edit, KnownStory, Names, NodeId, Overview, Problem, StoryId};
 
 use super::canvas::Look;
 use super::facts::{Facts, StoryFacts};
@@ -147,6 +147,8 @@ pub struct Library {
     pub entries: Vec<Entry>,
     /// Grows when something changes that other stories can ask about.
     pub generation: u64,
+    /// How many steps there were that changed several stories together.
+    groups: u64,
 }
 
 fn failed(what: &Path, error: impl std::fmt::Display) -> String {
@@ -170,6 +172,7 @@ impl Library {
             names: files.names,
             entries,
             generation: 0,
+            groups: 0,
         };
         library.check();
         Ok(library)
@@ -194,6 +197,8 @@ impl Library {
         }
         new.sort();
         new.check();
+        // Those that stay have steps with these numbers.
+        new.groups = self.groups;
         *self = new;
         Ok(())
     }
@@ -241,6 +246,95 @@ impl Library {
             // Errors first; the order is otherwise that of the boxes.
             entry.problems.sort_by_key(|problem| !problem.is_error());
         }
+    }
+
+    pub fn stories(&self) -> impl Iterator<Item = &StoryFile> {
+        self.entries.iter().filter_map(Entry::story)
+    }
+
+    pub fn overview(&self) -> Overview {
+        overview(self.stories(), &self.facts.titles)
+    }
+
+    /// Changes what several stories say about their quests, as one step. False
+    /// if there is nothing to change.
+    pub fn edit(&mut self, edits: Vec<Edit>) -> bool {
+        self.groups += 1;
+        let mut changed = false;
+        for edit in edits {
+            let entry = self.entries.iter_mut().find(|entry| entry.key == edit.key);
+            if let Some(history) = entry.and_then(|entry| entry.history.as_mut()) {
+                history.change(self.groups, |story| story.quest = Some(edit.quest));
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Takes a step back, or makes it again: the last one of a story, or the
+    /// last one that was made to the storylines. One that changed several
+    /// stories does so in all of them, or not at all: `Err` says why.
+    pub fn step(&mut self, index: Option<usize>, redo: bool) -> Result<(), String> {
+        for entry in &mut self.entries {
+            if let Some(history) = &mut entry.history {
+                history.settle(false);
+            }
+        }
+        let next = |entry: &Entry| entry.history.as_ref()?.next_group(redo);
+        let group = match index {
+            Some(index) => next(&self.entries[index]).unwrap_or(0),
+            None => {
+                let groups = self.entries.iter().filter_map(|entry| {
+                    let history = entry.history.as_ref()?;
+                    let all = 1..=self.groups;
+                    let mut all: Vec<u64> = all.filter(|g| history.has_group(*g, redo)).collect();
+                    if redo {
+                        all.reverse();
+                    }
+                    all.pop()
+                });
+                let last = if redo { groups.min() } else { groups.max() };
+                last.unwrap_or(0)
+            }
+        };
+        if group == 0 {
+            let history = index.and_then(|index| self.entries[index].history.as_mut());
+            match history {
+                Some(history) if redo => history.redo(),
+                Some(history) => history.undo(),
+                None => {}
+            }
+            return Ok(());
+        }
+        let has = |entry: &&Entry| {
+            let history = entry.history.as_ref();
+            history.is_some_and(|history| history.has_group(group, redo))
+        };
+        let mut together = self.entries.iter().filter(has);
+        if let Some(entry) = together.find(|entry| next(entry) != Some(group)) {
+            return Err(format!(
+                "That step also changed \"{}\", which was changed again since then. Open it and \
+                 take that back first.",
+                entry.name()
+            ));
+        }
+        for entry in &mut self.entries {
+            let history = entry.history.as_mut();
+            if let Some(history) = history.filter(|h| h.next_group(redo) == Some(group)) {
+                if redo {
+                    history.redo();
+                } else {
+                    history.undo();
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether a step of the storylines can be taken back, or made again.
+    pub fn can_step(&self, redo: bool) -> bool {
+        let mut histories = self.entries.iter().filter_map(|e| e.history.as_ref());
+        histories.any(|history| (1..=self.groups).any(|g| history.has_group(g, redo)))
     }
 
     /// Writes a story to its file. `anyway`: also over what somebody else has
@@ -628,6 +722,40 @@ mod tests {
         library.entries[hunt].history.as_mut().unwrap().undo();
         library.check();
         assert_eq!(library.entries[shop].errors(), 0);
+    }
+
+    #[test]
+    fn a_change_to_several_stories_is_one_step() {
+        let folder = Folder::new("together");
+        let mut library = folder.library();
+        let first = library.position("flour_for_the_baker").unwrap();
+        let last = library.position("the_men_behind_the_wolves").unwrap();
+        let order = |library: &Library| -> Vec<String> {
+            let line = library.overview().lines.remove(0);
+            line.quests.into_iter().map(|quest| quest.key).collect()
+        };
+        let before = order(&library);
+        let line = "Trouble at the gate";
+        let edits = story::put_in_line(library.stories(), &before[3], line, 0).unwrap();
+        assert_eq!(edits.len(), 4);
+        assert!(library.edit(edits));
+        let after = order(&library);
+        assert_eq!(after[0], "the_men_behind_the_wolves");
+        assert!(library.can_step(false) && !library.can_step(true));
+        // From one of the stories: all go back.
+        library.step(Some(first), false).unwrap();
+        assert_eq!(order(&library), before);
+        assert!(library.unsaved().is_empty());
+        library.step(None, true).unwrap();
+        assert_eq!(order(&library), after);
+        // One of them was changed since then: none goes back.
+        let history = library.entries[last].history.as_mut().unwrap();
+        history.story.name = "Another".into();
+        assert!(library.step(None, false).unwrap_err().contains("Another"));
+        assert_eq!(order(&library), after);
+        library.step(Some(last), false).unwrap();
+        library.step(None, false).unwrap();
+        assert!(library.unsaved().is_empty());
     }
 
     #[test]

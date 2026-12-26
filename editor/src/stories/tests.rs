@@ -1,8 +1,10 @@
 //! The whole workspace, used with a pretended mouse and keyboard.
 
 use engine::egui::{Event, PointerButton, Pos2, RawInput, Rect, Vec2};
-use story::file::{Kind, StoryFile};
+use story::file::{During, Kind, StoryFile};
 
+use super::graph::{Pin, Slot};
+use super::plan::Part;
 use super::testing::{data, example, Folder, EXAMPLES};
 use super::*;
 
@@ -145,6 +147,100 @@ impl Run {
     /// Where nothing is: below all boxes, at the left.
     fn nothing(&self) -> Pos2 {
         self.stories.canvas.space.left_bottom() + vec2(20.0, -60.0)
+    }
+
+    fn slot(&self, id: u16, slot: Slot) -> Pos2 {
+        let at = self.drawn(id).slot(self.at(id), slot).unwrap();
+        self.view().to_window(at)
+    }
+
+    /// The output of a logic box.
+    fn gives(&self, id: u16) -> Pos2 {
+        let at = self.drawn(id).gives(self.at(id)).unwrap();
+        self.view().to_window(at)
+    }
+
+    fn asked(&self, id: u16) -> Option<u16> {
+        graph::asked(self.kind(id), Slot::When).map(|id| id.0)
+    }
+
+    fn during(&self, id: u16) -> During {
+        graph::during(self.kind(id)).unwrap()
+    }
+
+    fn look_at(&mut self, part: Rect) {
+        let index = self.stories.index().unwrap();
+        let entry = &mut self.stories.library.as_mut().unwrap().entries[index];
+        entry.look.frame = Some(Frame::Part(part));
+        self.frames(3);
+    }
+
+    /// Where a row of the menu, of the outline or a button is.
+    fn row(&self, id: Id) -> Option<Pos2> {
+        let rect = self.ctx.data(|d| d.get_temp::<Rect>(id));
+        rect.map(|rect| rect.center())
+    }
+
+    /// Somewhere in a lane where nothing else is.
+    fn free_in(&self, part: Part) -> Pos2 {
+        let space = self.stories.canvas.space.shrink(60.0);
+        let view = self.view();
+        let free = |at: &Pos2| {
+            let here = Rect::from_center_size(view.to_canvas(*at), vec2(60.0, 60.0));
+            let corners = [here.left_top(), here.right_bottom()];
+            corners
+                .iter()
+                .all(|at| self.stories.canvas.lane_at(*at) == Some(part))
+                && self.story().nodes.iter().all(|node| {
+                    let drawn = self.stories.canvas.boxes.get(node.id).unwrap();
+                    !drawn.rect(node.at).intersects(here)
+                })
+        };
+        let spots = (0..60_u8).flat_map(|y| {
+            (0..100_u8).map(move |x| {
+                let share = vec2(f32::from(x) / 100.0, f32::from(y) / 60.0);
+                space.min + space.size() * share
+            })
+        });
+        spots.rev().find(free).expect("a free place")
+    }
+
+    /// The storylines instead of the boxes.
+    fn storylines(&mut self) {
+        self.stories.show_lines();
+        self.frames(4);
+    }
+
+    fn card(&self, key: &str) -> Rect {
+        let lines = &self.stories.lines;
+        let rect = lines.table.card(key).unwrap().rect;
+        lines.view.unwrap().rect(rect)
+    }
+
+    fn quest(&self, key: &str) -> story::file::QuestInfo {
+        let entries = &self.stories.library.as_ref().unwrap().entries;
+        let entry = entries.iter().find(|entry| entry.key == key).unwrap();
+        entry.story().unwrap().quest.clone().unwrap()
+    }
+
+    /// The quests of a line, in their order.
+    fn line(&self, name: &str) -> Vec<String> {
+        let mut quests: Vec<_> = EXAMPLES
+            .iter()
+            .filter(|key| {
+                let entries = &self.stories.library.as_ref().unwrap().entries;
+                let entry = entries.iter().find(|entry| entry.key == **key).unwrap();
+                entry.story().unwrap().quest.is_some()
+            })
+            .map(|key| (self.quest(key), (*key).to_owned()))
+            .filter(|(quest, _)| quest.line == name)
+            .collect();
+        quests.sort_by_key(|(quest, _)| quest.order);
+        quests.into_iter().map(|(_, key)| key).collect()
+    }
+
+    fn undo(&mut self) {
+        self.key(Modifiers::COMMAND, Key::Z);
     }
 
     fn chosen(&self) -> Vec<u16> {
@@ -429,4 +525,284 @@ fn hundreds_of_boxes_are_drawn_quickly() {
     println!("a frame: {quiet:?}, while dragging: {dragging:?}");
     // Far above what it takes, for a busy machine.
     assert!(quiet.as_millis() < 100 && dragging.as_millis() < 200);
+}
+
+/// The report to Berta in the third stage: 22 asks 41, "and" of 42 and 43, and
+/// 44 asks 42 as well.
+fn at_the_report(name: &str) -> Run {
+    let mut run = Run::new(name, "wolves_at_the_gate");
+    let (from, to) = (run.at(21), run.at(44));
+    run.look_at(Rect::from_min_max(
+        pos(from[0] as f32 - 40.0, from[1] as f32 - 320.0),
+        pos(to[0] as f32 + 300.0, to[1] as f32 + 200.0),
+    ));
+    assert_eq!((run.asked(22), run.asked(44)), (Some(41), Some(42)));
+    run
+}
+
+#[test]
+fn conditions_are_attached_by_dragging_either_way() {
+    let mut run = at_the_report("logic");
+    assert_eq!(run.asked(21), None);
+    run.drag(run.gives(43), run.slot(21, Slot::When));
+    assert_eq!(run.asked(21), Some(43));
+    // The new line is chosen, and Del takes it and no box.
+    let boxes = run.story().nodes.len();
+    run.key(Modifiers::NONE, Key::Delete);
+    assert_eq!((run.asked(21), run.story().nodes.len()), (None, boxes));
+    // From the pin to the box.
+    run.drag(run.slot(21, Slot::When), run.title(43));
+    assert_eq!(run.asked(21), Some(43));
+    run.undo();
+    assert_eq!(run.asked(21), None);
+    // One output feeds many pins: those of others have stayed.
+    assert_eq!((run.asked(22), run.asked(44)), (Some(41), Some(42)));
+    // Alt and a click on a pin.
+    run.modifiers = Modifiers::ALT;
+    run.click(run.slot(44, Slot::When));
+    run.modifiers = Modifiers::NONE;
+    assert_eq!(run.asked(44), None);
+    // A third into the free pin of the "and".
+    run.drag(run.gives(41), run.slot(44, Slot::When));
+    assert_eq!(run.asked(44), Some(41));
+}
+
+#[test]
+fn a_condition_is_not_attached_to_itself() {
+    let mut run = at_the_report("circle");
+    let before = run.story().clone();
+    run.drag(run.gives(41), run.slot(41, Slot::Input(2)));
+    assert_eq!(*run.story(), before);
+}
+
+#[test]
+fn a_second_condition_asks_how_they_belong_together() {
+    for (name, how) in [("and", 0), ("or", 1), ("replace", 2)] {
+        let mut run = at_the_report(&format!("join-{name}"));
+        let many = run.story().nodes.len();
+        run.drag(run.gives(43), run.slot(44, Slot::When));
+        // Nothing is changed before the answer.
+        assert_eq!(run.asked(44), Some(42));
+        run.frames(2);
+        run.click(run.row(menu::row_id(name)).expect("a button"));
+        let asked = run.asked(44).unwrap();
+        let both = vec![NodeId(42), NodeId(43)];
+        match (how, run.kind(asked)) {
+            (0, Kind::And { inputs }) | (1, Kind::Or { inputs }) => assert_eq!(*inputs, both),
+            (2, Kind::Check { .. }) => assert_eq!(asked, 43),
+            (_, other) => panic!("{name} made {other:?}"),
+        }
+        assert_eq!(run.story().nodes.len(), many + usize::from(how < 2));
+        run.undo();
+        assert_eq!((run.asked(44), run.story().nodes.len()), (Some(42), many));
+    }
+}
+
+#[test]
+fn a_condition_line_into_nowhere_offers_only_conditions() {
+    let mut run = at_the_report("logic-menu");
+    let from = run.slot(21, Slot::When);
+    run.drag(from, from - vec2(0.0, 150.0));
+    run.frames(2);
+    assert!(run.stories.canvas.menu.is_some());
+    assert!(run.row(menu::row_id("say")).is_none());
+    run.click(run.row(menu::row_id("check")).expect("checks are offered"));
+    let new = run.asked(21).expect("the new check is attached");
+    assert!(matches!(run.kind(new), Kind::Check { .. }));
+    assert_eq!((run.chosen(), run.stories.tab), (vec![new], Tab::Box));
+}
+
+#[test]
+fn conditions_are_copied_with_their_lines() {
+    let mut run = at_the_report("logic-copy");
+    let many = run.story().nodes.len();
+    run.click(run.title(22));
+    run.modifiers = Modifiers::COMMAND;
+    for id in [41, 42, 43] {
+        run.click(run.title(id));
+    }
+    run.modifiers = Modifiers::NONE;
+    run.frame(vec![Event::Copy]);
+    run.frame(vec![Event::Paste("x".to_owned())]);
+    run.frames(2);
+    let new = run.chosen();
+    assert_eq!((new.len(), run.story().nodes.len()), (4, many + 4));
+    let asks = new
+        .iter()
+        .find(|id| matches!(run.kind(**id), Kind::Branch { .. }));
+    let and = run.asked(*asks.unwrap()).unwrap();
+    let Kind::And { inputs } = run.kind(and) else {
+        panic!("an and");
+    };
+    assert!(new.contains(&and) && inputs.iter().all(|id| new.contains(&id.0)));
+    assert_eq!(inputs.len(), 2);
+    // Deleting them takes nothing from the others.
+    run.key(Modifiers::NONE, Key::Delete);
+    assert_eq!((run.asked(22), run.asked(44)), (Some(41), Some(42)));
+}
+
+#[test]
+fn an_entry_dragged_into_another_lane_belongs_there() {
+    let mut run = Run::new("lanes", "flour_for_the_baker");
+    run.key(Modifiers::NONE, Key::F);
+    let (part, place) = (run.during(14), run.at(14));
+    assert!(matches!(part, During::Stage { ready: false, .. }));
+    let next = run.at(15);
+    run.drag(run.title(14), run.free_in(Part::Active));
+    assert_eq!(run.during(14), During::Active);
+    assert!(
+        run.stories.note.contains("At any time"),
+        "{}",
+        run.stories.note
+    );
+    // What follows it came along.
+    assert_ne!(run.at(15), next);
+    run.undo();
+    assert_eq!(
+        (run.during(14), run.at(14), run.at(15)),
+        (part, place, next)
+    );
+    // Within its lane nothing changes but the place.
+    run.key(Modifiers::NONE, Key::F);
+    let from = run.title(14);
+    run.drag(from, from + vec2(0.0, 30.0));
+    assert_eq!(run.during(14), part);
+    assert_ne!(run.at(14), place);
+}
+
+#[test]
+fn a_new_entry_belongs_to_the_lane_it_is_made_in() {
+    let mut run = Run::new("lane-new", "flour_for_the_baker");
+    run.key(Modifiers::NONE, Key::F);
+    run.click_with(PointerButton::Secondary, run.free_in(Part::Active));
+    run.frames(2);
+    run.click(run.row(menu::row_id("on_kill")).expect("kills are offered"));
+    let new = run.story().last_node;
+    assert!(matches!(run.kind(new.0), Kind::OnKill { .. }));
+    assert_eq!(run.during(new.0), During::Active);
+}
+
+#[test]
+fn a_click_in_the_outline_shows_the_box() {
+    let mut run = Run::new("outline", "wolves_at_the_gate");
+    run.click(run.row(outline_id(NodeId(10))).expect("the second stage"));
+    run.frames(3);
+    assert_eq!(run.chosen(), [10]);
+    let shown = run.view().rect(run.drawn(10).rect(run.at(10)));
+    assert!(run.stories.canvas.space.contains_rect(shown), "{shown:?}");
+}
+
+#[test]
+fn the_examples_are_tidy() {
+    for key in EXAMPLES {
+        let mut run = Run::new("tidy", key);
+        let before = run.story().clone();
+        run.stories.arrange();
+        assert_eq!(*run.story(), before, "{key}");
+    }
+}
+
+const LINE: &str = "Trouble at the gate";
+
+#[test]
+fn cards_are_dragged_within_and_out_of_a_storyline() {
+    let mut run = Run::new("cards", "flour_for_the_baker");
+    run.storylines();
+    let before = run.line(LINE);
+    let [flour, wolves, pelt, men] = &before[..] else {
+        panic!("{before:?}");
+    };
+    let end = run.card(men).right_center() + vec2(12.0, 40.0);
+    run.drag(run.card(pelt).center_top() + vec2(0.0, 12.0), end);
+    let after = [flour, wolves, men, pelt].map(Clone::clone);
+    assert_eq!(run.line(LINE), after);
+    // One step, though several files have changed.
+    run.undo();
+    assert_eq!(run.line(LINE), before);
+    run.key(Modifiers::COMMAND, Key::Y);
+    assert_eq!(run.line(LINE), after);
+
+    // Out of the line, and in again as the first.
+    let single = |run: &Run| {
+        let mut rows = run.stories.lines.table.rows.iter();
+        let row = rows
+            .find(|row| row.of == storylines::RowOf::Single)
+            .unwrap();
+        run.stories.lines.view.unwrap().rect(row.rect).center()
+    };
+    run.drag(run.card(pelt).center_top() + vec2(0.0, 12.0), single(&run));
+    assert_eq!(run.quest(pelt).line, "");
+    assert_eq!(run.line(LINE).len(), 3);
+    let first = run.card(flour).left_center() + vec2(4.0, 40.0);
+    run.drag(run.card(pelt).center_top() + vec2(0.0, 12.0), first);
+    assert_eq!(run.line(LINE)[0], *pelt);
+}
+
+#[test]
+fn quests_are_required_by_dragging_from_edge_to_edge() {
+    let mut run = Run::new("arrows", "flour_for_the_baker");
+    run.storylines();
+    let (flour, men) = ("flour_for_the_baker", "the_men_behind_the_wolves");
+    let before = run.quest(men).requires;
+    assert!(!before.contains(&flour.to_owned()));
+    run.drag(run.card(flour).right_center(), run.card(men).center());
+    assert!(run.quest(men).requires.contains(&flour.to_owned()));
+    run.undo();
+    assert_eq!(run.quest(men).requires, before);
+    // Not in a circle.
+    run.drag(run.card(men).right_center(), run.card(flour).center());
+    assert!(run.quest(flour).requires.is_empty());
+    assert!(!run.stories.note.is_empty());
+
+    // A click on an arrow and Del.
+    let wolves = "wolves_at_the_gate";
+    assert_eq!(run.quest(wolves).requires, [flour]);
+    let (from, to) = (
+        run.card(flour).right_center(),
+        run.card(wolves).left_center(),
+    );
+    run.click(from + (to - from) * 0.5);
+    assert!(run.stories.lines.arrow.is_some());
+    run.key(Modifiers::NONE, Key::Delete);
+    assert!(run.quest(wolves).requires.is_empty());
+}
+
+#[test]
+fn a_storyline_is_renamed_and_made() {
+    let mut run = Run::new("line-name", "flour_for_the_baker");
+    run.storylines();
+    let view = run.stories.lines.view.unwrap();
+    let name = view.to_window(run.stories.lines.table.rows[0].rect.min + vec2(60.0, 20.0));
+    run.click_with(PointerButton::Secondary, name);
+    assert!(matches!(
+        run.stories.dialog,
+        Some(Dialog::Line { of: Some(_), .. })
+    ));
+    run.frame(vec![Event::Text(" (new)".to_owned())]);
+    run.key(Modifiers::NONE, Key::Enter);
+    let line = run.quest("wolves_at_the_gate").line;
+    assert!(line.contains("(new)"), "{line}");
+    assert_eq!(run.line(&line).len(), 4);
+    run.undo();
+    assert_eq!(run.line(LINE).len(), 4);
+
+    let put = Some("the_scarred_pelt".to_owned());
+    run.stories.name_line(None, "Side jobs", put);
+    run.frames(2);
+    assert_eq!(run.line("Side jobs"), ["the_scarred_pelt"]);
+}
+
+#[test]
+fn a_double_click_on_a_card_opens_its_story() {
+    let mut run = Run::new("card-open", "flour_for_the_baker");
+    run.storylines();
+    let at = run.card("the_scarred_pelt").center_top() + vec2(0.0, 12.0);
+    run.time += 1.0;
+    run.frame(vec![Event::PointerMoved(at)]);
+    for pressed in [true, false, true, false] {
+        run.button(PointerButton::Primary, at, pressed);
+    }
+    run.frames(3);
+    assert_eq!(run.stories.open, "the_scarred_pelt");
+    assert!(!run.stories.in_lines);
 }

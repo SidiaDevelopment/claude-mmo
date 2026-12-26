@@ -7,7 +7,7 @@ use gamedata::GameData;
 use story::file::{Kind, ObjectiveKind, StoryFile};
 use story::{
     Effect, Entry as Begin, Happened, Names, NodeId, Phase, Quest, QuestBook, QuestStep, Sandbox,
-    ShownOption, Speaker, Stories, StoryId, Talked, Topic, VarId, Waits, Who,
+    ShownOption, Speaker, Stories, StoryId, Talked, Topic, VarId, Waits, Who, WhyNot,
 };
 
 use super::canvas::Lit;
@@ -217,6 +217,31 @@ impl Try {
     /// Makes the stories ready to be played as they are now. To be called
     /// before anything else in a frame.
     pub fn prepare(&mut self, library: &Library, index: usize) {
+        self.make_ready(library, index);
+        self.judge(&Labels::of(library));
+    }
+
+    /// What the conditions say about the character as it is now, and which
+    /// entries are not offered.
+    fn judge(&mut self, labels: &Labels) {
+        self.lit.answers.clear();
+        self.lit.closed.clear();
+        let Some(story) = self.stories.get(self.open) else {
+            return;
+        };
+        let view = self.character.view(&self.stories);
+        // Chance is not rolled again and again while somebody looks at it: it
+        // says yes from 51 % on.
+        let mut dice = |sides: u32| sides / 2;
+        self.lit.answers = story.answers(&view, &mut dice).into_iter().collect();
+        for id in story.node_ids() {
+            if let Some(why) = story.why_not(id, &view, &mut dice) {
+                self.lit.closed.insert(id, why_not(why, labels));
+            }
+        }
+    }
+
+    fn make_ready(&mut self, library: &Library, index: usize) {
         let entry = &library.entries[index];
         let Some(history) = &entry.history else {
             self.broken = true;
@@ -512,7 +537,8 @@ impl Try {
 
     /// Does what a list of words says, for pictures: `talk`, `talk:guard`,
     /// `next`, a number for the answer in that place from 1 on, `kill:wolf`,
-    /// `item:flour_sack`, `go:gate_post`.
+    /// `item:flour_sack`, `go:gate_post`, `hour:22`, `done:flour_for_the_baker`,
+    /// and `stage:10` for the open story.
     pub fn play(&mut self, steps: &str, labels: &Labels) -> Result<(), String> {
         for step in steps.split(',').map(str::trim).filter(|s| !s.is_empty()) {
             let (what, with) = step.split_once(':').unwrap_or((step, ""));
@@ -538,6 +564,16 @@ impl Try {
                 ("go", _) => {
                     set(&mut self.spot);
                     self.reach(labels);
+                }
+                ("hour", _) if with.parse::<u8>().is_ok_and(|hour| hour < 24) => {
+                    self.character.hour = with.parse().unwrap_or(0);
+                }
+                ("done", _) if labels.names.stories.contains_key(with) => {
+                    self.set_quest(labels.names.stories[with].id, Phase::Done, None);
+                }
+                ("stage", _) if with.parse::<u16>().is_ok() => {
+                    let stage = with.parse().ok().map(NodeId);
+                    self.set_quest(self.open, Phase::Active, stage);
                 }
                 (_, Ok(place)) if place > 0 => self.choose(place - 1, labels),
                 _ => return Err(format!("\"{step}\" is nothing that can be played")),
@@ -572,6 +608,20 @@ fn refused(talked: &Talked, labels: &Labels) -> Vec<String> {
         }
     }
     words
+}
+
+fn why_not(why: WhyNot, labels: &Labels) -> String {
+    match why {
+        WhyNot::Active => "it belongs before the quest, which is active already".to_owned(),
+        WhyNot::Over => "the quest is done, and cannot be done again".to_owned(),
+        WhyNot::Requires(id) => format!("\"{}\" has to be done first", labels.quest(id)),
+        WhyNot::NotActive => "the quest is not active".to_owned(),
+        WhyNot::OtherStage => "the quest is in another stage".to_owned(),
+        WhyNot::NotReady => "not all objectives of the stage are met".to_owned(),
+        WhyNot::NotDone => "the quest is not done".to_owned(),
+        WhyNot::NotFailed => "the quest has not failed".to_owned(),
+        WhyNot::Condition => "its condition says no".to_owned(),
+    }
 }
 
 /// How a quest stands, for the panel.
@@ -670,6 +720,34 @@ mod tests {
             "You are at the gate. Report to Berta.".into()
         )));
         assert!(play.play("dance", &labels).is_err());
+    }
+
+    #[test]
+    fn conditions_and_entries_are_judged_for_the_character() {
+        let folder = Folder::new("play-judge");
+        let library = folder.library();
+        let labels = Labels::of(&library);
+        let index = library.position("wolves_at_the_gate").unwrap();
+        let mut play = started(&library, "wolves_at_the_gate");
+        let closed = |play: &Try, id| play.lit.closed.get(&NodeId(id)).cloned();
+        // The quest before it is not done.
+        let why = closed(&play, 1).unwrap();
+        assert_eq!(why, "\"Flour for the baker\" has to be done first");
+        play.play("done:flour_for_the_baker", &labels).unwrap();
+        play.prepare(&library, index);
+        assert_eq!(closed(&play, 1), None);
+        assert_eq!(closed(&play, 21).unwrap(), "the quest is not active");
+        // 41 = killed by night at least 3, and a pelt.
+        play.play("hour:23,stage:10,kill:wolf,kill,kill", &labels)
+            .unwrap();
+        play.prepare(&library, index);
+        let says = |play: &Try| [41, 42, 43].map(|id| play.lit.answers[&NodeId(id)]);
+        assert_eq!(says(&play), [false, true, false]);
+        play.play("item:wolf_pelt", &labels).unwrap();
+        play.prepare(&library, index);
+        assert_eq!(says(&play), [true, true, true]);
+        assert_eq!(closed(&play, 21).unwrap(), "the quest is in another stage");
+        assert!(closed(&play, 1).unwrap().contains("active already"));
     }
 
     #[test]

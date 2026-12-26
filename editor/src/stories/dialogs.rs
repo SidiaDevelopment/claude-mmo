@@ -27,6 +27,13 @@ pub enum Dialog {
         quest: bool,
         asked_by: Vec<String>,
     },
+    /// The name of a storyline: of a new one, or another one for `of`. `put`:
+    /// the quest that goes into the new one.
+    Line {
+        of: Option<String>,
+        name: String,
+        put: Option<String>,
+    },
     DeleteStages(Vec<NodeId>),
     ChangedOnDisk,
     Reload,
@@ -105,7 +112,9 @@ impl Stories {
         });
         let enter = ctx.input(|i| i.key_pressed(Key::Enter));
         let typing = match &dialog {
-            Dialog::New { name, .. } | Dialog::Rename { name, .. } => !name.trim().is_empty(),
+            Dialog::New { name, .. } | Dialog::Rename { name, .. } | Dialog::Line { name, .. } => {
+                !name.trim().is_empty()
+            }
             _ => false,
         };
         let answer = match answer.inner {
@@ -176,6 +185,16 @@ impl Stories {
                 }
                 buttons(ui, "Delete", true, None)
             }
+            Dialog::Line { of, name, .. } => {
+                let (title, yes) = match of {
+                    Some(_) => ("Rename the storyline", "Rename"),
+                    None => ("A new storyline", "Make it"),
+                };
+                ui.heading(title);
+                ui.weak("Quests that belong together and follow each other.");
+                name_field(ui, "Name", name, true);
+                buttons(ui, yes, !name.trim().is_empty(), None)
+            }
             Dialog::DeleteStages(stages) => {
                 let many = stages.len() > 1;
                 ui.heading(if many {
@@ -218,6 +237,7 @@ impl Stories {
             Dialog::New { name, quest } => self.make(ctx, &name, quest),
             Dialog::Rename { of, name, key, .. } => self.rename(&of, name, key),
             Dialog::Delete { of, .. } => self.delete_story(&of),
+            Dialog::Line { of, name, put } => self.name_line(of, name.trim(), put),
             Dialog::DeleteStages(_) => self.delete_chosen(true),
             Dialog::ChangedOnDisk if answer == Answer::Yes => {
                 self.save(true);

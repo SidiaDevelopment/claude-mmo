@@ -16,7 +16,7 @@
       "kind": "talk",
       "at": [
         0,
-        100
+        80
       ],
       "who": "baker",
       "topic": "",
@@ -29,7 +29,7 @@
       "kind": "branch",
       "at": [
         240,
-        100
+        80
       ],
       "when": 15,
       "yes": 3,
@@ -40,7 +40,7 @@
       "kind": "set",
       "at": [
         480,
-        100
+        80
       ],
       "var": 1,
       "op": "=",
@@ -51,8 +51,8 @@
       "id": 4,
       "kind": "say",
       "at": [
-        720,
-        100
+        800,
+        80
       ],
       "speaker": "",
       "text": "A new face! Osric Crumb, baker, as you can smell. And who might you be?",
@@ -62,8 +62,8 @@
       "id": 5,
       "kind": "say",
       "at": [
-        720,
-        340
+        800,
+        300
       ],
       "speaker": "narrator",
       "text": "Thunder rolls over the harbour, and Osric throws a cloth over his loaves.",
@@ -73,8 +73,8 @@
       "id": 6,
       "kind": "say",
       "at": [
-        960,
-        680
+        1120,
+        660
       ],
       "speaker": "",
       "text": "Come under the roof, {player}. Wet bread is no use to anybody, and neither are wet customers.",
@@ -84,8 +84,8 @@
       "id": 7,
       "kind": "say",
       "at": [
-        1200,
-        920
+        1360,
+        880
       ],
       "speaker": "",
       "text": "You are up early, {player}. The first loaves are still in the oven.",
@@ -95,8 +95,8 @@
       "id": 8,
       "kind": "say",
       "at": [
-        1440,
-        1160
+        1600,
+        1080
       ],
       "speaker": "",
       "text": "The best is gone by now, {player}. Come before noon tomorrow.",
@@ -106,8 +106,8 @@
       "id": 9,
       "kind": "random",
       "at": [
-        1440,
-        1300
+        1600,
+        1200
       ],
       "outs": [
         {
@@ -124,8 +124,8 @@
       "id": 10,
       "kind": "say",
       "at": [
-        960,
-        100
+        1120,
+        80
       ],
       "speaker": "player",
       "text": "{player}. Pleased to meet you.",
@@ -135,8 +135,8 @@
       "id": 11,
       "kind": "say",
       "at": [
-        1200,
-        100
+        1360,
+        80
       ],
       "speaker": "",
       "text": "Then welcome to Stonebridge, {player}. The market opens at eight, and so do I.",
@@ -146,8 +146,8 @@
       "id": 12,
       "kind": "say",
       "at": [
-        1680,
-        1300
+        1840,
+        1200
       ],
       "speaker": "",
       "text": "Fresh rolls, {player}! Still warm.",
@@ -157,8 +157,8 @@
       "id": 13,
       "kind": "say",
       "at": [
-        1680,
-        1420
+        1840,
+        1300
       ],
       "speaker": "",
       "text": "Forty years at the oven, {player}, and I still burn my fingers every morning.",
@@ -168,8 +168,8 @@
       "id": 14,
       "kind": "say",
       "at": [
-        960,
-        340
+        1120,
+        300
       ],
       "speaker": "",
       "text": "Go home, {player}! This is no weather for buying bread.",
@@ -179,7 +179,7 @@
       "id": 15,
       "kind": "check",
       "at": [
-        240,
+        260,
         0
       ],
       "what": "var",
@@ -192,7 +192,7 @@
       "kind": "branch",
       "at": [
         480,
-        340
+        300
       ],
       "when": 17,
       "yes": 5,
@@ -202,8 +202,8 @@
       "id": 17,
       "kind": "check",
       "at": [
-        480,
-        240
+        500,
+        220
       ],
       "what": "weather",
       "op": "=",
@@ -213,8 +213,8 @@
       "id": 18,
       "kind": "branch",
       "at": [
-        720,
-        680
+        800,
+        660
       ],
       "when": 19,
       "yes": 6,
@@ -224,8 +224,8 @@
       "id": 19,
       "kind": "or",
       "at": [
-        720,
-        580
+        840,
+        540
       ],
       "inputs": [
         20,
@@ -237,7 +237,7 @@
       "kind": "check",
       "at": [
         720,
-        480
+        460
       ],
       "what": "weather",
       "op": "=",
@@ -247,8 +247,8 @@
       "id": 21,
       "kind": "check",
       "at": [
-        960,
-        480
+        920,
+        440
       ],
       "what": "weather",
       "op": "=",
@@ -258,8 +258,8 @@
       "id": 22,
       "kind": "branch",
       "at": [
-        960,
-        920
+        1120,
+        880
       ],
       "when": 23,
       "yes": 7,
@@ -269,8 +269,8 @@
       "id": 23,
       "kind": "check",
       "at": [
-        960,
-        820
+        1140,
+        800
       ],
       "what": "hour",
       "op": "<",
@@ -280,8 +280,8 @@
       "id": 24,
       "kind": "branch",
       "at": [
-        1200,
-        1160
+        1360,
+        1080
       ],
       "when": 25,
       "yes": 8,
@@ -291,8 +291,8 @@
       "id": 25,
       "kind": "check",
       "at": [
-        1200,
-        1060
+        1380,
+        1000
       ],
       "what": "hour",
       "op": ">=",

@@ -7,7 +7,7 @@ use engine::egui::{Rect, Vec2};
 use story::file::{
     Check, ChoiceOption, During, Kind, Node, Objective, Op, Out, SetOp, Stack, StoryFile,
 };
-use story::{NodeId, Outcome, VarId};
+use story::{NodeId, Outcome, VarId, MAX_PARTS};
 
 /// The canvas pulls boxes onto multiples of this.
 pub const GRID: i32 = 20;
@@ -18,6 +18,8 @@ pub enum Group {
     Begins,
     Conversation,
     Deciding,
+    /// Logic boxes: no steps, they say yes or no.
+    Conditions,
     Remembering,
     Items,
     Quest,
@@ -29,6 +31,7 @@ impl Group {
             Self::Begins => "Begins",
             Self::Conversation => "Conversation",
             Self::Deciding => "Deciding",
+            Self::Conditions => "Conditions",
             Self::Remembering => "Remembering",
             Self::Items => "Items and gold",
             Self::Quest => "Quest",
@@ -97,27 +100,27 @@ pub const OFFERS: [Offer; 18] = [
     },
     Offer {
         name: "check",
-        label: "Question",
-        about: "Asks for one thing and says yes or no.",
-        group: Group::Deciding,
+        label: "Check",
+        about: "Asks for one thing: an item, a variable, the hour. Says yes or no.",
+        group: Group::Conditions,
     },
     Offer {
         name: "and",
-        label: "All of",
+        label: "And",
         about: "Says yes if all that is attached to it does.",
-        group: Group::Deciding,
+        group: Group::Conditions,
     },
     Offer {
         name: "or",
-        label: "Any of",
+        label: "Or",
         about: "Says yes if anything that is attached to it does.",
-        group: Group::Deciding,
+        group: Group::Conditions,
     },
     Offer {
         name: "not",
         label: "Not",
         about: "Says yes if what is attached to it says no.",
-        group: Group::Deciding,
+        group: Group::Conditions,
     },
     Offer {
         name: "set",
@@ -386,9 +389,263 @@ pub fn outputs(kind: &Kind) -> impl Iterator<Item = (Pin, NodeId)> + '_ {
     pins.filter_map(|pin| Some((pin, target(kind, pin)?)))
 }
 
-/// Nothing can lead to it: a run begins there, or it is a logic box.
-pub fn is_entry(kind: &Kind) -> bool {
-    kind.is_entry() || kind.is_logic()
+/// Whether a flow line can lead to it: no run begins there, and it is a step.
+pub fn has_input(kind: &Kind) -> bool {
+    !kind.is_entry() && !kind.is_logic()
+}
+
+// ------------------------------------------------------- the conditions ---
+
+/// Where a logic box can be attached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Slot {
+    /// The condition of the box itself.
+    When,
+    /// That of an answer.
+    Answer(usize),
+    /// What an "and", "or" or "not" joins.
+    Input(usize),
+}
+
+/// Where a line that is being drawn begins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum End {
+    Flow(NodeId, Pin),
+    /// At a condition pin: the logic box is still looked for.
+    Slot(NodeId, Slot),
+    /// At a logic box: what asks it is still looked for.
+    Gives(NodeId),
+}
+
+/// A line that is there, by the one end that has only this line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Wire {
+    Flow(NodeId, Pin),
+    Logic(NodeId, Slot),
+}
+
+/// The condition pins of a box. "And" and "or" always have a free one more.
+pub fn slots(kind: &Kind) -> Vec<Slot> {
+    match kind {
+        Kind::Talk { .. } | Kind::OnKill { .. } | Kind::OnPickup { .. } | Kind::Branch { .. } => {
+            vec![Slot::When]
+        }
+        Kind::Choice { options } => (0..options.len()).map(Slot::Answer).collect(),
+        Kind::And { inputs } | Kind::Or { inputs } => {
+            let free = usize::from(inputs.len() < MAX_PARTS);
+            (0..inputs.len() + free).map(Slot::Input).collect()
+        }
+        Kind::Not { .. } => vec![Slot::Input(0)],
+        _ => Vec::new(),
+    }
+}
+
+/// The logic box at a condition pin.
+pub fn asked(kind: &Kind, slot: Slot) -> Option<NodeId> {
+    match (kind, slot) {
+        (
+            Kind::Talk { when, .. }
+            | Kind::OnKill { when, .. }
+            | Kind::OnPickup { when, .. }
+            | Kind::Branch { when, .. },
+            Slot::When,
+        )
+        | (Kind::Not { input: when }, Slot::Input(0)) => *when,
+        (Kind::Choice { options }, Slot::Answer(i)) => options.get(i)?.when,
+        (Kind::And { inputs } | Kind::Or { inputs }, Slot::Input(i)) => inputs.get(i).copied(),
+        _ => None,
+    }
+}
+
+/// Attaches a logic box, or none. False if the box has no such pin.
+pub fn set_asked(kind: &mut Kind, slot: Slot, to: Option<NodeId>) -> bool {
+    match (kind, slot) {
+        (
+            Kind::Talk { when, .. }
+            | Kind::OnKill { when, .. }
+            | Kind::OnPickup { when, .. }
+            | Kind::Branch { when, .. },
+            Slot::When,
+        )
+        | (Kind::Not { input: when }, Slot::Input(0)) => *when = to,
+        (Kind::Choice { options }, Slot::Answer(i)) => match options.get_mut(i) {
+            Some(option) => option.when = to,
+            None => return false,
+        },
+        (Kind::And { inputs } | Kind::Or { inputs }, Slot::Input(i)) => match to {
+            Some(to) if i < inputs.len() => inputs[i] = to,
+            Some(to) if inputs.len() < MAX_PARTS => inputs.push(to),
+            None if i < inputs.len() => {
+                inputs.remove(i);
+            }
+            _ => return false,
+        },
+        _ => return false,
+    }
+    true
+}
+
+/// All lines that arrive at the condition pins of a box.
+pub fn attached(kind: &Kind) -> impl Iterator<Item = (Slot, NodeId)> + '_ {
+    let slots = slots(kind).into_iter();
+    slots.filter_map(|slot| Some((slot, asked(kind, slot)?)))
+}
+
+/// A logic box and all that is attached to it, over any number of others.
+pub fn behind(story: &StoryFile, id: NodeId) -> BTreeSet<NodeId> {
+    let (mut found, mut open) = (BTreeSet::new(), vec![id]);
+    while let Some(id) = open.pop() {
+        let Some(node) = node(story, id).filter(|node| node.kind.is_logic()) else {
+            continue;
+        };
+        if found.insert(id) {
+            open.extend(node.kind.asks());
+        }
+    }
+    found
+}
+
+/// Attaches a logic box to a pin, instead of what was there. At an "and" or
+/// "or" it is always one more.
+pub fn attach(
+    story: &mut StoryFile,
+    (to, slot): (NodeId, Slot),
+    logic: NodeId,
+) -> Result<(), Refused> {
+    let from = &node(story, logic).ok_or(Refused::Missing)?.kind;
+    if !from.is_logic() {
+        return Err(Refused::NoCondition);
+    }
+    let kind = &node(story, to).ok_or(Refused::Missing)?.kind;
+    let mut slot = slot;
+    if let Kind::And { inputs } | Kind::Or { inputs } = kind {
+        if inputs.contains(&logic) {
+            return Err(Refused::Already);
+        }
+        if inputs.len() >= MAX_PARTS {
+            return Err(Refused::Full);
+        }
+        slot = Slot::Input(inputs.len());
+    }
+    if behind(story, logic).contains(&to) {
+        return Err(Refused::Circle);
+    }
+    let to = node_mut(story, to).ok_or(Refused::Missing)?;
+    set_asked(&mut to.kind, slot, Some(logic))
+        .then_some(())
+        .ok_or(Refused::Missing)
+}
+
+/// Whether there is something at the pin that another logic box would push
+/// away. An "and" or "or" has room for more.
+pub fn is_taken(story: &StoryFile, (id, slot): (NodeId, Slot)) -> bool {
+    node(story, id).is_some_and(|node| {
+        !matches!(node.kind, Kind::And { .. } | Kind::Or { .. })
+            && asked(&node.kind, slot).is_some()
+    })
+}
+
+/// What becomes of the condition that a pin has already, when another one is
+/// attached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Join {
+    And,
+    Or,
+    Replace,
+}
+
+/// Attaches a second condition to a pin that has one: both joined by a new
+/// box, or by the one that is there if it is of that sort and of no use to
+/// another pin. Returns the joining box, if there is one.
+pub fn join(
+    story: &mut StoryFile,
+    pin: (NodeId, Slot),
+    logic: NodeId,
+    how: Join,
+) -> Result<Option<NodeId>, Refused> {
+    let old = node(story, pin.0).and_then(|node| asked(&node.kind, pin.1));
+    let Some(old) = old.filter(|_| how != Join::Replace) else {
+        return attach(story, pin, logic).map(|()| None);
+    };
+    if old == logic {
+        return Err(Refused::Already);
+    }
+    if behind(story, logic).contains(&pin.0) {
+        return Err(Refused::Circle);
+    }
+    if !node(story, logic).is_some_and(|node| node.kind.is_logic()) {
+        return Err(Refused::NoCondition);
+    }
+    let before = node(story, old).ok_or(Refused::Missing)?;
+    let same = match how {
+        Join::And => matches!(before.kind, Kind::And { .. }),
+        _ => matches!(before.kind, Kind::Or { .. }),
+    };
+    if same && users(story, old).len() == 1 {
+        return attach(story, (old, Slot::Input(usize::MAX)), logic).map(|()| Some(old));
+    }
+    let at = before.at;
+    let inputs = vec![old, logic];
+    let kind = match how {
+        Join::And => Kind::And { inputs },
+        _ => Kind::Or { inputs },
+    };
+    // It takes the place of the old one, which moves up with all behind it
+    // that nothing else needs.
+    let up = GRID * 5;
+    for id in behind(story, old) {
+        let only_here = id == old || users(story, id).len() == 1;
+        if let Some(node) = node_mut(story, id).filter(|_| only_here) {
+            node.at[1] = node.at[1].saturating_sub(up);
+        }
+    }
+    let new = next_node(story).ok_or(Refused::Full)?;
+    story.nodes.push(Node { id: new, at, kind });
+    let node = node_mut(story, pin.0).ok_or(Refused::Missing)?;
+    set_asked(&mut node.kind, pin.1, Some(new));
+    Ok(Some(new))
+}
+
+/// The pins that a logic box is attached to.
+pub fn users(story: &StoryFile, id: NodeId) -> Vec<(NodeId, Slot)> {
+    let nodes = story.nodes.iter();
+    let users = nodes.flat_map(|node| {
+        let here = attached(&node.kind).filter(move |(_, logic)| *logic == id);
+        here.map(move |(slot, _)| (node.id, slot))
+    });
+    users.collect()
+}
+
+/// In which part of the quest an entry is offered.
+pub fn during(kind: &Kind) -> Option<During> {
+    match kind {
+        Kind::Talk { during, .. } | Kind::OnKill { during, .. } | Kind::OnPickup { during, .. } => {
+            Some(*during)
+        }
+        _ => None,
+    }
+}
+
+pub fn during_mut(kind: &mut Kind) -> Option<&mut During> {
+    match kind {
+        Kind::Talk { during, .. } | Kind::OnKill { during, .. } | Kind::OnPickup { during, .. } => {
+            Some(during)
+        }
+        _ => None,
+    }
+}
+
+/// Whether such a box can be at the other end of a line.
+pub fn fits(offer: &Offer, from: Option<End>) -> bool {
+    match from {
+        None => true,
+        Some(End::Flow(..)) => !matches!(offer.group, Group::Begins | Group::Conditions),
+        Some(End::Slot(..)) => offer.group == Group::Conditions,
+        Some(End::Gives(_)) => {
+            offer.group == Group::Begins
+                || ["and", "or", "not", "branch", "choice"].contains(&offer.name)
+        }
+    }
 }
 
 // ------------------------------------------------------------ the boxes ---
@@ -415,19 +672,30 @@ pub fn on_grid(at: [i32; 2]) -> [i32; 2] {
     at.map(|part| (part + GRID / 2).div_euclid(GRID) * GRID)
 }
 
-/// Adds a box, and leads `from` to it if given.
-pub fn add(
-    story: &mut StoryFile,
-    kind: Kind,
-    at: [i32; 2],
-    from: Option<(NodeId, Pin)>,
-) -> Option<NodeId> {
+/// Adds a box, and connects it with `from` if given. At a condition pin that
+/// has something already, an "and", "or" or "not" takes that in. A check stays
+/// alone: what is to become of the two has to be asked.
+pub fn add(story: &mut StoryFile, kind: Kind, at: [i32; 2], from: Option<End>) -> Option<NodeId> {
     let id = next_node(story)?;
+    let slot = slots(&kind).first().copied();
     story.nodes.push(Node { id, at, kind });
-    if let Some(from) = from {
-        // An entry stays alone.
-        let _ = connect(story, from, id);
-    }
+    // What does not fit stays alone.
+    let _ = match from {
+        Some(End::Flow(from, pin)) => connect(story, (from, pin), id),
+        Some(End::Slot(to, at)) => match (is_taken(story, (to, at)), slot) {
+            (false, _) => attach(story, (to, at), id),
+            (true, Some(slot)) => {
+                let old = node(story, to).and_then(|node| asked(&node.kind, at));
+                let taken = old.map_or(Ok(()), |old| attach(story, (id, slot), old));
+                taken.and_then(|()| attach(story, (to, at), id))
+            }
+            (true, None) => Ok(()),
+        },
+        Some(End::Gives(logic)) => slot.map_or(Err(Refused::Missing), |slot| {
+            attach(story, (id, slot), logic)
+        }),
+        None => Ok(()),
+    };
     Some(id)
 }
 
@@ -436,7 +704,35 @@ pub fn add(
 pub enum Refused {
     /// Nothing can lead to where a run begins.
     Entry,
+    /// A logic box is no step.
+    Condition,
+    /// Only a logic box can be attached to a condition pin.
+    NoCondition,
+    /// Logic boxes that ask each other.
+    Circle,
+    Already,
+    Full,
     Missing,
+}
+
+impl Refused {
+    /// For the person who tried. Empty if there is nothing to say.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Entry => "Nothing can lead to a box where something begins.",
+            Self::Condition => {
+                "That is a condition and no step. Lead its line to a condition pin: the \
+                 diamond at the top of a box, or at the left of an answer."
+            }
+            Self::NoCondition => {
+                "Only conditions can be attached there: a check, an \"and\", an \"or\" or a \"not\"."
+            }
+            Self::Circle => "These conditions would ask each other in a circle.",
+            Self::Already => "That condition is attached there already.",
+            Self::Full => "There is no room for more.",
+            Self::Missing => "",
+        }
+    }
 }
 
 /// Leads an output to a box, instead of where it led before.
@@ -446,7 +742,10 @@ pub fn connect(
     to: NodeId,
 ) -> Result<(), Refused> {
     let kind = &node(story, to).ok_or(Refused::Missing)?.kind;
-    if is_entry(kind) {
+    if kind.is_logic() {
+        return Err(Refused::Condition);
+    }
+    if kind.is_entry() {
         return Err(Refused::Entry);
     }
     let from = node_mut(story, from).ok_or(Refused::Missing)?;
@@ -454,10 +753,27 @@ pub fn connect(
     Ok(())
 }
 
-pub fn disconnect(story: &mut StoryFile, from: NodeId, pin: Pin) {
-    if let Some(node) = node_mut(story, from) {
-        if let Some(target) = target_mut(&mut node.kind, pin) {
-            *target = None;
+/// Whether the line is there.
+pub fn has_wire(story: &StoryFile, wire: Wire) -> bool {
+    match wire {
+        Wire::Flow(id, pin) => node(story, id).is_some_and(|n| target(&n.kind, pin).is_some()),
+        Wire::Logic(id, slot) => node(story, id).is_some_and(|n| asked(&n.kind, slot).is_some()),
+    }
+}
+
+/// Takes a line away.
+pub fn disconnect(story: &mut StoryFile, wire: Wire) {
+    match wire {
+        Wire::Flow(from, pin) => {
+            let node = node_mut(story, from);
+            if let Some(target) = node.and_then(|node| target_mut(&mut node.kind, pin)) {
+                *target = None;
+            }
+        }
+        Wire::Logic(to, slot) => {
+            if let Some(node) = node_mut(story, to) {
+                set_asked(&mut node.kind, slot, None);
+            }
         }
     }
 }
@@ -786,7 +1102,13 @@ mod tests {
         let mut story = empty();
         let kind = || Kind::Start { next: None };
         let first = add(&mut story, kind(), [0, 0], None).unwrap();
-        let second = add(&mut story, kind(), [0, 0], Some((first, Pin::Next))).unwrap();
+        let second = add(
+            &mut story,
+            kind(),
+            [0, 0],
+            Some(End::Flow(first, Pin::Next)),
+        )
+        .unwrap();
         assert_eq!((first.0, second.0), (1, 2));
         assert_eq!(
             target(&node(&story, first).unwrap().kind, Pin::Next),
@@ -820,6 +1142,86 @@ mod tests {
             target(&node(&story, NodeId(13)).unwrap().kind, Pin::Next),
             None
         );
+    }
+
+    fn check() -> Kind {
+        new_kind("check", &empty(), &Defaults::default()).unwrap()
+    }
+
+    #[test]
+    fn conditions_are_attached_to_pins_and_to_each_other() {
+        let mut story = example("wolves_at_the_gate");
+        let talk = (NodeId(1), Slot::When);
+        assert!(!is_taken(&story, talk));
+        let new = add(&mut story, check(), [0, 0], Some(End::Slot(talk.0, talk.1))).unwrap();
+        let at = |story: &StoryFile, (id, slot)| asked(&node(story, id).unwrap().kind, slot);
+        assert_eq!(at(&story, talk), Some(new));
+        // Not to a step, and a step not to a pin.
+        assert_eq!(
+            attach(&mut story, talk, NodeId(4)),
+            Err(Refused::NoCondition)
+        );
+        let flow = (NodeId(4), Pin::Next);
+        assert_eq!(connect(&mut story, flow, new), Err(Refused::Condition));
+        // The free pin of 41 (and: 42, 43) moves on.
+        let and = NodeId(41);
+        assert_eq!(slots(&node(&story, and).unwrap().kind).len(), 3);
+        attach(&mut story, (and, Slot::Input(2)), new).unwrap();
+        assert_eq!(slots(&node(&story, and).unwrap().kind).len(), 4);
+        let again = attach(&mut story, (and, Slot::Input(3)), new);
+        assert_eq!(again, Err(Refused::Already));
+        assert_eq!(users(&story, new), [talk, (and, Slot::Input(2))]);
+        // No circles.
+        let not = Kind::Not { input: Some(and) };
+        let not = add(&mut story, not, [0, 0], None).unwrap();
+        let circle = attach(&mut story, (and, Slot::Input(3)), not);
+        assert_eq!(circle, Err(Refused::Circle));
+        assert_eq!(behind(&story, not).len(), 5);
+        // Deleted: nothing refers to it any more.
+        delete(&mut story, &BTreeSet::from([new]));
+        assert_eq!(at(&story, talk), None);
+        assert_eq!(slots(&node(&story, and).unwrap().kind).len(), 3);
+        disconnect(&mut story, Wire::Logic(and, Slot::Input(0)));
+        assert_eq!(at(&story, (and, Slot::Input(0))), Some(NodeId(43)));
+    }
+
+    #[test]
+    fn a_second_condition_is_joined_with_the_first() {
+        let mut story = example("wolves_at_the_gate");
+        // 2 asks the check 36.
+        let pin = (NodeId(2), Slot::When);
+        let kind = |story: &StoryFile, id| node(story, id).unwrap().kind.clone();
+        let second = add(&mut story, check(), [0, 0], Some(End::Slot(pin.0, pin.1))).unwrap();
+        assert_eq!(
+            asked(&kind(&story, pin.0), pin.1),
+            Some(NodeId(36)),
+            "it is taken"
+        );
+        assert_eq!(
+            join(&mut story, pin, NodeId(36), Join::And),
+            Err(Refused::Already)
+        );
+        let and = join(&mut story, pin, second, Join::And).unwrap().unwrap();
+        let both = Kind::And {
+            inputs: vec![NodeId(36), second],
+        };
+        assert_eq!(kind(&story, and), both);
+        assert_eq!(asked(&kind(&story, pin.0), pin.1), Some(and));
+        // A third one goes into the same "and".
+        let third = add(&mut story, check(), [0, 0], None).unwrap();
+        assert_eq!(join(&mut story, pin, third, Join::And), Ok(Some(and)));
+        assert_eq!(slots(&kind(&story, and)).len(), 4);
+        // An "or" goes around it.
+        let fourth = add(&mut story, check(), [0, 0], None).unwrap();
+        let or = join(&mut story, pin, fourth, Join::Or).unwrap().unwrap();
+        assert_eq!(
+            kind(&story, or),
+            Kind::Or {
+                inputs: vec![and, fourth]
+            }
+        );
+        assert_eq!(join(&mut story, pin, fourth, Join::Replace), Ok(None));
+        assert_eq!(asked(&kind(&story, pin.0), pin.1), Some(fourth));
     }
 
     #[test]
