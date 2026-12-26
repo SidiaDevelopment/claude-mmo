@@ -307,6 +307,16 @@ Where these differ from the sections above, these apply.
   quest. The conversation waits for it; then come `InventoryChanged`, `Stats`, and what the
   story says next. If the database is away it is tried again every 5 s and nobody is told. A full
   bag or missing items are answers of the story (`failed`), and then nothing has changed.
+- Amounts of a story can be worked out (from a variable, the level, a `roll`). That is done once, when
+  the exchange is asked for, together with the variables that are set directly after it. Every further
+  try to store it uses the same amounts, whatever has changed meanwhile.
+- An amount that is not possible (below 0, more than 65535 of an item or 4294967295 gold or
+  experience) becomes the nearest that is, and a warning in the log names story, box and number. The
+  story goes on, and the player is told nothing.
+- A `roll` gives one number for a whole conversation, so what somebody promises is what they pay. The
+  next conversation rolls again. A `chance` is rolled anew by each box that asks.
+- Texts of the quest log come from the files of the client, which does not know variables or
+  what is worked out from them: it shows a "?" there.
 - Experience of a story is given by the same rules as that of a kill (`XpGained`, `LevelUp`).
 - A quest whose stage is no longer in the data is given up on entering: a `Notice` says so, and it
   can be begun again. One whose story is gone is kept in the database but not sent.
@@ -318,6 +328,8 @@ Where these differ from the sections above, these apply.
   nothing. A save that arrives late cannot bring back the state before a reward.
 - If the answer to an exchange is lost, the core reads the number back: if it is that of the
   exchange, it was stored. No save goes out in between that could hide this.
+- A story whose exchange was not stored when the core died begins again, and rolls again: nothing of the
+  first time was given.
 - A story that waits (or was to begin) when the core dies is triggered again on entering. What it did after its
   first exchange and before the end of the core is not repeated: put what must not be lost before
   the exchange, or into a stage.
