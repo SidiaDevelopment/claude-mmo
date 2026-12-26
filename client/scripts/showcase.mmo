@@ -41,6 +41,8 @@ panel inventory
 wait 0.3
 screenshot ${out}/06-inventory.png
 click npc
+wait_until talking
+continue
 wait_until shop_open
 shop close
 
