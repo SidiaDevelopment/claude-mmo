@@ -213,7 +213,11 @@ impl Component {
         if self.name.trim().is_empty() || self.category.trim().is_empty() {
             return Some("needs a name and a category".into());
         }
-        if self.title.as_ref().is_some_and(|title| title.trim().is_empty()) {
+        if self
+            .title
+            .as_ref()
+            .is_some_and(|title| title.trim().is_empty())
+        {
             return Some("the title is empty; leave it out instead".into());
         }
         if self.model.as_deref().is_some_and(|m| !is_asset(m)) {
