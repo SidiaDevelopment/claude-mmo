@@ -6,7 +6,7 @@ mod boxes;
 mod canvas;
 mod dialogs;
 mod extras;
-mod facts;
+pub(crate) mod facts;
 mod fields;
 mod find;
 mod graph;
@@ -17,7 +17,7 @@ mod layout;
 mod library;
 mod menu;
 mod paint;
-mod pick;
+pub(crate) mod pick;
 mod pieces;
 mod plan;
 mod playing;
@@ -2776,6 +2776,6 @@ fn count(many: usize, what: &str) -> String {
 }
 
 #[cfg(test)]
-mod testing;
+pub(crate) mod testing;
 #[cfg(test)]
 mod tests;

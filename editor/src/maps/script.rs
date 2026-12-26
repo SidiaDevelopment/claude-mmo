@@ -1,0 +1,406 @@
+//! What the editor does by itself before a picture is taken of it: where the camera is,
+//! what is chosen, what is dragged. Also measures how long pictures of a map take.
+
+use std::collections::VecDeque;
+use std::path::Path;
+use std::time::Instant;
+
+use engine::egui::{self, pos2, Pos2};
+use gamedata::map::problem::At;
+use ids::{AreaId, ObjectId, PersonId, SpotId};
+
+use super::doc::Item;
+use super::gizmo::Tool;
+use super::{Dialog, Lower, Maps};
+use crate::shell::Command;
+
+#[derive(clap::Args, Default)]
+pub struct MapOptions {
+    /// Start in the maps workspace with this map, by the name of its file
+    #[arg(long, value_name = "KEY")]
+    pub map: Option<String>,
+    /// Maps: what is done before the picture, one step after the other, like
+    /// "camera 0,0 60 30 45; hour 18; choose instance 45; tool turn". README.md lists the
+    /// steps
+    #[arg(long, value_name = "STEPS", requires = "map", hide = true)]
+    pub map_script: Option<String>,
+}
+
+impl MapOptions {
+    pub fn wanted(&self) -> bool {
+        self.map.is_some()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Act {
+    /// Look at x, z from so many metres, turned and raised by degrees.
+    Camera([f32; 2], f32, f32, f32),
+    /// Metres above the ground of what is looked at.
+    Raise(f32),
+    Top,
+    All,
+    Frame,
+    Hour(f32),
+    Choose(Item),
+    Also(Item),
+    Tool(Tool),
+    Show(String, bool),
+    /// A component held over a place.
+    Ghost(String, [f32; 2]),
+    Place(String, [f32; 2]),
+    Move([f32; 2]),
+    Delete,
+    /// Mouse at a place of the window.
+    Mouse(Pos2),
+    Components(String),
+    Problems,
+    Tree(String),
+    Inspector(f32),
+    Save,
+    NewMap(String),
+    Wait(u32),
+    /// Draw so many pictures while turning, and say how long they took.
+    Measure(u32),
+    /// The same while the chosen are dragged.
+    Drag(u32),
+}
+
+pub struct Script {
+    acts: VecDeque<Act>,
+    /// Pictures still to come before the next step.
+    wait: u32,
+    mouse: Option<Pos2>,
+    measured: Vec<f32>,
+    last: Option<Instant>,
+    total: u32,
+}
+
+fn numbers<const N: usize>(words: &[&str]) -> Option<[f32; N]> {
+    let numbers = words.iter().flat_map(|word| word.split(','));
+    let numbers: Option<Vec<f32>> = numbers.map(|n| n.trim().parse().ok()).collect();
+    numbers?.try_into().ok()
+}
+
+fn item(words: &[&str]) -> Option<Item> {
+    let [kind, number] = words else {
+        return (words == ["spawn"]).then_some(Item::Spawn);
+    };
+    let n: u32 = number.parse().ok()?;
+    let id = || u16::try_from(n).ok();
+    let i = n as usize;
+    Some(Item::Of(match *kind {
+        "instance" => At::Thing(n),
+        "area" => At::Area(AreaId(id()?)),
+        "object" => At::Object(ObjectId(id()?)),
+        "spot" => At::Spot(SpotId(id()?)),
+        "person" => At::Person(PersonId(id()?)),
+        "wall" => At::Wall(i),
+        "monsters" => At::Spawner(i),
+        "portal" => At::Portal(i),
+        "npc" => At::Npc(i),
+        "water" => At::Water(i),
+        "bridge" => At::Bridge(i),
+        _ => return None,
+    }))
+}
+
+impl Act {
+    fn parse(text: &str) -> Option<Self> {
+        let words: Vec<&str> = text.split_whitespace().collect();
+        let (first, rest) = words.split_first()?;
+        Some(match *first {
+            "camera" => {
+                let [x, z, distance, angle, pitch] = numbers(rest)?;
+                Self::Camera([x, z], distance, angle, pitch)
+            }
+            "raise" => Self::Raise(numbers::<1>(rest)?[0]),
+            "top" => Self::Top,
+            "all" => Self::All,
+            "frame" => Self::Frame,
+            "hour" => Self::Hour(numbers::<1>(rest)?[0]),
+            "choose" => Self::Choose(item(rest)?),
+            "also" => Self::Also(item(rest)?),
+            "tool" => Self::Tool(match rest {
+                ["move"] => Tool::Move,
+                ["turn"] => Tool::Turn,
+                ["size"] => Tool::Scale,
+                _ => return None,
+            }),
+            "show" | "hide" => Self::Show(rest.join(" "), *first == "show"),
+            "ghost" | "place" => {
+                let (name, at) = rest.split_first()?;
+                let (name, at) = ((*name).to_owned(), numbers(at)?);
+                if *first == "ghost" {
+                    Self::Ghost(name, at)
+                } else {
+                    Self::Place(name, at)
+                }
+            }
+            "move" => Self::Move(numbers(rest)?),
+            "delete" => Self::Delete,
+            "mouse" => {
+                let [x, y] = numbers(rest)?;
+                Self::Mouse(pos2(x, y))
+            }
+            "components" => Self::Components(rest.join(" ")),
+            "problems" => Self::Problems,
+            "tree" => Self::Tree(rest.join(" ")),
+            "inspector" => Self::Inspector(numbers::<1>(rest)?[0]),
+            "save" => Self::Save,
+            "new-map" => Self::NewMap(rest.join(" ")),
+            "wait" => Self::Wait(numbers::<1>(rest)?[0] as u32),
+            "measure" => Self::Measure(numbers::<1>(rest)?[0] as u32),
+            "drag" => Self::Drag(numbers::<1>(rest)?[0] as u32),
+            _ => return None,
+        })
+    }
+}
+
+impl Script {
+    /// The steps are divided by ";". A file with them: "@FILE".
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let read;
+        let text = match text.strip_prefix('@') {
+            Some(file) => {
+                read =
+                    std::fs::read_to_string(Path::new(file)).map_err(|e| format!("{file}: {e}"))?;
+                &read
+            }
+            None => text,
+        };
+        let steps = text.split([';', '\n']).map(str::trim);
+        let acts = steps
+            .filter(|step| !step.is_empty())
+            .map(|step| Act::parse(step).ok_or_else(|| format!("\"{step}\" is no step for a map")));
+        Ok(Self {
+            acts: acts.collect::<Result<_, _>>()?,
+            wait: 3,
+            mouse: None,
+            measured: Vec::new(),
+            last: None,
+            total: 0,
+        })
+    }
+
+    pub fn is_done(&self) -> bool {
+        self.acts.is_empty() && self.wait == 0
+    }
+
+    fn say_measured(&mut self, what: &str) {
+        let mut all = std::mem::take(&mut self.measured);
+        all.sort_by(f32::total_cmp);
+        let mean = all.iter().sum::<f32>() / all.len().max(1) as f32;
+        let at = |part: f32| all[((all.len() - 1) as f32 * part) as usize];
+        if !all.is_empty() {
+            println!(
+                "{what}: {} pictures, mean {mean:.1} ms, half below {:.1}, 95 of 100 below \
+                 {:.1}, slowest {:.1}",
+                all.len(),
+                at(0.5),
+                at(0.95),
+                at(1.0),
+            );
+        }
+        self.last = None;
+    }
+}
+
+impl Maps {
+    /// The next step, unless the scene or the window still needs a moment.
+    pub(super) fn run_script(&mut self, ctx: &egui::Context) {
+        let Some(mut script) = self.script.take() else {
+            return;
+        };
+        ctx.request_repaint();
+        if let Some(mouse) = script.mouse {
+            ctx.input_mut(|input| {
+                input.events.push(egui::Event::PointerMoved(mouse));
+            });
+        }
+        let resting = self.ghost.is_none();
+        let builds = self.assets.is_some()
+            && self
+                .stage()
+                .is_none_or(|stage| stage.will_build(resting) && stage.problem.is_none());
+        let busy = builds
+            || self.store.doing().is_some()
+            || self.store.checked.is_none()
+            || self.thumbs.as_ref().is_some_and(super::Thumbs::is_drawing);
+        if busy {
+            script.wait = script.wait.max(4);
+        } else if script.wait > 0 {
+            script.wait -= 1;
+        } else if let Some(act) = script.acts.pop_front() {
+            self.act(&mut script, act);
+        }
+        self.script = Some(script);
+    }
+
+    fn component_called(&self, name: &str) -> Option<ids::AssetId> {
+        let mut all = self.store.base.components.iter();
+        all.find(|c| c.name == name).map(|c| c.id)
+    }
+
+    fn act(&mut self, script: &mut Script, act: Act) {
+        script.wait = 2;
+        let place = |maps: &Self, at: [f32; 2]| {
+            let height = maps.stage().map_or(0.0, |s| s.height(at[0], at[1]));
+            engine::Vec3::new(at[0], height, at[1])
+        };
+        match act {
+            Act::Camera(at, distance, angle, pitch) => {
+                let look_at = place(self, at) + engine::Vec3::Y;
+                if let Some(doc) = self.doc_mut() {
+                    doc.view = Some(super::View {
+                        look_at,
+                        distance,
+                        angle,
+                        pitch,
+                        top: None,
+                    });
+                }
+            }
+            Act::Raise(by) => {
+                if let Some(view) = self.doc_mut().and_then(|doc| doc.view.as_mut()) {
+                    view.look_at.y += by;
+                }
+            }
+            Act::Top => self.toggle_top(),
+            Act::All => self.frame_map(),
+            Act::Frame => self.frame_chosen(),
+            Act::Hour(hour) => self.hour = hour,
+            Act::Choose(item) => {
+                if let Some(doc) = self.doc_mut() {
+                    doc.choose(vec![item]);
+                }
+                self.tree.reveal = Some(item);
+            }
+            Act::Also(item) => {
+                if let Some(doc) = self.doc_mut() {
+                    let mut chosen = doc.chosen.clone();
+                    chosen.push(item);
+                    doc.choose(chosen);
+                }
+            }
+            Act::Tool(tool) => self.tool = tool,
+            Act::Show(name, on) if name == "everything" => {
+                for (show, ..) in self.show.all() {
+                    *show = on;
+                }
+            }
+            Act::Show(name, on) => {
+                let mut all = self.show.all().into_iter();
+                match all.find(|(_, _, _, short)| *short == name) {
+                    Some((show, ..)) => *show = on,
+                    None => println!("nothing called {name} can be shown"),
+                }
+            }
+            Act::Ghost(name, at) => match self.component_called(&name) {
+                Some(id) => {
+                    self.hold_over(id, at, true);
+                    self.pointer = Some(place(self, at));
+                }
+                None => println!("there is no component {name}"),
+            },
+            Act::Place(name, at) => {
+                let id = self.component_called(&name);
+                let thing = id.and_then(|id| super::acts::instance(&self.store, id, at, 0.0));
+                match thing {
+                    Some(thing) => self.place(thing),
+                    None => println!("there is no component {name}"),
+                }
+            }
+            Act::Move(by) => self.nudge(by, 0.0),
+            Act::Delete => self.delete(),
+            Act::Mouse(at) => script.mouse = Some(at),
+            Act::Components(search) => {
+                self.lower = Lower::Components;
+                match self.component_called(&search) {
+                    Some(id) => self.shelf.choose(id),
+                    None => self.shelf.search_for(&search),
+                }
+            }
+            Act::Problems => self.lower = Lower::Problems,
+            Act::Tree(search) => self.tree.search_for(&search),
+            Act::Inspector(to) => self.inspector.scrolled = Some(to),
+            Act::Save => self.run(&Command::Save),
+            Act::NewMap(name) => {
+                self.dialog = Some(Dialog::New(super::fresh::Dialog::named(&name)));
+            }
+            Act::Wait(frames) => script.wait = frames,
+            Act::Measure(count) | Act::Drag(count) => {
+                let drags = matches!(act, Act::Drag(_));
+                let now = Instant::now();
+                if let Some(last) = script.last.replace(now) {
+                    script.measured.push((now - last).as_secs_f32() * 1000.0);
+                } else {
+                    script.total = count;
+                }
+                script.wait = 0;
+                if drags {
+                    self.drag_a_little(script.total, count);
+                } else if let Some(view) = self.doc_mut().and_then(|doc| doc.view.as_mut()) {
+                    view.angle = (view.angle + 0.5).rem_euclid(360.0);
+                }
+                if count > 1 {
+                    let next = if drags {
+                        Act::Drag(count - 1)
+                    } else {
+                        Act::Measure(count - 1)
+                    };
+                    script.acts.push_front(next);
+                } else {
+                    let what = if drags {
+                        "while dragging"
+                    } else {
+                        "while turning"
+                    };
+                    script.say_measured(what);
+                    self.finish_change();
+                }
+            }
+        }
+    }
+
+    /// Pulls the chosen in a circle, as the handles do.
+    fn drag_a_little(&mut self, total: u32, left: u32) {
+        let turn = left as f32 / total.max(1) as f32 * std::f32::consts::TAU;
+        let by = [turn.sin() * 2.0, 2.0 - turn.cos() * 2.0];
+        self.measured_drag(by);
+    }
+
+    fn measured_drag(&mut self, by: [f32; 2]) {
+        self.gestures = self.gestures.max(1);
+        let tag = self.gestures;
+        // It counts as held, so that nothing settles in between.
+        self.drag.get_or_insert(super::view::Drag::Orbit);
+        if let Some(doc) = self.doc_mut() {
+            let chosen = doc.chosen.clone();
+            doc.since_start(tag, |map| {
+                super::shapes::change(map, &chosen, |entry| super::shapes::move_entry(entry, by))
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steps_are_read() {
+        let script = Script::parse("camera 0,-3 60 30 45; choose instance 45;hour 18.5").unwrap();
+        assert_eq!(
+            script.acts,
+            [
+                Act::Camera([0.0, -3.0], 60.0, 30.0, 45.0),
+                Act::Choose(Item::Of(At::Thing(45))),
+                Act::Hour(18.5),
+            ]
+        );
+        for wrong in ["camera 1", "choose cat 3", "dance"] {
+            assert!(Script::parse(wrong).is_err());
+        }
+    }
+}

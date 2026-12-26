@@ -1,0 +1,660 @@
+//! The whole workspace, driven with a mouse and keys that are made up, without a window
+//! and without models.
+
+use std::path::PathBuf;
+
+use engine::egui::{self, pos2, vec2, Event, Key, Modifiers, PointerButton, Pos2, Rect};
+use gamedata::map::problem::At;
+use gamedata::{GameData, Shape};
+use ids::SpotId;
+
+use super::*;
+use crate::stories::testing::Folder;
+
+struct Window {
+    maps: Maps,
+    ctx: egui::Context,
+    folder: Folder,
+    frames: u32,
+    modifiers: Modifiers,
+}
+
+fn screen() -> Rect {
+    Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))
+}
+
+impl Window {
+    fn new(name: &str, map: &str) -> Self {
+        let folder = Folder::new(&format!("maps-{name}"));
+        let mut maps = Maps::new(&folder.path, None).unwrap();
+        assert!(maps.open_path(&folder.path.join(format!("maps/{map}.map"))));
+        let mut window = Self {
+            maps,
+            ctx: egui::Context::default(),
+            folder,
+            frames: 0,
+            modifiers: Modifiers::NONE,
+        };
+        window.wait(3);
+        window
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.folder.path.join("maps").join(name)
+    }
+
+    fn frame(&mut self, mut events: Vec<Event>) {
+        events.insert(0, Event::ModifiersChanged(self.modifiers));
+        self.frames += 1;
+        let input = egui::RawInput {
+            screen_rect: Some(screen()),
+            time: Some(f64::from(self.frames) * 0.04),
+            events,
+            ..Default::default()
+        };
+        let maps = &mut self.maps;
+        let mut output = self.ctx.run_ui(input, |root| {
+            let ctx = root.ctx().clone();
+            maps.begin(&ctx);
+            maps.toolbar(root);
+            egui::Panel::left("left")
+                .default_size(320.0)
+                .show(root, |ui| maps.lower(ui));
+            maps.sides(root, true);
+            maps.center(root);
+        });
+        output.textures_delta.clear();
+    }
+
+    fn wait(&mut self, frames: usize) {
+        for _ in 0..frames {
+            self.frame(Vec::new());
+        }
+    }
+
+    fn button(&self, pos: Pos2, button: PointerButton, pressed: bool) -> Event {
+        Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: self.modifiers,
+        }
+    }
+
+    fn click(&mut self, pos: Pos2) {
+        // Far enough apart that two are no double click.
+        self.wait(10);
+        self.quick_click(pos);
+        self.wait(1);
+    }
+
+    fn quick_click(&mut self, pos: Pos2) {
+        self.frame(vec![Event::PointerMoved(pos)]);
+        self.frame(vec![self.button(pos, PointerButton::Primary, true)]);
+        self.frame(vec![self.button(pos, PointerButton::Primary, false)]);
+    }
+
+    fn drag_with(&mut self, button: PointerButton, from: Pos2, to: Pos2) {
+        self.wait(10);
+        self.frame(vec![Event::PointerMoved(from)]);
+        self.frame(vec![self.button(from, button, true)]);
+        for i in 1..=5 {
+            let at = from + (to - from) * (i as f32 / 5.0);
+            self.frame(vec![Event::PointerMoved(at)]);
+        }
+        self.frame(vec![self.button(to, button, false)]);
+        self.wait(1);
+    }
+
+    fn drag(&mut self, from: Pos2, to: Pos2) {
+        self.drag_with(PointerButton::Primary, from, to);
+    }
+
+    fn key(&mut self, key: Key) {
+        let modifiers = self.modifiers;
+        let event = |pressed| Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers,
+        };
+        self.frame(vec![event(true)]);
+        self.frame(vec![event(false)]);
+    }
+
+    fn keys(&mut self, modifiers: Modifiers, key: Key) {
+        self.modifiers = modifiers;
+        self.key(key);
+        self.modifiers = Modifiers::NONE;
+        self.wait(1);
+    }
+
+    fn write(&mut self, text: &str) {
+        self.frame(vec![Event::Text(text.to_owned())]);
+        self.wait(1);
+    }
+
+    fn rect(&self, kind: &str, name: &str) -> Rect {
+        let id = egui::Id::unique((kind, name));
+        let rect = self.ctx.data(|data| data.get_temp(id));
+        rect.unwrap_or_else(|| panic!("no {kind} {name}"))
+    }
+
+    fn doc(&self) -> &Doc {
+        self.maps.doc().unwrap()
+    }
+
+    fn at(&self, place: [f32; 2]) -> Pos2 {
+        self.maps.window_of(place)
+    }
+
+    fn look(&mut self, place: [f32; 2], distance: f32) {
+        let height = self.maps.stage().unwrap().height(place[0], place[1]);
+        self.maps.doc_mut().unwrap().view = Some(View {
+            look_at: Vec3::new(place[0], height, place[1]),
+            distance,
+            angle: 0.0,
+            pitch: 60.0,
+            top: None,
+        });
+        self.wait(2);
+    }
+
+    /// Until the maps were checked.
+    fn checked(&mut self) {
+        for _ in 0..600 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            self.wait(1);
+            let now = self.doc().revision;
+            let checked = self.maps.store.checked.is_some();
+            if checked && !self.maps.store.keep_checked() && now == self.doc().revision {
+                return;
+            }
+        }
+        panic!("never checked");
+    }
+
+    fn saved(&mut self) {
+        for _ in 0..1500 {
+            self.wait(1);
+            if self.maps.store.doing().is_none() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("never saved");
+    }
+
+    fn thing(&self, n: u32) -> gamedata::map::file::Thing {
+        self.doc().map.thing(n).unwrap().clone()
+    }
+
+    fn component(&self, name: &str) -> AssetId {
+        let mut all = self.maps.store.base.components.iter();
+        all.find(|c| c.name == name).unwrap().id
+    }
+}
+
+fn thing(n: u32) -> Item {
+    Item::Of(At::Thing(n))
+}
+
+/// The check of all maps as they are in their files now.
+fn whole_check(window: &Window) -> Vec<Found> {
+    let mut store = Store::load(&window.folder.path).unwrap();
+    let checked = store.check_now();
+    assert!(
+        checked.stale.is_empty(),
+        "the ways are not those of the map"
+    );
+    checked.problems.clone()
+}
+
+#[test]
+fn looking_at_a_map_changes_nothing() {
+    for map in ["town", "meadow"] {
+        let mut window = Window::new(&format!("look-{map}"), map);
+        let head = |map: &gamedata::map::file::MapFile| edit::Head::of(map);
+        assert_eq!(head(&window.doc().map), head(window.doc().saved()));
+        assert!(!window.doc().changed());
+        // The inspector of one of each sort.
+        let items: Vec<Item> = names::Sort::ALL
+            .iter()
+            .flat_map(|sort| sort.items(&window.doc().map))
+            .map(Item::Of)
+            .chain([Item::Spawn])
+            .chain(
+                window
+                    .doc()
+                    .map
+                    .things
+                    .iter()
+                    .step_by(40)
+                    .map(|t| thing(t.n)),
+            )
+            .collect();
+        for item in items {
+            window.maps.doc_mut().unwrap().choose(vec![item]);
+            window.wait(1);
+            assert!(!window.doc().changed(), "{item:?}");
+        }
+        window.maps.doc_mut().unwrap().choose(Vec::new());
+        // Saved without a change: the file stays as it is, byte by byte.
+        let file = window.file(&format!("{map}.map"));
+        let before = std::fs::read(&file).unwrap();
+        assert!(window.maps.store.save_now(vec![map.to_owned()]).is_ok());
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+    }
+}
+
+#[test]
+fn a_house_is_clicked_moved_turned_and_saved() {
+    let mut window = Window::new("house", "town");
+    let house = window.thing(45);
+    window.look(house.at, 40.0);
+    window.click(window.at(house.at));
+    let chosen = window.doc().things();
+    assert!(chosen.contains(&45) && chosen.len() > 5, "{chosen:?}");
+    // The square between the arrows moves it over the ground.
+    let middle = window.maps.middle_of_chosen().unwrap();
+    let to = [middle[0] - 4.0, middle[1] + 3.0];
+    let grip = window.maps.gizmo_square();
+    let by = window.at(to) - window.at(middle);
+    window.drag(grip, grip + by);
+    let after = window.thing(45);
+    let moved = [after.at[0] - house.at[0], after.at[1] - house.at[1]];
+    assert!(
+        (moved[0] + 4.0).abs() < 0.8 && (moved[1] - 3.0).abs() < 0.8,
+        "{moved:?}"
+    );
+    assert!(window.doc().changed());
+    // All of the group went the same way, and it is one step.
+    window.keys(Modifiers::COMMAND, Key::Z);
+    assert_eq!(window.thing(45), house);
+    assert!(!window.doc().changed());
+    window.keys(Modifiers::COMMAND, Key::Y);
+    assert_eq!(window.thing(45), after);
+
+    // Saved with the keys: the ways are found again meanwhile.
+    window.keys(Modifiers::COMMAND, Key::S);
+    assert!(window.maps.store.doing().is_some());
+    window.saved();
+    assert!(window.maps.dialog.is_none(), "{}", window.maps.note);
+    assert!(!window.doc().changed());
+    // The server loads it.
+    let data = GameData::load(&window.folder.path).unwrap();
+    assert!(data.maps.iter().any(|map| map.key == "town"));
+    assert!(!whole_check(&window).iter().any(|found| found.error));
+}
+
+#[test]
+fn double_click_goes_into_a_group_and_escape_out_of_it() {
+    let mut window = Window::new("group", "town");
+    let house = window.thing(45);
+    window.look(house.at, 40.0);
+    let at = window.at(house.at);
+    window.wait(6);
+    window.quick_click(at);
+    window.quick_click(at);
+    window.wait(1);
+    assert_eq!(window.doc().inside, house.group);
+    assert_eq!(window.doc().chosen, [thing(45)]);
+    window.key(Key::Escape);
+    assert!(window.doc().chosen.len() > 5);
+    window.key(Key::Escape);
+    assert!(window.doc().chosen.is_empty());
+}
+
+#[test]
+fn a_frame_chooses_and_ctrl_toggles() {
+    let mut window = Window::new("frame", "meadow");
+    let first = window.doc().map.things[0].clone();
+    window.look(first.at, 30.0);
+    let free = Rect::from_min_max(pos2(330.0, 90.0), pos2(1560.0, 800.0));
+    window.drag(free.min, free.max);
+    let many = window.doc().chosen.len();
+    assert!(many > 0);
+    window.modifiers = Modifiers::COMMAND;
+    window.click(window.at(first.at));
+    window.modifiers = Modifiers::NONE;
+    let now = window.doc().chosen.len();
+    assert_ne!(now, many);
+    window.keys(Modifiers::COMMAND, Key::A);
+    assert_eq!(window.doc().chosen.len(), window.doc().map.things.len());
+}
+
+#[test]
+fn the_camera_follows_the_mouse() {
+    let mut window = Window::new("camera", "meadow");
+    let view = |window: &Window| window.doc().view.unwrap();
+    let (from, to) = (pos2(900.0, 400.0), pos2(1000.0, 450.0));
+    let before = view(&window);
+    window.modifiers = Modifiers::ALT;
+    window.drag(from, to);
+    window.modifiers = Modifiers::NONE;
+    let turned = view(&window);
+    assert_ne!(turned.angle, before.angle);
+    assert_eq!(turned.look_at, before.look_at);
+    window.drag_with(PointerButton::Middle, from, to);
+    assert_ne!(view(&window).look_at, turned.look_at);
+    assert_eq!(view(&window).angle, turned.angle);
+    // Right looks around, and W flies meanwhile.
+    window.frame(vec![Event::PointerMoved(from)]);
+    window.frame(vec![window.button(from, PointerButton::Secondary, true)]);
+    let eye = view(&window).eye();
+    let forward = Event::Key {
+        key: Key::W,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    window.frame(vec![forward]);
+    window.wait(5);
+    assert!(view(&window).eye().distance(eye) > 0.5);
+    window.frame(vec![window.button(from, PointerButton::Secondary, false)]);
+    let distance = view(&window).distance;
+    window.frame(vec![Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: vec2(0.0, 3.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: Modifiers::NONE,
+    }]);
+    window.wait(5);
+    assert!(view(&window).distance < distance);
+    // And F brings back what is chosen.
+    let first = window.doc().map.things[0].clone();
+    window.maps.doc_mut().unwrap().choose(vec![thing(first.n)]);
+    window.key(Key::F);
+    let at = view(&window).look_at;
+    assert!((at.x - first.at[0]).hypot(at.z - first.at[1]) < 3.0);
+    assert!(!window.doc().changed());
+}
+
+#[test]
+fn a_component_is_dragged_into_the_scene() {
+    let mut window = Window::new("drag", "meadow");
+    window.look([10.0, 10.0], 40.0);
+    window.maps.shelf.choose(window.component("barrel"));
+    window.wait(10);
+    window.wait(2);
+    let tile = window.rect("component", "barrel").center();
+    let count = window.doc().map.things.len();
+    let to = window.at([12.0, 8.0]);
+    window.frame(vec![Event::PointerMoved(tile)]);
+    window.frame(vec![window.button(tile, PointerButton::Primary, true)]);
+    for i in 1..=6 {
+        window.frame(vec![Event::PointerMoved(
+            tile + (to - tile) * (i as f32 / 6.0),
+        )]);
+    }
+    window.wait(1);
+    assert!(egui::DragAndDrop::has_any_payload(&window.ctx));
+    assert!(window.maps.pointer.is_some());
+    assert!(window.maps.ghost.is_some());
+    assert_eq!(window.doc().map.things.len(), count);
+    window.frame(vec![window.button(to, PointerButton::Primary, false)]);
+    window.wait(1);
+    assert!(window.maps.ghost.is_none());
+    let map = &window.doc().map;
+    assert_eq!(map.things.len(), count + 1);
+    let n = window.doc().things()[0];
+    assert_eq!(window.doc().chosen, [thing(n)]);
+    let new = window.thing(n);
+    assert_eq!((new.name.as_str(), new.at), ("barrel", [12.0, 8.0]));
+    // Deleted: its number is used by nobody after it.
+    window.key(Key::Delete);
+    assert_eq!(window.doc().map.things.len(), count);
+    let barrel = window.component("barrel");
+    let next = acts::instance(&window.maps.store, barrel, [0.0; 2], 0.0).unwrap();
+    window.maps.place(next);
+    assert!(window.doc().things()[0] > n);
+}
+
+#[test]
+fn copies_go_to_another_map() {
+    let mut window = Window::new("copy", "meadow");
+    let first = window.doc().map.things[0].clone();
+    window.maps.doc_mut().unwrap().choose(vec![thing(first.n)]);
+    window.frame(vec![Event::Copy]);
+    window.keys(Modifiers::COMMAND, Key::D);
+    assert_eq!(window.thing(window.doc().things()[0]).is, first.is);
+    let town = window.file("town.map");
+    assert!(window.maps.open_path(&town));
+    window.wait(2);
+    let count = window.doc().map.things.len();
+    window.frame(vec![Event::Paste(String::new())]);
+    window.wait(1);
+    assert_eq!(window.doc().map.things.len(), count + 1);
+    assert_eq!(window.thing(window.doc().things()[0]).is, first.is);
+    assert_eq!(window.maps.changed_paths().len(), 2);
+}
+
+#[test]
+fn the_corners_of_an_area_are_dragged_added_and_removed() {
+    let mut window = Window::new("area", "town");
+    let area = window.doc().map.areas[0].clone();
+    let Shape::Polygon(corners) = area.shape else {
+        panic!("the quay is an outline");
+    };
+    let item = Item::Of(At::Area(area.id));
+    let middle = shapes::middle(corners.iter().copied()).unwrap();
+    window.look(middle, 90.0);
+    window.maps.doc_mut().unwrap().choose(vec![item]);
+    window.wait(2);
+    let now = |window: &Window| match &window.doc().map.areas[0].shape {
+        Shape::Polygon(corners) => corners.clone(),
+        Shape::Circle { .. } => panic!("still an outline"),
+    };
+    let to = [corners[0][0] + 3.0, corners[0][1] + 2.0];
+    window.drag(window.at(corners[0]), window.at(to));
+    let moved = now(&window);
+    assert!((moved[0][0] - to[0]).abs() < 0.6 && (moved[0][1] - to[1]).abs() < 0.6);
+    assert_eq!(moved[1..], corners[1..]);
+    // Between two corners there is a new one.
+    let between = [0, 1].map(|i| (moved[0][i] + moved[1][i]) / 2.0);
+    window.drag(
+        window.at(between),
+        window.at([between[0], between[1] - 4.0]),
+    );
+    assert_eq!(now(&window).len(), corners.len() + 1);
+    // Clicked and deleted: only the corner.
+    let one = now(&window)[1];
+    window.click(window.at(one));
+    window.key(Key::Delete);
+    assert_eq!(now(&window), moved);
+    assert_eq!(window.doc().map.areas.len(), 1);
+}
+
+#[test]
+fn what_stories_use_cannot_be_deleted_or_renamed() {
+    let mut window = Window::new("stories", "town");
+    let object = window.doc().map.objects[0].clone();
+    let item = Item::Of(At::Object(object.id));
+    window.maps.doc_mut().unwrap().choose(vec![item]);
+    window.wait(2);
+    let users = window
+        .maps
+        .store
+        .stories_with(At::Object(object.id), &window.doc().map);
+    assert!(!users.is_empty());
+    window.key(Key::Delete);
+    assert!(matches!(&window.maps.dialog, Some(Dialog::Refused(r)) if !r.users.is_empty()));
+    assert!(!window.doc().changed());
+    window.key(Key::Escape);
+    window.wait(2);
+    assert!(window.maps.dialog.is_none());
+    window.maps.doc_mut().unwrap().choose(vec![item]);
+    window.wait(2);
+    // Its key is written anew.
+    window.click(window.rect("map field", "Key").center());
+    window.keys(Modifiers::COMMAND, Key::A);
+    window.write("other_board");
+    window.key(Key::Enter);
+    window.wait(2);
+    assert!(matches!(&window.maps.dialog, Some(Dialog::Refused(_))));
+    assert_eq!(window.doc().map.objects[0].key, object.key);
+}
+
+#[test]
+fn the_name_of_the_map_is_written() {
+    let mut window = Window::new("name", "meadow");
+    let before = window.doc().map.name.clone();
+    window.click(window.rect("map field", "Name").center());
+    window.key(Key::End);
+    for letter in ["l", "a", "n", "d"] {
+        window.write(letter);
+    }
+    window.key(Key::Enter);
+    window.click(pos2(900.0, 95.0));
+    assert_eq!(window.doc().map.name, format!("{before}land"));
+    window.keys(Modifiers::COMMAND, Key::Z);
+    assert_eq!(window.doc().map.name, before);
+}
+
+#[test]
+fn a_spot_is_set_free_with_the_house_deleted() {
+    let mut window = Window::new("free", "town");
+    let map = window.doc().map.clone();
+    let spot = map.spots.iter().find(|spot| spot.of.is_some()).unwrap();
+    let n = spot.of.unwrap();
+    let id: SpotId = spot.id;
+    let entry = map.entry(At::Spot(id)).unwrap();
+    let before = overlay::place_of(window.maps.stage().unwrap(), &entry).unwrap();
+    window.maps.doc_mut().unwrap().choose(vec![thing(n)]);
+    window.key(Key::Delete);
+    let entries = match &window.maps.dialog {
+        Some(Dialog::Refused(refusal)) => refusal.by_freeing.clone().unwrap(),
+        _ => panic!("it has a spot"),
+    };
+    window.maps.dialog = None;
+    window.maps.free_and_delete(&entries);
+    window.wait(1);
+    assert!(window.doc().map.thing(n).is_none());
+    let spots = &window.doc().map.spots;
+    let free = spots.iter().find(|spot| spot.id == id).unwrap();
+    assert_eq!(free.of, None);
+    let at = free.at.unwrap();
+    assert!((at[0] - before[0]).hypot(at[1] - before[1]) < 0.02);
+}
+
+#[test]
+fn a_broken_map_is_not_saved_and_says_why() {
+    let mut window = Window::new("broken", "town");
+    let mut head = edit::Head::of(&window.doc().map);
+    head.spawn.at = [500.0, 500.0];
+    window.maps.change(edit::change_head(head));
+    window.checked();
+    let checked = window.maps.store.check_now();
+    assert!(checked
+        .problems
+        .iter()
+        .any(|found| found.error && found.map == "town"));
+    window.maps.lower = Lower::Problems;
+    let before = std::fs::read(window.file("town.map")).unwrap();
+    window.keys(Modifiers::COMMAND, Key::S);
+    window.saved();
+    assert!(matches!(window.maps.dialog, Some(Dialog::NotSaved(_))));
+    assert_eq!(std::fs::read(window.file("town.map")).unwrap(), before);
+    window.key(Key::Escape);
+    window.wait(3);
+    // A click on the problem chooses what it is about.
+    window.click(window.rect("map problem", "first").left_center() + vec2(8.0, 0.0));
+    assert!(!window.doc().chosen.is_empty());
+}
+
+#[test]
+fn a_new_map_can_be_played_at_once() {
+    let mut window = Window::new("new", "town");
+    let mut wish = None;
+    window.maps.ask_new();
+    window.wait(2);
+    if let Some(Dialog::New(_)) = &window.maps.dialog {
+        wish = Some(fresh::Wish {
+            name: "The old mine".to_owned(),
+            key: "old_mine".to_owned(),
+            side: 80.0,
+        });
+    }
+    window.maps.dialog = None;
+    window.maps.make_map(&wish.unwrap());
+    window.wait(3);
+    assert_eq!(window.maps.open, "old_mine");
+    assert!(window.maps.take_opened().is_some());
+    assert_eq!(whole_check(&window), []);
+    // With monsters and something on it, it is still sound.
+    window.maps.add(New::ALL[0].0);
+    window.maps.place(
+        acts::instance(
+            &window.maps.store,
+            window.component("barrel"),
+            [5.0, 5.0],
+            0.0,
+        )
+        .unwrap(),
+    );
+    assert!(window.maps.save_all_now(), "{:?}", window.maps.note);
+    GameData::load(&window.folder.path).unwrap();
+}
+
+#[test]
+fn every_sort_of_entry_can_be_made() {
+    let mut window = Window::new("make", "town");
+    for (what, name, _) in New::ALL {
+        let before = window.doc().map.clone();
+        window.maps.add(what);
+        window.wait(2);
+        assert_ne!(window.doc().map, before, "{name}");
+        assert_eq!(window.doc().chosen.len(), 1, "{name}");
+    }
+    window.checked();
+}
+
+#[test]
+fn a_file_that_somebody_else_changed_is_read_again() {
+    let mut window = Window::new("outside", "meadow");
+    let file = window.file("meadow.map");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let name = window.doc().map.name.clone();
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    std::fs::write(&file, text.replacen(&name, "Another name", 1)).unwrap();
+    for _ in 0..150 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        window.wait(1);
+        if window.doc().map.name == "Another name" {
+            assert!(!window.doc().changed());
+            return;
+        }
+    }
+    panic!("it was not read again");
+}
+
+#[test]
+fn a_row_of_the_hierarchy_chooses() {
+    let mut window = Window::new("tree", "town");
+    window.maps.tree.search_for("notice board");
+    window.wait(2);
+    let object = Item::Of(At::Object(window.doc().map.objects[0].id));
+    let row = window.rect("map row", &format!("{object:?}"));
+    window.click(row.center());
+    assert_eq!(window.doc().chosen, [object]);
+    // Two clicks look at it.
+    let before = window.doc().view.unwrap();
+    window.wait(6);
+    window.quick_click(row.center());
+    window.quick_click(row.center());
+    assert_ne!(window.doc().view.unwrap().look_at, before.look_at);
+}
+
+#[test]
+fn a_portal_leads_to_the_other_side() {
+    let mut window = Window::new("portal", "town");
+    let portal = window.doc().map.portals[0].clone();
+    window.maps.go_to = Some((portal.map.clone(), portal.to));
+    window.wait(2);
+    assert_eq!(window.maps.open, portal.map);
+    let at = window.doc().view.unwrap().look_at;
+    assert!((at.x - portal.to[0]).hypot(at.z - portal.to[1]) < 0.1);
+}

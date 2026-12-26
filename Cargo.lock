@@ -1217,10 +1217,13 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "collision",
  "engine",
  "gamedata",
  "ids",
  "interface",
+ "png",
+ "scenery",
  "serde_json",
  "story",
  "toml_edit 0.22.27",

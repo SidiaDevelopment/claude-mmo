@@ -51,6 +51,7 @@ pub struct Asked {
     pub new_folder: Option<PathBuf>,
     pub new_story: bool,
     pub new_piece: bool,
+    pub new_map: bool,
     /// Open this file, with this variant if it is an effect.
     pub open: Option<(PathBuf, Option<String>)>,
     pub reveal: Option<PathBuf>,
@@ -67,6 +68,8 @@ pub struct Places {
     pub vfx: PathBuf,
     /// `data/stories`: stories, and their pieces in a folder of it.
     pub stories: Option<PathBuf>,
+    /// `data/maps`: maps, and their components in a folder of it.
+    pub maps: Option<PathBuf>,
 }
 
 impl Places {
@@ -97,7 +100,8 @@ impl Places {
             "png" | "jpg" | "jpeg" | "ktx2" | "dds" | "tga" => File::Picture,
             "wav" | "ogg" | "mp3" => File::Sound,
             "glb" | "gltf" | "bin" => File::Model,
-            "json" | "toml" | "ron" | "map" => File::Data,
+            "map" if parent.is_some() && parent == self.maps.as_deref() => File::Map,
+            "json" | "toml" | "ron" | "map" | "ways" => File::Data,
             _ => File::Other,
         }
     }
@@ -114,7 +118,7 @@ impl Places {
                 .is_some_and(|assets| path.starts_with(assets));
         match self.sort(path) {
             File::Story | File::Piece => true,
-            File::Folder | File::Styles | File::Data | File::Variant => false,
+            File::Folder | File::Styles | File::Data | File::Variant | File::Map => false,
             _ => in_assets && !fixed,
         }
     }
@@ -129,6 +133,7 @@ impl Places {
                 | File::Effect
                 | File::Story
                 | File::Piece
+                | File::Map
         ) || crate::viewer::Viewer::handles(path)
     }
 }
@@ -169,6 +174,7 @@ impl Project {
     pub fn new(assets: Option<PathBuf>, ui: PathBuf, vfx: PathBuf, data: Option<PathBuf>) -> Self {
         let mut roots: Vec<PathBuf> = assets.into_iter().collect();
         let stories = data.as_ref().map(|data| data.join("stories"));
+        let maps = data.as_ref().map(|data| data.join("maps"));
         for folder in [&ui, &vfx] {
             if !roots.iter().any(|root| folder.starts_with(root)) {
                 roots.push(folder.clone());
@@ -180,10 +186,16 @@ impl Project {
         open.insert(ui.join("components"));
         open.insert(vfx.clone());
         open.extend(stories.clone());
+        open.extend(maps.clone());
         roots.extend(data);
         Self {
             roots,
-            places: Places { ui, vfx, stories },
+            places: Places {
+                ui,
+                vfx,
+                stories,
+                maps,
+            },
             open,
             listed: HashMap::new(),
             all: Vec::new(),
@@ -192,6 +204,12 @@ impl Project {
             filter: String::new(),
             scroll_to: None,
         }
+    }
+
+    /// The folder of the game's assets.
+    pub fn assets(&self) -> Option<PathBuf> {
+        let mut roots = self.roots.iter();
+        roots.find(|root| root.join("models").is_dir()).cloned()
     }
 
     /// Looks for files with this in their names.
@@ -303,6 +321,9 @@ impl Project {
                 if self.places.stories.is_some() {
                     asked.new_story = ui.button("New story…").clicked();
                     asked.new_piece = ui.button("New piece…").clicked();
+                }
+                if self.places.maps.is_some() {
+                    asked.new_map = ui.button("New map…").clicked();
                 }
             });
         });

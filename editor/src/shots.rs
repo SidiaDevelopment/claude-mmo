@@ -126,14 +126,15 @@ impl Shots {
 
     /// Call once in every frame, after it was built: the file to save a
     /// picture of this frame to, when it is time for one.
-    pub fn due(&mut self, frames: u32) -> Option<PathBuf> {
+    /// `ready`: what is to be seen is there. A map takes some seconds.
+    pub fn due(&mut self, frames: u32, ready: bool) -> Option<PathBuf> {
         self.settled += 1;
-        if self.waiting || self.done {
+        if self.waiting || self.done || !ready {
             return None;
         }
         let path = match &self.plan {
             Plan::Nothing => None,
-            Plan::One { path, .. } => (frames == FRAMES_BEFORE_PICTURE).then(|| path.clone()),
+            Plan::One { path, .. } => (frames >= FRAMES_BEFORE_PICTURE).then(|| path.clone()),
             Plan::Many { files } => {
                 let ready = frames >= FRAMES_BEFORE_PICTURE
                     && !self.to_show
@@ -231,10 +232,10 @@ mod tests {
         let path = PathBuf::from("editor.png");
         let mut shots = Shots::plan(Some(path.clone()), None, &[], None, false).unwrap();
         for frame in 1..FRAMES_BEFORE_PICTURE {
-            assert_eq!(shots.due(frame), None);
+            assert_eq!(shots.due(frame, true), None);
         }
-        assert_eq!(shots.due(FRAMES_BEFORE_PICTURE), Some(path.clone()));
-        assert_eq!(shots.due(FRAMES_BEFORE_PICTURE + 1), None);
+        assert_eq!(shots.due(FRAMES_BEFORE_PICTURE, true), Some(path.clone()));
+        assert_eq!(shots.due(FRAMES_BEFORE_PICTURE + 1, true), None);
         assert!(shots.result().is_err());
         assert!(shots.saved(&path, Ok(())));
         assert_eq!(shots.result(), Ok(()));
@@ -265,10 +266,10 @@ mod tests {
             if let Some(time) = shots.time_to_show(Some(2.0)) {
                 shown.push((frame, time));
             }
-            if let Some(path) = shots.due(frame) {
+            if let Some(path) = shots.due(frame, true) {
                 written.push((frame, path.clone()));
                 // The picture arrives while the same time is still shown.
-                assert_eq!(shots.due(frame + 1), None);
+                assert_eq!(shots.due(frame + 1, true), None);
                 ended = shots.saved(&path, Ok(()));
             }
         }
@@ -296,7 +297,7 @@ mod tests {
         let mut shots = Shots::plan(None, folder, &[0.2, 1.0], Some("fire"), false).unwrap();
         shots.time_to_show(Some(2.0));
         let path = (1..40)
-            .find_map(|frame| shots.due(frame))
+            .find_map(|frame| shots.due(frame, true))
             .expect("a picture");
         let error = ScreenshotError::Io(std::io::Error::other("full"));
         assert!(shots.saved(&path, Err(error)));

@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use gamedata::GameData;
 use ids::asset::{AssetId, Claimed};
+use ids::Id;
 use story::file::{parse, Kind, QuestInfo, StoryFile};
 use story::{
     overview, parse_piece, Edit, In, KnownStory, Names, NodeId, Overview, PieceFile, Problem,
@@ -16,6 +17,7 @@ use story::{
 use super::canvas::Look;
 use super::facts::{Facts, StoryFacts};
 use super::history::History;
+use crate::files::retire;
 
 /// In front of the keys of the entries of pieces: their folder, and no story can have it.
 const PIECES: &str = "pieces/";
@@ -784,7 +786,7 @@ impl Library {
             };
             let list = self.folder.join("retired.toml");
             let before = std::fs::read_to_string(&list).map_err(|e| failed(&list, e))?;
-            let after = retire(&before, id).map_err(|e| failed(&list, e))?;
+            let after = retire(&before, StoryId::KIND, id.0).map_err(|e| failed(&list, e))?;
             std::fs::write(&list, after).map_err(|e| failed(&list, e))?;
             let path = self.path(&entry.key);
             if let Err(error) = std::fs::remove_file(&path) {
@@ -963,23 +965,6 @@ fn blank_piece(id: AssetId, key: &str, name: &str) -> Option<PieceFile> {
     });
     let parsed = parse_piece(key, &text.to_string());
     parsed.piece.filter(|_| parsed.problems.is_empty())
-}
-
-/// Adds the number of a story to the text of `retired.toml`, and changes
-/// nothing else in it.
-fn retire(text: &str, id: StoryId) -> Result<String, String> {
-    let mut document: toml_edit::DocumentMut = text.parse().map_err(|e| format!("{e}"))?;
-    let list = document
-        .entry("story")
-        .or_insert(toml_edit::value(toml_edit::Array::new()));
-    let list = list
-        .as_array_mut()
-        .ok_or("the list of numbers is no list")?;
-    let known: HashSet<i64> = list.iter().filter_map(|n| n.as_integer()).collect();
-    if !known.contains(&i64::from(id.0)) {
-        list.push(i64::from(id.0));
-    }
-    Ok(document.to_string())
 }
 
 /// "40 gold", "gold: 40 + 10 x "helped"".

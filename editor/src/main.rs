@@ -10,6 +10,7 @@ mod effects;
 mod fields;
 mod files;
 mod icons;
+mod maps;
 mod preview;
 mod project;
 mod session;
@@ -32,6 +33,7 @@ use interface::style::Sort;
 use interface::{file, skin};
 
 use effects::{Effects, Orbit, Preset, Start};
+use maps::Maps;
 use project::Project;
 use shell::{Answer, Ask, Can, Command, Shell};
 use shots::Shots;
@@ -125,6 +127,8 @@ struct Options {
     look_at: Option<[f32; 3]>,
     #[command(flatten)]
     stories: stories::StoryOptions,
+    #[command(flatten)]
+    maps: maps::MapOptions,
     /// Start with this file open, as a click on it in the Project panel
     /// opens it: a picture, a model, a sound, or any file with a workspace.
     /// From the folder above the assets, or a whole path
@@ -194,6 +198,8 @@ enum Active {
     Effects,
     /// A story or a piece of stories.
     Stories,
+    /// A map.
+    Maps,
     /// A picture, a model or a sound, to look at.
     Viewer,
 }
@@ -204,7 +210,9 @@ struct Editor {
     viewer: viewer::Viewer,
     /// Made when a story is first opened: only then is the game data read.
     stories: Option<Stories>,
-    /// The folder of the game data, with the stories.
+    /// Made when a map is first opened.
+    maps: Option<Maps>,
+    /// The folder of the game data, with the stories and the maps.
     data: PathBuf,
     /// Where the open files and the layout are kept for the next run, and
     /// what was last written there. None: this run is not remembered.
@@ -221,6 +229,8 @@ struct Editor {
     note: String,
     /// The effects were shown in the last frame.
     was_effects: bool,
+    /// The same for the maps.
+    was_maps: bool,
     styled: bool,
     shots: Shots,
     frames: u32,
@@ -235,6 +245,7 @@ impl Editor {
             Active::Interface => Some(self.workspace.current_path()),
             Active::Effects => self.effects.current_path(),
             Active::Stories => self.stories.as_ref().and_then(Stories::current_path),
+            Active::Maps => self.maps.as_ref().and_then(Maps::current_path),
             Active::Viewer => self.viewer.current_path(),
         }
     }
@@ -242,6 +253,22 @@ impl Editor {
     /// The file is a story or a piece.
     fn is_story(&self, path: &Path) -> bool {
         path.starts_with(self.data.join("stories")) && path.extension().is_some_and(|e| e == "json")
+    }
+
+    fn is_map(&self, path: &Path) -> bool {
+        path.parent() == Some(self.data.join("maps").as_path())
+            && path.extension().is_some_and(|e| e == "map")
+    }
+
+    /// The workspace of the maps. None: they cannot be read, which is said.
+    fn maps(&mut self) -> Option<&mut Maps> {
+        if self.maps.is_none() {
+            match Maps::new(&self.data, self.shell.project.assets()) {
+                Ok(maps) => self.maps = Some(maps),
+                Err(problem) => self.say(format!("The maps cannot be read: {problem}")),
+            }
+        }
+        self.maps.as_mut()
     }
 
     fn stories(&mut self) -> &mut Stories {
@@ -254,12 +281,16 @@ impl Editor {
     fn changed_paths(&self) -> Vec<PathBuf> {
         let mut changed = self.workspace.changed_paths();
         changed.extend(self.stories.iter().flat_map(Stories::changed_paths));
+        changed.extend(self.maps.iter().flat_map(Maps::changed_paths));
         changed
     }
 
     fn save_path(&mut self, path: &Path) -> bool {
         if self.is_story(path) {
             return self.stories().save_path(path);
+        }
+        if self.is_map(path) {
+            return self.maps().is_some_and(|maps| maps.save_path(path));
         }
         self.workspace.save_path(path)
     }
@@ -269,6 +300,9 @@ impl Editor {
         self.note.clone_from(&self.workspace.shared.note);
         if let Some(stories) = &mut self.stories {
             stories.run(&Command::SaveAll);
+        }
+        if let Some(maps) = &mut self.maps {
+            maps.save_all_now();
         }
     }
 
@@ -286,6 +320,15 @@ impl Editor {
                 let short = self.shell.project.short(path);
                 self.say(format!("{short} cannot be opened here."));
             }
+        } else if self.is_map(path) {
+            let short = self.shell.project.short(path);
+            match self.maps().map(|maps| maps.open_path(path)) {
+                Some(true) => self.active = Active::Maps,
+                Some(false) => self.say(format!("{short} cannot be opened here.")),
+                None => {}
+            }
+        } else if path.starts_with(self.data.join("maps").join("components")) {
+            self.open_map_component(path);
         } else if self.viewer.open_path(path) {
             self.active = Active::Viewer;
             self.note = format!("Opened {}.", self.shell.project.short(path));
@@ -301,6 +344,16 @@ impl Editor {
             let why =
                 refusal.map_or_else(|| format!("{short} cannot be opened here."), str::to_owned);
             self.say(why);
+        }
+    }
+
+    /// A component of maps has no workspace of its own: it is shown in the list below a map.
+    fn open_map_component(&mut self, path: &Path) {
+        let shown = self.maps().is_some_and(|maps| maps.show_component(path));
+        if shown {
+            self.active = Active::Maps;
+        } else {
+            self.say("Open a map first: its components are in the list below it.".to_owned());
         }
     }
 
@@ -490,6 +543,10 @@ impl Editor {
         let was_current = self.current().as_deref() == Some(path);
         if self.is_story(path) {
             self.stories().discard(path);
+        } else if self.is_map(path) {
+            if let Some(maps) = &mut self.maps {
+                maps.discard(path);
+            }
         } else {
             self.workspace.close_path(path);
         }
@@ -528,6 +585,10 @@ impl Editor {
                 tab.clone_from(&to);
             }
         }
+        // A map that was made, or gone to through a portal.
+        if let Some(path) = self.maps.as_mut().and_then(Maps::take_opened) {
+            self.open(&path, None);
+        }
         let current = self.current();
         if let Some(path) = &current {
             if !self.shell.tabs.contains(path) {
@@ -546,6 +607,9 @@ impl Editor {
         if let Some(stories) = &self.stories {
             stories.marks(&mut marks);
         }
+        if let Some(maps) = &self.maps {
+            maps.marks(&mut marks);
+        }
         let save_all = !self.changed_paths().is_empty();
 
         let active = self.active;
@@ -560,6 +624,7 @@ impl Editor {
                 ..self.effects.can()
             },
             Active::Stories => self.stories.as_ref().map(Stories::can).unwrap_or_default(),
+            Active::Maps => self.maps.as_ref().map(Maps::can).unwrap_or_default(),
             Active::Viewer => Can {
                 file: true,
                 new_panel: true,
@@ -569,6 +634,7 @@ impl Editor {
         let can = Can { save_all, ..can };
         let (workspace, effects) = (&mut self.workspace, &mut self.effects);
         let (stories, viewer) = (&mut self.stories, &mut self.viewer);
+        let maps = &mut self.maps;
         let mut commands = self.shell.menu(&mut root, can, |ui| match active {
             Active::Nothing => {}
             Active::Viewer => viewer.view_menu(ui),
@@ -577,6 +643,11 @@ impl Editor {
             Active::Stories => {
                 if let Some(stories) = stories {
                     stories.view_menu(ui);
+                }
+            }
+            Active::Maps => {
+                if let Some(maps) = maps {
+                    maps.view_menu(ui);
                 }
             }
         });
@@ -597,6 +668,12 @@ impl Editor {
                     stories.toolbar(&mut root);
                 }
             }
+            Active::Maps => {
+                if let Some(maps) = &mut self.maps {
+                    maps.begin(egui);
+                    maps.toolbar(&mut root);
+                }
+            }
         }
         let (note, right) = match (active, &self.stories) {
             (Active::Interface, _) => {
@@ -605,6 +682,10 @@ impl Editor {
             (Active::Effects, _) => (self.note.as_str(), self.effects.status()),
             (Active::Stories, Some(stories)) => (stories.note(), stories.status()),
             (Active::Viewer, _) => (self.note.as_str(), self.viewer.status()),
+            (Active::Maps, _) => match &self.maps {
+                Some(maps) => (maps.told(), maps.status()),
+                None => (self.note.as_str(), Vec::new()),
+            },
             _ => (self.note.as_str(), Vec::new()),
         };
         let mut right = right;
@@ -621,14 +702,19 @@ impl Editor {
         let shown = current.as_deref().map(|path| (path, variant.as_deref()));
         let mut asked = project::Asked::default();
         // What a workspace has below the files.
-        let has_lower = matches!(active, Active::Interface | Active::Stories);
+        let has_lower = matches!(active, Active::Interface | Active::Stories | Active::Maps);
         let wide = active == Active::Stories && self.stories.as_ref().is_some_and(Stories::wide);
         if (self.shell.show_project || has_lower) && !wide {
             let (shell, workspace) = (&mut self.shell, &mut self.workspace);
-            let stories = &mut self.stories;
+            let (stories, maps) = (&mut self.stories, &mut self.maps);
             let mut lower = |ui: &mut egui::Ui| match (active, stories.as_mut()) {
                 (Active::Stories, Some(stories)) => stories.lower(ui),
                 (Active::Interface, _) => workspace.hierarchy(ui),
+                (Active::Maps, _) => {
+                    if let Some(maps) = maps {
+                        maps.lower(ui);
+                    }
+                }
                 _ => {}
             };
             let left = egui::Panel::left("left")
@@ -664,6 +750,11 @@ impl Editor {
                 }
             }
             Active::Viewer => self.viewer.sides(&mut root, self.shell.show_inspector),
+            Active::Maps => {
+                if let Some(maps) = &mut self.maps {
+                    maps.sides(&mut root, self.shell.show_inspector);
+                }
+            }
         }
         commands.extend(self.shell.tab_strip(&mut root, current.as_deref(), &marks));
         // What the menus ask of the open file, before its frame ends.
@@ -672,6 +763,11 @@ impl Editor {
                 (_, Command::SaveAll, _) => self.save_all(),
                 (Active::Interface, _, _) => self.workspace.run(command),
                 (Active::Stories, _, Some(stories)) => stories.run(command),
+                (Active::Maps, ..) => {
+                    if let Some(maps) = &mut self.maps {
+                        maps.run(command);
+                    }
+                }
                 _ => {}
             }
         }
@@ -680,6 +776,11 @@ impl Editor {
             (Active::Effects, _) => self.effects.center(&mut root),
             (Active::Stories, Some(stories)) => stories.center(&mut root),
             (Active::Viewer, _) => self.viewer.center(&mut root),
+            (Active::Maps, _) if self.maps.is_some() => {
+                if let Some(maps) = &mut self.maps {
+                    maps.center(&mut root);
+                }
+            }
             _ => Shell::empty(&mut root),
         }
         match active {
@@ -688,6 +789,7 @@ impl Editor {
             Active::Effects => self.shell.shortcuts(egui, "Effects", effects::KEYS),
             Active::Stories => self.shell.shortcuts(egui, "Stories", stories::KEYS),
             Active::Viewer => self.shell.shortcuts(egui, "Models", viewer::KEYS),
+            Active::Maps => self.shell.shortcuts(egui, "Maps", maps::KEYS),
         }
 
         if let Some((path, variant)) = asked.open {
@@ -727,6 +829,12 @@ impl Editor {
         if asked.new_story || asked.new_piece {
             self.active = Active::Stories;
             self.stories().ask_new(asked.new_piece);
+        }
+        if asked.new_map {
+            if let Some(maps) = self.maps() {
+                maps.ask_new();
+                self.active = Active::Maps;
+            }
         }
         if let Some(note) = asked.note {
             self.say(note);
@@ -886,6 +994,14 @@ impl App for Editor {
         if in_viewer {
             self.viewer.prepare(ctx);
         }
+        let in_maps = self.active == Active::Maps;
+        if let Some(maps) = self.maps.as_mut().filter(|_| in_maps) {
+            maps.prepare(ctx);
+        }
+        if self.was_maps && !in_maps {
+            Maps::leave(ctx);
+        }
+        self.was_maps = in_maps;
         let quit = self.panels(&egui);
         // Now and then, so that a run that is killed is remembered too.
         if quit || self.frames.is_multiple_of(120) {
@@ -904,12 +1020,18 @@ impl App for Editor {
         if in_viewer && self.active == Active::Viewer {
             self.viewer.finish(ctx);
         }
+        if in_maps && self.active == Active::Maps {
+            if let Some(maps) = &mut self.maps {
+                maps.finish(ctx);
+            }
+        }
         let title = self.window_title();
         if title != self.title {
             ctx.set_window_title(&title);
             self.title = title;
         }
-        if let Some(path) = self.shots.due(self.frames) {
+        let ready = self.maps.as_ref().is_none_or(Maps::is_ready);
+        if let Some(path) = self.shots.due(self.frames, ready) {
             ctx.save_screenshot(path);
         }
     }
@@ -1095,6 +1217,17 @@ fn run(options: Options) -> anyhow::Result<()> {
         !(in_effects && in_stories),
         "--effect cannot be used with --story"
     );
+    let in_maps = options.maps.wanted();
+    anyhow::ensure!(
+        !(in_maps && (in_effects || in_stories)),
+        "--map cannot be used with --effect or --story"
+    );
+    let maps = in_maps.then(|| -> Result<Maps, String> {
+        let mut maps = Maps::new(&data, assets.clone())?;
+        maps.start(&options.maps)?;
+        Ok(maps)
+    });
+    let maps = maps.transpose().map_err(anyhow::Error::msg)?;
     let stories = in_stories.then(|| Stories::new(&options.stories));
     let stories = stories.transpose().map_err(anyhow::Error::msg)?;
     let start = Start {
@@ -1132,6 +1265,8 @@ fn run(options: Options) -> anyhow::Result<()> {
         Active::Effects
     } else if in_stories {
         Active::Stories
+    } else if in_maps {
+        Active::Maps
     } else {
         Active::Interface
     };
@@ -1174,6 +1309,7 @@ fn run(options: Options) -> anyhow::Result<()> {
             workspace,
             effects,
             stories,
+            maps,
             viewer: viewer::Viewer::new(),
             data,
             session: None,
@@ -1183,6 +1319,7 @@ fn run(options: Options) -> anyhow::Result<()> {
             active,
             note: String::new(),
             was_effects: false,
+            was_maps: false,
             styled: false,
             shots,
             frames: 0,
@@ -1262,6 +1399,7 @@ mod tests {
             workspace,
             effects: Effects::new(start).unwrap(),
             stories: None,
+            maps: None,
             viewer: viewer::Viewer::new(),
             data: data.clone(),
             session: None,
@@ -1271,6 +1409,7 @@ mod tests {
             active: Active::Interface,
             note: String::new(),
             was_effects: false,
+            was_maps: false,
             styled: false,
             shots: Shots::plan(None, None, &[], None, false).unwrap(),
             frames: 0,

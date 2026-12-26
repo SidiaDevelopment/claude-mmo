@@ -92,6 +92,23 @@ pub fn rename_component(from: &Path, to: &Path) -> Result<(), String> {
     std::fs::write(to, component.to_text()).map_err(|e| failed(to, e))
 }
 
+/// Adds the number of something that was deleted to the text of `retired.toml`, and changes
+/// nothing else in it. `kind`: "story", "area".
+pub fn retire(text: &str, kind: &str, number: u16) -> Result<String, String> {
+    let mut document: toml_edit::DocumentMut = text.parse().map_err(|e| format!("{e}"))?;
+    let list = document
+        .entry(kind)
+        .or_insert(toml_edit::value(toml_edit::Array::new()));
+    let list = list
+        .as_array_mut()
+        .ok_or("the list of numbers is no list")?;
+    let number = i64::from(number);
+    if !list.iter().any(|known| known.as_integer() == Some(number)) {
+        list.push(number);
+    }
+    Ok(document.to_string())
+}
+
 /// The files in these folders, data and code, that have this id in them.
 pub fn naming(id: AssetId, folders: &[&Path]) -> Vec<PathBuf> {
     let endings = ["json", "component", "map", "toml", "vfx", "variants", "rs"];

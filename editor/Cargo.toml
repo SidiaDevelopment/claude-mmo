@@ -3,7 +3,7 @@ name = "editor"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-description = "The editor of the game: screens of the interface, effects and stories, later maps."
+description = "The editor of the game: screens of the interface, effects, stories and maps."
 
 [[bin]]
 name = "mmo-editor"
@@ -21,6 +21,10 @@ vfx.workspace = true
 gamedata.workspace = true
 ids.workspace = true
 story.workspace = true
+# For the maps workspace.
+collision.workspace = true
+scenery.workspace = true
+png = "0.18.1"
 serde_json = "1"
 toml_edit = "0.22"
 

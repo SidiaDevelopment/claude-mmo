@@ -90,6 +90,8 @@ pub enum File {
     Story,
     /// Boxes that several stories use.
     Piece,
+    /// What the players walk on.
+    Map,
     Picture,
     Sound,
     Model,
@@ -109,6 +111,7 @@ impl File {
             Self::Variant => "variants",
             Self::Story => "stories",
             Self::Piece => "pieces of stories",
+            Self::Map => "maps",
             Self::Picture => "pictures",
             Self::Sound => "sounds",
             Self::Model => "models",
@@ -128,6 +131,7 @@ impl File {
             Self::Variant => Some(Color32::from_rgb(245, 200, 150)),
             Self::Story => Some(Color32::from_rgb(150, 205, 120)),
             Self::Piece => Some(Color32::from_rgb(190, 215, 150)),
+            Self::Map => Some(Color32::from_rgb(235, 140, 130)),
             _ => None,
         }
     }
@@ -195,6 +199,20 @@ pub fn file(painter: &Painter, rect: Rect, sort: File, color: Color32) {
             painter.rect_stroke(rect.shrink2(vec2(0.0, 2.5)), 2.0, thin, StrokeKind::Inside);
             painter.circle_filled(c + vec2(-3.0, 0.0), 1.5, color);
             painter.circle_filled(c + vec2(3.0, 0.0), 1.5, color);
+        }
+        File::Map => {
+            // A folded map.
+            let x = [-6.5, -2.2, 2.2, 6.5].map(|x| c.x + x);
+            let y = |i: usize| if i.is_multiple_of(2) { -1.2 } else { 1.2 };
+            let top: Vec<_> = (0..4)
+                .map(|i| engine::egui::pos2(x[i], c.y - 5.0 + y(i)))
+                .collect();
+            let mut around = top.clone();
+            around.extend(top.iter().rev().map(|at| *at + vec2(0.0, 10.0)));
+            painter.add(Shape::closed_line(around, thin));
+            for at in &top[1..3] {
+                painter.line_segment([*at, *at + vec2(0.0, 10.0)], thin);
+            }
         }
         File::Picture => {
             painter.rect_stroke(rect.shrink2(vec2(0.0, 1.5)), 1.5, thin, StrokeKind::Inside);
