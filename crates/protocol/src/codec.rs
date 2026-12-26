@@ -151,6 +151,56 @@ mod tests {
         }
     }
 
+    /// New messages are appended: what older ones look like stays the same.
+    #[test]
+    fn conversations_and_quests_travel() {
+        let requests = [
+            (GameRequest::CancelLogout, vec![9]),
+            (
+                GameRequest::Talk {
+                    target: EntityId(5),
+                },
+                vec![10, 5],
+            ),
+            (GameRequest::TalkContinue, vec![11]),
+            (GameRequest::TalkChoose { option: 255 }, vec![12, 255]),
+            (GameRequest::TalkLeave, vec![13]),
+        ];
+        for (request, bytes) in requests {
+            assert_eq!(encode(&request).unwrap(), bytes);
+            assert_eq!(decode::<GameRequest>(&bytes).unwrap(), request);
+        }
+        let events = [
+            GameEvent::TalkLine {
+                speaker: TalkSpeaker::Entity(EntityId(7)),
+                text: "Größe".into(),
+            },
+            GameEvent::TalkEnded {
+                shop: Some(EntityId(7)),
+            },
+            GameEvent::Quest {
+                story: StoryId(3),
+                phase: QuestPhase::Active,
+                stage: Some(10),
+                counts: vec![3, 0],
+            },
+            GameEvent::Notice { text: "Hm.".into() },
+        ];
+        for event in events {
+            let msg = ServerMsg::Game(event);
+            assert_eq!(decode::<ServerMsg>(&encode(&msg).unwrap()).unwrap(), msg);
+        }
+    }
+
+    /// The most that there can be to choose from fits into a frame.
+    #[test]
+    fn the_largest_choice_fits() {
+        let msg = ServerMsg::Game(GameEvent::TalkOptions {
+            options: vec!["€".repeat(MAX_TALK_TEXT); MAX_TALK_OPTIONS],
+        });
+        assert!(encode(&msg).unwrap().len() <= MAX_SERVER_FRAME);
+    }
+
     proptest! {
         #[test]
         fn garbage_never_panics(bytes in proptest::collection::vec(any::<u8>(), 0..600)) {
