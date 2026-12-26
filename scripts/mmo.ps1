@@ -12,6 +12,7 @@ Backend control. Run from anywhere:  scripts\mmo.ps1 <command>
   reset-db        Delete ALL accounts, characters and items (asks first).
   cert [host..]   (Re)create the development certificate, optionally for extra host names or IPs.
   play            Start a game client.
+  stories         Check data\stories: prints every problem as  file: node N: reason.
   check           Quick check, a few minutes, no Docker: everything compiles, lint, fast tests.
   check-full      Full diagnostic on the separate test backend (under an hour): failure
                   checks, 200 bots for 10 minutes, audit of every item and all gold.
@@ -210,6 +211,10 @@ switch ($Command) {
         # Starts one game client (build takes a few minutes the first time).
         cargo run --release -p client --bin mmo-client -- @Rest
     }
+    "stories" {
+        cargo run --quiet -p storycheck -- (Join-Path $Root "data")
+        if ($LASTEXITCODE -ne 0) { throw "there are errors in data\stories" }
+    }
     "check" {
         # Quick: nothing here needs Docker or a database.
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -217,7 +222,7 @@ switch ($Command) {
         if ($LASTEXITCODE -ne 0) { throw "formatting differs (run: cargo fmt --all)" }
         cargo clippy --workspace --all-targets -- -D warnings
         if ($LASTEXITCODE -ne 0) { throw "compile or lint errors" }
-        cargo test -q -p protocol -p gamedata -p rules -p collision -p netclient -p bots -p client
+        cargo test -q -p protocol -p gamedata -p ids -p story -p rules -p collision -p netclient -p bots -p client
         if ($LASTEXITCODE -ne 0) { throw "tests failed" }
         Write-Host ("Quick check passed in {0:n0} s. For the full diagnostic: scripts\mmo.ps1 check-full" -f $sw.Elapsed.TotalSeconds)
     }
