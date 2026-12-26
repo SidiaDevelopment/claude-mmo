@@ -67,6 +67,7 @@ crates/svc-common   logging, env config, internal secret, health     (lead)
 crates/rules        item rules (and trade rules, phase 2). Pure: no I/O, no async,
                     no networking, no database.
 crates/collision    movement + collision on parry, shared by core, client, bots
+crates/scenery      draws a map: ground, things, grass, water, sky, weather; shared by client and editor
 crates/engine       client engine. Knows nothing about this game.
 crates/netclient    async client library: login HTTPS + QUIC session. Used by
                     the game client and the bots.

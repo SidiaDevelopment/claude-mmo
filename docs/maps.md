@@ -208,6 +208,13 @@ Stage 1 (view and place):
   refused as in the Stories workspace; removed numbers are retired.
 * A new map from nothing: size, flat ground, a spawn; it loads in the game.
 
+Stage 1 is built (see "Maps" in `editor/README.md`). The scene comes from
+`crates/scenery`, which the client uses too; people, monsters, effects,
+changing weather and sound are only in the game. A component may have a
+`title`, which lists show instead of its `name`. The editor also opens maps
+with mistakes (`GameData::load_maps_to_repair`); the server refuses them.
+Renaming or deleting what a story uses is refused with the list of stories.
+
 Stage 2 (shape and people):
 * Sculpt the ground (raise, lower, smooth, flatten, with the walked and
   the drawn ground kept together) and paint what covers it; water level.
