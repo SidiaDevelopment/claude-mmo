@@ -3,38 +3,37 @@
 
 use engine::Vec3;
 use gamedata::GameData;
-use protocol::{EntityKind, EntitySpawn};
+use protocol::{ActivityId, EntityKind, EntitySpawn, ItemId, MapId, MonsterId, NpcId, PersonId};
 
 use super::interpolation::Track;
-use super::inventory::item_name;
+use super::names::{item_name, known};
 use super::to_glam;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
     Player {
-        weapon: Option<String>,
+        weapon: Option<ItemId>,
         level: u8,
     },
     Monster {
-        key: String,
+        id: MonsterId,
         elite: bool,
     },
     Loot {
-        item: String,
+        item: ItemId,
         yours: bool,
     },
     Npc {
-        key: String,
+        id: NpcId,
         sells: bool,
     },
-    /// Somebody of the town with a daily routine. `person`: key in the people file of
-    /// the map, `doing`: an activity key, or "walk".
+    /// Somebody of the town with a daily routine: one of the people of the map.
     Townsperson {
-        person: String,
-        doing: String,
+        person: PersonId,
+        doing: ActivityId,
     },
     Portal {
-        target_map: String,
+        target_map: MapId,
     },
 }
 
@@ -50,8 +49,8 @@ pub struct Entity {
 }
 
 impl Entity {
-    /// `map`: key of the map it is on.
-    pub fn new(data: &GameData, map: &str, spawn: EntitySpawn) -> Self {
+    /// `map`: the one it is on.
+    pub fn new(data: &GameData, map: MapId, spawn: EntitySpawn) -> Self {
         let alive = |kind, name| (kind, name, 0, 0, false);
         let (kind, name, hp, max_hp, dead) = match spawn.kind {
             EntityKind::Player {
@@ -67,27 +66,27 @@ impl Entity {
                 hp,
                 max_hp,
             } => {
-                let def = data.monsters.get(&monster);
-                let name = def.map_or_else(|| monster.clone(), |m| m.name.clone());
+                let def = known(&data.monsters, monster);
+                let name = def.map_or("Unknown monster", |m| &m.name).to_owned();
                 let kind = Kind::Monster {
-                    key: monster,
+                    id: monster,
                     elite: def.is_some_and(|m| m.elite),
                 };
                 (kind, name, hp, max_hp, hp == 0)
             }
             EntityKind::Loot { item, yours } => {
-                let name = item_name(data, &item).to_owned();
+                let name = item_name(data, item).to_owned();
                 alive(Kind::Loot { item, yours }, name)
             }
             EntityKind::Npc { npc } => {
-                let def = data.npcs.get(&npc);
-                let name = def.map_or_else(|| npc.clone(), |n| n.name.clone());
+                let def = known(&data.npcs, npc);
+                let name = def.map_or("Stranger", |n| &n.name).to_owned();
                 let sells = def.is_some_and(|n| !n.sells.is_empty());
-                alive(Kind::Npc { key: npc, sells }, name)
+                alive(Kind::Npc { id: npc, sells }, name)
             }
             EntityKind::Townsperson { person, doing } => {
-                let def = data.people.get(map).and_then(|p| p.person(&person));
-                let name = def.map_or_else(|| person.clone(), |p| p.name.clone());
+                let def = data.people.get(map).and_then(|p| known(&p.persons, person));
+                let name = def.map_or("Stranger", |p| &p.name).to_owned();
                 alive(Kind::Townsperson { person, doing }, name)
             }
             EntityKind::Portal { name, target_map } => alive(Kind::Portal { target_map }, name),

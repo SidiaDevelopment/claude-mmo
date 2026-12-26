@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use common::*;
 use core_service::store::PgStore;
 use protocol::{
-    ActionError, ActionKind, EntityId, EntityKind, GameEvent, GameRequest, ItemError, ItemRequest,
-    MoveInput, ShopRequest, TradeRequest, Vec3,
+    ActionError, ActionKind, EntityId, EntityKind, GameEvent, GameRequest, ItemError, ItemId,
+    ItemRequest, MoveInput, ShopRequest, SkillId, TradeRequest, Vec3,
 };
 use rules::Place;
 use sqlx::PgPool;
@@ -85,7 +85,10 @@ async fn kill_loot_equip_leave_and_restart(pool: PgPool) {
         _ => None,
     };
     let item = gateway.game("the item", "Alice", gained).await;
-    assert_eq!((item.template.as_str(), item.slot), ("rusty_sword", 0));
+    assert_eq!(
+        (item_key(item.template).as_str(), item.slot),
+        ("rusty_sword", 0)
+    );
     assert_eq!(
         item_rows(&pool, a).await[&item.id],
         ("rusty_sword".into(), Place::Bag(0))
@@ -112,8 +115,8 @@ async fn kill_loot_equip_leave_and_restart(pool: PgPool) {
         _ => None,
     };
     assert_eq!(
-        other.game("Appearance", "Bob", weapon).await.as_deref(),
-        Some("rusty_sword")
+        other.game("Appearance", "Bob", weapon).await,
+        Some(common::item("rusty_sword"))
     );
     type Row = (String, String, Option<String>, Option<String>, i64);
     let audit: Vec<Row> =
@@ -175,7 +178,7 @@ async fn find_drop(gateway: &mut Gateway, character: Uuid) -> EntityId {
         GameEvent::Spawn(s)
             if s.kind
                 == (EntityKind::Loot {
-                    item: "rusty_sword".into(),
+                    item: item("rusty_sword"),
                     yours: true,
                 }) =>
         {
@@ -307,10 +310,14 @@ fn hostile_request(random: &mut fastrand::Rng, items: &[Uuid]) -> GameRequest {
     let quantity = random.choice([0, 1, 2, 99, 100, u16::MAX]).unwrap();
     match random.u8(..18) {
         12 | 13 => {
-            let key = ["health_potion", "iron_sword", "", "relic", "'; --\u{0}"];
+            let known = ["health_potion", "iron_sword", "relic"].map(common::item);
+            let any = ItemId(random.u16(..));
+            let template = *random
+                .choice([&known[0], &known[1], &known[2], &any, &ItemId(0)])
+                .unwrap();
             let op = ShopRequest::Buy {
                 npc: entity(random),
-                item: random.choice(key).unwrap().into(),
+                item: template,
                 quantity,
             };
             let req = random.u32(..);
@@ -356,12 +363,12 @@ fn hostile_request(random: &mut fastrand::Rng, items: &[Uuid]) -> GameRequest {
         1 => GameRequest::StopAttack,
         2 => {
             let skill = match random.u8(..6) {
-                0 => "power_strike".into(),
-                1 => String::new(),
-                4 => "whirlwind".into(),
-                5 => "mend".into(),
-                2 => "x".repeat(random.usize(..1900)),
-                _ => "'; DROP TABLE items; -- \u{0}\u{202e}".into(),
+                0 => common::skill("power_strike"),
+                1 => SkillId(0),
+                4 => common::skill("whirlwind"),
+                5 => common::skill("mend"),
+                2 => SkillId(u16::MAX),
+                _ => SkillId(random.u16(..)),
             };
             GameRequest::UseSkill {
                 skill,
@@ -408,7 +415,7 @@ async fn hostile_clients_break_nothing(pool: PgPool) {
         let character = new_character(&pool, name, at).await;
         for slot in 0..12 {
             let template = random
-                .choice(["iron_sword", "health_potion", "gone_from_the_data"])
+                .choice(["iron_sword", "health_potion", GONE])
                 .unwrap();
             items.push(give_item(&pool, character, template, Place::Bag(slot)).await);
         }

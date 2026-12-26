@@ -195,6 +195,7 @@ def mail(s):
     x, y = s.x / 0.013, s.y / 0.011
     row = np.floor(y)
     r = np.hypot((x + 0.5 * (row % 2)) % 1.0 - 0.5, y % 1.0 - 0.5)
+    s.feel(0.0024 * np.exp(-((r - 0.38) / 0.15) ** 2), 0.46, pt.METAL)
     return pt.shade(c, 1.10 - 0.55 * np.exp(-((r - 0.10) / 0.16) ** 2) + 0.12 * np.exp(-((r - 0.40) / 0.10) ** 2))
 
 
@@ -221,7 +222,7 @@ def body(m, look, trunk, lower):
         if not dress and look["wear"] == "tunic":
             line = np.where(z > 0, np.minimum(line, 1.350 + 2.6 * x), line)
         c = pt.shade(c, 1 - 0.35 * np.exp(-((y - line) / 0.004) ** 2))
-        return pt.mix(c, bare(s), pt.smooth(line - 0.001, line + 0.001, y))
+        return s.cover(c, bare, pt.smooth(line - 0.001, line + 0.001, y))
 
     seams = [opening] if not look.get("shirt") == "mail" else []
     if look.get("coat"):
@@ -258,10 +259,14 @@ def buttons(s, c, color):
     """A coat closed in front: a dark seam, a border and brass buttons beside it."""
     x, y, front = s.p[..., 0], s.p[..., 1], s.p[..., 2] > 0
     c = pt.shade(c, 1 - 0.5 * np.exp(-((x - 0.004) / 0.004) ** 2) * front)
+    s.h = s.h + 0.0022 * pt.smooth(0.006, 0.0, x) * pt.smooth(-0.075, -0.070, x) * front
     for side in (-0.045, 0.045):
         r = np.hypot(x - side, (y % 0.085) - 0.0425)
         c = pt.shade(c, 1 - 0.35 * np.exp(-((r - 0.012) / 0.003) ** 2) * front * (y < 1.40))
-        c = pt.mix(c, rgb(color) * 1.15, pt.smooth(0.0115, 0.0095, r) * front * (y < 1.40))
+        on = pt.smooth(0.0115, 0.0095, r) * front * (y < 1.40)
+        s.h = s.h + 0.5 * np.sqrt(np.maximum(0.0115**2 - r**2, 0)) * on
+        s.turn(on, rough=0.42, metal=pt.METAL)
+        c = pt.mix(c, rgb(color) * 1.15, on)
     return c
 
 
@@ -269,7 +274,9 @@ def diamonds(s, c, color):
     y = s.height - s.y - 0.200
     x = (s.x / 0.075) % 1.0 - 0.5
     d = abs(x) * 2 + abs(y) / 0.040
-    return pt.mix(c, rgb(color), pt.smooth(1.0, 0.92, d) * pt.smooth(0.50, 0.58, d) * 0.9)
+    on = pt.smooth(1.0, 0.92, d) * pt.smooth(0.50, 0.58, d)
+    s.h = s.h + 0.0008 * on
+    return pt.mix(c, rgb(color), on * 0.9)
 
 
 def head(m, look, woman):
@@ -349,7 +356,10 @@ def vest(m, at_trunk, look):
         x, y, front = abs(s.p[..., 0]), s.p[..., 1], s.p[..., 2] > 0
         gap = 0.022 + 0.10 * np.clip(y - 1.12, 0, 1)
         c = pt.shade(c, 1 - 0.45 * np.exp(-((x - gap) / 0.004) ** 2) * front)
-        return pt.mix(c, pt.shade(s.base(under), 0.80 + 0.3 * pt.cloud(s.p, 12, 111)), pt.smooth(gap, gap - 0.002, x) * front)
+        shirt = pt.smooth(gap, gap - 0.002, x) * front
+        s.turn(shirt, rough=pt.MATTE, h=pt.weave(s))
+        s.h = s.h - 0.0030 * shirt
+        return pt.mix(c, pt.shade(s.base(under), 0.80 + 0.3 * pt.cloud(s.p, 12, 111)), shirt)
     m.tube("vest", around(at_trunk, ((1.030, 0.002), (1.036, 0.013), (1.120, 0.011), (1.220, 0.011), (1.310, 0.011), (1.362, 0.012), (1.370, 0.002))),
            layers(pt.leather(look["vest"], seed=112, worn=0.4), pt.stitches(0.014), pt.stitches(0.014, from_end=True), open_), h.TORSO, n=20, level=True, caps=(False, False))
     shoulder_strap(m, at_trunk, pt.leather(look["vest"], seed=113, worn=0.4), 0.108, 0.062, (1.355, 1.355))
@@ -430,6 +440,7 @@ def apron(m, at_trunk, at_skirt, look):
 def pocket(s, c):
     x, y = s.p[..., 0], s.p[..., 1]
     d = np.maximum(abs(x) / 0.075, abs(y - 0.80) / 0.055)
+    pt.sewn_on(s, d, 0.065)
     c = pt.shade(c, 1 - 0.30 * np.exp(-((d - 1.0) / 0.035) ** 2) + 0.05 * (d < 1))
     return pt.shade(c, 1 - 0.18 * (d < 0.97) * pt.smooth(0.836, 0.852, y))
 
@@ -443,6 +454,7 @@ def tabard(m, at_trunk, at_skirt, color, sign):
         on = np.maximum(on, (abs(y - 1.236) < 0.009) * (x < 0.080))
         for k in (1.135, 1.105):
             on = np.maximum(on, (abs(y - k - 0.006 * np.sin(s.p[..., 0] * 2 * np.pi / 0.040)) < 0.006) * (x < 0.070))
+        pt.ribbon(s, on, s.y)
         return pt.mix(c, pt.shade(s.base(sign), 0.95 + 0.2 * (pt.cloud(s.p, 30, 119) - 0.5)), on * 0.95)
     paint = layers(pt.cloth(color, folds=0.6, fold_scale=(18, 2, 18), seed=120), pt.border(sign, 0.014), arms_)
     for facing in (0, 180):
@@ -480,7 +492,9 @@ def waist(m, at_trunk, at_skirt, look):
 
 def twisted(color):
     def paint(s):
-        return pt.shade(s.base(color), 0.92 + 0.22 * np.sin((s.x + s.y * 1.2) * 2 * np.pi / 0.020))
+        strand = np.sin((s.x + s.y * 1.2) * 2 * np.pi / 0.020)
+        s.feel(0.0016 * strand, 0.88)
+        return pt.shade(s.base(color), 0.92 + 0.22 * strand)
     return paint
 
 
@@ -731,7 +745,12 @@ def hat(m, look):
                 q[1] += edge * (0.075 * math.sin(a) ** 2 - 0.010)   # Turned up at the sides.
                 q[0] *= 1 - 0.14 * edge
             return tilt @ q + (0, 1.75, 0)
-        plaits = lambda s: pt.shade(s.base(color), 0.90 + 0.16 * np.sin(np.hypot(s.p[..., 0], s.p[..., 2]) * 2 * np.pi / 0.016 + s.p[..., 1] * 380) + 0.22 * (pt.cloud(s.p, 45, 147, 2) - 0.5))
+
+        def plaits(s):
+            plait = np.sin(np.hypot(s.p[..., 0], s.p[..., 2]) * 2 * np.pi / 0.016 + s.p[..., 1] * 380)
+            # The straws of each plait slant across it.
+            s.feel(0.0011 * plait + 0.0004 * np.sin((s.x + s.y) * 2 * np.pi / max(0.009, 4 * s.texel)), 0.70)
+            return pt.shade(s.base(color), 0.90 + 0.16 * plait + 0.22 * (pt.cloud(s.p, 45, 147, 2) - 0.5))
         crown = [(0.119, 1.752), (0.117, 1.800), (0.104, 1.845), (0.066, 1.868), (0.020, 1.873)] if straw else [(0.119, 1.752), (0.114, 1.815), (0.104, 1.862), (0.070, 1.880), (0.020, 1.874)]
         rings = [(0, 1.744, -0.008, 0.108, 0.114, 0.122), (0, 1.742, -0.008, wide, wide, wide + 0.006), (0, 1.752, -0.008, wide, wide, wide + 0.006), (0, 1.754, -0.008, 0.190, 0.196, 0.202)]
         rings += [(0, y, -0.008, r, r + 0.006, r + 0.014) for r, y in crown]
@@ -747,7 +766,10 @@ def hat(m, look):
                 return (math.sin(a) * r * 1.05, 1.742 - 0.300 * v, math.cos(a) * r - 0.010)
             m.sheet("veil", fall, 22, 5, 0.007, pt.cloth(rest[0], folds=0.7, fold_scale=(26, 4, 26), seed=150), lambda k, p: k.head(np.array([p[0], p[1] + 0.02, 0])), around=(0, 1.6, 0))
     elif kind == "knit":
-        ribs = lambda s: pt.shade(s.base(color), 0.94 + 0.13 * np.sin(s.u * 2 * np.pi * 44) + 0.15 * (pt.cloud(s.p, 20, 151) - 0.5))
+        def ribs(s):
+            rib = np.sin(s.u * 2 * np.pi * 44)
+            s.feel(0.0018 * rib + 0.0004 * np.sin(s.y * 2 * np.pi / 0.011), pt.MATTE)
+            return pt.shade(s.base(color), 0.94 + 0.13 * rib + 0.15 * (pt.cloud(s.p, 20, 151) - 0.5))
         m.tube("knit", h.full([(0, 1.722, -0.012, 0.098, 0.106, 0.114), (0, 1.718, -0.012, 0.120, 0.127, 0.138), (0, 1.735, -0.012, 0.124, 0.131, 0.142), (0, 1.756, -0.012, 0.120, 0.127, 0.138),
                                (0, 1.758, -0.012, 0.109, 0.117, 0.127), (0, 1.800, -0.016, 0.104, 0.108, 0.122), (0, 1.840, -0.026, 0.074, 0.070, 0.092), (0, 1.862, -0.040, 0.034, 0.030, 0.046)]),
                ribs, "head", n=20, level=True, caps=(False, True))

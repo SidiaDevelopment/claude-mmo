@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use anyhow::{ensure, Context, Result};
 use protocol::{
-    ChatChannel, ChatError, ChatScope, GameRequest, GroupView, SocialError, SocialNotice,
+    ChatChannel, ChatError, ChatScope, GameRequest, GroupView, MapId, SocialError, SocialNotice,
     SocialRequest, SocialState, Vec3,
 };
 use tokio::time::Instant;
@@ -229,7 +229,8 @@ async fn say(
 /// are a party; Anna, Ben and Dan are a guild.
 async fn channels(bots: &mut [Bot], map: &str) -> Result<usize> {
     for number in [ANNA, BEN, EVE] {
-        let at = bots.get(number).context("no such bot")?.me()?.map.clone();
+        let bot = bots.get(number).context("no such bot")?;
+        let at = bot.map()?.key.as_str();
         ensure!(at == map, "bot {number} is on {at}");
     }
     let to = names(bots).swap_remove(CARA);
@@ -401,18 +402,20 @@ async fn ignoring(bots: &mut [Bot], messages: &mut usize) -> Result<()> {
 
 async fn friends(bots: &mut [Bot]) -> Result<()> {
     let (anna, ben) = two(bots, ANNA, BEN)?;
+    let backend = anna.backend();
+    let (town, hunting_map) = (backend.map_id("town")?, backend.map_id(HUNTING_MAP)?);
     let name = ben.name.clone();
-    let shows = |online: bool, map: Option<&'static str>| {
+    let shows = |online: bool, map: Option<MapId>| {
         let name = name.clone();
         move |s: &SocialState| {
             let [friend] = s.friends.as_slice() else {
                 return false;
             };
-            friend.name == name && friend.online == online && friend.map.as_deref() == map
+            friend.name == name && friend.online == online && friend.map == map
         }
     };
     anna.social(&SocialRequest::FriendAdd { name: name.clone() })?;
-    until_state(anna, "a friend in town", shows(true, Some("town"))).await?;
+    until_state(anna, "a friend in town", shows(true, Some(town))).await?;
     let again = SocialRequest::FriendAdd { name: name.clone() };
     refused(anna, again, SocialError::AlreadyListed).await?;
     let own = SocialRequest::FriendAdd {
@@ -428,7 +431,7 @@ async fn friends(bots: &mut [Bot]) -> Result<()> {
     until_state(
         anna,
         "the friend on the other map",
-        shows(true, Some(HUNTING_MAP)),
+        shows(true, Some(hunting_map)),
     )
     .await?;
     let seen = anna.view.social.notices.len();
@@ -448,9 +451,9 @@ async fn friends(bots: &mut [Bot]) -> Result<()> {
         SocialNotice::FriendOnline { name: name.clone() },
     )
     .await?;
-    until_state(anna, "the friend back", shows(true, Some(HUNTING_MAP))).await?;
+    until_state(anna, "the friend back", shows(true, Some(hunting_map))).await?;
     ben.travel("town").await?;
-    until_state(anna, "the friend back in town", shows(true, Some("town"))).await?;
+    until_state(anna, "the friend back in town", shows(true, Some(town))).await?;
     anna.social(&SocialRequest::FriendRemove { name: name.clone() })?;
     until_state(anna, "no friends", |s| s.friends.is_empty()).await?;
     println!("friends: added, seen changing maps, leaving and coming back, removed");
@@ -516,15 +519,14 @@ async fn party(bots: &mut [Bot]) -> Result<()> {
         members
             .into_iter()
             .find(|m| m.name == name)
-            .and_then(|m| m.map.clone())
+            .and_then(|m| m.map)
     };
+    let backend = anna.backend();
+    let (town, hunting_map) = (backend.map_id("town")?, backend.map_id(HUNTING_MAP)?);
     let (a, c) = (anna.name.clone(), cara.name.clone());
-    until_state(cara, "Anna in town", |s| {
-        place(s, &a).as_deref() == Some("town")
-    })
-    .await?;
+    until_state(cara, "Anna in town", |s| place(s, &a) == Some(town)).await?;
     until_state(anna, "Cara on the other map", |s| {
-        place(s, &c).as_deref() == Some(HUNTING_MAP)
+        place(s, &c) == Some(hunting_map)
     })
     .await?;
 
@@ -581,7 +583,7 @@ pub async fn hunt(hunter: &mut Bot, count: usize) -> Result<()> {
 pub fn shares(backend: &Backend, members: u32) -> Vec<u32> {
     // docs/core-behaviour.md: 10 % more for each further member, then split.
     let share = |xp: u32| (xp * (9 + members) / 10 / members).max(1);
-    let monsters = backend.data.monsters.values();
+    let monsters = backend.data.monsters.iter();
     monsters.map(|m| share(m.xp)).collect()
 }
 

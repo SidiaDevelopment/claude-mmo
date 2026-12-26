@@ -166,7 +166,7 @@ fn every_place_of_the_design_can_be_reached() {
     }
     assert_eq!(map.npc.len(), list(&layout()["npcs"]).len());
     for npc in &map.npc {
-        check(npc.npc.clone(), npc.position);
+        check(data().npcs.label(npc.npc).to_string(), npc.position);
     }
     check("the end of the pier".into(), [8.2, 69.4]);
     check("the beach in the west".into(), [-20.0, 45.0]);
@@ -315,14 +315,19 @@ fn the_ways_of_the_townsfolk_are_free() {
     let radius = data().game.player.radius;
     let ground = |at: [f32; 2]| walk.world.ground_at(at);
     let mut wrong = vec![];
-    for spot in people.spots.values() {
+    for spot in &people.spots {
         if !stands(walk, spot.step) {
             wrong.push(format!("{}: {:?}", spot.key, spot.step));
         }
     }
     for person in &people.persons {
         for route in &person.routes {
-            let name = format!("{}, {} to {}", person.key, route.from, route.to);
+            let name = format!(
+                "{}, {} to {}",
+                person.key,
+                people.stay_label(route.from),
+                people.stay_label(route.to)
+            );
             for at in &route.line {
                 if !walk.world.is_free(ground(*at), radius) {
                     wrong.push(format!("{name}: {at:?}"));
@@ -385,12 +390,15 @@ fn water() -> impl Fn([f32; 2]) -> bool {
 fn the_townsfolk_keep_their_feet_dry() {
     let wet = water();
     let mut wrong = vec![];
-    for person in &data().people["town"].persons {
+    let people = &data().people["town"];
+    for person in &people.persons {
         for route in &person.routes {
             if let Some(at) = samples(&route.line).into_iter().find(|at| wet(*at)) {
                 wrong.push(format!(
                     "{}, {} to {}: {at:?}",
-                    person.key, route.from, route.to
+                    person.key,
+                    people.stay_label(route.from),
+                    people.stay_label(route.to)
                 ));
             }
         }
@@ -423,14 +431,20 @@ fn taut(world: &CollisionWorld, line: &[[f32; 2]], wet: impl Fn([f32; 2]) -> boo
 fn the_ways_of_the_townsfolk_are_hardly_longer_than_a_taut_string() {
     let (world, wet) = (&Walk::town().world, water());
     let (mut all, mut least) = (0.0, 0.0);
-    for person in &data().people["town"].persons {
+    let people = &data().people["town"];
+    for person in &people.persons {
         for route in &person.routes {
             let pieces = route.line.windows(2);
             let long: f32 = pieces
                 .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
                 .sum();
             let short = taut(world, &route.line, &wet);
-            let name = format!("{}, {} to {}", person.key, route.from, route.to);
+            let name = format!(
+                "{}, {} to {}",
+                person.key,
+                people.stay_label(route.from),
+                people.stay_label(route.to)
+            );
             assert!(long < short * 1.2 + 1.5, "{name}: {long} m, not {short} m");
             all += long;
             least += short;
@@ -450,7 +464,9 @@ fn from_line(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
 fn portals_lead_to_places_one_can_leave() {
     for (from, to) in [("town", "meadow"), ("meadow", "town")] {
         let mut portals = data().maps[from].portal.iter();
-        let portal = portals.find(|p| p.target_map == to).unwrap();
+        let portal = portals
+            .find(|p| p.target_map == data().maps[to].id)
+            .unwrap();
         let meadow;
         let walk = if to == "town" {
             Walk::town()

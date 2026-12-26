@@ -123,7 +123,7 @@ impl InventoryWindow {
             let offered = world.trade.offers(item.id);
             let faint = dragged == Some(item.id) || offered;
             let opacity = if faint { 0.35 } else { 1.0 };
-            let (template, quantity) = (&item.template, item.quantity);
+            let (template, quantity) = (item.template, item.quantity);
             icons::item(
                 ui.painter(),
                 rect.shrink(4.0),
@@ -185,11 +185,11 @@ impl InventoryWindow {
             };
             ui.horizontal(|ui| {
                 let font = theme::display(ui.ctx(), 20.0);
-                let name = RichText::new(item_name(&world.data, &item.template));
+                let name = RichText::new(item_name(&world.data, item.template));
                 ui.label(name.font(font).color(theme::TITLE));
             });
             ui.horizontal(|ui| {
-                if let Some(def) = world.data.items.get(&item.template) {
+                if let Some(def) = world.data.items.get(item.template) {
                     let stats = RichText::new(item_stats(def)).size(theme::SMALL);
                     ui.label(stats.color(theme::MUTED));
                 }
@@ -225,7 +225,7 @@ impl InventoryWindow {
             return;
         };
         let count = u32::from(item.quantity);
-        let name = stack_name(&world.data, &item.template, count);
+        let name = stack_name(&world.data, item.template, count);
         let values = Values::new().text("item.name", name);
         let shade = egui::Color32::from_black_alpha(110);
         let sheet = window::sheet(ctx, "destroy", shade, &values, |_, _| {});
@@ -256,7 +256,7 @@ fn drag_picture(ctx: &egui::Context, world: &World) {
             &painter,
             rect.shrink(4.0),
             &world.data,
-            &item.template,
+            item.template,
             item.quantity,
             0.9,
         );
@@ -281,7 +281,7 @@ fn put(inventory: &Inventory, item: Uuid, place: Place) -> Option<ItemRequest> {
 fn wear(data: &GameData, item: &ItemView) -> Option<ItemRequest> {
     match item.location {
         ItemLocation::Equipped => Some(ItemRequest::Unequip { item: item.id }),
-        ItemLocation::Bag => match data.items.get(&item.template)?.kind {
+        ItemLocation::Bag => match data.items.get(item.template)?.kind {
             ItemKind::Material => None,
             ItemKind::Consumable => Some(ItemRequest::Use { item: item.id }),
             ItemKind::Weapon | ItemKind::Head | ItemKind::Chest | ItemKind::Ring => {
@@ -294,9 +294,9 @@ fn wear(data: &GameData, item: &ItemView) -> Option<ItemRequest> {
 pub fn tooltip(response: &Response, data: &GameData, item: &ItemView) {
     let show = |ui: &mut Ui| {
         let font = theme::display(ui.ctx(), 19.0);
-        let name = RichText::new(item_name(data, &item.template)).font(font);
+        let name = RichText::new(item_name(data, item.template)).font(font);
         ui.label(name.color(theme::TITLE));
-        if let Some(def) = data.items.get(&item.template) {
+        if let Some(def) = data.items.get(item.template) {
             ui.label(RichText::new(item_stats(def)).color(theme::MUTED));
             if let Some(price) = shop::sell_price(data, def, 1) {
                 let text = format!("The merchant pays {} each.", theme::gold(price));

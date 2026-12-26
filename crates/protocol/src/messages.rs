@@ -1,3 +1,4 @@
+use ids::{ActivityId, ItemId, MapId, MonsterId, NpcId, PersonId, SkillId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -66,10 +67,10 @@ pub enum GameRequest {
         target: EntityId,
     },
     StopAttack,
-    /// `skill` is a key from data/skills.toml. `target` is required for
+    /// `skill` is from data/skills.toml. `target` is required for
     /// skills that target an enemy and ignored for the others.
     UseSkill {
-        skill: String,
+        skill: SkillId,
         target: Option<EntityId>,
     },
     /// Pick up a loot drop entity.
@@ -100,10 +101,10 @@ pub enum GameRequest {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ShopRequest {
-    /// `item` is a key from data/items.toml that the NPC sells.
+    /// `item` is one that the NPC sells.
     Buy {
         npc: EntityId,
-        item: String,
+        item: ItemId,
         quantity: u16,
     },
     /// Sell `quantity` units of a bag item (the whole stack or part of it).
@@ -247,8 +248,8 @@ pub enum KickReason {
 pub struct CharacterSummary {
     pub id: Uuid,
     pub name: String,
-    /// Key of the map the character is on (data/maps/<key>.toml).
-    pub map: String,
+    /// The map the character is on.
+    pub map: MapId,
 }
 
 /// Sent after `EnterWorld`, and again WITHOUT a preceding `LeftWorld` when
@@ -257,8 +258,7 @@ pub struct CharacterSummary {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EnteredWorld {
     pub character_id: Uuid,
-    /// Key of the map (data/maps/<key>.toml).
-    pub map: String,
+    pub map: MapId,
     /// The player's own entity.
     pub you: EntityId,
     pub position: Vec3,
@@ -312,8 +312,8 @@ pub const EQUIP_SLOTS: u16 = 4;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemView {
     pub id: Uuid,
-    /// Key from data/items.toml.
-    pub template: String,
+    /// What kind of item it is.
+    pub template: ItemId,
     pub location: ItemLocation,
     /// Bag index (0..BAG_SLOTS) or equipment slot number.
     pub slot: u16,
@@ -333,14 +333,14 @@ pub enum GameEvent {
     /// `EntityKind::Townsperson::doing`.
     Doing {
         id: EntityId,
-        doing: String,
+        doing: ActivityId,
     },
     /// One hit. `skill` is None for an auto-attack. Sent to everyone who sees
     /// the attacker or the target.
     Attack {
         attacker: EntityId,
         target: EntityId,
-        skill: Option<String>,
+        skill: Option<SkillId>,
         damage: u32,
         target_hp: u32,
     },
@@ -381,14 +381,14 @@ pub enum GameEvent {
     /// Another player's visible equipment changed.
     Appearance {
         id: EntityId,
-        weapon: Option<String>,
+        weapon: Option<ItemId>,
     },
     /// A skill was used successfully. Sent to everyone who sees the caster,
     /// including the caster (who starts the cooldown on it). Damage and
     /// healing it caused follow as `Attack` / `Health` events.
     SkillUsed {
         caster: EntityId,
-        skill: String,
+        skill: SkillId,
     },
     /// This player gained experience (their share, if in a party).
     XpGained {
@@ -534,39 +534,37 @@ pub enum EntityKind {
         hp: u32,
         max_hp: u32,
         dead: bool,
-        /// Item template key of the equipped weapon.
-        weapon: Option<String>,
+        /// The equipped weapon.
+        weapon: Option<ItemId>,
         level: u8,
     },
     Monster {
-        /// Key from data/monsters.toml.
-        monster: String,
+        monster: MonsterId,
         hp: u32,
         max_hp: u32,
     },
     Loot {
-        /// Key from data/items.toml.
-        item: String,
+        item: ItemId,
         /// Whether the receiving player may pick it up.
         yours: bool,
     },
-    /// A non-player character. `npc` is a key from data/npcs.toml.
-    Npc { npc: String },
+    /// A non-player character.
+    Npc { npc: NpcId },
     /// Somebody who lives in the town and follows a daily routine. Cannot be
     /// fought, traded with or bought from. Moves like any entity
     /// (`MoveUpdate`).
     Townsperson {
-        /// Key of a `[[person]]` in the map's people file
+        /// A `[[person]]` in the map's people file
         /// (data/maps/<map>.people.toml), which has name, role and look.
-        person: String,
-        /// What they are doing now: an activity key from that file such as
-        /// "hammer" or "sit", or "walk" on the way to the next place.
-        /// Later changes come as `GameEvent::Doing`. Clients show an
-        /// activity they do not know as standing.
-        doing: String,
+        person: PersonId,
+        /// What they are doing now, such as hammering, sitting, or walking
+        /// to the next place (data/activities.toml). Later changes come as
+        /// `GameEvent::Doing`. Clients show an activity they do not know as
+        /// standing.
+        doing: ActivityId,
     },
     /// Walking into it moves the character to another map.
-    Portal { name: String, target_map: String },
+    Portal { name: String, target_map: MapId },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -9,7 +9,8 @@ minute and a half each):
 
 One of them: add `-- wolf`, `-- boar` or `-- mouser` (the cat, which is only
 built when asked for). Writes `assets/models/<name>.gltf`,
-`.bin` and `assets/models/textures/animal_<name>.png`, then checks the files.
+`.bin` and `assets/models/textures/animal_<name>.png` with its maps (`_n`, `_orm`),
+then checks the files.
 `tools/assetgen` must not write `wolf.gltf` and `boar.gltf` any more.
 
 Pictures and contact sheets of the clips (`idle`, `walk`, `attack`, `death`):
@@ -25,7 +26,7 @@ blender -b --factory-startup --python tools/blender/animals/preview.py -- screen
 | `motion.py` | idle, walk and death for boar and wolf |
 | `rig.py` | poses, leg placement (inverse kinematics), Blender objects, export |
 | `form.py` | body from blended primitives, tufts, small parts, skin weights, texture coordinates |
-| `fur.py` | paints the texture in space, stroke by stroke, so seams do not show |
+| `fur.py` | paints the texture in space, stroke by stroke, so seams do not show; each stroke is also a lock with a height, for the normal map (`HIGH`) |
 | `check.py` | checks the exported files |
 
 Things the game relies on:

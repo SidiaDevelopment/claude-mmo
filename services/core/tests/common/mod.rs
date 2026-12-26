@@ -18,8 +18,11 @@ use core_service::service;
 use core_service::store::{
     BoxFuture, CharacterSave, PgStore, Store, StoreError, StoredCharacter, Truth, Write,
 };
+use gamedata::ids::InvalidId;
+use gamedata::GameData;
 use protocol::{
-    EnteredWorld, GameEvent, GameRequest, MoveInput, MoveInputs, MoveUpdate, ServerMsg, Vec3,
+    EnteredWorld, GameEvent, GameRequest, ItemId, MapId, MonsterId, MoveInput, MoveInputs,
+    MoveUpdate, NpcId, ServerMsg, SkillId, Vec3,
 };
 use rpc::core::core_control_client::CoreControlClient;
 use rpc::core::core_link_client::CoreLinkClient;
@@ -52,6 +55,67 @@ pub fn data_dir() -> PathBuf {
 /// The data the game is played with.
 pub fn real_data_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data")
+}
+
+// ------------------------------------------------------- things by their keys ---
+
+/// The test data, for looking up ids. Tests may play with a changed copy, but
+/// the ids are the same.
+pub fn data() -> &'static GameData {
+    static DATA: OnceLock<GameData> = OnceLock::new();
+    DATA.get_or_init(|| GameData::load(data_dir()).unwrap())
+}
+
+/// The long and empty map that [`harness::Harness::new`] adds.
+pub const FIELD: MapId = MapId(1100);
+/// The key the tests use for an item that is no longer in the data.
+pub const GONE: &str = "gone_from_the_data";
+
+pub fn item(key: &str) -> ItemId {
+    if key == GONE {
+        return ItemId(60_000);
+    }
+    data().items[key].id
+}
+
+pub fn item_key(id: ItemId) -> String {
+    data().items.label(id).into_owned()
+}
+
+pub fn skill(key: &str) -> SkillId {
+    if key == "nonsense" {
+        return SkillId(60_000);
+    }
+    data().skills[key].id
+}
+
+pub fn monster(key: &str) -> MonsterId {
+    data().monsters[key].id
+}
+
+pub fn npc(key: &str) -> NpcId {
+    data().npcs[key].id
+}
+
+pub fn map(key: &str) -> MapId {
+    match key {
+        "field" => FIELD,
+        // Only in the data of the game.
+        "town" => MapId(1),
+        key => data().maps[key].id,
+    }
+}
+
+pub fn map_key(id: MapId) -> String {
+    match id {
+        FIELD => "field".into(),
+        id => data().maps.label(id).into_owned(),
+    }
+}
+
+/// The map of a gRPC message or of a database row.
+pub fn map_key_of(id: impl TryInto<MapId, Error = InvalidId>) -> String {
+    map_key(id.try_into().unwrap())
 }
 
 // ------------------------------------------------------------- fake world ---
@@ -92,7 +156,10 @@ impl WorldLog {
         let pool = self.pool.get().unwrap();
         let host = {
             let cores = self.registrations.lock().unwrap();
-            let host = cores.iter().rev().find(|c| c.maps.contains(&r.target_map));
+            let host = cores
+                .iter()
+                .rev()
+                .find(|c| c.map_ids.contains(&r.target_map_id));
             host.cloned()
         };
         let still_owner = TransferCharacterReply {
@@ -104,14 +171,14 @@ impl WorldLog {
         };
         let character: Uuid = r.character_id.parse().unwrap();
         let epoch: Option<i64> = sqlx::query_scalar(
-            "UPDATE characters SET owner_core = $4, owner_epoch = owner_epoch + 1, map_key = $5, pos_x = $6, pos_z = $7
+            "UPDATE characters SET owner_core = $4, owner_epoch = owner_epoch + 1, map_id = $5, pos_x = $6, pos_z = $7
              WHERE id = $1 AND owner_core = $2 AND owner_epoch = $3 RETURNING owner_epoch",
         )
         .bind(character)
         .bind(&r.core_id)
         .bind(r.owner_epoch)
         .bind(&host.core_id)
-        .bind(&r.target_map)
+        .bind(r.target_map_id as i32)
         .bind(r.target_x)
         .bind(r.target_z)
         .fetch_optional(pool)
@@ -132,11 +199,11 @@ impl WorldLog {
         if admitted.is_err() {
             // Puts it back where it was, as the property of nobody.
             sqlx::query(
-                "UPDATE characters SET owner_core = NULL, owner_epoch = owner_epoch + 1, map_key = $2, pos_x = $3, pos_z = $4
+                "UPDATE characters SET owner_core = NULL, owner_epoch = owner_epoch + 1, map_id = $2, pos_x = $3, pos_z = $4
                  WHERE id = $1 AND owner_epoch = $5",
             )
             .bind(character)
-            .bind(&r.source_map)
+            .bind(r.source_map_id as i32)
             .bind(r.source_x)
             .bind(r.source_z)
             .bind(epoch)
@@ -451,7 +518,7 @@ impl TestCore {
             .clone()
             .admit_character(request)
             .await
-            .map(|r| r.into_inner().map_key)
+            .map(|r| map_key_of(r.into_inner().map_id))
     }
 
     pub async fn evict(&self, character: Uuid) -> Result<bool, Status> {
@@ -745,8 +812,8 @@ pub async fn create_character(pool: &PgPool, name: &str, position: Vec3, epoch: 
     .await
     .unwrap();
     sqlx::query_scalar(
-        "INSERT INTO characters (account_id, name, owner_core, owner_epoch, map_key, pos_x, pos_y, pos_z, yaw, hp)
-         VALUES ($1, $2, $3, $4, 'meadow', $5, $6, $7, 1.25, 80) RETURNING id",
+        "INSERT INTO characters (account_id, name, owner_core, owner_epoch, map_id, pos_x, pos_y, pos_z, yaw, hp)
+         VALUES ($1, $2, $3, $4, 2, $5, $6, $7, 1.25, 80) RETURNING id",
     )
     .bind(account)
     .bind(name)
@@ -779,14 +846,14 @@ pub async fn give_stack(
     };
     sqlx::query(
         "WITH item AS (
-             INSERT INTO items (id, template_key, owner_character_id, location, slot, minted_from, quantity)
+             INSERT INTO items (id, template_id, owner_character_id, location, slot, minted_from, quantity)
              VALUES ($1, $2, $3, $4, $5, $1, $6))
-         INSERT INTO item_audit (item_id, template_key, action, reason, character_id, to_location, to_slot, core_id,
+         INSERT INTO item_audit (item_id, template_id, action, reason, character_id, to_location, to_slot, core_id,
              owner_epoch, quantity, op_id)
          VALUES ($1, $2, 'mint', 'loot', $3, $4, $5, 'test', 0, $6, $1)",
     )
     .bind(id)
-    .bind(template)
+    .bind(i32::from(item(template)))
     .bind(character)
     .bind(location)
     .bind(slot)
@@ -830,8 +897,8 @@ pub async fn item_rows(pool: &PgPool, character: Uuid) -> HashMap<Uuid, (String,
 
 /// The same with quantities.
 pub async fn stack_rows(pool: &PgPool, character: Uuid) -> HashMap<Uuid, (String, Place, u16)> {
-    let rows: Vec<(Uuid, String, String, i16, i32)> = sqlx::query_as(
-        "SELECT id, template_key, location, slot, quantity FROM items WHERE owner_character_id = $1",
+    let rows: Vec<(Uuid, i32, String, i16, i32)> = sqlx::query_as(
+        "SELECT id, template_id, location, slot, quantity FROM items WHERE owner_character_id = $1",
     )
     .bind(character)
     .fetch_all(pool)
@@ -844,7 +911,14 @@ pub async fn stack_rows(pool: &PgPool, character: Uuid) -> HashMap<Uuid, (String
             } else {
                 Place::Equipped(slot as u16)
             };
-            (id, (template, place, quantity as u16))
+            (
+                id,
+                (
+                    item_key(template.try_into().unwrap()),
+                    place,
+                    quantity as u16,
+                ),
+            )
         })
         .collect()
 }
@@ -863,9 +937,9 @@ pub async fn assert_audit_clean(pool: &PgPool) {
 
 /// Moves a character to a place on a map before it enters.
 pub async fn place_on(pool: &PgPool, character: Uuid, map: &str, x: f32, z: f32) {
-    sqlx::query("UPDATE characters SET map_key = $2, pos_x = $3, pos_z = $4 WHERE id = $1")
+    sqlx::query("UPDATE characters SET map_id = $2, pos_x = $3, pos_z = $4 WHERE id = $1")
         .bind(character)
-        .bind(map)
+        .bind(i32::from(self::map(map)))
         .bind(x)
         .bind(z)
         .execute(pool)

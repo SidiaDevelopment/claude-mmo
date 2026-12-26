@@ -1,8 +1,8 @@
 //! The other player's half of a trade, by the rules of the real server.
 
 use protocol::{
-    EntityId, GameEvent, ItemView, TradeClosed, TradeError, TradeEvent, TradeOffer, TradeRequest,
-    TradeView,
+    EntityId, GameEvent, ItemId, ItemView, TradeClosed, TradeError, TradeEvent, TradeOffer,
+    TradeRequest, TradeView,
 };
 use rules::{Inventory, Party, Place, Side, Trade};
 use uuid::Uuid;
@@ -97,11 +97,14 @@ impl FakeServer {
     fn open_deal(&mut self, with: EntityId) {
         self.deal = Some(Deal {
             trade: Trade::new(),
-            stock: filled(&[
-                ("chain_mail", Place::Bag(0), 1),
-                ("health_potion", Place::Bag(1), 5),
-                ("ruby_ring", Place::Bag(2), 1),
-            ]),
+            stock: filled(
+                &self.data,
+                &[
+                    ("chain_mail", Place::Bag(0), 1),
+                    ("health_potion", Place::Bag(1), 5),
+                    ("ruby_ring", Place::Bag(2), 1),
+                ],
+            ),
         });
         let name = PARTNER.to_owned();
         self.trade_event(TradeEvent::Opened { with, name });
@@ -142,7 +145,7 @@ impl FakeServer {
                 gold: PARTNERS_GOLD,
             },
         ];
-        let rules = |t: &str| template_rules(&self.data, t);
+        let rules = |t: ItemId| template_rules(&self.data, t);
         let plan = deal.trade.complete(Uuid::new_v4(), parties, rules);
         self.bag.0.unlock_all();
         let done = plan.is_ok_and(|plan| {
@@ -171,9 +174,13 @@ impl FakeServer {
     }
 
     fn partner_offers(&mut self, templates: &[&str], gold: u64) {
+        let ids = templates
+            .iter()
+            .filter_map(|key| self.data.items.id_of(key));
+        let ids: Vec<ItemId> = ids.collect();
         if let Some(deal) = &mut self.deal {
             let stock = deal.stock.items();
-            let wanted = stock.filter(|i| templates.contains(&i.template.as_str()));
+            let wanted = stock.filter(|i| ids.contains(&i.template));
             let items: Vec<Uuid> = wanted.map(|i| i.id).collect();
             let offer = deal
                 .trade

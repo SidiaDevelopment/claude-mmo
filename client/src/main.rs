@@ -2,6 +2,7 @@
 //! describes controls and scripts.
 
 mod account;
+mod ambience;
 mod client;
 mod controls;
 mod fps;

@@ -701,7 +701,7 @@ mod tests {
     use crate::Color;
 
     fn device() -> (wgpu::Device, wgpu::Queue) {
-        wgpu::Device::noop(&wgpu::DeviceDescriptor::default())
+        crate::render::gpu::noop()
     }
 
     fn pass(device: &wgpu::Device, queue: &wgpu::Queue) -> super::super::mesh_pass::MeshPass {

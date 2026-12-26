@@ -1,0 +1,12 @@
+[package]
+name = "ids"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "The numbers that identify everything the game knows: items, monsters, maps, ..."
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true

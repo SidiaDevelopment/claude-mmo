@@ -104,11 +104,13 @@ async fn enter(core: &TestCore, character: Uuid, epoch: i64, session: &str) -> G
 }
 
 async fn row(pool: &PgPool, character: Uuid) -> (String, Option<String>, i64) {
-    sqlx::query_as("SELECT map_key, owner_core, owner_epoch FROM characters WHERE id = $1")
-        .bind(character)
-        .fetch_one(pool)
-        .await
-        .unwrap()
+    let (map, owner, epoch): (i32, _, _) =
+        sqlx::query_as("SELECT map_id, owner_core, owner_epoch FROM characters WHERE id = $1")
+            .bind(character)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    (map_key_of(map), owner, epoch)
 }
 
 /// Lets the character in where the database says it is, as world does, and
@@ -125,14 +127,17 @@ async fn assert_complete(pool: &PgPool, two: &Two, character: Uuid) -> String {
     let mut gateway = core.gateway().await;
     gateway.attach(character, epoch, "check").await;
     let entered = gateway.entered("check").await;
-    assert_eq!(entered.map, map);
+    assert_eq!(map_key(entered.map), map);
     let mut items: Vec<_> = entered
         .items
         .iter()
-        .map(|i| (i.template.as_str(), i.quantity))
+        .map(|i| (item_key(i.template), i.quantity))
         .collect();
     items.sort();
-    assert_eq!(items, [("health_potion", 7), ("iron_sword", 1)]);
+    assert_eq!(
+        items,
+        [("health_potion".into(), 7), ("iron_sword".into(), 1)]
+    );
     let stats = entered.stats;
     assert_eq!((stats.gold, stats.level, stats.xp), (77, 3, 10));
     assert_audit_clean(pool).await;
@@ -163,7 +168,10 @@ async fn there_and_back_again(pool: PgPool) {
     }
     let to = gateway.transferred("s").await;
     let address = format!("http://{}", two.haven.address);
-    assert_eq!((to.core_grpc_addr, to.map_key), (address, "haven".into()));
+    assert_eq!(
+        (to.core_grpc_addr, map_key_of(to.map_id)),
+        (address, "haven".into())
+    );
     let expected = ("haven".into(), Some(OTHER.into()), to.owner_epoch);
     assert_eq!(row(&pool, character).await, expected);
     assert_eq!(two.arena.stats(false).await.players, 0);
@@ -181,7 +189,7 @@ async fn there_and_back_again(pool: PgPool) {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let back = there.transferred("s").await;
-    assert_eq!(back.map_key, "arena");
+    assert_eq!(map_key_of(back.map_id), "arena");
     gateway.attach(character, back.owner_epoch, "s").await;
     let entered = gateway.entered("s").await;
     assert_eq!(entered.position, Vec3::new(-60.0, 0.0, 75.0));
@@ -226,7 +234,7 @@ async fn every_outcome_leaves_the_character_in_one_place(pool: PgPool) {
             let npc = protocol::EntityId(0);
             let op = ShopRequest::Buy {
                 npc,
-                item: "health_potion".into(),
+                item: item("health_potion"),
                 quantity: 1,
             };
             let request = GameRequest::Shop { req: 3, op };
@@ -287,10 +295,13 @@ async fn one_core_with_both_maps(pool: PgPool) {
     let character = traveller(&pool, "Alice", IN_PORTAL).await;
     let mut gateway = enter(&both, character, 1, "s").await;
     let to = gateway.transferred("s").await;
-    assert_eq!((to.map_key.as_str(), to.owner_epoch), ("haven", 2));
+    assert_eq!(
+        (map_key_of(to.map_id).as_str(), to.owner_epoch),
+        ("haven", 2)
+    );
     gateway.attach(character, 2, "s").await;
     let entered = gateway.entered("s").await;
-    assert_eq!((entered.map.as_str(), entered.stats.gold), ("haven", 77));
+    assert_eq!((entered.map, entered.stats.gold), (map("haven"), 77));
     assert_eq!(both.stats(false).await.players, 1);
     assert_audit_clean(&pool).await;
 }
@@ -302,7 +313,7 @@ async fn a_source_that_lost_ownership_writes_nothing(pool: PgPool) {
     let two = Two::start(&pool, timings()).await;
     let character = traveller(&pool, "Alice", (0.0, 0.0)).await;
     let mut gateway = enter(&two.arena, character, 1, "s").await;
-    sqlx::query("UPDATE characters SET owner_core = $1, owner_epoch = 2, map_key = 'haven', pos_x = 1, pos_z = 1")
+    sqlx::query("UPDATE characters SET owner_core = $1, owner_epoch = 2, map_id = 1002, pos_x = 1, pos_z = 1")
         .bind(OTHER)
         .execute(&pool)
         .await
@@ -395,7 +406,10 @@ async fn through_the_real_world_service(pool: PgPool) {
     // It is tried again every three seconds.
     let to = gateway.transferred("s").await;
     let address = format!("http://{}", haven.address);
-    assert_eq!((to.core_grpc_addr, to.map_key), (address, "haven".into()));
+    assert_eq!(
+        (to.core_grpc_addr, map_key_of(to.map_id)),
+        (address, "haven".into())
+    );
     let mut there = haven.gateway().await;
     there.attach(character, to.owner_epoch, "s").await;
     let entered = there.entered("s").await;
@@ -461,7 +475,7 @@ impl Crash {
         let core = Process::start(&self.pool, id, map, &self.world_url).await;
         let mut gateway = core.enter(&self.pool, self.character, "again").await;
         let entered = gateway.entered("again").await;
-        assert_eq!(entered.map, map);
+        assert_eq!(map_key(entered.map), map);
         let units: u16 = entered.items.iter().map(|i| i.quantity).sum();
         assert_eq!((entered.items.len(), units), (2, 8));
         assert_eq!((entered.stats.gold, entered.stats.level), (77, 3));
@@ -526,7 +540,7 @@ async fn the_destination_dies_after_the_admission(pool: PgPool) {
     let mut c = Crash::new(&pool, "Alice").await;
     c.step_in().await;
     let to = c.gateway.transferred("s").await;
-    assert_eq!(to.map_key, "haven");
+    assert_eq!(map_key_of(to.map_id), "haven");
     c.haven.kill();
     c.assert_on("haven").await;
 }
@@ -567,11 +581,11 @@ async fn portals_and_shops_are_shown(pool: PgPool) {
         seen.push(gateway.game("something", "s", kind).await);
     }
     let npc = EntityKind::Npc {
-        npc: "merchant".into(),
+        npc: npc("merchant"),
     };
     let portal = EntityKind::Portal {
         name: "To the arena".into(),
-        target_map: "arena".into(),
+        target_map: map("arena"),
     };
     assert!(seen.contains(&npc) && seen.contains(&portal), "{seen:?}");
 }

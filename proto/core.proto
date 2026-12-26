@@ -32,7 +32,7 @@ message AdmitCharacterRequest {
   string account_id = 3;
 }
 message AdmitCharacterReply {
-  string map_key = 1;
+  uint32 map_id = 1;
 }
 
 message EvictCharacterRequest {
@@ -140,7 +140,7 @@ message Transferred {
   string character_id = 2;
   string core_grpc_addr = 3;
   int64 owner_epoch = 4;
-  string map_key = 5;
+  uint32 map_id = 5;
 }
 
 // Deliver on the client's reliable gameplay stream.

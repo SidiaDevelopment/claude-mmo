@@ -9,13 +9,13 @@
 use std::fmt;
 use std::path::Path;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// Samples along each side of a height field, at most.
 const MAX_SAMPLES: usize = 4096;
 
 /// The rules for all maps, `[terrain]` in game.toml.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TerrainConfig {
     /// Ground steeper than this cannot be entered.

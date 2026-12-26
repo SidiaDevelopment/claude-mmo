@@ -140,7 +140,7 @@ pub fn dump(data: &GameData, assets: &Path, folder: &Path) -> anyhow::Result<()>
         // Read and written: a copy would take over attributes as well.
         write(&copies.join(name), &fs::read(from)?)?;
     }
-    let mut maps: Vec<&MapDef> = data.maps.values().collect();
+    let mut maps: Vec<&MapDef> = data.maps.iter().collect();
     maps.sort_by(|a, b| a.key.cmp(&b.key));
     for map in maps {
         if Design::of(map, assets)?.is_some() {
@@ -402,7 +402,7 @@ mod tests {
         let same = files == two.files();
         assert!(same, "two dumps differ");
 
-        for map in data.maps.values() {
+        for map in &data.maps {
             let text = &files[Path::new(&format!("{}.layout.json", map.key))];
             let layout: serde_json::Value = serde_json::from_slice(text).unwrap();
             assert_eq!(layout["version"], VERSION);

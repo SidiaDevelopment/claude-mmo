@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs inside the container (see run.ps1), with the repository mounted
-# read-only at /src. Works on a copy of this crate alone, so that Kani does
-# not have to fetch the dependencies of the whole workspace.
+# read-only at /src. Works on a copy of this crate and of the one
+# it needs, so that Kani does not have to fetch the dependencies of the whole workspace.
 #
 #   prove.sh          prove the rules
 #   prove.sh --demo   break one rule at a time in the copy and check that
@@ -9,10 +9,10 @@
 set -euo pipefail
 
 mkdir -p /work/crates
-cp -r /src/crates/rules /work/crates/rules
+cp -r /src/crates/rules /src/crates/ids /work/crates/
 cp /src/Cargo.lock /work/
-# The same workspace settings, with this crate as the only member.
-sed '/^members = \[/,/^\]/c members = ["crates/rules"]' /src/Cargo.toml > /work/Cargo.toml
+# The same workspace settings, with these crates as the only members.
+sed '/^members = \[/,/^\]/c members = ["crates/rules", "crates/ids"]' /src/Cargo.toml > /work/Cargo.toml
 cd /work/crates/rules
 
 if [ "${1:-}" != "--demo" ]; then

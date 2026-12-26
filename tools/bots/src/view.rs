@@ -5,14 +5,14 @@ use std::time::{Duration, Instant, SystemTime};
 
 use protocol::{
     ChatError, ChatScope, EnteredWorld, EntityId, EntityKind, EntitySpawn, GameEvent, LogoutEvent,
-    MoveAck, MoveUpdate, SelfStats, ServerMsg, ShopError, SocialError, SocialEvent, SocialNotice,
-    SocialState, TradeClosed, TradeError, TradeEvent, TradeView, Vec3,
+    MapId, MoveAck, MoveUpdate, SelfStats, ServerMsg, ShopError, SkillId, SocialError, SocialEvent,
+    SocialNotice, SocialState, TradeClosed, TradeError, TradeEvent, TradeView, Vec3,
 };
 
 #[derive(Debug, Clone)]
 pub struct Me {
     pub id: EntityId,
-    pub map: String,
+    pub map: MapId,
     /// Last position confirmed by the server.
     pub position: Vec3,
     /// Newest input the server applied.
@@ -73,7 +73,7 @@ pub struct Counters {
     /// Healing that did not come from a respawn.
     pub regenerations: u32,
     /// Successful uses of each skill by this bot.
-    pub skills_used: BTreeMap<String, u32>,
+    pub skills_used: BTreeMap<SkillId, u32>,
     pub xp_gained: u64,
     pub level_ups: u32,
     pub gold_looted: u64,
@@ -232,7 +232,7 @@ impl WorldView {
         self.last_update = Some(Instant::now());
         self.me = Some(Me {
             id: entered.you,
-            map: entered.map.clone(),
+            map: entered.map,
             position: entered.position,
             acked_seq: entered.next_input_seq.wrapping_sub(1),
             position_changes: 0,
@@ -316,7 +316,7 @@ impl WorldView {
             GameEvent::InventoryChanged { .. } => {}
             GameEvent::SkillUsed { caster, skill } => {
                 if self.is_me(*caster) {
-                    let uses = self.counters.skills_used.entry(skill.clone());
+                    let uses = self.counters.skills_used.entry(*skill);
                     *uses.or_default() += 1;
                 }
             }
@@ -427,7 +427,7 @@ impl WorldView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::EntityMove;
+    use protocol::{ActivityId, EntityMove, MonsterId, PersonId};
 
     fn at(x: f32) -> Vec3 {
         Vec3::new(x, 0.0, 0.0)
@@ -452,7 +452,7 @@ mod tests {
         let mut view = WorldView::default();
         view.apply_msg(&ServerMsg::EnteredWorld(Box::new(EnteredWorld {
             character_id: uuid::Uuid::nil(),
-            map: "meadow".into(),
+            map: MapId(2),
             you: EntityId(1),
             position: at(0.0),
             yaw: 0.0,
@@ -523,20 +523,22 @@ mod tests {
     fn townsfolk_are_counted_and_followed() {
         let mut view = entered();
         let smith = EntityKind::Townsperson {
-            person: "smith".into(),
-            doing: "walk".into(),
+            person: PersonId(1),
+            doing: ActivityId(1),
         };
         spawn(&mut view, 7, smith);
-        let begins = |id, doing: &str| {
-            let (id, doing) = (EntityId(id), doing.into());
+        let begins = |id, doing| {
+            let (id, doing) = (EntityId(id), ActivityId(doing));
             ServerMsg::Game(GameEvent::Doing { id, doing })
         };
-        view.apply_msg(&begins(7, "hammer"));
+        view.apply_msg(&begins(7, 16));
         // Never seen.
-        view.apply_msg(&begins(8, "sit"));
+        view.apply_msg(&begins(8, 5));
         view.apply_move(&moved(10, 0, 7, 1.0));
         let smith = &view.entities[&EntityId(7)];
-        assert!(matches!(&smith.kind, EntityKind::Townsperson { doing, .. } if doing == "hammer"));
+        assert!(
+            matches!(&smith.kind, EntityKind::Townsperson { doing, .. } if *doing == ActivityId(16))
+        );
         assert_eq!((smith.position, smith.living_monster()), (at(1.0), None));
         let c = &view.counters;
         assert_eq!((c.townsfolk_appeared, c.townsfolk_changes), (1, 1));
@@ -556,7 +558,7 @@ mod tests {
     fn a_kill_belongs_to_whoever_hits_last() {
         let mut view = entered();
         let monster = || EntityKind::Monster {
-            monster: "wolf".into(),
+            monster: MonsterId(1),
             hp: 40,
             max_hp: 40,
         };
@@ -593,7 +595,7 @@ mod tests {
         assert_eq!(view.counters.map_changes, 0);
         let mut there = EnteredWorld {
             character_id: uuid::Uuid::nil(),
-            map: "town".into(),
+            map: MapId(1),
             you: EntityId(2),
             position: at(3.0),
             yaw: 0.0,
@@ -605,11 +607,11 @@ mod tests {
         };
         view.apply_msg(&ServerMsg::EnteredWorld(Box::new(there.clone())));
         assert!(view.entities.is_empty() && view.trading.partner.is_none());
-        assert_eq!(view.me.as_ref().unwrap().map, "town");
+        assert_eq!(view.me.as_ref().unwrap().map, MapId(1));
         assert_eq!(view.counters.map_changes, 1);
         // Leaving and entering is no portal.
         view.leave();
-        there.map = "meadow".into();
+        there.map = MapId(2);
         view.apply_msg(&ServerMsg::EnteredWorld(Box::new(there)));
         assert_eq!(view.counters.map_changes, 1);
     }
@@ -621,7 +623,7 @@ mod tests {
             &mut view,
             5,
             EntityKind::Monster {
-                monster: "wolf".into(),
+                monster: MonsterId(1),
                 hp: 40,
                 max_hp: 40,
             },

@@ -42,6 +42,8 @@ pub(super) struct Caster {
     pub radius: f32,
     /// The same as long as its shadow is the same, apart from the wind.
     pub contents: u64,
+    /// Somebody who walks, not a thing.
+    pub animated: bool,
 }
 
 struct Batch {
@@ -179,6 +181,9 @@ impl DrawList {
     /// For each of these spheres what lies in it, sorted by mesh.
     pub(super) fn near(&self, spheres: &[(Vec3, f32)]) -> Vec<Vec<Caster>> {
         let mut near: Vec<_> = spheres.iter().map(|_| Vec::new()).collect();
+        if spheres.is_empty() {
+            return near;
+        }
         for (batch, Batch { mesh, instances }) in self.batches.iter().enumerate() {
             let sphere = sphere_of(mesh);
             for (i, instance) in instances.iter().enumerate() {
@@ -186,8 +191,8 @@ impl DrawList {
                 // Only calculated for what lies in one of them.
                 let mut contents = None;
                 for (list, (at, reach)) in near.iter_mut().zip(spheres) {
-                    let most = (reach + radius).max(0.0);
-                    if *reach < 0.0 || middle.distance_squared(*at) > most * most {
+                    let most = reach + radius;
+                    if middle.distance_squared(*at) > most * most {
                         continue;
                     }
                     list.push(Caster {
@@ -195,6 +200,7 @@ impl DrawList {
                         instance: i,
                         middle,
                         radius,
+                        animated: mesh.is_skinned(),
                         contents: *contents.get_or_insert_with(|| self.contents(mesh, instance)),
                     });
                 }

@@ -2,6 +2,7 @@
 //! They follow from the same [`Effects`](crate::game::effects::Effects) as the
 //! rings and numbers, and stay small: a fight has to remain readable.
 
+use protocol::MonsterId;
 use std::collections::HashMap;
 
 use engine::{Color, Context, Emitter, Mat4, ParticleStyle, Quat, SpawnArea, Vec2, Vec3};
@@ -56,7 +57,7 @@ impl Sparks {
         world: &World,
         now: f64,
         scenery: &Scenery,
-        length: impl Fn(&str) -> f32,
+        length: impl Fn(MonsterId) -> f32,
     ) {
         let last = self.last.replace(now).unwrap_or(now);
         let land = scenery.land();
@@ -85,7 +86,7 @@ impl Sparks {
             if new(corpse.start) {
                 self.falls.push(Fall {
                     at: corpse.position,
-                    radius: length(&corpse.monster) * 0.7,
+                    radius: length(corpse.monster) * 0.7,
                     time: corpse.start + FALLING,
                 });
             }

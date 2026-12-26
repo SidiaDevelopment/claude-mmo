@@ -60,7 +60,7 @@ pub enum Action {
     OpenShop(EntityId),
     CloseShop,
     Buy {
-        item: String,
+        item: protocol::ItemId,
         quantity: u16,
     },
     Sell {

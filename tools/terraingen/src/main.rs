@@ -37,7 +37,7 @@ fn main() -> anyhow::Result<()> {
 
     if let Some(picture) = picture {
         let data = GameData::load(&data)?;
-        let map = data.maps.get("meadow").context("there is no meadow")?;
+        let map = data.maps.by_key("meadow").context("there is no meadow")?;
         std::fs::write(&picture, picture::from_above(map)?)
             .with_context(|| format!("cannot write {}", picture.display()))?;
         println!("{}", picture.display());

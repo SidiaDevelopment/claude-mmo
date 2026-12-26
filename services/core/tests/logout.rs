@@ -24,7 +24,7 @@ fn stage(seconds: u8) -> Stage {
     Stage::with(|data: &mut GameData| {
         data.game.logout.seconds = seconds;
         data.game.logout.combat_seconds = 2;
-        data.monsters.get_mut("dummy").unwrap().max_hp = 100_000;
+        data.monsters.by_key_mut("dummy").unwrap().max_hp = 100_000;
     })
 }
 

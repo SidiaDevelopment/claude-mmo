@@ -42,7 +42,8 @@ impl Stage {
 
     pub fn with(change: impl FnOnce(&mut GameData)) -> Self {
         let mut data = GameData::load(data_dir()).unwrap();
-        data.maps.retain(|key, _| key == "arena" || key == "haven");
+        data.maps
+            .retain(|map| map.key == "arena" || map.key == "haven");
         change(&mut data);
         let mut h = Harness::with_data(&data);
         h.open_link(1, 1_000_000);
@@ -99,7 +100,7 @@ impl Stage {
     }
 
     pub fn skill(&mut self, actor: Actor, skill: &str, target: Option<EntityId>) -> Vec<GameEvent> {
-        let skill = skill.into();
+        let skill = super::skill(skill);
         self.ask(actor, GameRequest::UseSkill { skill, target })
     }
 
@@ -156,9 +157,10 @@ impl Stage {
     }
 
     pub fn npc(&mut self, actor: Actor, key: &str) -> EntityId {
+        let wanted = super::npc(key);
         self.look(
             actor,
-            |k| matches!(k, EntityKind::Npc { npc } if npc == key),
+            |k| matches!(k, EntityKind::Npc { npc } if *npc == wanted),
         )
     }
 

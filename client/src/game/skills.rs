@@ -1,6 +1,7 @@
 //! The skill buttons: which skills there are and when they can be used.
 
 use gamedata::{GameData, SkillDef, SkillEffect};
+use protocol::SkillId;
 
 /// After sending a skill request, how long to wait for the answer before the
 /// button works again.
@@ -84,8 +85,8 @@ pub struct SkillBar(pub Vec<Skill>);
 
 impl SkillBar {
     pub fn new(data: &GameData) -> Self {
-        let mut defs: Vec<_> = data.skills.values().cloned().collect();
-        defs.sort_by(|a, b| a.hotkey.cmp(&b.hotkey).then(a.key.cmp(&b.key)));
+        let mut defs: Vec<_> = data.skills.iter().cloned().collect();
+        defs.sort_by(|a, b| a.hotkey.cmp(&b.hotkey).then(a.id.cmp(&b.id)));
         let skill = |def| Skill {
             def,
             ready_at: 0.0,
@@ -105,8 +106,8 @@ impl SkillBar {
     }
 
     /// The server showed the player using a skill: the cooldown starts.
-    pub fn used(&mut self, key: &str, now: f64) {
-        if let Some(skill) = self.0.iter_mut().find(|s| s.def.key == key) {
+    pub fn used(&mut self, id: SkillId, now: f64) {
+        if let Some(skill) = self.0.iter_mut().find(|s| s.def.id == id) {
             skill.ready_at = now + f64::from(skill.def.cooldown_ms) / 1000.0;
             skill.asked_until = 0.0;
         }
@@ -144,13 +145,13 @@ mod tests {
     #[test]
     fn cooldown_starts_with_the_servers_confirmation() {
         let mut bar = SkillBar::new(&data());
-        let key = bar.0[0].def.key.clone();
+        let id = bar.0[0].def.id;
         let total = f64::from(bar.0[0].def.cooldown_ms) / 1000.0;
         assert_eq!(bar.0[0].readiness(50, 10.0), Readiness::Ready);
         bar.asked(0, 10.0);
         assert_eq!(bar.0[0].readiness(50, 10.1), Readiness::Asked);
         assert_eq!(bar.0[0].remaining(10.1), 0.0);
-        bar.used(&key, 10.2);
+        bar.used(id, 10.2);
         assert!((bar.0[0].remaining_fraction(10.2 + total / 2.0) - 0.5).abs() < 1e-3);
         assert_eq!(bar.0[0].readiness(50, 10.1 + total), Readiness::Cooldown);
         assert_eq!(bar.0[0].readiness(50, 10.3 + total), Readiness::Ready);

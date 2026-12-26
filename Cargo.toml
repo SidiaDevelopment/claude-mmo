@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/ids",
     "crates/protocol",
     "crates/rpc",
     "crates/gamedata",
@@ -37,6 +38,7 @@ publish = false
 # Shared versions. Only the lead edits this table; crates may add their own
 # private dependencies in their own Cargo.toml.
 [workspace.dependencies]
+ids = { path = "crates/ids" }
 protocol = { path = "crates/protocol" }
 rpc = { path = "crates/rpc" }
 gamedata = { path = "crates/gamedata" }

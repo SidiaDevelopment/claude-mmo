@@ -2,7 +2,7 @@
 //! item when the transaction of a pick-up commits.
 
 use collision::distance;
-use protocol::{ActionError, EntityId, Vec3};
+use protocol::{ActionError, EntityId, ItemId, Vec3};
 use uuid::Uuid;
 
 use super::map::{ticks, MapState};
@@ -16,7 +16,7 @@ pub(super) struct Drop {
     /// Becomes the id of the operation that picks it up, which can happen only
     /// once, and of the item, if one is created.
     pub drop_id: Uuid,
-    pub template: String,
+    pub template: ItemId,
     /// The character that may pick it up.
     pub owner: Uuid,
     position: Vec3,
@@ -41,7 +41,7 @@ impl MapState {
             self.show(id, position, 0.0, false);
             let drop = Drop {
                 drop_id: Uuid::new_v4(),
-                template: entry.item.clone(),
+                template: entry.item,
                 owner,
                 position,
                 expires: self.tick.saturating_add(lifetime),
@@ -108,11 +108,11 @@ impl MapState {
         }
     }
 
-    pub fn drop_template(&self, picked: PickedDrop) -> Option<&str> {
+    pub fn drop_template(&self, picked: PickedDrop) -> Option<ItemId> {
         self.drops
             .get(&picked.entity)
             .filter(|d| d.drop_id == picked.drop_id)
-            .map(|d| d.template.as_str())
+            .map(|d| d.template)
     }
 
     pub(super) fn expire_drops(&mut self) {

@@ -57,7 +57,7 @@ async fn enter_play_and_leave(pool: PgPool) {
             target: EntityId(9),
         },
         GameRequest::UseSkill {
-            skill: "strike".into(),
+            skill: SkillId(1),
             target: Some(EntityId(9)),
         },
         GameRequest::Respawn,
@@ -235,7 +235,7 @@ async fn several_cores_and_players(pool: PgPool) {
     let mut meadow = env.core("core-2", &["meadow"], 0).await;
     let (mut alice, hers) = env.player_in_world("Alice").await;
     let (mut bob, his) = env.player("Bob").await;
-    sqlx::query("UPDATE characters SET map_key = 'meadow' WHERE id = $1")
+    sqlx::query("UPDATE characters SET map_id = 2 WHERE id = $1")
         .bind(his)
         .execute(&env.pool)
         .await

@@ -18,10 +18,10 @@ async fn every_channel_reaches_exactly_the_right_players(pool: PgPool) {
     use ChatChannel as To;
     let env = Env::new(pool).await;
     // Two gateways: chat does not care who is connected where.
-    let anna = env.player("Anna", "town").await;
-    let bert = env.player("Bert", "town").await;
-    let cleo = env.player("Cleo", "meadow").await;
-    let dora = env.player("Dora", "meadow").await;
+    let anna = env.player("Anna", TOWN).await;
+    let bert = env.player("Bert", TOWN).await;
+    let cleo = env.player("Cleo", MEADOW).await;
+    let dora = env.player("Dora", MEADOW).await;
     let all = [&anna, &bert, &cleo, &dora];
     env.reaches(&anna, To::Global, ChatScope::Global, &all, &[])
         .await;
@@ -30,7 +30,7 @@ async fn every_channel_reaches_exactly_the_right_players(pool: PgPool) {
         .await;
 
     // A map change is known as soon as the gateway announces it.
-    env.gateway.online(&bert, "meadow").await;
+    env.gateway.online(&bert, MEADOW).await;
     let meadow = [&bert, &cleo, &dora];
     env.reaches(&bert, To::Map, ChatScope::Map, &meadow, &[&anna])
         .await;
@@ -102,9 +102,9 @@ async fn every_channel_reaches_exactly_the_right_players(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn a_new_party_can_talk_immediately(pool: PgPool) {
     let env = Env::new(pool).await;
-    let anna = env.player("Anna", "town").await;
+    let anna = env.player("Anna", TOWN).await;
     for i in 0..15 {
-        let other = env.player(&format!("Other{i}"), "town").await;
+        let other = env.player(&format!("Other{i}"), TOWN).await;
         env.team_up(&anna, &other).await;
         env.say(&other, ChatChannel::Party, "hi").await;
         for client in [&anna, &other] {
@@ -124,9 +124,9 @@ async fn a_new_party_can_talk_immediately(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn whispers(pool: PgPool) {
     let env = Env::new(pool).await;
-    let anna = env.player("Anna", "town").await;
-    let bert = env.player("Bert", "meadow").await;
-    let cleo = env.player("Cleo", "town").await;
+    let anna = env.player("Anna", TOWN).await;
+    let bert = env.player("Bert", MEADOW).await;
+    let cleo = env.player("Cleo", TOWN).await;
     env.say(&anna, whisper("bERT"), "psst").await;
     let event = env.gateway.next(&bert).await;
     assert_eq!(event, heard(ChatScope::Whisper, &anna, "psst"));
@@ -152,8 +152,8 @@ async fn whispers(pool: PgPool) {
 async fn ignored_players_are_not_heard_on_any_channel(pool: PgPool) {
     use ChatChannel as To;
     let env = Env::new(pool).await;
-    let anna = env.player("Anna", "town").await;
-    let bert = env.player("Bert", "town").await;
+    let anna = env.player("Anna", TOWN).await;
+    let bert = env.player("Bert", TOWN).await;
     env.team_up(&anna, &bert).await;
     env.guild("Owls", &anna, &[&bert]).await;
     env.ignore(&bert, &anna).await;
@@ -182,8 +182,8 @@ async fn ignored_players_are_not_heard_on_any_channel(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn text_rules_and_rate_limit(pool: PgPool) {
     let env = Env::new(pool).await;
-    let anna = env.player("Anna", "town").await;
-    let bert = env.player("Bert", "town").await;
+    let anna = env.player("Anna", TOWN).await;
+    let bert = env.player("Bert", TOWN).await;
     let global = |text: &str| SocialRequest::Chat {
         channel: ChatChannel::Global,
         text: text.into(),
@@ -231,7 +231,7 @@ async fn text_rules_and_rate_limit(pool: PgPool) {
     env.gateway.offline(&anna).await;
     let mut again = anna.clone();
     again.session = Uuid::new_v4();
-    env.gateway.online(&again, "town").await;
+    env.gateway.online(&again, TOWN).await;
     env.say(&again, ChatChannel::Global, "spam").await;
     assert_eq!(env.gateway.next(&again).await, limited);
 
@@ -245,8 +245,8 @@ async fn text_rules_and_rate_limit(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn hostile_input(pool: PgPool) {
     let env = Env::new(pool).await;
-    let eve = env.player("Eve", "town").await;
-    let bert = env.player("Bert", "town").await;
+    let eve = env.player("Eve", TOWN).await;
+    let bert = env.player("Bert", TOWN).await;
     let session = eve.session.to_string();
     let mut seed = 0x2545_f491_4f6c_dd1du64;
     let mut random = || {

@@ -16,8 +16,8 @@ use netclient::{
 };
 use protocol::{
     CharacterSummary, ClientMsg, EntityKind, GameEvent, GameRequest, HelloReject, ItemRequest,
-    LeaveReason, LogoutEvent, MoveUpdate, ServerMsg, ShopRequest, SocialRequest, TradeRequest,
-    Vec3, WorldError, TICK_HZ,
+    LeaveReason, LogoutEvent, MapId, MoveUpdate, ServerMsg, ShopRequest, SocialRequest,
+    TradeRequest, Vec3, WorldError, TICK_HZ,
 };
 use tokio::time::{timeout_at, Instant};
 use uuid::Uuid;
@@ -187,7 +187,7 @@ impl Bot {
         let template = match &request {
             GameRequest::PickUp { drop } => {
                 self.view.entities.get(drop).and_then(|e| match &e.kind {
-                    EntityKind::Loot { item, .. } => Some(item.as_str()),
+                    EntityKind::Loot { item, .. } => Some(*item),
                     _ => None,
                 })
             }
@@ -383,11 +383,11 @@ impl Bot {
     }
 
     pub fn solids(&self) -> Result<&'static CollisionWorld> {
-        let map = &self.me()?.map;
+        let map = self.me()?.map;
         self.backend
             .solids
-            .get(map)
-            .with_context(|| format!("map {map:?} is not in the data"))
+            .get(&map)
+            .with_context(|| format!("map {map} is not in the data"))
     }
 
     pub fn backend(&self) -> &'static Backend {
@@ -425,9 +425,9 @@ impl Bot {
         let portals: Vec<(Vec3, f32)> = portals
             .map(|p| (ground(p.center), p.radius + PORTAL_MARGIN))
             .collect();
-        let map = &self.me()?.map;
-        let ways = self.backend.ways.get(map);
-        let ways = ways.with_context(|| format!("map {map:?} is not in the data"))?;
+        let map = self.me()?.map;
+        let ways = self.backend.ways.get(&map);
+        let ways = ways.with_context(|| format!("map {map} is not in the data"))?;
         let dir = match &self.motion {
             Some(motion) => self
                 .steering
@@ -438,12 +438,12 @@ impl Bot {
     }
 
     pub fn map(&self) -> Result<&'static MapDef> {
-        let key = &self.me()?.map;
+        let id = self.me()?.map;
         self.backend
             .data
             .maps
-            .get(key)
-            .with_context(|| format!("map {key:?} is not in the data"))
+            .get(id)
+            .with_context(|| format!("map {id} is not in the data"))
     }
 
     /// Walks to within `near` of `goal` and stands still there.
@@ -464,8 +464,9 @@ impl Bot {
 
     /// The centre of the portal of this map that leads to `target`.
     pub fn portal_to(&self, target: &str) -> Result<Vec3> {
+        let target_id = self.backend.map_id(target)?;
         let map = self.map()?;
-        let portal = map.portal.iter().find(|p| p.target_map == target);
+        let portal = map.portal.iter().find(|p| p.target_map == target_id);
         portal
             .map(|p| ground(p.center))
             .with_context(|| format!("no portal leads from {} to {target}", map.key))
@@ -473,8 +474,9 @@ impl Bot {
 
     /// Walks through the portal to `target`, unless the bot is there already.
     pub async fn travel(&mut self, target: &str) -> Result<()> {
+        let target_id = self.backend.map_id(target)?;
         let deadline = Instant::now() + TRAVEL_LIMIT;
-        while self.me()?.map != target {
+        while self.me()?.map != target_id {
             ensure!(
                 Instant::now() < deadline,
                 "{} is still on {} after {} s of trying to walk through the portal to {target}; it is at {:?}",
@@ -803,16 +805,16 @@ impl Attempt {
 
 /// What the prediction needs to know about the maps.
 trait Ground {
-    fn solids(&self, map: &str) -> Option<&CollisionWorld>;
-    fn is_in_portal(&self, map: &str, position: Vec3) -> bool;
+    fn solids(&self, map: MapId) -> Option<&CollisionWorld>;
+    fn is_in_portal(&self, map: MapId, position: Vec3) -> bool;
 }
 
 impl Ground for Backend {
-    fn solids(&self, map: &str) -> Option<&CollisionWorld> {
-        self.solids.get(map)
+    fn solids(&self, map: MapId) -> Option<&CollisionWorld> {
+        self.solids.get(&map)
     }
 
-    fn is_in_portal(&self, map: &str, position: Vec3) -> bool {
+    fn is_in_portal(&self, map: MapId, position: Vec3) -> bool {
         let portals = self.data.maps.get(map).map(|m| m.portal.iter());
         portals
             .into_iter()
@@ -841,13 +843,13 @@ fn follow(
     }
     let ack = view.apply_move(update);
     let Some(me) = &view.me else { return };
-    if let (Some(ack), Some(solids), Some(motion)) = (ack, world.solids(&me.map), motion) {
+    if let (Some(ack), Some(solids), Some(motion)) = (ack, world.solids(me.map), motion) {
         // Also while dead: steps that were under way at the moment of death
         // are acknowledged without having been applied, and must be taken
         // back.
         // Whoever is in a portal is frozen: inputs are acknowledged without
         // moving (docs/core-behaviour.md, "Portals").
-        if me.dead || world.is_in_portal(&me.map, ack.position) {
+        if me.dead || world.is_in_portal(me.map, ack.position) {
             motion.acknowledge_held(solids, ack);
         } else {
             motion.acknowledge(solids, ack);
@@ -958,10 +960,10 @@ mod tests {
     fn dying_while_walking_takes_the_last_steps_back() {
         struct Meadow(CollisionWorld);
         impl Ground for Meadow {
-            fn solids(&self, _: &str) -> Option<&CollisionWorld> {
+            fn solids(&self, _: MapId) -> Option<&CollisionWorld> {
                 Some(&self.0)
             }
-            fn is_in_portal(&self, _: &str, _: Vec3) -> bool {
+            fn is_in_portal(&self, _: MapId, _: Vec3) -> bool {
                 false
             }
         }
@@ -970,7 +972,7 @@ mod tests {
         let mut view = WorldView::default();
         view.apply_msg(&ServerMsg::EnteredWorld(Box::new(EnteredWorld {
             character_id: Uuid::nil(),
-            map: "meadow".into(),
+            map: data.maps["meadow"].id,
             you: EntityId(1),
             position: Vec3::default(),
             yaw: 0.0,

@@ -5,7 +5,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use protocol::{SocialEvent, SocialRequest};
+use protocol::{MapId, SocialEvent, SocialRequest};
 use rpc::chat::chat_link_client::ChatLinkClient;
 use rpc::edge::{
     edge_to_gateway, gateway_to_edge::Msg, ClientRequest, EdgeHello, EdgeToGateway, GatewayToEdge,
@@ -118,13 +118,13 @@ impl FakeGateway {
         let _ = self.tx.send(GatewayToEdge { msg: Some(msg) }).await;
     }
 
-    pub async fn online(&self, client: &Client, map: &str) {
+    pub async fn online(&self, client: &Client, map: MapId) {
         self.send(Msg::Online(Online {
             session_id: client.session.to_string(),
             account_id: Uuid::nil().to_string(),
             character_id: client.character.to_string(),
             character_name: client.name.clone(),
-            map_key: map.into(),
+            map_id: map.into(),
         }))
         .await;
     }

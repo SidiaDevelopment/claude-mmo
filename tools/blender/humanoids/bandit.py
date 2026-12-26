@@ -129,6 +129,7 @@ def frayed(width):
     def paint(s, c):
         t = s.height - s.y
         threads = 0.5 + 0.5 * pt.noise(np.stack([s.x, s.y * 0.1, s.x * 0], -1), 160, 91)
+        s.h = s.h - 0.0022 * pt.smooth(width, 0.0, t) * threads
         return pt.shade(c, 1 - 0.38 * pt.smooth(width, 0.0, t) * threads)
     return paint
 
@@ -138,6 +139,8 @@ def wraps(width):
     def paint(s, c):
         t = (s.y + 0.35 * width * np.sin(s.u * 2 * np.pi) + s.u * width) / width
         k = t % 1.0
+        # Each turn lies on the one before it.
+        s.h = s.h + 0.0030 * pt.smooth(0.0, 0.14, k) * (1 - 0.75 * k)
         c = pt.shade(c, 1 - 0.42 * np.exp(-((k - 0.04) / 0.07) ** 2) + 0.10 * pt.smooth(0.1, 0.9, k))
         return pt.shade(c, 0.93 + 0.14 * pt.noise(np.stack([np.floor(t), s.x * 0, s.x * 0], -1), 1.0, 92))
     return paint
@@ -146,6 +149,7 @@ def wraps(width):
 def straps(s, c):
     for z in (0.035, 0.085):
         on = pt.smooth(0.011, 0.009, abs(s.p[..., 2] - z)) * (s.p[..., 1] > 0.03)
+        s.h = s.h + 0.0025 * on
         c = pt.mix(c, rgb(LEATHER), on * 0.8)
     return c
 
@@ -154,6 +158,7 @@ def knee_patch(s, c):
     x, y = abs(s.p[..., 0]) - 0.105, s.p[..., 1] - 0.53
     d = np.maximum(abs(x) / 0.040, abs(y) / 0.050)
     front = s.p[..., 2] > 0.03
+    s.h = s.h + 0.0018 * pt.smooth(1.05, 0.95, d) * front
     c = pt.mix(c, rgb(0x6A563E), pt.smooth(1.0, 0.96, d) * front)
     stitch = (abs(d - 0.88) < 0.04) * (((x + y) / 0.009) % 1.0 > 0.45) * front
     return pt.mix(c, rgb(RAG), stitch * 0.8)
@@ -161,9 +166,9 @@ def knee_patch(s, c):
 
 def fingerless(bare, glove):
     def paint(s):
-        a, b = bare(s), glove(s)
+        b = glove(s)
         if s.height < 0.10 and s.width < 0.10:        # Fingers: gloved to the first joint.
-            return pt.mix(b, a, pt.smooth(0.38, 0.42, s.v))
+            return s.cover(b, bare, pt.smooth(0.38, 0.42, s.v))
         return b
     return paint
 

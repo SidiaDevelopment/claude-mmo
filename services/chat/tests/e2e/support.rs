@@ -2,12 +2,14 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use edge_link::fake_gateway::{Client, Edge, FakeGateway, Isolated, WAIT};
-use protocol::{ChatChannel, ChatError, ChatScope, SocialEvent, SocialRequest, SocialState};
+use protocol::{ChatChannel, ChatError, ChatScope, MapId, SocialEvent, SocialRequest, SocialState};
 use rpc::social::social_directory_client::SocialDirectoryClient;
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 use tokio::time::{sleep, Instant};
 use uuid::Uuid;
 
+pub const TOWN: MapId = MapId(1);
+pub const MEADOW: MapId = MapId(2);
 pub const SECRET: &str = "test-secret-0123456789";
 pub const GRACE: Duration = Duration::from_millis(700);
 
@@ -92,18 +94,18 @@ impl Env {
         self.to_social = FakeGateway::connect(Edge::Social, &self.social.url(), "g1", SECRET).await;
     }
 
-    pub async fn enter(&self, client: &Client, map: &str) {
+    pub async fn enter(&self, client: &Client, map: MapId) {
         self.to_social.online(client, map).await;
         self.gateway.online(client, map).await;
         self.social_state(client, |_| true).await;
     }
 
-    pub async fn player(&self, name: &str, map: &str) -> Client {
+    pub async fn player(&self, name: &str, map: MapId) -> Client {
         let id: Uuid = sqlx::query_scalar(
             "WITH a AS (INSERT INTO accounts (username, password_hash) VALUES ($1, 'x')
                         RETURNING id)
-             INSERT INTO characters (account_id, name, map_key, pos_x, pos_y, pos_z, hp)
-             SELECT id, $1, 'town', 0, 0, 0, 1 FROM a RETURNING id",
+             INSERT INTO characters (account_id, name, map_id, pos_x, pos_y, pos_z, hp)
+             SELECT id, $1, 1, 0, 0, 0, 1 FROM a RETURNING id",
         )
         .bind(name)
         .fetch_one(&self.pool)

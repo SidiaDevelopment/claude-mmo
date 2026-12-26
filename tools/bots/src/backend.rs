@@ -1,5 +1,8 @@
 //! Everything a check needs to know about the backend under test.
 
+use protocol::ItemId;
+use protocol::MapId;
+use protocol::SkillId;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -74,9 +77,9 @@ pub struct Backend {
     pub gateway: Option<String>,
     pub data: GameData,
     /// The solid parts of each map, for predicting movement.
-    pub solids: HashMap<String, CollisionWorld>,
+    pub solids: HashMap<MapId, CollisionWorld>,
     /// Where a player can walk on each map, for finding the way.
-    pub ways: HashMap<String, NavGrid>,
+    pub ways: HashMap<MapId, NavGrid>,
     pub movement_only: bool,
     pub docker: Docker,
     database: Option<PgConnectOptions>,
@@ -87,6 +90,22 @@ impl Backend {
     /// Lives until the program ends, so that bots in any task can use it.
     pub fn load(args: &BackendArgs) -> Result<&'static Self> {
         Ok(Box::leak(Box::new(Self::new(args)?)))
+    }
+
+    /// The numbers of things that the checks and their scenarios name by key.
+    pub fn map_id(&self, key: &str) -> Result<MapId> {
+        let id = self.data.maps.id_of(key);
+        id.with_context(|| format!("there is no map {key} in the data"))
+    }
+
+    pub fn item_id(&self, key: &str) -> Result<ItemId> {
+        let id = self.data.items.id_of(key);
+        id.with_context(|| format!("there is no item {key} in the data"))
+    }
+
+    pub fn skill_id(&self, key: &str) -> Result<SkillId> {
+        let id = self.data.skills.id_of(key);
+        id.with_context(|| format!("there is no skill {key} in the data"))
     }
 
     /// The same backend, reached through another gateway address.
@@ -103,10 +122,10 @@ impl Backend {
         let data = GameData::load(dir.context("no data directory found; use --data")?)?;
         let mut solids = HashMap::new();
         let mut ways = HashMap::new();
-        for (key, map) in &data.maps {
+        for map in &data.maps {
             let world = CollisionWorld::new(map);
-            ways.insert(key.clone(), way_grid(map, &world, &data.game.player));
-            solids.insert(key.clone(), world);
+            ways.insert(map.id, way_grid(map, &world, &data.game.player));
+            solids.insert(map.id, world);
         }
         let pick = |given: &Option<String>, choices: [&str; 3]| {
             given

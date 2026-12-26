@@ -16,7 +16,7 @@ mod transfer;
 use std::time::Duration;
 
 use env::{connect, open_and_enter, owned_by, wait_until, Env};
-use fake_core::{Behaviour, Event};
+use fake_core::{map_key, Behaviour, Event};
 use isolated::{environment_permit, HEARTBEAT_TIMEOUT, PATIENCE, SECRET};
 use rpc::world::world_registry_client::WorldRegistryClient;
 use rpc::world::world_sessions_client::WorldSessionsClient;
@@ -43,7 +43,7 @@ async fn character_rules(pool: PgPool) {
     let (alice, bob) = (env.account("Alice").await, env.account("Bob").await);
     let hero = env.create(alice, "Hero").await.unwrap();
     assert_eq!(
-        (hero.name.as_str(), hero.map_key.as_str()),
+        (hero.name.as_str(), map_key(hero.map_id).as_str()),
         ("Hero", "town")
     );
 
@@ -116,15 +116,15 @@ async fn character_rules(pool: PgPool) {
 
     let data =
         gamedata::GameData::load(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data")).unwrap();
-    let row: (String, f32, f32, f32, i32, Option<String>, i64) = sqlx::query_as(
-        "SELECT map_key, pos_x, pos_y, pos_z, hp, owner_core, owner_epoch FROM characters WHERE name = 'Hero'",
+    let row: (i32, f32, f32, f32, i32, Option<String>, i64) = sqlx::query_as(
+        "SELECT map_id, pos_x, pos_y, pos_z, hp, owner_core, owner_epoch FROM characters WHERE name = 'Hero'",
     )
     .fetch_one(&env.pool)
     .await
     .unwrap();
-    let spawn = data.maps[&data.game.world.start_map].spawn;
+    let spawn = data.maps["town"].spawn;
     let expected = (
-        data.game.world.start_map.clone(),
+        i32::from(data.game.world.start_map),
         spawn[0],
         0.0,
         spawn[1],
@@ -143,7 +143,10 @@ async fn enter_world_assigns_and_release_clears(pool: PgPool) {
     let reply = env.enter(account, session, character).await.unwrap();
     assert_eq!(reply.core_id, "core-1");
     assert_eq!(reply.core_grpc_addr, format!("http://{}", core.addr));
-    assert_eq!((reply.owner_epoch, reply.map_key.as_str()), (1, "town"));
+    assert_eq!(
+        (reply.owner_epoch, map_key(reply.map_id).as_str()),
+        (1, "town")
+    );
     assert_eq!(reply.character_name, "Alice");
     assert_eq!(env.owner(character).await, owned_by("core-1", 1));
     assert_eq!(
@@ -304,7 +307,7 @@ async fn evicted_without_a_host_for_the_map_is_released(pool: PgPool) {
     let _core = env.core("core-1", &["town"]).await;
     let (account, session, character) = env.player("Alice").await;
     env.enter(account, session, character).await.unwrap();
-    sqlx::query("UPDATE characters SET map_key = 'nowhere'")
+    sqlx::query("UPDATE characters SET map_id = 902")
         .execute(&env.pool)
         .await
         .unwrap();

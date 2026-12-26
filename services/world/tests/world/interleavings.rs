@@ -8,7 +8,7 @@ use rpc::world::ReleaseCharacterRequest;
 use sqlx::PgPool;
 
 use crate::env::{open_and_enter, Env};
-use crate::fake_core::FakeCore;
+use crate::fake_core::{map_key, FakeCore};
 
 /// xorshift; enough to pick operations, and repeatable from the seed.
 struct Random(u64);
@@ -31,10 +31,10 @@ const ROUNDS: u32 = 60;
 
 async fn record_history(pool: &PgPool) {
     let statements = [
-        "CREATE TABLE history (seq BIGSERIAL, owner TEXT, epoch BIGINT, map TEXT, x REAL)",
+        "CREATE TABLE history (seq BIGSERIAL, owner TEXT, epoch BIGINT, map INTEGER, x REAL)",
         "CREATE FUNCTION record() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
          INSERT INTO history (owner, epoch, map, x) \
-         VALUES (NEW.owner_core, NEW.owner_epoch, NEW.map_key, NEW.pos_x); RETURN NEW; END $$",
+         VALUES (NEW.owner_core, NEW.owner_epoch, NEW.map_id, NEW.pos_x); RETURN NEW; END $$",
         "CREATE TRIGGER record AFTER INSERT OR UPDATE ON characters \
          FOR EACH ROW EXECUTE FUNCTION record()",
     ];
@@ -44,13 +44,13 @@ async fn record_history(pool: &PgPool) {
 }
 
 async fn check_history(pool: &PgPool, seed: u64) -> usize {
-    let history: Vec<(Option<String>, i64, String, f32)> =
+    let history: Vec<(Option<String>, i64, i32, f32)> =
         sqlx::query_as("SELECT owner, epoch, map, x FROM history ORDER BY seq")
             .fetch_all(pool)
             .await
             .unwrap();
     for (_, _, map, _) in &history {
-        assert!(map == "town" || map == "meadow", "seed {seed}: on {map:?}");
+        assert!([1, 2].contains(map), "seed {seed}: on {map:?}");
     }
     let mut transfers = 0;
     for pair in history.windows(2) {
@@ -137,7 +137,11 @@ async fn run(pool: PgPool, seed: u64) {
     let row = env.row(character).await;
     assert_eq!(
         (row.owner.as_ref(), row.epoch, &row.map),
-        (Some(&reply.core_id), reply.owner_epoch, &reply.map_key),
+        (
+            Some(&reply.core_id),
+            reply.owner_epoch,
+            &map_key(reply.map_id)
+        ),
         "seed {seed}"
     );
     let holders: Vec<_> = CORES

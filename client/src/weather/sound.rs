@@ -52,7 +52,8 @@ impl Heard {
         // while both together stay as strong.
         let begun = (rain / 0.3).min(1.0);
         let (heavy, light) = (((rain - 0.3) / 0.6).clamp(0.0, 1.0) * FRAC_PI_2).sin_cos();
-        // The wind of a fair day is too weak to be heard.
+        // The wind of a fair day is too weak to be heard in a town; for open country
+        // see `Sounds::around`.
         let more = (shown.wind_strength(own) - own).max(0.0) / 0.55;
         let [a, b, c] = if roof { INDOORS } else { [1.0; 3] };
         Self {

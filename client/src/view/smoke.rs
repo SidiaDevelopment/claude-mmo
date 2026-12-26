@@ -1,5 +1,6 @@
 //! Smoke from the chimneys and the fires of the map that is being shown.
 
+use protocol::MapId;
 use std::cell::RefCell;
 
 use engine::{Context, Emitter, Mat4, MeshData, ParticleStyle, SpawnArea, Vec3};
@@ -21,15 +22,15 @@ pub enum Rising {
 /// Shared by all maps, because only one of them is shown at a time.
 #[derive(Default)]
 pub struct Chimneys {
-    /// Key of the map whose chimneys smoke.
-    smoking: RefCell<Option<(String, Vec<Emitter>)>>,
+    /// The map whose chimneys smoke.
+    smoking: RefCell<Option<(MapId, Vec<Emitter>)>>,
 }
 
 impl Chimneys {
     /// Call every frame. `places`: what comes out where.
-    pub fn show(&self, ctx: &mut Context, map: &str, places: &[(Rising, Vec3)], on: bool) {
+    pub fn show(&self, ctx: &mut Context, map: MapId, places: &[(Rising, Vec3)], on: bool) {
         let mut smoking = self.smoking.borrow_mut();
-        let shown = smoking.as_ref().map(|(key, _)| key.as_str());
+        let shown = smoking.as_ref().map(|(id, _)| *id);
         if shown == on.then_some(map) {
             return;
         }
@@ -42,7 +43,7 @@ impl Chimneys {
                 let (_, style) = styles.iter().find(|(kind, _)| kind == rising)?;
                 Some(ctx.create_emitter(style, Mat4::from_translation(*at)))
             });
-            *smoking = Some((map.to_owned(), emitters.collect()));
+            *smoking = Some((map, emitters.collect()));
         }
     }
 }

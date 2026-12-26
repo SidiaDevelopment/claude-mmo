@@ -6,7 +6,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use engine::{Context, KeyCode, Quat, Vec2, Vec3};
-use protocol::{ChatChannel, EntityId, ItemLocation, ItemRequest, SocialRequest};
+use protocol::{
+    ChatChannel, EntityId, ItemId, ItemLocation, ItemRequest, ItemView, MapId, SocialRequest,
+};
 use uuid::Uuid;
 use vfx::{Point, Points};
 
@@ -17,6 +19,7 @@ use super::parse::{MenuStep, Script, ScriptStep, Step, VfxStep, Who};
 use super::path::{reachable, Navigator};
 use crate::client::{Client, InGame, Screen};
 use crate::game::entities::Entity;
+use crate::game::inventory::Wanted;
 use crate::game::skills::Readiness;
 use crate::game::trade::ConfirmState;
 use crate::game::{ground_distance, yaw_towards, Destination, World};
@@ -52,7 +55,7 @@ struct Memory {
     /// Drop being picked up, and the units in the bag before.
     drop: Option<(EntityId, u32)>,
     /// Map or number of chat lines at the start.
-    map: Option<String>,
+    map: Option<MapId>,
     lines: Option<u64>,
     clicked: Option<EntityId>,
     /// `kill` has chosen its victim.
@@ -654,11 +657,12 @@ fn in_world(step: &Step, game: &mut InGame, memory: &mut Memory, now: f64) -> Ou
         | Step::Use(_)
         | Step::Destroy(_) => item_step(step, world, memory),
         Step::Buy { template, quantity } => {
-            let before = |world: &World| world.inventory.count(&world.data, template);
+            let item = item_named(world, template)?;
+            let before = |world: &World| world.inventory.count(&world.data, Wanted::Item(item));
             if !std::mem::replace(&mut memory.acted, true) {
                 world.refused = None;
                 memory.item = Some((Uuid::nil(), before(world) as u16));
-                world.buy(template, *quantity, now);
+                world.buy(item, *quantity, now);
             }
             not_refused(world)?;
             let had = memory.item.map_or(0, |(_, n)| u32::from(n));
@@ -667,10 +671,7 @@ fn in_world(step: &Step, game: &mut InGame, memory: &mut Memory, now: f64) -> Ou
         Step::Sell { template, quantity } => {
             if !std::mem::replace(&mut memory.acted, true) {
                 world.refused = None;
-                let item = world
-                    .inventory
-                    .first_in_bag(&world.data, template)
-                    .ok_or_else(|| format!("there is no {template} in the bag"))?;
+                let item = in_bag(world, template)?;
                 let item = (item.id, item.quantity);
                 memory.item = Some(item);
                 world.sell(item.0, *quantity, now);
@@ -689,6 +690,20 @@ fn in_world(step: &Step, game: &mut InGame, memory: &mut Memory, now: f64) -> Ou
     }
 }
 
+/// The item with this key in the data files.
+fn item_named(world: &World, key: &str) -> Result<ItemId, String> {
+    let id = world.data.items.id_of(key);
+    id.ok_or_else(|| format!("there is no item called {key}"))
+}
+
+/// The first one in the bag that a script calls so.
+fn in_bag<'a>(world: &'a World, name: &str) -> Result<&'a ItemView, String> {
+    let wanted = Wanted::named(&world.data, name);
+    wanted
+        .and_then(|wanted| world.inventory.first_in_bag(&world.data, wanted))
+        .ok_or_else(|| format!("there is no {name} in the bag"))
+}
+
 fn item_step(step: &Step, world: &mut World, memory: &mut Memory) -> Outcome {
     let chosen = match memory.item {
         Some((id, _)) => id,
@@ -697,10 +712,7 @@ fn item_step(step: &Step, world: &mut World, memory: &mut Memory) -> Outcome {
                 Step::Equip(t)
                 | Step::Destroy(t)
                 | Step::Use(t)
-                | Step::MoveItem { template: t, .. } => world
-                    .inventory
-                    .first_in_bag(&world.data, t)
-                    .ok_or_else(|| format!("there is no {t} in the bag"))?,
+                | Step::MoveItem { template: t, .. } => in_bag(world, t)?,
                 Step::Unequip(slot) => {
                     let worn = world.inventory.worn(*slot);
                     worn.ok_or("nothing is worn there")?
@@ -815,17 +827,17 @@ fn offer_step(step: &Step, world: &mut World, memory: &mut Memory, now: f64) -> 
     let view = &open.view;
     match step {
         Step::TradeItem { template, offered } => {
+            let named = item_named(world, template)?;
             let mut items = view.mine.items.iter();
-            let inside = items.find(|i| i.template == *template).map(|i| i.id);
+            let inside = items.find(|i| i.template == named).map(|i| i.id);
             if inside.is_some() == *offered {
                 return Ok(Progress::Done);
             }
             if !std::mem::replace(&mut memory.acted, true) {
-                let item = inside.or_else(|| {
-                    let item = world.inventory.first_in_bag(&world.data, template);
-                    item.map(|i| i.id)
-                });
-                let item = item.ok_or_else(|| format!("there is no {template} in the bag"))?;
+                let item = match inside {
+                    Some(item) => item,
+                    None => in_bag(world, template)?.id,
+                };
                 world.refused = None;
                 world.trade_toggle(item, now);
             }
@@ -881,8 +893,8 @@ fn shop(client: &mut Client, memory: &mut Memory, open: bool, now: f64) -> Outco
 
 fn enter_portal(client: &mut Client, memory: &mut Memory, now: f64) -> Outcome {
     let world = &game(client)?.world;
-    let from = memory.map.get_or_insert_with(|| world.map.key.clone());
-    if world.map.key != *from {
+    let from = memory.map.get_or_insert(world.map.id);
+    if world.map.id != *from {
         return Ok(Progress::Done);
     }
     let here = world.me.position();
@@ -1019,9 +1031,9 @@ fn check(client: &Client, condition: &Condition) -> Result<bool, String> {
 
 fn find<'a>(world: &'a World, who: &Who) -> Option<(EntityId, &'a Entity)> {
     match who {
-        Who::NearestMonster(key) => world.nearest(|e| is_monster(e, key.as_deref())),
+        Who::NearestMonster(key) => world.nearest(|e| is_monster(&world.data, e, key.as_deref())),
         Who::Player(name) => world.player_named(name),
-        Who::Npc(key) => world.nearest(|e| is_npc(e, key.as_deref())),
+        Who::Npc(key) => world.nearest(|e| is_npc(&world.data, e, key.as_deref())),
     }
 }
 
@@ -1211,7 +1223,9 @@ fn kill(client: &mut Client, memory: &mut Memory, key: Option<&str>, now: f64) -
         .map(|e| (e.newest_position(), world.distance_to(e)));
     let Some((position, distance)) = victim else {
         memory.engaged = false;
-        let next = world.nearest(|e| is_monster(e, key)).map(|(id, _)| id);
+        let next = world
+            .nearest(|e| is_monster(&world.data, e, key))
+            .map(|(id, _)| id);
         if next.is_some() {
             world.select(None);
             world.select(next);
@@ -1224,7 +1238,10 @@ fn kill(client: &mut Client, memory: &mut Memory, key: Option<&str>, now: f64) -
             .map
             .spawner
             .iter()
-            .filter(|s| key.is_none_or(|k| k == s.monster))
+            .filter(|s| {
+                let named = |k| world.data.monsters.id_of(k) == Some(s.monster);
+                key.is_none_or(named)
+            })
             .map(|s| Vec3::new(s.center[0], 0.0, s.center[1]))
             .min_by(|a, b| ground_distance(*a, here).total_cmp(&ground_distance(*b, here)))
             .ok_or("no such monster lives on this map")?;

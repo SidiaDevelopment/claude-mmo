@@ -27,7 +27,7 @@ use crate::seed::{newcomer_with, Seed};
 
 const TOWN: &str = "town";
 const RECOVERY: Duration = Duration::from_secs(60);
-const SAVE: &str = "UPDATE characters\n             SET map_key";
+const SAVE: &str = "UPDATE characters\n             SET map_id";
 const CHANGE_OWNER: &str = "UPDATE characters SET owner_core";
 
 /// What is broken, and when. The way is always from town to the meadow.
@@ -121,7 +121,7 @@ async fn broken(
     bot.go_to(beside, 0.5).await?;
     let [before] = audit::holdings(pool, [character]).await?;
     ensure!(
-        before.owner_core.as_deref() == Some(CORE_TOWN) && before.map == TOWN,
+        before.owner_core.as_deref() == Some(CORE_TOWN) && before.map == backend.map_id(TOWN)?,
         "before the map change the character belongs to {:?} and is in {}",
         before.owner_core,
         before.map
@@ -177,7 +177,7 @@ async fn broken(
             docker.kill(WORLD).await?;
             hold.ensure_still_waiting(&waiting).await?;
             hold.release().await?;
-            wait_owner(pool, &before, character).await?;
+            wait_owner(backend, pool, &before, character).await?;
             "world died during the change of the owner, which still took effect".to_owned()
         }
         Stage::WorldChangeUndone => {
@@ -198,7 +198,7 @@ async fn broken(
             docker.kill(GATEWAY).await?;
             hold.ensure_still_waiting(&waiting).await?;
             hold.release().await?;
-            wait_owner(pool, &before, character).await?;
+            wait_owner(backend, pool, &before, character).await?;
             // A dead gateway says nothing; until the bot notices, it only
             // knows the old map.
             let why = bot.wait_thrown_out(Duration::from_secs(20)).await?;
@@ -215,7 +215,7 @@ async fn broken(
     let found = first_map(bot).await?;
     step_out(bot).await?;
     ensure_whole(backend, pool, bot, &before).await?;
-    let settled = bot.me()?.map.clone();
+    let settled = bot.map()?.key.clone();
     // Once world has changed the owner and nothing undid it, the character
     // is on the new map from the start. Otherwise it may be on either; from
     // town it then takes the portal again, in which it still stands.
@@ -298,13 +298,19 @@ async fn until_world_acts(
     Ok((hold, waiting))
 }
 
-async fn wait_owner(pool: &PgPool, before: &Holdings, character: Uuid) -> Result<Holdings> {
+async fn wait_owner(
+    backend: &Backend,
+    pool: &PgPool,
+    before: &Holdings,
+    character: Uuid,
+) -> Result<Holdings> {
+    let hunting_map = backend.map_id(HUNTING_MAP)?;
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let [now] = audit::holdings(pool, [character]).await?;
         if now.owner_epoch != before.owner_epoch {
             ensure!(
-                now.owner_core.as_deref() == Some(CORE_MEADOW) && now.map == HUNTING_MAP,
+                now.owner_core.as_deref() == Some(CORE_MEADOW) && now.map == hunting_map,
                 "the owner changed to {:?} on {}",
                 now.owner_core,
                 now.map
@@ -327,7 +333,7 @@ async fn wait_admitted(
     before: &Holdings,
     character: Uuid,
 ) -> Result<()> {
-    let now = wait_owner(pool, before, character).await?;
+    let now = wait_owner(backend, pool, before, character).await?;
     let deadline = Instant::now() + Duration::from_secs(5);
     let (character, epoch) = (character.to_string(), now.owner_epoch.to_string());
     loop {
@@ -363,7 +369,7 @@ async fn first_map(bot: &mut Bot) -> Result<String> {
     if bot.view.me.is_none() {
         bot.recover(RECOVERY).await?;
     }
-    Ok(bot.me()?.map.clone())
+    Ok(bot.map()?.key.clone())
 }
 
 /// Gets back into the world, and away from the portal the character may
@@ -433,10 +439,11 @@ async fn ensure_whole(
         now.items == before.items && now.gold == before.gold,
         "items or gold changed: {before:?} became {now:?}"
     );
-    let map = bot.me()?.map.clone();
+    let here = bot.map()?;
+    let map = &here.key;
     let host = if map == TOWN { CORE_TOWN } else { CORE_MEADOW };
     ensure!(
-        now.map == map && now.owner_core.as_deref() == Some(host),
+        now.map == here.id && now.owner_core.as_deref() == Some(host),
         "the bot is in {map}, but the database says {now:?}"
     );
     ensure_stored(bot).await?;

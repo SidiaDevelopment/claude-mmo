@@ -59,6 +59,7 @@ warehouse, a sign at a fisher's hut and the two posts at the gate of the weaver'
 | `props.py` | 281 props and plants for the town; `props.json` lists them |
 | `props_preview.py` | labelled pictures of them, and a dressed street corner |
 | `surface.py` | tangents, normal maps and roughness in the exported files; run by itself with a folder of older models it changes only colours, materials and texture coordinates |
+| `relief.py` | the same for people, animals, weapons, tools and loads: maps from heights, tangents, their check |
 | `surface_preview.py` | old and new surfaces side by side |
 | `STYLE.md` | colours and rules shared with the characters and animals |
 
@@ -267,6 +268,7 @@ pictures. After a change run the first until it says `PROBLEMS 0`.
 | `town_layout.py` | ground, placing, walkability check, files |
 | `town_export.py` | the game's map from `town_layout.json` |
 | `town_scene_export.py` | what the client draws of it: `assets/maps/town/`. Run it (in Blender) after every change of the design |
+| `town_ids.json` | the permanent number of every spot and person there ever was, kept by `town_export.py`. Commit it with the map; never delete from it |
 | `town_layout.json` | the result. `things` is a table, its columns are in `columns` |
 | `town.height.png` | ground for feet, with the decks of both bridges and the pier |
 | `town.ground.png` | ground to draw, open under the decks |
@@ -298,7 +300,9 @@ pictures. After a change run the first until it says `PROBLEMS 0`.
 `town_layout.py` ends by running `town_export.py` (also runs alone, with plain
 Python), if it found no problem. That writes the game's map: `data/maps/town.toml`
 between its marker lines, the townsfolk with their days and ways in
-`data/maps/town.people.toml`, `data/maps/town.height.png` and in `meadow.toml` the
+`data/maps/town.people.toml` (their permanent numbers are in `town_ids.json`: new keys
+get new ones, deleted keys are written as retired),
+`data/maps/town.height.png` and in `meadow.toml` the
 place where the portal to the town leads. Of `obstacles`, buildings, walls, fences,
 trees and large or tall props block (`blocks`); small ones do not. It adds what
 stands on the beach from `shore_layout.json`, and the edge of the woods. Afterwards

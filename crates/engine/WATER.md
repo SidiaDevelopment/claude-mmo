@@ -138,15 +138,57 @@ The shader knows the 250 obstacles next to the camera (16 KB, which is all that 
 graphics cards allow for such a list), and at most four at one place. `Low` has no spray.
 Foam and spray together cost about 0.05 to 0.08 ms at `Medium` and 2560 x 1440 (RTX 3090).
 
-## Light on the ground
+## Light on the ground and on what stands above
 
 Waves gather sunlight into a net of bright lines on whatever lies below them: sand, rocks,
-posts, hulls. The net is calculated once at the start, from rays that go through small
-waves (`render/water_pattern.rs`); the shader lets two of them drift past each other and
-finds the place where the light of each spot came through the surface, so it leans away from
-the sun. It is strongest from 0.2 to 1.5 m, gets softer below and is gone at 4.8 m.
-It follows the sun alone: none at night, none in the shadow of clouds or under an overcast
-sky (`LightLevels::sun`). Not on `Low`. It costs about 0.04 ms.
+posts, hulls. It leans away from the sun, is strongest from 0.2 to 1.5 m, gets softer below
+and is gone at 4.8 m and 60 m away from the camera. It follows the sun alone: none at
+night, none in the shadow of clouds or under an overcast sky (`LightLevels::sun`).
+
+- **High** calculates it in every frame (`render/water_light.rs`, `water_light.wgsl`). Two
+  million rays go through the surface as it is in this moment, are bent by its slope and
+  counted where they arrive. So lines run along with a swell, bunch below its crest, merge
+  and part, and a rough sea has a wild net. There are two squares of 1024 x 1024 texels in
+  front of the camera, 20 m and 82 m wide; the small one fades into the large one. They
+  move by whole texels, so the net stays where it is when the camera moves.
+- **Medium** has two nets that were calculated once at the start
+  (`render/water_pattern.rs`), one times the other. The waves carry them to and fro,
+  ripples pull them out of shape, and crests make them brighter.
+- **Low** has none.
+
+Not all of it is as in nature, because that would hardly be seen: long waves bend light 2.5
+times as much as they should beside the ripples, and shallow water as much as deep water.
+The rays also go through twelve short waves that cross each other (`SHORT` in
+`water_light.rs`). The surface is not drawn with these: its own ripples only slide, and a
+net made of them alone would slide too.
+
+Posts, rocks and hulls below the water are lit at their own depth, on High. The place comes
+from what the scene has there, not from the map of the shore. The rays are counted only for
+the ground, so the net for something higher is made from that of the ground: wider and
+weaker, as light has had less way to come together, and none right below the surface.
+
+**Above the water** (`render/glint.wgsl`, only High) the sea throws light up onto hulls,
+posts, stones and the underside of a pier. The same rays are also reflected by the same
+surface and counted once more, so this net follows the waves too.
+
+- It is on every mesh that does not lie flat, most of all on what faces down, over or beside
+  water of the sea, up to 2.4 m above its calm level (weaker from 0.9 m on) and 45 m away
+  from the camera. Nothing of it is inland, at pools or at streams.
+- It comes from the side of the sun: a place looks up where on the water its light was
+  thrown back. A side of a hull that is turned away from the sun gets hardly any.
+- Where that water is in the shade, 45 % is left: deep below a pier it is dimmer than at its
+  sunny edge, but not gone. No light at night, hardly any below clouds.
+- It is stronger than in nature (`GLINTS_SHARE`), and the lines have the width they would
+  have about a metre above the water, whatever the height. Long waves are not made steeper
+  for it: the net would flash over a hull with each of them.
+- Grass, particles and the reflection in the water of what is off the screen know nothing
+  of it.
+
+Rays are calculated before the scene is drawn, as meshes read the result, and also when only
+things above the water are in view. They cost about 0.3 ms, whatever the size of the
+picture, of which some 0.05 ms are for the light above the water; reading that costs meshes
+up to 0.04 ms at 1920 x 1080 (RTX 3090). With no sun or no water within 60 m there are no
+rays. They need 16 MB for counting and 11 MB for the picture.
 
 ## Boats
 
@@ -179,7 +221,9 @@ if let Some(waves) = ctx.water_waves() {
 
 | | Low | Medium | High |
 |---|---|---|---|
-| Ground seen through it | bent | and blurred, with a net of light | same |
+| Ground seen through it | bent | and blurred | same |
+| Net of light on it | no | calculated once, moved by the waves | calculated from the waves |
+| Light thrown up onto things | no | no | yes |
 | Reflects | the clear sky | clouds and things on the screen | with more steps |
 | Net of the surface | coarse | coarse | fine |
 | Spray at rocks | no | yes | yes |
@@ -208,9 +252,9 @@ has a bright fringe otherwise.
 ## What it cannot do
 
 - Cameras below the surface.
-- Light that dances on things above the water, such as the underside of a pier.
 - Waves that are thrown back by a rock, or calm water behind it.
 - Caves or cellars below the level of the sea and near it: water would be in them.
 - Reflections of what is not on the screen; there the sky is reflected.
 - Light of lanterns falls on the water, but is not coloured by it on the ground.
-- Ground with displacement now uses 15 of 16 textures: one is left.
+- Ground with displacement now uses all 16 textures that a shader may have, as the water
+  itself does: whoever needs another one has to put two into one.

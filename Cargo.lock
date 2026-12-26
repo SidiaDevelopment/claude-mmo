@@ -1660,6 +1660,7 @@ dependencies = [
 name = "gamedata"
 version = "0.1.0"
 dependencies = [
+ "ids",
  "png",
  "serde",
  "thiserror 2.0.21",
@@ -2237,6 +2238,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ids"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "image"
 version = "0.25.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2613,8 +2621,10 @@ name = "migrate"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "gamedata",
  "sqlx",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -3701,6 +3711,7 @@ dependencies = [
 name = "protocol"
 version = "0.1.0"
 dependencies = [
+ "ids",
  "postcard",
  "proptest",
  "serde",
@@ -4023,6 +4034,7 @@ checksum = "5974e397833d890f2f74963408e0d4a6cd8eda2f6a445ae06750291b5d7a997e"
 name = "rules"
 version = "0.1.0"
 dependencies = [
+ "ids",
  "proptest",
  "thiserror 2.0.21",
  "uuid",

@@ -54,15 +54,25 @@ def saw():
     m.tube("grip", [(0, -0.055, 0, 0.016, 0.016), (0, 0.060, 0, 0.016, 0.016)], wood, ONE, n=8)
     m.tube("bow", [(0, 0.030, 0.010, 0.013, 0.013), (0, 0.070, -0.110, 0.013, 0.013), (0, 0.220, -0.175, 0.013, 0.013), (0, 0.520, -0.175, 0.013, 0.013), (0, 0.670, -0.110, 0.013, 0.013), (0, 0.705, 0.040, 0.013, 0.013)],
            wood, ONE, n=6, front=(1, 0, 0))
-    m.block("blade", (0, 0.375, 0.030), (0.008, 0.660, 0.045), layers(pt.metal(STEEL, seed=206), lambda s, c: pt.shade(c, 1 - 0.45 * (s.p[..., 2] > 0.040) * ((s.p[..., 1] / 0.016) % 1.0 > 0.5))), ONE, n=4)
+    m.block("blade", (0, 0.375, 0.030), (0.008, 0.660, 0.045), layers(pt.metal(STEEL, seed=206), teeth), ONE, n=4)
     return m
+
+
+def teeth(s, c):
+    gap = (s.p[..., 2] > 0.040) * ((s.p[..., 1] / 0.016) % 1.0 > 0.5)
+    s.h = s.h - 0.0010 * gap
+    return pt.shade(c, 1 - 0.45 * gap)
 
 
 def broom():
     """A bundle of twigs on a stick."""
     m = Model("tool_broom")
     shaft(m, -0.220, BROOM - 0.30, 0.0155)
-    twigs = lambda s: pt.shade(s.base(STRAW), 0.70 + 0.65 * pt.noise(np.stack([s.u * 46, s.v * 2.2, s.u * 0], -1), 1.0, 207))
+
+    def twigs(s):
+        twig = pt.noise(np.stack([s.u * 46, s.v * 2.2, s.u * 0], -1), 1.0, 207)
+        s.feel(0.0050 * twig, 0.80)
+        return pt.shade(s.base(STRAW), 0.70 + 0.65 * twig)
     end = BROOM
     m.tube("twigs", [(0, end - 0.400, 0, 0.020, 0.020), (0, end - 0.385, 0, 0.032, 0.030), (0, end - 0.300, 0, 0.044, 0.034), (0, end - 0.120, 0, 0.078, 0.042), (0, end, 0, 0.098, 0.046)], twigs, ONE, n=14, level=True)
     for y, r in ((end - 0.360, 0.038), (end - 0.300, 0.047)):
@@ -84,10 +94,14 @@ def fork():
 def cup():
     """A wooden beaker with two hoops, held round the middle."""
     m = Model("tool_cup")
-    staves = lambda s: pt.shade(pt.wood(OAK, seed=210)(s), 1 - 0.30 * np.exp(-((((s.u * 11) % 1.0) - 0.5) / 0.07) ** 2))
+
+    def staves(s):
+        c, joint = pt.wood(OAK, seed=210)(s), np.exp(-((((s.u * 11) % 1.0) - 0.5) / 0.07) ** 2)
+        s.h = s.h - 0.0016 * joint
+        return pt.shade(c, 1 - 0.30 * joint)
     m.tube("beaker", [(0, -0.062, 0, 0.032, 0.032), (0, -0.060, 0, 0.037, 0.037), (0, 0.000, 0, 0.036, 0.036), (0, 0.070, 0, 0.041, 0.041), (0, 0.072, 0, 0.035, 0.035), (0, 0.040, 0, 0.032, 0.032)],
            staves, ONE, n=14, level=True, caps=(True, False))
-    m.tube("ale", [(0, 0.036, 0, 0.033, 0.033), (0, 0.044, 0, 0.033, 0.033)], lambda s: s.base(0xC9A050), ONE, n=10, level=True, detail=0.5)
+    m.tube("ale", [(0, 0.036, 0, 0.033, 0.033), (0, 0.044, 0, 0.033, 0.033)], lambda s: pt.wet(s, s.base(0xC9A050)), ONE, n=10, level=True, detail=0.5)
     for y, r in ((-0.045, 0.0375), (0.050, 0.0405)):
         m.tube("hoop", [(0, y - 0.007, 0, r - 0.003, r - 0.003), (0, y - 0.006, 0, r + 0.002, r + 0.002), (0, y + 0.006, 0, r + 0.0025, r + 0.0025), (0, y + 0.007, 0, r - 0.003, r - 0.003)], pt.metal(0x8A8F98, seed=211), ONE, n=14, level=True, caps=(False, False))
     return m

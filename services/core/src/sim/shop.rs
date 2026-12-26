@@ -2,7 +2,7 @@
 
 use collision::distance;
 use gamedata::ItemDef;
-use protocol::{EntityId, ShopError, ShopRequest};
+use protocol::{EntityId, ItemId, ShopError, ShopRequest};
 use rules::{Operation, Reason, RuleError};
 use uuid::Uuid;
 
@@ -28,7 +28,7 @@ impl MapState {
                 npc,
                 item,
                 quantity,
-            } => self.plan_purchase(customer, player, *npc, item, *quantity),
+            } => self.plan_purchase(customer, player, *npc, *item, *quantity),
             ShopRequest::Sell {
                 npc,
                 item,
@@ -38,7 +38,7 @@ impl MapState {
     }
 
     /// What the shop of an NPC in reach sells.
-    fn shop(&self, player: &Player, npc: EntityId) -> Result<&[String], ShopError> {
+    fn shop(&self, player: &Player, npc: EntityId) -> Result<&[ItemId], ShopError> {
         let (def, position) = self
             .npc(npc)
             .filter(|(def, _)| player.sees(npc) && !def.sells.is_empty())
@@ -54,7 +54,7 @@ impl MapState {
         customer: EntityId,
         player: &Player,
         npc: EntityId,
-        item: &str,
+        item: ItemId,
         quantity: u16,
     ) -> Result<Plan, ShopError> {
         let sells = self.shop(player, npc)?;
@@ -62,7 +62,7 @@ impl MapState {
             .data
             .items
             .get(item)
-            .filter(|_| sells.iter().any(|s| s == item))
+            .filter(|_| sells.contains(&item))
             .ok_or(ShopError::NotSold)?;
         if !(1..=MAX_UNITS).contains(&quantity) {
             return Err(ShopError::InvalidQuantity);
@@ -110,7 +110,7 @@ impl MapState {
         let inventory = player.character.belongings.inventory();
         let def = inventory
             .get(item)
-            .and_then(|i| self.data.items.get(&i.template))
+            .and_then(|i| self.data.items.get(i.template))
             .filter(|def| def.value > 0)
             .ok_or(ShopError::InvalidItem)?;
         let units = quantity;

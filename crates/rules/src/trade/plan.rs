@@ -1,3 +1,4 @@
+use ids::ItemId;
 use uuid::Uuid;
 
 use super::gold::{settle, GoldChange};
@@ -58,7 +59,7 @@ pub(super) fn exchange(
     op_id: Uuid,
     offers: &[Offer; 2],
     parties: [Party<'_>; 2],
-    rules: impl Fn(&str) -> TemplateRules,
+    rules: impl Fn(ItemId) -> TemplateRules,
 ) -> Result<TradePlan, TradeError> {
     let gold = settle(
         [parties[0].gold, parties[1].gold],
@@ -76,7 +77,7 @@ pub(super) fn exchange(
     for giver in Side::BOTH {
         let receiver = giver.other();
         for item in &given[giver.index()] {
-            let max_stack = rules(&item.template).max_stack;
+            let max_stack = rules(item.template).max_stack;
             let inventory = &mut inventories[receiver.index()];
             receive(inventory, giver, item, max_stack, &mut changes)?;
         }
@@ -122,7 +123,7 @@ fn receive(
         change,
     };
     let (filled, left) =
-        inventory.fill_stacks(&item.template, item.quantity, max_stack, Reason::Trade);
+        inventory.fill_stacks(item.template, item.quantity, max_stack, Reason::Trade);
     changes.extend(filled.into_iter().map(|c| own(receiver, c)));
     let merged = item.quantity - left;
     if merged > 0 {

@@ -191,6 +191,7 @@ mod tests {
 
     fn world() -> CollisionWorld {
         CollisionWorld::new(&MapDef {
+            id: protocol::MapId(1),
             key: "m".into(),
             name: "M".into(),
             min: [-50.0; 2],

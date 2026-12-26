@@ -75,7 +75,7 @@ impl Stored {
 
     pub fn with_presence(self, players: &Players) -> SocialState {
         let view = |id: Uuid, name: String| {
-            let map = players.get(id).map(|p| p.map.clone());
+            let map = players.get(id).map(|p| p.map);
             MemberView {
                 name,
                 online: map.is_some(),

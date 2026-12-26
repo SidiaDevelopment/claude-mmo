@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use engine::{AnimatedModel, Animator, Color, Context, Mat4, Mesh, ModelError, PlayMode, Rig};
 use engine::{Vec2, Vec3};
-use gamedata::{MapDef, Obstacle, People, Pose};
-use protocol::EntityId;
+use gamedata::{GameData, MapDef, Obstacle, People, Pose};
+use protocol::{ActivityId, EntityId, PersonId};
 
 use super::land;
 use super::town::Seat;
@@ -27,7 +27,8 @@ const PACE: f32 = 1.3;
 /// Slower than this is standing.
 const STANDING: f32 = 0.25;
 /// On their way they may stop this long, in seconds, without the walk ending: the
-/// server says that they go a moment before they are seen to.
+/// server says that they go a moment before they are seen to. If it is longer, somebody is
+/// in their way, and they stand; with what they carry.
 const PAUSE: f32 = 0.35;
 /// How fast they turn towards where they face, per second.
 const TURN_RATE: f32 = 7.0;
@@ -57,6 +58,10 @@ const SEAT: f32 = 0.45;
 const HEAD_LOWER: f32 = 0.42;
 /// How fast they get onto a seat of another height, per second.
 const SETTLING: f32 = 6.0;
+/// The clip of a smith at the anvil, and when in the clip, in seconds,
+/// the hammer strikes: see `hammer` in `tools/blender/humanoids/chores.py`.
+const HAMMER: &str = "hammer";
+const STRIKES: f32 = 0.45;
 /// Joint for tools.
 const HAND: &str = "hand_r";
 /// Half the distance between two feet, as for players.
@@ -118,7 +123,7 @@ impl Figure {
 /// Models and tables, shared by all maps.
 pub struct Townsfolk {
     looks: Looks,
-    figures: HashMap<String, Figure>,
+    figures: HashMap<PersonId, Figure>,
     stranger: Figure,
     /// What is held in a hand, and what is carried in both arms.
     things: HashMap<String, Mesh>,
@@ -129,11 +134,13 @@ impl Townsfolk {
     pub fn load(
         ctx: &Context,
         assets: &Path,
+        data: &GameData,
         mut known: HashMap<String, AnimatedModel>,
     ) -> Result<Self, ModelError> {
-        let looks = Looks::load(assets).map_err(|e| ModelError::InvalidMesh(format!("{e:#}")))?;
+        let looks =
+            Looks::load(assets, data).map_err(|e| ModelError::InvalidMesh(format!("{e:#}")))?;
         let exists = |path: &str| assets.join(path).is_file();
-        let mut figure = |person: &str| {
+        let mut figure = |person: PersonId| {
             let chosen = looks.model(person, exists);
             let shape = if let Some(model) = known.get(&chosen.model) {
                 Shape::Animated(model.clone())
@@ -160,9 +167,10 @@ impl Townsfolk {
         };
         let mut figures = HashMap::new();
         for person in looks.persons() {
-            figures.insert(person.to_owned(), figure(person)?);
+            figures.insert(person, figure(person)?);
         }
-        let stranger = figure("")?;
+        // Nobody has this number.
+        let stranger = figure(PersonId(0))?;
         let mut things = HashMap::new();
         let paths = looks.tools().into_iter().chain(looks.loads());
         for path in paths.filter(|path| exists(path)) {
@@ -177,12 +185,12 @@ impl Townsfolk {
         })
     }
 
-    fn figure(&self, person: &str) -> &Figure {
-        self.figures.get(person).unwrap_or(&self.stranger)
+    fn figure(&self, person: PersonId) -> &Figure {
+        self.figures.get(&person).unwrap_or(&self.stranger)
     }
 
     /// Of the visible model.
-    pub fn height(&self, person: &str) -> f32 {
+    pub fn height(&self, person: PersonId) -> f32 {
         self.figure(person).height()
     }
 }
@@ -198,9 +206,9 @@ struct Door {
 
 impl Door {
     /// The one of a person who is at `at`, if that is before their own door.
-    fn of(world: &World, person: &str, at: Vec3) -> Option<Self> {
-        let people = world.data.people.get(&world.map.key)?;
-        let home = Vec2::from(people.person(person)?.home?);
+    fn of(world: &World, person: PersonId, at: Vec3) -> Option<Self> {
+        let people = world.data.people.get(world.map.id)?;
+        let home = Vec2::from(people.persons.get(person)?.home?);
         let at = Vec2::new(at.x, at.z);
         if at.distance(home) > AT_HOME {
             return None;
@@ -250,7 +258,7 @@ fn to_house(map: &MapDef, at: Vec2) -> Option<Vec2> {
 
 /// All places where somebody sits.
 pub fn sitting(people: &People) -> Vec<Vec2> {
-    let seats = people.spots.values().filter(|s| s.pose == Pose::Seat);
+    let seats = people.spots.iter().filter(|s| s.pose == Pose::Seat);
     seats
         .flat_map(|spot| spot.places.iter().copied().map(Vec2::from))
         .collect()
@@ -260,7 +268,7 @@ fn on_seat(people: Option<&People>, at: Vec3) -> bool {
     let at = Vec2::new(at.x, at.z);
     let mut seats = people
         .into_iter()
-        .flat_map(|p| p.spots.values())
+        .flat_map(|p| p.spots.iter())
         .filter(|spot| spot.pose == Pose::Seat)
         .flat_map(|spot| &spot.places);
     seats.any(|place| at.distance(Vec2::from(*place)) < ON_SEAT)
@@ -285,8 +293,8 @@ impl Passing {
 
 /// One of them from frame to frame.
 struct Villager {
-    person: String,
-    doing: String,
+    person: PersonId,
+    doing: ActivityId,
     /// Where they are drawn, but for a door they are in.
     at: Vec3,
     yaw: f32,
@@ -305,20 +313,28 @@ struct Villager {
     load: Load,
     /// Only while they stand with a load.
     standing: Option<Standing>,
+    /// The hammer has struck in this frame.
+    struck: bool,
     /// On the way in, or out; and since when.
     passing: Option<(Passing, f64)>,
 }
 
 impl Villager {
-    fn new(models: &Townsfolk, id: EntityId, person: &str, at: Vec3, yaw: f32) -> Self {
+    fn new(
+        models: &Townsfolk,
+        id: EntityId,
+        (person, doing): (PersonId, ActivityId),
+        at: Vec3,
+        yaw: f32,
+    ) -> Self {
         let animator = models.figure(person).shape.rig().map(|rig| {
             let mut animator = Animator::new(rig);
             animator.play(looks::IDLE, PlayMode::Loop, 0.0);
             animator
         });
         let mut new = Self {
-            person: person.to_owned(),
-            doing: String::new(),
+            person,
+            doing,
             at,
             yaw,
             speed: 0.0,
@@ -330,6 +346,7 @@ impl Villager {
             animator,
             load: Load::default(),
             standing: None,
+            struck: false,
             passing: None,
         };
         new.start_somewhere(id);
@@ -346,10 +363,10 @@ impl Villager {
 
     /// Seen for the first time they do not begin to lift it.
     fn has_a_load_already(&mut self, models: &Townsfolk) {
-        let load = models.looks.carried(&self.person, &self.doing, &self.clip);
+        let load = models.looks.carried(self.person, self.doing, &self.clip);
         self.load = Load::of(load);
         if let Some(animator) = &mut self.animator {
-            if self.clip == looks::CARRY && self.doing != "walk" {
+            if self.clip == looks::CARRY && self.doing != models.looks.walking {
                 self.standing = Some(Standing::at_rest(animator));
             }
         }
@@ -390,21 +407,25 @@ impl Villager {
 
     /// Which clip is to be played now.
     fn wanted<'a>(&self, models: &'a Townsfolk, people: Option<&People>) -> Option<&'a str> {
-        let figure = models.figure(&self.person);
+        let figure = models.figure(self.person);
         let has = |clip: &str| figure.has(clip);
-        if self.speed > STANDING {
-            let person = people.and_then(|p| p.person(&self.person));
+        if self.speed > STANDING || self.doing == models.looks.walking {
+            let person = people.and_then(|p| p.persons.get(self.person));
             let carries = person.is_some_and(|p| p.carries.is_some());
-            return Some(models.looks.walk(&self.person, carries, has));
-        }
-        if self.doing == "walk" && self.still < PAUSE {
-            return None;
+            let clip = models.looks.walk(self.person, carries, has);
+            if self.speed > STANDING || clip == looks::CARRY {
+                return Some(clip);
+            }
+            if self.still < PAUSE {
+                return None;
+            }
         }
         let seated = on_seat(people, self.at);
-        Some(models.looks.doing(&self.doing, seated, has))
+        Some(models.looks.doing(self.doing, seated, has))
     }
 
     fn animate(&mut self, models: &Townsfolk, people: Option<&People>, dt: f32) {
+        self.struck = false;
         let wanted = self.wanted(models, people);
         let walks = self.speed > STANDING;
         let Some(animator) = &mut self.animator else {
@@ -415,10 +436,11 @@ impl Villager {
             clip.clone_into(&mut self.clip);
             self.standing = None;
         }
-        let load = models.looks.carried(&self.person, &self.doing, &self.clip);
+        let load = models.looks.carried(self.person, self.doing, &self.clip);
         self.load.change(load.as_deref(), dt);
         // On their way they may stop for a moment, see `PAUSE`.
-        if self.clip == looks::CARRY && !walks && self.doing != "walk" {
+        let stands = self.doing != models.looks.walking || self.still >= PAUSE;
+        if self.clip == looks::CARRY && !walks && stands {
             let standing = self.standing.get_or_insert(Standing::Step);
             standing.update(animator, dt);
             return;
@@ -426,13 +448,18 @@ impl Villager {
         if self.standing.take().is_some() {
             animator.play(&self.clip, PlayMode::Loop, FADE);
         }
-        let pace = models.figure(&self.person).pace;
+        let pace = models.figure(self.person).pace;
         animator.set_speed(if walks {
             (self.speed / pace).min(2.5)
         } else {
             1.0
         });
+        let before = animator.time();
         animator.update(dt);
+        // Wood is chopped with the same clip, but not on an anvil.
+        self.struck = Some(self.doing) == models.looks.anvil
+            && self.clip == HAMMER
+            && has_passed(STRIKES, before, animator.time());
     }
 
     /// Onto the seat that is there. `part`: of the way to it, from 0 to 1.
@@ -441,7 +468,7 @@ impl Villager {
         let away = |seat: &&Seat| seat.at.distance(Vec2::new(self.at.x, self.at.z));
         let seat = seats.iter().filter(|seat| sits && away(seat) < ON_SEAT);
         let seat = seat.min_by(|a, b| away(a).total_cmp(&away(b)));
-        let made_for = SEAT * models.figure(&self.person).scale;
+        let made_for = SEAT * models.figure(self.person).scale;
         let raised = seat.map_or(0.0, |seat| seat.height - self.at.y - made_for);
         self.raised += (raised - self.raised) * part;
         self.seated += (f32::from(u8::from(sits)) - self.seated) * part;
@@ -492,6 +519,11 @@ impl Villagers {
         self.here.values().map(|v| v.at)
     }
 
+    /// Where a hammer has struck in this frame.
+    pub fn blows(&self) -> impl Iterator<Item = Vec3> + '_ {
+        self.here.values().filter(|v| v.struck).map(|v| v.at)
+    }
+
     pub fn draw(
         &mut self,
         ctx: &mut Context,
@@ -509,9 +541,9 @@ impl Villagers {
     }
 
     fn advance(&mut self, models: &Townsfolk, world: &World, seats: &[Seat], now: f64, dt: f32) {
-        let people = world.data.people.get(&world.map.key);
+        let people = world.data.people.get(world.map.id);
         let townsfolk = world.entities.iter().filter_map(|(id, entity)| {
-            let Kind::Townsperson { person, doing } = &entity.kind else {
+            let Kind::Townsperson { person, doing } = entity.kind else {
                 return None;
             };
             Some((*id, entity, person, doing))
@@ -528,17 +560,17 @@ impl Villagers {
                 1.0
             };
             let villager = self.here.entry(id).or_insert_with(|| {
-                let mut new = Villager::new(models, id, person, wanted, yaw);
+                let mut new = Villager::new(models, id, (person, doing), wanted, yaw);
                 if begun {
                     // Somebody who does something there was there before.
-                    let door = (doing == "walk").then(|| Door::of(world, person, wanted));
+                    let door =
+                        (doing == models.looks.walking).then(|| Door::of(world, person, wanted));
                     let passing = door.flatten().map_or(Passing::Size, Passing::Door);
                     if let Passing::Door(door) = passing {
                         new.yaw = facing(-door.into_house);
                     }
                     new.passing = Some((passing, now));
                 }
-                doing.clone_into(&mut new.doing);
                 if let Some(clip) = new.wanted(models, people) {
                     if let Some(animator) = &mut new.animator {
                         animator.play(clip, PlayMode::Loop, 0.0);
@@ -549,9 +581,7 @@ impl Villagers {
                 new.has_a_load_already(models);
                 new
             });
-            if villager.doing != *doing {
-                doing.clone_into(&mut villager.doing);
-            }
+            villager.doing = doing;
             let over = |(passing, start): &(Passing, f64)| now - start >= passing.seconds();
             if villager.passing.as_ref().is_some_and(over) {
                 villager.passing = None;
@@ -565,7 +595,7 @@ impl Villagers {
             villager.settle(models, seats, settling);
         }
         for (_, mut gone) in self.here.extract_if(|id, _| !present.contains(id)) {
-            let door = Door::of(world, &gone.person, gone.at);
+            let door = Door::of(world, gone.person, gone.at);
             gone.passing = Some((door.map_or(Passing::Size, Passing::Door), now));
             self.leaving.push(gone);
         }
@@ -585,6 +615,15 @@ impl Villagers {
     }
 }
 
+/// Whether a clip that repeats has come past a moment between two others.
+fn has_passed(moment: f32, before: f32, now: f32) -> bool {
+    if now >= before {
+        before < moment && moment <= now
+    } else {
+        before < moment || moment <= now
+    }
+}
+
 fn facing(direction: Vec3) -> f32 {
     yaw_towards(Vec3::ZERO, direction).unwrap_or(0.0)
 }
@@ -599,7 +638,7 @@ fn draw(
     if size <= 0.01 {
         return;
     }
-    let figure = models.figure(&villager.person);
+    let figure = models.figure(villager.person);
     // On a slope both feet are on the ground, which is also that of bridges.
     let ground = |x: f32, z: f32| world.collision.height_at(feet.x + x, feet.z + z);
     let reach = 0.3;
@@ -616,7 +655,7 @@ fn draw(
         (Shape::Animated(model), Some(animator)) => {
             let transform = Mat4::from_translation(feet - Vec3::Y * deeper) * turned * scaled;
             ctx.draw_animated(model, animator, transform, Color::WHITE);
-            let tool = models.looks.tool(&villager.doing, &villager.clip);
+            let tool = models.looks.tool(villager.doing, &villager.clip);
             let tool = tool.and_then(|path| models.things.get(&path));
             if let (Some(tool), Some(hand)) = (tool, animator.joint(HAND)) {
                 let size = Mat4::from_scale(Vec3::splat(figure.tools));
@@ -653,8 +692,8 @@ pub fn role<'a>(world: &'a World, entity: &Entity) -> Option<&'a str> {
     let Kind::Townsperson { person, .. } = &entity.kind else {
         return None;
     };
-    let people = world.data.people.get(&world.map.key)?;
-    people.person(person).map(|p| p.role.as_str())
+    let people = world.data.people.get(world.map.id)?;
+    people.persons.get(*person).map(|p| p.role.as_str())
 }
 
 #[cfg(test)]

@@ -5,6 +5,7 @@
 
 use anyhow::Context;
 use gamedata::GameData;
+use protocol::MapId;
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -12,7 +13,7 @@ use crate::transfer::Spot;
 
 /// Initial state of every new character.
 pub struct NewCharacter {
-    map: String,
+    map: MapId,
     x: f32,
     z: f32,
     hp: i32,
@@ -22,12 +23,12 @@ impl NewCharacter {
     pub fn from_data(data: &GameData) -> anyhow::Result<Self> {
         let map = data
             .maps
-            .get(&data.game.world.start_map)
+            .get(data.game.world.start_map)
             .context("start_map does not exist")?;
         let [x, z] = map.spawn;
         let hp = i32::try_from(data.game.player.max_hp).context("player.max_hp is too large")?;
         Ok(Self {
-            map: map.key.clone(),
+            map: map.id,
             x,
             z,
             hp,
@@ -39,21 +40,23 @@ impl NewCharacter {
 pub struct CharacterRow {
     pub id: Uuid,
     pub name: String,
-    pub map_key: String,
+    #[sqlx(try_from = "i32")]
+    pub map_id: MapId,
 }
 
 #[derive(sqlx::FromRow)]
 pub struct Ownership {
     pub id: Uuid,
     pub name: String,
-    pub map_key: String,
+    #[sqlx(try_from = "i32")]
+    pub map_id: MapId,
     pub owner_core: Option<String>,
     pub owner_epoch: i64,
 }
 
 pub async fn list_characters(pool: &PgPool, account: Uuid) -> sqlx::Result<Vec<CharacterRow>> {
     sqlx::query_as(
-        "SELECT id, name, map_key FROM characters WHERE account_id = $1 ORDER BY created_at, id",
+        "SELECT id, name, map_id FROM characters WHERE account_id = $1 ORDER BY created_at, id",
     )
     .bind(account)
     .fetch_all(pool)
@@ -75,14 +78,14 @@ pub async fn insert_character(
     new: &NewCharacter,
 ) -> sqlx::Result<Option<CharacterRow>> {
     sqlx::query_as(
-        "INSERT INTO characters (account_id, name, map_key, pos_x, pos_y, pos_z, hp) \
+        "INSERT INTO characters (account_id, name, map_id, pos_x, pos_y, pos_z, hp) \
          VALUES ($1, $2, $3, $4, 0, $5, $6) \
          ON CONFLICT ON CONSTRAINT characters_name_unique DO NOTHING \
-         RETURNING id, name, map_key",
+         RETURNING id, name, map_id",
     )
     .bind(account)
     .bind(name)
-    .bind(&new.map)
+    .bind(i32::from(new.map))
     .bind(new.x)
     .bind(new.z)
     .bind(new.hp)
@@ -96,7 +99,7 @@ pub async fn ownership(
     account: Uuid,
     character: Uuid,
 ) -> sqlx::Result<Option<Ownership>> {
-    sqlx::query_as("SELECT id, name, map_key, owner_core, owner_epoch FROM characters WHERE id = $1 AND account_id = $2")
+    sqlx::query_as("SELECT id, name, map_id, owner_core, owner_epoch FROM characters WHERE id = $1 AND account_id = $2")
         .bind(character)
         .bind(account)
         .fetch_optional(pool)
@@ -106,7 +109,7 @@ pub async fn ownership(
 /// The characters of an account that some core owns.
 pub async fn owned_characters(pool: &PgPool, account: Uuid) -> sqlx::Result<Vec<Ownership>> {
     sqlx::query_as(
-        "SELECT id, name, map_key, owner_core, owner_epoch FROM characters \
+        "SELECT id, name, map_id, owner_core, owner_epoch FROM characters \
          WHERE account_id = $1 AND owner_core IS NOT NULL",
     )
     .bind(account)
@@ -168,14 +171,14 @@ pub async fn transfer(
 ) -> sqlx::Result<Option<i64>> {
     sqlx::query_scalar(
         "UPDATE characters SET owner_core = $4, owner_epoch = owner_epoch + 1, \
-         map_key = $5, pos_x = $6, pos_z = $7 \
+         map_id = $5, pos_x = $6, pos_z = $7 \
          WHERE id = $1 AND owner_core = $2 AND owner_epoch = $3 RETURNING owner_epoch",
     )
     .bind(character)
     .bind(from_core)
     .bind(epoch)
     .bind(to_core)
-    .bind(&to.map)
+    .bind(i32::from(to.map))
     .bind(to.x)
     .bind(to.z)
     .fetch_optional(pool)
@@ -195,14 +198,14 @@ pub async fn put_back(
 ) -> sqlx::Result<bool> {
     let done = sqlx::query(
         "UPDATE characters SET owner_core = NULL, owner_epoch = owner_epoch + 1, \
-         map_key = $4, pos_x = $5, pos_z = $6 \
+         map_id = $4, pos_x = $5, pos_z = $6 \
          WHERE id = $1 AND ((owner_core = $2 AND owner_epoch = $3) \
          OR (owner_core IS NULL AND owner_epoch = $3 + 1))",
     )
     .bind(character)
     .bind(core)
     .bind(epoch)
-    .bind(&to.map)
+    .bind(i32::from(to.map))
     .bind(to.x)
     .bind(to.z)
     .execute(pool)

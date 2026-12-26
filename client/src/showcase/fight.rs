@@ -3,8 +3,8 @@
 use collision::distance;
 use gamedata::{MonsterDef, SkillEffect};
 use protocol::{
-    ActionError, ActionKind, EntityId, EntityKind, EntityMove, GameEvent, SelfStats, Vec3, TICK_DT,
-    TICK_HZ,
+    ActionError, ActionKind, EntityId, EntityKind, EntityMove, GameEvent, ItemId, MonsterId,
+    SelfStats, SkillId, Vec3, TICK_DT, TICK_HZ,
 };
 
 use super::{FakeServer, ME};
@@ -13,14 +13,14 @@ pub struct Mob {
     pub position: Vec3,
     pub yaw: f32,
     pub home: Vec3,
-    /// Monster key; `None` for everybody else.
-    pub key: Option<String>,
+    /// `None` for everybody else.
+    pub monster: Option<MonsterId>,
     pub hp: u32,
     pub max_hp: u32,
     /// Stands still and never bites, for pictures.
     pub tame: bool,
     /// Item in it, for loot.
-    pub loot: Option<String>,
+    pub loot: Option<ItemId>,
     angry: bool,
     goal: Option<Vec3>,
     /// Tick at which it does something again.
@@ -33,7 +33,7 @@ impl Mob {
             position,
             yaw,
             home: position,
-            key: None,
+            monster: None,
             hp: 0,
             max_hp: 0,
             tame: false,
@@ -57,7 +57,7 @@ impl FakeServer {
         let worn = self.bag.0.items();
         let worn = worn.filter(|i| matches!(i.place, rules::Place::Equipped(_)));
         let worn: Vec<_> = worn
-            .filter_map(|i| self.data.items.get(&i.template))
+            .filter_map(|i| self.data.items.get(i.template))
             .collect();
         SelfStats {
             hp: self.hp,
@@ -93,7 +93,7 @@ impl FakeServer {
 
     fn monster(&self, id: EntityId) -> Option<&MonsterDef> {
         let mob = self.mobs.get(&id).filter(|m| m.hp > 0)?;
-        self.data.monsters.get(mob.key.as_ref()?)
+        self.data.monsters.get(mob.monster?)
     }
 
     pub(super) fn start_attack(&mut self, target: EntityId) {
@@ -106,16 +106,16 @@ impl FakeServer {
         }
     }
 
-    pub(super) fn use_skill(&mut self, key: &str, target: Option<EntityId>) {
-        let Some(skill) = self.data.skills.get(key).cloned() else {
+    pub(super) fn use_skill(&mut self, id: SkillId, target: Option<EntityId>) {
+        let Some(skill) = self.data.skills.get(id).cloned() else {
             return self.reject(ActionKind::UseSkill, ActionError::UnknownSkill);
         };
         let harms = skill.effect != SkillEffect::Heal;
-        let near = |id: &EntityId| {
-            let mob = self.mobs.get(id);
+        let near = |mob: &EntityId| {
+            let mob = self.mobs.get(mob);
             mob.is_some_and(|m| distance(m.position, self.position) <= skill.range)
         };
-        let ready = self.cooldowns.get(key).is_none_or(|t| *t <= self.tick);
+        let ready = self.cooldowns.get(&id).is_none_or(|t| *t <= self.tick);
         let target = target.filter(|id| self.monster(*id).is_some());
         let single = skill.effect == SkillEffect::Damage;
         let problem = if self.dead {
@@ -144,15 +144,15 @@ impl FakeServer {
         victims.sort();
         self.mana -= skill.mana_cost;
         let ready = self.tick + ticks(skill.cooldown_ms);
-        self.cooldowns.insert(key.to_owned(), ready);
+        self.cooldowns.insert(id, ready);
         let used = GameEvent::SkillUsed {
             caster: ME,
-            skill: key.to_owned(),
+            skill: id,
         };
         self.event(used);
         let damage = self.stats().attack as f32 * skill.damage_multiplier;
         for victim in victims {
-            self.hit(victim, damage.round() as u32, Some(key.to_owned()));
+            self.hit(victim, damage.round() as u32, Some(id));
         }
         if skill.heal > 0 {
             self.hp = (self.hp + skill.heal).min(self.stats().max_hp);
@@ -161,7 +161,7 @@ impl FakeServer {
         self.send_stats();
     }
 
-    fn hit(&mut self, target: EntityId, damage: u32, skill: Option<String>) {
+    fn hit(&mut self, target: EntityId, damage: u32, skill: Option<SkillId>) {
         if self.monster(target).is_none() {
             return;
         }
@@ -189,16 +189,13 @@ impl FakeServer {
             return;
         };
         let at = [mob.position.x + 0.4, mob.position.z + 0.3];
-        let def = mob.key.as_ref().and_then(|k| self.data.monsters.get(k));
+        let def = mob.monster.and_then(|id| self.data.monsters.get(id));
         let Some(def) = def.cloned() else {
             return;
         };
         if let Some(drop) = def.loot.first() {
-            let item = drop.item.clone();
-            let kind = EntityKind::Loot {
-                item: item.clone(),
-                yours: true,
-            };
+            let item = drop.item;
+            let kind = EntityKind::Loot { item, yours: true };
             let loot = self.spawn(kind, at, 0.7);
             if let Some(mob) = self.mobs.get_mut(&loot) {
                 mob.loot = Some(item);
@@ -232,11 +229,11 @@ impl FakeServer {
     }
 
     pub(super) fn pick_up(&mut self, drop: EntityId) {
-        let item = self.mobs.get(&drop).and_then(|m| m.loot.clone());
+        let item = self.mobs.get(&drop).and_then(|m| m.loot);
         let Some(item) = item else {
             return self.reject(ActionKind::PickUp, ActionError::InvalidTarget);
         };
-        if self.gain(&item, 1) {
+        if self.gain(item, 1) {
             self.remove(drop);
         } else {
             self.reject(ActionKind::PickUp, ActionError::BagFull);
@@ -360,7 +357,8 @@ impl FakeServer {
             // One of each, side by side in front of the player.
             "line_up" => {
                 let kinds = ["wolf", "boar", "bandit", "alpha_wolf"];
-                for (i, key) in kinds.into_iter().enumerate() {
+                let kinds = kinds.map(|key| self.data.monsters.id_of(key));
+                for (i, monster) in kinds.into_iter().flatten().enumerate() {
                     let side = (i as f32 - 1.5) * 2.7;
                     let ahead = 6.0;
                     let (sin, cos) = self.yaw.sin_cos();
@@ -368,7 +366,7 @@ impl FakeServer {
                         self.position.x + sin * ahead - cos * side,
                         self.position.z + cos * ahead + sin * side,
                     ];
-                    let id = self.spawn_monster(key, at, true);
+                    let id = self.spawn_monster(monster, at, true);
                     if let Some(mob) = self.mobs.get_mut(&id) {
                         turn(mob, self.position);
                         mob.home = mob.position;
@@ -378,6 +376,9 @@ impl FakeServer {
             }
             // One wolf after the other, 40, 60 and 80 m in front of the player.
             "far_wolves" => {
+                let Some(wolf) = self.data.monsters.id_of("wolf") else {
+                    return false;
+                };
                 let (sin, cos) = self.yaw.sin_cos();
                 for (i, ahead) in [40.0, 60.0, 80.0].into_iter().enumerate() {
                     let side = (i as f32 - 1.0) * 5.0;
@@ -385,7 +386,7 @@ impl FakeServer {
                         self.position.x + sin * ahead - cos * side,
                         self.position.z + cos * ahead + sin * side,
                     ];
-                    let id = self.spawn_monster("wolf", at, true);
+                    let id = self.spawn_monster(wolf, at, true);
                     if let Some(mob) = self.mobs.get_mut(&id) {
                         turn(mob, self.position);
                         mob.home = mob.position;

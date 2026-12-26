@@ -8,13 +8,14 @@ use std::time::Duration;
 
 use common::harness::*;
 use common::stage::*;
-use common::{input, Event};
+use common::{input, map, map_key_of, skill, Event};
 use core_service::persistence::{Job, JobResult, StayId};
 use core_service::sim::{Control, FromLink};
 use core_service::store::StoreError;
 use core_service::world::{TransferCall, TransferOutcome};
 use protocol::{
-    ActionError, GameEvent, GameRequest, ItemError, ItemRequest, ShopError, ShopRequest, Vec3,
+    ActionError, GameEvent, GameRequest, ItemError, ItemRequest, MapId, ShopError, ShopRequest,
+    Vec3,
 };
 use rpc::core::DropReason;
 use rules::Place;
@@ -37,7 +38,11 @@ fn dropped(events: &[Event]) -> Option<DropReason> {
 
 fn sent_on(events: &[Event]) -> Option<(String, i64, String)> {
     events.iter().find_map(|e| match e {
-        Event::Transferred(t) => Some((t.core_grpc_addr.clone(), t.owner_epoch, t.map_key.clone())),
+        Event::Transferred(t) => Some((
+            t.core_grpc_addr.clone(),
+            t.owner_epoch,
+            map_key_of(t.map_id),
+        )),
         _ => None,
     })
 }
@@ -85,7 +90,10 @@ fn a_transfer_saves_first_and_then_asks_world() {
     let result = s.h.db.execute(Job::Save { save, stay });
     s.h.sim.handle_control(Control::Job(result), s.h.now);
     let call = s.h.transfers.try_recv().unwrap();
-    assert_eq!((&*call.source_map, &*call.target_map), ("arena", "haven"));
+    assert_eq!(
+        (call.source_map, call.target_map),
+        (map("arena"), map("haven"))
+    );
     assert_eq!((call.target, call.epoch), ([0.0, 0.0], 1));
     s.h.events(1);
     s.h.transferred(call.stay, moved(2));
@@ -101,10 +109,13 @@ fn a_transfer_saves_first_and_then_asks_world() {
 fn on_the_way_nothing_can_be_done() {
     let mut s = Stage::with(|d| {
         // An ogre beside the portal.
-        let spawner = &mut d.maps.get_mut("arena").unwrap().spawner;
-        let ogre = spawner.iter_mut().find(|s| s.monster == "ogre").unwrap();
+        let spawner = &mut d.maps.by_key_mut("arena").unwrap().spawner;
+        let ogre = spawner
+            .iter_mut()
+            .find(|s| s.monster == common::monster("ogre"))
+            .unwrap();
         ogre.center = [PORTAL.x, PORTAL.z + 6.0];
-        d.monsters.get_mut("ogre").unwrap().aggro_radius = 0.1;
+        d.monsters.by_key_mut("ogre").unwrap().aggro_radius = 0.1;
     });
     let (a, item) = in_portal(&mut s);
     let ogre = s.monster(a);
@@ -117,7 +128,7 @@ fn on_the_way_nothing_can_be_done() {
     let requests = [
         GameRequest::StartAttack { target: ogre },
         GameRequest::UseSkill {
-            skill: "mend".into(),
+            skill: skill("mend"),
             target: None,
         },
         GameRequest::PickUp { drop: ogre },
@@ -212,7 +223,7 @@ fn a_transfer_is_given_up_when_operations_hang() {
     let job = s.h.jobs.try_recv().unwrap();
     s.run(198);
     let heal = GameRequest::UseSkill {
-        skill: "mend".into(),
+        skill: skill("mend"),
         target: None,
     };
     assert_eq!(s.ask(a, heal.clone()).len(), 1, "still refused");
@@ -303,7 +314,7 @@ fn admit(
     s: &mut Stage,
     character: Uuid,
     epoch: i64,
-) -> oneshot::Receiver<Result<String, core_service::sim::AdmitError>> {
+) -> oneshot::Receiver<Result<MapId, core_service::sim::AdmitError>> {
     let (reply, answer) = oneshot::channel();
     let admit = Control::Admit {
         character,
@@ -323,7 +334,7 @@ fn a_core_can_hand_a_character_over_to_itself() {
         let (a, _) = in_portal(&mut s);
         let call = calling(&mut s, a);
         let row = s.h.db.get(a.character);
-        (row.map_key, row.position) = ("haven".into(), Vec3::default());
+        (row.map, row.position) = (map("haven"), Vec3::default());
         s.h.events(1);
         let mut admitted = admit(&mut s, a.character, 2);
         s.h.run_jobs();
@@ -336,7 +347,7 @@ fn a_core_can_hand_a_character_over_to_itself() {
             assert_eq!(sent_on(&events).unwrap().1, 2);
             s.h.attach(1, "a", a.character, 2);
             let w = entered(&s.run(1), "a");
-            assert_eq!((w.map.as_str(), w.position), ("haven", Vec3::default()));
+            assert_eq!((w.map, w.position), (map("haven"), Vec3::default()));
             assert_eq!((w.items.len(), w.stats.gold), (1, 50));
         } else {
             assert_eq!(dropped(&events), Some(DropReason::TransferFailed));
@@ -501,7 +512,7 @@ fn changing_cores_does_not_shorten_cooldowns() {
     c.run(1);
     let mut used = Vec::new();
     for step in 0..2500 {
-        let skill = "mend".into();
+        let skill = skill("mend");
         let request = GameRequest::UseSkill {
             skill,
             target: None,
@@ -555,7 +566,7 @@ fn old_timers_are_not_used_after_a_visit_elsewhere() {
     c.change(0);
     c.run(310);
     let request = || GameRequest::UseSkill {
-        skill: "mend".into(),
+        skill: skill("mend"),
         target: None,
     };
     let used = |events: &[Event]| {

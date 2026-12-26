@@ -1,8 +1,19 @@
 use engine::load_animated_gltf;
 use protocol::{EntityKind, EntitySpawn, GameEvent};
 
+use gamedata::Stay;
+
 use super::*;
+use crate::game::testing::shared;
 use crate::game::{testing, to_wire};
+
+fn who(key: &str) -> PersonId {
+    shared().people["town"].persons[key].id
+}
+
+fn act(key: &str) -> ActivityId {
+    shared().activities[key].id
+}
 
 const SMITH: EntityId = EntityId(7);
 const FRAME: f32 = 0.02;
@@ -20,7 +31,7 @@ fn models() -> Townsfolk {
         }
     };
     Townsfolk {
-        looks: Looks::load(&testing::assets()).unwrap(),
+        looks: Looks::load(&testing::assets(), shared()).unwrap(),
         figures: HashMap::new(),
         stranger: figure(),
         things: HashMap::new(),
@@ -60,8 +71,8 @@ impl Stage {
 
     fn spawn(&mut self, at: [f32; 2], doing: &str) {
         let kind = EntityKind::Townsperson {
-            person: "smith".into(),
-            doing: doing.into(),
+            person: who("smith"),
+            doing: act(doing),
         };
         let spawn = EntitySpawn {
             id: SMITH,
@@ -91,7 +102,7 @@ impl Stage {
     }
 
     fn doing(&mut self, doing: &str) {
-        let doing = doing.to_owned();
+        let doing = act(doing);
         let event = GameEvent::Doing { id: SMITH, doing };
         self.world.on_event(event, self.now);
     }
@@ -102,7 +113,7 @@ impl Stage {
 
     fn home(&self) -> [f32; 2] {
         let people = &self.world.data.people["town"];
-        people.person("smith").unwrap().home.unwrap()
+        people.persons["smith"].home.unwrap()
     }
 }
 
@@ -112,7 +123,7 @@ fn everybody_has_a_door_to_go_through() {
     for person in &world.data.people["town"].persons {
         let Some(home) = person.home else { continue };
         let at = Vec3::new(home[0], 0.0, home[1]);
-        let door = Door::of(&world, &person.key, at);
+        let door = Door::of(&world, person.id, at);
         let door = door.unwrap_or_else(|| panic!("{} has no house", person.key));
         // Behind the wall, and not farther than a room.
         assert!((0.5..=TO_WALL + INSIDE).contains(&door.length));
@@ -120,7 +131,7 @@ fn everybody_has_a_door_to_go_through() {
         let depth = to_house(&world.map, Vec2::new(inside.x, inside.z));
         assert_eq!(depth, Some(Vec2::ZERO), "{}", person.key);
         let away = at + Vec3::X * 3.0;
-        assert!(Door::of(&world, &person.key, away).is_none());
+        assert!(Door::of(&world, person.id, away).is_none());
     }
 }
 
@@ -225,7 +236,7 @@ fn the_step_onto_a_bench_is_not_a_jump() {
         before = at;
     }
     assert!(ground_distance(before, place) < 0.01);
-    let people = stage.world.data.people.get("town");
+    let people = stage.world.data.people.by_key("town");
     assert!(on_seat(people, before));
     assert!(!on_seat(
         people,
@@ -254,7 +265,7 @@ fn they_turn_smoothly_and_walk_on_bridges() {
 #[test]
 fn feet_do_not_slide() {
     let assets = testing::assets();
-    let looks = Looks::load(&assets).unwrap();
+    let looks = Looks::load(&assets, shared()).unwrap();
     let data = testing::data();
     let speeds = &data.game.townsfolk;
     for (person, speed, foot) in [
@@ -265,7 +276,7 @@ fn feet_do_not_slide() {
         ("pia", speeds.child_speed, "toe_l"),
         ("mouser", speeds.cat_speed, "front_paw_l"),
     ] {
-        let chosen = looks.model(person, |path| assets.join(path).is_file());
+        let chosen = looks.model(who(person), |path| assets.join(path).is_file());
         let model = load_animated_gltf(assets.join(&chosen.model)).unwrap();
         let mut animator = Animator::new(&model.rig);
         animator.play("walk", PlayMode::Loop, 0.0);
@@ -330,8 +341,8 @@ fn they_sit_as_high_as_their_seat() {
 /// The people's own models, which the other tests do not need.
 fn dressed(person: &str) -> (Animator, looks::Chosen) {
     let assets = testing::assets();
-    let looks = Looks::load(&assets).unwrap();
-    let chosen = looks.model(person, |path| assets.join(path).is_file());
+    let looks = Looks::load(&assets, shared()).unwrap();
+    let chosen = looks.model(who(person), |path| assets.join(path).is_file());
     let model = load_animated_gltf(assets.join(&chosen.model)).unwrap();
     (Animator::new(&model.rig), chosen)
 }
@@ -392,13 +403,41 @@ fn a_load_comes_with_the_arms_and_goes_with_them() {
         tools: chosen.tools,
         hold: chosen.hold,
     };
-    stage.models.figures.insert("smith".into(), figure);
+    stage.models.figures.insert(who("smith"), figure);
+    let people = Arc::make_mut(&mut stage.world.data)
+        .people
+        .by_key_mut("town");
+    let persons = &mut people.unwrap().persons;
+    let smith = persons.by_key_mut("smith");
+    smith.unwrap().carries = Some("coal".into());
     stage.spawn([2.0, -12.0], "carry");
     stage.frames(1);
     let smith = stage.smith();
     assert_eq!(smith.load.model.as_deref(), Some("models/load_coal.gltf"));
     assert_eq!(smith.load.part, 1.0);
     assert!(smith.standing.is_some_and(Standing::is_over));
+
+    // On the way they wait for somebody, and do not put it down.
+    let mut at = Vec3::new(2.0, 0.0, -12.0);
+    stage.doing("walk");
+    let mut walk = |stage: &mut Stage, steps: u32| {
+        for _ in 0..steps {
+            at.x += 1.3 * 2.0 * FRAME;
+            stage.put(at);
+            stage.frames(2);
+            assert_eq!(stage.smith().clip, "carry");
+            assert_eq!(stage.smith().load.part, 1.0);
+        }
+    };
+    walk(&mut stage, 30);
+    assert_eq!(stage.smith().standing, None);
+    for _ in 0..100 {
+        stage.frames(1);
+        assert_eq!(stage.smith().load.part, 1.0);
+    }
+    assert!(stage.smith().standing.is_some_and(Standing::is_over));
+    walk(&mut stage, 30);
+    assert_eq!(stage.smith().standing, None);
 
     // One thing goes, another one comes.
     stage.doing("fetch_water");
@@ -438,7 +477,8 @@ fn on_their_ways_they_turn_smoothly() {
     ] {
         let mut stage = Stage::new();
         let people = stage.world.data.people["town"].clone();
-        let line = people.person(person).unwrap().way(from, to).unwrap();
+        let spot = |key: &str| Stay::Spot(people.spots[key].id);
+        let line = people.persons[person].way(spot(from), spot(to)).unwrap();
         stage.spawn(line[0], "walk");
         let (mut at, mut next, mut yaw) = (Vec2::from(line[0]), 1, 0.0);
         let mut before: Option<(Vec3, f32)> = None;
@@ -481,5 +521,42 @@ fn on_their_ways_they_turn_smoothly() {
             }
         }
         assert!(walked > 2.0);
+    }
+}
+
+/// Seconds at which the hammer strikes while the smith does something for a while.
+fn blows(stage: &mut Stage, seconds: f32) -> Vec<f64> {
+    let mut all = Vec::new();
+    for _ in 0..(seconds / FRAME) as u32 {
+        stage.frames(1);
+        all.extend(stage.villagers.blows().map(|_| stage.now));
+    }
+    all
+}
+
+#[test]
+fn the_hammer_is_heard_when_it_strikes_the_anvil() {
+    let mut stage = Stage::new();
+    let smith = load_animated_gltf(testing::assets().join("models/folk_smith.gltf")).unwrap();
+    let length = smith.rig.clip_duration(HAMMER).unwrap();
+    assert!(STRIKES < length);
+    stage.models.stranger.shape = Shape::Unseen(smith.rig, 1.8);
+    stage.models.figures.clear();
+    let place = stage.world.data.people["town"].spots["anvil"].places[0];
+    stage.spawn(place, "hammer");
+    let struck = blows(&mut stage, 10.0 * length);
+    assert!((9..=11).contains(&struck.len()), "{struck:?}");
+    for two in struck.windows(2) {
+        let apart = (two[1] - two[0]) as f32;
+        assert!((apart - length).abs() < 1.5 * FRAME, "{apart}");
+    }
+    let animator = stage.smith().animator.as_ref().unwrap();
+    let since = (stage.now - struck.last().unwrap()) as f32;
+    let expected = (animator.time() - STRIKES).rem_euclid(length);
+    assert!((since - expected).abs() < 1.5 * FRAME, "{since} {expected}");
+    // The same clip shows somebody who chops wood.
+    for other in ["chop_wood", "stand"] {
+        stage.doing(other);
+        assert!(blows(&mut stage, 5.0).is_empty(), "{other}");
     }
 }

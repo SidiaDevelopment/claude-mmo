@@ -1,4 +1,5 @@
 # One monster of each kind, too far apart to see each other.
+id = 1001
 key = "arena"
 name = "Arena"
 min = [-100.0, -100.0]

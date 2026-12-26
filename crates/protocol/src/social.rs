@@ -4,6 +4,7 @@
 //! available while the character is in the world. Other players are always
 //! named by character name; names are matched without regard to case.
 
+use ids::MapId;
 use serde::{Deserialize, Serialize};
 
 /// Longest chat message, in bytes of UTF-8.
@@ -248,6 +249,6 @@ pub struct GroupView {
 pub struct MemberView {
     pub name: String,
     pub online: bool,
-    /// Key of the map the character is on, when online.
-    pub map: Option<String>,
+    /// The map the character is on, when online.
+    pub map: Option<MapId>,
 }

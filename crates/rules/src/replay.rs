@@ -43,7 +43,7 @@ impl<O: Copy + PartialEq> Replay<O> {
             Action::Create { at, quantity } => {
                 let item = Item {
                     id: change.item,
-                    template: change.template.clone(),
+                    template: change.template,
                     place: at,
                     quantity,
                 };

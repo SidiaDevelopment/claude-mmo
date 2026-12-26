@@ -34,6 +34,7 @@ mod inventory;
 mod replay;
 mod trade;
 
+pub use ids::ItemId;
 pub use inventory::{
     Action, Change, Inventory, Item, Layout, Operation, Place, Plan, Reason, RuleError,
     TemplateRules,

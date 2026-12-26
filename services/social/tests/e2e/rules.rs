@@ -16,7 +16,7 @@ async fn friends(pool: PgPool) {
     let env = Env::new(pool).await;
     let bob = env.character("Bob").await;
     let alice = env.character("Alice").await;
-    assert_eq!(env.enter(&alice, "town").await, SocialState::default());
+    assert_eq!(env.enter(&alice, TOWN).await, SocialState::default());
 
     env.refused(&alice, friend_add("Nobody"), NoSuchPlayer)
         .await;
@@ -32,18 +32,18 @@ async fn friends(pool: PgPool) {
     env.refused(&alice, friend_add("Bob"), AlreadyListed).await;
 
     // Bob does not list Alice: she hears of him, he not of her.
-    env.enter(&bob, "town").await;
+    env.enter(&bob, TOWN).await;
     let events = env.gateway.drain(&alice).await;
     let online = SocialNotice::FriendOnline { name: "Bob".into() };
     assert_eq!(events[0], SocialEvent::Notice(online));
     assert!(
-        matches!(&events[1..], [SocialEvent::State(s)] if s.friends == [on("Bob", "town")]),
+        matches!(&events[1..], [SocialEvent::State(s)] if s.friends == [on("Bob", TOWN)]),
         "{events:?}"
     );
-    env.gateway.online(&bob, "meadow").await;
+    env.gateway.online(&bob, MEADOW).await;
     let events = env.gateway.drain(&alice).await;
     assert!(
-        matches!(&events[..], [SocialEvent::State(s)] if s.friends == [on("Bob", "meadow")]),
+        matches!(&events[..], [SocialEvent::State(s)] if s.friends == [on("Bob", MEADOW)]),
         "a map change is no notice: {events:?}"
     );
     env.gateway.offline(&bob).await;
@@ -51,10 +51,10 @@ async fn friends(pool: PgPool) {
     let offline = SocialNotice::FriendOffline { name: "Bob".into() };
     assert_eq!(events[0], SocialEvent::Notice(offline));
     assert!(matches!(&events[1..], [SocialEvent::State(s)] if s.friends == [off("Bob")]));
-    env.enter(&bob, "town").await;
+    env.enter(&bob, TOWN).await;
     env.gateway.drain(&bob).await;
     env.gateway.offline(&alice).await;
-    env.enter(&alice, "town").await;
+    env.enter(&alice, TOWN).await;
     assert_eq!(env.gateway.drain(&bob).await, [], "he does not list her");
 
     env.ask(&alice, friend_remove("BOB")).await;
@@ -170,7 +170,7 @@ async fn party_from_invitation_to_end(pool: PgPool) {
         let state = env.state(client, |_| true).await;
         let party = state.party.unwrap();
         assert_eq!((party.name.as_str(), party.leader.as_str()), ("", "Anna"));
-        assert_eq!(party.members, [on("Anna", "town"), on("Bert", "town")]);
+        assert_eq!(party.members, [on("Anna", TOWN), on("Bert", TOWN)]);
     }
     env.refused(&b, party_accept(&a), NoInvite).await;
 
@@ -184,18 +184,18 @@ async fn party_from_invitation_to_end(pool: PgPool) {
 
     env.team_up(&a, &c).await;
     env.team_up(&a, &d).await;
-    env.enter(&e, "town").await;
+    env.enter(&e, TOWN).await;
     env.team_up(&a, &e).await;
     let f = env.player("Finn").await;
     env.refused(&a, party_invite(&f), GroupFull).await;
 
     // Members see each other's map.
-    env.gateway.online(&b, "meadow").await;
+    env.gateway.online(&b, MEADOW).await;
     let state = env
         .state(&e, |s| {
             s.party
                 .as_ref()
-                .is_some_and(|p| p.members[1].map.as_deref() == Some("meadow"))
+                .is_some_and(|p| p.members[1].map == Some(MEADOW))
         })
         .await;
     assert_eq!(party(&state), ["Anna", "Bert", "Cleo", "Dora", "Emil"]);
@@ -208,7 +208,7 @@ async fn party_from_invitation_to_end(pool: PgPool) {
             .is_some_and(|p| p.members[4] == off("Emil"))
     };
     env.state(&a, offline).await;
-    env.enter(&e, "town").await;
+    env.enter(&e, TOWN).await;
 
     // Kicked: everybody including the one who is gone is told.
     env.ask(&a, party_kick(&e)).await;
@@ -335,7 +335,7 @@ async fn invitations(pool: PgPool) {
     env.ask(&a, party_invite(&d)).await;
     env.gateway.next(&d).await;
     env.gateway.offline(&d).await;
-    env.enter(&d, "town").await;
+    env.enter(&d, TOWN).await;
     env.refused(&d, party_accept(&a), NoInvite).await;
 }
 
@@ -432,7 +432,7 @@ async fn guild_from_creation_to_end(pool: PgPool) {
         (guild.name.as_str(), guild.leader.as_str()),
         ("Night Owls", "Anna")
     );
-    assert_eq!(guild.members, [on("Anna", "town")]);
+    assert_eq!(guild.members, [on("Anna", TOWN)]);
     env.refused(&a, create("Other"), AlreadyInGuild).await;
     env.refused(&b, create("nIGHT oWLS"), NameTaken).await;
 
@@ -498,11 +498,11 @@ async fn guild_from_creation_to_end(pool: PgPool) {
             .is_some_and(|g| g.members[2] == off("Cleo"))
     })
     .await;
-    env.enter(&c, "meadow").await;
+    env.enter(&c, MEADOW).await;
     env.state(&b, |s| {
         s.guild
             .as_ref()
-            .is_some_and(|g| g.members[2] == on("Cleo", "meadow"))
+            .is_some_and(|g| g.members[2] == on("Cleo", MEADOW))
     })
     .await;
 
@@ -604,14 +604,14 @@ async fn sessions(pool: PgPool) {
     // Refresh answers with the state, also when nothing has changed.
     env.ask(&bob, SocialRequest::Refresh).await;
     let state = env.state(&bob, |_| true).await;
-    assert_eq!(state.friends, [on("Alice", "town")]);
+    assert_eq!(state.friends, [on("Alice", TOWN)]);
 
     // A newer session of the same character replaces the older one: no
     // notices, the older session is not in the world any more.
     let mut newer = alice.clone();
     newer.session = Uuid::new_v4();
-    env.enter(&newer, "meadow").await;
-    env.state(&bob, |s| s.friends == [on("Alice", "meadow")])
+    env.enter(&newer, MEADOW).await;
+    env.state(&bob, |s| s.friends == [on("Alice", MEADOW)])
         .await;
     env.refused(&alice, SocialRequest::Refresh, NotInWorld)
         .await;

@@ -1,7 +1,8 @@
 //! Friends, party, guild and chat of the pretend server.
 
+use gamedata::GameData;
 use protocol::{
-    ChatChannel, ChatError, ChatScope, GroupView, MemberView, SocialError, SocialEvent,
+    ChatChannel, ChatError, ChatScope, GroupView, MapId, MemberView, SocialError, SocialEvent,
     SocialNotice, SocialRequest, SocialState,
 };
 
@@ -9,23 +10,29 @@ use super::{FakeServer, HERO, PARTNER};
 
 pub struct Circle {
     state: SocialState,
+    town: Option<MapId>,
+    meadow: Option<MapId>,
 }
 
-fn member(name: &str, map: Option<&str>) -> MemberView {
+fn member(name: &str, map: Option<MapId>) -> MemberView {
     MemberView {
         name: name.into(),
         online: map.is_some(),
-        map: map.map(str::to_owned),
+        map,
     }
 }
 
 impl Circle {
-    pub fn new() -> Self {
+    pub fn new(data: &GameData) -> Self {
+        let map = |key| data.maps.id_of(key);
+        let (town, meadow) = (map("town"), map("meadow"));
         Self {
+            town,
+            meadow,
             state: SocialState {
                 friends: vec![
-                    member(PARTNER, Some("town")),
-                    member("Tobias", Some("town")),
+                    member(PARTNER, town),
+                    member("Tobias", town),
                     member("Wendelin", None),
                 ],
                 ignores: vec!["GoldSeller99".into()],
@@ -36,11 +43,11 @@ impl Circle {
     }
 
     /// The hero is on another map now.
-    pub fn moved(&mut self, map: &str) {
+    pub fn moved(&mut self, map: MapId) {
         let groups = [&mut self.state.party, &mut self.state.guild];
         for group in groups.into_iter().flatten() {
             for member in group.members.iter_mut().filter(|m| m.name == HERO) {
-                member.map = Some(map.to_owned());
+                member.map = Some(map);
             }
         }
     }
@@ -69,9 +76,9 @@ impl FakeServer {
         });
     }
 
-    fn party(&self, others: &[(&str, Option<&str>)]) -> GroupView {
-        let mut members = vec![member(PARTNER, Some("town"))];
-        members.push(member(HERO, Some(&self.map.key)));
+    fn party(&self, others: &[(&str, Option<MapId>)]) -> GroupView {
+        let mut members = vec![member(PARTNER, self.circle.town)];
+        members.push(member(HERO, Some(self.map.id)));
         members.extend(others.iter().map(|(n, map)| member(n, *map)));
         GroupView {
             name: String::new(),
@@ -108,7 +115,7 @@ impl FakeServer {
                 return;
             }
             SocialRequest::PartyAccept { .. } => {
-                let party = self.party(&[("Tobias", Some("town")), ("Wendelin", None)]);
+                let party = self.party(&[("Tobias", self.circle.town), ("Wendelin", None)]);
                 self.circle.state.party = Some(party);
                 self.notice(SocialNotice::PartyJoined { name: HERO.into() });
             }
@@ -124,14 +131,15 @@ impl FakeServer {
                 if name == "Red Lanterns" {
                     return self.fail(SocialError::NameTaken);
                 }
-                let here = Some(self.map.key.as_str());
+                let here = Some(self.map.id);
+                let (town, meadow) = (self.circle.town, self.circle.meadow);
                 state.guild = Some(GroupView {
                     name: name.clone(),
                     leader: HERO.into(),
                     members: vec![
                         member(HERO, here),
-                        member("Old Henrik", Some("town")),
-                        member("Isolde", Some("meadow")),
+                        member("Old Henrik", town),
+                        member("Isolde", meadow),
                         member("Wendelin", None),
                     ],
                 });
@@ -209,9 +217,10 @@ impl FakeServer {
                 });
             }
             "friend_online" => {
+                let meadow = self.circle.meadow;
                 let friends = self.circle.state.friends.iter_mut();
                 for friend in friends.filter(|f| f.name == "Wendelin") {
-                    *friend = member("Wendelin", Some("meadow"));
+                    *friend = member("Wendelin", meadow);
                 }
                 self.notice(SocialNotice::FriendOnline {
                     name: "Wendelin".into(),

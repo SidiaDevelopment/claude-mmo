@@ -547,7 +547,7 @@ impl Client {
             account_id: self.account.to_string(),
             character_id: character.to_string(),
             character_name: reply.character_name,
-            map_key: reply.map_key,
+            map_id: reply.map_id,
         });
         match self.attach(&reply.core_grpc_addr, character, reply.owner_epoch) {
             Some((attachment, deadline)) => {
@@ -593,13 +593,13 @@ impl Client {
 
     /// The character went through a portal. The client is not told until the
     /// new core sends its `EnteredWorld`.
-    fn on_transferred(&mut self, core_grpc_addr: &str, owner_epoch: i64, map: String) -> Step {
+    fn on_transferred(&mut self, core_grpc_addr: &str, owner_epoch: i64, map_id: u32) -> Step {
         let Place::InWorld(old) = &self.place else {
             return Ok(());
         };
         let character = old.character;
         if let Some(character) = &mut self.character {
-            character.map_key = map;
+            character.map_id = map_id;
         }
         match self.attach(core_grpc_addr, character, owner_epoch) {
             Some((attachment, deadline)) => {
@@ -684,8 +684,8 @@ impl Client {
             CoreEvent::Transferred {
                 core_grpc_addr,
                 owner_epoch,
-                map,
-            } => self.on_transferred(&core_grpc_addr, owner_epoch, map),
+                map_id,
+            } => self.on_transferred(&core_grpc_addr, owner_epoch, map_id),
             CoreEvent::Dropped(reason) => self.lose_place(reason),
             CoreEvent::LinkLost => self.lose_place(LeaveReason::CoreUnavailable),
         }

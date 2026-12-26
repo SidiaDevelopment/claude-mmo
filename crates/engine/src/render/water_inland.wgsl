@@ -63,7 +63,7 @@ fn fs_inland(in: InlandOutput) -> @location(0) vec4<f32> {
     let b = textureSampleGrad(pattern, pattern_sampler,
         turned(in.along, 0.8, 0.6) / 0.9 - flown(vec2<f32>(32.0, 24.0)),
         turned(step_x, 0.8, 0.6) / 0.9, turned(step_y, 0.8, 0.6) / 0.9);
-    let c = textureSampleGrad(pattern, pattern_sampler, in.world.xz / 2.9 + settings.drift[0].zw * 0.5,
+    let c = textureSampleGrad(pattern, pattern_sampler, in.world.xz / 2.9 + settings.nets.xy,
         world_x / 2.9, world_y / 2.9);
     let strong = settings.absorption.w * in.flow.x * (1.3 + 2.0 * in.flow.y);
     let ripples_a = ripples_from(a, strong * 1.2, 1.0, 0.0);

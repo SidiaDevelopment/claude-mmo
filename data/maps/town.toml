@@ -5,6 +5,7 @@
 #   blender -b --factory-startup --python tools/blender/town_layout.py
 # which writes everything between the two lines below, and town.height.png.
 
+id = 1
 key = "town"
 name = "Stonebridge"
 safe = true

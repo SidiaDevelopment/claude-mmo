@@ -28,8 +28,8 @@ service WorldRegistry {
   // operations and saved it. See docs/architecture.md, "Map transfer".
   //
   // World checks (core_id, owner_epoch) is current and that a live core
-  // hosts target_map, then in ONE transaction moves ownership to that core
-  // (owner_epoch + 1) and sets map_key and position to the target. It then
+  // hosts target_map_id, then in ONE transaction moves ownership to that core
+  // (owner_epoch + 1) and sets map_id and position to the target. It then
   // calls AdmitCharacter on the destination core.
   //  - moved = true: the caller unloads the character WITHOUT saving and
   //    sends Transferred to the gateway.
@@ -50,11 +50,11 @@ message TransferCharacterRequest {
   string core_id = 1;
   string character_id = 2;
   int64 owner_epoch = 3;
-  string target_map = 4;
+  uint32 target_map_id = 4;
   float target_x = 5;
   float target_z = 6;
   // Where the character stands now, for putting it back if the transfer fails.
-  string source_map = 7;
+  uint32 source_map_id = 7;
   float source_x = 8;
   float source_z = 9;
 }
@@ -71,7 +71,7 @@ message RegisterCoreRequest {
   string core_id = 1;          // stable name, e.g. "core-1"
   string boot_id = 2;          // random UUID chosen at process start
   string grpc_addr = 3;        // how world and gateways reach it, e.g. "http://core-1:50053"
-  repeated string maps = 4;    // map keys
+  repeated uint32 map_ids = 4;
 }
 message RegisterCoreReply {}
 
@@ -170,7 +170,7 @@ enum KickReason {
 message CharacterInfo {
   string id = 1;
   string name = 2;
-  string map_key = 3;
+  uint32 map_id = 3;
 }
 message ListCharactersRequest {
   string account_id = 1;
@@ -196,6 +196,6 @@ message EnterWorldReply {
   string core_id = 1;
   string core_grpc_addr = 2;
   int64 owner_epoch = 3;
-  string map_key = 4;
+  uint32 map_id = 4;
   string character_name = 5;
 }

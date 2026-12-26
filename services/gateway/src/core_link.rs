@@ -52,7 +52,8 @@ pub enum CoreEvent {
     Transferred {
         core_grpc_addr: String,
         owner_epoch: i64,
-        map: String,
+        /// For the edge services; the gateway itself does not look at it.
+        map_id: u32,
     },
     /// The connection to the core broke or could not be made.
     LinkLost,
@@ -431,7 +432,7 @@ impl Link {
                     client.tell(CoreEvent::Transferred {
                         core_grpc_addr: t.core_grpc_addr,
                         owner_epoch: t.owner_epoch,
-                        map: t.map_key,
+                        map_id: t.map_id,
                     });
                 }
             }

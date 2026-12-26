@@ -93,3 +93,18 @@ Choices that fill gaps in the brief or depart from it, with the reason.
     player chose "Quit now", stays in the world for the full 5 seconds and
     can die. This replaces the earlier behaviour, where a disconnect saved
     the character at once.
+
+21. **Numbers identify everything; text keys live only in the data files**
+    (user decision, 2026-12-26, in preparation for quests and scripting).
+    Every kind of thing the game knows (items, monsters, NPCs, townsfolk,
+    skills, maps, activities, and later quests) has a numeric id of fitting
+    size. Protocol, server state and database use only that number. Each
+    thing has one data holder object, loaded from the data folder, which
+    carries the number, the text key, the display name and its values such
+    as balancing; the text key is never sent over the network. Data files
+    may refer to each other by text key; the loader turns that into numbers
+    and refuses unknown keys. The number is written in the data file, never
+    derived from the order of entries, and is never reused, because the
+    database stores it. The data holders are meant to be edited in the
+    editor later and to take balancing from imported spreadsheets. This
+    replaces the earlier use of text keys as identifiers.

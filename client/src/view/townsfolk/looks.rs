@@ -3,9 +3,12 @@
 //! model that does not exist is in `assets/townsfolk.toml`.
 
 use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
 use std::path::Path;
 
 use anyhow::Context as _;
+use gamedata::GameData;
+use protocol::{ActivityId, PersonId};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 
@@ -28,7 +31,8 @@ pub fn is_seated(clip: &str) -> bool {
     [SIT, SIT_DRINK].contains(&clip)
 }
 
-/// The table of the models. Fields that only their makers need are not read.
+/// The table of the models, by the keys of the data files. Fields that only their makers
+/// need are not read.
 #[derive(Debug, Clone, Default, Deserialize)]
 struct Table {
     #[serde(default)]
@@ -94,6 +98,8 @@ struct Activity {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Additions {
+    /// The activity whose blows are heard.
+    anvil: String,
     stand_in: HashMap<String, StandIn>,
     walk: HashMap<String, String>,
 }
@@ -105,10 +111,22 @@ struct StandIn {
     scale: f32,
 }
 
+/// Both tables, by number. What the data files do not know is left out.
 #[derive(Debug, Clone)]
 pub struct Looks {
-    table: Table,
-    additions: Additions,
+    moves: HashMap<String, Cycle>,
+    hold: HashMap<String, Hold>,
+    people: HashMap<PersonId, Person>,
+    activities: HashMap<ActivityId, Activity>,
+    own_loads: HashMap<PersonId, String>,
+    stand_in: HashMap<PersonId, StandIn>,
+    walk: HashMap<PersonId, String>,
+    /// What somebody carries whose activity shows nothing for it.
+    usual_load: Option<Activity>,
+    /// Being on the way.
+    pub walking: ActivityId,
+    /// Hammering on an anvil: a blow is heard.
+    pub anvil: Option<ActivityId>,
 }
 
 /// What somebody is drawn with.
@@ -128,6 +146,23 @@ fn file(name: &str) -> String {
     format!("models/{name}.gltf")
 }
 
+fn by_id<Id: Eq + Hash, T>(
+    by_key: HashMap<String, T>,
+    id_of: impl Fn(&str) -> Option<Id>,
+) -> HashMap<Id, T> {
+    let known = |(key, looks): (String, T)| {
+        let id = id_of(&key);
+        if id.is_none() {
+            tracing::warn!(
+                key,
+                "in a table of the townsfolk's looks, but not in the data"
+            );
+        }
+        Some((id?, looks))
+    };
+    by_key.into_iter().filter_map(known).collect()
+}
+
 fn read<T: DeserializeOwned>(path: &Path) -> anyhow::Result<T> {
     let text =
         std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
@@ -135,52 +170,62 @@ fn read<T: DeserializeOwned>(path: &Path) -> anyhow::Result<T> {
 }
 
 impl Looks {
-    pub fn load(assets: &Path) -> anyhow::Result<Self> {
+    pub fn load(assets: &Path, data: &GameData) -> anyhow::Result<Self> {
         let table = assets.join("models/townsfolk.toml");
-        Ok(Self {
-            // Without the models there is nothing that it could say.
-            table: if table.is_file() {
-                read(&table)?
-            } else {
-                Table::default()
-            },
-            additions: read(&assets.join("townsfolk.toml"))?,
-        })
+        // Without the models there is nothing that it could say.
+        let table = if table.is_file() {
+            read(&table)?
+        } else {
+            Table::default()
+        };
+        Ok(Self::of(table, read(&assets.join("townsfolk.toml"))?, data))
     }
 
-    pub fn persons(&self) -> HashSet<&str> {
-        let own = self.table.people.keys();
-        own.chain(self.additions.stand_in.keys())
-            .map(String::as_str)
-            .collect()
+    fn of(table: Table, additions: Additions, data: &GameData) -> Self {
+        let persons = data.people.iter().flat_map(|people| &people.persons);
+        let persons: HashMap<&str, PersonId> = persons.map(|p| (p.key.as_str(), p.id)).collect();
+        let person = |key: &str| persons.get(key).copied();
+        let activity = |key: &str| data.activities.id_of(key);
+        Self {
+            usual_load: table.activities.get(CARRY).cloned(),
+            moves: table.moves,
+            hold: table.hold,
+            people: by_id(table.people, person),
+            activities: by_id(table.activities, activity),
+            own_loads: by_id(table.own_loads, person),
+            stand_in: by_id(additions.stand_in, person),
+            walk: by_id(additions.walk, person),
+            walking: data.game.townsfolk.walking,
+            anvil: activity(&additions.anvil),
+        }
+    }
+
+    pub fn persons(&self) -> HashSet<PersonId> {
+        let own = self.people.keys();
+        own.chain(self.stand_in.keys()).copied().collect()
     }
 
     /// Their files, which need not exist.
     pub fn tools(&self) -> HashSet<String> {
-        let tools = self
-            .table
-            .activities
-            .values()
-            .filter_map(|a| a.tool.as_ref());
+        let tools = self.activities.values().filter_map(|a| a.tool.as_ref());
         tools.map(|name| file(name)).collect()
     }
 
     /// As [`tools`](Self::tools), of what is carried.
     pub fn loads(&self) -> HashSet<String> {
-        let table = &self.table;
-        let usual = table.activities.values().filter_map(|a| a.load.as_ref());
-        let loads = usual.chain(table.own_loads.values());
+        let usual = self.activities.values().filter_map(|a| a.load.as_ref());
+        let loads = usual.chain(self.own_loads.values());
         loads.map(|name| file(name)).collect()
     }
 
-    /// `exists`: whether there is such a file.
-    pub fn model(&self, person: &str, exists: impl Fn(&str) -> bool) -> Chosen {
-        let own = self.table.people.get(person);
+    /// `exists`: whether there is such a file. Whoever is unknown looks like a player.
+    pub fn model(&self, person: PersonId, exists: impl Fn(&str) -> bool) -> Chosen {
+        let own = self.people.get(&person);
         if let Some((own, model)) = own
             .map(|p| (p, file(&p.model)))
             .filter(|(_, model)| exists(model))
         {
-            let cycle = self.table.moves.get(&own.moves);
+            let cycle = self.moves.get(&own.moves);
             let pace = cycle.filter(|c| c.seconds > 0.0 && c.metres > 0.0);
             return Chosen {
                 model,
@@ -191,10 +236,10 @@ impl Looks {
                 } else {
                     1.0
                 },
-                hold: self.table.hold.get(&own.moves).copied().unwrap_or_default(),
+                hold: self.hold.get(&own.moves).copied().unwrap_or_default(),
             };
         }
-        let other = self.additions.stand_in.get(person);
+        let other = self.stand_in.get(&person);
         let scale = other.map_or(1.0, |o| o.scale);
         Chosen {
             model: other.map_or(STRANGER, |o| &o.model).to_owned(),
@@ -207,15 +252,15 @@ impl Looks {
 
     /// The clip to walk with, of those that the model `has`. `carries`: whether
     /// they have something with them on their ways.
-    pub fn walk(&self, person: &str, carries: bool, has: impl Fn(&str) -> bool) -> &str {
-        let own = self.additions.walk.get(person).map(String::as_str);
+    pub fn walk(&self, person: PersonId, carries: bool, has: impl Fn(&str) -> bool) -> &str {
+        let own = self.walk.get(&person).map(String::as_str);
         let wanted = own.unwrap_or(if carries { CARRY } else { WALK });
         first(&[wanted, WALK], has)
     }
 
     /// The clip that shows an activity, of those that the model `has`.
-    pub fn doing(&self, doing: &str, seated: bool, has: impl Fn(&str) -> bool) -> &str {
-        let activity = self.table.activities.get(doing);
+    pub fn doing(&self, doing: ActivityId, seated: bool, has: impl Fn(&str) -> bool) -> &str {
+        let activity = self.activities.get(&doing);
         if seated {
             let own = activity.and_then(|a| a.seated.as_deref());
             first(&[own.unwrap_or(SIT), SIT], has)
@@ -227,8 +272,8 @@ impl Looks {
     }
 
     /// The file of what is in the hand while this clip shows the activity.
-    pub fn tool(&self, doing: &str, clip: &str) -> Option<String> {
-        let activity = self.table.activities.get(doing)?;
+    pub fn tool(&self, doing: ActivityId, clip: &str) -> Option<String> {
+        let activity = self.activities.get(&doing)?;
         let shows = clip == activity.clip || activity.seated.as_deref() == Some(clip);
         let tool = activity.tool.as_deref().filter(|_| shows && clip != IDLE);
         tool.map(file)
@@ -236,15 +281,14 @@ impl Looks {
 
     /// The file of what is in both arms while this clip is played: always something if
     /// the clip is `carry`, and never with another one.
-    pub fn carried(&self, person: &str, doing: &str, clip: &str) -> Option<String> {
+    pub fn carried(&self, person: PersonId, doing: ActivityId, clip: &str) -> Option<String> {
         if clip != CARRY {
             return None;
         }
-        let activities = &self.table.activities;
-        let here = activities.get(doing).filter(|a| a.load.is_some());
+        let here = self.activities.get(&doing).filter(|a| a.load.is_some());
         // On their way they have what they would carry.
-        let activity = here.or_else(|| activities.get(CARRY))?;
-        let own = self.table.own_loads.get(person).filter(|_| activity.own);
+        let activity = here.or(self.usual_load.as_ref())?;
+        let own = self.own_loads.get(&person).filter(|_| activity.own);
         own.or(activity.load.as_ref()).map(|name| file(name))
     }
 }
@@ -256,7 +300,7 @@ fn first<'a>(wanted: &[&'a str], has: impl Fn(&str) -> bool) -> &'a str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::testing;
+    use crate::game::testing::{self, shared};
 
     /// In the form of the file that comes with the models.
     const TABLE: &str = r#"
@@ -290,10 +334,16 @@ mod tests {
         sweep drink pray look_out fish play";
 
     fn looks() -> Looks {
-        Looks {
-            table: toml::from_str(TABLE).unwrap(),
-            ..Looks::load(&testing::assets()).unwrap()
-        }
+        let additions = read(&testing::assets().join("townsfolk.toml")).unwrap();
+        Looks::of(toml::from_str(TABLE).unwrap(), additions, shared())
+    }
+
+    fn who(key: &str) -> PersonId {
+        shared().people["town"].persons[key].id
+    }
+
+    fn act(key: &str) -> ActivityId {
+        shared().activities[key].id
     }
 
     fn villager(clip: &str) -> bool {
@@ -306,23 +356,23 @@ mod tests {
 
     #[test]
     fn the_files_have_everybody() {
-        let looks = Looks::load(&testing::assets()).unwrap();
+        let looks = Looks::load(&testing::assets(), shared()).unwrap();
         let there = |path: &str| testing::assets().join(path).is_file();
-        for people in testing::data().people.values() {
+        for people in &shared().people {
             for person in &people.persons {
-                let known = looks.additions.stand_in.contains_key(&person.key);
+                let known = looks.stand_in.contains_key(&person.id);
                 assert!(known, "{}", person.key);
             }
         }
         for person in looks.persons() {
             let stand_in = looks.model(person, |_| false);
-            assert!(there(&stand_in.model), "{person}");
-            assert!(there(&looks.model(person, there).model), "{person}");
+            assert!(there(&stand_in.model), "{person:?}");
+            assert!(there(&looks.model(person, there).model), "{person:?}");
         }
         // It comes with the models.
-        if !looks.table.people.is_empty() {
+        if !looks.people.is_empty() {
             for doing in ACTIVITIES.split_whitespace() {
-                let activity = looks.table.activities.get(doing);
+                let activity = looks.activities.get(&act(doing));
                 let activity = activity.unwrap_or_else(|| panic!("{doing}"));
                 assert!(villager(&activity.clip) || activity.clip.is_empty());
                 assert!(activity.seated.as_deref().is_none_or(villager), "{doing}");
@@ -333,16 +383,16 @@ mod tests {
     #[test]
     fn a_model_is_used_as_soon_as_it_is_there() {
         let looks = looks();
-        let smith = looks.model("smith", |_| true);
+        let smith = looks.model(who("smith"), |_| true);
         assert_eq!(smith.model, "models/folk_smith.gltf");
         assert!((smith.pace - 1.3 * 1.04).abs() < 1e-3, "{}", smith.pace);
-        assert!((looks.model("mouser", |_| true).pace - 0.8).abs() < 1e-3);
-        assert!(looks.model("pia", |_| true).tools < 1.0);
+        assert!((looks.model(who("mouser"), |_| true).pace - 0.8).abs() < 1e-3);
+        assert!(looks.model(who("pia"), |_| true).tools < 1.0);
         let nothing = |_: &str| false;
-        assert_eq!(looks.model("smith", nothing).model, STRANGER);
-        assert!(looks.model("pia", nothing).scale < 0.75, "a child");
-        assert!(!looks.model("mouser", nothing).model.contains("player"));
-        assert_eq!(looks.model("stranger", |_| true).model, STRANGER);
+        assert_eq!(looks.model(who("smith"), nothing).model, STRANGER);
+        assert!(looks.model(who("pia"), nothing).scale < 0.75, "a child");
+        assert!(!looks.model(who("mouser"), nothing).model.contains("player"));
+        assert_eq!(looks.model(PersonId(0), |_| true).model, STRANGER);
     }
 
     #[test]
@@ -354,39 +404,42 @@ mod tests {
             ("chat", "talk", "sit"),
             ("sit", "idle", "sit"),
             ("inside", "idle", "sit"),
-            ("juggle", "idle", "sit"),
         ] {
-            assert_eq!(looks.doing(doing, false, villager), ground, "{doing}");
-            assert_eq!(looks.doing(doing, true, villager), seated, "{doing}");
-            assert_eq!(looks.doing(doing, false, player), IDLE, "{doing}");
-            assert_eq!(looks.doing(doing, true, player), IDLE, "{doing}");
+            assert_eq!(looks.doing(act(doing), false, villager), ground, "{doing}");
+            assert_eq!(looks.doing(act(doing), true, villager), seated, "{doing}");
+            assert_eq!(looks.doing(act(doing), false, player), IDLE, "{doing}");
+            assert_eq!(looks.doing(act(doing), true, player), IDLE, "{doing}");
         }
+        let unknown = ActivityId(60_000);
+        assert_eq!(looks.doing(unknown, false, villager), IDLE, "just stands");
+        assert_eq!(looks.doing(unknown, true, villager), "sit");
         let sits_only = |clip: &str| clip == SIT;
-        assert_eq!(looks.doing("drink", true, sits_only), "sit");
+        assert_eq!(looks.doing(act("drink"), true, sits_only), "sit");
     }
 
     #[test]
     fn who_carries_something_walks_with_it() {
         let looks = looks();
-        assert_eq!(looks.walk("porter", true, villager), "carry");
-        assert_eq!(looks.walk("porter", true, player), "walk");
-        assert_eq!(looks.walk("smith", false, villager), "walk");
-        assert_eq!(looks.walk("watchman", true, villager), "walk");
-        assert_eq!(looks.walk("smith", false, |_| false), "idle");
+        assert_eq!(looks.walk(who("porter"), true, villager), "carry");
+        assert_eq!(looks.walk(who("porter"), true, player), "walk");
+        assert_eq!(looks.walk(who("smith"), false, villager), "walk");
+        assert_eq!(looks.walk(who("watchman"), true, villager), "walk");
+        assert_eq!(looks.walk(who("smith"), false, |_| false), "idle");
     }
 
     #[test]
     fn whoever_shows_the_arms_for_it_has_a_load() {
-        let looks = Looks::load(&testing::assets()).unwrap();
+        let looks = Looks::load(&testing::assets(), shared()).unwrap();
         for load in looks.loads() {
             assert!(testing::assets().join(&load).is_file(), "{load}");
         }
-        for people in testing::data().people.values() {
-            let doings = people.spots.values().map(|spot| spot.doing.as_str());
-            let doings: Vec<&str> = doings.chain(["walk", "juggle"]).collect();
+        for people in &shared().people {
+            let doings = people.spots.iter().map(|spot| spot.doing);
+            let doings = doings.chain([act("walk"), ActivityId(60_000)]);
+            let doings: Vec<ActivityId> = doings.collect();
             for person in &people.persons {
                 for doing in &doings {
-                    let load = |clip| looks.carried(&person.key, doing, clip);
+                    let load = |clip| looks.carried(person.id, *doing, clip);
                     assert!(load(CARRY).is_some(), "{} {doing}", person.key);
                     assert_eq!(load(WALK), None);
                 }
@@ -397,24 +450,28 @@ mod tests {
     #[test]
     fn loads_fit_the_activity_and_the_person() {
         let looks = looks();
-        let load = |person, doing| looks.carried(person, doing, CARRY).unwrap();
+        let load = |person, doing| looks.carried(who(person), act(doing), CARRY).unwrap();
         assert_eq!(load("smith", "carry"), "models/load_coal.gltf");
         assert_eq!(load("smith", "walk"), "models/load_coal.gltf");
         assert_eq!(load("smith", "fetch_water"), "models/load_bucket.gltf");
         assert_eq!(load("weaver", "carry"), "models/load_crate.gltf");
         assert_eq!(load("weaver", "walk"), "models/load_crate.gltf");
-        assert_eq!(looks.model("pia", |_| true).hold.size, 0.76);
-        assert_eq!(looks.model("smith", |_| true).hold, Hold::default());
+        assert_eq!(looks.model(who("pia"), |_| true).hold.size, 0.76);
+        assert_eq!(looks.model(who("smith"), |_| true).hold, Hold::default());
     }
 
     #[test]
     fn tools_are_held_only_while_they_are_used() {
         let looks = looks();
-        let hammer = looks.tool("hammer", "hammer");
+        let hammer = looks.tool(act("hammer"), "hammer");
         assert_eq!(hammer.as_deref(), Some("models/tool_hammer.gltf"));
-        assert_eq!(looks.tool("hammer", "walk"), None);
-        assert_eq!(looks.tool("hammer", IDLE), None, "a model without the clip");
-        assert!(looks.tool("drink", "sit_drink").is_some());
-        assert_eq!(looks.tool("sell", "talk"), None);
+        assert_eq!(looks.tool(act("hammer"), "walk"), None);
+        assert_eq!(
+            looks.tool(act("hammer"), IDLE),
+            None,
+            "a model without the clip"
+        );
+        assert!(looks.tool(act("drink"), "sit_drink").is_some());
+        assert_eq!(looks.tool(act("sell"), "talk"), None);
     }
 }

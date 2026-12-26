@@ -87,7 +87,7 @@ impl Bot {
                     next_seq: w.next_input_seq,
                     dead: w.dead,
                     items: w.items.iter().map(|i| i.id).collect(),
-                    map: w.map,
+                    map: map_key(w.map),
                     epoch: self.epoch,
                     ..Self::new(self.character)
                 };
@@ -172,7 +172,7 @@ impl Bot {
         let item = fastrand::choice(&self.items).copied();
         let request = match step % 12 {
             0 => {
-                let item = "health_potion".into();
+                let item = common::item("health_potion");
                 let quantity = 1;
                 let op = ShopRequest::Buy {
                     npc,
@@ -262,7 +262,7 @@ impl Bot {
             match (step % 10, nearest) {
                 (0, Some((target, _))) => Some(GameRequest::StartAttack { target: *target }),
                 (3, Some((target, _))) => Some(GameRequest::UseSkill {
-                    skill: "power_strike".into(),
+                    skill: skill("power_strike"),
                     target: Some(*target),
                 }),
                 (5, _) => {

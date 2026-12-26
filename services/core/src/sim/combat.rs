@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use collision::distance;
 use gamedata::{GameData, SkillDef, SkillEffect};
-use protocol::{ActionError, EntityId, GameEvent, TradeClosed};
+use protocol::{ActionError, EntityId, GameEvent, SkillId, TradeClosed};
 
 use super::attributes::Attributes;
 use super::grid::GridEntry;
@@ -23,7 +23,7 @@ pub(super) struct Fighter {
     /// Survives stopping and changing targets, so neither speeds up attacks.
     next_attack: u32,
     /// Tick at which each used skill is ready again.
-    ready: HashMap<String, u32>,
+    ready: HashMap<SkillId, u32>,
     /// The same for all consumables together.
     pub potion_ready: u32,
     next_regeneration: u32,
@@ -48,12 +48,12 @@ impl Fighter {
     /// For somebody who may have used everything `away` ticks ago.
     pub fn after_absence(tick: u32, away: u32, data: &GameData) -> Self {
         let rest = |whole: u32| tick + whole.saturating_sub(away);
-        let cooldowns = data.skills.values();
+        let cooldowns = data.skills.iter();
         Self {
             target: None,
             next_attack: rest(ticks(data.game.player.attack_interval_ms)),
             ready: cooldowns
-                .map(|s| (s.key.clone(), rest(ticks(s.cooldown_ms))))
+                .map(|s| (s.id, rest(ticks(s.cooldown_ms))))
                 .collect(),
             potion_ready: rest(ticks(data.game.economy.potion_cooldown_ms)),
             next_regeneration: rest(OUT_OF_COMBAT_TICKS).max(tick + REGENERATION_TICKS),
@@ -104,7 +104,7 @@ impl MapState {
     pub fn use_skill(
         &mut self,
         player_id: EntityId,
-        skill: &str,
+        skill: SkillId,
         target: Option<EntityId>,
     ) -> Result<(), ActionError> {
         let data = self.data.clone();
@@ -129,7 +129,7 @@ impl MapState {
             }
             SkillEffect::AreaDamage | SkillEffect::Heal => None,
         };
-        let ready = player.fighter.ready.get(&skill.key);
+        let ready = player.fighter.ready.get(&skill.id);
         if ready.is_some_and(|ready| self.tick < *ready) {
             return Err(ActionError::OnCooldown);
         }
@@ -142,7 +142,7 @@ impl MapState {
 
         let ready = self.tick + ticks(skill.cooldown_ms);
         if let Some(player) = self.players.get_mut(&player_id) {
-            player.fighter.ready.insert(skill.key.clone(), ready);
+            player.fighter.ready.insert(skill.id, ready);
             player.character.mana -= skill.mana_cost;
             player.stats_changed = true;
         }
@@ -150,12 +150,12 @@ impl MapState {
             Audience::near(player_id),
             GameEvent::SkillUsed {
                 caster: player_id,
-                skill: skill.key.clone(),
+                skill: skill.id,
             },
         );
         match target {
             Some(target) => {
-                self.hit_monster(player_id, target, Some(&skill.key), skill.damage_multiplier)
+                self.hit_monster(player_id, target, Some(skill.id), skill.damage_multiplier)
             }
             None if skill.effect == SkillEffect::Heal => self.heal(player_id, skill.heal),
             None => self.hit_around(player_id, skill),
@@ -179,7 +179,7 @@ impl MapState {
             });
         targets.sort_unstable();
         for target in targets {
-            self.hit_monster(player_id, target, Some(&skill.key), skill.damage_multiplier);
+            self.hit_monster(player_id, target, Some(skill.id), skill.damage_multiplier);
         }
     }
 
@@ -283,7 +283,7 @@ impl MapState {
         &mut self,
         player_id: EntityId,
         monster_id: EntityId,
-        skill: Option<&str>,
+        skill: Option<SkillId>,
         multiplier: f32,
     ) {
         let Some(player) = self.players.get(&player_id) else {
@@ -303,7 +303,6 @@ impl MapState {
         }
         let target_hp = monster.hp;
         self.enter_combat(player_id);
-        let skill = skill.map(str::to_owned);
         self.tell(
             Audience::Near([player_id, monster_id]),
             GameEvent::Attack {

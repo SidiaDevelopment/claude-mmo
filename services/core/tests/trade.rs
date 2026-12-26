@@ -354,7 +354,7 @@ fn what_is_offered_cannot_be_used_otherwise() {
     // 80 of the 100 gold are offered; two potions cost 20, three cost 30.
     let buy = |quantity| ShopRequest::Buy {
         npc,
-        item: "health_potion".into(),
+        item: common::item("health_potion"),
         quantity,
     };
     assert_eq!(p.s.shop(p.a, buy(3)).0, Err(ShopError::Busy));

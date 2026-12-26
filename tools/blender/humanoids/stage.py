@@ -4,12 +4,16 @@ shading), mesh, armature, clips, glTF. The only module that builds Blender data.
 
 import json
 import os
+import sys
 
 import bpy
 import numpy as np
 from mathutils import Matrix
 
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 import painting
+import relief
 from rig import Skin, quaternion, strongest
 from shapes import resample
 
@@ -146,8 +150,11 @@ def corner_shade(model, points, reach):
 
 
 def paint_texture(model, path, points, reach=0.16, strength=0.75):
+    """The picture and its two maps, `path` with _n and _orm at the end."""
     size = model.size
     picture = np.zeros((size, size, 3))
+    slopes = np.zeros((size, size, 2))
+    rough, metal = np.full((size, size), painting.MATTE), np.zeros((size, size))
     known = np.zeros((size, size), bool)
     for part in model.parts:
         if part.source is not part:
@@ -158,9 +165,17 @@ def paint_texture(model, path, points, reach=0.16, strength=0.75):
         spot = painting.Spot(p, n, u, v, part.width, part.height, part.wrap)
         color = np.clip(part.paint(spot), 0, 1)
         color = painting.dabs(color, 1) if min(color.shape[:2]) > 12 and part.detail < 1.7 else color
+        # The relief first knows the way around the part, then the picture's.
+        across, down = part.width / max(columns - 1, 1), part.height / max(rows - 1, 1)
+        slope = relief.lean(spot.h, across, down, part.wrap)
+        shine = spot.rough, spot.metal
         if turned:
             color = color.transpose(1, 0, 2)
+            slope = -slope.transpose(1, 0, 2)[..., ::-1]
+            shine = [a.T for a in shine]
         picture[y : y + h, x : x + w] = color
+        slopes[y : y + h, x : x + w] = slope
+        rough[y : y + h, x : x + w], metal[y : y + h, x : x + w] = shine
         known[y : y + h, x : x + w] = True
     shade = corner_shade(model, points, reach)
     shade = 1 - strength * (1 - painting.smooth(0.05, 0.95, shade))
@@ -173,6 +188,9 @@ def paint_texture(model, path, points, reach=0.16, strength=0.75):
     picture = painting.spread(picture * np.where(known[..., None], tone, 1.0), known)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     painting.save_png(path, picture)
+    slopes = painting.spread(np.concatenate([slopes, np.stack([rough, metal], -1)], -1), known)
+    painting.save_png(path[:-4] + "_n.png", relief.normals(slopes[..., :2]))
+    painting.save_png(path[:-4] + "_orm.png", relief.smaller(relief.shine(slopes[..., 2], slopes[..., 3])))
 
 
 def surface_material(name, picture):
@@ -296,6 +314,7 @@ def export(model, name, texture, skeleton=None, weights=None, clips=(), step=1, 
         export_morph=False, export_lights=False, export_cameras=False, export_extras=False,
         export_vertex_color="NONE", export_rest_position_armature=True)
     tidy(path, [c[0] for c in clips], texture)
+    relief.dress(path)
     return path
 
 

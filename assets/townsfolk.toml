@@ -2,6 +2,9 @@
 # models of the townsfolk (who has which model, which clip and tool show an activity).
 # Read by client/src/view/townsfolk/looks.rs; the server knows nothing about either.
 
+# The activity at an anvil: its blows are heard. A key of data/activities.toml.
+anvil = "hammer"
+
 # Drawn for somebody whose own model does not exist. Below assets/; `scale` is how much
 # larger or smaller than its file. Who is missing here as well looks like a player.
 [stand_in]

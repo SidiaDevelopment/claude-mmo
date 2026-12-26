@@ -1,5 +1,6 @@
 //! Configuration of a core (docs/architecture.md, section 10).
 
+use protocol::MapId;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -9,7 +10,7 @@ use gamedata::GameData;
 
 pub struct Config {
     pub core_id: String,
-    /// Keys of the maps this core hosts.
+    /// Keys of the maps this core hosts; see [`Config::map_ids`].
     pub maps: Vec<String>,
     /// How world and the gateways reach this core.
     pub advertise_url: String,
@@ -43,6 +44,17 @@ impl Config {
 /// `healthcheck` and `stats` commands need nothing else.
 pub fn grpc_addr() -> anyhow::Result<SocketAddr> {
     svc_common::env_parse("CORE_GRPC_ADDR", SocketAddr::from(([0, 0, 0, 0], 50053)))
+}
+
+impl Config {
+    /// The maps this core hosts. Fails if one of them does not exist.
+    pub fn map_ids(&self, data: &GameData) -> anyhow::Result<Vec<MapId>> {
+        let maps = self.maps.iter().map(|key| {
+            let map = data.maps.id_of(key);
+            map.with_context(|| format!("CORE_MAPS: map {key:?} does not exist"))
+        });
+        maps.collect()
+    }
 }
 
 fn parse_logout_seconds(text: &str) -> anyhow::Result<Option<u8>> {

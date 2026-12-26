@@ -2,9 +2,10 @@
 //! character row and checks that this core still owns it at the epoch it was
 //! admitted with (docs/architecture.md, section 4).
 
+use gamedata::ids::InvalidId;
+use protocol::MapId;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::time::Duration;
 
 use protocol::Vec3;
@@ -37,7 +38,7 @@ pub struct LastSave {
 #[derive(Debug, Clone, PartialEq)]
 pub struct StoredCharacter {
     pub name: String,
-    pub map_key: String,
+    pub map: MapId,
     pub position: Vec3,
     pub yaw: f32,
     pub hp: i32,
@@ -52,7 +53,7 @@ pub struct StoredCharacter {
 pub struct CharacterSave {
     pub character: Uuid,
     pub epoch: i64,
-    pub map_key: Arc<str>,
+    pub map: MapId,
     pub position: Vec3,
     pub yaw: f32,
     pub hp: u32,
@@ -206,7 +207,7 @@ impl PgStore {
         // One transaction, so that the items belong to the checked epoch.
         let mut tx = self.pool.begin().await?;
         let row = sqlx::query(
-            "SELECT name, map_key, pos_x, pos_y, pos_z, yaw, hp, mana, xp, gold,
+            "SELECT name, map_id, pos_x, pos_y, pos_z, yaw, hp, mana, xp, gold,
                     (EXTRACT(EPOCH FROM saved_at) * 1000000)::BIGINT AS save_id,
                     saved_at = created_at AS never_saved,
                     EXTRACT(EPOCH FROM clock_timestamp() - saved_at)::DOUBLE PRECISION AS save_age,
@@ -228,7 +229,7 @@ impl PgStore {
         let new = row.try_get::<bool, _>("never_saved")?;
         Ok(StoredCharacter {
             name: row.try_get("name")?,
-            map_key: row.try_get("map_key")?,
+            map: stored_id(row.try_get("map_id")?)?,
             position: Vec3::new(
                 row.try_get("pos_x")?,
                 row.try_get("pos_y")?,
@@ -254,7 +255,7 @@ impl PgStore {
         // from the experience; it is stored for others to read.
         let saved: Option<i64> = sqlx::query_scalar(
             "UPDATE characters
-             SET map_key = $4, pos_x = $5, pos_y = $6, pos_z = $7, yaw = $8, hp = $9, mana = $10,
+             SET map_id = $4, pos_x = $5, pos_y = $6, pos_z = $7, yaw = $8, hp = $9, mana = $10,
                  level = $11, xp = $12, saved_at = now()
              WHERE id = $1 AND owner_core = $2 AND owner_epoch = $3
              RETURNING (EXTRACT(EPOCH FROM saved_at) * 1000000)::BIGINT",
@@ -262,7 +263,7 @@ impl PgStore {
         .bind(save.character)
         .bind(&self.core_id)
         .bind(save.epoch)
-        .bind(&*save.map_key)
+        .bind(i32::from(save.map))
         .bind(save.position.x)
         .bind(save.position.y)
         .bind(save.position.z)
@@ -345,11 +346,11 @@ impl PgStore {
                 // operation.
                 let minted_from = (change.reason == Reason::Loot).then_some(op);
                 let inserted = sqlx::query(
-                    "INSERT INTO items (id, template_key, owner_character_id, location, slot, quantity, minted_from)
+                    "INSERT INTO items (id, template_id, owner_character_id, location, slot, quantity, minted_from)
                      VALUES ($1, $2, $3, $4, $5, $6, $7)",
                 )
                 .bind(change.item)
-                .bind(&change.template)
+                .bind(i32::from(change.template))
                 .bind(item.owner)
                 .bind(location)
                 .bind(slot)
@@ -417,13 +418,13 @@ impl PgStore {
             )));
         }
         sqlx::query(
-            "INSERT INTO item_audit (item_id, template_key, action, reason, character_id,
+            "INSERT INTO item_audit (item_id, template_id, action, reason, character_id,
                  from_location, from_slot, to_location, to_slot, core_id, owner_epoch,
                  quantity, from_character_id, op_id)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
         )
         .bind(change.item)
-        .bind(&change.template)
+        .bind(i32::from(change.template))
         .bind(action)
         .bind(reason_text(change.reason))
         .bind(item.owner)
@@ -586,7 +587,7 @@ async fn select_items(
     character: Uuid,
 ) -> Result<Vec<Item>, StoreError> {
     let rows = sqlx::query(
-        "SELECT id, template_key, location, slot, quantity FROM items WHERE owner_character_id = $1",
+        "SELECT id, template_id, location, slot, quantity FROM items WHERE owner_character_id = $1",
     )
     .bind(character)
     .fetch_all(&mut **tx)
@@ -605,13 +606,19 @@ async fn select_items(
             };
             Ok(Item {
                 id: row.try_get("id")?,
-                template: row.try_get("template_key")?,
+                template: stored_id(row.try_get("template_id")?)?,
                 place,
                 // Out of range is refused by the rules when it is restored.
                 quantity: u16::try_from(row.try_get::<i32, _>("quantity")?).unwrap_or(0),
             })
         })
         .collect()
+}
+
+/// An id from the database. The tables have a CHECK, so a wrong one never
+/// gets there; if it did, the character could not be loaded.
+fn stored_id<I: TryFrom<i32, Error = InvalidId>>(number: i32) -> Result<I, StoreError> {
+    I::try_from(number).map_err(|e| StoreError::Unavailable(e.to_string()))
 }
 
 /// `location` and `slot` columns of a place.

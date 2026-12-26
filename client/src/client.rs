@@ -130,7 +130,7 @@ impl Client {
         let mut sceneries = Sceneries::new(props, &data);
         let backdrop = Backdrop::new(ctx, &mut sceneries, &data)?;
         // Now rather than when somebody walks through a portal.
-        for map in data.maps.values() {
+        for map in &data.maps {
             sceneries.get(ctx, map)?;
         }
         Ok(Self {
@@ -368,17 +368,21 @@ impl Client {
             self.perform(action, now);
         }
         self.sounds.play(ctx, &cues, ears);
-        let safe_place = self.in_game().map(|game| game.world.map.safe);
-        self.sounds.ambient(ctx, safe_place);
+        let blows = self.in_game().map(|game| game.actors.blows());
+        let blows = blows.unwrap_or_default();
         let around = match &self.screen {
             Screen::InGame(game) => {
                 let ears = game.world.own_drawn;
+                let sea = game.scenery.at_sea(ears, &shown);
                 Some(Around {
                     ears,
-                    sea: game.scenery.at_sea(ears, &shown),
+                    sea,
                     weather: game.scenery.weather_at(ears, &shown),
                     thunder: self.weather.thunder(),
                     effects: self.vfx.heard(),
+                    sources: game.scenery.sources(),
+                    now: game.scenery.now(&shown, sea.as_ref()),
+                    blows: &blows,
                 })
             }
             _ => None,
@@ -736,7 +740,7 @@ impl InGame {
                 self.show_bag_with_shop();
             }
             Action::CloseShop => world.shop = None,
-            Action::Buy { item, quantity } => world.buy(&item, quantity, now),
+            Action::Buy { item, quantity } => world.buy(item, quantity, now),
             Action::Sell { item, quantity } => world.sell(item, quantity, now),
             Action::TradeInvite(target) => world.trade_invite(target, now),
             Action::TradeAnswer { from, accept } => world.trade_answer(from, accept, now),
@@ -835,7 +839,8 @@ impl InGame {
     /// Where and when it is, for the weather.
     fn place(&self, now: f64) -> Place<'_> {
         Place {
-            map: &self.world.map.key,
+            map: self.world.map.id,
+            sky: &self.world.map.key,
             time: self.world.server_time(now),
         }
     }

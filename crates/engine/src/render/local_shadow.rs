@@ -4,6 +4,12 @@
 //! The game says each frame what it draws, not what has moved. So each map
 //! remembers a number that follows from everything in it; as long as that is the
 //! same, the map is still right. A lantern in an empty street is drawn once.
+//!
+//! There are two sets of them. The *sharp* ones are for the closest lights, as many
+//! as the options say. The *plain* ones are for all lights: small maps in which only
+//! what stands still is, so that no light ever shines through walls, however many
+//! there are. Which lights are the closest changes all the time while the camera
+//! moves; what is seen of that is only that a shadow gets sharper or softer.
 
 use std::collections::HashSet;
 use std::f32::consts::FRAC_PI_4;
@@ -14,7 +20,7 @@ use glam::{Mat4, Vec3};
 use super::batch::{Call, Caster, DrawList, Frustum, Instance};
 use super::lights::{GpuShadow, SeenLight};
 use super::shadow::ShadowMap;
-use crate::lights::{ShiningLight, MOST_LIGHT_SHADOWS};
+use crate::lights::{ShiningLight, MOST_PLAIN_SHADOWS};
 use crate::{LocalLighting, PointLight, ShadowQuality};
 
 /// Texels around the 90 degrees of each map, for the filter.
@@ -28,6 +34,18 @@ const FADE: f64 = 0.6;
 /// A light that has shadows keeps them unless another is closer by this factor:
 /// otherwise two could take turns.
 const KEEP: f32 = 0.85;
+/// Texels along each side of a plain map.
+const PLAIN_RESOLUTION: u32 = 128;
+/// Plain maps that are drawn in one frame at most. They are small and nearly all
+/// of them are only drawn when a map of the world begins.
+const PLAIN_UPDATES: u32 = 12;
+/// How many lights are looked at in one frame, whether their plain maps are still
+/// right: little changes there, and nobody is close to it.
+const PLAIN_CHECKS: usize = 8;
+/// What is smaller than this (radius in metres) is not in a plain map.
+const PLAIN_SMALLEST: f32 = 0.5;
+/// Plain maps are made for a multiple of so many lights.
+const PLAIN_STEP: usize = 16;
 
 /// Directions of the maps and what is up in them; the shader has the same order.
 const SIDES: [(Vec3, Vec3); 6] = [
@@ -150,7 +168,17 @@ pub(super) struct SideDraw<'a> {
     pub calls: Vec<Call<'a>>,
 }
 
+/// Which lights a set of maps is for, and what is in them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    /// The closest lights, with everything.
+    Sharp,
+    /// All lights, only with what is large and stands still.
+    Plain,
+}
+
 pub(super) struct LocalShadows {
+    kind: Kind,
     pub map: ShadowMap,
     slots: Vec<Option<Slot>>,
     resolution: u32,
@@ -159,6 +187,12 @@ pub(super) struct LocalShadows {
     seen: HashSet<u64>,
     /// Whether there are more maps than the one that is always bound.
     pub used: bool,
+    /// The place whose plain maps are looked at next.
+    next: usize,
+    /// Maps that may be drawn in this frame.
+    updates: u32,
+    /// The places that are looked at in this frame.
+    checked: Vec<usize>,
 }
 
 fn maps(device: &wgpu::Device, count: u32, resolution: u32) -> ShadowMap {
@@ -173,23 +207,25 @@ fn maps(device: &wgpu::Device, count: u32, resolution: u32) -> ShadowMap {
 }
 
 impl LocalShadows {
-    pub fn new(device: &wgpu::Device) -> Self {
+    pub fn new(device: &wgpu::Device, kind: Kind) -> Self {
         Self {
+            kind,
             map: maps(device, 1, 1),
             slots: Vec::new(),
             resolution: 1,
             clock: 0.0,
             seen: HashSet::new(),
             used: false,
+            next: 0,
+            updates: 0,
+            checked: Vec::new(),
         }
     }
 
-    /// Chooses the lights that get shadows and what has to be drawn for them,
-    /// whose instances are added to `out`. Also returns whether there is a new
-    /// texture. `all`: every light that shines, `in_view`: those of them that may
-    /// reach something in the picture.
-    #[allow(clippy::too_many_arguments)]
-    pub fn prepare<'a>(
+    /// Chooses the lights that get shadows. Returns whether there is a new texture.
+    /// `all`: every light that shines, `in_view`: those of them that may reach
+    /// something in the picture. Then come [`Self::spheres`] and [`Self::outdated`].
+    pub fn choose(
         &mut self,
         device: &wgpu::Device,
         settings: &LocalLighting,
@@ -197,9 +233,7 @@ impl LocalShadows {
         in_view: &[SeenLight],
         middle: Vec3,
         clock: f64,
-        draws: &'a DrawList,
-        out: &mut Vec<Instance>,
-    ) -> (bool, Vec<SideDraw<'a>>) {
+    ) -> bool {
         let seen: HashSet<u64> = in_view.iter().filter_map(|l| l.shining.id).collect();
         let casts = |shining: ShiningLight| {
             let id = shining.id.filter(|_| shining.light.shadows)?;
@@ -211,11 +245,24 @@ impl LocalShadows {
             })
         };
         let wanted: Vec<_> = all.filter_map(casts).collect();
-        let count = settings.shadows as usize;
+        let (count, resolution, updates) = match self.kind {
+            Kind::Sharp => (
+                settings.shadows as usize,
+                settings.shadow_resolution,
+                settings.shadow_updates,
+            ),
+            Kind::Plain if settings.shadows == 0 => (0, PLAIN_RESOLUTION, 0),
+            Kind::Plain => {
+                let layers = device.limits().max_texture_array_layers as usize;
+                let most = (MOST_PLAIN_SHADOWS as usize).min(layers / 6);
+                let count = wanted.len().next_multiple_of(PLAIN_STEP).min(most);
+                // New maps are empty: not whenever a light goes out.
+                (count.max(self.slots.len()), PLAIN_RESOLUTION, PLAIN_UPDATES)
+            }
+        };
         // The maps are made when the first light needs them.
         let needed = count > 0 && (self.used || wanted.iter().any(|w| w.seen));
         let mut new = false;
-        let resolution = settings.shadow_resolution;
         if needed != self.used
             || (needed && (self.slots.len(), self.resolution) != (count, resolution))
         {
@@ -235,10 +282,34 @@ impl LocalShadows {
             self.assign(wanted, &seen, (passed / FADE) as f32);
         }
         self.seen = seen;
-        if !needed {
-            return (new, Vec::new());
+        self.updates = updates;
+        new
+    }
+
+    /// Where the things are that the maps have to be compared with, for
+    /// [`DrawList::near`]. `covered`: the lights whose shadow in this set nobody
+    /// sees, because they have a better one.
+    pub fn spheres(&mut self, covered: &HashSet<u64>) -> Vec<(Vec3, f32)> {
+        self.checked = self.next_to_check(covered);
+        // The six maps of a light that has moved go together: they have to fit
+        // each other. If there are too many, a light keeps its old ones.
+        let resolution = self.resolution;
+        let mut moved: Vec<_> = self
+            .slots
+            .iter_mut()
+            .flatten()
+            .filter(|slot| slot.active && slot.moved.is_some())
+            .collect();
+        moved.sort_by_key(|slot| std::cmp::Reverse(slot.moved.map(|m| m.1)));
+        let mut together = 0;
+        for slot in moved {
+            if let (Some((light, _)), true) = (slot.moved, together < self.updates as usize) {
+                slot.place(light, resolution);
+                together += slot.sides.len();
+            }
         }
-        (new, self.outdated(settings.shadow_updates, draws, out))
+        let places = self.checked.iter().filter_map(|i| self.slots[*i].as_ref());
+        places.map(|s| (s.light.position, s.light.radius)).collect()
     }
 
     /// Gives the maps to the closest lights in view. Those that are left over are made
@@ -303,45 +374,46 @@ impl LocalShadows {
         }
     }
 
-    /// Finds the maps that are wrong, and as many of them as may be drawn, those
-    /// that wait longest first.
-    fn outdated<'a>(
+    /// The places whose maps are compared with what is there now: all sharp ones; of
+    /// the plain ones those that are not finished, and some others in turn.
+    fn next_to_check(&mut self, covered: &HashSet<u64>) -> Vec<usize> {
+        let count = self.slots.len();
+        let slot = |place: usize| self.slots[place].as_ref().filter(|slot| slot.active);
+        if self.kind == Kind::Sharp {
+            return (0..count).filter(|i| slot(*i).is_some()).collect();
+        }
+        let urgent = |slot: &Slot| !slot.complete() || slot.moved.is_some();
+        let mut places: Vec<_> = (0..count)
+            .filter(|i| slot(*i).is_some_and(urgent))
+            .collect();
+        let in_turn = (0..count)
+            .map(|i| (self.next + i) % count)
+            .filter(|i| slot(*i).is_some_and(|s| !urgent(s) && !covered.contains(&s.id)))
+            .take(PLAIN_CHECKS);
+        let in_turn: Vec<_> = in_turn.collect();
+        if let Some(last) = in_turn.last() {
+            self.next = last + 1;
+        }
+        places.extend(in_turn);
+        places
+    }
+
+    /// Finds the maps that are wrong, given what is near each of [`Self::spheres`],
+    /// and as many of them as may be drawn, those that wait longest first. Adds their
+    /// instances to `out`.
+    pub fn outdated<'a>(
         &mut self,
-        updates: u32,
+        casters: &[Vec<Caster>],
         draws: &'a DrawList,
         out: &mut Vec<Instance>,
     ) -> Vec<SideDraw<'a>> {
-        // The six maps of a light that has moved go together: they have to fit
-        // each other. If there are too many, a light keeps its old ones.
-        let resolution = self.resolution;
-        let mut moved: Vec<_> = self
-            .slots
-            .iter_mut()
-            .flatten()
-            .filter(|slot| slot.active && slot.moved.is_some())
-            .collect();
-        moved.sort_by_key(|slot| std::cmp::Reverse(slot.moved.map(|m| m.1)));
-        let mut together = 0;
-        for slot in moved {
-            if let (Some((light, _)), true) = (slot.moved, together < updates as usize) {
-                slot.place(light, resolution);
-                together += slot.sides.len();
-            }
-        }
-
-        let spheres: Vec<_> = self
-            .slots
-            .iter()
-            .map(|slot| {
-                let light = slot.as_ref().filter(|slot| slot.active);
-                let light = light.map(|s| (s.light.position, s.light.radius));
-                light.unwrap_or((Vec3::ZERO, -1.0))
-            })
-            .collect();
-        let casters = draws.near(&spheres);
+        let updates = self.updates;
         let mut wrong = Vec::new();
-        for (i, slot) in self.slots.iter_mut().enumerate() {
-            let Some(slot) = slot.as_mut().filter(|slot| slot.active) else {
+        let kind = self.kind;
+        let counts =
+            |c: &&Caster| kind == Kind::Sharp || (!c.animated && c.radius > PLAIN_SMALLEST);
+        for (near, place) in self.checked.iter().enumerate() {
+            let Some(slot) = &mut self.slots[*place] else {
                 continue;
             };
             // Those from above.
@@ -350,7 +422,8 @@ impl LocalShadows {
             for (j, side) in slot.sides.iter_mut().enumerate() {
                 let frustum = Frustum::new(side.view);
                 let inside = |c: &&Caster| frustum.touches(c.middle, c.radius);
-                let contents = casters[i].iter().filter(inside).fold(1, |sum: u64, c| {
+                let counted = casters[near].iter().filter(counts);
+                let contents = counted.filter(inside).fold(1, |sum: u64, c| {
                     (sum.rotate_left(5) ^ c.contents).wrapping_mul(0x9e37_79b9_7f4a_7c15)
                 });
                 if side.contents == Some(contents) {
@@ -358,14 +431,15 @@ impl LocalShadows {
                 } else {
                     side.late += 1;
                     let first = side.contents.is_none();
-                    wrong.push((moved, slot.seen, first, side.late, i, j, contents));
+                    wrong.push((moved, slot.seen, first, side.late, near, j, contents));
                 }
             }
         }
         // Then those in view, and of them those that were never drawn.
         wrong.sort_by_key(|w| std::cmp::Reverse((w.0, w.1, w.2, w.3)));
         let mut sides = Vec::new();
-        for (moved, _, _, _, i, j, contents) in wrong {
+        for (moved, _, _, _, near, j, contents) in wrong {
+            let i = self.checked[near];
             if sides.len() >= updates as usize && !moved {
                 break;
             }
@@ -375,8 +449,9 @@ impl LocalShadows {
             let side = &mut slot.sides[j];
             (side.contents, side.late) = (Some(contents), 0);
             let frustum = Frustum::new(side.view);
-            let inside = casters[i]
+            let inside = casters[near]
                 .iter()
+                .filter(counts)
                 .filter(|c| frustum.touches(c.middle, c.radius));
             sides.push(SideDraw {
                 layer: i * 6 + j,
@@ -393,14 +468,23 @@ impl LocalShadows {
         self.slots.iter().position(holds)
     }
 
+    /// The lights whose shadow is there entirely and up to date.
+    pub fn finished(&self) -> HashSet<u64> {
+        let slots = self.slots.iter().flatten();
+        slots
+            .filter(|s| s.active && s.strength >= 1.0)
+            .map(|s| s.id)
+            .collect()
+    }
+
     /// Lights in view that have shadows.
     pub fn shadowed(&self) -> usize {
         let slots = self.slots.iter().flatten();
         slots.filter(|s| s.active && s.seen).count()
     }
 
-    pub fn settings(&self) -> [GpuShadow; MOST_LIGHT_SHADOWS as usize] {
-        let mut all = [GpuShadow::default(); MOST_LIGHT_SHADOWS as usize];
+    /// Writes what the shader has to know, to as many places as there are.
+    pub fn write_settings(&self, all: &mut [GpuShadow]) {
         for (i, (out, slot)) in all.iter_mut().zip(&self.slots).enumerate() {
             let Some(slot) = slot else {
                 continue;
@@ -421,7 +505,6 @@ impl LocalShadows {
                 *view = side.view;
             }
         }
-        all
     }
 }
 
@@ -478,11 +561,15 @@ mod tests {
 
     impl Test {
         fn new() -> Self {
-            let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+            Self::of(Kind::Sharp)
+        }
+
+        fn of(kind: Kind) -> Self {
+            let (device, queue) = crate::render::gpu::noop();
             let uploader = Uploader::new(&device, &queue);
             let cube = MeshData::cuboid(Vec3::ONE);
             Self {
-                shadows: LocalShadows::new(&device),
+                shadows: LocalShadows::new(&device, kind),
                 mesh: Mesh::upload(&uploader, &cube, None).unwrap(),
                 device,
                 settings: LocalLighting {
@@ -497,6 +584,15 @@ mod tests {
         /// Lights at these places, with the place as their number, and cubes.
         /// Returns the maps that were drawn.
         fn frame(&mut self, lights: &[(u64, Vec3)], cubes: &[Vec3]) -> Vec<usize> {
+            self.frame_beside(lights, cubes, &HashSet::new())
+        }
+
+        fn frame_beside(
+            &mut self,
+            lights: &[(u64, Vec3)],
+            cubes: &[Vec3],
+            covered: &HashSet<u64>,
+        ) -> Vec<usize> {
             let camera = Camera::look_at(Vec3::new(0.0, 20.0, 40.0), Vec3::ZERO);
             let frustum = Frustum::new(camera.view_projection(1.0));
             let lights = lights.iter().map(|(id, at)| ShiningLight {
@@ -514,16 +610,16 @@ mod tests {
             }
             self.clock += 0.1;
             let mut out = Vec::new();
-            let (_, sides) = self.shadows.prepare(
+            self.shadows.choose(
                 &self.device,
                 &self.settings,
                 lights,
                 &in_view,
                 Vec3::ZERO,
                 self.clock,
-                &draws,
-                &mut out,
             );
+            let near = draws.near(&self.shadows.spheres(covered));
+            let sides = self.shadows.outdated(&near, &draws, &mut out);
             sides.iter().map(|side| side.layer).collect()
         }
 
@@ -654,6 +750,35 @@ mod tests {
         }
         // Tenths of a second, each way.
         assert!(frames.iter().all(|n| (5..=7).contains(n)), "{frames:?}");
+    }
+
+    #[test]
+    fn every_light_has_a_plain_shadow() {
+        let mut test = Test::of(Kind::Plain);
+        let lights: Vec<_> = (0..40)
+            .map(|i| (i, Vec3::new((i % 8) as f32, 0.0, (i / 8) as f32) * 2.0))
+            .collect();
+        for _ in 0..40 * 6 / PLAIN_UPDATES + 8 {
+            assert!(test.frame(&lights, &[]).len() <= PLAIN_UPDATES as usize);
+        }
+        assert_eq!(test.shadows.finished().len(), 40, "two would be sharp");
+        // Fewer lights are no reason to begin anew.
+        assert_eq!(test.frame(&lights[..5], &[]), NONE);
+        assert_eq!(test.shadows.finished().len(), 5);
+        test.settings.shadows = 0;
+        test.frame(&lights, &[]);
+        assert!(!test.shadows.used, "switched off");
+    }
+
+    #[test]
+    fn plain_shadows_follow_what_stands_and_wait_while_there_are_sharp_ones() {
+        let mut test = Test::of(Kind::Plain);
+        let light = [(7, Vec3::ZERO)];
+        assert_eq!(test.frame(&light, &[Vec3::X * 3.0]).len(), 6);
+        assert_eq!(test.frame(&light, &[Vec3::X * 3.0]), NONE);
+        let covered = HashSet::from([7]);
+        assert_eq!(test.frame_beside(&light, &[Vec3::X * 2.0], &covered), NONE);
+        assert_eq!(test.frame(&light, &[Vec3::X * 2.0]), [0]);
     }
 
     #[test]
