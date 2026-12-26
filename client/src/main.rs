@@ -217,8 +217,12 @@ fn run(options: Options) -> anyhow::Result<()> {
     let data = data.context("cannot find the data directory; use --data")?;
     let assets = options.assets.clone().or_else(|| locate("assets"));
     let assets = assets.context("cannot find the assets directory; use --assets")?;
-    // What is imported is made once and kept beside the assets.
-    engine::import::set_cache(Some(engine::import::cache_beside(&assets)));
+    // What is imported is made once and kept beside the assets. To measure
+    // what that is worth: `MMO_IMPORT=off` uses every picture as it is.
+    let as_they_are = std::env::var_os("MMO_IMPORT").is_some_and(|v| v == "off");
+    if !as_they_are {
+        engine::import::set_cache(Some(engine::import::cache_beside(&assets)));
+    }
     if let Some(folder) = &options.dump_layout {
         return view::dump::dump(&GameData::load(data)?, &assets, folder);
     }
@@ -257,6 +261,10 @@ fn run(options: Options) -> anyhow::Result<()> {
         ..Default::default()
     };
     let mut game = engine::run(config, |ctx| {
+        // To measure what they are worth: `MMO_LEVELS=off` draws everything in full.
+        if std::env::var_os("MMO_LEVELS").is_some_and(|v| v == "off") {
+            ctx.set_levels_of_detail(false);
+        }
         // Before anything is loaded, and only here: what is loaded keeps its size.
         ctx.set_texture_skip(preferences.preferences().graphics.scene.textures.skip());
         let mut client = Client::new(ctx, (data, data_dir), &assets, network, preferences)?;

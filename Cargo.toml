@@ -20,6 +20,7 @@ members = [
     "services/social",
     "crates/interface",
     "crates/vfx",
+    "crates/bundle",
     "client",
     "editor",
     "tools/bots",
