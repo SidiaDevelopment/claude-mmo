@@ -1,8 +1,10 @@
 //! Stories in words: what a box shows on the canvas, conditions, and the
 //! problems that the checks find.
 
+use std::borrow::Cow;
+
 use story::file::{During, Kind, ObjectiveKind, Question, SetOp, StoryFile};
-use story::{NodeId, Outcome, Phase, Problem, SlotAt, Weather};
+use story::{Held, NodeId, Outcome, Phase, Problem, SlotAt, SlotType, Weather};
 
 use super::facts::Facts;
 use super::fields::{self, Field, Shown};
@@ -43,7 +45,7 @@ pub enum Item {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Caption {
     None,
-    Words(&'static str),
+    Words(Cow<'static, str>),
     Field(Field, Shown),
 }
 
@@ -138,11 +140,13 @@ pub fn set_op(op: SetOp) -> &'static str {
     }
 }
 
-pub const OBJECTIVES: [ObjectiveKind; 4] = [
+pub const OBJECTIVES: [ObjectiveKind; 6] = [
     ObjectiveKind::Kill,
     ObjectiveKind::Collect,
     ObjectiveKind::Talk,
     ObjectiveKind::Reach,
+    ObjectiveKind::Use,
+    ObjectiveKind::Escort,
 ];
 
 pub fn objective_kind(kind: ObjectiveKind) -> &'static str {
@@ -151,6 +155,8 @@ pub fn objective_kind(kind: ObjectiveKind) -> &'static str {
         ObjectiveKind::Collect => "Collect",
         ObjectiveKind::Talk => "Speak to",
         ObjectiveKind::Reach => "Go to",
+        ObjectiveKind::Use => "Use",
+        ObjectiveKind::Escort => "Bring along",
     }
 }
 
@@ -267,7 +273,7 @@ impl Words<'_> {
         let slot = |at| field(Field::Slot(at));
         let named = |caption, field| {
             let shown = shown(field);
-            shown.map(|shown| Item::Field(Caption::Words(caption), field, shown))
+            shown.map(|shown| Item::Field(Caption::Words(Cow::Borrowed(caption)), field, shown))
         };
         // What is done, and with which number.
         let operation = |at| {
@@ -291,13 +297,63 @@ impl Words<'_> {
                 items.extend(slot(SlotAt::Item));
                 items.extend(ready(during));
             }
+            Kind::OnEnter { during, .. } => {
+                items.extend(slot(SlotAt::Area));
+                items.extend(ready(during));
+            }
+            Kind::OnUse { during, .. } => {
+                items.extend(slot(SlotAt::Object));
+                items.extend(ready(during));
+            }
+            Kind::PieceIn { .. } => {
+                let words = "From a story that uses it".to_owned();
+                items.push(Item::Text(Tone::Text, words));
+            }
+            Kind::PieceOut { name } => items.push(if name.trim().is_empty() {
+                Item::Text(Tone::Empty, "(no name yet)".to_owned())
+            } else {
+                Item::Text(Tone::Name, name.clone())
+            }),
+            Kind::Piece { piece, slots, .. } => {
+                if let Some(known) = self.facts.piece(piece) {
+                    content.title.clone_from(&known.name);
+                    if known.name.trim().is_empty() {
+                        content.title.clone_from(&known.key);
+                    }
+                } else {
+                    items.extend(field(Field::Which));
+                }
+                for (i, given) in slots.iter().enumerate() {
+                    let at = Field::Slot(SlotAt::Piece(i));
+                    let Some(mut shown) = shown(at) else {
+                        continue;
+                    };
+                    if given.takes == SlotType::YesNo {
+                        // A pin only: what is behind it is read there.
+                        let from = match given.value {
+                            Held::Box(id) => id,
+                            _ => NodeId(0),
+                        };
+                        shown.looks = fields::Looks::Fed(from, SlotType::YesNo);
+                    }
+                    let name = self.input_name(piece, given.input);
+                    items.push(Item::Field(Caption::Words(name.into()), at, shown));
+                }
+            }
+            Kind::ChangeRegard { .. } => {
+                items.extend(slot(SlotAt::Who));
+                items.extend(named("regard +", Field::Slot(SlotAt::By)));
+            }
+            Kind::Wait { .. } => {
+                items.extend(named("wait seconds", Field::Slot(SlotAt::Seconds)));
+            }
             Kind::Say { text, .. } => {
                 items.extend(slot(SlotAt::Speaker));
                 items.push(written(text));
             }
             Kind::Choice { .. } | Kind::Random { .. } | Kind::Shop {} | Kind::Branch { .. } => {}
             Kind::Set { .. } => {
-                items.extend(field(Field::Var));
+                items.extend(slot(SlotAt::Variable));
                 items.extend(operation(SlotAt::Value));
             }
             Kind::Exchange { take, give, .. } => {
@@ -319,7 +375,11 @@ impl Words<'_> {
                 items.push(Item::Text(Tone::Text, short(&self.story.name, 60)));
             }
             Kind::Stage {
-                text, objectives, ..
+                text,
+                objectives,
+                time_limit,
+                busy,
+                ..
             } => {
                 items.push(written(text));
                 for (i, objective) in objectives.iter().enumerate() {
@@ -327,9 +387,22 @@ impl Words<'_> {
                     items.extend(named(what, Field::Slot(SlotAt::Target(i))));
                     let many = match objective.kind {
                         ObjectiveKind::Kill | ObjectiveKind::Collect => "how many",
-                        ObjectiveKind::Talk | ObjectiveKind::Reach => "how often",
+                        ObjectiveKind::Escort => {
+                            // Always one, and one place to bring them to.
+                            items.extend(named("to", Field::Slot(SlotAt::Goal(i))));
+                            continue;
+                        }
+                        _ => "how often",
                     };
                     items.extend(named(many, Field::Slot(SlotAt::Count(i))));
+                }
+                if time_limit.written() != Some(&0) {
+                    let limit = Field::Slot(SlotAt::TimeLimit);
+                    items.extend(named("seconds for it", limit));
+                }
+                if !busy.trim().is_empty() {
+                    let busy = format!("While busy with another: \"{}\"", short(busy, 60));
+                    items.push(Item::Text(Tone::Condition, busy));
                 }
             }
             Kind::Finish { outcome: how } => {
@@ -344,7 +417,11 @@ impl Words<'_> {
             Kind::Monster { .. } => items.extend(named("monster", Field::Thing)),
             Kind::Person { .. } => items.extend(named("person", Field::Thing)),
             Kind::Number { .. } => items.extend(named("number", Field::Number)),
-            Kind::Var { .. } => items.extend(named("variable", Field::Var)),
+            Kind::Var { .. } => items.extend(named("variable", Field::Slot(SlotAt::Variable))),
+            Kind::Regard { .. } => {
+                items.extend(named("regard of", Field::Slot(SlotAt::Who)));
+            }
+            Kind::PieceInput { .. } => items.extend(named("given", Field::Which)),
             Kind::Carried { .. } => {
                 items.extend(named("carried", Field::Slot(SlotAt::Item)));
             }
@@ -382,9 +459,18 @@ impl Words<'_> {
                 items.extend(words.map(|words| Item::Text(Tone::Text, words)));
             }
         }
-        let pins = graph::pins(kind).into_iter();
+        let pins = graph::shown_pins(kind).into_iter();
         content.pins = pins.map(|pin| (pin, self.pin(kind, pin, &text))).collect();
         content
+    }
+
+    /// What an input of a piece is called.
+    pub fn input_name(&self, piece: &str, id: u16) -> String {
+        let known = self.facts.piece(piece).and_then(|piece| piece.input(id));
+        match known {
+            Some(input) if !input.name.trim().is_empty() => input.name.clone(),
+            _ => format!("input {id}"),
+        }
     }
 
     /// What an output is called. Empty if there is only one, and nothing to
@@ -395,9 +481,10 @@ impl Words<'_> {
                 let Some(option) = options.get(i) else {
                     return String::new();
                 };
+                let once = if option.once { "  (only once)" } else { "" };
                 match text(&option.text) {
-                    text if text.trim().is_empty() => "(no words yet)".to_owned(),
-                    text => text,
+                    text if text.trim().is_empty() => format!("(no words yet){once}"),
+                    text => text + once,
                 }
             }
             (_, Pin::Yes) => "yes".to_owned(),
@@ -411,6 +498,11 @@ impl Words<'_> {
             (_, Pin::Ok) => "it went through".to_owned(),
             (_, Pin::Failed) => "it was not possible".to_owned(),
             (_, Pin::Done) => "when all is done".to_owned(),
+            (_, Pin::Timeout) => "time ran out".to_owned(),
+            (_, Pin::Lost) => "lost on the way".to_owned(),
+            (Kind::Piece { exits, .. }, Pin::Exit(i)) => exits
+                .get(i)
+                .map_or_else(String::new, |exit| exit.exit.clone()),
             _ => String::new(),
         }
     }
@@ -434,6 +526,22 @@ pub fn problem(problem: &Problem) -> String {
             "take_gold" => "gold taken",
             "give_gold" => "gold given",
             "give_xp" => "experience given",
+            "area" => "area",
+            "object" => "object",
+            "by" => "by how much",
+            "seconds" => "seconds",
+            "time_limit" => "time limit",
+            "timeout" => "time ran out",
+            "lost" => "lost on the way",
+            "busy" => "what is said while they are busy",
+            "once" => "only once",
+            "next" => "what comes next",
+            "share" => "shared with the party",
+            "inputs" => "inputs",
+            "last_input" => "the highest number given to an input",
+            "escort" => "bring along",
+            "reach" => "go to",
+            "use" => "use",
             "a" => "first number",
             "b" => "second number",
             "from" => "from",
@@ -457,6 +565,12 @@ pub fn problem(problem: &Problem) -> String {
         words.push_str(kind.map_or(field, |offer| offer.label));
         words.push('"');
     }
+    plain_words(&words)
+}
+
+/// Replaces what only the files call like that.
+pub fn plain_words(words: &str) -> String {
+    let mut words = words.to_owned();
     for (from, to) in [
         (" node:", " box:"),
         ("node ", "box "),
@@ -519,9 +633,19 @@ mod tests {
         assert_eq!(hunt[1..], ["Kill Wolf", "how many 8"]);
         let random = content("baker_greetings", 9);
         assert_eq!(random.pins[0].1, "75 %");
-        let reward = lines("flour_for_the_baker", 19);
-        assert_eq!(reward[..3], ["item Sack of Flour", "how many 2", "gold 0"]);
-        assert_eq!(reward[5..], ["gold 40", "experience 80"]);
+        let paid = content("flour_for_the_baker", 31);
+        assert_eq!(paid.title, "Take it and pay");
+        assert_eq!(paid.pins, [(Pin::Exit(0), "paid".to_owned())]);
+        let paid = lines("flour_for_the_baker", 31);
+        assert_eq!(paid[..2], ["brought Sack of Flour", "how many 2"]);
+        assert_eq!(paid[4..], ["gold 40", "experience 80"]);
+        let timed = content("the_men_behind_the_wolves", 61);
+        let ways = timed.pins.iter().map(|(_, name)| name.as_str());
+        assert!(ways.eq(["when all is done", "time ran out"]));
+        let along = lines("the_men_behind_the_wolves", 67);
+        assert!(along[1].starts_with("Bring along "), "{along:?}");
+        assert!(along[2].starts_with("to "), "{along:?}");
+        assert!(along[3].starts_with("While busy"), "{along:?}");
         let other = lines("merchant_shop", 8);
         assert_eq!(other, ["Wolves at the gate", "is active"]);
         let report = lines("wolves_at_the_gate", 21);

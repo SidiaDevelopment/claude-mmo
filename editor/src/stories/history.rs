@@ -1,7 +1,7 @@
 //! A story that is being changed: the steps back, and whether it is saved.
 
 use story::file::StoryFile;
-use story::{NodeId, VarId};
+use story::{NodeId, PieceFile, VarId};
 
 use super::vars;
 
@@ -11,17 +11,22 @@ const STEPS: usize = 200;
 /// The story before a step.
 struct Step {
     story: StoryFile,
+    own: Option<PieceFile>,
     /// The same number in several stories: they were changed together. 0: only
     /// this one was changed.
     group: u64,
 }
 
 pub struct History {
+    /// The story, or the boxes of a piece as if they were one.
     pub story: StoryFile,
-    /// The story as [`Self::settle`] last saw it.
-    last: StoryFile,
-    /// As in the file. None: there is no file yet.
-    saved: Option<StoryFile>,
+    /// What a piece has besides its boxes: its number and its inputs. Those
+    /// boxes and that name that are in it do not count, only [`Self::story`].
+    pub own: Option<PieceFile>,
+    /// Both as [`Self::settle`] last saw them.
+    last: (StoryFile, Option<PieceFile>),
+    /// Both as in the file. None: there is no file yet.
+    saved: Option<(StoryFile, Option<PieceFile>)>,
     undo: Vec<Step>,
     redo: Vec<Step>,
     /// A change is going on that counts as one step, like a drag.
@@ -33,10 +38,20 @@ pub struct History {
 impl History {
     /// `saved`: it is in its file like this.
     pub fn new(story: StoryFile, saved: bool) -> Self {
+        Self::with(story, None, saved)
+    }
+
+    pub fn of_piece(piece: PieceFile, saved: bool) -> Self {
+        Self::with(piece.as_story(), Some(piece), saved)
+    }
+
+    fn with(story: StoryFile, own: Option<PieceFile>, saved: bool) -> Self {
+        let both = (story.clone(), own.clone());
         Self {
-            last: story.clone(),
-            saved: saved.then(|| story.clone()),
+            last: both.clone(),
+            saved: saved.then_some(both),
             story,
+            own,
             undo: Vec::new(),
             redo: Vec::new(),
             in_gesture: false,
@@ -45,15 +60,35 @@ impl History {
     }
 
     pub fn changed(&self) -> bool {
-        self.saved.as_ref() != Some(&self.story)
+        let saved = self.saved.as_ref();
+        saved.is_none_or(|(story, own)| *story != self.story || *own != self.own)
     }
 
     pub fn saved(&self) -> Option<&StoryFile> {
-        self.saved.as_ref()
+        self.saved.as_ref().map(|(story, _)| story)
     }
 
     pub fn mark_saved(&mut self) {
-        self.saved = Some(self.story.clone());
+        self.saved = Some((self.story.clone(), self.own.clone()));
+    }
+
+    /// The piece with its boxes. None: it is a story.
+    pub fn piece(&self) -> Option<PieceFile> {
+        let mut piece = self.own.clone()?;
+        piece.take_back(self.story.clone());
+        Some(piece)
+    }
+
+    /// As the file has to be.
+    pub fn to_json(&self) -> String {
+        match self.piece() {
+            Some(piece) => piece.to_json(),
+            None => self.story.to_json(),
+        }
+    }
+
+    fn is_new(&self) -> bool {
+        self.story != self.last.0 || self.own != self.last.1
     }
 
     pub fn can_undo(&self) -> bool {
@@ -67,11 +102,13 @@ impl History {
     /// Call at the end of every frame. `busy`: the mouse is down or a field is
     /// being written in, so that what changes now belongs to one step.
     pub fn settle(&mut self, busy: bool) {
-        if self.story != self.last {
-            let before = std::mem::replace(&mut self.last, self.story.clone());
+        if self.is_new() {
+            let now = (self.story.clone(), self.own.clone());
+            let (story, own) = std::mem::replace(&mut self.last, now);
             if !self.in_gesture {
                 self.undo.push(Step {
-                    story: before,
+                    story,
+                    own,
                     group: 0,
                 });
                 if self.undo.len() > STEPS {
@@ -90,17 +127,17 @@ impl History {
     pub fn undo(&mut self) {
         // What has changed in this frame is a step as well.
         self.settle(false);
-        if let Some(Step { story, group }) = self.undo.pop() {
-            let story = self.put(story);
-            self.redo.push(Step { story, group });
+        if let Some(step) = self.undo.pop() {
+            let step = self.put(step);
+            self.redo.push(step);
         }
     }
 
     pub fn redo(&mut self) {
         self.settle(false);
-        if let Some(Step { story, group }) = self.redo.pop() {
-            let story = self.put(story);
-            self.undo.push(Step { story, group });
+        if let Some(step) = self.redo.pop() {
+            let step = self.put(step);
+            self.undo.push(step);
         }
     }
 
@@ -109,7 +146,7 @@ impl History {
     pub fn change(&mut self, group: u64, change: impl FnOnce(&mut StoryFile)) {
         self.settle(false);
         change(&mut self.story);
-        if self.story != self.last {
+        if self.is_new() {
             self.settle(false);
             if let Some(step) = self.undo.last_mut() {
                 step.group = group;
@@ -130,21 +167,32 @@ impl History {
         steps.iter().any(|step| step.group == group)
     }
 
-    fn put(&mut self, mut story: StoryFile) -> StoryFile {
+    fn put(&mut self, mut step: Step) -> Step {
         // The game may have stored numbers that are in the file, so they stay
         // given when the step that gave them is undone.
-        let (node, var) = self.given();
-        story.last_node = story.last_node.max(node);
-        vars::keep(&mut story, var);
-        self.last = story.clone();
+        let (node, var, input) = self.given();
+        step.story.last_node = step.story.last_node.max(node);
+        vars::keep(&mut step.story, var);
+        if let Some(own) = &mut step.own {
+            own.last_input = own.last_input.max(input);
+        }
+        self.last = (step.story.clone(), step.own.clone());
         self.revision += 1;
-        std::mem::replace(&mut self.story, story)
+        Step {
+            story: std::mem::replace(&mut self.story, step.story),
+            own: std::mem::replace(&mut self.own, step.own),
+            group: step.group,
+        }
     }
 
     /// The highest numbers in the file.
-    fn given(&self) -> (NodeId, VarId) {
-        let saved = self.saved.as_ref();
-        saved.map_or_else(Default::default, |s| (s.last_node, vars::highest(s)))
+    fn given(&self) -> (NodeId, VarId, u16) {
+        self.saved
+            .as_ref()
+            .map_or_else(Default::default, |(story, own)| {
+                let input = own.as_ref().map_or(0, |own| own.last_input);
+                (story.last_node, vars::highest(story), input)
+            })
     }
 }
 

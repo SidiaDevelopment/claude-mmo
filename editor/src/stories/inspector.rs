@@ -2,10 +2,10 @@
 
 use engine::egui::{self, Color32, RichText, Sense, Ui, Vec2};
 use story::file::{During, Kind, ObjectiveKind, QuestInfo, Question, StoryFile, Var};
-use story::{Held, NodeId, Outcome, Phase, SlotAt, SlotType, MAX_PARTS};
+use story::{Held, NodeId, Outcome, Phase, SlotAt, SlotInfo, SlotType, Sought, MAX_PARTS};
 
 use super::canvas::{color, type_color};
-use super::facts::{Facts, Thing};
+use super::facts::{is_piece, Facts, Thing};
 use super::fields::{self, Field};
 use super::graph::{self, offer, Join, Pin, Wire};
 use super::layout;
@@ -54,6 +54,32 @@ pub enum Wish {
     Turn(SlotAt, bool),
     /// What the box at the other end holds is written into the slot.
     WriteIn(SlotAt),
+    /// A list of all places that use this.
+    Used(Sought),
+    /// Show the boxes of this piece.
+    OpenPiece(String),
+}
+
+/// What of the game is written in a slot.
+pub fn sought_in(story: &StoryFile, slot: &SlotInfo) -> Option<Sought> {
+    match &slot.holds {
+        Held::Key(key) if key.is_empty() => None,
+        Held::Key(key) if slot.at == SlotAt::Speaker && special(key) => None,
+        Held::Key(key) => Some(Sought::Thing(slot.takes, key.clone())),
+        Held::Var(id) => Some(Sought::Var(story.key.clone(), *id)),
+        _ => None,
+    }
+}
+
+/// What of the game a box holds, or the piece it uses.
+pub fn sought_by(kind: &Kind) -> Option<Sought> {
+    match kind {
+        Kind::Piece { piece, .. } => Some(Sought::Piece(piece.clone())),
+        kind => {
+            let key = kind.key().filter(|key| !key.is_empty())?;
+            Some(Sought::Thing(kind.gives()?, key.to_owned()))
+        }
+    }
 }
 
 /// What came of a wish.
@@ -92,6 +118,8 @@ pub fn grant(
             from.and_then(|from| graph::write_in(story, from, Some((id, at))).map(|()| None))
         }
         Wish::Check(at, how) => check(story, id, at, how, size).map(Some),
+        // Not about this story alone.
+        Wish::Used(_) | Wish::OpenPiece(_) => Ok(None),
     };
     match done {
         Ok(go) => Granted { go, say: None },
@@ -196,6 +224,12 @@ pub fn node(
     ui.weak(offer.about);
     let mut wish = None;
     fields(ui, &mut node.kind, side, focus, &mut wish);
+    if let Some(sought) = sought_by(&node.kind) {
+        ui.add_space(6.0);
+        if ui.button("Where is this used?").clicked() {
+            wish = Some(Wish::Used(sought));
+        }
+    }
 
     let content = words.content(&node.kind);
     if !content.pins.is_empty() {
@@ -329,6 +363,8 @@ fn fields(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool, wish: &mut Opti
                         let hint = "What the player says";
                         let focus = focus && i == 0;
                         words_of(ui, side, ("answer", i), &mut option.text, focus, hint);
+                        ui.checkbox(&mut option.once, "Only once")
+                            .on_hover_text("A player who has chosen it is never offered it again");
                         condition(ui, SlotAt::Answer(i), option.when, side, wish);
                     });
                     ui.add_space(4.0);
@@ -380,11 +416,19 @@ fn fields(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool, wish: &mut Opti
         Kind::Talk { .. } => "Who",
         Kind::OnKill { .. } => "Which monster",
         Kind::OnPickup { .. } => "Which item",
+        Kind::OnEnter { .. } => "Which area",
+        Kind::OnUse { .. } => "Which object",
+        Kind::ChangeRegard { .. } => "Whose regard",
+        Kind::Wait { .. } => "How long",
+        Kind::Piece { .. } => "The piece",
+        Kind::PieceInput { .. } => "Which input",
+        Kind::PieceOut { .. } => "This way out",
         Kind::Say { .. } => "Line",
         Kind::Notify { .. } => "Message",
         Kind::Set { .. } => "What to remember",
         Kind::Branch { .. }
         | Kind::Shop {}
+        | Kind::PieceIn { .. }
         | Kind::Start { .. }
         | Kind::Gold {}
         | Kind::Level {}
@@ -415,8 +459,28 @@ fn plain(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool, wish: &mut Optio
             ui.weak("1 is the first objective of the stage that the player is in.");
         }
         Kind::Is { .. } => choice(ui, "Asks for", kind, Field::What, side),
+        Kind::PieceInput { .. } => {
+            choice(ui, "Input", kind, Field::Which, side);
+            ui.weak("The inputs themselves are changed under \"Story\".");
+        }
+        Kind::PieceOut { name } => {
+            field(ui, "Name", |ui| {
+                ui.add(egui::TextEdit::singleline(name).desired_width(f32::INFINITY));
+            });
+            ui.weak(
+                "A story sees a way out with this name. Several with the same name are one \
+                 way for it.",
+            );
+        }
+        Kind::Piece { piece, .. } => {
+            let key = piece.clone();
+            choice(ui, "Piece", kind, Field::Which, side);
+            if ui.button("Open the piece").clicked() {
+                *wish = Some(Wish::OpenPiece(key));
+            }
+            ui.add_space(4.0);
+        }
         Kind::Var { .. } | Kind::Set { .. } => {
-            choice(ui, "Variable", kind, Field::Var, side);
             if side.vars().is_empty() {
                 ui.weak("The story has no variables yet. Add one under \"Story\".");
             }
@@ -429,6 +493,17 @@ fn plain(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool, wish: &mut Optio
     let between = matches!(kind, Kind::Math { .. } | Kind::Compare { .. });
     for info in kind.slots() {
         if info.takes == SlotType::YesNo {
+            if let (SlotAt::Piece(i), Kind::Piece { piece, slots, .. }) = (info.at, &*kind) {
+                let name = slots
+                    .get(i)
+                    .map(|slot| side.words.input_name(piece, slot.input));
+                ui.label(name.unwrap_or_default());
+                let from = match info.holds {
+                    Held::Box(id) => Some(id),
+                    _ => None,
+                };
+                condition(ui, info.at, from, side, wish);
+            }
             continue;
         }
         if between && info.at == SlotAt::B {
@@ -466,6 +541,12 @@ fn plain(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool, wish: &mut Optio
         }
         Kind::Chance { .. } => {
             ui.weak("Yes so many times out of 100.");
+        }
+        Kind::ChangeRegard { .. } => {
+            ui.weak("Below 0 they think worse of the player. It stays from -100 to 100.");
+        }
+        Kind::Wait { .. } => {
+            ui.weak("Up to 60 seconds. Whoever leaves the game before goes on after it.");
         }
         _ => {}
     }
@@ -510,7 +591,13 @@ fn slot(ui: &mut Ui, kind: &mut Kind, at: SlotAt, side: Side, wish: &mut Option<
     let Some(info) = kind.slot(at) else {
         return;
     };
-    let name = words::capital(&fields::slot_name(kind, at));
+    let name = match (at, &*kind) {
+        (SlotAt::Piece(i), Kind::Piece { piece, slots, .. }) => {
+            let input = slots.get(i).map_or(0, |slot| slot.input);
+            words::short(&side.words.input_name(piece, input), 14)
+        }
+        _ => words::capital(&fields::slot_name(kind, at)),
+    };
     if let Held::Box(from) = info.holds {
         field(ui, &name, |ui| {
             let says = side.words.plain().slot(&info);
@@ -545,7 +632,8 @@ fn slot(ui: &mut Ui, kind: &mut Kind, at: SlotAt, side: Side, wish: &mut Option<
     }
     field(ui, &name, |ui| {
         let what = Field::Slot(at);
-        let boxes = !matches!(info.takes, SlotType::Spot | SlotType::Story);
+        let boxes = super::boxes::has_boxes(info.takes) || is_piece(side.words.story);
+        let sought = sought_in(side.words.story, &info);
         if let Some(now) = fields::number(kind, what) {
             let mut value = now;
             number(ui, &mut value, fields::range(what));
@@ -561,7 +649,7 @@ fn slot(ui: &mut Ui, kind: &mut Kind, at: SlotAt, side: Side, wish: &mut Option<
                 .iter()
                 .map(|thing| (thing.key.as_str(), thing.label.as_str()))
                 .collect();
-            let room = if boxes { 100.0 } else { 0.0 };
+            let room = if boxes || sought.is_some() { 62.0 } else { 0.0 };
             let picked = ui.scope(|ui| {
                 ui.set_max_width(ui.available_width() - room);
                 pick(ui, what, &mut key, &all, &more)
@@ -570,10 +658,20 @@ fn slot(ui: &mut Ui, kind: &mut Kind, at: SlotAt, side: Side, wish: &mut Option<
                 fields::choose(side.words, kind, what, &key);
             }
         }
-        if boxes {
-            ui.menu_button("From a box", |ui| from_box(ui, at, side, wish))
-                .response
-                .on_hover_text("Lets a box give it, instead of writing it here");
+        if boxes || sought.is_some() {
+            ui.menu_button("More", |ui| {
+                if let Some(sought) = &sought {
+                    if ui.button("Where is this used?").clicked() {
+                        *wish = Some(Wish::Used(sought.clone()));
+                        ui.close();
+                    }
+                }
+                if boxes {
+                    from_box(ui, at, side, wish);
+                }
+            })
+            .response
+            .on_hover_text("Let a box give it, or see where it is used");
         }
     });
 }
@@ -700,14 +798,29 @@ fn stage(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool, wish: &mut Optio
                     let kinds = kinds.map(|kind| (kind, words::objective_kind(kind).to_owned()));
                     if let Kind::Stage { objectives, .. } = kind {
                         let goal = &mut objectives[i];
-                        if one_of(ui, ("goal", i), 90.0, &mut goal.kind, &kinds, "?") {
+                        if one_of(ui, ("goal", i), 110.0, &mut goal.kind, &kinds, "?") {
                             goal.target = first(things(side.facts(), goal.kind)).into();
+                            let along = goal.kind == ObjectiveKind::Escort;
+                            goal.to = if along {
+                                goal.count = 1.into();
+                                first(&side.facts().places).into()
+                            } else {
+                                "".into()
+                            };
                         }
                     }
                     tools(ui, i, len, &mut order);
                 });
                 slot(ui, kind, SlotAt::Target(i), side, wish);
-                slot(ui, kind, SlotAt::Count(i), side, wish);
+                if kind.slot(SlotAt::Goal(i)).is_some() {
+                    slot(ui, kind, SlotAt::Goal(i), side, wish);
+                    ui.weak(
+                        "They walk with the player from here on. If they fall or are left \
+                         behind, the way \"lost on the way\" is taken.",
+                    );
+                } else {
+                    slot(ui, kind, SlotAt::Count(i), side, wish);
+                }
             });
             ui.add_space(3.0);
         }
@@ -718,6 +831,51 @@ fn stage(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool, wish: &mut Optio
             apply(order, objectives);
         }
     });
+    card(ui, "Time limit", |ui| {
+        let limit = Field::Slot(SlotAt::TimeLimit);
+        if let Some(now) = fields::number(kind, limit) {
+            let mut limited = now != 0;
+            ui.checkbox(&mut limited, "It has to be done in time");
+            if limited != (now != 0) {
+                fields::set_number(kind, limit, if limited { 60 } else { 0 });
+            }
+        }
+        if fields::number(kind, limit) != Some(0) {
+            slot(ui, kind, SlotAt::TimeLimit, side, wish);
+            if let Some(now) = fields::number(kind, limit) {
+                ui.weak(duration(now));
+            }
+            ui.weak("When it is over, the way \"time ran out\" is taken.");
+        }
+    });
+    if let Kind::Stage {
+        objectives, busy, ..
+    } = kind
+    {
+        let along = objectives
+            .iter()
+            .any(|goal| goal.kind == ObjectiveKind::Escort);
+        if along || !busy.is_empty() {
+            card(ui, "While they walk with somebody else", |ui| {
+                let hint = "Empty: they say nothing special";
+                words_of(ui, side, "busy", busy, false, hint);
+                ui.weak("What another player hears who speaks to them then.");
+            });
+        }
+    }
+}
+
+/// "90 seconds: 1 min 30 s".
+pub fn duration(seconds: i64) -> String {
+    let (hours, minutes, rest) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    let parts = [(hours, "h"), (minutes, "min"), (rest, "s")];
+    let parts = parts.iter().filter(|(many, _)| *many > 0);
+    let parts: Vec<String> = parts.map(|(many, of)| format!("{many} {of}")).collect();
+    if parts.is_empty() {
+        "0 s".to_owned()
+    } else {
+        parts.join(" ")
+    }
 }
 
 /// In which part of the quest something begins.
@@ -850,7 +1008,9 @@ fn things(facts: &Facts, kind: ObjectiveKind) -> &[Thing] {
         ObjectiveKind::Kill => &facts.monsters,
         ObjectiveKind::Collect => &facts.items,
         ObjectiveKind::Talk => &facts.who,
-        ObjectiveKind::Reach => &facts.spots,
+        ObjectiveKind::Reach => &facts.places,
+        ObjectiveKind::Use => &facts.objects,
+        ObjectiveKind::Escort => &facts.persons,
     }
 }
 
@@ -864,6 +1024,7 @@ pub enum Asked {
     NewLine,
     Require(String),
     RemoveRequired(String),
+    Used(Sought),
 }
 
 /// How the quest stands among the others.
@@ -990,6 +1151,11 @@ pub fn settings(ui: &mut Ui, story: &mut StoryFile, among: &Among) -> Option<Ask
             };
             text(ui, salt, &mut info.summary, fill, false, "");
             ui.checkbox(&mut info.repeatable, "It can be done again and again");
+            ui.checkbox(&mut info.share, "Shared with the party")
+                .on_hover_text(
+                    "When one of a party begins it, the others are asked whether they want to, \
+                     too",
+                );
         }
     });
     if let Some(info) = &mut story.quest {
@@ -1007,8 +1173,12 @@ pub fn settings(ui: &mut Ui, story: &mut StoryFile, among: &Among) -> Option<Ask
             ui.horizontal(|ui| {
                 let edit = egui::TextEdit::singleline(&mut story.vars[i].name)
                     .id(egui::Id::unique(("story variable", story.id.0, id.0)))
-                    .desired_width(210.0);
+                    .desired_width(190.0);
                 ui.add(edit);
+                let hint = "Where is this used?";
+                if ui.small_button("?").on_hover_text(hint).clicked() {
+                    asked = Some(Asked::Used(Sought::Var(story.key.clone(), id)));
+                }
                 ui.weak(match users {
                     0 => "not used".to_owned(),
                     1 => "used once".to_owned(),
@@ -1018,11 +1188,7 @@ pub fn settings(ui: &mut Ui, story: &mut StoryFile, among: &Among) -> Option<Ask
                 let button = ui.add_enabled(can_remove, button);
                 if button
                     .on_hover_text("Removes it")
-                    .on_disabled_hover_text(if users > 0 {
-                        "Only one that nothing uses can be removed"
-                    } else {
-                        "The file cannot remember yet that its number was used"
-                    })
+                    .on_disabled_hover_text("Only one that nothing uses can be removed")
                     .clicked()
                 {
                     remove = Some(id);

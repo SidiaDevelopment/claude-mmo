@@ -386,13 +386,13 @@ fn boxes_are_chosen_with_a_frame_copied_and_deleted() {
     run.frames(2);
     assert_eq!(run.story().nodes.len(), many + 2);
     let new = run.chosen();
-    assert_eq!(new, [31, 32]);
+    assert_eq!(new, [32, 33]);
     // The line between them was copied too.
-    assert_eq!(graph::target(run.kind(31), Pin::Next), Some(NodeId(32)));
+    assert_eq!(graph::target(run.kind(32), Pin::Next), Some(NodeId(33)));
     run.key(Modifiers::NONE, Key::Delete);
     assert_eq!(run.story().nodes.len(), many);
     // Their numbers are not used again.
-    assert_eq!(run.story().last_node, NodeId(32));
+    assert_eq!(run.story().last_node, NodeId(33));
 }
 
 #[test]

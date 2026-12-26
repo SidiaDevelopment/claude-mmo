@@ -1595,7 +1595,7 @@ impl Canvas {
                         let name = fields::slot_name(&node.kind, info.at);
                         ui.strong(words::capital(&name));
                         ui.label(words);
-                        let has_boxes = !matches!(takes, SlotType::Spot | SlotType::Story);
+                        let has_boxes = boxes::has_boxes(takes);
                         if fed.is_some() {
                             ui.weak("A box gives it. Right click for what can be done.");
                         } else if on_pin {

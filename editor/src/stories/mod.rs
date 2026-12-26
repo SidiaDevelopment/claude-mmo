@@ -718,6 +718,7 @@ impl Stories {
             Some(Asked::Require(other)) => {
                 self.edit(|library| story::require(library.stories(), &key, &other));
             }
+            Some(Asked::Used(_)) => {}
             Some(Asked::RemoveRequired(other)) => {
                 self.edit(|library| story::remove_requirement(library.stories(), &key, &other));
             }

@@ -332,7 +332,10 @@ impl Menu {
         }
         if all.is_empty() {
             ui.weak(match field {
-                Field::Var => "The story has no variables yet. Add one under \"Story\".",
+                Field::Slot(SlotAt::Variable) => {
+                    "The story has no variables yet. Add one under \"Story\"."
+                }
+                Field::Which => "There is none yet.",
                 _ => "There is nothing to choose.",
             });
         } else if found.is_empty() {

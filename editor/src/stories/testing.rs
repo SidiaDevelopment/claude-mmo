@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 
 use gamedata::GameData;
 use story::file::{parse, StoryFile};
-use story::StoryId;
+use story::{parse_piece, PieceFile, StoryId};
 
 use super::facts::{Facts, StoryFacts};
 use super::library::{blank, Library};
@@ -29,6 +29,13 @@ pub fn example(key: &str) -> StoryFile {
     parse(key, &text).story.unwrap()
 }
 
+/// The only piece that there is.
+pub fn piece() -> PieceFile {
+    let path = data().join("stories/pieces/pay_for_it.json");
+    let text = std::fs::read_to_string(path).unwrap();
+    parse_piece("pay_for_it", &text).piece.unwrap()
+}
+
 pub fn empty() -> StoryFile {
     blank(StoryId(99), "empty", "Empty").unwrap()
 }
@@ -39,6 +46,7 @@ pub fn facts() -> Facts {
         let mut facts = Facts::of(&GameData::load(data()).unwrap());
         let stories = EXAMPLES.iter().map(|key| StoryFacts::of(&example(key)));
         facts.set_stories(stories.collect());
+        facts.set_pieces(vec![std::sync::Arc::new(piece())]);
         facts
     };
     FACTS.get_or_init(make).clone()

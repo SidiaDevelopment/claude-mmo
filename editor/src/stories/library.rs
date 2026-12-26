@@ -1,20 +1,41 @@
-//! The stories of a data folder: reading, checking, saving, and what is done
+//! The stories and pieces of a data folder: reading, checking, saving, and what is done
 //! to whole stories.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gamedata::GameData;
-use story::file::{parse, QuestInfo, StoryFile};
-use story::{overview, Edit, KnownStory, Names, NodeId, Overview, Problem, StoryId};
+use ids::PieceId;
+use story::file::{parse, Kind, QuestInfo, StoryFile};
+use story::{
+    overview, parse_piece, Edit, In, KnownStory, Names, NodeId, Overview, PieceFile, Problem,
+    Sought, StoryEdit, StoryId, Usage,
+};
 
 use super::canvas::Look;
 use super::facts::{Facts, StoryFacts};
 use super::history::History;
 
-/// A story in the list.
+/// In front of the keys of pieces: their folder, and no story can have it.
+const PIECES: &str = "pieces/";
+
+/// What an entry with the piece of this key is called.
+pub fn piece_key(key: &str) -> String {
+    format!("{PIECES}{key}")
+}
+
+/// What the entry of a file is called.
+pub fn key_in(file: &In) -> String {
+    match file {
+        In::Story(key) => key.clone(),
+        In::Piece(key) => piece_key(key),
+    }
+}
+
+/// A story in the list, or a piece.
 pub struct Entry {
-    /// The name of its file without `.json`.
+    /// The name of its file without `.json`; for a piece with its folder.
     pub key: String,
     /// None: its file could not be read completely, so it must not be written.
     pub history: Option<History>,
@@ -38,6 +59,9 @@ pub struct Entry {
 impl Entry {
     /// As it is in its file.
     fn read(key: &str, text: String) -> Self {
+        if let Some(bare) = key.strip_prefix(PIECES) {
+            return Self::read_piece(key, bare, text);
+        }
         let parsed = parse(key, &text);
         let mut unreadable = parsed.problems;
         let mut story = parsed.story;
@@ -72,10 +96,43 @@ impl Entry {
         }
     }
 
-    fn made(story: StoryFile) -> Self {
+    fn read_piece(key: &str, bare: &str, text: String) -> Self {
+        let parsed = parse_piece(bare, &text);
+        let mut unreadable = parsed.problems;
+        let mut piece = parsed.piece;
+        if let Some(found) = piece.as_ref().filter(|piece| piece.key != bare) {
+            unreadable.push(Problem {
+                severity: story::Severity::Error,
+                story: bare.to_owned(),
+                node: None,
+                reason: format!(
+                    "the file is called {bare}.json, but the key in it is {:?}",
+                    found.key
+                ),
+            });
+        }
+        let id = piece.as_ref().map(|piece| StoryId(piece.id.0));
+        let id = id.or_else(|| number_in(&text));
+        if !unreadable.is_empty() {
+            piece = None;
+        }
         Self {
-            key: story.key.clone(),
-            history: Some(History::new(story, false)),
+            key: key.to_owned(),
+            history: piece.map(|piece| History::of_piece(piece, true)),
+            unreadable,
+            partial: None,
+            id,
+            disk: Some(text),
+            problems: Vec::new(),
+            checked: None,
+            look: Look::default(),
+        }
+    }
+
+    fn made(key: String, history: History) -> Self {
+        Self {
+            key,
+            history: Some(history),
             unreadable: Vec::new(),
             partial: None,
             id: None,
@@ -90,15 +147,38 @@ impl Entry {
         self.history.as_ref().map(|history| &history.story)
     }
 
+    pub fn is_piece(&self) -> bool {
+        self.key.starts_with(PIECES)
+    }
+
+    /// Without the folder: as it is in the file.
+    pub fn bare_key(&self) -> &str {
+        self.key.strip_prefix(PIECES).unwrap_or(&self.key)
+    }
+
+    /// For what looks through several files.
+    pub fn file(&self) -> In {
+        let key = self.bare_key().to_owned();
+        if self.is_piece() {
+            In::Piece(key)
+        } else {
+            In::Story(key)
+        }
+    }
+
+    /// Its number. Stories and pieces are counted apart.
     pub fn id(&self) -> Option<StoryId> {
-        self.story().map(|story| story.id).or(self.id)
+        let own = self.history.as_ref().and_then(|h| h.own.as_ref());
+        let own = own.map(|piece| StoryId(piece.id.0));
+        own.or_else(|| self.story().map(|story| story.id))
+            .or(self.id)
     }
 
     /// For the list: the key if there is no name.
     pub fn name(&self) -> &str {
         let name = self.story().map_or("", |story| story.name.trim());
         if name.is_empty() {
-            &self.key
+            self.bare_key()
         } else {
             name
         }
@@ -160,10 +240,11 @@ impl Library {
         let (data, files) =
             GameData::load_with_story_files(folder).map_err(|error| error.to_string())?;
         let mut entries = Vec::new();
-        for key in &files.keys {
+        let pieces = files.piece_keys.iter().map(|key| piece_key(key));
+        for key in files.keys.iter().cloned().chain(pieces) {
             let path = folder.join("stories").join(format!("{key}.json"));
             let text = std::fs::read_to_string(&path).map_err(|e| failed(&path, e))?;
-            entries.push(Entry::read(key, text));
+            entries.push(Entry::read(&key, text));
         }
         let mut library = Self {
             folder: folder.to_owned(),
@@ -218,9 +299,26 @@ impl Library {
     /// Finds the problems of every story that changed, or that asks about one
     /// that did. To be called after every change.
     pub fn check(&mut self) {
-        let mut known = std::collections::HashMap::new();
+        let mut pieces = HashMap::new();
+        for entry in self.entries.iter().filter(|entry| entry.is_piece()) {
+            if let Some(piece) = entry.history.as_ref().and_then(History::piece) {
+                // Those that are the same stay shared with what uses them.
+                let same = self.names.pieces.get(&piece.key);
+                let same = same.filter(|same| ***same == piece).cloned();
+                let piece = same.unwrap_or_else(|| Arc::new(piece));
+                pieces.insert(piece.key.clone(), piece);
+            }
+        }
+        if pieces != self.names.pieces || pieces.len() != self.facts.pieces.len() {
+            let mut list: Vec<_> = pieces.values().cloned().collect();
+            list.sort_by(|a, b| (&a.name, &a.key).cmp(&(&b.name, &b.key)));
+            self.names.pieces = pieces;
+            self.facts.set_pieces(list);
+            self.generation += 1;
+        }
+        let mut known = HashMap::new();
         let mut facts = Vec::new();
-        for entry in &self.entries {
+        for entry in self.entries.iter().filter(|entry| !entry.is_piece()) {
             let Some(story) = entry.story().or(entry.partial.as_ref()) else {
                 continue;
             };
@@ -240,7 +338,10 @@ impl Library {
             }
             entry.checked = now;
             entry.problems = match &entry.history {
-                Some(history) => story::check(&history.story, &self.names),
+                Some(history) => match history.piece() {
+                    Some(piece) => story::check_piece(&piece, &self.names),
+                    None => story::check(&history.story, &self.names),
+                },
                 None => entry.unreadable.clone(),
             };
             // Errors first; the order is otherwise that of the boxes.
@@ -248,8 +349,56 @@ impl Library {
         }
     }
 
+    /// The stories that can be read, without the pieces.
     pub fn stories(&self) -> impl Iterator<Item = &StoryFile> {
-        self.entries.iter().filter_map(Entry::story)
+        let stories = self.entries.iter().filter(|entry| !entry.is_piece());
+        stories.filter_map(Entry::story)
+    }
+
+    /// The pieces as they were at the last check.
+    pub fn pieces(&self) -> impl Iterator<Item = &PieceFile> {
+        self.facts.pieces.iter().map(AsRef::as_ref)
+    }
+
+    pub fn where_used(&self, sought: &Sought) -> Vec<Usage> {
+        story::where_used(self.stories(), self.pieces(), sought)
+    }
+
+    /// Changes several stories and pieces as one step. How many it were.
+    pub fn change_all(&mut self, edits: BTreeMap<String, StoryEdit>) -> usize {
+        self.groups += 1;
+        let mut changed = 0;
+        for (key, edit) in edits {
+            let entry = self.entries.iter_mut().find(|entry| entry.key == key);
+            if let Some(history) = entry.and_then(|entry| entry.history.as_mut()) {
+                let before = history.revision;
+                history.change(self.groups, |story| edit.apply(story));
+                changed += usize::from(history.revision != before);
+            }
+        }
+        changed
+    }
+
+    /// Brings all boxes that use a piece up to date, as one step. How many
+    /// files were changed.
+    pub fn renew_boxes(&mut self, piece: &PieceFile) -> usize {
+        self.groups += 1;
+        let mut changed = 0;
+        for history in self.entries.iter_mut().filter_map(|e| e.history.as_mut()) {
+            let old = |kind: &Kind| renewed(piece, kind).is_some_and(|new| new != *kind);
+            if !history.story.nodes.iter().any(|node| old(&node.kind)) {
+                continue;
+            }
+            history.change(self.groups, |story| {
+                for node in &mut story.nodes {
+                    if let Some(new) = renewed(piece, &node.kind) {
+                        node.kind = new;
+                    }
+                }
+            });
+            changed += 1;
+        }
+        changed
     }
 
     pub fn overview(&self) -> Overview {
@@ -357,7 +506,7 @@ impl Library {
         if !anyway && there.is_some() && there != entry.disk {
             return Err(NotSaved::ChangedOnDisk);
         }
-        let text = history.story.to_json();
+        let text = history.to_json();
         if let Some(folder) = path.parent() {
             // Fails again below, with a message.
             let _ = std::fs::create_dir_all(folder);
@@ -371,7 +520,7 @@ impl Library {
     /// A number that no story has or had.
     fn next_id(&self) -> Result<StoryId, String> {
         let mut highest = 0;
-        for entry in &self.entries {
+        for entry in self.entries.iter().filter(|entry| !entry.is_piece()) {
             match entry.id() {
                 Some(id) => highest = highest.max(id.0),
                 None => {
@@ -391,7 +540,11 @@ impl Library {
 
     /// A key made of a name that no story has.
     pub fn free_key(&self, name: &str) -> String {
-        let wish = key_of(name);
+        self.free_key_in("", name)
+    }
+
+    fn free_key_in(&self, folder: &str, name: &str) -> String {
+        let wish = format!("{folder}{}", key_of(name));
         let taken = |key: &String| self.position(key).is_some() || self.path(key).exists();
         let others = (2..).map(|n| format!("{wish}_{n}"));
         let mut keys = std::iter::once(wish.clone()).chain(others);
@@ -409,8 +562,14 @@ impl Library {
 
     pub fn duplicate(&mut self, index: usize) -> Result<usize, String> {
         let entry = &self.entries[index];
+        if let Some(mut piece) = entry.history.as_ref().and_then(History::piece) {
+            piece.id = self.next_piece_id()?;
+            piece.key = self.free_piece_key(&piece.key);
+            piece.name = format!("{} (copy)", piece.name);
+            return Ok(self.insert_piece(piece));
+        }
         let Some(mut story) = entry.story().cloned() else {
-            return Err("A story that cannot be read cannot be copied.".to_owned());
+            return Err("What cannot be read cannot be copied.".to_owned());
         };
         story.id = self.next_id()?;
         let key = self.free_key(&story.key);
@@ -422,37 +581,96 @@ impl Library {
 
     fn insert(&mut self, story: StoryFile) -> usize {
         let key = story.key.clone();
-        self.entries.push(Entry::made(story));
+        let made = Entry::made(key.clone(), History::new(story, false));
+        self.entries.push(made);
         self.sort();
         self.check();
         self.position(&key).unwrap_or(0)
+    }
+
+    /// A number that no piece has or had.
+    fn next_piece_id(&self) -> Result<PieceId, String> {
+        let pieces = self.entries.iter().filter(|entry| entry.is_piece());
+        let ids: Option<Vec<u16>> = pieces.map(|entry| entry.id().map(|id| id.0)).collect();
+        let ids = ids.ok_or(
+            "The number of a piece cannot be read. Repair its file first, or a new piece could \
+             get the same number.",
+        )?;
+        let retired = self.names.retired_pieces.iter().map(|id| id.0);
+        let highest = ids.into_iter().chain(retired).max().unwrap_or(0);
+        let next = highest.checked_add(1).map(PieceId);
+        next.ok_or_else(|| "There are no more numbers for pieces.".to_owned())
+    }
+
+    /// A key for a piece made of a name, without the folder.
+    pub fn free_piece_key(&self, name: &str) -> String {
+        let key = self.free_key_in(PIECES, name);
+        key.strip_prefix(PIECES).unwrap_or(&key).to_owned()
+    }
+
+    /// Adds an empty piece: its entrance and one way out.
+    pub fn create_piece(&mut self, name: &str) -> Result<usize, String> {
+        let key = self.free_piece_key(name);
+        let piece = blank_piece(self.next_piece_id()?, &key, name.trim());
+        let piece = piece.ok_or_else(|| "A new piece cannot be made.".to_owned())?;
+        Ok(self.insert_piece(piece))
+    }
+
+    fn insert_piece(&mut self, piece: PieceFile) -> usize {
+        let key = piece_key(&piece.key);
+        let made = Entry::made(key.clone(), History::of_piece(piece, false));
+        self.entries.push(made);
+        self.sort();
+        self.check();
+        self.position(&key).unwrap_or(0)
+    }
+
+    /// Makes a piece of some boxes of a story, which uses it from then on.
+    /// Returns the key of its entry.
+    pub fn cut_out(
+        &mut self,
+        index: usize,
+        nodes: &[NodeId],
+        name: &str,
+    ) -> Result<String, String> {
+        let id = self.next_piece_id()?;
+        let key = self.free_piece_key(name);
+        let story = self.entries[index].story();
+        let story = story.ok_or("This file cannot be read.")?;
+        let cut = story.cut_out(nodes, id, &key, name.trim());
+        let cut = cut.map_err(|refused| super::words::plain_words(&refused.to_string()))?;
+        if let Some(history) = &mut self.entries[index].history {
+            cut.edit.apply(&mut history.story);
+            history.settle(false);
+        }
+        self.insert_piece(cut.piece);
+        Ok(piece_key(&key))
     }
 
     /// The names of the other stories that ask about this one.
     pub fn asked_by(&self, index: usize) -> Vec<String> {
         let key = &self.entries[index].key;
         let others = self.entries.iter().filter(|entry| entry.key != *key);
-        let asking = others.filter(|entry| {
-            let story = entry.story();
-            story.is_some_and(|story| story.other_stories().contains(key))
-        });
+        let asking = others.filter(|entry| entry.story().is_some_and(|story| asks(story, key)));
         asking.map(|entry| entry.name().to_owned()).collect()
     }
 
     /// Deletes a story and its file. Its number is noted as used.
     pub fn delete(&mut self, index: usize) -> Result<(), String> {
         let entry = &self.entries[index];
+        let is_piece = entry.is_piece();
         if entry.has_file() {
             let Some(id) = entry.id() else {
                 return Err(
-                    "The number of this story cannot be read, so it cannot be noted as used. \
+                    "The number in this file cannot be read, so it cannot be noted as used. \
                      Repair or delete the file by hand."
                         .to_owned(),
                 );
             };
             let list = self.folder.join("retired.toml");
             let before = std::fs::read_to_string(&list).map_err(|e| failed(&list, e))?;
-            let after = retire(&before, id).map_err(|e| failed(&list, e))?;
+            let kind = if is_piece { "piece" } else { "story" };
+            let after = retire(&before, kind, id).map_err(|e| failed(&list, e))?;
             std::fs::write(&list, after).map_err(|e| failed(&list, e))?;
             let path = self.path(&entry.key);
             if let Err(error) = std::fs::remove_file(&path) {
@@ -463,7 +681,11 @@ impl Library {
                     return Err(failed(&path, error) + &more.unwrap_or_default());
                 }
             }
-            self.names.retired.insert(id);
+            if is_piece {
+                self.names.retired_pieces.insert(PieceId(id.0));
+            } else {
+                self.names.retired.insert(id);
+            }
         }
         self.entries.remove(index);
         self.generation += 1;
@@ -473,26 +695,35 @@ impl Library {
 
     /// Gives a story another key, in its file name and in the conditions of
     /// all others. This is done on the disk at once.
-    pub fn change_key(&mut self, index: usize, key: &str) -> Result<usize, String> {
+    ///
+    /// `bare`: without the folder of a piece.
+    pub fn change_key(&mut self, index: usize, bare: &str) -> Result<usize, String> {
         let old = self.entries[index].key.clone();
+        let is_piece = self.entries[index].is_piece();
+        let key = if is_piece {
+            piece_key(bare)
+        } else {
+            bare.to_owned()
+        };
+        let key = key.as_str();
         if key == old {
             return Ok(index);
         }
-        if key != key_of(key) {
+        if bare != key_of(bare) {
             return Err("A key has only small letters, digits and _.".to_owned());
         }
         if self.position(key).is_some() || self.path(key).exists() {
-            return Err(format!("There is a story \"{key}\" already."));
+            return Err(format!("There is one with the key \"{bare}\" already."));
         }
         let asking = |entry: &Entry| {
             let story = entry.story();
-            story.is_some_and(|story| story.other_stories().contains(&old))
+            story.is_some_and(|story| asks(story, &old))
         };
         let affected: Vec<usize> = (0..self.entries.len())
             .filter(|i| *i == index || asking(&self.entries[*i]))
             .collect();
         if self.entries[index].history.is_none() {
-            return Err("A story that cannot be read cannot get another key.".to_owned());
+            return Err("What cannot be read cannot get another key.".to_owned());
         }
         if affected.iter().any(|i| self.entries[*i].changed()) {
             return Err(
@@ -505,16 +736,28 @@ impl Library {
             let Some(mut story) = self.entries[i].story().cloned() else {
                 continue;
             };
-            story.rename_story(&old, key);
+            if is_piece {
+                rename_piece(&mut story, &old, bare);
+            } else {
+                story.rename_story(&old, key);
+            }
             let entry = &mut self.entries[i];
             if i == index {
-                key.clone_into(&mut story.key);
+                bare.clone_into(&mut story.key);
                 key.clone_into(&mut entry.key);
                 entry.disk = None;
             }
             // The steps back lead to the old key.
             let revision = entry.history.as_ref().map_or(0, |h| h.revision);
-            let mut history = History::new(story, true);
+            let own = entry.history.as_ref().and_then(|h| h.own.clone());
+            let mut history = match own {
+                Some(mut piece) => {
+                    piece.key.clone_from(&story.key);
+                    piece.take_back(story);
+                    History::of_piece(piece, true)
+                }
+                None => History::new(story, true),
+            };
             history.revision = revision + 1;
             entry.history = Some(history);
             self.save(i, false).map_err(|error| match error {
@@ -539,6 +782,50 @@ impl Library {
     }
 }
 
+/// Whether a story or a piece has something to do with the entry of this key.
+fn asks(story: &StoryFile, key: &str) -> bool {
+    match key.strip_prefix(PIECES) {
+        Some(key) => {
+            let mut nodes = story.nodes.iter();
+            nodes.any(|node| matches!(&node.kind, Kind::Piece { piece, .. } if piece == key))
+        }
+        None => story.other_stories().contains(key),
+    }
+}
+
+fn rename_piece(story: &mut StoryFile, from: &str, to: &str) {
+    let from = from.strip_prefix(PIECES).unwrap_or(from);
+    for node in &mut story.nodes {
+        if let Kind::Piece { piece, .. } = &mut node.kind {
+            if piece == from {
+                to.clone_into(piece);
+            }
+        }
+    }
+}
+
+/// A box as it has to be for the piece as it is now. A way out that is gone
+/// while just one is new has got another name: its line stays.
+pub fn renewed(piece: &PieceFile, kind: &Kind) -> Option<Kind> {
+    let mut kind = kind.clone();
+    if let Kind::Piece {
+        piece: key, exits, ..
+    } = &mut kind
+    {
+        let now = piece.exits();
+        let has = |name: &str| exits.iter().any(|exit| exit.exit == name);
+        let new: Vec<&str> = now.iter().copied().filter(|name| !has(name)).collect();
+        let gone = |name: &str| !now.contains(&name);
+        let many = exits.iter().filter(|exit| gone(&exit.exit)).count();
+        if let ([new], 1, true) = (new.as_slice(), many, *key == piece.key) {
+            for exit in exits.iter_mut().filter(|exit| gone(&exit.exit)) {
+                (*new).clone_into(&mut exit.exit);
+            }
+        }
+    }
+    piece.renew(&kind)
+}
+
 /// Small letters, digits and _, as the checks want it.
 pub fn key_of(name: &str) -> String {
     let letters = name.chars().map(|c| match c.to_ascii_lowercase() {
@@ -554,30 +841,39 @@ pub fn key_of(name: &str) -> String {
     }
 }
 
-/// A story without boxes. The format knows `last_var` or does not yet: what
-/// the crate reads without a problem is right.
+/// A story without boxes.
 pub fn blank(id: StoryId, key: &str, name: &str) -> Option<StoryFile> {
-    let with = |last_var: bool| {
-        let mut text = serde_json::json!({
-            "id": id.0, "key": key, "name": name, "vars": [], "last_node": 0, "nodes": [],
-        });
-        if last_var {
-            text["last_var"] = 0.into();
-        }
-        let parsed = parse(key, &text.to_string());
-        parsed.story.filter(|_| parsed.problems.is_empty())
-    };
-    with(true).or_else(|| with(false))
+    let text = serde_json::json!({
+        "id": id.0, "key": key, "name": name, "vars": [], "last_var": 0, "last_node": 0,
+        "nodes": [],
+    });
+    let parsed = parse(key, &text.to_string());
+    parsed.story.filter(|_| parsed.problems.is_empty())
+}
+
+/// A piece in which nothing happens between its entrance and its way out.
+fn blank_piece(id: PieceId, key: &str, name: &str) -> Option<PieceFile> {
+    let text = serde_json::json!({
+        "id": id.0, "key": key, "name": name, "inputs": [], "last_input": 0, "last_node": 2,
+        "nodes": [
+            { "id": 1, "at": [0, 0], "kind": "piece_in", "next": 2 },
+            { "id": 2, "at": [320, 0], "kind": "piece_out", "name": "done" },
+        ],
+    });
+    let parsed = parse_piece(key, &text.to_string());
+    parsed.piece.filter(|_| parsed.problems.is_empty())
 }
 
 /// Adds the number of a story to the text of `retired.toml`, and changes
 /// nothing else in it.
-fn retire(text: &str, id: StoryId) -> Result<String, String> {
+fn retire(text: &str, kind: &str, id: StoryId) -> Result<String, String> {
     let mut document: toml_edit::DocumentMut = text.parse().map_err(|e| format!("{e}"))?;
     let list = document
-        .entry("story")
+        .entry(kind)
         .or_insert(toml_edit::value(toml_edit::Array::new()));
-    let list = list.as_array_mut().ok_or("`story` is not a list")?;
+    let list = list
+        .as_array_mut()
+        .ok_or("the list of numbers is no list")?;
     let known: HashSet<i64> = list.iter().filter_map(|n| n.as_integer()).collect();
     if !known.contains(&i64::from(id.0)) {
         list.push(i64::from(id.0));
@@ -598,7 +894,7 @@ mod tests {
     fn the_examples_are_saved_as_they_were() {
         let folder = Folder::new("same");
         let mut library = folder.library();
-        assert_eq!(library.entries.len(), EXAMPLES.len());
+        assert_eq!(library.entries.len(), EXAMPLES.len() + 1, "and a piece");
         for index in 0..library.entries.len() {
             let entry = &library.entries[index];
             assert!(!entry.changed());

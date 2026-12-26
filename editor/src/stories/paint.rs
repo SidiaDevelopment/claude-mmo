@@ -33,6 +33,7 @@ pub fn color(group: Group) -> Color32 {
         Group::Items => (138, 84, 36),
         Group::Quest => (136, 48, 66),
         Group::Ready | Group::Conditions => (104, 66, 156),
+        Group::Pieces => (70, 92, 96),
         Group::Values | Group::Sums => (40, 104, 114),
     };
     Color32::from_rgb(r, g, b)
@@ -46,7 +47,10 @@ pub fn type_color(type_: SlotType) -> Color32 {
         SlotType::Monster => (178, 214, 64),
         SlotType::Person => (255, 150, 205),
         SlotType::YesNo => (190, 146, 255),
-        SlotType::Spot | SlotType::Story => (190, 190, 190),
+        SlotType::Place | SlotType::Area => (120, 220, 170),
+        SlotType::Object => (214, 190, 140),
+        SlotType::Variable => (230, 214, 90),
+        SlotType::Story => (190, 190, 190),
     };
     Color32::from_rgb(r, g, b)
 }

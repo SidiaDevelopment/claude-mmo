@@ -152,6 +152,7 @@ impl<'a> Labels<'a> {
                 )
             }
             Value::Person(who) => self.who(who),
+            Value::Unknown => "not known here".to_owned(),
         };
         let yes = match value {
             Value::Yes(yes) => Some(yes),
@@ -549,7 +550,9 @@ impl Try {
             let carried = |item| items.get(&item).copied().unwrap_or(0);
             let step = QuestStep::Stage(stage);
             let quests = &mut self.character.quests;
-            if let Ok(ready) = quests.change(&self.stories, story, step, carried) {
+            if let Ok(ready) =
+                quests.change(&self.stories, story, step, self.character.now, carried)
+            {
                 // It begins with the next thing the character does.
                 self.character.waiting.extend(ready);
             }

@@ -24,6 +24,8 @@ pub enum Group {
     Remembering,
     Items,
     Quest,
+    /// Parts that stories share.
+    Pieces,
     /// Several value boxes that are often needed together.
     Ready,
     /// The value boxes: no steps, they give something to the slots of others.
@@ -42,6 +44,7 @@ impl Group {
             Self::Remembering => "Remembering",
             Self::Items => "Items and gold",
             Self::Quest => "Quest",
+            Self::Pieces => "Pieces",
             Self::Ready => "Ready made conditions",
             Self::Values => "Values",
             Self::Sums => "Sums and comparisons",
@@ -60,7 +63,7 @@ pub struct Offer {
 }
 
 /// All that can be added, in the order of the menu.
-pub const OFFERS: [Offer; 36] = [
+pub const OFFERS: [Offer; 45] = [
     Offer {
         name: "talk",
         label: "Spoken to",
@@ -77,6 +80,24 @@ pub const OFFERS: [Offer; 36] = [
         name: "on_pickup",
         label: "Item received",
         about: "Begins when the player gets such an item during the quest.",
+        group: Group::Begins,
+    },
+    Offer {
+        name: "on_enter",
+        label: "Area entered",
+        about: "Begins when the player comes into an area during the quest.",
+        group: Group::Begins,
+    },
+    Offer {
+        name: "on_use",
+        label: "Object used",
+        about: "Begins when the player uses an object during the quest.",
+        group: Group::Begins,
+    },
+    Offer {
+        name: "piece_in",
+        label: "The piece begins",
+        about: "Where a story comes into this piece. There is one.",
         group: Group::Begins,
     },
     Offer {
@@ -98,6 +119,12 @@ pub const OFFERS: [Offer; 36] = [
         group: Group::Conversation,
     },
     Offer {
+        name: "wait",
+        label: "Wait",
+        about: "Goes on after some seconds. Only outside of a conversation.",
+        group: Group::Conversation,
+    },
+    Offer {
         name: "branch",
         label: "Decide",
         about: "Goes one way if the attached condition says yes, and another if not.",
@@ -113,6 +140,12 @@ pub const OFFERS: [Offer; 36] = [
         name: "set",
         label: "Remember",
         about: "Changes a variable: a number that the story remembers for the player.",
+        group: Group::Remembering,
+    },
+    Offer {
+        name: "change_regard",
+        label: "Change regard",
+        about: "Somebody thinks better or worse of the player from now on.",
         group: Group::Remembering,
     },
     Offer {
@@ -144,6 +177,18 @@ pub const OFFERS: [Offer; 36] = [
         label: "End the quest",
         about: "The quest is done, or it has failed.",
         group: Group::Quest,
+    },
+    Offer {
+        name: "piece",
+        label: "A piece",
+        about: "A part that several stories use, with its own boxes inside.",
+        group: Group::Pieces,
+    },
+    Offer {
+        name: "piece_out",
+        label: "The piece ends",
+        about: "A way out of this piece. A story goes on from there.",
+        group: Group::Pieces,
     },
     Offer {
         name: "carries_at_least",
@@ -203,6 +248,18 @@ pub const OFFERS: [Offer; 36] = [
         name: "hour",
         label: "Hour",
         about: "The hour of the day in the game, 0 to 23.",
+        group: Group::Values,
+    },
+    Offer {
+        name: "regard",
+        label: "Regard",
+        about: "What somebody thinks of the player, from -100 to 100.",
+        group: Group::Values,
+    },
+    Offer {
+        name: "piece_input",
+        label: "Input of the piece",
+        about: "What the story gives to this piece.",
         group: Group::Values,
     },
     Offer {
@@ -291,6 +348,10 @@ impl Offer {
         if self.group == Group::Ready {
             return Some(SlotType::YesNo);
         }
+        if self.name == "piece_input" {
+            // It is what its input is.
+            return Some(SlotType::Number);
+        }
         let known = Kind::VALUES.iter().find(|(name, _)| *name == self.name);
         known.map(|(_, gives)| *gives)
     }
@@ -344,6 +405,10 @@ pub struct Defaults {
     pub who: String,
     pub monster: String,
     pub item: String,
+    pub area: String,
+    pub object: String,
+    /// A box that uses the first piece there is.
+    pub piece: Option<Kind>,
 }
 
 impl super::facts::Facts {
@@ -354,6 +419,9 @@ impl super::facts::Facts {
             who: first(&self.who),
             monster: first(&self.monsters),
             item: first(&self.items),
+            area: first(&self.areas),
+            object: first(&self.objects),
+            piece: self.pieces.first().map(|piece| piece.new_box()),
         }
     }
 }
@@ -386,6 +454,43 @@ pub fn new_kind(name: &str, story: &StoryFile, defaults: &Defaults) -> Option<Ki
             when,
             next: None,
         },
+        "on_enter" => Kind::OnEnter {
+            area: defaults.area.as_str().into(),
+            during: During::Active,
+            when,
+            next: None,
+        },
+        "on_use" => Kind::OnUse {
+            object: defaults.object.as_str().into(),
+            during: During::Active,
+            when,
+            next: None,
+        },
+        "piece_in" => Kind::PieceIn { next: None },
+        "piece_out" => Kind::PieceOut {
+            name: "done".to_owned(),
+        },
+        "piece" => defaults.piece.clone().unwrap_or(Kind::Piece {
+            piece: String::new(),
+            slots: Vec::new(),
+            exits: Vec::new(),
+        }),
+        "piece_input" => Kind::PieceInput {
+            input: 0,
+            gives: SlotType::Number,
+        },
+        "change_regard" => Kind::ChangeRegard {
+            who: who.unwrap_or_else(|| defaults.who.as_str().into()),
+            by: 5.into(),
+            next: None,
+        },
+        "regard" => Kind::Regard {
+            who: who.unwrap_or_else(|| defaults.who.as_str().into()),
+        },
+        "wait" => Kind::Wait {
+            seconds: 5.into(),
+            next: None,
+        },
         "say" => Kind::Say {
             speaker: "".into(),
             text: String::new(),
@@ -410,7 +515,7 @@ pub fn new_kind(name: &str, story: &StoryFile, defaults: &Defaults) -> Option<Ki
         },
         "number" => Kind::Number { value: 1 },
         "var" => Kind::Var {
-            var: first_var(story),
+            var: first_var(story).into(),
         },
         "carried" => Kind::Carried {
             item: defaults.item.as_str().into(),
@@ -447,7 +552,7 @@ pub fn new_kind(name: &str, story: &StoryFile, defaults: &Defaults) -> Option<Ki
             outs: vec![new_out(), new_out()],
         },
         "set" => Kind::Set {
-            var: first_var(story),
+            var: first_var(story).into(),
             op: SetOp::To,
             value: 1.into(),
             next: None,
@@ -467,6 +572,10 @@ pub fn new_kind(name: &str, story: &StoryFile, defaults: &Defaults) -> Option<Ki
             text: String::new(),
             objectives: Vec::new(),
             done: None,
+            time_limit: 0.into(),
+            timeout: None,
+            lost: None,
+            busy: String::new(),
         },
         "finish" => Kind::Finish {
             outcome: Outcome::Done,
@@ -484,6 +593,7 @@ pub fn new_option() -> ChoiceOption {
         text: String::new(),
         when: None,
         to: None,
+        once: false,
     }
 }
 
@@ -507,79 +617,68 @@ pub enum Pin {
     Ok,
     Failed,
     Done,
+    /// The time of a stage ran out.
+    Timeout,
+    /// The one who came along is lost.
+    Lost,
+    /// A way out of a piece.
+    Exit(usize),
 }
 
-/// The outputs of a box, from top to bottom.
+/// The outputs of a box, from top to bottom, as the file has them.
 pub fn pins(kind: &Kind) -> Vec<Pin> {
+    let many = kind.outputs().len();
     match kind {
-        Kind::Talk { .. }
-        | Kind::OnKill { .. }
-        | Kind::OnPickup { .. }
-        | Kind::Say { .. }
-        | Kind::Set { .. }
-        | Kind::Start { .. }
-        | Kind::Notify { .. } => vec![Pin::Next],
-        Kind::Choice { options } => (0..options.len()).map(Pin::Option).collect(),
+        Kind::Choice { .. } => (0..many).map(Pin::Option).collect(),
         Kind::Branch { .. } => vec![Pin::Yes, Pin::No],
-        Kind::Random { outs } => (0..outs.len()).map(Pin::Out).collect(),
+        Kind::Random { .. } => (0..many).map(Pin::Out).collect(),
         Kind::Exchange { .. } => vec![Pin::Ok, Pin::Failed],
-        Kind::Stage { .. } => vec![Pin::Done],
-        _ => Vec::new(),
+        Kind::Stage { .. } => vec![Pin::Done, Pin::Timeout, Pin::Lost],
+        Kind::Piece { .. } => (0..many).map(Pin::Exit).collect(),
+        _ => vec![Pin::Next; many],
     }
+}
+
+/// The outputs that are shown: those of a stage that has a time limit, or
+/// somebody who comes along, and those that a line leaves.
+pub fn shown_pins(kind: &Kind) -> Vec<Pin> {
+    let mut pins = pins(kind);
+    if let Kind::Stage {
+        objectives,
+        time_limit,
+        timeout,
+        lost,
+        ..
+    } = kind
+    {
+        let timed = time_limit.written() != Some(&0) || timeout.is_some();
+        let escorts = |goal: &Objective| goal.kind == ObjectiveKind::Escort;
+        let along = objectives.iter().any(escorts) || lost.is_some();
+        pins.retain(|pin| match pin {
+            Pin::Timeout => timed,
+            Pin::Lost => along,
+            _ => true,
+        });
+    }
+    pins
 }
 
 /// Where the line of an output is kept. None if the box has no such output.
 pub fn target_mut(kind: &mut Kind, pin: Pin) -> Option<&mut Option<NodeId>> {
-    match (kind, pin) {
-        (
-            Kind::Talk { next, .. }
-            | Kind::OnKill { next, .. }
-            | Kind::OnPickup { next, .. }
-            | Kind::Say { next, .. }
-            | Kind::Set { next, .. }
-            | Kind::Start { next }
-            | Kind::Notify { next, .. },
-            Pin::Next,
-        ) => Some(next),
-        (Kind::Choice { options }, Pin::Option(i)) => options.get_mut(i).map(|o| &mut o.to),
-        (Kind::Branch { yes, .. }, Pin::Yes) => Some(yes),
-        (Kind::Branch { no, .. }, Pin::No) => Some(no),
-        (Kind::Random { outs }, Pin::Out(i)) => outs.get_mut(i).map(|o| &mut o.to),
-        (Kind::Exchange { ok, .. }, Pin::Ok) => Some(ok),
-        (Kind::Exchange { failed, .. }, Pin::Failed) => Some(failed),
-        (Kind::Stage { done, .. }, Pin::Done) => Some(done),
-        _ => None,
-    }
+    let place = pins(kind).iter().position(|known| *known == pin)?;
+    kind.outputs_mut().into_iter().nth(place)
 }
 
 /// Where an output leads.
 pub fn target(kind: &Kind, pin: Pin) -> Option<NodeId> {
-    match (kind, pin) {
-        (
-            Kind::Talk { next, .. }
-            | Kind::OnKill { next, .. }
-            | Kind::OnPickup { next, .. }
-            | Kind::Say { next, .. }
-            | Kind::Set { next, .. }
-            | Kind::Start { next }
-            | Kind::Notify { next, .. },
-            Pin::Next,
-        ) => *next,
-        (Kind::Choice { options }, Pin::Option(i)) => options.get(i)?.to,
-        (Kind::Branch { yes, .. }, Pin::Yes) => *yes,
-        (Kind::Branch { no, .. }, Pin::No) => *no,
-        (Kind::Random { outs }, Pin::Out(i)) => outs.get(i)?.to,
-        (Kind::Exchange { ok, .. }, Pin::Ok) => *ok,
-        (Kind::Exchange { failed, .. }, Pin::Failed) => *failed,
-        (Kind::Stage { done, .. }, Pin::Done) => *done,
-        _ => None,
-    }
+    let place = pins(kind).iter().position(|known| *known == pin)?;
+    kind.outputs().get(place)?.1
 }
 
 /// All lines that leave a box.
 pub fn outputs(kind: &Kind) -> impl Iterator<Item = (Pin, NodeId)> + '_ {
-    let pins = pins(kind).into_iter();
-    pins.filter_map(|pin| Some((pin, target(kind, pin)?)))
+    let outputs = pins(kind).into_iter().zip(kind.outputs());
+    outputs.filter_map(|(pin, (_, to))| Some((pin, to?)))
 }
 
 /// Whether a flow line can lead to it: no run begins there, and it is a step.
@@ -628,6 +727,7 @@ pub fn attached(kind: &Kind) -> impl Iterator<Item = (SlotAt, NodeId)> {
 pub fn constant(kind: &Kind) -> Option<Held> {
     match kind {
         Kind::Number { value } => Some(Held::Number(*value)),
+        Kind::Piece { .. } => None,
         kind => kind.key().map(|key| Held::Key(key.to_owned())),
     }
 }
@@ -743,18 +843,22 @@ pub fn join(
 /// In which part of the quest an entry is offered.
 pub fn during(kind: &Kind) -> Option<During> {
     match kind {
-        Kind::Talk { during, .. } | Kind::OnKill { during, .. } | Kind::OnPickup { during, .. } => {
-            Some(*during)
-        }
+        Kind::Talk { during, .. }
+        | Kind::OnKill { during, .. }
+        | Kind::OnPickup { during, .. }
+        | Kind::OnEnter { during, .. }
+        | Kind::OnUse { during, .. } => Some(*during),
         _ => None,
     }
 }
 
 pub fn during_mut(kind: &mut Kind) -> Option<&mut During> {
     match kind {
-        Kind::Talk { during, .. } | Kind::OnKill { during, .. } | Kind::OnPickup { during, .. } => {
-            Some(during)
-        }
+        Kind::Talk { during, .. }
+        | Kind::OnKill { during, .. }
+        | Kind::OnPickup { during, .. }
+        | Kind::OnEnter { during, .. }
+        | Kind::OnUse { during, .. } => Some(during),
         _ => None,
     }
 }
@@ -828,6 +932,8 @@ fn make_room(kind: &mut Kind, type_: SlotType, constant: bool, defaults: &Defaul
                 SlotType::Item => ObjectiveKind::Collect,
                 SlotType::Monster => ObjectiveKind::Kill,
                 SlotType::Person => ObjectiveKind::Talk,
+                SlotType::Place => ObjectiveKind::Reach,
+                SlotType::Object => ObjectiveKind::Use,
                 _ => return,
             };
             objectives.push(new_objective(kind, ""));
@@ -1097,6 +1203,9 @@ pub fn delete(story: &mut StoryFile, gone: &BTreeSet<NodeId>) {
         }
     }
     story.nodes.retain(|node| !gone.contains(&node.id));
+    story
+        .canvas
+        .forget(&gone.iter().copied().collect::<Vec<_>>());
     unlink(story, gone);
 }
 
@@ -1193,27 +1302,14 @@ pub fn paste(story: &mut StoryFile, clip: &Clip, by: [i32; 2]) -> BTreeSet<NodeI
         }
         node.kind.change_used(|id| numbers.get(&id).copied());
         // A stage that was copied as well is meant to be the copy.
-        match &mut node.kind {
-            Kind::Is {
-                question:
-                    Question::Stage {
-                        story: None,
-                        value: stage,
-                    },
-            }
-            | Kind::Talk {
-                during: During::Stage { stage, .. },
-                ..
-            }
-            | Kind::OnKill {
-                during: During::Stage { stage, .. },
-                ..
-            }
-            | Kind::OnPickup {
-                during: During::Stage { stage, .. },
-                ..
-            } => *stage = numbers.get(stage).copied().unwrap_or(*stage),
-            _ => {}
+        if let Kind::Is {
+            question: Question::Stage { story: None, value },
+        } = &mut node.kind
+        {
+            *value = numbers.get(value).copied().unwrap_or(*value);
+        }
+        if let Some(During::Stage { stage, .. }) = during_mut(&mut node.kind) {
+            *stage = numbers.get(stage).copied().unwrap_or(*stage);
         }
         if elsewhere {
             change_vars(&mut node.kind, &vars);
@@ -1237,7 +1333,7 @@ pub fn var_mark(id: VarId) -> String {
 
 /// Every variable the box uses, also in its texts.
 pub fn used_vars(kind: &Kind) -> BTreeSet<VarId> {
-    let mut used: BTreeSet<VarId> = kind.var().into_iter().collect();
+    let mut used: BTreeSet<VarId> = kind.vars().into_iter().collect();
     for text in kind.texts() {
         used.extend(vars_in(text));
     }
@@ -1252,8 +1348,10 @@ pub fn vars_in(text: &str) -> Vec<VarId> {
 
 fn change_vars(kind: &mut Kind, to: &BTreeMap<VarId, VarId>) {
     let new = |id: VarId| to.get(&id).copied().unwrap_or(id);
-    if let Some(var) = kind.var_mut() {
-        *var = new(*var);
+    for slot in kind.slots() {
+        if let Held::Var(id) = slot.holds {
+            kind.put(slot.at, Held::Var(new(id)));
+        }
     }
     for text in kind.texts_mut() {
         let mut changed = String::new();
@@ -1290,8 +1388,10 @@ pub fn flows(story: &StoryFile) -> HashMap<NodeId, Flow> {
     for silent in [false, true] {
         let begins = |kind: &Kind| match kind {
             Kind::Talk { .. } => !silent,
-            Kind::OnKill { .. } | Kind::OnPickup { .. } | Kind::Stage { .. } => silent,
-            _ => false,
+            // A piece can be used by both.
+            Kind::PieceIn { .. } => true,
+            Kind::Stage { .. } => silent,
+            kind => silent && kind.is_entry(),
         };
         let roots = story.nodes.iter().filter(|node| begins(&node.kind));
         let mut open: Vec<NodeId> = roots
@@ -1320,6 +1420,7 @@ pub fn new_objective(kind: ObjectiveKind, target: &str) -> Objective {
     Objective {
         kind,
         target: target.into(),
+        to: "".into(),
         count: 1.into(),
     }
 }
@@ -1515,19 +1616,19 @@ mod tests {
         let many = story.nodes.len();
         let clip = copy(&story, &set(&[8, 9, 10, 14]));
         let new = paste(&mut story, &clip, [0, 200]);
-        assert_eq!(new, set(&[62, 63, 64, 65]));
-        assert_eq!(story.last_node, NodeId(65));
+        assert_eq!(new, set(&[71, 72, 73, 74]));
+        assert_eq!(story.last_node, NodeId(74));
         let kind = |id| &node(&story, NodeId(id)).unwrap().kind;
-        assert_eq!(target(kind(62), Pin::Done), Some(NodeId(63)));
-        assert_eq!(target(kind(64), Pin::Done), None, "11 was not copied");
-        let Kind::Talk { during, .. } = kind(65) else {
+        assert_eq!(target(kind(71), Pin::Done), Some(NodeId(72)));
+        assert_eq!(target(kind(73), Pin::Done), None, "11 was not copied");
+        let Kind::Talk { during, .. } = kind(74) else {
             panic!("a copy is of the same kind");
         };
-        let stage = NodeId(64);
+        let stage = NodeId(73);
         let ready = false;
         assert_eq!(*during, During::Stage { stage, ready });
         let [x, y] = node(&story, NodeId(8)).unwrap().at;
-        assert_eq!(node(&story, NodeId(62)).unwrap().at, [x, y + 200]);
+        assert_eq!(node(&story, NodeId(71)).unwrap().at, [x, y + 200]);
         assert_eq!(ids(&story).len(), many + 4);
     }
 

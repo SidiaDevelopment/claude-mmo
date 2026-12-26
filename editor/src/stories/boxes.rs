@@ -9,8 +9,9 @@ use engine::egui::{
     vec2, Align, Color32, FontId, Painter, Pos2, Rect, TextFormat, Vec2,
 };
 use story::file::{Kind, Node, Question, Var};
-use story::{NodeId, SlotAt, SlotType};
+use story::{Held, NodeId, SlotAt, SlotType};
 
+use super::facts::is_piece;
 use super::fields::{Field, Looks, Shown};
 use super::graph::{has_input, offer, Group, Pin};
 use super::words::{Caption, Content, Item, Tone, Words};
@@ -18,6 +19,10 @@ use super::words::{Caption, Content, Item, Tone, Words};
 pub const WIDTH: f32 = 200.0;
 /// A stage stands out: it is what the quest is made of.
 const STAGE_WIDTH: f32 = 280.0;
+/// A piece has names of its own at its slots.
+const PIECE_WIDTH: f32 = 260.0;
+/// The most room for what a field is called.
+const CAPTIONS: f32 = 118.0;
 /// How far the output at the lower edge of a stage is from its left.
 pub const DONE: f32 = 40.0;
 /// The bar with the title. Its middle is where lines arrive.
@@ -57,7 +62,7 @@ impl Shape {
     fn of(kind: &Kind) -> Self {
         match (kind, kind.gives()) {
             (Kind::Stage { .. }, _) => Self::Stage,
-            (Kind::Set { .. }, _) => Self::Small,
+            (Kind::Set { .. } | Kind::ChangeRegard { .. } | Kind::Wait { .. }, _) => Self::Small,
             (_, Some(SlotType::YesNo)) => Self::Logic,
             (_, Some(_)) => Self::Pill,
             _ => Self::Step,
@@ -98,6 +103,8 @@ pub fn small_size(kind: &Kind) -> Option<Vec2> {
         | Kind::Monster { .. }
         | Kind::Person { .. }
         | Kind::Var { .. }
+        | Kind::Regard { .. }
+        | Kind::PieceInput { .. }
         | Kind::Carried { .. } => vec2(200.0, rows(1.0)),
         Kind::Number { .. } | Kind::Objective { .. } => vec2(120.0, rows(1.0)),
         Kind::Gold {} | Kind::Level {} | Kind::Hour {} => vec2(80.0, rows(1.0)),
@@ -116,7 +123,8 @@ pub fn small_size(kind: &Kind) -> Option<Vec2> {
             let width = ((pins * 22.0 + 20.0) / 40.0).ceil().max(4.0) * 40.0;
             vec2(width, 46.0)
         }
-        Kind::Set { .. } => vec2(200.0, rows(2.0)),
+        Kind::Set { .. } | Kind::ChangeRegard { .. } => vec2(200.0, rows(2.0)),
+        Kind::Wait { .. } => vec2(160.0, rows(1.0)),
         _ => return None,
     })
 }
@@ -282,17 +290,17 @@ fn caption_width(items: &[Item]) -> f32 {
         }
         _ => 0.0,
     });
-    widths.fold(0.0, f32::max)
+    widths.fold(0.0, f32::max).min(CAPTIONS)
 }
 
-fn measure(painter: &Painter, node: &Node, content: &Content) -> Drawn {
+fn measure(painter: &Painter, node: &Node, content: &Content, in_piece: bool) -> Drawn {
     let shape = Shape::of(&node.kind);
     let small = small_size(&node.kind);
     let width = small.map_or(
-        if shape == Shape::Stage {
-            STAGE_WIDTH
-        } else {
-            WIDTH
+        match (&node.kind, shape) {
+            (_, Shape::Stage) => STAGE_WIDTH,
+            (Kind::Piece { .. }, _) => PIECE_WIDTH,
+            _ => WIDTH,
         },
         |size| size.x,
     );
@@ -326,6 +334,8 @@ fn measure(painter: &Painter, node: &Node, content: &Content) -> Drawn {
         .kind
         .slots()
         .into_iter()
+        // Only an input of a piece can give a place or a variable.
+        .filter(|slot| in_piece || matches!(slot.holds, Held::Box(_)) || has_boxes(slot.takes))
         .map(|slot| (slot.at, slot.takes))
         .collect();
     let cut = |text: &str, width: f32| {
@@ -377,7 +387,11 @@ fn measure(painter: &Painter, node: &Node, content: &Content) -> Drawn {
                     } else {
                         Tone::Caption
                     },
-                    text: (*words).to_owned(),
+                    text: if caption < CAPTIONS {
+                        words.to_string()
+                    } else {
+                        cut_caption(painter, words)
+                    },
                     at: vec2(PAD, y),
                     side: Align::Min,
                 });
@@ -395,9 +409,7 @@ fn measure(painter: &Painter, node: &Node, content: &Content) -> Drawn {
         };
         place(field, row(from, right), shown);
         if let Field::Slot(at) = field {
-            // No box gives a place or a quest.
             let known = types.get(&at).copied();
-            let known = known.filter(|t| !matches!(t, SlotType::Spot | SlotType::Story));
             slots.extend(known.map(|type_| (at, type_, vec2(0.0, y))));
         }
     }
@@ -412,7 +424,11 @@ fn measure(painter: &Painter, node: &Node, content: &Content) -> Drawn {
         Shape::Small => HEAD * 0.5,
         _ => shape.head() * 0.5,
     };
-    for (pin, name) in &content.pins {
+    // That of a stage that leaves at its lower edge comes last.
+    let below = |pin: Pin| pin == Pin::Done;
+    let pins = content.pins.iter();
+    let last = pins.clone().filter(|(pin, _)| below(*pin));
+    for (pin, name) in pins.filter(|(pin, _)| !below(*pin)).chain(last) {
         let y = if name.is_empty() {
             straight
         } else {
@@ -425,23 +441,25 @@ fn measure(painter: &Painter, node: &Node, content: &Content) -> Drawn {
             let at_pin = tone == Tone::Output && shape != Shape::Stage;
             (writer.x, writer.side) = if at_pin {
                 (width - 14.0, Align::Max)
+            } else if matches!(pin, Pin::Timeout | Pin::Lost) {
+                (width - 14.0, Align::Max)
             } else {
                 (PAD, Align::Min)
             };
             writer.put(&mut names, tone, name, 2)
         };
         outputs.push((*pin, vec2(width, y)));
-        if *pin == Pin::Done {
-            // Down into the lane of the stage: there is what comes of it.
-            outputs.pop();
-            outputs.push((*pin, vec2(DONE, (writer.y + 4.0).ceil())));
-        }
+    }
+    if let Some((_, at)) = outputs.iter_mut().find(|(pin, _)| *pin == Pin::Done) {
+        // Down into the lane of the stage: there is what comes of it.
+        *at = vec2(DONE, (writer.y + 4.0).ceil());
     }
     let height = small.map_or((writer.y + 4.0).ceil(), |size| size.y);
 
     let conditions = node.kind.slots().into_iter();
     let conditions: Vec<SlotAt> = conditions
-        .filter(|slot| slot.takes == SlotType::YesNo)
+        // Those of a piece are beside their names.
+        .filter(|slot| slot.takes == SlotType::YesNo && !matches!(slot.at, SlotAt::Piece(_)))
         .map(|slot| slot.at)
         .collect();
     let many = conditions.len();
@@ -471,6 +489,19 @@ fn measure(painter: &Painter, node: &Node, content: &Content) -> Drawn {
         gives: gives_at(&node.kind),
         outputs,
     }
+}
+
+/// Whether a box in a story can give this.
+pub fn has_boxes(takes: SlotType) -> bool {
+    !matches!(
+        takes,
+        SlotType::Place | SlotType::Area | SlotType::Object | SlotType::Variable | SlotType::Story
+    )
+}
+
+fn cut_caption(painter: &Painter, words: &str) -> String {
+    let cut = lines(painter, words, CAPTION_TEXT, CAPTIONS - 6.0, 1);
+    cut.into_iter().next().unwrap_or_default()
 }
 
 /// What the words in the boxes depend on, but for the boxes themselves.
@@ -535,7 +566,7 @@ impl Boxes {
             if same {
                 self.all[i].clone()
             } else {
-                measure(painter, node, &contents[i])
+                measure(painter, node, &contents[i], is_piece(story))
             }
         });
         self.all = measured.collect();

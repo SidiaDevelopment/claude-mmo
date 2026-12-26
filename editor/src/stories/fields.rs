@@ -3,7 +3,8 @@
 
 use std::ops::RangeInclusive;
 
-use story::file::{Kind, MathOp, Op, Question, StoryFile};
+use story::file::{Kind, MathOp, ObjectiveKind, Op, Question, StoryFile};
+use story::PieceFile;
 use story::{Held, NodeId, Phase, SlotAt, SlotInfo, SlotType, VarId, MAX_PARTS};
 
 use super::facts::Thing;
@@ -18,7 +19,8 @@ pub enum Field {
     Thing,
     /// That of a "Number" box.
     Number,
-    Var,
+    /// Which piece a box uses, or which input of its own piece it gives.
+    Which,
     /// How a variable changes, two numbers are put together, or compared.
     Op,
     /// Which objective.
@@ -171,7 +173,13 @@ pub fn things(words: Words, slot: &SlotInfo) -> Vec<Thing> {
     match slot.takes {
         SlotType::Item => facts.items.clone(),
         SlotType::Monster => facts.monsters.clone(),
-        SlotType::Spot => facts.spots.clone(),
+        SlotType::Place => facts.places.clone(),
+        SlotType::Area => facts.areas.clone(),
+        SlotType::Object => facts.objects.clone(),
+        SlotType::Variable => {
+            let vars = words.story.vars.iter();
+            vars.map(|var| thing(var.id, &var.name, "")).collect()
+        }
         SlotType::Person => {
             let mut all = Vec::new();
             if slot.at == SlotAt::Speaker {
@@ -197,16 +205,30 @@ pub fn things(words: Words, slot: &SlotInfo) -> Vec<Thing> {
 pub fn choices(words: Words, kind: &Kind, field: Field) -> Vec<Thing> {
     let facts = words.facts;
     match (field, kind) {
+        (Field::Slot(SlotAt::Target(i)), Kind::Stage { objectives, .. })
+            if objectives
+                .get(i)
+                .is_some_and(|goal| goal.kind == ObjectiveKind::Escort) =>
+        {
+            facts.persons.clone()
+        }
         (Field::Slot(at), kind) => kind
             .slot(at)
             .map_or_else(Vec::new, |slot| things(words, &slot)),
+        (Field::Which, Kind::Piece { .. }) => {
+            let pieces = facts.pieces.iter();
+            pieces.map(|p| thing(&p.key, &p.name, "")).collect()
+        }
+        (Field::Which, Kind::PieceInput { .. }) => {
+            let inputs = facts.piece_of(words.story).map(|piece| &piece.inputs);
+            let inputs = inputs.into_iter().flatten();
+            inputs
+                .map(|input| thing(input.id, &input.name, type_name(input.takes)))
+                .collect()
+        }
         (Field::Thing, Kind::Item { .. }) => facts.items.clone(),
         (Field::Thing, Kind::Monster { .. }) => facts.monsters.clone(),
         (Field::Thing, Kind::Person { .. }) => facts.who.clone(),
-        (Field::Var, kind) if kind.var().is_some() => {
-            let vars = words.story.vars.iter();
-            vars.map(|var| thing(var.id, &var.name, "")).collect()
-        }
         (Field::Op, Kind::Set { .. }) => numbered(words::SET_OPS.map(|op| (words::set_op(op), ""))),
         (Field::Op, Kind::Math { .. }) => {
             numbered(MATH_OPS.map(|op| (math_op(op), about_math(op))))
@@ -250,11 +272,14 @@ pub fn choose(words: Words, kind: &mut Kind, field: Field, key: &str) {
     let place = key.parse::<usize>().unwrap_or(usize::MAX);
     match (field, kind) {
         (Field::Slot(at), kind) => {
-            let story = at == SlotAt::Story;
-            let held = if story && key.is_empty() {
-                Held::Empty
-            } else {
-                Held::Key(key.to_owned())
+            let takes = kind.slot(at).map(|slot| slot.takes);
+            let held = match takes {
+                Some(SlotType::Story) if key.is_empty() => Held::Empty,
+                Some(SlotType::Variable) => match key.parse() {
+                    Ok(id) => Held::Var(VarId(id)),
+                    Err(_) => return,
+                },
+                _ => Held::Key(key.to_owned()),
             };
             kind.put(at, held);
             if let Kind::Is { question } = kind {
@@ -272,9 +297,17 @@ pub fn choose(words: Words, kind: &mut Kind, field: Field, key: &str) {
             | Kind::Monster { monster: held }
             | Kind::Person { person: held },
         ) => key.clone_into(held),
-        (Field::Var, kind) => {
-            if let (Some(var), Ok(id)) = (kind.var_mut(), key.parse()) {
-                *var = VarId(id);
+        (Field::Which, kind @ Kind::Piece { .. }) => {
+            if let Some(piece) = words.facts.piece(key) {
+                *kind = other_piece(kind, piece);
+            }
+        }
+        (Field::Which, Kind::PieceInput { input, gives }) => {
+            let piece = words.facts.piece_of(words.story);
+            let known = key.parse().ok();
+            let known = known.and_then(|id| piece?.input(id));
+            if let Some(known) = known {
+                (*input, *gives) = (known.id, known.takes);
             }
         }
         (Field::Op, Kind::Set { op, .. }) => {
@@ -313,10 +346,12 @@ pub fn chosen(kind: &Kind, field: Field) -> Option<String> {
         (Field::Slot(at), kind) => match kind.slot(at)?.holds {
             Held::Key(key) => Some(key),
             Held::Empty => Some(String::new()),
+            Held::Var(id) => Some(id.to_string()),
             _ => None,
         },
         (Field::Thing, kind) => kind.key().map(str::to_owned),
-        (Field::Var, kind) => kind.var().map(|var| var.to_string()),
+        (Field::Which, Kind::Piece { piece, .. }) => Some(piece.clone()),
+        (Field::Which, Kind::PieceInput { input, .. }) => Some(input.to_string()),
         (Field::Op, Kind::Set { op, .. }) => {
             place(words::SET_OPS.iter().position(|other| other == op))
         }
@@ -347,6 +382,9 @@ pub fn range(field: Field) -> RangeInclusive<i64> {
             SlotAt::TakeCount(_) | SlotAt::GiveCount(_) | SlotAt::Count(_) => 1..=65_535,
             SlotAt::TakeGold | SlotAt::GiveGold | SlotAt::GiveXp => 0..=1_000_000_000,
             SlotAt::Percent => 0..=100,
+            SlotAt::Seconds => 1..=i64::from(story::file::MAX_WAIT),
+            SlotAt::TimeLimit => 0..=i64::from(story::file::MAX_TIME_LIMIT),
+            SlotAt::By => -200..=200,
             _ => ANY,
         },
         _ => ANY,
@@ -402,10 +440,12 @@ fn is_known(words: Words, slot: &SlotInfo, key: &str) -> bool {
     match slot.takes {
         SlotType::Item => titles.items.contains_key(key),
         SlotType::Monster => titles.monsters.contains_key(key),
-        SlotType::Spot => titles.spots.contains_key(key),
+        SlotType::Place => titles.spots.contains_key(key) || titles.areas.contains_key(key),
+        SlotType::Area => titles.areas.contains_key(key),
+        SlotType::Object => titles.objects.contains_key(key),
         SlotType::Person => titles.who.contains_key(key) || slot.at == SlotAt::Speaker && special(),
         SlotType::Story => key == words.story.key || titles.stories.contains_key(key),
-        SlotType::Number | SlotType::YesNo => true,
+        SlotType::Number | SlotType::YesNo | SlotType::Variable => true,
     }
 }
 
@@ -424,12 +464,19 @@ pub fn shown(words: Words, plain: &story::Words, kind: &Kind, field: Field) -> O
             Held::Number(_) => (Looks::Number, false),
             Held::Key(key) => (Looks::List, !is_known(words, &slot, key)),
             Held::Empty => (Looks::List, false),
+            Held::Var(id) => {
+                let known = super::vars::name(words.story, *id).is_some();
+                (Looks::List, !known)
+            }
         };
         let mut text = plain.slot(&slot);
         if let (true, Held::Key(key)) = (missing, &slot.holds) {
             text = unknown(key);
         }
-        if at == SlotAt::Story && !missing {
+        if missing && slot.takes == SlotType::Variable {
+            text = unknown("");
+        }
+        if matches!(slot.takes, SlotType::Story | SlotType::Variable) && !missing {
             // Not in quotation marks, as it would be in a sentence.
             text = text.trim_matches('"').to_owned();
         }
@@ -477,13 +524,39 @@ pub fn shown(words: Words, plain: &story::Words, kind: &Kind, field: Field) -> O
             let all = choices(words, kind, field);
             match all.into_iter().find(|thing| thing.key == now) {
                 Some(thing) => list(thing.label, false),
-                None if field == Field::Var && now != "0" => list(unknown(&now), true),
                 None if field == Field::Answer => list("a stage that is gone".to_owned(), true),
-                None if field == Field::Var => list("choose one".to_owned(), true),
+                None if matches!(kind, Kind::PieceInput { .. }) => {
+                    list("choose an input".to_owned(), true)
+                }
                 None => list(unknown(&now), true),
             }
         }
     })
+}
+
+/// A box of a piece that is to use another one: what fits stays.
+fn other_piece(kind: &Kind, piece: &PieceFile) -> Kind {
+    let mut kind = kind.clone();
+    if let Kind::Piece { piece: used, .. } = &mut kind {
+        used.clone_from(&piece.key);
+    }
+    piece.renew(&kind).unwrap_or(kind)
+}
+
+/// What an input of a piece can be, for lists.
+pub fn type_name(takes: SlotType) -> &'static str {
+    match takes {
+        SlotType::Number => "a number",
+        SlotType::Item => "an item",
+        SlotType::Monster => "a monster",
+        SlotType::Person => "a person",
+        SlotType::Place => "a spot or an area",
+        SlotType::Area => "an area",
+        SlotType::Object => "an object",
+        SlotType::Variable => "a variable",
+        SlotType::Story => "a quest",
+        SlotType::YesNo => "yes or no",
+    }
 }
 
 fn unknown(key: &str) -> String {
@@ -510,7 +583,16 @@ pub fn slot_name(kind: &Kind, at: SlotAt) -> String {
         (SlotAt::When, _) => "only if".into(),
         (SlotAt::Answer(i), _) => nth("answer", i),
         (SlotAt::Input(i), _) => nth("condition", i),
+        (SlotAt::Who, Kind::Regard { .. } | Kind::ChangeRegard { .. }) => "person".into(),
         (SlotAt::Who, _) => "spoken to".into(),
+        (SlotAt::Area, _) => "area".into(),
+        (SlotAt::Object, _) => "object".into(),
+        (SlotAt::Variable, _) => "variable".into(),
+        (SlotAt::By, _) => "by how much".into(),
+        (SlotAt::Seconds, _) => "seconds".into(),
+        (SlotAt::Goal(i), _) => nth("where to, objective", i),
+        (SlotAt::TimeLimit, _) => "time limit".into(),
+        (SlotAt::Piece(i), _) => nth("input", i),
         (SlotAt::Monster, _) => "monster".into(),
         (SlotAt::Item, _) => "item".into(),
         (SlotAt::Speaker, _) => "speaker".into(),
@@ -547,7 +629,7 @@ mod tests {
         };
         let fields = [
             Field::Thing,
-            Field::Var,
+            Field::Which,
             Field::Op,
             Field::What,
             Field::Answer,
