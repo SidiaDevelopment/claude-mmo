@@ -291,7 +291,7 @@ Where these differ from the sections above, these apply.
   stays for the conversation, but at most 60 s longer than the day allows. Several players can talk
   to one person; each has a conversation of their own.
 - After `EnteredWorld` comes one `Quest` for each quest ever begun, also after a portal.
-  Later one comes whenever phase, stage or counts change.
+  Later one comes whenever phase, stage, counts, time or the numbers in its text change.
 - Objectives: `kill` counts for all who share the experience of the kill. `collect` is what is in the bag
   (not what is worn) and can go down again until the stage is over. `reach` is a living player within
   3 m of the step of the spot, looked at four times a second; `talk` is speaking to that person.
@@ -315,11 +315,49 @@ Where these differ from the sections above, these apply.
   story goes on, and the player is told nothing.
 - A `roll` gives one number for a whole conversation, so what somebody promises is what they pay. The
   next conversation rolls again. A `chance` is rolled anew by each box that asks.
-- Texts of the quest log come from the files of the client, which does not know variables or
-  what is worked out from them: it shows a "?" there.
+- Texts of the quest log come from the files of the client. The numbers in the text of a stage
+  come with `Quest` (`values`, in the order in which they stand in the text).
 - Experience of a story is given by the same rules as that of a kill (`XpGained`, `LevelUp`).
 - A quest whose stage is no longer in the data is given up on entering: a `Notice` says so, and it
   can be begun again. One whose story is gone is kept in the database but not sent.
+
+### Areas, objects, time, people who follow
+- Areas and objects are looked at four times a second. An area counts for a living player, at the
+  moment of coming in; whoever is in it already when a stage asks for it has come there.
+- `Use` counts within 3 m (`USE_RANGE`) of an object of the same map that is of use to the player at
+  that moment, at most twice a second. Everything else is ignored without an answer: an unknown
+  object, one far away or of another map, and any use by the dead, in a trade or while logging out.
+- `Useful` lists all objects of the map that are of use now, and comes again as a whole when that
+  changes. After `EnteredWorld` there are none until it comes.
+- The time limit of a stage is a moment of the clock of the server and is stored. It goes on while
+  the player is away and while the core is down, and is looked at once a second and on entering.
+  `time_left` holds for the moment when the message is sent.
+- A `wait` belongs to the visit: leaving, a portal and the end of the core lose it, and what comes
+  behind it. So put no `wait` between a reward and the next stage.
+- A person begins to follow within 12 m of the player, one player at a time; others are told the
+  `busy` text. They walk at up to `[townsfolk] follow_speed` and stop 2 m behind. They have arrived
+  when the player is at the place and they are within 6 m.
+- They are lost after 20 s at more than 30 m, and at once by a death, a portal or logging out; that is stored.
+  They then walk home. After a restart of the core nobody follows and nothing is lost: talking
+  to the person begins it again.
+
+### Marks, regard, the party
+- `Marks` has only those that changed; who is not named has the mark they had, at first none.
+  Marks and useful objects are worked out at most once a second for each player, for those in view, and
+  only after something they depend on changed: quests, variables, regard, items, gold, level, who is
+  in view, the hour or the weather. A mark is a hint: what can really begin is decided by the talk.
+- Regard is a number from -100 to 100 for each person and NPC. The client is not told.
+- When a quest with `share` begins, party members on the same map within 30 m who could begin
+  it get `QuestOffered` and have 30 s. `AnswerQuest` for a quest that was not offered, or too late, is
+  ignored, and everything is looked at again when it is accepted. Offers do not outlive a portal or a reload.
+
+### New stories without a restart
+- With `STORY_RELOAD=1` (for whoever writes stories; off otherwise) the core looks at `data/stories`
+  every 2 s. Files with a mistake are logged and the old stories stay.
+- New ones are taken over between two ticks, once no exchange is being stored. Conversations end,
+  offers are gone, and every client gets `StoriesReloaded` and then all quests, marks and
+  useful objects again. It has to read its own files again as well.
+- A quest in a stage that no longer exists is given up with a `Notice`, as on entering.
 
 ### Exactly once
 - Everything a player has achieved (`xp`, `level`, quests, variables) has a number, `progress_rev`. Each

@@ -188,10 +188,12 @@ interpretations listed in `crates/story/README.md` are accepted, except:
   are checked as before.
 * Database work never blocks the tick: exchanges go the way purchases go.
 
-## Protocol 6
+## Protocol 7
 
 Requests: `Talk { target: EntityId }`, `TalkContinue`, `TalkChoose { option:
-u8 }` (position in the list last sent), `TalkLeave`.
+u8 }` (position in the list last sent), `TalkLeave`, `Use { object: ObjectId
+}` (within `USE_RANGE`, 3 m), `AnswerQuest { story, accept }` (to
+`QuestOffered`).
 
 Events:
 
@@ -199,10 +201,22 @@ Events:
   `Narrator`.
 * `TalkOptions { options: Vec<String> }`, also used for choosing a topic.
 * `TalkEnded { shop: Option<EntityId> }`: over; open that NPC's shop if set.
-* `Quest { story: StoryId, phase, stage: Option<u16>, counts: Vec<u16> }`:
-  sent for every quest that is not `none` after entering the world, and on
-  every change.
+* `Quest { story: StoryId, phase, stage: Option<u16>, counts: Vec<u16>,
+  values: Vec<i64>, time_left: Option<u32> }`: sent for every quest that is
+  not `none` after entering the world, and on every change. `values` are the
+  numbers in the text of the stage, `time_left` seconds.
 * `Notice { text }`.
+* `Marks { marks: Vec<(EntityId, Mark)> }`: what those in view have for the
+  player, only those that changed. `Mark` is `Nothing`, `Talk`, `Step`, `New`
+  or `HandIn`.
+* `Useful { objects: Vec<ObjectId> }`: all objects of the map that can be used
+  now.
+* `QuestOffered { story, from: String, seconds: u8 }`: somebody of the party
+  has begun it.
+* `StoriesReloaded`: read `data/stories` again; quests, marks and useful
+  objects follow anew.
+
+Who follows a player is not told: they walk like everybody.
 
 Lines and options are sent as text with the placeholders filled in: they
 are words to show, not identifiers, and the server decides them. Names of
@@ -212,12 +226,15 @@ its own copy of `data/stories` by story and node id.
 ## Database (migration 0004)
 
 * `character_quests (character_id, story_id, phase, stage, counts,
-  updated_at)`, primary key (character, story); `phase` 1 active, 2 done,
-  3 failed (no row: none); `stage` the node id or NULL; `counts` an integer
-  array, one per objective.
+  deadline, updated_at)`, primary key (character, story); `phase` 1 active,
+  2 done, 3 failed (no row: none); `stage` the node id or NULL; `counts` an
+  integer array, one per objective; `deadline` Unix seconds or NULL.
 * `character_story_vars (character_id, story_id, var_id, value)`, primary
   key of the first three.
-* Both are deleted with the character and checked for ranges.
+* `character_regards (character_id, who_kind, who_id, value)`, primary key of
+  the first three; `who_kind` 1 a person, 2 an NPC; `value` -100 to 100 (no
+  row: 0).
+* All are deleted with the character and checked for ranges.
 
 ## Client
 
