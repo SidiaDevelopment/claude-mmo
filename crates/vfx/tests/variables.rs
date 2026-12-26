@@ -169,3 +169,37 @@ fn a_library_plays_variants_by_name_and_saves_them() {
     assert!(!folder.join("fire.variants").exists() && library.get("fire:mild").is_none());
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+/// The effects of the game: each is sound as it is written, as each of its
+/// variants, and with every variable at the least and at the most it may be
+/// set to.
+#[test]
+fn the_effects_of_the_game_are_sound_at_the_bounds_of_their_variables() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/vfx");
+    let library = Library::open(&folder);
+    assert_eq!(library.errors(), Vec::<String>::new());
+    assert_eq!(library.warnings(), Vec::<String>::new());
+    let names: Vec<String> = library.names().map(str::to_owned).collect();
+    assert!(names.len() >= 6, "{names:?}");
+    for name in &names {
+        let effect = library.get(name).unwrap();
+        for variant in library.variants(name).unwrap().keys() {
+            assert!(library.get(&format!("{name}:{variant}")).is_some());
+        }
+        for variable in &effect.variables {
+            for bound in [variable.least, variable.most] {
+                let setting = match variable.default {
+                    Setting::Number(_) => Setting::Number(bound),
+                    Setting::Color(_) => Setting::Color([bound; 3]),
+                };
+                let mut settings = Settings::new();
+                settings.insert(variable.name.clone(), setting);
+                assert!(
+                    library.with_settings(name, &settings).is_some(),
+                    "{name}: \"{}\" set to {bound} gives no effect",
+                    variable.name
+                );
+            }
+        }
+    }
+}

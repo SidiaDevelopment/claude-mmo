@@ -4,6 +4,12 @@
   "length": 0.54,
   "fade_out": 0.1,
   "points": ["blade_base", "blade_tip"],
+  "variables": {
+    "steel": {"value": [0.75, 0.71, 0.625], "note": "The colour of the streak and of its bright edge. Orange for a blade of fire, pale blue for one of frost."},
+    "strength": {"value": 1, "least": 0, "most": 1, "note": "How clearly the streak is seen: less for a fainter one."},
+    "tail": {"value": 0.25, "least": 0.1, "most": 0.6, "note": "The seconds that the streak hangs behind the blade. Its thin bright edge keeps its own length."},
+    "sparks": {"value": 1, "least": 0, "most": 4, "note": "How many sparks fly off the tip: 0 for none."}
+  },
   "layers": [
     {
       "name": "trail",
@@ -14,10 +20,10 @@
       "from": "blade_base",
       "to": "blade_tip",
       "part": [0.15, 1],
-      "trail": 0.25,
+      "trail": "$tail",
       "picture": "slash",
-      "color": [1.5, 1.42, 1.25],
-      "alpha": [[0, 0.0], [0.15, 0.85, "out"], [0.75, 0.85], [1, 0.0, "in"]],
+      "color": "$steel * 2",
+      "alpha": [[0, 0.0], [0.15, "$strength * 0.85", "out"], [0.75, "$strength * 0.85"], [1, 0.0, "in"]],
       "fade_u": [0, 0.6],
       "fade_v": [0.25, 0.04]
     },
@@ -31,8 +37,8 @@
       "to": "blade_tip",
       "part": [0.9, 1],
       "trail": 0.16,
-      "color": [2.6, 2.4, 2.0],
-      "alpha": [[0, 0.0], [0.15, 0.6, "out"], [0.75, 0.6], [1, 0.0, "in"]],
+      "color": ["$steel.r * 3.4666667", "$steel.g * 3.380282", "$steel.b * 3.2"],
+      "alpha": [[0, 0.0], [0.15, "$strength * 0.6", "out"], [0.75, "$strength * 0.6"], [1, 0.0, "in"]],
       "fade_u": [0.02, 0.9],
       "fade_v": [0.4, 0.4]
     },
@@ -43,7 +49,7 @@
       "start": 0.24,
       "length": 0.12,
       "at": "blade_tip",
-      "rate": 45,
+      "rate": "$sparks * 45",
       "style": {
         "preset": "sparks",
         "life": [0.12, 0.3],

@@ -3,6 +3,13 @@
   "note": "origin is the caster. The moments: 0 the circle opens, 4.6 the wave is released.",
   "length": 8.2,
   "fade_out": 0.5,
+  "variables": {
+    "glow": {"value": [1.0, 0.6, 0.125], "note": "The colour of the holy light: the circle, the pillar, the wave, the motes and its light. Pale blue for the light of the moon."},
+    "reach": {"value": 16, "least": 6, "most": 30, "note": "How far the wave runs over the ground, in metres."},
+    "motes": {"value": 1, "least": 0, "most": 2, "note": "How many motes of light are drawn in, rise and stay in the air: 0 for none."},
+    "light": {"value": 1, "least": 0, "most": 2, "note": "How bright the cast lights what is around: 0 for no light."},
+    "shake": {"value": 1, "least": 0, "most": 2, "note": "How hard the camera shakes at the release: 0 for a still camera."}
+  },
   "layers": [
     {
       "name": "circle",
@@ -59,11 +66,7 @@
         ]
       ],
       "dissolve_glow": 4,
-      "color": [
-        6,
-        3.9,
-        1.0
-      ],
+      "color": ["$glow.r * 6", "$glow.g * 6.5", "$glow.b * 8"],
       "brightness": [
         [
           0,
@@ -122,11 +125,7 @@
       ],
       "spin": -30,
       "picture": "rune_circle_b",
-      "color": [
-        4,
-        2.6,
-        0.8
-      ],
+      "color": ["$glow.r * 4", "$glow.g * 4.333333", "$glow.b * 6.4"],
       "alpha": [
         [
           0,
@@ -162,11 +161,11 @@
       "rate": [
         [
           0,
-          25
+          "$motes * 25"
         ],
         [
           1,
-          240,
+          "$motes * 240",
           "in"
         ]
       ],
@@ -191,24 +190,9 @@
         "fade_in": 0.25,
         "softness": 0,
         "color": [
-          [
-            5,
-            3.2,
-            1,
-            0
-          ],
-          [
-            9,
-            6,
-            2,
-            1
-          ],
-          [
-            14,
-            11,
-            5,
-            0
-          ]
+          ["$glow.r * 5", "$glow.g * 5.333333", "$glow.b * 8", 0],
+          ["$glow.r * 9", "$glow.g * 10", "$glow.b * 16", 1],
+          ["$glow.r * 14", "$glow.g * 18.333332", "$glow.b * 40", 0]
         ]
       }
     },
@@ -226,11 +210,11 @@
       "rate": [
         [
           0,
-          12
+          "$motes * 12"
         ],
         [
           1,
-          45
+          "$motes * 45"
         ]
       ],
       "style": {
@@ -262,24 +246,9 @@
         ],
         "softness": 0,
         "color": [
-          [
-            6,
-            4,
-            1.4,
-            0
-          ],
-          [
-            8,
-            5.4,
-            1.8,
-            1
-          ],
-          [
-            5,
-            3.3,
-            1,
-            0
-          ]
+          ["$glow.r * 6", "$glow.g * 6.6666665", "$glow.b * 11.2", 0],
+          ["$glow.r * 8", "$glow.g * 9", "$glow.b * 14.4", 1],
+          ["$glow.r * 5", "$glow.g * 5.4999995", "$glow.b * 8", 0]
         ]
       }
     },
@@ -348,11 +317,7 @@
         0.08,
         -1.2
       ],
-      "color": [
-        5,
-        3.3,
-        0.9
-      ],
+      "color": ["$glow.r * 5", "$glow.g * 5.4999995", "$glow.b * 7.2"],
       "brightness": [
         [
           0,
@@ -452,11 +417,7 @@
           "in"
         ]
       ],
-      "color": [
-        10,
-        8.5,
-        5
-      ],
+      "color": ["$glow.r * 10", "$glow.g * 14.166666", "$glow.b * 40"],
       "rim": -3
     },
     {
@@ -484,11 +445,7 @@
       ],
       "spin": 12,
       "picture": "rays",
-      "color": [
-        5,
-        3.4,
-        1.2
-      ],
+      "color": ["$glow.r * 5", "$glow.g * 5.6666665", "$glow.b * 9.6"],
       "alpha": [
         [
           0,
@@ -516,11 +473,7 @@
         1.8,
         0
       ],
-      "color": [
-        1.0,
-        0.85,
-        0.55
-      ],
+      "color": ["$glow.r", "$glow.g * 1.4166666", "$glow.b * 4.4"],
       "intensity": [
         [
           0,
@@ -528,17 +481,17 @@
         ],
         [
           0.57,
-          14,
+          "$light * 14",
           "in"
         ],
         [
           0.58,
-          90,
+          "$light * 90",
           "step"
         ],
         [
           0.7,
-          20,
+          "$light * 20",
           "out"
         ],
         [
@@ -580,7 +533,7 @@
         ],
         [
           1,
-          0.02,
+          "$shake * 0.02",
           "in"
         ]
       ],
@@ -611,11 +564,7 @@
         ]
       ],
       "picture": "flare",
-      "color": [
-        16,
-        14,
-        9
-      ],
+      "color": ["$glow.r * 16", "$glow.g * 23.333332", "$glow.b * 72"],
       "alpha": [
         [
           0,
@@ -651,11 +600,7 @@
           "out"
         ]
       ],
-      "color": [
-        12,
-        10,
-        6
-      ],
+      "color": ["$glow.r * 12", "$glow.g * 16.666666", "$glow.b * 48"],
       "rim": -2,
       "alpha": [
         [
@@ -690,7 +635,7 @@
         ],
         [
           1,
-          16,
+          "$reach",
           "out"
         ]
       ],
@@ -702,19 +647,11 @@
       "color": [
         [
           0,
-          [
-            12,
-            8.5,
-            3
-          ]
+          ["$glow.r * 12", "$glow.g * 14.166666", "$glow.b * 24"]
         ],
         [
           1,
-          [
-            6,
-            3.9,
-            1.0
-          ]
+          ["$glow.r * 6", "$glow.g * 6.5", "$glow.b * 8"]
         ]
       ],
       "alpha": [
@@ -760,7 +697,7 @@
         ],
         [
           1,
-          16,
+          "$reach",
           "out"
         ]
       ],
@@ -800,11 +737,7 @@
         0,
         -1.0
       ],
-      "color": [
-        7,
-        4.5,
-        1.2
-      ],
+      "color": ["$glow.r * 7", "$glow.g * 7.5", "$glow.b * 9.6"],
       "alpha": [
         [
           0,
@@ -847,15 +780,11 @@
         ],
         [
           1,
-          15,
+          "$reach * 0.9375",
           "out"
         ]
       ],
-      "color": [
-        1.6,
-        1.05,
-        0.3
-      ],
+      "color": ["$glow.r * 1.6", "$glow.g * 1.7499999", "$glow.b * 2.4"],
       "alpha": [
         [
           0,
@@ -887,11 +816,11 @@
       "rate": [
         [
           0,
-          380
+          "$motes * 380"
         ],
         [
           1,
-          120
+          "$motes * 120"
         ]
       ],
       "area_scale": [
@@ -901,7 +830,7 @@
         ],
         [
           1,
-          16,
+          "$reach",
           "out"
         ]
       ],
@@ -934,24 +863,9 @@
         ],
         "softness": 0,
         "color": [
-          [
-            10,
-            7,
-            2.5,
-            0
-          ],
-          [
-            9,
-            6,
-            2,
-            1
-          ],
-          [
-            5,
-            3.3,
-            1,
-            0
-          ]
+          ["$glow.r * 10", "$glow.g * 11.666666", "$glow.b * 20", 0],
+          ["$glow.r * 9", "$glow.g * 10", "$glow.b * 16", 1],
+          ["$glow.r * 5", "$glow.g * 5.4999995", "$glow.b * 8", 0]
         ]
       }
     },
@@ -970,7 +884,7 @@
       "rate": [
         [
           0,
-          90
+          "$motes * 90"
         ],
         [
           1,
@@ -985,7 +899,7 @@
           2.8
         ],
         "area": {
-          "disc": 13
+          "disc": "$reach * 0.8125"
         },
         "direction": [
           0,
@@ -1005,24 +919,9 @@
         ],
         "softness": 0,
         "color": [
-          [
-            6,
-            4,
-            1.4,
-            0
-          ],
-          [
-            7,
-            4.7,
-            1.6,
-            0.9
-          ],
-          [
-            4,
-            2.6,
-            0.8,
-            0
-          ]
+          ["$glow.r * 6", "$glow.g * 6.6666665", "$glow.b * 11.2", 0],
+          ["$glow.r * 7", "$glow.g * 7.833333", "$glow.b * 12.8", 0.9],
+          ["$glow.r * 4", "$glow.g * 4.333333", "$glow.b * 6.4", 0]
         ]
       }
     },
@@ -1058,24 +957,9 @@
           1.5
         ],
         "color": [
-          [
-            16,
-            14,
-            8,
-            1
-          ],
-          [
-            10,
-            8,
-            3.5,
-            1
-          ],
-          [
-            5,
-            4,
-            1.5,
-            0
-          ]
+          ["$glow.r * 16", "$glow.g * 23.333332", "$glow.b * 64", 1],
+          ["$glow.r * 10", "$glow.g * 13.333333", "$glow.b * 28", 1],
+          ["$glow.r * 5", "$glow.g * 6.6666665", "$glow.b * 12", 0]
         ]
       }
     },
@@ -1087,7 +971,7 @@
       "strength": [
         [
           0,
-          0.07
+          "$shake * 0.07"
         ],
         [
           1,
@@ -1098,7 +982,7 @@
       "turn": [
         [
           0,
-          0.35
+          "$shake * 0.35"
         ],
         [
           1,
