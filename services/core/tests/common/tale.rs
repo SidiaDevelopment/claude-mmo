@@ -17,7 +17,7 @@ use story::VarId;
 use uuid::Uuid;
 
 use super::harness::*;
-use super::{real_data_dir, timings, Event};
+use super::{input, real_data_dir, timings, Event};
 
 pub const SESSION: &str = "a";
 /// Real seconds of one hour of the day, with 60 minutes a day.
@@ -46,7 +46,7 @@ const BOUNTY: &str = r#"{
   "quest": { "summary": "One wolf less.", "repeatable": false },
   "vars": [{ "id": 1, "name": "paid" }],
   "last_var": 1,
-  "last_node": 7,
+  "last_node": 8,
   "nodes": [
     { "id": 1, "kind": "talk", "at": [0, 0], "who": "captain", "topic": "", "next": 2 },
     { "id": 2, "kind": "start", "at": [0, 0], "next": 3 },
@@ -55,7 +55,8 @@ const BOUNTY: &str = r#"{
     { "id": 4, "kind": "exchange", "at": [0, 0], "take": [], "take_gold": 0, "give": [],
       "give_gold": { "from": 6 }, "give_xp": 5, "ok": 7, "failed": null },
     { "id": 6, "kind": "roll", "at": [0, 0], "from": 1, "to": 1000000 },
-    { "id": 7, "kind": "set", "at": [0, 0], "var": 1, "op": "=", "value": { "from": 6 }, "next": 5 },
+    { "id": 7, "kind": "set", "at": [0, 0], "var": 1, "op": "=", "value": { "from": 6 }, "next": 8 },
+    { "id": 8, "kind": "change_regard", "at": [0, 0], "who": "captain", "by": 7, "next": 5 },
     { "id": 5, "kind": "finish", "at": [0, 0], "outcome": "done" }
   ]
 }"#;
@@ -138,6 +139,9 @@ pub struct Tale {
     pub data: GameData,
     pub character: Uuid,
     pub me: EntityId,
+    /// Where the character is, and the number of its next step.
+    pub position: Vec3,
+    seq: u32,
     pub seen: HashMap<EntityId, (EntityKind, Vec3)>,
     /// Everything the client was told since it was last asked for.
     pub told: Vec<GameEvent>,
@@ -178,6 +182,8 @@ impl Tale {
             data,
             character,
             me: EntityId(0),
+            position: Vec3::default(),
+            seq: 0,
             seen: HashMap::new(),
             told: Vec::new(),
             time,
@@ -327,7 +333,10 @@ impl Tale {
                 continue;
             }
             match &event {
-                Event::Message(_, protocol::ServerMsg::EnteredWorld(w)) => self.me = w.you,
+                Event::Message(_, protocol::ServerMsg::EnteredWorld(w)) => {
+                    (self.me, self.position) = (w.you, w.position);
+                    self.seq = w.next_input_seq;
+                }
                 Event::Message(_, protocol::ServerMsg::Game(GameEvent::Spawn(s))) => {
                     self.seen.insert(s.id, (s.kind.clone(), s.position));
                 }
@@ -335,6 +344,9 @@ impl Tale {
                     self.seen.remove(id);
                 }
                 Event::Move(_, moved) => {
+                    if let Some(ack) = &moved.ack {
+                        self.position = ack.position;
+                    }
                     for entity in &moved.entities {
                         if let Some(seen) = self.seen.get_mut(&entity.id) {
                             seen.1 = entity.position;
@@ -353,6 +365,38 @@ impl Tale {
             self.settle();
             self.listen();
         }
+    }
+
+    /// Runs along a line of places, straight from one to the next.
+    pub fn run_along(&mut self, places: &[Vec3]) {
+        for place in places {
+            for _ in 0..2000 {
+                let (dx, dz) = (place.x - self.position.x, place.z - self.position.z);
+                let left = dx.hypot(dz);
+                if left < 0.4 {
+                    break;
+                }
+                let stride = self.data.game.player.move_speed * 0.05;
+                let speed = (left / stride).min(1.0) / left;
+                let step = input(self.seq, [dx * speed, dz * speed]);
+                self.seq += 1;
+                self.h.send_inputs(self.character, SESSION, vec![step]);
+                self.run(1);
+            }
+            let left = collision::distance(self.position, *place);
+            assert!(left < 0.5, "stopped {left} m before {place:?}");
+        }
+    }
+
+    /// The way of a player to a place of the map that they are on.
+    pub fn way(&self, map: &str, to: [f32; 2]) -> Vec<Vec3> {
+        let map = &self.data.maps[map];
+        let world = collision::CollisionWorld::new(map);
+        let radius = 0.5;
+        let grid = collision::path::NavGrid::new(map, &world, radius);
+        let mut finder = collision::path::PathFinder::with_limit(200_000);
+        let to = world.ground_at(to);
+        finder.find(&grid, &world, self.position, to).unwrap()
     }
 
     pub fn heard(&mut self) -> Vec<GameEvent> {
@@ -448,6 +492,13 @@ impl Tale {
         let sim = &self.h.sim;
         sim.story_var(self.character, story(key), VarId(var))
             .unwrap()
+    }
+
+    /// What somebody of the town thinks of the character.
+    pub fn regard(&self, person: &str) -> i32 {
+        let people = &self.data.people["town"];
+        let who = story::Who::Person(people.persons.by_key(person).unwrap().id);
+        self.h.sim.regard(self.character, who).unwrap()
     }
 
     pub fn count(&self, item: &str) -> u32 {

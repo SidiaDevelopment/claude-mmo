@@ -42,7 +42,7 @@ enum Next {
 
 impl MapState {
     /// An NPC or townsperson on the map.
-    fn somebody(&self, id: EntityId) -> Option<(Who, Vec3)> {
+    pub(super) fn somebody(&self, id: EntityId) -> Option<(Who, Vec3)> {
         if let Some((npc, position)) = self.npc(id) {
             return Some((Who::Npc(npc.id), position));
         }
@@ -141,6 +141,7 @@ impl MapState {
     }
 
     fn greet(&mut self, id: EntityId, who: Who) {
+        self.begin_escorts(id, |escort| Who::Person(escort.who) == who);
         let talk = self.ask_stories(id, |stories, view, dice| stories.talk(who, view, dice));
         match talk {
             None | Some(Talk::Nothing) => self.end_talk(id, None),
@@ -253,7 +254,12 @@ impl MapState {
     pub(super) fn listeners(&self) -> HashMap<EntityId, [f32; 2]> {
         let mut last: HashMap<EntityId, ((u32, u32), [f32; 2])> = HashMap::new();
         for (id, player) in &self.players {
-            if let Some(talk) = &player.talk {
+            // Whoever follows one player does not stop for another.
+            let is_free = |talk: &&Conversation| {
+                let leader = self.townsfolk.leader_of(talk.target);
+                leader.is_none_or(|leader| leader == *id)
+            };
+            if let Some(talk) = player.talk.as_ref().filter(is_free) {
                 let at = player.character.position;
                 let since = (talk.heard, id.0);
                 let known = last.entry(talk.target).or_insert((since, [at.x, at.z]));

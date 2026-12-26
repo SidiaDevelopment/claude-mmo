@@ -357,6 +357,7 @@ impl MapState {
                 },
             );
             self.leave_deal(player_id, TradeClosed::Died, Some(TradeClosed::Died));
+            self.lose_followers(player_id);
         }
     }
 

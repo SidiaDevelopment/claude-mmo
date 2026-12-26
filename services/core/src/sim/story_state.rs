@@ -5,18 +5,25 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 use protocol::{ItemId, StoryId};
-use story::{Change, Entry, Exchange, Quest, QuestBook, Reason, Run, Stories, Target, VarId};
+use story::{
+    By, Change, Entry, Exchange, Quest, QuestBook, Reason, Run, Stories, Target, VarId, Who,
+};
 
 use crate::store::StoredStories;
 
 /// Runs that may wait for an exchange to be written. Only a story that makes
 /// itself begin over and over comes near it.
 const MAX_WAITING: usize = 256;
+/// Runs that may let time pass at once. Only a story that is made to begin again
+/// and again comes near it.
+const MAX_LATER: usize = 64;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct Memory {
     pub quests: QuestBook,
     pub vars: BTreeMap<(StoryId, VarId), i32>,
+    /// What people think of the character. Not here: 0.
+    pub regards: BTreeMap<Who, i32>,
 }
 
 /// An exchange that a story asks for, with what belongs to it.
@@ -25,6 +32,32 @@ pub(super) struct Order {
     pub story: StoryId,
     pub exchange: Exchange,
     pub with: Vec<Change>,
+}
+
+/// Where a run without a conversation began, until it has moved its quest: the
+/// quest is still in the stage that was completed.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Origin {
+    pub entry: Entry,
+    /// The run has changed something that is stored. It must not begin again.
+    pub saved: bool,
+}
+
+impl Origin {
+    pub fn at(entry: Entry) -> Self {
+        let saved = false;
+        Self { entry, saved }
+    }
+
+    pub fn saved(self) -> Self {
+        let saved = true;
+        Self { saved, ..self }
+    }
+
+    /// Some: if the run is forgotten, it has to begin again.
+    fn fresh(self) -> Option<Entry> {
+        (!self.saved).then_some(self.entry)
+    }
 }
 
 /// A run that waits for its exchange. Nothing else begins or goes on for the
@@ -37,12 +70,23 @@ pub(super) struct Pending {
     /// tried until it works or proves impossible, since the run cannot tell
     /// the player anything sensible about it.
     pub retry_at: Option<u32>,
-    /// Where the run began, if it has saved nothing yet.
-    origin: Option<Entry>,
+    /// As it was before the turn that asked for the exchange, and after it.
+    origin: Option<Origin>,
+    pub left: Option<Origin>,
     /// The state before what led here, which is to be saved if the character
     /// leaves meanwhile: half of what a story does together is worse than
     /// nothing of it.
     before: Memory,
+}
+
+/// A run that lets time pass. It keeps nothing from happening, is not stored,
+/// and is forgotten when the character leaves the map.
+#[derive(Debug)]
+struct Later {
+    /// The tick at which it goes on.
+    at: u32,
+    run: Run,
+    origin: Option<Origin>,
 }
 
 #[derive(Debug, Default)]
@@ -52,6 +96,7 @@ pub(super) struct StoryState {
     /// begin at each.
     pub waiting: VecDeque<Entry>,
     pub pending: Option<Pending>,
+    later: Vec<Later>,
     /// Quests that were stored in a stage that no longer exists, until the
     /// player is told.
     pub given_up: Vec<StoryId>,
@@ -66,12 +111,14 @@ pub(super) struct StoryState {
 
 impl Memory {
     /// Performs changes to a story, all of one exchange. What a stage counts
-    /// when it is entered is `carried`. Returns stages that are complete at once.
+    /// when it is entered is `carried`, `now` the world time in seconds. Returns
+    /// stages that are complete at once.
     pub fn apply(
         &mut self,
         stories: &Stories,
         story: StoryId,
         changes: &[Change],
+        now: u64,
         carried: impl Fn(ItemId) -> u32,
     ) -> Result<Vec<Entry>, Reason> {
         let mut ready = Vec::new();
@@ -81,16 +128,14 @@ impl Memory {
                     self.vars.insert((story, *var), *value);
                 }
                 Change::Quest(step) => {
-                    // TODO, revision 4: server agent. Without the time of day
-                    // here, and nobody who asks `QuestBook::time_over`, a stage
-                    // has no limit. The same for `QuestBook::escorts`.
-                    let now = 0;
                     let entry = self.quests.change(stories, story, *step, now, &carried)?;
                     ready.extend(entry);
                 }
-                // TODO, revision 4: server agent. See `Effect::SetRegard` and
-                // `Effect::Share` in `stories.rs`.
-                Change::SetRegard { .. } | Change::Share(_) => {}
+                Change::SetRegard { who, value } => {
+                    self.regards.insert(*who, *value);
+                }
+                // Nothing to remember: done once the rest is.
+                Change::Share(_) => {}
             }
         }
         Ok(ready)
@@ -98,13 +143,21 @@ impl Memory {
 
     /// As it is to be stored, with `unfinished` stages not quite complete:
     /// what follows from them has not happened, and does when they are
-    /// completed again.
+    /// completed again. The same for the time of a stage that is over.
     fn to_store(&self, stories: &Stories, unfinished: &[Entry]) -> StoredStories {
         let quests = self.quests.iter().map(|(id, quest)| {
             let mut quest = quest.clone();
-            let here = |e: &&Entry| e.story == id && Some(e.node) == quest.stage;
-            if let Some(entry) = unfinished.iter().find(here) {
-                reopen(stories, *entry, &mut quest);
+            let stage = quest.stage;
+            let here = |e: &&Entry| e.story == id && Some(e.node) == stage;
+            for entry in unfinished.iter().filter(here) {
+                match entry.by {
+                    By::Itself => reopen(stories, *entry, &mut quest),
+                    // Over long ago.
+                    By::Timeout => quest.deadline = Some(0),
+                    // Who was lost is asked again; what is offered to the party
+                    // is gone.
+                    By::Lost | By::Joined => {}
+                }
             }
             (id, quest)
         });
@@ -114,6 +167,11 @@ impl Memory {
                 .vars
                 .iter()
                 .map(|((story, var), value)| (*story, *var, *value))
+                .collect(),
+            regards: self
+                .regards
+                .iter()
+                .map(|(who, value)| (*who, *value))
                 .collect(),
         }
     }
@@ -135,19 +193,41 @@ fn reopen(stories: &Stories, entry: Entry, quest: &mut Quest) {
 
 impl StoryState {
     pub fn restore(stories: &Stories, stored: StoredStories, rev: i64) -> Self {
-        let has_rows = !stored.quests.is_empty() || !stored.vars.is_empty();
-        let mut given_up = Vec::new();
-        let mut complete = VecDeque::new();
-        let quests = stored.quests.into_iter().filter_map(|(id, mut quest)| {
+        let has_rows = !stored.is_empty();
+        let vars = stored.vars.into_iter();
+        let mut state = Self {
+            now: Memory {
+                quests: stored.quests.into_iter().collect(),
+                vars: vars
+                    .map(|(story, var, value)| ((story, var), value))
+                    .collect(),
+                regards: stored.regards.into_iter().collect(),
+            },
+            rev,
+            has_rows,
+            ..Self::default()
+        };
+        state.fit(stories);
+        state
+    }
+
+    /// Makes the quests fit the stories, which may be others than when they were
+    /// changed last. Not while an exchange is pending.
+    fn fit(&mut self, stories: &Stories) {
+        let quests = std::mem::take(&mut self.now.quests);
+        let mut complete = Vec::new();
+        let fitting = quests.iter().filter_map(|(id, quest)| {
+            let mut quest = quest.clone();
             // Rows of a story that is not here stay as they are.
             if let (Some(story), Some(node)) = (stories.get(id), quest.stage) {
                 let Some(stage) = story.stage(node) else {
                     tracing::warn!(story = %story.key, %node, "a stored stage no longer exists: the quest is given up");
-                    given_up.push(id);
+                    self.given_up.push(id);
                     return None;
                 };
-                // The stage may have had other objectives.
+                // The stage may have had other objectives, or a limit.
                 quest.counts.resize(stage.objectives.len(), 0);
+                quest.deadline = quest.deadline.filter(|_| stage.time_limit.is_some());
                 let mut fewer = false;
                 for (count, objective) in quest.counts.iter_mut().zip(&stage.objectives) {
                     if *count > objective.count {
@@ -157,25 +237,21 @@ impl StoryState {
                 }
                 // It asks for less than before, and may be complete by that.
                 if fewer {
-                    complete.push_back(Entry::new(id, node));
+                    complete.push(Entry::new(id, node));
                 }
             }
             Some((id, quest))
         });
-        let vars = stored.vars.into_iter();
-        Self {
-            now: Memory {
-                quests: quests.collect(),
-                vars: vars
-                    .map(|(story, var, value)| ((story, var), value))
-                    .collect(),
-            },
-            rev,
-            has_rows,
-            given_up,
-            waiting: complete,
-            ..Self::default()
-        }
+        self.now.quests = fitting.collect();
+        self.complete(complete);
+    }
+
+    /// The stories are others now. Runs that let time pass are forgotten; what
+    /// follows from a stage that is complete begins again.
+    pub fn reload(&mut self, stories: &Stories) {
+        let origins = std::mem::take(&mut self.later).into_iter();
+        self.complete(origins.filter_map(|later| later.origin?.fresh()));
+        self.fit(stories);
     }
 
     /// The number of the next state to be written.
@@ -187,8 +263,9 @@ impl StoryState {
     /// What a save writes. None: there is nothing, and never was.
     pub fn take_for_save(&mut self, stories: &Stories) -> Option<StoredStories> {
         let waiting = self.waiting.iter().copied();
-        let origin = self.pending.as_ref().and_then(|p| p.origin);
-        let unfinished: Vec<Entry> = waiting.chain(origin).collect();
+        let origin = self.pending.as_ref().and_then(|p| p.origin?.fresh());
+        let later = self.later.iter().filter_map(|later| later.origin?.fresh());
+        let unfinished: Vec<Entry> = waiting.chain(origin).chain(later).collect();
         let memory = self.pending.as_ref().map_or(&self.now, |p| &p.before);
         let stored = memory.to_store(stories, &unfinished);
         self.keep(stored)
@@ -202,26 +279,67 @@ impl StoryState {
         after: &Memory,
         ready: Vec<Entry>,
     ) -> Option<StoredStories> {
-        let unfinished: Vec<Entry> = self.waiting.iter().copied().chain(ready).collect();
+        let later = self.later.iter().filter_map(|later| later.origin?.fresh());
+        let waiting = self.waiting.iter().copied();
+        let unfinished: Vec<Entry> = waiting.chain(later).chain(ready).collect();
         let stored = after.to_store(stories, &unfinished);
         self.keep(stored)
     }
 
     fn keep(&mut self, stored: StoredStories) -> Option<StoredStories> {
-        self.has_rows |= !stored.quests.is_empty() || !stored.vars.is_empty();
+        self.has_rows |= !stored.is_empty();
         self.has_rows.then_some(stored)
     }
 
-    /// The run waits for an exchange now. `before`: the state before the turn
-    /// that asked for it.
-    pub fn suspend(&mut self, run: Run, order: Arc<Order>, origin: Option<Entry>, before: Memory) {
+    /// The run waits for an exchange now. `origins`: before and after the turn
+    /// that asked for it, `before`: the state before that turn.
+    pub fn suspend(
+        &mut self,
+        run: Run,
+        order: Arc<Order>,
+        [origin, left]: [Option<Origin>; 2],
+        before: Memory,
+    ) {
         self.pending = Some(Pending {
             run,
             order,
             retry_at: None,
             origin,
+            left,
             before,
         });
+    }
+
+    /// Lets a run go on at a tick.
+    pub fn go_on_at(&mut self, at: u32, run: Run, origin: Option<Origin>) {
+        if self.later.len() < MAX_LATER {
+            self.later.push(Later { at, run, origin });
+        } else {
+            tracing::error!(story = %run.story, node = %run.node, "too many runs of stories let time pass");
+        }
+    }
+
+    /// A run whose time has come, and its origin.
+    pub fn take_due(&mut self, tick: u32) -> Option<(Run, Option<Origin>)> {
+        let due = self.later.iter().position(|later| later.at <= tick)?;
+        let later = self.later.remove(due);
+        Some((later.run, later.origin))
+    }
+
+    pub fn has_due(&self, tick: u32) -> bool {
+        self.later.iter().any(|later| later.at <= tick)
+    }
+
+    /// The next entry where a run has to begin. Not at a stage whose run lets
+    /// time pass: it would do everything twice.
+    pub fn next_entry(&mut self) -> Option<Entry> {
+        while let Some(entry) = self.waiting.pop_front() {
+            let mut later = self.later.iter().filter_map(|later| later.origin);
+            if !later.any(|origin| origin.entry == entry) {
+                return Some(entry);
+            }
+        }
+        None
     }
 
     /// Lets a run begin at an entry as soon as possible.

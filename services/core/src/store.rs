@@ -17,7 +17,7 @@ use protocol::Vec3;
 use rules::{Action, Change, Item, Place, Reason};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{PgPool, Postgres, Row, Transaction};
-use story::{NodeId, Phase, Quest, VarId};
+use story::{NodeId, Phase, Quest, VarId, Who};
 use uuid::Uuid;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -31,11 +31,19 @@ pub struct Possessions {
 }
 
 /// The quests of a character, and what stories remember of it. Ascending by
-/// id. A variable that is not here is 0.
+/// id. A variable or regard that is not here is 0.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct StoredStories {
     pub quests: Vec<(StoryId, Quest)>,
     pub vars: Vec<(StoryId, VarId, i32)>,
+    /// What people and NPCs think of the character.
+    pub regards: Vec<(Who, i32)>,
+}
+
+impl StoredStories {
+    pub fn is_empty(&self) -> bool {
+        self.quests.is_empty() && self.vars.is_empty() && self.regards.is_empty()
+    }
 }
 
 /// Experience and [`StoredStories`] at one moment, to be written.
@@ -679,13 +687,18 @@ async fn write_progress(
     }
 }
 
-/// Makes the stored quests and variables exactly these.
+/// `character_regards.who_kind`.
+const PERSON: i16 = 1;
+const NPC: i16 = 2;
+
+/// Makes the stored quests, variables and regards exactly these.
 async fn write_stories(
     tx: &mut Transaction<'static, Postgres>,
     character: Uuid,
     stories: &StoredStories,
 ) -> Result<(), StoreError> {
     let (mut ids, mut phases, mut stages, mut counts) = (vec![], vec![], vec![], vec![]);
+    let mut deadlines = vec![];
     for (id, quest) in &stories.quests {
         let Some(phase) = phase_number(quest.phase) else {
             continue;
@@ -693,6 +706,8 @@ async fn write_stories(
         ids.push(i32::from(*id));
         phases.push(phase);
         stages.push(quest.stage.map(|stage| i32::from(stage.0)));
+        let deadline = quest.deadline.filter(|_| quest.stage.is_some());
+        deadlines.push(deadline.map(|at| i64::try_from(at).unwrap_or(i64::MAX)));
         // An array of arrays of different lengths does not exist in SQL, so
         // each goes as the text of one.
         let numbers: Vec<String> = quest.counts.iter().map(u16::to_string).collect();
@@ -704,21 +719,22 @@ async fn write_stories(
         .execute(&mut **tx)
         .await?;
     sqlx::query(
-        "INSERT INTO character_quests AS q (character_id, story_id, phase, stage, counts)
-         SELECT $1, story_id, phase, stage, counts::INTEGER[]
-         FROM UNNEST($2::INTEGER[], $3::SMALLINT[], $4::INTEGER[], $5::TEXT[])
-              AS new (story_id, phase, stage, counts)
+        "INSERT INTO character_quests AS q (character_id, story_id, phase, stage, counts, deadline)
+         SELECT $1, story_id, phase, stage, counts::INTEGER[], deadline
+         FROM UNNEST($2::INTEGER[], $3::SMALLINT[], $4::INTEGER[], $5::TEXT[], $6::BIGINT[])
+              AS new (story_id, phase, stage, counts, deadline)
          ON CONFLICT (character_id, story_id) DO UPDATE
          SET phase = excluded.phase, stage = excluded.stage, counts = excluded.counts,
-             updated_at = now()
-         WHERE (q.phase, q.stage, q.counts)
-               IS DISTINCT FROM (excluded.phase, excluded.stage, excluded.counts)",
+             deadline = excluded.deadline, updated_at = now()
+         WHERE (q.phase, q.stage, q.counts, q.deadline) IS DISTINCT FROM
+               (excluded.phase, excluded.stage, excluded.counts, excluded.deadline)",
     )
     .bind(character)
     .bind(&ids)
     .bind(&phases)
     .bind(&stages)
     .bind(&counts)
+    .bind(&deadlines)
     .execute(&mut **tx)
     .await?;
 
@@ -742,6 +758,31 @@ async fn write_stories(
     .bind(&values)
     .execute(&mut **tx)
     .await?;
+
+    let (mut kinds, mut ids, mut values) = (vec![], vec![], vec![]);
+    for (who, value) in &stories.regards {
+        let (kind, id) = match who {
+            Who::Person(id) => (PERSON, i32::from(*id)),
+            Who::Npc(id) => (NPC, i32::from(*id)),
+        };
+        kinds.push(kind);
+        ids.push(id);
+        values.push(*value);
+    }
+    // The same: what has become 0 again stays as 0.
+    sqlx::query(
+        "INSERT INTO character_regards AS r (character_id, who_kind, who_id, value)
+         SELECT $1, who_kind, who_id, value
+         FROM UNNEST($2::SMALLINT[], $3::INTEGER[], $4::INTEGER[]) AS new (who_kind, who_id, value)
+         ON CONFLICT (character_id, who_kind, who_id) DO UPDATE
+         SET value = excluded.value WHERE r.value <> excluded.value",
+    )
+    .bind(character)
+    .bind(&kinds)
+    .bind(&ids)
+    .bind(&values)
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 
@@ -750,7 +791,7 @@ async fn select_stories(
     character: Uuid,
 ) -> Result<StoredStories, StoreError> {
     let quests = sqlx::query(
-        "SELECT story_id, phase, stage, counts FROM character_quests
+        "SELECT story_id, phase, stage, counts, deadline FROM character_quests
          WHERE character_id = $1 ORDER BY story_id",
     )
     .bind(character)
@@ -763,10 +804,18 @@ async fn select_stories(
     .bind(character)
     .fetch_all(&mut **tx)
     .await?;
+    let regards = sqlx::query(
+        "SELECT who_kind, who_id, value FROM character_regards
+         WHERE character_id = $1 ORDER BY who_kind, who_id",
+    )
+    .bind(character)
+    .fetch_all(&mut **tx)
+    .await?;
     let quest = |row: &sqlx::postgres::PgRow| {
         let phase: i16 = row.try_get("phase")?;
         let stage: Option<i32> = row.try_get("stage")?;
         let counts: Vec<i32> = row.try_get("counts")?;
+        let deadline: Option<i64> = row.try_get("deadline")?;
         let quest = Quest {
             phase: match phase {
                 1 => Phase::Active,
@@ -776,8 +825,10 @@ async fn select_stories(
             },
             stage: stage.map(small).transpose()?.map(NodeId),
             counts: counts.into_iter().map(small).collect::<Result<_, _>>()?,
-            // TODO, revision 4: server agent. There is no column for it yet.
-            deadline: None,
+            deadline: deadline
+                .map(u64::try_from)
+                .transpose()
+                .map_err(|_| out_of_range("deadline"))?,
         };
         Ok((stored_id(row.try_get("story_id")?)?, quest))
     };
@@ -786,12 +837,24 @@ async fn select_stories(
         let story = stored_id(row.try_get("story_id")?)?;
         Ok((story, var, row.try_get("value")?))
     };
+    let regard = |row: &sqlx::postgres::PgRow| {
+        let who = match row.try_get::<i16, _>("who_kind")? {
+            PERSON => Who::Person(stored_id(row.try_get("who_id")?)?),
+            NPC => Who::Npc(stored_id(row.try_get("who_id")?)?),
+            _ => return Err(out_of_range("kind of person")),
+        };
+        Ok((who, row.try_get::<i16, _>("value")?.into()))
+    };
     Ok(StoredStories {
         quests: quests
             .iter()
             .map(quest)
             .collect::<Result<_, StoreError>>()?,
         vars: vars.iter().map(var).collect::<Result<_, StoreError>>()?,
+        regards: regards
+            .iter()
+            .map(regard)
+            .collect::<Result<_, StoreError>>()?,
     })
 }
 

@@ -21,7 +21,7 @@ use protocol::{
 };
 use rules::Place;
 use sqlx::PgPool;
-use story::{NodeId, Phase, Quest, VarId};
+use story::{NodeId, Phase, Quest, VarId, Who};
 use uuid::Uuid;
 
 const END: &str = "(end)";
@@ -87,6 +87,8 @@ fn flour_for_the_baker() {
         phase: QuestPhase::Done,
         stage: None,
         counts: vec![],
+        values: vec![],
+        time_left: None,
     };
     assert!(events.contains(&done), "{events:?}");
     assert!(events.contains(&GameEvent::TalkEnded { shop: None }));
@@ -873,6 +875,7 @@ fn a_reward_without_a_conversation_is_given_once() {
             let paid = u64::try_from(t.var("bounty", 1)).unwrap();
             assert!(paid > 0, "{what}");
             assert_eq!(t.h.sim.gold(t.character), Some(paid), "{what}");
+            assert_eq!(t.regard("captain"), 7, "{what}: with the reward, once");
             let xp = t.h.db.get(t.character).xp;
             assert_eq!(xp % 20, 5, "{what}: {xp}");
         },
@@ -1037,6 +1040,7 @@ fn progress(rev: i64, xp: u64, quests: &[(u16, Quest)]) -> Progress {
         stories: Some(StoredStories {
             quests: quests.collect(),
             vars: vec![(protocol::StoryId(3), VarId(1), rev as i32)],
+            regards: vec![(Who::Person(protocol::PersonId(1)), -(rev as i32))],
         }),
     }
 }
@@ -1054,7 +1058,7 @@ async fn only_what_is_newer_is_written(pool: PgPool) {
         phase: Phase::Active,
         stage: Some(NodeId(10)),
         counts: vec![3, 0, 7],
-        deadline: None,
+        deadline: Some(4_000_000_000),
     };
     let done = Quest {
         phase: Phase::Done,

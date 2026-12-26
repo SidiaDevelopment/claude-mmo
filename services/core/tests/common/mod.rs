@@ -485,6 +485,7 @@ impl TestCore {
             secret: SECRET.into(),
             data_dir: data_dir(),
             logout_seconds: None,
+            story_reload: false,
         };
         let (stop, stopped) = oneshot::channel::<()>();
         let running = tokio::spawn(service::run(

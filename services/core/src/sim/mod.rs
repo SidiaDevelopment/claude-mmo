@@ -21,14 +21,18 @@ pub mod belongings;
 mod combat;
 mod fixtures;
 pub mod grid;
+mod hints;
 pub mod input;
 mod logout;
 mod loot;
 pub mod map;
 mod monsters;
+mod offers;
 mod operations;
 pub mod outbox;
+mod places;
 mod progress;
+mod reload;
 pub mod runner;
 mod shop;
 mod stories;
@@ -85,6 +89,8 @@ pub enum Control {
         outcome: TransferOutcome,
     },
     Parties(PartyChange),
+    /// The same data with other stories.
+    Stories(Arc<GameData>),
     Shutdown,
 }
 
@@ -231,6 +237,8 @@ pub struct Sim {
     outputs: Outputs,
     last_instance: u64,
     tick: u32,
+    /// To take the place of `data` as soon as possible.
+    new_stories: Option<Arc<GameData>>,
     /// Set by the stop signal: when to give up on saving.
     stop_by: Option<Instant>,
 }
@@ -285,6 +293,7 @@ impl Sim {
             outputs,
             last_instance: 0,
             tick: 0,
+            new_stories: None,
             stop_by: None,
         })
     }
@@ -325,6 +334,7 @@ impl Sim {
             Control::Job(JobResult::Owns { stay, result }) => self.owner_read(stay, result, now),
             Control::Transferred { stay, outcome } => self.transferred(stay, outcome, now),
             Control::Parties(change) => change.apply(&mut self.parties),
+            Control::Stories(data) => self.new_stories = Some(data),
             Control::Shutdown => self.shut_down(now),
         }
     }
@@ -374,6 +384,7 @@ impl Sim {
     /// simulation has shut down and must not be ticked again.
     pub fn tick(&mut self, now: Instant) -> bool {
         self.tick = self.tick.wrapping_add(1);
+        self.swap_stories();
         for map in &mut self.maps {
             map.tick(self.tick, &self.parties);
         }

@@ -64,6 +64,7 @@ impl MapState {
     pub(super) fn disconnect(&mut self, id: EntityId) {
         self.leave_deal(id, TradeClosed::PartnerLeft, None);
         self.end_talk(id, None);
+        self.lose_followers(id);
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };

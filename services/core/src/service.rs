@@ -22,7 +22,7 @@ use crate::grpc::link::LinkService;
 use crate::sim::{runner, Control, Outputs, Sim};
 use crate::stats::Stats;
 use crate::store::Store;
-use crate::{persistence, social, world};
+use crate::{persistence, reload, social, world};
 
 /// Messages from all links waiting for the next tick. When it is full the
 /// link tasks wait, which slows the gateways down.
@@ -80,6 +80,11 @@ pub async fn run(
         control.clone(),
     ));
     let mut sim_finished = runner::start(sim, control_receiver, link_receiver, stats.clone())?;
+
+    let story_watch = config.story_reload.then(|| {
+        let watcher = reload::Watcher::new(&config.data_dir, &data);
+        tokio::spawn(reload::watch(watcher, control.clone()))
+    });
 
     // Serve before registering: world may send characters right away.
     let (health, health_service) = tonic_health::server::health_reporter();
@@ -166,6 +171,9 @@ pub async fn run(
     }
     heartbeat.abort();
     party_watch.abort();
+    if let Some(watch) = story_watch {
+        watch.abort();
+    }
     let _ = stop_serving.send(());
     if tokio::time::timeout(CLOSE_LIMIT, &mut server)
         .await

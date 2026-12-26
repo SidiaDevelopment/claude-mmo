@@ -11,21 +11,25 @@
 //! Whoever does "inside" ([`TownsfolkConfig::indoors`]) at a spot (school, tavern) is gone
 //! there like at home: Indoors.
 //!
+//! Whoever follows a player for a quest leaves their day for that time: [`escort`].
+//!
 //! Nothing about them is saved. They walk along the ways of the people file, which were
 //! checked when it was written, so there is no path search. Beside a way they go only to
 //! let others pass ([`manners`]), and only where there is ground.
 
+mod escort;
 mod manners;
 mod track;
 
 use collision::CollisionWorld;
-use gamedata::{MapDef, People, Person, Spot, Stay, TownsfolkConfig};
+use gamedata::{GameData, MapDef, People, Person, Spot, Stay, TownsfolkConfig};
 use protocol::{ActivityId, EntityId, EntityKind, GameEvent, PersonId, Vec3, TICK_DT, TICK_HZ};
 use worldclock::weather::{Schedule, State as Sky};
 
 use super::grid::GridEntry;
 use super::map::MapState;
 use super::view::Audience;
+use escort::{Follow, Streets};
 use manners::{Mood, Plan, Walker};
 use track::{distance, Track};
 
@@ -64,6 +68,10 @@ enum State {
     Standing,
     /// From the own place back to the step.
     Rising,
+    /// Behind a player, along `line`.
+    Following,
+    /// From there along `line` to the step of `to`, whatever the day says meanwhile.
+    Returning,
 }
 
 pub(super) struct Townsperson {
@@ -103,6 +111,9 @@ pub(super) struct Townsperson {
     /// When to go on to the next.
     pause_until: u32,
 
+    /// While they are [`State::Following`].
+    follows: Option<Follow>,
+
     /// Somebody speaks to them: they stand still and face them.
     attends: bool,
     /// Ticks that conversations have kept them since they had somewhere to go.
@@ -113,6 +124,7 @@ pub(super) struct Townsfolk {
     /// In the order of [`People::persons`].
     persons: Vec<Townsperson>,
     weather: Schedule,
+    streets: Streets,
 }
 
 /// What decides where people want to be.
@@ -132,10 +144,11 @@ struct Ways<'a> {
 }
 
 impl Townsfolk {
-    pub fn of(map: &MapDef) -> Self {
+    pub fn of(map: &MapDef, data: &GameData, collision: &CollisionWorld) -> Self {
         Self {
             persons: Vec::new(),
             weather: Schedule::of(&map.key),
+            streets: Streets::of(map, data.people.get(map.id), collision),
         }
     }
 
@@ -173,7 +186,7 @@ impl Townsfolk {
         let others = self.persons.iter().enumerate();
         others
             .filter(|(i, p)| *i != except && p.state != State::Indoors)
-            .map(|(_, p)| (p.position, p.attends || p.state == State::Standing))
+            .map(|(_, p)| (p.position, p.stands()))
             .collect()
     }
 
@@ -187,7 +200,7 @@ impl Townsfolk {
         let mut walkers: Vec<Option<Walker>> = persons
             .enumerate()
             .map(|(index, (one, person))| {
-                let speed = config.speed(person.kind);
+                let speed = one.speed(config, person.kind);
                 one.as_walker(speed, one.stops_short(&self.bodies(index)))
             })
             .collect();
@@ -199,13 +212,14 @@ impl Townsfolk {
     }
 
     /// One tick of one person. Where they were before; None if they have nothing to do.
-    /// `listens_to`: where the one is who speaks to them.
+    /// `listens_to`: where the one is who speaks to them, `leader`: whom they follow.
     fn move_one(
         &mut self,
         index: usize,
         ways: &Ways,
         moment: &Moment,
         listens_to: Option<[f32; 2]>,
+        leader: Option<[f32; 2]>,
     ) -> Option<([f32; 2], f32)> {
         let looks = moment
             .tick
@@ -231,6 +245,9 @@ impl Townsfolk {
         if looks {
             one.look(ways, moment, &taken, &bodies);
         }
+        if let Some(leader) = leader {
+            one.lead(ways, moment, leader);
+        }
         one.walk(ways, moment, &taken, &bodies);
         Some(before)
     }
@@ -247,7 +264,7 @@ impl Townsfolk {
 }
 
 impl MapState {
-    fn world_time(&self) -> f64 {
+    pub(super) fn world_time(&self) -> f64 {
         self.world_time_at_tick_zero + f64::from(self.tick) * f64::from(TICK_DT)
     }
 
@@ -319,7 +336,13 @@ impl MapState {
             };
             let entity = self.townsfolk.persons.get(index).and_then(|p| p.entity);
             let speaker = entity.and_then(|id| listeners.get(&id).copied());
-            let moved = self.townsfolk.move_one(index, &ways, &moment, speaker);
+            let follows = self.townsfolk.persons.get(index).and_then(|p| p.follows);
+            let leader = follows.and_then(|follow| self.players.get(&follow.leader));
+            let leader = leader.map(|player| player.character.position);
+            let leader = leader.map(|at| [at.x, at.z]);
+            let moved = self
+                .townsfolk
+                .move_one(index, &ways, &moment, speaker, leader);
             let Some((from, from_yaw)) = moved else {
                 continue;
             };
@@ -408,6 +431,7 @@ impl Townsperson {
             indoors: ways.config.indoors,
             round: None,
             pause_until: 0,
+            follows: None,
             attends: false,
             overstayed: 0,
         };
@@ -431,21 +455,23 @@ impl Townsperson {
     }
 
     fn as_walker(&self, speed: f32, stops_short: bool) -> Option<Walker<'_>> {
-        let stands = match self.state {
-            State::Indoors => return None,
-            State::Standing => true,
-            State::Walking | State::Settling | State::Rising => self.attends,
-        };
+        if self.state == State::Indoors {
+            return None;
+        }
         Some(Walker {
             position: self.position,
             line: &self.line,
             track: self.track,
-            speed: if stands { 0.0 } else { speed },
+            speed: if self.stands() { 0.0 } else { speed },
             leaves: self.goes_to_a_door(),
             stops_at: if stops_short { NEAR_ENOUGH } else { 0.0 },
             mood: self.mood,
             plan: self.plan,
         })
+    }
+
+    fn stands(&self) -> bool {
+        self.attends || self.state == State::Standing || self.follows.is_some_and(|f| f.waits)
     }
 
     /// Stands still and faces whoever speaks to them, for one tick.
@@ -458,7 +484,8 @@ impl Townsperson {
         if x * x + z * z > 1e-4 {
             self.yaw = x.atan2(z);
         }
-        if self.has_to_go(ways, moment) {
+        // Whoever follows somebody has all the time that these want.
+        if self.follows.is_none() && self.has_to_go(ways, moment) {
             self.overstayed = self.overstayed.saturating_add(1);
         }
     }
@@ -728,8 +755,8 @@ impl Townsperson {
         let ease = EASE * TICK_DT;
         self.pace += (self.plan.pace - self.pace).clamp(-ease, ease);
         let from = self.position;
-        let mut left = ways.config.speed(ways.person.kind) * TICK_DT * self.pace;
-        let whole = ways.config.speed(ways.person.kind) * TICK_DT;
+        let whole = self.speed(ways.config, ways.person.kind) * TICK_DT;
+        let mut left = whole * self.pace;
         // More ends of lines than anybody can pass in one tick; the rest waits for the next.
         for _ in 0..8 {
             if matches!(self.state, State::Indoors | State::Standing) {
@@ -737,17 +764,17 @@ impl Townsperson {
             }
             let went = self.go(ways, left, bodies);
             left -= went.unwrap_or(left);
-            if !self.is_at_end(bodies) {
+            if self.state == State::Following || !self.is_at_end(bodies) {
                 break;
             }
             match self.state {
-                State::Walking => {
+                State::Walking | State::Returning => {
                     self.spot = self.to;
                     self.go_on(ways, moment, taken);
                 }
                 State::Rising => self.go_on(ways, moment, taken),
                 State::Settling => self.arrive(ways, moment),
-                State::Indoors | State::Standing => {}
+                State::Following | State::Indoors | State::Standing => {}
             }
         }
         if matches!(self.state, State::Indoors | State::Standing) {
@@ -770,7 +797,7 @@ impl Townsperson {
     /// Whether their line ends in a door where they vanish.
     fn goes_to_a_door(&self) -> bool {
         let last = match self.state {
-            State::Walking => self.to == self.target,
+            State::Walking | State::Returning => self.to == self.target,
             State::Rising => self.spot == self.target,
             _ => false,
         };
@@ -780,7 +807,10 @@ impl Townsperson {
     /// Whether somebody is at the end of their line and near it will do: to their own place
     /// and to a door they go all the way.
     fn stops_short(&self, bodies: &[([f32; 2], bool)]) -> bool {
-        let passes = matches!(self.state, State::Walking | State::Rising);
+        let passes = matches!(
+            self.state,
+            State::Walking | State::Rising | State::Returning
+        );
         let Some(end) = self
             .line
             .last()
@@ -1257,11 +1287,12 @@ mod tests {
                     ..person.clone()
                 });
             }
+            let collision = CollisionWorld::new(&map);
             let mut street = Self {
-                collision: CollisionWorld::new(&map),
+                folk: Townsfolk::of(&map, &town.data, &collision),
+                collision,
                 config: town.data.game.townsfolk.clone(),
                 people,
-                folk: Townsfolk::of(&map),
                 tick: 0,
             };
             for person in &street.people.persons {
@@ -1294,7 +1325,7 @@ mod tests {
                     config: &self.config,
                     collision: &self.collision,
                 };
-                self.folk.move_one(index, &ways, &moment, None);
+                self.folk.move_one(index, &ways, &moment, None, None);
             }
         }
 

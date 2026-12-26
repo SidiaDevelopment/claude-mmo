@@ -226,6 +226,7 @@ impl MapState {
         let equipment_changed = old_worn != worn(&after.inventory);
         let old_weapon = weapon(character);
         character.belongings.assets = after;
+        player.hints.stale = true;
 
         let attributes = Attributes::of(character, &data);
         character.hp = character.hp.min(attributes.max_hp);
@@ -361,7 +362,9 @@ impl MapState {
             | GameRequest::Talk { .. }
             | GameRequest::TalkContinue
             | GameRequest::TalkChoose { .. }
-            | GameRequest::TalkLeave => return,
+            | GameRequest::TalkLeave
+            | GameRequest::Use { .. }
+            | GameRequest::AnswerQuest { .. } => return,
             // The countdown would end with the map.
             GameRequest::Logout => GameEvent::Logout(LogoutEvent::Cancelled {
                 reason: LogoutCancel::MapChange,
@@ -421,6 +424,13 @@ impl Sim {
     }
 
     /// The committed gold of a character on the map.
+    /// What somebody thinks of a character on the map.
+    pub fn regard(&self, character: Uuid, who: story::Who) -> Option<i32> {
+        let (map, entity) = self.on_map(character)?;
+        let state = &self.maps[map].player(entity)?.character.stories;
+        Some(state.now.regards.get(&who).copied().unwrap_or(0))
+    }
+
     pub fn gold(&self, character: Uuid) -> Option<u64> {
         let (map, entity) = self.on_map(character)?;
         let player = self.maps[map].player(entity)?;
@@ -462,6 +472,14 @@ impl Sim {
                 return self.run(character);
             }
             GameRequest::TalkLeave => return state.end_talk(entity, None),
+            GameRequest::Use { object } => {
+                state.use_object(entity, object);
+                return self.run(character);
+            }
+            GameRequest::AnswerQuest { story, accept } => {
+                state.answer_offer(entity, story, accept);
+                return self.run(character);
+            }
             GameRequest::UseSkill { skill, target } => {
                 (ActionKind::UseSkill, state.use_skill(entity, skill, target))
             }

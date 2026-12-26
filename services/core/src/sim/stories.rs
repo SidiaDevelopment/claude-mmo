@@ -6,7 +6,7 @@
 //! else begins or goes on for that character, but its objectives still count.
 //!
 //! ```text
-//!  kill, pick-up, spot, stage complete ─▶ waiting ─┐
+//!  kill, pick-up, place, stage complete ▶ waiting ─┐
 //!  conversation begins, goes on ───────────────────┴▶ go_on ─▶ take ─▶ effects
 //!                                                       ▲                 │
 //!                            written, or not possible ──┴──── exchange ◀──┘
@@ -15,27 +15,21 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use collision::distance;
-use protocol::{
-    EntityId, GameEvent, ItemId, MonsterId, QuestPhase, Vec3, MAX_TALK_OPTIONS, MAX_TALK_TEXT,
-};
+use protocol::{EntityId, GameEvent, ItemId, MonsterId, MAX_TALK_TEXT, TICK_HZ};
 use rules::{Inventory, Place, Reason};
 use story::{
-    advance, Change, Effect, Entry, Event, Exchange, Happened, NodeId, Phase, Quest, QuestStatus,
-    Run, Stories, StoryId, Target, VarId, View, Weather, Who,
+    advance, Change, Effect, Entry, Event, Exchange, Happened, NodeId, Phase, QuestStatus,
+    QuestStep, Run, Stories, StoryId, Target, VarId, View, Waits, Weather, Who,
 };
 use uuid::Uuid;
 
 use super::belongings::{Kind, Request, MAX_GOLD};
+use super::hints::Hints;
 use super::map::{ticks, Character, MapState};
 use super::operations::{template_rules, Plan, Refusal};
-use super::story_state::{Memory, Order};
+use super::story_state::{Memory, Order, Origin};
 use crate::store::{GoldReason, Progress};
 
-/// Within this distance of a spot's step, in metres, it has been reached.
-const REACH_RANGE: f32 = 3.0;
-/// Players look out for spots once in this many ticks.
-const REACH_INTERVAL: u32 = 5;
 /// Runs that one thing can cause before it is taken for an endless chain.
 const MAX_RUNS: usize = 256;
 /// When to try again to write an exchange.
@@ -50,11 +44,11 @@ pub(super) struct Recount {
 }
 
 /// An objective of a stage that a character is in.
-struct Wanted {
-    story: StoryId,
-    node: NodeId,
-    target: Target,
-    is_met: bool,
+pub(super) struct Wanted {
+    pub story: StoryId,
+    pub node: NodeId,
+    pub target: Target,
+    pub is_met: bool,
 }
 
 /// The character and its surroundings, as conditions see them.
@@ -105,10 +99,9 @@ impl View for Seen<'_> {
         quests.objective(story, objective)
     }
 
-    /// TODO, revision 4: server agent. It is neither kept nor stored yet, so
-    /// nobody thinks anything of anybody.
-    fn regard(&self, _who: Who) -> i32 {
-        0
+    fn regard(&self, who: Who) -> i32 {
+        let regards = &self.character.stories.now.regards;
+        regards.get(&who).copied().unwrap_or(0)
     }
 }
 
@@ -161,29 +154,6 @@ pub(super) fn cut(text: &str) -> String {
     text.chars().take(MAX_TALK_TEXT).collect()
 }
 
-/// None if there is nothing to tell: never begun, or of a story that is not
-/// here.
-fn quest_event(stories: &Stories, id: StoryId, quest: &Quest) -> Option<GameEvent> {
-    stories.get(id)?;
-    let phase = match quest.phase {
-        Phase::None => return None,
-        Phase::Active => QuestPhase::Active,
-        Phase::Done => QuestPhase::Done,
-        Phase::Failed => QuestPhase::Failed,
-    };
-    Some(GameEvent::Quest {
-        story: id,
-        phase,
-        stage: quest.stage.map(|NodeId(node)| node),
-        counts: quest
-            .counts
-            .iter()
-            .copied()
-            .take(MAX_TALK_OPTIONS)
-            .collect(),
-    })
-}
-
 impl MapState {
     /// Asks the stories something about a character.
     pub(super) fn ask_stories<T>(
@@ -211,14 +181,12 @@ impl MapState {
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
+        // The client knows nothing yet.
+        player.offers.clear();
+        player.hints = Hints::default();
         let state = &mut player.character.stories;
         let given_up = std::mem::take(&mut state.given_up);
-        let events: Vec<GameEvent> = state
-            .now
-            .quests
-            .iter()
-            .filter_map(|(id, quest)| quest_event(&data.stories, id, quest))
-            .collect();
+        let quests: Vec<StoryId> = state.now.quests.iter().map(|(id, _)| id).collect();
         let collected: Vec<ItemId> = self
             .objectives(id)
             .into_iter()
@@ -227,8 +195,8 @@ impl MapState {
                 _ => None,
             })
             .collect();
-        for event in events {
-            self.send(id, event);
+        for story in quests {
+            self.show_quest(id, story);
         }
         for story in given_up {
             if let Some(story) = data.stories.get(story) {
@@ -239,11 +207,13 @@ impl MapState {
         for item in collected {
             self.count_carried(id, item);
         }
+        // What was over while the character was away.
+        self.check_deadlines(id);
         self.go_on(id);
     }
 
     /// The objectives of all quests of a player.
-    fn objectives(&self, id: EntityId) -> Vec<Wanted> {
+    pub(super) fn objectives(&self, id: EntityId) -> Vec<Wanted> {
         let Some(player) = self.player(id) else {
             return Vec::new();
         };
@@ -300,55 +270,40 @@ impl MapState {
         self.happened(id, Event::Carries { item, now });
     }
 
-    /// Finds the players who have come to a spot that they look for.
-    pub(super) fn check_spots(&mut self) {
-        let data = self.data.clone();
-        let Some(people) = data.people.get(self.id) else {
-            return;
-        };
-        let turn = self.tick % REACH_INTERVAL;
-        let players: Vec<EntityId> = self
-            .players
-            .iter()
-            .filter(|(id, p)| id.0 % REACH_INTERVAL == turn && p.is_active())
-            .map(|(id, _)| *id)
-            .collect();
-        for id in players {
-            let Some(at) = self.player(id).map(|p| p.character.position) else {
+    /// The clock for the time limits of stages: world time, which goes on while
+    /// a character or the core is away.
+    pub(super) fn story_time(&self) -> u64 {
+        // Never negative, and far from where a `f64` has no whole seconds.
+        self.world_time() as u64
+    }
+
+    /// Lets runs go on that let time pass, and ends the stages whose time is
+    /// over.
+    pub(super) fn check_times(&mut self) {
+        let (tick, now) = (self.tick, self.story_time());
+        let mut due = Vec::new();
+        for (id, player) in &self.players {
+            if player.frozen {
                 continue;
-            };
-            let is_here = |spot| {
-                let step = people.spots.get(spot).map(|s| s.step);
-                step.is_some_and(|[x, z]| distance(at, Vec3::new(x, 0.0, z)) <= REACH_RANGE)
-            };
-            let here: Vec<_> = self
-                .objectives(id)
-                .into_iter()
-                .filter(|wanted| !wanted.is_met)
-                .filter_map(|wanted| match wanted.target {
-                    // TODO, revision 4: server agent. Areas are not looked at
-                    // yet: `Stories::on_enter`, `Event::Entered`.
-                    Target::Reach(story::Place::Spot(spot)) if is_here(spot) => {
-                        Some((wanted.story, wanted.node, spot))
-                    }
-                    _ => None,
-                })
-                .collect();
-            let Some(player) = self.players.get_mut(&id) else {
-                continue;
-            };
-            // Whoever stays there comes only once.
-            let known = std::mem::replace(&mut player.spots, here.clone());
-            let mut new: Vec<_> = here
-                .iter()
-                .filter(|h| !known.contains(h))
-                .map(|(.., spot)| *spot)
-                .collect();
-            new.dedup();
-            for spot in new {
-                self.happened(id, Event::Reached(spot));
             }
+            let state = &player.character.stories;
+            let looks = tick.wrapping_add(id.0).is_multiple_of(TICK_HZ);
+            let is_over = looks && state.now.quests.next_deadline().is_some_and(|at| at <= now);
+            if is_over || state.has_due(tick) {
+                due.push(*id);
+            }
+        }
+        for id in due {
+            self.check_deadlines(id);
             self.go_on(id);
+        }
+    }
+
+    fn check_deadlines(&mut self, id: EntityId) {
+        let now = self.story_time();
+        if let Some(player) = self.players.get_mut(&id) {
+            let over = player.character.stories.now.quests.time_over(now);
+            self.begin_all(id, over);
         }
     }
 
@@ -364,22 +319,17 @@ impl MapState {
         state.complete(happening.ready);
         let mut changed: Vec<StoryId> = happening.progress.iter().map(|p| p.story).collect();
         changed.dedup();
+        if changed.is_empty() {
+            return;
+        }
+        player.hints.stale = true;
         for story in changed {
             self.show_quest(id, story);
         }
+        self.dismiss_followers(id);
     }
 
-    fn show_quest(&self, id: EntityId, story: StoryId) {
-        let quest = self
-            .player(id)
-            .and_then(|p| p.character.stories.now.quests.get(story));
-        let event = quest.and_then(|q| quest_event(&self.data.stories, story, q));
-        if let Some(event) = event {
-            self.send(id, event);
-        }
-    }
-
-    fn begin_all(&mut self, id: EntityId, entries: Vec<Entry>) {
+    pub(super) fn begin_all(&mut self, id: EntityId, entries: Vec<Entry>) {
         if let Some(player) = self.players.get_mut(&id) {
             for entry in entries {
                 player.character.stories.begin_later(entry);
@@ -400,11 +350,14 @@ impl MapState {
             if state.pending.is_some() {
                 return;
             }
-            if let Some(entry) = state.waiting.pop_front() {
+            if let Some(entry) = state.next_entry() {
                 let is_due = self.ask_stories(id, |s, view, _| s.is_due(entry, view));
                 if is_due == Some(true) {
-                    self.take(id, Run::silent(entry), Happened::Begun, Some(entry));
+                    let origin = Some(Origin::at(entry));
+                    self.take(id, Run::silent(entry), Happened::Begun, origin);
                 }
+            } else if let Some((run, origin)) = state.take_due(self.tick) {
+                self.take(id, run, Happened::Waited, origin);
             } else if !self.go_on_talking(id) {
                 return;
             }
@@ -416,13 +369,13 @@ impl MapState {
     }
 
     /// Takes a run to where it waits next, or to its end, and does what it
-    /// asks for on the way. `origin`: where it begins, if it does.
+    /// asks for on the way. `origin`: where it began, see there.
     pub(super) fn take(
         &mut self,
         id: EntityId,
         run: Run,
         happened: Happened,
-        origin: Option<Entry>,
+        mut origin: Option<Origin>,
     ) {
         let turn = self.ask_stories(id, |stories, view, dice| {
             advance(stories, &run, happened, view, dice)
@@ -437,8 +390,10 @@ impl MapState {
         let asks = matches!(turn.effects.last(), Some(Effect::Exchange { .. }));
         let before = asks.then(|| player.character.stories.now.clone());
         let talks = run.who.is_some();
+        let came_from = origin;
         let mut shop = None;
         let mut order = None;
+        let mut pause = None;
         for effect in turn.effects {
             match effect {
                 Effect::Exchange {
@@ -454,8 +409,16 @@ impl MapState {
                 }
                 Effect::SetVar { story, var, value } => {
                     self.change_story(id, story, &[Change::SetVar { var, value }]);
+                    origin = origin.map(Origin::saved);
                 }
+                Effect::SetRegard { who, value } => {
+                    self.change_story(id, run.story, &[Change::SetRegard { who, value }]);
+                    origin = origin.map(Origin::saved);
+                }
+                Effect::Share(entry) => self.change_story(id, run.story, &[Change::Share(entry)]),
+                Effect::Wait { seconds } => pause = Some(seconds),
                 Effect::Quest { story, step } => {
+                    origin = None;
                     self.change_story(id, story, &[Change::Quest(step)]);
                 }
                 Effect::Notify(text) => self.send(id, GameEvent::Notice { text: cut(&text) }),
@@ -464,18 +427,6 @@ impl MapState {
                     self.offer(id, options.iter().map(|o| cut(&o.text)).collect());
                 }
                 Effect::OpenShop(npc) => shop = Some(Who::Npc(npc)),
-                // TODO, revision 4: server agent. What people think, runs that
-                // wait and offers to the party are not there yet. A run that
-                // waits ends here.
-                Effect::SetRegard { who, .. } => {
-                    tracing::debug!(player = id.0, ?who, "regard is not kept yet");
-                }
-                Effect::Wait { seconds } => {
-                    tracing::warn!(player = id.0, seconds, "a story cannot wait yet: it ends");
-                }
-                Effect::Share(entry) => {
-                    tracing::debug!(player = id.0, story = %entry.story, "quests are not shared yet");
-                }
                 Effect::Ended(Some(fault)) => {
                     tracing::error!(player = id.0, %fault, "a story ended with a fault");
                 }
@@ -491,18 +442,27 @@ impl MapState {
                     return;
                 };
                 let state = &mut player.character.stories;
-                state.suspend(run, order.clone(), origin, before);
+                state.suspend(run, order.clone(), [came_from, origin], before);
                 player.character.belongings.wait_for_story(order);
                 self.stirred.push(player.character.id);
             }
             (run, ..) if talks => self.talked(id, run, shop),
+            (Some(run), ..) if run.waits == Waits::Time => {
+                let pause = pause.unwrap_or(1).saturating_mul(TICK_HZ);
+                let at = self.tick.saturating_add(pause);
+                if let Some(player) = self.players.get_mut(&id) {
+                    player.character.stories.go_on_at(at, run, origin);
+                }
+            }
             _ => {}
         }
     }
 
-    /// Performs changes to quests and variables and tells the client.
+    /// Performs changes to quests, variables and regard, tells the client, and
+    /// sees to what follows from them: who is escorted, and who else is asked.
     fn change_story(&mut self, id: EntityId, story: StoryId, changes: &[Change]) {
         let data = self.data.clone();
+        let now = self.story_time();
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
@@ -510,7 +470,8 @@ impl MapState {
         let inventory = character.belongings.inventory();
         let state = &mut character.stories;
         let carried = |item| in_bag(inventory, item);
-        match state.now.apply(&data.stories, story, changes, carried) {
+        player.hints.stale = true;
+        match state.now.apply(&data.stories, story, changes, now, carried) {
             Ok(ready) => state.complete(ready),
             // Checked when the run asked for it, and nothing happened since.
             Err(reason) => {
@@ -519,6 +480,16 @@ impl MapState {
         }
         if changes.iter().any(|c| matches!(c, Change::Quest(_))) {
             self.show_quest(id, story);
+            self.dismiss_followers(id);
+        }
+        for change in changes {
+            match change {
+                Change::Quest(QuestStep::Stage(node)) => {
+                    self.begin_escorts(id, |e| e.story == story && e.stage == *node);
+                }
+                Change::Share(entry) => self.shares.push((id, *entry)),
+                _ => {}
+            }
         }
     }
 
@@ -528,6 +499,7 @@ impl MapState {
     pub(super) fn plan_exchange(&mut self, id: EntityId, order: &Order) -> Result<Plan, Refusal> {
         let data = self.data.clone();
         let offered = self.offered_gold(id);
+        let now = self.story_time();
         let player = self.players.get_mut(&id).ok_or(Refusal::Story)?;
         let character = &mut player.character;
         let Exchange {
@@ -562,7 +534,7 @@ impl MapState {
         let mut after: Memory = character.stories.now.clone();
         let carried = |item| in_bag(&items, item);
         let ready = after
-            .apply(&data.stories, order.story, &order.with, carried)
+            .apply(&data.stories, order.story, &order.with, now, carried)
             .map_err(|reason| {
                 tracing::error!(story = %order.story, %reason, "what belongs to an exchange does not fit");
                 Refusal::Story
@@ -611,7 +583,13 @@ impl MapState {
             }
         };
         if let Some(pending) = state.pending.take() {
-            self.take(id, pending.run, happened, None);
+            let moved = |change: &Change| matches!(change, Change::Quest(_));
+            let origin = match happened {
+                Happened::ExchangeOk if pending.order.with.iter().any(moved) => None,
+                Happened::ExchangeOk => pending.left.map(Origin::saved),
+                _ => pending.left,
+            };
+            self.take(id, pending.run, happened, origin);
             self.go_on(id);
         }
     }

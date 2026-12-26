@@ -3,21 +3,22 @@
 //! [`super::combat`], [`super::monsters`], [`super::loot`],
 //! [`super::progress`], [`super::fixtures`], [`super::townsfolk`],
 //! [`super::operations`], [`super::shop`], [`super::trade`],
-//! [`super::stories`] and [`super::talk`].
+//! [`super::stories`], [`super::talk`], [`super::places`], [`super::hints`]
+//! and [`super::offers`].
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use collision::path::{PathFinder, Region};
 use collision::CollisionWorld;
-use gamedata::ids::SpotId;
+use gamedata::ids::AreaId;
 use gamedata::{GameData, MapDef};
 use protocol::{
     EnteredWorld, EntityId, GameEvent, ItemId, ItemLocation, ItemView, MapId, MoveInput, ServerMsg,
     StoryId, TradeClosed, Vec3, EQUIP_SLOT_WEAPON, TICK_DT,
 };
 use rules::{Item, Place};
-use story::NodeId;
+use story::{Entry, NodeId};
 use uuid::Uuid;
 
 use super::attributes::self_stats;
@@ -25,9 +26,11 @@ use super::belongings::Belongings;
 use super::combat::Fighter;
 use super::fixtures::{Fixture, PortalEntry};
 use super::grid::{Grid, GridEntry};
+use super::hints::Hints;
 use super::input::InputQueue;
 use super::loot::Drop;
 use super::monsters::{Monster, Respawn, Spawner};
+use super::offers::Offer;
 use super::outbox::Session;
 use super::progress::{Earned, Kill};
 use super::story_state::StoryState;
@@ -117,8 +120,15 @@ pub struct Player {
     /// The tick at which a requested logout takes effect.
     pub(super) logout: Option<u32>,
     pub(super) talk: Option<Conversation>,
-    /// Spots it has been at since they are an objective of a stage.
-    pub(super) spots: Vec<(StoryId, NodeId, SpotId)>,
+    /// Places it has been at since they are an objective of a stage.
+    pub(super) places: Vec<(StoryId, NodeId, story::Place)>,
+    /// The areas it is in.
+    pub(super) areas: Vec<AreaId>,
+    /// It can use nothing before this tick.
+    pub(super) use_ready: u32,
+    /// Quests of the party that it can join.
+    pub(super) offers: Vec<Offer>,
+    pub(super) hints: Hints,
     /// Portals do not work for it before this tick.
     pub(super) portal_ready: u32,
     /// Its client gets new stats with the next update.
@@ -192,6 +202,8 @@ pub struct MapState {
     walkable: Region,
     /// See `EnteredWorld::world_time_at_tick_zero`.
     pub(super) world_time_at_tick_zero: f64,
+    /// The hour and the weather when they were last looked at for the hints.
+    pub(super) sky: Option<(u8, story::Weather)>,
     /// What happened since clients were last updated.
     pub(super) broadcasts: Vec<Broadcast>,
     pub(super) scratch: Scratch,
@@ -201,6 +213,8 @@ pub struct MapState {
     pub(super) earned: Vec<Earned>,
     /// Characters with an exchange that has to be started.
     pub(super) stirred: Vec<Uuid>,
+    /// Quests that somebody has begun, for their party.
+    pub(super) shares: Vec<(EntityId, Entry)>,
     pub(super) portal_entries: Vec<PortalEntry>,
     last_entity: u32,
 }
@@ -220,7 +234,7 @@ impl MapState {
         };
         let walkable = Region::around(&def, &collision, radius, start);
         let spawners = Spawner::load(&def, &data, &collision)?;
-        let townsfolk = Townsfolk::of(&def);
+        let townsfolk = Townsfolk::of(&def, &data, &collision);
         let mut map = Self {
             id: def.id,
             grid: Grid::new(def.min, def.max, data.game.world.view_distance),
@@ -241,11 +255,13 @@ impl MapState {
             paths: PathFinder::default(),
             walkable,
             world_time_at_tick_zero,
+            sky: None,
             broadcasts: Vec::new(),
             scratch: Scratch::default(),
             kills: Vec::new(),
             earned: Vec::new(),
             stirred: Vec::new(),
+            shares: Vec::new(),
             portal_entries: Vec::new(),
             last_entity: 0,
         };
@@ -281,10 +297,14 @@ impl MapState {
         self.respawn_monsters();
         self.check_deals();
         self.check_talks();
-        self.check_spots();
+        self.check_places();
+        self.check_escorts();
+        self.check_times();
+        self.offer_quests(parties);
         self.retry_exchanges();
         self.check_portals();
         self.update_clients();
+        self.update_hints();
     }
 
     // ----------------------------------------------------------- players
@@ -349,7 +369,11 @@ impl MapState {
                 frozen: false,
                 logout: None,
                 talk: None,
-                spots: Vec::new(),
+                places: Vec::new(),
+                areas: Vec::new(),
+                use_ready: self.tick,
+                offers: Vec::new(),
+                hints: Hints::default(),
                 portal_ready: self.tick,
                 stats_changed: false,
                 view: Vec::new(),
@@ -360,6 +384,7 @@ impl MapState {
 
     pub fn remove_player(&mut self, id: EntityId) -> Option<Departed> {
         self.leave_deal(id, TradeClosed::PartnerLeft, None);
+        self.lose_followers(id);
         let mut player = self.players.remove(&id)?;
         self.grid.remove(id, player.character.position);
         let character = &mut player.character;
@@ -391,6 +416,9 @@ impl MapState {
         player.stats_changed = false;
         player.input.clear_pending();
         player.fighter.target = None;
+        // Whoever is somewhere now has come there.
+        player.places.clear();
+        player.areas.clear();
         // Its client does not know of a countdown.
         player.logout = None;
         // Requests of an earlier session have nobody left to answer.

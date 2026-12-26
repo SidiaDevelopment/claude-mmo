@@ -105,6 +105,7 @@ impl MapState {
         }
         let hp = character.hp;
         player.stats_changed = true;
+        player.hints.stale |= level > before;
         self.tell(Audience::Only(id), GameEvent::XpGained { amount });
         if level > before {
             self.tell(Audience::near(id), GameEvent::LevelUp { id, level });
