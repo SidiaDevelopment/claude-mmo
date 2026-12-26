@@ -1,5 +1,5 @@
-//! The editor of the game. For now it has one workspace: the screens of the
-//! interface. `mmo-editor --help` lists the options; `README.md` describes
+//! The editor of the game. It has two workspaces: the screens of the
+//! interface, and the stories. `mmo-editor --help` lists the options; `README.md` describes
 //! how to use it.
 
 mod canvas;
@@ -8,6 +8,7 @@ mod editing;
 mod fields;
 mod icons;
 mod preview;
+mod stories;
 mod styling;
 mod tree;
 mod workspace;
@@ -21,6 +22,7 @@ use engine::{App, AppConfig, Context, ScreenshotError};
 use interface::style::Sort;
 use interface::{file, skin};
 
+use stories::Stories;
 use workspace::Workspace;
 
 /// Frames to wait before a picture: egui needs some to measure its panels.
@@ -57,6 +59,8 @@ struct Options {
     /// showing a window. For automated checks.
     #[arg(long, value_name = "FILE")]
     picture: Option<PathBuf>,
+    #[command(flatten)]
+    stories: stories::StoryOptions,
 }
 
 fn parse_size(text: &str) -> Result<(u32, u32), String> {
@@ -68,6 +72,9 @@ fn parse_size(text: &str) -> Result<(u32, u32), String> {
 
 struct Editor {
     workspace: Workspace,
+    /// Made when it is first shown: only then is the game data read.
+    stories: Option<Stories>,
+    in_stories: bool,
     picture: Option<PathBuf>,
     frames: u32,
     picture_result: Option<Result<(), ScreenshotError>>,
@@ -78,8 +85,23 @@ impl App for Editor {
     fn frame(&mut self, ctx: &mut Context) {
         let egui = ctx.egui();
         fit(&egui);
-        self.workspace.show(&egui);
-        let title = self.workspace.title();
+        let title = match &mut self.stories {
+            Some(stories) if self.in_stories => {
+                stories.show(&egui);
+                if stories.leave {
+                    ctx.exit();
+                }
+                stories.title()
+            }
+            _ => {
+                self.workspace.show(&egui);
+                self.workspace.title()
+            }
+        };
+        if let Some(to_stories) = stories::take_switch(&egui) {
+            self.in_stories = to_stories;
+            self.stories.get_or_insert_with(Stories::default);
+        }
         if title != self.title {
             ctx.set_window_title(&title);
             self.title = title;
@@ -100,6 +122,13 @@ impl App for Editor {
     ) {
         self.picture_result = Some(result);
         ctx.exit();
+    }
+
+    /// Stories that are not saved are asked about first.
+    fn close_requested(&mut self, _ctx: &mut Context) -> bool {
+        let may = self.stories.as_mut().is_none_or(Stories::may_close);
+        self.in_stories |= !may;
+        may
     }
 }
 
@@ -158,6 +187,11 @@ fn run(options: Options) -> anyhow::Result<()> {
         workspace.styles_open = true;
     }
     workspace.shared.outlines = options.outlines;
+    let stories = options
+        .stories
+        .wanted()
+        .then(|| Stories::new(&options.stories));
+    let stories = stories.transpose().map_err(anyhow::Error::msg)?;
     let hidden = options.picture.is_some();
     let config = AppConfig {
         title: workspace.title(),
@@ -173,6 +207,8 @@ fn run(options: Options) -> anyhow::Result<()> {
         Ok(Editor {
             title: workspace.title(),
             workspace,
+            in_stories: stories.is_some(),
+            stories,
             picture: options.picture,
             frames: 0,
             picture_result: None,

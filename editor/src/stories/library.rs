@@ -1,0 +1,637 @@
+//! The stories of a data folder: reading, checking, saving, and what is done
+//! to whole stories.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use gamedata::GameData;
+use story::file::{parse, QuestInfo, StoryFile};
+use story::{KnownStory, Names, NodeId, Problem, StoryId};
+
+use super::canvas::Look;
+use super::facts::{Facts, StoryFacts};
+use super::graph;
+use super::history::History;
+
+/// A story in the list.
+pub struct Entry {
+    /// The name of its file without `.json`.
+    pub key: String,
+    /// None: its file could not be read completely, so it must not be written.
+    pub history: Option<History>,
+    /// What could not be read.
+    unreadable: Vec<Problem>,
+    /// What could be read of such a file: other stories may ask about it.
+    partial: Option<StoryFile>,
+    /// The number in a file that could not be read, if there is one.
+    id: Option<StoryId>,
+    /// The text of the file when it was last read or written. None: there is
+    /// no file yet.
+    disk: Option<String>,
+    /// What is wrong with it now. See [`Library::check`].
+    pub problems: Vec<Problem>,
+    /// For what the problems were worked out: revision and generation.
+    checked: Option<(u64, u64)>,
+    /// How it is looked at.
+    pub look: Look,
+}
+
+impl Entry {
+    /// As it is in its file.
+    fn read(key: &str, text: String) -> Self {
+        let parsed = parse(key, &text);
+        let mut unreadable = parsed.problems;
+        let mut story = parsed.story;
+        if let Some(found) = story.as_ref().filter(|story| story.key != key) {
+            unreadable.push(Problem {
+                severity: story::Severity::Error,
+                story: key.to_owned(),
+                node: None,
+                reason: format!(
+                    "the file is called {key}.json, but the key in it is {:?}",
+                    found.key
+                ),
+            });
+        }
+        let id = story.as_ref().map(|story| story.id);
+        let id = id.or_else(|| number_in(&text));
+        let partial = if unreadable.is_empty() {
+            None
+        } else {
+            story.take()
+        };
+        Self {
+            key: key.to_owned(),
+            history: story.map(|story| History::new(story, true)),
+            unreadable,
+            partial,
+            id,
+            disk: Some(text),
+            problems: Vec::new(),
+            checked: None,
+            look: Look::default(),
+        }
+    }
+
+    fn made(story: StoryFile) -> Self {
+        Self {
+            key: story.key.clone(),
+            history: Some(History::new(story, false)),
+            unreadable: Vec::new(),
+            partial: None,
+            id: None,
+            disk: None,
+            problems: Vec::new(),
+            checked: None,
+            look: Look::default(),
+        }
+    }
+
+    pub fn story(&self) -> Option<&StoryFile> {
+        self.history.as_ref().map(|history| &history.story)
+    }
+
+    pub fn id(&self) -> Option<StoryId> {
+        self.story().map(|story| story.id).or(self.id)
+    }
+
+    /// For the list: the key if there is no name.
+    pub fn name(&self) -> &str {
+        let name = self.story().map_or("", |story| story.name.trim());
+        if name.is_empty() {
+            &self.key
+        } else {
+            name
+        }
+    }
+
+    pub fn changed(&self) -> bool {
+        self.history.as_ref().is_some_and(History::changed)
+    }
+
+    pub fn has_file(&self) -> bool {
+        self.disk.is_some()
+    }
+
+    pub fn errors(&self) -> usize {
+        self.problems.iter().filter(|p| p.is_error()).count()
+    }
+
+    /// Whether players may be in this stage: it is one in the file.
+    pub fn is_saved_stage(&self, id: NodeId) -> bool {
+        let saved = self.history.as_ref().and_then(History::saved);
+        saved.is_some_and(|story| KnownStory::of(story).stages.contains(&id))
+    }
+}
+
+/// The id in a text that is no story: enough not to give it to another one.
+fn number_in(text: &str) -> Option<StoryId> {
+    let (_, rest) = text.split_once("\"id\"")?;
+    let rest = rest.trim_start().strip_prefix(':')?.trim_start();
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok().map(StoryId)
+}
+
+/// Why a story was not saved.
+#[derive(Debug, PartialEq, Eq)]
+pub enum NotSaved {
+    /// Somebody else has written the file since it was read.
+    ChangedOnDisk,
+    Failed(String),
+}
+
+pub struct Library {
+    pub folder: PathBuf,
+    pub data: GameData,
+    pub names: Names,
+    pub facts: Facts,
+    pub entries: Vec<Entry>,
+    /// Grows when something changes that other stories can ask about.
+    pub generation: u64,
+}
+
+fn failed(what: &Path, error: impl std::fmt::Display) -> String {
+    format!("{}: {error}", what.display())
+}
+
+impl Library {
+    pub fn load(folder: &Path) -> Result<Self, String> {
+        let (data, files) =
+            GameData::load_with_story_files(folder).map_err(|error| error.to_string())?;
+        let mut entries = Vec::new();
+        for key in &files.keys {
+            let path = folder.join("stories").join(format!("{key}.json"));
+            let text = std::fs::read_to_string(&path).map_err(|e| failed(&path, e))?;
+            entries.push(Entry::read(key, text));
+        }
+        let mut library = Self {
+            folder: folder.to_owned(),
+            facts: Facts::of(&data),
+            data,
+            names: files.names,
+            entries,
+            generation: 0,
+        };
+        library.check();
+        Ok(library)
+    }
+
+    /// Reads everything again. Stories that are not saved stay as they are,
+    /// but for `drop`.
+    pub fn reload(&mut self, drop: Option<usize>) -> Result<(), String> {
+        let mut new = Self::load(&self.folder)?;
+        for (index, old) in std::mem::take(&mut self.entries).into_iter().enumerate() {
+            let place = new.entries.iter().position(|entry| entry.key == old.key);
+            let keep = old.changed() && drop != Some(index);
+            match place {
+                Some(place) if keep || new.entries[place].disk == old.disk && !old.changed() => {
+                    new.entries[place] = old;
+                    new.entries[place].checked = None;
+                }
+                Some(place) => new.entries[place].look = old.look,
+                None if keep => new.entries.push(old),
+                None => {}
+            }
+        }
+        new.sort();
+        new.check();
+        *self = new;
+        Ok(())
+    }
+
+    fn sort(&mut self) {
+        self.entries.sort_by(|a, b| a.key.cmp(&b.key));
+    }
+
+    pub fn position(&self, key: &str) -> Option<usize> {
+        self.entries.iter().position(|entry| entry.key == key)
+    }
+
+    pub fn path(&self, key: &str) -> PathBuf {
+        self.folder.join("stories").join(format!("{key}.json"))
+    }
+
+    /// Finds the problems of every story that changed, or that asks about one
+    /// that did. To be called after every change.
+    pub fn check(&mut self) {
+        let mut known = std::collections::HashMap::new();
+        let mut facts = Vec::new();
+        for entry in &self.entries {
+            let Some(story) = entry.story().or(entry.partial.as_ref()) else {
+                continue;
+            };
+            known.insert(entry.key.clone(), KnownStory::of(story));
+            facts.push(StoryFacts::of(story));
+        }
+        if known != self.names.stories || facts != self.facts.stories {
+            self.names.stories = known;
+            self.facts.stories = facts;
+            self.generation += 1;
+        }
+        for entry in &mut self.entries {
+            let revision = entry.history.as_ref().map_or(0, |h| h.revision);
+            let now = Some((revision, self.generation));
+            if entry.checked == now {
+                continue;
+            }
+            entry.checked = now;
+            entry.problems = match &entry.history {
+                Some(history) => story::check(&history.story, &self.names),
+                None => entry.unreadable.clone(),
+            };
+            // Errors first; the order is otherwise that of the boxes.
+            entry.problems.sort_by_key(|problem| !problem.is_error());
+        }
+    }
+
+    /// Writes a story to its file. `anyway`: also over what somebody else has
+    /// written there.
+    pub fn save(&mut self, index: usize, anyway: bool) -> Result<PathBuf, NotSaved> {
+        let path = self.path(&self.entries[index].key);
+        let entry = &mut self.entries[index];
+        let Some(history) = &mut entry.history else {
+            return Err(NotSaved::Failed(
+                "The file could not be read completely, so it is not written: what could not \
+                 be read would be lost."
+                    .to_owned(),
+            ));
+        };
+        let there = match std::fs::read_to_string(&path) {
+            Ok(text) => Some(text),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(NotSaved::Failed(failed(&path, error))),
+        };
+        if !anyway && there.is_some() && there != entry.disk {
+            return Err(NotSaved::ChangedOnDisk);
+        }
+        let text = history.story.to_json();
+        if let Some(folder) = path.parent() {
+            // Fails again below, with a message.
+            let _ = std::fs::create_dir_all(folder);
+        }
+        std::fs::write(&path, &text).map_err(|e| NotSaved::Failed(failed(&path, e)))?;
+        history.mark_saved();
+        entry.disk = Some(text);
+        Ok(path)
+    }
+
+    /// A number that no story has or had.
+    fn next_id(&self) -> Result<StoryId, String> {
+        let mut highest = 0;
+        for entry in &self.entries {
+            match entry.id() {
+                Some(id) => highest = highest.max(id.0),
+                None => {
+                    return Err(format!(
+                        "The number of the story \"{}\" cannot be read. Repair its file first, \
+                         or a new story could get the same number.",
+                        entry.key
+                    ))
+                }
+            }
+        }
+        let retired = self.names.retired.iter().map(|id| id.0).max();
+        let highest = highest.max(retired.unwrap_or(0));
+        let next = highest.checked_add(1).map(StoryId);
+        next.ok_or_else(|| "There are no more numbers for stories.".to_owned())
+    }
+
+    /// A key made of a name that no story has.
+    pub fn free_key(&self, name: &str) -> String {
+        let wish = key_of(name);
+        let taken = |key: &String| self.position(key).is_some() || self.path(key).exists();
+        let others = (2..).map(|n| format!("{wish}_{n}"));
+        let mut keys = std::iter::once(wish.clone()).chain(others);
+        keys.find(|key| !taken(key)).unwrap_or(wish)
+    }
+
+    /// Adds a story to the list. It has no file before it is saved.
+    pub fn create(&mut self, name: &str, quest: bool) -> Result<usize, String> {
+        let key = self.free_key(name);
+        let mut story = blank(self.next_id()?, &key, name.trim())
+            .ok_or_else(|| "A new story cannot be made.".to_owned())?;
+        story.quest = quest.then(QuestInfo::default);
+        Ok(self.insert(story))
+    }
+
+    pub fn duplicate(&mut self, index: usize) -> Result<usize, String> {
+        let entry = &self.entries[index];
+        let Some(mut story) = entry.story().cloned() else {
+            return Err("A story that cannot be read cannot be copied.".to_owned());
+        };
+        story.id = self.next_id()?;
+        let key = self.free_key(&story.key);
+        graph::rename_story(&mut story, &entry.key, &key);
+        story.key = key;
+        story.name = format!("{} (copy)", story.name);
+        Ok(self.insert(story))
+    }
+
+    fn insert(&mut self, story: StoryFile) -> usize {
+        let key = story.key.clone();
+        self.entries.push(Entry::made(story));
+        self.sort();
+        self.check();
+        self.position(&key).unwrap_or(0)
+    }
+
+    /// The names of the other stories that ask about this one.
+    pub fn asked_by(&self, index: usize) -> Vec<String> {
+        let key = &self.entries[index].key;
+        let others = self.entries.iter().filter(|entry| entry.key != *key);
+        let asking = others.filter(|entry| {
+            let story = entry.story();
+            story.is_some_and(|story| graph::asked_stories(story).contains(key))
+        });
+        asking.map(|entry| entry.name().to_owned()).collect()
+    }
+
+    /// Deletes a story and its file. Its number is noted as used.
+    pub fn delete(&mut self, index: usize) -> Result<(), String> {
+        let entry = &self.entries[index];
+        if entry.has_file() {
+            let Some(id) = entry.id() else {
+                return Err(
+                    "The number of this story cannot be read, so it cannot be noted as used. \
+                     Repair or delete the file by hand."
+                        .to_owned(),
+                );
+            };
+            let list = self.folder.join("retired.toml");
+            let before = std::fs::read_to_string(&list).map_err(|e| failed(&list, e))?;
+            let after = retire(&before, id).map_err(|e| failed(&list, e))?;
+            std::fs::write(&list, after).map_err(|e| failed(&list, e))?;
+            let path = self.path(&entry.key);
+            if let Err(error) = std::fs::remove_file(&path) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    // A story with a number that is noted as used is refused.
+                    let back = std::fs::write(&list, before);
+                    let more = back.err().map(|e| format!("; {}", failed(&list, e)));
+                    return Err(failed(&path, error) + &more.unwrap_or_default());
+                }
+            }
+            self.names.retired.insert(id);
+        }
+        self.entries.remove(index);
+        self.generation += 1;
+        self.check();
+        Ok(())
+    }
+
+    /// Gives a story another key, in its file name and in the conditions of
+    /// all others. This is done on the disk at once.
+    pub fn change_key(&mut self, index: usize, key: &str) -> Result<usize, String> {
+        let old = self.entries[index].key.clone();
+        if key == old {
+            return Ok(index);
+        }
+        if key != key_of(key) {
+            return Err("A key has only small letters, digits and _.".to_owned());
+        }
+        if self.position(key).is_some() || self.path(key).exists() {
+            return Err(format!("There is a story \"{key}\" already."));
+        }
+        let asking = |entry: &Entry| {
+            let story = entry.story();
+            story.is_some_and(|story| graph::asked_stories(story).contains(&old))
+        };
+        let affected: Vec<usize> = (0..self.entries.len())
+            .filter(|i| *i == index || asking(&self.entries[*i]))
+            .collect();
+        if self.entries[index].history.is_none() {
+            return Err("A story that cannot be read cannot get another key.".to_owned());
+        }
+        if affected.iter().any(|i| self.entries[*i].changed()) {
+            return Err(
+                "Save this story and those that ask about it first: the key is changed in the \
+                 files at once."
+                    .to_owned(),
+            );
+        }
+        for i in affected {
+            let Some(mut story) = self.entries[i].story().cloned() else {
+                continue;
+            };
+            graph::rename_story(&mut story, &old, key);
+            let entry = &mut self.entries[i];
+            if i == index {
+                key.clone_into(&mut story.key);
+                key.clone_into(&mut entry.key);
+                entry.disk = None;
+            }
+            // The steps back lead to the old key.
+            let revision = entry.history.as_ref().map_or(0, |h| h.revision);
+            let mut history = History::new(story, true);
+            history.revision = revision + 1;
+            entry.history = Some(history);
+            self.save(i, false).map_err(|error| match error {
+                NotSaved::ChangedOnDisk => format!(
+                    "The file of \"{}\" was changed by somebody else. Reload it.",
+                    self.entries[i].key
+                ),
+                NotSaved::Failed(reason) => reason,
+            })?;
+        }
+        let path = self.path(&old);
+        std::fs::remove_file(&path).map_err(|e| failed(&path, e))?;
+        self.sort();
+        self.check();
+        Ok(self.position(key).unwrap_or(0))
+    }
+
+    /// The keys of all stories that are not saved.
+    pub fn unsaved(&self) -> Vec<String> {
+        let changed = self.entries.iter().filter(|entry| entry.changed());
+        changed.map(|entry| entry.name().to_owned()).collect()
+    }
+}
+
+/// Small letters, digits and _, as the checks want it.
+pub fn key_of(name: &str) -> String {
+    let letters = name.chars().map(|c| match c.to_ascii_lowercase() {
+        c if c.is_ascii_lowercase() || c.is_ascii_digit() => c,
+        _ => ' ',
+    });
+    let words: String = letters.collect();
+    let key = words.split_whitespace().collect::<Vec<_>>().join("_");
+    if key.is_empty() {
+        "story".to_owned()
+    } else {
+        key
+    }
+}
+
+/// A story without boxes. The format knows `last_var` or does not yet: what
+/// the crate reads without a problem is right.
+pub fn blank(id: StoryId, key: &str, name: &str) -> Option<StoryFile> {
+    let with = |last_var: bool| {
+        let mut text = serde_json::json!({
+            "id": id.0, "key": key, "name": name, "vars": [], "last_node": 0, "nodes": [],
+        });
+        if last_var {
+            text["last_var"] = 0.into();
+        }
+        let parsed = parse(key, &text.to_string());
+        parsed.story.filter(|_| parsed.problems.is_empty())
+    };
+    with(true).or_else(|| with(false))
+}
+
+/// Adds the number of a story to the text of `retired.toml`, and changes
+/// nothing else in it.
+fn retire(text: &str, id: StoryId) -> Result<String, String> {
+    let mut document: toml_edit::DocumentMut = text.parse().map_err(|e| format!("{e}"))?;
+    let list = document
+        .entry("story")
+        .or_insert(toml_edit::value(toml_edit::Array::new()));
+    let list = list.as_array_mut().ok_or("`story` is not a list")?;
+    let known: HashSet<i64> = list.iter().filter_map(|n| n.as_integer()).collect();
+    if !known.contains(&i64::from(id.0)) {
+        list.push(i64::from(id.0));
+    }
+    Ok(document.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stories::testing::{Folder, EXAMPLES};
+
+    fn text(library: &Library, key: &str) -> String {
+        std::fs::read_to_string(library.path(key)).unwrap()
+    }
+
+    #[test]
+    fn the_examples_are_saved_as_they_were() {
+        let folder = Folder::new("same");
+        let mut library = folder.library();
+        assert_eq!(library.entries.len(), EXAMPLES.len());
+        for index in 0..library.entries.len() {
+            let entry = &library.entries[index];
+            assert!(!entry.changed());
+            assert_eq!(entry.errors(), 0);
+            let key = entry.key.clone();
+            let before = text(&library, &key);
+            library.save(index, false).unwrap();
+            assert_eq!(text(&library, &key), before, "{key}");
+        }
+    }
+
+    #[test]
+    fn a_new_story_gets_a_number_that_was_never_used() {
+        let folder = Folder::new("numbers");
+        let mut library = folder.library();
+        let new = library.create("The lost cat!", true).unwrap();
+        let entry = &library.entries[new];
+        assert_eq!(
+            (entry.key.as_str(), entry.id()),
+            ("the_lost_cat", Some(StoryId(5)))
+        );
+        assert!(entry.changed() && !entry.has_file());
+        // Not saved: it can go without a trace.
+        library.delete(new).unwrap();
+        let list = folder.path.join("retired.toml");
+        let before = std::fs::read_to_string(&list).unwrap();
+        let new = library.create("The lost cat!", true).unwrap();
+        assert_eq!(library.entries[new].id(), Some(StoryId(5)));
+        library.save(new, false).unwrap();
+        library.delete(new).unwrap();
+        assert!(!library.path("the_lost_cat").exists());
+        let after = std::fs::read_to_string(&list).unwrap();
+        assert_eq!(after, before.replace("story = []", "story = [5]"));
+        let new = library.create("The lost cat!", true).unwrap();
+        assert_eq!(library.entries[new].id(), Some(StoryId(6)));
+        let copy = library
+            .duplicate(library.position("merchant_shop").unwrap())
+            .unwrap();
+        assert_eq!(library.entries[copy].id(), Some(StoryId(7)));
+        assert_eq!(library.entries[copy].key, "merchant_shop_2");
+        assert_eq!(library.entries[copy].errors(), 0);
+        // And the game data loads with the noted number.
+        assert!(Library::load(&folder.path).is_ok());
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_never_written() {
+        let folder = Folder::new("unreadable");
+        let path = folder.path.join("stories/merchant_shop.json");
+        let whole = std::fs::read_to_string(&path).unwrap();
+        for broken in [
+            whole.replace("\"say\"", "\"sing\""),
+            whole[..whole.len() / 2].to_owned(),
+        ] {
+            std::fs::write(&path, &broken).unwrap();
+            let mut library = folder.library();
+            let index = library.position("merchant_shop").unwrap();
+            assert!(library.entries[index].errors() > 0);
+            assert!(matches!(
+                library.save(index, true),
+                Err(NotSaved::Failed(_))
+            ));
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+            // Its number is known all the same.
+            let new = library.create("Another", false).unwrap();
+            assert_eq!(library.entries[new].id(), Some(StoryId(5)));
+        }
+    }
+
+    #[test]
+    fn what_somebody_else_wrote_is_not_overwritten_unasked() {
+        let folder = Folder::new("elsewhere");
+        let mut library = folder.library();
+        let index = library.position("merchant_shop").unwrap();
+        let path = library.path("merchant_shop");
+        let theirs = text(&library, "merchant_shop").replace("Good day", "Good night");
+        std::fs::write(&path, &theirs).unwrap();
+        let history = library.entries[index].history.as_mut().unwrap();
+        history.story.name = "Mine".into();
+        history.settle(false);
+        assert_eq!(library.save(index, false), Err(NotSaved::ChangedOnDisk));
+        library.reload(None).unwrap();
+        assert_eq!(library.entries[index].name(), "Mine", "not saved: it stays");
+        assert_eq!(library.save(index, false), Err(NotSaved::ChangedOnDisk));
+        library.reload(Some(index)).unwrap();
+        assert!(!library.entries[index].changed());
+        library.save(index, false).unwrap();
+        assert_eq!(text(&library, "merchant_shop"), theirs);
+    }
+
+    #[test]
+    fn another_key_is_changed_everywhere() {
+        let folder = Folder::new("key");
+        let mut library = folder.library();
+        let hunt = library.position("wolves_at_the_gate").unwrap();
+        assert_eq!(library.asked_by(hunt).len(), 1);
+        assert!(library.change_key(hunt, "merchant_shop").is_err());
+        assert!(library.change_key(hunt, "Not good").is_err());
+        let hunt = library.change_key(hunt, "hunt").unwrap();
+        assert_eq!(library.entries[hunt].key, "hunt");
+        assert!(!library.path("wolves_at_the_gate").exists());
+        assert!(text(&library, "merchant_shop").contains("\"hunt\""));
+        assert!(library.unsaved().is_empty());
+        let again = folder.library();
+        assert_eq!(again.entries.iter().map(Entry::errors).sum::<usize>(), 0);
+    }
+
+    #[test]
+    fn a_change_is_checked_in_every_story_that_asks_about_it() {
+        let folder = Folder::new("asks");
+        let mut library = folder.library();
+        let hunt = library.position("wolves_at_the_gate").unwrap();
+        let shop = library.position("merchant_shop").unwrap();
+        let history = library.entries[hunt].history.as_mut().unwrap();
+        history.story.quest = None;
+        history.settle(false);
+        library.check();
+        assert!(library.entries[shop].errors() > 0);
+        library.entries[hunt].history.as_mut().unwrap().undo();
+        library.check();
+        assert_eq!(library.entries[shop].errors(), 0);
+    }
+
+    #[test]
+    fn keys_are_made_of_names() {
+        assert_eq!(key_of("  Wolves, at the Gate! "), "wolves_at_the_gate");
+        assert_eq!(key_of("???"), "story");
+    }
+}

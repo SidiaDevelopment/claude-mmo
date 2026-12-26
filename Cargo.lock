@@ -1211,7 +1211,12 @@ dependencies = [
  "anyhow",
  "clap",
  "engine",
+ "gamedata",
+ "ids",
  "interface",
+ "serde_json",
+ "story",
+ "toml_edit 0.22.27",
 ]
 
 [[package]]

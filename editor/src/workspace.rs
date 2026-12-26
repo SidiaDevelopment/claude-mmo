@@ -949,6 +949,8 @@ impl Workspace {
                 if ui.button("Shortcuts").clicked() {
                     self.shortcuts_open = !self.shortcuts_open;
                 }
+                ui.separator();
+                crate::stories::switch(ui, false);
             });
         });
         ui.add_space(3.0);
