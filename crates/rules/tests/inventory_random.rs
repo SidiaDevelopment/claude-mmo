@@ -18,6 +18,8 @@ enum Step {
     Use(usize),
     Sell(usize, u16),
     Add(usize, u16),
+    /// Take of one template, add of another, or of the same.
+    Exchange((usize, u16), (usize, u16)),
     Lock(Vec<usize>),
     Unlock,
 }
@@ -34,6 +36,8 @@ fn step() -> impl Strategy<Value = Step> {
         2 => item().prop_map(Step::Use),
         2 => (item(), units()).prop_map(|(i, u)| Step::Sell(i, u)),
         4 => (0usize..8, units()).prop_map(|(t, u)| Step::Add(t, u)),
+        3 => ((0usize..8, 0u16..=12), (0usize..8, 1u16..=12))
+            .prop_map(|(take, add)| Step::Exchange(take, add)),
         1 => prop::collection::vec(item(), 0..4).prop_map(Step::Lock),
         1 => Just(Step::Unlock),
     ]
@@ -82,6 +86,30 @@ proptest! {
                         inventory.apply(&plan.changes).unwrap();
                         let mut expected = units(before.items());
                         *expected.entry(template).or_default() += u64::from(quantity);
+                        prop_assert_eq!(units(inventory.items()), expected);
+                    }
+                    check(&before, &inventory, &database)?;
+                    continue;
+                }
+                Step::Exchange(take, add) => {
+                    let of = |(t, units): (usize, u16)| (TEMPLATES[t], units);
+                    let (take, add) = (of(take), of(add));
+                    let new_id = || { next_id += 1; id(next_id) };
+                    let plan = inventory.plan_exchange(op_id, &[take], &[add], Reason::Story, rules_of, new_id);
+                    prop_assert_eq!(&inventory, &before, "planning changes nothing");
+                    let there: u16 = before.items()
+                        .filter(|i| matches!(i.place, rules::Place::Bag(_)))
+                        .filter(|i| i.template == take.0 && !before.is_locked(i.id))
+                        .map(|i| i.quantity).sum();
+                    let missing = there < take.1;
+                    prop_assert_eq!(plan == Err(rules::RuleError::NoSuchItem), missing);
+                    if let Ok(plan) = plan {
+                        for change in &plan.changes { database.write((), (), change)?; }
+                        inventory.apply(&plan.changes).unwrap();
+                        let mut expected = units(before.items());
+                        *expected.entry(take.0).or_default() -= u64::from(take.1);
+                        *expected.entry(add.0).or_default() += u64::from(add.1);
+                        expected.retain(|_, units| *units > 0);
                         prop_assert_eq!(units(inventory.items()), expected);
                     }
                     check(&before, &inventory, &database)?;

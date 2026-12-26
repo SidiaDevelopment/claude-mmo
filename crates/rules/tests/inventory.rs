@@ -516,3 +516,64 @@ fn the_character_layout_matches_the_database() {
     };
     assert_eq!((layout.bag_slots, layout.equipment_slots), (30, 4));
 }
+
+/// New items are numbered on from the highest number, or from 100.
+fn exchange(
+    inventory: &mut Inventory,
+    take: &[(ItemId, u16)],
+    add: &[(ItemId, u16)],
+) -> Result<Vec<Change>, RuleError> {
+    let highest = inventory.items().map(|i| i.id.as_u128()).max();
+    let mut ids = (highest.unwrap_or(0).max(99) + 1..).map(id);
+    let new_id = || ids.next().unwrap();
+    let plan = inventory.plan_exchange(OP, take, add, Reason::Story, rules_of, new_id)?;
+    inventory.apply(&plan.changes).unwrap();
+    Ok(plan.changes)
+}
+
+#[test]
+fn an_exchange_takes_small_stacks_first_and_uses_their_room() {
+    let mut inv = inventory(&[
+        (1, POTION, Bag(0), 8),
+        (2, POTION, Bag(1), 2),
+        (3, PELT, Bag(2), 1),
+        (4, PELT, Bag(3), 1),
+        (5, SWORD, Equipped(0), 1),
+    ]);
+    let changes = exchange(&mut inv, &[(POTION, 3)], &[(HELMET, 1)]).unwrap();
+    assert!(changes.iter().all(|c| c.reason == Reason::Story));
+    assert_eq!(
+        contents(&inv),
+        [
+            (1, Bag(0), 7),
+            (100, Bag(1), 1),
+            (3, Bag(2), 1),
+            (4, Bag(3), 1),
+            (5, Equipped(0), 1),
+        ]
+    );
+    // All or nothing: too few, worn, or no room.
+    let before = inv.clone();
+    for (take, add, error) in [
+        (vec![(PELT, 2), (POTION, 8)], vec![], RuleError::NoSuchItem),
+        (vec![(SWORD, 1)], vec![], RuleError::NoSuchItem),
+        (vec![(PELT, 1)], vec![(RING, 2)], RuleError::BagFull),
+        (vec![(PELT, 1)], vec![(RING, 0)], RuleError::InvalidQuantity),
+    ] {
+        assert_eq!(exchange(&mut inv, &take, &add), Err(error));
+        assert_eq!(inv, before);
+    }
+    // What is offered in a trade is not taken.
+    inv.set_locked([id(1)]).unwrap();
+    let locked = exchange(&mut inv, &[(POTION, 1)], &[]);
+    assert_eq!(locked, Err(RuleError::NoSuchItem));
+    // Several things at once.
+    inv.unlock_all();
+    exchange(
+        &mut inv,
+        &[(PELT, 2), (POTION, 7)],
+        &[(ARROW, 4), (RING, 1)],
+    )
+    .unwrap();
+    assert_eq!(inv.items().count(), 5);
+}
