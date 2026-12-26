@@ -319,3 +319,92 @@ built from conditions:
   that are only talk are listed beside it by person. A double click opens
   the story; quests are put into a line, ordered and made to require each
   other by dragging.
+
+## Revision 3: value boxes and slots (user, 2026-12-26)
+
+Dev mode: the format changes again without keeping the old one. Where this
+section and the text above differ, this section holds.
+
+### Slots
+
+Every field of a box that names a thing or a number is a **slot** with a
+type. A slot holds either a value written into it (the editor shows a
+dropdown or a number field of that type) or a line from a **value box** of
+the same type. In the file: the plain value as before (`"item":
+"flour_sack"`, `"count": 2`), or `{ "from": <node id> }`.
+
+Types: `number`, `item`, `monster`, `person` (townsfolk and NPCs), `spot`,
+`story`, and `yes/no` (the condition pins of revision 2).
+
+### Value boxes (small; no flow; evaluated when asked; may feed many slots)
+
+| kind | slots / fields | gives |
+|---|---|---|
+| `item` | `item` (chosen) | item |
+| `monster` | `monster` (chosen) | monster |
+| `person` | `person` (chosen) | person |
+| `number` | `value` | number |
+| `var` | `var` (chosen variable) | number: its value |
+| `carried` | `item`: item slot | number: how many are carried |
+| `gold`, `level`, `hour` | | number |
+| `objective` | `n` | number: count of objective n of the current stage |
+| `roll` | `from`, `to`: number slots | number, rolled by the server, once per run |
+| `math` | `a`, `op` (`+`, `-`, `*`, `min`, `max`), `b`: number slots | number |
+| `compare` | `a`, `op` (`=`, `!=`, `<`, `<=`, `>`, `>=`), `b`: number slots | yes/no |
+| `is` | `what` (`quest`, `stage`, `stage_ready`, `weather`), its extra field, `value` | yes/no |
+| `chance` | `percent`: number slot | yes/no |
+| `and`, `or`, `not` | as in revision 2 | yes/no |
+
+The `check` box of revision 2 is gone: "carries at least 2 flour sacks" is
+`carried` (with the item written into its slot, or an `item` box plugged in)
+into `compare`. For the common cases the editor offers ready pairs (see
+below), so this is not more work for the writer.
+
+### Slots on the other boxes
+
+* `set` (writing a variable): `var` (chosen), `op` (`=`, `+`, `-`),
+  `value`: number slot. It is drawn small, like the value boxes, but stays
+  in the flow.
+* `exchange`: each entry of `take` and `give` has an `item` slot and a
+  `count` number slot; `take_gold`, `give_gold`, `give_xp` are number slots.
+* `on_kill`: `monster` slot. `on_pickup`: `item` slot. `talk`: `who`,
+  person slot.
+* Objectives of a `stage`: `target` slot of the fitting type, `count`
+  number slot.
+* `say`: `speaker` may be a person slot.
+* Texts may show any number box: `{box:<id>}`.
+
+A slot whose value decides **when the server must listen** must be known
+when the story is loaded: `talk.who`, `on_kill.monster`, `on_pickup.item`
+and the targets and counts of objectives take only a written value or a
+box that is constant (`item`, `monster`, `person`, `number` with a written
+value). Everything else may change at run time (a reward of `math` of a
+variable, for example). Negative or too large numbers where a count or
+gold is needed are clamped to 0 and the allowed maximum, and reported in
+the log.
+
+Checks: a line must join equal types; value boxes must not form a circle;
+depth and fan-in limits as in revision 2; a value box that feeds nothing is
+a warning; the constancy rule above is an error with a plain reason.
+
+### What the editor shows
+
+* A slot with nothing plugged in is a dropdown (searchable, name and key)
+  or a number field right on the box, not only in the inspector. With a
+  line plugged in, the field is replaced by the sentence of what feeds it.
+* Value boxes are small pills in the colour of their type; pins and lines
+  carry the same colour (number, item, monster, person, yes/no each their
+  own). A line can only be dropped on a pin of its type; others do not
+  light up.
+* Dragging from a slot's pin into empty space offers the boxes that give
+  that type and connects the chosen one. Dragging a written value off its
+  slot (or "turn into a box" in its menu) makes a value box holding it,
+  already plugged in, so a value written three times can be made one box
+  feeding three slots; "write into the slot" does the reverse.
+* Ready pairs in the add menu: "Carries at least ..." (carried + compare),
+  "Variable is at least ..." (var + compare), "Level is at least ...",
+  "Between these hours" (two compares + and), each placed and joined at
+  once.
+* "Try it" shows the present value on every value box and line.
+* Tidy up places value boxes close to the slot they feed, above or to the
+  left, shared ones near their first user.
