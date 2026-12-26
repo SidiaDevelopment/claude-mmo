@@ -247,13 +247,13 @@ mod tests {
 
     fn material(textures: &Textures) -> Material {
         let mut mesh = MeshData::cuboid(Vec3::ONE).textured(ground::material(textures, false));
-        Surfaces::load(&testing::assets()).apply(textures, &mut mesh);
+        Surfaces::load(&testing::reader()).apply(textures, &mut mesh);
         mesh.textured.remove(0).material
     }
 
     #[test]
     fn tiles_lie_in_the_plane_of_the_ground_and_leave_out_only_grass() {
-        let textures = Textures::load(&testing::assets()).unwrap();
+        let textures = Textures::load(&testing::reader()).unwrap();
         let sink = Sink::of(&material(&textures));
         assert!(sink.0[1] > sink.0[0] && sink.0[0] > 0.0);
         let map = &testing::lands().maps["town"];
@@ -301,7 +301,7 @@ mod tests {
 
     #[test]
     fn stones_stay_below_the_rings_on_the_ground() {
-        let textures = Textures::load(&testing::assets()).unwrap();
+        let textures = Textures::load(&testing::reader()).unwrap();
         let material = material(&textures);
         for layer in &material.layers {
             let height = layer.detail.height.as_ref().unwrap();
@@ -315,7 +315,7 @@ mod tests {
 
     #[test]
     fn without_height_maps_the_ground_stays_where_it_is() {
-        let textures = Textures::load(&testing::assets()).unwrap();
+        let textures = Textures::load(&testing::reader()).unwrap();
         let sink = Sink::of(&ground::material(&textures, false));
         assert_eq!(sink.at([1.0, 1.0]), 0.0);
     }

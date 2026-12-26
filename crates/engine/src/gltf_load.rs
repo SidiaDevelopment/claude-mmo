@@ -63,6 +63,29 @@ impl Pictures {
         };
         slot.get_or_init(read).clone()
     }
+
+    /// Lets go of the pictures that no model uses any more, so that they are
+    /// read again when the next one wants them. Without this call a picture
+    /// stays for as long as these `Pictures` do.
+    pub fn forget_unused(&self) {
+        let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        known.retain(|_, slot| {
+            // Somebody is reading it right now, or it is broken: said once.
+            let Some(Some(picture)) = slot.get().filter(|_| Arc::strong_count(slot) == 1) else {
+                return true;
+            };
+            Arc::strong_count(picture) > 1
+        });
+    }
+
+    /// How many pictures are kept.
+    pub fn len(&self) -> usize {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 /// The same as [`load_gltf`], with the pictures that were read for other models.

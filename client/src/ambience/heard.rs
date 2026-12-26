@@ -264,7 +264,7 @@ pub mod tests {
 
     fn town() -> Sources {
         let data = testing::data();
-        let design = Design::of(&data.maps["town"], &testing::assets());
+        let design = Design::of(&data.maps["town"], &testing::reader());
         let [x, z] = data.people["town"].spots["anvil"].places[0];
         Sources::new(design.unwrap().unwrap(), vec![Vec3::new(x, 10.0, z)])
     }

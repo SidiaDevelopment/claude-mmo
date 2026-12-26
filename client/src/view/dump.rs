@@ -11,7 +11,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::Context as _;
-use engine::{load_gltf, Color, Light, Mat4, Material, MeshData, Vec2, Vec3};
+use engine::{Color, Light, Mat4, Material, MeshData, Vec2, Vec3};
 use gamedata::{GameData, MapDef};
 use serde::Serialize;
 use serde_json::json;
@@ -25,6 +25,7 @@ use super::plan::{Built, Class, Plan};
 use super::props::{Prop, Textures};
 use super::town::Design;
 use super::{ground, unwrap};
+use crate::assets::{Files, Reader};
 
 /// Increased when a reader has to change.
 const VERSION: u32 = 1;
@@ -99,13 +100,13 @@ struct Model {
 struct Models(BTreeMap<String, Model>);
 
 impl Models {
-    fn load(assets: &Path) -> anyhow::Result<Self> {
+    fn load(files: &Reader) -> anyhow::Result<Self> {
         let mut models = BTreeMap::new();
         let names = Prop::ALL.iter().map(|p| p.name()).chain(["portal"]);
         for name in names {
             let file = format!("{name}.glb");
-            let mesh = load_gltf(assets.join("models").join(&file))
-                .with_context(|| format!("loading {file}"))?;
+            let mesh = files.shape(&format!("models/{file}"));
+            let mesh = mesh.with_context(|| format!("loading {file}"))?;
             let bounds = mesh.bounds().unwrap_or_default();
             let has_uv = |v: &engine::Vertex| v.lightmap_uv != [0.0; 2];
             let model = Model {
@@ -131,19 +132,20 @@ impl Models {
 
 /// Writes all maps into the folder and says what it wrote.
 pub fn dump(data: &GameData, assets: &Path, folder: &Path) -> anyhow::Result<()> {
-    let textures = Textures::load(assets)?;
-    let models = Models::load(assets)?;
+    let files = &Reader::new(&Files::new(assets));
+    let textures = Textures::load(files)?;
+    let models = Models::load(files)?;
     let copies = folder.join("textures");
     fs::create_dir_all(&copies).with_context(|| format!("creating {}", copies.display()))?;
     for name in Textures::FILES {
-        let from = assets.join("models/textures").join(name);
         // Read and written: a copy would take over attributes as well.
-        write(&copies.join(name), &fs::read(from)?)?;
+        let picture = files.bytes(&format!("models/textures/{name}"))?;
+        write(&copies.join(name), &picture)?;
     }
     let mut maps: Vec<&MapDef> = data.maps.iter().collect();
     maps.sort_by(|a, b| a.key.cmp(&b.key));
     for map in maps {
-        if Design::of(map, assets)?.is_some() {
+        if Design::of(map, files)?.is_some() {
             // It would have to be written in another way, and no tool asks for it.
             tracing::warn!(map = map.key, "left out: it follows from its design");
             continue;
@@ -428,7 +430,7 @@ mod tests {
     #[test]
     fn a_written_mesh_reads_back_as_it_was() {
         let (data, assets) = (testing::lands(), testing::assets());
-        let textures = Textures::load(&assets).unwrap();
+        let textures = Textures::load(&testing::reader()).unwrap();
         let map = &data.maps["meadow"];
         let plan = Plan::new(map, &testing::layout(map), &textures, |_| {
             (Vec3::ZERO, Vec3::ONE)
@@ -439,7 +441,7 @@ mod tests {
         assert!(plan.built.len() >= 4);
         for built in &plan.built {
             let file = folder.0.join(format!("meadow.{}.gltf", built.name));
-            let read = load_gltf(file).unwrap();
+            let read = engine::load_gltf(file).unwrap();
             assert!(lightmap_fits(&read), "{}", built.name);
             let written = if built.name.starts_with("ground") {
                 with_picture(map, &textures, built).unwrap()

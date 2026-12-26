@@ -196,9 +196,9 @@ mod tests {
 
     #[test]
     fn lamp_posts_and_houses_have_one_lantern_each() {
-        let assets = crate::game::testing::assets();
+        let files = crate::game::testing::reader();
         for prop in Prop::ALL {
-            let mut model = engine::load_gltf(prop.path(&assets)).unwrap();
+            let mut model = files.shape(&prop.file()).unwrap();
             let before = model.indices.len();
             let glass = split_glass(&mut model);
             let lamp = matches!(

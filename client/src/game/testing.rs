@@ -34,12 +34,17 @@ pub fn designed() -> gamedata::MapDef {
 }
 
 pub fn layout(map: &gamedata::MapDef) -> crate::view::layout::Layout {
-    let design = crate::view::town::Design::of(map, &assets()).expect("the design must load");
+    let design = crate::view::town::Design::of(map, &reader()).expect("the design must load");
     crate::view::layout::Layout::of(map, design)
 }
 
 pub fn assets() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets")
+}
+
+/// Reads the assets of the game.
+pub fn reader() -> crate::assets::Reader {
+    crate::assets::Reader::new(&crate::assets::Files::new(assets()))
 }
 
 pub fn item_id(key: &str) -> ItemId {

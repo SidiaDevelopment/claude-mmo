@@ -2,11 +2,10 @@
 //! end there and splash on it.
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use engine::{load_gltf, Mat4, MeshData, RainCover, Shore, Vec2, Vec3};
+use engine::{Mat4, MeshData, RainCover, Shore, Vec2, Vec3};
 use gamedata::MapDef;
 use serde::Deserialize;
 
@@ -14,6 +13,7 @@ use super::coast::Coast;
 use super::land::Land;
 use super::layout::Layout;
 use super::props::Prop;
+use crate::assets::Reader;
 
 /// Side of a cell in metres.
 const CELL: f32 = 0.4;
@@ -83,7 +83,7 @@ impl Things {
         shelters: &Shelters,
         things: impl Iterator<Item = (Prop, Mat4)>,
         roofs: impl Iterator<Item = (Arc<MeshData>, Mat4)>,
-        assets: &Path,
+        files: &Reader,
     ) -> Self {
         let corner = Vec2::from(map.min) - AROUND;
         let size = (Vec2::from(map.max) + AROUND - corner) / CELL;
@@ -95,7 +95,7 @@ impl Things {
             }
         }
         if let Some(coast) = Coast::of(&map.key) {
-            match pier(coast, assets) {
+            match pier(coast, files) {
                 Ok((pier, place)) => meshes.push((Arc::new(pier), place)),
                 // Rain falls through it then.
                 Err(error) => tracing::warn!("the pier keeps no rain off: {error:#}"),
@@ -149,7 +149,7 @@ impl Things {
     }
 }
 
-fn pier(coast: &Coast, assets: &Path) -> anyhow::Result<(MeshData, Mat4)> {
+fn pier(coast: &Coast, files: &Reader) -> anyhow::Result<(MeshData, Mat4)> {
     let layout: LayoutFile = serde_json::from_str(LAYOUT)?;
     let found = layout.things.into_iter().find(|t| t.0 == "pier");
     let (_, x, y, z, degrees, scale) =
@@ -157,7 +157,7 @@ fn pier(coast: &Coast, assets: &Path) -> anyhow::Result<(MeshData, Mat4)> {
     let place = Mat4::from_translation(Vec3::new(x, y, z + coast.edge))
         * Mat4::from_rotation_y(degrees.to_radians())
         * Mat4::from_scale(Vec3::splat(scale));
-    let model = load_gltf(assets.join("models/pier.glb"))?;
+    let model = files.shape("models/pier.glb")?;
     Ok((shape(&model), place))
 }
 
@@ -174,15 +174,15 @@ mod tests {
         let layout = Rc::new(testing::layout(&Coast::land(map)));
         let things = things.iter().copied();
         let roofs = std::iter::empty();
-        Things::new(map, layout, shelters, things, roofs, &testing::assets())
+        Things::new(map, layout, shelters, things, roofs, &testing::reader())
     }
 
     #[test]
     fn the_pier_and_roofs_keep_the_rain_off() {
         let data = testing::lands();
-        let assets = testing::assets();
+        let files = testing::reader();
         let mut shelters = Shelters::default();
-        shelters.add(Prop::House, &load_gltf(Prop::House.path(&assets)).unwrap());
+        shelters.add(Prop::House, &files.shape(&Prop::House.file()).unwrap());
         shelters.add(Prop::Oak, &MeshData::plane(9.0));
         assert_eq!(shelters.0.len(), 1);
         let house = [(
@@ -204,7 +204,7 @@ mod tests {
         assert!((hills.height_at(top.x, top.z) - top.y).abs() < 0.3);
         assert!(!has_roof(&hills, top));
         // The deck is as high as the land, and so only shows above lower ground.
-        let (pier, place) = pier(Coast::of("town").unwrap(), &assets).unwrap();
+        let (pier, place) = pier(Coast::of("town").unwrap(), &files).unwrap();
         let mut sea = RainCover::new(Vec2::new(0.0, 40.0), CELL, (50, 100), -3.0).unwrap();
         sea.add(&pier, place);
         let deck = sea.height_at(8.0, 60.0);

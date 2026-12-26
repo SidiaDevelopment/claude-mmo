@@ -110,8 +110,8 @@ mod tests {
 
     #[test]
     fn seats_of_the_town_are_as_high_as_what_stands_there() {
-        let assets = testing::assets();
-        let town = Design::load(&assets.join("maps/town")).unwrap();
+        let files = testing::reader();
+        let town = Design::load(&files, "maps/town").unwrap();
         let data = testing::data();
         let spots = &data.people["town"].spots;
         let bench = |key: &str| spots[key].places.iter().copied().map(Vec2::from);
@@ -122,9 +122,9 @@ mod tests {
             .collect();
         let mut shapes = HashMap::new();
         for thing in near(&town, &places) {
-            let file = assets.join(format!("models/{}.glb", thing.model()));
+            let file = format!("models/{}.glb", thing.model());
             let shape = shapes.entry(thing.model().to_owned());
-            shape.or_insert_with(|| engine::load_gltf(file).unwrap());
+            shape.or_insert_with(|| files.shape(&file).unwrap());
         }
         let seats = measure(&town, &places, |name| shapes.get(name));
         assert_eq!(seats.len(), 4, "nothing to sit on in the square: {seats:?}");

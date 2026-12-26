@@ -127,7 +127,7 @@ mod tests {
     #[test]
     fn the_ground_goes_on_around_that_of_the_plan() {
         let data = testing::lands();
-        let textures = Textures::load(&testing::assets()).unwrap();
+        let textures = Textures::load(&testing::reader()).unwrap();
         for map in &data.maps {
             let layout = testing::layout(map);
             let [_, outer] = ground::create(&textures, map, &layout, plan::SURROUNDINGS);

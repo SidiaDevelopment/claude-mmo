@@ -617,7 +617,7 @@ mod tests {
 
     #[test]
     fn there_are_no_gaps_and_every_side_has_a_neighbour() {
-        let textures = Textures::load(&testing::assets()).unwrap();
+        let textures = Textures::load(&testing::reader()).unwrap();
         let data = testing::lands();
         for map in data.maps.iter().chain([&testing::designed()]) {
             let parts = create(&textures, map, &testing::layout(map), 70.0);

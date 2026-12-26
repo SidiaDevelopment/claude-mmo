@@ -6,12 +6,12 @@ use std::collections::{HashMap, HashSet};
 use engine::{Color, Context, Mat4, Mesh, MeshData, ModelError, Ray, Sway, Vec2, Vec3};
 
 use super::super::lamps::{self, Lantern};
-use super::super::props::Props;
 use super::super::raycast;
 use super::super::smoke::Rising;
 use super::models::{self, TownModel};
 use super::seats::{self, Seat};
 use super::{Design, Thing};
+use crate::assets::Reader;
 
 /// The sails of the windmill turn around their Z axis.
 const SAILS: &str = "mill_sails";
@@ -93,7 +93,7 @@ impl TownScene {
     /// `sitting`: the places where somebody sits.
     pub fn new(
         ctx: &Context,
-        props: &Props,
+        files: &Reader,
         design: &Design,
         sitting: &[Vec2],
     ) -> Result<Self, ModelError> {
@@ -107,9 +107,8 @@ impl TownScene {
             .map(|name| (*name, sway(design, name)))
             .collect();
         names.sort_by_key(|(name, _)| *name);
-        let folder = props.assets.join("models");
         let near: HashSet<&str> = seats::near(design, sitting).map(Thing::model).collect();
-        let mut models = models::load(ctx, &folder, &props.pictures, &names, &near)?;
+        let mut models = models::load(ctx, files, &names, &near)?;
         let shapes: HashMap<&str, MeshData> = models
             .iter_mut()
             .zip(&names)

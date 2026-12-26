@@ -3,12 +3,12 @@
 //! own. The layout for the light computation has none of this, so it is added
 //! to finished meshes.
 
-use std::path::Path;
 use std::sync::Arc;
 
 use engine::{Detail, HeightMap, Material, MeshData, NormalMap, TextureData};
 
-use super::props::{read_png, Textures};
+use super::props::Textures;
+use crate::assets::Reader;
 
 struct Relief {
     /// From the lowest to the highest place.
@@ -43,11 +43,11 @@ const COBBLE: Relief = Relief {
 pub struct Surfaces([Detail; Textures::FILES.len()]);
 
 impl Surfaces {
-    pub fn load(assets: &Path) -> Self {
-        let folder = &assets.join("models/textures");
+    pub fn load(files: &Reader) -> Self {
         let load = |file: &'static str, relief: Option<Relief>| {
             let name = file.trim_end_matches(".png");
-            let map = move |kind: &str| optional(&folder.join(format!("{name}_{kind}.png")));
+            let map =
+                move |kind: &str| optional(files, &format!("models/textures/{name}_{kind}.png"));
             Detail {
                 normal: map("n").map(|texture| NormalMap {
                     texture,
@@ -94,8 +94,8 @@ impl Surfaces {
 }
 
 /// Without a map the surface is only simpler, so that is no error.
-fn optional(path: &Path) -> Option<Arc<TextureData>> {
-    let map = read_png(path);
+fn optional(files: &Reader, path: &str) -> Option<Arc<TextureData>> {
+    let map = files.picture(path);
     map.inspect_err(|error| tracing::warn!("drawing without a map: {error:#}"))
         .ok()
 }
@@ -107,9 +107,9 @@ mod tests {
 
     #[test]
     fn each_texture_gets_its_own_maps() {
-        let assets = testing::assets();
-        let textures = Textures::load(&assets).unwrap();
-        let surfaces = Surfaces::load(&assets);
+        let files = testing::reader();
+        let textures = Textures::load(&files).unwrap();
+        let surfaces = Surfaces::load(&files);
         let ground = surfaces.of(&textures, &textures.cobble);
         assert!(ground.normal.is_some() && ground.metallic_roughness.is_some());
         assert_eq!(ground.height.unwrap().metres, COBBLE.metres);
@@ -125,7 +125,8 @@ mod tests {
 
     #[test]
     fn missing_maps_are_left_out() {
-        let surfaces = Surfaces::load(Path::new("no such folder"));
+        let nowhere = crate::assets::Files::new("no such folder");
+        let surfaces = Surfaces::load(&Reader::new(&nowhere));
         assert!(surfaces.0.iter().all(|d| *d == Detail::default()));
     }
 }

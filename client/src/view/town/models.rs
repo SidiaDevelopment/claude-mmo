@@ -1,14 +1,12 @@
 //! The models of a designed town: what is drawn of them, and what their marks say.
 
 use std::collections::HashSet;
-use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use engine::{
-    load_gltf_marks, load_gltf_sharing, Color, Context, Mark, Mesh, MeshData, ModelError, Pictures,
-    Sway, Vec3,
-};
+use engine::{Color, Context, Mark, Mesh, MeshData, ModelError, Sway, Vec3};
+
+use crate::assets::Reader;
 
 use super::super::lamps;
 use super::super::rain_cover;
@@ -56,12 +54,11 @@ impl TownModel {
 /// the shape is needed as well.
 pub fn load(
     ctx: &Context,
-    folder: &Path,
-    pictures: &Pictures,
+    files: &Reader,
     models: &[(&str, Option<Sway>)],
     shapes: &HashSet<&str>,
 ) -> Result<Vec<TownModel>, ModelError> {
-    let parsed = parse_all(folder, pictures, models)?;
+    let parsed = parse_all(files, models)?;
     let models = parsed.into_iter().zip(models);
     let upload = |(Parsed { mut shape, marks }, (name, sway)): (Parsed, &(_, Option<Sway>))| {
         let bounds = shape.bounds().unwrap_or_default();
@@ -95,11 +92,7 @@ pub fn load(
     models.map(upload).collect()
 }
 
-fn parse_all(
-    folder: &Path,
-    pictures: &Pictures,
-    models: &[(&str, Option<Sway>)],
-) -> Result<Vec<Parsed>, ModelError> {
+fn parse_all(files: &Reader, models: &[(&str, Option<Sway>)]) -> Result<Vec<Parsed>, ModelError> {
     let next = AtomicUsize::new(0);
     let done = Mutex::new(Vec::new());
     let work = || loop {
@@ -107,7 +100,7 @@ fn parse_all(
         let Some((name, _)) = models.get(index) else {
             return;
         };
-        let parsed = parse(&folder.join(format!("{name}.glb")), pictures);
+        let parsed = parse(files, &format!("models/{name}.glb"));
         let mut done = done.lock().unwrap_or_else(PoisonError::into_inner);
         done.push((index, parsed));
     };
@@ -122,10 +115,10 @@ fn parse_all(
     done.into_iter().map(|(_, parsed)| parsed).collect()
 }
 
-fn parse(file: &Path, pictures: &Pictures) -> Result<Parsed, ModelError> {
+fn parse(files: &Reader, file: &str) -> Result<Parsed, ModelError> {
     Ok(Parsed {
-        shape: load_gltf_sharing(file, pictures)?,
-        marks: load_gltf_marks(file)?,
+        shape: files.shape(file)?,
+        marks: files.marks(file)?,
     })
 }
 
@@ -177,16 +170,15 @@ mod tests {
     /// its lanterns.
     #[test]
     fn all_models_of_the_town_can_be_loaded() {
-        let assets = testing::assets();
-        let town = Design::load(&assets.join("maps/town")).unwrap();
+        let files = testing::reader();
+        let town = Design::load(&files, "maps/town").unwrap();
         let names: Vec<_> = town
             .sways
             .keys()
             .map(|name| (name.as_str(), None))
             .collect();
         assert!(names.len() > 200);
-        let folder = assets.join("models");
-        let parsed = parse_all(&folder, &Pictures::default(), &names).unwrap();
+        let parsed = parse_all(&files, &names).unwrap();
         for (model, (name, _)) in parsed.iter().zip(&names) {
             model.shape.validate().unwrap();
             let windows: Vec<Vec3> = model

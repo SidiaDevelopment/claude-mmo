@@ -138,7 +138,8 @@ impl Client {
         sounds.music = chosen.music;
         sounds.effects = chosen.effects;
         laps.done("sounds");
-        let props = Props::load(ctx, assets).context("loading the world")?;
+        let manager = crate::assets::Assets::new(assets);
+        let props = Props::load(ctx, &manager).context("loading the world")?;
         laps.done("props");
         let mut sceneries = Sceneries::new(props, &data);
         let backdrop = Backdrop::new(ctx, &mut sceneries, &data)?;

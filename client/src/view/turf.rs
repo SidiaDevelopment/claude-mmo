@@ -313,7 +313,7 @@ mod tests {
     /// Calls `check` with the turf of each map.
     fn on_each_map(check: impl Fn(&Turf, &Plan)) {
         let data = testing::lands();
-        let textures = Textures::load(&testing::assets()).unwrap();
+        let textures = Textures::load(&testing::reader()).unwrap();
         for map in &data.maps {
             let plan = Plan::new(map, &testing::layout(map), &textures, |_| {
                 (Vec3::ZERO, Vec3::ONE)
@@ -370,7 +370,7 @@ mod tests {
     fn in_a_designed_town_it_grows_where_the_design_says() {
         let map = testing::designed();
         let layout = testing::layout(&map);
-        let textures = Textures::load(&testing::assets()).unwrap();
+        let textures = Textures::load(&testing::reader()).unwrap();
         let plan = Plan::new(&map, &layout, &textures, |_| (Vec3::ZERO, Vec3::ONE)).unwrap();
         let turf = Turf::new(&map, &layout, &plan.floors[0], &plan.objects);
         let mut count = 0;

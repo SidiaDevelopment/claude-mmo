@@ -9,13 +9,14 @@ mod seats;
 mod stream;
 
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{bail, ensure, Context as _};
 use engine::{Mat4, Vec2, Vec3};
 use gamedata::{Heightfield, MapDef};
 use serde::Deserialize;
+
+use crate::assets::Reader;
 
 pub use scene::{Moment, TownScene};
 pub use seats::Seat;
@@ -152,19 +153,21 @@ pub struct Design {
 impl Design {
     /// `None` for a map without one. Also as long as its map file has no heights:
     /// then the characters would walk below the streets.
-    pub fn of(map: &MapDef, assets: &Path) -> anyhow::Result<Option<Arc<Self>>> {
+    pub fn of(map: &MapDef, files: &Reader) -> anyhow::Result<Option<Arc<Self>>> {
         if !DESIGNED.contains(&map.key.as_str()) || map.terrain.is_none() {
             return Ok(None);
         }
-        let folder = assets.join("maps").join(&map.key);
-        let design = Self::load(&folder)
-            .with_context(|| format!("the design of {} in {}", map.key, folder.display()))?;
+        let folder = format!("maps/{}", map.key);
+        let design = Self::load(files, &folder)
+            .with_context(|| format!("the design of {} in {folder}", map.key))?;
         Ok(Some(Arc::new(design)))
     }
 
-    fn load(folder: &Path) -> anyhow::Result<Self> {
+    /// `folder`: below `assets`.
+    fn load(files: &Reader, folder: &str) -> anyhow::Result<Self> {
         let read = |name: &str| {
-            std::fs::read(folder.join(name)).with_context(|| format!("cannot read {name}"))
+            let file = files.bytes(&format!("{folder}/{name}"));
+            file.with_context(|| format!("cannot read {name}"))
         };
         let layout = read("layout.json")?;
         let (ground, surface) = (read("ground.png")?, read("surface.png")?);
@@ -342,13 +345,13 @@ mod tests {
     use crate::game::testing;
 
     fn files() -> [Vec<u8>; 3] {
-        let folder = testing::assets().join("maps/town");
+        let files = testing::reader();
         ["layout.json", "ground.png", "surface.png"]
-            .map(|name| std::fs::read(folder.join(name)).unwrap())
+            .map(|name| files.bytes(&format!("maps/town/{name}")).unwrap())
     }
 
     fn town() -> Design {
-        Design::load(&testing::assets().join("maps/town")).unwrap()
+        Design::load(&testing::reader(), "maps/town").unwrap()
     }
 
     #[test]
@@ -448,7 +451,7 @@ mod tests {
             let broken = text.replacen(from, to, 1);
             assert!(error(broken.as_bytes(), &ground, &surface).contains("layout.json"));
         }
-        let missing = Design::load(Path::new("nowhere")).err().unwrap();
+        let missing = Design::load(&testing::reader(), "nowhere").err().unwrap();
         assert!(format!("{missing:#}").contains("cannot read layout.json"));
     }
 }

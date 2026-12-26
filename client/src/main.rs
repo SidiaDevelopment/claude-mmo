@@ -3,6 +3,7 @@
 
 mod account;
 mod ambience;
+mod assets;
 mod client;
 mod controls;
 mod fps;

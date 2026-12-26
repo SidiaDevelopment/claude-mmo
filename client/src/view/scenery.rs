@@ -8,8 +8,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use engine::{
-    load_gltf_sharing, Color, Context, Mat4, Mesh, ModelError, Quat, Ray, SurfaceDetail,
-    Surroundings, Vec2, Vec3,
+    Color, Context, Mat4, Mesh, ModelError, Quat, Ray, SurfaceDetail, Surroundings, Vec2, Vec3,
 };
 use gamedata::{GameData, MapDef};
 
@@ -32,6 +31,7 @@ use super::town::{fresh_water, Design, Moment as TownMoment, Seat, TownScene};
 use super::weather::Ground;
 use super::{beyond, forest, ground, masonry, raycast, townsfolk};
 use crate::ambience::heard::{Now, Sources};
+use crate::assets::Reader;
 use crate::sea_sound::AtSea;
 use crate::weather::sound::Heard;
 use crate::weather::{lamps_at, Shown};
@@ -120,6 +120,8 @@ pub struct Scenery {
     hour: Cell<f32>,
     /// Where sounds come from.
     sources: Sources,
+    /// What all of this was made of.
+    _files: Reader,
 }
 
 /// What goes on from one map to the next.
@@ -182,15 +184,16 @@ impl Scenery {
         let mut laps = crate::laps::Laps::of("scenery");
         let whole = map;
         let map = &*Coast::land(map);
-        let shore = Coast::of(&map.key).map(|coast| ShoreScene::new(ctx, props, coast));
+        let files = props.assets.reader();
+        let shore = Coast::of(&map.key).map(|coast| ShoreScene::new(ctx, &files, coast));
         let shore = shore.transpose();
         let mut shore = shore.map_err(|e| ModelError::InvalidMesh(format!("the shore: {e:#}")))?;
         laps.done("shore");
-        let design = Design::of(map, &props.assets);
+        let design = Design::of(map, &files);
         let design = design.map_err(|e| ModelError::InvalidMesh(format!("{e:#}")))?;
         let town = design.as_deref();
         let town = town
-            .map(|d| TownScene::new(ctx, props, d, sitting))
+            .map(|d| TownScene::new(ctx, &files, d, sitting))
             .transpose()?;
         laps.done("town");
         if let (Some(design), Some(shore)) = (&design, &mut shore) {
@@ -211,7 +214,7 @@ impl Scenery {
             &props.shelters,
             things,
             town.iter().flat_map(TownScene::shelters),
-            &props.assets,
+            &files,
         );
         let rained_on = Ground::new(things, shore.is_some());
         let corners = plan
@@ -285,7 +288,7 @@ impl Scenery {
             let Some(model) = &object.model else {
                 continue;
             };
-            let mesh = load_gltf_sharing(props.assets.join(model), &props.pictures)?;
+            let mesh = files.shape(model)?;
             let [x, z] = object.position;
             let at = Vec3::new(x, layout.land.height(Vec2::new(x, z)), z);
             let turned = Quat::from_rotation_y(object.yaw_degrees.to_radians());
@@ -359,6 +362,7 @@ impl Scenery {
             dark: Cell::new(0.0),
             hour: Cell::new(NOON),
             sources: sources.unwrap_or_default(),
+            _files: files,
         })
     }
 
@@ -622,7 +626,7 @@ mod tests {
     fn plants_are_all_in_the_patch_that_is_looked_up() {
         let data = testing::lands();
         let map = &data.maps["meadow"];
-        let textures = Textures::load(&testing::assets()).unwrap();
+        let textures = Textures::load(&testing::reader()).unwrap();
         // The bounds only matter for buildings.
         let plan = Plan::new(map, &testing::layout(map), &textures, |_| {
             (Vec3::ZERO, Vec3::ONE)

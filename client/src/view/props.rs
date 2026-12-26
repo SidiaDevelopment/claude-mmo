@@ -1,15 +1,11 @@
 //! The models and textures the world is built from. Loaded once and shared by
 //! all maps, so that walking through a portal does not read them again.
 
-use std::fs::File;
-use std::io::BufReader;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{bail, Context as _};
-use engine::{
-    load_gltf_sharing, Context, Grass, Mesh, ModelError, Pictures, Sway, TextureData, Vec3,
-};
+use engine::{Context, Grass, Mesh, ModelError, Sway, TextureData, Vec3};
+
+use crate::assets::{Assets, Reader};
 
 use super::grass;
 use super::lamps::{self, Glass};
@@ -73,8 +69,9 @@ impl Prop {
         Self::HayBale,
     ];
 
-    pub fn path(self, assets: &Path) -> PathBuf {
-        assets.join("models").join(format!("{}.glb", self.name()))
+    /// Its model, below `assets`.
+    pub fn file(self) -> String {
+        format!("models/{}.glb", self.name())
     }
 
     /// Name of the model file without its ending.
@@ -141,10 +138,10 @@ pub struct Props {
     pub textures: Textures,
     pub surfaces: Surfaces,
     pub grass: Grass,
-    /// Those of the models, for others that are painted with the same.
-    pub pictures: Pictures,
-    /// The folder with everything, for what only one map needs.
-    pub assets: PathBuf,
+    /// For what only one map needs.
+    pub assets: Assets,
+    /// What all of this was made of.
+    _files: Reader,
 }
 
 /// Textures of what the client builds itself.
@@ -167,8 +164,8 @@ impl Textures {
         "prop_stone_plain.png",
     ];
 
-    pub fn load(assets: &Path) -> anyhow::Result<Self> {
-        let read = |name: &str| read_png(&assets.join("models/textures").join(name));
+    pub fn load(files: &Reader) -> anyhow::Result<Self> {
+        let read = |name: &str| files.picture(&format!("models/textures/{name}"));
         let [grass, dirt, cobble, stone, plain_stone] = Self::FILES;
         Ok(Self {
             grass: read(grass)?,
@@ -192,12 +189,12 @@ impl Textures {
 }
 
 impl Props {
-    pub fn load(ctx: &Context, assets: &Path) -> anyhow::Result<Self> {
+    pub fn load(ctx: &Context, assets: &Assets) -> anyhow::Result<Self> {
         let (mut chimneys, mut glasses) = (Vec::new(), Vec::new());
         let mut shelters = Shelters::default();
-        let pictures = Pictures::default();
+        let files = assets.reader();
         let mut model = |prop: Prop| {
-            let mut data = load_gltf_sharing(prop.path(assets), &pictures)?;
+            let mut data = files.shape(&prop.file())?;
             let top = chimney(&data).filter(|_| prop.is_house());
             chimneys.extend(top.map(|top| (prop, top)));
             if let Some(glass) = lamps::split_glass(&mut data) {
@@ -213,7 +210,7 @@ impl Props {
         };
         let meshes = Prop::ALL.into_iter().map(&mut model);
         let meshes = meshes.collect::<Result<_, ModelError>>()?;
-        let textures = Textures::load(assets)?;
+        let textures = Textures::load(&files)?;
         Ok(Self {
             meshes,
             chimneys,
@@ -221,9 +218,9 @@ impl Props {
             shelters,
             grass: ctx.create_grass(&grass::style(&textures))?,
             textures,
-            surfaces: Surfaces::load(assets),
-            pictures,
-            assets: assets.to_owned(),
+            surfaces: Surfaces::load(&files),
+            assets: assets.clone(),
+            _files: files,
         })
     }
 
@@ -246,54 +243,16 @@ impl Props {
     }
 }
 
-pub fn read_png(path: &Path) -> anyhow::Result<Arc<TextureData>> {
-    let read = || -> anyhow::Result<TextureData> {
-        let mut decoder = png::Decoder::new(BufReader::new(File::open(path)?));
-        decoder.set_transformations(png::Transformations::normalize_to_color8());
-        let mut reader = decoder.read_info()?;
-        let size = reader.output_buffer_size().context("too large")?;
-        let mut data = vec![0; size];
-        let info = reader.next_frame(&mut data)?;
-        data.truncate(info.buffer_size());
-        let pixels = match info.color_type {
-            png::ColorType::Rgba => data,
-            png::ColorType::Rgb => {
-                let pixels = data.as_chunks::<3>().0.iter();
-                pixels.flat_map(|[r, g, b]| [*r, *g, *b, 255]).collect()
-            }
-            png::ColorType::Grayscale => data.iter().flat_map(|c| [*c, *c, *c, 255]).collect(),
-            other => bail!("{other:?} instead of RGB or grey"),
-        };
-        Ok(TextureData::imported(
-            info.width,
-            info.height,
-            pixels,
-            path,
-        )?)
-    };
-    let texture = read().with_context(|| format!("cannot read {}", path.display()))?;
-    Ok(Arc::new(texture))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn the_list_is_complete_and_the_files_exist() {
-        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets");
+        let files = crate::game::testing::reader();
         for (i, prop) in Prop::ALL.into_iter().enumerate() {
             assert_eq!(prop as usize, i, "{prop:?}");
-            let file = prop.path(&assets);
-            assert!(file.is_file(), "{}", file.display());
+            assert!(files.exists(&prop.file()), "{}", prop.file());
         }
-    }
-
-    #[test]
-    fn ground_textures_are_readable() {
-        let textures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/models/textures");
-        let grass = read_png(&textures.join("ground_grass.png")).unwrap();
-        assert_eq!(grass.size(), (1024, 1024));
-        assert!(read_png(&textures.join("no such file.png")).is_err());
     }
 }

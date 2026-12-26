@@ -8,7 +8,7 @@ use std::sync::Arc;
 use anyhow::{bail, Context as _};
 use engine::glam::Vec3Swizzles;
 use engine::{
-    boat_rim, load_gltf, load_gltf_marks, Color, Context, Detail, Floating, Hull, InlandWater,
+    boat_rim, Color, Context, Detail, Floating, Hull, InlandWater,
     Mark, Mat4, Material, Mesh, MeshData, ModelError, Mooring, Quat, Shore, Sway, TextureData,
     Vec2, Vec3, Water, WaterObstacle, WaterQuality,
 };
@@ -16,8 +16,8 @@ use serde::Deserialize;
 
 use super::coast::Coast;
 use super::lamps::{self, Lantern};
-use super::props::Props;
 use super::Scatter;
+use crate::assets::Reader;
 use crate::sea_sound::{AtSea, Earshot};
 
 /// Where everything stands, seen from the middle of the land's edge.
@@ -93,15 +93,14 @@ pub struct ShoreScene {
 }
 
 impl ShoreScene {
-    pub fn new(ctx: &Context, props: &Props, coast: &Coast) -> anyhow::Result<Self> {
+    pub fn new(ctx: &Context, files: &Reader, coast: &Coast) -> anyhow::Result<Self> {
         let layout: LayoutFile = serde_json::from_str(LAYOUT)?;
         let heights: HeightFile = serde_json::from_str(HEIGHTS)?;
         if layout.version != 1 {
             bail!("version {} of the shore's layout", layout.version);
         }
         let origin = Vec3::new(0.0, 0.0, coast.edge);
-        let models = props.assets.join("models");
-        let path = |name: &str| models.join(format!("{name}.glb"));
+        let path = |name: &str| format!("models/{name}.glb");
         let mut things: HashMap<String, Vec<Mat4>> = HashMap::new();
         let mut afloat = Vec::new();
         for (name, x, y, z, degrees, scale) in layout.things {
@@ -121,10 +120,10 @@ impl ShoreScene {
             places.extend((0..pieces).map(|i| at(place + step * i as f32)));
         }
 
-        let mut pier = load_gltf(path("pier"))?;
+        let mut pier = files.shape(&path("pier"))?;
         let on_pier = things.remove("pier").and_then(|p| p.first().copied());
         let on_pier = on_pier.context("the shore has no pier")?;
-        let marks = load_gltf_marks(path("pier"))?;
+        let marks = files.marks(&path("pier"))?;
         let marked = |begin: &str| -> Vec<Vec3> {
             let marks = marks.iter().filter(|m| m.name.starts_with(begin));
             let places = marks.map(|m| on_pier.transform_point3(m.position()));
@@ -152,7 +151,7 @@ impl ShoreScene {
         let level = heights.water_level;
         let mut obstacles = WaterObstacle::from_mesh(&pier, on_pier, level, POST_FOAM, 0.0);
         for (name, places) in things {
-            let mut model = load_gltf(path(&name))?;
+            let mut model = files.shape(&path(&name))?;
             if let Some((foam, spray)) = hit_by_waves(&name) {
                 for at in &places {
                     obstacles.extend(WaterObstacle::from_mesh(&model, *at, level, foam, spray));
@@ -172,8 +171,8 @@ impl ShoreScene {
         let hulls: Vec<Vec2> = afloat.iter().map(|(_, at, _)| at.xz()).collect();
         let mut boats = Vec::new();
         for (name, place, yaw) in afloat {
-            let model = load_gltf(path(&name))?;
-            let marks = load_gltf_marks(path(&name))?;
+            let model = files.shape(&path(&name))?;
+            let marks = files.marks(&path(&name))?;
             let floating = moored(&marks, place, yaw, &posts);
             let rim = boat_rim(&model);
             boats.push(Boat {
@@ -185,7 +184,7 @@ impl ShoreScene {
             });
         }
 
-        let picture = std::fs::read(models.join("beach.height.png"))?;
+        let picture = files.bytes("models/beach.height.png")?;
         let mut water = sea(coast, &heights, &picture)?;
         water.obstacles = obstacles.into();
         let shore = water.shore.as_ref().context("the sea has no shore")?;
@@ -538,8 +537,8 @@ mod tests {
         let layout: LayoutFile = serde_json::from_str(LAYOUT).unwrap();
         let _: HeightFile = serde_json::from_str(HEIGHTS).unwrap();
         for (name, ..) in &layout.things {
-            let file = testing::assets().join(format!("models/{name}.glb"));
-            assert!(file.is_file(), "{name}");
+            let file = format!("models/{name}.glb");
+            assert!(testing::reader().exists(&file), "{name}");
         }
         for name in ["pier", "boat", "boat_sail", OUTER] {
             assert!(layout.things.iter().any(|t| t.0 == name), "{name}");
@@ -566,8 +565,8 @@ mod tests {
     #[test]
     fn boats_stay_at_the_pier_and_out_of_it() {
         let coast = Coast::of("town").unwrap();
-        let models = testing::assets().join("models");
-        let picture = std::fs::read(models.join("beach.height.png")).unwrap();
+        let files = testing::reader();
+        let picture = files.bytes("models/beach.height.png").unwrap();
         let heights: HeightFile = serde_json::from_str(HEIGHTS).unwrap();
         let waves = sea(coast, &heights, &picture).unwrap().waves(Vec2::X);
         let layout: LayoutFile = serde_json::from_str(LAYOUT).unwrap();
@@ -576,7 +575,7 @@ mod tests {
             let at = Vec3::new(thing.1, thing.2, thing.3 + coast.edge);
             (at, thing.4.to_radians())
         };
-        let marks = |name: &str| load_gltf_marks(models.join(format!("{name}.glb"))).unwrap();
+        let marks = |name: &str| files.marks(&format!("models/{name}.glb")).unwrap();
         let (pier, _) = place("pier");
         let posts = marks("pier");
         let posts = posts.iter().filter(|m| m.name.starts_with("moor_"));
@@ -620,7 +619,7 @@ mod tests {
     #[test]
     fn the_boardwalk_is_level_and_as_wide_as_the_pier() {
         let coast = Coast::of("town").unwrap();
-        let pier = load_gltf(testing::assets().join("models/pier.glb")).unwrap();
+        let pier = testing::reader().shape("models/pier.glb").unwrap();
         let walk = boardwalk(coast, &pier);
         walk.validate().unwrap();
         let (low, high) = walk.bounds().unwrap();

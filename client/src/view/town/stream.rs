@@ -159,7 +159,7 @@ mod tests {
 
     #[test]
     fn the_water_lies_in_its_bed_and_looks_up() {
-        let town = Design::load(&testing::assets().join("maps/town")).unwrap();
+        let town = Design::load(&testing::reader(), "maps/town").unwrap();
         let (water, flat) = fresh_water(&town).unwrap();
         flat.validate().unwrap();
         for triangle in water.indices().as_chunks::<3>().0 {

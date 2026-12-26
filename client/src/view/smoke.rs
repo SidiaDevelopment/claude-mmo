@@ -100,13 +100,13 @@ mod tests {
 
     #[test]
     fn every_house_has_a_chimney_of_the_right_size() {
-        let assets = crate::game::testing::assets();
+        let files = crate::game::testing::reader();
         for (house, x, z) in [
             (Prop::House, 2.95, -1.35),
             (Prop::HouseStone, 2.55, -0.9),
             (Prop::HouseThatched, -4.45, 0.0),
         ] {
-            let mesh = engine::load_gltf(house.path(&assets)).unwrap();
+            let mesh = files.shape(&house.file()).unwrap();
             let top = chimney(&mesh).unwrap();
             let off = (top - Vec3::new(x, 6.32, z)).abs().max_element();
             assert!(off < 0.1, "{house:?}: {top}");
