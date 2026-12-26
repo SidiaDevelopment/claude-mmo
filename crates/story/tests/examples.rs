@@ -171,7 +171,7 @@ fn every_kind_and_condition_is_used() {
 #[test]
 fn the_baker_greets_by_hour_and_weather() {
     let mut p = Player::new();
-    let topic = "Just passing by.";
+    let topic = "Something else.";
     p.ask("baker", topic).hears("A new face!");
     p.on().hears("Ann. Pleased to meet you.");
     p.on().hears("welcome to Stonebridge, Ann");
@@ -188,9 +188,11 @@ fn the_baker_greets_by_hour_and_weather() {
     }
     p.who.weather = Weather::Storm;
     let talked = p.who.talk(stories(), person("baker"));
-    let begun = p
-        .who
-        .begin(stories(), talked.topics[0].entry, person("baker"));
+    let begun = p.who.begin(
+        stories(),
+        talked.topics.last().unwrap().entry,
+        person("baker"),
+    );
     let narrated = |e: &Effect| {
         matches!(
             e,
@@ -265,7 +267,7 @@ fn flour_for_the_baker() {
     // Once and never again.
     p.talk(person("baker"));
     let topics: Vec<_> = p.topics.iter().map(|t| t.text.as_str()).collect();
-    assert_eq!(topics, ["Just passing by.", "How is the bread?"]);
+    assert_eq!(topics, ["How is the bread?", "Something else."]);
     p.ask("baker", "How is the bread?")
         .hears("Better than ever");
 }

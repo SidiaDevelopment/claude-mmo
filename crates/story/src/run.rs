@@ -6,10 +6,10 @@ use serde::{Deserialize, Serialize};
 use crate::condition::Sight;
 use crate::file::SetOp;
 use crate::quest::may_start;
-use crate::stories::{Next, Step};
+use crate::stories::{Next, Node, Step};
 use crate::{
-    Dice, Entry, Exchange, NodeId, Outcome, Phase, QuestStep, Speaker, Stories, Story, Text, VarId,
-    View, Who,
+    Dice, Entry, Exchange, NodeId, Phase, QuestStep, Speaker, Stories, Story, Text, VarId, View,
+    Who,
 };
 
 /// So many nodes can follow each other before the run has to wait or end.
@@ -69,13 +69,13 @@ pub enum Effect {
         var: VarId,
         value: i32,
     },
-    /// Try this and advance the run with the outcome. With `finish`, the quest
-    /// ends in the same transaction, and only if it is still active there; no
-    /// [`QuestStep::Finish`] follows.
+    /// Try this and advance the run with the outcome. If it works, all of
+    /// `with` is done in the same transaction, in this order; it is not handed
+    /// out again afterwards.
     Exchange {
         story: StoryId,
         exchange: Exchange,
-        finish: Option<Outcome>,
+        with: Vec<Change>,
     },
     /// See [`crate::QuestBook::change`].
     Quest {
@@ -86,6 +86,15 @@ pub enum Effect {
     /// Always the last one, and there exactly if [`Turn::run`] is None. A
     /// fault is for the log.
     Ended(Option<Fault>),
+}
+
+/// Something that belongs to an exchange, from the nodes directly after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    /// As [`Effect::SetVar`].
+    SetVar { var: VarId, value: i32 },
+    /// As [`Effect::Quest`].
+    Quest(QuestStep),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -233,24 +242,35 @@ fn leave(story: &Story, run: &Run, happened: Happened, visited: &mut Vec<NodeId>
         ) => *next,
         (Happened::Continued, Step::Say { next, .. }) => *next,
         (Happened::Chosen(index), Step::Choice(answers)) => answers.get(usize::from(index))?.to,
-        // The quest was finished together with the exchange.
-        (Happened::ExchangeOk, Step::Exchange { ok, .. }) if finish(story, *ok).is_some() => {
-            visited.extend(ok.and_then(|ok| Some(story.nodes.get(usize::from(ok))?.id)));
-            None
+        // What belongs to the exchange was done together with it.
+        (Happened::ExchangeOk, Step::Exchange { ok, .. }) => {
+            let (bundle, next) = bundle(story, *ok);
+            visited.extend(bundle.iter().map(|node| node.id));
+            next
         }
-        (Happened::ExchangeOk, Step::Exchange { ok, .. }) => *ok,
         (Happened::ExchangeFailed, Step::Exchange { failed, .. }) => *failed,
         _ => return None,
     };
     Some(next)
 }
 
-/// If this output leads to a `finish`.
-fn finish(story: &Story, next: Next) -> Option<Outcome> {
-    match story.nodes.get(usize::from(next?))?.step {
-        Step::Finish(outcome) => Some(outcome),
-        _ => None,
+/// The nodes that are part of an exchange with this `ok` output, and where the
+/// run goes on after them.
+fn bundle(story: &Story, mut next: Next) -> (Vec<&Node>, Next) {
+    let mut bundle = Vec::new();
+    // One longer than allowed at most: it ends the run before the exchange.
+    while bundle.len() <= MAX_STEPS {
+        let Some(node) = next.and_then(|n| story.nodes.get(usize::from(n))) else {
+            break;
+        };
+        next = match &node.step {
+            Step::Set { next, .. } | Step::Start(next) => *next,
+            Step::Stage { .. } | Step::Finish(_) => None,
+            _ => break,
+        };
+        bundle.push(node);
     }
+    (bundle, next)
 }
 
 struct Walk<'a, 'd> {
@@ -277,11 +297,12 @@ impl Walk<'_, '_> {
                 return Err(fault(Reason::TooLong));
             }
             self.visited.push(node.id);
+            let who = self.who;
             let wait = |waits| {
                 Ok(Some(Run {
                     story: story.id,
                     node: node.id,
-                    who: self.who,
+                    who,
                     waits,
                 }))
             };
@@ -325,13 +346,7 @@ impl Walk<'_, '_> {
                     value,
                     next,
                 } => {
-                    let old = self.sight.var(*var);
-                    let value = match op {
-                        SetOp::To => *value,
-                        SetOp::Add => old.saturating_add(*value),
-                        SetOp::Subtract => old.saturating_sub(*value),
-                    };
-                    self.sight.vars.push((*var, value));
+                    let value = self.set(*var, *op, *value);
                     self.effects.push(Effect::SetVar {
                         story: story.id,
                         var: *var,
@@ -340,15 +355,13 @@ impl Walk<'_, '_> {
                     *next
                 }
                 Step::Exchange { exchange, ok, .. } => {
-                    let finish = finish(story, *ok);
-                    // Or a finished quest would give its reward again.
-                    if finish.is_some() && self.phase() != Phase::Active {
-                        return Err(fault(Reason::NotActive));
-                    }
+                    // All of it is decided now. Or a finished quest would
+                    // give its reward again.
+                    let with = self.with_exchange(node.id, *ok)?;
                     self.effects.push(Effect::Exchange {
                         story: story.id,
                         exchange: exchange.clone(),
-                        finish,
+                        with,
                     });
                     return wait(Waits::Exchange);
                 }
@@ -385,6 +398,51 @@ impl Walk<'_, '_> {
             };
         }
         Ok(None)
+    }
+
+    /// What is done together with an exchange, or why the run would end there.
+    fn with_exchange(&mut self, exchange: NodeId, ok: Next) -> Result<Vec<Change>, Fault> {
+        let story = self.story;
+        let mut with = Vec::new();
+        let fault = |reason| Fault {
+            story: story.id,
+            node: exchange,
+            reason,
+        };
+        for (step, node) in bundle(story, ok).0.into_iter().enumerate() {
+            if step >= MAX_STEPS {
+                return Err(fault(Reason::TooLong));
+            }
+            let active = self.phase() == Phase::Active;
+            match &node.step {
+                Step::Set { var, op, value, .. } => with.push(Change::SetVar {
+                    var: *var,
+                    value: self.set(*var, *op, *value),
+                }),
+                Step::Start(_) if active => {}
+                Step::Start(_) => {
+                    may_start(story, self.phase()).map_err(fault)?;
+                    with.push(Change::Quest(QuestStep::Start));
+                    self.sight.started = true;
+                }
+                _ if !active => return Err(fault(Reason::NotActive)),
+                Step::Finish(outcome) => with.push(Change::Quest(QuestStep::Finish(*outcome))),
+                _ => with.push(Change::Quest(QuestStep::Stage(node.id))),
+            }
+        }
+        Ok(with)
+    }
+
+    /// The new value of a variable, from here on.
+    fn set(&mut self, var: VarId, op: SetOp, value: i32) -> i32 {
+        let old = self.sight.var(var);
+        let value = match op {
+            SetOp::To => value,
+            SetOp::Add => old.saturating_add(value),
+            SetOp::Subtract => old.saturating_sub(value),
+        };
+        self.sight.vars.push((var, value));
+        value
     }
 
     fn phase(&self) -> Phase {

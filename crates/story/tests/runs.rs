@@ -5,9 +5,9 @@ mod common;
 use common::*;
 use serde_json::{json, Value};
 use story::{
-    advance, Effect, Entry, Event, Exchange, Fault, Happened, NodeId, Outcome, Phase, Quest,
-    QuestBook, QuestStep, Reason, Run, Sandbox, ShownOption, Speaker, Stories, StoryId, Talk, Turn,
-    Unexpected, VarId, Waits, Weather, MAX_STEPS,
+    advance, Change, Effect, Entry, Event, Exchange, Fault, Happened, NodeId, Outcome, Phase,
+    Quest, QuestBook, QuestStep, Reason, Run, Sandbox, ShownOption, Speaker, Stories, StoryId,
+    Talk, Turn, Unexpected, VarId, Waits, Weather, MAX_STEPS,
 };
 
 const TEST: StoryId = StoryId(1);
@@ -314,16 +314,18 @@ fn which_talk_begins() {
     // Among entries without a topic the first one that holds.
     assert_eq!(talk(0), Talk::Begin(entry(2)));
     assert_eq!(talk(1), Talk::Begin(entry(1)));
-    // One with a topic comes before them, and is no choice while it is alone.
-    assert_eq!(talk(2), Talk::Begin(entry(3)));
-    let Talk::Choose(topics) = talk(3) else {
-        panic!("two topics");
+    // Next to one with a topic it can be chosen too, always as the last.
+    let mut topics = |level| match talk(level) {
+        Talk::Choose(topics) => topics
+            .into_iter()
+            .map(|t| (t.entry.story.0, t.entry.node.0, t.text))
+            .collect::<Vec<_>>(),
+        other => panic!("{other:?}"),
     };
-    let topics: Vec<_> = topics
-        .iter()
-        .map(|t| (t.entry.story.0, t.entry.node.0, t.text.as_str()))
-        .collect();
-    assert_eq!(topics, [(1, 3, "First"), (2, 2, "Second, Ann 9")]);
+    let topic = |story, node, text: &str| (story, node, text.to_owned());
+    let (first, other) = (topic(1, 3, "First"), topic(1, 1, "Something else."));
+    assert_eq!(topics(2), [first.clone(), other.clone()]);
+    assert_eq!(topics(3), [first, topic(2, 2, "Second, Ann 9"), other]);
 
     assert!(stories.can_talk(BAKER) && !stories.can_talk(GUARD));
     let nobody = stories.talk(GUARD, &Sandbox::default().view(&stories), &mut |_| 0);
@@ -388,7 +390,7 @@ fn an_exchange_and_the_finish_after_it_are_one_effect() {
                 give_gold: 10,
                 ..Exchange::default()
             },
-            finish: Some(Outcome::Done),
+            with: vec![Change::Quest(QuestStep::Finish(Outcome::Done))],
         }]
     );
     let run = asked.run.unwrap();
@@ -424,15 +426,83 @@ fn an_exchange_with_something_before_the_finish() {
     ]))]);
     let who = active(&stories, None);
     let asked = begin(&stories, &who, 1);
-    assert!(matches!(
-        asked.effects[..],
-        [Effect::Exchange { finish: None, .. }]
-    ));
+    assert!(matches!(&asked.effects[..], [Effect::Exchange { with, .. }] if with.is_empty()));
     let ok = turn(&stories, &who, &asked.run.unwrap(), Happened::ExchangeOk);
     assert!(matches!(
         ok.effects[..],
         [Effect::Notify(_), Effect::Quest { .. }, Effect::Ended(None)]
     ));
+}
+
+/// Everything directly after an exchange that changes what is stored.
+#[test]
+fn what_belongs_to_an_exchange() {
+    let stage = |id: u16| {
+        json!({ "id": id, "kind": "stage", "at": [0, 0], "text": "Go.",
+            "objectives": [ { "kind": "collect", "target": "pelt", "count": 2 } ] })
+    };
+    let stories = stories(&[quest(json!([
+        talk(2),
+        { "id": 2, "kind": "set", "at": [0, 0], "var": 1, "op": "+", "value": 1, "next": 3 },
+        { "id": 3, "kind": "exchange", "at": [0, 0],
+          "give": [ { "item": "pelt", "count": 2 } ], "ok": 4, "failed": 8 },
+        { "id": 4, "kind": "set", "at": [0, 0], "var": 1, "op": "+", "value": 5, "next": 5 },
+        { "id": 5, "kind": "start", "at": [0, 0], "next": 6 },
+        { "id": 6, "kind": "set", "at": [0, 0], "var": 2, "op": "=", "value": 3, "next": 7 },
+        stage(7),
+        { "id": 8, "kind": "set", "at": [0, 0], "var": 2, "op": "=", "value": 9 },
+        { "id": 9, "kind": "talk", "at": [0, 0], "who": "guard", "next": 10 },
+        { "id": 10, "kind": "exchange", "at": [0, 0], "give_xp": 1, "ok": 11 },
+        { "id": 11, "kind": "set", "at": [0, 0], "var": 1, "op": "=", "value": 0, "next": 12 },
+        { "id": 12, "kind": "say", "at": [0, 0], "text": "{var:1}" },
+    ]))]);
+    let mut who = Sandbox::default();
+    who.vars.insert((TEST, VarId(1)), 10);
+    let asked = begin(&stories, &who, 1);
+    let var = |var, value| Change::SetVar {
+        var: VarId(var),
+        value,
+    };
+    let Some(Effect::Exchange { with, .. }) = asked.effects.last() else {
+        panic!("{:?}", asked.effects);
+    };
+    let expected = [
+        var(1, 16),
+        Change::Quest(QuestStep::Start),
+        var(2, 3),
+        Change::Quest(QuestStep::Stage(NodeId(7))),
+    ];
+    assert_eq!(with[..], expected);
+    let ok = turn(
+        &stories,
+        &who,
+        &asked.run.clone().unwrap(),
+        Happened::ExchangeOk,
+    );
+    assert_eq!((ok.run, ok.effects), (None, vec![Effect::Ended(None)]));
+    assert_eq!(ok.visited, [4, 5, 6, 7].map(NodeId));
+    let failed = turn(
+        &stories,
+        &who,
+        &asked.run.unwrap(),
+        Happened::ExchangeFailed,
+    );
+    assert_eq!(failed.visited, [NodeId(8)]);
+
+    // The stage that is entered counts what the exchange gave.
+    who.talk(&stories, BAKER);
+    assert_eq!(who.quests.get(TEST).unwrap().counts, [2]);
+
+    // It goes on with the first node of another kind.
+    let talked = who.talk(&stories, GUARD);
+    let line = |e: &Effect| matches!(e, Effect::Line { text, .. } if text == "0");
+    assert!(talked.effects().any(line));
+
+    // What is not possible afterwards is not begun: nothing is exchanged.
+    let step = QuestStep::Finish(Outcome::Done);
+    who.quests.change(&stories, TEST, step, |_| 0).unwrap();
+    let refused = begin(&stories, &who, 1);
+    assert_eq!(refused.effects.last(), Some(&fault(3, Reason::AlreadyDone)));
 }
 
 #[test]

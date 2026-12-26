@@ -82,13 +82,16 @@ fn begin(stories: &Stories, entry: Entry, who: Who, view: &dyn View, dice: &mut 
    run with `ExchangeOk` or `ExchangeFailed`. If the player leaves meanwhile,
    keep the run until the outcome is known and advance it once more, or what
    comes after `ok` (such as entering the next stage) is lost.
-3. **`finish: Some(..)` in an exchange**: end the quest in the same
-   transaction, and only if it is still active there. No `Finish` effect
-   follows. Call `QuestBook::change` with it before reporting changed items.
+3. **`with` in an exchange** holds what the `set`, `start`, `stage` and
+   `finish` nodes directly after it do, up to the first node of another kind.
+   Do it in the same transaction, in order, and only if the exchange works; it
+   is not handed out again. In memory: first change the items, then call
+   `QuestBook::change` for each (a stage that is entered counts what is carried
+   now), and only then report the changed items with `Event::Carries`.
 4. **`advance` returns `Err(Unexpected)`** for an input the run does not wait
    for, such as an option that was not shown. The run is unchanged. This is
    safe for anything a client sends.
-5. **`Stories::talk` can return `Choose(topics)`.** The caller remembers which
+5. **`Stories::talk` can return `Choose(topics)`**, always at least two. The caller remembers which
    were offered and accepts only those.
 6. **Order when something happens**:
    * speaking to somebody: `Event::Talked`, the runs that this makes ready,
@@ -125,7 +128,8 @@ conversation need not survive a restart.
   be read are missing from it.
 * `Kind::NAMES` lists all kinds, `Turn::visited` the nodes a try-out went
   through.
-* A new node gets the id `last_node + 1`, and `last_node` grows with it.
+* A new node gets the id `last_node + 1`, and `last_node` grows with it. The
+  same for variables with `last_var`.
 
 ## How the document was read
 
@@ -140,17 +144,18 @@ Where `docs/story-graphs.md` leaves something open, this is what the crate does:
 * **`stage` and `stage_ready`** take only `=` and `!=`.
 * **Lists of items** are objects: `"take": [ { "item": "flour_sack", "count": 2 } ]`.
   `count` may be left out and is then 1, also in objectives.
-* **Topics**: while any entry with a topic holds, entries without one are not
-  offered. A single entry with a topic begins at once. Of several without a
-  topic the lowest story and node id wins.
+* **Topics**: of several entries without a topic that hold, only the one with
+  the lowest story and node id counts. Next to entries with a topic it is
+  offered as the last one, "Something else." (`OTHER_TOPIC`). A single entry
+  begins at once, with or without a topic.
 * **`collect`** counts what is carried now, so it can go down again, and items
   the character already has count at once.
 * **`stage_ready`** is false for a stage without objectives. It stays true
   while the quest waits in a stage whose `done` leads nowhere: that is how
   "go back and report" is made.
 * **`stage` and `finish` while the quest is not active**, and a refused
-  `start`, end the run with a fault. So does an `exchange` directly before a
-  `finish`, before anything is exchanged. A failed quest can be started again.
+  `start`, end the run with a fault. If they belong to an `exchange`, the run
+  ends there, before anything is exchanged. A failed quest can be started again.
 * **Starting again does not reset variables**; a story does that with `set`.
 * **Loops**: an `exchange` does not count as waiting, nor does a stage that
   only collects, because everything may be there already.

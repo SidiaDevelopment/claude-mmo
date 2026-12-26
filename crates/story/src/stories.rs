@@ -208,6 +208,9 @@ pub enum Talk {
     Choose(Vec<Topic>),
 }
 
+/// How the player chooses the entry without a topic, next to others with one.
+pub const OTHER_TOPIC: &str = "Something else.";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Topic {
     pub entry: Entry,
@@ -301,9 +304,9 @@ impl Stories {
     }
 
     /// Which `talk` entries apply when the character speaks to somebody.
-    /// Entries with a topic come first: one of them begins at once, among
-    /// several the player chooses. Without any, the entry without a topic
-    /// begins; of several, that of the lowest story and node id.
+    /// Of those without a topic only the one with the lowest story and node id
+    /// counts. A single entry begins at once; among several the player
+    /// chooses, and the one without a topic is [`OTHER_TOPIC`].
     pub fn talk(&self, who: Who, view: &dyn View, dice: &mut Dice) -> Talk {
         let (mut topics, mut default) = (Vec::new(), None);
         for &entry in self.talk.get(&who).into_iter().flatten() {
@@ -321,10 +324,13 @@ impl Stories {
                 topics.push(Topic { entry, text });
             }
         }
-        match (topics.as_slice(), default) {
-            ([], None) => Talk::Nothing,
-            ([], Some(entry)) => Talk::Begin(entry),
-            ([topic], _) => Talk::Begin(topic.entry),
+        if let Some(entry) = default {
+            let text = OTHER_TOPIC.to_owned();
+            topics.push(Topic { entry, text });
+        }
+        match topics.as_slice() {
+            [] => Talk::Nothing,
+            [topic] => Talk::Begin(topic.entry),
             _ => Talk::Choose(topics),
         }
     }

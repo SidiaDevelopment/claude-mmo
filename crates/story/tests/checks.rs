@@ -75,6 +75,10 @@ fn the_story_itself() {
         "variable \"x\": 0 is not",
     );
     error(
+        &changed("last_var", json!(1)),
+        "variable 2: the id is above `last_var`, which is 1",
+    );
+    error(
         &changed(
             "vars",
             json!([{ "id": 1, "name": "x" }, { "id": 1, "name": "y" }]),
