@@ -42,7 +42,7 @@ use serde::{Deserialize, Serialize};
 
 pub use compile::{check, compile};
 pub use ids::StoryId;
-pub use logic::MAX_LOGIC_DEPTH;
+pub use logic::{WhyNot, MAX_LOGIC_DEPTH};
 pub use names::{KnownNpc, KnownStory, Names};
 pub use outline::{outline, Deed, Does, Ending, Outline, OutlineLine, Part, StagePart, WhenLine};
 pub use problem::{Problem, Severity};

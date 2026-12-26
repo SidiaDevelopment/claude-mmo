@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use ids::{ItemId, MonsterId, SpotId, StoryId};
 
 use crate::file::{During, SetOp};
-use crate::logic::{Logic, Sight, When};
+use crate::logic::{Logic, Sight, When, WhyNot};
 use crate::{Dice, NodeId, Outcome, Speaker, Text, VarId, View, Who};
 
 /// Where an output leads: a place in [`Story::nodes`].
@@ -213,6 +213,19 @@ impl Story {
     /// the editor. A `chance` is rolled once, for all that ask it.
     pub fn answers(&self, view: &dyn View, dice: &mut Dice) -> BTreeMap<NodeId, bool> {
         Sight::new(view, self).answers(dice)
+    }
+
+    /// Why an entry is not offered now. None: it is, or it is no entry.
+    pub fn why_not(&self, entry: NodeId, view: &dyn View, dice: &mut Dice) -> Option<WhyNot> {
+        let (Step::Talk { during, when, .. }
+        | Step::OnKill { during, when, .. }
+        | Step::OnPickup { during, when, .. }) = &self.node(entry)?.step
+        else {
+            return None;
+        };
+        let sight = Sight::new(view, self);
+        let why = sight.not_during(*during);
+        why.or_else(|| (!sight.holds(*when, dice)).then_some(WhyNot::Condition))
     }
 
     pub fn node_ids(&self) -> impl Iterator<Item = NodeId> + '_ {

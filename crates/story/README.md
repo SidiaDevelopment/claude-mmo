@@ -149,9 +149,10 @@ conversation need not survive a restart.
   `vars_mut`; `StoryFile::node`, `other_stories`, `rename_story` (checks and
   `requires`).
 * "Try it": `Story::answers(&view, dice)` says yes or no for every logic box,
-  by node id, for example with `Sandbox::view`.
-* All of these also work on stories with mistakes, except `Story::answers`,
-  which needs a compiled one.
+  by node id, for example with `Sandbox::view`; `Story::why_not(entry, &view,
+  dice)` says why an entry is not offered, or None if it is.
+* All of these also work on stories with mistakes, except `Story::answers` and
+  `Story::why_not`, which need a compiled one.
 
 Words, the outline and the storylines:
 

@@ -12,6 +12,25 @@ use crate::{Dice, NodeId, Phase, QuestStatus, Story, VarId, View, Weather};
 /// `check` included. The checks refuse more, so that asking can be recursive.
 pub const MAX_LOGIC_DEPTH: usize = 32;
 
+/// Why an entry is not offered now, see [`Story::why_not`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WhyNot {
+    /// It belongs before the quest, which is active already.
+    Active,
+    /// The quest is done and cannot be done again.
+    Over,
+    /// This quest has to be done first.
+    Requires(StoryId),
+    NotActive,
+    OtherStage,
+    /// Not all objectives of the stage are met.
+    NotReady,
+    NotDone,
+    NotFailed,
+    /// Its condition says no.
+    Condition,
+}
+
 /// What is attached to a condition pin: the place of a logic box in
 /// `Story::nodes`. None: always yes.
 pub(crate) type When = Option<u16>;
@@ -118,34 +137,38 @@ impl<'a> Sight<'a> {
 
     /// Whether the quest is in the part that an entry belongs to.
     pub fn is_during(&self, during: During) -> bool {
+        self.not_during(during).is_none()
+    }
+
+    /// Why the quest is not in the part that an entry belongs to.
+    pub fn not_during(&self, during: During) -> Option<WhyNot> {
         let quest = self.quest(self.story.id);
+        let unless = |is: bool, why| (!is).then_some(why);
         match during {
-            During::Always => true,
-            During::Before => self.can_begin(quest.phase),
-            During::Active => quest.phase == Phase::Active,
-            During::Stage { stage, ready } => {
-                quest.phase == Phase::Active
-                    && quest.stage == Some(stage)
-                    && (quest.ready || !ready)
+            During::Always => None,
+            During::Before => {
+                let info = self.story.quest.as_ref();
+                let repeatable = info.is_some_and(|q| q.repeatable);
+                match quest.phase {
+                    Phase::Active => Some(WhyNot::Active),
+                    Phase::Done if !repeatable => Some(WhyNot::Over),
+                    _ => self.missing().map(WhyNot::Requires),
+                }
             }
-            During::Done => quest.phase == Phase::Done,
-            During::Failed => quest.phase == Phase::Failed,
+            During::Active => unless(quest.phase == Phase::Active, WhyNot::NotActive),
+            During::Stage { .. } if quest.phase != Phase::Active => Some(WhyNot::NotActive),
+            During::Stage { stage, .. } if quest.stage != Some(stage) => Some(WhyNot::OtherStage),
+            During::Stage { ready, .. } => unless(quest.ready || !ready, WhyNot::NotReady),
+            During::Done => unless(quest.phase == Phase::Done, WhyNot::NotDone),
+            During::Failed => unless(quest.phase == Phase::Failed, WhyNot::NotFailed),
         }
     }
 
-    /// Whether `start` would not be refused: the quest is not active, not done
-    /// unless it is repeatable, and what it requires is done.
-    fn can_begin(&self, phase: Phase) -> bool {
-        let repeatable = self.story.quest.as_ref().is_some_and(|q| q.repeatable);
-        let over = phase == Phase::Done && !repeatable;
-        phase != Phase::Active && !over && self.has_required()
-    }
-
-    /// Whether all quests are done that have to be before this one.
-    pub fn has_required(&self) -> bool {
+    /// The first quest that has to be done before this one and is not.
+    fn missing(&self) -> Option<StoryId> {
         let quest = self.story.quest.as_ref();
-        let mut required = quest.into_iter().flat_map(|q| &q.requires);
-        required.all(|story| self.quest(*story).phase == Phase::Done)
+        let mut required = quest.into_iter().flat_map(|q| &q.requires).copied();
+        required.find(|story| self.quest(*story).phase != Phase::Done)
     }
 
     /// Asks a condition pin. Each box is asked at most once, and only if the

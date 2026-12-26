@@ -878,6 +878,60 @@ fn entries_belong_to_a_part_of_the_quest() {
 }
 
 #[test]
+fn why_an_entry_is_not_offered() {
+    let talk = |id: u16, during: Value| json!({ "id": id, "kind": "talk", "at": [0, 0], "who": "baker", "during": during });
+    let mut story = quest(json!([
+        talk(1, json!("before")),
+        talk(2, json!({ "stage": 10, "ready": true })),
+        talk(3, json!("done")),
+        { "id": 4, "kind": "talk", "at": [0, 0], "who": "baker", "when": 5 },
+        ask(5, json!({ "what": "gold", "op": ">", "value": 0 })),
+        { "id": 6, "kind": "talk", "at": [0, 0], "who": "guard", "next": 7 },
+        { "id": 7, "kind": "start", "at": [0, 0], "next": 10 },
+        { "id": 10, "kind": "stage", "at": [0, 0], "text": "Go.",
+          "objectives": [ { "kind": "kill", "target": "wolf" } ] },
+    ]));
+    story["quest"]["requires"] = json!(["other"]);
+    let mut other = quest(json!([finish(1)]));
+    other["id"] = json!(7);
+    other["key"] = json!("other");
+    let stories = stories(&[story, other]);
+    let why = |who: &Sandbox| {
+        let story = stories.get(TEST).unwrap();
+        let view = who.view(&stories);
+        [1, 2, 3, 4, 5].map(|id| story.why_not(NodeId(id), &view, &mut |_| 0))
+    };
+    use story::WhyNot::*;
+    let mut who = Sandbox::default();
+    let required = Some(Requires(StoryId(7)));
+    assert_eq!(
+        why(&who),
+        [
+            required,
+            Some(NotActive),
+            Some(NotDone),
+            Some(Condition),
+            None
+        ]
+    );
+    who.gold = 1;
+    let mut step = |story, step| {
+        who.quests.change(&stories, story, step, |_| 0).unwrap();
+        why(&who)
+    };
+    step(StoryId(7), QuestStep::Start);
+    step(StoryId(7), QuestStep::Finish(Outcome::Done));
+    let active = step(TEST, QuestStep::Start);
+    assert_eq!(
+        active,
+        [Some(Active), Some(OtherStage), Some(NotDone), None, None]
+    );
+    assert_eq!(step(TEST, QuestStep::Stage(NodeId(10)))[1], Some(NotReady));
+    let done = step(TEST, QuestStep::Finish(Outcome::Done));
+    assert_eq!(done, [Some(Over), Some(NotActive), None, None, None]);
+}
+
+#[test]
 fn a_repeatable_quest_is_offered_again() {
     let mut story = quest(json!([
         { "id": 1, "kind": "talk", "at": [0, 0], "who": "baker", "during": "before", "next": 2 },
