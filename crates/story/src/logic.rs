@@ -121,7 +121,7 @@ impl<'a> Sight<'a> {
         let quest = self.quest(self.story.id);
         match during {
             During::Always => true,
-            During::Before => quest.phase != Phase::Active && self.has_required(),
+            During::Before => self.can_begin(quest.phase),
             During::Active => quest.phase == Phase::Active,
             During::Stage { stage, ready } => {
                 quest.phase == Phase::Active
@@ -131,6 +131,14 @@ impl<'a> Sight<'a> {
             During::Done => quest.phase == Phase::Done,
             During::Failed => quest.phase == Phase::Failed,
         }
+    }
+
+    /// Whether `start` would not be refused: the quest is not active, not done
+    /// unless it is repeatable, and what it requires is done.
+    fn can_begin(&self, phase: Phase) -> bool {
+        let repeatable = self.story.quest.as_ref().is_some_and(|q| q.repeatable);
+        let over = phase == Phase::Done && !repeatable;
+        phase != Phase::Active && !over && self.has_required()
     }
 
     /// Whether all quests are done that have to be before this one.

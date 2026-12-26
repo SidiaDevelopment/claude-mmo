@@ -263,7 +263,9 @@ pub enum During {
     /// At any time. The only one for a story without a quest.
     #[default]
     Always,
-    /// The quest is not active, and all that it requires is done.
+    /// The quest can begin: it is not active, all that it requires is done,
+    /// and it is not done itself unless it is repeatable. One that has failed
+    /// can begin again.
     Before,
     /// The quest is active, in any stage.
     Active,

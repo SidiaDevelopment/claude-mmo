@@ -35,7 +35,7 @@
       "who": "guard",
       "topic": "What about those scars?",
       "during": "before",
-      "when": 40,
+      "when": null,
       "next": 2
     },
     {
@@ -571,17 +571,6 @@
       "during": "done",
       "when": null,
       "next": 50
-    },
-    {
-      "id": 40,
-      "kind": "check",
-      "at": [
-        0,
-        240
-      ],
-      "what": "quest",
-      "op": "!=",
-      "value": "done"
     },
     {
       "id": 41,

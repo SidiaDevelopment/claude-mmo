@@ -873,9 +873,26 @@ fn entries_belong_to_a_part_of_the_quest() {
     assert_eq!(change(&mut who, failed), (vec![1, 2, 7], vec![]));
     change(&mut who, QuestStep::Start);
     let done = QuestStep::Finish(Outcome::Done);
-    // "Before" is whenever it is not active: whether it can begin again is
-    // for a condition to say.
-    assert_eq!(change(&mut who, done), (vec![1, 2, 6], vec![8]));
+    // It is not offered again.
+    assert_eq!(change(&mut who, done), (vec![1, 6], vec![8]));
+}
+
+#[test]
+fn a_repeatable_quest_is_offered_again() {
+    let mut story = quest(json!([
+        { "id": 1, "kind": "talk", "at": [0, 0], "who": "baker", "during": "before", "next": 2 },
+        { "id": 2, "kind": "start", "at": [0, 0], "next": 3 },
+        finish(3),
+    ]));
+    for repeatable in [false, true] {
+        story["quest"]["repeatable"] = json!(repeatable);
+        let stories = stories(std::slice::from_ref(&story));
+        let mut who = Sandbox::default();
+        who.talk(&stories, BAKER);
+        assert_eq!(who.quests.get(TEST).unwrap().phase, Phase::Done);
+        let offered = stories.talk(BAKER, &who.view(&stories), &mut |_| 0);
+        assert_eq!(offered != Talk::Nothing, repeatable);
+    }
 }
 
 #[test]

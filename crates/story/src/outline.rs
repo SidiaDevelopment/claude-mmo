@@ -8,7 +8,7 @@ use crate::{NodeId, Outcome, Titles, Words};
 /// See [`outline`]. Every part names the node it is about.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Outline {
-    /// Entries before the quest is active: also how it is offered.
+    /// Entries while the quest can begin: how it is offered.
     pub before: Vec<Part>,
     /// Entries at any time, whether only while it is active or not. All those
     /// of a story without a quest.

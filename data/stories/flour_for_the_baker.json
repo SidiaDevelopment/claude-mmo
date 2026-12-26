@@ -24,7 +24,7 @@
       "who": "baker",
       "topic": "Do you need a hand?",
       "during": "before",
-      "when": 25,
+      "when": null,
       "next": 2
     },
     {
@@ -329,17 +329,6 @@
       "speaker": "",
       "text": "Better than ever, thanks to you, {player}. But I need a carter, not a hero with a sack. Speak to Berta Pike at the gate: she wants somebody for those wolves.",
       "next": null
-    },
-    {
-      "id": 25,
-      "kind": "check",
-      "at": [
-        0,
-        240
-      ],
-      "what": "quest",
-      "op": "!=",
-      "value": "done"
     },
     {
       "id": 26,

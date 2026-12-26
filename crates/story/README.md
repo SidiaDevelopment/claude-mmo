@@ -208,10 +208,9 @@ Where `docs/story-graphs.md` leaves something open, this is what the crate does:
 * **`and` and `or`** stop at the first input that decides.
 * **`quest`, `weather`, `stage` and `stage_ready`** take only `=` and `!=`.
 * **A `value` that is a variable** always means one of the same story.
-* **`during: "before"`** is whenever the quest is not active and what it
-  requires is done, so also after a quest that is done and not repeatable:
-  its offer needs a `check` of `quest` `!=` `done`, or the player hears the
-  offer again and the `start` is refused.
+* **`during: "before"`** is whenever `start` would not be refused: the quest is
+  not active, all that it requires is done, and it is not done itself unless it
+  is repeatable. A quest that has failed can be offered again.
 * **An empty `and`** says yes, an empty `or` no, both with a warning; a `not`
   without an input is an error, like more than 32 logic boxes behind each other.
 * **`objective`** counts from 1. It is 0 while the quest is in no stage or in

@@ -31,7 +31,7 @@
       "who": "guard",
       "topic": "Is there any work for me?",
       "during": "before",
-      "when": 35,
+      "when": null,
       "next": 2
     },
     {
@@ -445,17 +445,6 @@
       "speaker": "player",
       "text": "Then that is when I will go.",
       "next": null
-    },
-    {
-      "id": 35,
-      "kind": "check",
-      "at": [
-        0,
-        240
-      ],
-      "what": "quest",
-      "op": "!=",
-      "value": "done"
     },
     {
       "id": 36,

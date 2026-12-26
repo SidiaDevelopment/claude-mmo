@@ -31,7 +31,7 @@
       "who": "captain",
       "topic": "Do you know this mark?",
       "during": "before",
-      "when": 33,
+      "when": null,
       "next": 2
     },
     {
@@ -452,17 +452,6 @@
       "during": "done",
       "when": null,
       "next": 39
-    },
-    {
-      "id": 33,
-      "kind": "check",
-      "at": [
-        0,
-        240
-      ],
-      "what": "quest",
-      "op": "!=",
-      "value": "done"
     },
     {
       "id": 34,

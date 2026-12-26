@@ -111,6 +111,13 @@ fn trees_in_words() {
         wolves.during(ready),
         "in the stage \"Go to Berta Pike's post at the gate and...\", when all is done there"
     );
+    assert_eq!(wolves.during(During::Before), "before it begins");
+    let mut again = wolves.story.clone();
+    again.quest.as_mut().unwrap().repeatable = true;
+    assert_eq!(
+        Words::new(&again, &files.titles).during(During::Before),
+        "before it begins, also to do it again"
+    );
 }
 
 #[test]
@@ -123,10 +130,11 @@ fn a_story_told_in_order() {
         told.before[0].text,
         "Speak to Berta Pike about \"Is there any work for me?\""
     );
-    let when = told.before[0].when.as_ref().unwrap();
+    assert_eq!(told.before[0].when, None);
+    let when = told.stages[1].parts[1].when.as_ref().unwrap();
     assert_eq!(
         (when.node, &*when.text),
-        (NodeId(35), "this quest is not done")
+        (NodeId(37), "it is 21:00 or later or it is before 5:00")
     );
     let does: Vec<_> = told.before[0].deeds.iter().map(|d| d.does).collect();
     assert_eq!(does, [Does::Start, Does::Set, Does::Stage(NodeId(8))]);

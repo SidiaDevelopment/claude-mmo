@@ -168,7 +168,15 @@ impl<'a> Words<'a> {
     pub fn during(&self, during: During) -> String {
         match during {
             During::Always => "at any time".into(),
-            During::Before => "before it begins".into(),
+            During::Before => {
+                let quest = self.story.quest.as_ref();
+                let again = if quest.is_some_and(|quest| quest.repeatable) {
+                    ", also to do it again"
+                } else {
+                    ""
+                };
+                format!("before it begins{again}")
+            }
             During::Active => "at any time while it is active".into(),
             During::Stage { stage, ready } => {
                 let more = if ready {
