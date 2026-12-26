@@ -259,9 +259,9 @@ impl Run {
 
 #[test]
 fn looking_at_every_box_changes_nothing() {
-    for key in EXAMPLES {
-        let mut run = Run::new(&format!("look-{key}"), key);
-        for tab in [Tab::Story, Tab::Try, Tab::Box] {
+    for key in EXAMPLES.into_iter().chain(["pieces/pay_for_it"]) {
+        let mut run = Run::new(&format!("look-{}", key.replace('/', "-")), key);
+        for tab in [Tab::Story, Tab::Find, Tab::Try, Tab::Box] {
             run.stories.tab = tab;
             run.frames(2);
         }
@@ -273,8 +273,38 @@ fn looking_at_every_box_changes_nothing() {
         }
         assert!(!run.entry().changed(), "{key}");
         let file = std::fs::read_to_string(data().join(format!("stories/{key}.json"))).unwrap();
-        assert_eq!(run.story().to_json(), file.replace("\r\n", "\n"));
+        let own = run.entry().history.as_ref().unwrap();
+        assert_eq!(own.to_json(), file.replace("\r\n", "\n"));
     }
+}
+
+#[test]
+fn a_changed_piece_says_who_has_to_follow_and_loses_nothing() {
+    let mut run = Run::new("piece-save", "pieces/pay_for_it");
+    run.stories.with_story(|history, _| {
+        let piece = history.own.as_mut().unwrap();
+        piece.last_input += 1;
+        piece.inputs.push(story::PieceInput {
+            id: piece.last_input,
+            name: "thanks".into(),
+            takes: SlotType::Number,
+            default: Held::Number(7),
+        });
+    });
+    run.frames(2);
+    run.key(Modifiers::COMMAND, Key::S);
+    let note = &run.stories.note;
+    assert!(note.contains("2 boxes in the stories still have"), "{note}");
+    // Nothing of what the stories put into it is touched.
+    let library = run.stories.library.as_ref().unwrap();
+    let flour = library.position("flour_for_the_baker").unwrap();
+    assert!(!library.entries[flour].changed());
+    let Ok(library) = &mut run.stories.library else {
+        unreachable!()
+    };
+    let piece = library.facts.piece("pay_for_it").unwrap().clone();
+    assert_eq!(library.renew_boxes(&piece), 2);
+    assert_eq!(pieces::users(library, &piece).old, 0);
 }
 
 #[test]
@@ -513,11 +543,13 @@ fn hundreds_of_boxes_are_drawn_quickly() {
         let clip = graph::copy(&history.story, &all);
         for row in 1..16 {
             graph::paste(&mut history.story, &clip, [0, row * 1400]);
+            let new = graph::paste(&mut history.story, &clip, [6000, row * 1400]);
+            groups::make(&mut history.story, &new.into_iter().take(8).collect());
         }
         look.frame = Some(Frame::All);
     });
     run.frames(3);
-    assert!(run.story().nodes.len() > 500);
+    assert!(run.story().nodes.len() > 1000);
     let start = std::time::Instant::now();
     run.frames(60);
     let quiet = start.elapsed() / 60;

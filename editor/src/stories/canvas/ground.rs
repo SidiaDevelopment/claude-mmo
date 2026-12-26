@@ -89,7 +89,7 @@ impl Canvas {
         painter.rect(
             map.rect.expand(1.0),
             4.0,
-            Color32::from_rgba_unmultiplied(16, 16, 19, 236),
+            Color32::from_rgb(16, 16, 19),
             edge,
             StrokeKind::Outside,
         );

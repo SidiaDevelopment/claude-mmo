@@ -177,7 +177,13 @@ impl Folds {
                 Wire::Value(..) => None,
             };
             let name = own.filter(|name| !name.is_empty());
-            let name = name.or_else(|| called(line.from)).unwrap_or_default();
+            // A way out that has no name of its own is called after where it
+            // leads.
+            let name = name.or_else(|| match line.wire {
+                Wire::Flow(..) => kind(line.to).map(|to| words.content(to).title),
+                Wire::Value(..) => called(line.from),
+            });
+            let name = name.unwrap_or_default();
             // What leaves the same place is one pin.
             let known = self
                 .starts

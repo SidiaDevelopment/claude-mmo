@@ -1165,7 +1165,11 @@ impl Canvas {
         };
         if frame == Frame::Reveal {
             let shown = view.rect(bounds);
-            if self.space.shrink(20.0).contains_rect(shown) && view.scale >= 0.55 {
+            // The small map must not lie over it either.
+            let map = self.small_map(story, view);
+            let is_free = map.is_none_or(|map| !map.rect.intersects(shown));
+            let is_inside = self.space.shrink(20.0).contains_rect(shown);
+            if is_inside && is_free && view.scale >= 0.55 {
                 return view;
             }
             view.scale = view.scale.max(0.9);

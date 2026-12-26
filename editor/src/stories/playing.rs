@@ -42,8 +42,8 @@ pub fn show(ui: &mut Ui, play: &mut Try, library: &Library, index: usize) -> Opt
             replay(ui, play, &labels);
             conversation(ui, play, &labels, &mut open);
             happens(ui, play, &labels);
-            time(ui, play, &labels);
             quests(ui, play, &labels, index);
+            time(ui, play, &labels);
             storyline(ui, play, &labels, index, &mut open);
             party(ui, play, &labels, index);
             moments(ui, play);

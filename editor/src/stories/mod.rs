@@ -747,7 +747,7 @@ impl Stories {
         ui.separator();
         let mut go = None;
         let entry = self.index().map(|index| &library.entries[index]);
-        if let Some(entry) = entry {
+        if let Some(entry) = entry.filter(|entry| !entry.is_piece()) {
             let title = RichText::new("Outline").strong();
             egui::CollapsingHeader::new(title)
                 .default_open(true)
@@ -1136,11 +1136,22 @@ impl Stories {
         let mut clicked = None;
         let played = !self.walks.results.is_empty();
         if !entry.problems.is_empty() || played {
+            let high = if played { 240.0 } else { 120.0 };
             egui::ScrollArea::vertical()
                 .id_salt("problems")
-                .max_height(if played { 190.0 } else { 120.0 })
+                .max_height(high)
+                .min_scrolled_height(high)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
+                    // What was just asked for comes first: of the open story,
+                    // then of the others.
+                    let others = library
+                        .entries
+                        .iter()
+                        .filter(|other| other.key != entry.key);
+                    for entry in std::iter::once(entry).chain(others) {
+                        found_rows(ui, &self.walks, library, entry, &mut clicked);
+                    }
                     for problem in &entry.problems {
                         let color = if problem.is_error() {
                             skin::PROBLEM
@@ -1160,14 +1171,6 @@ impl Stories {
                                 go = problem.node.map(|id| (entry.key.clone(), id));
                             }
                         });
-                    }
-                    // The open one first, then the others.
-                    let others = library
-                        .entries
-                        .iter()
-                        .filter(|other| other.key != entry.key);
-                    for entry in std::iter::once(entry).chain(others) {
-                        found_rows(ui, &self.walks, library, entry, &mut clicked);
                     }
                 });
         }

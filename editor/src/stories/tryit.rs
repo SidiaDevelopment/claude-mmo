@@ -225,6 +225,18 @@ impl<'a> Labels<'a> {
         stories.find(|story| story.id == id)
     }
 
+    /// What the player reads about a stage.
+    fn stage(&self, id: StoryId, stage: NodeId, most: usize) -> String {
+        let story = self.story(id);
+        match story
+            .and_then(|story| graph::node(story, stage))
+            .map(|node| &node.kind)
+        {
+            Some(Kind::Stage { text, .. }) if !text.trim().is_empty() => words::short(text, most),
+            _ => format!("box {stage}"),
+        }
+    }
+
     fn quest(&self, id: StoryId) -> String {
         let story = self.story(id);
         story.map_or_else(|| format!("story {id}"), |story| story.name.clone())
@@ -283,14 +295,7 @@ fn changes(before: &Sandbox, after: &Sandbox, labels: &Labels) -> Vec<String> {
         }
         if old.stage != quest.stage {
             if let Some(stage) = quest.stage {
-                let text = labels.story(id).map(|story| {
-                    let words = words::Words {
-                        story,
-                        facts: labels.facts,
-                    };
-                    words.stage(None, stage, 90)
-                });
-                let text = text.unwrap_or_else(|| format!("box {stage}"));
+                let text = labels.stage(id, stage, 90);
                 words.push(format!("New stage of \"{name}\": {text}"));
             }
         } else if old.counts != quest.counts {
@@ -614,15 +619,8 @@ impl Try {
             let old = before.quests.get(id);
             if old.map(|old| (old.phase, old.stage)) != Some((quest.phase, quest.stage)) {
                 let name = labels.quest(id);
-                let story = labels.story(id);
-                let stages = quest.stage.zip(story).map(|(stage, story)| {
-                    let words = words::Words {
-                        story,
-                        facts: labels.facts,
-                    };
-                    words.stage(None, stage, 60)
-                });
-                kept = Some(match (quest.phase, stages) {
+                let stage = quest.stage.map(|stage| labels.stage(id, stage, 60));
+                kept = Some(match (quest.phase, stage) {
                     (Phase::Active, Some(stage)) => format!("{name}: {stage}"),
                     (Phase::Active, None) => format!("{name} has begun"),
                     (Phase::Done, _) => format!("{name} is done"),
@@ -922,9 +920,15 @@ impl Try {
                 self.made_for = None;
                 self.character = Sandbox::default();
                 self.character.player = "Ann".to_owned();
+                // The way pretends to have all gold that could be needed: only
+                // what the quests gave and took is kept.
+                let mut gold = i128::from(beginner().gold);
                 for step in &way {
+                    let before = step.setting.gold.unwrap_or(self.character.gold);
                     self.step(step, labels);
+                    gold += i128::from(self.character.gold) - i128::from(before);
                 }
+                self.character.gold = u64::try_from(gold).unwrap_or(0);
                 self.character.leave();
                 self.waiting = Waiting::Nothing;
                 let name = &search.name;
@@ -946,6 +950,12 @@ impl Try {
     }
 
     fn step(&mut self, step: &WayStep, labels: &Labels) {
+        // How things are to be for this step: nothing that it brings.
+        let setting = &step.setting;
+        self.character.gold = setting.gold.unwrap_or(self.character.gold);
+        self.character
+            .regards
+            .extend(setting.regards.iter().copied());
         let words = step.words(&self.stories, labels.names, &labels.facts.titles);
         self.act(words::capital(&words), labels, |character, stories| {
             character.step(stories, step)

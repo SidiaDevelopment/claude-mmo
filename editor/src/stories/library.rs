@@ -395,7 +395,33 @@ impl Library {
     }
 
     pub fn overview(&self) -> Overview {
-        overview(self.stories(), &self.facts.titles)
+        let mut all = overview(self.stories(), &self.facts.titles);
+        // What a piece gives is not in the overview, but in the table.
+        let rows = story::rewards_table(self.stories(), &self.names, &self.facts.titles);
+        let lines = all.lines.iter_mut().flat_map(|line| &mut line.quests);
+        for card in lines.chain(&mut all.single) {
+            let own = rows.iter().filter(|row| row.story == card.key);
+            for (row, at) in own.filter_map(|row| Some((row, row.at.as_ref()?))) {
+                if card.rewards.iter().any(|known| known.node == at.node) {
+                    continue;
+                }
+                let mut goods: Vec<String> = Vec::new();
+                for item in &row.items {
+                    goods.push(format!("{} {}", item.count.text, item.name));
+                }
+                if row.gold.number != Some(0) {
+                    goods.push(amount(&row.gold, "gold"));
+                }
+                if row.experience.number != Some(0) {
+                    goods.push(amount(&row.experience, "experience"));
+                }
+                card.rewards.push(story::Reward {
+                    node: at.node,
+                    text: goods.join(", "),
+                });
+            }
+        }
+        all
     }
 
     /// Changes what several stories say about their quests, as one step. False
@@ -903,6 +929,15 @@ fn retire(text: &str, kind: &str, id: StoryId) -> Result<String, String> {
     Ok(document.to_string())
 }
 
+/// "40 gold", "gold: 40 + 10 x "helped"".
+fn amount(cell: &story::Cell, of: &str) -> String {
+    if cell.is_computed() {
+        format!("{of}: {}", cell.text)
+    } else {
+        format!("{} {of}", cell.text)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1048,6 +1083,8 @@ mod tests {
         let mut library = folder.library();
         let first = library.position("flour_for_the_baker").unwrap();
         let last = library.position("the_men_behind_the_wolves").unwrap();
+        let given = &library.overview().lines[0].quests[0].rewards;
+        assert_eq!(given[0].text, "3 Health Potion, 40 gold, 80 experience");
         let order = |library: &Library| -> Vec<String> {
             let line = library.overview().lines.remove(0);
             line.quests.into_iter().map(|quest| quest.key).collect()

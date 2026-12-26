@@ -392,7 +392,8 @@ impl Plan {
         let mut parts = Vec::new();
         let mut add = |part, title: &str| parts.push((part, title.to_owned()));
         if !self.quest {
-            add(Part::Always, "Always");
+            let piece = super::facts::is_piece(story);
+            add(Part::Always, if piece { "This piece" } else { "Always" });
             return parts;
         }
         add(Part::Before, "Before it begins");

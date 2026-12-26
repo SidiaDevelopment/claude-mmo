@@ -17,12 +17,12 @@ use crate::workspace::CHOSEN;
 const ROW: f32 = 34.0;
 /// Quest, level, box, gold, experience, items.
 const COLUMNS: [(&str, f32); 6] = [
-    ("Quest", 330.0),
-    ("Level", 90.0),
+    ("Quest", 290.0),
+    ("Level", 120.0),
     ("Box", 80.0),
-    ("Gold", 300.0),
-    ("Experience", 220.0),
-    ("Items", 620.0),
+    ("Gold", 340.0),
+    ("Experience", 210.0),
+    ("Items", 500.0),
 ];
 
 /// A number of the table that is being changed.
@@ -135,6 +135,7 @@ impl Table {
                 .id_salt("rewards")
                 .auto_shrink(false)
                 .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
                     let edges = edges(ui.cursor().left(), ui.available_width() - 12.0);
                     header(ui, &edges);
                     let sums = line_sums(&rows);
@@ -142,10 +143,12 @@ impl Table {
                     for line in rows.chunk_by(|a, b| a.line == b.line) {
                         title(ui, &line[0].line);
                         let mut before = "";
-                        for (i, row) in line.iter().enumerate() {
+                        let mut quests = 0;
+                        for row in line {
                             let first = row.story != before;
                             before = &row.story;
-                            self.row(ui, &edges, row, first, i % 2 == 1, &mut asked);
+                            quests += usize::from(first);
+                            self.row(ui, &edges, row, first, quests % 2 == 1, &mut asked);
                         }
                         if let Some(sum) = sums.next() {
                             total(ui, &edges, sum, &items_of(library, sum));
@@ -238,10 +241,18 @@ impl Table {
         dark: bool,
         asked: &mut Option<Asked>,
     ) {
-        let lines = [&row.gold, &row.experience].map(|cell| usize::from(cell.is_computed()));
-        let many = row.items.len().max(1) + lines[0].max(lines[1]);
+        // As high as the most that is in one of its cells.
+        let mut words = 0.0_f32;
+        for (i, cell) in [(3, &row.gold), (4, &row.experience)] {
+            if cell.is_computed() {
+                let font = egui::TextStyle::Body.resolve(ui.style());
+                let room = edges[i + 1] - edges[i] - 18.0;
+                let text = ui.painter().layout(cell.text.clone(), font, CHOSEN, room);
+                words = words.max(text.size().y + 10.0);
+            }
+        }
         #[expect(clippy::cast_precision_loss, reason = "there are not many")]
-        let high = ROW * (many.max(1) as f32 * 0.75 + 0.25);
+        let high = (ROW * row.items.len().max(1) as f32).max(words);
         let rect = strip(ui, edges, high);
         if dark {
             let color = Color32::from_white_alpha(5);
@@ -284,19 +295,22 @@ impl Table {
         put(ui, part(4), |ui| {
             self.cell(ui, key, &row.experience, 0..=u32::MAX.into());
         });
-        put(ui, part(5), |ui| {
-            ui.vertical(|ui| {
-                for item in &row.items {
-                    ui.horizontal(|ui| {
-                        self.cell(ui, key, &item.count, 1..=u16::MAX.into());
-                        ui.label(format!("x {}", item.name));
-                    });
-                }
-                if row.items.is_empty() {
-                    ui.weak("none");
-                }
+        let all = part(5);
+        if row.items.is_empty() {
+            put(ui, all, |ui| {
+                ui.weak("none");
             });
-        });
+        }
+        #[expect(clippy::cast_precision_loss, reason = "there are not many")]
+        let mut top = all.center().y - ROW * row.items.len() as f32 * 0.5;
+        for item in &row.items {
+            let line = Rect::from_min_size(pos2(all.left(), top), vec2(all.width(), ROW));
+            put(ui, line, |ui| {
+                self.cell(ui, key, &item.count, 1..=u16::MAX.into());
+                ui.label(format!("x {}", item.name));
+            });
+            top += ROW;
+        }
     }
 
     fn cell(&mut self, ui: &mut Ui, key: &str, cell: &Cell, range: std::ops::RangeInclusive<i64>) {
@@ -372,15 +386,27 @@ fn title(ui: &mut Ui, line: &str) {
         line
     };
     ui.label(RichText::new(name).size(17.0).color(skin::NPC_NAME));
+    ui.add_space(6.0);
 }
 
 /// The sums of a storyline.
 fn total(ui: &mut Ui, edges: &[f32; 7], sum: &LineSum, items: &str) {
-    let high = if sum.is_open { 50.0 } else { ROW };
+    // The items take as many lines as they need.
+    let items = {
+        let room = edges[6] - edges[5] - 12.0;
+        let font = FontId::proportional(14.0);
+        let white = Color32::from_gray(235);
+        ui.painter().layout(items.to_owned(), font, white, room)
+    };
+    let least = if sum.is_open { 50.0 } else { ROW };
+    let above = (ROW - 18.0) * 0.5;
+    let high = least.max(items.size().y + above * 2.0);
     let rect = strip(ui, edges, high);
     let line = egui::Stroke::new(1.0, Color32::from_gray(80));
     ui.painter().hline(rect.x_range(), rect.top(), line);
     let y = rect.top() + ROW * 0.5;
+    let at = pos2(edges[5] + 6.0, rect.top() + above);
+    ui.painter().galley(at, items, Color32::WHITE);
     let quests = match sum.quests {
         1 => "All together: 1 quest".to_owned(),
         many => format!("All together: {many} quests"),
@@ -389,7 +415,6 @@ fn total(ui: &mut Ui, edges: &[f32; 7], sum: &LineSum, items: &str) {
         (0, quests),
         (3, both_ends(sum.gold)),
         (4, both_ends(sum.experience)),
-        (5, items.to_owned()),
     ];
     for (i, text) in cells {
         let font = FontId::proportional(14.0);

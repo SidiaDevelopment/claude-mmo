@@ -11,7 +11,7 @@ use super::fields::type_name;
 use super::graph;
 use super::history::History;
 use super::library::{renewed, Library};
-use super::pick::{card, field, inner, number, one_of, pick, tools, Move};
+use super::pick::{card, field, inner, number, one_of, pick, tools_for};
 use super::words::Words;
 use crate::workspace::CHOSEN;
 
@@ -270,11 +270,8 @@ fn inputs(ui: &mut Ui, history: &mut History, words: Words) {
                         .desired_width(200.0);
                     ui.add(edit);
                     let mut wish = None;
-                    tools(ui, i, len, &mut wish);
-                    match wish {
-                        Some(Move::Remove(_)) if used > 0 => {}
-                        wish => order = order.take().or(wish),
-                    }
+                    tools_for(ui, i, len, used == 0, &mut wish);
+                    order = order.take().or(wish);
                 });
                 field(ui, "Takes", |ui| {
                     let types = TYPES.map(|type_| (type_, type_name(type_).to_owned()));

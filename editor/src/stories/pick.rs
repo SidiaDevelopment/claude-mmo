@@ -213,9 +213,15 @@ impl Move {
 
 /// The small buttons at the right end of one of a list.
 pub fn tools(ui: &mut Ui, index: usize, len: usize, wish: &mut Option<Move>) {
+    tools_for(ui, index, len, true, wish);
+}
+
+/// The same for one that maybe cannot be removed.
+pub fn tools_for(ui: &mut Ui, index: usize, len: usize, can_go: bool, wish: &mut Option<Move>) {
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 3.0;
-        if ui.small_button("X").on_hover_text("Remove").clicked() {
+        let remove = ui.add_enabled(can_go, egui::Button::new("X").small());
+        if remove.on_hover_text("Remove").clicked() {
             *wish = Some(Move::Remove(index));
         }
         let down = egui::Button::new("\u{23f7}").small();
