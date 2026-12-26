@@ -25,12 +25,12 @@ mod messages;
 mod social;
 
 pub use codec::{decode, encode, encode_frame, CodecError, FrameReader};
-pub use ids::{ActivityId, ItemId, MapId, MonsterId, NpcId, PersonId, SkillId};
+pub use ids::{ActivityId, ItemId, MapId, MonsterId, NpcId, PersonId, SkillId, StoryId};
 pub use messages::*;
 pub use social::*;
 
 /// Bumped on every wire change. Checked in `ClientMsg::Hello`.
-pub const PROTOCOL_VERSION: u16 = 5;
+pub const PROTOCOL_VERSION: u16 = 6;
 
 /// QUIC ALPN identifier.
 pub const ALPN: &[u8] = b"mmo-game";
@@ -58,6 +58,15 @@ pub const MAX_CHARACTERS_PER_ACCOUNT: usize = 4;
 /// Bag size. Mirrored by a CHECK constraint in the database schema and by
 /// `rules::BAG_SLOTS`.
 pub const BAG_SLOTS: u16 = 30;
+
+/// A conversation begins with somebody at most this far away, in metres, and
+/// ends when the player is farther than `TALK_BREAK_RANGE`.
+pub const TALK_RANGE: f32 = 4.0;
+pub const TALK_BREAK_RANGE: f32 = 6.0;
+/// Most answers or topics to choose from at once.
+pub const MAX_TALK_OPTIONS: usize = 32;
+/// Longest line, answer or notice, in characters. The server cuts longer ones.
+pub const MAX_TALK_TEXT: usize = 2000;
 
 /// Character and account names: 3..=16 ASCII letters or digits, starting with
 /// a letter. Used by both the client (early feedback) and the servers

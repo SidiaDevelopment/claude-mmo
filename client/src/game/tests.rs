@@ -4,7 +4,8 @@ use effects::HitKind;
 use inventory::Potion;
 use protocol::{
     ActionError, ActionKind, EntityKind, EntityMove, GameEvent, ItemError, LogoutCancel,
-    LogoutEvent, MoveAck, MoveUpdate, PersonId, ShopError, TradeEvent, TradeRequest,
+    LogoutEvent, MoveAck, MoveUpdate, PersonId, QuestPhase, ShopError, TalkSpeaker, TradeEvent,
+    TradeRequest,
 };
 
 fn attack(attacker: u32, target: u32, damage: u32, target_hp: u32) -> GameEvent {
@@ -399,6 +400,11 @@ fn buying_and_selling() {
     w.buy(item_id("health_potion"), 1, 0.0);
     assert!(w.take_requests().is_empty(), "no shop is open");
     w.interact(0.0);
+    let target = EntityId(5);
+    assert_eq!(w.take_requests(), [GameRequest::Talk { target }]);
+    assert!(w.shop.is_none(), "only the server opens it");
+    let shop = Some(target);
+    w.on_event(GameEvent::TalkEnded { shop }, 0.0);
     assert!(w.shop.is_some());
     w.buy(item_id("health_potion"), 1, 0.0);
     assert!(w.refused.take().unwrap().contains("more gold"));
@@ -421,6 +427,79 @@ fn buying_and_selling() {
     w.me.teleport(Vec3::new(20.0, 0.0, 0.0));
     w.expire(0.1);
     assert!(w.shop.is_none());
+}
+
+fn say(text: &str) -> GameEvent {
+    GameEvent::TalkLine {
+        speaker: TalkSpeaker::Entity(EntityId(5)),
+        text: text.into(),
+    }
+}
+
+#[test]
+fn talking_to_somebody() {
+    let mut w = world_on("town");
+    let person = |key: &str| shared().people["town"].persons.id_of(key).unwrap();
+    let doing = shared().activities["sell"].id;
+    let stands = |id, x, key| {
+        let person = person(key);
+        spawn(id, x, EntityKind::Townsperson { person, doing })
+    };
+    // Nearer, but without a story.
+    w.on_event(stands(4, 1.0, "smith"), 0.0);
+    w.on_event(stands(5, 2.0, "baker"), 0.0);
+    let target = EntityId(5);
+    w.interact(0.0);
+    assert_eq!(w.take_requests(), [GameRequest::Talk { target }]);
+    w.interact(0.0);
+    assert!(w.take_requests().is_empty(), "not before the answer");
+    w.interact(3.0);
+    let again = w.take_requests();
+    assert_eq!(again, [GameRequest::Talk { target }], "none came");
+    w.on_event(say("Yes?"), 0.0);
+    w.interact(0.0);
+    assert_eq!(w.take_requests(), [GameRequest::TalkContinue]);
+    let options = vec!["A".into(), "B".into()];
+    w.on_event(GameEvent::TalkOptions { options }, 0.0);
+    w.interact(0.0);
+    assert!(!w.choose(2));
+    assert!(w.take_requests().is_empty(), "something has to be chosen");
+    assert!(w.choose(1));
+    assert!(!w.choose(1), "once");
+    assert_eq!(w.take_requests(), [GameRequest::TalkChoose { option: 1 }]);
+
+    // Leaves and begins again before the end of the first one is known.
+    assert!(w.leave_talk());
+    w.on_event(say("Too late."), 0.0);
+    assert!(w.talk.is_none());
+    w.interact(0.0);
+    w.on_event(GameEvent::TalkEnded { shop: None }, 0.0);
+    w.on_event(say("You again."), 0.0);
+    assert_eq!(w.talk.as_ref().unwrap().with, target);
+    w.on_event(GameEvent::TalkEnded { shop: None }, 0.0);
+    assert!(w.talk.is_none());
+}
+
+#[test]
+fn quests_are_remembered() {
+    let mut w = world_on("town");
+    let story = shared().stories.by_key("wolves_at_the_gate").unwrap().id;
+    let quest = |phase, stage, counts| GameEvent::Quest {
+        story,
+        phase,
+        stage,
+        counts,
+    };
+    w.expire(1.0);
+    w.on_event(quest(QuestPhase::Active, Some(10), vec![3]), 1.0);
+    let lines = |w: &World| {
+        let lines = w.log.recent(1.0, 5.0, 9);
+        lines.map(|l| l.text.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(lines(&w), ["Quest \"Wolves at the gate\": 3/8"]);
+    assert_eq!(w.quests[&story].counts, [3]);
+    w.on_event(quest(QuestPhase::Done, None, vec![]), 1.0);
+    assert_eq!(w.quests[&story].phase, QuestPhase::Done);
 }
 
 #[test]

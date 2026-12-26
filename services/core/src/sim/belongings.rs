@@ -3,6 +3,7 @@
 //! requests; so what is in memory always equals the committed rows.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 use std::time::Instant;
 
 use protocol::{ItemRequest, ItemView, ShopRequest};
@@ -10,6 +11,7 @@ use rules::{Inventory, Item, Layout, RuleError};
 use uuid::Uuid;
 
 use super::map::item_view;
+use super::story_state::Order;
 use crate::persistence::PickedDrop;
 use crate::store::Possessions;
 
@@ -56,6 +58,10 @@ pub(super) enum Kind {
         deal: u64,
         version: u32,
     },
+    /// What a run of a story waits for.
+    Story {
+        order: Arc<Order>,
+    },
     /// One side of a trade that both have confirmed. Never waits.
     Trade,
 }
@@ -70,6 +76,12 @@ pub(super) struct Request {
 impl Request {
     pub fn new(kind: Kind) -> Self {
         Self { kind, answer: true }
+    }
+
+    /// Whether a client asked for it. What the character has earned is not
+    /// lost with a session.
+    fn is_requested(&self) -> bool {
+        !matches!(self.kind, Kind::Gold { .. } | Kind::Story { .. })
     }
 
     fn picked(&self) -> Option<PickedDrop> {
@@ -108,6 +120,8 @@ pub(super) struct Running {
     pub check: Option<Check>,
     /// An earlier attempt at the same operation had been written already.
     pub repeated: bool,
+    /// Of the exchange of a story: the number of the state it writes.
+    pub rev: Option<i64>,
 }
 
 /// Repeated reading of something in the database.
@@ -177,10 +191,14 @@ impl Belongings {
             .is_some_and(|r| matches!(r.request.kind, Kind::Trade))
     }
 
+    /// The number of the state that the exchange of a story is writing.
+    pub(super) fn exchange_in_flight(&self) -> Option<i64> {
+        self.running.as_ref().and_then(|r| r.rev)
+    }
+
     /// Lets a request of a client wait for its turn. False if too many do.
     pub(super) fn enqueue(&mut self, kind: Kind) -> bool {
-        let earned = |r: &&Request| matches!(r.kind, Kind::Gold { .. });
-        let requested = self.waiting.len() - self.waiting.iter().filter(earned).count();
+        let requested = self.waiting.iter().filter(|r| r.is_requested()).count();
         let accepted = requested < MAX_WAITING;
         if accepted {
             self.waiting.push_back(Request::new(kind));
@@ -210,7 +228,7 @@ impl Belongings {
             running.request.answer = false;
         }
         let freed = self.waiting.iter().filter_map(Request::picked).collect();
-        self.waiting.retain(|r| matches!(r.kind, Kind::Gold { .. }));
+        self.waiting.retain(|r| !r.is_requested());
         freed
     }
 

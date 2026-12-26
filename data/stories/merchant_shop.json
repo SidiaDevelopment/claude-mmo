@@ -3,6 +3,7 @@
   "key": "merchant_shop",
   "name": "Marla's shop",
   "vars": [],
+  "last_var": 0,
   "last_node": 7,
   "nodes": [
     {

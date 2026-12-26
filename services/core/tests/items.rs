@@ -547,6 +547,7 @@ async fn waiting_for_a_connection_does_not_use_up_the_time_to_write(pool: PgPool
             },
         }],
         gold: vec![],
+        progress: None,
     });
     let slow_database = async {
         tokio::time::sleep(Duration::from_secs(4)).await;

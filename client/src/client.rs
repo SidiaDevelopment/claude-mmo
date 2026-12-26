@@ -699,7 +699,11 @@ fn clicked_something(egui: &egui::Context) -> bool {
 
 impl InGame {
     fn on_event(&mut self, event: protocol::GameEvent, now: f64) {
+        let shops = self.world.shop.is_some();
         self.world.on_event(event, now);
+        if !shops {
+            self.show_bag_with_shop();
+        }
         if self.world.trade.open.is_some() {
             self.panels.need_inventory();
         }
@@ -712,7 +716,6 @@ impl InGame {
             Action::UseSkill(index) => world.use_skill(index, now),
             Action::Interact => {
                 world.interact(now);
-                self.show_bag_with_shop();
             }
             Action::UsePotion(potion) => world.use_potion(potion, now),
             Action::Respawn => world.respawn(),
@@ -726,8 +729,7 @@ impl InGame {
             }
             Action::Item(op) => world.item(op),
             Action::OpenShop(npc) => {
-                world.open_shop(npc, now);
-                self.show_bag_with_shop();
+                world.talk_to(npc, now);
             }
             Action::CloseShop => world.shop = None,
             Action::Buy { item, quantity } => world.buy(item, quantity, now),
@@ -856,7 +858,10 @@ impl InGame {
     fn keys(&mut self, controls: &Controls, now: f64, actions: &mut Vec<Action>) {
         self.movement = controls.movement();
         if controls.pressed(KeyCode::Escape) {
-            self.panels.escape(&mut self.world);
+            // While it is open a conversation is in front of everything.
+            if self.panels.menu.is_some() || !self.world.leave_talk() {
+                self.panels.escape(&mut self.world);
+            }
         }
         if controls.pressed(KeyCode::Tab) {
             self.world.select_next_monster(now);
@@ -864,6 +869,18 @@ impl InGame {
         if controls.pressed(KeyCode::Enter) {
             self.panels.chat.focus();
         }
+        // Temporary: until there is a window for conversations, the number keys
+        // choose what to say.
+        let digits = [
+            KeyCode::Digit1,
+            KeyCode::Digit2,
+            KeyCode::Digit3,
+            KeyCode::Digit4,
+            KeyCode::Digit5,
+            KeyCode::Digit6,
+        ];
+        let digit = digits.iter().position(|key| controls.pressed(*key));
+        let chosen = digit.is_some_and(|option| self.world.choose(option as u8));
         for (key, action) in [
             (KeyCode::KeyF, Action::ToggleAttack),
             (KeyCode::KeyE, Action::Interact),
@@ -874,7 +891,7 @@ impl InGame {
             (KeyCode::Digit5, Action::UsePotion(Potion::Health)),
             (KeyCode::Digit6, Action::UsePotion(Potion::Mana)),
         ] {
-            if controls.pressed(key) {
+            if controls.pressed(key) && !chosen {
                 actions.push(action);
             }
         }
@@ -884,7 +901,7 @@ impl InGame {
             (KeyCode::Digit3, 3),
             (KeyCode::Digit4, 4),
         ] {
-            if controls.pressed(key) {
+            if controls.pressed(key) && !chosen {
                 actions.extend(self.world.skills.with_hotkey(hotkey).map(Action::UseSkill));
             }
         }

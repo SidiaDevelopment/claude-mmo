@@ -228,6 +228,13 @@ impl MapState {
         }
     }
 
+    /// Whether a trade is open, or being written. An invitation is neither:
+    /// anybody could send one.
+    pub(super) fn is_trading(&self, id: EntityId) -> bool {
+        let writes = |p: &Player| p.character.belongings.is_trading();
+        self.open_trade(id).is_ok() || self.player(id).is_some_and(writes)
+    }
+
     /// The gold a player offers in an open trade.
     pub(super) fn offered_gold(&self, id: EntityId) -> u64 {
         self.open_trade(id)
@@ -448,6 +455,7 @@ impl Sim {
                     after,
                     check: None,
                     repeated: false,
+                    rev: None,
                 });
             }
         }
@@ -474,6 +482,7 @@ impl Sim {
                 owners: vec![(characters[0], a.1), (characters[1], b.1)],
                 items: items.collect(),
                 gold: gold.into_iter().flatten().collect(),
+                progress: None,
             },
             drop: None,
         });

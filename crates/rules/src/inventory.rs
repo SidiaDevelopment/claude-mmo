@@ -81,6 +81,8 @@ pub enum Reason {
     ShopBuy,
     ShopSell,
     Trade,
+    /// Given or taken by a story.
+    Story,
 }
 
 /// What happens to one item. The variants are the actions of the database
@@ -361,6 +363,55 @@ impl Inventory {
                 reason,
             ));
             after.put(item);
+        }
+        Ok(Plan { op_id, changes })
+    }
+
+    /// Plans taking units out of the bag and then adding others, all or
+    /// nothing. The room of what is taken is free for what is added. Of
+    /// several stacks the smallest is taken first; what is locked or worn is
+    /// never taken.
+    ///
+    /// `NoSuchItem` if there are not enough units to take, `BagFull` if what
+    /// is added does not fit. `new_id` is as in [`Inventory::plan_add`].
+    pub fn plan_exchange(
+        &self,
+        op_id: Uuid,
+        take: &[(ItemId, u16)],
+        add: &[(ItemId, u16)],
+        reason: Reason,
+        rules: impl Fn(ItemId) -> TemplateRules,
+        mut new_id: impl FnMut() -> Uuid,
+    ) -> Result<Plan, RuleError> {
+        let mut after = self.clone();
+        let mut changes = Vec::new();
+        for (template, units) in take {
+            let mut left = *units;
+            let mut stacks: Vec<Item> = after
+                .items()
+                .filter(|i| matches!(i.place, Place::Bag(_)) && i.template == *template)
+                .filter(|i| !after.is_locked(i.id))
+                .cloned()
+                .collect();
+            stacks.sort_by_key(|i| i.quantity);
+            for stack in stacks {
+                if left == 0 {
+                    break;
+                }
+                let taken = left.min(stack.quantity);
+                left -= taken;
+                let change = remove(&stack, taken, reason)?;
+                after.apply(std::slice::from_ref(&change))?;
+                changes.push(change);
+            }
+            if left > 0 {
+                return Err(RuleError::NoSuchItem);
+            }
+        }
+        for (template, units) in add {
+            let plan = after.plan_add(op_id, *template, *units, reason, &rules, &mut new_id)?;
+            after.apply(&plan.changes)?;
+            changes.extend(plan.changes);
         }
         Ok(Plan { op_id, changes })
     }

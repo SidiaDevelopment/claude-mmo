@@ -145,6 +145,8 @@ pub struct TownsfolkConfig {
     pub walking: ActivityId,
     /// What somebody does who is in a building, and so not to be seen.
     pub indoors: ActivityId,
+    /// What somebody does whom a player speaks to.
+    pub talking: ActivityId,
     /// Metres per second.
     pub walk_speed: f32,
     pub child_speed: f32,
@@ -572,6 +574,7 @@ impl GameData {
         game.resolve(&["world", "start_map"], &map_ids)?;
         game.resolve(&["townsfolk", "walking"], &activity_ids)?;
         game.resolve(&["townsfolk", "indoors"], &activity_ids)?;
+        game.resolve(&["townsfolk", "talking"], &activity_ids)?;
         let game: GameConfig = game.into_holder()?;
         if !game.terrain.is_valid() {
             return Err(DataError::Invalid(

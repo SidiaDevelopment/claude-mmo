@@ -2,19 +2,22 @@
 //! files as further `impl MapState` blocks: [`super::view`] (who sees what),
 //! [`super::combat`], [`super::monsters`], [`super::loot`],
 //! [`super::progress`], [`super::fixtures`], [`super::townsfolk`],
-//! [`super::operations`], [`super::shop`] and [`super::trade`].
+//! [`super::operations`], [`super::shop`], [`super::trade`],
+//! [`super::stories`] and [`super::talk`].
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use collision::path::{PathFinder, Region};
 use collision::CollisionWorld;
+use gamedata::ids::SpotId;
 use gamedata::{GameData, MapDef};
 use protocol::{
     EnteredWorld, EntityId, GameEvent, ItemId, ItemLocation, ItemView, MapId, MoveInput, ServerMsg,
-    TradeClosed, Vec3, EQUIP_SLOT_WEAPON, TICK_DT,
+    StoryId, TradeClosed, Vec3, EQUIP_SLOT_WEAPON, TICK_DT,
 };
 use rules::{Item, Place};
+use story::NodeId;
 use uuid::Uuid;
 
 use super::attributes::self_stats;
@@ -27,6 +30,8 @@ use super::loot::Drop;
 use super::monsters::{Monster, Respawn, Spawner};
 use super::outbox::Session;
 use super::progress::{Earned, Kill};
+use super::story_state::StoryState;
+use super::talk::Conversation;
 use super::timers::{Arrival, Timers};
 use super::townsfolk::Townsfolk;
 use super::trade::{Deal, OfferVersions};
@@ -49,6 +54,7 @@ pub struct Character {
     /// Follows from `xp`.
     level: u8,
     pub(super) belongings: Belongings,
+    pub(super) stories: StoryState,
 }
 
 impl Character {
@@ -70,6 +76,7 @@ impl Character {
             xp,
             level: data.game.progression.level_for(xp).0,
             belongings,
+            stories: StoryState::default(),
         };
         let stats = self_stats(&character, data);
         (character.hp, character.mana) = (stats.max_hp, stats.max_mana);
@@ -86,8 +93,13 @@ impl Character {
     }
 
     pub(super) fn gain_xp(&mut self, amount: u32, data: &GameData) {
-        self.xp = self.xp.saturating_add(u64::from(amount));
-        self.level = data.game.progression.level_for(self.xp).0;
+        (self.xp, self.level) = self.xp_after(amount, data);
+    }
+
+    /// All experience and the level after a gain.
+    pub(super) fn xp_after(&self, amount: u32, data: &GameData) -> (u64, u8) {
+        let xp = self.xp.saturating_add(u64::from(amount));
+        (xp, data.game.progression.level_for(xp).0)
     }
 }
 
@@ -104,6 +116,9 @@ pub struct Player {
     pub(super) frozen: bool,
     /// The tick at which a requested logout takes effect.
     pub(super) logout: Option<u32>,
+    pub(super) talk: Option<Conversation>,
+    /// Spots it has been at since they are an objective of a stage.
+    pub(super) spots: Vec<(StoryId, NodeId, SpotId)>,
     /// Portals do not work for it before this tick.
     pub(super) portal_ready: u32,
     /// Its client gets new stats with the next update.
@@ -184,6 +199,8 @@ pub struct MapState {
     pub(super) kills: Vec<Kill>,
     /// For the simulation to deal with after the tick.
     pub(super) earned: Vec<Earned>,
+    /// Characters with an exchange that has to be started.
+    pub(super) stirred: Vec<Uuid>,
     pub(super) portal_entries: Vec<PortalEntry>,
     last_entity: u32,
 }
@@ -228,6 +245,7 @@ impl MapState {
             scratch: Scratch::default(),
             kills: Vec::new(),
             earned: Vec::new(),
+            stirred: Vec::new(),
             portal_entries: Vec::new(),
             last_entity: 0,
         };
@@ -262,6 +280,9 @@ impl MapState {
         self.expire_drops();
         self.respawn_monsters();
         self.check_deals();
+        self.check_talks();
+        self.check_spots();
+        self.retry_exchanges();
         self.check_portals();
         self.update_clients();
     }
@@ -327,6 +348,8 @@ impl MapState {
                 deal: None,
                 frozen: false,
                 logout: None,
+                talk: None,
+                spots: Vec::new(),
                 portal_ready: self.tick,
                 stats_changed: false,
                 view: Vec::new(),
@@ -339,6 +362,8 @@ impl MapState {
         self.leave_deal(id, TradeClosed::PartnerLeft, None);
         let mut player = self.players.remove(&id)?;
         self.grid.remove(id, player.character.position);
+        let character = &mut player.character;
+        character.stories.uncertain = character.belongings.exchange_in_flight();
         for drop in player.character.belongings.abandon() {
             self.free_drop(drop);
         }
@@ -358,6 +383,7 @@ impl MapState {
     pub fn attach(&mut self, id: EntityId, session: Session) {
         // An earlier session was trading, not this one.
         self.leave_deal(id, TradeClosed::PartnerLeft, None);
+        self.end_talk(id, None);
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
@@ -394,6 +420,7 @@ impl MapState {
             next_input_seq: player.input.next_seq(),
             world_time_at_tick_zero: self.world_time_at_tick_zero,
         })));
+        self.enter_stories(id);
     }
 
     pub fn push_inputs(&mut self, id: EntityId, inputs: &[MoveInput]) {

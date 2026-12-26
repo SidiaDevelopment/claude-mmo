@@ -7,7 +7,7 @@ use std::time::Instant;
 use gamedata::{GameData, ItemKind};
 use protocol::{
     ActionError, ActionKind, EntityId, GameEvent, GameRequest, ItemError, ItemId, ItemRequest,
-    LogoutCancel, LogoutEvent, ServerMsg, ShopError, TradeClosed, TradeError, TradeEvent,
+    LogoutCancel, LogoutEvent, ServerMsg, ShopError, StoryId, TradeClosed, TradeError, TradeEvent,
 };
 use rpc::core::DropReason;
 use rules::{Change, Inventory, Operation, Place, Reason, RuleError, TemplateRules};
@@ -16,13 +16,16 @@ use uuid::Uuid;
 use super::attributes::Attributes;
 use super::belongings::{differences, Assets, Check, Kind, Request, Running, MAX_GOLD};
 use super::map::{ticks, weapon, MapState};
+use super::stories::{recount, Recount};
 use super::view::Audience;
 use super::{Phase, Sim};
 use crate::persistence::{Job, PickedDrop, StayId};
-use crate::store::{GoldChange, GoldReason, ItemChange, StoreError, Truth, Write};
+use crate::store::{GoldChange, GoldReason, ItemChange, Progress, StoreError, Truth, Write};
 
 /// Earned gold is written again if that fails, but not for ever.
 const GOLD_ATTEMPTS: u8 = 5;
+/// Requests of one character that may be refused at once.
+const MAX_REFUSED: usize = 64;
 
 /// Everything an operation of one character changes.
 #[derive(Debug)]
@@ -31,6 +34,8 @@ pub(super) struct Plan {
     pub changes: Vec<Change>,
     pub gold: i64,
     pub gold_reason: GoldReason,
+    /// The exchange of a story writes this as well.
+    pub progress: Option<Progress>,
 }
 
 impl From<rules::Plan> for Plan {
@@ -40,6 +45,7 @@ impl From<rules::Plan> for Plan {
             changes: plan.changes,
             gold: 0,
             gold_reason: GoldReason::Loot,
+            progress: None,
         }
     }
 }
@@ -51,6 +57,8 @@ pub(super) enum Refusal {
     PickUp(ActionError),
     Shop(ShopError),
     Trade(TradeError),
+    /// Something is missing, or there is no room.
+    Story,
     /// It could not be written.
     Failed,
 }
@@ -117,6 +125,7 @@ impl MapState {
                 changes: Vec::new(),
                 gold: i64::from(*amount),
                 gold_reason: GoldReason::Loot,
+                progress: None,
             })),
             Kind::Offer { deal, items, gold } => self
                 .set_offer(entity, *deal, items, *gold)
@@ -126,6 +135,7 @@ impl MapState {
                 .confirm(entity, *deal, *version)
                 .map(|()| None)
                 .map_err(Refusal::Trade),
+            Kind::Story { order } => self.plan_exchange(entity, order).map(Some),
             Kind::Trade => Ok(None),
         }
     }
@@ -189,11 +199,11 @@ impl MapState {
     }
 
     /// Replaces what a player has by what is committed now, and tells
-    /// everybody concerned. Returns whether anything is different.
-    fn commit(&mut self, entity: EntityId, mut after: Assets) -> bool {
+    /// everybody concerned. The caller tells the stories what has changed.
+    fn commit(&mut self, entity: EntityId, mut after: Assets) -> Vec<Recount> {
         let data = self.data.clone();
         let Some(player) = self.players.get_mut(&entity) else {
-            return false;
+            return Vec::new();
         };
         let character = &mut player.character;
         let before = Attributes::of(character, &data);
@@ -207,6 +217,7 @@ impl MapState {
         let _ = after.inventory.set_locked(locked);
         let (upserts, removed) = differences(&old.inventory, &after.inventory);
         let gold_changed = old.gold != after.gold;
+        let recounts = recount(&old.inventory, &after.inventory);
         let worn = |i: &Inventory| -> Vec<_> {
             let equipped = i.items().filter(|i| matches!(i.place, Place::Equipped(_)));
             equipped.map(|i| (i.place, i.template)).collect()
@@ -245,7 +256,7 @@ impl MapState {
             };
             self.tell(Audience::Others(entity), appearance);
         }
-        items_changed || gold_changed
+        recounts
     }
 
     /// The effect of a consumable, one unit of which has just been used up.
@@ -318,6 +329,7 @@ impl MapState {
                 };
                 GameEvent::Trade(TradeEvent::Closed { reason })
             }
+            (Kind::Story { .. }, outcome) => return self.exchanged(entity, outcome),
             // Announced already, or nothing to say.
             (Kind::Gold { .. } | Kind::Offer { .. } | Kind::Confirm { .. }, _) => return,
         };
@@ -344,7 +356,12 @@ impl MapState {
             reason: action_error,
         };
         let event = match request {
-            GameRequest::StopAttack | GameRequest::CancelLogout => return,
+            GameRequest::StopAttack
+            | GameRequest::CancelLogout
+            | GameRequest::Talk { .. }
+            | GameRequest::TalkContinue
+            | GameRequest::TalkChoose { .. }
+            | GameRequest::TalkLeave => return,
             // The countdown would end with the map.
             GameRequest::Logout => GameEvent::Logout(LogoutEvent::Cancelled {
                 reason: LogoutCancel::MapChange,
@@ -389,6 +406,20 @@ impl Sim {
         Some(player.character.belongings.inventory())
     }
 
+    /// A quest of a character on the map. None if it was never begun.
+    pub fn quest(&self, character: Uuid, story: StoryId) -> Option<&story::Quest> {
+        let (map, entity) = self.on_map(character)?;
+        let player = self.maps[map].player(entity)?;
+        player.character.stories.now.quests.get(story)
+    }
+
+    /// A variable of a story, 0 until it is set.
+    pub fn story_var(&self, character: Uuid, story: StoryId, var: story::VarId) -> Option<i32> {
+        let (map, entity) = self.on_map(character)?;
+        let vars = &self.maps[map].player(entity)?.character.stories.now.vars;
+        Some(vars.get(&(story, var)).copied().unwrap_or(0))
+    }
+
     /// The committed gold of a character on the map.
     pub fn gold(&self, character: Uuid) -> Option<u64> {
         let (map, entity) = self.on_map(character)?;
@@ -418,6 +449,19 @@ impl Sim {
             GameRequest::CancelLogout => {
                 return state.cancel_logout(entity, LogoutCancel::Requested)
             }
+            GameRequest::Talk { target } => {
+                state.begin_talk(entity, target);
+                return self.run(character);
+            }
+            GameRequest::TalkContinue => {
+                state.continue_talk(entity);
+                return self.run(character);
+            }
+            GameRequest::TalkChoose { option } => {
+                state.choose_talk(entity, option);
+                return self.run(character);
+            }
+            GameRequest::TalkLeave => return state.end_talk(entity, None),
             GameRequest::UseSkill { skill, target } => {
                 (ActionKind::UseSkill, state.use_skill(entity, skill, target))
             }
@@ -491,8 +535,14 @@ impl Sim {
         let Some((map, entity)) = self.on_map(character) else {
             return;
         };
+        let mut refused = 0;
         loop {
             let state = &mut self.maps[map];
+            // Stories that go round in circles must not hold up the world.
+            if refused >= MAX_REFUSED {
+                state.stirred.push(character);
+                return;
+            }
             let Some(player) = state.player_mut(entity) else {
                 return;
             };
@@ -504,7 +554,10 @@ impl Sim {
                 return self.idle(character, map, entity);
             };
             match state.plan(entity, &request.kind) {
-                Err(refusal) => state.finish(entity, request, Err(refusal)),
+                Err(refusal) => {
+                    refused += 1;
+                    state.finish(entity, request, Err(refusal));
+                }
                 Ok(None) => state.finish(entity, request, Ok(())),
                 Ok(Some(plan)) => {
                     if self.start_write(character, map, entity, request, plan) {
@@ -519,7 +572,11 @@ impl Sim {
     /// moment for what needs its belongings to be settled.
     fn idle(&mut self, character: Uuid, map: usize, entity: EntityId) {
         if self.is_transferring(character) {
-            self.save_for_transfer(character);
+            // An exchange that is to be tried again is not done either.
+            let player = self.maps[map].player(entity);
+            if player.is_some_and(|p| p.character.stories.pending.is_none()) {
+                self.save_for_transfer(character);
+            }
         } else {
             self.try_trade(map, entity);
         }
@@ -558,6 +615,7 @@ impl Sim {
             after,
             check: None,
             repeated: false,
+            rev: plan.progress.as_ref().map(|p| p.rev),
         });
         let gold = (plan.gold != 0).then_some(GoldChange {
             character,
@@ -576,6 +634,7 @@ impl Sim {
             owners: vec![(character, epoch)],
             items: items.collect(),
             gold: gold.into_iter().collect(),
+            progress: plan.progress.map(|progress| (character, progress)),
         };
         self.submit(Job::Write {
             stays: vec![stay],
@@ -683,10 +742,20 @@ impl Sim {
                 state.send(entity, GameEvent::GoldLooted { amount });
             }
         }
-        state.commit(entity, truth.unwrap_or(running.after));
+        let recounts = state.commit(entity, truth.unwrap_or(running.after));
+        let order = match &running.request.kind {
+            Kind::Story { order } => Some(order.clone()),
+            _ => None,
+        };
+        // Before the items are counted: a stage that is left now must not see
+        // that they are gone.
+        if let Some(order) = &order {
+            state.complete_exchange(entity, order);
+        }
         if let Some(template) = used {
             state.use_consumable(entity, template);
         }
+        state.recounted(entity, &recounts, order.is_some());
         state.finish(entity, running.request, Ok(()));
     }
 
@@ -740,7 +809,12 @@ impl Sim {
         };
         let restored = match result {
             Ok(truth) => Assets::restore(truth.possessions)
-                .map(|assets| (assets, truth.written))
+                .map(|assets| match running.rev {
+                    // Nothing else is written meanwhile, so nothing else can
+                    // have this number.
+                    Some(rev) => (assets, truth.progress_rev == rev),
+                    None => (assets, truth.written),
+                })
                 .map_err(|e| e.to_string()),
             Err(StoreError::NotOwner | StoreError::NotFound) => {
                 self.discard(character, DropReason::NotOwner);
@@ -759,12 +833,13 @@ impl Sim {
                 return;
             }
         };
-        if written && !running.repeated {
+        if written && (!running.repeated || running.rev.is_some()) {
             self.succeed(map, entity, running, Some(truth));
         } else if written {
             // Done long ago, and announced or seen on entering.
             let state = &mut self.maps[map];
-            state.commit(entity, truth);
+            let recounts = state.commit(entity, truth);
+            state.recounted(entity, &recounts, false);
             if let Kind::PickUp { drop } = running.request.kind {
                 state.take_drop(drop);
             }
@@ -772,7 +847,8 @@ impl Sim {
             state.finish(entity, running.request, Err(gone));
         } else {
             let state = &mut self.maps[map];
-            state.commit(entity, truth);
+            let recounts = state.commit(entity, truth);
+            state.recounted(entity, &recounts, false);
             self.failed(map, entity, running.request);
         }
         self.run(character);

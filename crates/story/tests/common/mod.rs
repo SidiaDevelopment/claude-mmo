@@ -65,7 +65,7 @@ pub fn quest(nodes: Value) -> Value {
         "id": 1, "key": "test", "name": "Test",
         "quest": { "summary": "A test.", "repeatable": false },
         "vars": [ { "id": 1, "name": "one" }, { "id": 2, "name": "two" } ],
-        "last_node": 1000, "nodes": nodes,
+        "last_var": 100, "last_node": 1000, "nodes": nodes,
     })
 }
 

@@ -18,6 +18,7 @@ pub mod progress;
 mod server;
 pub mod shop;
 pub mod skills;
+pub mod talk;
 pub mod targeting;
 #[cfg(test)]
 pub mod testing;
@@ -25,14 +26,16 @@ pub mod testing;
 mod tests;
 pub mod trade;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use anyhow::Context as _;
 use collision::CollisionWorld;
 use engine::Vec3;
 use gamedata::{GameData, MapDef, Obstacle};
-use protocol::{EnteredWorld, EntityId, GameRequest, ItemId, ItemRequest, SelfStats, ShopRequest};
+use protocol::{
+    EnteredWorld, EntityId, GameRequest, ItemId, ItemRequest, SelfStats, ShopRequest, StoryId,
+};
 
 use cues::{Cue, Sound};
 use effects::Effects;
@@ -43,6 +46,7 @@ use log::{MessageLog, Tone};
 use prediction::Predictor;
 use shop::OpenShop;
 use skills::SkillBar;
+use talk::{Conversation, QuestState};
 use targeting::TabCycle;
 use trade::Trade;
 
@@ -107,6 +111,15 @@ pub struct World {
     /// Open shop window; closed when the merchant is out of reach.
     pub shop: Option<OpenShop>,
     pub trade: Trade,
+    /// The conversation with an NPC or somebody of the town.
+    pub talk: Option<Conversation>,
+    /// Who was asked to talk last, unless the player has left since.
+    talk_asked: Option<(EntityId, String)>,
+    /// How often the server has said something in a conversation, its end
+    /// included.
+    pub answers: u32,
+    /// All quests that were ever begun.
+    pub quests: BTreeMap<StoryId, QuestState>,
     /// From asking to leave the world until the end of the countdown. The
     /// player can do nothing else in this time.
     pub leaving: Option<Leaving>,
@@ -209,6 +222,10 @@ impl World {
             tab: TabCycle::default(),
             shop: None,
             trade: Trade::default(),
+            talk: None,
+            talk_asked: None,
+            answers: 0,
+            quests: BTreeMap::new(),
             leaving: None,
             destination: Destination::Characters,
             banner: None,

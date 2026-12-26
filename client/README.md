@@ -98,7 +98,7 @@ itself stays as it is until an option is changed. Unknown keys are kept. With
 | F | attack on / off |
 | 1 2 3 4 | Power Strike, Whirlwind, Fire Bolt, Mend (cost mana, have a cooldown) |
 | 5, 6 | drink a health potion, a mana potion |
-| E | pick up your nearest loot; next to the merchant: open or close the shop |
+| E | pick up your nearest loot; next to somebody with something to say: talk, and go on after each line; close the shop. For now what is said stands in the message log, and 1 to 6 choose an answer; Esc ends the conversation |
 | I | inventory |
 | O | friends, party, guild |
 | Enter | write in the chat; Enter again sends, Esc leaves the line |
@@ -243,7 +243,7 @@ window and saves 42 pictures to `client/screenshots/showcase/`.
 | `weather/` | which weather it is: `schedule.rs` (which weather when, lightning, wetness; pure functions of time and map), `front.rs` (how one comes and the other goes), `mod.rs` (the numbers of each weather, what is chosen or overridden), `sound.rs` (rain, wind, thunder). `view/weather.rs` puts it into the scene, and its `change_light` is the one place where weather changes the light; `view/rain_cover.rs` knows the roofs; `ui/weather.rs` is the window. See also [WEATHER.md](../crates/engine/WEATHER.md) |
 | `sea_sound.rs` | the sea is heard: how loud surf, open water and lapping are at a place |
 | `sound.rs` | which file belongs to which event, volumes of music and effects, ambience per map |
-| `game/` | game state without drawing: `World` (server events in, requests out), prediction, interpolation, targeting, inventory, skills, shop, trade, progress, effects, log |
+| `game/` | game state without drawing: `World` (server events in, requests out), prediction, interpolation, targeting, inventory, skills, shop, trade, conversations and quests, progress, effects, log |
 | `social/` | chat, friends, party, guild |
 | `view/` | camera, scenery, the sky, light, fog and wind of each map (`atmosphere.rs`), where grass grows (`turf.rs`), how long it is there (`turf/length.rs`: patches, path edges, walls) and how it is drawn (`grass.rs`), ground and trees beyond what is in the dump (`beyond.rs`), where the town meets the sea and what of the map is land (`coast.rs`), beach, pier, boats and water (`shore.rs`), smoke from chimneys (`smoke.rs`), particles of fights, skills and portals (`sparks.rs`), the light these throw (`spell_light.rs`), the time of day and what follows from it (`clock.rs`), the lanterns of lamp posts and houses, found by the glowing part of their models (`lamps.rs`), which of the costlier effects are on (`scene_options.rs`), characters, animation choice, name plates, clicking |
 | `view/scenery.rs` | draws a map; `plan.rs` puts it together (without a window), `props.rs` loads the models and textures, `layout.rs` decides where square, paths and houses are, `ground.rs` lays the ground (one material that mixes grass, dirt and stones), `surface.rs` gives it and the masonry their normal, roughness and height maps, `cobbles.rs` lays fine ground with raised stones over it near the camera (nothing of these two is in the dump), `masonry.rs` builds the town wall and ruins, `dressing.rs` places stalls, barrels, plants and so on, `forest.rs` the trees outside. All of it follows from the map file and the map's name, so every player sees the same. The server knows nothing about dressing: solid things may only stand against obstacles or the map's edge (a test checks this). `dump.rs` (`--dump-layout FOLDER`) writes all of it to files for tools, see [LAYOUT.md](LAYOUT.md). `scenery.rs` also tells the engine what takes light away from other things (`Surroundings`, see `crates/engine/LIGHTS.md`): nothing has to be baked after a change |
@@ -352,7 +352,9 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `use TEMPLATE` | the server has done it |
 | `walk_to_npc [KEY] [DISTANCE]`, `target npc`, `click npc` | there, selected |
 | `enter_portal` | on another map: walks into the nearest portal |
-| `shop open`, `shop close`, `shop buy`, `shop sell` | the window is open, closed, shows that tab |
+| `shop open`, `shop close`, `shop buy`, `shop sell` | the window is open (at the end of what the merchant says), closed, shows that tab |
+| `walk_to_person KEY [DISTANCE]` | there; `KEY` is an NPC or one of the people of the map |
+| `talk KEY`, `continue`, `choose TEXT`, `leave_talk` | the server has answered: with a line, something to choose, or the end. `TEXT` is a part of an option |
 | `buy TEMPLATE [N]`, `sell TEMPLATE [N]` | the server has done it |
 | `trade invite NAME`, `trade accept`, `trade decline` | asked the server |
 | `trade offer TEMPLATE`, `trade take_back TEMPLATE`, `trade gold N` | the server shows the new offer |
@@ -376,7 +378,8 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 `monster [KEY]`, `loot` (own, in view), `has_target`, `target_dead` (the last
 selected target died), `attacking`, `leaving`, `dead`, `item TEMPLATE` (in the bag),
 `equipped TEMPLATE`, `near X Z [RADIUS]`, `count TEMPLATE N`, `level N`, `skill_ready N`,
-`map KEY`, `npc [KEY]`, `portal`, `shop_open`, `friend NAME`,
+`map KEY`, `npc [KEY]`, `portal`, `shop_open`, `talking`, `option [TEXT]` (it can be chosen now),
+`quest STORY none|active|done|failed`, `quest STORY stage N`, `friend NAME`,
 `friend_online NAME`, `ignored NAME`, `party [NAME]`, `guild [NAME]`,
 `party_invite`, `guild_invite`, `chat TEXT` and `log TEXT` (a line contains
 it), `refused TEXT` (the last refusal contains it), `their_item TEMPLATE`,
@@ -400,6 +403,7 @@ world.
 | `melee.mmo` | fight in the middle of the wolves, seen from behind |
 | `os-input.ps1` | sends real window messages for clicks and keys |
 | `live.ps1` | two clients against a phase 2 backend: chat, party, portal, skills, loot, shop, trade (`live-a.mmo`, `live-b.mmo`) |
+| `talk.mmo` | open the shop by talking to the merchant, get a quest from the baker |
 | `showcase.mmo` | every window, offline (see above) |
 | `townsfolk.mmo` | townsfolk at work, walking and at their doors, offline; pictures in `screenshots/gfx/townsfolk/` |
 | `townsfolk-near.mmo` | the same from close by: names, light under roofs, tools in hands, seats; pictures in `screenshots/gfx/townsfolk-fixes/` |

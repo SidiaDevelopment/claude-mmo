@@ -337,6 +337,7 @@ impl MapState {
             player.fighter.target = None;
         }
         self.enter_combat(player_id);
+        self.end_talk(player_id, None);
         self.tell(
             Audience::Near([monster_id, player_id]),
             GameEvent::Attack {

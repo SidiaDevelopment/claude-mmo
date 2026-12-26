@@ -1,0 +1,467 @@
+//! Players who talk to the people of the real maps, with the real stories.
+//! Those who are needed stand at their places day and night.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use core_service::config::Timings;
+use core_service::persistence::{Job, JobResult};
+use core_service::store::StoreError;
+use gamedata::{DayEntry, GameData, Stay};
+use protocol::{
+    ActivityId, EntityId, EntityKind, GameEvent, GameRequest, QuestPhase, StoryId, TalkSpeaker,
+    Vec3,
+};
+use story::VarId;
+use uuid::Uuid;
+
+use super::harness::*;
+use super::{real_data_dir, timings, Event};
+
+pub const SESSION: &str = "a";
+/// Real seconds of one hour of the day, with 60 minutes a day.
+pub const HOUR: f64 = 150.0;
+/// Some midnight.
+pub const MIDNIGHT: f64 = 500_000.0 * 24.0 * HOUR;
+
+/// Who stands where, all day.
+const PLACES: [(&str, &str, &str); 4] = [
+    ("baker", "sell_bread", "sell"),
+    ("miller", "mill_sacks", "lift_sacks"),
+    ("guard", "gate_post", "guard"),
+    ("watchman", "gate_arch", "guard"),
+];
+
+/// A quest that pays without anybody to talk to.
+const BOUNTY: &str = r#"{
+  "id": 900,
+  "key": "bounty",
+  "name": "A bounty",
+  "quest": { "summary": "One wolf less.", "repeatable": false },
+  "vars": [],
+  "last_var": 0,
+  "last_node": 7,
+  "nodes": [
+    { "id": 1, "kind": "talk", "at": [0, 0], "who": "captain", "topic": "", "when": [], "next": 2 },
+    { "id": 2, "kind": "start", "at": [0, 0], "next": 3 },
+    { "id": 3, "kind": "stage", "at": [0, 0], "text": "Kill a wolf.",
+      "objectives": [{ "kind": "kill", "target": "wolf", "count": 1 }], "done": 4 },
+    { "id": 4, "kind": "exchange", "at": [0, 0], "take": [], "take_gold": 0, "give": [],
+      "give_gold": 10, "give_xp": 5, "ok": 5, "failed": null },
+    { "id": 5, "kind": "finish", "at": [0, 0], "outcome": "done" }
+  ]
+}"#;
+
+pub fn story(key: &str) -> StoryId {
+    match key {
+        "greetings" => StoryId(1),
+        "flour" => StoryId(2),
+        "wolves" => StoryId(3),
+        "bounty" => StoryId(900),
+        _ => panic!("no story {key}"),
+    }
+}
+
+/// The real data, without fights and portals in the town, and with leaving at
+/// once.
+pub fn real_data() -> GameData {
+    static DATA: std::sync::OnceLock<GameData> = std::sync::OnceLock::new();
+    let load = || {
+        let (mut data, mut stories) = GameData::load_with_story_files(real_data_dir()).unwrap();
+        let bounty = story::file::parse("bounty", BOUNTY);
+        let known = story::KnownStory::of(bounty.story.as_ref().unwrap());
+        stories.names.stories.insert("bounty".into(), known);
+        stories.files.push(bounty);
+        stories.keys.push("bounty".into());
+        data.stories = stories.compile().unwrap();
+        data
+    };
+    let mut data = DATA.get_or_init(load).clone();
+    data.maps.by_key_mut("town").unwrap().portal.clear();
+    data.game.world.view_distance = 1000.0;
+    data.game.logout.seconds = 0;
+    data.game.logout.combat_seconds = 0;
+    for monster in data.monsters.iter_mut() {
+        (monster.max_hp, monster.attack) = (1, 0);
+        monster.loot.clear();
+        monster.gold = Default::default();
+    }
+    data
+}
+
+pub fn activity(data: &GameData, key: &str) -> ActivityId {
+    data.activities.by_key(key).unwrap().id
+}
+
+pub fn stay_put(data: &mut GameData) {
+    for (person, spot, doing) in PLACES {
+        let doing = activity(data, doing);
+        let town = data.maps["town"].id;
+        let people = data.people.get_mut(town).unwrap();
+        let spot = Stay::Spot(people.spots.by_key(spot).unwrap().id);
+        let person = people.persons.by_key_mut(person).unwrap();
+        person.round.clear();
+        (person.rain, person.storm_at_night) = (None, None);
+        person.day = vec![DayEntry {
+            from: 0.0,
+            spot,
+            doing,
+        }];
+    }
+}
+
+/// What goes wrong with one job of the database.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Trouble {
+    /// The core dies before it is done, or before it learns that it is.
+    DieBefore,
+    DieAfter,
+    /// Nothing is written, and it is known, or not.
+    Fail,
+    LoseWrite,
+    /// It is written, but the answer is lost.
+    LoseAnswer,
+}
+
+pub struct Tale {
+    pub h: Harness,
+    pub data: GameData,
+    pub character: Uuid,
+    pub me: EntityId,
+    pub seen: HashMap<EntityId, (EntityKind, Vec3)>,
+    /// Everything the client was told since it was last asked for.
+    pub told: Vec<GameEvent>,
+    time: f64,
+    timings: Timings,
+    epoch: i64,
+    /// Saves and writes until something goes wrong.
+    pub trouble: Option<(usize, Trouble)>,
+    pub crashed: bool,
+}
+
+impl Tale {
+    /// At nine in the morning.
+    pub fn new() -> Self {
+        Self::at(9.0, |_| {})
+    }
+
+    pub fn at(hour: f64, change: impl FnOnce(&mut GameData)) -> Self {
+        let mut data = real_data();
+        stay_put(&mut data);
+        change(&mut data);
+        Self::with(MIDNIGHT + hour * HOUR, data, timings())
+    }
+
+    pub fn with(time: f64, data: GameData, timings: Timings) -> Self {
+        let mut h = Harness::with_timings(time, &data, timings.clone());
+        h.open_link(1, 1_000_000);
+        let character = Uuid::new_v4();
+        let [x, z] = data.maps["town"].spawn;
+        h.db.insert(character, "town", Vec3::new(x, 0.0, z), 100);
+        h.db.get(character).name = "Robin".into();
+        let mut tale = Self {
+            h,
+            data,
+            character,
+            me: EntityId(0),
+            seen: HashMap::new(),
+            told: Vec::new(),
+            time,
+            timings,
+            epoch: 0,
+            trouble: None,
+            crashed: false,
+        };
+        tale.join();
+        tale
+    }
+
+    fn join(&mut self) {
+        self.epoch += 1;
+        self.seen.clear();
+        self.h.join(1, SESSION, self.character, self.epoch);
+        self.run(1);
+    }
+
+    /// Leaves, and enters where and as the row says after `change`.
+    pub fn enter_again(&mut self, change: impl FnOnce(&mut core_service::store::StoredCharacter)) {
+        self.crashed = false;
+        self.h.detach(SESSION, self.character);
+        self.run(2);
+        if self.crashed {
+            return;
+        }
+        change(self.h.db.get(self.character));
+        self.join();
+    }
+
+    pub fn go_to(&mut self, map: &str, x: f32, z: f32) {
+        let map = self.data.maps[map].id;
+        self.enter_again(|row| {
+            row.map = map;
+            row.position = Vec3::new(x, 0.0, z);
+        });
+    }
+
+    /// Before the place of one of [`PLACES`].
+    pub fn go_to_person(&mut self, person: &str) {
+        let place = PLACES.iter().find(|p| p.0 == person).unwrap();
+        self.go_to_spot(place.1);
+    }
+
+    pub fn go_to_spot(&mut self, spot: &str) {
+        let [x, z] = self.data.people["town"].spots.by_key(spot).unwrap().step;
+        self.go_to("town", x, z);
+    }
+
+    /// The core dies: what it had in memory and on the way is gone.
+    fn crash(&mut self) {
+        self.time += f64::from(self.h.sim.current_tick()) * 0.05;
+        let db = std::mem::take(&mut self.h.db);
+        self.h = Harness::with_timings(self.time, &self.data, self.timings.clone());
+        self.h.open_link(1, 1_000_000);
+        self.h.db = db;
+        self.crashed = true;
+        self.join();
+    }
+
+    pub fn settle(&mut self) {
+        while let Ok(job) = self.h.jobs.try_recv() {
+            let writes = matches!(job, Job::Save { .. } | Job::Write { .. });
+            let trouble = match &mut self.trouble {
+                Some((0, trouble)) if writes => Some(*trouble),
+                Some((left, _)) if writes => {
+                    *left -= 1;
+                    None
+                }
+                _ => None,
+            };
+            if trouble.is_some() {
+                self.trouble = None;
+            }
+            let result = match trouble {
+                None => self.h.db.execute(job),
+                Some(Trouble::DieBefore) => return self.crash(),
+                Some(Trouble::DieAfter) => {
+                    self.h.db.execute(job);
+                    return self.crash();
+                }
+                Some(Trouble::Fail) => fail(job, || StoreError::Unavailable("test".into())),
+                Some(Trouble::LoseWrite) => fail(job, || StoreError::Uncertain("test".into())),
+                Some(Trouble::LoseAnswer) => {
+                    let answer = match &job {
+                        Job::Save { .. } => None,
+                        Job::Write { stays, write, drop } => Some(JobResult::Written {
+                            stays: stays.clone(),
+                            op: write.op,
+                            drop: *drop,
+                            result: Err(StoreError::Uncertain("test".into())),
+                        }),
+                        _ => unreachable!(),
+                    };
+                    let done = self.h.db.execute(job);
+                    answer.unwrap_or(done)
+                }
+            };
+            let answer = core_service::sim::Control::Job(result);
+            self.h.sim.handle_control(answer, self.h.now);
+        }
+    }
+
+    pub fn listen(&mut self) {
+        for event in self.h.events(1) {
+            let mine = matches!(&event, Event::Message(s, _) | Event::Move(s, _) if s == SESSION);
+            if !mine {
+                continue;
+            }
+            match &event {
+                Event::Message(_, protocol::ServerMsg::EnteredWorld(w)) => self.me = w.you,
+                Event::Message(_, protocol::ServerMsg::Game(GameEvent::Spawn(s))) => {
+                    self.seen.insert(s.id, (s.kind.clone(), s.position));
+                }
+                Event::Message(_, protocol::ServerMsg::Game(GameEvent::Despawn { id })) => {
+                    self.seen.remove(id);
+                }
+                Event::Move(_, moved) => {
+                    for entity in &moved.entities {
+                        if let Some(seen) = self.seen.get_mut(&entity.id) {
+                            seen.1 = entity.position;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            self.told.extend(game_events(&[event], SESSION));
+        }
+    }
+
+    pub fn run(&mut self, ticks: usize) {
+        for _ in 0..ticks {
+            self.h.tick();
+            self.settle();
+            self.listen();
+        }
+    }
+
+    pub fn heard(&mut self) -> Vec<GameEvent> {
+        std::mem::take(&mut self.told)
+    }
+
+    pub fn ask(&mut self, request: GameRequest) -> Vec<GameEvent> {
+        self.told.clear();
+        self.h.game(self.character, SESSION, request);
+        self.settle();
+        self.listen();
+        self.heard()
+    }
+
+    pub fn somebody(&self, key: &str) -> EntityId {
+        let people = &self.data.people["town"];
+        let person = people.persons.by_key(key).map(|p| p.id);
+        let npc = self.data.npcs.by_key(key).map(|n| n.id);
+        let is_it = |kind: &EntityKind| match kind {
+            EntityKind::Townsperson { person: p, .. } => Some(*p) == person,
+            EntityKind::Npc { npc: n } => Some(*n) == npc,
+            _ => false,
+        };
+        *self.seen.iter().find(|(_, s)| is_it(&s.0)).unwrap().0
+    }
+
+    /// What a player reads: `Name: words`, `[1] option`, `! notice`, `(end)`.
+    pub fn read(&self, events: &[GameEvent]) -> Vec<String> {
+        let name = |id: &EntityId| match &self.seen[id].0 {
+            EntityKind::Townsperson { person, .. } => {
+                let people = &self.data.people["town"];
+                people.persons.get(*person).unwrap().key.clone()
+            }
+            EntityKind::Npc { npc } => self.data.npcs.get(*npc).unwrap().key.clone(),
+            _ => "?".into(),
+        };
+        let mut lines = Vec::new();
+        for event in events {
+            match event {
+                GameEvent::TalkLine { speaker, text } => {
+                    let who = match speaker {
+                        TalkSpeaker::Entity(id) => name(id),
+                        TalkSpeaker::Player => "me".into(),
+                        TalkSpeaker::Narrator => "narrator".into(),
+                    };
+                    lines.push(format!("{who}: {text}"));
+                }
+                GameEvent::TalkOptions { options } => {
+                    let numbered = options.iter().enumerate();
+                    lines.extend(numbered.map(|(i, o)| format!("[{i}] {o}")));
+                }
+                GameEvent::TalkEnded { shop: None } => lines.push("(end)".into()),
+                GameEvent::TalkEnded { shop: Some(id) } => {
+                    lines.push(format!("(shop of {})", name(id)));
+                }
+                GameEvent::Notice { text } => lines.push(format!("! {text}")),
+                _ => {}
+            }
+        }
+        lines
+    }
+
+    /// Speaks to somebody and reads what they say.
+    pub fn talk(&mut self, key: &str) -> Vec<String> {
+        let target = self.somebody(key);
+        let events = self.ask(GameRequest::Talk { target });
+        self.read(&events)
+    }
+
+    pub fn go_on(&mut self) -> Vec<String> {
+        let events = self.ask(GameRequest::TalkContinue);
+        self.read(&events)
+    }
+
+    pub fn choose(&mut self, option: u8) -> Vec<String> {
+        let events = self.ask(GameRequest::TalkChoose { option });
+        self.read(&events)
+    }
+
+    /// Phase, stage and counts of a quest, if it was ever begun.
+    pub fn quest(&self, key: &str) -> Option<(QuestPhase, u16, Vec<u16>)> {
+        let quest = self.h.sim.quest(self.character, story(key))?;
+        let phase = match quest.phase {
+            story::Phase::Active => QuestPhase::Active,
+            story::Phase::Done => QuestPhase::Done,
+            _ => QuestPhase::Failed,
+        };
+        let stage = quest.stage.map_or(0, |s| s.0);
+        Some((phase, stage, quest.counts.clone()))
+    }
+
+    pub fn var(&self, key: &str, var: u16) -> i32 {
+        let sim = &self.h.sim;
+        sim.story_var(self.character, story(key), VarId(var))
+            .unwrap()
+    }
+
+    pub fn count(&self, item: &str) -> u32 {
+        let item = self.data.items.by_key(item).unwrap().id;
+        let inventory = self.h.sim.inventory(self.character).unwrap();
+        let stacks = inventory.items().filter(|i| i.template == item);
+        stacks.map(|i| u32::from(i.quantity)).sum()
+    }
+
+    /// Kills one wolf, in the Meadow.
+    pub fn kill_wolf(&mut self) {
+        let wolf = self.data.monsters.by_key("wolf").unwrap().id;
+        let is_wolf =
+            |k: &EntityKind| matches!(k, EntityKind::Monster { monster, .. } if *monster == wolf);
+        for _ in 0..100 {
+            let found = self.seen.iter().find(|(_, s)| is_wolf(&s.0));
+            let Some((target, at)) = found.map(|(id, s)| (*id, s.1)) else {
+                self.go_to("meadow", 0.0, 0.0);
+                continue;
+            };
+            self.go_to("meadow", at.x + 0.8, at.z);
+            // Everybody has another number now; the same one is the nearest.
+            let distance = |s: &(EntityKind, Vec3)| collision::distance(s.1, at);
+            let nearest = self
+                .seen
+                .iter()
+                .filter(|(_, s)| is_wolf(&s.0))
+                .min_by(|a, b| distance(a.1).total_cmp(&distance(b.1)));
+            let target = nearest.map_or(target, |(id, _)| *id);
+            self.h
+                .game(self.character, SESSION, GameRequest::StartAttack { target });
+            for _ in 0..40 {
+                self.run(1);
+                if !self.seen.contains_key(&target) {
+                    return;
+                }
+                let died = |e: &GameEvent| matches!(e, GameEvent::Died { id, .. } if *id == target);
+                if self.told.iter().any(died) {
+                    return;
+                }
+            }
+        }
+        panic!("no wolf dies");
+    }
+}
+
+fn fail(job: Job, error: impl Fn() -> StoreError) -> JobResult {
+    match job {
+        Job::Save { stay, .. } => JobResult::Saved {
+            stay,
+            result: Err(error()),
+        },
+        Job::Write { stays, write, drop } => JobResult::Written {
+            stays,
+            op: write.op,
+            drop,
+            result: Err(error()),
+        },
+        _ => unreachable!(),
+    }
+}
+
+/// Saves often, so that a crash finds something.
+pub fn eager() -> Timings {
+    Timings {
+        save_interval: Duration::from_millis(200),
+        ..timings()
+    }
+}

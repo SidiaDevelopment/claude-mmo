@@ -599,6 +599,7 @@ async fn the_store_writes_everything_or_nothing(pool: PgPool) {
                 ..gold(b, 40, 40, GoldReason::Trade)
             },
         ],
+        progress: None,
     };
     let mut fenced = good.clone();
     fenced.owners[1].1 = 2;
@@ -653,6 +654,7 @@ async fn crossing_writes_do_not_deadlock(pool: PgPool) {
                 ..gold(to, 1, 1001, GoldReason::Trade)
             },
         ],
+        progress: None,
     };
     for _ in 0..30 {
         let (one, other) = tokio::join!(store.write(pay(a, b)), store.write(pay(b, a)));

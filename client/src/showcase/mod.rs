@@ -64,6 +64,7 @@ pub struct FakeServer {
     partner: Option<EntityId>,
     /// The other players who stand around.
     players: Vec<EntityId>,
+    merchants: Vec<EntityId>,
     folk: Folk,
     circle: Circle,
     /// Tick at which the player may leave; in combat until `combat_end`.
@@ -103,6 +104,7 @@ impl FakeServer {
             deal: None,
             partner: None,
             players: Vec::new(),
+            merchants: Vec::new(),
             folk: Folk::default(),
             circle: Circle::new(&data),
             logout: None,
@@ -167,6 +169,13 @@ impl FakeServer {
             GameRequest::Respawn => self.respawn(),
             GameRequest::Shop { req, op } => self.shop_request(*req, op),
             GameRequest::Trade(request) => self.trade_request(request),
+            // Nobody has stories here: merchants show at once what they have.
+            GameRequest::Talk { target } => {
+                let shop = self.merchants.contains(target).then_some(*target);
+                self.event(GameEvent::TalkEnded { shop });
+            }
+            GameRequest::TalkContinue | GameRequest::TalkChoose { .. } | GameRequest::TalkLeave => {
+            }
             GameRequest::Logout => self.start_logout(),
             GameRequest::CancelLogout => self.cancel_logout(LogoutCancel::Requested),
         }
@@ -258,9 +267,11 @@ impl FakeServer {
         self.folk = Folk::default();
         self.partner = None;
         self.players.clear();
+        self.merchants.clear();
         for npc in self.map.npc.clone() {
             let kind = EntityKind::Npc { npc: npc.npc };
-            self.spawn(kind, npc.position, npc.yaw);
+            let merchant = self.spawn(kind, npc.position, npc.yaw);
+            self.merchants.push(merchant);
         }
         for portal in self.map.portal.clone() {
             let kind = EntityKind::Portal {

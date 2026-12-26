@@ -23,6 +23,8 @@ pub struct StoryFile {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quest: Option<QuestInfo>,
     pub vars: Vec<Var>,
+    /// The highest variable id ever given; 0 before the first.
+    pub last_var: VarId,
     /// The highest node id ever given.
     pub last_node: NodeId,
     /// In the order of the file, which has no meaning.
@@ -432,6 +434,7 @@ impl Reader<'_> {
         let name = self.required(None, &mut fields, "name");
         let quest = self.optional(&mut fields, "quest");
         let vars = self.optional(&mut fields, "vars");
+        let last_var = self.required(None, &mut fields, "last_var");
         let last_node = self.required(None, &mut fields, "last_node");
         let nodes: Option<Vec<Value>> = self.required(None, &mut fields, "nodes");
         for field in fields.keys() {
@@ -445,6 +448,7 @@ impl Reader<'_> {
             name: name?,
             quest: quest?,
             vars: vars?.unwrap_or_default(),
+            last_var: last_var?,
             last_node: last_node?,
             nodes,
         })

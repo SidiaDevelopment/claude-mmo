@@ -3,7 +3,7 @@ use std::collections::{HashMap, VecDeque};
 use ids::{ItemId, MonsterId, SpotId, StoryId};
 
 use crate::{
-    advance, Effect, Entry, Event, Exchange, Happened, QuestBook, QuestStatus, QuestStep, Run,
+    advance, Change, Effect, Entry, Event, Exchange, Happened, QuestBook, QuestStatus, Run,
     Stories, Talk, Topic, Turn, Unexpected, VarId, View, Waits, Weather, Who,
 };
 
@@ -249,23 +249,30 @@ impl Sandbox {
     fn perform(&mut self, stories: &Stories, effect: &Effect) -> Option<Happened> {
         match effect {
             Effect::SetVar { story, var, value } => {
-                self.vars.insert((*story, *var), *value);
+                let (var, value) = (*var, *value);
+                self.change(stories, *story, Change::SetVar { var, value });
             }
-            Effect::Quest { story, step } => self.quest(stories, *story, *step),
+            Effect::Quest { story, step } => self.change(stories, *story, Change::Quest(*step)),
             Effect::Exchange {
                 story,
                 exchange,
-                finish,
+                with,
             } => {
                 if !self.can(exchange) {
                     return Some(Happened::ExchangeFailed);
                 }
-                // In one transaction with the exchange. First, so that the
-                // items that are taken no longer count for the quest.
-                if let Some(outcome) = finish {
-                    self.quest(stories, *story, QuestStep::Finish(*outcome));
+                // In one transaction. The changes come between the items and
+                // what is counted of them: a stage that they enter looks at
+                // what is carried now, and one that they leave does not see
+                // that its items are gone.
+                self.exchange(exchange);
+                for change in with {
+                    self.change(stories, *story, *change);
                 }
-                self.exchange(stories, exchange);
+                for (item, _) in exchange.take.iter().chain(&exchange.give) {
+                    let now = self.carried(*item);
+                    self.happened(stories, Event::Carries { item: *item, now });
+                }
                 return Some(Happened::ExchangeOk);
             }
             Effect::Line { .. }
@@ -277,7 +284,14 @@ impl Sandbox {
         None
     }
 
-    fn quest(&mut self, stories: &Stories, story: StoryId, step: QuestStep) {
+    fn change(&mut self, stories: &Stories, story: StoryId, change: Change) {
+        let step = match change {
+            Change::SetVar { var, value } => {
+                self.vars.insert((story, var), value);
+                return;
+            }
+            Change::Quest(step) => step,
+        };
         let items = &self.items;
         let carried = |item| items.get(&item).copied().unwrap_or(0);
         // It is refused only if the quest changed since the run was advanced,
@@ -294,7 +308,7 @@ impl Sandbox {
             && (exchange.give.is_empty() || !self.bag_full)
     }
 
-    fn exchange(&mut self, stories: &Stories, exchange: &Exchange) {
+    fn exchange(&mut self, exchange: &Exchange) {
         self.gold = self.gold - u64::from(exchange.take_gold) + u64::from(exchange.give_gold);
         self.xp += u64::from(exchange.give_xp);
         for (item, count) in &exchange.take {
@@ -304,10 +318,6 @@ impl Sandbox {
         for (item, count) in &exchange.give {
             let now = self.carried(*item) + u32::from(*count);
             self.items.insert(*item, now);
-        }
-        for (item, _) in exchange.take.iter().chain(&exchange.give) {
-            let now = self.carried(*item);
-            self.happened(stories, Event::Carries { item: *item, now });
         }
     }
 

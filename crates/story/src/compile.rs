@@ -168,6 +168,12 @@ impl Builder<'_> {
             } else if !vars.insert(var.id) {
                 self.error(format!("two variables have the id {}", var.id));
             }
+            if var.id > self.file.last_var {
+                self.error(format!(
+                    "variable {}: the id is above `last_var`, which is {}",
+                    var.id, self.file.last_var
+                ));
+            }
         }
         let has = |wanted: fn(&Kind) -> bool| self.file.nodes.iter().any(|n| wanted(&n.kind));
         let starts = has(|kind| matches!(kind, Kind::Start { .. }));

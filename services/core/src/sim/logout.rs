@@ -30,7 +30,11 @@ impl MapState {
             player.logout = Some(tick.saturating_add(seconds(duration)));
             LogoutEvent::Started { seconds: duration }
         };
+        let starts = matches!(event, LogoutEvent::Started { .. });
         self.send(id, GameEvent::Logout(event));
+        if starts {
+            self.end_talk(id, None);
+        }
     }
 
     /// Stops the countdown of a player, if one runs.
@@ -59,6 +63,7 @@ impl MapState {
     /// The client of a player is gone. The character stays and stands still.
     pub(super) fn disconnect(&mut self, id: EntityId) {
         self.leave_deal(id, TradeClosed::PartnerLeft, None);
+        self.end_talk(id, None);
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };

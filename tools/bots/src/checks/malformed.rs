@@ -827,7 +827,11 @@ fn kind_of(request: &GameRequest) -> Option<ActionKind> {
         | GameRequest::Shop { .. }
         | GameRequest::Trade(_)
         | GameRequest::Logout
-        | GameRequest::CancelLogout => None,
+        | GameRequest::CancelLogout
+        | GameRequest::Talk { .. }
+        | GameRequest::TalkContinue
+        | GameRequest::TalkChoose { .. }
+        | GameRequest::TalkLeave => None,
     }
 }
 

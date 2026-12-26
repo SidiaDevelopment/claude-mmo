@@ -39,11 +39,12 @@ pub use names::{KnownNpc, KnownStory, Names};
 pub use problem::{Problem, Severity};
 pub use quest::{Event, Happening, Progress, Quest, QuestBook, QuestStatus, QuestStep};
 pub use run::{
-    advance, Effect, Fault, Happened, Reason, Run, ShownOption, Turn, Unexpected, Waits, MAX_STEPS,
+    advance, Change, Effect, Fault, Happened, Reason, Run, ShownOption, Turn, Unexpected, Waits,
+    MAX_STEPS,
 };
 pub use sandbox::{Sandbox, Talked};
 pub use stories::{
-    Entry, Exchange, Objective, QuestInfo, Stage, Stories, Story, Talk, Target, Topic,
+    Entry, Exchange, Objective, QuestInfo, Stage, Stories, Story, Talk, Target, Topic, OTHER_TOPIC,
 };
 pub use text::Text;
 pub use view::{Dice, View};

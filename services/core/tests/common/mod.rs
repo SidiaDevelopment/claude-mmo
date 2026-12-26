@@ -5,6 +5,7 @@
 pub mod harness;
 pub mod process;
 pub mod stage;
+pub mod tale;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;

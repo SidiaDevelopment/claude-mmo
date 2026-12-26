@@ -5,8 +5,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use protocol::{
     ChatError, ChatScope, EnteredWorld, EntityId, EntityKind, EntitySpawn, GameEvent, LogoutEvent,
-    MapId, MoveAck, MoveUpdate, SelfStats, ServerMsg, ShopError, SkillId, SocialError, SocialEvent,
-    SocialNotice, SocialState, TradeClosed, TradeError, TradeEvent, TradeView, Vec3,
+    MapId, MoveAck, MoveUpdate, QuestPhase, SelfStats, ServerMsg, ShopError, SkillId, SocialError,
+    SocialEvent, SocialNotice, SocialState, StoryId, TradeClosed, TradeError, TradeEvent,
+    TradeView, Vec3,
 };
 
 #[derive(Debug, Clone)]
@@ -21,6 +22,21 @@ pub struct Me {
     pub position_changes: u32,
     pub stats: SelfStats,
     pub dead: bool,
+}
+
+/// What the server said in a conversation.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Said {
+    Line(String),
+    Options(Vec<String>),
+    Ended,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Quest {
+    pub phase: QuestPhase,
+    pub stage: Option<u16>,
+    pub counts: Vec<u16>,
 }
 
 #[derive(Debug, Clone)]
@@ -139,6 +155,9 @@ pub struct WorldView {
     pub social: Social,
     /// All answers about logging out, oldest first.
     pub logouts: Vec<LogoutEvent>,
+    /// All conversations, one after the other.
+    pub said: Vec<Said>,
+    pub quests: BTreeMap<StoryId, Quest>,
     /// Experience for each kill of its own or of its party.
     pub rewards: Vec<u32>,
     /// Outcomes of shop requests, by request number.
@@ -339,6 +358,25 @@ impl WorldView {
                 self.shop_results.insert(*req, *result);
             }
             GameEvent::Trade(event) => self.apply_trade(event),
+            GameEvent::TalkLine { text, .. } => self.said.push(Said::Line(text.clone())),
+            GameEvent::TalkOptions { options } => {
+                self.said.push(Said::Options(options.clone()));
+            }
+            GameEvent::TalkEnded { .. } => self.said.push(Said::Ended),
+            GameEvent::Quest {
+                story,
+                phase,
+                stage,
+                counts,
+            } => {
+                let quest = Quest {
+                    phase: *phase,
+                    stage: *stage,
+                    counts: counts.clone(),
+                };
+                self.quests.insert(*story, quest);
+            }
+            GameEvent::Notice { .. } => {}
             GameEvent::Logout(event) => self.logouts.push(event.clone()),
             GameEvent::Doing { id, doing: new } => {
                 if let Some(EntityKind::Townsperson { doing, .. }) =

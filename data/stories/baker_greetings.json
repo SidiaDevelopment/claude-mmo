@@ -8,6 +8,7 @@
       "name": "met"
     }
   ],
+  "last_var": 1,
   "last_node": 14,
   "nodes": [
     {
@@ -18,7 +19,7 @@
         280
       ],
       "who": "baker",
-      "topic": "Just passing by.",
+      "topic": "",
       "when": [],
       "next": 2
     },

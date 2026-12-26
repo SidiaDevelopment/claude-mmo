@@ -62,13 +62,14 @@ fn the_text_is_always_the_same() {
             { "next": 2, "who": "baker", "at": [0, -5], "kind": "talk", "id": 1 },
             { "text": "Hé.", "kind": "say", "at": [240, 0], "id": 2 },
         ],
-        "last_node": 2, "name": "Test", "key": "test", "id": 3,
+        "last_node": 2, "last_var": 0, "name": "Test", "key": "test", "id": 3,
     });
     let expected = r#"{
   "id": 3,
   "key": "test",
   "name": "Test",
   "vars": [],
+  "last_var": 0,
   "last_node": 2,
   "nodes": [
     {
