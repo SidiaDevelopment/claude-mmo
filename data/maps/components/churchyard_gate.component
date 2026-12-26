@@ -10,6 +10,7 @@
     { "shape": "box", "center": [-1.275, 0], "half": [0.325, 0.8], "height": 3.458 },
     { "shape": "box", "center": [1.275, 0], "half": [0.325, 0.8], "height": 3.458 }
   ],
+  "bare": [[-1.6, -0.8], [1.6, 0.8]],
   "marks": [
     { "key": "door", "kind": "door", "at": [0, 0.7] }
   ]

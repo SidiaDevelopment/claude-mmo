@@ -5,5 +5,6 @@
   "name": "basket_bread",
   "category": "vessels",
   "model": "models/basket_bread.gltf",
-  "mount": "ground"
+  "mount": "ground",
+  "bare": [[-0.215, -0.214], [0.217, 0.216]]
 }

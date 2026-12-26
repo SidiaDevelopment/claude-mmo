@@ -9,5 +9,6 @@
   "sway": [0, 0.01, 0.7],
   "solid": [
     { "shape": "cylinder", "center": [0, 0], "radius": 0.24, "height": 1.126, "soft": true }
-  ]
+  ],
+  "bare": [[-0.37, -0.32], [0.374, 0.289]]
 }

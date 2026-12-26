@@ -125,10 +125,35 @@ impl Heightfield {
             .as_chunks::<2>()
             .0
             .iter()
-            .map(|b| f32::from(u16::from_be_bytes(*b)) / 65535.0)
-            .map(|part| range[0] + part * (range[1] - range[0]))
+            .map(|b| height_of(u16::from_be_bytes(*b), range))
             .collect();
         Self::new(min, max, size, heights)
+    }
+
+    /// As [`Self::from_png`] reads it. Heights beyond the range are at its end.
+    pub fn to_png(&self, range: [f32; 2]) -> Result<Vec<u8>, String> {
+        let steps = self.heights.iter().map(|height| step(*height, range));
+        let bytes: Vec<u8> = steps.flat_map(u16::to_be_bytes).collect();
+        crate::map::painted::png(
+            self.size,
+            png::ColorType::Grayscale,
+            png::BitDepth::Sixteen,
+            &bytes,
+        )
+    }
+
+    /// The same places with other heights, each as a picture with this range can hold it.
+    /// `heights`: as many as there are.
+    pub fn with_samples(&self, mut heights: Vec<f32>, range: [f32; 2]) -> Self {
+        assert_eq!(heights.len(), self.heights.len());
+        for height in &mut heights {
+            *height = rounded(*height, range);
+        }
+        Self { heights, ..*self }
+    }
+
+    pub(crate) fn samples_mut(&mut self) -> &mut [f32] {
+        &mut self.heights
     }
 
     /// The rectangle with samples: [x, z] of its corners.
@@ -241,6 +266,21 @@ impl Heightfield {
     }
 }
 
+/// What a number in a picture means.
+fn height_of(step: u16, range: [f32; 2]) -> f32 {
+    range[0] + f32::from(step) / 65535.0 * (range[1] - range[0])
+}
+
+/// The number that comes closest.
+fn step(height: f32, range: [f32; 2]) -> u16 {
+    ((height - range[0]) / (range[1] - range[0]) * 65535.0).round() as u16
+}
+
+/// The height that a picture with this range has for it.
+pub fn rounded(height: f32, range: [f32; 2]) -> f32 {
+    height_of(step(height, range), range)
+}
+
 /// Without the samples: there can be millions.
 impl fmt::Debug for Heightfield {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -277,6 +317,15 @@ impl Terrain {
 
     pub fn heights(&self) -> &Heightfield {
         &self.heights
+    }
+
+    pub(crate) fn heights_mut(&mut self) -> &mut Heightfield {
+        &mut self.heights
+    }
+
+    /// The same rules for other heights.
+    pub fn with_heights(&self, heights: Heightfield) -> Self {
+        Self { heights, ..*self }
     }
 
     pub fn water_level(&self) -> Option<f32> {

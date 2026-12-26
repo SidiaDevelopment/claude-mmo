@@ -9,6 +9,7 @@
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [4, 5], "height": 7.944 }
   ],
+  "bare": [[-4, -5], [4, 5]],
   "marks": [
     { "key": "door", "kind": "door", "at": [0, 5.7] },
     { "key": "door_2", "kind": "door", "at": [0, -5.7], "yaw": 180 },

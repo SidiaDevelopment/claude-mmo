@@ -6,5 +6,6 @@
   "category": "vessels",
   "model": "models/pot_geranium.gltf",
   "mount": "ground",
-  "sway": [0.5, 0.01, 0.23]
+  "sway": [0.5, 0.01, 0.23],
+  "bare": [[-0.269, -0.241], [0.222, 0.246]]
 }

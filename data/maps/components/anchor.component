@@ -5,5 +5,6 @@
   "name": "anchor",
   "category": "harbour",
   "model": "models/anchor.gltf",
-  "mount": "ground"
+  "mount": "ground",
+  "bare": [[-0.611, -1.488], [0.824, -0.005]]
 }

@@ -9,5 +9,6 @@
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [2.1, 2.1], "height": 3.32 }
   ],
+  "bare": [[-2.1, -2.1], [2.1, 2.1]],
   "behaviour": "fountain"
 }

@@ -9,6 +9,7 @@
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [2.75, 2.25], "height": 5.408 }
   ],
+  "bare": [[-2.75, -2.25], [2.75, 2.25]],
   "marks": [
     { "key": "door", "kind": "door", "at": [-0.75, 2.95] },
     { "key": "nets_home", "kind": "work", "at": [-1.2, 2.6] }

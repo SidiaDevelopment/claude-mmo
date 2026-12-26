@@ -6,11 +6,13 @@
 //! in the way.
 
 mod check;
+pub mod bare;
 pub mod component;
 pub mod edit;
 pub mod file;
 pub mod look;
 pub mod painted;
+pub mod pictures;
 pub mod place;
 pub mod problem;
 pub mod resolve;

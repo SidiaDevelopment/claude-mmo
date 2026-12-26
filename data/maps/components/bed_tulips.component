@@ -6,5 +6,6 @@
   "category": "plants",
   "model": "models/bed_tulips.gltf",
   "mount": "ground",
-  "sway": [0.5, 0.01, 0.1]
+  "sway": [0.5, 0.01, 0.1],
+  "bare": [[-1.037, -0.449], [1.073, 0.464]]
 }

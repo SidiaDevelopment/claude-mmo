@@ -9,6 +9,7 @@
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [0.65, 0.65], "height": 3.496 }
   ],
+  "bare": [[-0.59, -0.59], [0.59, 1.837]],
   "marks": [
     { "key": "work", "kind": "work", "at": [-1.4, -1.2], "yaw": 60 }
   ]

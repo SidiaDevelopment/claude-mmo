@@ -6,5 +6,6 @@
   "category": "vessels",
   "model": "models/pot_lavender.gltf",
   "mount": "ground",
-  "sway": [0.5, 0.01, 0.246]
+  "sway": [0.5, 0.01, 0.246],
+  "bare": [[-0.212, -0.214], [0.17, 0.244]]
 }

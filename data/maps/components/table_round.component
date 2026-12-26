@@ -9,6 +9,7 @@
   "solid": [
     { "shape": "cylinder", "center": [0, 0], "radius": 0.55, "height": 0.86, "soft": true }
   ],
+  "bare": [[-0.788, -0.632], [0.889, 0.951]],
   "marks": [
     { "key": "work", "kind": "work", "at": [-0.85, 0.65], "yaw": 130 }
   ]

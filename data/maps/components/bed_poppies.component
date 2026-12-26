@@ -6,5 +6,6 @@
   "category": "plants",
   "model": "models/bed_poppies.gltf",
   "mount": "ground",
-  "sway": [0.5, 0.01, 0.1]
+  "sway": [0.5, 0.01, 0.1],
+  "bare": [[-1.02, -0.403], [1.019, 0.4]]
 }

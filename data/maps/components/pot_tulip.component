@@ -6,5 +6,6 @@
   "category": "vessels",
   "model": "models/pot_tulip.gltf",
   "mount": "ground",
-  "sway": [0.5, 0.01, 0.246]
+  "sway": [0.5, 0.01, 0.246],
+  "bare": [[-0.19, -0.176], [0.167, 0.182]]
 }

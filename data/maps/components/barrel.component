@@ -8,5 +8,6 @@
   "mount": "ground",
   "solid": [
     { "shape": "cylinder", "center": [0, 0], "radius": 0.36, "height": 0.95, "soft": true }
-  ]
+  ],
+  "bare": [[-0.3, -0.3], [0.3, 0.3]]
 }

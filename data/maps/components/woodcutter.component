@@ -14,6 +14,7 @@
     { "shape": "box", "center": [-0.45, 2.1], "half": [0.45, 0.5], "height": 4.601 },
     { "shape": "box", "center": [-1.95, 0.25], "half": [0.25, 0.25], "height": 4.601 }
   ],
+  "bare": [[-6, -4], [6, 4]],
   "marks": [
     { "key": "door", "kind": "door", "at": [0, 0.7] },
     { "key": "sawhorse", "kind": "work", "at": [-4.4, 2.9], "yaw": 180 },

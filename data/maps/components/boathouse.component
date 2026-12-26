@@ -11,6 +11,7 @@
     { "shape": "box", "center": [-2.75, 0], "half": [0.25, 5], "height": 5.788 },
     { "shape": "box", "center": [2.75, 0], "half": [0.25, 5], "height": 5.788 }
   ],
+  "bare": [[-3, -5], [3, 5]],
   "marks": [
     { "key": "door", "kind": "door", "at": [0, 0.7] },
     { "key": "boathouse", "kind": "work", "at": [0, -1] }

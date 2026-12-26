@@ -6,5 +6,6 @@
   "category": "harbour",
   "model": "models/boat.gltf",
   "mount": "ground",
+  "bare": [[-0.94, -0.94], [0.94, 0.94]],
   "behaviour": "boat"
 }

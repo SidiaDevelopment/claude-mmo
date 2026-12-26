@@ -9,6 +9,7 @@
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [5.5, 3.25], "height": 5.806 }
   ],
+  "bare": [[-5.5, -3.25], [5.5, 3.25]],
   "marks": [
     { "key": "door", "kind": "door", "at": [0.2, 3.95] },
     { "key": "tannery_porch", "kind": "work", "at": [-1.6, 3.8] }

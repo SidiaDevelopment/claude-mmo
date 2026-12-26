@@ -5,6 +5,7 @@ mod common;
 use std::sync::Arc;
 
 use common::{repository_data, Folder};
+use gamedata::map::bare::follow;
 use gamedata::map::component::{Component, Components, Solid};
 use gamedata::map::edit::{self, Entry, Head, Unfit};
 use gamedata::map::file::{MapFile, Thing};
@@ -412,4 +413,47 @@ fn a_broken_map_can_still_be_opened_to_repair_it() {
     let checked = sources.data.check_maps(&sources.files, &sources.retired);
     assert!(checked.problems.iter().any(|problem| !problem.is_warning));
     assert_eq!(sources.files.drafts.len(), 2);
+}
+
+#[test]
+fn grass_goes_where_things_go() {
+    let data = GameData::load(&repository_data()).unwrap();
+    let scene = &data.maps["town"].scene;
+    let painted = scene.painted.as_ref().unwrap();
+    // A cart is taken away from a meadow, and comes back.
+    let cart = scene.things.iter().find(|t| {
+        t.component.name == "wheelbarrow" && painted.depths([t.at[0], t.at[2]]).1 < -1.0
+    });
+    let cart = cart.unwrap();
+    let at = [cart.at[0], cart.at[2]];
+    assert!(painted.free(at) < 0.1);
+    let others = || scene.things.iter().filter(|t| t.n != cart.n);
+    let gone = follow(painted, [cart], [], others(), &scene.waters).unwrap();
+    assert!(gone.free(at) > 0.5, "{}", gone.free(at));
+    let again = follow(&gone, [], [cart], &scene.things, &scene.waters).unwrap();
+    let pixels = again.surface.pixels().iter();
+    let off = pixels
+        .zip(painted.surface.pixels())
+        .filter(|(a, b)| a[2].abs_diff(b[2]) > 4);
+    assert!(off.count() < 20);
+    // What a person has painted bare beside it stays so.
+    let mut trodden = (**painted).clone();
+    let [columns, _] = trodden.surface.size();
+    let (min, _) = trodden.ground.bounds();
+    let cell = [0, 1].map(|i| ((at[i] - min[i]) * 4.0) as usize + 8);
+    let index = cell[1] * columns + cell[0];
+    let beside = trodden.ground.position(cell[0], cell[1]);
+    assert!(trodden.free(beside) > 0.3);
+    trodden.surface.pixels_mut()[index][2] = 0;
+    let gone = follow(&trodden, [cart], [], others(), &scene.waters).unwrap();
+    assert_eq!(gone.surface.pixels()[index][2], 0);
+    // Nothing is painted for what covers nothing.
+    let mut lamp = cart.clone();
+    lamp.solid.clear();
+    lamp.component = {
+        let mut component = (*lamp.component).clone();
+        component.bare = None;
+        component.into()
+    };
+    assert!(follow(painted, [&lamp], [&lamp], &scene.things, &[]).is_none());
 }

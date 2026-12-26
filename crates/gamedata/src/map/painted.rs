@@ -54,6 +54,69 @@ impl Surface {
     pub fn size(&self) -> [usize; 2] {
         self.size
     }
+
+    /// `pixels`: rows along x, the first one at the smallest z.
+    pub fn of(size: [usize; 2], pixels: Vec<[u8; 3]>) -> Self {
+        assert_eq!(pixels.len(), size[0] * size[1]);
+        Self { size, pixels }
+    }
+
+    pub fn pixels(&self) -> &[[u8; 3]] {
+        &self.pixels
+    }
+
+    pub fn pixels_mut(&mut self) -> &mut [[u8; 3]] {
+        &mut self.pixels
+    }
+
+    /// As [`Self::from_png`] reads it.
+    pub fn to_png(&self) -> Result<Vec<u8>, String> {
+        let bytes = self.pixels.as_flattened();
+        png(self.size, png::ColorType::Rgb, png::BitDepth::Eight, bytes)
+    }
+}
+
+/// How a place is painted: metres inside cobbles, inside bare earth, and to the next thing
+/// in which nothing grows.
+pub fn pixel(cobbles: f32, earth: f32, free: f32) -> [u8; 3] {
+    [of_depth(cobbles), of_depth(earth), of_free(free)]
+}
+
+pub fn of_depth(metres: f32) -> u8 {
+    (EDGE + PER_METRE * metres).round() as u8
+}
+
+pub fn depth_of(value: u8) -> f32 {
+    (f32::from(value) - EDGE) / PER_METRE
+}
+
+pub fn of_free(metres: f32) -> u8 {
+    (FREE_PER_METRE * metres).round() as u8
+}
+
+pub fn free_of(value: u8) -> f32 {
+    f32::from(value) / FREE_PER_METRE
+}
+
+/// Farther than this from a thing or an edge the surface knows no difference, in metres.
+pub const REACH: f32 = 4.0;
+
+/// A picture as a file.
+pub(crate) fn png(
+    size: [usize; 2],
+    color: png::ColorType,
+    depth: png::BitDepth,
+    bytes: &[u8],
+) -> Result<Vec<u8>, String> {
+    let mut file = Vec::new();
+    let [width, height] = size.map(|side| side as u32);
+    let mut encoder = png::Encoder::new(&mut file, width, height);
+    encoder.set_color(color);
+    encoder.set_depth(depth);
+    let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+    writer.write_image_data(bytes).map_err(|e| e.to_string())?;
+    writer.finish().map_err(|e| e.to_string())?;
+    Ok(file)
 }
 
 impl Painted {

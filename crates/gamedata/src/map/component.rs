@@ -173,6 +173,9 @@ pub struct Component {
     pub mount: String,
     pub sway: Option<Sway>,
     pub solid: Vec<Solid>,
+    /// The corners [x, z] of the ground that it covers besides its solids: no grass grows
+    /// there. None: it covers nothing, or no more than they do.
+    pub bare: Option<[[f32; 2]; 2]>,
     pub marks: Vec<Mark>,
     pub behaviour: Option<Behaviour>,
     pub parts: Vec<Part>,
@@ -196,6 +199,7 @@ impl Component {
             mount: fields.optional("mount")?.unwrap_or_else(|| "ground".into()),
             sway: fields.optional("sway")?,
             solid: fields.list("solid", "solid")?,
+            bare: fields.optional("bare")?,
             marks: fields.list("marks", "mark")?,
             behaviour: fields.optional("behaviour")?,
             parts: fields.list("parts", "part")?,
@@ -244,6 +248,12 @@ impl Component {
             return Some("a solid needs a place and a size above 0".into());
         }
         let near = |v: &f32| v.abs() <= FARTHEST;
+        if let Some([low, high]) = &self.bare {
+            let in_order = low[0] < high[0] && low[1] < high[1];
+            if !in_order || !low.iter().chain(high).all(near) {
+                return Some("bare must be two corners, the smaller numbers first".into());
+            }
+        }
         let mut keys = BTreeSet::new();
         for mark in &self.marks {
             if !super::is_key(&mark.key) || !keys.insert(&mark.key) {
@@ -282,6 +292,9 @@ impl Component {
         }
         if !self.solid.is_empty() {
             page.list("solid", &self.solid);
+        }
+        if let Some(bare) = &self.bare {
+            page.field("bare", bare);
         }
         if !self.marks.is_empty() {
             page.list("marks", &self.marks);

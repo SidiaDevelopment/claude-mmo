@@ -5,5 +5,6 @@
   "name": "stool",
   "category": "market",
   "model": "models/stool.gltf",
-  "mount": "ground"
+  "mount": "ground",
+  "bare": [[-0.124, -0.13], [0.115, 0.106]]
 }

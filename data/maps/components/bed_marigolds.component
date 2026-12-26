@@ -6,5 +6,6 @@
   "category": "plants",
   "model": "models/bed_marigolds.gltf",
   "mount": "ground",
-  "sway": [0.5, 0.01, 0.1]
+  "sway": [0.5, 0.01, 0.1],
+  "bare": [[-0.975, -0.363], [0.998, 0.343]]
 }

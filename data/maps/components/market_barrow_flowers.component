@@ -10,5 +10,6 @@
   "solid": [
     { "shape": "box", "center": [0, -0.025], "half": [0.95, 0.775], "height": 2.06 }
   ],
+  "bare": [[-0.889, -1.191], [0.889, 0.672]],
   "behaviour": "market_stall"
 }

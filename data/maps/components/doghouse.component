@@ -8,5 +8,6 @@
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [0.45, 0.55], "height": 1.139, "soft": true }
-  ]
+  ],
+  "bare": [[-0.489, -0.565], [0.51, 0.924]]
 }

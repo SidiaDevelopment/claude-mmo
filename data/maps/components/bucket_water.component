@@ -5,5 +5,6 @@
   "name": "bucket_water",
   "category": "vessels",
   "model": "models/bucket_water.gltf",
-  "mount": "ground"
+  "mount": "ground",
+  "bare": [[-0.098, -0.087], [0.097, 0.087]]
 }
