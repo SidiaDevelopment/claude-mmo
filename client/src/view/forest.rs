@@ -99,7 +99,7 @@ mod tests {
     #[test]
     fn a_mixed_forest_outside_the_border() {
         let data = crate::game::testing::lands();
-        for map in data.maps.values() {
+        for map in &data.maps {
             let layout = crate::game::testing::layout(map);
             let trees = plant(map, &layout, 70.0);
             assert_eq!(trees.len(), COUNT);

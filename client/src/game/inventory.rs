@@ -3,11 +3,37 @@
 use std::collections::{BTreeMap, HashMap};
 
 use gamedata::{GameData, ItemDef, ItemKind};
-use protocol::{ItemLocation, ItemRequest, ItemView, BAG_SLOTS, EQUIP_SLOT_WEAPON};
+use protocol::{ItemId, ItemLocation, ItemRequest, ItemView, BAG_SLOTS, EQUIP_SLOT_WEAPON};
 use uuid::Uuid;
 
-/// Selects items by template in scripts: any weapon.
-pub const ANY_WEAPON: &str = "any_weapon";
+pub use super::names::{item_name, stack_name};
+
+/// Which items a script means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wanted {
+    Item(ItemId),
+    AnyWeapon,
+}
+
+impl Wanted {
+    /// The key of an item in the data files, or `any_weapon`.
+    pub fn named(data: &GameData, name: &str) -> Option<Self> {
+        if name == "any_weapon" {
+            return Some(Self::AnyWeapon);
+        }
+        data.items.id_of(name).map(Self::Item)
+    }
+
+    pub fn fits(self, data: &GameData, item: ItemId) -> bool {
+        match self {
+            Self::Item(id) => id == item,
+            Self::AnyWeapon => {
+                let def = data.items.get(item);
+                def.is_some_and(|d| d.kind == ItemKind::Weapon)
+            }
+        }
+    }
+}
 
 /// Changed only by [`Inventory::apply`]: a request changes nothing here until
 /// the server confirms it.
@@ -42,7 +68,7 @@ impl Inventory {
 
     /// Applies `InventoryChanged`. Returns what the player has more of than
     /// before, by template; moving, merging and wearing are not gains.
-    pub fn apply(&mut self, upserts: Vec<ItemView>, removed: &[Uuid]) -> Vec<(String, u32)> {
+    pub fn apply(&mut self, upserts: Vec<ItemView>, removed: &[Uuid]) -> Vec<(ItemId, u32)> {
         let before = self.totals();
         for id in removed {
             self.items.remove(id);
@@ -50,17 +76,17 @@ impl Inventory {
         for item in upserts {
             self.items.insert(item.id, item);
         }
-        let gained = |(template, now): (String, u32)| {
+        let gained = |(template, now): (ItemId, u32)| {
             let more = now.saturating_sub(before.get(&template).copied().unwrap_or(0));
             (more > 0).then_some((template, more))
         };
         self.totals().into_iter().filter_map(gained).collect()
     }
 
-    fn totals(&self) -> BTreeMap<String, u32> {
+    fn totals(&self) -> BTreeMap<ItemId, u32> {
         let mut totals = BTreeMap::new();
         for item in self.items.values() {
-            *totals.entry(item.template.clone()).or_default() += u32::from(item.quantity);
+            *totals.entry(item.template).or_default() += u32::from(item.quantity);
         }
         totals
     }
@@ -111,61 +137,42 @@ impl Inventory {
         let on_stacks: u32 = self
             .bag()
             .iter()
-            .filter(|i| i.template == def.key)
+            .filter(|i| i.template == def.id)
             .map(|i| stack.saturating_sub(u32::from(i.quantity)))
             .sum();
         on_stacks + stack * free as u32 >= u32::from(quantity)
     }
 
-    /// The bag item of a template (or [`ANY_WEAPON`]) in the lowest slot.
-    pub fn first_in_bag(&self, data: &GameData, template: &str) -> Option<&ItemView> {
+    /// The bag item in the lowest slot.
+    pub fn first_in_bag(&self, data: &GameData, wanted: Wanted) -> Option<&ItemView> {
         let mut bag = self.bag().into_iter();
-        bag.find(|i| matches(data, i, template))
+        bag.find(|i| wanted.fits(data, i.template))
     }
 
-    /// How many units of a template are in the bag.
-    pub fn count(&self, data: &GameData, template: &str) -> u32 {
+    /// How many units are in the bag.
+    pub fn count(&self, data: &GameData, wanted: Wanted) -> u32 {
         let bag = self.bag().into_iter();
-        bag.filter(|i| matches(data, i, template))
+        bag.filter(|i| wanted.fits(data, i.template))
             .map(|i| u32::from(i.quantity))
             .sum()
     }
 
     /// The first potion of a kind, and how many there are in all.
     pub fn potion(&self, data: &GameData, potion: Potion) -> Option<(&ItemView, u32)> {
-        let fits = |i: &&ItemView| data.items.get(&i.template).is_some_and(|d| potion.fits(d));
+        let fits = |i: &&ItemView| data.items.get(i.template).is_some_and(|d| potion.fits(d));
         let found: Vec<_> = self.bag().into_iter().filter(fits).collect();
         let count = found.iter().map(|i| u32::from(i.quantity)).sum();
         found.first().map(|first| (*first, count))
     }
 
-    pub fn is_equipped(&self, data: &GameData, template: &str) -> bool {
-        let mut worn = self.items.values();
-        worn.any(|i| i.location == ItemLocation::Equipped && matches(data, i, template))
+    /// How a potion of this kind looks, also without having one.
+    pub fn usual_potion(data: &GameData, potion: Potion) -> Option<ItemId> {
+        data.items.iter().find(|d| potion.fits(d)).map(|d| d.id)
     }
-}
 
-fn matches(data: &GameData, item: &ItemView, template: &str) -> bool {
-    item.template == template
-        || (template == ANY_WEAPON
-            && data
-                .items
-                .get(&item.template)
-                .is_some_and(|d| d.kind == ItemKind::Weapon))
-}
-
-/// Name to show for an item template, also if the data files do not know it.
-pub fn item_name<'a>(data: &'a GameData, template: &'a str) -> &'a str {
-    data.items.get(template).map_or(template, |d| &d.name)
-}
-
-/// "Wolf Pelt x3", or only the name for a single one.
-pub fn stack_name(data: &GameData, template: &str, quantity: u32) -> String {
-    let name = item_name(data, template);
-    if quantity > 1 {
-        format!("{name} x{quantity}")
-    } else {
-        name.to_owned()
+    pub fn is_equipped(&self, data: &GameData, wanted: Wanted) -> bool {
+        let mut worn = self.items.values();
+        worn.any(|i| i.location == ItemLocation::Equipped && wanted.fits(data, i.template))
     }
 }
 
@@ -259,7 +266,12 @@ impl<T> OpenRequests<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::testing::{data, item, stack};
+    use crate::game::names::stack_name;
+    use crate::game::testing::{data, item, item_id as id, stack};
+
+    fn wanted(key: &str) -> Wanted {
+        Wanted::Item(id(key))
+    }
 
     #[test]
     fn a_swap_moves_both_items() {
@@ -285,15 +297,16 @@ mod tests {
             worn("copper_ring", 3),
             item("leather_vest", 2),
         ]);
-        let name = |slot| inv.worn(slot).map(|i| i.template.as_str());
-        assert_eq!(name(0), Some("iron_sword"));
-        assert_eq!(name(1), Some("leather_cap"));
+        let name = |slot| inv.worn(slot).map(|i| i.template);
+        let id = |key| Some(id(key));
+        assert_eq!(name(0), id("iron_sword"));
+        assert_eq!(name(1), id("leather_cap"));
         assert_eq!(name(2), None, "slot 2 of the bag is not the chest");
-        assert_eq!(name(3), Some("copper_ring"));
+        assert_eq!(name(3), id("copper_ring"));
         assert_eq!(inv.bag_count(), 1);
-        assert!(inv.is_equipped(&data(), "copper_ring"));
-        assert!(inv.is_equipped(&data(), ANY_WEAPON));
-        assert!(!inv.is_equipped(&data(), "leather_vest"));
+        assert!(inv.is_equipped(&data(), wanted("copper_ring")));
+        assert!(inv.is_equipped(&data(), Wanted::AnyWeapon));
+        assert!(!inv.is_equipped(&data(), wanted("leather_vest")));
     }
 
     #[test]
@@ -305,7 +318,7 @@ mod tests {
             ..pelts.clone()
         };
         let gained = inv.apply(vec![more, item("boar_tusk", 1)], &[]);
-        assert_eq!(gained, [("boar_tusk".into(), 1), ("wolf_pelt".into(), 2)]);
+        assert_eq!(gained, [(id("wolf_pelt"), 2), (id("boar_tusk"), 1)]);
         // Two stacks become one: nothing gained, nothing lost.
         let second = stack("wolf_pelt", 2, 2);
         inv.apply(vec![second.clone()], &[]);
@@ -314,15 +327,15 @@ mod tests {
             ..pelts
         };
         assert!(inv.apply(vec![merged], &[second.id]).is_empty());
-        assert_eq!(inv.count(&data(), "wolf_pelt"), 7);
+        assert_eq!(inv.count(&data(), wanted("wolf_pelt")), 7);
     }
 
     #[test]
     fn stacks_are_labelled() {
         assert_eq!(stack_label(1), None);
         assert_eq!(stack_label(12).as_deref(), Some("12"));
-        assert_eq!(stack_name(&data(), "wolf_pelt", 1), "Wolf Pelt");
-        assert_eq!(stack_name(&data(), "wolf_pelt", 3), "Wolf Pelt x3");
+        assert_eq!(stack_name(&data(), id("wolf_pelt"), 1), "Wolf Pelt");
+        assert_eq!(stack_name(&data(), id("wolf_pelt"), 3), "Wolf Pelt x3");
     }
 
     #[test]
@@ -330,9 +343,9 @@ mod tests {
         let (late, early) = (item("rusty_sword", 9), item("rusty_sword", 2));
         let inv = Inventory::new(vec![late, early.clone(), item("wolf_pelt", 0)]);
         let find = |t| inv.first_in_bag(&data(), t).map(|i| i.id);
-        assert_eq!(find("rusty_sword"), Some(early.id));
-        assert_eq!(find(ANY_WEAPON), Some(early.id));
-        assert_eq!(find("iron_sword"), None);
+        assert_eq!(find(wanted("rusty_sword")), Some(early.id));
+        assert_eq!(find(Wanted::AnyWeapon), Some(early.id));
+        assert_eq!(find(wanted("iron_sword")), None);
     }
 
     #[test]

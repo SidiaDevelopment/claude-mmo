@@ -1,9 +1,11 @@
 //! Things a script can wait for or check.
 
 use engine::Vec3;
+use gamedata::GameData;
 use protocol::TradeClosed;
 
 use crate::game::entities::{Entity, Kind};
+use crate::game::inventory::Wanted;
 use crate::game::skills::Readiness;
 use crate::game::{ground_distance, World};
 use crate::social::Social;
@@ -154,9 +156,11 @@ impl Condition {
                 within.is_none_or(|distance| world.distance_to(e) <= distance)
             }),
             Self::Monster(wanted) => world
-                .nearest(|e| is_monster(e, wanted.as_deref()))
+                .nearest(|e| is_monster(&world.data, e, wanted.as_deref()))
                 .is_some(),
-            Self::Npc(wanted) => world.nearest(|e| is_npc(e, wanted.as_deref())).is_some(),
+            Self::Npc(wanted) => world
+                .nearest(|e| is_npc(&world.data, e, wanted.as_deref()))
+                .is_some(),
             Self::Portal => world.nearest(Entity::is_portal).is_some(),
             Self::Loot => world.nearest(Entity::is_my_loot).is_some(),
             Self::HasTarget => world.target().is_some(),
@@ -164,9 +168,18 @@ impl Condition {
             Self::Attacking => world.attacking(),
             Self::Leaving => world.leaving.is_some(),
             Self::Dead => world.dead,
-            Self::Item(t) => world.inventory.first_in_bag(&world.data, t).is_some(),
-            Self::Count(t, n) => world.inventory.count(&world.data, t) >= *n,
-            Self::Equipped(t) => world.inventory.is_equipped(&world.data, t),
+            Self::Item(t) => {
+                let wanted = Wanted::named(&world.data, t);
+                wanted.is_some_and(|w| world.inventory.first_in_bag(&world.data, w).is_some())
+            }
+            Self::Count(t, n) => {
+                let wanted = Wanted::named(&world.data, t);
+                wanted.map_or(0, |w| world.inventory.count(&world.data, w)) >= *n
+            }
+            Self::Equipped(t) => {
+                let wanted = Wanted::named(&world.data, t);
+                wanted.is_some_and(|w| world.inventory.is_equipped(&world.data, w))
+            }
             Self::Number { what, above, limit } => {
                 let number = what.of(world);
                 if *above {
@@ -184,12 +197,13 @@ impl Condition {
             Self::Near { x, z, radius } => {
                 ground_distance(world.me.position(), Vec3::new(*x, 0.0, *z)) <= *radius
             }
-            Self::Map(key) => world.map.key == *key,
+            Self::Map(key) => world.data.maps.id_of(key) == Some(world.map.id),
             Self::ShopOpen => world.shop.is_some(),
             Self::Trade(state) => trade_is(world, *state),
             Self::TheirItem(t) => world.trade.open.as_ref().is_some_and(|open| {
                 let mut items = open.view.theirs.items.iter();
-                items.any(|i| i.template == *t)
+                let wanted = world.data.items.id_of(t);
+                items.any(|i| Some(i.template) == wanted)
             }),
             Self::TheirGold(n) => {
                 let open = world.trade.open.as_ref();
@@ -243,16 +257,17 @@ fn trade_is(world: &World, state: TradeState) -> bool {
 }
 
 /// A living monster, of the given key if there is one.
-pub fn is_monster(entity: &Entity, wanted: Option<&str>) -> bool {
-    match &entity.kind {
-        Kind::Monster { key, .. } => !entity.dead && wanted.is_none_or(|w| w == key),
+pub fn is_monster(data: &GameData, entity: &Entity, wanted: Option<&str>) -> bool {
+    let named = |id| wanted.is_none_or(|key| data.monsters.id_of(key) == Some(id));
+    match entity.kind {
+        Kind::Monster { id, .. } => !entity.dead && named(id),
         _ => false,
     }
 }
 
-pub fn is_npc(entity: &Entity, wanted: Option<&str>) -> bool {
-    match &entity.kind {
-        Kind::Npc { key, .. } => wanted.is_none_or(|w| w == key),
+pub fn is_npc(data: &GameData, entity: &Entity, wanted: Option<&str>) -> bool {
+    match entity.kind {
+        Kind::Npc { id, .. } => wanted.is_none_or(|key| data.npcs.id_of(key) == Some(id)),
         _ => false,
     }
 }

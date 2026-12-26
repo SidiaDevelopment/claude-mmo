@@ -231,7 +231,7 @@ mod tests {
     #[test]
     fn every_map_has_its_own_look() {
         let data = crate::game::testing::data();
-        for key in data.maps.keys() {
+        for key in data.maps.iter().map(|map| map.key.as_str()) {
             let look = Look::of(key);
             assert_ne!(look, Look::of("no such map"), "{key}");
             assert!(look.air.fog_start < look.air.fog_end);

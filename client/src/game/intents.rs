@@ -1,7 +1,7 @@
 //! What the player wants to do. Everything becomes a request to the server;
 //! what it would certainly refuse is explained at once instead.
 
-use protocol::{EntityId, GameRequest, ItemRequest, MoveInput, ShopRequest, TradeRequest};
+use protocol::{EntityId, GameRequest, ItemId, ItemRequest, MoveInput, ShopRequest, TradeRequest};
 use uuid::Uuid;
 
 use super::entities::{Entity, Kind};
@@ -136,7 +136,7 @@ impl World {
         let Some(skill) = self.skills.0.get(index) else {
             return;
         };
-        let (key, name) = (skill.def.key.clone(), skill.def.name.clone());
+        let (id, name) = (skill.def.id, skill.def.name.clone());
         let needs_target = skill.def.effect == gamedata::SkillEffect::Damage;
         let harms = skill.harms();
         let problem = match skill.readiness(self.stats.mana, now) {
@@ -165,7 +165,7 @@ impl World {
         };
         self.skills.asked(index, now);
         self.requests
-            .push(GameRequest::UseSkill { skill: key, target });
+            .push(GameRequest::UseSkill { skill: id, target });
     }
 
     /// Asks to leave the world; the server counts down before it lets go. The
@@ -237,7 +237,7 @@ impl World {
         let Kind::Loot { item, yours } = &loot.kind else {
             return;
         };
-        let room = match self.data.items.get(item) {
+        let room = match self.data.items.get(*item) {
             Some(def) => self.inventory.has_room(def, 1),
             None => !self.inventory.bag_full(),
         };
@@ -288,7 +288,7 @@ impl World {
         let Some(entity) = self.entities.get(&npc) else {
             return;
         };
-        let Kind::Npc { key, sells: true } = &entity.kind else {
+        let Kind::Npc { id, sells: true } = entity.kind else {
             return;
         };
         if self.dead {
@@ -298,11 +298,10 @@ impl World {
             let text = format!("Walk closer to {} to trade.", entity.name);
             return self.refuse(text, now);
         }
-        let key = key.clone();
-        self.shop = Some(OpenShop { npc, key });
+        self.shop = Some(OpenShop { npc, keeper: id });
     }
 
-    pub fn buy(&mut self, item: &str, quantity: u16, now: f64) {
+    pub fn buy(&mut self, item: ItemId, quantity: u16, now: f64) {
         let (Some(shop), Some(def)) = (&self.shop, self.data.items.get(item)) else {
             return self.refuse("There is no shop open.", now);
         };
@@ -317,7 +316,6 @@ impl World {
         if !self.inventory.has_room(def, quantity) {
             return self.refuse("Your bag is full.", now);
         }
-        let item = item.to_owned();
         self.ask_shop(ShopRequest::Buy {
             npc,
             item,
@@ -341,7 +339,7 @@ impl World {
             ShopRequest::Sell { item, .. } => self.inventory.get(*item),
             ShopRequest::Buy { .. } => None,
         };
-        let template = sold.map(|i| i.template.clone());
+        let template = sold.map(|i| i.template);
         let req = self.shop_requests.open((op.clone(), template));
         self.requests.push(GameRequest::Shop { req, op });
     }
@@ -429,12 +427,12 @@ impl World {
     /// Completes "Could not ..." for an answered shop request.
     pub(super) fn shop_error(
         &self,
-        asked: Option<(ShopRequest, Option<String>)>,
+        asked: Option<(ShopRequest, Option<ItemId>)>,
         error: protocol::ShopError,
     ) -> String {
         let what = asked.map_or_else(
             || "trade with the merchant".to_owned(),
-            |(op, template)| super::shop::describe(&self.data, &op, template.as_deref()),
+            |(op, template)| super::shop::describe(&self.data, &op, template),
         );
         text::shop_error(&what, error)
     }

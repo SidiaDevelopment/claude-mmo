@@ -127,7 +127,7 @@ impl Client {
         let mut sceneries = Sceneries::new(props, &data);
         let backdrop = Backdrop::new(ctx, &mut sceneries, &data)?;
         // Now rather than when somebody walks through a portal.
-        for map in data.maps.values() {
+        for map in &data.maps {
             sceneries.get(ctx, map)?;
         }
         Ok(Self {
@@ -730,7 +730,7 @@ impl InGame {
                 self.show_bag_with_shop();
             }
             Action::CloseShop => world.shop = None,
-            Action::Buy { item, quantity } => world.buy(&item, quantity, now),
+            Action::Buy { item, quantity } => world.buy(item, quantity, now),
             Action::Sell { item, quantity } => world.sell(item, quantity, now),
             Action::TradeInvite(target) => world.trade_invite(target, now),
             Action::TradeAnswer { from, accept } => world.trade_answer(from, accept, now),
@@ -822,7 +822,8 @@ impl InGame {
     /// Where and when it is, for the weather.
     fn place(&self, now: f64) -> Place<'_> {
         Place {
-            map: &self.world.map.key,
+            map: self.world.map.id,
+            sky: &self.world.map.key,
             time: self.world.server_time(now),
         }
     }

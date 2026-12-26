@@ -2,15 +2,16 @@
 //! the game.
 
 use protocol::{
-    ActionKind, EntityId, GameEvent, ItemRequest, LogoutEvent, MoveUpdate, SelfStats, TradeClosed,
-    TradeEvent,
+    ActionKind, EntityId, GameEvent, ItemRequest, LogoutEvent, MoveUpdate, SelfStats, SkillId,
+    TradeClosed, TradeEvent,
 };
 
 use super::cues::{Cue, Sound};
 use super::effects::{Corpse, Flare, HitKind};
 use super::entities::{Entity, Kind};
-use super::inventory::{describe, stack_name};
+use super::inventory::describe;
 use super::log::Tone;
+use super::names::{known, stack_name};
 use super::{to_glam, Banner, Leaving, World};
 use crate::text;
 use gamedata::SkillEffect;
@@ -41,7 +42,7 @@ impl World {
             GameEvent::Spawn(spawn) => {
                 if spawn.id != self.you {
                     self.entities
-                        .insert(spawn.id, Entity::new(&self.data, &self.map.key, spawn));
+                        .insert(spawn.id, Entity::new(&self.data, self.map.id, spawn));
                 }
             }
             GameEvent::Despawn { id } => self.despawn(id, now),
@@ -91,7 +92,7 @@ impl World {
             }
             GameEvent::InventoryChanged { upserts, removed } => {
                 for (template, gained) in self.inventory.apply(upserts, &removed) {
-                    let name = stack_name(&self.data, &template, gained);
+                    let name = stack_name(&self.data, template, gained);
                     self.log
                         .add(Tone::Gain, format!("You received: {name}."), now);
                     self.cues.push(Cue::here(Sound::Loot));
@@ -113,7 +114,7 @@ impl World {
                     *doing = new;
                 }
             }
-            GameEvent::SkillUsed { caster, skill } => self.on_skill(caster, &skill, now),
+            GameEvent::SkillUsed { caster, skill } => self.on_skill(caster, skill, now),
             GameEvent::XpGained { amount } => {
                 let text = format!("You gained {amount} experience.");
                 self.log.add(Tone::Gain, text, now);
@@ -194,15 +195,16 @@ impl World {
         }
     }
 
-    fn on_skill(&mut self, caster: EntityId, key: &str, now: f64) {
+    fn on_skill(&mut self, caster: EntityId, skill: SkillId, now: f64) {
         if caster == self.you {
-            self.skills.used(key, now);
+            self.skills.used(skill, now);
         }
         let Some(center) = self.seen_at(caster, now) else {
             return;
         };
         self.cues.push(Cue::at(Sound::Skill, center));
-        match self.data.skills.get(key).map(|s| (s.effect, s.range)) {
+        let def = known(&self.data.skills, skill);
+        match def.map(|s| (s.effect, s.range)) {
             Some((SkillEffect::Heal, _)) => self.effects.flare(Flare::Glow { center }, now),
             Some((SkillEffect::AreaDamage, radius)) => {
                 self.effects.swing(caster, now);
@@ -216,7 +218,7 @@ impl World {
         &mut self,
         attacker: EntityId,
         target: EntityId,
-        skill: Option<String>,
+        skill: Option<SkillId>,
         damage: u32,
         target_hp: u32,
         now: f64,
@@ -231,12 +233,12 @@ impl World {
         let Some(at) = self.seen_at(target, now) else {
             return;
         };
-        let def = skill.as_ref().and_then(|key| self.data.skills.get(key));
+        let def = skill.and_then(|id| self.data.skills.get(id));
         let thrown = def.is_some_and(|s| s.effect == SkillEffect::Damage && s.range > MELEE);
         if let (true, Some(from)) = (thrown, self.seen_at(attacker, now)) {
             self.effects.flare(Flare::Bolt { from, to: at }, now);
         }
-        let (kind, sound) = match (attacker == self.you, target == self.you, &skill) {
+        let (kind, sound) = match (attacker == self.you, target == self.you, skill) {
             (_, true, _) => (HitKind::Taken, Sound::Hurt),
             (true, _, Some(_)) => (HitKind::DealtSkill, Sound::Hit),
             (true, _, None) => (HitKind::Dealt, Sound::Hit),
@@ -342,12 +344,12 @@ impl World {
             self.target = None;
             self.attacking = false;
         }
-        if let Kind::Monster { key, .. } = &entity.kind {
+        if let Kind::Monster { id: monster, .. } = &entity.kind {
             if entity.dead {
                 let (position, yaw) = self.drawn(&entity, now);
                 self.effects.corpses.push(Corpse {
                     id,
-                    monster: key.clone(),
+                    monster: *monster,
                     position,
                     yaw,
                     start: now,

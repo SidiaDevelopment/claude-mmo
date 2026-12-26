@@ -128,7 +128,7 @@ mod tests {
     fn the_ground_goes_on_around_that_of_the_plan() {
         let data = testing::lands();
         let textures = Textures::load(&testing::assets()).unwrap();
-        for map in data.maps.values() {
+        for map in &data.maps {
             let layout = testing::layout(map);
             let [_, outer] = ground::create(&textures, map, &layout, plan::SURROUNDINGS);
             let floor = &outer.floor;
@@ -179,7 +179,7 @@ mod tests {
     #[test]
     fn the_forest_goes_on_outside_that_of_the_plan() {
         let data = testing::lands();
-        for map in data.maps.values() {
+        for map in &data.maps {
             let trees = trees(map, &testing::layout(map));
             assert!((500..3500).contains(&trees.len()), "{}", trees.len());
             for tree in &trees {

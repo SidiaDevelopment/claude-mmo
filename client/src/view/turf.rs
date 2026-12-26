@@ -314,7 +314,7 @@ mod tests {
     fn on_each_map(check: impl Fn(&Turf, &Plan)) {
         let data = testing::lands();
         let textures = Textures::load(&testing::assets()).unwrap();
-        for map in data.maps.values() {
+        for map in &data.maps {
             let plan = Plan::new(map, &testing::layout(map), &textures, |_| {
                 (Vec3::ZERO, Vec3::ONE)
             })

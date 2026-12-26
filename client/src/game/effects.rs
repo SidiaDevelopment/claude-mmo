@@ -2,6 +2,7 @@
 //! fallen monsters. They follow from server events and change nothing in the
 //! game.
 
+use protocol::MonsterId;
 use std::collections::HashMap;
 
 use engine::Vec3;
@@ -44,7 +45,7 @@ pub struct FloatingText {
 #[derive(Debug, Clone)]
 pub struct Corpse {
     pub id: EntityId,
-    pub monster: String,
+    pub monster: MonsterId,
     pub position: Vec3,
     pub yaw: f32,
     pub start: f64,

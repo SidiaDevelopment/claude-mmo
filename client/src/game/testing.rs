@@ -9,14 +9,20 @@ pub fn data() -> GameData {
     GameData::load(dir).expect("data/ must load")
 }
 
+/// For looking up ids.
+pub fn shared() -> &'static GameData {
+    static DATA: std::sync::OnceLock<GameData> = std::sync::OnceLock::new();
+    DATA.get_or_init(data)
+}
+
 /// With the maps as [`crate::view`] plans them: without what lies beyond a coast.
 /// `town` is a flat town that nobody designed, whose houses and stalls follow
 /// from its obstacles; for the one of the game see [`designed`].
 pub fn lands() -> GameData {
     let mut data = data();
     let plain = serde_json::from_str(include_str!("plain_town.json")).expect("must parse");
-    data.maps.insert("town".into(), plain);
-    for map in data.maps.values_mut() {
+    data.maps.insert(plain);
+    for map in data.maps.iter_mut() {
         *map = crate::view::coast::Coast::land(map).into_owned();
     }
     data
@@ -36,6 +42,10 @@ pub fn assets() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets")
 }
 
+pub fn item_id(key: &str) -> ItemId {
+    shared().items[key].id
+}
+
 pub fn item(template: &str, slot: u16) -> ItemView {
     stack(template, slot, 1)
 }
@@ -43,7 +53,7 @@ pub fn item(template: &str, slot: u16) -> ItemView {
 pub fn stack(template: &str, slot: u16, quantity: u16) -> ItemView {
     ItemView {
         id: Uuid::new_v4(),
-        template: template.into(),
+        template: item_id(template),
         location: ItemLocation::Bag,
         slot,
         quantity,
@@ -78,7 +88,7 @@ pub fn world_on(map: &str) -> World {
 pub fn entered(map: &str) -> EnteredWorld {
     EnteredWorld {
         character_id: Uuid::nil(),
-        map: map.into(),
+        map: shared().maps[map].id,
         you: YOU,
         position: protocol::Vec3::default(),
         yaw: 0.0,
@@ -103,7 +113,7 @@ pub fn player(id: u32, x: f32, name: &str) -> GameEvent {
 }
 
 pub fn merchant(id: u32, x: f32) -> GameEvent {
-    let npc = "merchant".into();
+    let npc = shared().npcs["merchant"].id;
     spawn(id, x, EntityKind::Npc { npc })
 }
 
@@ -121,7 +131,7 @@ pub fn wolf(id: u32, x: f32) -> GameEvent {
         id,
         x,
         EntityKind::Monster {
-            monster: "wolf".into(),
+            monster: shared().monsters["wolf"].id,
             hp: 40,
             max_hp: 40,
         },
@@ -133,7 +143,7 @@ pub fn loot(id: u32, x: f32, yours: bool) -> GameEvent {
         id,
         x,
         EntityKind::Loot {
-            item: "rusty_sword".into(),
+            item: item_id("rusty_sword"),
             yours,
         },
     )

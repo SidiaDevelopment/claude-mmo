@@ -2,6 +2,7 @@
 //! large as their collision shape, so what you see is what blocks you; only
 //! tree crowns and roofs, high above the characters, are wider.
 
+use protocol::MapId;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -75,7 +76,7 @@ struct Patch {
 
 pub struct Scenery {
     /// The key of its map.
-    map: String,
+    map: MapId,
     look: Look,
     /// How high its ground is.
     land: Land,
@@ -134,8 +135,8 @@ pub struct Sceneries {
     props: Rc<Props>,
     shared: Rc<Shared>,
     /// By map, where townsfolk sit.
-    sitting: HashMap<String, Vec<Vec2>>,
-    known: HashMap<String, Rc<Scenery>>,
+    sitting: HashMap<MapId, Vec<Vec2>>,
+    known: HashMap<MapId, Rc<Scenery>>,
 }
 
 impl Sceneries {
@@ -143,7 +144,7 @@ impl Sceneries {
         let people = data.people.iter();
         Self {
             sitting: people
-                .map(|(map, people)| (map.clone(), townsfolk::sitting(people)))
+                .map(|people| (people.id, townsfolk::sitting(people)))
                 .collect(),
             props: Rc::new(props),
             shared: Rc::default(),
@@ -152,7 +153,7 @@ impl Sceneries {
     }
 
     pub fn get(&mut self, ctx: &Context, map: &MapDef) -> Result<Rc<Scenery>, ModelError> {
-        if let Some(scenery) = self.known.get(&map.key) {
+        if let Some(scenery) = self.known.get(&map.id) {
             return Ok(scenery.clone());
         }
         let start = std::time::Instant::now();
@@ -161,10 +162,10 @@ impl Sceneries {
             &self.props,
             &self.shared,
             map,
-            self.sitting.get(&map.key).map_or(&[], Vec::as_slice),
+            self.sitting.get(&map.id).map_or(&[], Vec::as_slice),
         )?);
         tracing::info!(map = map.key, took = ?start.elapsed(), "built the scenery");
-        self.known.insert(map.key.clone(), scenery.clone());
+        self.known.insert(map.id, scenery.clone());
         Ok(scenery)
     }
 }
@@ -311,7 +312,7 @@ impl Scenery {
             &props.textures.grass
         };
         Ok(Self {
-            map: map.key.clone(),
+            map: map.id,
             look: Look::of(&map.key),
             land: layout.land.clone(),
             ground_color: ground::mean_color(ground_texture),
@@ -422,11 +423,11 @@ impl Scenery {
         self.dark.set(lamps.unwrap_or(0.0).abs());
         let daylight = moment.map_or(1.0, |m| m.daylight());
         let light = (self.dark(), daylight);
-        shared.lamps.show(ctx, &self.map, &self.lanterns, light);
+        shared.lamps.show(ctx, self.map, &self.lanterns, light);
         self.particles.set(scene.particles);
         shared
             .chimneys
-            .show(ctx, &self.map, &self.rising, scene.particles);
+            .show(ctx, self.map, &self.rising, scene.particles);
         ctx.set_grass_pushers([]);
         ctx.set_surroundings(Some(&self.surroundings));
         let raised = ctx.effects().surface_detail == SurfaceDetail::Displacement;

@@ -46,7 +46,7 @@ impl ShopWindow {
             self.selling = false;
             return;
         };
-        let name = world.data.npcs.get(&shop.key).map_or("Shop", |n| &n.name);
+        let name = world.data.npcs.get(shop.keeper).map_or("Shop", |n| &n.name);
         let gold = theme::gold(world.stats.gold);
         let values = Values::new()
             .text("shop.name", name)
@@ -83,7 +83,7 @@ impl ShopWindow {
             }
         });
         scroll(ui, |ui| {
-            for def in goods(&world.data, &shop.key) {
+            for def in goods(&world.data, shop.keeper) {
                 // One ring is enough for anybody; potions come in numbers.
                 let quantity = if def.max_stack > 1 {
                     self.quantity.0
@@ -100,7 +100,7 @@ impl ShopWindow {
                     let button = ui.add_enabled(affordable, egui::Button::new(label));
                     if button.clicked() {
                         out.push(Action::Buy {
-                            item: def.key.clone(),
+                            item: def.id,
                             quantity,
                         });
                     }
@@ -125,17 +125,10 @@ fn row(ui: &mut Ui, world: &World, def: &ItemDef, quantity: u16, buttons: impl F
         let size = egui::vec2(PICTURE, PICTURE);
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
         theme::slot(ui.painter(), rect, false, false);
-        icons::item(
-            ui.painter(),
-            rect.shrink(3.0),
-            &world.data,
-            &def.key,
-            1,
-            1.0,
-        );
+        icons::item(ui.painter(), rect.shrink(3.0), &world.data, def.id, 1, 1.0);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
-            let name = stack_name(&world.data, &def.key, quantity.into());
+            let name = stack_name(&world.data, def.id, quantity.into());
             ui.label(RichText::new(name).size(theme::BODY));
             ui.label(
                 RichText::new(item_stats(def))
@@ -150,7 +143,7 @@ fn row(ui: &mut Ui, world: &World, def: &ItemDef, quantity: u16, buttons: impl F
 /// What of the bag the merchant takes. Things in an open offer are left out.
 fn for_sale(world: &World) -> Vec<(&ItemDef, ForSale)> {
     let offer = |item: &protocol::ItemView| {
-        let def = world.data.items.get(&item.template)?;
+        let def = world.data.items.get(item.template)?;
         let quantity = item.quantity.min(MAX_QUANTITY);
         let offer = ForSale {
             item: item.id,

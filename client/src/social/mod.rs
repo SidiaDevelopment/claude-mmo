@@ -249,7 +249,7 @@ mod tests {
         MemberView {
             name: name.into(),
             online: true,
-            map: Some("town".into()),
+            map: Some(protocol::MapId(1)),
         }
     }
 

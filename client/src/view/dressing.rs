@@ -577,7 +577,7 @@ mod tests {
     #[test]
     fn solid_things_stand_against_what_blocks_and_out_of_the_way() {
         let data = testing::lands();
-        for map in data.maps.values() {
+        for map in &data.maps {
             let layout = testing::layout(map);
             let placed = solid(map, &layout);
             assert!(placed.len() > 10, "{}: {}", map.key, placed.len());
@@ -610,7 +610,7 @@ mod tests {
     #[test]
     fn the_same_on_every_client() {
         let data = testing::lands();
-        for map in data.maps.values() {
+        for map in &data.maps {
             let all = || {
                 let layout = testing::layout(map);
                 let mut all = solid(map, &layout);
@@ -629,7 +629,7 @@ mod tests {
     #[test]
     fn only_small_plants_grow_where_players_walk() {
         let data = testing::lands();
-        for map in data.maps.values() {
+        for map in &data.maps {
             let layout = testing::layout(map);
             let plants = plants(map, &layout, 20.0);
             for p in plants.green.into_iter().chain(plants.tufts) {

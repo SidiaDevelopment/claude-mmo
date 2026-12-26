@@ -12,6 +12,7 @@ mod intents;
 pub mod interpolation;
 pub mod inventory;
 pub mod log;
+pub mod names;
 pub mod prediction;
 pub mod progress;
 mod server;
@@ -31,7 +32,7 @@ use anyhow::Context as _;
 use collision::CollisionWorld;
 use engine::Vec3;
 use gamedata::{GameData, MapDef, Obstacle};
-use protocol::{EnteredWorld, EntityId, GameRequest, ItemRequest, SelfStats, ShopRequest};
+use protocol::{EnteredWorld, EntityId, GameRequest, ItemId, ItemRequest, SelfStats, ShopRequest};
 
 use cues::{Cue, Sound};
 use effects::Effects;
@@ -122,7 +123,7 @@ pub struct World {
     item_requests: OpenRequests<ItemRequest>,
     /// With the template of a sold item, which may be gone when the answer
     /// comes.
-    shop_requests: OpenRequests<(ShopRequest, Option<String>)>,
+    shop_requests: OpenRequests<(ShopRequest, Option<ItemId>)>,
     requests: Vec<GameRequest>,
     cues: Vec<Cue>,
 }
@@ -168,9 +169,9 @@ fn raised(obstacles: &[Obstacle], collision: &CollisionWorld) -> Vec<Obstacle> {
 
 impl World {
     pub fn new(data: Arc<GameData>, name: String, entered: EnteredWorld) -> anyhow::Result<Self> {
-        let map = data.maps.get(&entered.map).cloned().with_context(|| {
+        let map = data.maps.get(entered.map).cloned().with_context(|| {
             format!(
-                "The server put you on the map \"{}\", which this client does not have. \
+                "The server put you on map {}, which this client does not have. \
                  The client's data files are out of date.",
                 entered.map
             )
@@ -233,7 +234,7 @@ impl World {
         }
         self.log = before.log;
         self.destination = before.destination;
-        if self.map.key == before.map.key {
+        if self.map.id == before.map.id {
             self.skills = before.skills;
             self.skills.rejected();
             self.potion_ready = before.potion_ready;

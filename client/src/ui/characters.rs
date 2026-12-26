@@ -102,8 +102,7 @@ impl CharacterScreen {
             ui.label("You have no characters yet. Create your first one below.");
         }
         for character in &self.list {
-            let map = data.maps.get(&character.map).map(|m| m.name.as_str());
-            let map = map.unwrap_or(&character.map);
+            let map = crate::game::names::map_name(data, character.map);
             let selected = self.selected == Some(character.id);
             let button = Button::selectable(selected, RichText::new(&character.name).size(21.0))
                 .right_text(RichText::new(map).color(theme::MUTED))
@@ -151,7 +150,7 @@ mod tests {
         CharacterSummary {
             id: Uuid::from_u128(n),
             name: format!("Hero{n}"),
-            map: "meadow".into(),
+            map: protocol::MapId(2),
         }
     }
 

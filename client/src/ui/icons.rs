@@ -56,7 +56,7 @@ pub fn item(
     painter: &Painter,
     rect: Rect,
     data: &GameData,
-    template: &str,
+    template: protocol::ItemId,
     quantity: u16,
     opacity: f32,
 ) {
@@ -204,7 +204,13 @@ fn metal_or_leather(defense: u32, iron: u32) -> (u32, u32) {
 }
 
 /// A row with picture, name and number, as in shops and offers.
-pub fn inline(ui: &mut egui::Ui, data: &GameData, template: &str, quantity: u16, size: f32) {
+pub fn inline(
+    ui: &mut egui::Ui,
+    data: &GameData,
+    template: protocol::ItemId,
+    quantity: u16,
+    size: f32,
+) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
     theme::slot(ui.painter(), rect, false, false);
     item(ui.painter(), rect.shrink(2.0), data, template, 1, 1.0);

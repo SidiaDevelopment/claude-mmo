@@ -408,7 +408,7 @@ mod tests {
     #[test]
     fn paths_lead_to_the_portals_and_nothing_solid_stands_there() {
         let data = testing::lands();
-        for map in data.maps.values() {
+        for map in &data.maps {
             let layout = testing::layout(map);
             let spawn = Vec2::from(map.spawn);
             for portal in &map.portal {

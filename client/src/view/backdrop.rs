@@ -25,7 +25,7 @@ impl Backdrop {
         sceneries: &mut Sceneries,
         data: &GameData,
     ) -> Result<Self, ModelError> {
-        let map = data.maps.get(&data.game.world.start_map);
+        let map = data.maps.get(data.game.world.start_map);
         Ok(Self {
             scenery: map.map(|m| sceneries.get(ctx, m)).transpose()?,
             center: map.map_or(Vec3::ZERO, |m| Vec3::new(m.spawn[0], 2.0, m.spawn[1])),
