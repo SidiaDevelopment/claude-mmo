@@ -10,7 +10,8 @@
     "requires": [
       "wolves_at_the_gate"
     ],
-    "level": 3
+    "level": 3,
+    "share": false
   },
   "vars": [
     {
@@ -23,7 +24,7 @@
     }
   ],
   "last_var": 2,
-  "last_node": 63,
+  "last_node": 70,
   "nodes": [
     {
       "id": 1,
@@ -71,12 +72,14 @@
         {
           "text": "I will ask him.",
           "when": null,
-          "to": 5
+          "to": 5,
+          "once": false
         },
         {
           "text": "Not today.",
           "when": null,
-          "to": null
+          "to": null,
+          "once": false
         }
       ]
     },
@@ -118,7 +121,11 @@
           "count": 1
         }
       ],
-      "done": null
+      "done": null,
+      "time_limit": 0,
+      "timeout": null,
+      "lost": null,
+      "busy": ""
     },
     {
       "id": 8,
@@ -160,12 +167,14 @@
         {
           "text": "Why would anybody do that?",
           "when": null,
-          "to": 11
+          "to": 11,
+          "once": false
         },
         {
           "text": "Who could have found such a trap?",
           "when": null,
-          "to": 13
+          "to": 13,
+          "once": false
         }
       ]
     },
@@ -236,7 +245,11 @@
       ],
       "text": "Ask Hake Birch, the woodcutter, about iron traps. He works near the gate.",
       "objectives": [],
-      "done": null
+      "done": null,
+      "time_limit": 0,
+      "timeout": null,
+      "lost": null,
+      "busy": ""
     },
     {
       "id": 16,
@@ -303,12 +316,14 @@
         {
           "text": "Berta Pike sends me. She needs it.",
           "when": null,
-          "to": 24
+          "to": 24,
+          "once": false
         },
         {
           "text": "Here are ten gold for your foot. What else do you know?",
-          "when": 43,
-          "to": 21
+          "when": 52,
+          "to": 21,
+          "once": true
         }
       ]
     },
@@ -339,7 +354,7 @@
       "var": 2,
       "op": "=",
       "value": 1,
-      "next": 23
+      "next": 64
     },
     {
       "id": 23,
@@ -402,7 +417,11 @@
           "count": 1
         }
       ],
-      "done": null
+      "done": null,
+      "time_limit": 0,
+      "timeout": null,
+      "lost": null,
+      "busy": ""
     },
     {
       "id": 27,
@@ -428,7 +447,7 @@
         "stage": 26
       },
       "when": 44,
-      "next": 29
+      "next": 67
     },
     {
       "id": 29,
@@ -499,34 +518,7 @@
       ],
       "speaker": "",
       "text": "So there are men in the Meadow. They drive the wolves to my gate, and while I stand here they rob the road. That is worth more than I promised, {player}.",
-      "next": 34
-    },
-    {
-      "id": 34,
-      "kind": "exchange",
-      "at": [
-        5740,
-        800
-      ],
-      "take": [
-        {
-          "item": {
-            "from": 55
-          },
-          "count": 1
-        }
-      ],
-      "take_gold": 0,
-      "give": [
-        {
-          "item": "health_potion",
-          "count": 2
-        }
-      ],
-      "give_gold": 90,
-      "give_xp": 220,
-      "ok": 35,
-      "failed": 38
+      "next": 65
     },
     {
       "id": 35,
@@ -568,18 +560,7 @@
       "give_gold": 50,
       "give_xp": 180,
       "ok": 35,
-      "failed": 38
-    },
-    {
-      "id": 38,
-      "kind": "say",
-      "at": [
-        5980,
-        800
-      ],
-      "speaker": "",
-      "text": "Your bag is too full for what I have for you. Come back when there is some room.",
-      "next": null
+      "failed": null
     },
     {
       "id": 39,
@@ -612,18 +593,6 @@
       ],
       "what": "stage_ready",
       "value": true
-    },
-    {
-      "id": 43,
-      "kind": "and",
-      "at": [
-        3600,
-        340
-      ],
-      "inputs": [
-        52,
-        53
-      ]
     },
     {
       "id": 44,
@@ -740,19 +709,6 @@
       }
     },
     {
-      "id": 53,
-      "kind": "compare",
-      "at": [
-        3680,
-        260
-      ],
-      "a": {
-        "from": 60
-      },
-      "op": "=",
-      "b": 0
-    },
-    {
       "id": 54,
       "kind": "item",
       "at": [
@@ -843,6 +799,110 @@
         260
       ],
       "person": "tanner"
+    },
+    {
+      "id": 64,
+      "kind": "change_regard",
+      "at": [
+        4400,
+        720
+      ],
+      "who": "woodcutter",
+      "by": 15,
+      "next": 23
+    },
+    {
+      "id": 65,
+      "kind": "piece",
+      "at": [
+        5740,
+        800
+      ],
+      "piece": "pay_for_it",
+      "slots": [
+        {
+          "input": 1,
+          "takes": "item",
+          "value": {
+            "from": 55
+          }
+        },
+        {
+          "input": 2,
+          "takes": "number",
+          "value": 1
+        },
+        {
+          "input": 3,
+          "takes": "item",
+          "value": "health_potion"
+        },
+        {
+          "input": 4,
+          "takes": "number",
+          "value": 2
+        },
+        {
+          "input": 5,
+          "takes": "number",
+          "value": 90
+        },
+        {
+          "input": 6,
+          "takes": "number",
+          "value": 220
+        }
+      ],
+      "exits": [
+        {
+          "exit": "paid",
+          "to": 35
+        }
+      ]
+    },
+    {
+      "id": 67,
+      "kind": "branch",
+      "at": [
+        4780,
+        360
+      ],
+      "when": 68,
+      "yes": 70,
+      "no": 29
+    },
+    {
+      "id": 68,
+      "kind": "compare",
+      "at": [
+        4900,
+        260
+      ],
+      "a": {
+        "from": 69
+      },
+      "op": ">",
+      "b": 0
+    },
+    {
+      "id": 69,
+      "kind": "regard",
+      "at": [
+        4700,
+        180
+      ],
+      "who": "woodcutter"
+    },
+    {
+      "id": 70,
+      "kind": "say",
+      "at": [
+        4900,
+        520
+      ],
+      "speaker": "",
+      "text": "Never mind, {player}. For somebody who thinks of my foot I have a second one.",
+      "next": 30
     }
   ]
 }
