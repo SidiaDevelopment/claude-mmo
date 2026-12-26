@@ -408,3 +408,113 @@ a warning; the constancy rule above is an error with a plain reason.
 * "Try it" shows the present value on every value box and line.
 * Tidy up places value boxes close to the slot they feed, above or to the
   left, shared ones near their first user.
+
+## Revision 4: the improvements (user, 2026-12-26)
+
+Dev mode: change freely, no compatibility. Where this section and the text
+above differ, this section holds. Migration 0004 has not been applied
+anywhere that matters: change it in place instead of adding a migration.
+
+### A. Canvas data: groups and notes
+
+A story file may have `"canvas": { "groups": [...], "notes": [...] }`. The
+server ignores it; the format keeps it stable like the rest.
+
+* group: `id`, `name`, `colour`, `nodes` (ids), `folded`. A box is in at
+  most one group. Unfolded it is a named coloured frame; folded it is one
+  block with the pins of the lines that cross its border.
+* note: `id`, `at`, `size`, `text`, `colour`. Free text on the canvas.
+
+### B. Pieces: reusable parts
+
+`data/stories/pieces/<key>.json`, with a permanent number (`PieceId`). A
+piece has `name`, `inputs` (`id`, `name`, type, default; types as the slots
+plus `variable`), one flow entrance, named flow exits, and boxes like a
+story, among them `piece_in`, `piece_out { name }` and value boxes
+`piece_input { input }`. A story uses it with a box `piece` { `piece`,
+`slots` per input, one output per exit }.
+
+Pieces are built in when stories are loaded, so the server never sees them.
+They may contain other pieces (4 deep, no circles) but no entries and no
+`stage`, `start` or `finish` (stage numbers are stored per character).
+Problems inside a piece are reported once, at the piece.
+
+### C. New boxes
+
+* **Areas and objects of a map.** Map files get `[[area]]` (`id`, `key`,
+  `name`, a circle or a polygon) and `[[object]]` (`id`, `key`, `name`,
+  `model`, position, yaw). `AreaId`, `ObjectId`. Objects are entities the
+  client shows and can use ("E Use the old trap").
+* `on_enter` { `area` } and `on_use` { `object` }: entries like `on_kill`.
+  Objectives `reach` (spot or area) and `use` (object).
+* **Time.** A `stage` may have `time_limit` (seconds, constant) and then an
+  output `timeout`; the deadline is stored with the quest and shown in the
+  log and tracker. `wait` { `seconds` up to 60 } is a step in runs without a
+  conversation; it is not stored and is lost when the character leaves.
+* **Escort.** Objective `escort` { `who` person, `to` spot or area }: the
+  person leaves their day, follows the player (with the avoidance) and the
+  objective is met when both are there. The stage gets an output `lost`,
+  taken when they are more than 30 m apart for 20 s, the player leaves the
+  map or logs out. A person is escorted by one player at a time; they
+  return to their day afterwards. Someone else who needs them is told by
+  the stage's `busy` text and may try again later.
+* **Answers that are gone once taken.** An option of a `choice` may have
+  `once`: after the player has chosen it, it is not offered again. Stored
+  with the story's variables in a reserved range.
+* **Quests for a party.** `quest.share`: when someone begins it, the party
+  members within 30 m who could begin it too are asked (a prompt, not a
+  conversation) and begin it at its first stage if they accept.
+
+### D. Regard
+
+Per character and person a number from -100 to 100, 0 at first: what they
+think of the player, across all stories. Value box `regard` { `who` },
+step `change_regard` { `who`, `by` number slot }. Stored like variables.
+
+### E. What the client is told
+
+* **Marks.** For the people and NPCs a player sees, the server says what
+  they have for this player: nothing, talk, a new quest, a step of an
+  active quest, a quest to hand in. Worked out again only when something
+  it depends on changed, at most once a second per player.
+* **Quest log values.** A stage text may show number boxes; the server
+  sends their values with the quest and again when they change (same
+  limit).
+* **Names of places.** Spots and areas have a display `name`.
+
+### F. Reload while the server runs (development)
+
+With `STORY_RELOAD=1` the core looks at `data/stories` every 2 s. Changed
+files are loaded and checked; with errors the old stories stay and the log
+says why. Otherwise they are swapped between two ticks, conversations end,
+stored stages that are gone follow the existing rule, and clients are told
+to read their story files again.
+
+### G. Walk-through (in the story crate, used by the editor and `mmo stories`)
+
+Plays a quest in every way the pretended character can: every answer, day
+and night, with and without the items a branch asks for, killing, picking
+up, reaching, using, waiting out a time limit, losing an escort. It reports
+with the way that leads there: a state from which the quest cannot end, a
+box that is never reached, a reward nobody gets, a required item the story
+never gives and the world does not drop. It stops at a bound and says so.
+
+### H. The editor
+
+* Fold and unfold groups; make a group or a piece from a selection; open a
+  piece on its own canvas; a list of pieces; drag a piece into a story.
+* Notes and coloured frames.
+* Search in the story (Ctrl+F) and in all stories (Ctrl+Shift+F), and
+  "where is this used" for items, monsters, people, variables and pieces.
+* A small map of the canvas in a corner.
+* "Try it" for a whole storyline: one pretended character through all its
+  quests, snapshots to go back, "jump to the start of this quest" (played
+  by the walk-through), regard, time limits and escorts included.
+* "Walk through": the findings as a list; a click replays the way in "Try
+  it".
+* "Rewards": a table of all quests with storyline, level, gold, experience
+  and items, sums per storyline, cells editable where the reward is a
+  written value, and the table out to and in from a CSV file.
+* The new boxes and slots of this revision.
+* The known faults: lines behind boxes, a condition line over the word
+  "always", undo that does not scroll back to the change.
