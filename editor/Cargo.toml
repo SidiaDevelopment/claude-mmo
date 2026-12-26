@@ -15,6 +15,12 @@ workspace = true
 [dependencies]
 engine.workspace = true
 interface = { path = "../crates/interface" }
+# For the stories workspace.
+gamedata.workspace = true
+ids.workspace = true
+story.workspace = true
+serde_json = "1"
+toml_edit = "0.22"
 
 anyhow.workspace = true
 clap = { version = "4.6", features = ["derive"] }

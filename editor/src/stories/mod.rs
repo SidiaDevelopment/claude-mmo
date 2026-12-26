@@ -1,0 +1,1153 @@
+//! The workspace for stories: what persons say, and quests, drawn as boxes
+//! with lines between them. The format, the checks and the rules by which a
+//! story runs are those of the crate `story`; see docs/story-graphs.md.
+
+mod boxes;
+mod canvas;
+mod dialogs;
+mod facts;
+mod graph;
+mod history;
+mod inspector;
+mod layout;
+mod library;
+mod menu;
+mod pick;
+mod playing;
+mod tryit;
+mod vars;
+mod words;
+
+use std::path::PathBuf;
+
+use engine::egui::{
+    self, vec2, Align, Color32, Id, Key, LayerId, Layout, Modifiers, RichText, Ui, UiBuilder,
+};
+use interface::skin;
+use story::NodeId;
+
+use canvas::{Around, Canvas, Frame};
+use dialogs::Dialog;
+use graph::{Clip, Defaults, Pin};
+use library::{Library, NotSaved};
+use menu::{Ask, Menu, What};
+use tryit::{Labels, Try};
+use words::Words;
+
+use crate::workspace::CHOSEN;
+
+/// What the command line can say about stories.
+#[derive(clap::Args)]
+pub struct StoryOptions {
+    /// Start in the stories workspace with this story, by its key
+    #[arg(long, value_name = "KEY")]
+    story: Option<String>,
+    /// The folder of the game data with the stories [default: data, found
+    /// like the assets]
+    #[arg(long, value_name = "FOLDER")]
+    data: Option<PathBuf>,
+    /// Stories: choose the box with this number at the start
+    #[arg(long = "box", value_name = "NUMBER", requires = "story")]
+    chosen: Option<u16>,
+    /// Stories: open the menu for new boxes, with this in its search field
+    #[arg(long, value_name = "SEARCH", requires = "story")]
+    add_menu: Option<String>,
+    /// Stories: try the story out with these steps: talk:guard,next,1,
+    /// kill:wolf,item:flour_sack,go:gate_post
+    #[arg(long, value_name = "STEPS", requires = "story")]
+    play: Option<String>,
+}
+
+impl StoryOptions {
+    /// The workspace is what the editor starts with.
+    pub fn wanted(&self) -> bool {
+        self.story.is_some()
+    }
+}
+
+/// The other workspace was clicked in the bar at the top. For the bar of any
+/// workspace, in a layout from the right to the left.
+pub fn switch(ui: &mut Ui, in_stories: bool) {
+    let stories = ui
+        .selectable_label(in_stories, "Stories")
+        .on_hover_text("What persons say, and quests");
+    if stories.clicked() && !in_stories {
+        ask_switch(ui.ctx(), true);
+    }
+}
+
+fn ask_switch(ctx: &egui::Context, to_stories: bool) {
+    ctx.data_mut(|d| d.insert_temp(Id::unique("switch to stories"), to_stories));
+}
+
+/// Whether somebody asked for the stories (true) or away from them.
+pub fn take_switch(ctx: &egui::Context) -> Option<bool> {
+    ctx.data_mut(|d| d.remove_temp(Id::unique("switch to stories")))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tab {
+    Box,
+    Story,
+    Try,
+}
+
+pub struct Stories {
+    folder: PathBuf,
+    /// Err: the game data cannot be read.
+    library: Result<Library, String>,
+    /// The key of the open story.
+    open: String,
+    canvas: Canvas,
+    clip: Clip,
+    tab: Tab,
+    play: Try,
+    dialog: Option<Dialog>,
+    note: String,
+    /// The text of the chosen box wants the keyboard.
+    focus: bool,
+    shortcuts_open: bool,
+    /// The window may close, whatever is not saved.
+    pub leave: bool,
+}
+
+impl Default for Stories {
+    /// The first story of the usual folder.
+    fn default() -> Self {
+        Self::at(data_folder(None))
+    }
+}
+
+fn data_folder(given: Option<PathBuf>) -> PathBuf {
+    let folder = given.or_else(|| interface::file::locate("data"));
+    folder.unwrap_or_else(|| PathBuf::from("data"))
+}
+
+impl Stories {
+    /// Opens the folder of the game data. What the command line asks for and
+    /// is not there is an error; a folder that cannot be read is shown.
+    pub fn new(options: &StoryOptions) -> Result<Self, String> {
+        let mut stories = Self::at(data_folder(options.data.clone()));
+        let Some(key) = &options.story else {
+            return Ok(stories);
+        };
+        if let Err(problem) = &stories.library {
+            return Err(problem.clone());
+        }
+        if !stories.open(key) {
+            return Err(format!("there is no story \"{key}\""));
+        }
+        stories.start(options)?;
+        Ok(stories)
+    }
+
+    fn at(folder: PathBuf) -> Self {
+        let library = Library::load(&folder);
+        let first = library.as_ref().ok().and_then(|l| l.entries.first());
+        Self {
+            open: first.map_or_else(String::new, |entry| entry.key.clone()),
+            folder,
+            library,
+            canvas: Canvas::default(),
+            clip: Clip::default(),
+            tab: Tab::Story,
+            play: Try::default(),
+            dialog: None,
+            note: String::new(),
+            focus: false,
+            shortcuts_open: false,
+            leave: false,
+        }
+    }
+
+    /// The things of the command line that a picture shows.
+    fn start(&mut self, options: &StoryOptions) -> Result<(), String> {
+        let Some(index) = self.index() else {
+            return Ok(());
+        };
+        let Ok(library) = &mut self.library else {
+            return Ok(());
+        };
+        if let Some(id) = options.chosen.map(NodeId) {
+            let story = library.entries[index].story();
+            if story.is_none_or(|story| graph::node(story, id).is_none()) {
+                return Err(format!("the story has no box {id}"));
+            }
+            library.entries[index].look.choose([id]);
+            library.entries[index].look.frame = Some(Frame::Reveal);
+            self.tab = Tab::Box;
+        }
+        if let Some(steps) = &options.play {
+            self.tab = Tab::Try;
+            self.play.prepare(library, index);
+            self.play.play(steps, &Labels::of(library))?;
+        }
+        if let Some(search) = &options.add_menu {
+            let at = egui::pos2(700.0, 130.0);
+            let mut menu = Menu::new(What::Add { from: None }, at, egui::Pos2::ZERO);
+            menu.search.clone_from(search);
+            self.canvas.menu = Some(menu);
+        }
+        Ok(())
+    }
+
+    fn index(&self) -> Option<usize> {
+        self.library.as_ref().ok()?.position(&self.open)
+    }
+
+    /// False if there is no such story.
+    pub fn open(&mut self, key: &str) -> bool {
+        let there = self
+            .library
+            .as_ref()
+            .is_ok_and(|l| l.position(key).is_some());
+        if there && self.open != key {
+            let unsaved = self.index().zip(self.library.as_ref().ok());
+            let before = unsaved.map(|(index, library)| &library.entries[index]);
+            if let Some(entry) = before.filter(|entry| entry.changed()) {
+                self.note = format!(
+                    "\"{}\" is not saved yet. Its changes are kept while the editor is open.",
+                    entry.name()
+                );
+            }
+            key.clone_into(&mut self.open);
+            self.canvas.menu = None;
+            if self.tab == Tab::Box {
+                self.tab = Tab::Story;
+            }
+        }
+        there
+    }
+
+    fn unsaved(&self) -> Vec<String> {
+        self.library
+            .as_ref()
+            .map_or_else(|_| Vec::new(), Library::unsaved)
+    }
+
+    /// Whether the window may close now. If not, it asks.
+    pub fn may_close(&mut self) -> bool {
+        let unsaved = self.unsaved();
+        if unsaved.is_empty() || self.leave {
+            return true;
+        }
+        self.dialog = Some(Dialog::Close(unsaved));
+        false
+    }
+
+    pub fn title(&self) -> String {
+        let mark = if self.unsaved().is_empty() { "" } else { " *" };
+        let path = self.folder.join("stories").join(&self.open);
+        format!("MMO editor - {}.json{mark}", path.display())
+    }
+
+    /// One frame of the workspace in the whole window.
+    pub fn show(&mut self, ctx: &egui::Context) {
+        let builder = UiBuilder::new()
+            .layer_id(LayerId::background())
+            .max_rect(ctx.content_rect());
+        let mut root = Ui::new(ctx.clone(), Id::unique("stories"), builder);
+        root.spacing_mut().item_spacing = vec2(8.0, 6.0);
+        if self.dialog.is_none() {
+            self.keys(ctx);
+        }
+        egui::Panel::top("story bar").show(&mut root, |ui| self.bar(ui));
+        egui::Panel::bottom("story note").show(&mut root, |ui| self.status(ui));
+        if let Err(problem) = &self.library {
+            let problem = problem.clone();
+            egui::CentralPanel::default().show(&mut root, |ui| self.broken_data(ui, &problem));
+            return;
+        }
+        egui::Panel::left("story list")
+            .exact_size(320.0)
+            .show(&mut root, |ui| self.list(ui));
+        egui::Panel::right("story side")
+            .exact_size(440.0)
+            .show(&mut root, |ui| self.side(ui));
+        egui::Panel::bottom("story problems").show(&mut root, |ui| self.problems(ui));
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(Color32::from_rgb(24, 24, 27)))
+            .show(&mut root, |ui| self.middle(ui));
+        self.menus(ctx);
+        self.dialogs(ctx);
+        self.shortcuts(ctx);
+        let busy = ctx.input(|i| i.pointer.any_down()) || ctx.egui_wants_keyboard_input();
+        if let Ok(library) = &mut self.library {
+            for entry in &mut library.entries {
+                if let Some(history) = &mut entry.history {
+                    history.settle(busy);
+                }
+            }
+            library.check();
+        }
+    }
+
+    fn broken_data(&mut self, ui: &mut Ui, problem: &str) {
+        ui.add_space(40.0);
+        ui.heading("The game data cannot be read");
+        ui.label(format!("Folder: {}", self.folder.display()));
+        ui.colored_label(skin::PROBLEM, problem);
+        ui.label("Stories can only be opened when the rest of the game data is in order.");
+        if ui.button("Try again").clicked() {
+            *self = Self::at(self.folder.clone());
+        }
+    }
+
+    // --------------------------------------------------------- the frame ---
+
+    fn bar(&mut self, ui: &mut Ui) {
+        ui.add_space(3.0);
+        ui.horizontal(|ui| {
+            let index = self.index();
+            let entry = self.library.as_ref().ok().zip(index);
+            let entry = entry.map(|(library, index)| &library.entries[index]);
+            let changed = entry.is_some_and(library::Entry::changed);
+            let history = entry.and_then(|entry| entry.history.as_ref());
+            let (undo, redo) = history.map_or((false, false), |h| (h.can_undo(), h.can_redo()));
+            let there = history.is_some();
+            let save = egui::Button::new(if changed { "Save *" } else { "Save" });
+            let hint = "Writes the story to its file (Ctrl+S)";
+            if ui.add_enabled(changed, save).on_hover_text(hint).clicked() {
+                self.save(false);
+            }
+            if ui
+                .add_enabled(undo, egui::Button::new("Undo"))
+                .on_hover_text("Ctrl+Z")
+                .clicked()
+            {
+                self.step(false);
+            }
+            if ui
+                .add_enabled(redo, egui::Button::new("Redo"))
+                .on_hover_text("Ctrl+Y")
+                .clicked()
+            {
+                self.step(true);
+            }
+            let hint = "Reads all stories and the game data again from the disk";
+            if ui.button("Reload").on_hover_text(hint).clicked() {
+                self.reload(false);
+            }
+            ui.separator();
+            let add = ui.add_enabled(there, egui::Button::new("+ Add a box"));
+            if add
+                .on_hover_text("Also with a right click where it is to be, or N")
+                .clicked()
+            {
+                self.add_menu(ui.cursor().left_bottom());
+            }
+            let hint = "Puts all boxes in order: from left to right, branches below each other";
+            if ui
+                .add_enabled(there, egui::Button::new("Tidy up"))
+                .on_hover_text(hint)
+                .clicked()
+            {
+                self.arrange();
+            }
+            ui.toggle_value(&mut self.canvas.snap, "Snap")
+                .on_hover_text("Boxes are pulled onto the grid. Hold Alt to drag freely.");
+            ui.separator();
+            let scale = entry_scale(self.library.as_ref().ok(), index);
+            if ui
+                .add_enabled(there, egui::Button::new(format!("{:.0} %", scale * 100.0)))
+                .on_hover_text("Scroll to zoom. Click to show the whole story (F).")
+                .clicked()
+            {
+                self.frame(Frame::All);
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("Shortcuts").clicked() {
+                    self.shortcuts_open = !self.shortcuts_open;
+                }
+                ui.separator();
+                switch(ui, true);
+                let interface = ui
+                    .selectable_label(false, "Interface")
+                    .on_hover_text("The screens of the interface");
+                if interface.clicked() {
+                    ask_switch(ui.ctx(), false);
+                }
+            });
+        });
+        ui.add_space(3.0);
+    }
+
+    fn status(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.label(&self.note);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if let Some(at) = self.canvas.pointer {
+                    ui.monospace(format!("x {:>5.0}  y {:>5.0}", at.x, at.y));
+                }
+            });
+        });
+    }
+
+    /// The stories, and where the open one begins.
+    fn list(&mut self, ui: &mut Ui) {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.strong("Stories");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.small_button("New story").clicked() {
+                    self.dialog = Some(Dialog::New {
+                        name: String::new(),
+                        quest: false,
+                    });
+                }
+            });
+        });
+        let Ok(library) = &self.library else {
+            return;
+        };
+        let (mut open, mut dialog, mut copy) = (None, None, None);
+        egui::ScrollArea::vertical()
+            .id_salt("stories")
+            .max_height(ui.available_height() * 0.6)
+            .show(ui, |ui| {
+                for (index, entry) in library.entries.iter().enumerate() {
+                    let response = story_row(ui, entry, entry.key == self.open);
+                    if response.clicked() {
+                        open = Some(entry.key.clone());
+                    }
+                    response.context_menu(|ui| {
+                        if ui.button("Open").clicked() {
+                            open = Some(entry.key.clone());
+                        }
+                        if ui.button("Rename").clicked() {
+                            dialog = Some(Dialog::rename(entry));
+                        }
+                        if ui.button("Duplicate").clicked() {
+                            copy = Some(index);
+                        }
+                        ui.separator();
+                        if ui.button("Delete").clicked() {
+                            dialog = Some(Dialog::delete(library, index));
+                        }
+                    });
+                }
+                if library.entries.is_empty() {
+                    ui.weak("There are no stories yet.");
+                }
+            });
+        if let Some(index) = self.index() {
+            ui.horizontal(|ui| {
+                let entry = &library.entries[index];
+                if ui.button("Rename").clicked() {
+                    dialog = Some(Dialog::rename(entry));
+                }
+                if ui.button("Duplicate").clicked() {
+                    copy = Some(index);
+                }
+                if ui.button("Delete").clicked() {
+                    dialog = Some(Dialog::delete(library, index));
+                }
+            });
+        }
+        ui.separator();
+        ui.strong("Where it begins");
+        let mut go = None;
+        if let Some(story) = self
+            .index()
+            .and_then(|index| library.entries[index].story())
+        {
+            let words = Words {
+                story,
+                facts: &library.facts,
+            };
+            egui::ScrollArea::vertical()
+                .id_salt("begins")
+                .show(ui, |ui| {
+                    let begins = story.nodes.iter().filter(|n| graph::is_entry(&n.kind));
+                    let mut begins: Vec<_> = begins.collect();
+                    begins.sort_by_key(|node| (node.at[1], node.at[0]));
+                    for node in begins {
+                        let content = words.content(&node.kind);
+                        let rows: Vec<&str> = content
+                            .rows
+                            .iter()
+                            .take(2)
+                            .map(|(_, row)| row.as_str())
+                            .collect();
+                        let text = format!("{}: {}", content.title, rows.join(" "));
+                        let label = egui::Button::selectable(false, text).truncate();
+                        if ui.add(label).on_hover_text("Shows this box").clicked() {
+                            go = Some(node.id);
+                        }
+                    }
+                });
+        }
+        if let Some(index) = copy {
+            self.duplicate_story(index);
+        }
+        if let Some(key) = open {
+            self.open(&key);
+        }
+        if dialog.is_some() {
+            self.dialog = dialog;
+        }
+        if let Some(id) = go {
+            self.go(id);
+        }
+    }
+
+    fn side(&mut self, ui: &mut Ui) {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.tab, Tab::Box, "Box");
+            ui.selectable_value(&mut self.tab, Tab::Story, "Story")
+                .on_hover_text("Its name, the quest, and what it remembers");
+            ui.selectable_value(&mut self.tab, Tab::Try, "Try it")
+                .on_hover_text("Play the story here, without the game");
+        });
+        ui.separator();
+        let index = self.index();
+        let focus = std::mem::take(&mut self.focus);
+        let Self {
+            library: Ok(library),
+            play,
+            ..
+        } = self
+        else {
+            return;
+        };
+        let Some(index) = index else {
+            ui.weak("No story is open.");
+            return;
+        };
+        if self.tab == Tab::Try {
+            play.prepare(library, index);
+            playing::show(ui, play, library, index);
+            return;
+        }
+        let Library { entries, facts, .. } = library;
+        let entry = &mut entries[index];
+        let Some(history) = &mut entry.history else {
+            ui.colored_label(skin::PROBLEM, "The file of this story cannot be read.");
+            return;
+        };
+        let (mut go, mut change_key) = (None, false);
+        egui::ScrollArea::vertical()
+            .id_salt(("story fields", self.tab == Tab::Box))
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                if self.tab == Tab::Story {
+                    change_key = inspector::settings(ui, &mut history.story).change_key;
+                } else if let Some(id) = entry.look.only() {
+                    go = inspector::node(ui, &mut history.story, id, facts, focus);
+                } else {
+                    let many = entry.look.chosen.len();
+                    pick::card(
+                        ui,
+                        if many > 1 {
+                            "Several boxes are chosen"
+                        } else {
+                            "No box is chosen"
+                        },
+                        |ui| {
+                            if many > 1 {
+                                ui.weak(format!(
+                                    "{many} boxes. They can be moved, copied and deleted together."
+                                ));
+                            } else {
+                                ui.weak("Click a box to change it.");
+                                ui.weak("Right click beside the boxes adds one there.");
+                                ui.weak("Drag from a dot at the right side of a box to say what comes next.");
+                            }
+                        },
+                    );
+                }
+            });
+        if change_key {
+            self.dialog = Some(Dialog::rename(entry));
+        }
+        if let Some(id) = go {
+            self.go(id);
+        }
+    }
+
+    fn problems(&mut self, ui: &mut Ui) {
+        let Some((library, index)) = self.library.as_ref().ok().zip(self.index()) else {
+            return;
+        };
+        let entry = &library.entries[index];
+        let errors = entry.errors();
+        let warnings = entry.problems.len() - errors;
+        ui.add_space(3.0);
+        ui.horizontal(|ui| {
+            ui.strong("Problems");
+            if entry.problems.is_empty() {
+                ui.label(RichText::new("none").color(skin::GAIN));
+                return;
+            }
+            if errors > 0 {
+                ui.colored_label(skin::PROBLEM, count(errors, "error"));
+            }
+            if warnings > 0 {
+                ui.colored_label(CHOSEN, count(warnings, "warning"));
+            }
+            if entry.history.is_none() {
+                ui.label(
+                    "The file cannot be read completely. It has to be repaired first, and \
+                     is not written from here.",
+                );
+            } else if errors > 0 {
+                ui.label("The game server refuses to start with a story that has errors.");
+            }
+        });
+        let mut go = None;
+        if !entry.problems.is_empty() {
+            egui::ScrollArea::vertical()
+                .id_salt("problems")
+                .max_height(120.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    for problem in &entry.problems {
+                        let color = if problem.is_error() {
+                            skin::PROBLEM
+                        } else {
+                            CHOSEN
+                        };
+                        let place = match problem.node {
+                            Some(id) => format!("Box {id}"),
+                            None => "Story".to_owned(),
+                        };
+                        ui.horizontal(|ui| {
+                            ui.colored_label(color, place);
+                            let words = words::problem(problem);
+                            let label = egui::Button::selectable(false, words).truncate();
+                            if ui.add(label).clicked() {
+                                go = problem.node;
+                            }
+                        });
+                    }
+                });
+        }
+        ui.add_space(3.0);
+        if let Some(id) = go {
+            self.go(id);
+        }
+    }
+
+    fn middle(&mut self, ui: &mut Ui) {
+        let index = self.index();
+        let Self {
+            library: Ok(library),
+            canvas,
+            play,
+            ..
+        } = self
+        else {
+            return;
+        };
+        let Some(index) = index else {
+            ui.centered_and_justified(|ui| ui.weak("Make a new story, or open one."));
+            return;
+        };
+        let generation = library.generation;
+        let Library { entries, facts, .. } = library;
+        let entry = &mut entries[index];
+        let Some(history) = &mut entry.history else {
+            ui.centered_and_justified(|ui| {
+                ui.label(
+                    "This file cannot be read completely, so it is not shown: saving it would \
+                     lose what could not be read.\nThe problems are listed below. Repair the \
+                     file and press \"Reload\".",
+                )
+            });
+            return;
+        };
+        // As it was before this frame: the boxes are measured by it.
+        let story = history.story.clone();
+        let around = Around {
+            words: Words {
+                story: &story,
+                facts,
+            },
+            generation,
+            problems: &entry.problems,
+            lit: (self.tab == Tab::Try).then_some(&play.lit),
+        };
+        let chosen = entry.look.chosen.clone();
+        if let Some(note) = canvas.show(ui, history, &mut entry.look, &around) {
+            self.note = note;
+        }
+        // While a story is tried out, that stays in view.
+        if chosen != entry.look.chosen && !entry.look.chosen.is_empty() && self.tab != Tab::Try {
+            self.tab = Tab::Box;
+        }
+    }
+
+    fn menus(&mut self, ctx: &egui::Context) {
+        let Some(mut menu) = self.canvas.menu.take() else {
+            return;
+        };
+        let (ask, stays) = menu.show(ctx, self.clip.len());
+        let (what, at) = (menu.what, menu.canvas);
+        if stays {
+            self.canvas.menu = Some(menu);
+        }
+        if let Some(ask) = ask {
+            let from = match what {
+                What::Add { from } => from,
+                _ => None,
+            };
+            self.apply(ask, Some(at), from);
+        }
+    }
+
+    // ------------------------------------------------------- what is done ---
+
+    fn keys(&mut self, ctx: &egui::Context) {
+        let pressed = |modifiers, key| ctx.input_mut(|input| input.consume_key(modifiers, key));
+        if pressed(Modifiers::COMMAND, Key::S) {
+            self.save(false);
+        }
+        if ctx.egui_wants_keyboard_input() || self.canvas.menu.is_some() {
+            return;
+        }
+        let (copy, cut, paste) = ctx.input(|input| {
+            let has = |wanted: fn(&egui::Event) -> bool| input.events.iter().any(wanted);
+            (
+                has(|e| matches!(e, egui::Event::Copy)),
+                has(|e| matches!(e, egui::Event::Cut)),
+                has(|e| matches!(e, egui::Event::Paste(_))),
+            )
+        });
+        if copy || cut {
+            self.apply(if cut { Ask::Cut } else { Ask::Copy }, None, None);
+            // The system tells the editor to paste only if there is a text.
+            if !self.clip.is_empty() {
+                ctx.copy_text(format!("{} from the story editor", self.boxes_copied()));
+            }
+        }
+        if paste {
+            self.apply(Ask::Paste, self.canvas.pointer, None);
+        }
+        if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
+            || pressed(Modifiers::COMMAND, Key::Y)
+        {
+            self.step(true);
+        } else if pressed(Modifiers::COMMAND, Key::Z) {
+            self.step(false);
+        }
+        if pressed(Modifiers::COMMAND, Key::D) {
+            self.apply(Ask::Duplicate, None, None);
+        }
+        if pressed(Modifiers::NONE, Key::Delete) || pressed(Modifiers::NONE, Key::Backspace) {
+            self.apply(Ask::Delete, None, None);
+        }
+        if pressed(Modifiers::SHIFT, Key::F) {
+            self.frame(Frame::Chosen);
+        } else if pressed(Modifiers::NONE, Key::F) || pressed(Modifiers::COMMAND, Key::Num0) {
+            self.frame(Frame::All);
+        }
+        if pressed(Modifiers::NONE, Key::N) {
+            let pointer = ctx.input(|i| i.pointer.hover_pos());
+            let on = pointer.filter(|at| self.canvas.space.contains(*at));
+            self.add_menu(on.unwrap_or(self.canvas.space.center()));
+        }
+        let all = pressed(Modifiers::COMMAND, Key::A);
+        let none = pressed(Modifiers::NONE, Key::Escape);
+        let mut by = [0, 0];
+        for (key, x, y) in [
+            (Key::ArrowLeft, -1, 0),
+            (Key::ArrowRight, 1, 0),
+            (Key::ArrowUp, 0, -1),
+            (Key::ArrowDown, 0, 1),
+        ] {
+            if pressed(Modifiers::NONE, key) {
+                by = [x * graph::GRID, y * graph::GRID];
+            }
+        }
+        self.with_story(|history, look| {
+            if all {
+                look.choose(history.story.nodes.iter().map(|node| node.id));
+            } else if none {
+                look.choose([]);
+            }
+            for node in &mut history.story.nodes {
+                if by != [0, 0] && look.chosen.contains(&node.id) {
+                    node.at = [
+                        node.at[0].saturating_add(by[0]),
+                        node.at[1].saturating_add(by[1]),
+                    ];
+                }
+            }
+        });
+    }
+
+    fn boxes_copied(&self) -> String {
+        count(self.clip.len(), "box")
+    }
+
+    fn with_story<T>(
+        &mut self,
+        with: impl FnOnce(&mut history::History, &mut canvas::Look) -> T,
+    ) -> Option<T> {
+        let index = self.index()?;
+        let entry = &mut self.library.as_mut().ok()?.entries[index];
+        let history = entry.history.as_mut()?;
+        Some(with(history, &mut entry.look))
+    }
+
+    fn step(&mut self, redo: bool) {
+        self.with_story(|history, look| {
+            if redo {
+                history.redo();
+            } else {
+                history.undo();
+            }
+            look.keep(&history.story);
+        });
+    }
+
+    fn frame(&mut self, frame: Frame) {
+        self.with_story(|_, look| look.frame = Some(frame));
+    }
+
+    /// Chooses a box and brings it into view.
+    fn go(&mut self, id: NodeId) {
+        self.with_story(|_, look| {
+            look.choose([id]);
+            look.frame = Some(Frame::Reveal);
+        });
+        if self.tab == Tab::Story {
+            self.tab = Tab::Box;
+        }
+    }
+
+    fn add_menu(&mut self, at: egui::Pos2) {
+        let view = self.with_story(|_, look| look.view).flatten();
+        let Some(view) = view else {
+            return;
+        };
+        // From the button in the bar: into the middle of what is shown.
+        let on = if self.canvas.space.contains(at) {
+            at
+        } else {
+            self.canvas.space.center()
+        };
+        let menu = Menu::new(What::Add { from: None }, at, view.to_canvas(on));
+        self.canvas.menu = Some(menu);
+    }
+
+    fn arrange(&mut self) {
+        let boxes = std::mem::take(&mut self.canvas.boxes);
+        self.with_story(|history, look| {
+            layout::arrange(&mut history.story, |id| boxes.size(id).y);
+            look.frame = Some(Frame::All);
+        });
+        self.canvas.boxes = boxes;
+        self.note = "Put all boxes in order. Ctrl+Z takes it back.".to_owned();
+    }
+
+    fn apply(&mut self, ask: Ask, at: Option<egui::Pos2>, from: Option<(NodeId, Pin)>) {
+        match ask {
+            Ask::Add(name) => {
+                let Ok(library) = &self.library else {
+                    return;
+                };
+                let first = |list: &[facts::Thing]| {
+                    list.first().map_or_else(String::new, |t| t.key.clone())
+                };
+                let defaults = Defaults {
+                    who: first(&library.facts.who),
+                    monster: first(&library.facts.monsters),
+                    item: first(&library.facts.items),
+                };
+                let at = canvas::place(at.unwrap_or_default(), from.is_some());
+                let added = self.with_story(|history, look| {
+                    let kind = graph::new_kind(name, &history.story, &defaults)?;
+                    let id = graph::add(&mut history.story, kind, at, from)?;
+                    look.choose([id]);
+                    Some(id)
+                });
+                if added.flatten().is_some() {
+                    self.tab = Tab::Box;
+                    self.focus = true;
+                } else {
+                    self.note = "The story has no more numbers for boxes.".to_owned();
+                }
+            }
+            Ask::Copy | Ask::Cut => {
+                let clip = self.with_story(|h, look| graph::copy(&h.story, &look.chosen));
+                if let Some(clip) = clip.filter(|clip| !clip.is_empty()) {
+                    self.clip = clip;
+                    self.note = format!("Copied {}.", self.boxes_copied());
+                    if ask == Ask::Cut {
+                        self.delete_chosen(false);
+                    }
+                }
+            }
+            Ask::Paste => self.paste(at),
+            Ask::Duplicate => {
+                self.with_story(|history, look| {
+                    let clip = graph::copy(&history.story, &look.chosen);
+                    let new = graph::paste(&mut history.story, &clip, [40, 40]);
+                    if !new.is_empty() {
+                        look.choose(new);
+                    }
+                });
+            }
+            Ask::Delete => self.delete_chosen(false),
+            Ask::Isolate => {
+                self.with_story(|history, look| {
+                    for id in &look.chosen {
+                        graph::isolate(&mut history.story, *id);
+                    }
+                });
+            }
+            Ask::Disconnect(from, pin) => {
+                self.with_story(|h, _| graph::disconnect(&mut h.story, from, pin));
+            }
+            Ask::FrameChosen => self.frame(Frame::Chosen),
+        }
+    }
+
+    fn paste(&mut self, at: Option<egui::Pos2>) {
+        let clip = std::mem::take(&mut self.clip);
+        let center = self.canvas.space.center();
+        self.with_story(|history, look| {
+            let middle = look.view.map(|view| view.to_canvas(center));
+            let to = at.or(middle).unwrap_or_default();
+            let by = clip
+                .bounds(vec2(boxes::WIDTH, 100.0))
+                .map_or([0, 0], |bounds| canvas::paste_by(bounds, to));
+            let new = graph::paste(&mut history.story, &clip, by);
+            if !new.is_empty() {
+                look.choose(new);
+            }
+        });
+        self.clip = clip;
+    }
+
+    /// Deletes the chosen boxes or line. Players may be in a stage, so that is
+    /// asked about first, unless `sure`.
+    fn delete_chosen(&mut self, sure: bool) {
+        let Some((library, index)) = self.library.as_ref().ok().zip(self.index()) else {
+            return;
+        };
+        let entry = &library.entries[index];
+        let stages: Vec<NodeId> = entry
+            .look
+            .chosen
+            .iter()
+            .copied()
+            .filter(|id| entry.is_saved_stage(*id))
+            .collect();
+        if !stages.is_empty() && !sure {
+            self.dialog = Some(Dialog::DeleteStages(stages));
+            return;
+        }
+        self.with_story(|history, look| {
+            if let Some((from, pin)) = look.line.take() {
+                graph::disconnect(&mut history.story, from, pin);
+            } else {
+                graph::delete(&mut history.story, &look.chosen);
+                look.choose([]);
+            }
+        });
+    }
+
+    /// Writes the open story to its file. `anyway`: also over changes that
+    /// somebody else made there.
+    fn save(&mut self, anyway: bool) -> bool {
+        let Some(index) = self.index() else {
+            return false;
+        };
+        let Ok(library) = &mut self.library else {
+            return false;
+        };
+        library.check();
+        let saved = library.save(index, anyway);
+        self.note = match saved {
+            Ok(path) => {
+                let errors = library.entries[index].errors();
+                if errors > 0 {
+                    format!(
+                        "Saved {}, but it has {}: the game server refuses to start until they \
+                         are corrected.",
+                        path.display(),
+                        count(errors, "error")
+                    )
+                } else {
+                    format!("Saved {}.", path.display())
+                }
+            }
+            Err(NotSaved::ChangedOnDisk) => {
+                self.dialog = Some(Dialog::ChangedOnDisk);
+                return false;
+            }
+            Err(NotSaved::Failed(reason)) => {
+                self.note = format!("Not saved. {reason}");
+                return false;
+            }
+        };
+        true
+    }
+
+    fn save_all(&mut self) -> bool {
+        let Ok(library) = &self.library else {
+            return false;
+        };
+        let changed = library.entries.iter().filter(|entry| entry.changed());
+        let keys: Vec<String> = changed.map(|entry| entry.key.clone()).collect();
+        let was_open = self.open.clone();
+        for key in keys {
+            self.open = key;
+            if !self.save(false) {
+                return false;
+            }
+        }
+        self.open = was_open;
+        true
+    }
+
+    fn reload(&mut self, sure: bool) {
+        let index = self.index();
+        let Ok(library) = &mut self.library else {
+            *self = Self::at(self.folder.clone());
+            return;
+        };
+        let changed = index.is_some_and(|index| library.entries[index].changed());
+        if changed && !sure {
+            self.dialog = Some(Dialog::Reload);
+            return;
+        }
+        self.note = match library.reload(index) {
+            Ok(()) => "Read everything again.".to_owned(),
+            // What was open stays open.
+            Err(problem) => format!("Cannot read the game data: {problem}"),
+        };
+        if self.index().is_none() {
+            let library = self.library.as_ref().ok();
+            let first = library.and_then(|library| library.entries.first());
+            self.open = first.map_or_else(String::new, |entry| entry.key.clone());
+        }
+    }
+
+    fn duplicate_story(&mut self, index: usize) {
+        let Ok(library) = &mut self.library else {
+            return;
+        };
+        match library.duplicate(index) {
+            Ok(new) => {
+                let key = library.entries[new].key.clone();
+                self.open(&key);
+                self.tab = Tab::Story;
+                self.note = "Made a copy. Give it a name, and save it.".to_owned();
+            }
+            Err(problem) => self.note = problem,
+        }
+    }
+
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        let rows = [
+            ("Click", "Choose a box or a line"),
+            ("Shift or Ctrl + click", "Choose one more, or one less"),
+            (
+                "Shift + drag beside the boxes",
+                "Choose all boxes in a frame",
+            ),
+            (
+                "Ctrl + drag beside the boxes",
+                "The same, and keep what is chosen",
+            ),
+            ("Drag a box", "Move the chosen boxes"),
+            ("Alt + drag", "Move without the grid"),
+            ("Drag from a dot to a box", "Draw a line"),
+            ("Drag from a dot to nowhere", "Add the box that comes next"),
+            ("Alt + click a dot", "Take its line away"),
+            (
+                "Right click",
+                "Menu: add a box, or what can be done with one",
+            ),
+            ("N", "Add a box where the mouse is"),
+            ("Scroll", "Zoom"),
+            ("Drag beside the boxes, middle drag", "Move the view"),
+            ("F, Shift+F", "Show the whole story, the chosen boxes"),
+            ("Arrows", "Move the chosen boxes by one step of the grid"),
+            ("Ctrl+C, X, V, D", "Copy, cut, paste, duplicate"),
+            ("Ctrl+A, Esc", "Choose all, nothing"),
+            ("Del", "Delete the chosen boxes or line"),
+            ("Ctrl+Z, Ctrl+Y", "Undo, redo"),
+            ("Ctrl+S", "Save"),
+        ];
+        egui::Window::new("Shortcuts")
+            .id(Id::unique("story shortcuts"))
+            .open(&mut self.shortcuts_open)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                egui::Grid::new("story shortcuts")
+                    .num_columns(2)
+                    .striped(true)
+                    .show(ui, |ui| {
+                        for (keys, what) in rows {
+                            ui.strong(keys);
+                            ui.label(what);
+                            ui.end_row();
+                        }
+                    });
+            });
+    }
+}
+
+fn entry_scale(library: Option<&Library>, index: Option<usize>) -> f32 {
+    let entry = library.zip(index).map(|(l, index)| &l.entries[index]);
+    let view = entry.and_then(|entry| entry.look.view);
+    view.map_or(1.0, |view| view.scale)
+}
+
+fn story_row(ui: &mut Ui, entry: &library::Entry, open: bool) -> egui::Response {
+    let quest = entry.story().is_some_and(|story| story.quest.is_some());
+    let (errors, all) = (entry.errors(), entry.problems.len());
+    let row = ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let name = words::short(entry.name(), 26);
+        let label = ui.selectable_label(open, name);
+        if quest {
+            ui.label(RichText::new("quest").small().color(skin::NPC_NAME));
+        }
+        if errors > 0 {
+            let mark = RichText::new(count(errors, "error")).small();
+            ui.label(mark.color(skin::PROBLEM));
+        } else if all > 0 {
+            let mark = RichText::new(count(all, "warning")).small();
+            ui.label(mark.color(CHOSEN));
+        }
+        if entry.changed() {
+            ui.label(RichText::new("not saved").color(CHOSEN).small());
+        }
+        label
+    });
+    let id = entry
+        .id()
+        .map_or_else(|| "?".to_owned(), |id| id.to_string());
+    let hint = format!("{}.json, number {id}", entry.key);
+    let label = row.inner.on_hover_text(hint);
+    // Close below the name.
+    let font = egui::FontId::proportional(10.5);
+    let size = vec2(ui.available_width(), 12.0);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let at = rect.left_top() + vec2(8.0, -5.0);
+    let color = ui.visuals().weak_text_color();
+    ui.painter()
+        .text(at, egui::Align2::LEFT_TOP, &entry.key, font, color);
+    label
+}
+
+/// "1 error", "2 errors".
+fn count(many: usize, what: &str) -> String {
+    match (many, what) {
+        (1, _) => format!("1 {what}"),
+        (_, "box") => format!("{many} boxes"),
+        _ => format!("{many} {what}s"),
+    }
+}
+
+#[cfg(test)]
+mod testing;
+#[cfg(test)]
+mod tests;

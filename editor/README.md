@@ -1,8 +1,10 @@
 # The editor
 
-`mmo-editor` is the tool for the parts of the game that are data. It has one
-workspace so far: the screens of the interface. Effects and the placing of
-things on maps are meant to follow as further workspaces in the same program.
+`mmo-editor` is the tool for the parts of the game that are data. It has two
+workspaces: the screens of the interface ("Interface") and what persons say
+and quests ("Stories", see [Stories](#stories)). The buttons at the top right
+switch between them. Effects and the placing of things on maps are meant to
+follow as further workspaces in the same program.
 
 ```
 cargo run -p editor
@@ -211,3 +213,87 @@ Something new for a screen to show is added in both places.
 `mmo-editor --picture FILE` saves a picture of the editor and ends, without
 showing a window; `--select own/health` chooses an element first,
 `--outlines` shows all outlines.
+
+## Stories
+
+```
+cargo run -p editor -- --story wolves_at_the_gate
+```
+
+or click "Stories" at the top right. The workspace shows the stories in
+`data/stories` (`--data` names another folder of game data) as boxes with
+lines between them. A story is a conversation with somebody, a quest, or
+both. What the boxes mean and how a story runs is in
+[docs/story-graphs.md](../docs/story-graphs.md); the format, the checks and
+the rules are in `crates/story`, which the server uses as well.
+
+### The window
+
+* **Left:** all stories, with what is a quest, what has problems and what is
+  not saved; new, rename, duplicate, delete. Below, where the open story
+  begins: a click shows that box.
+* **Middle:** the boxes. A run begins at a green box and follows the lines to
+  the right. Each box has a dot at the left, where lines arrive, and a dot at
+  the right for each way it can go on. An empty dot leads nowhere: there the
+  run ends.
+* **Right:** "Box" has the fields of the chosen box, "Story" the name, the
+  quest and the variables, "Try it" plays the story.
+* **Bottom:** the problems, checked after every change. A click shows the
+  box. A story with errors can be saved, but the game server refuses to start
+  with it.
+
+### A small quest
+
+1. "New story", a name, tick "It is a quest".
+2. Right click in the middle, "Spoken to". At the right choose who, write
+   what the player chooses to begin ("Do you need help?"), and add the
+   condition "The state of a quest" of this story is "not started".
+3. Drag from the dot of that box to an empty place, choose "Line", and write
+   what is said. In the same way add "Answers" with "Yes" and "No".
+4. From the dot of "Yes" drag to an empty place: "Start the quest", and from
+   there "Stage": what the quest log says, and an objective such as killing
+   three wolves.
+5. A second "Spoken to" for the reward, with the conditions that the stage of
+   the quest is that one and that the stage is fulfilled. Then a "Line",
+   "Take and give" (gold, items, experience), and from "it went through" to
+   "End the quest". Lead "it was not possible" to a line that says the bag is
+   full.
+6. "Try it": speak to the person, answer, press "Kill" three times, and speak
+   to them again. The way that was taken is lit up. Nothing of this touches
+   the game or its database.
+7. "Tidy up" puts the boxes in order; Ctrl+S saves. The server reads stories
+   when it starts.
+
+### Good to know
+
+* Numbers of stories, boxes and variables are never used twice, because
+  characters in the database refer to them. Deleting a story notes its number
+  in `data/retired.toml`.
+* Deleting a stage that is already saved asks first: players in it lose the
+  quest.
+* Persons, monsters, items and places are chosen from lists. A new one is
+  added to the game data first; "Reload" then reads it.
+* The name of a story can be changed at any time. Changing its key renames the
+  file and every mention in other stories at once, which undo does not take
+  back.
+* If a file was changed by somebody else since it was opened, saving asks
+  whose version is to stay. A file that cannot be read completely is not
+  shown and never written.
+* "Shortcuts" at the top right lists the mouse and the keys.
+
+### Pictures without a window
+
+`--picture FILE --size 2560x1440` works here too, with `--story KEY`, `--box
+NUMBER` (chooses a box), `--add-menu SEARCH` (opens the menu) and `--play
+STEPS` (tries the story: `talk:guard,next,1,kill:wolf,item:wolf_pelt,go:gate_post`;
+a number is the answer that is chosen).
+
+### In the code
+
+`editor/src/stories`: `library` (the files), `history` (undo), `graph` (what
+can be done with boxes and lines), `vars`, `layout` ("Tidy up"), `words` (all
+that is said about a box), `boxes` and `canvas` (drawing and the mouse),
+`menu`, `inspector`, `pick` (fields), `tryit` and `playing`, `dialogs`, and
+`mod` (the window). The boxes are drawn with egui directly and not with a
+library for node graphs, so that the story file is the only model: nothing
+has to be converted, and what was not changed is saved as it was.
