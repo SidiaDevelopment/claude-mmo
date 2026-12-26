@@ -92,6 +92,12 @@ where it is used:
   should glow, so that one variable serves flames, embers and light.
 - A name that is not declared is an error; a variable that nothing uses is a
   warning.
+- What a variable gives is a number with a fraction, so it cannot stand for
+  a `burst`, which is a whole number of particles. Use it for the `rate`.
+- When a number of a finished effect is put behind a variable, the default
+  must give that number again, to the last bit. That is why a factor may read
+  `7.0000005` and not `7`: the nearest one that does. Leave such factors as
+  they are.
 - Everything is checked with the values of the file. Keep the bounds so
   narrow that every setting between them still gives a sound effect.
 
