@@ -4,6 +4,7 @@
 # Coordinates are metres on the ground plane, written [x, z]. The ground is
 # flat at height 0. Players cannot leave the rectangle min..max.
 
+id = 2
 key = "meadow"
 name = "Meadow"
 min = [-64.0, -64.0]

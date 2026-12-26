@@ -16,7 +16,7 @@ const AUTHOR: &str = "bots-seed";
 
 #[derive(Debug, Clone, Default)]
 pub struct Seed<'a> {
-    /// Template and units, one bag slot each.
+    /// Key of the item and units, one bag slot each.
     pub items: &'a [(&'a str, u16)],
     pub gold: i64,
     pub place: Option<(&'a str, Vec3)>,
@@ -43,25 +43,26 @@ async fn give(backend: &'static Backend, character: Uuid, seed: &Seed<'_>) -> Re
             .await?;
     ensure!(owner.is_none(), "the character is in the world already");
     for (slot, (template, units)) in seed.items.iter().enumerate() {
+        let template = backend.item_id(template)?;
         let (item, slot) = (Uuid::new_v4(), i16::try_from(slot)?);
         sqlx::query(
-            "INSERT INTO items (id, template_key, owner_character_id, location, slot, quantity, minted_from)
+            "INSERT INTO items (id, template_id, owner_character_id, location, slot, quantity, minted_from)
              VALUES ($1, $2, $3, 'bag', $4, $5, $1)",
         )
         .bind(item)
-        .bind(template)
+        .bind(i32::from(template))
         .bind(character)
         .bind(slot)
         .bind(i32::from(*units))
         .execute(&mut *tx)
         .await?;
         sqlx::query(
-            "INSERT INTO item_audit (item_id, template_key, action, reason, character_id,
+            "INSERT INTO item_audit (item_id, template_id, action, reason, character_id,
                  to_location, to_slot, core_id, owner_epoch, quantity, op_id)
              VALUES ($1, $2, 'mint', 'loot', $3, 'bag', $4, $5, 0, $6, $1)",
         )
         .bind(item)
-        .bind(template)
+        .bind(i32::from(template))
         .bind(character)
         .bind(slot)
         .bind(AUTHOR)
@@ -87,9 +88,9 @@ async fn give(backend: &'static Backend, character: Uuid, seed: &Seed<'_>) -> Re
         .await?;
     }
     if let Some((map, at)) = seed.place {
-        sqlx::query("UPDATE characters SET map_key = $2, pos_x = $3, pos_z = $4 WHERE id = $1")
+        sqlx::query("UPDATE characters SET map_id = $2, pos_x = $3, pos_z = $4 WHERE id = $1")
             .bind(character)
-            .bind(map)
+            .bind(i32::from(backend.map_id(map)?))
             .bind(at.x)
             .bind(at.z)
             .execute(&mut *tx)

@@ -126,7 +126,7 @@ impl Shared {
                     .ok_or_else(no_such_character)?;
             }
 
-            let Some(core) = self.registry.host_of(&row.map_key) else {
+            let Some(core) = self.registry.host_of(row.map_id) else {
                 if let (true, Some(owner)) = (evicted, &row.owner_core) {
                     db::release(&self.pool, character, owner, row.owner_epoch)
                         .await
@@ -148,13 +148,13 @@ impl Shared {
                 continue;
             };
             return match self.admit(core.clone(), account, character, epoch).await {
-                Ok(map_key) => {
+                Ok(map_id) => {
                     tracing::info!(%character, core = core.id, epoch, "character entered the world");
                     Ok(EnterWorldReply {
                         core_id: core.id,
                         core_grpc_addr: core.grpc_addr,
                         owner_epoch: epoch,
-                        map_key,
+                        map_id,
                         character_name: row.name,
                     })
                 }
@@ -175,14 +175,14 @@ impl Shared {
     }
 
     /// Asks a core to load a character it has just been made the owner of.
-    /// Returns the map it is on.
+    /// Returns the map it is on, as the core says it.
     pub async fn admit(
         &self,
         mut core: Core,
         account: Uuid,
         character: Uuid,
         epoch: i64,
-    ) -> Result<String, Status> {
+    ) -> Result<u32, Status> {
         let request = AdmitCharacterRequest {
             character_id: character.to_string(),
             owner_epoch: epoch,
@@ -190,6 +190,6 @@ impl Shared {
         };
         self.call_core(self.core_call_timeout, core.client.admit_character(request))
             .await
-            .map(|reply| reply.map_key)
+            .map(|reply| reply.map_id)
     }
 }

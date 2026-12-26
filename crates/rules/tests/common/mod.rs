@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use proptest::prelude::*;
 use rules::{
-    Action, Change, Inventory, Item, Layout,
+    Action, Change, Inventory, Item, ItemId, Layout,
     Place::{self, Bag, Equipped},
     TemplateRules,
 };
@@ -17,23 +17,32 @@ pub const LAYOUT: Layout = Layout {
     equipment_slots: 4,
 };
 
-pub const TEMPLATES: [&str; 8] = [
-    "sword", "helmet", "armor", "ring", "cape", "pelt", "potion", "arrow",
-];
+pub const SWORD: ItemId = ItemId(1);
+pub const HELMET: ItemId = ItemId(2);
+pub const ARMOR: ItemId = ItemId(3);
+pub const RING: ItemId = ItemId(4);
+pub const CAPE: ItemId = ItemId(5);
+pub const PELT: ItemId = ItemId(6);
+pub const POTION: ItemId = ItemId(7);
+pub const ARROW: ItemId = ItemId(8);
+pub const ENDLESS: ItemId = ItemId(9);
+pub const ZERO: ItemId = ItemId(10);
 
-/// "cape" belongs in a slot that does not exist. "potion" stacks to 10,
-/// "arrow" to 3.
-pub fn rules_of(template: &str) -> TemplateRules {
+pub const TEMPLATES: [ItemId; 8] = [SWORD, HELMET, ARMOR, RING, CAPE, PELT, POTION, ARROW];
+
+/// A cape belongs in a slot that does not exist. A potion stacks to 10,
+/// an arrow to 3.
+pub fn rules_of(template: ItemId) -> TemplateRules {
     let (equipment_slot, max_stack) = match template {
-        "sword" => (Some(0), 1),
-        "helmet" => (Some(1), 1),
-        "armor" => (Some(2), 1),
-        "ring" => (Some(3), 1),
-        "cape" => (Some(9), 1),
-        "potion" => (None, 10),
-        "arrow" => (None, 3),
-        "endless" => (None, u16::MAX),
-        "zero" => (None, 0),
+        SWORD => (Some(0), 1),
+        HELMET => (Some(1), 1),
+        ARMOR => (Some(2), 1),
+        RING => (Some(3), 1),
+        CAPE => (Some(9), 1),
+        POTION => (None, 10),
+        ARROW => (None, 3),
+        ENDLESS => (None, u16::MAX),
+        ZERO => (None, 0),
         _ => (None, 1),
     };
     TemplateRules {
@@ -46,17 +55,17 @@ pub fn id(n: u128) -> Uuid {
     Uuid::from_u128(n)
 }
 
-pub fn item(n: u128, template: &str, place: Place, quantity: u16) -> Item {
+pub fn item(n: u128, template: ItemId, place: Place, quantity: u16) -> Item {
     Item {
         id: id(n),
-        template: template.into(),
+        template,
         place,
         quantity,
     }
 }
 
-pub fn inventory(items: &[(u128, &str, Place, u16)]) -> Inventory {
-    let items = items.iter().map(|(n, t, p, q)| item(*n, t, *p, *q));
+pub fn inventory(items: &[(u128, ItemId, Place, u16)]) -> Inventory {
+    let items = items.iter().map(|(n, t, p, q)| item(*n, *t, *p, *q));
     Inventory::restore(LAYOUT, items).unwrap()
 }
 
@@ -66,12 +75,12 @@ pub fn contents(inventory: &Inventory) -> Vec<(u128, Place, u16)> {
     inventory.items().map(entry).collect()
 }
 
-pub type Units = BTreeMap<String, u64>;
+pub type Units = BTreeMap<ItemId, u64>;
 
 pub fn units<'a>(items: impl IntoIterator<Item = &'a Item>) -> Units {
     let mut units = Units::new();
     for item in items {
-        *units.entry(item.template.clone()).or_default() += u64::from(item.quantity);
+        *units.entry(item.template).or_default() += u64::from(item.quantity);
     }
     units
 }
@@ -90,7 +99,7 @@ pub fn check_sound(inventory: &Inventory) -> Result<(), TestCaseError> {
             Equipped(s) => s < layout.equipment_slots,
         };
         prop_assert!(in_bounds, "{:?}", item);
-        let max = rules_of(&item.template).max_stack;
+        let max = rules_of(item.template).max_stack;
         prop_assert!((1..=max).contains(&item.quantity), "{:?}", item);
     }
     Ok(())
@@ -126,7 +135,7 @@ impl<O: Copy + PartialEq + std::fmt::Debug> Database<O> {
             prop_assert!(self.used.insert(change.item), "id used before");
             let item = Item {
                 id: change.item,
-                template: change.template.clone(),
+                template: change.template,
                 place: at,
                 quantity,
             };

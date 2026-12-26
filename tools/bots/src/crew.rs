@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use collision::distance;
-use protocol::{ItemView, Vec3};
+use protocol::{ItemView, MapId, Vec3};
 use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Instant;
@@ -63,7 +63,8 @@ pub struct Log {
     pub counters: Counters,
     pub times_stuck: u32,
     pub errands_done: u32,
-    pub map: String,
+    /// `None` before it has entered the world.
+    pub map: Option<MapId>,
     pub rtt: Duration,
     pub connection: String,
     /// Longest time between two frames of the bot itself. If this is as long
@@ -156,7 +157,8 @@ impl Crew {
             crew.add(joined.context("a bot crashed")??)?;
         }
         // They walk there by themselves.
-        let there = |l: &Log| l.walked > 0.0 && l.map == HUNTING_MAP;
+        let hunting_map = backend.map_id(HUNTING_MAP)?;
+        let there = |l: &Log| l.walked > 0.0 && l.map == Some(hunting_map);
         crew.wait_all(
             "reaching the hunting grounds",
             Duration::from_secs(90),
@@ -181,8 +183,8 @@ impl Crew {
     /// Takes over a bot that shall stay around `home` on its present map.
     pub fn add_at(&mut self, bot: Bot, home: Vec3) -> Result<()> {
         let style = self.orders.borrow().style;
-        let map = bot.me()?.map.clone();
-        self.employ(bot, Fighter::new(&map, home, style))
+        let map = bot.me()?.map;
+        self.employ(bot, Fighter::new(map, home, style))
     }
 
     fn employ(&mut self, bot: Bot, fighter: Fighter) -> Result<()> {
@@ -437,7 +439,7 @@ async fn live(
         log.counters = c.clone();
         log.times_stuck = fighter.times_stuck;
         log.errands_done = fighter.errands_done;
-        log.map.clone_from(&me.map);
+        log.map = Some(me.map);
         log.rtt = bot.rtt();
         log.connection = bot.connection_state();
         log.longest_frame = log.longest_frame.max(frame);

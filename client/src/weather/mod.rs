@@ -9,6 +9,7 @@ pub mod schedule;
 pub mod sound;
 
 use engine::{RainQuality, Vec2, Vec3};
+use protocol::MapId;
 pub use worldclock::weather::State;
 
 use front::{blows_to, Front, Passage};
@@ -309,7 +310,9 @@ fn gust(time: f64) -> f32 {
 /// A map and a time on the clock of its server.
 #[derive(Debug, Clone, Copy)]
 pub struct Place<'a> {
-    pub map: &'a str,
+    pub map: MapId,
+    /// What its weather is drawn from, see [`Schedule::of`]: the key of the map.
+    pub sky: &'a str,
     pub time: f64,
 }
 
@@ -338,7 +341,7 @@ pub struct Control {
     pub frozen: Frozen,
     /// Seconds that the schedule is ahead of everybody else's.
     skipped: f64,
-    map: String,
+    map: Option<MapId>,
     chosen: Option<Choice>,
     /// The way to the weather that was chosen, and how long ago it began.
     arrival: Option<(Passage, f64)>,
@@ -363,7 +366,7 @@ impl Default for Control {
             speed: 1.0,
             frozen: Frozen::default(),
             skipped: 0.0,
-            map: String::new(),
+            map: None,
             chosen: None,
             arrival: None,
             fade: None,
@@ -413,10 +416,10 @@ impl Control {
         own_time: f64,
         passed: f32,
     ) -> Shown {
-        let schedule = Schedule::of(place.map);
-        let fresh = self.last.is_none() || self.map != place.map;
+        let schedule = Schedule::of(place.sky);
+        let fresh = self.last.is_none() || self.map != Some(place.map);
         if fresh {
-            place.map.clone_into(&mut self.map);
+            self.map = Some(place.map);
             (self.fade, self.arrival) = (None, None);
             self.struck.clear();
             self.last = None;
@@ -623,7 +626,7 @@ impl Control {
 
     /// To the next change of the schedule: the front begins to come.
     pub fn next_front(&mut self, place: Place) {
-        let schedule = Schedule::of(place.map);
+        let schedule = Schedule::of(place.sky);
         let time = place.time + self.skipped;
         self.begin_fade();
         // A moment later, or rounding could leave it before the change.
@@ -654,7 +657,7 @@ impl Control {
     }
 
     pub fn report(&self, place: Place, chosen: Choice) -> Report {
-        let schedule = Schedule::of(place.map);
+        let schedule = Schedule::of(place.sky);
         let time = place.time + self.skipped;
         let (before, front) = schedule.at(time);
         let (from, to, way) = match (chosen, &self.arrival) {
@@ -705,8 +708,16 @@ mod tests {
 
     const TOWN: &str = "town";
 
+    fn at(time: f64) -> Place<'static> {
+        Place {
+            map: MapId(1),
+            sky: TOWN,
+            time,
+        }
+    }
+
     fn step(control: &mut Control, time: f64, chosen: Choice) -> Shown {
-        let place = Place { map: TOWN, time };
+        let place = at(time);
         control.advance(place, chosen, Flashes::Full, time, 0.1)
     }
 
@@ -768,7 +779,8 @@ mod tests {
     fn the_next_front_is_where_the_schedule_changes() {
         let mut control = Control::default();
         let place = Place {
-            map: TOWN,
+            map: MapId(1),
+            sky: TOWN,
             time: 1000.0,
         };
         let before = step(&mut control, 1000.0, Choice::Automatic);
@@ -795,7 +807,7 @@ mod tests {
             speed: 60.0,
             ..Control::default()
         };
-        let place = |time| Place { map: TOWN, time };
+        let place = |time| at(time);
         let left = |control: &Control, time| {
             let report = control.report(place(time), Choice::Automatic);
             report.next_change.expect("it follows the schedule")
@@ -862,7 +874,7 @@ mod tests {
             if i % 97 == 0 {
                 control.strike_now(time, i % 2 == 0);
             }
-            let place = Place { map: TOWN, time };
+            let place = at(time);
             let choice = Choice::Automatic;
             let shown = control.advance(place, choice, Flashes::Full, time, 1.0 / 60.0);
             if let Some(flash) = shown.flash {

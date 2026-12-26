@@ -27,8 +27,8 @@ pub fn entity_at(
         let height = models.height(&entity.kind);
         let radius = match &entity.kind {
             Kind::Player { .. } => 0.45,
-            Kind::Monster { key, .. } => {
-                world.data.monsters.get(key).map_or(0.5, |m| m.radius) + 0.1
+            Kind::Monster { id, .. } => {
+                world.data.monsters.get(*id).map_or(0.5, |m| m.radius) + 0.1
             }
             Kind::Npc { .. } => 0.55,
             Kind::Loot { .. } => 0.4,

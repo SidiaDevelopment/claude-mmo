@@ -1,6 +1,9 @@
 //! Players, monsters, merchants, loot, skill effects and the marks on the
 //! ground around them.
 
+use protocol::ItemId;
+use protocol::MonsterId;
+use protocol::NpcId;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -49,7 +52,7 @@ const TILT_ASIDE: f32 = 0.6;
 /// Half the distance between two feet: on a slope a person stands so much
 /// deeper that neither is in the air.
 const STANCE: f32 = 0.13;
-/// What bandits hold: the thing they drop.
+/// What bandits hold: the thing they drop. By the keys of the data files.
 const BANDITS_WEAPON: (&str, &str) = ("bandit", "bandit_saber");
 
 /// A model, how large and in which colour it is drawn, and how fast it goes
@@ -80,11 +83,12 @@ pub struct Models {
     /// The same with more and more holes, see [`fading`].
     faded_player: Vec<AnimatedModel>,
     build: Build,
-    monsters: HashMap<String, Figure>,
-    npcs: HashMap<String, Figure>,
+    monsters: HashMap<MonsterId, Figure>,
+    npcs: HashMap<NpcId, Figure>,
     townsfolk: Townsfolk,
-    /// By item template.
-    weapons: HashMap<String, Weapon>,
+    weapons: HashMap<ItemId, Weapon>,
+    /// See [`BANDITS_WEAPON`].
+    armed: HashMap<MonsterId, ItemId>,
     loot: Mesh,
     portal: Mesh,
     /// The same with a darker light in it, for when the engine makes glowing
@@ -113,28 +117,27 @@ impl Models {
                 four_legged: false,
             })
         };
+        let bandit = data.monsters.id_of(BANDITS_WEAPON.0);
+        let armed = bandit.zip(data.items.id_of(BANDITS_WEAPON.1));
         let mut monsters = HashMap::new();
-        for monster in data.monsters.values() {
+        for monster in &data.monsters {
             // The animals' steps are made for about this pace.
-            let stride = if monster.key == BANDITS_WEAPON.0 {
-                4.8
-            } else {
-                4.2
-            };
+            let two_legged = Some(monster.id) == bandit;
+            let stride = if two_legged { 4.8 } else { 4.2 };
             let mut one = figure(&monster.model, stride * monster.scale)?;
             one.scale = monster.scale;
-            one.four_legged = monster.key != BANDITS_WEAPON.0;
+            one.four_legged = !two_legged;
             if let Some([r, g, b]) = monster.tint {
                 one.tint = Color::linear(r, g, b);
             }
-            monsters.insert(monster.key.clone(), one);
+            monsters.insert(monster.id, one);
         }
         let mut npcs = HashMap::new();
-        for npc in data.npcs.values() {
-            npcs.insert(npc.key.clone(), figure(&npc.model, 4.8)?);
+        for npc in &data.npcs {
+            npcs.insert(npc.id, figure(&npc.model, 4.8)?);
         }
         let mut weapons = HashMap::new();
-        for item in data.items.values() {
+        for item in &data.items {
             if let Some(model) = &item.model {
                 let data = load_gltf(assets.join(model))?;
                 let faded = fading::steps(&data).map(|mesh| ctx.create_mesh(&mesh));
@@ -142,7 +145,7 @@ impl Models {
                     mesh: ctx.create_mesh(&data)?,
                     faded: faded.collect::<Result<_, _>>()?,
                 };
-                weapons.insert(item.key.clone(), weapon);
+                weapons.insert(item.id, weapon);
             }
         }
         let portal = load_gltf(assets.join("models/portal.gltf"))?;
@@ -162,14 +165,14 @@ impl Models {
         );
         let model = ctx.create_animated_model(&player)?;
         let mut known = HashMap::from([("models/player.gltf".to_owned(), model.clone())]);
-        for npc in data.npcs.values() {
-            if let Some(figure) = npcs.get(&npc.key) {
+        for npc in &data.npcs {
+            if let Some(figure) = npcs.get(&npc.id) {
                 known.insert(npc.model.clone(), figure.model.clone());
             }
         }
         Ok(Self {
             build,
-            townsfolk: Townsfolk::load(ctx, assets, known)?,
+            townsfolk: Townsfolk::load(ctx, assets, data, known)?,
             faded_player: faded.collect::<Result<_, _>>()?,
             player: Figure {
                 model,
@@ -181,6 +184,7 @@ impl Models {
             monsters,
             npcs,
             weapons,
+            armed: armed.into_iter().collect(),
             loot: still("models/loot.gltf")?,
             portal: ctx.create_mesh(&portal)?,
             portal_in_glow: ctx.create_mesh(&dimmed(portal, PORTAL_IN_GLOW))?,
@@ -194,16 +198,17 @@ impl Models {
     fn figure(&self, kind: &Kind) -> Option<&Figure> {
         match kind {
             Kind::Player { .. } => Some(&self.player),
-            Kind::Monster { key, .. } => self.monsters.get(key),
-            Kind::Npc { key, .. } => self.npcs.get(key),
+            // Whom this client does not know looks like a player.
+            Kind::Monster { id, .. } => self.monsters.get(id).or(Some(&self.player)),
+            Kind::Npc { id, .. } => self.npcs.get(id).or(Some(&self.player)),
             // The first are in `townsfolk`.
             Kind::Townsperson { .. } | Kind::Loot { .. } | Kind::Portal { .. } => None,
         }
     }
 
     /// How far from its middle a body reaches, along the ground.
-    fn length(&self, monster: &str) -> f32 {
-        self.monsters.get(monster).map_or(0.5, |f| {
+    fn length(&self, monster: MonsterId) -> f32 {
+        self.monsters.get(&monster).map_or(0.5, |f| {
             let (lo, hi) = f.model.bounds();
             hi.max(-lo).with_y(0.0).max_element() * f.scale
         })
@@ -213,7 +218,7 @@ impl Models {
     /// move, so it is larger than the body.
     fn radius_in_grass(&self, kind: &Kind) -> f32 {
         match kind {
-            Kind::Monster { key, .. } => (self.length(key) * 1.3).max(PERSON_IN_GRASS),
+            Kind::Monster { id, .. } => (self.length(*id) * 1.3).max(PERSON_IN_GRASS),
             _ => PERSON_IN_GRASS,
         }
     }
@@ -223,7 +228,7 @@ impl Models {
         match kind {
             Kind::Loot { .. } => self.loot.bounds().1.y,
             Kind::Portal { .. } => self.portal.bounds().1.y,
-            Kind::Townsperson { person, .. } => self.townsfolk.height(person),
+            Kind::Townsperson { person, .. } => self.townsfolk.height(*person),
             _ => self.figure(kind).map_or(1.0, Figure::height),
         }
     }
@@ -234,13 +239,13 @@ impl Models {
     }
 
     /// The weapon someone holds, by what they are.
-    fn weapon<'a>(&'a self, kind: &Kind) -> Option<&'a Weapon> {
-        let template = match kind {
-            Kind::Player { weapon, .. } => weapon.as_deref()?,
-            Kind::Monster { key, .. } if key == BANDITS_WEAPON.0 => BANDITS_WEAPON.1,
+    fn weapon(&self, kind: &Kind) -> Option<&Weapon> {
+        let item = match kind {
+            Kind::Player { weapon, .. } => weapon.as_ref()?,
+            Kind::Monster { id, .. } => self.armed.get(id)?,
             _ => return None,
         };
-        self.weapons.get(template)
+        self.weapons.get(item)
     }
 }
 
@@ -420,7 +425,7 @@ impl Actors {
             dead: world.dead,
         };
         let me = Kind::Player {
-            weapon: world.inventory.weapon().map(|i| i.template.clone()),
+            weapon: world.inventory.weapon().map(|i| i.template),
             level: world.stats.level,
         };
         self.character(ctx, models, scenery, world, world.you, &me, &own, now);
@@ -466,7 +471,7 @@ impl Actors {
                 dead: true,
             };
             let kind = Kind::Monster {
-                key: corpse.monster.clone(),
+                id: corpse.monster,
                 elite: false,
             };
             self.character(ctx, models, scenery, world, corpse.id, &kind, &pose, now);
@@ -481,7 +486,7 @@ impl Actors {
             draw_flare(ctx, models, scenery, flare, part);
         }
         self.lights.show(ctx, world, now);
-        let length = |monster: &str| models.length(monster);
+        let length = |monster: MonsterId| models.length(monster);
         self.sparks.show(ctx, world, now, scenery, length);
     }
 
@@ -596,14 +601,14 @@ fn draw_target_ring(
 ) -> Option<(Vec3, f32)> {
     let target = world.target_entity()?;
     let (radius, color) = match &target.kind {
-        Kind::Monster { key, .. } => {
+        Kind::Monster { id, .. } => {
             // Around the whole body, which is longer than it is wide.
             let color = if world.attacking() {
                 0xff3020
             } else {
                 0xffa020
             };
-            (models.length(key) + 0.2, color)
+            (models.length(*id) + 0.2, color)
         }
         Kind::Npc { .. } => (PLAYER_RING, 0xffd84a),
         _ => (PLAYER_RING, 0x40a0ff),

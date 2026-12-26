@@ -310,12 +310,9 @@ fn who(ui: &mut Ui, world: &World, member: &MemberView, leads: bool) {
 }
 
 pub fn whereabouts(world: &World, member: &MemberView) -> String {
-    match &member.map {
+    match member.map {
         _ if !member.online => "Offline".to_owned(),
-        Some(map) => {
-            let known = world.data.maps.get(map);
-            known.map_or_else(|| map.clone(), |m| m.name.clone())
-        }
+        Some(map) => crate::game::names::map_name(&world.data, map).to_owned(),
         None => "Online".to_owned(),
     }
 }
@@ -327,16 +324,20 @@ mod tests {
 
     #[test]
     fn where_someone_is() {
-        let member = |online, map: Option<&str>| MemberView {
+        let member = |online, map| MemberView {
             name: "Bob".into(),
             online,
-            map: map.map(str::to_owned),
+            map,
         };
         let world = world();
         assert_eq!(whereabouts(&world, &member(false, None)), "Offline");
         assert_eq!(whereabouts(&world, &member(true, None)), "Online");
-        let town = &world.data.maps["town"].name;
-        assert_eq!(&whereabouts(&world, &member(true, Some("town"))), town);
-        assert_eq!(whereabouts(&world, &member(true, Some("moon"))), "moon");
+        let town = &world.data.maps["town"];
+        assert_eq!(
+            &whereabouts(&world, &member(true, Some(town.id))),
+            &town.name
+        );
+        let unknown = Some(protocol::MapId(60_000));
+        assert_eq!(whereabouts(&world, &member(true, unknown)), "Unknown place");
     }
 }

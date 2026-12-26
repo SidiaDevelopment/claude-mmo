@@ -4,7 +4,7 @@ use effects::HitKind;
 use inventory::Potion;
 use protocol::{
     ActionError, ActionKind, EntityKind, EntityMove, GameEvent, ItemError, LogoutCancel,
-    LogoutEvent, MoveAck, MoveUpdate, ShopError, TradeEvent, TradeRequest,
+    LogoutEvent, MoveAck, MoveUpdate, PersonId, ShopError, TradeEvent, TradeRequest,
 };
 
 fn attack(attacker: u32, target: u32, damage: u32, target_hp: u32) -> GameEvent {
@@ -182,10 +182,10 @@ fn skill_use_and_its_cooldown() {
     w.use_skill(0, 1.0);
     w.use_skill(0, 1.1);
     assert_eq!(w.take_requests().len(), 1, "asked once");
-    let key = w.skills.0[0].def.key.clone();
+    let key = w.skills.0[0].def.id;
     let used = GameEvent::SkillUsed {
         caster: YOU,
-        skill: key.clone(),
+        skill: key,
     };
     w.on_event(used, 1.2);
     let skill = Some(key);
@@ -250,7 +250,7 @@ fn skills_without_a_target_and_without_mana() {
     let mut w = world();
     let area = w.skills.with_hotkey(2).unwrap();
     w.use_skill(area, 0.0);
-    let skill = w.skills.0[area].def.key.clone();
+    let skill = w.skills.0[area].def.id;
     let target = None;
     assert_eq!(w.take_requests(), [GameRequest::UseSkill { skill, target }]);
     w.stats.mana = 3;
@@ -278,7 +278,7 @@ fn another_map_is_a_new_start_with_the_same_character() {
     let mut old = world();
     old.on_event(wolf(7, 2.0), 0.0);
     old.start_attack(0.0);
-    old.skills.used("power_strike", 0.0);
+    old.skills.used(old.data.skills["power_strike"].id, 0.0);
     old.trade.asked = Some(trade::Invite {
         from: EntityId(9),
         name: "Bob".into(),
@@ -396,14 +396,14 @@ fn whoever_leaves_stops_walking_and_fighting() {
 fn buying_and_selling() {
     let mut w = world_on("town");
     w.on_event(merchant(5, 2.0), 0.0);
-    w.buy("health_potion", 1, 0.0);
+    w.buy(item_id("health_potion"), 1, 0.0);
     assert!(w.take_requests().is_empty(), "no shop is open");
     w.interact(0.0);
     assert!(w.shop.is_some());
-    w.buy("health_potion", 1, 0.0);
+    w.buy(item_id("health_potion"), 1, 0.0);
     assert!(w.refused.take().unwrap().contains("more gold"));
     w.stats.gold = 1000;
-    w.buy("health_potion", 5, 0.0);
+    w.buy(item_id("health_potion"), 5, 0.0);
     let requests = w.take_requests();
     let [GameRequest::Shop { req, .. }] = requests[..] else {
         panic!("{requests:?}");
@@ -541,23 +541,24 @@ fn world_time_does_not_jump_when_a_map_is_entered() {
 #[test]
 fn townsfolk_have_names_and_nothing_can_be_done_with_them() {
     let mut w = world_on("town");
-    let kind = |person: &str| EntityKind::Townsperson {
-        person: person.into(),
-        doing: "walk".into(),
+    let (persons, activities) = (&shared().people["town"].persons, &shared().activities);
+    let kind = |person| EntityKind::Townsperson {
+        person,
+        doing: activities["walk"].id,
     };
-    w.on_event(spawn(5, 2.0, kind("smith")), 0.0);
-    w.on_event(spawn(6, 3.0, kind("stranger")), 0.0);
+    w.on_event(spawn(5, 2.0, kind(persons["smith"].id)), 0.0);
+    w.on_event(spawn(6, 3.0, kind(PersonId(60_000))), 0.0);
     let smith = &w.entities[&EntityId(5)];
     assert_eq!(smith.name, "Bram Holt");
     assert!(!smith.is_targetable() && !smith.is_shop());
-    assert_eq!(w.entities[&EntityId(6)].name, "stranger");
+    assert_eq!(w.entities[&EntityId(6)].name, "Stranger");
     let doing = GameEvent::Doing {
         id: EntityId(5),
-        doing: "hammer".into(),
+        doing: activities["hammer"].id,
     };
     w.on_event(doing, 1.0);
     let entities::Kind::Townsperson { doing, .. } = &w.entities[&EntityId(5)].kind else {
         panic!("still a townsperson");
     };
-    assert_eq!(doing, "hammer");
+    assert_eq!(*doing, activities["hammer"].id);
 }

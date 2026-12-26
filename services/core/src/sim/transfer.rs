@@ -12,10 +12,9 @@
 //! owns it and nothing has changed; afterwards this core cannot write to it
 //! any more. So whatever is lost on the way, the character is in one place.
 
-use std::sync::Arc;
 use std::time::Instant;
 
-use protocol::{LogoutCancel, TradeClosed};
+use protocol::{LogoutCancel, MapId, TradeClosed};
 use rpc::core::DropReason;
 use uuid::Uuid;
 
@@ -28,7 +27,7 @@ use crate::store::StoreError;
 use crate::world::{TransferCall, TransferOutcome};
 
 pub(super) struct Transfer {
-    target_map: Arc<str>,
+    target_map: MapId,
     target: [f32; 2],
     step: Step,
 }
@@ -49,7 +48,7 @@ enum Step {
 pub(super) struct Handover {
     pub character: Uuid,
     pub session: Session,
-    target_map: Arc<str>,
+    target_map: MapId,
 }
 
 impl Sim {
@@ -96,7 +95,7 @@ impl Sim {
             return;
         };
         *transfer = Some(Transfer {
-            target_map: portal.target_map.as_str().into(),
+            target_map: portal.target_map,
             target: portal.target_pos,
             step: Step::Draining {
                 give_up: now + self.timings.transfer_patience,
@@ -165,9 +164,9 @@ impl Sim {
                 instance: stay.instance,
             },
             epoch: stay.epoch,
-            source_map: state.key.clone(),
+            source_map: state.id,
             source: player.character.position,
-            target_map: transfer.target_map.clone(),
+            target_map: transfer.target_map,
             target: transfer.target,
         };
         if self.outputs.transfers.send(call).is_err() {
@@ -188,7 +187,7 @@ impl Sim {
                 TransferOutcome::Moved {
                     core_grpc_addr,
                     epoch,
-                } => session.send_transferred(character, core_grpc_addr, epoch, &target_map),
+                } => session.send_transferred(character, core_grpc_addr, epoch, target_map),
                 _ => session.send_dropped(character, DropReason::TransferFailed),
             }
             return;
@@ -204,10 +203,11 @@ impl Sim {
                 core_grpc_addr,
                 epoch,
             } => {
-                let target_map = transfer.target_map.clone();
-                tracing::info!(%character, map = %target_map, epoch, "character transferred");
+                let target_map = transfer.target_map;
+                let map = self.data.maps.label(target_map);
+                tracing::info!(%character, %map, epoch, "character transferred");
                 if let Some(session) = self.forget(character) {
-                    session.send_transferred(character, core_grpc_addr, epoch, &target_map);
+                    session.send_transferred(character, core_grpc_addr, epoch, target_map);
                 }
             }
             TransferOutcome::StillOwner => self.stay_here(character),
@@ -328,7 +328,7 @@ impl Sim {
         if !matches!(transfer.step, Step::Calling) {
             return;
         }
-        let target_map = transfer.target_map.clone();
+        let target_map = transfer.target_map;
         let player = self.maps[*map].player_mut(*entity);
         if let Some(session) = player.and_then(|p| p.session.take()) {
             self.handovers.insert(

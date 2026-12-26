@@ -565,10 +565,7 @@ fn skill_buttons(ui: &mut Ui, world: &World, now: f64, actions: &mut Vec<Action>
 }
 
 fn potion_buttons(ui: &mut Ui, world: &World, now: f64, actions: &mut Vec<Action>) {
-    for (key, potion, template, name) in [
-        ("5", Potion::Health, "health_potion", "health"),
-        ("6", Potion::Mana, "mana_potion", "mana"),
-    ] {
+    for (key, potion, name) in [("5", Potion::Health, "health"), ("6", Potion::Mana, "mana")] {
         let found = world.inventory.potion(&world.data, potion);
         let count = found.map_or(0, |(_, count)| count);
         let (seconds, cooldown) = world.potion_wait(now);
@@ -579,9 +576,13 @@ fn potion_buttons(ui: &mut Ui, world: &World, now: f64, actions: &mut Vec<Action
             count: Some(count),
             ..Look::default()
         };
-        let template = found.map_or(template, |(item, _)| item.template.as_str());
+        let template = found.map(|(item, _)| item.template);
+        let template = template
+            .or_else(|| crate::game::inventory::Inventory::usual_potion(&world.data, potion));
         let button = bar_button_with(ui, key, look, |painter, rect, opacity| {
-            icons::item(painter, rect, &world.data, template, 1, opacity);
+            if let Some(template) = template {
+                icons::item(painter, rect, &world.data, template, 1, opacity);
+            }
         });
         if button.clicked() {
             actions.push(Action::UsePotion(potion));

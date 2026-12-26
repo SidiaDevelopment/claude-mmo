@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use protocol::MapId;
 use rpc::core::core_control_client::CoreControlClient;
 use svc_common::AttachSecret;
 use tonic::service::interceptor::InterceptedService;
@@ -27,7 +28,7 @@ pub struct Core {
 struct Entry {
     core: Core,
     boot_id: Uuid,
-    maps: Vec<String>,
+    maps: Vec<MapId>,
     last_seen: Instant,
     /// World has stalled since it last heard from this core.
     unheard: bool,
@@ -161,7 +162,7 @@ impl Registry {
         core_id: String,
         boot_id: Uuid,
         grpc_addr: String,
-        maps: Vec<String>,
+        maps: Vec<MapId>,
     ) -> anyhow::Result<()> {
         let channel = svc_common::lazy_channel(&grpc_addr)?;
         let client = CoreControlClient::with_interceptor(channel, self.secret.clone());
@@ -219,12 +220,12 @@ impl Registry {
     }
 
     /// The live core hosting a map. If several do, always the same one.
-    pub fn host_of(&self, map: &str) -> Option<Core> {
+    pub fn host_of(&self, map: MapId) -> Option<Core> {
         let (state, now) = self.state();
         state
             .cores
             .values()
-            .filter(|e| self.is_alive(e, now) && e.maps.iter().any(|m| m == map))
+            .filter(|e| self.is_alive(e, now) && e.maps.contains(&map))
             .min_by(|a, b| a.core.id.cmp(&b.core.id))
             .map(|e| e.core.clone())
     }
@@ -236,6 +237,7 @@ mod tests {
 
     use super::*;
 
+    const TOWN: MapId = MapId(1);
     const TIMEOUT: Duration = Duration::from_secs(6);
 
     struct Simulated {
@@ -254,7 +256,7 @@ mod tests {
         }
 
         fn register(&self, core: &str, boot: Uuid) {
-            let maps = vec!["town".into()];
+            let maps = vec![TOWN];
             let addr = "http://127.0.0.1:1".into();
             self.registry.insert(core.into(), boot, addr, maps).unwrap();
         }
@@ -287,7 +289,7 @@ mod tests {
         s.register("core-1", boot);
         s.stall(9);
         assert_eq!(s.presence("core-1"), "unknown");
-        assert!(s.registry.host_of("town").is_none());
+        assert!(s.registry.host_of(TOWN).is_none());
         // The same process may heartbeat or register, even after the grace.
         assert!(!s.registry.must_clear("core-1", boot));
         s.run(7);

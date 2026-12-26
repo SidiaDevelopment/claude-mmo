@@ -58,6 +58,7 @@ Each box is its own binary. PostgreSQL is the only infrastructure.
 ## 2. Workspace layout and owners
 
 ```
+crates/ids          the numeric ids, one type per kind of thing        (lead)
 crates/protocol     client <-> gateway wire types and codec          (lead)
 crates/rpc          generated gRPC code from proto/                  (lead)
 crates/gamedata     formats + loader for data/                       (lead)
@@ -119,7 +120,7 @@ transfer, release). It is the fencing token for everything a core writes.
 2. If `owner_core` is set: call `EvictCharacter` on that core if it is alive
    (it saves and unloads). If the core is down or unreachable, continue; its
    later writes will be rejected by the epoch check.
-3. Pick the live core that hosts `characters.map_key`. None → `UNAVAILABLE`,
+3. Pick the live core that hosts `characters.map_id`. None → `UNAVAILABLE`,
    and ownership is cleared (epoch + 1) if step 2 evicted.
    World waits 12 s for an eviction (longer than the core's 10 s save
    limit). Only a connection error or a timeout counts as "core unreachable";
@@ -174,7 +175,7 @@ transaction can never interleave: either the item transaction commits before
 the epoch changes, or it sees the new epoch and aborts.
 
 Map transfers **(phase 2)** use the same steps: the source core saves and
-unloads (evict), world moves ownership (epoch + 1) and updates `map_key` and
+unloads (evict), world moves ownership (epoch + 1) and updates `map_id` and
 position, the destination core admits, and the gateway re-attaches while the
 client connection stays open.
 
@@ -326,7 +327,7 @@ One PostgreSQL database; schema in `migrations/` (applied by `tools/migrate`).
 |---|---|---|
 | `accounts`, `session_tickets` | login | |
 | `characters` (identity, `owner_core`, `owner_epoch`) | world | world also inserts the row with the start map and spawn position |
-| `characters` (`map_key`, position, `yaw`, `hp`, `saved_at`) | owning core | fenced by `owner_epoch` |
+| `characters` (`map_id`, position, `yaw`, `hp`, `saved_at`) | owning core | fenced by `owner_epoch` |
 | `items`, `item_audit` | owning core | one transaction per operation; `item_audit` is append-only |
 
 Views `item_audit_mismatches` and `item_audit_chain_breaks` must always be
@@ -522,7 +523,7 @@ is inside a portal the source core starts a transfer:
 2. `WorldRegistry.TransferCharacter` (see `proto/world.proto` for the exact
    outcomes). World, under the account lock: verify ownership, find a live
    core for the target map, then in one transaction set owner, epoch + 1,
-   `map_key` and position; then `AdmitCharacter` on the destination.
+   `map_id` and position; then `AdmitCharacter` on the destination.
 3. `moved`: the source unloads without saving (it is fenced out anyway) and
    sends `Transferred` on the gateway link. The gateway attaches the same
    client session to the destination core, which sends `EnteredWorld` for
@@ -592,7 +593,7 @@ Stateless apart from memory: online characters (from `Online`), and for each
 its `ChatContext` from social (fetched when it comes online, refreshed on
 `ChatContextChanged`, all refreshed after reconnecting to social).
 
-* Channels: global (everyone online), map (same `map_key`), party, guild,
+* Channels: global (everyone online), map (same `map_id`), party, guild,
   whisper (online character by name).
 * A recipient never receives messages from characters on its ignore list. A
   whisper to someone who ignores the sender answers `NoSuchPlayer`.
@@ -616,7 +617,7 @@ its `ChatContext` from social (fetched when it comes online, refreshed on
 | `characters` (`level`, `xp`, `mana`) | owning core | simulation state, fenced |
 | `characters.gold`, `gold_audit` | owning core | transactions only; append-only audit |
 | `items.quantity`, new `item_audit` columns | owning core | |
-| `characters.map_key`, position | owning core; **world during a transfer** | world writes them in the same transaction as the ownership change |
+| `characters.map_id`, position | owning core; **world during a transfer** | world writes them in the same transaction as the ownership change |
 | `friends`, `ignores`, `parties`, `party_members`, `guilds`, `guild_members` | social | |
 
 Views that must always be empty: `item_audit_mismatches`,
@@ -814,3 +815,32 @@ there; only the others go to their shelter.
 
 Whether it rains for the townsfolk is `worldclock`'s `is_raining`, which
 allows for the minutes a front needs to arrive in the client's picture.
+
+## 23. Numbers identify everything (protocol 5)
+
+Decision 21. Every thing has a permanent number (`id`, 16 bits, never 0) and
+a text key: items, monsters, NPCs, skills, maps, townsfolk, their spots and
+activities. The types are in `crates/ids` (`ItemId`, `MonsterId`, `NpcId`,
+`SkillId`, `MapId`, `PersonId`, `ActivityId`, `SpotId`), on which `protocol`,
+`gamedata` and `rules` depend.
+
+* **Network, database and state use the number.** Protocol version 5 and the
+  gRPC messages carry ids only; migration `0003_numeric_ids.sql` turned
+  `items.template_key`, `item_audit.template_key` and `characters.map_key`
+  into `template_id` and `map_id`. A client that sends an id that does not
+  exist is refused; a client that receives one shows a placeholder.
+* **The key appears only in data files, tools and logs.** Each thing is one
+  data holder in `gamedata` with id, key, display name and its values
+  (balancing), found by id directly. Data files refer to each other by key;
+  the loader resolves that once and refuses a missing id, 0, a duplicate id
+  or key, a retired id and an unknown reference, naming file and entry.
+* **Numbers are never reused.** The id is written in the data file. The
+  number of a deleted thing goes into `data/retired.toml` (townsfolk and
+  spots: into the generated people file, from the permanent book
+  `tools/blender/town_ids.json`).
+* **Activities** are listed in `data/activities.toml`; `data/game.toml` names
+  the ones that mean walking and being indoors.
+* **Still by key, on purpose:** input from people (`.mmo` scripts, bot
+  scenarios, `CORE_MAPS`), the client's per-map looks and asset folders, and
+  the seeds of weather, plant layout and townsfolk pauses, which are taken
+  from the holder's key so that today's pictures did not change.

@@ -20,8 +20,8 @@ use gamedata::{GameData, MapDef};
 use netclient::Event;
 use protocol::{
     CharacterSummary, ClientMsg, EnteredWorld, EntityId, EntityKind, EntityMove, EntitySpawn,
-    GameEvent, GameRequest, LeaveReason, LogoutCancel, LogoutEvent, MoveAck, MoveInput, MoveUpdate,
-    ServerMsg, SocialEvent, Vec3, WorldError, TICK_DT, TICK_HZ,
+    GameEvent, GameRequest, LeaveReason, LogoutCancel, LogoutEvent, MapId, MonsterId, MoveAck,
+    MoveInput, MoveUpdate, ServerMsg, SkillId, SocialEvent, Vec3, WorldError, TICK_DT, TICK_HZ,
 };
 use uuid::Uuid;
 
@@ -58,7 +58,7 @@ pub struct FakeServer {
     target: Option<EntityId>,
     next_attack: u32,
     /// Tick at which each skill is ready.
-    cooldowns: HashMap<String, u32>,
+    cooldowns: HashMap<SkillId, u32>,
     potion_ready: u32,
     deal: Option<Deal>,
     partner: Option<EntityId>,
@@ -74,7 +74,7 @@ pub struct FakeServer {
 
 impl FakeServer {
     pub fn new(data: Arc<GameData>) -> Result<Self, String> {
-        let start = &data.game.world.start_map;
+        let start = data.game.world.start_map;
         let map = data.maps.get(start).cloned().ok_or("no start map")?;
         let collision = CollisionWorld::new(&map);
         let mut server = Self {
@@ -104,7 +104,7 @@ impl FakeServer {
             partner: None,
             players: Vec::new(),
             folk: Folk::default(),
-            circle: Circle::new(),
+            circle: Circle::new(&data),
             logout: None,
             combat_end: 0,
             random: 0x2f6e_2b1d,
@@ -137,7 +137,7 @@ impl FakeServer {
                 let character = CharacterSummary {
                     id: Uuid::from_u128(1),
                     name: HERO.into(),
-                    map: self.map.key.clone(),
+                    map: self.map.id,
                 };
                 let list = vec![character];
                 self.reply(ServerMsg::Characters { list });
@@ -161,7 +161,7 @@ impl FakeServer {
         match request {
             GameRequest::StartAttack { target } => self.start_attack(*target),
             GameRequest::StopAttack => self.target = None,
-            GameRequest::UseSkill { skill, target } => self.use_skill(skill, *target),
+            GameRequest::UseSkill { skill, target } => self.use_skill(*skill, *target),
             GameRequest::PickUp { drop } => self.pick_up(*drop),
             GameRequest::Item { req, op } => self.item_request(*req, op),
             GameRequest::Respawn => self.respawn(),
@@ -222,7 +222,7 @@ impl FakeServer {
         self.inputs.clear();
         let entered = EnteredWorld {
             character_id: Uuid::from_u128(1),
-            map: self.map.key.clone(),
+            map: self.map.id,
             you: ME,
             position: self.position,
             yaw: self.yaw,
@@ -237,7 +237,7 @@ impl FakeServer {
         self.populate();
     }
 
-    fn change_map(&mut self, map: &str, at: [f32; 2]) {
+    fn change_map(&mut self, map: MapId, at: [f32; 2]) {
         let Some(map) = self.data.maps.get(map).cloned() else {
             return;
         };
@@ -248,7 +248,7 @@ impl FakeServer {
         (self.target, self.deal) = (None, None);
         self.cooldowns.clear();
         self.enter();
-        self.circle.moved(&self.map.key);
+        self.circle.moved(self.map.id);
         self.send_state();
     }
 
@@ -277,7 +277,7 @@ impl FakeServer {
                     spawner.center[0] + angle.sin() * far,
                     spawner.center[1] + angle.cos() * far,
                 ];
-                self.spawn_monster(&spawner.monster, at, false);
+                self.spawn_monster(spawner.monster, at, false);
             }
         }
         if self.map.safe {
@@ -302,7 +302,7 @@ impl FakeServer {
             hp: max_hp,
             max_hp,
             dead: false,
-            weapon: Some(weapon.into()),
+            weapon: self.data.items.id_of(weapon),
             level,
         };
         let id = self.spawn(kind, at, yaw);
@@ -322,17 +322,17 @@ impl FakeServer {
         true
     }
 
-    fn spawn_monster(&mut self, key: &str, at: [f32; 2], tame: bool) -> EntityId {
-        let max_hp = self.data.monsters.get(key).map_or(1, |m| m.max_hp);
+    fn spawn_monster(&mut self, monster: MonsterId, at: [f32; 2], tame: bool) -> EntityId {
+        let max_hp = self.data.monsters.get(monster).map_or(1, |m| m.max_hp);
         let kind = EntityKind::Monster {
-            monster: key.into(),
+            monster,
             hp: max_hp,
             max_hp,
         };
         let yaw = self.chance() * std::f32::consts::TAU;
         let id = self.spawn(kind, at, yaw);
         if let Some(mob) = self.mobs.get_mut(&id) {
-            mob.key = Some(key.to_owned());
+            mob.monster = Some(monster);
             mob.tame = tame;
             (mob.hp, mob.max_hp) = (max_hp, max_hp);
         }
@@ -409,7 +409,7 @@ impl FakeServer {
             collision::distance(center, self.position) <= p.radius
         });
         if let Some(portal) = inside.filter(|_| !self.dead).cloned() {
-            self.change_map(&portal.target_map, portal.target_pos);
+            self.change_map(portal.target_map, portal.target_pos);
         }
     }
 
@@ -548,7 +548,7 @@ mod tests {
         let price = u64::from(s.data.items["health_potion"].value);
         let buy = ShopRequest::Buy {
             npc,
-            item: "health_potion".into(),
+            item: s.data.items["health_potion"].id,
             quantity: 2,
         };
         s.request(&GameRequest::Shop { req: 1, op: buy });

@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use protocol::MapId;
 use rpc::world::world_registry_server::WorldRegistry;
 use rpc::world::{
     HeartbeatReply, HeartbeatRequest, RegisterCoreReply, RegisterCoreRequest,
@@ -28,12 +29,16 @@ async fn register(shared: Arc<Shared>, request: RegisterCoreRequest) -> Result<(
         core_id,
         boot_id,
         grpc_addr,
-        maps,
+        map_ids,
     } = request;
     let boot = parse_id("boot_id", &boot_id)?;
     if core_id.is_empty() {
         return Err(Status::invalid_argument("core_id is empty"));
     }
+    let maps = map_ids.into_iter().map(MapId::try_from);
+    let maps: Vec<MapId> = maps
+        .collect::<Result<_, _>>()
+        .map_err(|e| Status::invalid_argument(format!("map_ids: {e}")))?;
     let registry = &shared.registry;
     let _one_at_a_time = registry.registering.lock().await;
     // The order matters: the release must be done before the core can be
@@ -48,7 +53,8 @@ async fn register(shared: Arc<Shared>, request: RegisterCoreRequest) -> Result<(
             "core restarted or was down; its characters were released"
         );
     }
-    tracing::info!(core = core_id, addr = grpc_addr, ?maps, "core registered");
+    let names: Vec<_> = maps.iter().map(|map| shared.maps.label(*map)).collect();
+    tracing::info!(core = core_id, addr = grpc_addr, maps = ?names, "core registered");
     registry
         .insert(core_id, boot, grpc_addr, maps)
         .map_err(|e| Status::invalid_argument(format!("grpc_addr: {e}")))

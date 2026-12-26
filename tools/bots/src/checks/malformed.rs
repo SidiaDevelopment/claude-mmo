@@ -8,9 +8,9 @@ use collision::distance;
 use netclient::{LoginClient, LoginError};
 use protocol::{
     encode_frame, ActionKind, ChatChannel, ClientDatagram, ClientMsg, EntityId, FrameReader,
-    GameEvent, GameRequest, HelloReject, ItemRequest, KickReason, MoveInput, MoveInputs, ServerMsg,
-    ShopError, ShopRequest, SocialRequest, TradeError, TradeRequest, Vec3, WorldError,
-    MAX_CLIENT_FRAME, MAX_SOCIAL_FRAME, TICK_DT,
+    GameEvent, GameRequest, HelloReject, ItemId, ItemRequest, KickReason, MoveInput, MoveInputs,
+    ServerMsg, ShopError, ShopRequest, SkillId, SocialRequest, TradeError, TradeRequest, Vec3,
+    WorldError, MAX_CLIENT_FRAME, MAX_SOCIAL_FRAME, TICK_DT,
 };
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
@@ -154,7 +154,7 @@ fn sample_messages() -> Vec<ClientMsg> {
         ClientMsg::Game(GameRequest::CancelLogout),
         ClientMsg::Game(GameRequest::StartAttack { target: entity }),
         ClientMsg::Game(GameRequest::UseSkill {
-            skill: "power_strike".into(),
+            skill: SkillId(1),
             target: Some(entity),
         }),
         ClientMsg::Game(GameRequest::PickUp { drop: entity }),
@@ -169,7 +169,7 @@ fn sample_messages() -> Vec<ClientMsg> {
             req: 2,
             op: ShopRequest::Buy {
                 npc: entity,
-                item: "health_potion".into(),
+                item: ItemId(11),
                 quantity: 3,
             },
         }),
@@ -524,19 +524,19 @@ async fn absurd_game_requests(
     for target in [EntityId(0), nobody, me, other] {
         requests.push(GameRequest::StartAttack { target });
         requests.push(GameRequest::UseSkill {
-            skill: "power_strike".into(),
+            skill: backend.skill_id("power_strike")?,
             target: Some(target),
         });
         requests.push(GameRequest::PickUp { drop: target });
     }
-    for skill in ["", "POWER_STRIKE", "\0", &"s".repeat(1900)] {
+    for number in [0, 5, 255, 60_000, u16::MAX] {
         requests.push(GameRequest::UseSkill {
-            skill: skill.into(),
+            skill: SkillId(number),
             target: Some(nobody),
         });
     }
     requests.push(GameRequest::UseSkill {
-        skill: "fire_bolt".into(),
+        skill: backend.skill_id("fire_bolt")?,
         target: None,
     });
     requests.push(GameRequest::Respawn);
@@ -618,9 +618,12 @@ async fn absurd_deals(bot: &mut Bot, victim: &mut Bot, backend: &'static Backend
             .await?
             .unwrap_or_else(Uuid::new_v4);
     let merchant = playthrough::go_to_merchant(bot).await?;
-    let buy = |npc, item: &str, quantity| ShopRequest::Buy {
+    let item = |key| backend.item_id(key);
+    let (potion, ring) = (item("health_potion")?, item("copper_ring")?);
+    let not_sold = item("wolf_fang_blade")?;
+    let buy = |npc, item, quantity| ShopRequest::Buy {
         npc,
-        item: item.into(),
+        item,
         quantity,
     };
     let sell = |item, quantity| ShopRequest::Sell {
@@ -629,25 +632,16 @@ async fn absurd_deals(bot: &mut Bot, victim: &mut Bot, backend: &'static Backend
         quantity,
     };
     let deals = [
-        (buy(nobody, "health_potion", 1), ShopError::InvalidNpc),
-        (buy(me, "health_potion", 1), ShopError::InvalidNpc),
-        (buy(merchant, "wolf_fang_blade", 1), ShopError::NotSold),
-        (buy(merchant, "", 1), ShopError::NotSold),
-        (buy(merchant, &"\0".repeat(1500), 1), ShopError::NotSold),
-        (
-            buy(merchant, "health_potion", 0),
-            ShopError::InvalidQuantity,
-        ),
-        (
-            buy(merchant, "health_potion", 100),
-            ShopError::InvalidQuantity,
-        ),
-        (
-            buy(merchant, "health_potion", u16::MAX),
-            ShopError::InvalidQuantity,
-        ),
-        (buy(merchant, "copper_ring", 99), ShopError::NotEnoughGold),
-        (buy(merchant, "health_potion", 1), ShopError::NotEnoughGold),
+        (buy(nobody, potion, 1), ShopError::InvalidNpc),
+        (buy(me, potion, 1), ShopError::InvalidNpc),
+        (buy(merchant, not_sold, 1), ShopError::NotSold),
+        (buy(merchant, ItemId(0), 1), ShopError::NotSold),
+        (buy(merchant, ItemId(u16::MAX), 1), ShopError::NotSold),
+        (buy(merchant, potion, 0), ShopError::InvalidQuantity),
+        (buy(merchant, potion, 100), ShopError::InvalidQuantity),
+        (buy(merchant, potion, u16::MAX), ShopError::InvalidQuantity),
+        (buy(merchant, ring, 99), ShopError::NotEnoughGold),
+        (buy(merchant, potion, 1), ShopError::NotEnoughGold),
         (sell(Uuid::nil(), 1), ShopError::InvalidItem),
         (sell(stolen, 1), ShopError::InvalidItem),
         (sell(stolen, 0), ShopError::InvalidItem),

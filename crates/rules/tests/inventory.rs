@@ -2,7 +2,7 @@ mod common;
 
 use common::*;
 use rules::{
-    Action, Change, Inventory, Item, Layout, Operation,
+    Action, Change, Inventory, Item, ItemId, Layout, Operation,
     Place::{Bag, Equipped},
     Reason, RuleError,
 };
@@ -29,7 +29,7 @@ fn sell(n: u128, units: u16) -> Operation {
 }
 
 /// Adds units whose new items are numbered from 100.
-fn add(inventory: &mut Inventory, template: &str, units: u16) -> Result<Vec<Change>, RuleError> {
+fn add(inventory: &mut Inventory, template: ItemId, units: u16) -> Result<Vec<Change>, RuleError> {
     let mut next = 100;
     let new_id = || {
         next += 1;
@@ -48,7 +48,7 @@ fn actions(changes: &[Change]) -> Vec<(u128, Action, Reason)> {
 
 #[test]
 fn move_to_free_slot_swap_and_same_slot() {
-    let mut inv = inventory(&[(1, "pelt", Bag(0), 1), (2, "potion", Bag(2), 4)]);
+    let mut inv = inventory(&[(1, PELT, Bag(0), 1), (2, POTION, Bag(2), 4)]);
     assert_eq!(run(&mut inv, move_to(1, 3)).unwrap().len(), 1);
     assert_eq!(contents(&inv), [(2, Bag(2), 4), (1, Bag(3), 1)]);
     let swap = run(&mut inv, move_to(1, 2)).unwrap();
@@ -60,7 +60,7 @@ fn move_to_free_slot_swap_and_same_slot() {
 #[test]
 fn moving_onto_the_same_template_merges() {
     // Everything fits, exactly.
-    let mut inv = inventory(&[(1, "potion", Bag(0), 4), (2, "potion", Bag(1), 6)]);
+    let mut inv = inventory(&[(1, POTION, Bag(0), 4), (2, POTION, Bag(1), 6)]);
     let changes = run(&mut inv, move_to(1, 1)).unwrap();
     let grown = Action::Adjust {
         at: Bag(1),
@@ -78,7 +78,7 @@ fn moving_onto_the_same_template_merges() {
     assert_eq!(contents(&inv), [(2, Bag(1), 10)]);
 
     // A remainder stays where it was.
-    let mut inv = inventory(&[(1, "potion", Bag(0), 5), (2, "potion", Bag(1), 6)]);
+    let mut inv = inventory(&[(1, POTION, Bag(0), 5), (2, POTION, Bag(1), 6)]);
     run(&mut inv, move_to(1, 1)).unwrap();
     assert_eq!(contents(&inv), [(1, Bag(0), 1), (2, Bag(1), 10)]);
 
@@ -86,7 +86,7 @@ fn moving_onto_the_same_template_merges() {
     // that do not stack.
     run(&mut inv, move_to(1, 1)).unwrap();
     assert_eq!(contents(&inv), [(2, Bag(0), 10), (1, Bag(1), 1)]);
-    let mut inv = inventory(&[(1, "sword", Bag(0), 1), (2, "sword", Bag(1), 1)]);
+    let mut inv = inventory(&[(1, SWORD, Bag(0), 1), (2, SWORD, Bag(1), 1)]);
     run(&mut inv, move_to(1, 1)).unwrap();
     assert_eq!(contents(&inv), [(2, Bag(0), 1), (1, Bag(1), 1)]);
 }
@@ -94,10 +94,10 @@ fn moving_onto_the_same_template_merges() {
 #[test]
 fn every_equipment_slot() {
     let mut inv = inventory(&[
-        (1, "ring", Bag(0), 1),
-        (2, "armor", Bag(1), 1),
-        (3, "helmet", Bag(2), 1),
-        (4, "sword", Bag(3), 1),
+        (1, RING, Bag(0), 1),
+        (2, ARMOR, Bag(1), 1),
+        (3, HELMET, Bag(2), 1),
+        (4, SWORD, Bag(3), 1),
     ]);
     for n in 1..=4 {
         let changes = run(&mut inv, Operation::Equip { item: id(n) }).unwrap();
@@ -115,11 +115,11 @@ fn every_equipment_slot() {
 #[test]
 fn equip_puts_the_old_one_in_the_vacated_slot_even_with_a_full_bag() {
     let mut inv = inventory(&[
-        (1, "sword", Equipped(0), 1),
-        (2, "pelt", Bag(0), 1),
-        (3, "sword", Bag(1), 1),
-        (4, "pelt", Bag(2), 1),
-        (5, "pelt", Bag(3), 1),
+        (1, SWORD, Equipped(0), 1),
+        (2, PELT, Bag(0), 1),
+        (3, SWORD, Bag(1), 1),
+        (4, PELT, Bag(2), 1),
+        (5, PELT, Bag(3), 1),
     ]);
     let changes = run(&mut inv, Operation::Equip { item: id(3) }).unwrap();
     let reasons: Vec<_> = changes.iter().map(|c| c.reason).collect();
@@ -131,9 +131,9 @@ fn equip_puts_the_old_one_in_the_vacated_slot_even_with_a_full_bag() {
 #[test]
 fn unequip_takes_the_first_free_slot() {
     let mut inv = inventory(&[
-        (1, "ring", Equipped(3), 1),
-        (2, "pelt", Bag(0), 1),
-        (3, "pelt", Bag(2), 1),
+        (1, RING, Equipped(3), 1),
+        (2, PELT, Bag(0), 1),
+        (3, PELT, Bag(2), 1),
     ]);
     run(&mut inv, Operation::Unequip { item: id(1) }).unwrap();
     assert_eq!(inv.get(id(1)).unwrap().place, Bag(1));
@@ -141,7 +141,7 @@ fn unequip_takes_the_first_free_slot() {
 
 #[test]
 fn use_sell_and_destroy() {
-    let mut inv = inventory(&[(1, "potion", Bag(0), 7), (2, "potion", Bag(1), 1)]);
+    let mut inv = inventory(&[(1, POTION, Bag(0), 7), (2, POTION, Bag(1), 1)]);
     let used = run(&mut inv, Operation::Use { item: id(1) }).unwrap();
     let less = Action::Adjust {
         at: Bag(0),
@@ -163,7 +163,7 @@ fn use_sell_and_destroy() {
     assert_eq!((sold[0].to(), sold[0].reason), (None, Reason::ShopSell));
     assert_eq!(contents(&inv), []);
 
-    let mut inv = inventory(&[(1, "potion", Bag(0), 7)]);
+    let mut inv = inventory(&[(1, POTION, Bag(0), 7)]);
     let destroyed = run(&mut inv, Operation::Destroy { item: id(1) }).unwrap();
     assert_eq!(
         (destroyed[0].from(), destroyed[0].to()),
@@ -175,7 +175,7 @@ fn use_sell_and_destroy() {
 
 #[test]
 fn units_to_remove_must_be_there() {
-    let inv = inventory(&[(1, "potion", Bag(0), 7)]);
+    let inv = inventory(&[(1, POTION, Bag(0), 7)]);
     for units in [0, 8, u16::MAX] {
         let refused = inv.plan(OP, sell(1, units), rules_of);
         assert_eq!(refused, Err(RuleError::InvalidQuantity));
@@ -186,11 +186,11 @@ fn units_to_remove_must_be_there() {
 #[test]
 fn adding_fills_stacks_first_and_then_free_slots() {
     let mut inv = inventory(&[
-        (1, "pelt", Bag(0), 1),
-        (2, "potion", Bag(1), 8),
-        (3, "potion", Bag(3), 9),
+        (1, PELT, Bag(0), 1),
+        (2, POTION, Bag(1), 8),
+        (3, POTION, Bag(3), 9),
     ]);
-    let changes = add(&mut inv, "potion", 7).unwrap();
+    let changes = add(&mut inv, POTION, 7).unwrap();
     let new = Action::Create {
         at: Bag(2),
         quantity: 4,
@@ -208,28 +208,28 @@ fn adding_fills_stacks_first_and_then_free_slots() {
     );
     // A full bag still takes what fits into its stacks: exactly 6.
     let before = inv.clone();
-    assert_eq!(add(&mut inv, "potion", 7), Err(RuleError::BagFull));
+    assert_eq!(add(&mut inv, POTION, 7), Err(RuleError::BagFull));
     assert_eq!(inv, before);
-    add(&mut inv, "potion", 6).unwrap();
-    assert_eq!(add(&mut inv, "potion", 1), Err(RuleError::BagFull));
-    assert_eq!(add(&mut inv, "pelt", 1), Err(RuleError::BagFull));
+    add(&mut inv, POTION, 6).unwrap();
+    assert_eq!(add(&mut inv, POTION, 1), Err(RuleError::BagFull));
+    assert_eq!(add(&mut inv, PELT, 1), Err(RuleError::BagFull));
 }
 
 #[test]
 fn adding_at_the_limits() {
     // Exactly the whole bag, and one unit more.
     let mut inv = inventory(&[]);
-    assert_eq!(add(&mut inv, "potion", 41), Err(RuleError::BagFull));
-    assert_eq!(add(&mut inv, "potion", u16::MAX), Err(RuleError::BagFull));
-    assert_eq!(add(&mut inv, "potion", 40).unwrap().len(), 4);
+    assert_eq!(add(&mut inv, POTION, 41), Err(RuleError::BagFull));
+    assert_eq!(add(&mut inv, POTION, u16::MAX), Err(RuleError::BagFull));
+    assert_eq!(add(&mut inv, POTION, 40).unwrap().len(), 4);
     let mut inv = inventory(&[]);
-    assert_eq!(add(&mut inv, "sword", 5), Err(RuleError::BagFull));
-    assert_eq!(add(&mut inv, "sword", 4).unwrap().len(), 4);
-    assert_eq!(add(&mut inv, "sword", 0), Err(RuleError::InvalidQuantity));
+    assert_eq!(add(&mut inv, SWORD, 5), Err(RuleError::BagFull));
+    assert_eq!(add(&mut inv, SWORD, 4).unwrap().len(), 4);
+    assert_eq!(add(&mut inv, SWORD, 0), Err(RuleError::InvalidQuantity));
 
     // No overflow at the largest possible stack.
-    let mut inv = inventory(&[(1, "endless", Bag(0), u16::MAX - 1)]);
-    add(&mut inv, "endless", u16::MAX).unwrap();
+    let mut inv = inventory(&[(1, ENDLESS, Bag(0), u16::MAX - 1)]);
+    add(&mut inv, ENDLESS, u16::MAX).unwrap();
     assert_eq!(
         contents(&inv),
         [(1, Bag(0), u16::MAX), (100, Bag(1), u16::MAX - 1)]
@@ -242,15 +242,15 @@ fn adding_at_the_limits() {
 
     // A maximum of 0 is treated as 1.
     let mut inv = inventory(&[]);
-    assert_eq!(add(&mut inv, "zero", 2).unwrap().len(), 2);
+    assert_eq!(add(&mut inv, ZERO, 2).unwrap().len(), 2);
 }
 
 #[test]
 fn new_ids_must_be_new() {
-    let inv = inventory(&[(1, "pelt", Bag(0), 1)]);
+    let inv = inventory(&[(1, PELT, Bag(0), 1)]);
     let add = |units, new_id| {
         let new_id = || id(new_id);
-        inv.plan_add(OP, "pelt", units, Reason::Loot, rules_of, new_id)
+        inv.plan_add(OP, PELT, units, Reason::Loot, rules_of, new_id)
     };
     assert_eq!(add(1, 1), Err(RuleError::Inconsistent));
     assert_eq!(add(2, 9), Err(RuleError::Inconsistent), "the same id twice");
@@ -259,8 +259,8 @@ fn new_ids_must_be_new() {
 
 #[test]
 fn a_stack_above_a_lowered_maximum_shrinks_but_never_grows() {
-    let mut inv = inventory(&[(1, "arrow", Bag(0), 50), (2, "arrow", Bag(1), 2)]);
-    add(&mut inv, "arrow", 1).unwrap();
+    let mut inv = inventory(&[(1, ARROW, Bag(0), 50), (2, ARROW, Bag(1), 2)]);
+    add(&mut inv, ARROW, 1).unwrap();
     assert_eq!(contents(&inv), [(1, Bag(0), 50), (2, Bag(1), 3)]);
     run(&mut inv, move_to(2, 0)).unwrap();
     assert_eq!(contents(&inv), [(2, Bag(0), 3), (1, Bag(1), 50)]);
@@ -273,12 +273,12 @@ fn a_stack_above_a_lowered_maximum_shrinks_but_never_grows() {
 #[test]
 fn locked_items_stay_as_they_are() {
     let mut inv = inventory(&[
-        (1, "potion", Bag(0), 5),
-        (2, "sword", Bag(1), 1),
-        (3, "potion", Bag(2), 5),
-        (4, "helmet", Bag(3), 1),
-        (5, "sword", Equipped(0), 1),
-        (6, "helmet", Equipped(1), 1),
+        (1, POTION, Bag(0), 5),
+        (2, SWORD, Bag(1), 1),
+        (3, POTION, Bag(2), 5),
+        (4, HELMET, Bag(3), 1),
+        (5, SWORD, Equipped(0), 1),
+        (6, HELMET, Equipped(1), 1),
     ]);
     inv.set_locked([id(1), id(2), id(6)]).unwrap();
     let refused = [
@@ -299,8 +299,8 @@ fn locked_items_stay_as_they_are() {
     }
     // Others are free, and new units go around the locked stack.
     run(&mut inv, move_to(4, 2)).unwrap();
-    assert_eq!(add(&mut inv, "potion", 6), Err(RuleError::BagFull));
-    add(&mut inv, "potion", 5).unwrap();
+    assert_eq!(add(&mut inv, POTION, 6), Err(RuleError::BagFull));
+    add(&mut inv, POTION, 5).unwrap();
     assert_eq!(inv.get(id(1)).unwrap().quantity, 5);
 
     // Locking replaces the earlier locks, or fails without changing them.
@@ -316,7 +316,7 @@ fn locked_items_stay_as_they_are() {
 
 #[test]
 fn the_lock_of_a_destroyed_item_is_gone() {
-    let mut inv = inventory(&[(1, "potion", Bag(0), 5)]);
+    let mut inv = inventory(&[(1, POTION, Bag(0), 5)]);
     // Planned and committed before the lock.
     let plan = inv.plan(OP, sell(1, 5), rules_of).unwrap();
     inv.set_locked([id(1)]).unwrap();
@@ -327,11 +327,11 @@ fn the_lock_of_a_destroyed_item_is_gone() {
 #[test]
 fn every_other_refusal() {
     let inv = inventory(&[
-        (1, "sword", Equipped(0), 1),
-        (2, "pelt", Bag(0), 1),
-        (3, "cape", Bag(1), 1),
-        (4, "sword", Bag(2), 2),
-        (5, "pelt", Bag(3), 1),
+        (1, SWORD, Equipped(0), 1),
+        (2, PELT, Bag(0), 1),
+        (3, CAPE, Bag(1), 1),
+        (4, SWORD, Bag(2), 2),
+        (5, PELT, Bag(3), 1),
     ]);
     let refused = |operation, error| {
         let result = inv.plan(OP, operation, rules_of);
@@ -365,20 +365,20 @@ fn every_other_refusal() {
 #[test]
 fn stored_items_that_contradict_each_other_are_refused() {
     let restore = |items: Vec<Item>| Inventory::restore(LAYOUT, items).unwrap_err();
-    let pelt = |n, place| item(n, "pelt", place, 1);
+    let pelt = |n, place| item(n, PELT, place, 1);
     let same_place = vec![pelt(1, Bag(0)), pelt(2, Bag(0))];
     assert_eq!(restore(same_place), RuleError::Inconsistent);
     let same_id = vec![pelt(1, Bag(0)), pelt(1, Bag(1))];
     assert_eq!(restore(same_id), RuleError::Inconsistent);
     assert_eq!(restore(vec![pelt(1, Bag(4))]), RuleError::InvalidSlot);
     assert_eq!(restore(vec![pelt(1, Equipped(4))]), RuleError::InvalidSlot);
-    let nothing = vec![item(1, "potion", Bag(0), 0)];
+    let nothing = vec![item(1, POTION, Bag(0), 0)];
     assert_eq!(restore(nothing), RuleError::InvalidQuantity);
 }
 
 #[test]
 fn outdated_or_broken_changes_are_refused_completely() {
-    let mut inv = inventory(&[(1, "pelt", Bag(0), 1), (2, "potion", Bag(1), 5)]);
+    let mut inv = inventory(&[(1, PELT, Bag(0), 1), (2, POTION, Bag(1), 5)]);
     let before = inv.clone();
     let swap = inv.plan(OP, move_to(1, 1), rules_of).unwrap().changes;
     assert!(inv.apply(&swap[..1]).is_err(), "half a swap");
@@ -387,11 +387,11 @@ fn outdated_or_broken_changes_are_refused_completely() {
     let (at, quantity) = (Bag(1), 5);
     let (from, to) = (Bag(1), Bag(3));
     let broken = [
-        (2, "potion", Action::Create { at: to, quantity }),
-        (9, "potion", Action::Create { at, quantity }),
+        (2, POTION, Action::Create { at: to, quantity }),
+        (9, POTION, Action::Create { at, quantity }),
         (
             9,
-            "potion",
+            POTION,
             Action::Create {
                 at: Bag(4),
                 quantity,
@@ -399,17 +399,17 @@ fn outdated_or_broken_changes_are_refused_completely() {
         ),
         (
             9,
-            "potion",
+            POTION,
             Action::Create {
                 at: to,
                 quantity: 0,
             },
         ),
-        (9, "potion", Action::Move { from, to, quantity }),
-        (2, "pelt", Action::Move { from, to, quantity }),
+        (9, POTION, Action::Move { from, to, quantity }),
+        (2, PELT, Action::Move { from, to, quantity }),
         (
             2,
-            "potion",
+            POTION,
             Action::Move {
                 from: Bag(2),
                 to,
@@ -418,7 +418,7 @@ fn outdated_or_broken_changes_are_refused_completely() {
         ),
         (
             2,
-            "potion",
+            POTION,
             Action::Move {
                 from,
                 to: Bag(7),
@@ -427,31 +427,31 @@ fn outdated_or_broken_changes_are_refused_completely() {
         ),
         (
             2,
-            "potion",
+            POTION,
             Action::Move {
                 from,
                 to,
                 quantity: 4,
             },
         ),
-        (2, "potion", Action::Adjust { at, from: 4, to: 6 }),
-        (2, "potion", Action::Adjust { at, from: 5, to: 0 }),
+        (2, POTION, Action::Adjust { at, from: 4, to: 6 }),
+        (2, POTION, Action::Adjust { at, from: 5, to: 0 }),
         (
             2,
-            "potion",
+            POTION,
             Action::Adjust {
                 at: Bag(0),
                 from: 5,
                 to: 6,
             },
         ),
-        (2, "potion", Action::Destroy { at, quantity: 4 }),
-        (9, "potion", Action::Destroy { at, quantity }),
+        (2, POTION, Action::Destroy { at, quantity: 4 }),
+        (9, POTION, Action::Destroy { at, quantity }),
     ];
     for (n, template, action) in broken {
         let change = Change {
             item: id(n),
-            template: template.into(),
+            template,
             action,
             reason: Reason::Rearrange,
         };
@@ -470,7 +470,7 @@ fn outdated_or_broken_changes_are_refused_completely() {
 fn places_and_quantity_of_a_change_match_the_audit_table() {
     let change = |action| Change {
         item: id(1),
-        template: "potion".into(),
+        template: POTION,
         action,
         reason: Reason::Loot,
     };

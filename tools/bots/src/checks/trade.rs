@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use anyhow::{bail, ensure, Context, Result};
-use protocol::{LeaveReason, TradeClosed, TradeError, TradeRequest, Vec3};
+use protocol::{ItemId, LeaveReason, TradeClosed, TradeError, TradeRequest, Vec3};
 use sqlx::PgPool;
 use tokio::time::Instant;
 use uuid::Uuid;
@@ -143,7 +143,7 @@ struct Pair {
 #[derive(Debug, Clone)]
 struct Offer {
     items: Vec<Uuid>,
-    units: BTreeMap<String, u32>,
+    units: BTreeMap<ItemId, u32>,
     gold: u64,
 }
 
@@ -160,7 +160,7 @@ impl Offer {
         );
         let mut units = BTreeMap::new();
         for item in &bag {
-            *units.entry(item.template.clone()).or_default() += u32::from(item.quantity);
+            *units.entry(item.template).or_default() += u32::from(item.quantity);
         }
         Ok(Self {
             items: bag.iter().map(|i| i.id).collect(),
@@ -171,7 +171,7 @@ impl Offer {
 }
 
 /// What somebody has after giving one and getting the other.
-fn after(before: &Holdings, gives: &Offer, gets: &Offer) -> Result<(BTreeMap<String, u32>, i64)> {
+fn after(before: &Holdings, gives: &Offer, gets: &Offer) -> Result<(BTreeMap<ItemId, u32>, i64)> {
     let mut units = before.units();
     for (template, count) in &gives.units {
         let left = units
@@ -181,11 +181,11 @@ fn after(before: &Holdings, gives: &Offer, gets: &Offer) -> Result<(BTreeMap<Str
         if left == 0 {
             units.remove(template);
         } else {
-            units.insert(template.clone(), left);
+            units.insert(*template, left);
         }
     }
     for (template, count) in &gets.units {
-        *units.entry(template.clone()).or_default() += count;
+        *units.entry(*template).or_default() += count;
     }
     let gold = before.gold - i64::try_from(gives.gold)? + i64::try_from(gets.gold)?;
     Ok((units, gold))
@@ -423,8 +423,9 @@ async fn expired(both: &mut Pair, seen: [usize; 2]) -> Result<()> {
 
 async fn died(both: &mut Pair, seen: [usize; 2]) -> Result<()> {
     let backend = both.a.backend();
-    let map = backend.data.maps.get(HUNTING_MAP).context("no meadow")?;
-    let bandits = map.spawner.iter().find(|s| s.monster == "bandit");
+    let map = backend.data.maps.by_key(HUNTING_MAP).context("no meadow")?;
+    let bandit = backend.data.monsters.id_of("bandit");
+    let bandits = map.spawner.iter().find(|s| Some(s.monster) == bandit);
     let bandits = ground(bandits.context("no bandits in the meadow")?.center);
     // They start out of sight of the bandits.
     let quiet = Vec3 {
@@ -645,12 +646,16 @@ async fn not_yet_told(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::{ItemLocation, ItemView};
+    use protocol::{ItemLocation, ItemView, MapId};
 
-    fn holdings(items: &[(&str, u16)], gold: i64) -> Holdings {
-        let item = |(slot, (template, quantity)): (usize, &(&str, u16))| ItemView {
+    const PELT: ItemId = ItemId(1);
+    const SWORD: ItemId = ItemId(2);
+    const RING: ItemId = ItemId(3);
+
+    fn holdings(items: &[(ItemId, u16)], gold: i64) -> Holdings {
+        let item = |(slot, (template, quantity)): (usize, &(ItemId, u16))| ItemView {
             id: Uuid::from_u128(slot as u128),
-            template: (*template).into(),
+            template: *template,
             location: ItemLocation::Bag,
             slot: slot as u16,
             quantity: *quantity,
@@ -658,34 +663,31 @@ mod tests {
         Holdings {
             items: items.iter().enumerate().map(item).collect(),
             gold,
-            map: "town".into(),
+            map: MapId(1),
             owner_core: None,
             owner_epoch: 1,
         }
     }
 
-    fn offer(units: &[(&str, u32)], gold: u64) -> Offer {
+    fn offer(units: &[(ItemId, u32)], gold: u64) -> Offer {
         Offer {
             items: vec![],
-            units: units.iter().map(|(t, n)| ((*t).into(), *n)).collect(),
+            units: units.iter().copied().collect(),
             gold,
         }
     }
 
     #[test]
     fn what_is_agreed_is_added_and_taken_away() {
-        let before = holdings(&[("pelt", 7), ("sword", 1), ("pelt", 20)], 100);
+        let before = holdings(&[(PELT, 7), (SWORD, 1), (PELT, 20)], 100);
         let (units, gold) = after(
             &before,
-            &offer(&[("pelt", 20), ("sword", 1)], 30),
-            &offer(&[("ring", 1), ("pelt", 2)], 5),
+            &offer(&[(PELT, 20), (SWORD, 1)], 30),
+            &offer(&[(RING, 1), (PELT, 2)], 5),
         )
         .unwrap();
-        assert_eq!(
-            units,
-            BTreeMap::from([("pelt".into(), 9), ("ring".into(), 1)])
-        );
+        assert_eq!(units, BTreeMap::from([(PELT, 9), (RING, 1)]));
         assert_eq!(gold, 75);
-        assert!(after(&before, &offer(&[("sword", 2)], 0), &offer(&[], 0)).is_err());
+        assert!(after(&before, &offer(&[(SWORD, 2)], 0), &offer(&[], 0)).is_err());
     }
 }

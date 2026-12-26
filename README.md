@@ -207,8 +207,13 @@ All content is data under `data\`. After a change restart the backend
 (`scripts\mmo.ps1 up`) and the clients; a mistake in a file is reported in
 the core's log (`scripts\mmo.ps1 logs core-1`) with the file and the reason.
 
-- **Item:** add an `[[item]]` block to `data\items.toml`. `key` is permanent
-  (it is stored in the database). `kind` is `weapon`, `head`, `chest`, `ring`
+Every thing has an `id`, the number by which the database and the network know
+it, and a `key`, the name by which the data files refer to each other. For a new
+one take the next number that is free in its kind (0 is not allowed); never
+change the number of an existing one. When you delete something, add its number
+to `data\retired.toml`, so that nothing else ever gets it.
+
+- **Item:** add an `[[item]]` block to `data\items.toml`. `kind` is `weapon`, `head`, `chest`, `ring`
   or `consumable`; the file's header lists the numbers each kind takes.
   `value` is the shop price. To make it drop, add it to a monster's loot; to
   sell it, add its key to `sells` in `data\npcs.toml`.
@@ -218,13 +223,15 @@ the core's log (`scripts\mmo.ps1 logs core-1`) with the file and the reason.
   metres, Y up, feet at the origin, facing +Z; `tools\assetgen` makes the
   existing ones), and add a `[[spawner]]` for it to a map file.
 - **Map:** copy `data\maps\meadow.toml` to `data\maps\<key>.toml`, change
-  `key`, the size, obstacles and spawners, and add a `[[portal]]` to it and
+  `id`, `key`, the size, obstacles and spawners, and add a `[[portal]]` to it and
   one leading to it from an existing map. Then tell a core to host it: add
   the key to `CORE_MAPS` of `core-1` or `core-2` in `compose.yaml`
   (comma separated), or copy the `core-2` block as `core-3`. Every map must
   be hosted by exactly one core. `safe = true` forbids combat.
 - **Skill:** `data\skills.toml` (damage or heal, range, cooldown, mana cost,
   hotkey). The client has four skill buttons.
+- **What townsfolk do:** `data\activities.toml`. The townsfolk themselves are
+  generated with the town, see `tools\blender\README.md`.
 - **Shop or NPC:** `data\npcs.toml`, placed with `[[npc]]` in a map file.
 - **Levels, gold, party sharing:** `data\game.toml`.
 
@@ -259,7 +266,7 @@ on the development PostgreSQL).
 ## Layout
 
 ```
-crates/     protocol, rpc, gamedata, svc-common, rules, collision, engine, netclient, interface
+crates/     ids, protocol, rpc, gamedata, svc-common, rules, collision, engine, netclient, interface
 services/   login, gateway, world, core, social, chat
 client/     the game client
 editor/     the editor for the screens of the interface

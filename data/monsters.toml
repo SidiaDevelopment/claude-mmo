@@ -1,9 +1,11 @@
-# Monster types. `key` is referenced by map spawners.
+# Monster types. `id` is permanent, see items.toml. `key` is referenced by map
+# spawners.
 # Each loot entry is rolled independently when the monster dies.
 # xp is shared by party members near the kill; gold = [min, max] goes to the
 # player who did the most damage.
 
 [[monster]]
+id = 1
 key = "wolf"
 name = "Wolf"
 model = "models/wolf.gltf"
@@ -36,6 +38,7 @@ item = "health_potion"
 chance = 0.15
 
 [[monster]]
+id = 2
 key = "boar"
 name = "Wild Boar"
 model = "models/boar.gltf"
@@ -68,6 +71,7 @@ item = "health_potion"
 chance = 0.2
 
 [[monster]]
+id = 3
 key = "bandit"
 name = "Bandit"
 model = "models/bandit.gltf"
@@ -104,6 +108,7 @@ item = "mana_potion"
 chance = 0.2
 
 [[monster]]
+id = 4
 key = "alpha_wolf"
 name = "Greyfang the Alpha"
 model = "models/wolf.gltf"

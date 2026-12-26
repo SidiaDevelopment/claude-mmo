@@ -13,8 +13,8 @@ use core_service::store::{
 use core_service::world::{Release, TransferCall, TransferOutcome};
 use gamedata::{GameData, MapDef};
 use protocol::{
-    EnteredWorld, EntityId, EntitySpawn, GameEvent, GameRequest, MoveInput, MoveUpdate, ServerMsg,
-    Vec3,
+    EnteredWorld, EntityId, EntitySpawn, GameEvent, GameRequest, MapId, MoveInput, MoveUpdate,
+    ServerMsg, Vec3,
 };
 use rpc::core::{core_to_gateway, CoreToGateway};
 use rules::{Action, Item, Place};
@@ -39,7 +39,7 @@ impl FakeDb {
     pub fn insert(&mut self, character: Uuid, map: &str, position: Vec3, hp: i32) {
         let stored = StoredCharacter {
             name: "Somebody".into(),
-            map_key: map.into(),
+            map: super::map(map),
             position,
             yaw: 0.0,
             hp,
@@ -69,7 +69,7 @@ impl FakeDb {
         let id = Uuid::new_v4();
         self.get(character).possessions.items.push(Item {
             id,
-            template: template.into(),
+            template: super::item(template),
             place,
             quantity,
         });
@@ -91,7 +91,7 @@ impl FakeDb {
                 let items = &mut self.get(holder).possessions.items;
                 let expected = Item {
                     id: change.item,
-                    template: change.template.clone(),
+                    template: change.template,
                     place: from,
                     quantity,
                 };
@@ -102,7 +102,7 @@ impl FakeDb {
                 let items = &mut self.get(item.owner).possessions.items;
                 items.push(Item {
                     id: change.item,
-                    template: change.template.clone(),
+                    template: change.template,
                     place,
                     quantity: change.quantity(),
                 });
@@ -182,6 +182,7 @@ impl Harness {
         let mut data = GameData::load(data_dir()).unwrap();
         // A long and empty map for view distance tests.
         let field = MapDef {
+            id: super::FIELD,
             key: "field".into(),
             min: [0.0, 0.0],
             max: [400.0, 50.0],
@@ -191,7 +192,7 @@ impl Harness {
             portal: vec![],
             ..data.maps["meadow"].clone()
         };
-        data.maps.insert("field".into(), field);
+        data.maps.insert(field);
         Self::with_data(&data)
     }
 
@@ -210,8 +211,7 @@ impl Harness {
             releases: releases_out,
             transfers: transfers_out,
         };
-        let mut maps: Vec<String> = data.maps.keys().cloned().collect();
-        maps.sort();
+        let maps: Vec<MapId> = data.maps.iter().map(|map| map.id).collect();
         let sim = Sim::starting_at(world_time, data, &maps, timings(), outputs).unwrap();
         Self {
             sim,

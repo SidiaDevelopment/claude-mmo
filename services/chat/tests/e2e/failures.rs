@@ -21,8 +21,8 @@ async fn social_was_never_reachable() {
     let gateway = chat_gateway(&chat, "g1").await;
     let anna = Client::new(Uuid::new_v4(), "Anna");
     let bert = Client::new(Uuid::new_v4(), "Bert");
-    gateway.online(&anna, "town").await;
-    gateway.online(&bert, "town").await;
+    gateway.online(&anna, TOWN).await;
+    gateway.online(&bert, TOWN).await;
 
     let started = Instant::now();
     // Whom Bert ignores is unknown, so he hears nobody but himself.
@@ -46,9 +46,9 @@ async fn social_was_never_reachable() {
 async fn social_goes_away_and_comes_back(pool: PgPool) {
     use ChatChannel as To;
     let mut env = Env::new(pool).await;
-    let anna = env.player("Anna", "town").await;
-    let bert = env.player("Bert", "town").await;
-    let cleo = env.player("Cleo", "town").await;
+    let anna = env.player("Anna", TOWN).await;
+    let bert = env.player("Bert", TOWN).await;
+    let cleo = env.player("Cleo", TOWN).await;
     env.team_up(&anna, &bert).await;
     env.ignore(&cleo, &anna).await;
     env.reaches(
@@ -65,7 +65,7 @@ async fn social_goes_away_and_comes_back(pool: PgPool) {
     env.social.kill();
     sleep(Duration::from_millis(300)).await;
     env.gateway.offline(&bert).await;
-    env.gateway.online(&bert, "town").await;
+    env.gateway.online(&bert, TOWN).await;
     for channel in [To::Party, To::Guild, whisper("Bert")] {
         env.say(&anna, channel, "hi").await;
         let refused = rejected(ChatError::Unavailable);
@@ -101,7 +101,7 @@ async fn social_goes_away_and_comes_back(pool: PgPool) {
 
     // And changes are followed again.
     for client in all {
-        env.enter(client, "town").await;
+        env.enter(client, TOWN).await;
         assert_eq!(env.gateway.drain(client).await, []);
     }
     env.team_up(&bert, &cleo).await;
@@ -123,16 +123,16 @@ async fn social_goes_away_and_comes_back(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn a_gateway_reconnects_with_fewer_sessions(pool: PgPool) {
     let mut env = Env::new(pool).await;
-    let anna = env.player("Anna", "town").await;
-    let bert = env.player("Bert", "town").await;
+    let anna = env.player("Anna", TOWN).await;
+    let bert = env.player("Bert", TOWN).await;
     let observer = chat_gateway(&env.chat, "g2").await;
     let cleo = Client::new(Uuid::new_v4(), "Cleo");
-    observer.online(&cleo, "town").await;
+    observer.online(&cleo, TOWN).await;
     // Until chat has read whom she ignores, she hears nobody.
     sleep(Duration::from_millis(300)).await;
 
     env.gateway = chat_gateway(&env.chat, "g1").await;
-    env.gateway.online(&anna, "town").await;
+    env.gateway.online(&anna, TOWN).await;
     env.say(&anna, ChatChannel::Global, "back").await;
     let event = heard(ChatScope::Global, &anna, "back");
     assert_eq!(env.gateway.next(&anna).await, event);
@@ -153,8 +153,8 @@ async fn a_gateway_reconnects_with_fewer_sessions(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn chat_restarts(pool: PgPool) {
     let mut env = Env::new(pool).await;
-    let anna = env.player("Anna", "town").await;
-    let bert = env.player("Bert", "town").await;
+    let anna = env.player("Anna", TOWN).await;
+    let bert = env.player("Bert", TOWN).await;
     env.team_up(&anna, &bert).await;
     env.chat.kill();
     // Social works without chat.
@@ -162,7 +162,7 @@ async fn chat_restarts(pool: PgPool) {
     env.chat = start_chat(&env.social.url()).await;
     env.gateway = chat_gateway(&env.chat, "g1").await;
     for client in [&anna, &bert] {
-        env.gateway.online(client, "town").await;
+        env.gateway.online(client, TOWN).await;
     }
     // Private chat starts once chat is connected to social.
     sleep(Duration::from_secs(1)).await;
@@ -185,7 +185,7 @@ async fn stops_when_asked_with_links_open() {
     let service = tokio::spawn(chat.run(async { stopped.await.unwrap() }));
     let gateway = FakeGateway::connect(Edge::Chat, &url, "g1", SECRET).await;
     let anna = Client::new(Uuid::new_v4(), "Anna");
-    gateway.online(&anna, "town").await;
+    gateway.online(&anna, TOWN).await;
     say(&gateway, &anna, ChatChannel::Global, "hi").await;
     gateway.next(&anna).await;
     stop.send(()).unwrap();
@@ -208,9 +208,9 @@ const LOCK_PARTIES: &str = "LOCK TABLE party_members IN ACCESS EXCLUSIVE MODE";
 
 async fn kicked_while_contexts_cannot_be_read(pool: PgPool, guild: bool) {
     let env = Env::new(pool).await;
-    let anna = env.player("Anna", "town").await;
-    let bert = env.player("Bert", "town").await;
-    let cleo = env.player("Cleo", "town").await;
+    let anna = env.player("Anna", TOWN).await;
+    let bert = env.player("Bert", TOWN).await;
+    let cleo = env.player("Cleo", TOWN).await;
     let name = "Cleo".to_owned();
     let (channel, scope, kick, not_member) = if guild {
         env.guild("Owls", &anna, &[&bert, &cleo]).await;
@@ -283,15 +283,15 @@ async fn kicked_from_a_guild_while_contexts_cannot_be_read(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn ignored_after_a_restart_while_contexts_cannot_be_read(pool: PgPool) {
     let mut env = Env::new(pool).await;
-    let anna = env.player("Anna", "town").await;
-    let bert = env.player("Bert", "town").await;
+    let anna = env.player("Anna", TOWN).await;
+    let bert = env.player("Bert", TOWN).await;
     env.ignore(&bert, &anna).await;
     let blocked = block_reads(&env.pool, LOCK_IGNORES).await;
     env.chat.kill();
     env.chat = start_chat(&env.social.url()).await;
     env.gateway = chat_gateway(&env.chat, "g1").await;
     for client in [&anna, &bert] {
-        env.gateway.online(client, "town").await;
+        env.gateway.online(client, TOWN).await;
     }
     for wait in [0, 3] {
         sleep(Duration::from_secs(wait)).await;
@@ -325,8 +325,8 @@ async fn ignored_after_a_restart_while_contexts_cannot_be_read(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn a_new_ignore_that_cannot_be_read(pool: PgPool) {
     let env = Env::new(pool).await;
-    let anna = env.player("Anna", "town").await;
-    let bert = env.player("Bert", "town").await;
+    let anna = env.player("Anna", TOWN).await;
+    let bert = env.player("Bert", TOWN).await;
     env.reaches(
         &anna,
         ChatChannel::Global,

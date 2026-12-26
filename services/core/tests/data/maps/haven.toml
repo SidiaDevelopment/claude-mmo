@@ -1,4 +1,5 @@
 # Safe, with a shop and ways out.
+id = 1002
 key = "haven"
 name = "Haven"
 safe = true

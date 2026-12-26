@@ -45,6 +45,7 @@ pub async fn run(
     if let Some(seconds) = config.logout_seconds {
         data.game.logout.seconds = seconds;
     }
+    let maps = config.map_ids(&data)?;
     let stats = Arc::new(Stats::new(&config.core_id));
     let world = world::connect(&config.world_url, &config.secret)?;
     let social = social::connect(&config.social_url, &config.secret)?;
@@ -57,7 +58,7 @@ pub async fn run(
 
     let sim = Sim::new(
         &data,
-        &config.maps,
+        &maps,
         timings.clone(),
         Outputs {
             jobs,
@@ -115,7 +116,7 @@ pub async fn run(
         core_id: config.core_id.clone(),
         boot_id: Uuid::new_v4().to_string(),
         grpc_addr: config.advertise_url.clone(),
-        maps: config.maps.clone(),
+        map_ids: maps.iter().map(|map| (*map).into()).collect(),
     };
     let heartbeat = tokio::spawn(world::keep_registered(
         world.clone(),

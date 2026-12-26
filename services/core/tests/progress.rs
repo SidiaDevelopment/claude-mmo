@@ -4,6 +4,7 @@
 mod common;
 
 use common::harness::*;
+use common::skill;
 use common::stage::*;
 use protocol::{
     ActionError, ActionKind, EntityId, EntityKind, GameEvent, GameRequest, ItemError, ItemRequest,
@@ -36,7 +37,7 @@ fn hits(events: &[GameEvent], by: EntityId) -> Vec<(EntityId, u32)> {
 }
 
 fn tough(data: &mut gamedata::GameData) {
-    data.monsters.get_mut("dummy").unwrap().max_hp = 100_000;
+    data.monsters.by_key_mut("dummy").unwrap().max_hp = 100_000;
 }
 
 // ---------------------------------------------------------------- skills ---
@@ -109,7 +110,7 @@ fn a_refused_skill_costs_nothing() {
 fn what_each_skill_does() {
     let mut s = Stage::with(|d| {
         tough(d);
-        let spawner = &mut d.maps.get_mut("arena").unwrap().spawner[0];
+        let spawner = &mut d.maps.by_key_mut("arena").unwrap().spawner[0];
         (spawner.count, spawner.radius) = (4, 1.5);
     });
     let a = s.enter_as("a", "arena", near(DUMMY, 2.0), |c| c.hp = 30);
@@ -120,7 +121,7 @@ fn what_each_skill_does() {
     let seen = game_events(&s.run(1), "b");
     let used = GameEvent::SkillUsed {
         caster: a.id,
-        skill: "fire_bolt".into(),
+        skill: skill("fire_bolt"),
     };
     assert_eq!(seen[0], used, "bystanders see it, before the hit");
     let bolt = hits(&seen, a.id);
@@ -194,7 +195,7 @@ fn a_kill_gives_experience_gold_and_a_level() {
     let b = s.enter("b", near(SACK, 5.0));
     let sack = s.look(
         b,
-        |k| matches!(k, EntityKind::Monster { monster, .. } if monster == "sack"),
+        |k| matches!(k, EntityKind::Monster { monster, .. } if *monster == common::monster("sack")),
     );
     let events = s.kill(a);
     let mine = game_events(&events, "a");
@@ -285,7 +286,7 @@ fn gained(events: &[common::Event], session: &str) -> Option<u32> {
 #[test]
 fn a_party_shares_experience_but_not_gold() {
     let mut s = Stage::with(|d| {
-        d.monsters.get_mut("sack").unwrap().xp = 21;
+        d.monsters.by_key_mut("sack").unwrap().xp = 21;
         d.game.world.view_distance = 60.0;
     });
     let a = s.enter("a", near(SACK, 2.0));
@@ -378,7 +379,7 @@ fn four_slots_and_what_they_do() {
 #[test]
 fn defense_takes_the_edge_off_but_never_all() {
     for (defense, expected) in [(0, 51..=69), (50, 1..=19), (1000, 1..=1)] {
-        let mut s = Stage::with(|d| d.items.get_mut("leather_vest").unwrap().defense = defense);
+        let mut s = Stage::with(|d| d.items.by_key_mut("leather_vest").unwrap().defense = defense);
         let character = Uuid::new_v4();
         s.h.db.insert(character, "arena", near(OGRE, 3.0), 100);
         s.h.db.give(character, "leather_vest", Place::Equipped(2));
@@ -498,7 +499,7 @@ fn loot_goes_onto_a_stack_with_room() {
 // ------------------------------------------------------------------ shop ---
 
 fn buy(npc: EntityId, item: &str, quantity: u16) -> ShopRequest {
-    let item = item.into();
+    let item = common::item(item);
     ShopRequest::Buy {
         npc,
         item,
@@ -576,7 +577,7 @@ fn every_way_a_shop_refuses() {
         ),
         (sell(guard, pelt, 1), ShopError::InvalidNpc),
         (buy(npc, "iron_sword", 1), ShopError::NotSold),
-        (buy(npc, "", 0), ShopError::NotSold),
+        (buy(npc, common::GONE, 0), ShopError::NotSold),
         (buy(npc, "health_potion", 0), ShopError::InvalidQuantity),
         (buy(npc, "health_potion", 100), ShopError::InvalidQuantity),
         (

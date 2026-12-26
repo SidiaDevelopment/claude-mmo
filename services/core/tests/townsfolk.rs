@@ -10,10 +10,10 @@ use std::time::{Duration, Instant};
 use collision::CollisionWorld;
 use common::harness::*;
 use common::{input, real_data_dir, Event};
-use gamedata::{GameData, People, Person, HOME};
+use gamedata::{GameData, People, Person, Stay};
 use protocol::{
-    ActionError, EntityId, EntityKind, GameEvent, GameRequest, ServerMsg, ShopError, ShopRequest,
-    TradeError, TradeEvent, TradeRequest, Vec3,
+    ActionError, ActivityId, EntityId, EntityKind, GameEvent, GameRequest, ServerMsg, ShopError,
+    ShopRequest, TradeError, TradeEvent, TradeRequest, Vec3,
 };
 use uuid::Uuid;
 use worldclock::weather::Schedule;
@@ -28,11 +28,12 @@ const LONGEST_WALK: f64 = 130.0;
 
 fn town_data() -> GameData {
     let mut data = GameData::load(real_data_dir()).unwrap();
-    data.maps.retain(|key, _| key == "town");
-    data.maps.get_mut("town").unwrap().portal.clear();
+    data.maps.retain(|map| map.key == "town");
+    data.maps.by_key_mut("town").unwrap().portal.clear();
     data
 }
 
+/// With the keys of the data instead of the ids, for reading the tests.
 struct Seen {
     person: String,
     doing: String,
@@ -123,30 +124,33 @@ impl Town {
                     let EntityKind::Townsperson { person, doing } = &spawn.kind else {
                         continue;
                     };
-                    let twice = self.seen.values().any(|s| s.person == *person);
+                    let person = self.people().persons.get(*person).unwrap().key.as_str();
+                    let doing = self.doing(*doing);
+                    let twice = self.seen.values().any(|s| s.person == person);
                     assert!(!twice, "{person} is there twice");
                     if !first {
-                        let far = from_a_door(self.people(), person, spawn.position);
+                        let far = from_a_door(&self.data, person, spawn.position);
                         assert!(far < 0.2, "{person} appeared {far} m from a door");
                         assert_eq!(doing, "walk");
                     }
                     assert_ne!(doing, "inside", "{person} is seen");
                     let seen = Seen {
-                        person: person.clone(),
-                        doing: doing.clone(),
+                        person: person.to_owned(),
+                        doing,
                         position: spawn.position,
                         yaw: spawn.yaw,
                     };
                     self.seen.insert(spawn.id, seen);
                 }
                 Event::Message(_, ServerMsg::Game(GameEvent::Doing { id, doing })) => {
+                    let doing = self.doing(*doing);
                     let seen = self.seen.get_mut(id).unwrap();
                     assert_ne!(doing, "inside", "{} is seen", seen.person);
-                    seen.doing = doing.clone();
+                    seen.doing = doing;
                 }
                 Event::Message(_, ServerMsg::Game(GameEvent::Despawn { id })) => {
                     let gone = self.seen.remove(id).unwrap();
-                    let far = from_a_door(self.people(), &gone.person, gone.position);
+                    let far = from_a_door(&self.data, &gone.person, gone.position);
                     assert!(far < 0.2, "{} vanished {far} m from a door", gone.person);
                 }
                 Event::Move(_, update) => {
@@ -168,7 +172,7 @@ impl Town {
         let Some(seen) = self.seen.get_mut(&id) else {
             return;
         };
-        let person = people.person(&seen.person).unwrap();
+        let person = people.persons.by_key(&seen.person).unwrap();
         let far = distance(flat(seen.position), flat(position));
         let most = config.speed(person.kind) * 0.05 + 1e-3;
         assert!(far <= most, "{} jumped {far} m", seen.person);
@@ -220,13 +224,24 @@ impl Town {
         *found.expect("in view").0
     }
 
-    /// Whether a person is at a spot (or at home) and does this there. Inside nobody is seen.
+    /// The key of an activity.
+    fn doing(&self, id: ActivityId) -> String {
+        self.data.activities.get(id).unwrap().key.clone()
+    }
+
+    /// Whether a person is at a spot and does this there. Inside nobody is seen.
     fn is_at(&self, person: &str, spot: &str, doing: &str) -> bool {
+        let spot = self.people().spots[spot].id;
+        self.stays(person, Stay::Spot(spot), doing)
+    }
+
+    /// The same, or at home.
+    fn stays(&self, person: &str, stay: Stay, doing: &str) -> bool {
         let seen = self.see(person);
-        if spot == HOME || doing == "inside" {
+        let Some(spot) = stay.spot().filter(|_| doing != "inside") else {
             return seen.is_none();
-        }
-        let spot = &self.people().spots[spot];
+        };
+        let spot = self.people().spots.get(spot).unwrap();
         seen.is_some_and(|s| {
             s.doing == doing
                 && distance(flat(s.position), spot.step) < 3.5
@@ -242,12 +257,13 @@ impl Town {
 }
 
 /// How far somebody is from the own door or that of a building where they do "inside".
-fn from_a_door(people: &People, person: &str, at: Vec3) -> f32 {
-    let person = people.person(person).unwrap();
-    let day = person.day.iter().filter(|e| e.doing == "inside");
-    let spots = day.map(|e| &e.spot).chain(&person.rain);
-    let spots = spots.filter_map(|key| people.spots.get(key));
-    let doors = spots.filter(|s| s.doing == "inside").map(|s| s.step);
+fn from_a_door(data: &GameData, person: &str, at: Vec3) -> f32 {
+    let (people, inside) = (&data.people["town"], data.activities["inside"].id);
+    let person = &people.persons[person];
+    let day = person.day.iter().filter(|e| e.doing == inside);
+    let spots = day.map(|e| e.spot).chain(person.rain);
+    let spots = spots.filter_map(|stay| people.spots.get(stay.spot()?));
+    let doors = spots.filter(|s| s.doing == inside).map(|s| s.step);
     let far = doors
         .chain(person.home)
         .map(|door| distance(flat(at), door));
@@ -259,8 +275,8 @@ fn from_a_door(people: &People, person: &str, at: Vec3) -> f32 {
 fn off_ways(people: &People, person: &Person, at: [f32; 2]) -> f32 {
     let lines = person.routes.iter().flat_map(|r| r.line.windows(2));
     let way = lines.map(|w| off_line(at, w[0], w[1]));
-    let ends = person.routes.iter().flat_map(|r| [&r.from, &r.to]);
-    let spots = ends.filter_map(|key| people.spots.get(key));
+    let ends = person.routes.iter().flat_map(|r| [r.from, r.to]);
+    let spots = ends.filter_map(|stay| people.spots.get(stay.spot()?));
     let short = spots.map(|spot| {
         let places = spot.places.iter().map(|p| off_line(at, spot.step, *p));
         let nearest = places.fold(f32::INFINITY, f32::min);
@@ -305,7 +321,7 @@ fn at_the_start_everybody_is_where_the_hour_says() {
     for person in &people.persons {
         let entry = person.at(10.25).unwrap();
         assert!(
-            town.is_at(&person.key, &entry.spot, &entry.doing),
+            town.stays(&person.key, entry.spot, &town.doing(entry.doing)),
             "{}",
             person.key
         );
@@ -333,7 +349,7 @@ fn a_whole_day_goes_by_the_clock_and_the_weather() {
     let sky = Schedule::of("town");
     let mut town = Town::at(start);
     let people = town.people().clone();
-    let mut since: HashMap<&str, (String, f64)> = HashMap::new();
+    let mut since: HashMap<&str, (Stay, f64)> = HashMap::new();
     let (mut checked, mut sheltered) = (0, 0);
     let began = Instant::now();
     while town.time() < start + DAY {
@@ -346,27 +362,27 @@ fn a_whole_day_goes_by_the_clock_and_the_weather() {
             }
             let entry = person.at(hour).unwrap();
             let storm = worldclock::is_night(hour) && sky.is_thunderstorm(now);
-            let night = person.storm_at_night.as_ref().filter(|_| storm);
-            let shelter = night.or(person.rain.as_ref().filter(|_| sky.is_raining(now)));
-            let dry = entry.spot == HOME || people.spots[&entry.spot].roof;
+            let night = person.storm_at_night.filter(|_| storm);
+            let shelter = night.or(person.rain.filter(|_| sky.is_raining(now)));
+            let spot = |stay: Stay| people.spots.get(stay.spot()?);
+            let dry = spot(entry.spot).is_none_or(|spot| spot.roof);
             let (spot, doing) = match shelter {
                 Some(s) if !dry => {
                     sheltered += 1;
-                    let usual = people.spots.get(s).map_or("", |s| s.doing.as_str());
-                    (s.as_str(), usual)
+                    let usual = spot(s).map_or(String::new(), |s| town.doing(s.doing));
+                    (s, usual)
                 }
-                _ => (entry.spot.as_str(), entry.doing.as_str()),
+                _ => (entry.spot, town.doing(entry.doing)),
             };
-            let known = since
-                .entry(person.key.as_str())
-                .or_insert_with(|| (spot.into(), now));
+            let known = since.entry(person.key.as_str()).or_insert((spot, now));
             if known.0 != spot {
-                *known = (spot.into(), now);
+                *known = (spot, now);
             }
             if now - known.1 > LONGEST_WALK {
                 checked += 1;
                 let seen = town.see(&person.key).map(|s| (&s.doing, s.position));
-                let there = town.is_at(&person.key, spot, doing);
+                let there = town.stays(&person.key, spot, &doing);
+                let spot = people.stay_label(spot);
                 assert!(
                     there,
                     "{} at {hour:.2} not {doing} at {spot}: {seen:?}",
@@ -404,9 +420,9 @@ fn rain_sends_people_to_their_shelters_and_back() {
     let hour = hour(town.time());
     let people = town.people().clone();
     for who in ["nils", "pia", "farmwife"] {
-        let entry = people.person(who).unwrap().at(hour).unwrap();
+        let entry = people.persons[who].at(hour).unwrap();
         assert!(
-            town.is_at(who, &entry.spot, &entry.doing),
+            town.stays(who, entry.spot, &town.doing(entry.doing)),
             "{who} at {hour}"
         );
     }
@@ -448,13 +464,14 @@ fn the_watchman_stops_at_every_lamp() {
         (17.4..17.45).contains(&hour(t)) && dry(sky, t, 4.0 * HOUR)
     });
     let mut town = Town::at(evening);
-    let mut seconds: HashMap<String, u32> = HashMap::new();
-    let day = town.people().person("watchman").unwrap().day.clone();
+    let mut seconds: HashMap<Stay, u32> = HashMap::new();
+    let lamp = town.data.activities["light_lamp"].id;
+    let day = town.people().persons["watchman"].day.clone();
     while hour(town.time()) < 21.0 {
         town.run_until(town.time() + 1.0);
-        for entry in day.iter().filter(|e| e.doing == "light_lamp") {
-            if town.is_at("watchman", &entry.spot, "light_lamp") {
-                *seconds.entry(entry.spot.clone()).or_default() += 1;
+        for entry in day.iter().filter(|e| e.doing == lamp) {
+            if town.stays("watchman", entry.spot, "light_lamp") {
+                *seconds.entry(entry.spot).or_default() += 1;
             }
         }
     }
@@ -493,15 +510,16 @@ fn messages_come_in_order() {
         for event in town.tick() {
             match event {
                 Event::Message(_, ServerMsg::Game(GameEvent::Spawn(s))) => {
-                    if matches!(&s.kind, EntityKind::Townsperson { person, .. } if person == "smith")
-                    {
-                        id = Some(s.id);
-                        told.push(format!("{:?}", s.kind));
+                    if let EntityKind::Townsperson { person, doing } = s.kind {
+                        if person == town.people().persons["smith"].id {
+                            id = Some(s.id);
+                            told.push(format!("spawn, {}", town.doing(doing)));
+                        }
                     }
                 }
                 Event::Message(_, ServerMsg::Game(GameEvent::Doing { id: who, doing })) => {
                     if Some(who) == id {
-                        told.push(doing);
+                        told.push(town.doing(doing));
                     }
                 }
                 Event::Move(_, update) => {
@@ -515,8 +533,7 @@ fn messages_come_in_order() {
         }
     }
     // The last place and direction are repeated for some ticks.
-    let spawn = r#"Townsperson { person: "smith", doing: "walk" }"#;
-    assert_eq!(told, [spawn, "moves", "fetch_water", "moves"]);
+    assert_eq!(told, ["spawn, walk", "moves", "fetch_water", "moves"]);
 }
 
 #[test]
@@ -556,16 +573,16 @@ fn requests_that_name_a_townsperson_are_refused() {
     });
     let mut data = town_data();
     // In a safe town no attack gets as far as looking at its target.
-    data.maps.get_mut("town").unwrap().safe = false;
+    data.maps.by_key_mut("town").unwrap().safe = false;
     data.game.world.view_distance = 1000.0;
     let mut town = Town::with(ten, data);
     let people = town.people().clone();
     let bolt = town
         .data
         .skills
-        .values()
+        .iter()
         .find(|s| s.range > 0.0 && s.key.contains("bolt"));
-    let bolt = bolt.expect("a skill with a target").key.clone();
+    let bolt = bolt.expect("a skill with a target").id;
     let baker = town.id("baker");
     let rejected = |events: &[GameEvent]| {
         events.iter().find_map(|e| match e {
@@ -593,7 +610,7 @@ fn requests_that_name_a_townsperson_are_refused() {
     for (req, op) in [
         ShopRequest::Buy {
             npc,
-            item: "bread".into(),
+            item: common::item("health_potion"),
             quantity,
         },
         ShopRequest::Sell {
@@ -643,10 +660,10 @@ fn they_block_nobody() {
     let walk = |with_people: bool| {
         let mut data = town_data();
         let stall = data.people["town"].spots["sell_vegetables"].step;
-        data.maps.get_mut("town").unwrap().spawn = stall;
-        data.maps.get_mut("town").unwrap().spawn_radius = 0.0;
+        data.maps.by_key_mut("town").unwrap().spawn = stall;
+        data.maps.by_key_mut("town").unwrap().spawn_radius = 0.0;
         if !with_people {
-            data.people.clear();
+            data.people = Default::default();
         }
         let mut town = Town::with(ten, data);
         let mut last = Vec3::default();
@@ -674,7 +691,7 @@ fn the_tick_hardly_notices_them() {
     let measure = |with_people: bool| {
         let mut data = town_data();
         if !with_people {
-            data.people.clear();
+            data.people = Default::default();
         }
         let [x, z] = data.maps["town"].spawn;
         let mut h = Harness::starting_at(six, &data);
@@ -715,7 +732,7 @@ struct Meeting {
 /// Somebody on the way to a place of their day.
 struct Journey {
     from: f64,
-    spot: String,
+    spot: Stay,
     doing: String,
     /// Seconds that it takes with nobody in the way.
     alone: f64,
@@ -795,21 +812,21 @@ impl Watch {
                 self.journeys.remove(&person.key);
                 continue;
             }
-            if old.spot != new.spot && town.is_at(&person.key, &old.spot, &old.doing) {
+            if old.spot != new.spot && town.stays(&person.key, old.spot, &town.doing(old.doing)) {
                 let speed = town.data.game.townsfolk.speed(person.kind);
-                let aside = |spot: &str| {
-                    let spot = people.spots.get(spot);
+                let aside = |stay: Stay| {
+                    let spot = stay.spot().and_then(|spot| people.spots.get(spot));
                     spot.map_or(0.0, |s| {
                         let places = s.places.iter().map(|p| distance(*p, s.step));
                         places.fold(0.0, f32::max)
                     })
                 };
-                let way = person.distances_to(&new.spot)[old.spot.as_str()];
-                let metres = way + aside(&old.spot) + aside(&new.spot);
+                let way = person.distances_to(new.spot)[&old.spot];
+                let metres = way + aside(old.spot) + aside(new.spot);
                 let journey = Journey {
                     from: time,
-                    spot: new.spot.clone(),
-                    doing: new.doing.clone(),
+                    spot: new.spot,
+                    doing: town.doing(new.doing),
                     // They look at the clock once a second.
                     alone: f64::from(metres / speed) + 1.0,
                 };
@@ -818,10 +835,13 @@ impl Watch {
             let Some(journey) = self.journeys.get(&person.key) else {
                 continue;
             };
-            if town.is_at(&person.key, &journey.spot, &journey.doing) {
+            if town.stays(&person.key, journey.spot, &journey.doing) {
                 let late = time - journey.from - journey.alone;
-                self.delays
-                    .push((late, person.key.clone(), journey.spot.clone()));
+                self.delays.push((
+                    late,
+                    person.key.clone(),
+                    people.stay_label(journey.spot).into_owned(),
+                ));
                 self.journeys.remove(&person.key);
             }
         }

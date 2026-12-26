@@ -117,10 +117,11 @@ async fn hit_cancels(bot: &mut Bot) -> Result<()> {
             bot.idle(Duration::from_secs(u64::from(combat) + 1)).await?;
             continue;
         }
+        let bolt = bot.backend().skill_id(BOLT)?;
         let (seen, hits) = (bot.view.logouts.len(), combat_hits(bot));
         let (target, _) = nearest_monster(bot)?;
         bot.request(GameRequest::UseSkill {
-            skill: BOLT.into(),
+            skill: bolt,
             target: Some(target),
         })?;
         while bot.view.me.is_some() {
@@ -159,7 +160,7 @@ async fn walk_to_monster(bot: &mut Bot) -> Result<()> {
 /// in the world, and how long its character stayed.
 async fn lingers(mut bot: Bot, witness: &mut Bot, seconds: u8) -> Result<(Bot, Duration)> {
     let backend = bot.backend();
-    let wolf = backend.data.monsters.get("wolf").context("no wolves")?;
+    let wolf = backend.data.monsters.by_key("wolf").context("no wolves")?;
     // The next bite then comes well after the end of the connection.
     let pause = Duration::from_millis(u64::from(wolf.attack_interval_ms) * 6 / 10);
     let expected = Duration::from_secs(u64::from(seconds));

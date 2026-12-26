@@ -24,16 +24,14 @@ pub(super) struct PortalEntry {
 impl MapState {
     pub(super) fn place_fixtures(&mut self, def: &MapDef) {
         for npc in &def.npc {
-            let kind = EntityKind::Npc {
-                npc: npc.npc.clone(),
-            };
+            let kind = EntityKind::Npc { npc: npc.npc };
             let position = self.collision.ground_at(npc.position);
             self.place_fixture(position, npc.yaw, kind);
         }
         for portal in &def.portal {
             let kind = EntityKind::Portal {
                 name: portal.name.clone(),
-                target_map: portal.target_map.clone(),
+                target_map: portal.target_map,
             };
             let position = self.collision.ground_at(portal.center);
             self.place_fixture(position, 0.0, kind);
@@ -51,7 +49,7 @@ impl MapState {
         let EntityKind::Npc { npc } = &fixture.kind else {
             return None;
         };
-        Some((self.data.npcs.get(npc)?, fixture.position))
+        Some((self.data.npcs.get(*npc)?, fixture.position))
     }
 
     /// Finds the players who shall be taken to another map.

@@ -619,7 +619,7 @@ mod tests {
     fn there_are_no_gaps_and_every_side_has_a_neighbour() {
         let textures = Textures::load(&testing::assets()).unwrap();
         let data = testing::lands();
-        for map in data.maps.values().chain([&testing::designed()]) {
+        for map in data.maps.iter().chain([&testing::designed()]) {
             let parts = create(&textures, map, &testing::layout(map), 70.0);
             // Every inner edge of a triangle is used once in each direction.
             let mut edges: HashMap<_, i32> = HashMap::new();

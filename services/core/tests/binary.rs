@@ -251,7 +251,7 @@ async fn two_core_processes_and_a_real_world(pool: PgPool) {
 
     // Beside the portal of the town.
     let character = create_character(&pool, "Alice", Vec3::new(0.0, 0.0, -31.0), 1).await;
-    sqlx::query("UPDATE characters SET map_key = 'town', owner_core = NULL")
+    sqlx::query("UPDATE characters SET map_id = 1, owner_core = NULL")
         .execute(&pool)
         .await
         .unwrap();
@@ -284,7 +284,7 @@ async fn two_core_processes_and_a_real_world(pool: PgPool) {
     .await;
     let place = place.unwrap().into_inner();
     assert_eq!(
-        (place.core_id.as_str(), place.map_key.as_str()),
+        (place.core_id.as_str(), map_key_of(place.map_id).as_str()),
         ("core-1", "town")
     );
     let mut town = Gateway::connect(addresses[1]).await;
@@ -293,12 +293,12 @@ async fn two_core_processes_and_a_real_world(pool: PgPool) {
     let steps = (1..=4).map(|seq| input(seq, [0.0, -1.0])).collect();
     town.send_move(character, &session, steps).await;
     let to = town.transferred(&session).await;
-    assert_eq!(to.map_key, "meadow");
+    assert_eq!(map_key_of(to.map_id), "meadow");
     let mut meadow = Gateway::connect(addresses[2]).await;
     meadow.attach(character, to.owner_epoch, &session).await;
     let entered = meadow.entered(&session).await;
     assert_eq!(
-        (entered.map.as_str(), entered.position),
+        (map_key(entered.map).as_str(), entered.position),
         ("meadow", Vec3::new(0.0, 0.0, 8.0))
     );
     let step = vec![input(entered.next_input_seq, [1.0, 0.0])];
@@ -322,7 +322,7 @@ async fn two_core_processes_and_a_real_world(pool: PgPool) {
         assert!(status.success(), "{status:?}");
     }
     let (map, owner): (String, Option<String>) =
-        sqlx::query_as("SELECT map_key, owner_core FROM characters")
+        sqlx::query_as("SELECT map_id, owner_core FROM characters")
             .fetch_one(&pool)
             .await
             .unwrap();

@@ -14,6 +14,7 @@ const HALF: f32 = 20.0;
 
 fn map(terrain: Option<Terrain>, obstacle: Vec<Obstacle>) -> MapDef {
     MapDef {
+        id: gamedata::ids::MapId(1),
         key: "test".into(),
         name: "Test".into(),
         min: [-HALF; 2],

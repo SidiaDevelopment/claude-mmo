@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use ids::ItemId;
 use uuid::Uuid;
 
 use crate::replay::Replay;
@@ -16,7 +17,7 @@ pub enum Place {
 pub struct Item {
     pub id: Uuid,
     /// Which kind of item it is; opaque to the rules.
-    pub template: String,
+    pub template: ItemId,
     pub place: Place,
     /// At least 1.
     pub quantity: u16,
@@ -112,7 +113,7 @@ pub enum Action {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
     pub item: Uuid,
-    pub template: String,
+    pub template: ItemId,
     pub action: Action,
     pub reason: Reason,
 }
@@ -273,7 +274,7 @@ impl Inventory {
         &self,
         op_id: Uuid,
         operation: Operation,
-        rules: impl Fn(&str) -> TemplateRules,
+        rules: impl Fn(ItemId) -> TemplateRules,
     ) -> Result<Plan, RuleError> {
         let changes = match operation {
             Operation::MoveInBag { item, to_slot } => {
@@ -282,11 +283,11 @@ impl Inventory {
                 if !self.layout.contains(to) {
                     return Err(RuleError::InvalidSlot);
                 }
-                self.move_in_bag(item, to, rules(&item.template).max_stack)?
+                self.move_in_bag(item, to, rules(item.template).max_stack)?
             }
             Operation::Equip { item } => {
                 let item = self.bag_item(item)?;
-                let to = rules(&item.template)
+                let to = rules(item.template)
                     .equipment_slot
                     .map(Place::Equipped)
                     .filter(|to| self.layout.contains(*to))
@@ -327,10 +328,10 @@ impl Inventory {
     pub fn plan_add(
         &self,
         op_id: Uuid,
-        template: &str,
+        template: ItemId,
         units: u16,
         reason: Reason,
-        rules: impl Fn(&str) -> TemplateRules,
+        rules: impl Fn(ItemId) -> TemplateRules,
         mut new_id: impl FnMut() -> Uuid,
     ) -> Result<Plan, RuleError> {
         if units == 0 {
@@ -343,7 +344,7 @@ impl Inventory {
             let slot = after.first_free_bag_slot().ok_or(RuleError::BagFull)?;
             let item = Item {
                 id: new_id(),
-                template: template.to_owned(),
+                template,
                 place: Place::Bag(slot),
                 quantity: left.min(max_stack),
             };
@@ -399,7 +400,7 @@ impl Inventory {
     /// and how many units are left over.
     pub(crate) fn fill_stacks(
         &mut self,
-        template: &str,
+        template: ItemId,
         mut units: u16,
         max_stack: u16,
         reason: Reason,
@@ -480,7 +481,7 @@ impl Inventory {
 pub(crate) fn change(item: &Item, action: Action, reason: Reason) -> Change {
     Change {
         item: item.id,
-        template: item.template.clone(),
+        template: item.template,
         action,
         reason,
     }

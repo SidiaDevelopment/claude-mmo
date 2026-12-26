@@ -24,7 +24,7 @@ message EdgeHello {
 }
 
 // A character is in the world. Sent when it enters, again whenever its map
-// changes (same session_id, new map_key), and for every such session after a
+// changes (same session_id, new map_id), and for every such session after a
 // reconnect. Sessions of this gateway that the service knew before a
 // reconnect and that are not announced again within 5 seconds are offline.
 message Online {
@@ -32,7 +32,7 @@ message Online {
   string account_id = 2;
   string character_id = 3;
   string character_name = 4;
-  string map_key = 5;
+  uint32 map_id = 5;
 }
 
 // The character left the world or the client disconnected. Idempotent.

@@ -8,6 +8,7 @@
 
 use std::time::Duration;
 
+use protocol::MapId;
 use rpc::world::{TransferCharacterReply, TransferCharacterRequest};
 use tonic::Status;
 use uuid::Uuid;
@@ -23,7 +24,7 @@ const LOCK_PATIENCE: Duration = Duration::from_millis(500);
 
 /// A place on a map.
 pub struct Spot {
-    pub map: String,
+    pub map: MapId,
     pub x: f32,
     pub z: f32,
 }
@@ -44,17 +45,19 @@ impl TryFrom<TransferCharacterRequest> for Transfer {
         if !numbers.iter().all(|n| n.is_finite()) {
             return Err(Status::invalid_argument("a position is not finite"));
         }
+        // 0 is no map; it is refused below like any other unknown one.
+        let map = |number| MapId::try_from(number).unwrap_or(MapId(0));
         Ok(Self {
             character: parse_id("character_id", &r.character_id)?,
             source_core: r.core_id,
             epoch: r.owner_epoch,
             from: Spot {
-                map: r.source_map,
+                map: map(r.source_map_id),
                 x: r.source_x,
                 z: r.source_z,
             },
             to: Spot {
-                map: r.target_map,
+                map: map(r.target_map_id),
                 x: r.target_x,
                 z: r.target_z,
             },
@@ -79,13 +82,14 @@ impl Shared {
     ) -> Result<TransferCharacterReply, Status> {
         let t = Transfer::try_from(request)?;
         let character = t.character;
+        let map = self.maps.label(t.to.map);
         let refuse = |why: &str| {
-            tracing::info!(%character, core = t.source_core, epoch = t.epoch, map = t.to.map, "transfer refused: {why}");
+            tracing::info!(%character, core = t.source_core, epoch = t.epoch, %map, "transfer refused: {why}");
             Ok(refused())
         };
         // The database must never name a map that does not exist, not even
         // when a core claims to host it.
-        if !self.maps.contains(&t.to.map) || !self.maps.contains(&t.from.map) {
+        if !self.maps.contains(t.to.map) || !self.maps.contains(t.from.map) {
             return refuse("unknown map");
         }
         let account = db::account_of(&self.pool, character)
@@ -96,7 +100,7 @@ impl Shared {
         else {
             return refuse("the account is busy");
         };
-        let Some(core) = self.registry.host_of(&t.to.map) else {
+        let Some(core) = self.registry.host_of(t.to.map) else {
             return refuse("no live core hosts the map");
         };
 
@@ -113,7 +117,7 @@ impl Shared {
         };
         match self.admit(core.clone(), account, character, epoch).await {
             Ok(_) => {
-                tracing::info!(%character, from = t.source_core, to = core.id, map = t.to.map, epoch, "character transferred");
+                tracing::info!(%character, from = t.source_core, to = core.id, %map, epoch, "character transferred");
                 Ok(TransferCharacterReply {
                     moved: true,
                     still_owner: false,

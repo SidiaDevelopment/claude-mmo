@@ -1,5 +1,6 @@
 //! The table of online characters and gateway links. Pure bookkeeping.
 
+use protocol::MapId;
 use std::collections::HashMap;
 
 use protocol::SocialEvent;
@@ -17,7 +18,7 @@ pub struct Player {
     pub character: Uuid,
     pub session: Uuid,
     pub name: String,
-    pub map: String,
+    pub map: MapId,
     gateway: String,
     /// The link that announced the session. Not the gateway's current one
     /// while the gateway is reconnecting.
@@ -186,9 +187,10 @@ impl Players {
         let Some(gateway) = self.links.get(&link).map(|l| l.gateway.clone()) else {
             return changes;
         };
-        let (Ok(session), Ok(character)) = (
+        let (Ok(session), Ok(character), Ok(map)) = (
             online.session_id.parse::<Uuid>(),
             online.character_id.parse::<Uuid>(),
+            MapId::try_from(online.map_id),
         ) else {
             tracing::warn!(gateway, "Online with an invalid id ignored");
             return changes;
@@ -202,7 +204,7 @@ impl Players {
         let arrival = match self.by_character.get(&character) {
             None => Arrival::Entered,
             Some(old) if old.session != session => Arrival::NewSession,
-            Some(old) if old.map != online.map_key => Arrival::Moved,
+            Some(old) if old.map != map => Arrival::Moved,
             Some(_) => Arrival::Again,
         };
         self.remove(character);
@@ -213,7 +215,7 @@ impl Players {
             character,
             session,
             name: online.character_name,
-            map: online.map_key,
+            map,
             gateway,
             link,
         };
@@ -259,13 +261,16 @@ fn encode(event: &SocialEvent) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
 
-    fn announce(session: Uuid, character: Uuid, name: &str, map: &str) -> Online {
+    const TOWN: MapId = MapId(1);
+    const MEADOW: MapId = MapId(2);
+
+    fn announce(session: Uuid, character: Uuid, name: &str, map: MapId) -> Online {
         Online {
             session_id: session.to_string(),
             account_id: String::new(),
             character_id: character.to_string(),
             character_name: name.into(),
-            map_key: map.into(),
+            map_id: map.into(),
         }
     }
 
@@ -293,17 +298,17 @@ mod tests {
             Uuid::new_v4(),
             Uuid::new_v4(),
         );
-        let changes = p.online(link, announce(s1, alice, "Alice", "town"));
+        let changes = p.online(link, announce(s1, alice, "Alice", TOWN));
         assert_eq!(arrival(&changes), Arrival::Entered);
-        let changes = p.online(link, announce(s1, alice, "Alice", "town"));
+        let changes = p.online(link, announce(s1, alice, "Alice", TOWN));
         assert_eq!(arrival(&changes), Arrival::Again);
-        let changes = p.online(link, announce(s1, alice, "Alice", "meadow"));
+        let changes = p.online(link, announce(s1, alice, "Alice", MEADOW));
         assert_eq!(arrival(&changes), Arrival::Moved);
-        assert_eq!(p.by_name("aLICE").unwrap().map, "meadow");
+        assert_eq!(p.by_name("aLICE").unwrap().map, MEADOW);
 
         // A newer session, on another gateway, replaces the older one, whose
         // Offline arrives late and must not matter.
-        let changes = p.online(other, announce(s2, alice, "Alice", "town"));
+        let changes = p.online(other, announce(s2, alice, "Alice", TOWN));
         assert_eq!(arrival(&changes), Arrival::NewSession);
         assert_eq!(p.sender(link, &s1.to_string()), None);
         assert_eq!(p.sender(link, &s2.to_string()), None, "not on this link");
@@ -312,7 +317,7 @@ mod tests {
         assert!(p.offline(link, &s2.to_string()).is_none());
 
         // The same session with another character.
-        let changes = p.online(other, announce(s2, bob, "Bob", "town"));
+        let changes = p.online(other, announce(s2, bob, "Bob", TOWN));
         assert!(matches!(&changes[..],
             [Change::Offline(a), Change::Online(b, Arrival::Entered)]
                 if a.character == alice && *b == bob));
@@ -326,7 +331,7 @@ mod tests {
     fn invalid_ids_are_ignored() {
         let mut p = Players::default();
         let (link, ..) = open(&mut p, "g1");
-        let mut online = announce(Uuid::new_v4(), Uuid::new_v4(), "Alice", "town");
+        let mut online = announce(Uuid::new_v4(), Uuid::new_v4(), "Alice", TOWN);
         online.session_id = "x".repeat(5000);
         assert!(p.online(link, online).is_empty());
         assert!(p.offline(link, "").is_none());
@@ -340,7 +345,7 @@ mod tests {
         let (link, first, _) = open(&mut p, "g1");
         let ids: Vec<Uuid> = (0..3).map(|_| Uuid::new_v4()).collect();
         for (i, id) in ids.iter().enumerate() {
-            p.online(link, announce(*id, *id, &format!("N{i}"), "town"));
+            p.online(link, announce(*id, *id, &format!("N{i}"), TOWN));
         }
         assert!(p.sweep("g1", first).is_empty());
 
@@ -348,7 +353,7 @@ mod tests {
         assert!(p.link_closed(link).is_none());
         let (again, epoch, _) = open(&mut p, "g1");
         assert!(p.sweep("g1", lost).is_empty(), "reconnected in time");
-        p.online(again, announce(ids[0], ids[0], "N0", "town"));
+        p.online(again, announce(ids[0], ids[0], "N0", TOWN));
         // Said about a session of the earlier link.
         assert!(p.offline(again, &ids[1].to_string()).is_some());
         let gone = p.sweep("g1", epoch);
@@ -372,7 +377,7 @@ mod tests {
         assert!(old_stop.is_cancelled());
         assert!(p.link_closed(old).is_none(), "not current any more");
         let id = Uuid::new_v4();
-        p.online(link, announce(id, id, "Alice", "town"));
+        p.online(link, announce(id, id, "Alice", TOWN));
         p.send(id, &SocialEvent::PartyInvited { from: "Bob".into() });
         assert!(!stop.is_cancelled());
         p.send(id, &SocialEvent::PartyInvited { from: "Bob".into() });

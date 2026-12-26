@@ -136,6 +136,21 @@ mod tests {
         );
     }
 
+    /// An id travels as its number alone, in one to three bytes. Whether
+    /// there is such a thing is for the receiver to check.
+    #[test]
+    fn ids_travel_as_numbers() {
+        for (id, bytes) in [(1, 1), (127, 1), (128, 2), (u16::MAX, 3), (0, 1)] {
+            assert_eq!(encode(&ItemId(id)).unwrap().len(), bytes, "{id}");
+            let msg = GameRequest::UseSkill {
+                skill: SkillId(id),
+                target: None,
+            };
+            let body = encode(&msg).unwrap();
+            assert_eq!(decode::<GameRequest>(&body).unwrap(), msg);
+        }
+    }
+
     proptest! {
         #[test]
         fn garbage_never_panics(bytes in proptest::collection::vec(any::<u8>(), 0..600)) {

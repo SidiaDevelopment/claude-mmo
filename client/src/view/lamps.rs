@@ -1,5 +1,6 @@
 //! The lanterns on lamp posts and houses: their glass and the light they throw.
 
+use protocol::MapId;
 use std::cell::RefCell;
 
 use engine::{Color, Context, LocalLight, Mat4, Mesh, MeshData, PointLight, Vec3};
@@ -94,7 +95,7 @@ pub struct Lamps {
 }
 
 struct Shining {
-    map: String,
+    map: MapId,
     lights: Vec<(LocalLight, Lantern)>,
     lit: f32,
     daylight: f32,
@@ -106,7 +107,7 @@ impl Lamps {
     pub fn show(
         &self,
         ctx: &mut Context,
-        map: &str,
+        map: MapId,
         lanterns: &[Lantern],
         (lit, daylight): (f32, f32),
     ) {
@@ -133,7 +134,7 @@ impl Lamps {
                 // By day only the fires.
                 let lights = lanterns.iter().filter(|l| l.fire || lit > 0.0);
                 *other = Some(Shining {
-                    map: map.to_owned(),
+                    map,
                     lights: lights
                         .map(|lantern| (ctx.create_light(shine(lantern)), *lantern))
                         .collect(),

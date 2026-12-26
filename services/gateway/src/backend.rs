@@ -4,7 +4,7 @@
 use std::future::Future;
 use std::time::Duration;
 
-use protocol::{CharacterSummary, WorldError};
+use protocol::{CharacterSummary, MapId, WorldError};
 use rpc::login::login_internal_client::LoginInternalClient;
 use rpc::login::RedeemTicketRequest;
 use rpc::world::world_sessions_client::WorldSessionsClient;
@@ -68,10 +68,11 @@ fn world_error(status: Status) -> WorldError {
 
 fn summary(info: CharacterInfo) -> Result<CharacterSummary, WorldError> {
     let id = info.id.parse().map_err(|_| WorldError::Internal)?;
+    let map = MapId::try_from(info.map_id).map_err(|_| WorldError::Internal)?;
     Ok(CharacterSummary {
         id,
         name: info.name,
-        map: info.map_key,
+        map,
     })
 }
 

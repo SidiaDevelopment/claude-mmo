@@ -2,8 +2,8 @@
 
 use gamedata::GameData;
 use protocol::{
-    GameEvent, ItemError, ItemLocation, ItemRequest, ItemView, ShopError, ShopRequest, BAG_SLOTS,
-    EQUIP_SLOTS, TICK_HZ,
+    GameEvent, ItemError, ItemId, ItemLocation, ItemRequest, ItemView, ShopError, ShopRequest,
+    BAG_SLOTS, EQUIP_SLOTS, TICK_HZ,
 };
 use rules::{Inventory, Item, Layout, Operation, Place, Plan, Reason, RuleError, TemplateRules};
 use uuid::Uuid;
@@ -13,7 +13,7 @@ use crate::game::shop;
 
 pub struct Bag(pub Inventory);
 
-pub fn template_rules(data: &GameData, template: &str) -> TemplateRules {
+pub fn template_rules(data: &GameData, template: ItemId) -> TemplateRules {
     let def = data.items.get(template);
     TemplateRules {
         equipment_slot: def.and_then(|d| d.kind.equip_slot()),
@@ -21,16 +21,19 @@ pub fn template_rules(data: &GameData, template: &str) -> TemplateRules {
     }
 }
 
-pub fn filled(contents: &[(&str, Place, u16)]) -> Inventory {
+/// `contents` by the keys of the data files.
+pub fn filled(data: &GameData, contents: &[(&str, Place, u16)]) -> Inventory {
     let layout = Layout {
         bag_slots: BAG_SLOTS,
         equipment_slots: EQUIP_SLOTS,
     };
-    let items = contents.iter().map(|(template, place, quantity)| Item {
-        id: Uuid::new_v4(),
-        template: (*template).to_owned(),
-        place: *place,
-        quantity: *quantity,
+    let items = contents.iter().filter_map(|(template, place, quantity)| {
+        Some(Item {
+            id: Uuid::new_v4(),
+            template: data.items.id_of(template)?,
+            place: *place,
+            quantity: *quantity,
+        })
     });
     // The contents are written below and tested.
     Inventory::restore(layout, items).unwrap_or_else(|_| Inventory::new(layout))
@@ -43,7 +46,7 @@ pub fn view(item: &Item) -> ItemView {
     };
     ItemView {
         id: item.id,
-        template: item.template.clone(),
+        template: item.template,
         location,
         slot,
         quantity: item.quantity,
@@ -51,20 +54,23 @@ pub fn view(item: &Item) -> ItemView {
 }
 
 impl Bag {
-    pub fn new(_: &GameData) -> Self {
-        Self(filled(&[
-            ("iron_sword", Place::Equipped(0), 1),
-            ("leather_cap", Place::Equipped(1), 1),
-            ("leather_vest", Place::Equipped(2), 1),
-            ("copper_ring", Place::Equipped(3), 1),
-            ("health_potion", Place::Bag(0), 7),
-            ("mana_potion", Place::Bag(1), 4),
-            ("rusty_sword", Place::Bag(2), 1),
-            ("wolf_pelt", Place::Bag(3), 12),
-            ("boar_tusk", Place::Bag(4), 5),
-            ("iron_helm", Place::Bag(6), 1),
-            ("stolen_coin_purse", Place::Bag(9), 3),
-        ]))
+    pub fn new(data: &GameData) -> Self {
+        Self(filled(
+            data,
+            &[
+                ("iron_sword", Place::Equipped(0), 1),
+                ("leather_cap", Place::Equipped(1), 1),
+                ("leather_vest", Place::Equipped(2), 1),
+                ("copper_ring", Place::Equipped(3), 1),
+                ("health_potion", Place::Bag(0), 7),
+                ("mana_potion", Place::Bag(1), 4),
+                ("rusty_sword", Place::Bag(2), 1),
+                ("wolf_pelt", Place::Bag(3), 12),
+                ("boar_tusk", Place::Bag(4), 5),
+                ("iron_helm", Place::Bag(6), 1),
+                ("stolen_coin_purse", Place::Bag(9), 3),
+            ],
+        ))
     }
 
     pub fn views(&self) -> Vec<ItemView> {
@@ -104,19 +110,19 @@ impl FakeServer {
     }
 
     fn plan(&self, operation: Operation) -> Result<Plan, RuleError> {
-        let rules = |t: &str| template_rules(&self.data, t);
+        let rules = |t: ItemId| template_rules(&self.data, t);
         self.bag.0.plan(Uuid::new_v4(), operation, rules)
     }
 
-    pub(super) fn plan_gain(&self, template: &str, units: u16) -> Result<Plan, RuleError> {
-        let rules = |t: &str| template_rules(&self.data, t);
+    pub(super) fn plan_gain(&self, template: ItemId, units: u16) -> Result<Plan, RuleError> {
+        let rules = |t: ItemId| template_rules(&self.data, t);
         let id = Uuid::new_v4();
         self.bag
             .0
             .plan_add(id, template, units, Reason::Loot, rules, Uuid::new_v4)
     }
 
-    pub(super) fn gain(&mut self, template: &str, units: u16) -> bool {
+    pub(super) fn gain(&mut self, template: ItemId, units: u16) -> bool {
         let plan = self.plan_gain(template, units);
         if let Ok(plan) = &plan {
             self.apply(plan);
@@ -143,7 +149,7 @@ impl FakeServer {
             ItemRequest::Destroy { item } => (Operation::Destroy { item }, None),
             ItemRequest::Use { item } => {
                 let found = self.bag.0.get(item).ok_or(ItemError::NoSuchItem)?;
-                let def = self.data.items.get(&found.template).cloned();
+                let def = self.data.items.get(found.template).cloned();
                 let def = def.filter(|d| d.heal > 0 || d.restore_mana > 0);
                 let def = def.ok_or(ItemError::NotUsable)?;
                 if self.tick < self.potion_ready {
@@ -174,16 +180,16 @@ impl FakeServer {
     fn trade_with_shop(&mut self, op: &ShopRequest) -> Result<(), ShopError> {
         let (plan, gold) = match op {
             ShopRequest::Buy { item, quantity, .. } => {
-                let def = self.data.items.get(item).ok_or(ShopError::NotSold)?;
+                let def = self.data.items.get(*item).ok_or(ShopError::NotSold)?;
                 let price = shop::buy_price(def, *quantity);
                 let rest = self.gold.checked_sub(price);
                 let rest = rest.ok_or(ShopError::NotEnoughGold)?;
-                let plan = self.plan_gain(item, *quantity);
+                let plan = self.plan_gain(*item, *quantity);
                 (plan.map_err(|_| ShopError::BagFull)?, rest)
             }
             ShopRequest::Sell { item, quantity, .. } => {
                 let found = self.bag.0.get(*item).ok_or(ShopError::InvalidItem)?;
-                let def = self.data.items.get(&found.template);
+                let def = self.data.items.get(found.template);
                 let price = def.and_then(|d| shop::sell_price(&self.data, d, *quantity));
                 let price = price.ok_or(ShopError::NotSold)?;
                 let units = *quantity;

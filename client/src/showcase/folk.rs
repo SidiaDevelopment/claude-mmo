@@ -9,10 +9,11 @@
 //! - `townsfolk_crowd DOING`: all of them in rows before the player, doing that;
 //! - `townsfolk_gone [PERSON]`: nobody is there any more, or not this one.
 
+use gamedata::ids::SpotId;
 use std::collections::{HashMap, VecDeque};
 
-use gamedata::HOME;
-use protocol::{EntityId, EntityKind, EntityMove, GameEvent, TICK_DT};
+use gamedata::{People, Stay};
+use protocol::{ActivityId, EntityId, EntityKind, EntityMove, GameEvent, PersonId, TICK_DT};
 
 use super::FakeServer;
 
@@ -21,15 +22,15 @@ const PACE: f32 = 1.3;
 
 #[derive(Default)]
 pub struct Folk {
-    ids: HashMap<String, EntityId>,
+    ids: HashMap<PersonId, EntityId>,
     /// On their way.
     walks: Vec<Walk>,
 }
 
 struct Walk {
-    person: String,
+    person: PersonId,
     line: VecDeque<[f32; 2]>,
-    to: String,
+    to: Stay,
 }
 
 impl FakeServer {
@@ -48,7 +49,9 @@ impl FakeServer {
             ["townsfolk_put", person, spot, place] => place
                 .parse()
                 .is_ok_and(|place| self.folk_put(person, spot, place)),
-            ["townsfolk_gone", person] => self.folk_leave(person),
+            ["townsfolk_gone", person] => self
+                .folk_id(person)
+                .is_some_and(|person| self.folk_leave(person)),
             ["townsfolk_crowd", doing] => self.folk_crowd(doing),
             ["townsfolk_gone"] => {
                 self.folk_gone();
@@ -68,39 +71,40 @@ impl FakeServer {
     fn folk_at(&mut self, hour: f64) -> bool {
         self.folk_gone();
         let data = self.data.clone();
-        let Some(people) = data.people.get(&self.map.key) else {
+        let Some(people) = data.people.get(self.map.id) else {
             return false;
         };
-        let mut taken: HashMap<&str, usize> = HashMap::new();
+        let mut taken: HashMap<SpotId, usize> = HashMap::new();
         for person in &people.persons {
             let Some(entry) = person.at(hour) else {
                 continue;
             };
-            let Some(spot) = people.spots.get(&entry.spot) else {
+            let Some(spot) = entry.spot.spot().and_then(|spot| people.spots.get(spot)) else {
                 continue;
             };
-            let place = taken.entry(&spot.key).or_default();
+            let place = taken.entry(spot.id).or_default();
             let at = spot.places[*place % spot.places.len()];
             *place += 1;
             let yaw = spot.yaw_degrees.to_radians();
-            self.folk_spawn(&person.key, &entry.doing, at, yaw);
+            self.folk_spawn(person.id, entry.doing, at, yaw);
         }
         true
     }
 
-    fn folk_spawn(&mut self, person: &str, doing: &str, at: [f32; 2], yaw: f32) -> EntityId {
-        let kind = EntityKind::Townsperson {
-            person: person.into(),
-            doing: doing.into(),
-        };
+    fn folk_spawn(&mut self, person: PersonId, doing: ActivityId, at: [f32; 2], yaw: f32) {
+        let kind = EntityKind::Townsperson { person, doing };
         let id = self.spawn(kind, at, yaw);
-        self.folk.ids.insert(person.into(), id);
-        id
+        self.folk.ids.insert(person, id);
     }
 
-    fn folk_leave(&mut self, person: &str) -> bool {
+    /// The number of somebody whom a script names.
+    fn folk_id(&self, person: &str) -> Option<PersonId> {
+        self.data.people.get(self.map.id)?.persons.id_of(person)
+    }
+
+    fn folk_leave(&mut self, person: PersonId) -> bool {
         self.folk.walks.retain(|walk| walk.person != person);
-        let id = self.folk.ids.remove(person);
+        let id = self.folk.ids.remove(&person);
         if let Some(id) = id {
             self.remove(id);
         }
@@ -109,25 +113,30 @@ impl FakeServer {
 
     fn folk_put(&mut self, person: &str, spot: &str, place: usize) -> bool {
         let data = self.data.clone();
-        let Some(people) = data.people.get(&self.map.key) else {
+        let Some(people) = data.people.get(self.map.id) else {
             return false;
         };
-        let (Some(_), Some(spot)) = (people.person(person), people.spots.get(spot)) else {
+        let (Some(person), Some(spot)) = (people.persons.id_of(person), people.spots.by_key(spot))
+        else {
             return false;
         };
         let Some(at) = spot.places.get(place) else {
             return false;
         };
         self.folk_leave(person);
-        self.folk_spawn(person, &spot.doing, *at, spot.yaw_degrees.to_radians());
+        self.folk_spawn(person, spot.doing, *at, spot.yaw_degrees.to_radians());
         true
     }
 
     fn folk_walk(&mut self, person: &str, from: &str, to: &str, metres: f32) -> bool {
         let data = self.data.clone();
-        let people = data.people.get(&self.map.key);
-        let found = people.and_then(|p| p.person(person));
-        let Some(line) = found.and_then(|p| p.way(from, to)) else {
+        let people = data.people.get(self.map.id);
+        let found = people.and_then(|p| {
+            let (from, to) = (stay_named(p, from)?, stay_named(p, to)?);
+            let person = p.persons.by_key(person)?;
+            Some((person.id, to, person.way(from, to)?))
+        });
+        let Some((person, to, line)) = found else {
             return false;
         };
         let line = rest_of(&line, metres);
@@ -139,17 +148,15 @@ impl FakeServer {
             return false;
         };
         self.folk.walks.retain(|walk| walk.person != person);
-        let doing = "walk".to_owned();
-        match self.folk.ids.get(person).copied() {
+        let doing = data.game.townsfolk.walking;
+        match self.folk.ids.get(&person).copied() {
             Some(id) => self.event(GameEvent::Doing { id, doing }),
-            None => {
-                self.folk_spawn(person, &doing, *start, 0.0);
-            }
+            None => self.folk_spawn(person, doing, *start, 0.0),
         }
         self.folk.walks.push(Walk {
-            person: person.into(),
+            person,
             line: line.into(),
-            to: to.into(),
+            to,
         });
         true
     }
@@ -157,7 +164,9 @@ impl FakeServer {
     fn folk_crowd(&mut self, doing: &str) -> bool {
         self.folk_gone();
         let data = self.data.clone();
-        let Some(people) = data.people.get(&self.map.key) else {
+        let (Some(people), Some(doing)) =
+            (data.people.get(self.map.id), data.activities.id_of(doing))
+        else {
             return false;
         };
         for (i, person) in people.persons.iter().enumerate() {
@@ -166,7 +175,7 @@ impl FakeServer {
                 self.position.x + (column - 3.0) * 1.3,
                 self.position.z - 3.0 - row * 1.5,
             ];
-            self.folk_spawn(&person.key, doing, at, 0.0);
+            self.folk_spawn(person.id, doing, at, 0.0);
         }
         true
     }
@@ -202,25 +211,25 @@ impl FakeServer {
             }
             moved.push(id);
             if walk.line.is_empty() {
-                arrived.push((id, walk.person.clone(), walk.to.clone()));
+                arrived.push((id, walk.person, walk.to));
                 return false;
             }
             true
         });
         self.folk.walks = walks;
         for (id, person, to) in arrived {
-            if to == HOME {
+            let Some(to) = to.spot() else {
                 self.folk.ids.remove(&person);
                 self.remove(id);
                 continue;
-            }
+            };
             let data = self.data.clone();
-            let people = data.people.get(&self.map.key);
-            let spot = people.and_then(|p| p.spots.get(&to));
+            let people = data.people.get(self.map.id);
+            let spot = people.and_then(|p| p.spots.get(to));
             if let (Some(spot), Some(mob)) = (spot, self.mobs.get_mut(&id)) {
                 mob.position = self.collision.ground_at(spot.places[0]);
                 mob.yaw = spot.yaw_degrees.to_radians();
-                let doing = spot.doing.clone();
+                let doing = spot.doing;
                 self.event(GameEvent::Doing { id, doing });
             }
         }
@@ -229,6 +238,14 @@ impl FakeServer {
             .filter_map(|id| self.move_of(id))
             .collect()
     }
+}
+
+/// `home`, or the key of a spot.
+fn stay_named(people: &People, name: &str) -> Option<Stay> {
+    if name == "home" {
+        return Some(Stay::Home);
+    }
+    people.spots.id_of(name).map(Stay::Spot)
 }
 
 /// What is left of a way after so many metres: always its last point.
@@ -256,7 +273,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::game::testing::data;
+    use crate::game::testing::{data, shared};
 
     #[test]
     fn they_stand_where_their_day_has_them_and_walk_when_told() {
@@ -266,14 +283,15 @@ mod tests {
         });
         assert!(server.folk.ids.is_empty(), "only when asked for");
         assert!(server.cue("townsfolk 10"));
-        assert!(server.folk.ids.contains_key("smith"));
-        assert!(!server.folk.ids.contains_key("watchman"), "asleep");
+        let person = |key: &str| shared().people["town"].persons[key].id;
+        assert!(server.folk.ids.contains_key(&person("smith")));
+        assert!(!server.folk.ids.contains_key(&person("watchman")), "asleep");
         assert!(!server.cue("townsfolk noon"));
         assert!(!server.cue("townsfolk_walk smith anvil nowhere"));
 
         assert!(server.cue("townsfolk_walk smith anvil home"));
         while server.poll().is_some() {}
-        let id = server.folk.ids["smith"];
+        let id = server.folk.ids[&person("smith")];
         let mut gone = false;
         for _ in 0..600 {
             server.step();

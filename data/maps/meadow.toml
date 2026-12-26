@@ -1,5 +1,6 @@
 # A map. The file name must be <key>.toml. Which core hosts it is set by that
-# core's CORE_MAPS setting, not here.
+# core's CORE_MAPS setting, not here. `id` is permanent: the database stores it
+# (see ../items.toml).
 #
 # Coordinates are metres on the ground plane, written [x, z]. Players cannot
 # leave the rectangle min..max.
@@ -18,6 +19,7 @@
 # apart along x as along z. How steep and how deep one can walk: [terrain] in
 # game.toml. Obstacles, spawners, NPCs and portals stand on the ground.
 
+id = 2
 key = "meadow"
 name = "Meadow"
 min = [-64.0, -64.0]

@@ -1,5 +1,6 @@
 # Stands still, hardly hurts, always drops two items.
 [[monster]]
+id = 1001
 key = "dummy"
 name = "Dummy"
 model = "none"
@@ -23,6 +24,7 @@ item = "rusty_sword"
 chance = 1.0
 
 [[monster]]
+id = 1
 key = "wolf"
 name = "Wolf"
 model = "none"
@@ -39,6 +41,7 @@ xp = 0
 
 # Kills a player in two hits and cannot be killed.
 [[monster]]
+id = 1002
 key = "ogre"
 name = "Ogre"
 model = "none"
@@ -55,6 +58,7 @@ xp = 0
 
 # For load tests: fights for a long time without killing anybody.
 [[monster]]
+id = 1003
 key = "sparring"
 name = "Sparring partner"
 model = "none"
@@ -80,6 +84,7 @@ chance = 0.35
 
 # Dies at once and is worth something.
 [[monster]]
+id = 1004
 key = "sack"
 name = "Sack"
 model = "none"

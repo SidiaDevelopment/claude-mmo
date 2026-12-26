@@ -1,4 +1,5 @@
 {
+  "id": 1,
   "key": "town",
   "name": "Plain Town",
   "safe": true,
@@ -19,9 +20,9 @@
     {"shape": "box", "center": [7.0, 61.65], "half_extents": [0.5, 0.95], "height": 0.8}
   ],
   "npc": [
-    {"npc": "merchant", "position": [-9.0, 9.0], "yaw": 2.4}
+    {"npc": 1, "position": [-9.0, 9.0], "yaw": 2.4}
   ],
   "portal": [
-    {"name": "To the Meadow", "center": [0.0, -34.0], "radius": 2.0, "target_map": "meadow", "target_pos": [0.0, 8.0]}
+    {"name": "To the Meadow", "center": [0.0, -34.0], "radius": 2.0, "target_map": 2, "target_pos": [0.0, 8.0]}
   ]
 }

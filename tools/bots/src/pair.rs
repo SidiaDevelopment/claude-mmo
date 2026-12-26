@@ -43,8 +43,8 @@ pub async fn open(a: &mut Bot, b: &mut Bot) -> Result<()> {
 
 /// Walks `b` to within two metres of `a`.
 pub async fn meet(a: &mut Bot, b: &mut Bot) -> Result<()> {
-    let map = a.me()?.map.clone();
-    b.travel(&map).await?;
+    let map = &a.map()?.key;
+    b.travel(map).await?;
     let at = a.me()?.position;
     b.go_to(at, 2.0).await
 }

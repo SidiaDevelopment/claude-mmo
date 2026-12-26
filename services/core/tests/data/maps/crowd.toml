@@ -1,4 +1,5 @@
 # For load tests: everybody fights in one place.
+id = 1003
 key = "crowd"
 name = "Crowd"
 min = [-64.0, -64.0]

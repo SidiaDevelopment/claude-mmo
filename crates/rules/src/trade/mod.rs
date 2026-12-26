@@ -6,6 +6,7 @@ mod proofs;
 
 use std::collections::HashSet;
 
+use ids::ItemId;
 use uuid::Uuid;
 
 pub use gold::GoldChange;
@@ -52,7 +53,7 @@ pub enum TradeError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OfferedItem {
     pub id: Uuid,
-    pub template: String,
+    pub template: ItemId,
     pub quantity: u16,
 }
 
@@ -158,7 +159,7 @@ impl Trade {
             }
             offered.push(OfferedItem {
                 id: item.id,
-                template: item.template.clone(),
+                template: item.template,
                 quantity: item.quantity,
             });
         }
@@ -200,7 +201,7 @@ impl Trade {
         &mut self,
         op_id: Uuid,
         parties: [Party<'_>; 2],
-        rules: impl Fn(&str) -> TemplateRules,
+        rules: impl Fn(ItemId) -> TemplateRules,
     ) -> Result<TradePlan, TradeError> {
         self.machine.check_ready()?;
         match plan::exchange(op_id, &self.offers, parties, rules) {

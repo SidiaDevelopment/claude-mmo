@@ -21,8 +21,8 @@ impl Db {
             .unwrap();
         let people = sqlx::query_scalar(
             "WITH a AS (INSERT INTO accounts (username, password_hash) VALUES ('acc', 'x') RETURNING id)
-             INSERT INTO characters (account_id, name, map_key, pos_x, pos_y, pos_z, hp)
-             SELECT a.id, 'Player' || n, 'town', 0, 0, 0, 1 FROM a, generate_series(1, $1) n
+             INSERT INTO characters (account_id, name, map_id, pos_x, pos_y, pos_z, hp)
+             SELECT a.id, 'Player' || n, 1, 0, 0, 0, 1 FROM a, generate_series(1, $1) n
              RETURNING id",
         )
         .bind(people as i32)

@@ -111,7 +111,7 @@ async fn dying_at_any_moment_keeps_items_consistent(pool: PgPool) {
                     ItemLocation::Bag => Place::Bag(i.slot),
                     ItemLocation::Equipped => Place::Equipped(i.slot),
                 };
-                (i.id, (i.template.clone(), place))
+                (i.id, (item_key(i.template), place))
             })
             .collect();
         assert_eq!(shown, item_rows(&pool, character).await);
@@ -187,7 +187,7 @@ impl Market {
             };
             let s = gateway.game("the surroundings", NAMES[0], spawn).await;
             seen |= s.id == bob;
-            if matches!(&s.kind, EntityKind::Npc { npc } if npc == "merchant") {
+            if matches!(&s.kind, EntityKind::Npc { npc } if *npc == common::npc("merchant")) {
                 merchant = Some(s.id);
             }
         }
@@ -286,7 +286,7 @@ async fn dying_in_the_middle_of_a_trade_or_purchase_changes_nothing(pool: PgPool
         if purchase {
             let op = ShopRequest::Buy {
                 npc: market.merchant,
-                item: "health_potion".into(),
+                item: item("health_potion"),
                 quantity: 3,
             };
             let request = GameRequest::Shop { req: 1, op };

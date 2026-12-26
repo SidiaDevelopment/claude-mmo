@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use protocol::{
-    EnteredWorld, EntityId, EntityMove, GameEvent, GameRequest, MoveAck, MoveInputs, MoveUpdate,
-    SelfStats, ServerMsg, Vec3,
+    EnteredWorld, EntityId, EntityMove, GameEvent, GameRequest, MapId, MoveAck, MoveInputs,
+    MoveUpdate, SelfStats, ServerMsg, Vec3,
 };
 use rpc::core::core_control_server::{CoreControl, CoreControlServer};
 use rpc::core::core_link_server::{CoreLink, CoreLinkServer};
@@ -37,6 +37,28 @@ use tonic::{Request, Response, Status, Streaming};
 use uuid::Uuid;
 
 use crate::isolated::{small_pool, Isolated, PATIENCE, SECRET};
+
+/// The maps the tests talk about; some are not in the game data.
+const MAPS: [(u32, &str); 6] = [
+    (0, ""),
+    (1, "town"),
+    (2, "meadow"),
+    (900, "atlantis"),
+    (901, "elsewhere"),
+    (902, "nowhere"),
+];
+
+pub fn map_id(key: &str) -> u32 {
+    let map = MAPS.iter().find(|(_, k)| *k == key);
+    map.unwrap_or_else(|| panic!("no map {key:?}")).0
+}
+
+/// By the id in a message or, as INTEGER, in the database.
+pub fn map_key(id: impl TryInto<u32>) -> String {
+    let id = id.try_into().ok().expect("an id");
+    let map = MAPS.iter().find(|(i, _)| *i == id);
+    map.unwrap_or_else(|| panic!("no map {id}")).1.to_owned()
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
@@ -151,7 +173,7 @@ impl Line {
             character_id: self.character.to_string(),
             core_grpc_addr: addr.into(),
             owner_epoch: epoch,
-            map_key: map.into(),
+            map_id: map_id(map),
         }))
         .await;
     }
@@ -421,7 +443,7 @@ async fn stay_registered(
                 core_id: state.id.clone(),
                 boot_id: boot_id.to_string(),
                 grpc_addr: format!("http://{addr}"),
-                maps: maps.clone(),
+                map_ids: maps.iter().map(|map| map_id(map)).collect(),
             };
             known = world.register_core(request).await.is_ok();
             if let (true, Some(tx)) = (known, registered.take_if(|_| known)) {
@@ -478,10 +500,10 @@ impl State {
             core_id: self.id.clone(),
             character_id: character.to_string(),
             owner_epoch: epoch,
-            target_map: map.clone(),
+            target_map_id: map_id(&map),
             target_x: to.0,
             target_z: to.1,
-            source_map,
+            source_map_id: map_id(&source_map),
             source_x,
             source_z,
         };
@@ -583,8 +605,8 @@ impl CoreControl for Api {
             epoch: request.owner_epoch,
         });
         behave(behaviour).await?;
-        let row: Option<(String, f32, f32)> = sqlx::query_as(
-            "SELECT map_key, pos_x, pos_z FROM characters WHERE id = $1 AND owner_core = $2 AND owner_epoch = $3 AND account_id::text = $4",
+        let row: Option<(i32, f32, f32)> = sqlx::query_as(
+            "SELECT map_id, pos_x, pos_z FROM characters WHERE id = $1 AND owner_core = $2 AND owner_epoch = $3 AND account_id::text = $4",
         )
         .bind(character)
         .bind(&self.state.id)
@@ -593,7 +615,7 @@ impl CoreControl for Api {
         .fetch_optional(&self.state.pool)
         .await
         .unwrap();
-        let (map_key, x, z) = row.ok_or_else(|| Status::failed_precondition("not the owner"))?;
+        let (map, x, z) = row.ok_or_else(|| Status::failed_precondition("not the owner"))?;
         let unanswered = behaviour == Behaviour::DoAndHang;
         let previous = {
             let mut loaded = self.state.loaded.lock().unwrap();
@@ -608,7 +630,7 @@ impl CoreControl for Api {
                 character,
                 Loaded {
                     epoch: request.owner_epoch,
-                    map: map_key.clone(),
+                    map: map_key(map),
                     position: (x, z),
                     link,
                     frozen: false,
@@ -626,7 +648,7 @@ impl CoreControl for Api {
         if unanswered {
             std::future::pending::<()>().await;
         }
-        Ok(Response::new(AdmitCharacterReply { map_key }))
+        Ok(Response::new(AdmitCharacterReply { map_id: map as u32 }))
     }
 
     async fn evict_character(
@@ -751,7 +773,7 @@ async fn handle(
                     &session,
                     &ServerMsg::EnteredWorld(Box::new(EnteredWorld {
                         character_id: character,
-                        map,
+                        map: MapId(map_id(&map) as u16),
                         you: EntityId(1),
                         position: Vec3::new(x, 0.0, z),
                         yaw: 0.0,

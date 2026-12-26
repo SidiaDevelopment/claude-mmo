@@ -13,7 +13,7 @@ use tonic::transport::Channel;
 use tonic::{Code, Status};
 use uuid::Uuid;
 
-use crate::fake_core::{FakeCore, Options};
+use crate::fake_core::{map_key, FakeCore, Options};
 use crate::isolated::{environment_permit, WorldProcess, PATIENCE, SECRET};
 
 pub type Registry = WorldRegistryClient<InterceptedService<Channel, AttachSecret>>;
@@ -137,15 +137,15 @@ impl Env {
     }
 
     pub async fn row(&self, character: Uuid) -> Row {
-        let (map, x, z, owner, epoch) = sqlx::query_as(
-            "SELECT map_key, pos_x, pos_z, owner_core, owner_epoch FROM characters WHERE id = $1",
+        let (map, x, z, owner, epoch): (i32, f32, f32, Option<String>, i64) = sqlx::query_as(
+            "SELECT map_id, pos_x, pos_z, owner_core, owner_epoch FROM characters WHERE id = $1",
         )
         .bind(character)
         .fetch_one(&self.pool)
         .await
         .unwrap();
         Row {
-            map,
+            map: map_key(map),
             at: (x, z),
             owner,
             epoch,

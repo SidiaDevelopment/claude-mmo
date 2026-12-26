@@ -44,6 +44,8 @@ share_range = 40.0
 bonus_per_member = 0.10
 
 [townsfolk]                  # the people of maps/<map>.people.toml
+walking = "walk"             # activity on the way to somewhere
+indoors = "inside"           # activity in a building, not to be seen
 walk_speed = 1.3             # metres per second
 child_speed = 1.7
 cat_speed = 0.9

@@ -81,7 +81,7 @@ proptest! {
                         for change in &plan.changes { database.write((), (), change)?; }
                         inventory.apply(&plan.changes).unwrap();
                         let mut expected = units(before.items());
-                        *expected.entry(template.into()).or_default() += u64::from(quantity);
+                        *expected.entry(template).or_default() += u64::from(quantity);
                         prop_assert_eq!(units(inventory.items()), expected);
                     }
                     check(&before, &inventory, &database)?;

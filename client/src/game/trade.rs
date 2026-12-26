@@ -9,7 +9,8 @@
 use std::collections::BTreeMap;
 
 use protocol::{
-    EntityId, ItemView, TradeClosed, TradeError, TradeEvent, TradeOffer, TradeRequest, TradeView,
+    EntityId, ItemId, ItemView, TradeClosed, TradeError, TradeEvent, TradeOffer, TradeRequest,
+    TradeView,
 };
 use uuid::Uuid;
 
@@ -126,8 +127,8 @@ impl OpenTrade {
 /// template, and the other way round.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Difference {
-    pub added: Vec<(String, u32)>,
-    pub taken_back: Vec<(String, u32)>,
+    pub added: Vec<(ItemId, u32)>,
+    pub taken_back: Vec<(ItemId, u32)>,
     /// Before and now, if it is not the same.
     pub gold: Option<(u64, u64)>,
 }
@@ -135,17 +136,15 @@ pub struct Difference {
 impl Difference {
     fn between(before: &TradeOffer, now: &TradeOffer) -> Self {
         let totals = |offer: &TradeOffer| {
-            let mut totals = BTreeMap::<String, u32>::new();
+            let mut totals = BTreeMap::<ItemId, u32>::new();
             for item in &offer.items {
-                *totals.entry(item.template.clone()).or_default() += u32::from(item.quantity);
+                *totals.entry(item.template).or_default() += u32::from(item.quantity);
             }
             totals
         };
-        let more = |a: &BTreeMap<String, u32>, b: &BTreeMap<String, u32>| {
-            let less = |key: &String| b.get(key).copied().unwrap_or(0);
-            let more = a
-                .iter()
-                .map(|(k, n)| (k.clone(), n.saturating_sub(less(k))));
+        let more = |a: &BTreeMap<ItemId, u32>, b: &BTreeMap<ItemId, u32>| {
+            let less = |id: &ItemId| b.get(id).copied().unwrap_or(0);
+            let more = a.iter().map(|(k, n)| (*k, n.saturating_sub(less(k))));
             more.filter(|(_, n)| *n > 0).collect()
         };
         let (old, new) = (totals(before), totals(now));
@@ -305,7 +304,7 @@ fn nothing_offered() -> TradeView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::testing::item;
+    use crate::game::testing::{item, item_id};
 
     const BOB: EntityId = EntityId(5);
 
@@ -528,8 +527,8 @@ mod tests {
         let before = offer(&[("chain_mail", 1), ("wolf_pelt", 5)], 10);
         let now = offer(&[("wolf_pelt", 3), ("wolf_pelt", 4)], 10);
         let change = Difference::between(&before, &now);
-        assert_eq!(change.taken_back, [("chain_mail".to_owned(), 1)]);
-        assert_eq!(change.added, [("wolf_pelt".to_owned(), 2)]);
+        assert_eq!(change.taken_back, [(item_id("chain_mail"), 1)]);
+        assert_eq!(change.added, [(item_id("wolf_pelt"), 2)]);
         assert_eq!(change.gold, None);
     }
 }

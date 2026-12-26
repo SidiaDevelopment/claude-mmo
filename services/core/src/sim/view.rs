@@ -162,7 +162,7 @@ impl MapState {
             }
         } else if let Some(monster) = self.monsters.get(&entry.id) {
             EntityKind::Monster {
-                monster: monster.def.key.clone(),
+                monster: monster.def.id,
                 hp: monster.hp,
                 max_hp: monster.def.max_hp,
             }
@@ -173,7 +173,7 @@ impl MapState {
         } else {
             let drop = self.drops.get(&entry.id)?;
             EntityKind::Loot {
-                item: drop.template.clone(),
+                item: drop.template,
                 yours: drop.owner == viewer.character.id,
             }
         };

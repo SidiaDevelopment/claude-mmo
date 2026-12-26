@@ -5,7 +5,9 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use edge_link::fake_gateway::{Client, Edge, FakeGateway, Isolated, WAIT};
-use protocol::{MemberView, SocialError, SocialEvent, SocialNotice, SocialRequest, SocialState};
+use protocol::{
+    MapId, MemberView, SocialError, SocialEvent, SocialNotice, SocialRequest, SocialState,
+};
 use rpc::social::social_directory_client::SocialDirectoryClient;
 use rpc::social::ChatContext;
 use social_service::{Config, Social};
@@ -15,6 +17,8 @@ use tonic::service::interceptor::InterceptedService;
 use tonic::transport::Channel;
 use uuid::Uuid;
 
+pub const TOWN: MapId = MapId(1);
+pub const MEADOW: MapId = MapId(2);
 pub const SECRET: &str = "test-secret-0123456789";
 pub const GRACE: Duration = Duration::from_millis(700);
 
@@ -88,11 +92,11 @@ impl Env {
     /// A character that has entered `town` and received its first state.
     pub async fn player(&self, name: &str) -> Client {
         let client = self.character(name).await;
-        self.enter(&client, "town").await;
+        self.enter(&client, TOWN).await;
         client
     }
 
-    pub async fn enter(&self, client: &Client, map: &str) -> SocialState {
+    pub async fn enter(&self, client: &Client, map: MapId) -> SocialState {
         self.gateway.online(client, map).await;
         self.state(client, |_| true).await
     }
@@ -200,8 +204,8 @@ async fn launch(config: &mut Config, database: &PgConnectOptions) -> Isolated {
 pub async fn create_character(pool: &PgPool, name: &str) -> Client {
     let id: Uuid = sqlx::query_scalar(
         "WITH a AS (INSERT INTO accounts (username, password_hash) VALUES ($1, 'x') RETURNING id)
-         INSERT INTO characters (account_id, name, map_key, pos_x, pos_y, pos_z, hp)
-         SELECT id, $1, 'town', 0, 0, 0, 1 FROM a RETURNING id",
+         INSERT INTO characters (account_id, name, map_id, pos_x, pos_y, pos_z, hp)
+         SELECT id, $1, 1, 0, 0, 0, 1 FROM a RETURNING id",
     )
     .bind(name)
     .fetch_one(pool)
@@ -263,11 +267,11 @@ pub fn guild_names(state: &SocialState) -> Vec<String> {
     names(&state.guild)
 }
 
-pub fn on(name: &str, map: &str) -> MemberView {
+pub fn on(name: &str, map: MapId) -> MemberView {
     MemberView {
         name: name.into(),
         online: true,
-        map: Some(map.into()),
+        map: Some(map),
     }
 }
 pub fn off(name: &str) -> MemberView {

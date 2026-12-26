@@ -43,10 +43,7 @@ async fn create_and_list(pool: PgPool) {
         let ServerMsg::CharacterCreated { character } = create(name).await else {
             panic!("not created")
         };
-        assert_eq!(
-            (character.name.as_str(), character.map.as_str()),
-            (name, "town")
-        );
+        assert_eq!((character.name.as_str(), character.map), (name, MapId(1)));
         created.push(character);
     }
     assert_eq!(create("aAA").await, failed(WorldError::NameTaken));

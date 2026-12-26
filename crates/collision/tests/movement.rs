@@ -9,6 +9,7 @@ const STEP: f32 = SPEED * TICK_DT;
 
 fn map(obstacle: Vec<Obstacle>) -> MapDef {
     MapDef {
+        id: gamedata::ids::MapId(1),
         key: "test".into(),
         name: "Test".into(),
         min: [-20.0, -20.0],
@@ -319,6 +320,7 @@ prop_compose! {
     ) -> MapDef {
         let point = |f: [f32; 2]| [min[0] + size[0] * f[0], min[1] + size[1] * f[1]];
         MapDef {
+            id: gamedata::ids::MapId(1),
             key: "random".into(),
             name: "Random".into(),
             min,

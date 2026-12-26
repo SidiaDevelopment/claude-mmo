@@ -36,7 +36,7 @@ impl CoreControl for ControlService {
             reply,
         })?;
         match answer.await {
-            Ok(Ok(map_key)) => Ok(Response::new(AdmitCharacterReply { map_key })),
+            Ok(Ok(map)) => Ok(Response::new(AdmitCharacterReply { map_id: map.into() })),
             Ok(Err(error)) => Err(admit_status(&error)),
             Err(_) => Err(stopped()),
         }

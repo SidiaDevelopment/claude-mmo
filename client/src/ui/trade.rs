@@ -150,7 +150,7 @@ fn things(ui: &mut Ui, world: &World, items: &[ItemView]) {
     }
     for item in items {
         let row = ui.horizontal(|ui| {
-            icons::inline(ui, &world.data, &item.template, item.quantity, 36.0);
+            icons::inline(ui, &world.data, item.template, item.quantity, 36.0);
         });
         super::inventory::tooltip(&row.response, &world.data, item);
     }
@@ -210,8 +210,8 @@ fn notice(ui: &mut Ui, world: &World, trade: &OpenTrade, now: f64) {
 /// "Bob took back Chain Mail."
 fn their_change(world: &World, trade: &OpenTrade) -> String {
     let change = &trade.their_change;
-    let names = |things: &[(String, u32)]| {
-        let names = things.iter().map(|(t, n)| stack_name(&world.data, t, *n));
+    let names = |things: &[(protocol::ItemId, u32)]| {
+        let names = things.iter().map(|(t, n)| stack_name(&world.data, *t, *n));
         names.collect::<Vec<_>>().join(", ")
     };
     let mut parts = Vec::new();

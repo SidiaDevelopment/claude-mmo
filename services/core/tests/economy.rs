@@ -46,7 +46,8 @@ struct World {
 
 fn data() -> GameData {
     let mut data = GameData::load(data_dir()).unwrap();
-    data.maps.retain(|key, _| key == "arena" || key == "haven");
+    data.maps
+        .retain(|map| map.key == "arena" || map.key == "haven");
     data.game.world.loot_lifetime_secs = 100_000;
     data
 }
@@ -90,7 +91,7 @@ impl Client {
     }
 
     fn merchant(&self) -> EntityId {
-        self.find(|k| matches!(k, EntityKind::Npc { npc } if npc == "merchant"))
+        self.find(|k| matches!(k, EntityKind::Npc { npc } if *npc == common::npc("merchant")))
             .expect("the merchant")
     }
 
@@ -221,13 +222,13 @@ impl World {
             let inventory = self.h.sim.inventory(client.character).expect("loaded");
             let memory: HashMap<_, _> = inventory
                 .items()
-                .map(|i| (i.id, (i.template.clone(), i.place, i.quantity)))
+                .map(|i| (i.id, (item_key(i.template), i.place, i.quantity)))
                 .collect();
             assert_eq!(memory, rows, "memory of {}", client.session);
             let believed: HashMap<_, _> = client
                 .items
                 .iter()
-                .map(|(id, v)| (*id, (v.template.clone(), place(v), v.quantity)))
+                .map(|(id, v)| (*id, (item_key(v.template), place(v), v.quantity)))
                 .collect();
             assert_eq!(believed, rows, "what {} was told", client.session);
             let gold = gold_of(&self.pool, client.character).await as u64;
@@ -248,7 +249,7 @@ fn place(view: &ItemView) -> Place {
 fn buy(npc: EntityId, item: &str, quantity: u16) -> ShopRequest {
     ShopRequest::Buy {
         npc,
-        item: item.into(),
+        item: common::item(item),
         quantity,
     }
 }
@@ -575,7 +576,7 @@ async fn the_store_writes_everything_or_nothing(pool: PgPool) {
         previous_owner: Some(a),
         change: Change {
             item: sword,
-            template: "iron_sword".into(),
+            template: item("iron_sword"),
             action: Action::Move {
                 from: Place::Bag(0),
                 to: Place::Bag(0),
@@ -757,18 +758,18 @@ async fn a_random_economy_conserves_everything(pool: PgPool) {
     let mut random = fastrand::Rng::with_seed(seed);
     let mut data = data();
     // Everything in one place, and a monster that kills now and then.
-    let arena = data.maps.get_mut("arena").unwrap();
+    let arena = data.maps.by_key_mut("arena").unwrap();
     for spawner in &mut arena.spawner {
-        if spawner.monster == "sack" {
+        if spawner.monster == common::monster("sack") {
             spawner.center = [MERCHANT.x + 2.0, MERCHANT.z - 1.5];
         }
-        if spawner.monster == "ogre" {
+        if spawner.monster == common::monster("ogre") {
             spawner.center = [MERCHANT.x + 3.0, MERCHANT.z - 3.0];
         }
     }
     arena.spawn = [MERCHANT.x + 2.0, MERCHANT.z];
     arena.spawn_radius = 0.5;
-    let ogre = data.monsters.get_mut("ogre").unwrap();
+    let ogre = data.monsters.by_key_mut("ogre").unwrap();
     (ogre.attack, ogre.attack_interval_ms) = (15, 1000);
     data.game.economy.potion_cooldown_ms = 500;
     let mut world = World::with(&pool, data);
@@ -791,7 +792,7 @@ async fn a_random_economy_conserves_everything(pool: PgPool) {
             });
             let ids: Vec<EntityId> = clients.iter().map(|c| c.me).collect();
             for client in &clients {
-                let sack = |k: &EntityKind| matches!(k, EntityKind::Monster { monster, .. } if monster == "sack");
+                let sack = |k: &EntityKind| matches!(k, EntityKind::Monster { monster, .. } if *monster == common::monster("sack"));
                 if let Some(target) = client.find(sack) {
                     world.request(client, GameRequest::StartAttack { target });
                 }
@@ -853,9 +854,9 @@ async fn a_random_economy_conserves_everything(pool: PgPool) {
 /// Units per kind of item, and gold, by who made and who destroyed them.
 /// Trades and moves must neither make nor destroy anything.
 async fn assert_conserved(pool: &PgPool) {
-    let changed: Vec<(String, Uuid, i64)> = sqlx::query_as(
+    let changed: Vec<(i32, Uuid, i64)> = sqlx::query_as(
         "WITH units AS (
-             SELECT a.op_id, a.template_key, a.reason,
+             SELECT a.op_id, a.template_id, a.reason,
                     CASE a.action
                         WHEN 'mint' THEN a.quantity
                         WHEN 'destroy' THEN -a.quantity
@@ -865,7 +866,7 @@ async fn assert_conserved(pool: &PgPool) {
                         ELSE 0
                     END AS change
              FROM item_audit a)
-         SELECT template_key, op_id, sum(change)::BIGINT FROM units
+         SELECT template_id, op_id, sum(change)::BIGINT FROM units
          WHERE reason IN ('trade', 'merge', 'rearrange', 'equip', 'unequip')
          GROUP BY 1, 2 HAVING sum(change) <> 0",
     )
@@ -900,7 +901,7 @@ async fn level_mana_and_experience_are_saved(pool: PgPool) {
     world.join(&mut c).await;
     world.step(&mut [&mut c]).await;
     let target = c.find(|k| matches!(k, EntityKind::Monster { .. })).unwrap();
-    let skill = "power_strike".into();
+    let skill = skill("power_strike");
     let target = Some(target);
     world.request(&c, GameRequest::UseSkill { skill, target });
     world.h.detach("Alice", c.character);
