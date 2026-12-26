@@ -179,17 +179,20 @@ impl Scenery {
         map: &MapDef,
         sitting: &[Vec2],
     ) -> Result<Self, ModelError> {
+        let mut laps = crate::laps::Laps::of("scenery");
         let whole = map;
         let map = &*Coast::land(map);
         let shore = Coast::of(&map.key).map(|coast| ShoreScene::new(ctx, props, coast));
         let shore = shore.transpose();
         let mut shore = shore.map_err(|e| ModelError::InvalidMesh(format!("the shore: {e:#}")))?;
+        laps.done("shore");
         let design = Design::of(map, &props.assets);
         let design = design.map_err(|e| ModelError::InvalidMesh(format!("{e:#}")))?;
         let town = design.as_deref();
         let town = town
             .map(|d| TownScene::new(ctx, props, d, sitting))
             .transpose()?;
+        laps.done("town");
         if let (Some(design), Some(shore)) = (&design, &mut shore) {
             let (water, flat) = fresh_water(design)?;
             shore.add_fresh_water(water, ctx.create_mesh(&flat)?);
@@ -200,6 +203,7 @@ impl Scenery {
         let sources = design.clone().map(|design| Sources::new(design, forges));
         let layout = Rc::new(Layout::of(map, design));
         let plan = Plan::new(map, &layout, &props.textures, |prop| props.bounds(prop))?;
+        laps.done("plan");
         let things = plan.objects.iter().map(|o| (o.prop, o.transform));
         let things = Things::new(
             whole,
@@ -214,7 +218,9 @@ impl Scenery {
             .floors
             .first()
             .map(|floor| lit_space(floor, &layout, &layout.land));
+        laps.done("rained on");
         let grass = Field::new(ctx, &props.grass, map, &layout, &plan.floors, &plan.objects)?;
+        laps.done("grass");
         let look = |object: &Object| Color::WHITE.scaled(object.light);
         let tufts = patches(&plan.tufts);
         let mut models: HashMap<Prop, Vec<(Mat4, Color)>> = HashMap::new();
@@ -297,6 +303,7 @@ impl Scenery {
             props.surfaces.apply(textures, &mut gate);
             built.push((ctx.create_mesh(&gate)?, Mat4::IDENTITY));
         }
+        laps.done("ground, built");
         let mut around: Vec<(Mesh, Mat4, Color)> = Vec::new();
         let ground = flat.iter().chain(&ground_beyond);
         around.extend(ground.map(|mesh| (mesh.clone(), Mat4::IDENTITY, Color::WHITE)));
@@ -316,7 +323,9 @@ impl Scenery {
         around.extend(green.map(|o| (props.mesh(o.prop).clone(), o.transform, look(o))));
         let (low, high) = corners.unwrap_or((Vec3::ZERO, Vec3::ONE));
         let surroundings = Surroundings::new(low, high, around);
+        laps.done("surroundings");
         let cobbles = Cobbles::new(ctx, layout.clone(), grounds)?;
+        laps.done("cobbles");
         // Between houses there is more pavement than grass.
         let ground_texture = if map.safe {
             &props.textures.cobble

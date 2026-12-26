@@ -7,6 +7,7 @@ mod client;
 mod controls;
 mod fps;
 mod game;
+mod laps;
 mod net;
 mod performance;
 mod preferences;
@@ -208,6 +209,7 @@ fn load_script(options: &Options) -> anyhow::Result<Option<Script>> {
 }
 
 fn run(options: Options) -> anyhow::Result<()> {
+    let mut laps = laps::Laps::of("start");
     let script = load_script(&options)?;
     let visible = options.window_visible();
     let script_logs_in = script.as_ref().is_some_and(Script::logs_in);
@@ -260,7 +262,9 @@ fn run(options: Options) -> anyhow::Result<()> {
         fixed_hz: f64::from(protocol::TICK_HZ),
         ..Default::default()
     };
+    laps.done("data, options");
     let mut game = engine::run(config, |ctx| {
+        laps.done("window, card");
         // To measure what they are worth: `MMO_LEVELS=off` draws everything in full.
         if std::env::var_os("MMO_LEVELS").is_some_and(|v| v == "off") {
             ctx.set_levels_of_detail(false);
@@ -268,6 +272,7 @@ fn run(options: Options) -> anyhow::Result<()> {
         // Before anything is loaded, and only here: what is loaded keeps its size.
         ctx.set_texture_skip(preferences.preferences().graphics.scene.textures.skip());
         let mut client = Client::new(ctx, (data, data_dir), &assets, network, preferences)?;
+        laps.done("client");
         if let Some(account) = account {
             client.use_account(account);
         }

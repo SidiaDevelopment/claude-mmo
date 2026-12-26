@@ -130,21 +130,30 @@ impl Client {
         network: Network,
         preferences: PreferencesFile,
     ) -> anyhow::Result<Self> {
+        let mut laps = crate::laps::Laps::of("client");
         theme::apply(&ctx.egui());
         let chosen = preferences.preferences();
         let mut sounds = Sounds::load(ctx, assets).context("loading the sounds")?;
         sounds.muted = chosen.muted;
         sounds.music = chosen.music;
         sounds.effects = chosen.effects;
+        laps.done("sounds");
         let props = Props::load(ctx, assets).context("loading the world")?;
+        laps.done("props");
         let mut sceneries = Sceneries::new(props, &data);
         let backdrop = Backdrop::new(ctx, &mut sceneries, &data)?;
+        laps.done("backdrop");
         // Now rather than when somebody walks through a portal.
         for map in &data.maps {
             sceneries.get(ctx, map)?;
         }
+        laps.done("other maps");
+        let models = Models::load(ctx, assets, &data).context("loading the models")?;
+        laps.done("models");
+        let vfx = Vfx::load(ctx, assets);
+        laps.done("vfx");
         Ok(Self {
-            models: Models::load(ctx, assets, &data).context("loading the models")?,
+            models,
             sounds,
             backdrop,
             data,
@@ -175,7 +184,7 @@ impl Client {
             camera_options: chosen.camera,
             preferences,
             sceneries,
-            vfx: Vfx::load(ctx, assets),
+            vfx,
         })
     }
 
