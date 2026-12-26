@@ -20,9 +20,6 @@ const MAX_NEWS: usize = 4;
 /// The quests a character already has come right after it enters the world. So
 /// many seconds after that, one is new.
 const ENTERING: f64 = 2.0;
-/// Values of variables are not sent to the client. [`story::Text`] fills in
-/// numbers only, so this one stands for "not known".
-const NOT_KNOWN: i32 = i32::MIN;
 
 /// How far a quest is. Its name and the text of its stages are in
 /// `World::data.stories`.
@@ -128,8 +125,9 @@ fn line(info: &story::QuestInfo) -> String {
 
 impl World {
     fn words(&self, text: &story::Text) -> String {
-        let filled = text.fill(&self.name, |_| NOT_KNOWN);
-        filled.replace(&NOT_KNOWN.to_string(), "?")
+        // Variables, and what is worked out from them, are not sent to the
+        // client.
+        text.fill(&self.name, |_| "?".into())
     }
 
     fn quest_name(&self, id: StoryId) -> String {

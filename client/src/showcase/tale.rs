@@ -195,6 +195,7 @@ impl FakeServer {
                 Effect::SetVar { .. }
                 | Effect::Exchange { .. }
                 | Effect::Quest { .. }
+                | Effect::Report(_)
                 | Effect::Ended(_) => {}
             }
         }

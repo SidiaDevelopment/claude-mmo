@@ -263,8 +263,11 @@ fn wolves_at_the_gate_by_night() {
         praise[0].starts_with("guard: 8 of them in the dark?"),
         "{praise:?}"
     );
+    assert!(praise[0].contains("That makes 160 gold."), "{praise:?}");
+    let gold = t.h.sim.gold(t.character).unwrap();
     assert_eq!(t.go_on(), [END]);
     assert_eq!(t.count("iron_helm"), 1);
+    assert_eq!(t.h.sim.gold(t.character), Some(gold + 160));
 }
 
 #[test]
@@ -336,17 +339,20 @@ fn the_scarred_pelt() {
         t.is_given("wolf_pelt", 1);
         assert!(t.talk("tanner")[0].starts_with("tanner: Give it here."));
         t.go_on();
-        assert!(t.choose(1)[0].starts_with("tanner: Ask Hake Birch"));
+        // A roll: the tanner pays what he says.
+        let says = t.choose(1);
+        assert!(says[0].starts_with("tanner: Ask Hake Birch"));
         t.go_on();
+        let gold = t.h.sim.gold(t.character).unwrap();
+        assert!((6..=9).contains(&gold), "{gold}");
+        let offer = format!(" {gold} gold for it.");
+        assert!(says[0].ends_with(&offer), "{says:?}");
         assert_eq!(t.quest("pelt"), Some((QuestPhase::Active, 15, vec![])));
-        assert_eq!(
-            (t.count("wolf_pelt"), t.h.sim.gold(t.character)),
-            (0, Some(8))
-        );
+        assert_eq!(t.count("wolf_pelt"), 0);
 
         t.go_to_person("woodcutter");
         t.talk("woodcutter");
-        // Two gold are missing for the other answer.
+        // Some gold is missing for the other answer.
         assert_eq!(t.go_on(), ["[0] Berta Pike sends me. She needs it."]);
         t.choose(0);
         t.go_on();
@@ -364,7 +370,7 @@ fn the_scarred_pelt() {
         t.go_on();
         assert_eq!(t.quest("pelt"), Some((QuestPhase::Done, 0, vec![])));
         let pay = if purse { 90 } else { 50 };
-        assert_eq!(t.h.sim.gold(t.character), Some(8 + pay));
+        assert_eq!(t.h.sim.gold(t.character), Some(gold + pay));
         assert_eq!(t.count("broken_trap"), 0);
     }
 }
@@ -849,11 +855,7 @@ fn the_reward_is_given_once_whatever_goes_wrong() {
 /// begun with the stage has to complete it again, and is paid once.
 #[test]
 fn a_reward_without_a_conversation_is_given_once() {
-    let hunt = Quest {
-        phase: Phase::Active,
-        stage: Some(NodeId(3)),
-        counts: vec![0],
-    };
+    let hunt = in_stage(3, &[0]);
     with_every_trouble(
         |t| t.enter_again(|row| row.stories.quests = vec![(story("bounty"), hunt.clone())]),
         |t| {
@@ -865,11 +867,46 @@ fn a_reward_without_a_conversation_is_given_once() {
             true
         },
         |t, what| {
-            assert_eq!(t.h.sim.gold(t.character), Some(10), "{what}");
+            // What was paid and what the story says was paid.
+            let paid = u64::try_from(t.var("bounty", 1)).unwrap();
+            assert!(paid > 0, "{what}");
+            assert_eq!(t.h.sim.gold(t.character), Some(paid), "{what}");
             let xp = t.h.db.get(t.character).xp;
             assert_eq!(xp % 20, 5, "{what}: {xp}");
         },
     );
+}
+
+/// The amounts of a reward are worked out once: another try to write it is
+/// about the same ones.
+#[test]
+fn another_try_gives_the_same_amounts() {
+    for trouble in [Trouble::Fail, Trouble::LoseWrite, Trouble::LoseAnswer] {
+        let mut t = Tale::new();
+        let hunt = (story("bounty"), in_stage(3, &[0]));
+        t.enter_again(|row| row.stories.quests = vec![hunt]);
+        t.writes.clear();
+        (t.trouble, t.spare_saves) = (Some((0, trouble)), true);
+        t.kill_wolf();
+        t.run(250);
+        assert_eq!(t.trouble, None, "nothing was written");
+        assert_eq!(t.quest("bounty").unwrap().0, QuestPhase::Done);
+        let of = |write: &core_service::store::Write| {
+            let (_, progress) = write.progress.clone().unwrap();
+            let vars = progress.stories.unwrap().vars;
+            (write.gold.clone(), progress.xp, vars)
+        };
+        let first = of(&t.writes[0]);
+        assert!(
+            t.writes.iter().all(|write| of(write) == first),
+            "{trouble:?}"
+        );
+        if trouble != Trouble::LoseAnswer {
+            assert!(t.writes.len() > 1, "{trouble:?} was not tried again");
+        }
+        let paid = u64::try_from(t.var("bounty", 1)).unwrap();
+        assert_eq!(t.h.sim.gold(t.character), Some(paid));
+    }
 }
 
 /// The player leaves while the reward is being written. Whichever arrives

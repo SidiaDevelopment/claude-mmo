@@ -457,6 +457,9 @@ impl MapState {
                 Effect::Ended(Some(fault)) => {
                     tracing::error!(player = id.0, %fault, "a story ended with a fault");
                 }
+                Effect::Report(fault) => {
+                    tracing::warn!(player = id.0, %fault, "a mistake in a story");
+                }
                 Effect::Ended(None) => {}
             }
         }

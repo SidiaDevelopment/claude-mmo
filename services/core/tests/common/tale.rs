@@ -37,14 +37,15 @@ const PLACES: [(&str, &str, &str); 8] = [
     ("clerk", "hall_door", "stand"),
 ];
 
-/// A quest that pays without anybody to talk to.
+/// A quest that pays without anybody to talk to: something else each time, and
+/// it remembers how much. A number that is rolled again is hardly the same.
 const BOUNTY: &str = r#"{
   "id": 900,
   "key": "bounty",
   "name": "A bounty",
   "quest": { "summary": "One wolf less.", "repeatable": false },
-  "vars": [],
-  "last_var": 0,
+  "vars": [{ "id": 1, "name": "paid" }],
+  "last_var": 1,
   "last_node": 7,
   "nodes": [
     { "id": 1, "kind": "talk", "at": [0, 0], "who": "captain", "topic": "", "next": 2 },
@@ -52,7 +53,9 @@ const BOUNTY: &str = r#"{
     { "id": 3, "kind": "stage", "at": [0, 0], "text": "Kill a wolf.",
       "objectives": [{ "kind": "kill", "target": "wolf", "count": 1 }], "done": 4 },
     { "id": 4, "kind": "exchange", "at": [0, 0], "take": [], "take_gold": 0, "give": [],
-      "give_gold": 10, "give_xp": 5, "ok": 5, "failed": null },
+      "give_gold": { "from": 6 }, "give_xp": 5, "ok": 7, "failed": null },
+    { "id": 6, "kind": "roll", "at": [0, 0], "from": 1, "to": 1000000 },
+    { "id": 7, "kind": "set", "at": [0, 0], "var": 1, "op": "=", "value": { "from": 6 }, "next": 5 },
     { "id": 5, "kind": "finish", "at": [0, 0], "outcome": "done" }
   ]
 }"#;
@@ -143,7 +146,11 @@ pub struct Tale {
     epoch: i64,
     /// Saves and writes until something goes wrong.
     pub trouble: Option<(usize, Trouble)>,
+    /// Only writes go wrong and are counted, no saves.
+    pub spare_saves: bool,
     pub crashed: bool,
+    /// Every attempt to write something.
+    pub writes: Vec<core_service::store::Write>,
 }
 
 impl Tale {
@@ -177,7 +184,9 @@ impl Tale {
             timings,
             epoch: 0,
             trouble: None,
+            spare_saves: false,
             crashed: false,
+            writes: Vec::new(),
         };
         tale.join();
         tale
@@ -264,7 +273,13 @@ impl Tale {
 
     pub fn settle(&mut self) {
         while let Ok(job) = self.h.jobs.try_recv() {
-            let writes = matches!(job, Job::Save { .. } | Job::Write { .. });
+            let writes = match job {
+                Job::Save { .. } => !self.spare_saves,
+                _ => matches!(job, Job::Write { .. }),
+            };
+            if let Job::Write { write, .. } = &job {
+                self.writes.push(write.clone());
+            }
             let trouble = match &mut self.trouble {
                 Some((0, trouble)) if writes => Some(*trouble),
                 Some((left, _)) if writes => {

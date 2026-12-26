@@ -418,7 +418,7 @@ fn trap_found(ask_why: bool, paid: bool) -> Player {
     let says = p.heard.concat();
     p.on();
     let paid_for_it = p.who.gold - 10;
-    assert!((6..=10).contains(&paid_for_it), "{paid_for_it}");
+    assert!((6..=9).contains(&paid_for_it), "{paid_for_it}");
     assert!(
         says.contains(&format!(" {paid_for_it} gold for it")),
         "{says}"
@@ -629,10 +629,10 @@ fn is_sound(p: &Player) {
             (0, 0)
         }
     };
-    // What the last two pay and cost on the way: 6 to 10 for the pelt, 10 for the
+    // What the last two pay and cost on the way: 6 to 9 for the pelt, 10 for the
     // foot of the woodcutter.
     let begun = p.quest(PELT).0 != Phase::None;
-    let way = if begun { (-10, 10) } else { (0, 0) };
+    let way = if begun { (-10, 9) } else { (0, 0) };
     let all = [
         paid(FLOUR, 40, 40),
         paid(WOLVES, 60, 160),
