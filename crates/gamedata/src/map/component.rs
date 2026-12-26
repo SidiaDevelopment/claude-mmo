@@ -163,6 +163,8 @@ pub struct Component {
     pub id: AssetId,
     /// For people, in lists and beside each use: "timber_house". Several may have the same.
     pub name: String,
+    /// What lists show instead of the name, where that says too little: "Old oak".
+    pub title: Option<String>,
     /// The heading under which lists show it.
     pub category: String,
     /// Path under `assets/`. None: only its parts are seen.
@@ -188,6 +190,7 @@ impl Component {
         let component = Self {
             id,
             name: fields.required("name")?,
+            title: fields.optional("title")?,
             category: fields.required("category")?,
             model: fields.optional::<String>("model")?.map(Arc::from),
             mount: fields.optional("mount")?.unwrap_or_else(|| "ground".into()),
@@ -209,6 +212,9 @@ impl Component {
     fn problem(&self) -> Option<String> {
         if self.name.trim().is_empty() || self.category.trim().is_empty() {
             return Some("needs a name and a category".into());
+        }
+        if self.title.as_ref().is_some_and(|title| title.trim().is_empty()) {
+            return Some("the title is empty; leave it out instead".into());
         }
         if self.model.as_deref().is_some_and(|m| !is_asset(m)) {
             return Some("the model must be a path under assets like models/well.gltf".into());
@@ -259,6 +265,9 @@ impl Component {
         page.field("id", &self.id);
         page.field("kind", &"map");
         page.field("name", &self.name);
+        if let Some(title) = &self.title {
+            page.field("title", title);
+        }
         page.field("category", &self.category);
         if let Some(model) = &self.model {
             page.field("model", &&**model);
@@ -280,6 +289,11 @@ impl Component {
             page.list("parts", &self.parts);
         }
         page.finish()
+    }
+
+    /// What lists call it.
+    pub fn shown(&self) -> &str {
+        self.title.as_deref().unwrap_or(&self.name)
     }
 
     pub fn mark(&self, key: &str) -> Option<&Mark> {

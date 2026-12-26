@@ -284,7 +284,12 @@ fn files_of_components_can_be_renamed_and_moved() {
     let obstacles = |sources: &MapSources| format!("{:?}", sources.data.maps["town"].obstacle);
     assert_eq!(obstacles(&before), obstacles(&after));
     let components = &after.files.components;
-    let oak = components.iter().find(|c| c.name == "oak").unwrap().id;
+    let oak = components.iter().find(|c| c.name == "oak").unwrap();
+    // Lists show the title, and the name of what has none.
+    assert_eq!(oak.shown(), "Old oak");
+    let bench = components.iter().find(|c| c.name == "bench").unwrap();
+    assert_eq!(bench.shown(), "bench");
+    let oak = oak.id;
     assert_eq!(
         components.file(oak),
         Some("plants/trees/any name.component")

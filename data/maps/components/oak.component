@@ -3,6 +3,7 @@
   "id": "bdb3bcc7-53c8-4693-ae54-b965198a9ac8",
   "kind": "map",
   "name": "oak",
+  "title": "Old oak",
   "category": "plants",
   "model": "models/tree_oak_trunk.gltf",
   "mount": "ground",

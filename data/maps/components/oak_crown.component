@@ -3,6 +3,7 @@
   "id": "9811bc0a-8efb-4c07-9f5f-a1ca10ac4efc",
   "kind": "map",
   "name": "oak_crown",
+  "title": "Crown of the old oak",
   "category": "plants",
   "model": "models/tree_oak_crown.gltf",
   "mount": "ground",
