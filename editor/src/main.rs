@@ -1749,7 +1749,7 @@ mod tests {
 
         editor.maps().unwrap().rename_for_test("The wide meadow");
         frames(&mut editor, &ctx, 2);
-        assert_eq!(editor.changed_paths(), [meadow.clone()]);
+        assert_eq!(editor.changed_paths(), std::slice::from_ref(&meadow));
         // Closing asks, and the question can be answered with saving.
         editor.close(&meadow, false);
         assert!(editor.shell.ask.is_some());
