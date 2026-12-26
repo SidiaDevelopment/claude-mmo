@@ -107,6 +107,10 @@ impl View for Seen<'_> {
     fn quest(&self, story: StoryId) -> QuestStatus {
         self.0.quests.status(self.1, story)
     }
+
+    fn objective(&self, story: StoryId, objective: usize) -> u32 {
+        self.0.quests.objective(story, objective)
+    }
 }
 
 impl Sandbox {
@@ -206,7 +210,10 @@ impl Sandbox {
             let Some(entry) = self.waiting.pop_front() else {
                 return;
             };
-            let _ = self.run(stories, Run::silent(entry), Happened::Begun, talked);
+            // The run before it may have moved the quest on.
+            if stories.is_due(entry, &Seen(self, stories)) {
+                let _ = self.run(stories, Run::silent(entry), Happened::Begun, talked);
+            }
         }
         self.waiting.clear();
     }

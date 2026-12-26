@@ -69,6 +69,10 @@ fn show_active(ui: &mut Ui, quest: &QuestView) {
     let font = theme::display(ui.ctx(), NAME);
     let name = RichText::new(&quest.name).font(font).color(theme::GOLD);
     ui.add(egui::Label::new(name).wrap());
+    if !quest.line.is_empty() {
+        let line = RichText::new(&quest.line).size(theme::SMALL);
+        ui.add(egui::Label::new(line).wrap());
+    }
     if !quest.summary.is_empty() {
         theme::note(ui, &quest.summary);
     }

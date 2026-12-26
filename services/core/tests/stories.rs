@@ -163,6 +163,8 @@ fn a_full_bag_gets_nothing_and_loses_nothing() {
 
 /// Up to the first wolf.
 fn accept_the_hunt(t: &mut Tale) {
+    // Without that she speaks of no hunt.
+    t.has_done(&["flour"]);
     t.go_to_person("guard");
     t.talk("guard");
     t.go_on();
@@ -242,6 +244,17 @@ fn wolves_at_the_gate_by_night() {
     assert_eq!(t.var("wolves", 1), 8);
     t.go_to_person("guard");
     t.run(6);
+    // Many by night, but without a pelt: both are asked for.
+    t.talk("guard");
+    let doubt = t.choose(0);
+    assert!(doubt[0].ends_with("but I see no pelt."), "{doubt:?}");
+    let bring_one = "[0] I will bring you one.".to_owned();
+    assert!(t.go_on().contains(&bring_one));
+    assert_eq!(t.choose(0), [END]);
+    assert_eq!(t.quest("wolves").unwrap().0, QuestPhase::Active);
+
+    t.is_given("wolf_pelt", 1);
+    t.run(6);
     t.talk("guard");
     let praise = t.choose(0);
     assert!(
@@ -261,6 +274,114 @@ fn a_hunt_can_be_given_up_and_begun_again() {
     assert_eq!(t.choose(0), [END]);
     assert_eq!(t.quest("wolves"), Some((QuestPhase::Failed, 0, vec![])));
     accept_the_hunt(&mut t);
+}
+
+/// Speaks to somebody about the first topic there is. The captain also has the
+/// bounty of these tests to speak about.
+fn first_topic(t: &mut Tale, who: &str) -> Vec<String> {
+    let answer = t.talk(who);
+    match answer[0].starts_with("[0]") {
+        true => t.choose(0),
+        false => answer,
+    }
+}
+
+/// `requires`: who offers a quest does so only when the one before is done.
+#[test]
+fn one_quest_after_the_other() {
+    let mut t = Tale::new();
+    t.go_to_person("guard");
+    let hint = "guard: Stay inside the walls, Robin,";
+    assert!(t.talk("guard")[0].starts_with(hint));
+    // Not done either, only begun.
+    bring_the_flour(&mut t);
+    t.go_to_person("guard");
+    assert!(t.talk("guard")[0].starts_with(hint));
+
+    let offers = [
+        ("flour", "guard", "guard: For you?"),
+        ("wolves", "guard", "guard: You have seen it too, Robin?"),
+        ("pelt", "captain", "captain: Two waves and a hook."),
+    ];
+    for (done, who, says) in offers {
+        t.go_to_person(who);
+        assert!(!first_topic(&mut t, who).concat().contains(says), "{says}");
+        t.has_done(&[done]);
+        t.go_to_person(who);
+        let offer = first_topic(&mut t, who);
+        assert!(offer[0].starts_with(says), "{offer:?}");
+    }
+}
+
+fn in_stage(stage: u16, counts: &[u16]) -> Quest {
+    Quest {
+        phase: Phase::Active,
+        stage: Some(NodeId(stage)),
+        counts: counts.to_vec(),
+    }
+}
+
+/// From the tanner to the guard, with the exchanges on the way.
+#[test]
+fn the_scarred_pelt() {
+    for purse in [false, true] {
+        let mut t = Tale::new();
+        t.has_done(&["flour", "wolves"]);
+        t.enter_again(|row| row.stories.quests.push((story("pelt"), in_stage(7, &[0]))));
+        t.go_to_person("tanner");
+        // The same person, before and after the stage is ready.
+        assert!(t.talk("tanner")[0].starts_with("tanner: Then bring me one."));
+        t.is_given("wolf_pelt", 1);
+        assert!(t.talk("tanner")[0].starts_with("tanner: Give it here."));
+        t.go_on();
+        assert!(t.choose(1)[0].starts_with("tanner: Ask Hake Birch"));
+        t.go_on();
+        assert_eq!(t.quest("pelt"), Some((QuestPhase::Active, 15, vec![])));
+        assert_eq!(
+            (t.count("wolf_pelt"), t.h.sim.gold(t.character)),
+            (0, Some(8))
+        );
+
+        t.go_to_person("woodcutter");
+        t.talk("woodcutter");
+        // Two gold are missing for the other answer.
+        assert_eq!(t.go_on(), ["[0] Berta Pike sends me. She needs it."]);
+        t.choose(0);
+        t.go_on();
+        assert_eq!(t.count("broken_trap"), 1);
+        assert_eq!(t.quest("pelt"), Some((QuestPhase::Active, 26, vec![1])));
+
+        // Either all clues, or a purse as a proof.
+        if purse {
+            t.is_given("stolen_coin_purse", 1);
+        }
+        t.go_to_person("guard");
+        let says = t.talk("guard");
+        let convinced = says[0].starts_with("guard: So there are men in the Meadow.");
+        assert_eq!(convinced, purse, "{says:?}");
+        t.go_on();
+        assert_eq!(t.quest("pelt"), Some((QuestPhase::Done, 0, vec![])));
+        let pay = if purse { 90 } else { 50 };
+        assert_eq!(t.h.sim.gold(t.character), Some(8 + pay));
+        assert_eq!(t.count("broken_trap"), 0);
+    }
+}
+
+/// The captain asks how many have been killed already.
+#[test]
+fn conditions_can_ask_for_the_count_of_an_objective() {
+    let mut t = Tale::new();
+    t.has_done(&["flour", "wolves", "pelt"]);
+    for (killed, says) in [(2, "captain: They camp"), (3, "captain: Robin! I hear")] {
+        let quest = (story("men"), in_stage(8, &[killed, 0]));
+        t.enter_again(|row| {
+            row.stories.quests.retain(|(id, _)| *id != quest.0);
+            row.stories.quests.push(quest);
+        });
+        t.go_to_person("captain");
+        let answer = first_topic(&mut t, "captain");
+        assert!(answer[0].starts_with(says), "{killed}: {answer:?}");
+    }
 }
 
 #[test]
@@ -412,7 +533,7 @@ fn a_quest_goes_through_a_portal() {
     walk(&mut t, 1..8, [-1.0, 0.0]);
     let call = t.h.transfers.try_recv().expect("world is asked");
     let row = t.h.db.get(t.character);
-    assert_eq!(row.stories.quests.len(), 1, "saved before: {row:?}");
+    assert_eq!(row.stories.quests.len(), 2, "saved before: {row:?}");
     let to = TransferOutcome::Moved {
         core_grpc_addr: "http://elsewhere".into(),
         epoch: 9,

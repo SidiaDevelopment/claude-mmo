@@ -117,6 +117,19 @@ impl QuestBook {
         }
     }
 
+    /// How much is done of an objective of the stage that the quest is in, 0
+    /// being the first. 0 if there is no such stage or objective. For
+    /// [`crate::View::objective`].
+    pub fn objective(&self, story: StoryId, objective: usize) -> u32 {
+        let quest = self.get(story).filter(|q| q.phase == Phase::Active);
+        let count = quest.and_then(|quest| quest.counts.get(objective));
+        count.copied().unwrap_or(0).into()
+    }
+
+    fn phase(&self, story: StoryId) -> Phase {
+        self.get(story).map_or(Phase::None, |quest| quest.phase)
+    }
+
     /// Performs [`crate::Effect::Quest`]. `carried`: how many of an item the
     /// character has, for objectives to collect what is already there.
     ///
@@ -130,8 +143,7 @@ impl QuestBook {
         carried: impl Fn(ItemId) -> u32,
     ) -> Result<Option<Entry>, Reason> {
         let definition = stories.get(story).ok_or(Reason::Missing)?;
-        let quest = self.quests.get(&story);
-        let phase = quest.map_or(Phase::None, |q| q.phase);
+        let phase = self.phase(story);
         if step != QuestStep::Start && phase != Phase::Active {
             return Err(Reason::NotActive);
         }
@@ -142,7 +154,7 @@ impl QuestBook {
         let mut ready = None;
         match step {
             QuestStep::Start if phase == Phase::Active => return Ok(None),
-            QuestStep::Start => may_start(definition, phase)?,
+            QuestStep::Start => may_start(definition, phase, |other| self.phase(other))?,
             QuestStep::Stage(node) => {
                 let stage = definition.stage(node).ok_or(Reason::Missing)?;
                 let counts = stage.objectives.iter().map(|o| match o.target {
@@ -212,8 +224,17 @@ impl QuestBook {
 }
 
 /// If the quest is not active already.
-pub(crate) fn may_start(story: &Story, phase: Phase) -> Result<(), Reason> {
-    let repeatable = story.quest.as_ref().is_some_and(|q| q.repeatable);
+pub(crate) fn may_start(
+    story: &Story,
+    phase: Phase,
+    other: impl Fn(StoryId) -> Phase,
+) -> Result<(), Reason> {
+    let quest = story.quest.as_ref();
+    let mut required = quest.into_iter().flat_map(|q| &q.requires);
+    if !required.all(|story| other(*story) == Phase::Done) {
+        return Err(Reason::Requires);
+    }
+    let repeatable = quest.is_some_and(|q| q.repeatable);
     if phase == Phase::Done && !repeatable {
         return Err(Reason::AlreadyDone);
     }

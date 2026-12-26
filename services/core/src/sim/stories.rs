@@ -99,6 +99,11 @@ impl View for Seen<'_> {
         let quests = &self.character.stories.now.quests;
         quests.status(self.stories, story)
     }
+
+    fn objective(&self, story: StoryId, objective: usize) -> u32 {
+        let quests = &self.character.stories.now.quests;
+        quests.objective(story, objective)
+    }
 }
 
 /// What a character carries: worn things are not at hand to be given away.
@@ -386,7 +391,8 @@ impl MapState {
                 return;
             }
             if let Some(entry) = state.waiting.pop_front() {
-                if self.is_due(id, entry) {
+                let is_due = self.ask_stories(id, |s, view, _| s.is_due(entry, view));
+                if is_due == Some(true) {
                     self.take(id, Run::silent(entry), Happened::Begun, Some(entry));
                 }
             } else if !self.go_on_talking(id) {
@@ -397,26 +403,6 @@ impl MapState {
             tracing::error!(character = %player.character.id, "stories go on without end");
             player.character.stories.waiting.clear();
         }
-    }
-
-    /// Whether a run may still begin where it was to begin when it was put in
-    /// the queue. The one before it may have moved the quest on.
-    fn is_due(&self, id: EntityId, entry: Entry) -> bool {
-        let Some(player) = self.player(id) else {
-            return false;
-        };
-        let stories = &self.data.stories;
-        let status = player
-            .character
-            .stories
-            .now
-            .quests
-            .status(stories, entry.story);
-        let is_stage = stories
-            .get(entry.story)
-            .is_some_and(|s| s.stage(entry.node).is_some());
-        status.phase == Phase::Active
-            && (!is_stage || (status.stage == Some(entry.node) && status.ready))
     }
 
     /// Takes a run to where it waits next, or to its end, and does what it

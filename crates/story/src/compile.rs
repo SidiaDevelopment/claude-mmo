@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ids::StoryId;
 
-use crate::condition::{Condition, Term};
-use crate::file::{self, Kind, ObjectiveKind, Op, Parsed, StoryFile};
+use crate::file::{self, Amount, Check, During, Kind, ObjectiveKind, Op, Parsed, StoryFile};
+use crate::logic::{Logic, Test, When, MAX_LOGIC_DEPTH};
 use crate::names::{KnownStory, Names};
 use crate::stories::{Answer, Exchange, Next, Node, Objective, QuestInfo, Stage, Step, Target};
 use crate::{NodeId, Problem, Severity, Speaker, Story, Text, VarId, MAX_PARTS};
@@ -99,6 +99,10 @@ impl Builder<'_> {
         let quest = self.file.quest.as_ref().map(|quest| QuestInfo {
             summary: self.text(&quest.summary),
             repeatable: quest.repeatable,
+            line: quest.line.clone(),
+            order: quest.order,
+            requires: self.requires(&quest.requires),
+            level: quest.level,
         });
 
         let mut files: Vec<&file::Node> = self.file.nodes.iter().collect();
@@ -187,6 +191,44 @@ impl Builder<'_> {
         }
     }
 
+    /// The quests that must be done before this one.
+    fn requires(&mut self, keys: &[String]) -> Vec<StoryId> {
+        if keys.len() > MAX_PARTS {
+            self.error(format!(
+                "requires {} quests; there can be at most {MAX_PARTS}",
+                keys.len()
+            ));
+        }
+        let mut ids = Vec::new();
+        for (i, key) in keys.iter().enumerate() {
+            if *key == self.file.key {
+                self.error("the quest requires itself, so it can never begin");
+                continue;
+            }
+            if keys[..i].contains(key) {
+                self.error(format!("requires the quest {key:?} twice"));
+                continue;
+            }
+            match self.names.stories.get(key) {
+                None => self.error(format!(
+                    "requires the quest {key:?}, but there is no such story"
+                )),
+                Some(known) if !known.quest => {
+                    self.error(format!("requires {key:?}, but that story has no quest"));
+                }
+                Some(known) => ids.push(known.id),
+            }
+        }
+        let requires = |key: &str| self.names.stories.get(key).map(|s| s.requires.as_slice());
+        if let Some(way) = circle(&self.file.key, keys, requires) {
+            self.error(format!(
+                "the quest can never begin, because in the end it requires itself: {}",
+                way.join(" requires ")
+            ));
+        }
+        ids
+    }
+
     // --------------------------------------------------------- one node ---
 
     fn step(&mut self, kind: &Kind) -> Step {
@@ -208,26 +250,36 @@ impl Builder<'_> {
             Kind::Talk {
                 who,
                 topic,
+                during,
                 when,
                 next,
             } => Step::Talk {
                 who: self.known(self.names.who(who)),
                 topic: self.text(topic),
-                when: self.condition(when),
+                during: self.during(*during),
+                when: self.when(*when),
                 next: self.output(*next),
             },
             Kind::OnKill {
                 monster,
+                during,
                 when,
                 next,
             } => Step::OnKill {
                 monster: self.monster(monster),
-                when: self.condition(when),
+                during: self.during(*during),
+                when: self.when(*when),
                 next: self.output(*next),
             },
-            Kind::OnPickup { item, when, next } => Step::OnPickup {
+            Kind::OnPickup {
+                item,
+                during,
+                when,
+                next,
+            } => Step::OnPickup {
                 item: self.item(item),
-                when: self.condition(when),
+                during: self.during(*during),
+                when: self.when(*when),
                 next: self.output(*next),
             },
             Kind::Say {
@@ -248,21 +300,16 @@ impl Builder<'_> {
                 self.parts(options.len(), "option");
                 let options = options.iter().map(|option| Answer {
                     text: self.shown(&option.text),
-                    when: self.condition(&option.when),
+                    when: self.when(option.when),
                     to: self.output(option.to),
                 });
                 Step::Choice(options.collect())
             }
-            Kind::Branch { cases, otherwise } => {
-                self.parts(cases.len(), "case");
-                let cases = cases
-                    .iter()
-                    .map(|case| (self.condition(&case.when), self.output(case.to)));
-                Step::Branch {
-                    cases: cases.collect(),
-                    otherwise: self.output(*otherwise),
-                }
-            }
+            Kind::Branch { when, yes, no } => Step::Branch {
+                when: self.when(*when),
+                yes: self.output(*yes),
+                no: self.output(*no),
+            },
             Kind::Random { outs } => {
                 self.parts(outs.len(), "output");
                 if outs.iter().any(|out| out.weight == 0) {
@@ -337,6 +384,15 @@ impl Builder<'_> {
                 text: self.shown(text),
                 next: self.output(*next),
             },
+            Kind::Check { test } => Step::Logic(Logic::Check(self.test(test))),
+            Kind::And { inputs } => Step::Logic(Logic::And(self.inputs(inputs, "yes"))),
+            Kind::Or { inputs } => Step::Logic(Logic::Or(self.inputs(inputs, "no"))),
+            Kind::Not { input } => {
+                if input.is_none() {
+                    self.error("a `not` needs something to be the opposite of");
+                }
+                Step::Logic(Logic::Not(self.when(*input)))
+            }
         }
     }
 
@@ -443,10 +499,16 @@ impl Builder<'_> {
             }
             return None;
         };
-        if is_entry(kind) {
-            let kind = kind.name();
+        let name = kind.name();
+        if kind.is_entry() {
             self.error(format!(
-                "leads to node {to}, but a `{kind}` is where a run begins and has no input"
+                "leads to node {to}, but a `{name}` is where a run begins and has no input"
+            ));
+            return None;
+        }
+        if kind.is_logic() {
+            self.error(format!(
+                "leads to node {to}, but a `{name}` is a logic box: it only answers conditions"
             ));
             return None;
         }
@@ -455,62 +517,156 @@ impl Builder<'_> {
 
     // ------------------------------------------------------- conditions ---
 
-    fn condition(&mut self, terms: &[file::Term]) -> Condition {
-        terms.iter().map(|term| self.term(term)).collect()
+    fn during(&mut self, during: During) -> During {
+        if self.file.quest.is_none() {
+            // Of the others it has been said that they need a quest at all.
+            let talks = self.node.and_then(|id| self.kinds.get(&id));
+            if during != During::Always && matches!(talks, Some(Kind::Talk { .. })) {
+                self.error("`during` can only be `always` in a story without a quest");
+            }
+            return during;
+        }
+        let During::Stage { stage, ready } = during else {
+            return during;
+        };
+        match self.kinds.get(&stage) {
+            Some(Kind::Stage { objectives, .. }) => {
+                if ready && objectives.is_empty() {
+                    self.warn(format!(
+                        "belongs to the stage {stage} when it is ready, but that has no \
+                         objectives and is never ready"
+                    ));
+                }
+            }
+            None if self.unreadable.contains(&stage) => {}
+            _ => self.error(format!(
+                "belongs to the stage {stage}, but node {stage} is no `stage`"
+            )),
+        }
+        during
     }
 
-    fn term(&mut self, term: &file::Term) -> Term {
-        match term {
-            file::Term::Hour { op, value } => {
-                self.within("hour", *value, 24);
-                Term::Hour(*op, *value)
+    /// What is attached to a condition pin or an input.
+    fn when(&mut self, id: Option<NodeId>) -> When {
+        let id = id?;
+        match self.kinds.get(&id) {
+            Some(kind) if kind.is_logic() => self.places.get(&id).copied(),
+            Some(kind) => {
+                let kind = kind.name();
+                self.error(format!(
+                    "a condition is attached to node {id}, but a `{kind}` is no logic box"
+                ));
+                None
             }
-            file::Term::Weather { op, value } => Term::Weather {
+            None => {
+                if !self.unreadable.contains(&id) {
+                    self.error(format!(
+                        "a condition is attached to node {id}, which does not exist"
+                    ));
+                }
+                None
+            }
+        }
+    }
+
+    fn inputs(&mut self, inputs: &[NodeId], without: &str) -> Vec<u16> {
+        if inputs.is_empty() {
+            self.warn(format!("nothing is attached: it always says {without}"));
+        } else {
+            self.parts(inputs.len(), "input");
+        }
+        inputs
+            .iter()
+            .filter_map(|id| self.when(Some(*id)))
+            .collect()
+    }
+
+    fn amount(&mut self, amount: Amount) -> Amount {
+        if let Amount::Var { var } = amount {
+            self.var(var);
+        }
+        amount
+    }
+
+    fn test(&mut self, check: &Check) -> Test {
+        match check {
+            Check::Hour { op, value } => {
+                self.within("hour", *value, 24);
+                Test::Hour(*op, self.amount(*value))
+            }
+            Check::Weather { op, value } => Test::Weather {
                 is: self.is("weather", *op),
                 weather: *value,
             },
-            file::Term::Level { op, value } => Term::Level(*op, *value),
-            file::Term::Gold { op, value } => Term::Gold(*op, *value),
-            file::Term::Item { item, op, value } => Term::Item(self.item(item), *op, *value),
-            file::Term::Var { var, op, value } => {
-                self.var(*var);
-                Term::Var(*var, *op, *value)
+            Check::Level { op, value } => Test::Level(*op, self.amount(*value)),
+            Check::Gold { op, value } => Test::Gold(*op, self.amount(*value)),
+            Check::Item { item, op, value } => {
+                Test::Item(self.item(item), *op, self.amount(*value))
             }
-            file::Term::Quest { story, op, value } => Term::Quest {
+            Check::Var { var, op, value } => {
+                self.var(*var);
+                Test::Var(*var, *op, self.amount(*value))
+            }
+            Check::Quest { story, op, value } => Test::Quest {
                 story: self.quest(story.as_deref()).0,
                 is: self.is("quest", *op),
                 phase: *value,
             },
-            file::Term::Stage { story, op, value } => {
-                let (id, stages) = self.quest(story.as_deref());
+            Check::Stage { story, op, value } => {
+                let (id, known) = self.quest(story.as_deref());
                 let is_unreadable = story.is_none() && self.unreadable.contains(value);
-                if !is_unreadable && stages.is_some_and(|stages| !stages.contains(value)) {
-                    let of = match story {
-                        Some(key) => format!("of the story {key:?} "),
-                        None => String::new(),
-                    };
+                if !is_unreadable && known.is_some_and(|known| !known.stages.contains(value)) {
+                    let of = of_story(story.as_deref());
                     self.error(format!(
                         "a condition asks for the stage {value}, but node {value} {of}is no `stage`"
                     ));
                 }
-                Term::Stage {
+                Test::Stage {
                     story: id,
                     is: self.is("stage", *op),
                     node: *value,
                 }
             }
-            file::Term::StageReady { story, op, value } => Term::StageReady {
+            Check::StageReady { story, op, value } => Test::StageReady {
                 story: self.quest(story.as_deref()).0,
                 ready: self.is("stage_ready", *op) == *value,
             },
-            file::Term::Chance { value } => {
+            Check::Objective {
+                story,
+                objective,
+                op,
+                value,
+            } => {
+                let (id, known) = self.quest(story.as_deref());
+                let most = known.map(|known| known.objectives);
+                // An unreadable node may be the stage that has it.
+                let is_unsure = story.is_none() && !self.unreadable.is_empty();
+                if *objective == 0 {
+                    self.error("the first objective is 1, there is no objective 0");
+                } else if !is_unsure && most.is_some_and(|most| usize::from(*objective) > most) {
+                    let of = of_story(story.as_deref());
+                    self.error(format!(
+                        "a condition asks for objective {objective}, but no `stage` {of}has so many"
+                    ));
+                }
+                Test::Objective {
+                    story: id,
+                    objective: usize::from(objective.saturating_sub(1)),
+                    op: *op,
+                    value: self.amount(*value),
+                }
+            }
+            Check::Chance { value } => {
                 self.within("chance", *value, 100);
-                Term::Chance(u32::try_from(*value).unwrap_or(0))
+                Test::Chance(self.amount(*value))
             }
         }
     }
 
-    fn within(&mut self, what: &str, value: i64, most: i64) {
+    fn within(&mut self, what: &str, value: Amount, most: i64) {
+        let Amount::Number(value) = value else {
+            return;
+        };
         if !(0..=most).contains(&value) {
             self.error(format!("`{what}` must be 0 to {most}, not {value}"));
         }
@@ -524,8 +680,8 @@ impl Builder<'_> {
         op != Op::NotEqual
     }
 
-    /// The story with the quest that a condition is about, and its stages.
-    fn quest(&mut self, key: Option<&str>) -> (StoryId, Option<Vec<NodeId>>) {
+    /// The story with the quest that a condition is about, if it has one.
+    fn quest(&mut self, key: Option<&str>) -> (StoryId, Option<KnownStory>) {
         let key = key.unwrap_or(&self.file.key);
         let known = if key == self.file.key {
             Some(&self.own)
@@ -543,7 +699,7 @@ impl Builder<'_> {
                 ));
                 (known.id, None)
             }
-            Some(known) => (known.id, Some(known.stages)),
+            Some(known) => (known.id, Some(known)),
         }
     }
 
@@ -599,10 +755,19 @@ impl Builder<'_> {
             }
         }
 
-        for place in loops(nodes) {
+        let goes_on = |place: usize| {
+            let step = &nodes[place].step;
+            if waits(step) {
+                Vec::new()
+            } else {
+                step.outputs()
+            }
+        };
+        for place in circles(nodes.len(), goes_on) {
             self.node = Some(nodes[place].id);
             self.error("a loop leads back here without ever waiting for the player");
         }
+        self.logic(nodes);
 
         // What an unreadable node leads to is not known.
         if self.unreadable.is_empty() {
@@ -610,9 +775,60 @@ impl Builder<'_> {
             let outputs = entries.iter().flat_map(|e| nodes[*e].step.outputs());
             let reached = reached(nodes, &outputs.collect::<Vec<_>>(), true);
             for (place, node) in nodes.iter().enumerate() {
-                if !node.step.is_entry() && !reached.contains(&place) {
+                let is_step = !matches!(node.step, Step::Logic(_)) && !node.step.is_entry();
+                if is_step && !reached.contains(&place) {
                     self.node = Some(node.id);
                     self.warn("no entry leads here: this node is never used");
+                }
+            }
+        }
+    }
+
+    /// How the logic boxes hang together.
+    fn logic(&mut self, nodes: &[Node]) {
+        let inputs = |place: usize| match &nodes[place].step {
+            Step::Logic(logic) => logic.inputs().to_vec(),
+            _ => Vec::new(),
+        };
+        let circles = circles(nodes.len(), inputs);
+        for place in &circles {
+            self.node = Some(nodes[*place].id);
+            self.error("logic boxes are attached to each other in a circle that leads back here");
+        }
+
+        // How many boxes are behind each other, up to one more than allowed:
+        // after so many rounds it is known for sure, also in a circle.
+        let mut depths = vec![0; nodes.len()];
+        for _ in 0..=MAX_LOGIC_DEPTH {
+            for place in 0..nodes.len() {
+                if let Step::Logic(logic) = &nodes[place].step {
+                    let inputs = logic.inputs().iter();
+                    let behind = inputs.filter_map(|i| depths.get(usize::from(*i)));
+                    depths[place] = behind.max().map_or(1, |most: &usize| most + 1);
+                }
+            }
+        }
+        if circles.is_empty() {
+            // Only the last of a row, not every box that is too far behind.
+            let logic = nodes.iter().filter(|n| matches!(n.step, Step::Logic(_)));
+            let inner: BTreeSet<u16> = logic.flat_map(|n| n.step.asks()).collect();
+            for ((place, node), depth) in (0..=u16::MAX).zip(nodes).zip(depths) {
+                if depth == MAX_LOGIC_DEPTH + 1 && !inner.contains(&place) {
+                    self.node = Some(node.id);
+                    self.error(format!(
+                        "more than {MAX_LOGIC_DEPTH} logic boxes are attached behind each other"
+                    ));
+                }
+            }
+        }
+
+        // What an unreadable node asks is not known.
+        if self.unreadable.is_empty() {
+            let asked: BTreeSet<u16> = nodes.iter().flat_map(|n| n.step.asks()).collect();
+            for (place, node) in (0..=u16::MAX).zip(nodes) {
+                if matches!(node.step, Step::Logic(_)) && !asked.contains(&place) {
+                    self.node = Some(node.id);
+                    self.warn("this logic box is attached to nothing");
                 }
             }
         }
@@ -623,11 +839,43 @@ impl Builder<'_> {
     }
 }
 
-fn is_entry(kind: &Kind) -> bool {
-    matches!(
-        kind,
-        Kind::Talk { .. } | Kind::OnKill { .. } | Kind::OnPickup { .. }
-    )
+fn of_story(key: Option<&str>) -> String {
+    key.map_or_else(String::new, |key| format!("of the story {key:?} "))
+}
+
+/// The way from a quest over what it requires back to itself, if there is
+/// one: its key at both ends. `own`: what the quest itself requires.
+pub(crate) fn circle<'a>(
+    key: &str,
+    own: &'a [String],
+    requires: impl Fn(&str) -> Option<&'a [String]>,
+) -> Option<Vec<String>> {
+    // From which quest each was reached first.
+    let mut from: BTreeMap<&str, Option<&str>> = BTreeMap::new();
+    let mut open: Vec<(&str, Option<&str>)> = own.iter().map(|k| (k.as_str(), None)).collect();
+    while let Some((next, before)) = open.pop() {
+        // That a quest requires itself directly is another mistake.
+        if next == key {
+            let Some(mut before) = before else {
+                continue;
+            };
+            let mut way = vec![key.to_owned(), before.to_owned()];
+            while let Some(Some(earlier)) = from.get(before) {
+                way.push((*earlier).to_owned());
+                before = earlier;
+            }
+            way.push(key.to_owned());
+            way.reverse();
+            return Some(way);
+        }
+        if from.contains_key(next) {
+            continue;
+        }
+        from.insert(next, before);
+        let more = requires(next).unwrap_or_default();
+        open.extend(more.iter().map(|k| (k.as_str(), Some(next))));
+    }
+    None
 }
 
 /// The places that the ways from `starts` lead through, those included.
@@ -662,8 +910,8 @@ fn waits(step: &Step) -> bool {
     }
 }
 
-/// One node of every loop in which nothing waits.
-fn loops(nodes: &[Node]) -> BTreeSet<usize> {
+/// One place of every circle, among `count` places that lead to others.
+fn circles(count: usize, outputs: impl Fn(usize) -> Vec<u16>) -> BTreeSet<usize> {
     #[derive(Clone, Copy, PartialEq)]
     enum State {
         New,
@@ -671,17 +919,9 @@ fn loops(nodes: &[Node]) -> BTreeSet<usize> {
         Open,
         Closed,
     }
-    let outputs = |place: usize| -> Vec<u16> {
-        let step = &nodes[place].step;
-        if waits(step) {
-            Vec::new()
-        } else {
-            step.outputs()
-        }
-    };
-    let mut states = vec![State::New; nodes.len()];
+    let mut states = vec![State::New; count];
     let mut found = BTreeSet::new();
-    for start in 0..nodes.len() {
+    for start in 0..count {
         if states[start] != State::New {
             continue;
         }

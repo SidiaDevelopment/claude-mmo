@@ -13,20 +13,27 @@
 //!    waits to the next and returns [`Effect`]s, which the caller performs.
 //! 5. **Quests of one character**: [`QuestBook`].
 //!
+//! For the editor: stories in plain English, [`Words`]; one story told in
+//! order, [`outline`]; the storylines, [`overview`], and what changes them.
+//!
 //! [`Sandbox`] puts 3 to 5 together for a single pretended character: for
 //! tests, for the editor, and as the example of how a caller has to do it.
 
 mod compile;
-mod condition;
 pub mod file;
+mod links;
+mod logic;
 mod names;
+mod outline;
 mod problem;
 mod quest;
+mod questlines;
 mod run;
 mod sandbox;
 mod stories;
 mod text;
 mod view;
+mod words;
 
 use std::fmt;
 
@@ -35,9 +42,15 @@ use serde::{Deserialize, Serialize};
 
 pub use compile::{check, compile};
 pub use ids::StoryId;
+pub use logic::MAX_LOGIC_DEPTH;
 pub use names::{KnownNpc, KnownStory, Names};
+pub use outline::{outline, Deed, Does, Ending, Outline, OutlineLine, Part, StagePart, WhenLine};
 pub use problem::{Problem, Severity};
 pub use quest::{Event, Happening, Progress, Quest, QuestBook, QuestStatus, QuestStep};
+pub use questlines::{
+    overview, put_in_line, remove_requirement, rename_line, require, Arrow, Edit, Overview,
+    QuestCard, Questline, Refused, Reward, StageShort, Talker,
+};
 pub use run::{
     advance, Change, Effect, Fault, Happened, Reason, Run, ShownOption, Turn, Unexpected, Waits,
     MAX_STEPS,
@@ -48,9 +61,10 @@ pub use stories::{
 };
 pub use text::Text;
 pub use view::{Dice, View};
+pub use words::{StoryTitle, Titles, Words};
 
-/// Most options, cases, outs, objectives, or things in an exchange, that one
-/// node can have.
+/// Most options, outs, inputs, objectives, or things in an exchange, that one
+/// node can have, and most quests that one can require.
 pub const MAX_PARTS: usize = 32;
 
 macro_rules! numbers_within_a_story {

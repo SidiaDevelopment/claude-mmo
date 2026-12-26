@@ -1,0 +1,559 @@
+{
+  "id": 6,
+  "key": "the_men_behind_the_wolves",
+  "name": "The men behind the wolves",
+  "quest": {
+    "summary": "The mark on the trap is that of a lost ship. Its crew camps in the Meadow, robs travellers and lets wolves keep the guard busy. Captain Aldous wants it to end.",
+    "repeatable": false,
+    "line": "Trouble at the gate",
+    "order": 4,
+    "requires": [
+      "the_scarred_pelt"
+    ],
+    "level": 5
+  },
+  "vars": [
+    {
+      "id": 1,
+      "name": "Greyfang is dead"
+    }
+  ],
+  "last_var": 1,
+  "last_node": 41,
+  "nodes": [
+    {
+      "id": 1,
+      "kind": "talk",
+      "at": [
+        0,
+        340
+      ],
+      "who": "captain",
+      "topic": "Do you know this mark?",
+      "during": "before",
+      "when": 33,
+      "next": 2
+    },
+    {
+      "id": 2,
+      "kind": "say",
+      "at": [
+        240,
+        340
+      ],
+      "speaker": "",
+      "text": "Two waves and a hook. That is the Grey Heron. She was lost three winters ago, and I taught half of her crew to tie a knot.",
+      "next": 3
+    },
+    {
+      "id": 3,
+      "kind": "say",
+      "at": [
+        480,
+        340
+      ],
+      "speaker": "",
+      "text": "So that is where they went. They let the wolves keep Berta busy, and take the purses of honest people on the road.",
+      "next": 4
+    },
+    {
+      "id": 4,
+      "kind": "choice",
+      "at": [
+        720,
+        340
+      ],
+      "options": [
+        {
+          "text": "I will put an end to it.",
+          "when": null,
+          "to": 5
+        },
+        {
+          "text": "What do you want me to do?",
+          "when": null,
+          "to": 7
+        },
+        {
+          "text": "That is too much for me.",
+          "when": null,
+          "to": null
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "kind": "start",
+      "at": [
+        720,
+        0
+      ],
+      "next": 6
+    },
+    {
+      "id": 6,
+      "kind": "set",
+      "at": [
+        960,
+        0
+      ],
+      "var": 1,
+      "op": "=",
+      "value": 0,
+      "next": 8
+    },
+    {
+      "id": 7,
+      "kind": "say",
+      "at": [
+        960,
+        340
+      ],
+      "speaker": "",
+      "text": "Five of them fewer, and the rest will run. And bring back two of the purses, so that people get their money. I would go myself, if my knees did.",
+      "next": 4
+    },
+    {
+      "id": 8,
+      "kind": "stage",
+      "at": [
+        1280,
+        0
+      ],
+      "text": "Drive the crew of the Grey Heron out of the Meadow, and take back what they stole.",
+      "objectives": [
+        {
+          "kind": "kill",
+          "target": "bandit",
+          "count": 5
+        },
+        {
+          "kind": "collect",
+          "target": "stolen_coin_purse",
+          "count": 2
+        }
+      ],
+      "done": 9
+    },
+    {
+      "id": 9,
+      "kind": "notify",
+      "at": [
+        1520,
+        0
+      ],
+      "text": "The crew is beaten, and you have two of the purses.",
+      "next": 10
+    },
+    {
+      "id": 10,
+      "kind": "stage",
+      "at": [
+        2080,
+        0
+      ],
+      "text": "Take the two purses to Emmerich Quill, the town clerk, at the town hall.",
+      "objectives": [
+        {
+          "kind": "collect",
+          "target": "stolen_coin_purse",
+          "count": 2
+        }
+      ],
+      "done": null
+    },
+    {
+      "id": 11,
+      "kind": "talk",
+      "at": [
+        1280,
+        340
+      ],
+      "who": "captain",
+      "topic": "About the crew...",
+      "during": {
+        "stage": 8
+      },
+      "when": null,
+      "next": 12
+    },
+    {
+      "id": 12,
+      "kind": "branch",
+      "at": [
+        1520,
+        340
+      ],
+      "when": 34,
+      "yes": 13,
+      "no": 14
+    },
+    {
+      "id": 13,
+      "kind": "say",
+      "at": [
+        1760,
+        340
+      ],
+      "speaker": "",
+      "text": "{player}! I hear that they are running already. Do not stop now, and do not forget the purses.",
+      "next": null
+    },
+    {
+      "id": 14,
+      "kind": "say",
+      "at": [
+        1760,
+        480
+      ],
+      "speaker": "",
+      "text": "They camp at two places in the Meadow, as far from the gate as they could get. And beware of the big grey one. They feed him.",
+      "next": null
+    },
+    {
+      "id": 15,
+      "kind": "on_kill",
+      "at": [
+        4480,
+        340
+      ],
+      "monster": "alpha_wolf",
+      "during": "active",
+      "when": 35,
+      "next": 16
+    },
+    {
+      "id": 16,
+      "kind": "set",
+      "at": [
+        4720,
+        340
+      ],
+      "var": 1,
+      "op": "=",
+      "value": 1,
+      "next": 17
+    },
+    {
+      "id": 17,
+      "kind": "notify",
+      "at": [
+        4960,
+        340
+      ],
+      "text": "Greyfang is dead. There is an iron collar around his neck, with two waves and a hook on it.",
+      "next": null
+    },
+    {
+      "id": 18,
+      "kind": "talk",
+      "at": [
+        2080,
+        240
+      ],
+      "who": "clerk",
+      "topic": "I have brought back two purses.",
+      "during": {
+        "stage": 10,
+        "ready": true
+      },
+      "when": null,
+      "next": 19
+    },
+    {
+      "id": 19,
+      "kind": "say",
+      "at": [
+        2320,
+        240
+      ],
+      "speaker": "",
+      "text": "Two purses, one with the seal of the mill, the other of the weaver. I shall write that down. People will be glad, {player}.",
+      "next": 20
+    },
+    {
+      "id": 20,
+      "kind": "exchange",
+      "at": [
+        2560,
+        240
+      ],
+      "take": [
+        {
+          "item": "stolen_coin_purse",
+          "count": 2
+        }
+      ],
+      "take_gold": 0,
+      "give": [],
+      "give_gold": 0,
+      "give_xp": 60,
+      "ok": 21,
+      "failed": null
+    },
+    {
+      "id": 21,
+      "kind": "stage",
+      "at": [
+        2880,
+        0
+      ],
+      "text": "Tell Captain Aldous that it is over.",
+      "objectives": [],
+      "done": null
+    },
+    {
+      "id": 22,
+      "kind": "talk",
+      "at": [
+        2080,
+        620
+      ],
+      "who": "clerk",
+      "topic": "About the stolen purses...",
+      "during": {
+        "stage": 10
+      },
+      "when": 36,
+      "next": 23
+    },
+    {
+      "id": 23,
+      "kind": "say",
+      "at": [
+        2320,
+        620
+      ],
+      "speaker": "",
+      "text": "Two were reported stolen, so I need two. I cannot write down one and a half.",
+      "next": null
+    },
+    {
+      "id": 24,
+      "kind": "talk",
+      "at": [
+        2880,
+        340
+      ],
+      "who": "captain",
+      "topic": "It is over, Captain.",
+      "during": {
+        "stage": 21
+      },
+      "when": null,
+      "next": 25
+    },
+    {
+      "id": 25,
+      "kind": "branch",
+      "at": [
+        3120,
+        340
+      ],
+      "when": 38,
+      "yes": 26,
+      "no": 28
+    },
+    {
+      "id": 26,
+      "kind": "say",
+      "at": [
+        3360,
+        340
+      ],
+      "speaker": "",
+      "text": "And Greyfang too? Then the Meadow is a meadow again. This ring has been around the world with me, {player}. Now it is yours.",
+      "next": 27
+    },
+    {
+      "id": 27,
+      "kind": "exchange",
+      "at": [
+        3600,
+        340
+      ],
+      "take": [],
+      "take_gold": 0,
+      "give": [
+        {
+          "item": "iron_sword",
+          "count": 1
+        },
+        {
+          "item": "ruby_ring",
+          "count": 1
+        }
+      ],
+      "give_gold": 200,
+      "give_xp": 500,
+      "ok": 30,
+      "failed": 31
+    },
+    {
+      "id": 28,
+      "kind": "say",
+      "at": [
+        3360,
+        520
+      ],
+      "speaker": "",
+      "text": "Well done, {player}. This sword has seen better days, but so have I. Only the big grey wolf is still out there.",
+      "next": 29
+    },
+    {
+      "id": 29,
+      "kind": "exchange",
+      "at": [
+        3600,
+        520
+      ],
+      "take": [],
+      "take_gold": 0,
+      "give": [
+        {
+          "item": "iron_sword",
+          "count": 1
+        }
+      ],
+      "give_gold": 150,
+      "give_xp": 400,
+      "ok": 30,
+      "failed": 31
+    },
+    {
+      "id": 30,
+      "kind": "finish",
+      "at": [
+        4160,
+        0
+      ],
+      "outcome": "done"
+    },
+    {
+      "id": 31,
+      "kind": "say",
+      "at": [
+        3840,
+        340
+      ],
+      "speaker": "",
+      "text": "Your bag is full, sailor. Make some room and come back.",
+      "next": null
+    },
+    {
+      "id": 32,
+      "kind": "talk",
+      "at": [
+        5280,
+        240
+      ],
+      "who": "captain",
+      "topic": "Is it quiet now?",
+      "during": "done",
+      "when": null,
+      "next": 39
+    },
+    {
+      "id": 33,
+      "kind": "check",
+      "at": [
+        0,
+        240
+      ],
+      "what": "quest",
+      "op": "!=",
+      "value": "done"
+    },
+    {
+      "id": 34,
+      "kind": "check",
+      "at": [
+        1520,
+        240
+      ],
+      "what": "objective",
+      "objective": 1,
+      "op": ">=",
+      "value": 3
+    },
+    {
+      "id": 35,
+      "kind": "check",
+      "at": [
+        4480,
+        240
+      ],
+      "what": "var",
+      "var": 1,
+      "op": "=",
+      "value": 0
+    },
+    {
+      "id": 36,
+      "kind": "not",
+      "at": [
+        2080,
+        520
+      ],
+      "input": 37
+    },
+    {
+      "id": 37,
+      "kind": "check",
+      "at": [
+        2080,
+        420
+      ],
+      "what": "stage_ready",
+      "op": "=",
+      "value": true
+    },
+    {
+      "id": 38,
+      "kind": "check",
+      "at": [
+        3120,
+        240
+      ],
+      "what": "var",
+      "var": 1,
+      "op": "=",
+      "value": 1
+    },
+    {
+      "id": 39,
+      "kind": "say",
+      "at": [
+        5520,
+        240
+      ],
+      "speaker": "",
+      "text": "As a harbour at noon. The carters drive again, and Osric has his flour without your back.",
+      "next": null
+    },
+    {
+      "id": 40,
+      "kind": "talk",
+      "at": [
+        5280,
+        380
+      ],
+      "who": "guard",
+      "topic": "How is it at the gate?",
+      "during": "done",
+      "when": null,
+      "next": 41
+    },
+    {
+      "id": 41,
+      "kind": "say",
+      "at": [
+        5520,
+        380
+      ],
+      "speaker": "",
+      "text": "Quiet, {player}. I have slept two nights in a row. Ivo does not know what to do with himself.",
+      "next": null
+    }
+  ]
+}

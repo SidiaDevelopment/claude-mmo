@@ -12,6 +12,7 @@ use protocol::{
     ActivityId, EntityId, EntityKind, GameEvent, GameRequest, QuestPhase, StoryId, TalkSpeaker,
     Vec3,
 };
+use rules::Place;
 use story::VarId;
 use uuid::Uuid;
 
@@ -25,11 +26,15 @@ pub const HOUR: f64 = 150.0;
 pub const MIDNIGHT: f64 = 500_000.0 * 24.0 * HOUR;
 
 /// Who stands where, all day.
-const PLACES: [(&str, &str, &str); 4] = [
+const PLACES: [(&str, &str, &str); 8] = [
     ("baker", "sell_bread", "sell"),
     ("miller", "mill_sacks", "lift_sacks"),
     ("guard", "gate_post", "guard"),
     ("watchman", "gate_arch", "guard"),
+    ("captain", "harbour_look", "look_out"),
+    ("tanner", "vats", "stir"),
+    ("woodcutter", "chopping", "chop_wood"),
+    ("clerk", "hall_door", "stand"),
 ];
 
 /// A quest that pays without anybody to talk to.
@@ -42,7 +47,7 @@ const BOUNTY: &str = r#"{
   "last_var": 0,
   "last_node": 7,
   "nodes": [
-    { "id": 1, "kind": "talk", "at": [0, 0], "who": "captain", "topic": "", "when": [], "next": 2 },
+    { "id": 1, "kind": "talk", "at": [0, 0], "who": "captain", "topic": "", "next": 2 },
     { "id": 2, "kind": "start", "at": [0, 0], "next": 3 },
     { "id": 3, "kind": "stage", "at": [0, 0], "text": "Kill a wolf.",
       "objectives": [{ "kind": "kill", "target": "wolf", "count": 1 }], "done": 4 },
@@ -57,6 +62,8 @@ pub fn story(key: &str) -> StoryId {
         "greetings" => StoryId(1),
         "flour" => StoryId(2),
         "wolves" => StoryId(3),
+        "pelt" => StoryId(5),
+        "men" => StoryId(6),
         "bounty" => StoryId(900),
         _ => panic!("no story {key}"),
     }
@@ -193,6 +200,36 @@ impl Tale {
         }
         change(self.h.db.get(self.character));
         self.join();
+    }
+
+    /// Enters again with these quests done, all others as they are.
+    pub fn has_done(&mut self, quests: &[&str]) {
+        let done = story::Quest {
+            phase: story::Phase::Done,
+            ..Default::default()
+        };
+        self.enter_again(|row| {
+            for id in quests.iter().map(|key| story(key)) {
+                row.stories.quests.retain(|(other, _)| *other != id);
+                row.stories.quests.push((id, done.clone()));
+            }
+        });
+    }
+
+    /// Enters again with this in the first free places of the bag.
+    pub fn is_given(&mut self, item: &str, quantity: u16) {
+        let template = self.data.items.by_key(item).unwrap().id;
+        self.enter_again(|row| {
+            let items = &mut row.possessions.items;
+            let is_free = |slot: &u16| items.iter().all(|i| i.place != Place::Bag(*slot));
+            let slot = (0..30).find(is_free).unwrap();
+            items.push(rules::Item {
+                id: Uuid::new_v4(),
+                template,
+                place: Place::Bag(slot),
+                quantity,
+            });
+        });
     }
 
     pub fn go_to(&mut self, map: &str, x: f32, z: f32) {

@@ -34,16 +34,26 @@ pub struct KnownStory {
     pub id: StoryId,
     pub quest: bool,
     pub stages: Vec<NodeId>,
+    /// The most objectives that any of its stages has.
+    pub objectives: usize,
+    /// Keys of the quests that must be done before its quest can begin.
+    pub requires: Vec<String>,
 }
 
 impl KnownStory {
     pub fn of(file: &StoryFile) -> Self {
-        let stages = file.nodes.iter();
-        let stages = stages.filter(|n| matches!(n.kind, Kind::Stage { .. }));
+        let stages = file.nodes.iter().filter_map(|node| match &node.kind {
+            Kind::Stage { objectives, .. } => Some((node.id, objectives.len())),
+            _ => None,
+        });
+        let (stages, objectives): (Vec<_>, Vec<_>) = stages.unzip();
+        let quest = file.quest.as_ref();
         Self {
             id: file.id,
-            quest: file.quest.is_some(),
-            stages: stages.map(|n| n.id).collect(),
+            quest: quest.is_some(),
+            stages,
+            objectives: objectives.into_iter().max().unwrap_or(0),
+            requires: quest.map_or_else(Vec::new, |quest| quest.requires.clone()),
         }
     }
 }

@@ -1,12 +1,12 @@
 //! The compiled form, and which entries begin when.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use ids::{ItemId, MonsterId, SpotId, StoryId};
 
-use crate::condition::{Condition, Sight};
-use crate::file::SetOp;
-use crate::{Dice, NodeId, Outcome, Phase, Speaker, Text, VarId, View, Who};
+use crate::file::{During, SetOp};
+use crate::logic::{Logic, Sight, When};
+use crate::{Dice, NodeId, Outcome, Speaker, Text, VarId, View, Who};
 
 /// Where an output leads: a place in [`Story::nodes`].
 pub(crate) type Next = Option<u16>;
@@ -27,6 +27,14 @@ pub struct Story {
 pub struct QuestInfo {
     pub summary: Text,
     pub repeatable: bool,
+    /// The storyline that it belongs to. "" is none.
+    pub line: String,
+    /// Its place in that line.
+    pub order: u32,
+    /// Quests that must be done before this one can begin.
+    pub requires: Vec<StoryId>,
+    /// The level it is meant for, only to be shown. 0: not said.
+    pub level: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -41,17 +49,20 @@ pub(crate) enum Step {
         /// None only while a story with a wrong key is checked.
         who: Option<Who>,
         topic: Text,
-        when: Condition,
+        during: During,
+        when: When,
         next: Next,
     },
     OnKill {
         monster: MonsterId,
-        when: Condition,
+        during: During,
+        when: When,
         next: Next,
     },
     OnPickup {
         item: ItemId,
-        when: Condition,
+        during: During,
+        when: When,
         next: Next,
     },
     Say {
@@ -62,8 +73,9 @@ pub(crate) enum Step {
     },
     Choice(Vec<Answer>),
     Branch {
-        cases: Vec<(Condition, Next)>,
-        otherwise: Next,
+        when: When,
+        yes: Next,
+        no: Next,
     },
     Random(Vec<(u16, Next)>),
     Set {
@@ -88,12 +100,14 @@ pub(crate) enum Step {
         text: Text,
         next: Next,
     },
+    /// Not part of any run.
+    Logic(Logic),
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct Answer {
     pub text: Text,
-    pub when: Condition,
+    pub when: When,
     pub to: Next,
 }
 
@@ -138,6 +152,19 @@ impl Step {
         )
     }
 
+    /// The logic boxes attached to its condition pins or inputs.
+    pub fn asks(&self) -> Vec<u16> {
+        match self {
+            Self::Talk { when, .. }
+            | Self::OnKill { when, .. }
+            | Self::OnPickup { when, .. }
+            | Self::Branch { when, .. } => when.iter().copied().collect(),
+            Self::Choice(answers) => answers.iter().filter_map(|a| a.when).collect(),
+            Self::Logic(logic) => logic.inputs().to_vec(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Where a run goes on from here, the `done` of a stage included.
     pub fn outputs(&self) -> Vec<u16> {
         let outputs = match self {
@@ -150,13 +177,10 @@ impl Step {
             | Self::Stage { done: next, .. }
             | Self::Notify { next, .. } => vec![*next],
             Self::Choice(answers) => answers.iter().map(|a| a.to).collect(),
-            Self::Branch { cases, otherwise } => {
-                let cases = cases.iter().map(|(_, to)| *to);
-                cases.chain([*otherwise]).collect()
-            }
+            Self::Branch { yes, no, .. } => vec![*yes, *no],
             Self::Random(outs) => outs.iter().map(|(_, to)| *to).collect(),
             Self::Exchange { ok, failed, .. } => vec![*ok, *failed],
-            Self::Shop | Self::Finish(_) => Vec::new(),
+            Self::Shop | Self::Finish(_) | Self::Logic(_) => Vec::new(),
         };
         outputs.into_iter().flatten().collect()
     }
@@ -183,6 +207,12 @@ impl Story {
             Step::Stage { stage, .. } => Some((node.id, stage)),
             _ => None,
         })
+    }
+
+    /// What every logic box says now, also those that no pin would ask: for
+    /// the editor. A `chance` is rolled once, for all that ask it.
+    pub fn answers(&self, view: &dyn View, dice: &mut Dice) -> BTreeMap<NodeId, bool> {
+        Sight::new(view, self).answers(dice)
     }
 
     pub fn node_ids(&self) -> impl Iterator<Item = NodeId> + '_ {
@@ -310,11 +340,23 @@ impl Stories {
     pub fn talk(&self, who: Who, view: &dyn View, dice: &mut Dice) -> Talk {
         let (mut topics, mut default) = (Vec::new(), None);
         for &entry in self.talk.get(&who).into_iter().flatten() {
-            let Some(Step::Talk { topic, when, .. }) = self.step(entry) else {
+            let Some((
+                story,
+                Step::Talk {
+                    topic,
+                    during,
+                    when,
+                    ..
+                },
+            )) = self.step(entry)
+            else {
                 continue;
             };
-            let sight = Sight::new(view, entry.story);
-            if (topic.is_empty() && default.is_some()) || !sight.holds(when, dice) {
+            let sight = Sight::new(view, story);
+            if (topic.is_empty() && default.is_some())
+                || !sight.is_during(*during)
+                || !sight.holds(*when, dice)
+            {
                 continue;
             }
             if topic.is_empty() {
@@ -356,17 +398,36 @@ impl Stories {
     ) -> Vec<Entry> {
         let entries = entries.into_iter().flatten().copied();
         let beginning = entries.filter(|entry| {
-            let (Step::OnKill { when, .. } | Step::OnPickup { when, .. }) = (match self.step(*entry)
-            {
-                Some(step) => step,
-                None => return false,
-            }) else {
+            let Some((
+                story,
+                Step::OnKill { during, when, .. } | Step::OnPickup { during, when, .. },
+            )) = self.step(*entry)
+            else {
                 return false;
             };
-            let sight = Sight::new(view, entry.story);
-            sight.quest(entry.story).phase == Phase::Active && sight.holds(when, dice)
+            let sight = Sight::new(view, story);
+            sight.is_during(*during) && sight.holds(*when, dice)
         });
         beginning.collect()
+    }
+
+    /// Whether a run without a conversation may still begin where it was to
+    /// begin: a run in between can have moved the quest on. For a stage: it is
+    /// still the one, and ready. For an entry: it still belongs to this part
+    /// of the quest; its condition has been asked and is not asked again.
+    pub fn is_due(&self, entry: Entry, view: &dyn View) -> bool {
+        let Some((story, step)) = self.step(entry) else {
+            return false;
+        };
+        let during = match step {
+            Step::Stage { .. } => During::Stage {
+                stage: entry.node,
+                ready: true,
+            },
+            Step::OnKill { during, .. } | Step::OnPickup { during, .. } => *during,
+            _ => return false,
+        };
+        Sight::new(view, story).is_during(during)
     }
 
     /// The stages with an objective for this.
@@ -374,7 +435,8 @@ impl Stories {
         self.objectives.get(&target).map_or(&[], Vec::as_slice)
     }
 
-    fn step(&self, entry: Entry) -> Option<&Step> {
-        Some(&self.get(entry.story)?.node(entry.node)?.step)
+    fn step(&self, entry: Entry) -> Option<(&Story, &Step)> {
+        let story = self.get(entry.story)?;
+        Some((story, &story.node(entry.node)?.step))
     }
 }

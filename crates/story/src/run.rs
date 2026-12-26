@@ -3,8 +3,8 @@
 use ids::{NpcId, StoryId};
 use serde::{Deserialize, Serialize};
 
-use crate::condition::Sight;
 use crate::file::SetOp;
+use crate::logic::Sight;
 use crate::quest::may_start;
 use crate::stories::{Next, Node, Step};
 use crate::{
@@ -123,6 +123,8 @@ pub enum Reason {
     NotActive,
     #[error("the quest is done and cannot be repeated")]
     AlreadyDone,
+    #[error("a quest that has to be done before is not done")]
+    Requires,
 }
 
 /// The run does not wait for this. It is as before.
@@ -202,7 +204,7 @@ pub fn advance(
             let mut walk = Walk {
                 story,
                 who: run.who,
-                sight: Sight::new(view, story.id),
+                sight: Sight::new(view, story),
                 dice,
                 effects: &mut effects,
                 visited: &mut visited,
@@ -307,9 +309,10 @@ impl Walk<'_, '_> {
                 }))
             };
             next = match &node.step {
-                Step::Talk { .. } | Step::OnKill { .. } | Step::OnPickup { .. } => {
-                    return Err(fault(Reason::Missing))
-                }
+                Step::Talk { .. }
+                | Step::OnKill { .. }
+                | Step::OnPickup { .. }
+                | Step::Logic(_) => return Err(fault(Reason::Missing)),
                 Step::Say { speaker, text, .. } => {
                     let spoken_to = self.who.map_or(Speaker::Narrator, Speaker::Who);
                     self.effects.push(Effect::Line {
@@ -321,7 +324,7 @@ impl Walk<'_, '_> {
                 Step::Choice(answers) => {
                     let mut options = Vec::new();
                     for (index, answer) in (0..=u8::MAX).zip(answers) {
-                        if self.sight.holds(&answer.when, self.dice) {
+                        if self.sight.holds(answer.when, self.dice) {
                             let text = self.fill(&answer.text);
                             options.push(ShownOption { index, text });
                         }
@@ -333,11 +336,12 @@ impl Walk<'_, '_> {
                     self.effects.push(Effect::Options(options));
                     return wait(Waits::Choice(shown));
                 }
-                Step::Branch { cases, otherwise } => {
-                    let case = cases
-                        .iter()
-                        .find(|(when, _)| self.sight.holds(when, self.dice));
-                    case.map_or(*otherwise, |(_, to)| *to)
+                Step::Branch { when, yes, no } => {
+                    if self.sight.holds(*when, self.dice) {
+                        *yes
+                    } else {
+                        *no
+                    }
                 }
                 Step::Random(outs) => self.random(outs),
                 Step::Set {
@@ -374,7 +378,7 @@ impl Walk<'_, '_> {
                 }
                 Step::Start(next) => {
                     if self.phase() != Phase::Active {
-                        may_start(story, self.phase()).map_err(fault)?;
+                        self.may_start().map_err(fault)?;
                         self.quest(QuestStep::Start);
                         self.sight.started = true;
                     }
@@ -421,7 +425,7 @@ impl Walk<'_, '_> {
                 }),
                 Step::Start(_) if active => {}
                 Step::Start(_) => {
-                    may_start(story, self.phase()).map_err(fault)?;
+                    self.may_start().map_err(fault)?;
                     with.push(Change::Quest(QuestStep::Start));
                     self.sight.started = true;
                 }
@@ -447,6 +451,10 @@ impl Walk<'_, '_> {
 
     fn phase(&self) -> Phase {
         self.sight.quest(self.story.id).phase
+    }
+
+    fn may_start(&self) -> Result<(), Reason> {
+        may_start(self.story, self.phase(), |id| self.sight.quest(id).phase)
     }
 
     fn quest(&mut self, step: QuestStep) {

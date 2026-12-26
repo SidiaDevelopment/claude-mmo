@@ -43,6 +43,8 @@ pub fn names() -> Names {
                     id: StoryId(7),
                     quest: true,
                     stages: vec![NodeId(4)],
+                    objectives: 2,
+                    requires: Vec::new(),
                 },
             ),
             (
@@ -51,6 +53,8 @@ pub fn names() -> Names {
                     id: StoryId(8),
                     quest: false,
                     stages: Vec::new(),
+                    objectives: 0,
+                    requires: Vec::new(),
                 },
             ),
         ]
@@ -81,4 +85,20 @@ pub fn stories(files: &[Value]) -> Stories {
         story
     });
     compiled.collect()
+}
+
+/// A `check` box that asks this.
+pub fn ask(id: u16, what: Value) -> Value {
+    let mut node = json!({ "id": id, "kind": "check", "at": [0, 0] });
+    let fields = what.as_object().unwrap().clone();
+    node.as_object_mut().unwrap().extend(fields);
+    node
+}
+
+/// An `and`, `or` or `not`.
+pub fn gate(id: u16, kind: &str, inputs: &[u16]) -> Value {
+    match kind {
+        "not" => json!({ "id": id, "kind": kind, "at": [0, 0], "input": inputs.first() }),
+        _ => json!({ "id": id, "kind": kind, "at": [0, 0], "inputs": inputs }),
+    }
 }

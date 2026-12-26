@@ -12,9 +12,12 @@ files.
 | For | Use |
 |---|---|
 | All stories, loaded and checked | `GameData::load(dir)?.stories`, a `Stories` |
-| The files as they are, for the editor | `GameData::load_with_story_files(dir)?` → `StoryFiles { files, keys, names }` |
+| The files as they are, for the editor | `GameData::load_with_story_files(dir)?` → `StoryFiles { files, keys, names, titles }` |
 | Reading and writing one file | `file::parse(key, text)` → `Parsed { story, problems }`, `StoryFile::to_json()` |
 | Checking while somebody edits | `check(&story_file, &names)` → `Vec<Problem>`, errors and warnings |
+| Stories in plain English | `Words::new(&story_file, &titles)`; `StoryFiles::titles` has the names |
+| One story told in order | `outline(&story_file, &titles)` → `Outline` |
+| The storylines, and changing them | `overview(files, &titles)` → `Overview`; `put_in_line`, `rename_line`, `require`, `remove_requirement` |
 | Making a story runnable | `compile(&story_file, &names)` → `(Story, warnings)` or all problems |
 | What begins | `Stories::talk`, `on_kill`, `on_pickup`, and `ready` of quest events |
 | Running | `Run::talk`, `Run::silent`, `advance` → `Turn { run, effects, visited }` |
@@ -39,7 +42,14 @@ let guard = Who::Person(people["guard"].id);
 let watchman = Who::Person(people["watchman"].id);
 let mut character = Sandbox { player: "Ann".into(), level: 3, ..Sandbox::default() };
 
-// The guard says a line, then there are answers; the first one starts the quest.
+// The guard wants somebody who has helped the baker first: that quest is required.
+use story::{Outcome, QuestStep};
+let flour = stories.by_key("flour_for_the_baker").unwrap().id;
+for step in [QuestStep::Start, QuestStep::Finish(Outcome::Done)] {
+    character.quests.change(stories, flour, step, |_item| 0).unwrap();
+}
+
+// She says a line, then there are answers; the first one starts the quest.
 let talked = character.talk(stories, guard);
 assert!(matches!(talked.effects().next(), Some(Effect::Line { .. })));
 character.answer(stories, Happened::Continued).unwrap();
@@ -112,6 +122,11 @@ fn begin(stories: &Stories, entry: Entry, who: Who, view: &dyn View, dice: &mut 
 9. **`Effect::Ended(Some(fault))`** goes into the log. It is a mistake in a
    story, or a stored run or stage that no longer fits it.
 
+10. **Before a waiting `Run::silent` begins, ask `Stories::is_due`**: a run
+    before it may have moved the quest on, and the entry then belongs to a part
+    of the quest that is over.
+11. **`View::objective`** is `QuestBook::objective`.
+
 The weather is `story::Weather`; the server translates it from
 `worldclock::weather::State` (same names, `Thunderstorm` is `Storm`).
 
@@ -126,8 +141,55 @@ conversation need not survive a restart.
   other stories too if stages or the id changed.
 * Write a file back only if `Parsed::problems` was empty: nodes that could not
   be read are missing from it.
-* `Kind::NAMES` lists all kinds, `Turn::visited` the nodes a try-out went
-  through.
+  Do the same with `titles.stories[key] = StoryTitle::of(&file)`.
+* `Kind::NAMES` lists all kinds, `Check::NAMES` everything that a `check` can
+  ask, `Turn::visited` the nodes a try-out went through.
+* `Kind::is_entry`, `is_logic`, `leads_to` (outputs), `asks` (attached logic
+  boxes), `change_asked` (boxes that are deleted or copied); `Check::vars`,
+  `vars_mut`; `StoryFile::node`, `other_stories`, `rename_story` (checks and
+  `requires`).
+* "Try it": `Story::answers(&view, dice)` says yes or no for every logic box,
+  by node id, for example with `Sandbox::view`.
+* All of these also work on stories with mistakes, except `Story::answers`,
+  which needs a compiled one.
+
+Words, the outline and the storylines:
+
+```rust
+use gamedata::GameData;
+use story::file::StoryFile;
+use story::{outline, overview, put_in_line, require, NodeId, Refused, Words};
+
+let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data");
+let (_, files) = GameData::load_with_story_files(data).unwrap();
+let stories: Vec<&StoryFile> = files.files.iter().filter_map(|f| f.story.as_ref()).collect();
+let wolves = *stories.iter().find(|s| s.key == "wolves_at_the_gate").unwrap();
+
+// Everything behind a condition pin, and what one box says by itself.
+let words = Words::new(wolves, &files.titles);
+let both = "\"killed by night\" is at least 3 and carries at least 1 Wolf Pelt";
+assert_eq!(words.condition(Some(NodeId(41))), both);
+assert_eq!(words.logic_box(&words.node(NodeId(41)).unwrap().kind).unwrap(), "both are so");
+
+// The story in order. Each part has the id of its node, to jump there.
+let told = outline(wolves, &files.titles);
+assert_eq!(told.stages[1].objectives, ["Kill 8 Wolf"]);
+for line in told.lines() {
+    println!("{:indent$}{}", "", line.text, indent = 2 * usize::from(line.indent));
+}
+
+// The storylines, and a quest that is dragged to the first place of its own.
+let seen = overview(stories.iter().copied(), &files.titles);
+assert_eq!(seen.lines[0].quests[1].name, "Wolves at the gate");
+let edits = put_in_line(stories.iter().copied(), "wolves_at_the_gate", &seen.lines[0].name, 0).unwrap();
+assert_eq!(edits.len(), 2); // It is the first, and the baker's quest the second.
+let refused = require(stories.iter().copied(), "flour_for_the_baker", "wolves_at_the_gate");
+assert!(matches!(refused, Err(Refused::Circle(_))));
+```
+
+`put_in_line` and the others change nothing: they return an `Edit { key, quest }`
+for each story whose `quest` is to be replaced, so that one step of the undo
+history can hold them all. `Refused` is a sentence for the person who edits.
 * A new node gets the id `last_node + 1`, and `last_node` grows with it. The
   same for variables with `last_var`.
 
@@ -140,8 +202,23 @@ Where `docs/story-graphs.md` leaves something open, this is what the crate does:
 * **Weather** is one of `clear`, `fair`, `overcast`, `mist`, `rain`,
   `heavy_rain`, `storm`, compared exactly: `rain` does not include
   `heavy_rain`.
-* **`chance`** has a `value` but no `op`.
-* **`stage` and `stage_ready`** take only `=` and `!=`.
+* **`chance`** has a `value` but no `op`. A logic box is asked at most once for
+  each condition pin, so one `chance` attached twice is one roll. Two pins
+  that ask the same box are two rolls.
+* **`and` and `or`** stop at the first input that decides.
+* **`quest`, `weather`, `stage` and `stage_ready`** take only `=` and `!=`.
+* **A `value` that is a variable** always means one of the same story.
+* **`during: "before"`** is whenever the quest is not active and what it
+  requires is done, so also after a quest that is done and not repeatable:
+  its offer needs a `check` of `quest` `!=` `done`, or the player hears the
+  offer again and the `start` is refused.
+* **An empty `and`** says yes, an empty `or` no, both with a warning; a `not`
+  without an input is an error, like more than 32 logic boxes behind each other.
+* **`objective`** counts from 1. It is 0 while the quest is in no stage or in
+  one with fewer objectives.
+* **`requires`** is also checked by `start` and before an exchange that a
+  `start` belongs to, whatever led there. Quests that are active already are
+  not touched by it.
 * **Lists of items** are objects: `"take": [ { "item": "flour_sack", "count": 2 } ]`.
   `count` may be left out and is then 1, also in objectives.
 * **Topics**: of several entries without a topic that hold, only the one with

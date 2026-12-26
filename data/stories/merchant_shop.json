@@ -4,18 +4,19 @@
   "name": "Marla's shop",
   "vars": [],
   "last_var": 0,
-  "last_node": 7,
+  "last_node": 15,
   "nodes": [
     {
       "id": 1,
       "kind": "talk",
       "at": [
         0,
-        140
+        100
       ],
       "who": "merchant",
       "topic": "",
-      "when": [],
+      "during": "always",
+      "when": null,
       "next": 2
     },
     {
@@ -23,49 +24,18 @@
       "kind": "branch",
       "at": [
         240,
-        140
+        100
       ],
-      "cases": [
-        {
-          "when": [
-            {
-              "what": "quest",
-              "story": "wolves_at_the_gate",
-              "op": "=",
-              "value": "active"
-            }
-          ],
-          "to": 3
-        },
-        {
-          "when": [
-            {
-              "what": "gold",
-              "op": "<",
-              "value": 12
-            }
-          ],
-          "to": 4
-        },
-        {
-          "when": [
-            {
-              "what": "hour",
-              "op": ">=",
-              "value": 20
-            }
-          ],
-          "to": 5
-        }
-      ],
-      "otherwise": 6
+      "when": 8,
+      "yes": 3,
+      "no": 13
     },
     {
       "id": 3,
       "kind": "say",
       "at": [
         480,
-        0
+        100
       ],
       "speaker": "",
       "text": "I hear you are after the wolves, {player}. Nobody should do that without a potion or two.",
@@ -75,8 +45,8 @@
       "id": 4,
       "kind": "say",
       "at": [
-        480,
-        140
+        960,
+        580
       ],
       "speaker": "",
       "text": "Looking costs nothing, {player}. And I buy what you do not need.",
@@ -86,8 +56,8 @@
       "id": 5,
       "kind": "say",
       "at": [
-        480,
-        280
+        1200,
+        820
       ],
       "speaker": "",
       "text": "You are lucky that I am still here, {player}. What will it be?",
@@ -97,8 +67,8 @@
       "id": 6,
       "kind": "say",
       "at": [
-        480,
-        420
+        1200,
+        960
       ],
       "speaker": "",
       "text": "Good day, {player}! Have a look around.",
@@ -109,8 +79,98 @@
       "kind": "shop",
       "at": [
         720,
-        140
+        100
       ]
+    },
+    {
+      "id": 8,
+      "kind": "check",
+      "at": [
+        240,
+        0
+      ],
+      "what": "quest",
+      "story": "wolves_at_the_gate",
+      "op": "=",
+      "value": "active"
+    },
+    {
+      "id": 9,
+      "kind": "branch",
+      "at": [
+        720,
+        580
+      ],
+      "when": 10,
+      "yes": 4,
+      "no": 11
+    },
+    {
+      "id": 10,
+      "kind": "check",
+      "at": [
+        720,
+        480
+      ],
+      "what": "gold",
+      "op": "<",
+      "value": 12
+    },
+    {
+      "id": 11,
+      "kind": "branch",
+      "at": [
+        960,
+        820
+      ],
+      "when": 12,
+      "yes": 5,
+      "no": 6
+    },
+    {
+      "id": 12,
+      "kind": "check",
+      "at": [
+        960,
+        720
+      ],
+      "what": "hour",
+      "op": ">=",
+      "value": 20
+    },
+    {
+      "id": 13,
+      "kind": "branch",
+      "at": [
+        480,
+        340
+      ],
+      "when": 14,
+      "yes": 15,
+      "no": 9
+    },
+    {
+      "id": 14,
+      "kind": "check",
+      "at": [
+        480,
+        240
+      ],
+      "what": "stage",
+      "story": "the_men_behind_the_wolves",
+      "op": "=",
+      "value": 8
+    },
+    {
+      "id": 15,
+      "kind": "say",
+      "at": [
+        720,
+        340
+      ],
+      "speaker": "",
+      "text": "Those men took a crate of mine on the road, {player}. If you find them, give them my regards. Not the friendly ones.",
+      "next": 7
     }
   ]
 }

@@ -25,6 +25,9 @@ pub trait View {
 
     /// See [`crate::QuestBook::status`].
     fn quest(&self, story: StoryId) -> QuestStatus;
+
+    /// See [`crate::QuestBook::objective`]. The first objective is 0.
+    fn objective(&self, story: StoryId, objective: usize) -> u32;
 }
 
 /// Returns a random number from 0 to below the one given, which is never 0.

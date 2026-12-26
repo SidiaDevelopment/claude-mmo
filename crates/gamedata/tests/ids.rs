@@ -39,6 +39,7 @@ fn ids_stay_as_they_are() {
             "boar_tusk",
             "stolen_coin_purse",
             "flour_sack",
+            "broken_trap",
         ],
     );
     check(&data.maps, &["town", "meadow"]);
@@ -377,6 +378,8 @@ fn stories_are_loaded() {
         (2, "flour_for_the_baker"),
         (3, "wolves_at_the_gate"),
         (4, "merchant_shop"),
+        (5, "the_scarred_pelt"),
+        (6, "the_men_behind_the_wolves"),
     ];
     assert_eq!(keys[..known.len()], known);
     let flour = data.stories.get(ids::StoryId(2)).unwrap();
@@ -416,7 +419,11 @@ fn all_errors_in_stories_are_listed() {
     // The editor and the check get the same, and the stories as they are.
     let (data, files) = GameData::load_with_story_files(&folder.0).unwrap();
     assert!(data.stories.is_empty());
-    assert_eq!((files.files.len(), files.problems().len()), (5, 5));
+    assert_eq!((files.files.len(), files.problems().len()), (7, 5));
+    let titles = &files.titles;
+    assert_eq!(titles.who["guard"], "Berta Pike");
+    assert_eq!(titles.spots["gate_post"], "gate post");
+    assert_eq!(titles.stories["merchant_shop"].name, "Marla's shop");
 
     std::fs::remove_dir_all(&stories).unwrap();
     assert!(GameData::load(&folder.0).unwrap().stories.is_empty());

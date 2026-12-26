@@ -9,18 +9,19 @@
     }
   ],
   "last_var": 1,
-  "last_node": 14,
+  "last_node": 25,
   "nodes": [
     {
       "id": 1,
       "kind": "talk",
       "at": [
         0,
-        280
+        100
       ],
       "who": "baker",
       "topic": "",
-      "when": [],
+      "during": "always",
+      "when": null,
       "next": 2
     },
     {
@@ -28,79 +29,18 @@
       "kind": "branch",
       "at": [
         240,
-        280
+        100
       ],
-      "cases": [
-        {
-          "when": [
-            {
-              "what": "var",
-              "var": 1,
-              "op": "=",
-              "value": 0
-            }
-          ],
-          "to": 3
-        },
-        {
-          "when": [
-            {
-              "what": "weather",
-              "op": "=",
-              "value": "storm"
-            }
-          ],
-          "to": 5
-        },
-        {
-          "when": [
-            {
-              "what": "weather",
-              "op": "=",
-              "value": "rain"
-            }
-          ],
-          "to": 6
-        },
-        {
-          "when": [
-            {
-              "what": "weather",
-              "op": "=",
-              "value": "heavy_rain"
-            }
-          ],
-          "to": 6
-        },
-        {
-          "when": [
-            {
-              "what": "hour",
-              "op": "<",
-              "value": 8
-            }
-          ],
-          "to": 7
-        },
-        {
-          "when": [
-            {
-              "what": "hour",
-              "op": ">=",
-              "value": 14
-            }
-          ],
-          "to": 8
-        }
-      ],
-      "otherwise": 9
+      "when": 15,
+      "yes": 3,
+      "no": 16
     },
     {
       "id": 3,
       "kind": "set",
       "at": [
         480,
-        0
+        100
       ],
       "var": 1,
       "op": "=",
@@ -112,7 +52,7 @@
       "kind": "say",
       "at": [
         720,
-        0
+        100
       ],
       "speaker": "",
       "text": "A new face! Osric Crumb, baker, as you can smell. And who might you be?",
@@ -122,8 +62,8 @@
       "id": 5,
       "kind": "say",
       "at": [
-        480,
-        140
+        720,
+        340
       ],
       "speaker": "narrator",
       "text": "Thunder rolls over the harbour, and Osric throws a cloth over his loaves.",
@@ -133,8 +73,8 @@
       "id": 6,
       "kind": "say",
       "at": [
-        480,
-        280
+        960,
+        680
       ],
       "speaker": "",
       "text": "Come under the roof, {player}. Wet bread is no use to anybody, and neither are wet customers.",
@@ -144,8 +84,8 @@
       "id": 7,
       "kind": "say",
       "at": [
-        480,
-        420
+        1200,
+        920
       ],
       "speaker": "",
       "text": "You are up early, {player}. The first loaves are still in the oven.",
@@ -155,8 +95,8 @@
       "id": 8,
       "kind": "say",
       "at": [
-        480,
-        560
+        1440,
+        1160
       ],
       "speaker": "",
       "text": "The best is gone by now, {player}. Come before noon tomorrow.",
@@ -166,8 +106,8 @@
       "id": 9,
       "kind": "random",
       "at": [
-        480,
-        700
+        1440,
+        1300
       ],
       "outs": [
         {
@@ -185,7 +125,7 @@
       "kind": "say",
       "at": [
         960,
-        0
+        100
       ],
       "speaker": "player",
       "text": "{player}. Pleased to meet you.",
@@ -196,7 +136,7 @@
       "kind": "say",
       "at": [
         1200,
-        0
+        100
       ],
       "speaker": "",
       "text": "Then welcome to Stonebridge, {player}. The market opens at eight, and so do I.",
@@ -206,8 +146,8 @@
       "id": 12,
       "kind": "say",
       "at": [
-        720,
-        700
+        1680,
+        1300
       ],
       "speaker": "",
       "text": "Fresh rolls, {player}! Still warm.",
@@ -217,8 +157,8 @@
       "id": 13,
       "kind": "say",
       "at": [
-        720,
-        840
+        1680,
+        1420
       ],
       "speaker": "",
       "text": "Forty years at the oven, {player}, and I still burn my fingers every morning.",
@@ -228,12 +168,135 @@
       "id": 14,
       "kind": "say",
       "at": [
-        720,
-        140
+        960,
+        340
       ],
       "speaker": "",
       "text": "Go home, {player}! This is no weather for buying bread.",
       "next": null
+    },
+    {
+      "id": 15,
+      "kind": "check",
+      "at": [
+        240,
+        0
+      ],
+      "what": "var",
+      "var": 1,
+      "op": "=",
+      "value": 0
+    },
+    {
+      "id": 16,
+      "kind": "branch",
+      "at": [
+        480,
+        340
+      ],
+      "when": 17,
+      "yes": 5,
+      "no": 18
+    },
+    {
+      "id": 17,
+      "kind": "check",
+      "at": [
+        480,
+        240
+      ],
+      "what": "weather",
+      "op": "=",
+      "value": "storm"
+    },
+    {
+      "id": 18,
+      "kind": "branch",
+      "at": [
+        720,
+        680
+      ],
+      "when": 19,
+      "yes": 6,
+      "no": 22
+    },
+    {
+      "id": 19,
+      "kind": "or",
+      "at": [
+        720,
+        580
+      ],
+      "inputs": [
+        20,
+        21
+      ]
+    },
+    {
+      "id": 20,
+      "kind": "check",
+      "at": [
+        720,
+        480
+      ],
+      "what": "weather",
+      "op": "=",
+      "value": "rain"
+    },
+    {
+      "id": 21,
+      "kind": "check",
+      "at": [
+        960,
+        480
+      ],
+      "what": "weather",
+      "op": "=",
+      "value": "heavy_rain"
+    },
+    {
+      "id": 22,
+      "kind": "branch",
+      "at": [
+        960,
+        920
+      ],
+      "when": 23,
+      "yes": 7,
+      "no": 24
+    },
+    {
+      "id": 23,
+      "kind": "check",
+      "at": [
+        960,
+        820
+      ],
+      "what": "hour",
+      "op": "<",
+      "value": 8
+    },
+    {
+      "id": 24,
+      "kind": "branch",
+      "at": [
+        1200,
+        1160
+      ],
+      "when": 25,
+      "yes": 8,
+      "no": 9
+    },
+    {
+      "id": 25,
+      "kind": "check",
+      "at": [
+        1200,
+        1060
+      ],
+      "what": "hour",
+      "op": ">=",
+      "value": 14
     }
   ]
 }

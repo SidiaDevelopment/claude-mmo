@@ -49,6 +49,9 @@ pub struct News {
 #[derive(Debug, Clone, PartialEq)]
 pub struct QuestView {
     pub name: String,
+    /// The storyline that it belongs to and the level it is meant for, as far
+    /// as there are any: "Trouble at the gate, level 2".
+    pub line: String,
     pub summary: String,
     pub phase: QuestPhase,
     /// What to do now. Empty if the quest is over or has no stage yet.
@@ -114,6 +117,15 @@ fn objective(data: &GameData, objective: &Objective, count: u16) -> ObjectiveVie
     }
 }
 
+fn line(info: &story::QuestInfo) -> String {
+    let level = match info.level {
+        0 => String::new(),
+        level if info.line.is_empty() => format!("Level {level}"),
+        level => format!(", level {level}"),
+    };
+    format!("{}{level}", info.line)
+}
+
 impl World {
     fn words(&self, text: &story::Text) -> String {
         let filled = text.fill(&self.name, |_| NOT_KNOWN);
@@ -162,6 +174,7 @@ impl World {
         let info = story.and_then(|story| story.quest.as_ref());
         Some(QuestView {
             name: self.quest_name(id),
+            line: info.map_or_else(String::new, line),
             summary: info.map_or_else(String::new, |info| self.words(&info.summary)),
             phase: state.phase,
             text: self.stage_text(id, state),
@@ -310,8 +323,8 @@ mod tests {
         let view = w.quest(id).unwrap();
         assert_eq!(view.name, "Wolves at the gate");
         assert_eq!(view.objectives[0].label(), "Wolf 0 / 8");
-        // How many it is, the client is not told.
-        assert!(view.text.ends_with("? so far."), "{}", view.text);
+        assert_eq!(view.line, "Trouble at the gate, level 2");
+        assert!(view.text.starts_with("Kill eight wolves"), "{}", view.text);
         assert_eq!(told(&w).len(), 1);
 
         for n in [1, 2] {

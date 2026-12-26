@@ -4,7 +4,13 @@
   "name": "Wolves at the gate",
   "quest": {
     "summary": "The wolves in the Meadow come closer to the town every night. Berta Pike, the gate guard, wants that to end.",
-    "repeatable": false
+    "repeatable": false,
+    "line": "Trouble at the gate",
+    "order": 2,
+    "requires": [
+      "flour_for_the_baker"
+    ],
+    "level": 2
   },
   "vars": [
     {
@@ -13,29 +19,19 @@
     }
   ],
   "last_var": 1,
-  "last_node": 34,
+  "last_node": 51,
   "nodes": [
     {
       "id": 1,
       "kind": "talk",
       "at": [
         0,
-        0
+        340
       ],
       "who": "guard",
       "topic": "Is there any work for me?",
-      "when": [
-        {
-          "what": "quest",
-          "op": "!=",
-          "value": "active"
-        },
-        {
-          "what": "quest",
-          "op": "!=",
-          "value": "done"
-        }
-      ],
+      "during": "before",
+      "when": 35,
       "next": 2
     },
     {
@@ -43,28 +39,18 @@
       "kind": "branch",
       "at": [
         240,
-        0
+        340
       ],
-      "cases": [
-        {
-          "when": [
-            {
-              "what": "level",
-              "op": "<",
-              "value": 2
-            }
-          ],
-          "to": 3
-        }
-      ],
-      "otherwise": 4
+      "when": 36,
+      "yes": 3,
+      "no": 4
     },
     {
       "id": 3,
       "kind": "say",
       "at": [
         480,
-        140
+        340
       ],
       "speaker": "",
       "text": "For you? You have hardly held a sword yet. Well. Take somebody along, and do not go far from the gate.",
@@ -74,8 +60,8 @@
       "id": 4,
       "kind": "say",
       "at": [
-        720,
-        0
+        480,
+        480
       ],
       "speaker": "",
       "text": "The wolves in the Meadow come closer every night. Eight fewer of them, and people would sleep again.",
@@ -85,18 +71,18 @@
       "id": 5,
       "kind": "choice",
       "at": [
-        960,
-        0
+        720,
+        480
       ],
       "options": [
         {
           "text": "I will hunt them.",
-          "when": [],
+          "when": null,
           "to": 6
         },
         {
           "text": "That is not for me.",
-          "when": [],
+          "when": null,
           "to": null
         }
       ]
@@ -105,7 +91,7 @@
       "id": 6,
       "kind": "start",
       "at": [
-        1200,
+        480,
         0
       ],
       "next": 7
@@ -114,7 +100,7 @@
       "id": 7,
       "kind": "set",
       "at": [
-        1440,
+        720,
         0
       ],
       "var": 1,
@@ -126,7 +112,7 @@
       "id": 8,
       "kind": "stage",
       "at": [
-        1680,
+        1040,
         0
       ],
       "text": "Ask Ivo Lantern, the night watchman, what he has seen.",
@@ -143,7 +129,7 @@
       "id": 9,
       "kind": "notify",
       "at": [
-        1920,
+        1280,
         0
       ],
       "text": "Hunt the wolves in the Meadow.",
@@ -153,10 +139,10 @@
       "id": 10,
       "kind": "stage",
       "at": [
-        2160,
+        1600,
         0
       ],
-      "text": "Kill eight wolves in the Meadow. Berta pays more for those who dare to do it by night.",
+      "text": "Kill eight wolves in the Meadow. Berta pays more to those who kill three of them by night and bring a pelt to prove it.",
       "objectives": [
         {
           "kind": "kill",
@@ -170,7 +156,7 @@
       "id": 11,
       "kind": "notify",
       "at": [
-        2400,
+        1840,
         0
       ],
       "text": "The pack is broken.",
@@ -180,7 +166,7 @@
       "id": 12,
       "kind": "stage",
       "at": [
-        2640,
+        2400,
         0
       ],
       "text": "Go to Berta Pike's post at the gate and report to her.",
@@ -197,7 +183,7 @@
       "id": 13,
       "kind": "notify",
       "at": [
-        2880,
+        2640,
         0
       ],
       "text": "You are at the gate. Report to Berta.",
@@ -207,26 +193,23 @@
       "id": 14,
       "kind": "talk",
       "at": [
-        0,
-        420
+        1600,
+        240
       ],
       "who": "watchman",
       "topic": "What have you seen, Ivo?",
-      "when": [
-        {
-          "what": "stage",
-          "op": "=",
-          "value": 10
-        }
-      ],
+      "during": {
+        "stage": 10
+      },
+      "when": null,
       "next": 15
     },
     {
       "id": 15,
       "kind": "say",
       "at": [
-        240,
-        420
+        1840,
+        240
       ],
       "speaker": "",
       "text": "Eyes, {player}. Between nine and five they come up to the bridge. That is when you find the bold ones.",
@@ -236,52 +219,22 @@
       "id": 16,
       "kind": "on_kill",
       "at": [
-        0,
-        560
+        1600,
+        580
       ],
       "monster": "wolf",
-      "when": [
-        {
-          "what": "stage",
-          "op": "=",
-          "value": 10
-        },
-        {
-          "what": "hour",
-          "op": ">=",
-          "value": 21
-        }
-      ],
-      "next": 18
-    },
-    {
-      "id": 17,
-      "kind": "on_kill",
-      "at": [
-        0,
-        700
-      ],
-      "monster": "wolf",
-      "when": [
-        {
-          "what": "stage",
-          "op": "=",
-          "value": 10
-        },
-        {
-          "what": "hour",
-          "op": "<",
-          "value": 5
-        }
-      ],
+      "during": {
+        "stage": 10
+      },
+      "when": 37,
       "next": 18
     },
     {
       "id": 18,
       "kind": "set",
       "at": [
-        240,
-        560
+        1840,
+        580
       ],
       "var": 1,
       "op": "+",
@@ -292,24 +245,20 @@
       "id": 19,
       "kind": "on_pickup",
       "at": [
-        0,
-        840
+        4000,
+        340
       ],
       "item": "wolf_pelt",
-      "when": [
-        {
-          "what": "chance",
-          "value": 20
-        }
-      ],
+      "during": "active",
+      "when": 40,
       "next": 20
     },
     {
       "id": 20,
       "kind": "notify",
       "at": [
-        240,
-        840
+        4240,
+        340
       ],
       "text": "There is an old scar on this pelt, from a trap.",
       "next": null
@@ -318,64 +267,46 @@
       "id": 21,
       "kind": "talk",
       "at": [
-        0,
-        980
+        2400,
+        440
       ],
       "who": "guard",
       "topic": "The wolves are dead.",
-      "when": [
-        {
-          "what": "stage",
-          "op": "=",
-          "value": 12
-        },
-        {
-          "what": "stage_ready",
-          "op": "=",
-          "value": true
-        }
-      ],
+      "during": {
+        "stage": 12,
+        "ready": true
+      },
+      "when": null,
       "next": 22
     },
     {
       "id": 22,
       "kind": "branch",
       "at": [
-        240,
-        980
+        2640,
+        440
       ],
-      "cases": [
-        {
-          "when": [
-            {
-              "what": "var",
-              "var": 1,
-              "op": ">=",
-              "value": 3
-            }
-          ],
-          "to": 23
-        }
-      ],
-      "otherwise": 27
+      "when": 41,
+      "yes": 23,
+      "no": 44
     },
     {
       "id": 23,
       "kind": "say",
       "at": [
-        480,
-        980
+        2880,
+        440
       ],
       "speaker": "",
-      "text": "{var:1} of them in the dark? Ivo told me, and I did not believe him. This helmet was mine. Wear it.",
+      "text": "{var:1} of them in the dark? Ivo told me, and I did not believe him. But there is the pelt. This helmet was mine. Wear it.",
       "next": 24
     },
     {
       "id": 24,
       "kind": "exchange",
       "at": [
-        720,
-        980
+        3120,
+        440
       ],
       "take": [],
       "take_gold": 0,
@@ -394,8 +325,8 @@
       "id": 25,
       "kind": "finish",
       "at": [
-        960,
-        980
+        3680,
+        0
       ],
       "outcome": "done"
     },
@@ -403,8 +334,8 @@
       "id": 26,
       "kind": "say",
       "at": [
-        960,
-        1120
+        3360,
+        440
       ],
       "speaker": "",
       "text": "You cannot carry any more. Come back when your bag has some room.",
@@ -414,8 +345,8 @@
       "id": 27,
       "kind": "say",
       "at": [
-        480,
-        1120
+        3120,
+        760
       ],
       "speaker": "",
       "text": "Good work, {player}. The town pays for it, as I said.",
@@ -425,8 +356,8 @@
       "id": 28,
       "kind": "exchange",
       "at": [
-        720,
-        1120
+        3360,
+        760
       ],
       "take": [],
       "take_gold": 0,
@@ -440,36 +371,31 @@
       "id": 29,
       "kind": "talk",
       "at": [
-        0,
-        1260
+        4000,
+        460
       ],
       "who": "guard",
       "topic": "I am giving up the hunt.",
-      "when": [
-        {
-          "what": "quest",
-          "op": "=",
-          "value": "active"
-        }
-      ],
+      "during": "active",
+      "when": null,
       "next": 30
     },
     {
       "id": 30,
       "kind": "choice",
       "at": [
-        240,
-        1260
+        4240,
+        460
       ],
       "options": [
         {
           "text": "Somebody else has to do it.",
-          "when": [],
+          "when": null,
           "to": 31
         },
         {
           "text": "No, I will go on.",
-          "when": [],
+          "when": null,
           "to": null
         }
       ]
@@ -478,8 +404,8 @@
       "id": 31,
       "kind": "finish",
       "at": [
-        480,
-        1260
+        4480,
+        460
       ],
       "outcome": "failed"
     },
@@ -487,31 +413,23 @@
       "id": 32,
       "kind": "talk",
       "at": [
-        0,
-        1400
+        2400,
+        1140
       ],
       "who": "guard",
       "topic": "The hunt is over.",
-      "when": [
-        {
-          "what": "stage",
-          "op": "=",
-          "value": 12
-        },
-        {
-          "what": "stage_ready",
-          "op": "=",
-          "value": false
-        }
-      ],
+      "during": {
+        "stage": 12
+      },
+      "when": 47,
       "next": 33
     },
     {
       "id": 33,
       "kind": "say",
       "at": [
-        240,
-        1400
+        2640,
+        1140
       ],
       "speaker": "",
       "text": "Not here, {player}. A report is made at the post, at the gate.",
@@ -521,11 +439,211 @@
       "id": 34,
       "kind": "say",
       "at": [
-        480,
-        420
+        2080,
+        240
       ],
       "speaker": "player",
       "text": "Then that is when I will go.",
+      "next": null
+    },
+    {
+      "id": 35,
+      "kind": "check",
+      "at": [
+        0,
+        240
+      ],
+      "what": "quest",
+      "op": "!=",
+      "value": "done"
+    },
+    {
+      "id": 36,
+      "kind": "check",
+      "at": [
+        240,
+        240
+      ],
+      "what": "level",
+      "op": "<",
+      "value": 2
+    },
+    {
+      "id": 37,
+      "kind": "or",
+      "at": [
+        1600,
+        480
+      ],
+      "inputs": [
+        38,
+        39
+      ]
+    },
+    {
+      "id": 38,
+      "kind": "check",
+      "at": [
+        1600,
+        380
+      ],
+      "what": "hour",
+      "op": ">=",
+      "value": 21
+    },
+    {
+      "id": 39,
+      "kind": "check",
+      "at": [
+        1840,
+        380
+      ],
+      "what": "hour",
+      "op": "<",
+      "value": 5
+    },
+    {
+      "id": 40,
+      "kind": "check",
+      "at": [
+        4000,
+        240
+      ],
+      "what": "chance",
+      "value": 20
+    },
+    {
+      "id": 41,
+      "kind": "and",
+      "at": [
+        2640,
+        340
+      ],
+      "inputs": [
+        42,
+        43
+      ]
+    },
+    {
+      "id": 42,
+      "kind": "check",
+      "at": [
+        2640,
+        240
+      ],
+      "what": "var",
+      "var": 1,
+      "op": ">=",
+      "value": 3
+    },
+    {
+      "id": 43,
+      "kind": "check",
+      "at": [
+        2880,
+        240
+      ],
+      "what": "item",
+      "item": "wolf_pelt",
+      "op": ">=",
+      "value": 1
+    },
+    {
+      "id": 44,
+      "kind": "branch",
+      "at": [
+        2880,
+        620
+      ],
+      "when": 42,
+      "yes": 45,
+      "no": 27
+    },
+    {
+      "id": 45,
+      "kind": "say",
+      "at": [
+        3120,
+        620
+      ],
+      "speaker": "",
+      "text": "Ivo says that you were out there by night. I would like to believe it, but I see no pelt.",
+      "next": 46
+    },
+    {
+      "id": 46,
+      "kind": "choice",
+      "at": [
+        3360,
+        620
+      ],
+      "options": [
+        {
+          "text": "I will bring you one.",
+          "when": null,
+          "to": null
+        },
+        {
+          "text": "Then pay me what you pay by day.",
+          "when": null,
+          "to": 28
+        }
+      ]
+    },
+    {
+      "id": 47,
+      "kind": "not",
+      "at": [
+        2400,
+        1040
+      ],
+      "input": 48
+    },
+    {
+      "id": 48,
+      "kind": "check",
+      "at": [
+        2400,
+        940
+      ],
+      "what": "stage_ready",
+      "op": "=",
+      "value": true
+    },
+    {
+      "id": 49,
+      "kind": "talk",
+      "at": [
+        4000,
+        700
+      ],
+      "who": "guard",
+      "topic": "",
+      "during": "always",
+      "when": 50,
+      "next": 51
+    },
+    {
+      "id": 50,
+      "kind": "check",
+      "at": [
+        4000,
+        600
+      ],
+      "what": "quest",
+      "story": "flour_for_the_baker",
+      "op": "!=",
+      "value": "done"
+    },
+    {
+      "id": 51,
+      "kind": "say",
+      "at": [
+        4240,
+        700
+      ],
+      "speaker": "",
+      "text": "Stay inside the walls, {player}, there are wolves in the Meadow. If you want to be of use, ask Osric Crumb, the baker. He needs somebody who can carry.",
       "next": null
     }
   ]

@@ -38,6 +38,18 @@ pub struct QuestInfo {
     pub summary: String,
     #[serde(default)]
     pub repeatable: bool,
+    /// The storyline that it belongs to. "" is none.
+    #[serde(default)]
+    pub line: String,
+    /// Its place in that line: the lowest comes first.
+    #[serde(default)]
+    pub order: u32,
+    /// Keys of the quests that must be done before this one can begin.
+    #[serde(default)]
+    pub requires: Vec<String>,
+    /// The level it is meant for, only to be shown. 0: not said.
+    #[serde(default)]
+    pub level: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,16 +82,25 @@ macro_rules! kinds {
             $(#[$doc])*
             #[serde(rename = $name)]
             $kind { $($(#[$attribute])* $field: $type,)* },
-        )+}
+        )+
+            /// Logic: a question with the answer yes or no. The fields of the
+            /// check stand beside those of the node.
+            #[serde(rename = "check")]
+            Check {
+                #[serde(flatten)]
+                test: Check,
+            },
+        }
 
         impl Kind {
             /// The names of all kinds.
-            pub const NAMES: &'static [&'static str] = &[$($name),+];
+            pub const NAMES: &'static [&'static str] = &[$($name,)+ "check"];
 
             /// As in the file: "on_kill".
             pub fn name(&self) -> &'static str {
                 match self {
                     $(Self::$kind { .. } => $name,)+
+                    Self::Check { .. } => "check",
                 }
             }
 
@@ -95,6 +116,8 @@ macro_rules! kinds {
                     $(Self::$kind { $($field),* } => {
                         $(map.serialize_entry(stringify!($field), $field)?;)*
                     })+
+                    // Written by `Serialize for Node`.
+                    Self::Check { .. } => {}
                 }
                 Ok(())
             }
@@ -108,24 +131,34 @@ kinds! {
         who: String,
         #[serde(default)]
         topic: String,
+        /// Which part of the quest it belongs to. Without it: always.
         #[serde(default)]
-        when: Vec<Term>,
+        during: During,
+        /// The logic box that has to say yes. None: always, as everywhere.
+        #[serde(default)]
+        when: Option<NodeId>,
         #[serde(default)]
         next: Option<NodeId>,
     }
-    /// Entry: a kill while the quest is active.
+    /// Entry: a kill.
     OnKill = "on_kill" {
         monster: String,
+        /// Without it: while the quest is active.
+        #[serde(default = "while_active")]
+        during: During,
         #[serde(default)]
-        when: Vec<Term>,
+        when: Option<NodeId>,
         #[serde(default)]
         next: Option<NodeId>,
     }
-    /// Entry: an item received while the quest is active.
+    /// Entry: an item received.
     OnPickup = "on_pickup" {
         item: String,
+        /// Without it: while the quest is active.
+        #[serde(default = "while_active")]
+        during: During,
         #[serde(default)]
-        when: Vec<Term>,
+        when: Option<NodeId>,
         #[serde(default)]
         next: Option<NodeId>,
     }
@@ -142,11 +175,14 @@ kinds! {
     Choice = "choice" {
         options: Vec<ChoiceOption>,
     }
-    /// The first case that holds.
+    /// One way or the other.
     Branch = "branch" {
-        cases: Vec<Case>,
         #[serde(default)]
-        otherwise: Option<NodeId>,
+        when: Option<NodeId>,
+        #[serde(default)]
+        yes: Option<NodeId>,
+        #[serde(default)]
+        no: Option<NodeId>,
     }
     /// One of several, rolled by the server.
     Random = "random" {
@@ -203,6 +239,99 @@ kinds! {
         #[serde(default)]
         next: Option<NodeId>,
     }
+    /// Logic: yes if all inputs say yes.
+    And = "and" {
+        #[serde(default)]
+        inputs: Vec<NodeId>,
+    }
+    /// Logic: yes if any input says yes.
+    Or = "or" {
+        #[serde(default)]
+        inputs: Vec<NodeId>,
+    }
+    /// Logic: the opposite of its input.
+    Not = "not" {
+        #[serde(default)]
+        input: Option<NodeId>,
+    }
+}
+
+/// In which part of its quest an entry is offered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(from = "DuringText", into = "DuringText")]
+pub enum During {
+    /// At any time. The only one for a story without a quest.
+    #[default]
+    Always,
+    /// The quest is not active, and all that it requires is done.
+    Before,
+    /// The quest is active, in any stage.
+    Active,
+    /// The quest is in this stage. `ready`: and all its objectives are met.
+    Stage {
+        stage: NodeId,
+        ready: bool,
+    },
+    /// It ended like that.
+    Done,
+    Failed,
+}
+
+/// [`During`] as it is written: a word, or an object with the stage.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(
+    untagged,
+    deny_unknown_fields,
+    expecting = "`during` must be \"always\", \"before\", \"active\", \"done\", \"failed\", \
+                 { \"stage\": id } or { \"stage\": id, \"ready\": true }"
+)]
+enum DuringText {
+    Word(DuringWord),
+    Stage {
+        stage: NodeId,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        ready: bool,
+    },
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum DuringWord {
+    Always,
+    Before,
+    Active,
+    Done,
+    Failed,
+}
+
+impl From<DuringText> for During {
+    fn from(text: DuringText) -> Self {
+        match text {
+            DuringText::Word(DuringWord::Always) => Self::Always,
+            DuringText::Word(DuringWord::Before) => Self::Before,
+            DuringText::Word(DuringWord::Active) => Self::Active,
+            DuringText::Word(DuringWord::Done) => Self::Done,
+            DuringText::Word(DuringWord::Failed) => Self::Failed,
+            DuringText::Stage { stage, ready } => Self::Stage { stage, ready },
+        }
+    }
+}
+
+impl From<During> for DuringText {
+    fn from(during: During) -> Self {
+        Self::Word(match during {
+            During::Always => DuringWord::Always,
+            During::Before => DuringWord::Before,
+            During::Active => DuringWord::Active,
+            During::Done => DuringWord::Done,
+            During::Failed => DuringWord::Failed,
+            During::Stage { stage, ready } => return Self::Stage { stage, ready },
+        })
+    }
+}
+
+fn while_active() -> During {
+    During::Active
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -210,16 +339,7 @@ kinds! {
 pub struct ChoiceOption {
     pub text: String,
     #[serde(default)]
-    pub when: Vec<Term>,
-    #[serde(default)]
-    pub to: Option<NodeId>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Case {
-    #[serde(default)]
-    pub when: Vec<Term>,
+    pub when: Option<NodeId>,
     #[serde(default)]
     pub to: Option<NodeId>,
 }
@@ -290,65 +410,118 @@ pub enum Op {
     AtLeast,
 }
 
-/// One term of a condition. `story` is the key of another story; None is the
-/// one the term is in.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "what", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Term {
+/// What a check compares with: a number, or a variable of the same story.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    untagged,
+    deny_unknown_fields,
+    expecting = "`value` must be a whole number or { \"var\": id }"
+)]
+pub enum Amount {
+    Number(i64),
+    Var { var: VarId },
+}
+
+impl From<i64> for Amount {
+    fn from(number: i64) -> Self {
+        Self::Number(number)
+    }
+}
+
+/// Defines [`Check`] and the list of fields of each.
+macro_rules! checks {
+    ($(
+        $(#[$doc:meta])*
+        $what:ident = $name:literal { $($(#[$attribute:meta])* $field:ident: $type:ty,)* }
+    )+) => {
+        /// The question of a `check`. `story` is the key of another story;
+        /// None is the one that the check is in.
+        #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+        #[serde(tag = "what")]
+        pub enum Check {$(
+            $(#[$doc])*
+            #[serde(rename = $name)]
+            $what { $($(#[$attribute])* $field: $type,)* },
+        )+}
+
+        impl Check {
+            /// Everything that can be asked, as in the file.
+            pub const NAMES: &'static [&'static str] = &[$($name),+];
+
+            /// As in the file: "stage_ready".
+            pub fn name(&self) -> &'static str {
+                match self {
+                    $(Self::$what { .. } => $name,)+
+                }
+            }
+
+            fn fields(name: &str) -> Option<&'static [&'static str]> {
+                match name {
+                    $($name => Some(&["what", $(stringify!($field)),*]),)+
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+checks! {
     /// The hour that the clock shows, without the minutes: 0 to 23.
-    Hour {
-        op: Op,
-        value: i64,
-    },
-    Weather {
-        op: Op,
-        value: Weather,
-    },
-    Level {
-        op: Op,
-        value: i64,
-    },
-    Gold {
-        op: Op,
-        value: i64,
-    },
-    Item {
-        item: String,
-        op: Op,
-        value: i64,
-    },
-    Var {
-        var: VarId,
-        op: Op,
-        value: i64,
-    },
-    Quest {
+    Hour = "hour" { op: Op, value: Amount, }
+    Weather = "weather" { op: Op, value: Weather, }
+    Level = "level" { op: Op, value: Amount, }
+    Gold = "gold" { op: Op, value: Amount, }
+    /// How many of them the character carries.
+    Item = "item" { item: String, op: Op, value: Amount, }
+    Var = "var" { var: VarId, op: Op, value: Amount, }
+    Quest = "quest" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         story: Option<String>,
         op: Op,
         value: Phase,
-    },
-    Stage {
+    }
+    Stage = "stage" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         story: Option<String>,
         op: Op,
         value: NodeId,
-    },
-    StageReady {
+    }
+    StageReady = "stage_ready" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         story: Option<String>,
         op: Op,
         value: bool,
-    },
-    /// Holds this often out of a hundred. There is nothing to compare, so it
+    }
+    /// The count of one objective of the stage that the quest is in.
+    Objective = "objective" {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        story: Option<String>,
+        /// 1 is the first.
+        objective: u16,
+        op: Op,
+        value: Amount,
+    }
+    /// Yes this often out of a hundred. There is nothing to compare, so it
     /// has no `op`.
-    Chance {
-        value: i64,
-    },
+    Chance = "chance" { value: Amount, }
+}
+
+/// A `check` as it is written: its fields after those of every node.
+#[derive(Serialize)]
+struct CheckNode<'a> {
+    id: NodeId,
+    kind: &'static str,
+    at: [i32; 2],
+    #[serde(flatten)]
+    test: &'a Check,
 }
 
 impl Serialize for Node {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if let Kind::Check { test } = &self.kind {
+            let (id, kind, at) = (self.id, self.kind.name(), self.at);
+            return CheckNode { id, kind, at, test }.serialize(serializer);
+        }
         let mut map = serializer.serialize_map(None)?;
         map.serialize_entry("id", &self.id)?;
         map.serialize_entry("kind", self.kind.name())?;
@@ -490,7 +663,11 @@ impl Reader<'_> {
                 return None;
             }
         };
-        let Some(known) = Kind::fields(&name) else {
+        let known = if name == "check" {
+            self.check_fields(node, &fields)?
+        } else if let Some(known) = Kind::fields(&name) {
+            known
+        } else {
             let kinds = Kind::NAMES.join(", ");
             self.problem(
                 node,
@@ -511,6 +688,25 @@ impl Reader<'_> {
                 None
             }
         }
+    }
+
+    /// Which fields a `check` can have depends on what it asks.
+    fn check_fields(
+        &mut self,
+        node: Option<NodeId>,
+        fields: &Map<String, Value>,
+    ) -> Option<&'static [&'static str]> {
+        let Some(Value::String(what)) = fields.get("what") else {
+            self.problem(node, "a `check` has no `what`".into());
+            return None;
+        };
+        let known = Check::fields(what);
+        if known.is_none() {
+            let all = Check::NAMES.join(", ");
+            let reason = format!("a `check` cannot ask for `{what}`; it can for {all}");
+            self.problem(node, reason);
+        }
+        known
     }
 
     fn required<T: DeserializeOwned>(

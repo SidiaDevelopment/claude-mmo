@@ -56,12 +56,16 @@ impl Text {
 
     /// `var`: the value of a variable of the story that the text belongs to.
     pub fn fill(&self, player: &str, var: impl Fn(VarId) -> i32) -> String {
+        self.with(player, |id| var(id).to_string())
+    }
+
+    pub(crate) fn with(&self, player: &str, var: impl Fn(VarId) -> String) -> String {
         let mut filled = String::new();
         for piece in &self.0 {
             match piece {
                 Piece::Plain(text) => filled.push_str(text),
                 Piece::Player => filled.push_str(player),
-                Piece::Var(id) => filled.push_str(&var(*id).to_string()),
+                Piece::Var(id) => filled.push_str(&var(*id)),
             }
         }
         filled

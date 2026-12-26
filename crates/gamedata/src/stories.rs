@@ -7,7 +7,7 @@ use std::path::Path;
 
 use ids::{Id, StoryId};
 use story::file::{parse, Parsed};
-use story::{KnownNpc, KnownStory, Names, Problem, Stories};
+use story::{KnownNpc, KnownStory, Names, Problem, Stories, StoryTitle, Titles};
 
 use crate::numbers::File;
 use crate::{DataError, GameData, Registry, Thing};
@@ -20,6 +20,8 @@ pub struct StoryFiles {
     /// Without `.json`, for each of `files`.
     pub keys: Vec<String>,
     pub names: Names,
+    /// How the same things are called in plain English.
+    pub titles: Titles,
 }
 
 /// `flour.json: node 3: there is no item "flower"`
@@ -90,6 +92,23 @@ impl StoryFiles {
             stories: Default::default(),
             retired,
         };
+        let persons = data.people.iter().flat_map(|p| p.persons.iter());
+        let persons = persons.map(|person| (person.key.clone(), person.name.clone()));
+        let npcs = data.npcs.iter();
+        let npcs = npcs.map(|npc| (npc.key.clone(), npc.name.clone()));
+        let monsters = data.monsters.iter();
+        let items = data.items.iter();
+        // Spots have no names, but keys like "gate_post".
+        let spots = names.spots.keys();
+        let mut titles = Titles {
+            who: persons.chain(npcs).collect(),
+            monsters: monsters.map(|m| (m.key.clone(), m.name.clone())).collect(),
+            items: items.map(|i| (i.key.clone(), i.name.clone())).collect(),
+            spots: spots
+                .map(|key| (key.clone(), key.replace('_', " ")))
+                .collect(),
+            stories: Default::default(),
+        };
         let (mut files, mut file_keys) = (Vec::new(), Vec::new());
         for path in paths {
             let text = std::fs::read_to_string(&path).map_err(|e| failed(&path, e))?;
@@ -108,6 +127,9 @@ impl StoryFiles {
                 names
                     .stories
                     .insert(key.clone().into_owned(), KnownStory::of(story));
+                titles
+                    .stories
+                    .insert(key.clone().into_owned(), StoryTitle::of(story));
             }
             files.push(parsed);
             file_keys.push(key.into_owned());
@@ -116,6 +138,7 @@ impl StoryFiles {
             files,
             keys: file_keys,
             names,
+            titles,
         })
     }
 
