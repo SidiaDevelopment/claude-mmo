@@ -23,6 +23,11 @@ pub struct Chimneys {
 }
 
 impl Chimneys {
+    /// It rises at other places now.
+    pub fn forget(&self) {
+        *self.smoking.borrow_mut() = None;
+    }
+
     /// Call every frame. `places`: what comes out where.
     pub fn show(&self, ctx: &mut Context, map: MapId, places: &[(Rising, Vec3)], on: bool) {
         let mut smoking = self.smoking.borrow_mut();

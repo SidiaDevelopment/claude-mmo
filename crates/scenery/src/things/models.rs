@@ -1,6 +1,9 @@
 //! The models of the things of a map: what is drawn of them, and what their marks say.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -52,16 +55,69 @@ impl ThingModel {
 }
 
 /// A model to be loaded.
+#[derive(Clone, Copy)]
 pub struct Wanted<'a> {
     /// Path under the assets.
-    pub model: &'a str,
+    pub model: &'a Arc<str>,
     pub sway: Option<Sway>,
     /// Whether its shape is needed as well.
     pub shape: bool,
 }
 
+type Key = (Arc<str>, Option<[u32; 3]>);
+
+/// All models of things that were needed so far.
+#[derive(Default)]
+pub struct Models {
+    known: RefCell<HashMap<Key, Rc<ThingModel>>>,
+    /// The shapes of all are kept, for whoever has to find what is under the mouse.
+    pub shapes: bool,
+}
+
+impl Models {
+    /// In the order of `wanted`. What is not known yet is loaded.
+    pub fn get(
+        &self,
+        ctx: &Context,
+        (assets, pictures): (&Path, &Pictures),
+        wanted: &[Wanted],
+    ) -> Result<Vec<Rc<ThingModel>>, ModelError> {
+        let key = |wanted: &Wanted| {
+            let sway = wanted
+                .sway
+                .map(|s| [s.strength, s.flutter, s.root.unwrap_or(0.0)]);
+            let sway = sway.map(|numbers| numbers.map(f32::to_bits));
+            (wanted.model.clone(), sway)
+        };
+        let wanted = wanted.iter().map(|wanted| Wanted {
+            shape: wanted.shape || self.shapes,
+            ..*wanted
+        });
+        let wanted: Vec<Wanted> = wanted.collect();
+        let mut known = self.known.borrow_mut();
+        let missing = wanted.iter().filter(|wanted| {
+            let model = known.get(&key(wanted));
+            model.is_none_or(|model| wanted.shape && model.shape.is_none())
+        });
+        let missing: Vec<Wanted> = missing.copied().collect();
+        for (model, wanted) in load(ctx, assets, pictures, &missing)?
+            .into_iter()
+            .zip(&missing)
+        {
+            known.insert(key(wanted), Rc::new(model));
+        }
+        let all = wanted.iter().filter_map(|w| known.get(&key(w)).cloned());
+        Ok(all.collect())
+    }
+
+    /// Reads all of them again when they are needed next.
+    pub fn forget(&self) {
+        self.known.borrow_mut().clear();
+    }
+}
+
 /// Loads models in this order, on all processor cores.
-pub fn load(
+fn load(
     ctx: &Context,
     assets: &Path,
     pictures: &Pictures,
@@ -114,7 +170,7 @@ fn parse_all(
         let Some(wanted) = models.get(index) else {
             return;
         };
-        let parsed = parse(&assets.join(wanted.model), pictures);
+        let parsed = parse(&assets.join(&**wanted.model), pictures);
         let mut done = done.lock().unwrap_or_else(PoisonError::into_inner);
         done.push((index, parsed));
     };
@@ -187,7 +243,7 @@ mod tests {
     fn all_models_of_the_maps_can_be_loaded() {
         let data = testing::data();
         let things = data.maps.iter().flat_map(|map| &map.scene.things);
-        let models: BTreeSet<&str> = things.filter_map(|t| t.model.as_deref()).collect();
+        let models: BTreeSet<&Arc<str>> = things.filter_map(|t| t.model.as_ref()).collect();
         assert!(models.len() > 200);
         let wanted = models.into_iter().map(|model| Wanted {
             model,

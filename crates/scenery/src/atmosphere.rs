@@ -76,16 +76,17 @@ impl Look {
 
     /// `ground`: mean colour of the ground, which the sky is reflected from.
     /// `moment`: `None` is the eternal noon, as is any time without a
-    /// calculated sky.
+    /// calculated sky. `clear`: a factor on how far one sees, for an eye that is far away.
     pub fn apply(
         &self,
         ctx: &mut Context,
         ground: Color,
         options: &GrassOptions,
         moment: Option<&Moment>,
+        clear: f32,
     ) {
         let mut air = self.air;
-        let farther = options.scene.view.fog();
+        let farther = options.scene.view.fog() * clear;
         // In rain and mist it begins nearer still than it ends.
         let shown = &options.weather;
         let view = shown.numbers.view;

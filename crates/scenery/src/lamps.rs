@@ -23,7 +23,7 @@ const FIRE_AT_NOON: f32 = 1.7;
 const STEP: f32 = 0.01;
 
 /// A lantern in the world.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Lantern {
     pub place: Vec3,
     pub strength: f32,
@@ -90,6 +90,11 @@ struct Shining {
 }
 
 impl Lamps {
+    /// The lanterns of the map are others now.
+    pub fn forget(&self) {
+        *self.shining.borrow_mut() = None;
+    }
+
     /// Call every frame. `lit`: 0 to 1. `daylight`: as of
     /// [`Moment::daylight`](super::clock::Moment::daylight).
     pub fn show(

@@ -1,7 +1,7 @@
 //! Rays against upright boxes and cylinders: for keeping the camera out of
 //! obstacles and for clicking on things.
 
-use engine::{Ray, Vec3};
+use engine::{MeshData, Ray, Vec3};
 use gamedata::Obstacle;
 
 /// Obstacles go down to here, below the lowest ground.
@@ -129,6 +129,29 @@ pub fn ground(ray: &Ray, reach: f32, height: impl Fn(f32, f32) -> f32) -> Option
         }
     }
     Some(inside)
+}
+
+/// Distance along the ray, in lengths of its direction, to the first face of a shape, from
+/// either side.
+pub fn first_face(ray: &Ray, shape: &MeshData) -> Option<f32> {
+    let corner = |i: u32| Some(Vec3::from(shape.vertices.get(i as usize)?.position));
+    let hit = |&[a, b, c]: &[u32; 3]| {
+        let a = corner(a)?;
+        let (along, aside) = (corner(b)? - a, corner(c)? - a);
+        let across = ray.direction.cross(aside);
+        let size = along.dot(across);
+        if size.abs() < 1e-12 {
+            return None;
+        }
+        let from = ray.origin - a;
+        let u = from.dot(across) / size;
+        let over = from.cross(along);
+        let v = ray.direction.dot(over) / size;
+        let distance = aside.dot(over) / size;
+        (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && distance > 0.0).then_some(distance)
+    };
+    let faces = shape.indices.as_chunks::<3>().0.iter();
+    faces.filter_map(hit).min_by(f32::total_cmp)
 }
 
 /// The part of the ray between two parallel planes.

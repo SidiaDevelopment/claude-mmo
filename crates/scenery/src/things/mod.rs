@@ -5,7 +5,8 @@ mod models;
 mod seats;
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use engine::{Color, Context, Mat4, Mesh, MeshData, ModelError, Ray, Sway, Vec2, Vec3};
@@ -18,6 +19,7 @@ use super::land::Land;
 use super::props::Props;
 use super::raycast;
 use super::smoke::Rising;
+pub use models::Models;
 use models::{ThingModel, Wanted};
 pub use seats::Seat;
 
@@ -39,6 +41,8 @@ const FIRE: f32 = 1.3;
 const WINDOW: f32 = 0.3;
 /// How far in front of a window its light is, so that it does not shine on its frame.
 const BEFORE_WINDOW: f32 = 0.55;
+/// Metres: what is not larger is found under the mouse by the box around it.
+const SMALL: f32 = 0.9;
 /// Brightness of a lit window next to white, at night.
 const PANE: Color = Color::linear(0.72, 0.31, 0.085);
 /// Part of the houses in which somebody is up.
@@ -46,6 +50,8 @@ const AWAKE: f32 = 0.75;
 
 /// Where one of a kind stands.
 struct Stands {
+    /// The number of the thing.
+    n: u32,
     transform: Mat4,
     /// A ball around it.
     middle: Vec3,
@@ -55,7 +61,7 @@ struct Stands {
 }
 
 struct Kind {
-    model: ThingModel,
+    model: Rc<ThingModel>,
     /// Nothing solid in a crown: it is hidden while it covers the player.
     is_tree: bool,
     is_sails: bool,
@@ -70,6 +76,10 @@ pub struct ThingScene {
     pub open: Vec<Vec2>,
     /// Of the sails.
     angle: Cell<f32>,
+    /// What is drawn by others, only to be found under the mouse.
+    elsewhere: Vec<Kind>,
+    /// By the number of a thing, where it is in the kinds and then in `elsewhere`.
+    numbers: HashMap<u32, Vec<(usize, usize)>>,
 }
 
 /// How the things are to be drawn now.
@@ -112,14 +122,31 @@ pub fn stands_at(thing: &Placed) -> Vec2 {
     Vec2::new(thing.at[0], thing.at[2])
 }
 
+impl Stands {
+    fn new(thing: &Placed, model: &ThingModel) -> Self {
+        let (low, high) = model.bounds;
+        let transform = transform(thing);
+        let longest = transform.x_axis.length().max(transform.y_axis.length());
+        Self {
+            n: thing.n,
+            transform,
+            middle: transform.transform_point3((low + high) * 0.5),
+            radius: (high - low).length() * 0.5 * longest,
+            awake: is_awake(thing.at.into()),
+        }
+    }
+}
+
 impl ThingScene {
-    /// `sitting`: the places where somebody sits.
+    /// `sitting`: the places where somebody sits. `elsewhere`: things that are drawn by
+    /// others.
     pub fn new(
         ctx: &Context,
         props: &Props,
         things: &[&Placed],
         land: &Land,
         sitting: &[Vec2],
+        elsewhere: &[&Placed],
     ) -> Result<Self, ModelError> {
         let start = std::time::Instant::now();
         let mut placed: BTreeMap<Look, Vec<&Placed>> = BTreeMap::new();
@@ -138,10 +165,11 @@ impl ThingScene {
                 shape: shapes.contains(&**model),
             })
             .collect();
-        let models = models::load(ctx, &props.assets, &props.pictures, &wanted)?;
+        let from = (&*props.assets, &props.pictures);
+        let models = props.models.get(ctx, from, &wanted)?;
         let shape = |name: &str| {
             let mut known = models.iter().zip(&wanted);
-            known.find_map(|(model, w)| model.shape.as_ref().filter(|_| w.model == name))
+            known.find_map(|(model, w)| model.shape.as_ref().filter(|_| **w.model == *name))
         };
         let seats = seats::measure(&near, land, sitting, shape);
         let open = things.iter().filter(|thing| {
@@ -152,17 +180,7 @@ impl ThingScene {
         let open = open.map(|thing| stands_at(thing)).collect();
         let kinds = models.into_iter().zip(&placed);
         let kinds = kinds.map(|(model, ((_, _, does), things))| {
-            let (low, high) = model.bounds;
-            let places = things.iter().map(|thing| {
-                let transform = transform(thing);
-                let longest = transform.x_axis.length().max(transform.y_axis.length());
-                Stands {
-                    transform,
-                    middle: transform.transform_point3((low + high) * 0.5),
-                    radius: (high - low).length() * 0.5 * longest,
-                    awake: is_awake(thing.at.into()),
-                }
-            });
+            let places = things.iter().map(|thing| Stands::new(thing, &model));
             Kind {
                 is_tree: *does == Some(Behaviour::Tree),
                 is_sails: *does == Some(Behaviour::Sails),
@@ -171,13 +189,104 @@ impl ThingScene {
             }
         });
         let kinds: Vec<Kind> = kinds.collect();
+        let mut others = Vec::new();
+        for thing in elsewhere.iter().filter(|_| props.models.shapes) {
+            let Some(model) = &thing.model else {
+                continue;
+            };
+            let wanted = Wanted {
+                model,
+                sway: None,
+                shape: true,
+            };
+            let models = props.models.get(ctx, from, &[wanted])?;
+            others.extend(models.into_iter().map(|model| Kind {
+                is_tree: false,
+                is_sails: false,
+                places: vec![Stands::new(thing, &model)],
+                model,
+            }));
+        }
+        let mut numbers: HashMap<u32, Vec<(usize, usize)>> = HashMap::new();
+        for (k, kind) in kinds.iter().chain(&others).enumerate() {
+            for (i, placed) in kind.places.iter().enumerate() {
+                numbers.entry(placed.n).or_default().push((k, i));
+            }
+        }
         tracing::info!(things = things.len(), models = kinds.len(), took = ?start.elapsed(), "placed the things");
         Ok(Self {
             kinds,
             seats,
             open,
             angle: Cell::new(AT_REST),
+            elsewhere: others,
+            numbers,
         })
+    }
+
+    /// Goes on turning where the scene before it was.
+    pub fn go_on_from(&self, before: &Self) {
+        self.angle.set(before.angle.get());
+    }
+
+    fn parts(&self, n: u32) -> impl Iterator<Item = (&Kind, &Stands)> {
+        let parts = self.numbers.get(&n).into_iter().flatten();
+        parts.filter_map(|(k, i)| {
+            let elsewhere = k.checked_sub(self.kinds.len());
+            let kind = match elsewhere {
+                Some(k) => self.elsewhere.get(k),
+                None => self.kinds.get(*k),
+            }?;
+            Some((kind, kind.places.get(*i)?))
+        })
+    }
+
+    /// The boxes around the parts of a thing: from the axes of each to the map, and its
+    /// smallest and largest corner there.
+    pub fn boxes(&self, n: u32) -> impl Iterator<Item = (Mat4, Vec3, Vec3)> + '_ {
+        let parts = self.parts(n);
+        parts.map(|(kind, placed)| (placed.transform, kind.model.bounds.0, kind.model.bounds.1))
+    }
+
+    /// A ball around every part of every thing: its number, the middle and the radius.
+    pub fn balls(&self) -> impl Iterator<Item = (u32, Vec3, f32)> + '_ {
+        let kinds = self.kinds.iter().chain(&self.elsewhere);
+        kinds.flat_map(|kind| kind.places.iter().map(|p| (p.n, p.middle, p.radius)))
+    }
+
+    /// The first thing that a ray meets, and how far away it is. Needs the shapes of the
+    /// models, see [`Models::shapes`]. What is small counts with the box around it.
+    pub fn first_on(&self, ray: &Ray) -> Option<(u32, f32)> {
+        let mut first: Option<(u32, f32)> = None;
+        for kind in self.kinds.iter().chain(&self.elsewhere) {
+            let (low, high) = kind.model.bounds;
+            for placed in &kind.places {
+                if ray.intersect_sphere(placed.middle, placed.radius).is_none() {
+                    continue;
+                }
+                let nearest = first.map_or(f32::INFINITY, |(_, distance)| distance);
+                // Not made one metre long again: so the distances are those of the map.
+                let back = placed.transform.inverse();
+                let inside = Ray {
+                    origin: back.transform_point3(ray.origin),
+                    direction: back.transform_vector3(ray.direction),
+                };
+                let Some(near) = raycast::cuboid(&inside, low, high) else {
+                    continue;
+                };
+                if near >= nearest {
+                    continue;
+                }
+                let hit = match &kind.model.shape {
+                    Some(shape) if placed.radius > SMALL => raycast::first_face(&inside, shape),
+                    _ => Some(near),
+                };
+                if let Some(hit) = hit.filter(|hit| *hit < nearest) {
+                    first = Some((placed.n, hit));
+                }
+            }
+        }
+        first
     }
 
     /// Everything that takes or throws light, if it does not turn.
@@ -338,6 +447,7 @@ mod tests {
 
     fn placed(radius: f32) -> Stands {
         Stands {
+            n: 1,
             transform: Mat4::IDENTITY,
             middle: Vec3::ZERO,
             radius,

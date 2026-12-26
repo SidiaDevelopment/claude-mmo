@@ -12,6 +12,7 @@ use engine::{load_gltf_sharing, Context, Grass, Mesh, ModelError, Pictures, Sway
 
 use super::grass;
 use super::surface::Surfaces;
+use super::things::Models;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Prop {
@@ -93,6 +94,8 @@ pub struct Props {
     pub grass: Grass,
     /// Those of the models, for others that are painted with the same.
     pub pictures: Pictures,
+    /// Of the things of all maps.
+    pub models: Models,
     /// The folder with everything, for what only one map needs.
     pub assets: PathBuf,
 }
@@ -142,6 +145,7 @@ impl Props {
             textures,
             surfaces: Surfaces::load(assets),
             pictures,
+            models: Models::default(),
             assets: assets.to_owned(),
         })
     }

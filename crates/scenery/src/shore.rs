@@ -104,6 +104,8 @@ pub struct ShoreScene {
     /// The same of streams and ponds, if the map has any.
     flat_inland: Option<Mesh>,
     time: Cell<Option<f64>>,
+    /// The things that it was made of.
+    made_of: Vec<Placed>,
     seaside: Seaside,
 }
 
@@ -246,11 +248,30 @@ impl ShoreScene {
             flat: ctx.create_mesh(&flat_sea(level))?,
             flat_inland: None,
             time: Cell::new(None),
+            made_of: things.iter().filter(|t| belongs(t)).cloned().collect(),
         })
     }
 
-    /// Whether a thing is drawn here, and not with the others.
+    /// Whether it would be the same if it were made of these things of the map.
+    pub fn is_made_of(&self, things: &[Placed]) -> bool {
+        let now = things.iter().filter(|t| belongs(t));
+        let same = |(a, b): (&Placed, &Placed)| is_same(a, b);
+        now.clone().count() == self.made_of.len() && now.zip(&self.made_of).all(same)
+    }
+
+    /// The streams and ponds of the one before.
+    pub fn take_fresh_water(&mut self, before: &Self) {
+        self.water.inland.clone_from(&before.water.inland);
+        self.flat_inland.clone_from(&before.flat_inland);
+        self.time.set(before.time.get());
+    }
+
+    /// Whether a thing is drawn here, and not with the others. One that was moved since is
+    /// not.
     pub fn draws(&self, thing: &Placed) -> bool {
+        if !self.made_of.iter().any(|known| is_same(known, thing)) {
+            return false;
+        }
         match thing.behaviour {
             Some(Behaviour::Pier) => true,
             Some(Behaviour::Boat) => is_afloat(thing, self.water.level),
@@ -432,6 +453,17 @@ fn breaking(what: Behaviour) -> Option<Breaking> {
         Behaviour::Posts => Some((POST_FOAM, 0.0)),
         _ => None,
     }
+}
+
+/// Whether the shore has to know of a thing.
+fn belongs(thing: &Placed) -> bool {
+    let water = |b| matches!(b, Behaviour::Pier | Behaviour::Boat) || breaking(b).is_some();
+    thing.behaviour.is_some_and(water)
+}
+
+fn is_same(a: &Placed, b: &Placed) -> bool {
+    let numbers = |t: &Placed| (t.n, t.at, t.yaw, t.scale, t.slope, t.stretch);
+    numbers(a) == numbers(b) && a.model == b.model && a.behaviour == b.behaviour
 }
 
 /// Whether a boat lies in the water, and not on a trailer or on the sand.
