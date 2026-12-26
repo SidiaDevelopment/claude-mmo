@@ -25,12 +25,12 @@ mod messages;
 mod social;
 
 pub use codec::{decode, encode, encode_frame, CodecError, FrameReader};
-pub use ids::{ActivityId, ItemId, MapId, MonsterId, NpcId, PersonId, SkillId, StoryId};
+pub use ids::{ActivityId, ItemId, MapId, MonsterId, NpcId, ObjectId, PersonId, SkillId, StoryId};
 pub use messages::*;
 pub use social::*;
 
 /// Bumped on every wire change. Checked in `ClientMsg::Hello`.
-pub const PROTOCOL_VERSION: u16 = 6;
+pub const PROTOCOL_VERSION: u16 = 7;
 
 /// QUIC ALPN identifier.
 pub const ALPN: &[u8] = b"mmo-game";
@@ -63,6 +63,8 @@ pub const BAG_SLOTS: u16 = 30;
 /// ends when the player is farther than `TALK_BREAK_RANGE`.
 pub const TALK_RANGE: f32 = 4.0;
 pub const TALK_BREAK_RANGE: f32 = 6.0;
+/// An object can be used by a player at most this far away, in metres.
+pub const USE_RANGE: f32 = 3.0;
 /// Most answers or topics to choose from at once.
 pub const MAX_TALK_OPTIONS: usize = 32;
 /// Longest line, answer or notice, in characters. The server cuts longer ones.

@@ -153,6 +153,8 @@ pub struct TownsfolkConfig {
     pub walk_speed: f32,
     pub child_speed: f32,
     pub cat_speed: f32,
+    /// At most, of whoever follows a player for a quest.
+    pub follow_speed: f32,
     /// Who goes round some spots stays at each for so many seconds: a random
     /// time in [min, max].
     pub round_pause_secs: [u32; 2],
@@ -176,7 +178,12 @@ impl TownsfolkConfig {
     }
 
     fn is_valid(&self) -> bool {
-        let speeds = [self.walk_speed, self.child_speed, self.cat_speed];
+        let speeds = [
+            self.walk_speed,
+            self.child_speed,
+            self.cat_speed,
+            self.follow_speed,
+        ];
         let pauses = [self.round_pause_secs, self.cat_pause_secs];
         speeds.iter().all(|v| v.is_finite() && *v > 0.0)
             && pauses
@@ -525,6 +532,15 @@ impl GameData {
         let (mut data, stories) = Self::load_with_story_files(dir)?;
         data.stories = stories.compile()?;
         Ok(data)
+    }
+
+    /// The stories as they are in their files now, for the rest of the data as
+    /// it was loaded: while a server or a client runs. Changes nothing.
+    pub fn read_stories(&self, dir: impl AsRef<Path>) -> Result<story::Stories, DataError> {
+        let dir = dir.as_ref();
+        let mut retired = File::read(&dir.join("retired.toml"))?;
+        let retired = stories::Retired::take(&mut retired)?;
+        StoryFiles::read(dir, self, retired)?.compile()
     }
 
     /// For tools and the editor: the stories as they are in their files, also

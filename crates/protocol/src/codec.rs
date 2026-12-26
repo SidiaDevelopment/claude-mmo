@@ -165,6 +165,19 @@ mod tests {
             (GameRequest::TalkContinue, vec![11]),
             (GameRequest::TalkChoose { option: 255 }, vec![12, 255]),
             (GameRequest::TalkLeave, vec![13]),
+            (
+                GameRequest::Use {
+                    object: ObjectId(2),
+                },
+                vec![14, 2],
+            ),
+            (
+                GameRequest::AnswerQuest {
+                    story: StoryId(6),
+                    accept: true,
+                },
+                vec![15, 6, 1],
+            ),
         ];
         for (request, bytes) in requests {
             assert_eq!(encode(&request).unwrap(), bytes);
@@ -183,8 +196,22 @@ mod tests {
                 phase: QuestPhase::Active,
                 stage: Some(10),
                 counts: vec![3, 0],
+                values: vec![-7, i64::MAX],
+                time_left: Some(90),
             },
             GameEvent::Notice { text: "Hm.".into() },
+            GameEvent::Marks {
+                marks: vec![(EntityId(7), Mark::HandIn), (EntityId(8), Mark::Nothing)],
+            },
+            GameEvent::Useful {
+                objects: vec![ObjectId(2)],
+            },
+            GameEvent::QuestOffered {
+                story: StoryId(6),
+                from: "Robin".into(),
+                seconds: 30,
+            },
+            GameEvent::StoriesReloaded,
         ];
         for event in events {
             let msg = ServerMsg::Game(event);

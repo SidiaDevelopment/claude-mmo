@@ -1,6 +1,6 @@
 -- Quests and what stories remember of a character (docs/story-graphs.md).
 --
--- Both tables are state of the character like its experience: written by the
+-- All three tables are state of the character like its experience: written by the
 -- owning core in the transaction that is fenced by characters.owner_epoch.
 
 -- ---------------------------------------------------------- characters ----
@@ -20,6 +20,7 @@ CREATE TABLE character_quests (
     phase         SMALLINT NOT NULL,            -- 1 active, 2 done, 3 failed
     stage         INTEGER,                      -- node id within the story
     counts        INTEGER[] NOT NULL DEFAULT '{}', -- one per objective of the stage
+    deadline      BIGINT,                       -- Unix seconds; NULL: the stage has no limit
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
 
     PRIMARY KEY (character_id, story_id),
@@ -29,6 +30,8 @@ CREATE TABLE character_quests (
     -- Only an active quest is in a stage, and only a stage has objectives.
     CONSTRAINT character_quests_stage_active CHECK (phase = 1 OR stage IS NULL),
     CONSTRAINT character_quests_counts_stage CHECK (stage IS NOT NULL OR cardinality(counts) = 0),
+    CONSTRAINT character_quests_deadline_stage CHECK (stage IS NOT NULL OR deadline IS NULL),
+    CONSTRAINT character_quests_deadline CHECK (deadline >= 0),
     CONSTRAINT character_quests_counts CHECK (
         cardinality(counts) <= 32
         AND array_position(counts, NULL) IS NULL
@@ -48,4 +51,18 @@ CREATE TABLE character_story_vars (
     PRIMARY KEY (character_id, story_id, var_id),
     CONSTRAINT character_story_vars_story_id CHECK (story_id BETWEEN 1 AND 65535),
     CONSTRAINT character_story_vars_var_id CHECK (var_id BETWEEN 1 AND 65535)
+);
+
+-- -------------------------------------------------------------- regard ----
+-- What somebody thinks of the character. No row: 0.
+CREATE TABLE character_regards (
+    character_id  UUID NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    who_kind      SMALLINT NOT NULL,            -- 1 person of a map, 2 NPC
+    who_id        INTEGER NOT NULL,             -- PersonId or NpcId
+    value         SMALLINT NOT NULL,
+
+    PRIMARY KEY (character_id, who_kind, who_id),
+    CONSTRAINT character_regards_who_kind CHECK (who_kind BETWEEN 1 AND 2),
+    CONSTRAINT character_regards_who_id CHECK (who_id BETWEEN 1 AND 65535),
+    CONSTRAINT character_regards_value CHECK (value BETWEEN -100 AND 100)
 );
