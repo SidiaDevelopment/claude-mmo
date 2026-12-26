@@ -1,6 +1,9 @@
 //! Generates the models and sounds: `cargo run -p assetgen [output directory]`
 //! (default `assets`), into `models/` and `sounds/` in there.
 //!
+//! `cargo run -p assetgen -- --to-glb <file or folder>...` writes nothing of
+//! its own: it turns models that came as `.gltf` into `.glb`, see [`glb`].
+//!
 //! Conventions: metres, Y up, **facing +Z**, origin on the ground between the
 //! feet. A character facing +Z has its left hand at +X. For weapons see
 //! [`weapons`].
@@ -22,6 +25,7 @@
 //! [`vfx`]. `--vfx-rune-sheet <folder>` writes coloured previews of the
 //! layered magic circles into that folder instead, for looking at.
 
+mod glb;
 mod gltf_out;
 mod humanoid;
 mod props;
@@ -47,6 +51,8 @@ fn main() -> anyhow::Result<()> {
                 .next()
                 .context("--vfx-rune-sheet needs a folder")?;
             return vfx::write_rune_sheet(Path::new(&folder));
+        } else if argument == "--to-glb" {
+            return glb::run(arguments);
         } else if argument == "--legacy-figures" {
             legacy = true;
         } else if argument == "--vfx-pictures" {
@@ -73,7 +79,7 @@ fn main() -> anyhow::Result<()> {
     for (name, model) in [("loot", props::loot()), ("portal", props::portal())] {
         let detail = format!("{} triangles", model.triangles());
         let file = gltf_out::static_model(name, &model)?;
-        write(&models, &format!("{name}.gltf"), file.as_bytes(), &detail)?;
+        write(&models, &format!("{name}.glb"), &file, &detail)?;
     }
 
     let sounds = dir.join("sounds");
@@ -104,7 +110,7 @@ fn legacy_figures(models: &Path) -> anyhow::Result<()> {
             .collect();
         let detail = format!("{} triangles, {}", figure.triangles(), clips.join(" "));
         let file = gltf_out::animated_model(name, &figure)?;
-        write(models, &format!("{name}.gltf"), file.as_bytes(), &detail)?;
+        write(models, &format!("{name}.glb"), &file, &detail)?;
     }
     for (name, model) in [
         ("sword", weapons::sword()),
@@ -113,7 +119,7 @@ fn legacy_figures(models: &Path) -> anyhow::Result<()> {
     ] {
         let detail = format!("{} triangles", model.triangles());
         let file = gltf_out::static_model(name, &model)?;
-        write(models, &format!("{name}.gltf"), file.as_bytes(), &detail)?;
+        write(models, &format!("{name}.glb"), &file, &detail)?;
     }
     Ok(())
 }

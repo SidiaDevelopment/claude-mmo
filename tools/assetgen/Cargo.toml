@@ -3,7 +3,7 @@ name = "assetgen"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-description = "Generates the placeholder glTF models in assets/models"
+description = "Generates the placeholder models in assets/models and turns .gltf models into .glb"
 
 [lints]
 workspace = true
@@ -13,4 +13,5 @@ engine.workspace = true
 anyhow.workspace = true
 base64 = "0.22"
 png = "0.18.1"
-serde_json = "1"
+# Every number of a model must read back as the one that was written.
+serde_json = { version = "1", features = ["float_roundtrip"] }
