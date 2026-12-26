@@ -407,6 +407,16 @@ impl Runner {
                     return Ok(Progress::Running);
                 }
                 println!("{}", measure::table(name, &memory.measured));
+                // What the last frame held and drew.
+                let stats = ctx.render_stats();
+                let megabytes = |bytes: u64| bytes as f64 / 1_048_576.0;
+                println!(
+                    "measure {name:<22} held   textures {:.0} MB buffers {:.0} MB triangles {} + {} in shadows",
+                    megabytes(stats.texture_bytes),
+                    megabytes(stats.buffer_bytes),
+                    stats.scene.triangles,
+                    stats.shadows.triangles,
+                );
                 Ok(Progress::Done)
             }
             Step::WaitUntil(condition) => done_if(check(client, condition)?),
