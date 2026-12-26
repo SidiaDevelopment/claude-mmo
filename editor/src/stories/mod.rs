@@ -70,7 +70,7 @@ pub struct StoryOptions {
     #[arg(long, requires = "story")]
     wide: bool,
     /// Stories: show only this part of the canvas: x,y,width,height
-    #[arg(long, value_name = "PART", requires = "story", value_parser = part_of_canvas)]
+    #[arg(long, value_name = "PART", requires = "story", allow_hyphen_values = true, value_parser = part_of_canvas)]
     part: Option<egui::Rect>,
     /// Stories: ask how the condition with the second number is to be joined
     /// with the one that the box with the first number has already: 22,48
@@ -1449,15 +1449,12 @@ fn outline_rows(ui: &mut Ui, entry: &library::Entry, facts: &facts::Facts) -> Op
                 ui.horizontal(|ui| {
                     ui.add_space(f32::from(line.indent) * 13.0);
                     let Some(id) = line.node else {
+                        // As far in as the text of the buttons.
+                        ui.add_space(ui.spacing().button_padding.x);
                         ui.add(egui::Label::new(text).wrap());
                         return;
                     };
-                    let mark = if line.problem || problem.is_some() {
-                        "!  "
-                    } else {
-                        ""
-                    };
-                    if !mark.is_empty() {
+                    if line.problem || problem.is_some() {
                         ui.label(RichText::new("!").strong().color(skin::PROBLEM));
                     }
                     let row = egui::Button::selectable(chosen, text).wrap();

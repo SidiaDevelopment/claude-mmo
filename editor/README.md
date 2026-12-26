@@ -230,39 +230,107 @@ the rules are in `crates/story`, which the server uses as well.
 ### The window
 
 * **Left:** all stories, with what is a quest, what has problems and what is
-  not saved; new, rename, duplicate, delete. Below, where the open story
-  begins: a click shows that box.
-* **Middle:** the boxes. A run begins at a green box and follows the lines to
-  the right. Each box has a dot at the left, where lines arrive, and a dot at
-  the right for each way it can go on. An empty dot leads nowhere: there the
-  run ends.
+  not saved; new, rename, duplicate, delete. Below, the **outline**: the open
+  story told as text, stage by stage, with a mark where something is wrong. A
+  click shows the box that is told about.
+* **Middle:** "Story" has the boxes of the open story, "Storylines" all quests
+  and how they follow each other.
 * **Right:** "Box" has the fields of the chosen box, "Story" the name, the
-  quest and the variables, "Try it" plays the story.
+  quest, its storyline and the variables, "Try it" plays the story.
 * **Bottom:** the problems, checked after every change. A click shows the
   box. A story with errors can be saved, but the game server refuses to start
   with it.
+* "Wide" (W) hides the panels at the sides.
+
+### Two kinds of lines
+
+* **What happens:** from the dots at the right of a box to the dot at the
+  left of the next one. Green is where it begins, blue a conversation, red
+  the quest, dashed yellow what happens without a conversation. An empty dot
+  leads nowhere: there it ends.
+* **What must be so:** dotted violet lines between diamonds. "Spoken to",
+  "Monster killed", "Item received", "Decide" and every answer have a diamond
+  for a condition. An empty one means always.
+
+A condition is made of small violet boxes. A **check** asks for one thing: a
+variable, a carried item, gold, the level, the hour, the weather, how far a
+quest is, a chance. **And**, **or** and **not** join what is attached to
+them. The diamond below a condition box can feed any number of others. The
+mouse over a diamond says the whole condition as a sentence and lights up all
+that belongs to it.
+
+Two checks and an "and", for "at least 3 killed by night and a pelt":
+
+1. Drag from the diamond of the box that asks to an empty place. The menu
+   offers only conditions: take "Check". At the right choose "A variable
+   of the story", "killed by night", "is at least", 3.
+2. Right click somewhere, "Check": "Carried items", Wolf Pelt, at least 1.
+3. Drag from the diamond below it to the diamond that is taken already. The
+   editor asks how the two belong together: **and**, **or**, or **replace**.
+   "and" puts the box between them.
+
+A third condition goes to the free diamond that an "and" or "or" always has.
+Alt and a click on a diamond, or a click on the line and Del, detaches. The
+inspector of an "and" or "or" lists what is attached as sentences, to remove
+and to reorder.
+
+### A quest along its stages
+
+The stages stand in a row from "Start the quest" to "End the quest", joined
+by a thick line. Below each stage is its **lane**: what a player can do or say
+in this stage. Further lanes are "Before it begins", "At any time while it is
+active", "After it is done", "After it has failed" and "Always, whether there
+is a quest or not". A story without a quest has only "Always".
+
+The lane is a field of the box that begins something ("In which part of the
+quest" in the inspector), and is drawn from it. Dragging such a box into another lane
+changes the field, and all that follows it comes along; a new box belongs to
+the lane it is made in. For the end of a stage there is the choice "when all
+objectives are met". "Tidy up" puts everything into its lane.
+
+### Storylines
+
+Every storyline is a row of cards: name, who offers the quest, recommended
+level, the stages in short, the rewards, and a mark for problems. Below are
+the quests without a storyline, and the stories that are only talk.
+
+* Drag a card to another place in its row or into another row.
+* Drag from the circle at the right edge of a card to another card: that
+  quest can begin only after this one is done. Click the arrow and press Del
+  to take that back. What would go round in a circle is refused.
+* Double click on a card opens the story, on the name of a row renames it.
+* "+ New storyline" adds an empty row. It is kept once a quest is in it.
+
+To put a new quest into a storyline: "New story", tick "It is a quest", go to
+"Storylines", drag its card from "Quests without a storyline" to its place,
+and draw the arrow from the quest before. The tab "Story" has the same as
+fields. A change to several stories is one step for Ctrl+Z.
 
 ### A small quest
 
 1. "New story", a name, tick "It is a quest".
-2. Right click in the middle, "Spoken to". At the right choose who, write
-   what the player chooses to begin ("Do you need help?"), and add the
-   condition "The state of a quest" of this story is "not started".
+2. Right click in the lane "Before it begins", "Spoken to". At the right
+   choose who, and write what the player chooses ("Do you need help?").
 3. Drag from the dot of that box to an empty place, choose "Line", and write
    what is said. In the same way add "Answers" with "Yes" and "No".
 4. From the dot of "Yes" drag to an empty place: "Start the quest", and from
    there "Stage": what the quest log says, and an objective such as killing
    three wolves.
-5. A second "Spoken to" for the reward, with the conditions that the stage of
-   the quest is that one and that the stage is fulfilled. Then a "Line",
-   "Take and give" (gold, items, experience), and from "it went through" to
-   "End the quest". Lead "it was not possible" to a line that says the bag is
-   full.
-6. "Try it": speak to the person, answer, press "Kill" three times, and speak
-   to them again. The way that was taken is lit up. Nothing of this touches
-   the game or its database.
-7. "Tidy up" puts the boxes in order; Ctrl+S saves. The server reads stories
-   when it starts.
+5. In the lane of the stage a second "Spoken to" for the reward, "when all
+   objectives are met". Then a "Line", "Take and give" (gold, items,
+   experience), and from "it went through" to "End the quest". Lead "it was
+   not possible" to a line that says the bag is full.
+6. "Try it", see below. "Tidy up" puts the boxes in order; Ctrl+S saves. The
+   server reads stories when it starts.
+
+### Try it
+
+Speak to persons, kill, pick up, go somewhere, and answer. The way that was
+taken is lit up. Every condition says yes or no for the pretended character,
+at once when their level, gold, bag, hour or weather changes. What is not
+offered now is pale, and the mouse over it says why: another part of the
+quest, a condition that says no, or a quest that has to be done before. Other
+quests can be set to done. Nothing of this touches the game or its database.
 
 ### Good to know
 
@@ -283,17 +351,31 @@ the rules are in `crates/story`, which the server uses as well.
 
 ### Pictures without a window
 
-`--picture FILE --size 2560x1440` works here too, with `--story KEY`, `--box
-NUMBER` (chooses a box), `--add-menu SEARCH` (opens the menu) and `--play
-STEPS` (tries the story: `talk:guard,next,1,kill:wolf,item:wolf_pelt,go:gate_post`;
-a number is the answer that is chosen).
+`--picture FILE --size 2560x1440` works here too, with `--story KEY` and
+
+| Option | |
+|---|---|
+| `--box NUMBER` | chooses a box |
+| `--part X,Y,WIDTH,HEIGHT` | shows this part of the canvas |
+| `--wide` | without the panels at the sides |
+| `--tidy-up` | puts all in order first; nothing is saved |
+| `--storylines` | the storylines instead of the boxes |
+| `--add-menu SEARCH` | opens the menu for new boxes |
+| `--join BOX,CONDITION` | asks how a second condition is to be joined |
+| `--play STEPS` | tries the story |
+
+Steps are `talk:guard,next,1,kill:wolf,item:wolf_pelt,go:gate_post`; a number
+is the answer that is chosen. `hour:22`, `done:QUEST` and `stage:NUMBER` change
+the pretended character.
 
 ### In the code
 
-`editor/src/stories`: `library` (the files), `history` (undo), `graph` (what
-can be done with boxes and lines), `vars`, `layout` ("Tidy up"), `words` (all
-that is said about a box), `boxes` and `canvas` (drawing and the mouse),
-`menu`, `inspector`, `pick` (fields), `tryit` and `playing`, `dialogs`, and
-`mod` (the window). The boxes are drawn with egui directly and not with a
-library for node graphs, so that the story file is the only model: nothing
-has to be converted, and what was not changed is saved as it was.
+`editor/src/stories`: `library` (the files, and steps over several of them),
+`history` (undo), `graph` (what can be done with boxes, lines and
+conditions), `vars`, `plan` (which box belongs to which lane), `layout`
+("Tidy up"), `words` (all that is said about a box), `boxes` and `canvas`
+(drawing and the mouse), `storylines` (the other view), `menu`, `inspector`,
+`pick` (fields), `tryit` and `playing`, `dialogs`, and `mod` (the window).
+The boxes are drawn with egui directly and not with a library for node
+graphs, so that the story file is the only model: nothing has to be
+converted, and what was not changed is saved as it was.

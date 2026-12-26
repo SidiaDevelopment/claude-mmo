@@ -426,7 +426,10 @@ fn only_if(ui: &mut Ui, when: Option<NodeId>, side: Side, wish: &mut Option<Wish
 fn condition(ui: &mut Ui, slot: Slot, when: Option<NodeId>, side: Side, wish: &mut Option<Wish>) {
     let Some(id) = when else {
         ui.horizontal(|ui| {
-            ui.weak("No condition: always.");
+            ui.weak(match slot {
+                Slot::Input(_) => "Nothing is attached yet.",
+                Slot::When | Slot::Answer(_) => "No condition: always.",
+            });
             let hint = "Makes a new check and attaches it here";
             if ui.button("+ Condition").on_hover_text(hint).clicked() {
                 *wish = Some(Wish::Check(slot, Join::Replace));

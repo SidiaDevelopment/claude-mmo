@@ -768,8 +768,11 @@ impl Canvas {
             let lane = self.lanes.iter().find(|lane| lane.contains(start));
             if let Some(lane) = lane.filter(|lane| lane.top() > target.bottom()) {
                 let (above, to) = (lane.top() - 20.0, stop.x - 30.0);
-                let straight = (4.0..=30.0).contains(&(to - start.x));
-                let out = if straight { to } else { start.x + 14.0 };
+                if (4.0..=30.0).contains(&(to - start.x)) {
+                    let up = [pos2(to, start.y), pos2(to, stop.y)];
+                    return Some(rounded(&[start, up[0], up[1], stop]));
+                }
+                let out = start.x + 14.0;
                 return Some(rounded(&[
                     start,
                     pos2(out, start.y),
