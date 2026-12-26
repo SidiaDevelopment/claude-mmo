@@ -142,7 +142,7 @@ pub struct Shell {
     /// A question about a file of the Project panel.
     pub files: Option<crate::files::Dialog>,
     /// How much of the left side the Project panel has, above the elements.
-    split: f32,
+    pub split: f32,
 }
 
 impl Shell {

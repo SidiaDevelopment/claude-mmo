@@ -12,6 +12,7 @@ mod files;
 mod icons;
 mod preview;
 mod project;
+mod session;
 mod shell;
 mod shots;
 mod stories;
@@ -187,6 +188,14 @@ struct Editor {
     stories: Option<Stories>,
     /// The folder of the game data, with the stories.
     data: PathBuf,
+    /// Where the open files and the layout are kept for the next run, and
+    /// what was last written there. None: this run is not remembered.
+    session: Option<(PathBuf, session::Session)>,
+    /// The folder above the assets: what the files of a session are named
+    /// from.
+    base: PathBuf,
+    /// How wide the left side is.
+    left: f32,
     shell: Shell,
     active: Active,
     /// What last happened, for the line at the bottom while the interface
@@ -561,9 +570,9 @@ impl Editor {
                 (Active::Interface, _) => workspace.hierarchy(ui),
                 _ => {}
             };
-            egui::Panel::left("left")
+            let left = egui::Panel::left("left")
                 .resizable(true)
-                .default_size(320.0)
+                .default_size(self.left)
                 .size_range(240.0..=640.0)
                 .show(&mut root, |ui| {
                     if has_lower {
@@ -582,6 +591,7 @@ impl Editor {
                     }
                     asked = shell.project.show(ui, &marks, shown);
                 });
+            self.left = left.response.rect.width();
         }
         match active {
             Active::Nothing => {}
@@ -721,6 +731,60 @@ impl Editor {
         quit
     }
 
+    /// The open files and the layout, as the next run finds them.
+    fn session(&self, pixels: (u32, u32)) -> session::Session {
+        let named = |path: &Path| {
+            let inside = path.strip_prefix(&self.base).ok()?;
+            Some(inside.to_string_lossy().replace('\\', "/"))
+        };
+        session::Session {
+            tabs: self
+                .shell
+                .tabs
+                .iter()
+                .filter_map(|tab| named(tab))
+                .collect(),
+            current: self.current().as_deref().and_then(named),
+            show_project: self.shell.show_project,
+            show_inspector: self.shell.show_inspector,
+            split: self.shell.split,
+            left: self.left,
+            size: Some(pixels),
+        }
+    }
+
+    /// Opens what the last run had open, and lays the window out as it was.
+    fn restore(&mut self, session: &session::Session) {
+        self.shell.show_project = session.show_project;
+        self.shell.show_inspector = session.show_inspector;
+        self.shell.split = session.split;
+        self.left = session.left;
+        let there = |name: &String| Some(self.base.join(name)).filter(|path| path.exists());
+        let tabs: Vec<PathBuf> = session.tabs.iter().filter_map(there).collect();
+        let current = session.current.as_ref().and_then(there);
+        if tabs.is_empty() {
+            return;
+        }
+        self.shell.tabs.clone_from(&tabs);
+        if let Some(current) = current.or_else(|| tabs.last().cloned()) {
+            self.open(&current, None);
+        }
+    }
+
+    /// Writes the session when it is not as it was last written.
+    fn remember(&mut self, pixels: (u32, u32)) {
+        if self.session.is_none() {
+            return;
+        }
+        let now = self.session(pixels);
+        if let Some((file, written)) = &mut self.session {
+            if *written != now {
+                now.write(file);
+                *written = now;
+            }
+        }
+    }
+
     /// The name of the window: the open file first, as it is what differs.
     fn window_title(&self) -> String {
         let Some(path) = self.current() else {
@@ -754,7 +818,15 @@ impl App for Editor {
             }
         }
         self.was_effects = in_effects;
-        if self.panels(&egui) {
+        let quit = self.panels(&egui);
+        // Now and then, so that a run that is killed is remembered too.
+        if quit || self.frames.is_multiple_of(120) {
+            let size = egui.content_rect().size() * egui.pixels_per_point();
+            if size.x >= 360.0 && size.y >= 360.0 {
+                self.remember((size.x.round() as u32, size.y.round() as u32));
+            }
+        }
+        if quit {
             ctx.exit();
         }
         // The panels may have gone to another workspace.
@@ -807,6 +879,7 @@ fn fit(ctx: &egui::Context) {
 
 fn run(options: Options) -> anyhow::Result<()> {
     let assets = file::locate("assets");
+    let assets_folder = assets.clone();
     let folder = match &options.folder {
         Some(folder) => folder.clone(),
         None => {
@@ -941,6 +1014,22 @@ fn run(options: Options) -> anyhow::Result<()> {
         Active::Interface
     };
     let mut shell = Shell::new(project);
+    // A run that names nothing goes on where the last one stopped.
+    let plain = std::env::args().len() == 1;
+    let session_file = assets_folder
+        .as_deref()
+        .and_then(session::file)
+        .filter(|_| plain);
+    let last = session_file.as_deref().and_then(session::Session::read);
+    let base = assets_folder.as_deref().and_then(Path::parent);
+    let base = base.map(Path::to_owned).unwrap_or_default();
+    let config = AppConfig {
+        size: last
+            .as_ref()
+            .and_then(|last| last.size)
+            .unwrap_or(config.size),
+        ..config
+    };
     match options.stage.as_deref() {
         None => {}
         Some("question") => {
@@ -959,11 +1048,14 @@ fn run(options: Options) -> anyhow::Result<()> {
     }
     let editor = engine::run(config, |ctx| {
         skin::fonts(&ctx.egui());
-        Ok(Editor {
+        let mut editor = Editor {
             workspace,
             effects,
             stories,
             data,
+            session: None,
+            base,
+            left: 320.0,
             shell,
             active,
             note: String::new(),
@@ -972,7 +1064,12 @@ fn run(options: Options) -> anyhow::Result<()> {
             shots,
             frames: 0,
             title: String::new(),
-        })
+        };
+        if let Some(last) = &last {
+            editor.restore(last);
+        }
+        editor.session = session_file.map(|file| (file, last.unwrap_or_default()));
+        Ok(editor)
     })?;
     editor.shots.result().map_err(anyhow::Error::msg)
 }
@@ -1034,6 +1131,9 @@ mod tests {
             effects: Effects::new(start).unwrap(),
             stories: None,
             data: data.clone(),
+            session: None,
+            base: assets.parent().unwrap().to_owned(),
+            left: 320.0,
             shell: Shell::new(Project::new(Some(assets.clone()), ui, vfx, Some(data))),
             active: Active::Interface,
             note: String::new(),
@@ -1169,6 +1269,30 @@ mod tests {
             editor.note
         );
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn the_next_run_has_the_same_files_open() {
+        let (mut editor, assets) = editor();
+        let ctx = egui::Context::default();
+        frames(&mut editor, &ctx, 2);
+        let shop = assets.join("ui").join("panels").join("shop.json");
+        let fire = assets.join("vfx").join("campfire.vfx");
+        editor.open(&shop, None);
+        frames(&mut editor, &ctx, 2);
+        editor.open(&fire, None);
+        frames(&mut editor, &ctx, 2);
+        editor.shell.show_inspector = false;
+        let session = editor.session((1920, 1080));
+        assert_eq!(session.tabs.len(), 3);
+        assert_eq!(session.current.as_deref(), Some("assets/vfx/campfire.vfx"));
+
+        let (mut next, _) = self::editor();
+        next.restore(&session);
+        frames(&mut next, &ctx, 2);
+        assert_eq!(next.shell.tabs, editor.shell.tabs);
+        assert_eq!(next.current(), Some(fire));
+        assert!(!next.shell.show_inspector);
     }
 
     #[test]
