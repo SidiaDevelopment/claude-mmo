@@ -21,10 +21,12 @@ mod pick;
 mod pieces;
 mod plan;
 mod playing;
+mod rewards;
 mod route;
 mod storylines;
 mod tryit;
 mod vars;
+mod walking;
 mod ways;
 mod words;
 
@@ -73,6 +75,25 @@ pub struct StoryOptions {
     /// Stories: show the storylines, not the boxes of one story
     #[arg(long, requires = "story")]
     storylines: bool,
+    /// Stories: show the rewards of all quests as a table
+    #[arg(long, requires = "story")]
+    rewards: bool,
+    /// Stories: search for this in all stories and pieces
+    #[arg(long, value_name = "WORDS", requires = "story")]
+    find: Option<String>,
+    /// Stories: list where the item with this key is used
+    #[arg(long, value_name = "ITEM", requires = "story")]
+    used: Option<String>,
+    /// Stories: fold all groups. Nothing is saved.
+    #[arg(long, requires = "story")]
+    fold: bool,
+    /// Stories: walk through the story
+    #[arg(long, requires = "story")]
+    walk: bool,
+    /// Stories: walk through the story, and then the way to the finding with
+    /// this number, so many steps of it: 1,3
+    #[arg(long, value_name = "FINDING,STEPS", requires = "story", value_parser = two_boxes)]
+    follow: Option<(u16, u16)>,
     /// Stories: put all boxes in order first. Nothing is saved.
     #[arg(long, requires = "story")]
     tidy_up: bool,
@@ -160,6 +181,8 @@ enum Shown {
     /// The boxes of the open story or piece.
     Boxes,
     Storylines,
+    /// What all quests give.
+    Rewards,
 }
 
 pub struct Stories {
@@ -173,6 +196,8 @@ pub struct Stories {
     /// What is in the middle.
     shown: Shown,
     find: Finder,
+    rewards: rewards::Table,
+    walks: walking::Walks,
     /// A piece that is dragged from the list, by its key.
     dragged: Option<String>,
     clip: Clip,
@@ -237,6 +262,8 @@ impl Stories {
             lines: Storylines::default(),
             shown: Shown::Boxes,
             find: Finder::default(),
+            rewards: rewards::Table::default(),
+            walks: walking::Walks::default(),
             dragged: None,
             clip: Clip::default(),
             tab: Tab::Story,
@@ -299,6 +326,36 @@ impl Stories {
             self.tab = Tab::Try;
             self.play.prepare(library, index);
             self.play.play(steps, &Labels::of(library))?;
+        }
+        if options.fold {
+            if let Some(history) = &mut library.entries[index].history {
+                groups::fold_all(&mut history.story);
+            }
+        }
+        if options.rewards {
+            self.shown = Shown::Rewards;
+        }
+        if let Some(words) = &options.find {
+            self.find.text.clone_from(words);
+            self.find.all = true;
+            self.tab = Tab::Find;
+        }
+        if let Some(item) = &options.used {
+            self.find.used = Some(Sought::Thing(SlotType::Item, item.clone()));
+            self.tab = Tab::Find;
+        }
+        if options.walk || options.follow.is_some() {
+            self.walks.ask([options.story.clone().unwrap_or_default()]);
+            while self.walks.go_on(library, true) {}
+        }
+        if let Some((finding, steps)) = options.follow {
+            let key = self.open.clone();
+            self.follow(&key, usize::from(finding).saturating_sub(1));
+            if let Ok(library) = &self.library {
+                self.play
+                    .follow_to(usize::from(steps), &Labels::of(library));
+            }
+            return Ok(());
         }
         if let Some(search) = &options.add_menu {
             let at = egui::pos2(700.0, 130.0);
@@ -842,7 +899,10 @@ impl Stories {
         }
         if self.tab == Tab::Try {
             play.prepare(library, index);
-            playing::show(ui, play, library, index);
+            if let Some(key) = playing::show(ui, play, library, index) {
+                self.open(&key);
+                self.shown = Shown::Boxes;
+            }
             return;
         }
         let among = among(library, index);
@@ -1021,15 +1081,18 @@ impl Stories {
         let Some((library, index)) = self.library.as_ref().ok().zip(self.index()) else {
             return;
         };
+        if self.walks.go_on(library, false) {
+            ui.ctx().request_repaint();
+        }
         let entry = &library.entries[index];
         let errors = entry.errors();
         let warnings = entry.problems.len() - errors;
+        let mut walk = Vec::new();
         ui.add_space(3.0);
         ui.horizontal(|ui| {
             ui.strong("Problems");
             if entry.problems.is_empty() {
                 ui.label(RichText::new("none").color(skin::GAIN));
-                return;
             }
             if errors > 0 {
                 ui.colored_label(skin::PROBLEM, count(errors, "error"));
@@ -1045,12 +1108,37 @@ impl Stories {
             } else if errors > 0 {
                 ui.label("The game server refuses to start with a story that has errors.");
             }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let hint = "Plays every story in every possible way";
+                if ui.button("Walk through all").on_hover_text(hint).clicked() {
+                    walk.extend(library.stories().map(|story| story.key.clone()));
+                }
+                let button = egui::Button::new("Walk through");
+                let hint = "Plays this story in every possible way, and says where it gets \
+                            stuck and what nobody ever reaches";
+                let button = ui.add_enabled(!entry.is_piece(), button);
+                if button.on_hover_text(hint).clicked() {
+                    walk.push(entry.key.clone());
+                }
+                if let Some((key, open)) = self.walks.busy() {
+                    let name = library.position(key);
+                    let name = name.map_or("", |index| library.entries[index].name());
+                    let more = match open {
+                        0 => String::new(),
+                        many => format!(", {many} more"),
+                    };
+                    ui.label(format!("Walks through \"{name}\"{more}..."));
+                    ui.spinner();
+                }
+            });
         });
         let mut go = None;
-        if !entry.problems.is_empty() {
+        let mut clicked = None;
+        let played = !self.walks.results.is_empty();
+        if !entry.problems.is_empty() || played {
             egui::ScrollArea::vertical()
                 .id_salt("problems")
-                .max_height(120.0)
+                .max_height(if played { 190.0 } else { 120.0 })
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     for problem in &entry.problems {
@@ -1069,16 +1157,60 @@ impl Stories {
                             let words = words::problem(problem);
                             let label = egui::Button::selectable(false, words).truncate();
                             if ui.add(label).clicked() {
-                                go = problem.node;
+                                go = problem.node.map(|id| (entry.key.clone(), id));
                             }
                         });
+                    }
+                    // The open one first, then the others.
+                    let others = library
+                        .entries
+                        .iter()
+                        .filter(|other| other.key != entry.key);
+                    for entry in std::iter::once(entry).chain(others) {
+                        found_rows(ui, &self.walks, library, entry, &mut clicked);
                     }
                 });
         }
         ui.add_space(3.0);
-        if let Some(id) = go {
+        if !walk.is_empty() {
+            self.walks.ask(walk);
+        }
+        if let Some((key, id)) = go {
+            self.open(&key);
             self.go(id);
         }
+        match clicked {
+            Some(FoundAt::Way(key, place)) => self.follow(&key, place),
+            Some(FoundAt::Box(key, id)) => {
+                self.open(&key);
+                self.go(id);
+            }
+            None => {}
+        }
+    }
+
+    /// Walks the way to something that was found, in "Try it".
+    fn follow(&mut self, key: &str, place: usize) {
+        self.open(key);
+        let Some((library, index)) = self.library.as_ref().ok().zip(self.index()) else {
+            return;
+        };
+        let Some(result) = self.walks.results.get(key) else {
+            return;
+        };
+        let Some(row) = result.rows.get(place) else {
+            return;
+        };
+        let title = format!("{}: {}", row.place, row.text);
+        let way = row.way.clone().unwrap_or_default();
+        let start = result.start.clone();
+        self.play.follow(title, start, way, library, index);
+        if let Some(id) = row.node {
+            self.go(id);
+        }
+        self.shown = Shown::Boxes;
+        self.wide = false;
+        self.tab = Tab::Try;
     }
 
     /// What is shown in the middle, and all storylines if they are.
@@ -1109,6 +1241,16 @@ impl Stories {
                 .clicked()
             {
                 self.show_lines();
+            }
+            let rewards = RichText::new("Rewards").size(15.0);
+            let hint = "What all quests give, as a table";
+            if ui
+                .selectable_label(self.shown == Shown::Rewards, rewards)
+                .on_hover_text(hint)
+                .clicked()
+            {
+                self.show_lines();
+                self.shown = Shown::Rewards;
             }
             if self.shown == Shown::Storylines {
                 ui.separator();
@@ -1181,6 +1323,68 @@ impl Stories {
         }
     }
 
+    fn rewards(&mut self, ui: &mut Ui) {
+        let Ok(library) = &mut self.library else {
+            return;
+        };
+        let Some(asked) = self.rewards.show(ui, library) else {
+            return;
+        };
+        let story = |key: &str| library.stories().find(|story| story.key == key);
+        match asked {
+            rewards::Asked::Open(key, node) => {
+                self.open(&key);
+                self.shown = Shown::Boxes;
+                if let Some(node) = node {
+                    self.go(node);
+                }
+            }
+            rewards::Asked::Level(key, level) => {
+                let quest = story(&key).and_then(|story| story::set_level(story, level));
+                if let Some(quest) = quest {
+                    library.edit(vec![story::Edit { key, quest }]);
+                }
+            }
+            rewards::Asked::Reward(key, at, number) => {
+                match story(&key).map(|story| story::set_reward(story, at, number)) {
+                    Some(Ok(edit)) => {
+                        library.change_all([(key, edit)].into_iter().collect());
+                    }
+                    Some(Err(why)) => self.note = words::capital(&why),
+                    None => {}
+                }
+            }
+            rewards::Asked::Out => {
+                self.note = match rewards::write_out(library, &self.rewards.path) {
+                    Ok(()) => format!("Wrote the table to {}.", self.rewards.path),
+                    Err(why) => format!("The table was not written. {why}"),
+                };
+            }
+            rewards::Asked::In => match rewards::read_in(library, &self.rewards.path) {
+                Ok(0) => {
+                    self.rewards.refused.clear();
+                    self.note = "The table says the same as the stories.".to_owned();
+                }
+                Ok(many) => {
+                    self.rewards.refused.clear();
+                    let many = if many == 1 {
+                        "1 story".to_owned()
+                    } else {
+                        format!("{many} stories")
+                    };
+                    self.note = format!(
+                        "Took over the numbers of {many}. Ctrl+Z takes it back. They still have \
+                         to be saved."
+                    );
+                }
+                Err(why) => self.rewards.refused = why,
+            },
+            rewards::Asked::SaveAll => {
+                self.save_all();
+            }
+        }
+    }
+
     /// Changes what quests say about each other, as one step. What the rules
     /// refuse is said at the bottom.
     fn edit(
@@ -1231,6 +1435,10 @@ impl Stories {
 
     fn middle(&mut self, ui: &mut Ui) {
         self.views(ui);
+        if self.shown == Shown::Rewards {
+            self.rewards(ui);
+            return;
+        }
         if self.in_lines() {
             self.storylines(ui);
             return;
@@ -1916,7 +2124,22 @@ impl Stories {
                         count(errors, "error")
                     )
                 } else {
-                    format!("Saved {}.", path.display())
+                    let mut words = format!("Saved {}.", path.display());
+                    let piece = &library.entries[index];
+                    let piece = library
+                        .facts
+                        .piece(piece.bare_key())
+                        .filter(|_| piece.is_piece());
+                    let old = piece.map_or(0, |piece| pieces::users(library, piece).old);
+                    if old > 0 {
+                        words += &format!(
+                            " {} in the stories still {} the inputs or ways out from before: see \
+                             \"Piece\" at the side.",
+                            capital_count(old),
+                            if old == 1 { "has" } else { "have" },
+                        );
+                    }
+                    words
                 }
             }
             Err(NotSaved::ChangedOnDisk) => {
@@ -2167,6 +2390,11 @@ fn outline_id(id: NodeId) -> Id {
     Id::unique(("outline", id.0))
 }
 
+/// For tests: where the row of a story or piece is.
+fn entry_id(key: &str) -> Id {
+    Id::unique(("story entry", key.to_owned()))
+}
+
 /// How the quest of a story stands among all others.
 fn among(library: &Library, index: usize) -> Among {
     let key = &library.entries[index].key;
@@ -2190,6 +2418,76 @@ fn entry_scale(library: Option<&Library>, index: Option<usize>) -> f32 {
     let entry = library.zip(index).map(|(l, index)| &l.entries[index]);
     let view = entry.and_then(|entry| entry.look.view);
     view.map_or(1.0, |view| view.scale)
+}
+
+/// What was clicked at something that was found.
+enum FoundAt {
+    /// Its box, in the story with this key.
+    Box(String, NodeId),
+    /// The way that leads to it, by its place in the list.
+    Way(String, usize),
+}
+
+/// What was found when a story was walked through.
+fn found_rows(
+    ui: &mut Ui,
+    walks: &walking::Walks,
+    library: &Library,
+    entry: &library::Entry,
+    clicked: &mut Option<FoundAt>,
+) {
+    let Some((result, same)) = walks.of(library, entry) else {
+        return;
+    };
+    ui.horizontal(|ui| {
+        ui.strong(entry.name());
+        if !result.played {
+            ui.colored_label(
+                skin::PROBLEM,
+                "It has errors, so it cannot be walked through.",
+            );
+            return;
+        }
+        if result.rows.is_empty() && !result.stopped {
+            ui.colored_label(skin::GAIN, "Walked through: it never gets stuck.");
+        } else if result.rows.is_empty() {
+            ui.label("Walked through: nothing was found.");
+        } else {
+            ui.colored_label(CHOSEN, count(result.rows.len(), "finding"));
+        }
+        if result.stopped {
+            ui.colored_label(
+                CHOSEN,
+                format!(
+                    "It gave up after {} different states, so there can be more.",
+                    result.states
+                ),
+            );
+        }
+        if !same {
+            ui.weak("The stories have been changed since.");
+        }
+    });
+    for (place, row) in result.rows.iter().enumerate() {
+        ui.horizontal(|ui| {
+            ui.add_space(12.0);
+            if row.way.is_some() {
+                let hint = "Walks the way that leads there step by step, in \"Try it\"";
+                if ui
+                    .small_button("Show the way")
+                    .on_hover_text(hint)
+                    .clicked()
+                {
+                    *clicked = Some(FoundAt::Way(entry.key.clone(), place));
+                }
+            }
+            ui.colored_label(CHOSEN, &row.place);
+            let label = egui::Button::selectable(false, row.text.as_str()).truncate();
+            if ui.add(label).clicked() {
+                *clicked = row.node.map(|id| FoundAt::Box(entry.key.clone(), id));
+            }
+        });
+    }
 }
 
 fn story_row(ui: &mut Ui, entry: &library::Entry, open: bool) -> egui::Response {
@@ -2228,6 +2526,8 @@ fn story_row(ui: &mut Ui, entry: &library::Entry, open: bool) -> egui::Response 
         .id()
         .map_or_else(|| "?".to_owned(), |id| id.to_string());
     let hint = format!("{}.json, number {id}", entry.bare_key());
+    let place = row.inner.rect;
+    ui.data_mut(|d| d.insert_temp(entry_id(&entry.key), place));
     let label = row.inner.on_hover_text(hint);
     // Close below the name.
     let font = egui::FontId::proportional(10.5);
@@ -2238,6 +2538,13 @@ fn story_row(ui: &mut Ui, entry: &library::Entry, open: bool) -> egui::Response 
     ui.painter()
         .text(at, egui::Align2::LEFT_TOP, entry.bare_key(), font, color);
     label
+}
+
+fn capital_count(boxes: usize) -> String {
+    match boxes {
+        1 => "One box".to_owned(),
+        many => format!("{many} boxes"),
+    }
 }
 
 /// "1 error", "2 errors".

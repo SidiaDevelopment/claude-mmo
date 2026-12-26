@@ -439,9 +439,8 @@ fn measure(painter: &Painter, node: &Node, content: &Content, in_piece: bool) ->
             // What an output is called stands beside it; the words of an
             // answer are read like all others.
             let at_pin = tone == Tone::Output && shape != Shape::Stage;
-            (writer.x, writer.side) = if at_pin {
-                (width - 14.0, Align::Max)
-            } else if matches!(pin, Pin::Timeout | Pin::Lost) {
+            let at_side = matches!(pin, Pin::Timeout | Pin::Lost);
+            (writer.x, writer.side) = if at_pin || at_side {
                 (width - 14.0, Align::Max)
             } else {
                 (PAD, Align::Min)

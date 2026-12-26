@@ -981,6 +981,306 @@ fn boxes_of_the_examples_stay_clear_of_lines_and_each_other() {
     }
 }
 
+// ------------------------------------------- groups, notes and the map ---
+
+impl Run {
+    fn choose(&mut self, ids: &[u16]) {
+        let ids: Vec<NodeId> = ids.iter().map(|id| NodeId(*id)).collect();
+        self.stories.with_story(|_, look| look.choose(ids));
+        self.frames(1);
+    }
+
+    fn write(&mut self, text: &str) {
+        self.frame(vec![Event::Text(text.to_owned())]);
+        self.frames(1);
+    }
+
+    fn group(&self, at: usize) -> &story::Group {
+        &self.story().canvas.groups[at]
+    }
+
+    /// On the bar of a group, or on its triangle.
+    fn bar(&self, id: u32, by: f32) -> Pos2 {
+        let story = self.story();
+        let mut groups = story.canvas.groups.iter();
+        let group = groups.find(|group| group.id == id).unwrap();
+        let frame = groups::frame(story, &self.stories.canvas.boxes, group).unwrap();
+        self.view().to_window(frame.min + vec2(by, 12.0))
+    }
+}
+
+#[test]
+fn a_group_is_made_moved_folded_and_deleted() {
+    let mut run = Run::new("group", "flour_for_the_baker");
+    run.near(&[1, 2, 3]);
+    run.choose(&[1, 2]);
+    run.key(Modifiers::COMMAND, Key::G);
+    run.frames(2);
+    assert_eq!(run.group(0).nodes, [NodeId(1), NodeId(2)]);
+    let id = run.group(0).id;
+    // Its name is written at once.
+    run.key(Modifiers::COMMAND, Key::A);
+    run.write("Hello");
+    assert_eq!(run.group(0).name, "Hello");
+    run.click(run.nothing());
+    // Its bar moves all of it.
+    let before = [run.at(1), run.at(2), run.at(3)];
+    let bar = run.bar(id, 120.0);
+    run.drag(bar, bar + vec2(0.0, 120.0));
+    let after = [run.at(1), run.at(2), run.at(3)];
+    let by = after[0][1] - before[0][1];
+    assert!(by > 0 && after[1][1] - before[1][1] == by, "{after:?}");
+    assert_eq!(after[2], before[2]);
+    run.undo();
+    assert_eq!([run.at(1), run.at(2), run.at(3)], before);
+    // The triangle folds it: its boxes cannot be clicked any more.
+    run.click(run.bar(id, 10.0));
+    run.frames(2);
+    assert!(run.group(0).folded);
+    let folds = &run.stories.canvas.folds();
+    assert!(folds.hides(NodeId(1)) && !folds.hides(NodeId(3)));
+    assert!(!folds.blocks[0].pins.is_empty(), "the line to the next box");
+    run.click(run.bar(id, 10.0));
+    run.frames(2);
+    assert!(!run.group(0).folded);
+    // Deleting it keeps the boxes.
+    let many = run.many();
+    run.click(run.bar(id, 120.0));
+    run.key(Modifiers::NONE, Key::Delete);
+    assert!(run.story().canvas.groups.is_empty());
+    assert_eq!(run.many(), many);
+    run.undo();
+    assert_eq!(run.story().canvas.groups.len(), 1);
+}
+
+#[test]
+fn boxes_are_dragged_into_a_group_and_out_of_it() {
+    let mut run = Run::new("group-drag", "flour_for_the_baker");
+    run.near(&[1, 2, 3]);
+    run.choose(&[1, 2]);
+    run.key(Modifiers::COMMAND, Key::G);
+    run.click(run.nothing());
+    run.near(&[1, 2, 3]);
+    // Into the middle of the frame, where some room is.
+    let from = run.title(3);
+    run.drag(from, run.title(2) + vec2(-20.0, 30.0));
+    assert!(run.group(0).nodes.contains(&NodeId(3)));
+    run.undo();
+    assert!(!run.group(0).nodes.contains(&NodeId(3)));
+    let from = run.title(2);
+    run.drag(from, from + vec2(0.0, 420.0));
+    assert_eq!(run.group(0).nodes, [NodeId(1)]);
+}
+
+#[test]
+fn going_to_a_box_opens_the_folded_group_it_is_in() {
+    let mut run = Run::new("group-go", "wolves_at_the_gate");
+    run.stories.apply(Ask::FoldAll, None, None);
+    run.frames(3);
+    assert!(run.stories.canvas.folds().hides(NodeId(24)));
+    run.stories.go(NodeId(24));
+    run.frames(4);
+    assert!(!run.stories.canvas.folds().hides(NodeId(24)));
+    assert!(run.group(0).folded, "only looked into, not changed");
+}
+
+#[test]
+fn a_note_is_written_moved_and_resized() {
+    let mut run = Run::new("note", "flour_for_the_baker");
+    let at = run.nothing();
+    run.click_with(PointerButton::Secondary, at);
+    run.press("A note: free text");
+    run.write("Is he too friendly?");
+    let note = run.story().canvas.notes[0].clone();
+    assert_eq!(note.text, "Is he too friendly?");
+    let rect = |run: &Run| {
+        let note = &run.story().canvas.notes[0];
+        let min = boxes::corner(note.at);
+        let size = boxes::corner(note.size).to_vec2();
+        run.view().rect(Rect::from_min_size(min, size))
+    };
+    let from = rect(&run).center();
+    run.drag(from, from + vec2(60.0, -60.0));
+    let moved = run.story().canvas.notes[0].clone();
+    assert!(moved.at != note.at && moved.size == note.size);
+    let corner = rect(&run).right_bottom() - vec2(3.0, 3.0);
+    run.drag(corner, corner + vec2(80.0, 40.0));
+    let sized = run.story().canvas.notes[0].clone();
+    assert!(sized.at == moved.at && sized.size[0] > note.size[0] && sized.size[1] > note.size[1]);
+    run.key(Modifiers::NONE, Key::Delete);
+    assert!(run.story().canvas.notes.is_empty());
+    for _ in 0..4 {
+        run.undo();
+    }
+    assert!(!run.entry().changed());
+}
+
+#[test]
+fn the_small_map_moves_the_view() {
+    let mut run = Run::new("map", "wolves_at_the_gate");
+    run.near(&[1]);
+    let map = run
+        .stories
+        .canvas
+        .map_rect(run.story(), run.view())
+        .unwrap();
+    let before = run.view().origin;
+    let from = map.lerp_inside(vec2(0.2, 0.5));
+    let to = map.lerp_inside(vec2(0.8, 0.5));
+    run.drag(from, to);
+    let middle = run.view().to_canvas(run.stories.canvas.space.center());
+    assert_ne!(run.view().origin, before);
+    assert!(middle.x > 3000.0, "{middle:?}");
+    assert!(!run.entry().changed());
+    run.key(Modifiers::NONE, Key::M);
+    assert!(!run.stories.canvas.map);
+}
+
+// ------------------------------------------------------ pieces and search ---
+
+#[test]
+fn a_piece_is_dragged_from_the_list_and_opened_by_its_box() {
+    let mut run = Run::new("piece-drag", "wolves_at_the_gate");
+    run.frames(2);
+    let from = run.row(entry_id("pieces/pay_for_it")).expect("in the list");
+    let to = run.nothing();
+    run.drag(from, to);
+    let new = run.story().last_node.0;
+    let Kind::Piece {
+        piece,
+        slots,
+        exits,
+    } = run.kind(new)
+    else {
+        panic!("{:?}", run.kind(new));
+    };
+    assert_eq!(
+        (piece.as_str(), slots.len(), exits.len()),
+        ("pay_for_it", 6, 1)
+    );
+    run.near(&[new]);
+    let title = run.title(new);
+    run.click(title);
+    // The second click comes soon.
+    run.button(PointerButton::Primary, title, true);
+    run.button(PointerButton::Primary, title, false);
+    run.frames(3);
+    assert_eq!(run.stories.open, "pieces/pay_for_it");
+    assert!(run.stories.open_is_piece());
+}
+
+#[test]
+fn boxes_become_a_piece_and_it_says_when_that_cannot_be() {
+    let mut run = Run::new("piece-cut", "wolves_at_the_gate");
+    let many = run.many();
+    // A stage cannot be in a piece.
+    run.choose(&[8]);
+    run.stories.make_piece(&run.ctx.clone(), "Not this", true);
+    assert!(matches!(run.stories.dialog, Some(Dialog::Refused(_))));
+    run.stories.dialog = None;
+    assert_eq!(run.many(), many);
+    run.choose(&[28, 67]);
+    run.stories.make_piece(&run.ctx.clone(), "Pay by day", true);
+    run.frames(3);
+    if let Some(Dialog::Refused(why)) = &run.stories.dialog {
+        panic!("{why}");
+    }
+    assert_eq!(run.many(), many - 1);
+    let library = run.stories.library.as_ref().unwrap();
+    assert!(library.position("pieces/pay_by_day").is_some());
+    assert_eq!(run.entry().errors(), 0, "{:?}", run.entry().problems);
+    // Saving the story writes the piece, too: the game needs both.
+    run.key(Modifiers::COMMAND, Key::S);
+    assert!(
+        run.stories.note.starts_with("Saved"),
+        "{}",
+        run.stories.note
+    );
+    let again = Library::load(&run.stories.folder).unwrap();
+    assert!(again.position("pieces/pay_by_day").is_some());
+    assert_eq!(
+        again
+            .entries
+            .iter()
+            .map(library::Entry::errors)
+            .sum::<usize>(),
+        0
+    );
+}
+
+#[test]
+fn what_is_searched_is_shown_with_a_click() {
+    let mut run = Run::new("search", "baker_greetings");
+    run.key(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
+    run.frames(2);
+    run.write("night watchman");
+    run.frames(2);
+    let place = run.row(find::row_id(0)).expect("a result");
+    run.click(place);
+    run.frames(3);
+    assert_eq!(run.stories.open, "wolves_at_the_gate");
+    assert_eq!(run.stories.tab, Tab::Find, "the list stays");
+    assert_eq!(run.chosen().len(), 1);
+    // Where something is used, from a slot.
+    run.near(&[24]);
+    run.choose(&[24]);
+    let sought = Sought::Thing(SlotType::Item, "iron_helm".into());
+    run.stories.grant(NodeId(24), Wish::Used(sought));
+    run.frames(2);
+    run.click(run.row(find::row_id(0)).expect("a place"));
+    assert_eq!(run.chosen(), [24]);
+}
+
+// ---------------------------------------- the rewards and the walk through ---
+
+#[test]
+fn a_reward_is_dragged_in_the_table_as_one_step() {
+    let mut run = Run::new("rewards", "wolves_at_the_gate");
+    run.stories.shown = Shown::Rewards;
+    run.frames(3);
+    let place = rewards::Place::Level("wolves_at_the_gate".into());
+    let at = run.row(rewards::cell_id(&place)).expect("a level");
+    let before = run.quest("wolves_at_the_gate").level;
+    run.drag(at, at + vec2(24.0, 0.0));
+    let after = run.quest("wolves_at_the_gate").level;
+    assert!(after > before);
+    run.undo();
+    assert_eq!(run.quest("wolves_at_the_gate").level, before, "one step");
+    // Gold that is plainly written, in the box of the story.
+    let place = rewards::Place::Cell("wolves_at_the_gate".into(), NodeId(28), SlotAt::GiveXp);
+    let at = run.row(rewards::cell_id(&place)).expect("experience");
+    run.drag(at, at + vec2(40.0, 0.0));
+    let Held::Number(now) = run.holds(28, SlotAt::GiveXp) else {
+        panic!("a number");
+    };
+    assert!(now > 150, "{now}");
+    run.undo();
+    assert!(run.stories.unsaved().is_empty());
+}
+
+#[test]
+fn a_walk_through_is_told_and_its_way_is_shown() {
+    let mut run = Run::new("walk", "flour_for_the_baker");
+    run.stories.with_story(|history, _| {
+        for node in &mut history.story.nodes {
+            if let Kind::Piece { exits, .. } = &mut node.kind {
+                exits[0].to = None;
+            }
+        }
+    });
+    run.frames(2);
+    run.stories.walks.ask(["flour_for_the_baker".to_owned()]);
+    let library = run.stories.library.as_ref().unwrap();
+    while run.stories.walks.go_on(library, true) {}
+    run.frames(3);
+    let rows = &run.stories.walks.results["flour_for_the_baker"].rows;
+    let place = rows.iter().position(|row| row.way.is_some()).unwrap();
+    run.stories.follow("flour_for_the_baker", place);
+    run.frames(3);
+    assert_eq!(run.stories.tab, Tab::Try);
+    assert!(run.stories.play.replay.is_some());
+}
+
 #[test]
 fn only_its_own_boxes_are_in_the_frame_of_a_group() {
     let run = Run::new("strangers", "wolves_at_the_gate");

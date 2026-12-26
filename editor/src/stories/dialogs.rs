@@ -300,7 +300,7 @@ impl Stories {
         }
     }
 
-    fn make_piece(&mut self, ctx: &egui::Context, name: &str, cut: bool) {
+    pub(super) fn make_piece(&mut self, ctx: &egui::Context, name: &str, cut: bool) {
         let index = self.index();
         let Ok(library) = &mut self.library else {
             return;

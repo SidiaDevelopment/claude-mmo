@@ -1,18 +1,22 @@
 //! Playing a story in the editor: a pretended character in the sandbox of the
 //! story crate, which does what the server would do.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
 use gamedata::GameData;
 use story::file::{Kind, ObjectiveKind, StoryFile};
 use story::{
-    Effect, Entry as Begin, Happened, Names, NodeId, Phase, Quest, QuestBook, QuestStep, Sandbox,
-    ShownOption, Speaker, Stories, StoryId, Talked, Topic, VarId, Waits, Who, WhyNot,
+    way_to_start, Bounds, By, Effect, Entry as Begin, Happened, Names, NoWay, NodeId, Phase, Quest,
+    QuestBook, QuestStep, Sandbox, ShownOption, Speaker, Stories, StoryId, Talked, Topic, VarId,
+    Waits, Way, WayStep, Who, WhyNot,
 };
 
 use super::canvas::{Lit, Says};
 use super::facts::{label, Facts};
 use super::graph::{self, Pin};
+use super::inspector::duration;
 use super::library::Library;
 use super::words;
 
@@ -42,8 +46,55 @@ pub enum Waiting {
     Topics(Vec<Topic>),
 }
 
+/// How everything was at one moment, to go back to it.
+#[derive(Clone)]
+pub struct Moment {
+    pub name: String,
+    character: Sandbox,
+    record: Vec<Said>,
+    waiting: Waiting,
+    trails: HashMap<StoryId, Trail>,
+}
+
+/// Where the character came along in a story.
+#[derive(Clone, Default)]
+struct Trail {
+    visited: HashSet<NodeId>,
+    ways: HashSet<(NodeId, NodeId)>,
+}
+
+/// A way that is walked again, step by step.
+pub struct Replay {
+    pub title: String,
+    pub steps: Vec<(String, WayStep)>,
+    /// The next one.
+    pub at: usize,
+    start: Sandbox,
+}
+
+/// The way to the start of a quest is looked for.
+struct Search {
+    name: String,
+    key: String,
+    result: Receiver<Result<Way, NoWay>>,
+}
+
+/// So many moments are kept, and so many steps to take back.
+const MOMENTS: usize = 40;
+
 pub struct Try {
     pub character: Sandbox,
+    /// Moments that were worth to be kept, the last one at the end.
+    pub moments: Vec<Moment>,
+    /// Before each of the last steps.
+    back: Vec<Moment>,
+    /// Somebody else in the party, who said yes to a quest.
+    pub friend: Option<Sandbox>,
+    pub replay: Option<Replay>,
+    search: Option<Search>,
+    trails: HashMap<StoryId, Trail>,
+    pub area: String,
+    pub object: String,
     /// The key of whoever is spoken to.
     pub who: String,
     pub record: Vec<Said>,
@@ -59,7 +110,7 @@ pub struct Try {
     /// The one on the canvas.
     open: StoryId,
     /// For what the stories were made ready.
-    made_for: Option<(String, u64, u64, bool)>,
+    made_for: Option<u64>,
     /// Errors in the open story: it cannot be played.
     pub broken: bool,
 }
@@ -68,6 +119,14 @@ impl Default for Try {
     fn default() -> Self {
         Self {
             character: beginner(),
+            moments: Vec::new(),
+            back: Vec::new(),
+            friend: None,
+            replay: None,
+            search: None,
+            trails: HashMap::new(),
+            area: String::new(),
+            object: String::new(),
             who: String::new(),
             record: Vec::new(),
             waiting: Waiting::Nothing,
@@ -162,11 +221,7 @@ impl<'a> Labels<'a> {
     }
 
     pub fn story(&self, id: StoryId) -> Option<&'a StoryFile> {
-        let mut stories = self
-            .library
-            .entries
-            .iter()
-            .filter_map(|entry| entry.story());
+        let mut stories = self.library.stories();
         stories.find(|story| story.id == id)
     }
 
@@ -228,12 +283,49 @@ fn changes(before: &Sandbox, after: &Sandbox, labels: &Labels) -> Vec<String> {
         }
         if old.stage != quest.stage {
             if let Some(stage) = quest.stage {
-                words.push(format!("New stage of \"{name}\": box {stage}"));
+                let text = labels.story(id).map(|story| {
+                    let words = words::Words {
+                        story,
+                        facts: labels.facts,
+                    };
+                    words.stage(None, stage, 90)
+                });
+                let text = text.unwrap_or_else(|| format!("box {stage}"));
+                words.push(format!("New stage of \"{name}\": {text}"));
             }
         } else if old.counts != quest.counts {
             let counts: Vec<String> = quest.counts.iter().map(u16::to_string).collect();
             words.push(format!("Counted for \"{name}\": {}", counts.join(", ")));
         }
+    }
+    let mut regards: Vec<_> = after.regards.iter().collect();
+    regards.sort();
+    for (who, now) in regards {
+        let old = before.regards.get(who).copied().unwrap_or(0);
+        if old != *now {
+            let better = if *now > old { "better" } else { "worse" };
+            let who = labels.who(*who);
+            words.push(format!(
+                "{who} thinks {better} of the player: {now} now (was {old})"
+            ));
+        }
+    }
+    let follows = |of: &Sandbox, who| of.escorts.iter().any(|escort| escort.who == who);
+    for escort in &after.escorts {
+        if !follows(before, escort.who) {
+            let who = labels.who(Who::Person(escort.who));
+            words.push(format!("{who} follows the player now"));
+        }
+    }
+    for escort in &before.escorts {
+        if !follows(after, escort.who) {
+            let who = labels.who(Who::Person(escort.who));
+            words.push(format!("{who} does not follow any more"));
+        }
+    }
+    for entry in after.shared.iter().skip(before.shared.len()) {
+        let name = labels.quest(entry.story);
+        words.push(format!("The party is asked to join \"{name}\""));
     }
     words
 }
@@ -251,6 +343,7 @@ impl Try {
     fn judge(&mut self, labels: &Labels) {
         self.lit.values.clear();
         self.lit.closed.clear();
+        self.light();
         let Some(story) = self.stories.get(self.open) else {
             return;
         };
@@ -268,44 +361,61 @@ impl Try {
         }
     }
 
+    /// Where the character was in the open story.
+    fn light(&mut self) {
+        let trail = self.trails.get(&self.open).cloned().unwrap_or_default();
+        (self.lit.visited, self.lit.ways) = (trail.visited, trail.ways);
+        let run = self.character.talk.as_ref();
+        let run = run.filter(|run| run.story == self.open);
+        self.lit.current = run.map(|run| self.in_file(run.story, run.node));
+    }
+
     fn make_ready(&mut self, library: &Library, index: usize) {
         let entry = &library.entries[index];
         let Some(history) = &entry.history else {
             self.broken = true;
             return;
         };
-        let made_for = Some((
-            entry.key.clone(),
-            history.revision,
-            library.generation,
-            self.all_stories,
-        ));
-        if self.made_for == made_for {
+        let mut hasher = DefaultHasher::new();
+        (library.generation, self.all_stories).hash(&mut hasher);
+        for (i, entry) in library.entries.iter().enumerate() {
+            if self.all_stories || i == index {
+                let revision = entry.history.as_ref().map(|h| h.revision);
+                (&entry.key, revision).hash(&mut hasher);
+            }
+        }
+        let made_for = Some(hasher.finish());
+        let same_story = self.open == history.story.id;
+        if self.made_for == made_for && same_story {
             return;
         }
-        let same_story = self.open == history.story.id;
         let first = self.made_for.is_none();
-        self.made_for = made_for;
         self.open = history.story.id;
-        let stories = library.entries.iter().enumerate();
-        let stories = stories.filter(|(i, _)| self.all_stories || *i == index);
-        let stories = stories.filter_map(|(_, entry)| entry.story());
-        let ready = stories.filter_map(|story| story::compile(story, &library.names).ok());
-        self.stories = ready.map(|(story, _)| story).collect();
+        if self.made_for != made_for {
+            self.made_for = made_for;
+            let stories = library.entries.iter().enumerate();
+            let stories = stories.filter(|(i, _)| self.all_stories || *i == index);
+            let stories = stories.filter(|(_, entry)| !entry.is_piece());
+            let stories = stories.filter_map(|(_, entry)| entry.story());
+            let ready = stories.filter_map(|story| story::compile(story, &library.names).ok());
+            self.stories = ready.map(|(story, _)| story).collect();
+            let alone = !self.all_stories && !same_story;
+            if first || alone {
+                self.record.clear();
+                self.trails.clear();
+                self.character.leave();
+                self.waiting = Waiting::Nothing;
+            } else if self.waiting != Waiting::Nothing {
+                self.character.leave();
+                self.waiting = Waiting::Nothing;
+                self.record.push(Said::Player(
+                    "(The story was changed, so the conversation ended.)".to_owned(),
+                ));
+            }
+        }
         self.broken = self.stories.get(self.open).is_none();
-        if !same_story || first {
+        if first || !same_story && self.waiting == Waiting::Nothing {
             self.choose_defaults(&history.story, &library.facts);
-            self.record.clear();
-            self.lit = Lit::default();
-            self.character.leave();
-            self.waiting = Waiting::Nothing;
-        } else if self.waiting != Waiting::Nothing {
-            self.character.leave();
-            self.waiting = Waiting::Nothing;
-            self.lit.current = None;
-            self.record.push(Said::Player(
-                "(The story was changed, so the conversation ended.)".to_owned(),
-            ));
         }
     }
 
@@ -339,7 +449,73 @@ impl Try {
         self.who = or(who, &facts.who);
         self.monster = or(goal(ObjectiveKind::Kill).or(monster), &facts.monsters);
         self.item = or(goal(ObjectiveKind::Collect).or(item), &facts.items);
-        self.spot = or(goal(ObjectiveKind::Reach), &facts.spots);
+        let place = goal(ObjectiveKind::Reach);
+        let is_spot = |key: &String| facts.spots.iter().any(|spot| spot.key == *key);
+        self.spot = or(place.clone().filter(is_spot), &facts.spots);
+        let area = kinds().find_map(|kind| match kind {
+            Kind::OnEnter { area, .. } => story.key_in(area).map(str::to_owned),
+            _ => None,
+        });
+        let object = kinds().find_map(|kind| match kind {
+            Kind::OnUse { object, .. } => story.key_in(object).map(str::to_owned),
+            _ => None,
+        });
+        self.area = or(place.filter(|key| !is_spot(key)).or(area), &facts.areas);
+        self.object = or(goal(ObjectiveKind::Use).or(object), &facts.objects);
+    }
+
+    /// The box in the file: one inside of a piece is where that is used.
+    fn in_file(&self, story: StoryId, node: NodeId) -> NodeId {
+        let story = self.stories.get(story);
+        let inside = story.and_then(|story| story.inside(node));
+        inside.map_or(node, |inside| inside.at)
+    }
+
+    fn moment(&self, name: String) -> Moment {
+        Moment {
+            name,
+            character: self.character.clone(),
+            record: self.record.clone(),
+            waiting: self.waiting.clone(),
+            trails: self.trails.clone(),
+        }
+    }
+
+    /// Keeps how everything is now, under a name.
+    pub fn keep(&mut self, name: String) {
+        if self.moments.len() >= MOMENTS {
+            self.moments.remove(0);
+        }
+        self.moments.push(self.moment(name));
+    }
+
+    fn restore(&mut self, moment: Moment) {
+        self.character = moment.character;
+        self.record = moment.record;
+        self.waiting = moment.waiting;
+        self.trails = moment.trails;
+    }
+
+    /// Back to one of the moments. They all stay.
+    pub fn go_back(&mut self, index: usize) {
+        if let Some(moment) = self.moments.get(index).cloned() {
+            self.back.push(self.moment(String::new()));
+            self.restore(moment);
+            self.replay = None;
+        }
+    }
+
+    pub fn can_step_back(&self) -> bool {
+        !self.back.is_empty()
+    }
+
+    pub fn step_back(&mut self) {
+        if let Some(moment) = self.back.pop() {
+            self.restore(moment);
+            if let Some(replay) = &mut self.replay {
+                replay.at = replay.at.saturating_sub(1);
+            }
+        }
     }
 
     /// A new character that has done nothing yet.
@@ -348,6 +524,11 @@ impl Try {
         self.record.clear();
         self.waiting = Waiting::Nothing;
         self.lit = Lit::default();
+        self.trails.clear();
+        self.moments.clear();
+        self.back.clear();
+        self.friend = None;
+        self.replay = None;
     }
 
     /// Runs an action of the character and records what came of it.
@@ -357,6 +538,10 @@ impl Try {
         labels: &Labels,
         action: impl FnOnce(&mut Sandbox, &Stories) -> Talked,
     ) {
+        if self.back.len() >= MOMENTS {
+            self.back.remove(0);
+        }
+        self.back.push(self.moment(String::new()));
         self.record.push(Said::Player(what));
         let before = self.character.clone();
         let waited = before.talk.as_ref().map(|run| (run.story, run.node));
@@ -367,6 +552,9 @@ impl Try {
         }
         let changes = changes(&before, &self.character, labels);
         self.record.extend(changes.into_iter().map(Said::Effect));
+        for text in &talked.busy {
+            self.record.push(Said::Message(text.clone()));
+        }
 
         let mut options = Vec::new();
         for effect in talked.effects() {
@@ -387,11 +575,17 @@ impl Try {
                     self.record
                         .push(Said::Effect(format!("The shop of {who} opens")));
                 }
+                Effect::Wait { seconds } => {
+                    let seconds = duration(i64::from(*seconds));
+                    self.record
+                        .push(Said::Effect(format!("It goes on in {seconds}")));
+                }
                 Effect::Ended(Some(fault)) => {
                     let story = labels.quest(fault.story);
                     self.record.push(Said::Problem(format!(
                         "Stopped in \"{story}\", box {}: {}",
-                        fault.node, fault.reason
+                        self.in_file(fault.story, fault.node),
+                        fault.reason
                     )));
                 }
                 // What they did is in the changes.
@@ -413,28 +607,49 @@ impl Try {
             _ if !talked.topics.is_empty() => Waiting::Topics(talked.topics),
             _ => Waiting::Nothing,
         };
-        let run = self.character.talk.as_ref();
-        let run = run.filter(|run| run.story == self.open);
-        self.lit.current = run.map(|run| run.node);
+        self.light();
+        // Worth to come back to: where a quest begins or ends, and its stages.
+        let mut kept = None;
+        for (id, quest) in self.character.quests.iter() {
+            let old = before.quests.get(id);
+            if old.map(|old| (old.phase, old.stage)) != Some((quest.phase, quest.stage)) {
+                let name = labels.quest(id);
+                let story = labels.story(id);
+                let stages = quest.stage.zip(story).map(|(stage, story)| {
+                    let words = words::Words {
+                        story,
+                        facts: labels.facts,
+                    };
+                    words.stage(None, stage, 60)
+                });
+                kept = Some(match (quest.phase, stages) {
+                    (Phase::Active, Some(stage)) => format!("{name}: {stage}"),
+                    (Phase::Active, None) => format!("{name} has begun"),
+                    (Phase::Done, _) => format!("{name} is done"),
+                    (Phase::Failed, _) => format!("{name} has failed"),
+                    (Phase::None, _) => format!("{name} is not begun"),
+                });
+            }
+        }
+        if let Some(name) = kept {
+            self.keep(name);
+        }
     }
 
     fn record_ways(&mut self, talked: &Talked, waited: Option<(StoryId, NodeId)>) {
         // Where each run came from: the first one maybe from where it waited.
         let mut last = waited;
         for turn in &talked.turns {
-            if turn.story != self.open {
-                last = None;
-                continue;
-            }
-            let mut from = last
-                .filter(|(story, _)| *story == turn.story)
-                .map(|(_, node)| node);
+            let from = last.filter(|(story, _)| *story == turn.story);
+            let mut from = from.map(|(story, node)| self.in_file(story, node));
             for node in &turn.visited {
-                if let Some(from) = from {
-                    self.lit.ways.insert((from, *node));
+                let node = self.in_file(turn.story, *node);
+                let trail = self.trails.entry(turn.story).or_default();
+                if let Some(from) = from.filter(|from| *from != node) {
+                    trail.ways.insert((from, node));
                 }
-                self.lit.visited.insert(*node);
-                from = Some(*node);
+                trail.visited.insert(node);
+                from = Some(node);
             }
             last = turn.run.as_ref().map(|run| (run.story, run.node));
         }
@@ -497,8 +712,289 @@ impl Try {
     pub fn leave(&mut self) {
         self.character.leave();
         self.waiting = Waiting::Nothing;
-        self.lit.current = None;
         self.record.push(Said::Player("(walks away)".to_owned()));
+    }
+
+    /// Whose story the conversation or the last step is in, if that is not the
+    /// one on the canvas.
+    pub fn elsewhere(&self, labels: &Labels) -> Option<String> {
+        let run = self.character.talk.as_ref()?;
+        let story = labels.story(run.story)?;
+        (run.story != self.open).then(|| story.key.clone())
+    }
+
+    pub fn enter(&mut self, labels: &Labels) {
+        if let Some(id) = labels.names.areas.get(&self.area).copied() {
+            let name = label(&labels.facts.areas, &self.area);
+            self.act(format!("Enters: {name}"), labels, |character, stories| {
+                character.enter(stories, id)
+            });
+        }
+    }
+
+    pub fn use_object(&mut self, labels: &Labels) {
+        if let Some(id) = labels.names.objects.get(&self.object).copied() {
+            let name = label(&labels.facts.objects, &self.object);
+            self.act(format!("Uses: {name}"), labels, |character, stories| {
+                character.use_object(stories, id)
+            });
+        }
+    }
+
+    pub fn pass(&mut self, seconds: u64, labels: &Labels) {
+        let time = duration(i64::try_from(seconds).unwrap_or(i64::MAX));
+        self.act(format!("({time} pass)"), labels, |character, stories| {
+            character.pass_time(stories, seconds)
+        });
+    }
+
+    /// Seconds until something happens by itself.
+    pub fn next_in(&self) -> Option<u64> {
+        let runs = self.character.later.iter().map(|(at, _)| *at);
+        let next = runs.chain(self.character.quests.next_deadline()).min()?;
+        Some(next.saturating_sub(self.character.now))
+    }
+
+    /// Whoever follows comes to where they were to be brought, or is lost.
+    pub fn follower(&mut self, who: ids::PersonId, arrives: bool, labels: &Labels) {
+        let name = labels.who(Who::Person(who));
+        if arrives {
+            let words = format!("{name} is where they were to be brought");
+            self.act(words, labels, |character, stories| {
+                character.arrive(stories, who)
+            });
+        } else {
+            self.act(format!("Loses {name}"), labels, |character, stories| {
+                character.lose(stories, who)
+            });
+        }
+    }
+
+    pub fn log_out(&mut self, labels: &Labels) {
+        let words = "(leaves the game, and comes back)".to_owned();
+        self.act(words, labels, Sandbox::log_out);
+    }
+
+    /// Somebody else in the party says yes to a quest that this character has
+    /// begun.
+    pub fn friend_joins(&mut self, entry: Begin, labels: &Labels) {
+        let name = labels.quest(entry.story);
+        let mut friend = self.friend.take().unwrap_or_else(|| Sandbox {
+            player: "Ben".to_owned(),
+            ..beginner()
+        });
+        // They have done what comes before it, too.
+        let story = self.stories.get(entry.story);
+        let requires = story.and_then(|story| story.quest.as_ref());
+        let requires: Vec<StoryId> = requires.map_or_else(Vec::new, |q| q.requires.clone());
+        let done = requires.iter().map(|id| {
+            let phase = Phase::Done;
+            (
+                *id,
+                Quest {
+                    phase,
+                    ..Quest::default()
+                },
+            )
+        });
+        let others = friend.quests.iter().map(|(id, quest)| (id, quest.clone()));
+        friend.quests = others
+            .chain(done)
+            .collect::<HashMap<_, _>>()
+            .into_iter()
+            .collect();
+        let before = friend.clone();
+        let who = friend.player.clone();
+        self.record
+            .push(Said::Player(format!("{who} says yes to \"{name}\"")));
+        match friend.join(&self.stories, entry) {
+            Some(_) => {
+                let changes = changes(&before, &friend, labels).into_iter();
+                let changes = changes.map(|change| Said::Effect(format!("{who}: {change}")));
+                self.record.extend(changes);
+            }
+            None => self
+                .record
+                .push(Said::Effect(format!("{who} cannot begin it now"))),
+        }
+        self.friend = Some(friend);
+    }
+
+    /// Goes on as the other one in the party.
+    pub fn change_places(&mut self) {
+        if let Some(friend) = &mut self.friend {
+            self.character.leave();
+            self.waiting = Waiting::Nothing;
+            std::mem::swap(friend, &mut self.character);
+            let name = &self.character.player;
+            self.record
+                .push(Said::Player(format!("(It goes on with {name}.)")));
+        }
+    }
+
+    /// Somebody in the party begins the open quest, and this character says
+    /// yes.
+    pub fn join(&mut self, labels: &Labels) {
+        let story = labels.story(self.open);
+        let mut nodes = story.into_iter().flat_map(|story| &story.nodes);
+        let start = nodes.find(|node| matches!(node.kind, Kind::Start { .. }));
+        let Some(start) = start.map(|node| node.id) else {
+            return;
+        };
+        let entry = Begin::new(self.open, start).by(By::Joined);
+        let name = labels.quest(self.open);
+        let mut possible = true;
+        self.act(
+            format!("Says yes to \"{name}\", which somebody in the party has begun"),
+            labels,
+            |character, stories| {
+                let joined = character.join(stories, entry);
+                possible = joined.is_some();
+                joined.unwrap_or_default()
+            },
+        );
+        if !possible {
+            let words = "It cannot be begun by this character now".to_owned();
+            self.record.push(Said::Effect(words));
+        }
+    }
+
+    // ------------------------------------------------------- whole ways ---
+
+    /// Looks for a way of a new character to where a quest can begin, beside
+    /// everything else. Then it is walked.
+    pub fn jump_to_start(&mut self, key: &str, labels: &Labels) {
+        let entry = labels.library.position(key);
+        let story = entry.and_then(|entry| labels.library.entries[entry].story());
+        let Some(story) = story else {
+            return;
+        };
+        let ready = labels.library.stories();
+        let ready = ready.filter_map(|story| story::compile(story, labels.names).ok());
+        let stories: Stories = ready.map(|(story, _)| story).collect();
+        let (world, id) = (labels.library.world.clone(), story.id);
+        let (sender, result) = channel();
+        std::thread::spawn(move || {
+            // Nobody waits for it any more: that is no problem.
+            let _ = sender.send(way_to_start(&stories, &world, id, Bounds::default()));
+        });
+        self.search = Some(Search {
+            name: story.name.clone(),
+            key: key.to_owned(),
+            result,
+        });
+    }
+
+    /// The quest whose start is looked for.
+    pub fn searches(&self) -> Option<&str> {
+        self.search.as_ref().map(|search| search.name.as_str())
+    }
+
+    /// Waits for the way, for pictures and tests.
+    fn found(&mut self, wait: bool) -> Option<(Search, Result<Way, NoWay>)> {
+        let search = self.search.as_ref()?;
+        let result = if wait {
+            search.result.recv().map_err(|_| TryRecvError::Disconnected)
+        } else {
+            search.result.try_recv()
+        };
+        let result = match result {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Disconnected) => Err(NoWay::NoQuest),
+        };
+        Some((self.search.take()?, result))
+    }
+
+    /// Walks the way that was looked for, as soon as it is found. Returns the
+    /// key of the story that it leads to.
+    pub fn arrive(&mut self, labels: &Labels, wait: bool) -> Option<String> {
+        let (search, result) = self.found(wait)?;
+        match result {
+            Ok(way) => {
+                self.reset();
+                self.all_stories = true;
+                self.stories = {
+                    let ready = labels.library.stories();
+                    let ready = ready.filter_map(|s| story::compile(s, labels.names).ok());
+                    ready.map(|(story, _)| story).collect()
+                };
+                self.made_for = None;
+                self.character = Sandbox::default();
+                self.character.player = "Ann".to_owned();
+                for step in &way {
+                    self.step(step, labels);
+                }
+                self.character.leave();
+                self.waiting = Waiting::Nothing;
+                let name = &search.name;
+                self.record.push(Said::Effect(if way.is_empty() {
+                    format!("\"{name}\" can begin with a new character")
+                } else {
+                    format!("Now \"{name}\" can begin")
+                }));
+                self.keep(format!("Before {name}"));
+                // Otherwise all of it is cleared as if it were a new story.
+                self.made_for = Some(0);
+                Some(search.key)
+            }
+            Err(why) => {
+                self.record.push(Said::Problem(why.to_string()));
+                None
+            }
+        }
+    }
+
+    fn step(&mut self, step: &WayStep, labels: &Labels) {
+        let words = step.words(&self.stories, labels.names, &labels.facts.titles);
+        self.act(words::capital(&words), labels, |character, stories| {
+            character.step(stories, step)
+        });
+    }
+
+    /// Shows a way step by step. Only the open story takes part, as when it
+    /// was found.
+    pub fn follow(
+        &mut self,
+        title: String,
+        start: Sandbox,
+        way: Way,
+        library: &Library,
+        at: usize,
+    ) {
+        self.reset();
+        self.all_stories = false;
+        self.prepare(library, at);
+        let titles = &library.facts.titles;
+        let steps = way.into_iter().map(|step| {
+            let words = step.words(&self.stories, &library.names, titles);
+            (words::capital(&words), step)
+        });
+        self.replay = Some(Replay {
+            title,
+            steps: steps.collect(),
+            at: 0,
+            start: start.clone(),
+        });
+        self.character = start;
+    }
+
+    /// Goes on until this step of the way.
+    pub fn follow_to(&mut self, step: usize, labels: &Labels) {
+        let Some(mut replay) = self.replay.take() else {
+            return;
+        };
+        if step < replay.at {
+            let start = replay.start.clone();
+            self.reset();
+            self.character = start;
+            replay.at = 0;
+        }
+        while replay.at < step.min(replay.steps.len()) {
+            self.step(&replay.steps[replay.at].1, labels);
+            replay.at += 1;
+        }
+        self.replay = Some(replay);
     }
 
     pub fn kill(&mut self, labels: &Labels) {
@@ -568,8 +1064,11 @@ impl Try {
 
     /// Does what a list of words says, for pictures: `talk`, `talk:guard`,
     /// `next`, a number for the answer in that place from 1 on, `kill:wolf`,
-    /// `item:flour_sack`, `go:gate_post`, `hour:22`, `done:flour_for_the_baker`,
-    /// and `stage:10` for the open story.
+    /// `item:flour_sack`, `go:gate_post`, `enter:meadow`, `use:notice_board`,
+    /// `pass:30` for so many seconds, `arrive`, `lose`, `party` for a quest that
+    /// is shared, `regard:20` for whoever was spoken to last, `hour:22`,
+    /// `done:flour_for_the_baker`, `stage:10` for the open story, and `start:`
+    /// with a quest for the way to where that can begin.
     pub fn play(&mut self, steps: &str, labels: &Labels) -> Result<(), String> {
         for step in steps.split(',').map(str::trim).filter(|s| !s.is_empty()) {
             let (what, with) = step.split_once(':').unwrap_or((step, ""));
@@ -595,6 +1094,37 @@ impl Try {
                 ("go", _) => {
                     set(&mut self.spot);
                     self.reach(labels);
+                }
+                ("enter", _) => {
+                    set(&mut self.area);
+                    self.enter(labels);
+                }
+                ("use", _) => {
+                    set(&mut self.object);
+                    self.use_object(labels);
+                }
+                ("pass", _) if with.parse::<u64>().is_ok() => {
+                    self.pass(with.parse().unwrap_or(0), labels);
+                }
+                ("arrive" | "lose", _) => {
+                    if let Some(escort) = self.character.escorts.first().copied() {
+                        self.follower(escort.who, what == "arrive", labels);
+                    }
+                }
+                ("party", _) => {
+                    if let Some(entry) = self.character.shared.last().copied() {
+                        self.friend_joins(entry, labels);
+                    }
+                }
+                ("regard", _) if with.parse::<i32>().is_ok() => {
+                    if let Ok(who) = labels.names.who(&self.who) {
+                        let regard = with.parse().unwrap_or(0);
+                        self.character.regards.insert(who, regard);
+                    }
+                }
+                ("start", _) if labels.names.stories.contains_key(with) => {
+                    self.jump_to_start(with, labels);
+                    self.arrive(labels, true);
                 }
                 ("hour", _) if with.parse::<u8>().is_ok_and(|hour| hour < 24) => {
                     self.character.hour = with.parse().unwrap_or(0);
@@ -785,6 +1315,104 @@ mod tests {
         assert_eq!(says(&play), [true, true, true]);
         assert_eq!(closed(&play, 21).unwrap(), "the quest is in another stage");
         assert!(closed(&play, 1).unwrap().contains("active already"));
+    }
+
+    #[test]
+    fn the_whole_storyline_is_played_with_one_character() {
+        let folder = Folder::new("play-line");
+        let library = folder.library();
+        let labels = Labels::of(&library);
+        let mut play = started(&library, "flour_for_the_baker");
+        let phase = |play: &Try, key: &str| {
+            let quest = play.character.quests.get(library.names.stories[key].id);
+            quest.map_or(Phase::None, |quest| quest.phase)
+        };
+        play.jump_to_start("the_men_behind_the_wolves", &labels);
+        assert_eq!(play.searches(), Some("The men behind the wolves"));
+        let to = play.arrive(&labels, true).unwrap();
+        assert_eq!(to, "the_men_behind_the_wolves");
+        let index = library.position(&to).unwrap();
+        play.prepare(&library, index);
+        assert_eq!(phase(&play, "wolves_at_the_gate"), Phase::Done);
+        assert_eq!(phase(&play, &to), Phase::None);
+        assert!(play.moments.len() > 3 && !play.record.is_empty());
+        // Another story on the canvas: the character and what it did stay.
+        let record = play.record.len();
+        play.prepare(&library, library.position("wolves_at_the_gate").unwrap());
+        assert_eq!(play.record.len(), record);
+        assert!(
+            play.lit.visited.contains(&NodeId(25)),
+            "its end was reached"
+        );
+        // Back to the first moment, and one step back to here.
+        play.go_back(0);
+        assert_eq!(phase(&play, "wolves_at_the_gate"), Phase::None);
+        play.step_back();
+        assert_eq!(phase(&play, "wolves_at_the_gate"), Phase::Done);
+        assert_eq!(play.record.len(), record);
+    }
+
+    #[test]
+    fn time_runs_out_and_whoever_follows_arrives_or_is_lost() {
+        let folder = Folder::new("play-time");
+        let library = folder.library();
+        let labels = Labels::of(&library);
+        let mut play = started(&library, "the_men_behind_the_wolves");
+        let men = library.names.stories["the_men_behind_the_wolves"].id;
+        play.play("stage:61", &labels).unwrap();
+        assert_eq!(play.next_in(), Some(90));
+        play.play("pass:89", &labels).unwrap();
+        assert_eq!(play.next_in(), Some(1));
+        let stage = |play: &Try| play.character.quests.get(men).and_then(|quest| quest.stage);
+        assert_eq!(stage(&play), Some(NodeId(61)));
+        play.play("pass:1", &labels).unwrap();
+        assert_ne!(stage(&play), Some(NodeId(61)), "the time is over");
+        play.play("stage:67", &labels).unwrap();
+        play.play("pass:1", &labels).unwrap();
+        let who = {
+            let story = labels.story(men).unwrap();
+            let Some(Kind::Stage { objectives, .. }) =
+                graph::node(story, NodeId(67)).map(|n| &n.kind)
+            else {
+                panic!("the stage");
+            };
+            story.key_in(&objectives[0].target).unwrap().to_owned()
+        };
+        play.play(&format!("talk:{who}"), &labels).unwrap();
+        assert_eq!(play.character.escorts.len(), 1);
+        play.play("lose", &labels).unwrap();
+        assert!(play.character.escorts.is_empty());
+        assert!(effects(&play).iter().any(|e| e.contains("does not follow")));
+        play.step_back();
+        play.play("arrive", &labels).unwrap();
+        assert_ne!(stage(&play), Some(NodeId(67)), "the stage is done");
+    }
+
+    #[test]
+    fn a_party_member_joins_a_shared_quest() {
+        let folder = Folder::new("play-party");
+        let mut library = folder.library();
+        let index = library.position("flour_for_the_baker").unwrap();
+        let history = library.entries[index].history.as_mut().unwrap();
+        history.story.quest.as_mut().unwrap().share = true;
+        history.settle(false);
+        library.check();
+        let labels = Labels::of(&library);
+        let mut play = started(&library, "flour_for_the_baker");
+        play.all_stories = false;
+        play.prepare(&library, index);
+        play.play("talk,next,1,party", &labels).unwrap();
+        let friend = play.friend.as_ref().expect("a party member");
+        assert_eq!(friend.quests.iter().count(), 1);
+        assert!(effects(&play)
+            .iter()
+            .any(|e| e.starts_with("Ben: The quest")));
+        play.change_places();
+        assert_eq!(play.character.player, "Ben");
+        // The other way round: a new character is asked.
+        play.reset();
+        play.join(&labels);
+        assert_eq!(play.character.quests.iter().count(), 1);
     }
 
     #[test]

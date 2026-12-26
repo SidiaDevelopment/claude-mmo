@@ -10,7 +10,7 @@ use ids::PieceId;
 use story::file::{parse, Kind, QuestInfo, StoryFile};
 use story::{
     overview, parse_piece, Edit, In, KnownStory, Names, NodeId, Overview, PieceFile, Problem,
-    Sought, StoryEdit, StoryId, Usage,
+    Sought, StoryEdit, StoryId, Usage, World,
 };
 
 use super::canvas::Look;
@@ -214,6 +214,8 @@ pub struct Library {
     pub data: GameData,
     pub names: Names,
     pub facts: Facts,
+    /// What there is without any story.
+    pub world: World,
     pub entries: Vec<Entry>,
     /// Grows when something changes that other stories can ask about.
     pub generation: u64,
@@ -241,6 +243,7 @@ impl Library {
             facts: Facts::of(&data),
             data,
             names: files.names,
+            world: files.world,
             entries,
             generation: 0,
             groups: 0,

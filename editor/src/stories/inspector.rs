@@ -495,10 +495,8 @@ fn plain(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool, wish: &mut Optio
             }
             ui.add_space(4.0);
         }
-        Kind::Var { .. } | Kind::Set { .. } => {
-            if side.vars().is_empty() {
-                ui.weak("The story has no variables yet. Add one under \"Story\".");
-            }
+        Kind::Var { .. } | Kind::Set { .. } if side.vars().is_empty() => {
+            ui.weak("The story has no variables yet. Add one under \"Story\".");
         }
         _ => {}
     }

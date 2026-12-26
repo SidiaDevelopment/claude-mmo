@@ -381,6 +381,17 @@ impl Under {
     }
 }
 
+#[cfg(test)]
+impl Canvas {
+    pub fn folds(&self) -> &Folds {
+        &self.folds
+    }
+
+    pub fn map_rect(&self, story: &StoryFile, view: View) -> Option<Rect> {
+        self.small_map(story, view).map(|map| map.rect)
+    }
+}
+
 impl Canvas {
     /// `story` has to be the one in `around`: a copy of it, as it is changed
     /// while it is drawn. Returns what there is to say about it.
@@ -466,6 +477,10 @@ impl Canvas {
         let (shift, ctrl, alt) =
             ui.input(|i| (i.modifiers.shift, i.modifiers.command, i.modifiers.alt));
 
+        if response.drag_started() {
+            // Keys are for the canvas again, as after a click.
+            ui.memory_mut(|m| m.stop_text_input());
+        }
         if response.drag_started_by(PointerButton::Primary) {
             let from = ui.input(|i| i.pointer.press_origin()).or(pointer);
             let drag = from.map(|from| {
