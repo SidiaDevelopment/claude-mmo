@@ -74,11 +74,11 @@ screen), `town shown`, `in the world`.
 `files.rs` reads a file from the folder if it is there, and else from the
 bundles (`crates/bundle/BUNDLES.md`): the set in `bundles` beside the
 folder, or the one `--bundles FOLDER` names (`Files::use_bundles`). The
-engine gets bytes and never opens a file of the game itself: a model with
-a function for the files it names, a sound, a picture. How files are
+engine gets bytes from it and opens none of these files itself: a model
+with a function for the files it names, a sound, a picture. How files are
 imported and what was imported ahead of time come from the bundles as well
-(`engine::import::set_packed`). The two points above are the only files
-that have to be in the folder.
+(`engine::import::set_packed`). Only `assets/vfx` and `assets/ui` (the
+first two points above) have to be in the folder.
 
 A picture is not decoded when it is read: `Reader::picture` and the
 pictures of a model know their size and what they are, and read their
