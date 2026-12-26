@@ -104,6 +104,12 @@ impl View for Seen<'_> {
         let quests = &self.character.stories.now.quests;
         quests.objective(story, objective)
     }
+
+    /// TODO, revision 4: server agent. It is neither kept nor stored yet, so
+    /// nobody thinks anything of anybody.
+    fn regard(&self, _who: Who) -> i32 {
+        0
+    }
 }
 
 /// What a character carries: worn things are not at hand to be given away.
@@ -320,7 +326,11 @@ impl MapState {
                 .into_iter()
                 .filter(|wanted| !wanted.is_met)
                 .filter_map(|wanted| match wanted.target {
-                    Target::Reach(spot) if is_here(spot) => Some((wanted.story, wanted.node, spot)),
+                    // TODO, revision 4: server agent. Areas are not looked at
+                    // yet: `Stories::on_enter`, `Event::Entered`.
+                    Target::Reach(story::Place::Spot(spot)) if is_here(spot) => {
+                        Some((wanted.story, wanted.node, spot))
+                    }
                     _ => None,
                 })
                 .collect();
@@ -454,6 +464,18 @@ impl MapState {
                     self.offer(id, options.iter().map(|o| cut(&o.text)).collect());
                 }
                 Effect::OpenShop(npc) => shop = Some(Who::Npc(npc)),
+                // TODO, revision 4: server agent. What people think, runs that
+                // wait and offers to the party are not there yet. A run that
+                // waits ends here.
+                Effect::SetRegard { who, .. } => {
+                    tracing::debug!(player = id.0, ?who, "regard is not kept yet");
+                }
+                Effect::Wait { seconds } => {
+                    tracing::warn!(player = id.0, seconds, "a story cannot wait yet: it ends");
+                }
+                Effect::Share(entry) => {
+                    tracing::debug!(player = id.0, story = %entry.story, "quests are not shared yet");
+                }
                 Effect::Ended(Some(fault)) => {
                     tracing::error!(player = id.0, %fault, "a story ended with a fault");
                 }

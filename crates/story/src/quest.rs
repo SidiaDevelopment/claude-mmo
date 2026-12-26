@@ -2,10 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use ids::{ItemId, MonsterId, SpotId, StoryId};
+use ids::{AreaId, ItemId, MonsterId, ObjectId, PersonId, SpotId, StoryId};
 use serde::{Deserialize, Serialize};
 
-use crate::{Entry, NodeId, Outcome, Phase, Reason, Stage, Stories, Story, Target, Who};
+use crate::{By, Entry, NodeId, Outcome, Phase, Place, Reason, Stage, Stories, Story, Target, Who};
 
 /// One quest of one character, as it is to be stored.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -15,6 +15,10 @@ pub struct Quest {
     pub stage: Option<NodeId>,
     /// For each objective of the stage, in its order, how much is done.
     pub counts: Vec<u16>,
+    /// When the time of the stage is over, on the clock that `now` of
+    /// [`QuestBook::change`] is from. None: it has no limit, or that is over.
+    #[serde(default)]
+    pub deadline: Option<u64>,
 }
 
 /// What conditions can ask about a quest.
@@ -24,6 +28,8 @@ pub struct QuestStatus {
     pub stage: Option<NodeId>,
     /// The stage has objectives and all are met.
     pub ready: bool,
+    /// Its time runs.
+    pub timed: bool,
 }
 
 /// What a run does to the quest of its story.
@@ -47,7 +53,25 @@ pub enum Event {
     },
     /// Began to speak to somebody.
     Talked(Who),
+    /// Is close to a spot. Said again and again it counts again.
     Reached(SpotId),
+    /// Is in an area. The same.
+    Entered(AreaId),
+    Used(ObjectId),
+    /// Is there together with somebody who follows.
+    Escorted {
+        who: PersonId,
+        to: Place,
+    },
+}
+
+/// Somebody has to be brought somewhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Escort {
+    pub story: StoryId,
+    pub stage: NodeId,
+    pub who: PersonId,
+    pub to: Place,
 }
 
 /// An objective whose count has changed.
@@ -114,7 +138,56 @@ impl QuestBook {
             phase: quest.phase,
             stage: quest.stage,
             ready: stage.is_some_and(|s| quest.is_ready(s)),
+            timed: quest.deadline.is_some(),
         }
+    }
+
+    /// Who has to follow the character now, in all stages that its quests are
+    /// in. Whoever follows for something that is not in here goes home.
+    pub fn escorts(&self, stories: &Stories) -> Vec<Escort> {
+        let escorts = self.iter().filter_map(|(id, quest)| {
+            let node = quest.stage.filter(|_| quest.phase == Phase::Active)?;
+            let (i, who, to) = stories.get(id)?.stage(node)?.escort()?;
+            let is_open = quest.counts.get(i).copied().unwrap_or(0) == 0;
+            is_open.then_some(Escort {
+                story: id,
+                stage: node,
+                who,
+                to,
+            })
+        });
+        escorts.collect()
+    }
+
+    /// The one who followed is lost: where a run has to begin, if that still
+    /// matters.
+    pub fn lost(&self, stories: &Stories, escort: Escort) -> Option<Entry> {
+        let entry = Entry::new(escort.story, escort.stage).by(By::Lost);
+        let is_open = self.escorts(stories).contains(&escort);
+        is_open.then_some(entry)
+    }
+
+    /// The stages whose time is over: a run has to begin at each. Each is
+    /// returned once; the quest itself stays where it is until the run moves
+    /// it.
+    pub fn time_over(&mut self, now: u64) -> Vec<Entry> {
+        let mut over = Vec::new();
+        for (story, quest) in &mut self.quests {
+            let is_over = quest.deadline.is_some_and(|deadline| deadline <= now);
+            if let Some(stage) = quest.stage.filter(|_| is_over) {
+                quest.deadline = None;
+                over.push(Entry::new(*story, stage).by(By::Timeout));
+            }
+        }
+        over
+    }
+
+    /// When [`QuestBook::time_over`] will next have something.
+    pub fn next_deadline(&self) -> Option<u64> {
+        self.quests
+            .values()
+            .filter_map(|quest| quest.deadline)
+            .min()
     }
 
     /// How much is done of an objective of the stage that the quest is in, 0
@@ -131,7 +204,9 @@ impl QuestBook {
     }
 
     /// Performs [`crate::Effect::Quest`]. `carried`: how many of an item the
-    /// character has, for objectives to collect what is already there.
+    /// character has, for objectives to collect what is already there. `now`:
+    /// seconds on a clock that never stops or goes back, also while the server
+    /// is off, for stages with a time limit.
     ///
     /// Some: the objectives of the stage entered are all met already, so that
     /// a run has to begin there.
@@ -140,6 +215,7 @@ impl QuestBook {
         stories: &Stories,
         story: StoryId,
         step: QuestStep,
+        now: u64,
         carried: impl Fn(ItemId) -> u32,
     ) -> Result<Option<Entry>, Reason> {
         let definition = stories.get(story).ok_or(Reason::Missing)?;
@@ -163,7 +239,10 @@ impl QuestBook {
                 });
                 quest.counts = counts.collect();
                 quest.stage = Some(node);
-                ready = quest.is_ready(stage).then_some(Entry { story, node });
+                quest.deadline = stage
+                    .time_limit
+                    .map(|limit| now.saturating_add(limit.into()));
+                ready = quest.is_ready(stage).then_some(Entry::new(story, node));
             }
             QuestStep::Finish(Outcome::Done) => quest.phase = Phase::Done,
             QuestStep::Finish(Outcome::Failed) => quest.phase = Phase::Failed,
@@ -178,7 +257,10 @@ impl QuestBook {
             Event::Killed(monster) => Target::Kill(monster),
             Event::Carries { item, .. } => Target::Collect(item),
             Event::Talked(who) => Target::Talk(who),
-            Event::Reached(spot) => Target::Reach(spot),
+            Event::Reached(spot) => Target::Reach(Place::Spot(spot)),
+            Event::Entered(area) => Target::Reach(Place::Area(area)),
+            Event::Used(object) => Target::Use(object),
+            Event::Escorted { who, to } => Target::Escort { who, to },
         };
         let mut happening = Happening::default();
         for &entry in stories.stages_for(target) {

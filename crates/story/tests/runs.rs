@@ -5,7 +5,7 @@ mod common;
 use common::*;
 use serde_json::{json, Value};
 use story::{
-    advance, Change, Effect, Entry, Event, Exchange, Fault, Happened, NodeId, Outcome, Phase,
+    advance, By, Change, Effect, Entry, Event, Exchange, Fault, Happened, NodeId, Outcome, Phase,
     Quest, QuestBook, QuestStep, Reason, Run, Sandbox, ShownOption, Speaker, Stories, StoryId,
     Talk, Turn, Unexpected, Value as Gives, VarId, Waits, Weather, MAX_STEPS,
 };
@@ -13,10 +13,7 @@ use story::{
 const TEST: StoryId = StoryId(1);
 
 fn entry(node: u16) -> Entry {
-    Entry {
-        story: TEST,
-        node: NodeId(node),
-    }
+    Entry::new(TEST, NodeId(node))
 }
 
 fn turn(stories: &Stories, who: &Sandbox, run: &Run, happened: Happened) -> Turn {
@@ -55,7 +52,7 @@ fn active(stories: &Stories, stage: Option<u16>) -> Sandbox {
         stage.map(|s| QuestStep::Stage(NodeId(s))),
     ];
     for step in steps.into_iter().flatten() {
-        who.quests.change(stories, TEST, step, |_| 0).unwrap();
+        who.quests.change(stories, TEST, step, 0, |_| 0).unwrap();
     }
     who
 }
@@ -351,7 +348,7 @@ fn kills_and_pickups_need_the_active_quest() {
     who.hour = 3;
     assert_eq!(begin(&who).0, [entry(4), entry(5)]);
     let step = QuestStep::Finish(Outcome::Done);
-    who.quests.change(&stories, TEST, step, |_| 0).unwrap();
+    who.quests.change(&stories, TEST, step, 0, |_| 0).unwrap();
     assert_eq!(begin(&who), (vec![], vec![]));
     let view = who.view(&stories);
     assert!(stories.on_pickup(FLOUR, &view, &mut |_| 0).is_empty());
@@ -494,7 +491,7 @@ fn what_belongs_to_an_exchange() {
 
     // What is not possible afterwards is not begun: nothing is exchanged.
     let step = QuestStep::Finish(Outcome::Done);
-    who.quests.change(&stories, TEST, step, |_| 0).unwrap();
+    who.quests.change(&stories, TEST, step, 0, |_| 0).unwrap();
     let refused = begin(&stories, &who, 1);
     assert_eq!(refused.effects.last(), Some(&fault(3, Reason::AlreadyDone)));
 }
@@ -536,6 +533,7 @@ fn a_run_of_a_story_that_is_gone_ends() {
             story: StoryId(story),
             node: NodeId(node),
             who: Some(BAKER),
+            by: By::Itself,
             waits,
             rolls: Default::default(),
         };
@@ -617,7 +615,7 @@ fn a_stage_can_be_ready_from_the_beginning() {
     let stories = hunt(false);
     let mut book = active(&stories, Some(3)).quests;
     let step = QuestStep::Stage(NodeId(4));
-    let enter = |book: &mut QuestBook, has: u32| book.change(&stories, TEST, step, |_| has);
+    let enter = |book: &mut QuestBook, has: u32| book.change(&stories, TEST, step, 0, |_| has);
     assert_eq!(enter(&mut book, 2), Ok(None));
     assert_eq!(book.get(TEST).unwrap().counts, [2]);
     assert_eq!(enter(&mut book, 70000), Ok(Some(entry(4))));
@@ -631,7 +629,7 @@ fn start_stage_and_finish() {
         let stories = hunt(repeatable);
         let mut book = QuestBook::default();
         let mut change = |step| {
-            let result = book.change(&stories, TEST, step, |_| 0);
+            let result = book.change(&stories, TEST, step, 0, |_| 0);
             (result, book.get(TEST).cloned().unwrap_or_default())
         };
         let quest = |phase| Quest {
@@ -649,6 +647,7 @@ fn start_stage_and_finish() {
             phase: Phase::Active,
             stage: Some(NodeId(3)),
             counts: vec![0; 4],
+            deadline: None,
         };
         assert_eq!(change(stage), (Ok(None), in_stage.clone()));
         // Ignored: it does not go back to the beginning.
@@ -675,6 +674,7 @@ fn stored_quests_that_do_not_fit_do_no_harm() {
         phase: Phase::Active,
         stage: Some(NodeId(stage)),
         counts: counts.to_vec(),
+        deadline: None,
     };
     for (id, quest) in [
         (1, quest(3, &[1])),
@@ -809,7 +809,9 @@ fn entries_belong_to_a_part_of_the_quest() {
     };
     let mut who = Sandbox::default();
     assert_eq!(offered(&who), (vec![1], vec![]));
-    let refused = who.quests.change(&stories, TEST, QuestStep::Start, |_| 0);
+    let refused = who
+        .quests
+        .change(&stories, TEST, QuestStep::Start, 0, |_| 0);
     assert_eq!(refused, Err(Reason::Requires));
     assert_eq!(
         begin(&stories, &who, 12).effects,
@@ -819,21 +821,21 @@ fn entries_belong_to_a_part_of_the_quest() {
     // A quest that is active is not done.
     let mut other = |step| {
         who.quests
-            .change(&stories, StoryId(7), step, |_| 0)
+            .change(&stories, StoryId(7), step, 0, |_| 0)
             .unwrap()
     };
     other(QuestStep::Start);
     assert_eq!(offered(&who), (vec![1], vec![]));
     let mut other = |step| {
         who.quests
-            .change(&stories, StoryId(7), step, |_| 0)
+            .change(&stories, StoryId(7), step, 0, |_| 0)
             .unwrap()
     };
     other(QuestStep::Finish(Outcome::Done));
     assert_eq!(offered(&who), (vec![1, 2], vec![]));
 
     let change = |who: &mut Sandbox, step| {
-        who.quests.change(&stories, TEST, step, |_| 0).unwrap();
+        who.quests.change(&stories, TEST, step, 0, |_| 0).unwrap();
         offered(who)
     };
     assert_eq!(change(&mut who, QuestStep::Start), (vec![1, 3], vec![]));
@@ -893,7 +895,7 @@ fn why_an_entry_is_not_offered() {
     );
     who.gold = 1;
     let mut step = |story, step| {
-        who.quests.change(&stories, story, step, |_| 0).unwrap();
+        who.quests.change(&stories, story, step, 0, |_| 0).unwrap();
         why(&who)
     };
     step(StoryId(7), QuestStep::Start);
@@ -947,7 +949,7 @@ fn counts_of_objectives() {
     who.kill(&stories, WOLF);
     assert!(holds(&who));
     who.quests
-        .change(&stories, TEST, QuestStep::Stage(NodeId(4)), |_| 0)
+        .change(&stories, TEST, QuestStep::Stage(NodeId(4)), 0, |_| 0)
         .unwrap();
     assert!(!holds(&who));
 }

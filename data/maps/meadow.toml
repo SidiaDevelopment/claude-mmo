@@ -133,3 +133,24 @@ monster = "alpha_wolf"
 center = [50.0, 50.0]
 radius = 4.0
 count = 1
+
+# Places and things for the stories, see the end of town.toml.
+[[area]]
+id = 2
+key = "crew_camp"
+name = "the camp of the crew"
+shape = { circle = { center = [0.0, -50.0], radius = 13.0 } }
+
+[[area]]
+id = 3
+key = "greyfangs_den"
+name = "Greyfang's den"
+shape = { circle = { center = [50.0, 50.0], radius = 11.0 } }
+
+[[object]]
+id = 2
+key = "signal_fire"
+name = "the signal fire"
+model = "models/firewood_low.gltf"
+position = [9.0, -43.0]
+yaw_degrees = 30.0

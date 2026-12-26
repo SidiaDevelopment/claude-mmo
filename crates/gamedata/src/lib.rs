@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ids::{ActivityId, Id, ItemId, MapId, MonsterId, NpcId, SkillId};
+use ids::{ActivityId, AreaId, Id, ItemId, MapId, MonsterId, NpcId, ObjectId, SkillId};
 use serde::{Deserialize, Serialize};
 
 use numbers::{Entry, File, Numbers};
@@ -21,12 +21,14 @@ use people::PeopleFile;
 
 mod numbers;
 mod people;
+mod places;
 mod registry;
 mod stories;
 mod terrain;
 
 pub use ids;
 pub use people::{DayEntry, People, Person, PersonKind, Pose, Route, Spot, Stay};
+pub use places::{Area, ObjectDef, Shape};
 pub use registry::{Registry, Thing};
 pub use stories::{StoryFiles, StoryProblem};
 pub use story;
@@ -432,6 +434,12 @@ pub struct MapDef {
     pub portal: Vec<Portal>,
     #[serde(default)]
     pub npc: Vec<NpcPlacement>,
+    /// Parts of the map that stories can name.
+    #[serde(default)]
+    pub area: Vec<Area>,
+    /// Things that players can use.
+    #[serde(default)]
+    pub object: Vec<ObjectDef>,
     /// The ground, if the map file has a `[terrain]` section with a height
     /// file. None: flat at height 0. Set by [`GameData::load`]; the pictures
     /// it is made of are files of their own.
@@ -532,7 +540,11 @@ impl GameData {
             numbered::<ActivityId>(dir, "activities.toml", &mut retired)?;
         let mut map_ids = Numbers::<MapId>::new();
         map_ids.retire(&mut retired, MapId::KIND)?;
-        let retired_stories = stories::retired(&mut retired)?;
+        let mut area_ids = Numbers::<AreaId>::new();
+        area_ids.retire(&mut retired, AreaId::KIND)?;
+        let mut object_ids = Numbers::<ObjectId>::new();
+        object_ids.retire(&mut retired, ObjectId::KIND)?;
+        let retired_stories = stories::Retired::take(&mut retired)?;
         retired.finish()?;
 
         let items = holders(items, |_| Ok(()))?;
@@ -566,6 +578,12 @@ impl GameData {
             if key != entry.name.strip_suffix(".toml") {
                 let key = key.unwrap_or_default();
                 return Err(entry.error(format!("a map must be in a file named {key}.toml")));
+            }
+            for area in entry.entries(AreaId::KIND) {
+                area_ids.add(&area)?;
+            }
+            for object in entry.entries(ObjectId::KIND) {
+                object_ids.add(&object)?;
             }
             map_files.push(entry);
         }
@@ -631,6 +649,24 @@ impl GameData {
         data.validate()?;
         let stories = StoryFiles::read(dir, &data, retired_stories)?;
         Ok((data, stories))
+    }
+
+    /// An area and the map that it is on.
+    pub fn area(&self, id: AreaId) -> Option<(&MapDef, &Area)> {
+        let mut areas = self
+            .maps
+            .iter()
+            .flat_map(|m| m.area.iter().map(move |a| (m, a)));
+        areas.find(|(_, area)| area.id == id)
+    }
+
+    /// An object and the map that it is on.
+    pub fn object(&self, id: ObjectId) -> Option<(&MapDef, &ObjectDef)> {
+        let mut objects = self
+            .maps
+            .iter()
+            .flat_map(|m| m.object.iter().map(move |o| (m, o)));
+        objects.find(|(_, object)| object.id == id)
     }
 
     /// Looks for the data directory: `$MMO_DATA_DIR`, then `./data`, then
@@ -956,6 +992,25 @@ impl GameData {
                         self.npcs.label(n.npc)
                     ));
                 }
+            }
+            for area in &map.area {
+                if area.name.trim().is_empty() || !area.shape.is_valid(inside) {
+                    return bad(format!(
+                        "map {}: area {} needs a name, and a circle, or a polygon of at least 3 points, inside the map",
+                        map.key, area.key
+                    ));
+                }
+            }
+            for object in &map.object {
+                let is_named =
+                    !object.name.trim().is_empty() && object.model.as_deref() != Some("");
+                if !is_named || !inside(object.position) || !object.yaw_degrees.is_finite() {
+                    return bad(format!(
+                        "map {}: object {} needs a name, a place inside the map, and no empty model",
+                        map.key, object.key
+                    ));
+                }
+                on_ground(&format!("the object {}", object.key), map, object.position)?;
             }
             if map.safe && !map.spawner.is_empty() {
                 return bad(format!(

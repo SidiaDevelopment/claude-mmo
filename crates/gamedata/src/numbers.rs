@@ -95,6 +95,22 @@ impl Entry {
         DataError::Invalid(format!("{}: {what}", self.name))
     }
 
+    /// Copies of all `[[kind]]` within this entry, to be checked. What is no
+    /// list of tables is refused when the holder is made.
+    pub fn entries(&self, kind: &str) -> Vec<Entry> {
+        let list = self.table.get(kind).and_then(Value::as_array);
+        let tables = list.into_iter().flatten().filter_map(Value::as_table);
+        let entries = tables.enumerate().map(|(i, table)| {
+            let name = match table.get("key") {
+                Some(Value::String(key)) => format!("{}, {kind} {key}", self.name),
+                _ => format!("{}, {kind} number {}", self.name, i + 1),
+            };
+            let table = table.clone();
+            Entry { name, table }
+        });
+        entries.collect()
+    }
+
     /// Replaces the keys at `path`, which goes through tables and lists alike,
     /// for example `["loot", "item"]`. What is not there needs no id.
     pub fn resolve<I: Id>(&mut self, path: &[&str], ids: &Numbers<I>) -> Result<(), DataError> {

@@ -323,6 +323,7 @@ fn in_stage(stage: u16, counts: &[u16]) -> Quest {
         phase: Phase::Active,
         stage: Some(NodeId(stage)),
         counts: counts.to_vec(),
+        deadline: None,
     }
 }
 
@@ -409,6 +410,7 @@ fn a_party_shares_its_kills() {
         phase: Phase::Active,
         stage: Some(NodeId(stage)),
         counts: vec![0],
+        deadline: None,
     };
     t.enter_again(|row| row.stories.quests = vec![(story("wolves"), wolves(10))]);
     let friend = Uuid::new_v4();
@@ -981,6 +983,7 @@ fn a_stage_that_no_longer_exists_ends_the_quest() {
         phase: Phase::Active,
         stage: Some(NodeId(99)),
         counts: vec![1],
+        deadline: None,
     };
     let unknown = protocol::StoryId(777);
     t.enter_again(|row| {
@@ -1015,6 +1018,7 @@ fn a_stage_that_asks_for_less_goes_on() {
         phase: Phase::Active,
         stage: Some(NodeId(10)),
         counts: vec![9],
+        deadline: None,
     };
     t.enter_again(|row| row.stories.quests = vec![(story("wolves"), hunt)]);
     assert_eq!(t.quest("wolves"), Some((QuestPhase::Active, 12, vec![0])));
@@ -1050,6 +1054,7 @@ async fn only_what_is_newer_is_written(pool: PgPool) {
         phase: Phase::Active,
         stage: Some(NodeId(10)),
         counts: vec![3, 0, 7],
+        deadline: None,
     };
     let done = Quest {
         phase: Phase::Done,

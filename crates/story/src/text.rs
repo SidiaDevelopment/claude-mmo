@@ -3,10 +3,10 @@ use crate::{NodeId, VarId};
 /// A text with places to be filled in: `{player}`, `{var:<id>}` and
 /// `{box:<id>}`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Text(Vec<Piece>);
+pub struct Text(Vec<Part>);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Piece {
+enum Part {
     Plain(String),
     Player,
     Shown(Shown),
@@ -28,7 +28,7 @@ impl Text {
         while let Some(start) = rest.find(['{', '}']) {
             let (plain, from) = rest.split_at(start);
             if !plain.is_empty() {
-                pieces.push(Piece::Plain(plain.to_owned()));
+                pieces.push(Part::Plain(plain.to_owned()));
             }
             let end = from.find('}').filter(|_| from.starts_with('{'));
             let Some(end) = end else {
@@ -39,9 +39,9 @@ impl Text {
             let number = name.split_once(':');
             let number = number.and_then(|(what, id)| Some((what, id.parse().ok()?)));
             match (name, number) {
-                ("player", _) => pieces.push(Piece::Player),
-                (_, Some(("var", id))) => pieces.push(Piece::Shown(Shown::Var(VarId(id)))),
-                (_, Some(("box", id))) => pieces.push(Piece::Shown(Shown::Box(NodeId(id)))),
+                ("player", _) => pieces.push(Part::Player),
+                (_, Some(("var", id))) => pieces.push(Part::Shown(Shown::Var(VarId(id)))),
+                (_, Some(("box", id))) => pieces.push(Part::Shown(Shown::Box(NodeId(id)))),
                 _ => problems.push(format!(
                     "{{{name}}} in a text means nothing; there are {{player}}, {{var:<id>}} \
                      and {{box:<id>}}"
@@ -50,7 +50,7 @@ impl Text {
             rest = &from[end + 1..];
         }
         if !rest.is_empty() {
-            pieces.push(Piece::Plain(rest.to_owned()));
+            pieces.push(Part::Plain(rest.to_owned()));
         }
         (Self(pieces), problems)
     }
@@ -58,7 +58,7 @@ impl Text {
     /// The numbers that it shows.
     pub fn shows(&self) -> impl Iterator<Item = Shown> + '_ {
         self.0.iter().filter_map(|piece| match piece {
-            Piece::Shown(shown) => Some(*shown),
+            Part::Shown(shown) => Some(*shown),
             _ => None,
         })
     }
@@ -70,12 +70,22 @@ impl Text {
     /// Writes the numbers into it that are always the same.
     pub(crate) fn settle(&mut self, number: impl Fn(Shown) -> Option<i64>) {
         for piece in &mut self.0 {
-            if let Piece::Shown(shown) = piece {
+            if let Part::Shown(shown) = piece {
                 if let Some(number) = number(*shown) {
-                    *piece = Piece::Plain(number.to_string());
+                    *piece = Part::Plain(number.to_string());
                 }
             }
         }
+    }
+
+    /// `numbers`: one for each that it [shows](Self::shows), in order. One that
+    /// is missing is a "?".
+    pub fn fill_in(&self, player: &str, numbers: &[i64]) -> String {
+        let mut numbers = numbers.iter();
+        self.fill(player, |_| {
+            let number = numbers.next();
+            number.map_or_else(|| "?".into(), i64::to_string)
+        })
     }
 
     /// `number`: how a number is shown that belongs to the story of the text.
@@ -83,9 +93,9 @@ impl Text {
         let mut filled = String::new();
         for piece in &self.0 {
             match piece {
-                Piece::Plain(text) => filled.push_str(text),
-                Piece::Player => filled.push_str(player),
-                Piece::Shown(shown) => filled.push_str(&number(*shown)),
+                Part::Plain(text) => filled.push_str(text),
+                Part::Player => filled.push_str(player),
+                Part::Shown(shown) => filled.push_str(&number(*shown)),
             }
         }
         filled

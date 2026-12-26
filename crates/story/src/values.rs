@@ -40,6 +40,8 @@ pub enum Value {
     Item(ItemId),
     Monster(MonsterId),
     Person(Who),
+    /// Nothing that can be shown: only in a piece that is checked by itself.
+    Unknown,
 }
 
 /// What is attached to a condition pin: the place of a value box in
@@ -61,6 +63,8 @@ pub(crate) enum Rule {
     /// The same always.
     Gives(Value),
     Var(VarId),
+    /// None only while a story with a mistake is checked.
+    Regard(Option<Who>),
     Carried(ItemId),
     Gold,
     Level,
@@ -99,6 +103,7 @@ pub(crate) struct Sight<'a> {
     pub view: &'a dyn View,
     pub story: &'a Story,
     pub vars: Vec<(VarId, i32)>,
+    pub regards: Vec<(Who, i32)>,
     pub started: bool,
     pub rolls: Rolls,
     /// An exchange that is not done yet: for what is done together with it.
@@ -114,6 +119,7 @@ impl<'a> Sight<'a> {
             view,
             story,
             vars: Vec::new(),
+            regards: Vec::new(),
             started: false,
             rolls: Rolls::new(),
             traded: None,
@@ -123,6 +129,11 @@ impl<'a> Sight<'a> {
     pub fn var(&self, id: VarId) -> i32 {
         let changed = self.vars.iter().rev().find(|(var, _)| *var == id);
         changed.map_or_else(|| self.view.var(self.story.id, id), |(_, value)| *value)
+    }
+
+    pub fn regard(&self, who: Who) -> i32 {
+        let changed = self.regards.iter().rev().find(|(other, _)| *other == who);
+        changed.map_or_else(|| self.view.regard(who), |(_, value)| *value)
     }
 
     pub fn quest(&self, story: StoryId) -> QuestStatus {
@@ -225,15 +236,22 @@ impl<'a> Sight<'a> {
     }
 
     pub fn fill(&mut self, text: &Text, dice: &mut Dice) -> String {
+        let numbers = self.numbers(text, dice);
+        text.fill_in(self.view.player(), &numbers)
+    }
+
+    /// What a text shows, in order.
+    pub fn numbers(&mut self, text: &Text, dice: &mut Dice) -> Vec<i64> {
         let mut known = Known::new();
-        text.fill(self.view.player(), |shown| match shown {
-            Shown::Var(id) => self.var(id).to_string(),
+        let numbers = text.shows().map(|shown| match shown {
+            Shown::Var(id) => self.var(id).into(),
             Shown::Box(id) => {
                 let place = self.story.place(id);
                 let number = place.map(|place| self.num(Num::Box(place), 1, &mut known, dice));
-                number.unwrap_or(0).to_string()
+                number.unwrap_or(0)
             }
-        })
+        });
+        numbers.collect()
     }
 
     // That a line joins equal types is checked: the other cases cannot be.
@@ -281,6 +299,7 @@ impl<'a> Sight<'a> {
         let number = match rule {
             Rule::Gives(value) => return *value,
             Rule::Var(var) => self.var(*var).into(),
+            Rule::Regard(who) => who.map_or(0, |who| self.regard(who)).into(),
             Rule::Carried(item) => self.carried(*item),
             Rule::Gold => self.gold(),
             Rule::Level => self.view.level().into(),

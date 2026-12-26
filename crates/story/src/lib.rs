@@ -13,63 +13,100 @@
 //!    waits to the next and returns [`Effect`]s, which the caller performs.
 //! 5. **Quests of one character**: [`QuestBook`].
 //!
+//! Parts that several stories use are in [`PieceFile`]s. [`compile`] builds
+//! them in, so that everything from 3 on never sees one.
+//!
 //! For the editor: stories in plain English, [`Words`]; one story told in
-//! order, [`outline`]; the storylines, [`overview`], and what changes them.
+//! order, [`outline`]; the storylines, [`overview`], and what changes them;
+//! [`search`] and [`where_used`]; the [`rewards_table`].
+//!
+//! [`walk`] plays a quest in every way there is and finds dead ends.
 //!
 //! [`Sandbox`] puts 3 to 5 together for a single pretended character: for
 //! tests, for the editor, and as the example of how a caller has to do it.
 
+mod build_in;
+mod canvas;
 mod compile;
+mod cut;
 pub mod file;
 mod links;
+mod marks;
 mod names;
 mod outline;
+mod piece;
 mod problem;
 mod quest;
 mod questlines;
+mod rewards;
 mod rewire;
 mod run;
 mod sandbox;
+mod search;
 mod slots;
 mod stories;
 mod text;
 mod values;
 mod view;
+mod walk;
 mod words;
 
 use std::fmt;
 
-use ids::{NpcId, PersonId};
+use ids::{AreaId, NpcId, PersonId, SpotId};
 use serde::{Deserialize, Serialize};
 
-pub use compile::{check, compile};
+pub use build_in::{BuiltIn, Inside, MAX_NESTING};
+pub use canvas::{Canvas, Group, Note};
+pub use compile::{check, check_piece, compile};
+pub use cut::{Cut, Uncut};
 pub use ids::StoryId;
+pub use marks::Mark;
 pub use names::{KnownNpc, KnownStory, Names};
 pub use outline::{outline, Deed, Does, Ending, Outline, OutlineLine, Part, StagePart, WhenLine};
+pub use piece::{parse_piece, ParsedPiece, PieceFile, PieceInput};
 pub use problem::{Problem, Severity};
-pub use quest::{Event, Happening, Progress, Quest, QuestBook, QuestStatus, QuestStep};
+pub use quest::{Escort, Event, Happening, Progress, Quest, QuestBook, QuestStatus, QuestStep};
 pub use questlines::{
     overview, put_in_line, remove_requirement, rename_line, require, Arrow, Edit, Overview,
     QuestCard, Questline, Refused, Reward, StageShort, Talker,
+};
+pub use rewards::{
+    line_sums, rewards_from_csv, rewards_table, rewards_to_csv, set_level, set_reward, Cell,
+    ItemCell, LineSum, RewardAt, RewardRow,
 };
 pub use rewire::{Ready, StoryEdit, Unfit};
 pub use run::{
     advance, Change, Effect, Fault, Happened, Reason, Run, ShownOption, Turn, Unexpected, Waits,
     MAX_STEPS,
 };
-pub use sandbox::{Sandbox, Talked};
+pub use sandbox::{Asked, Sandbox, Talked};
+pub use search::{search, where_used, Hit, HitAt, In, Sought, Usage};
 pub use slots::{Held, SlotAt, SlotInfo, SlotType};
 pub use stories::{
-    Entry, Exchange, Objective, QuestInfo, Stage, Stories, Story, Talk, Target, Topic, OTHER_TOPIC,
+    By, Entry, Exchange, Objective, QuestInfo, Stage, Stories, Story, Talk, Target, Topic,
+    OTHER_TOPIC,
 };
 pub use text::{Shown, Text};
 pub use values::{Value, WhyNot, MAX_DEPTH};
 pub use view::{Dice, View};
-pub use words::{StoryTitle, Titles, Words};
+pub use walk::{
+    walk, way_to_start, Act, Bounds, Finding, Found, NoWay, Setting, Walked, Way, WayStep, World,
+};
+pub use words::{PieceTitle, StoryTitle, Titles, Words};
 
 /// Most options, outs, inputs, objectives, or things in an exchange, that one
 /// node can have, and most quests that one can require.
 pub const MAX_PARTS: usize = 32;
+
+/// The variables from here on belong to the choices with answers that can be
+/// chosen only once: this number and that of the box. Bit n of the value is
+/// set when the answer n (0 is the first) was chosen. They are stored like any
+/// other variable, and a story can have none of its own here.
+pub const FIRST_ONCE_VAR: VarId = VarId(0x8000);
+
+/// Most and least that somebody can think of a player.
+pub const MAX_REGARD: i32 = 100;
 
 macro_rules! numbers_within_a_story {
     ($($(#[$doc:meta])* $name:ident;)+) => {$(
@@ -102,6 +139,16 @@ pub enum Who {
     /// One of the townsfolk.
     Person(PersonId),
     Npc(NpcId),
+}
+
+/// Where one can be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Place {
+    /// Close to a place of the townsfolk.
+    Spot(SpotId),
+    /// Within an area of a map.
+    Area(AreaId),
 }
 
 /// Whose line it is.

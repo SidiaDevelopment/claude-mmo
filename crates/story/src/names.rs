@@ -1,12 +1,14 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
-use ids::{ItemId, MonsterId, NpcId, PersonId, SpotId, StoryId};
+use ids::{AreaId, ItemId, MonsterId, NpcId, ObjectId, PersonId, PieceId, SpotId, StoryId};
 
 use crate::file::{Kind, StoryFile};
-use crate::{NodeId, Who};
+use crate::piece::PieceFile;
+use crate::{NodeId, Place, Who};
 
 /// Everything a story can refer to, by its key. `gamedata` fills it in; the
-/// editor keeps `stories` up to date while somebody edits.
+/// editor keeps `stories` and `pieces` up to date while somebody edits.
 #[derive(Debug, Clone, Default)]
 pub struct Names {
     pub persons: HashMap<String, PersonId>,
@@ -14,11 +16,16 @@ pub struct Names {
     pub monsters: HashMap<String, MonsterId>,
     pub items: HashMap<String, ItemId>,
     pub spots: HashMap<String, SpotId>,
+    pub areas: HashMap<String, AreaId>,
+    pub objects: HashMap<String, ObjectId>,
+    /// By the key inside of the file. They are built into the stories.
+    pub pieces: HashMap<String, Arc<PieceFile>>,
     /// By the key inside of the file. The story that is checked may be among
     /// them or not.
     pub stories: HashMap<String, KnownStory>,
     /// Numbers of deleted stories.
     pub retired: HashSet<StoryId>,
+    pub retired_pieces: HashSet<PieceId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +69,16 @@ impl Names {
             (None, Some(npc)) => Ok(Who::Npc(npc.id)),
             (None, None) => Err(format!("there is no person or npc {key:?}")),
             (Some(_), Some(_)) => Err(format!("{key:?} is both a person and an npc")),
+        }
+    }
+
+    /// Somewhere to be; Err is what is wrong with the key.
+    pub fn place(&self, key: &str) -> Result<Place, String> {
+        match (self.spots.get(key), self.areas.get(key)) {
+            (Some(id), None) => Ok(Place::Spot(*id)),
+            (None, Some(id)) => Ok(Place::Area(*id)),
+            (None, None) => Err(format!("there is no spot or area {key:?}")),
+            (Some(_), Some(_)) => Err(format!("{key:?} is both a spot and an area")),
         }
     }
 

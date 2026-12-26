@@ -8,7 +8,7 @@ use std::cmp::Reverse;
 
 use gamedata::GameData;
 use protocol::{QuestPhase, StoryId};
-use story::{NodeId, Objective, Stage, Story, Target, Who};
+use story::{NodeId, Objective, Place, Stage, Story, Target, Who};
 
 use super::log::Tone;
 use super::World;
@@ -80,6 +80,18 @@ impl ObjectiveView {
     }
 }
 
+/// "the gate post"
+fn named(data: &GameData, place: Place) -> &str {
+    let name = match place {
+        Place::Spot(id) => {
+            let mut maps = data.people.iter();
+            maps.find_map(|p| p.spots.get(id)).map(|spot| &spot.name)
+        }
+        Place::Area(id) => data.area(id).map(|(_, area)| &area.name),
+    };
+    name.map_or("the place", String::as_str)
+}
+
 fn objective(data: &GameData, objective: &Objective, count: u16) -> ObjectiveView {
     let name = |name: Option<&String>| name.cloned().unwrap_or_else(|| "something unknown".into());
     let (what, counted) = match objective.target {
@@ -96,14 +108,15 @@ fn objective(data: &GameData, objective: &Objective, count: u16) -> ObjectiveVie
             let name = name.map_or("somebody", String::as_str);
             (format!("Speak to {name}"), objective.count > 1)
         }
-        Target::Reach(id) => {
-            // Places have no names for players yet, only keys such as `gate_post`.
-            let mut maps = data.people.iter();
-            let spot = maps.find_map(|p| p.spots.get(id));
-            let name = spot.map_or("the place".into(), |s| {
-                format!("the {}", s.key.replace('_', " "))
-            });
-            (format!("Go to {name}"), objective.count > 1)
+        Target::Reach(place) => (format!("Go to {}", named(data, place)), objective.count > 1),
+        Target::Use(id) => {
+            let name = data.object(id).map_or("something", |(_, o)| &o.name);
+            (format!("Use {name}"), objective.count > 1)
+        }
+        Target::Escort { who, to } => {
+            let person = data.people.iter().find_map(|p| p.persons.get(who));
+            let name = person.map_or("somebody", |p| &p.name);
+            (format!("Bring {name} to {}", named(data, to)), false)
         }
     };
     ObjectiveView {
@@ -125,8 +138,8 @@ fn line(info: &story::QuestInfo) -> String {
 
 impl World {
     fn words(&self, text: &story::Text) -> String {
-        // Variables, and what is worked out from them, are not sent to the
-        // client.
+        // TODO, revision 4: server agent. The numbers of
+        // `Story::stage_values`, once they are sent, go into `Text::fill_in`.
         text.fill(&self.name, |_| "?".into())
     }
 

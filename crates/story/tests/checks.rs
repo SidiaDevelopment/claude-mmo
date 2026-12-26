@@ -159,7 +159,8 @@ fn unknown_keys() {
         ("kill", "monster"),
         ("collect", "item"),
         ("talk", "person or npc"),
-        ("reach", "spot"),
+        ("reach", "spot or area"),
+        ("use", "object"),
     ] {
         error(
             &step(json!({ "kind": "stage", "text": "Go.",
@@ -569,7 +570,7 @@ fn types_of_lines() {
         // Nothing gives a spot.
         (
             objective("reach", from(32), json!(1)),
-            "the target of objective 2 takes a spot, but node 32",
+            "the target of objective 2 takes a spot or an area, but node 32",
         ),
         (
             step("branch", json!({ "when": 33 })),
@@ -686,11 +687,15 @@ fn numbers_in_their_range() {
 fn numbers_in_texts() {
     // The client reads the quest log from its own files.
     let mut story = with(json!([node(20, "level", json!({}))]));
-    story["nodes"][2]["text"] = json!("Go, {player}. {box:20}");
-    warning(&story, "node 3: the quest log shows a \"?\"");
-    story["nodes"][2]["text"] = json!("Go.");
     story["quest"]["summary"] = json!("{box:20}");
-    warning(&story, "test: the quest log shows a \"?\"");
+    warning(&story, "test: the summary shows a \"?\"");
+    // The server sends the numbers of a stage.
+    story["quest"]["summary"] = json!("");
+    story["nodes"][2]["text"] = json!("Go, {player}. {box:20}");
+    assert_eq!(said(&story), []);
+    let mut story = with(json!([node(20, "roll", json!({ "from": 1, "to": 6 }))]));
+    story["nodes"][2]["text"] = json!("{box:20}");
+    warning(&story, "node 3: the quest log shows a `roll`");
     let mut story = with(json!([node(20, "number", json!({ "value": 3 }))]));
     story["nodes"][2]["text"] = json!("Kill {box:20}.");
     assert_eq!(said(&story), []);

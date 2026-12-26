@@ -6,12 +6,13 @@ use ids::{ItemId, NpcId, StoryId};
 use serde::{Deserialize, Serialize};
 
 use crate::file::SetOp;
+use crate::file::MAX_WAIT;
 use crate::quest::may_start;
-use crate::stories::{Deal, Next, Node, Step};
+use crate::stories::{once_bit, once_var, Deal, Next, Node, Step};
 use crate::values::{Known, Num, Rolls, Sight};
 use crate::{
-    Dice, Entry, Exchange, NodeId, Phase, QuestStep, Speaker, Stories, Story, Text, VarId, View,
-    Who,
+    By, Dice, Entry, Exchange, NodeId, Phase, QuestStep, Speaker, Stories, Story, Text, VarId,
+    View, Who, MAX_REGARD,
 };
 
 /// So many nodes can follow each other before the run has to wait or end.
@@ -25,6 +26,9 @@ pub struct Run {
     pub node: NodeId,
     /// The one spoken to. None: a run without a conversation.
     pub who: Option<Who>,
+    /// [`Entry::by`]
+    #[serde(default)]
+    pub by: By,
     pub waits: Waits,
     /// What its `roll` boxes have given so far: the same to all that ask.
     #[serde(default)]
@@ -43,6 +47,8 @@ pub enum Waits {
     Choice(Vec<u8>),
     /// [`Happened::ExchangeOk`] or [`Happened::ExchangeFailed`]
     Exchange,
+    /// [`Happened::Waited`]: see [`Effect::Wait`].
+    Time,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +60,8 @@ pub enum Happened {
     Chosen(u8),
     ExchangeOk,
     ExchangeFailed,
+    /// The seconds have passed.
+    Waited,
 }
 
 /// What the caller has to do, in the order of the list, before it advances any
@@ -74,6 +82,21 @@ pub enum Effect {
         var: VarId,
         value: i32,
     },
+    /// Store what somebody thinks of the character from now on.
+    SetRegard {
+        who: Who,
+        value: i32,
+    },
+    /// Advance the run after so many seconds, at least 1. Unlike an exchange
+    /// it keeps nothing else from happening, and any number of runs of a
+    /// character can wait. Not stored: it is lost when the character leaves.
+    Wait {
+        seconds: u32,
+    },
+    /// The quest that the character has just begun is for the whole party:
+    /// ask everybody near for whom [`Stories::is_due`] holds of this entry. For
+    /// those who say yes, and for whom it still holds, a run begins there.
+    Share(Entry),
     /// Try this and advance the run with the outcome. If it works, all of
     /// `with` is done in the same transaction, in this order; it is not handed
     /// out again afterwards. All amounts are worked out now, once: whoever has
@@ -101,8 +124,12 @@ pub enum Effect {
 pub enum Change {
     /// As [`Effect::SetVar`].
     SetVar { var: VarId, value: i32 },
+    /// As [`Effect::SetRegard`].
+    SetRegard { who: Who, value: i32 },
     /// As [`Effect::Quest`].
     Quest(QuestStep),
+    /// As [`Effect::Share`]: nothing to be stored, but to be done afterwards.
+    Share(Entry),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,8 +188,8 @@ impl Run {
         Self::new(entry, Some(who))
     }
 
-    /// Without a conversation: from `on_kill`, `on_pickup` or a stage whose
-    /// objectives are met.
+    /// Without a conversation: from all entries but `talk`, a stage, or a
+    /// `start` that somebody joins.
     pub fn silent(entry: Entry) -> Self {
         Self::new(entry, None)
     }
@@ -172,6 +199,7 @@ impl Run {
             story: entry.story,
             node: entry.node,
             who,
+            by: entry.by,
             waits: Waits::Begin,
             rolls: Rolls::new(),
         }
@@ -190,6 +218,7 @@ pub fn advance(
     let expected = match (&run.waits, happened) {
         (Waits::Begin, Happened::Begun)
         | (Waits::Continue, Happened::Continued)
+        | (Waits::Time, Happened::Waited)
         | (Waits::Exchange, Happened::ExchangeOk | Happened::ExchangeFailed) => true,
         (Waits::Choice(shown), Happened::Chosen(index)) => shown.contains(&index),
         _ => false,
@@ -199,7 +228,8 @@ pub fn advance(
     }
     let mut effects = Vec::new();
     let mut visited = Vec::new();
-    if happened == Happened::Begun {
+    // Whoever joins goes through the `start` itself.
+    if happened == Happened::Begun && run.by != By::Joined {
         visited.push(run.node);
     }
     let story = stories.get(run.story);
@@ -216,6 +246,7 @@ pub fn advance(
             let mut walk = Walk {
                 story,
                 who: run.who,
+                by: run.by,
                 sight: Sight {
                     rolls: run.rolls.clone(),
                     ..Sight::new(view, story)
@@ -224,6 +255,9 @@ pub fn advance(
                 effects: &mut effects,
                 visited: &mut visited,
             };
+            if let Happened::Chosen(answer) = happened {
+                walk.once(run.node, answer);
+            }
             walk.go(next)
         }
     };
@@ -252,11 +286,21 @@ fn leave(story: &Story, run: &Run, happened: Happened, visited: &mut Vec<NodeId>
     let next = match (happened, step) {
         (
             Happened::Begun,
-            Step::Talk { next, .. }
-            | Step::OnKill { next, .. }
-            | Step::OnPickup { next, .. }
-            | Step::Stage { done: next, .. },
-        ) => *next,
+            Step::Stage {
+                done,
+                timeout,
+                lost,
+                ..
+            },
+        ) => match run.by {
+            By::Itself => *done,
+            By::Timeout => *timeout,
+            By::Lost => *lost,
+            By::Joined => return None,
+        },
+        (Happened::Begun, Step::Start(_)) if run.by == By::Joined => story.place(run.node),
+        (Happened::Begun, Step::Talk { next, .. } | Step::On { next, .. })
+        | (Happened::Waited, Step::Wait { next, .. }) => *next,
         (Happened::Continued, Step::Say { next, .. }) => *next,
         (Happened::Chosen(index), Step::Choice(answers)) => answers.get(usize::from(index))?.to,
         // What belongs to the exchange was done together with it.
@@ -281,7 +325,10 @@ fn bundle(story: &Story, mut next: Next) -> (Vec<&Node>, Next) {
             break;
         };
         next = match &node.step {
-            Step::Set { next, .. } | Step::Start(next) => *next,
+            Step::Set { next, .. }
+            | Step::ChangeRegard { next, .. }
+            | Step::Start(next)
+            | Step::Pass(next) => *next,
             Step::Stage { .. } | Step::Finish(_) => None,
             _ => break,
         };
@@ -293,6 +340,7 @@ fn bundle(story: &Story, mut next: Next) -> (Vec<&Node>, Next) {
 struct Walk<'a, 'd> {
     story: &'a Story,
     who: Option<Who>,
+    by: By,
     sight: Sight<'a>,
     dice: &'a mut Dice<'d>,
     effects: &'a mut Vec<Effect>,
@@ -303,7 +351,7 @@ impl Walk<'_, '_> {
     fn go(&mut self, mut next: Next) -> Result<Option<Run>, Fault> {
         let story = self.story;
         let mut steps = 0;
-        let who = self.who;
+        let (who, by) = (self.who, self.by);
         while let Some(node) = next.and_then(|n| story.nodes.get(usize::from(n))) {
             let fault = |reason| Fault {
                 story: story.id,
@@ -320,15 +368,16 @@ impl Walk<'_, '_> {
                     story: story.id,
                     node: node.id,
                     who,
+                    by,
                     waits,
                     rolls: std::mem::take(&mut sight.rolls),
                 }))
             };
             next = match &node.step {
-                Step::Talk { .. }
-                | Step::OnKill { .. }
-                | Step::OnPickup { .. }
-                | Step::Value(_) => return Err(fault(Reason::Missing)),
+                Step::Talk { .. } | Step::On { .. } | Step::In(_) | Step::Value(_) => {
+                    return Err(fault(Reason::Missing));
+                }
+                Step::Pass(next) => *next,
                 Step::Say { speaker, text, .. } => {
                     let spoken_to = self.who.map_or(Speaker::Narrator, Speaker::Who);
                     let speaker = speaker.unwrap_or(spoken_to);
@@ -338,7 +387,11 @@ impl Walk<'_, '_> {
                 }
                 Step::Choice(answers) => {
                     let mut options = Vec::new();
+                    let gone = self.sight.var(once_var(node.id));
                     for (index, answer) in (0..=u8::MAX).zip(answers) {
+                        if answer.once && gone & once_bit(index.into()) != 0 {
+                            continue;
+                        }
                         if self.sight.holds(answer.when, self.dice) {
                             let text = self.fill(&answer.text);
                             options.push(ShownOption { index, text });
@@ -373,6 +426,21 @@ impl Walk<'_, '_> {
                     });
                     *next
                 }
+                Step::ChangeRegard { who, by, next } => {
+                    if let Some((who, value)) = self.regard(*who, *by) {
+                        self.effects.push(Effect::SetRegard { who, value });
+                    }
+                    *next
+                }
+                Step::Wait { seconds, next } => {
+                    let most = u32::try_from(MAX_WAIT).unwrap_or(0);
+                    let seconds = self.amount(node.id, *seconds, most, &mut Known::new());
+                    if seconds > 0 {
+                        self.effects.push(Effect::Wait { seconds });
+                        return wait(Waits::Time, &mut self.sight);
+                    }
+                    *next
+                }
                 Step::Exchange { exchange, ok, .. } => {
                     // All of it is decided now. Or a finished quest would
                     // give its reward again.
@@ -398,6 +466,7 @@ impl Walk<'_, '_> {
                         self.may_start().map_err(fault)?;
                         self.quest(QuestStep::Start);
                         self.sight.started = true;
+                        self.effects.extend(self.shared(node.id).map(Effect::Share));
                     }
                     *next
                 }
@@ -445,7 +514,13 @@ impl Walk<'_, '_> {
                 Step::Start(_) => {
                     self.may_start().map_err(fault)?;
                     with.push(Change::Quest(QuestStep::Start));
+                    with.extend(self.shared(node.id).map(Change::Share));
                     self.sight.started = true;
+                }
+                Step::Pass(_) => {}
+                Step::ChangeRegard { who, by, .. } => {
+                    let regard = self.regard(*who, *by);
+                    with.extend(regard.map(|(who, value)| Change::SetRegard { who, value }));
                 }
                 _ if !active => return Err(fault(Reason::NotActive)),
                 Step::Finish(outcome) => with.push(Change::Quest(QuestStep::Finish(*outcome))),
@@ -509,6 +584,40 @@ impl Walk<'_, '_> {
         let value = i32::try_from(value).unwrap_or(nearest);
         self.sight.vars.push((var, value));
         value
+    }
+
+    /// What somebody thinks from here on.
+    fn regard(&mut self, who: Option<Who>, by: Num) -> Option<(Who, i32)> {
+        let who = who?;
+        let by = self.sight.number(by, &mut Known::new(), self.dice);
+        let new = i64::from(self.sight.regard(who)).saturating_add(by);
+        let most = i64::from(MAX_REGARD);
+        let new = i32::try_from(new.clamp(-most, most)).unwrap_or(0);
+        self.sight.regards.push((who, new));
+        Some((who, new))
+    }
+
+    /// An answer that can be given only once was given.
+    fn once(&mut self, choice: NodeId, answer: u8) {
+        let Some(Step::Choice(answers)) = self.story.node(choice).map(|node| &node.step) else {
+            return;
+        };
+        let answer = usize::from(answer);
+        if answers.get(answer).is_some_and(|answer| answer.once) {
+            let var = once_var(choice);
+            let value = self.sight.var(var) | once_bit(answer);
+            self.sight.vars.push((var, value));
+            let story = self.story.id;
+            self.effects.push(Effect::SetVar { story, var, value });
+        }
+    }
+
+    /// Where others can join who are asked when this `start` begins the quest.
+    /// Not again by those who have joined it.
+    fn shared(&self, start: NodeId) -> Option<Entry> {
+        let quest = self.story.quest.as_ref()?;
+        let entry = Entry::new(self.story.id, start).by(By::Joined);
+        (quest.share && self.by != By::Joined).then_some(entry)
     }
 
     fn phase(&self) -> Phase {

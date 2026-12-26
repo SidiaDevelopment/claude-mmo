@@ -1,13 +1,18 @@
-//! The stories in `stories/<key>.json`. Their format, checks and rules are in
+//! The stories in `stories/<key>.json` and the pieces that they use, in
+//! `stories/pieces/<key>.json`. Their format, checks and rules are in
 //! the crate `story`; this only finds the files and the things they name.
 
 use std::collections::HashSet;
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use ids::{Id, StoryId};
+use ids::{Id, PieceId, StoryId};
 use story::file::{parse, Parsed};
-use story::{KnownNpc, KnownStory, Names, Problem, Stories, StoryTitle, Titles};
+use story::{
+    parse_piece, KnownNpc, KnownStory, Names, ParsedPiece, PieceTitle, Problem, Stories,
+    StoryTitle, Titles, World,
+};
 
 use crate::numbers::File;
 use crate::{DataError, GameData, Registry, Thing};
@@ -19,15 +24,21 @@ pub struct StoryFiles {
     pub files: Vec<Parsed>,
     /// Without `.json`, for each of `files`.
     pub keys: Vec<String>,
+    /// By file name.
+    pub pieces: Vec<ParsedPiece>,
+    /// Without `.json`, for each of `pieces`.
+    pub piece_keys: Vec<String>,
     pub names: Names,
     /// How the same things are called in plain English.
     pub titles: Titles,
+    /// What there is without any story, for [`story::walk`].
+    pub world: World,
 }
 
 /// `flour.json: node 3: there is no item "flower"`
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoryProblem {
-    /// Without its folder.
+    /// Within the folder `stories`: "flour.json", "pieces/pay.json".
     pub file: String,
     pub problem: Problem,
 }
@@ -47,11 +58,72 @@ pub(crate) fn lines(problems: &[StoryProblem]) -> String {
     lines.join("\n")
 }
 
-pub(crate) fn retired(file: &mut File) -> Result<HashSet<StoryId>, DataError> {
-    let numbers = file.take::<Vec<i64>>(StoryId::KIND)?.unwrap_or_default();
-    let ids = numbers.into_iter().map(StoryId::from_number);
-    ids.collect::<Result<_, _>>()
-        .map_err(|e| DataError::Invalid(format!("{}: story: {e}", file.name)))
+/// Numbers of deleted stories and pieces.
+pub(crate) struct Retired {
+    stories: HashSet<StoryId>,
+    pieces: HashSet<PieceId>,
+}
+
+impl Retired {
+    pub fn take(file: &mut File) -> Result<Self, DataError> {
+        fn of<I: Id>(file: &mut File) -> Result<HashSet<I>, DataError> {
+            let numbers = file.take::<Vec<i64>>(I::KIND)?.unwrap_or_default();
+            let ids = numbers.into_iter().map(I::from_number);
+            ids.collect::<Result<_, _>>()
+                .map_err(|e| DataError::Invalid(format!("{}: {}: {e}", file.name, I::KIND)))
+        }
+        Ok(Self {
+            stories: of(file)?,
+            pieces: of(file)?,
+        })
+    }
+}
+
+/// Key and text of every `.json` in a folder, by name. Without the folder there
+/// are none.
+fn texts(dir: &Path) -> Result<Vec<(String, String)>, DataError> {
+    let failed = |path: &Path, source| DataError::Io {
+        path: path.to_owned(),
+        source,
+    };
+    let mut paths: Vec<PathBuf> = Vec::new();
+    if dir.is_dir() {
+        for entry in std::fs::read_dir(dir).map_err(|e| failed(dir, e))? {
+            paths.push(entry.map_err(|e| failed(dir, e))?.path());
+        }
+    }
+    paths.retain(|p| p.extension().is_some_and(|x| x == "json"));
+    paths.sort();
+    let texts = paths.into_iter().map(|path| {
+        let text = std::fs::read_to_string(&path).map_err(|e| failed(&path, e))?;
+        let key = path.file_stem().unwrap_or_default().to_string_lossy();
+        Ok((key.into_owned(), text))
+    });
+    texts.collect()
+}
+
+fn misnamed(file: &str, key: &str) -> Problem {
+    Problem {
+        severity: story::Severity::Error,
+        story: file.to_owned(),
+        node: None,
+        reason: format!("this must be in a file named {key}.json"),
+    }
+}
+
+/// Loot of the monsters that are on a map, and what shops sell.
+fn world(data: &GameData) -> World {
+    let spawners = data.maps.iter().flat_map(|map| &map.spawner);
+    let monsters: HashSet<_> = spawners.map(|spawner| spawner.monster).collect();
+    let loot = monsters.iter().filter_map(|id| data.monsters.get(*id));
+    let loot = loot.flat_map(|monster| monster.loot.iter().map(|loot| loot.item));
+    let placed = data.maps.iter().flat_map(|map| &map.npc);
+    let shops = placed.filter_map(|placed| data.npcs.get(placed.npc));
+    let items = loot.chain(shops.flat_map(|npc| npc.sells.iter().copied()));
+    World {
+        items: items.collect(),
+        monsters,
+    }
 }
 
 fn keys<T: Thing>(things: &Registry<T>) -> impl Iterator<Item = (String, T::Id)> + '_ {
@@ -59,25 +131,8 @@ fn keys<T: Thing>(things: &Registry<T>) -> impl Iterator<Item = (String, T::Id)>
 }
 
 impl StoryFiles {
-    /// Without the folder `stories` there are none.
-    pub(crate) fn read(
-        dir: &Path,
-        data: &GameData,
-        retired: HashSet<StoryId>,
-    ) -> Result<Self, DataError> {
+    pub(crate) fn read(dir: &Path, data: &GameData, retired: Retired) -> Result<Self, DataError> {
         let dir = dir.join("stories");
-        let failed = |path: &Path, source| DataError::Io {
-            path: path.to_owned(),
-            source,
-        };
-        let mut paths = Vec::new();
-        if dir.is_dir() {
-            for entry in std::fs::read_dir(&dir).map_err(|e| failed(&dir, e))? {
-                paths.push(entry.map_err(|e| failed(&dir, e))?.path());
-            }
-        }
-        paths.retain(|p| p.extension().is_some_and(|x| x == "json"));
-        paths.sort();
 
         let npcs = data.npcs.iter().map(|npc| {
             let shop = !npc.sells.is_empty();
@@ -89,8 +144,20 @@ impl StoryFiles {
             monsters: keys(&data.monsters).collect(),
             items: keys(&data.items).collect(),
             spots: data.people.iter().flat_map(|p| keys(&p.spots)).collect(),
+            areas: data
+                .maps
+                .iter()
+                .flat_map(|m| m.area.iter().map(|a| (a.key.clone(), a.id)))
+                .collect(),
+            objects: data
+                .maps
+                .iter()
+                .flat_map(|m| m.object.iter().map(|o| (o.key.clone(), o.id)))
+                .collect(),
+            pieces: Default::default(),
             stories: Default::default(),
-            retired,
+            retired: retired.stories,
+            retired_pieces: retired.pieces,
         };
         let persons = data.people.iter().flat_map(|p| p.persons.iter());
         let persons = persons.map(|person| (person.key.clone(), person.name.clone()));
@@ -98,52 +165,67 @@ impl StoryFiles {
         let npcs = npcs.map(|npc| (npc.key.clone(), npc.name.clone()));
         let monsters = data.monsters.iter();
         let items = data.items.iter();
-        // Spots have no names, but keys like "gate_post".
-        let spots = names.spots.keys();
+        let spots = data.people.iter().flat_map(|p| p.spots.iter());
+        let areas = data.maps.iter().flat_map(|m| &m.area);
+        let objects = data.maps.iter().flat_map(|m| &m.object);
         let mut titles = Titles {
             who: persons.chain(npcs).collect(),
             monsters: monsters.map(|m| (m.key.clone(), m.name.clone())).collect(),
             items: items.map(|i| (i.key.clone(), i.name.clone())).collect(),
-            spots: spots
-                .map(|key| (key.clone(), key.replace('_', " ")))
-                .collect(),
+            spots: spots.map(|s| (s.key.clone(), s.name.clone())).collect(),
+            areas: areas.map(|a| (a.key.clone(), a.name.clone())).collect(),
+            objects: objects.map(|o| (o.key.clone(), o.name.clone())).collect(),
+            pieces: Default::default(),
             stories: Default::default(),
         };
-        let (mut files, mut file_keys) = (Vec::new(), Vec::new());
-        for path in paths {
-            let text = std::fs::read_to_string(&path).map_err(|e| failed(&path, e))?;
-            let key = path.file_stem().unwrap_or_default().to_string_lossy();
+        let (mut pieces, mut piece_keys) = (Vec::new(), Vec::new());
+        for (key, text) in texts(&dir.join("pieces"))? {
+            let mut parsed = parse_piece(&key, &text);
+            if let Some(piece) = &parsed.piece {
+                if piece.key != key {
+                    parsed.problems.push(misnamed(&key, &piece.key));
+                }
+                titles.pieces.insert(key.clone(), PieceTitle::of(piece));
+                names.pieces.insert(key.clone(), Arc::new(piece.clone()));
+            }
+            pieces.push(parsed);
+            piece_keys.push(key);
+        }
+        let (mut files, mut keys) = (Vec::new(), Vec::new());
+        for (key, text) in texts(&dir)? {
             let mut parsed = parse(&key, &text);
             if let Some(story) = &parsed.story {
                 if story.key != key {
-                    parsed.problems.push(Problem {
-                        severity: story::Severity::Error,
-                        story: key.clone().into_owned(),
-                        node: None,
-                        reason: format!("a story must be in a file named {}.json", story.key),
-                    });
+                    parsed.problems.push(misnamed(&key, &story.key));
                 }
                 // By the file, which nothing else can have.
-                names
-                    .stories
-                    .insert(key.clone().into_owned(), KnownStory::of(story));
-                titles
-                    .stories
-                    .insert(key.clone().into_owned(), StoryTitle::of(story));
+                names.stories.insert(key.clone(), KnownStory::of(story));
+                titles.stories.insert(key.clone(), StoryTitle::of(story));
             }
             files.push(parsed);
-            file_keys.push(key.into_owned());
+            keys.push(key);
         }
         Ok(Self {
             files,
-            keys: file_keys,
+            keys,
+            pieces,
+            piece_keys,
             names,
             titles,
+            world: world(data),
         })
     }
 
-    /// Everything that is wrong with any story, errors and warnings.
+    /// Everything that is wrong with any piece or story, errors and warnings.
     pub fn problems(&self) -> Vec<StoryProblem> {
+        let pieces = self.pieces.iter().zip(&self.piece_keys);
+        let pieces = pieces.flat_map(|(piece, key)| {
+            let problems = piece.check(&self.names).into_iter();
+            problems.map(move |problem| StoryProblem {
+                file: format!("pieces/{key}.json"),
+                problem,
+            })
+        });
         let files = self.files.iter().zip(&self.keys);
         let problems = files.flat_map(|(file, key)| {
             let problems = file.check(&self.names).into_iter();
@@ -152,7 +234,7 @@ impl StoryFiles {
                 problem,
             })
         });
-        problems.collect()
+        pieces.chain(problems).collect()
     }
 
     /// Err: all errors. Warnings are logged.

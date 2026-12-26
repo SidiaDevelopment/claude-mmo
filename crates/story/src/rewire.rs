@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::file::{Kind, Node, Op, Slot, StoryFile};
+use crate::file::{Kind, Node, Op, QuestInfo, Slot, StoryFile};
 use crate::values::MAX_DEPTH;
 use crate::{text, Held, NodeId, SlotAt, SlotInfo, SlotType, VarId};
 
@@ -21,6 +21,8 @@ pub struct StoryEdit {
     pub removed: Vec<NodeId>,
     /// The new summary of the quest, if it changes.
     pub summary: Option<String>,
+    /// All about the quest, if more of it changes.
+    pub quest: Option<QuestInfo>,
 }
 
 impl StoryEdit {
@@ -31,10 +33,14 @@ impl StoryEdit {
 
     pub fn apply(self, story: &mut StoryFile) {
         story.nodes.retain(|node| !self.removed.contains(&node.id));
+        story.canvas.forget(&self.removed);
         for new in self.changed {
             if let Some(node) = story.nodes.iter_mut().find(|node| node.id == new.id) {
                 *node = new;
             }
+        }
+        if self.quest.is_some() {
+            story.quest = self.quest;
         }
         if let (Some(summary), Some(quest)) = (self.summary, &mut story.quest) {
             quest.summary = summary;
@@ -341,7 +347,7 @@ impl StoryFile {
                 let item = Slot::Written(item.clone());
                 (Kind::Carried { item }, *count)
             }
-            Ready::VarAtLeast { var, least } => (Kind::Var { var: *var }, *least),
+            Ready::VarAtLeast { var, least } => (Kind::Var { var: (*var).into() }, *least),
             Ready::LevelAtLeast(least) => (Kind::Level {}, *least),
             Ready::BetweenHours { from, to } => {
                 let hour = add(at(2, 0), Kind::Hour {})?;
@@ -365,7 +371,7 @@ impl StoryFile {
 
 impl StoryEdit {
     /// The box as it is after the changes so far, to be changed.
-    fn node(&mut self, story: &StoryFile, id: NodeId) -> Option<&mut Node> {
+    pub(crate) fn node(&mut self, story: &StoryFile, id: NodeId) -> Option<&mut Node> {
         let place = self.changed.iter().position(|node| node.id == id);
         let place = match place {
             Some(place) => place,
@@ -401,15 +407,15 @@ fn boxed(slot: &SlotInfo) -> Option<Kind> {
 }
 
 /// Numbers for new boxes, which are never given twice.
-struct Numbers(NodeId);
+pub(crate) struct Numbers(NodeId);
 
 impl Numbers {
-    fn of(story: &StoryFile) -> Self {
+    pub fn of(story: &StoryFile) -> Self {
         let highest = story.nodes.iter().map(|node| node.id).max();
         Self(highest.unwrap_or_default().max(story.last_node))
     }
 
-    fn next(&mut self) -> Result<NodeId, Unfit> {
+    pub fn next(&mut self) -> Result<NodeId, Unfit> {
         self.0 = NodeId(self.0 .0.checked_add(1).ok_or(Unfit::Full)?);
         Ok(self.0)
     }

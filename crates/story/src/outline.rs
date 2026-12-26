@@ -61,6 +61,10 @@ pub enum Does {
     Shop,
     Notify,
     Set,
+    Regard,
+    Wait,
+    /// Uses a piece.
+    Piece,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +76,12 @@ pub struct StagePart {
     pub objectives: Vec<String>,
     /// What happens by itself as soon as all objectives are met.
     pub done: Vec<Deed>,
+    /// "60 seconds". None: it can last forever.
+    pub time_limit: Option<String>,
+    /// What happens when its time is over.
+    pub timeout: Vec<Deed>,
+    /// What happens when the one who is escorted was lost.
+    pub lost: Vec<Deed>,
     /// Entries that belong to this stage.
     pub parts: Vec<Part>,
     /// The stages and `finish` nodes that come next.
@@ -125,6 +135,10 @@ pub fn outline(story: &StoryFile, titles: &Titles) -> Outline {
                 text,
                 objectives,
                 done,
+                time_limit,
+                timeout,
+                lost,
+                ..
             } => {
                 stage_places.insert(node.id, stages.len());
                 stages.push(StagePart {
@@ -135,6 +149,9 @@ pub fn outline(story: &StoryFile, titles: &Titles) -> Outline {
                         .map(|o| teller.words.objective(o))
                         .collect(),
                     done: teller.deeds(done.as_slice()),
+                    time_limit: teller.words.amount(time_limit, "seconds"),
+                    timeout: teller.deeds(timeout.as_slice()),
+                    lost: teller.deeds(lost.as_slice()),
                     parts: Vec::new(),
                     next: Vec::new(),
                     reached: false,
@@ -164,7 +181,8 @@ pub fn outline(story: &StoryFile, titles: &Titles) -> Outline {
 
     for stage in &mut stages {
         let deeds = stage.parts.iter().flat_map(|part| &part.deeds);
-        for deed in stage.done.iter().chain(deeds) {
+        let own = stage.done.iter().chain(&stage.timeout).chain(&stage.lost);
+        for deed in own.chain(deeds) {
             let goes_on = matches!(deed.does, Does::Stage(_) | Does::Finish(_));
             if goes_on && deed.node != stage.node && !stage.next.contains(&deed.node) {
                 stage.next.push(deed.node);
@@ -178,7 +196,9 @@ pub fn outline(story: &StoryFile, titles: &Titles) -> Outline {
         let in_stages = stages.iter().flat_map(|s| &s.parts);
         let parts = entries.iter().copied().chain(in_stages);
         let parts = parts.filter(|part| is_it(&part.deeds)).map(|p| p.node);
-        let stages = stages.iter().filter(|s| is_it(&s.done)).map(|s| s.node);
+        let stages = stages.iter();
+        let stages = stages.filter(|s| is_it(&s.done) || is_it(&s.timeout) || is_it(&s.lost));
+        let stages = stages.map(|s| s.node);
         ending.from = parts.chain(stages).collect();
     }
 
@@ -249,6 +269,21 @@ impl Teller<'_> {
                 );
                 (during, when, None, text)
             }
+            Kind::OnEnter {
+                area, during, when, ..
+            } => {
+                let text = format!("Whenever {} is entered", words.thing(area, SlotType::Area));
+                (during, when, None, text)
+            }
+            Kind::OnUse {
+                object,
+                during,
+                when,
+                ..
+            } => {
+                let object = words.thing(object, SlotType::Object);
+                (during, when, None, format!("Whenever {object} is used"))
+            }
             _ => return None,
         };
         Some(Part {
@@ -303,8 +338,25 @@ impl Teller<'_> {
                     SetOp::Add => "goes up by",
                     SetOp::Subtract => "goes down by",
                 };
-                let (var, value) = (words.var(*var), words.number(value));
+                let (var, value) = (words.variable(var), words.number(value));
                 tell(Does::Set, format!("\"{var}\" {how} {value}"));
+            }
+            Kind::ChangeRegard { who, by, .. } => {
+                let (who, by) = (words.thing(who, SlotType::Person), words.number(by));
+                let sign = if by.starts_with('-') { "" } else { "+" };
+                tell(
+                    Does::Regard,
+                    format!("What {who} thinks of the player: {sign}{by}"),
+                );
+            }
+            Kind::Wait { seconds, .. } => {
+                let seconds = words.number(seconds);
+                tell(Does::Wait, format!("Waits {seconds} seconds"));
+            }
+            Kind::Piece { piece, .. } if !piece.is_empty() => {
+                if let Some(text) = words.piece_box(kind) {
+                    tell(Does::Piece, format!("Uses the piece {text}"));
+                }
             }
             Kind::Exchange {
                 take,
@@ -373,6 +425,14 @@ impl Outline {
             if !stage.done.is_empty() {
                 lines.add(node, 1, "As soon as all is done".into());
                 lines.deeds(&stage.done, 2);
+            }
+            if let Some(limit) = &stage.time_limit {
+                lines.add(node, 1, format!("When the time is over ({limit})"));
+                lines.deeds(&stage.timeout, 2);
+            }
+            if !stage.lost.is_empty() {
+                lines.add(node, 1, "If the one to be brought there is lost".into());
+                lines.deeds(&stage.lost, 2);
             }
             for part in &stage.parts {
                 lines.part(part, 1);

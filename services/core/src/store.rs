@@ -776,6 +776,8 @@ async fn select_stories(
             },
             stage: stage.map(small).transpose()?.map(NodeId),
             counts: counts.into_iter().map(small).collect::<Result<_, _>>()?,
+            // TODO, revision 4: server agent. There is no column for it yet.
+            deadline: None,
         };
         Ok((stored_id(row.try_get("story_id")?)?, quest))
     };

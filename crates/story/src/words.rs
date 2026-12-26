@@ -4,8 +4,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::file::{
     During, Key, Kind, MathOp, Node, Number, Objective, ObjectiveKind, Op, Question, Slot,
-    StoryFile,
+    StoryFile, Variable,
 };
+use crate::piece::PieceFile;
 use crate::text::Shown;
 use crate::values::MAX_DEPTH;
 use crate::{Held, NodeId, Outcome, Phase, SlotAt, SlotInfo, SlotType, Text, VarId, Weather};
@@ -20,7 +21,26 @@ pub struct Titles {
     pub monsters: HashMap<String, String>,
     pub items: HashMap<String, String>,
     pub spots: HashMap<String, String>,
+    pub areas: HashMap<String, String>,
+    pub objects: HashMap<String, String>,
+    pub pieces: HashMap<String, PieceTitle>,
     pub stories: HashMap<String, StoryTitle>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PieceTitle {
+    pub name: String,
+    pub inputs: BTreeMap<u16, String>,
+}
+
+impl PieceTitle {
+    pub fn of(piece: &PieceFile) -> Self {
+        let inputs = piece.inputs.iter();
+        Self {
+            name: piece.name.clone(),
+            inputs: inputs.map(|input| (input.id, input.name.clone())).collect(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -149,6 +169,50 @@ impl<'a> Words<'a> {
         title(&self.titles.spots, key)
     }
 
+    pub fn area(&self, key: &str) -> String {
+        title(&self.titles.areas, key)
+    }
+
+    pub fn object(&self, key: &str) -> String {
+        title(&self.titles.objects, key)
+    }
+
+    /// A spot or an area.
+    pub fn place(&self, key: &str) -> String {
+        match self.titles.areas.get(key) {
+            Some(area) => area.clone(),
+            None => self.spot(key),
+        }
+    }
+
+    pub fn piece(&self, key: &str) -> String {
+        match self.titles.pieces.get(key) {
+            Some(piece) => piece.name.clone(),
+            None => title(&HashMap::new(), key),
+        }
+    }
+
+    /// What a `piece` box does, with what it gets: "Pay (gold: 40, thing: Wolf
+    /// Pelt)". None for other boxes.
+    pub fn piece_box(&self, kind: &Kind) -> Option<String> {
+        let Kind::Piece { piece, slots, .. } = kind else {
+            return None;
+        };
+        let names = self.titles.pieces.get(piece).map(|piece| &piece.inputs);
+        let gets = kind.slots().into_iter().zip(slots).map(|(slot, input)| {
+            let name = names.and_then(|names| names.get(&input.input));
+            let name = name.map_or_else(|| format!("input {}", input.input), Clone::clone);
+            format!("{name}: {}", self.slot(&slot))
+        });
+        let gets: Vec<String> = gets.collect();
+        let name = self.piece(piece);
+        Some(if gets.is_empty() {
+            name
+        } else {
+            format!("{name} ({})", gets.join(", "))
+        })
+    }
+
     pub fn var(&self, id: VarId) -> String {
         let name = self.story.vars.iter().find(|var| var.id == id);
         match name.map(|var| var.name.trim()) {
@@ -165,6 +229,9 @@ impl<'a> Words<'a> {
             Slot::From(id) => {
                 let kind = self.node(*id).map(|node| &node.kind);
                 let fits = kind.filter(|kind| kind.gives() == Some(takes));
+                if let Some(Kind::PieceInput { input, .. }) = fits {
+                    return self.input(*input);
+                }
                 match fits.and_then(|kind| kind.key()) {
                     Some(key) => self.named(key, takes),
                     None => wrong(*id, takes),
@@ -179,9 +246,32 @@ impl<'a> Words<'a> {
             SlotType::Item => of(&self.titles.items),
             SlotType::Monster => of(&self.titles.monsters),
             SlotType::Person => of(&self.titles.who),
-            SlotType::Spot => of(&self.titles.spots),
+            SlotType::Place => self.place(key),
+            SlotType::Area => self.area(key),
+            SlotType::Object => self.object(key),
             SlotType::Story => self.quest(Some(key)),
-            SlotType::Number | SlotType::YesNo => key.to_owned(),
+            SlotType::Number | SlotType::YesNo | SlotType::Variable => key.to_owned(),
+        }
+    }
+
+    /// The input of the piece that these boxes are in.
+    fn input(&self, id: u16) -> String {
+        let piece = self.titles.pieces.get(&self.story.key);
+        match piece.and_then(|piece| piece.inputs.get(&id)) {
+            Some(name) => format!("[{name}]"),
+            None => format!("[input {id}]"),
+        }
+    }
+
+    /// The variable in a slot, by its name.
+    pub fn variable(&self, slot: &Variable) -> String {
+        match slot {
+            Slot::Written(VarId(0)) => "(nothing chosen)".into(),
+            Slot::Written(id) => self.var(*id),
+            Slot::From(id) => match self.node(*id).map(|node| &node.kind) {
+                Some(Kind::PieceInput { input, .. }) => self.input(*input),
+                _ => wrong(*id, SlotType::Variable),
+            },
         }
     }
 
@@ -250,7 +340,12 @@ impl<'a> Words<'a> {
             ObjectiveKind::Kill => format!("Kill {count} {}", target(SlotType::Monster)),
             ObjectiveKind::Collect => format!("Collect {count} {}", target(SlotType::Item)),
             ObjectiveKind::Talk => format!("Speak to {}{times}", target(SlotType::Person)),
-            ObjectiveKind::Reach => format!("Go to {}{times}", target(SlotType::Spot)),
+            ObjectiveKind::Reach => format!("Go to {}{times}", target(SlotType::Place)),
+            ObjectiveKind::Use => format!("Use {}{times}", target(SlotType::Object)),
+            ObjectiveKind::Escort => {
+                let to = self.thing(&objective.to, SlotType::Place);
+                format!("Bring {} to {to}", target(SlotType::Person))
+            }
         }
     }
 
@@ -325,6 +420,7 @@ impl<'a> Words<'a> {
             Held::Empty if slot.takes == SlotType::Story => self.quest(None),
             Held::Empty => "always".into(),
             Held::Number(number) => number.to_string(),
+            Held::Var(var) => format!("\"{}\"", self.variable(&Slot::Written(*var))),
             Held::Key(key) => match (slot.at, key.as_str()) {
                 (SlotAt::Speaker, "") => "the one spoken to".into(),
                 (SlotAt::Speaker, "player") => "the player".into(),
@@ -380,7 +476,14 @@ impl<'a> Words<'a> {
             Kind::Monster { monster } => self.monster(monster),
             Kind::Person { person } => self.who(person),
             Kind::Number { value } => value.to_string(),
-            Kind::Var { var } => format!("\"{}\"", self.var(*var)),
+            Kind::Var { var } => format!("\"{}\"", self.variable(var)),
+            Kind::Regard { who } => {
+                format!(
+                    "what {} thinks of the player",
+                    self.thing(who, SlotType::Person)
+                )
+            }
+            Kind::PieceInput { input, .. } => self.input(*input),
             Kind::Carried { item } => {
                 let item = self.thing(item, SlotType::Item);
                 format!("the number of {item} carried")

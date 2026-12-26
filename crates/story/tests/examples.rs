@@ -4,11 +4,11 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use gamedata::GameData;
+use gamedata::{GameData, StoryFiles};
 use proptest::prelude::*;
 use story::{
-    Effect, Happened, NodeId, Outcome, Phase, QuestStep, Sandbox, Speaker, Stories, StoryId,
-    Talked, Waits, Weather, Who,
+    walk, way_to_start, Bounds, Effect, Happened, Names, NodeId, Outcome, Phase, QuestStep,
+    Sandbox, Speaker, Stories, StoryId, Talked, Waits, Weather, Who,
 };
 
 fn folder() -> PathBuf {
@@ -22,6 +22,15 @@ fn data() -> &'static GameData {
 
 fn stories() -> &'static Stories {
     &data().stories
+}
+
+fn files() -> &'static StoryFiles {
+    static FILES: OnceLock<StoryFiles> = OnceLock::new();
+    FILES.get_or_init(|| GameData::load_with_story_files(folder()).unwrap().1)
+}
+
+fn names() -> &'static Names {
+    &files().names
 }
 
 fn person(key: &str) -> Who {
@@ -132,6 +141,27 @@ impl Player {
         (status.phase, status.stage.map(|s| s.0))
     }
 
+    fn regard(&self, who: &str) -> i32 {
+        self.who.regards.get(&person(who)).copied().unwrap_or(0)
+    }
+
+    fn enter(&mut self, area: &str) -> &mut Self {
+        let area = names().areas[area];
+        let talked = self.who.enter(stories(), area);
+        self.note(talked)
+    }
+
+    fn use_object(&mut self, object: &str) -> &mut Self {
+        let object = names().objects[object];
+        let talked = self.who.use_object(stories(), object);
+        self.note(talked)
+    }
+
+    fn pass(&mut self, seconds: u64) -> &mut Self {
+        let talked = self.who.pass_time(stories(), seconds);
+        self.note(talked)
+    }
+
     fn has(&self, item: &str) -> u32 {
         self.who.carried(data().items[item].id)
     }
@@ -143,6 +173,11 @@ fn the_files_are_as_the_editor_writes_them() {
     let (_, files) = GameData::load_with_story_files(folder()).unwrap();
     assert_eq!(files.problems(), []);
     assert!(files.files.len() >= 6);
+    for (piece, key) in files.pieces.iter().zip(&files.piece_keys) {
+        let path = folder().join(format!("stories/pieces/{key}.json"));
+        let text = std::fs::read_to_string(path).unwrap();
+        assert_eq!(piece.piece.as_ref().unwrap().to_json(), text, "{key}");
+    }
     for (file, key) in files.files.iter().zip(&files.keys) {
         let text = std::fs::read_to_string(folder().join(format!("stories/{key}.json"))).unwrap();
         assert_eq!(file.story.as_ref().unwrap().to_json(), text, "{key}");
@@ -152,8 +187,22 @@ fn the_files_are_as_the_editor_writes_them() {
 #[test]
 fn every_kind_and_condition_is_used() {
     let mut text = String::new();
-    for entry in std::fs::read_dir(folder().join("stories")).unwrap() {
-        text += &std::fs::read_to_string(entry.unwrap().path()).unwrap();
+    for part in ["stories", "stories/pieces"] {
+        for entry in std::fs::read_dir(folder().join(part)).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_file() {
+                text += &std::fs::read_to_string(path).unwrap();
+            }
+        }
+    }
+    for used in [
+        "\"share\": true",
+        "\"once\": true",
+        "\"groups\"",
+        "\"notes\"",
+        "\"timeout\": 6",
+    ] {
+        assert!(text.contains(used), "{used}");
     }
     for kind in story::file::Kind::NAMES {
         assert!(text.contains(&format!("\"kind\": \"{kind}\"")), "{kind}");
@@ -161,7 +210,7 @@ fn every_kind_and_condition_is_used() {
     for what in story::file::Question::NAMES {
         assert!(text.contains(&format!("\"what\": \"{what}\"")), "{what}");
     }
-    for kind in ["kill", "collect", "talk", "reach"] {
+    for kind in ["kill", "collect", "talk", "reach", "use", "escort"] {
         assert!(text.contains(&format!("\"kind\": \"{kind}\"")), "{kind}");
     }
 }
@@ -249,7 +298,7 @@ fn flour_for_the_baker() {
     p.talk(person("miller")).on();
     p.who.bag_full = true;
     p.ask("baker", "I have your flour.").hears("dry ones").on();
-    p.hears("too full for my potions");
+    p.hears("too full for what I have");
     assert_eq!((p.has("flour_sack"), p.who.gold), (2, 0));
     p.who.bag_full = false;
     p.ask("baker", "I have your flour.").on();
@@ -276,7 +325,7 @@ fn after(quests: &[&str]) -> Player {
     for key in quests {
         let id = stories().by_key(key).unwrap().id;
         for step in [QuestStep::Start, QuestStep::Finish(Outcome::Done)] {
-            p.who.quests.change(stories(), id, step, |_| 0).unwrap();
+            p.who.quests.change(stories(), id, step, 0, |_| 0).unwrap();
         }
     }
     p
@@ -291,8 +340,13 @@ const MEN: &str = "the_men_behind_the_wolves";
 fn hunted(night: usize) -> Player {
     let story = WOLVES;
     let mut p = after(&[FLOUR]);
+    p.use_object("notice_board").hears("Ask Berta Pike");
+    p.who.level = 1;
+    p.talk(person("guard")).hears("hardly held a sword");
+    p.who.level = 3;
     p.talk(person("guard")).hears("The wolves in the Meadow");
     p.on().choose(0);
+    assert!(p.use_object("notice_board").heard.is_empty());
     assert_eq!(p.quest(story), (Phase::Active, Some(8)));
     // Before the watchman was asked no kill counts.
     p.kill_wolves(1);
@@ -337,6 +391,7 @@ fn wolves_hunted_at_night() {
         p.hears(&format!("That makes {gold} gold"));
         p.on();
         assert_eq!((p.has("iron_helm"), p.who.gold, p.who.xp), (1, gold, 200));
+        assert_eq!(p.regard("guard"), 20);
         assert_eq!(p.quest("wolves_at_the_gate").0, Phase::Done);
         // The next one follows, and this one never again.
         p.talk(person("guard")).hears("You have seen it too, Ann?");
@@ -367,8 +422,9 @@ fn a_hunt_that_is_given_up_can_begin_again() {
     p.ask("guard", "I am giving up the hunt.").choose(0);
     assert_eq!(p.quest("wolves_at_the_gate").0, Phase::Failed);
     p.who.level = 1;
+    // She remembers.
     p.ask("guard", "Is there any work for me?")
-        .hears("hardly held a sword")
+        .hears("You again, Ann?")
         .on()
         .on();
     p.choose(0);
@@ -474,6 +530,10 @@ fn the_scarred_pelt() {
     p.talk(person("woodcutter"))
         .hears("there was a second one")
         .on();
+    // To somebody who paid for his foot he is kinder.
+    let mut paid = trap_found(false, true);
+    paid.who.drop_items(stories(), trap, 1);
+    paid.talk(person("woodcutter")).hears("thinks of my foot");
     assert_eq!(p.has("broken_trap"), 1);
     assert!(p.talk(person("woodcutter")).heard.is_empty());
 }
@@ -484,13 +544,29 @@ fn the_men_behind_the_wolves() {
         let mut p = after(&[FLOUR, WOLVES, PELT]);
         p.talk(person("captain")).on().on().choose(1);
         p.hears("Five of them fewer").on().choose(0);
+        assert_eq!(p.quest(MEN), (Phase::Active, Some(59)));
+        p.talk(person("captain")).hears("They camp at two places");
+        p.enter("crew_camp").hears("runs to the signal fire");
+        assert_eq!(p.quest(MEN), (Phase::Active, Some(61)));
+        if greyfang {
+            p.pass(89).use_object("signal_fire");
+            p.hears("Nobody will be warned");
+        } else {
+            p.pass(90).hears("The fire burns");
+            assert!(p.use_object("signal_fire").heard.is_empty());
+        }
+        assert_eq!(p.regard("captain"), if greyfang { 10 } else { 0 });
         assert_eq!(p.quest(MEN), (Phase::Active, Some(8)));
         p.talk(person("captain")).hears("They camp at two places");
+        p.enter("greyfangs_den").hears("a broken chain");
+        assert!(p.pass(3).heard.is_empty());
+        p.pass(1).hears("A howl");
         p.kill("bandit", 3);
         p.talk(person("captain")).hears("running already");
         if greyfang {
             p.kill("alpha_wolf", 1).hears("iron collar");
             assert!(p.kill("alpha_wolf", 1).heard.is_empty());
+            assert!(p.enter("greyfangs_den").heard.is_empty());
         }
         p.give("stolen_coin_purse", 2);
         p.kill("bandit", 2).hears("The crew is beaten");
@@ -499,7 +575,25 @@ fn the_men_behind_the_wolves() {
         p.who.drop_items(stories(), purse, 1);
         p.talk(person("clerk")).hears("Two were reported stolen");
         p.give("stolen_coin_purse", 1);
+        p.who.busy = !greyfang;
         p.talk(person("clerk")).hears("one with the seal").on();
+        p.hears("Come with me, Ann.").on();
+        assert_eq!(p.quest(MEN), (Phase::Active, Some(67)));
+        let clerk = data().people["town"].persons["clerk"].id;
+        if greyfang {
+            let lost = p.who.lose(stories(), clerk);
+            p.note(lost).hears("You have lost Emmerich Quill");
+            assert_eq!(p.quest(MEN), (Phase::Active, Some(70)));
+            p.talk(person("clerk")).hears("walks with you again");
+        } else {
+            // With somebody else; he can be asked again.
+            assert_eq!(p.who.escorts, []);
+            p.who.busy = false;
+            p.talk(person("clerk"));
+        }
+        assert_eq!(p.who.escorts.len(), 1);
+        let there = p.who.arrive(stories(), clerk);
+        p.note(there).hears("safe at the quay");
         assert_eq!(p.quest(MEN), (Phase::Active, Some(21)));
         assert_eq!((p.has("stolen_coin_purse"), p.who.xp), (0, 60));
         let (says, ring, gold) = if greyfang {
@@ -512,8 +606,63 @@ fn the_men_behind_the_wolves() {
         assert_eq!((p.quest(MEN).0, p.who.gold), (Phase::Done, gold));
         p.talk(person("captain")).hears("As a harbour at noon");
         p.ask("guard", "How is it at the gate?")
-            .hears("Quiet, Ann.");
+            .hears("I have slept two nights");
+        p.who.regards.insert(person("guard"), 20);
+        p.ask("guard", "How is it at the gate?")
+            .hears("mine is open");
     }
+}
+
+/// Whoever is near when somebody in the party begins the hunt for the crew
+/// can join, if the captain would have asked them as well.
+#[test]
+fn the_party_can_join() {
+    let mut p = after(&[FLOUR, WOLVES, PELT]);
+    p.talk(person("captain")).on().on().choose(0);
+    let [offer] = p.who.shared[..] else {
+        panic!("{:?}", p.who.shared);
+    };
+    let mut friend = after(&[FLOUR, WOLVES, PELT]);
+    assert!(friend.who.join(stories(), offer).is_some());
+    assert_eq!(friend.quest(MEN), (Phase::Active, Some(59)));
+    assert!(after(&[FLOUR, WOLVES]).who.join(stories(), offer).is_none());
+}
+
+/// Every way that there is, and nothing found.
+#[test]
+fn the_walk_finds_nothing_wrong() {
+    for story in stories().iter() {
+        let world = &files().world;
+        let walked = walk(stories(), world, story.id, Bounds::default()).unwrap();
+        let findings = walked.findings.iter();
+        let findings: Vec<_> = findings
+            .map(|f| f.words(names(), &files().titles))
+            .collect();
+        assert!(
+            findings.is_empty() && !walked.stopped,
+            "{}: {findings:?}",
+            story.key
+        );
+        assert!(walked.states < 2_000, "{}: {}", story.key, walked.states);
+        assert_eq!(
+            walked.done.is_some(),
+            story.quest.is_some(),
+            "{}",
+            story.key
+        );
+    }
+    let men = stories().by_key(MEN).unwrap().id;
+    let way = way_to_start(stories(), &files().world, men, Bounds::default()).unwrap();
+    let mut p = Player::new();
+    p.who = Sandbox::default();
+    for step in &way {
+        let talked = p.who.step(stories(), step);
+        p.note(talked);
+    }
+    for quest in [FLOUR, WOLVES, PELT] {
+        assert_eq!(p.quest(quest).0, Phase::Done, "{quest}");
+    }
+    p.talk(person("captain")).hears("Two waves and a hook");
 }
 
 #[test]
@@ -540,7 +689,7 @@ fn the_merchant_still_has_her_shop() {
 
 /// One thing a player can do, or that happens around them.
 fn act(p: &mut Player, action: u32) {
-    let number = action / 16;
+    let number = action / 18;
     let one_of = |count: usize| number as usize % count.max(1);
     let people = [
         "baker",
@@ -553,7 +702,7 @@ fn act(p: &mut Player, action: u32) {
         "clerk",
     ];
     match (
-        action % 16,
+        action % 18,
         p.who.talk.as_ref().map(|run| run.waits.clone()),
     ) {
         (0..=8, Some(Waits::Continue)) => {
@@ -574,8 +723,12 @@ fn act(p: &mut Player, action: u32) {
             p.talk(Who::Npc(data().npcs["merchant"].id));
         }
         (7..=9, _) => {
-            let monsters = ["wolf", "wolf", "bandit", "bandit", "alpha_wolf"];
-            p.kill(monsters[one_of(5)], 1 + number as usize / 5 % 4);
+            let monster = match one_of(12) {
+                0..=4 => "wolf",
+                5..=10 => "bandit",
+                _ => "alpha_wolf",
+            };
+            p.kill(monster, 1 + number as usize / 12 % 4);
         }
         (10, _) => {
             p.give(["wolf_pelt", "stolen_coin_purse"][one_of(2)], 1);
@@ -598,6 +751,38 @@ fn act(p: &mut Player, action: u32) {
         (14, _) => {
             p.who.bag_full = !p.who.bag_full;
             p.who.level = 1 + one_of(3) as u32;
+        }
+        (15, _) => match one_of(8) {
+            0 => {
+                p.enter("crew_camp");
+            }
+            1 => {
+                p.enter("greyfangs_den");
+            }
+            2 => {
+                p.use_object("signal_fire");
+            }
+            3 => {
+                p.use_object("notice_board");
+            }
+            4 => {
+                p.pass([3, 100][number as usize / 8 % 2]);
+            }
+            5 => p.who.busy = !p.who.busy,
+            6 => {
+                let clerk = data().people["town"].persons["clerk"].id;
+                let talked = p.who.lose(stories(), clerk);
+                p.note(talked);
+            }
+            _ => {
+                let talked = p.who.log_out(stories());
+                p.note(talked);
+            }
+        },
+        (16, _) => {
+            let clerk = data().people["town"].persons["clerk"].id;
+            let talked = p.who.arrive(stories(), clerk);
+            p.note(talked);
         }
         _ => {
             let items = [
@@ -684,7 +869,7 @@ fn walks_reach_every_node() {
     for seed in 0..200 {
         let mut p = Player::new();
         p.who.seed = seed;
-        for _ in 0..1000 {
+        for _ in 0..4000 {
             // Numerical Recipes' generator; its high bits are the good ones.
             random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             act(&mut p, random >> 8);
