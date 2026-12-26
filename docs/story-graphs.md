@@ -518,3 +518,17 @@ never gives and the world does not drop. It stops at a bound and says so.
 * The new boxes and slots of this revision.
 * The known faults: lines behind boxes, a condition line over the word
   "always", undo that does not scroll back to the change.
+
+### Rulings after the pure part of revision 4
+
+The interpretations in `crates/story/README.md`, "How the document was
+read", hold. In addition:
+
+* An escort has arrived when the player is within 3 m of the place and the
+  follower within 6 m of the player. It is lost as written above (30 m
+  apart for 20 s, leaving the map, logging out).
+* A party member can join a shared quest only when it begins.
+* A stage's time limit is a point in time stored with the quest; it also
+  runs while the player is away, and is settled when they come back.
+* Amounts of a story's exchange are fixed when it is asked for; a retry
+  never asks the story again.
