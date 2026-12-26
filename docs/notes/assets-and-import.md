@@ -5,13 +5,21 @@
 
 ## Problems
 
-### The first run after a checkout takes long
+### The first run after a checkout uses more memory and loads longer
 
-**Cause:** every picture is compressed once and kept in `.import/`.
+**Cause:** every picture is made and compressed once and kept in
+`.import/`. That happens on other threads while the game already shows
+the pictures as they are; the smaller ones are read from the next run on.
+A run that ends early drops what still waited.
 **Fix:** nothing, or `mmo-editor.exe --import-all` ahead of time. All
 worktrees under `.claude/worktrees/` share the folder of `D:/MMO`, so a
 new worktree does not start from nothing. `MMO_IMPORT_CACHE` names another
 folder.
+
+### A tool imports pictures and the folder stays nearly empty
+
+**Cause:** the tool ended while the threads that compress still worked.
+**Fix:** `engine::import::wait()` before it ends.
 
 ### A picture looks slightly different than its file
 
@@ -107,11 +115,22 @@ Most files have none. The editor writes one when a setting in the
 Inspector differs from what the folder says, and removes it when it no
 longer does. Writing it by hand is just as good.
 
-### Maps of a surface are not compressed
+### Maps of a surface are two pictures, except for ground
 
-Normal, roughness and height maps are packed into one picture of numbers
-and stay as they are; blocks would show in the light. Only colours are
-compressed.
+The normal and roughness/metallic maps of a model become one picture of
+direction (BC5) and one of roughness and metallic (BC5, or BC4 without
+metal): 1.5 to 2 bytes for a pixel instead of 4, and nothing to be seen
+of it. All four numbers in one BC7 picture show as blocks in the light.
+Ground with layers keeps one picture as it is: two for each of three
+layers cost a fifth of the time of the scene.
+
+### Texture memory of one model
+
+`MMO_IMPORT_CACHE=<folder> cargo run -p engine --example demo -- --model
+<file> --screenshot <png> --frames 20` prints "textures: N with X MB" (all
+of the renderer; about 123 MB of it are not the model at 1280x720). Run
+it twice: the first run shows the pictures as they are. Without
+`MMO_IMPORT_CACHE` the demo compresses nothing.
 
 ### Sounds keep their loudness unless asked
 
