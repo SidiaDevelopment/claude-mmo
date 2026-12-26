@@ -129,7 +129,9 @@ async fn hunt_wolves(bot: &mut Bot, story: StoryId) -> Result<u32> {
         "being at the gate did not count: {quest:?}"
     );
     let gold = bot.me()?.stats.gold;
-    talk_with(bot, "guard", &["The wolves are dead."]).await?;
+    // The last one is asked for after a hunt by night without a pelt.
+    let picks = ["The wolves are dead.", "Then pay me what you pay by day."];
+    talk_with(bot, "guard", &picks).await?;
     quest_reaches(bot, story, QuestPhase::Done, None).await?;
     let paid = i64::try_from(bot.me()?.stats.gold - gold)?;
     ensure!(WOLF_PAY.contains(&paid), "the guard paid {paid} gold");
