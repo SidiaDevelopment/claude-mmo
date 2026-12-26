@@ -39,6 +39,13 @@ loudly on the first that does not match. Write files with `newline='\n'`.
 Anything over about two minutes belongs in the background
 (`run_in_background`); the result arrives by itself. Do not poll.
 
+### Python with numpy
+
+The Python on the path has no numpy. Blender's has:
+`"/c/Program Files/Blender Foundation/Blender 5.2/5.2/python/bin/python.exe" -I -B script.py`
+runs a script that reads models with the modules of `tools/blender`
+without starting Blender (`-B` leaves no `__pycache__` in the repository).
+
 ### No sound, no windows
 
 `MMO_SILENT=1` for every run of the client, the editor, the demo and the

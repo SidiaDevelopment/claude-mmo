@@ -101,7 +101,7 @@ impl ShoreScene {
         }
         let origin = Vec3::new(0.0, 0.0, coast.edge);
         let models = props.assets.join("models");
-        let path = |name: &str| models.join(format!("{name}.gltf"));
+        let path = |name: &str| models.join(format!("{name}.glb"));
         let mut things: HashMap<String, Vec<Mat4>> = HashMap::new();
         let mut afloat = Vec::new();
         for (name, x, y, z, degrees, scale) in layout.things {
@@ -538,7 +538,7 @@ mod tests {
         let layout: LayoutFile = serde_json::from_str(LAYOUT).unwrap();
         let _: HeightFile = serde_json::from_str(HEIGHTS).unwrap();
         for (name, ..) in &layout.things {
-            let file = testing::assets().join(format!("models/{name}.gltf"));
+            let file = testing::assets().join(format!("models/{name}.glb"));
             assert!(file.is_file(), "{name}");
         }
         for name in ["pier", "boat", "boat_sail", OUTER] {
@@ -576,7 +576,7 @@ mod tests {
             let at = Vec3::new(thing.1, thing.2, thing.3 + coast.edge);
             (at, thing.4.to_radians())
         };
-        let marks = |name: &str| load_gltf_marks(models.join(format!("{name}.gltf"))).unwrap();
+        let marks = |name: &str| load_gltf_marks(models.join(format!("{name}.glb"))).unwrap();
         let (pier, _) = place("pier");
         let posts = marks("pier");
         let posts = posts.iter().filter(|m| m.name.starts_with("moor_"));
@@ -620,7 +620,7 @@ mod tests {
     #[test]
     fn the_boardwalk_is_level_and_as_wide_as_the_pier() {
         let coast = Coast::of("town").unwrap();
-        let pier = load_gltf(testing::assets().join("models/pier.gltf")).unwrap();
+        let pier = load_gltf(testing::assets().join("models/pier.glb")).unwrap();
         let walk = boardwalk(coast, &pier);
         walk.validate().unwrap();
         let (low, high) = walk.bounds().unwrap();

@@ -25,7 +25,7 @@ pub struct Sheet {
 impl Sheet {
     pub fn new(ctx: &Context, name: &str, options: &Options) -> Result<Self, ModelError> {
         let models = options.assets.join("models");
-        let model = ctx.load_animated_model(models.join(format!("{name}.gltf")))?;
+        let model = ctx.load_animated_model(models.join(format!("{name}.glb")))?;
         let mut poses = Vec::new();
         for clip in model.rig().clip_names() {
             for column in 0..COLUMNS {
@@ -50,7 +50,7 @@ impl Sheet {
         Ok(Self {
             model,
             poses,
-            sword: ctx.load_model(models.join("sword.gltf"))?,
+            sword: ctx.load_model(models.join("sword.glb"))?,
             ground: ctx.create_mesh(&MeshData::checker_plane(
                 60.0,
                 60,

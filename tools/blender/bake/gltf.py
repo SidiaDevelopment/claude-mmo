@@ -4,6 +4,7 @@ engine sees them: no smoothing, merging or colour changes on the way."""
 import base64
 import json
 import os
+import struct
 
 import numpy as np
 
@@ -49,17 +50,40 @@ def normals_of(position):
     return np.repeat(n, 3, 0)
 
 
-def load(path):
+def _open(path):
+    """The description and the buffers of a `.gltf` or a `.glb`. The models of
+    the game are `.glb`: the numbers are in the file, after the description."""
     folder = os.path.dirname(path)
-    with open(path, encoding="utf-8") as f:
-        data = json.load(f)
+    with open(path, "rb") as f:
+        raw = f.read()
+    data, blob = None, b""
+    if raw[:4] == b"glTF":
+        at = 12
+        while at < len(raw):
+            size, kind = struct.unpack_from("<I4s", raw, at)
+            part = raw[at + 8 : at + 8 + size]
+            if kind == b"JSON":
+                data = json.loads(part.decode("utf-8"))
+            elif kind == b"BIN\0":
+                blob = part
+            at += 8 + size
+    else:
+        data = json.loads(raw.decode("utf-8"))
     buffers = []
-    for b in data["buffers"]:
-        if b["uri"].startswith("data:"):
+    for b in data.get("buffers", []):
+        if "uri" not in b:
+            buffers.append(blob[: b["byteLength"]])
+        elif b["uri"].startswith("data:"):
             buffers.append(base64.b64decode(b["uri"].split(",", 1)[1]))
         else:
             with open(os.path.join(folder, b["uri"]), "rb") as f:
                 buffers.append(f.read())
+    return data, buffers
+
+
+def load(path):
+    folder = os.path.dirname(path)
+    data, buffers = _open(path)
 
     def read(index):
         a = data["accessors"][index]
@@ -113,9 +137,8 @@ def load(path):
 
 def files_of(path):
     """The file and the separate files with its geometry."""
-    with open(path, encoding="utf-8") as f:
-        data = json.load(f)
-    uris = [b["uri"] for b in data["buffers"] if not b["uri"].startswith("data:")]
+    data = _open(path)[0]
+    uris = [b["uri"] for b in data["buffers"] if not b.get("uri", "data:").startswith("data:")]
     return [path] + [os.path.join(os.path.dirname(path), u) for u in uris]
 
 

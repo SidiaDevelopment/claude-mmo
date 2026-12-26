@@ -151,6 +151,6 @@ shape = { circle = { center = [50.0, 50.0], radius = 11.0 } }
 id = 2
 key = "signal_fire"
 name = "the signal fire"
-model = "models/firewood_low.gltf"
+model = "models/firewood_low.glb"
 position = [9.0, -43.0]
 yaw_degrees = 30.0

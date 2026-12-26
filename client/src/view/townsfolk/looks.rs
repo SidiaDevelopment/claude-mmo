@@ -20,7 +20,7 @@ pub const CARRY: &str = "carry";
 const SIT: &str = "sit";
 const SIT_DRINK: &str = "sit_drink";
 /// Who is in neither file looks like this.
-const STRANGER: &str = "models/player.gltf";
+const STRANGER: &str = "models/player.glb";
 /// Metres per second at which the feet of players and merchants do not slide.
 const STAND_IN_PACE: f32 = 4.8;
 /// Tools are made for adults.
@@ -143,7 +143,7 @@ pub struct Chosen {
 }
 
 fn file(name: &str) -> String {
-    format!("models/{name}.gltf")
+    format!("models/{name}.glb")
 }
 
 fn by_id<Id: Eq + Hash, T>(
@@ -384,7 +384,7 @@ mod tests {
     fn a_model_is_used_as_soon_as_it_is_there() {
         let looks = looks();
         let smith = looks.model(who("smith"), |_| true);
-        assert_eq!(smith.model, "models/folk_smith.gltf");
+        assert_eq!(smith.model, "models/folk_smith.glb");
         assert!((smith.pace - 1.3 * 1.04).abs() < 1e-3, "{}", smith.pace);
         assert!((looks.model(who("mouser"), |_| true).pace - 0.8).abs() < 1e-3);
         assert!(looks.model(who("pia"), |_| true).tools < 1.0);
@@ -451,11 +451,11 @@ mod tests {
     fn loads_fit_the_activity_and_the_person() {
         let looks = looks();
         let load = |person, doing| looks.carried(who(person), act(doing), CARRY).unwrap();
-        assert_eq!(load("smith", "carry"), "models/load_coal.gltf");
-        assert_eq!(load("smith", "walk"), "models/load_coal.gltf");
-        assert_eq!(load("smith", "fetch_water"), "models/load_bucket.gltf");
-        assert_eq!(load("weaver", "carry"), "models/load_crate.gltf");
-        assert_eq!(load("weaver", "walk"), "models/load_crate.gltf");
+        assert_eq!(load("smith", "carry"), "models/load_coal.glb");
+        assert_eq!(load("smith", "walk"), "models/load_coal.glb");
+        assert_eq!(load("smith", "fetch_water"), "models/load_bucket.glb");
+        assert_eq!(load("weaver", "carry"), "models/load_crate.glb");
+        assert_eq!(load("weaver", "walk"), "models/load_crate.glb");
         assert_eq!(looks.model(who("pia"), |_| true).hold.size, 0.76);
         assert_eq!(looks.model(who("smith"), |_| true).hold, Hold::default());
     }
@@ -464,7 +464,7 @@ mod tests {
     fn tools_are_held_only_while_they_are_used() {
         let looks = looks();
         let hammer = looks.tool(act("hammer"), "hammer");
-        assert_eq!(hammer.as_deref(), Some("models/tool_hammer.gltf"));
+        assert_eq!(hammer.as_deref(), Some("models/tool_hammer.glb"));
         assert_eq!(looks.tool(act("hammer"), "walk"), None);
         assert_eq!(
             looks.tool(act("hammer"), IDLE),

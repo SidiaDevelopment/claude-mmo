@@ -11,7 +11,10 @@ One of them: add `-- wolf`, `-- boar` or `-- mouser` (the cat, which is only
 built when asked for). Writes `assets/models/<name>.gltf`,
 `.bin` and `assets/models/textures/animal_<name>.png` with its maps (`_n`, `_orm`),
 then checks the files.
-`tools/assetgen` must not write `wolf.gltf` and `boar.gltf` any more.
+`tools/assetgen` must not write `wolf` and `boar` any more.
+
+The game reads `.glb`: turn what was built into one as the last step, see
+[../README.md](../README.md#from-gltf-to-glb).
 
 Pictures and contact sheets of the clips (`idle`, `walk`, `attack`, `death`):
 

@@ -122,7 +122,7 @@ mod tests {
             .collect();
         let mut shapes = HashMap::new();
         for thing in near(&town, &places) {
-            let file = assets.join(format!("models/{}.gltf", thing.model()));
+            let file = assets.join(format!("models/{}.glb", thing.model()));
             let shape = shapes.entry(thing.model().to_owned());
             shape.or_insert_with(|| engine::load_gltf(file).unwrap());
         }

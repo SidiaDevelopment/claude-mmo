@@ -28,10 +28,10 @@ impl Stress {
         let models = options.assets.join("models");
         let model = |name: &str| ctx.load_animated_model(models.join(name));
         let kinds = [
-            model("player.gltf")?,
-            model("wolf.gltf")?,
-            model("bandit.gltf")?,
-            model("boar.gltf")?,
+            model("player.glb")?,
+            model("wolf.glb")?,
+            model("bandit.glb")?,
+            model("boar.glb")?,
         ];
         let clips = ["walk", "idle", "attack"];
         let (animated, fixed) = (ANIMATED * options.scale, STATIC * options.scale);
@@ -76,7 +76,7 @@ impl Stress {
                 Color::hex(0x6f9a55),
                 Color::hex(0x668f4e),
             ))?,
-            tree: ctx.load_model(models.join("tree.gltf"))?,
+            tree: ctx.load_model(models.join("tree.glb"))?,
             trees,
             characters,
             frames: 0,

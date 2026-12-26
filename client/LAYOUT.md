@@ -53,7 +53,7 @@ README there): ids and positions may have changed.
 ### Instances
 
 `id` (unique in the file, also among `generated`), `model` (file in
-`assets/models`), `class`, `transform`, `tint` (factor on the surface colour,
+`assets/models`, a `.glb`), `class`, `transform`, `tint` (factor on the surface colour,
 linear, may be above 1).
 
 `class`:

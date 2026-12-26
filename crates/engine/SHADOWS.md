@@ -62,7 +62,7 @@ Changing `cascades` or `resolution` allocates new maps: not every frame.
 ## Plants that sway
 
 ```rust
-let crown = ctx.load_model("tree_oak_crown.gltf")?.swaying(Sway {
+let crown = ctx.load_model("tree_oak_crown.glb")?.swaying(Sway {
     strength: 0.12,
     ..Sway::default()
 });

@@ -22,6 +22,8 @@ import os
 import re
 import shutil
 
+import glb
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAPS = os.path.join(HERE, "..", "..", "data", "maps")
 MODELS = os.path.join(HERE, "..", "..", "assets", "models")
@@ -51,8 +53,7 @@ _boxes = {}
 def box(model):
     """Lowest and highest corner of a model."""
     if model not in _boxes:
-        with open(os.path.join(MODELS, model + ".gltf"), encoding="utf-8") as f:
-            g = json.load(f)
+        g = glb.document(os.path.join(MODELS, model + ".gltf"))
         spots = [g["accessors"][p["attributes"]["POSITION"]] for m in g["meshes"] for p in m["primitives"]]
         _boxes[model] = [min(s["min"][i] for s in spots) for i in range(3)], [max(s["max"][i] for s in spots) for i in range(3)]
     return _boxes[model]

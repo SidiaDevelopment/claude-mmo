@@ -152,8 +152,8 @@ impl Models {
                 weapons.insert(item.id, weapon);
             }
         }
-        let portal = load_gltf(assets.join("models/portal.gltf"))?;
-        let player = load_animated_gltf(assets.join("models/player.gltf"))?;
+        let portal = load_gltf(assets.join("models/portal.glb"))?;
+        let player = load_animated_gltf(assets.join("models/player.glb"))?;
         let faded = fading::steps(&player.mesh).map(|mesh| {
             let mut faded = player.clone();
             faded.mesh = mesh;
@@ -168,7 +168,7 @@ impl Models {
             joint("head").unwrap_or(top * 0.84),
         );
         let model = ctx.create_animated_model(&player)?;
-        let mut known = HashMap::from([("models/player.gltf".to_owned(), model.clone())]);
+        let mut known = HashMap::from([("models/player.glb".to_owned(), model.clone())]);
         for npc in &data.npcs {
             if let Some(figure) = npcs.get(&npc.id) {
                 known.insert(npc.model.clone(), figure.model.clone());
@@ -189,7 +189,7 @@ impl Models {
             npcs,
             weapons,
             armed: armed.into_iter().collect(),
-            loot: still("models/loot.gltf")?,
+            loot: still("models/loot.glb")?,
             portal: ctx.create_mesh(&portal)?,
             portal_in_glow: ctx.create_mesh(&dimmed(portal, PORTAL_IN_GLOW))?,
             ring: ctx.create_mesh(&MeshData::ring(0.86, 1.0, 48))?,

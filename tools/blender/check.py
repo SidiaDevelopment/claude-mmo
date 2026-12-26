@@ -26,6 +26,7 @@ sys.dont_write_bytecode = True
 import bpy  # noqa: E402
 import numpy as np  # noqa: E402
 
+import glb  # noqa: E402
 import kit  # noqa: E402
 import props  # noqa: E402
 import surface  # noqa: E402
@@ -149,11 +150,10 @@ def overlap(uv, n=2048):
 def check(name):
     problems = []
     limit, wanted = EXPECTED[name]
-    path = os.path.join(kit.MODELS, name + ".gltf")
-    with open(path, encoding="utf-8") as f:
-        data = json.load(f)
+    path = glb.file(os.path.join(kit.MODELS, name + ".gltf"))
+    data = glb.document(path)
     textures = [i["uri"] for i in data.get("images", [])]
-    for uri in textures + [b["uri"] for b in data["buffers"]]:
+    for uri in textures + [b["uri"] for b in data["buffers"] if "uri" in b]:
         if ":" in uri or uri.startswith("/") or not os.path.exists(os.path.join(kit.MODELS, uri)):
             problems.append(f"bad path {uri}")
     problems += slots(path)

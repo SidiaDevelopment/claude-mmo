@@ -313,7 +313,7 @@ fn models_can_share_their_pictures() {
     let models = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/models");
     let pictures = engine::Pictures::default();
     let load = |name: &str| engine::load_gltf_sharing(models.join(name), &pictures).unwrap();
-    let (barrel, bench) = (load("barrel.gltf"), load("bench.gltf"));
+    let (barrel, bench) = (load("barrel.glb"), load("bench.glb"));
     let of = |mesh: &engine::MeshData| -> Vec<_> {
         let parts = mesh.textured.iter();
         parts.map(|p| p.material.texture.clone()).collect()

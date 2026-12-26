@@ -107,7 +107,7 @@ fn parse_all(
         let Some((name, _)) = models.get(index) else {
             return;
         };
-        let parsed = parse(&folder.join(format!("{name}.gltf")), pictures);
+        let parsed = parse(&folder.join(format!("{name}.glb")), pictures);
         let mut done = done.lock().unwrap_or_else(PoisonError::into_inner);
         done.push((index, parsed));
     };

@@ -55,7 +55,7 @@ impl Field {
             ("bandit", Vec3::new(-2.2, 0.0, -1.6)),
         ];
         let figures = figures.into_iter().map(|(name, at)| {
-            let path = options.assets.join(format!("models/{name}.gltf"));
+            let path = options.assets.join(format!("models/{name}.glb"));
             let model = ctx.load_animated_model(path)?;
             let mut animator = model.animator();
             animator.play(&options.clip, PlayMode::Loop, 0.0);
@@ -67,7 +67,7 @@ impl Field {
                 &MeshData::cuboid(Vec3::new(2.0, 2.5, 2.0)).colored(Color::hex(0x9a7b52)),
             )?,
             patches,
-            lamp: ctx.load_model(options.assets.join("models/lamp_post.gltf"))?,
+            lamp: ctx.load_model(options.assets.join("models/lamp_post.glb"))?,
             light: None,
             figures: figures.collect::<Result<_, ModelError>>()?,
             options: options.clone(),

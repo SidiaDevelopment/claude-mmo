@@ -219,7 +219,7 @@ to `data\retired.toml`, so that nothing else ever gets it.
   sell it, add its key to `sells` in `data\npcs.toml`.
 - **Monster:** add a `[[monster]]` block to `data\monsters.toml` with its
   numbers (health, attack, `xp`, `gold`, optionally `elite`, `scale`, `tint`)
-  and `[[monster.loot]]` entries, put a model in `assets\models\` (glTF,
+  and `[[monster.loot]]` entries, put a model in `assets\models\` (a `.glb`,
   metres, Y up, feet at the origin, facing +Z; `tools\assetgen` makes the
   existing ones), and add a `[[spawner]]` for it to a map file.
 - **Map:** copy `data\maps\meadow.toml` to `data\maps\<key>.toml`, change

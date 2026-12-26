@@ -67,7 +67,7 @@ model and every picture of an effect without a window and stops.
 
 A run without anything on the command line opens the files the last one had
 open and lays the window out as it was (`.editor/session.json` beside the
-assets, which is not checked in). `--open assets/models/barrel.gltf` starts
+assets, which is not checked in). `--open assets/models/barrel.glb` starts
 with a file open, as a click on it would.
 
 For whoever adds a workspace: `editor/src/shell.rs` is all of the above, and

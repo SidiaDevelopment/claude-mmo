@@ -671,7 +671,7 @@ mod tests {
     /// The points that count, measured in the model itself: the top, the jaw
     /// and the hips.
     fn model() -> (Build, f32, f32) {
-        let path = crate::game::testing::assets().join("models/player.gltf");
+        let path = crate::game::testing::assets().join("models/player.glb");
         let model = engine::load_animated_gltf(path).unwrap();
         let top = model.mesh.bounds().unwrap().1.y;
         let animator = engine::Animator::new(&model.rig);

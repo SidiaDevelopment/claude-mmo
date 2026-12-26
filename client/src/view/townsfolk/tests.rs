@@ -21,7 +21,7 @@ const FRAME: f32 = 0.02;
 /// As drawn, but without a graphics card.
 fn models() -> Townsfolk {
     let figure = || {
-        let model = load_animated_gltf(testing::assets().join("models/player.gltf")).unwrap();
+        let model = load_animated_gltf(testing::assets().join("models/player.glb")).unwrap();
         Figure {
             shape: Shape::Unseen(model.rig, 1.8),
             scale: 1.0,
@@ -413,7 +413,7 @@ fn a_load_comes_with_the_arms_and_goes_with_them() {
     stage.spawn([2.0, -12.0], "carry");
     stage.frames(1);
     let smith = stage.smith();
-    assert_eq!(smith.load.model.as_deref(), Some("models/load_coal.gltf"));
+    assert_eq!(smith.load.model.as_deref(), Some("models/load_coal.glb"));
     assert_eq!(smith.load.part, 1.0);
     assert!(smith.standing.is_some_and(Standing::is_over));
 
@@ -443,11 +443,11 @@ fn a_load_comes_with_the_arms_and_goes_with_them() {
     stage.doing("fetch_water");
     stage.frames(9);
     let load = &stage.smith().load;
-    assert_eq!(load.model.as_deref(), Some("models/load_coal.gltf"));
+    assert_eq!(load.model.as_deref(), Some("models/load_coal.glb"));
     assert!((0.2..0.8).contains(&load.part), "{}", load.part);
     stage.frames(50);
     let load = &stage.smith().load;
-    assert_eq!(load.model.as_deref(), Some("models/load_bucket.gltf"));
+    assert_eq!(load.model.as_deref(), Some("models/load_bucket.glb"));
     assert_eq!(load.part, 1.0);
 
     stage.doing("stand");
@@ -537,7 +537,7 @@ fn blows(stage: &mut Stage, seconds: f32) -> Vec<f64> {
 #[test]
 fn the_hammer_is_heard_when_it_strikes_the_anvil() {
     let mut stage = Stage::new();
-    let smith = load_animated_gltf(testing::assets().join("models/folk_smith.gltf")).unwrap();
+    let smith = load_animated_gltf(testing::assets().join("models/folk_smith.glb")).unwrap();
     let length = smith.rig.clip_duration(HAMMER).unwrap();
     assert!(STRIKES < length);
     stage.models.stranger.shape = Shape::Unseen(smith.rig, 1.8);

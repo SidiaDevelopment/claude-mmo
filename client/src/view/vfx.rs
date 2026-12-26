@@ -385,7 +385,7 @@ mod tests {
             ("saber", 0.78..0.92, 0.10..0.22),
             ("fang_blade", 0.78..0.92, 0.0..0.22),
         ] {
-            let path = assets.join(format!("models/{model}.gltf"));
+            let path = assets.join(format!("models/{model}.glb"));
             let mesh = engine::load_gltf(path).unwrap();
             let blade = Blade::of(&mesh).unwrap();
             assert_eq!(blade.base, Vec3::Y * BLADE_BEGINS);

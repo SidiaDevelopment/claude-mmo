@@ -103,7 +103,7 @@ impl Models {
         let mut models = BTreeMap::new();
         let names = Prop::ALL.iter().map(|p| p.name()).chain(["portal"]);
         for name in names {
-            let file = format!("{name}.gltf");
+            let file = format!("{name}.glb");
             let mesh = load_gltf(assets.join("models").join(&file))
                 .with_context(|| format!("loading {file}"))?;
             let bounds = mesh.bounds().unwrap_or_default();
@@ -205,7 +205,7 @@ fn dump_map(
         *counts.entry(class).or_default() += 1;
         instances.push(Instance {
             id,
-            model: format!("{model}.gltf"),
+            model: format!("{model}.glb"),
             class,
             transform: transform.to_cols_array(),
             tint: [light; 3],
@@ -234,7 +234,7 @@ fn dump_map(
         );
     }
     let used = |name: &&String| {
-        let file = format!("{name}.gltf");
+        let file = format!("{name}.glb");
         instances.iter().any(|i| i.model == file)
     };
     let used: BTreeMap<&String, &Model> = models.0.iter().filter(|(n, _)| used(n)).collect();
@@ -418,7 +418,7 @@ mod tests {
             for entry in layout["instances"].as_array().unwrap() {
                 let name = entry["model"].as_str().unwrap();
                 assert!(assets.join("models").join(name).is_file(), "{name}");
-                let model = &layout["models"][name.trim_end_matches(".gltf")];
+                let model = &layout["models"][name.trim_end_matches(".glb")];
                 let mapped = entry["class"] == "lightmapped";
                 assert!(!mapped || model["has_lightmap_uv"] == true, "{name}");
             }
