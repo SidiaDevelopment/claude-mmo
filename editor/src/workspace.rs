@@ -1502,31 +1502,32 @@ mod tests {
     }
 
     #[test]
-    fn a_part_that_is_not_used_is_one_line_until_it_is_opened() {
+    fn a_part_that_is_not_used_is_added_with_the_button() {
         let mut run = Run::new();
         run.workspace.editing().doc.selected = Some("own".to_owned());
         for _ in 0..3 {
             run.frame(Vec::new());
         }
-        let line = |run: &Run, title: &str| -> Option<Rect> {
-            let id = egui::Id::unique(("part", title));
-            run.ctx.data(|data| data.get_temp(id))
-        };
+        let place = |run: &Run, id: egui::Id| -> Option<Rect> { run.ctx.data(|d| d.get_temp(id)) };
         let opened = |run: &Run, title: &str| -> bool {
             let id = egui::Id::unique(("opened part", title, "own"));
             run.ctx.data(|data| data.get_temp(id)).unwrap_or(false)
         };
-        let children = line(&run, "Children").expect("nothing is arranged: one line");
-        assert!(children.height() < 40.0, "{children:?}");
-        // The screen in the world has a script: that part is open as it is used.
-        assert!(line(&run, "Script").is_none() && !opened(&run, "Children"));
-        let at = children.center();
-        run.frame(vec![egui::Event::PointerMoved(at)]);
-        run.frame(vec![Run::button(at, true)]);
-        run.frame(vec![Run::button(at, false)]);
-        run.frame(Vec::new());
-        assert!(opened(&run, "Children") && !opened(&run, "Script"));
-        // Opening it changed nothing of the screen.
+        let click = |run: &mut Run, at: Pos2| {
+            run.frame(vec![egui::Event::PointerMoved(at)]);
+            run.frame(vec![Run::button(at, true)]);
+            run.frame(vec![Run::button(at, false)]);
+            run.frame(Vec::new());
+        };
+        let button = place(&run, egui::Id::unique("add behaviour")).expect("something to add");
+        click(&mut run, button.center());
+        // The screen in the world has a script already: it is not offered.
+        assert!(place(&run, egui::Id::unique(("add", "Script"))).is_none());
+        let children = place(&run, egui::Id::unique(("add", "Children"))).expect("offered");
+        assert!(!opened(&run, "Children"));
+        click(&mut run, children.center());
+        assert!(opened(&run, "Children") && !opened(&run, "Visibility"));
+        // Adding it changed nothing of the screen.
         assert!(!run.workspace.editing().doc.changed());
     }
 
