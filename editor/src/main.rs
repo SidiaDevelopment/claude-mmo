@@ -522,6 +522,7 @@ impl Editor {
         let mut marks = HashMap::new();
         self.workspace.marks(&mut marks);
         self.effects.marks(&mut marks);
+        self.viewer.marks(&mut marks);
         if let Some(stories) = &self.stories {
             stories.marks(&mut marks);
         }
@@ -1179,6 +1180,9 @@ fn run(options: Options) -> anyhow::Result<()> {
             editor.restore(last);
         }
         editor.viewer.level = options.level;
+        if !hidden {
+            editor.viewer.check(&editor.base.join("assets"));
+        }
         if let Some(file) = &options.open {
             let path = editor.base.join(file);
             editor.open(&path, None);

@@ -2,7 +2,9 @@
 //! sounds. A picture is shown as it is, a model stands in a scene that the
 //! mouse turns, a sound is drawn as its wave.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use engine::egui::{
     self, pos2, vec2, Color32, PointerButton, Rect, RichText, Sense, Stroke, TextureHandle, Ui,
@@ -10,6 +12,7 @@ use engine::egui::{
 use engine::{Camera, Color, Context, Mat4, Mesh, MeshData, Vec3};
 
 use crate::effects::{distance_to_fit, Orbit, Preset, Room, Scene};
+use crate::project::Mark;
 use crate::shell::{self, Keys, BAD, DOUBT, STAGE};
 
 pub const KEYS: Keys = &[
@@ -146,7 +149,18 @@ struct Open {
     shown: Shown,
 }
 
+/// What was found out about the files that are only looked at, by a thread
+/// of its own, so that the window does not wait for it.
+#[derive(Default)]
+struct Checked {
+    /// What is wrong or unusual about each model that has something.
+    findings: HashMap<PathBuf, Vec<String>>,
+    /// The files that say themselves how they are imported.
+    own: HashSet<PathBuf>,
+}
+
 pub struct Viewer {
+    checked: Arc<Mutex<Checked>>,
     open: Option<Open>,
     orbit: Orbit,
     room: Room,
@@ -161,6 +175,12 @@ pub struct Viewer {
     zoom: Option<f32>,
 }
 
+fn lock(checked: &Mutex<Checked>) -> std::sync::MutexGuard<'_, Checked> {
+    checked
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn ending(path: &Path) -> String {
     let ending = path.extension().unwrap_or_default();
     ending.to_string_lossy().to_ascii_lowercase()
@@ -169,6 +189,7 @@ fn ending(path: &Path) -> String {
 impl Viewer {
     pub fn new() -> Self {
         Self {
+            checked: Arc::default(),
             open: None,
             orbit: Orbit::of(Preset::Near),
             room: Room::whole(1920.0, 1080.0),
@@ -177,6 +198,54 @@ impl Viewer {
             day: true,
             level: None,
             zoom: None,
+        }
+    }
+
+    /// Looks through the assets, beside everything else: which files have
+    /// settings of their own, and what is wrong with the models. The Project
+    /// panel shows both as they are found.
+    pub fn check(&self, assets: &Path) {
+        let (checked, assets) = (self.checked.clone(), assets.to_owned());
+        let look = move || {
+            let mut models = Vec::new();
+            let mut folders = vec![assets];
+            while let Some(folder) = folders.pop() {
+                for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        folders.push(path);
+                    } else if ending(&path) == "meta" {
+                        let of = path.with_extension("");
+                        lock(&checked).own.insert(of);
+                    } else if matches!(ending(&path).as_str(), "gltf" | "glb") {
+                        models.push(path);
+                    }
+                }
+            }
+            let pictures = engine::Pictures::default();
+            for model in models {
+                let report = engine::inspect_model_sharing(&model, &pictures);
+                if !report.findings.is_empty() {
+                    let findings = report.findings.into_iter().map(|f| f.text).collect();
+                    lock(&checked).findings.insert(model, findings);
+                }
+            }
+        };
+        // Without the thread nothing is marked, and that is all.
+        let _ = std::thread::Builder::new().name("check".into()).spawn(look);
+    }
+
+    /// What the Project panel shows beside the files.
+    pub fn marks(&self, marks: &mut HashMap<PathBuf, Mark>) {
+        let checked = lock(&self.checked);
+        for (model, findings) in &checked.findings {
+            marks.entry(model.clone()).or_default().warnings = findings.clone();
+        }
+        for file in &checked.own {
+            let mark = marks.entry(file.clone()).or_default();
+            if mark.about.is_empty() {
+                "Imported with settings of its own".clone_into(&mut mark.about);
+            }
         }
     }
 
@@ -453,6 +522,12 @@ impl Viewer {
         // What was changed is read again, to show it as it is now.
         if again {
             open.shown = Shown::Waiting;
+            let mut checked = lock(&self.checked);
+            if engine::import::meta_path(&open.path).is_file() {
+                checked.own.insert(open.path.clone());
+            } else {
+                checked.own.remove(&open.path);
+            }
         }
     }
 
@@ -804,6 +879,31 @@ mod tests {
 
         assert!(Wave::read(b"not a sound").is_err());
         assert!(Wave::read(&wav(1, 16, &samples)[..30]).is_err());
+    }
+
+    #[test]
+    fn files_with_settings_of_their_own_and_models_with_findings_are_marked() {
+        let assets = std::env::temp_dir().join(format!("mmo-viewer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&assets);
+        std::fs::create_dir_all(assets.join("models")).unwrap();
+        std::fs::write(assets.join("stone.png"), b"").unwrap();
+        std::fs::write(assets.join("stone.png.meta"), b"{}").unwrap();
+        // Not a model at all: that is a finding.
+        std::fs::write(assets.join("models/broken.gltf"), b"no").unwrap();
+        let viewer = Viewer::new();
+        viewer.check(&assets);
+        let mut marks = HashMap::new();
+        for _ in 0..200 {
+            marks.clear();
+            viewer.marks(&mut marks);
+            if marks.len() == 2 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(marks[&assets.join("stone.png")].about.contains("its own"));
+        assert_eq!(marks[&assets.join("models/broken.gltf")].warnings.len(), 1);
+        std::fs::remove_dir_all(assets).unwrap();
     }
 
     #[test]
