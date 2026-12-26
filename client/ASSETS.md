@@ -65,7 +65,23 @@ screen), `town shown`, `in the world`.
 * `crates/vfx` reads and watches `assets/vfx` itself, and its pictures go
   through `Context::load_effect_picture`; the client only asks the manager
   for the folder (`Reader::path`).
-* The screens of the interface (`ui/hud.rs`, `ScreenFile`) and the fonts.
-* The engine's loaders for glTF and sounds open the file themselves; they
-  are called from `assets/files.rs` only.
+* The screens, components, panels and images of the interface
+  (`crates/interface`, which finds `assets/ui` by itself).
 * Animated models do not share decoded pictures with each other.
+
+## Bundles
+
+`files.rs` reads a file from the folder if it is there, and else from the
+bundles (`crates/bundle/BUNDLES.md`): the set in `bundles` beside the
+folder, or the one `--bundles FOLDER` names (`Files::use_bundles`). The
+engine gets bytes and never opens a file of the game itself: a model with
+a function for the files it names, a sound, a picture. How files are
+imported and what was imported ahead of time come from the bundles as well
+(`engine::import::set_packed`). The two points above are the only files
+that have to be in the folder.
+
+A picture is not decoded when it is read: `Reader::picture` and the
+pictures of a model know their size and what they are, and read their
+pixels when somebody asks (`TextureData::pixels`). Code that looks at
+colours (`ground.rs`, `fading.rs`) pays for that; code that only hands a
+picture to the engine does not.

@@ -42,8 +42,45 @@ a warning that names the file; unknown names count as not readable.
 
 ### An old import is shown
 
-Cannot happen: what is kept is named by the contents of the picture and
-its settings. If in doubt, delete `.import/`.
+Cannot happen: what is kept is named by the bytes of the picture's file
+(or its pixels, if it was made in memory) and its settings. If in doubt,
+delete `.import/`.
+
+### A picture is white, and the log says "cannot read a picture"
+
+**Cause:** a picture of a file is decoded late, when somebody asks for its
+pixels, and the file is read a second time for that. It was gone by then,
+or had other bytes than when the model was loaded.
+**Fix:** load the model again. Nothing wrong is kept: a picture that
+could not be read is never written to `.import/`.
+
+### Code that reads `pixels()` makes a start slow
+
+**Cause:** `TextureData::pixels()` of a picture from a file decodes the
+PNG (10 to 50 ms for a large one). Before, every picture was decoded when
+it was loaded, so asking was free.
+**Fix:** ask only if the pixels are needed, and keep what was worked out
+(a mean colour, a table). `TextureData::decoded()` says how many pictures
+were decoded so far; in a second run of the client it should stay 0 for
+the pictures of models. `size()`, `import()` and `==` never decode two
+files.
+
+### Every run of an older checkout imports everything again
+
+**Cause:** a program with a higher `VERSION` (`import.rs`, or
+`model_import.rs` for meshes) removes the kept files of lower versions
+from the shared `.import/` at its start. A worktree that is still at the
+lower version makes them again, and the next run of the newer one removes
+them again.
+**Fix:** merge the branch that raised the number, or give the older
+worktree a folder of its own with `MMO_IMPORT_CACHE`.
+
+### A file named `.png` that holds something else, or half a picture
+
+A picture beside a model must be PNG or JPEG by its name (or the kind the
+model states) and by its first bytes, and must have its end (`IEND`).
+Otherwise the model is drawn without it and the log says why. Whether the
+pixels in between are sound is only seen when they are decoded.
 
 ### A model looks different far away than up close
 
@@ -81,6 +118,21 @@ numbers. `tools/assetgen` turns the feature on for that reason.
 command above with `--replace`; `tools/blender/README.md` has it.
 
 ## Tips
+
+### Run the client from bundles only
+
+```
+mmo-bundle pack assets OUT --with import=<folder of the import>
+cd <a folder that has only assets/ui and assets/vfx>
+mmo-client --assets assets --bundles OUT --data <repo>/data --showcase --script <repo>/client/scripts/maps.mmo
+```
+
+The folder to stand in matters: `crates/interface` looks for `assets/ui`
+in the working directory first and then beside the program and up to three
+folders above it, whatever `--assets` says. With a program in
+`D:/MMO/target-agents/<name>/debug` that finds `D:/MMO/assets/ui`.
+`MMO_IMPORT_CACHE` pointing at an empty folder shows that nothing is
+imported anew: the folder stays empty but for `backdrop.png`.
 
 ### Check every model at once
 

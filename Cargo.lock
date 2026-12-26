@@ -762,6 +762,7 @@ name = "client"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bundle",
  "clap",
  "collision",
  "cpu-time",
@@ -1362,12 +1363,14 @@ dependencies = [
 name = "engine"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "bytemuck",
  "egui",
  "egui-wgpu",
  "egui-winit",
  "glam 0.34.4",
  "gltf",
+ "image",
  "intel_tex_2",
  "kira",
  "meshopt",

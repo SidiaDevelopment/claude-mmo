@@ -98,8 +98,8 @@ pub(crate) fn import(
 }
 
 /// Changes with what [`make`] does and with the layout of a kept mesh.
-const VERSION: u32 = 1;
-const MAGIC: &[u8; 4] = b"MMOM";
+pub(crate) const VERSION: u32 = 1;
+pub(crate) const MAGIC: &[u8; 4] = b"MMOM";
 
 fn key_of(
     vertices: &[Vertex],
@@ -116,14 +116,22 @@ fn key_of(
     hasher.finish()
 }
 
+/// Where a mesh is kept, from the folder of the import.
+fn name_of(key: u64) -> String {
+    format!("meshes/{key:016x}.mesh")
+}
+
 fn file_of(cache: &std::path::Path, key: u64) -> std::path::PathBuf {
-    cache.join("meshes").join(format!("{key:016x}.mesh"))
+    cache.join(name_of(key))
 }
 
 /// A mesh that was imported before. `None` also if the file is not whole.
 fn kept(cache: &std::path::Path, key: u64, parts: usize) -> Option<Imported> {
-    let bytes = std::fs::read(file_of(cache, key)).ok()?;
-    let mut rest = bytes.as_slice();
+    crate::import::kept_file(cache, &name_of(key), |bytes| read_kept(&bytes, parts))
+}
+
+fn read_kept(bytes: &[u8], parts: usize) -> Option<Imported> {
+    let mut rest = bytes;
     let mut take = |len: usize| {
         let (part, after) = rest.split_at_checked(len)?;
         rest = after;

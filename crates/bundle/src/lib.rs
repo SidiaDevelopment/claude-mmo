@@ -332,9 +332,12 @@ mod tests {
         put(&assets, "sounds/coin.wav", &[1, 2, 3]);
         put(&assets, "top.txt", b"top");
         put(&assets, ".hidden/secret", b"no");
+        // How files are imported goes with them.
+        put(&assets, "import.json", b"{}");
+        put(&assets, "ui/images/frame.png.meta", b"{}");
         let out = folder("out");
         let files = files_under(&assets).unwrap();
-        assert_eq!(files.len(), 4);
+        assert_eq!(files.len(), 6);
         let manifest = pack(&files, &out).unwrap();
         let names: Vec<&str> = manifest.bundles.iter().map(|b| b.file.as_str()).collect();
         assert_eq!(names, ["root.bundle", "sounds.bundle", "ui.bundle"]);
@@ -343,6 +346,7 @@ mod tests {
         assert_eq!(bundles.read("ui/images/frame.png").unwrap(), vec![7; 300]);
         assert_eq!(bundles.read("sounds/coin.wav").unwrap(), [1, 2, 3]);
         assert!(bundles.has("top.txt") && !bundles.has(".hidden/secret"));
+        assert!(bundles.has("import.json") && bundles.has("ui/images/frame.png.meta"));
         let missing = bundles.read("ui/none.png").unwrap_err();
         assert_eq!(missing.kind(), io::ErrorKind::NotFound);
         assert!(Bundles::damaged(&out).unwrap().is_empty());
@@ -354,7 +358,10 @@ mod tests {
         bytes[last] ^= 1;
         std::fs::write(&file, bytes).unwrap();
         assert_eq!(Bundles::damaged(&out).unwrap(), ["ui.bundle"]);
-        let damaged = Bundles::open(&out).unwrap().read("ui/images/frame.png");
+        // The last file of the bundle.
+        let damaged = Bundles::open(&out)
+            .unwrap()
+            .read("ui/images/frame.png.meta");
         assert_eq!(damaged.unwrap_err().kind(), io::ErrorKind::InvalidData);
         for folder in [assets, out] {
             std::fs::remove_dir_all(folder).unwrap();
