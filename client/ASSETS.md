@@ -2,8 +2,8 @@
 
 `client/src/assets/` is the one place where a path below `assets` becomes a
 file that is read. Everything else asks it. It knows which files are in use
-and by how many, so a later "this file changed, load it again" or files in
-bundles have one place to go to.
+and by how many, so "this file changed, load it again" (see "A file
+changes" below) and files in bundles have one place to go to.
 
 ## Asking for something
 
@@ -16,7 +16,10 @@ bundles have one place to go to.
 A **handle** is cheap to clone. Whoever asks for the same path gets the same
 thing; with the last handle it is dropped, and the next one who asks loads it
 again. `handle.get()` is `None` for something that is not loaded yet: draw
-nothing then. Today a handle is loaded before it is given out.
+nothing then. Today a handle is loaded before it is given out. `get()` gives
+a clone (a `Mesh` and an `AnimatedModel` are cheap to clone): ask again in
+every frame and keep nothing of the answer, because a file that changes puts
+another thing behind the handle.
 
 A **reader** notes every file it read. Keep it beside what was made of them
 (a field `_files: Reader`): for as long as it lives the files count as used.
@@ -59,6 +62,61 @@ once, the map behind it, and the picture for the next start.
 `MMO_LAPS=1` prints how long the parts took, and `at start ...` lines with
 the time since the start of the program: `first frame` (the form is on the
 screen), `town shown`, `in the world`.
+
+## A file changes
+
+For whoever makes assets and looks at them in the running game. Off unless
+the client is started with `--watch` or `MMO_WATCH=1`; a script has it only
+if it is asked for, so pictures stay the same.
+
+`assets/watch.rs` has a thread that looks at every file below `assets` four
+times a second, by time and size, as `crates/vfx` looks at its effects.
+What changes in a burst is handed over once, at the first look that finds
+nothing new: 0.25 to 0.5 s after the last write. `Assets::changed(ctx)`,
+called in every frame, then
+
+1. works out which files in use are stale: a file that changed itself, one
+   whose `.meta` changed or that has a changed `import.json` in a folder
+   above it, and a model if that is true of one of the pictures it names
+   (`engine::model_pictures` reads them from the description of the model;
+   the readers only note the `.glb`),
+2. forgets the decoded pictures that changed (`Files::forget_pictures`),
+3. loads again every model behind a `Handle` that is stale, and puts it
+   behind the handles that there are,
+4. returns a `Changed` to the client, which hands it to those who made
+   their own things: `changed.touches(&reader)` says whether a reader has
+   read one of the stale files.
+
+| What | When one of its files changes |
+|---|---|
+| monsters, NPCs, townsfolk, loot (handles) | loaded again behind the handle |
+| the player, the portal, weapons (`Models::reload`) | made again, each by itself |
+| the tables of the townsfolk (`townsfolk.toml`) | `Townsfolk` is loaded again |
+| sounds of the interface, of fights and of effects (`Sounds::reload`) | read again, each by itself; a sound of the place, the sea or the weather reads all of those again |
+| a scenery: props, town, ground, shore, grass, light maps, everything derived (glass, shelters, batches, surroundings) | **the whole scenery of the map is built again** on the loading thread and takes the place of the old one when it is done (`Sceneries::reload`, `begin_again`); if a file of the props changed, those too. The backdrop behind the forms and the map the player is on both get it |
+
+Whoever animates a model begins again when a skeleton is another one
+(`Actors::forget`): an `Animator` only fits the model it was made for.
+
+A file that cannot be loaded keeps what was there, with a warning in the
+log, and is tried again when it next changes. That also holds for a picture
+of a model: the engine would load the model without it, so a changed PNG
+that cannot be decoded counts as not changed, and the models that name it
+are not loaded again for any other reason until it can be read.
+
+How long it takes, in a debug build: a model behind a handle (the player
+with its texture) is on the screen 0.5 to 1.6 s after the file was written.
+The scenery of the town takes 2 to 9 s more (2 on a machine that does
+nothing else, 9 while other builds run), during which the old one is shown;
+a player keeps playing, a script waits.
+
+Not loaded again: the screens of the interface and the fonts; pictures of
+effects whose `.meta` changes (`crates/vfx` watches its own files, and does
+see a changed picture or `.vfx`); the buffers of a `.gltf` (`.bin`; the
+models of the game are `.glb`); the game data in `data/`. A file that is not
+in use when it changes is simply read when it is first needed.
+
+`client/scripts/hot-reload.mmo` tries it out, with the step `copy_asset`.
 
 ## Not through the manager yet
 

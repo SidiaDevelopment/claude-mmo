@@ -1045,3 +1045,13 @@ fn with_flat_normals(part: &Part) -> Part {
         sources: old.indices.clone(),
     }
 }
+
+impl Pictures {
+    /// Lets go of the pictures whose files have changed, used or not:
+    /// `changed` says which. The next model that wants one reads it again;
+    /// whoever has the old picture keeps it.
+    pub fn forget_changed(&self, changed: impl Fn(&Path) -> bool) {
+        let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        known.retain(|file, _| !changed(file));
+    }
+}

@@ -15,7 +15,7 @@ use protocol::{ActivityId, EntityId, PersonId};
 
 use super::land;
 use super::town::Seat;
-use crate::assets::{Assets, Handle};
+use crate::assets::{Assets, Changed, Handle, Reader};
 use crate::game::entities::{Entity, Kind};
 use crate::game::interpolation::lerp_angle;
 use crate::game::{ground_distance, yaw_towards, World};
@@ -81,12 +81,12 @@ enum Shape {
 }
 
 impl Shape {
-    fn rig(&self) -> Option<&Arc<Rig>> {
+    fn rig(&self) -> Option<Arc<Rig>> {
         match self {
-            Self::Animated(model) => model.get().map(AnimatedModel::rig),
+            Self::Animated(model) => model.get().map(|model| model.rig().clone()),
             Self::Still(_) => None,
             #[cfg(test)]
-            Self::Unseen(rig, _) => Some(rig),
+            Self::Unseen(rig, _) => Some(rig.clone()),
         }
     }
 
@@ -122,6 +122,8 @@ impl Figure {
 
 /// The models of the people of one map, and the tables.
 pub struct Townsfolk {
+    /// Read the tables.
+    files: Reader,
     looks: Looks,
     figures: HashMap<PersonId, Figure>,
     stranger: Figure,
@@ -130,6 +132,12 @@ pub struct Townsfolk {
 }
 
 impl Townsfolk {
+    /// Whether the tables are not what was read any more. The models
+    /// themselves are loaded again behind their handles.
+    pub fn out_of_date(&self, changed: &Changed) -> bool {
+        changed.touches(&self.files)
+    }
+
     /// `persons`: who lives on the map.
     pub fn load(
         ctx: &Context,
@@ -137,8 +145,9 @@ impl Townsfolk {
         data: &GameData,
         persons: impl Iterator<Item = PersonId>,
     ) -> Result<Self, ModelError> {
-        let looks = Looks::load(&assets.reader(), data)
-            .map_err(|e| ModelError::InvalidMesh(format!("{e:#}")))?;
+        let files = assets.reader();
+        let looks =
+            Looks::load(&files, data).map_err(|e| ModelError::InvalidMesh(format!("{e:#}")))?;
         let exists = |path: &str| assets.exists(path);
         let figure = |person: PersonId| {
             let chosen = looks.model(person, exists);
@@ -172,6 +181,7 @@ impl Townsfolk {
             things.insert(path, thing);
         }
         Ok(Self {
+            files,
             looks,
             figures,
             stranger,
@@ -322,7 +332,7 @@ impl Villager {
         yaw: f32,
     ) -> Self {
         let animator = models.figure(person).shape.rig().map(|rig| {
-            let mut animator = Animator::new(rig);
+            let mut animator = Animator::new(&rig);
             animator.play(looks::IDLE, PlayMode::Loop, 0.0);
             animator
         });
@@ -651,20 +661,20 @@ fn draw(
                 return;
             };
             let transform = Mat4::from_translation(feet - Vec3::Y * deeper) * turned * scaled;
-            ctx.draw_animated(model, animator, transform, Color::WHITE);
+            ctx.draw_animated(&model, animator, transform, Color::WHITE);
             let tool = models.looks.tool(villager.doing, &villager.clip);
             let thing = |path: &String| models.things.get(path).and_then(Handle::get);
             let tool = tool.as_ref().and_then(thing);
             if let (Some(tool), Some(hand)) = (tool, animator.joint(HAND)) {
                 let size = Mat4::from_scale(Vec3::splat(figure.tools));
-                ctx.draw(tool, transform * hand * size, Color::WHITE);
+                ctx.draw(&tool, transform * hand * size, Color::WHITE);
             }
             let load = villager.load.model.as_ref();
             let load = load.and_then(thing);
             let part = villager.load.part;
             let place = carrying::between_hands(animator, figure.hold, part);
             if let (Some(load), Some(place), true) = (load, place, part > 0.01) {
-                ctx.draw(load, transform * place, Color::WHITE);
+                ctx.draw(&load, transform * place, Color::WHITE);
             }
         }
         (Shape::Still(mesh), _) => {
@@ -682,7 +692,7 @@ fn draw(
                 * land::sheared(slope.clamp_length_max(0.6))
                 * turned
                 * scaled;
-            ctx.draw(mesh, transform, Color::WHITE);
+            ctx.draw(&mesh, transform, Color::WHITE);
         }
         _ => {}
     }

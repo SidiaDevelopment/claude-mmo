@@ -30,8 +30,10 @@ fn models() -> Townsfolk {
             hold: Hold::default(),
         }
     };
+    let files = testing::reader();
     Townsfolk {
-        looks: Looks::load(&testing::reader(), shared()).unwrap(),
+        looks: Looks::load(&files, shared()).unwrap(),
+        files,
         figures: HashMap::new(),
         stranger: figure(),
         things: HashMap::new(),

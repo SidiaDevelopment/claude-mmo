@@ -382,6 +382,9 @@ pub enum Step {
     Destroy(String),
     Respawn,
     Screenshot(PathBuf),
+    /// Writes one file of the assets over another, both by their paths
+    /// under `assets`, and waits until the client shows the new one.
+    CopyAsset(String, String),
     Exit,
 }
 
@@ -895,6 +898,18 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
         "destroy" => Step::Destroy(args.word("an item template")?.to_owned()),
         "respawn" => Step::Respawn,
         "screenshot" => Step::Screenshot(args.remaining("a file name")?.into()),
+        "copy_asset" => {
+            let mut asset = || -> Result<String> {
+                let path = args.word("two files of the assets: from and to")?;
+                let parts = || path.split(['/', '\\']);
+                ensure!(
+                    !path.contains(':') && !parts().any(|part| part.is_empty() || part == ".."),
+                    "{path:?} is not a path under assets"
+                );
+                Ok(parts().collect::<Vec<_>>().join("/"))
+            };
+            Step::CopyAsset(asset()?, asset()?)
+        }
         "exit" => Step::Exit,
         _ => bail!("unknown step {name:?}"),
     })
@@ -1295,6 +1310,26 @@ mod tests {
         );
         let path = PathBuf::from("shots/a b.png");
         assert_eq!(script.steps[2].step, Step::Screenshot(path));
+    }
+
+    #[test]
+    fn copy_asset_takes_two_paths_under_the_assets() {
+        assert_eq!(
+            steps("copy_asset models/textures/a.png models\\textures\\b.png"),
+            [Step::CopyAsset(
+                "models/textures/a.png".into(),
+                "models/textures/b.png".into()
+            )]
+        );
+        for wrong in [
+            "copy_asset a.png",
+            "copy_asset a.png ../b.png",
+            "copy_asset C:/a.png b.png",
+            "copy_asset /a.png b.png",
+            "copy_asset a.png b.png c.png",
+        ] {
+            assert!(parse(wrong, &HashMap::new()).is_err(), "{wrong}");
+        }
     }
 
     #[test]

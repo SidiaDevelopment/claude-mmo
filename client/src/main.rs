@@ -97,6 +97,10 @@ struct Options {
     /// Sets a script variable.
     #[arg(long = "var", value_name = "NAME=VALUE", value_parser = parse_variable)]
     variables: Vec<(String, String)>,
+    /// Load a file of the assets again when it changes on disk, for whoever
+    /// makes them. `MMO_WATCH=1` does the same.
+    #[arg(long)]
+    watch: bool,
 }
 
 impl Options {
@@ -290,6 +294,9 @@ fn run(options: Options) -> anyhow::Result<()> {
         // Before anything is loaded, and only here: what is loaded keeps its size.
         ctx.set_texture_skip(preferences.preferences().graphics.scene.textures.skip());
         let assets = assets::Assets::new(&assets);
+        if options.watch {
+            assets.watch();
+        }
         let scripted = script.is_some();
         let mut client = Client::new(
             ctx,

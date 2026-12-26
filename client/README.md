@@ -22,6 +22,7 @@ cargo run -p client --bin mmo-client
 | `--showcase` | play offline, without any backend |
 | `--script FILE` | play a script instead of a person, in a hidden window; the audio device is not opened |
 | `--show` | show the window of a script, to watch it |
+| `--watch` | load a file of the assets again when it changes on disk, for whoever makes them; `MMO_WATCH=1` does the same. See `ASSETS.md` |
 | `--var NAME=VALUE` | set a script variable; can be repeated |
 
 `RUST_LOG=warn,mmo_client=debug` prints more about what happens. With the
@@ -384,6 +385,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `move_item TEMPLATE SLOT`, `destroy TEMPLATE` | the server has done it |
 | `respawn` | alive |
 | `screenshot FILE` | the PNG is written |
+| `copy_asset FROM TO` | the client shows the new file: writes one file of the assets over another (paths under `assets`) and waits until everything that was made of it is loaded again; prints how long that took. Needs `--watch`, and `--assets` on a copy: it refuses the assets of a checkout. `hot-reload.mmo` is the example |
 | `exit` | ends the script successfully; so does the last line |
 
 `TEMPLATE` is a key of `data/items.toml` or `any_weapon`.
@@ -476,6 +478,7 @@ step runs; for moments closer together, play the effect again (`vfx stop`, then
 | `live.ps1` | two clients against a phase 2 backend: chat, party, portal, skills, loot, shop, trade (`live-a.mmo`, `live-b.mmo`) |
 | `talk.mmo` | open the shop by talking to the merchant, get a quest from the baker |
 | `showcase.mmo` | every window, offline (see above) |
+| `hot-reload.mmo` | files of the assets change while the client runs: the ground, the texture of the player, a broken file, `import.json`; offline, on a copy of the assets (see the file), with `--watch`; pictures in `screenshots/hot-reload/` |
 | `maps.mmo` | town, portal, meadow and back, offline, with a picture and what the graphics card holds on each map; pictures in `screenshots/maps/` |
 | `stories.mmo` | conversations, quest log, tracker, news and hints, offline; pictures in `screenshots/stories/` of the client, or in `--var dir=FOLDER` |
 | `stories-world.mmo` | marks, the party's offer, an area, an object with a time limit, somebody who follows, offline; pictures as above |

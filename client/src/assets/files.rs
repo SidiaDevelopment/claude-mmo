@@ -177,6 +177,25 @@ impl Drop for Reader {
     }
 }
 
+impl Files {
+    /// Forgets the decoded pictures of models whose files have changed, so
+    /// that the next model reads them again. `changed` is asked with paths
+    /// under `assets`.
+    pub fn forget_pictures(&self, changed: impl Fn(&str) -> bool) {
+        self.pictures.forget_changed(|file| {
+            super::watch::below(&self.root, file).is_some_and(|asset| changed(&asset))
+        });
+    }
+}
+
+impl Reader {
+    /// The files this one has read, in the order of their paths.
+    pub fn files_read(&self) -> Vec<String> {
+        let read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
+        read.iter().cloned().collect()
+    }
+}
+
 /// Width, height and RGBA of a PNG file, grey or coloured.
 pub fn decode_png(png: &[u8]) -> anyhow::Result<(u32, u32, Vec<u8>)> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(png));

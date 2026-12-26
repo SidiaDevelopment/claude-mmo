@@ -33,7 +33,7 @@ use super::town::{fresh_water, Design, Moment as TownMoment, Seat, TownScene};
 use super::weather::Ground;
 use super::{beyond, forest, ground, masonry, raycast, townsfolk};
 use crate::ambience::heard::{Now, Sources};
-use crate::assets::{load, Assets, Files, Gpu, Loading, Reader};
+use crate::assets::{load, Assets, Changed, Files, Gpu, Loading, Reader};
 use crate::sea_sound::AtSea;
 use crate::weather::sound::Heard;
 use crate::weather::{lamps_at, Shown};
@@ -122,7 +122,7 @@ pub struct Scenery {
     /// Where sounds come from.
     sources: Sources,
     /// What all of this was made of.
-    _files: Reader,
+    files: Reader,
 }
 
 /// What goes on from one map to the next.
@@ -148,8 +148,13 @@ pub struct Sceneries {
     /// By map, where townsfolk sit.
     sitting: HashMap<MapId, Vec<Vec2>>,
     known: HashMap<MapId, Weak<Scenery>>,
-    /// The one that is being built, and since when.
-    loading: Option<(MapId, Loading<Built>, Instant)>,
+    /// The one that is being built, and since when. And whether it is built
+    /// again, because its files have changed.
+    loading: Option<(MapId, Loading<Built>, Instant, bool)>,
+    /// The maps in use whose files have changed: they are built again.
+    again: Vec<MapId>,
+    /// The files of the props have changed: the next scenery reads them again.
+    props_changed: bool,
 }
 
 impl Sceneries {
@@ -164,6 +169,8 @@ impl Sceneries {
             shared: Shared::default(),
             known: HashMap::new(),
             loading: None,
+            again: Vec::new(),
+            props_changed: false,
         }
     }
 
@@ -180,10 +187,64 @@ impl Sceneries {
     /// Begins to build the scenery of a map, on another thread. Only one at a
     /// time: returns whether this one is being built now.
     pub fn begin(&mut self, map: &MapDef) -> bool {
+        self.build(map, false)
+    }
+
+    /// Files have changed: the sceneries in use that were made of them are to
+    /// be built again, see [`Self::begin_again`].
+    pub fn reload(&mut self, changed: &Changed) {
+        let props = self.props.as_ref();
+        let props = props.is_some_and(|props| changed.touches(props.files()));
+        self.props_changed |= props;
+        for (map, scenery) in &self.known {
+            let Some(scenery) = scenery.upgrade() else {
+                continue;
+            };
+            if (props || changed.touches(&scenery.files)) && !self.again.contains(map) {
+                self.again.push(*map);
+            }
+        }
+    }
+
+    /// Begins to build a scenery again whose files have changed, if there is
+    /// one and no other is being built. Call it in every frame.
+    pub fn begin_again(&mut self, data: &GameData) {
+        if self.loading.is_some() {
+            return;
+        }
+        while let Some(map) = self.again.pop() {
+            // Nobody may use it any more.
+            let Some(map) = data
+                .maps
+                .get(map)
+                .filter(|map| self.ready(map.id).is_some())
+            else {
+                continue;
+            };
+            self.build(map, true);
+            return;
+        }
+    }
+
+    /// Whether the scenery that is being built takes the place of one that is
+    /// in use. If it cannot be built, the old one stays.
+    pub fn building_again(&self) -> bool {
+        self.loading.as_ref().is_some_and(|(.., again)| *again)
+    }
+
+    /// Whether nothing is built, and nothing waits to be built again.
+    pub fn idle(&self) -> bool {
+        self.loading.is_none() && self.again.is_empty()
+    }
+
+    fn build(&mut self, map: &MapDef, again: bool) -> bool {
         if let Some(loading) = self.loading() {
             return loading == map.id;
         }
-        let (files, props) = (self.files.clone(), self.props.clone());
+        // If this fails, the props stay as they are until the next change.
+        let props = self.props.clone();
+        let props = props.filter(|_| !std::mem::take(&mut self.props_changed));
+        let files = self.files.clone();
         let sitting = self.sitting.get(&map.id).cloned().unwrap_or_default();
         let whole = map.clone();
         let loading = load(move |gpu| {
@@ -199,7 +260,7 @@ impl Sceneries {
             let scenery = Scenery::new(gpu, &props, Reader::new(&files), &whole, &sitting)?;
             Ok((props, scenery))
         });
-        self.loading = Some((map.id, loading, Instant::now()));
+        self.loading = Some((map.id, loading, Instant::now(), again));
         true
     }
 
@@ -212,7 +273,7 @@ impl Sceneries {
         ctx: &Context,
         budget: Option<Duration>,
     ) -> Option<anyhow::Result<(MapId, Rc<Scenery>)>> {
-        let (map, loading, start) = self.loading.as_ref()?;
+        let (map, loading, start, _) = self.loading.as_ref()?;
         let (map, start) = (*map, *start);
         let built = loading.serve(ctx, budget)?;
         self.loading = None;
@@ -414,7 +475,7 @@ impl Scenery {
             dark: Cell::new(0.0),
             hour: Cell::new(NOON),
             sources: sources.unwrap_or_default(),
-            _files: files,
+            files,
         })
     }
 

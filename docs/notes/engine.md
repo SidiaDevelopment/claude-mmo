@@ -47,6 +47,14 @@ shortcut for "no levels" before it asked the view.
 early return that tests the off state. Two pictures that are the same to
 the byte (`cmp a.png b.png`) show at once that nothing changed.
 
+### `draw_animated` logs "the animator belongs to another model"
+
+**Cause:** an `Animator` holds the `Arc<Rig>` of the model it was made for,
+and the engine compares the pointers. A model that is loaded again (a
+changed file) has another one, also if the skeleton is the same.
+**Fix:** make the animators anew when a model is replaced; the client does
+it in `Actors::forget`.
+
 ## Tips
 
 ### A picture for egui may be at most 2048 wide

@@ -11,14 +11,25 @@
 //!
 //! [`Files`] behind both knows where the files are and which are in use, and
 //! is the only place that opens one.
+//!
+//! With `--watch` or `MMO_WATCH=1` a file that changes on disk is loaded
+//! again: [`Assets::changed`] does that for what is behind a handle, and says
+//! what changed to those who made their own things. `client/ASSETS.md` has
+//! the rest.
 
 mod files;
 mod gpu;
 mod handle;
+mod watch;
 
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
+
+use anyhow::Context as _;
 
 use engine::{AnimatedModel, AnimatedModelData, Context, Mesh, ModelError};
 
@@ -26,25 +37,121 @@ pub use files::{decode_png, Files, Reader};
 pub use gpu::{load, Gpu, Loading};
 pub use handle::Handle;
 use handle::Shelf;
+pub use watch::Changed;
+use watch::Watch;
 
 /// Cloning is cheap; all clones are the same manager.
 #[derive(Clone)]
 pub struct Assets(Rc<Inner>);
 
 struct Inner {
+    root: PathBuf,
     files: Arc<Files>,
     models: Shelf<Mesh>,
     animated: Shelf<AnimatedModel>,
+    /// Looks at the folder, if that is wanted.
+    watch: RefCell<Option<Watch>>,
+    /// The pictures that the models in use name, as far as somebody asked.
+    named: RefCell<HashMap<String, Vec<String>>>,
+    /// Pictures that changed and could not be read, until they change again.
+    broken: RefCell<BTreeSet<String>>,
 }
 
 impl Assets {
-    /// `root`: the folder `assets`.
+    /// `root`: the folder `assets`. It is watched if `MMO_WATCH=1` says so.
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self(Rc::new(Inner {
-            files: Files::new(root),
+        let root = root.into();
+        let assets = Self(Rc::new(Inner {
+            files: Files::new(&root),
+            root,
             models: Shelf::default(),
             animated: Shelf::default(),
-        }))
+            watch: RefCell::default(),
+            named: RefCell::default(),
+            broken: RefCell::default(),
+        }));
+        if std::env::var_os("MMO_WATCH").is_some_and(|v| v == "1") {
+            assets.watch();
+        }
+        assets
+    }
+
+    /// From now on files that change are noticed, see [`Self::changed`].
+    pub fn watch(&self) {
+        let mut watch = self.0.watch.borrow_mut();
+        if watch.is_none() {
+            tracing::info!("watching {} for files that change", self.0.root.display());
+            *watch = Some(Watch::start(self.0.root.clone()));
+        }
+    }
+
+    pub fn watching(&self) -> bool {
+        self.0.watch.borrow().is_some()
+    }
+
+    /// Call in every frame. If files have changed since the last call: loads
+    /// again what is behind a handle and was made of them, and returns what
+    /// changed, for those who made their own things of files. A file that
+    /// cannot be loaded keeps what it was, with a warning in the log, and is
+    /// tried again when it next changes. `None` nearly always, and always
+    /// unless the assets are watched.
+    pub fn changed(&self, ctx: &Context) -> Option<Changed> {
+        let mut files = self.0.watch.borrow().as_ref()?.changed();
+        if files.is_empty() {
+            return None;
+        }
+        let start = Instant::now();
+        let inner = &*self.0;
+        // A model is loaded without a picture that cannot be read. Here that
+        // would take away the one it has: such a picture counts as not
+        // changed, and its models stay as they are until it can be read.
+        let mut broken = inner.broken.borrow_mut();
+        files.retain(|file| {
+            if !file.ends_with(".png") {
+                return true;
+            }
+            let read = self.reader().bytes(file);
+            let read = read.and_then(|bytes| decode_png(&bytes));
+            match &read {
+                Ok(_) => drop(broken.remove(file)),
+                Err(error) => {
+                    tracing::warn!(
+                        "{file} has changed and cannot be read, the old one stays: {error:#}"
+                    );
+                    broken.insert(file.clone());
+                }
+            }
+            read.is_ok()
+        });
+        let mut named = inner.named.borrow_mut();
+        // A model that changed may name other pictures now.
+        named.retain(|model, _| !files.contains(model));
+        let in_use: Vec<String> = inner.files.in_use().into_iter().map(|(f, _)| f).collect();
+        let mut changed = Changed::of(files, &in_use, &broken, |model| {
+            let pictures = named.entry(model.to_owned()).or_insert_with(|| {
+                let pictures = engine::model_pictures(inner.root.join(model));
+                let below = |file: &PathBuf| watch::below(&inner.root, file);
+                pictures.iter().filter_map(below).collect()
+            });
+            pictures.clone()
+        });
+        // Before anything is read again: nobody is to get the old pictures.
+        inner.files.forget_pictures(|picture| changed.file(picture));
+        let stale = |path: &str| changed.stale(path);
+        let models = inner.models.reload(&inner.files, stale, |path, reader| {
+            ctx.create_mesh(&reader.shape(path)?)
+        });
+        let figures = inner.animated.reload(&inner.files, stale, |path, reader| {
+            ctx.create_animated_model(&reader.animated(path)?)
+        });
+        changed.set_figures(figures);
+        tracing::info!(
+            took = ?start.elapsed(),
+            "changed: {}; {} models loaded again",
+            changed.summary(),
+            models + figures
+        );
+        Some(changed)
     }
 
     /// For a thread that loads, which makes its own readers.
@@ -82,6 +189,28 @@ impl Assets {
             reader.uses(path);
             ctx.create_animated_model(data)
         })
+    }
+
+    /// Writes one file of the assets over another, as a tool would that makes
+    /// them: for scripts that try out what [`Self::changed`] does. Never in
+    /// the assets of a checkout; a script works on a copy of them.
+    pub fn copy(&self, from: &str, to: &str) -> anyhow::Result<()> {
+        let root = std::path::absolute(&self.0.root)?;
+        let checkout = root
+            .parent()
+            .filter(|above| above.join("Cargo.toml").exists());
+        if let Some(checkout) = checkout {
+            anyhow::bail!(
+                "{} are the assets of the checkout {}: run the script with --assets on a copy",
+                root.display(),
+                checkout.display()
+            );
+        }
+        let (from, to) = (root.join(from), root.join(to));
+        let bytes =
+            std::fs::read(&from).with_context(|| format!("cannot read {}", from.display()))?;
+        // Written anew, so that it has the time of now.
+        std::fs::write(&to, bytes).with_context(|| format!("cannot write {}", to.display()))
     }
 
     /// Whether there is such a file.

@@ -179,6 +179,7 @@ mod lighting;
 mod lights;
 mod material;
 mod mesh_data;
+mod model_files;
 mod model_import;
 mod night;
 mod particles;
@@ -227,6 +228,7 @@ pub use material::{
     Detail, Displacement, HeightMap, Layer, Material, NormalMap, TextureData, TexturedPart,
 };
 pub use mesh_data::{MeshData, Vertex};
+pub use model_files::model_pictures;
 pub use model_import::ImportStats;
 pub use night::Night;
 pub use particles::{

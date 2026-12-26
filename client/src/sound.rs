@@ -6,7 +6,7 @@ use engine::{Context, SoundError, Vec3};
 
 use crate::ambience::heard::{Now, Sources};
 use crate::ambience::PlaceSounds;
-use crate::assets::{Assets, Reader};
+use crate::assets::{Assets, Changed, Reader};
 use crate::game::cues::{Cue, Sound};
 use crate::sea_sound::{AtSea, SeaSounds};
 use crate::view::vfx::EffectSound;
@@ -114,6 +114,54 @@ impl Sounds {
             });
         }
         Ok(())
+    }
+
+    /// Files have changed: the sounds that were made of them are read again.
+    /// One that cannot be read stays as it was.
+    pub fn reload(&mut self, changed: &Changed) {
+        let mut stale = changed.of_reader(&self.reader);
+        let again = |path: &str| {
+            let sound = self.reader.sound(path);
+            if let Err(error) = &sound {
+                tracing::warn!(
+                    "{path} has changed and cannot be loaded, the old one stays: {error}"
+                );
+            }
+            sound.ok()
+        };
+        for sound in ALL {
+            let path = format!("sounds/{}.wav", file(sound).0);
+            if changed.stale(&path) {
+                self.files.extend(again(&path).map(|new| (sound, new)));
+            }
+            stale.retain(|file| *file != path);
+        }
+        for (name, sound) in &mut self.of_effects {
+            let path = format!("sounds/{name}.wav");
+            if changed.stale(&path) {
+                *sound = again(&path).or(sound.take());
+            }
+            stale.retain(|file| *file != path);
+        }
+        // What is left belongs to the place, the sea or the weather; which of
+        // them, only they know.
+        let Some(outside) = self.outside.as_mut().filter(|_| !stale.is_empty()) else {
+            return;
+        };
+        let new = (|| {
+            Ok::<_, SoundError>(Outside {
+                place: PlaceSounds::load(&self.reader)?,
+                sea: SeaSounds::load(&self.reader)?,
+                weather: WeatherSounds::load(&self.reader)?,
+            })
+        })();
+        match new {
+            Ok(new) => *outside = new,
+            Err(error) => tracing::warn!(
+                "{} changed and cannot be loaded, the old sounds stay: {error}",
+                stale.join(", ")
+            ),
+        }
     }
 
     /// `ears`: where the player stands and which way the camera looks.

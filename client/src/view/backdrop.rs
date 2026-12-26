@@ -69,6 +69,15 @@ impl Backdrop {
         self.since = now;
     }
 
+    /// The scenery of a map was built again because its files have changed.
+    /// The flight goes on.
+    pub fn replace(&mut self, map: protocol::MapId, scenery: &Rc<Scenery>) {
+        let shown = self.map.as_ref().is_some_and(|shown| shown.id == map);
+        if shown && self.scenery.is_some() {
+            self.scenery = Some(scenery.clone());
+        }
+    }
+
     /// The file for a picture of the map alone, if this is the moment to take
     /// one: the frame is then to be drawn with [`Self::show_alone`] and without
     /// anything else. Ask when the forms change anyway.

@@ -1,0 +1,34 @@
+# Files of the assets change while the client runs, and it shows the new ones
+# without a restart: the ground of the town (made of pictures by the client
+# itself), the texture of a model that stands there, and the player's own.
+# Run it on a COPY of the assets, never on those of the checkout (the step
+# `copy_asset` refuses them):
+#   cp -r assets COPY/assets
+#   mmo-client --showcase --watch --assets COPY/assets --size 2560x1440 --script client/scripts/hot-reload.mmo
+#   --var out=FOLDER  where the screenshots go
+set out client/screenshots/hot-reload
+overall_timeout 600
+timeout 120
+login showcase showcase1
+character Mira
+enter
+expect map town
+panel none
+wait 2
+screenshot ${out}/1-before.png
+copy_asset models/textures/ground_grass.png models/textures/ground_cobble.png
+wait 1
+screenshot ${out}/2-ground.png
+copy_asset models/textures/animal_wolf.png models/textures/char_player.png
+wait 1
+screenshot ${out}/3-player.png
+# A file that is cut off: the old one stays, and the log says so.
+copy_asset townsfolk.toml models/textures/char_player.png
+wait 1
+screenshot ${out}/4-broken.png
+# What the folders say about importing is written again: everything in use
+# is read again, and nothing looks different.
+copy_asset import.json import.json
+wait 1
+screenshot ${out}/5-everything.png
+exit

@@ -80,7 +80,37 @@ numbers. `tools/assetgen` turns the feature on for that reason.
 `read`, `document`): it takes either kind. The last step of a build is the
 command above with `--replace`; `tools/blender/README.md` has it.
 
+### A changed file is not shown by the running client
+
+**Cause:** the client only watches its assets if it is asked to.
+**Fix:** start it with `--watch` (or `MMO_WATCH=1`); `client/ASSETS.md`,
+"A file changes", says what is loaded again. The editor always rereads the
+file that is open in the viewer. A changed file of a scenery (a prop, the
+ground, a house) builds the whole scenery of the map again, which takes 2
+to 9 s in a debug build; the log says "built the scenery" when it is there.
+
+### A model keeps its old texture after the PNG was written
+
+**Cause:** the new PNG cannot be decoded (half written, or not a PNG). The
+engine would load the model without it, so the client keeps the old one
+and warns: "has changed and cannot be read, the old one stays".
+**Fix:** write the file again; every change is a new try.
+
+### Which pictures a loaded model was made of
+
+The readers of the client only note the `.glb`; the engine opens the
+pictures itself. `engine::model_pictures(path)` reads their names from the
+description of the model without loading it (20 bytes and the JSON part).
+
 ## Tips
+
+### Try a change of an asset without a person
+
+`client/scripts/hot-reload.mmo` with `--watch --assets <copy>/assets`: the
+step `copy_asset FROM TO` writes one file over another and waits until the
+client shows it. It refuses the assets of a checkout (a folder with a
+`Cargo.toml` beside it), so make the copy first: `cp -r assets
+D:/MMO/target-agents/<name>/copy/assets` (250 MB).
 
 ### Check every model at once
 

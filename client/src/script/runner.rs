@@ -436,6 +436,19 @@ impl Runner {
             }
             Step::End { start } => Ok(Progress::Jump(*start)),
             Step::Exit => Ok(Progress::Jump(usize::MAX)),
+            Step::CopyAsset(from, to) => {
+                if !std::mem::replace(&mut memory.acted, true) {
+                    let assets = client.expect_reload().map_err(|e| format!("{e:#}"))?;
+                    assets.copy(from, to).map_err(|e| format!("{e:#}"))?;
+                    return Ok(Progress::Running);
+                }
+                let (reloads, done) = client.reloaded();
+                if reloads == 0 || !done {
+                    return Ok(Progress::Running);
+                }
+                println!("copy_asset: {to} is shown after {elapsed:.2} s");
+                Ok(Progress::Done)
+            }
             Step::Screenshot(path) => {
                 if memory.frames == FRAMES_BEFORE_SCREENSHOT {
                     ctx.save_screenshot(path);
@@ -1344,6 +1357,7 @@ fn allowed_while_leaving(step: &Step) -> bool {
             | Step::RepeatUntil { .. }
             | Step::End { .. }
             | Step::Screenshot(_)
+            | Step::CopyAsset(..)
             | Step::Cue(_)
             | Step::Vfx(_)
             | Step::Exit

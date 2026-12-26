@@ -139,7 +139,7 @@ pub struct Props {
     pub surfaces: Surfaces,
     pub grass: Grass,
     /// What all of this was made of.
-    _files: Reader,
+    files: Reader,
 }
 
 /// Textures of what the client builds itself.
@@ -216,8 +216,13 @@ impl Props {
             grass: gpu.create_grass(&grass::style(&textures))?,
             textures,
             surfaces: Surfaces::load(&files),
-            _files: files,
+            files,
         })
+    }
+
+    /// What all of this was made of.
+    pub fn files(&self) -> &Reader {
+        &self.files
     }
 
     pub fn mesh(&self, prop: Prop) -> &Mesh {

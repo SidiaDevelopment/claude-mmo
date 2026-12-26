@@ -52,6 +52,14 @@ times: whichever was built last makes the other one look up to date, and
 it happened: `cargo clean -p <crate>` for the crates that differ, then
 build. `cmp` of two programs shows whether they are the same.
 
+### "There is not enough space on the disk (os error 112)"
+
+Seen: `D:` was full for a few minutes while many agents built; a scripted
+run could not write its screenshot, and the import could not keep pictures.
+**Fix:** look with `df -h /d`, wait, run it again. Each target directory
+under `target-agents/` is 5 to 40 GB; delete your own when you are done
+with it for good.
+
 ## Tips
 
 ### Lint and test one crate

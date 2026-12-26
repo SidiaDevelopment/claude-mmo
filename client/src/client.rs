@@ -143,6 +143,8 @@ pub struct Client {
     pace: Option<(Instant, Duration)>,
     /// Effects from `assets/vfx`, and what of them is playing.
     pub vfx: Vfx,
+    /// How often changed files were taken up, see [`Client::reloaded`].
+    reloads: u32,
 }
 
 impl Client {
@@ -223,6 +225,7 @@ impl Client {
             preferences,
             sceneries,
             vfx,
+            reloads: 0,
         })
     }
 
@@ -284,6 +287,7 @@ impl Client {
     pub fn frame(&mut self, ctx: &mut Context) {
         self.receive(ctx);
         let now = ctx.elapsed();
+        self.reload(ctx);
         self.load(ctx, now);
         // The effects leave the clock of the particles where their last frame
         // was; chimneys, fires and blows of this frame begin now.
@@ -752,9 +756,44 @@ impl Client {
         }
     }
 
+    /// If the assets are watched and files have changed: what was made of
+    /// them is made again. See `client/ASSETS.md`.
+    fn reload(&mut self, ctx: &Context) {
+        let Some(changed) = self.assets.changed(ctx) else {
+            return;
+        };
+        self.sounds.reload(&changed);
+        let people = self.models.reload(ctx, &self.data, &changed);
+        if let Screen::InGame(game) = &mut self.screen {
+            if people {
+                game.actors.forget();
+            }
+        }
+        self.sceneries.reload(&changed);
+        self.reloads += 1;
+    }
+
+    /// How often changed files were taken up, and whether everything that
+    /// was to be made again because of them is there. For scripts.
+    pub fn reloaded(&self) -> (u32, bool) {
+        (self.reloads, self.sceneries.idle())
+    }
+
+    /// A script is about to change a file: it waits for the next reload.
+    pub fn expect_reload(&mut self) -> anyhow::Result<&Assets> {
+        anyhow::ensure!(
+            self.assets.watching(),
+            "the assets are not watched: start the client with --watch"
+        );
+        self.reloads = 0;
+        Ok(&self.assets)
+    }
+
     /// Does for the thread that loads a map what only this one can, and takes
     /// what it has finished.
     fn load(&mut self, ctx: &Context, now: f64) {
+        self.sceneries.begin_again(&self.data);
+        let again = self.sceneries.building_again();
         // Behind the loading screen nothing else needs the time.
         let hurry = self.waits || self.arriving.as_ref().is_some_and(|a| a.shown);
         let budget = if self.waits {
@@ -787,9 +826,20 @@ impl Client {
                     .wanted()
                     .is_some_and(|wanted| wanted.id == map)
                 {
-                    self.backdrop.arrive(scenery, now);
+                    self.backdrop.arrive(scenery.clone(), now);
                     self.reached.push("town shown");
                 }
+                if again {
+                    self.backdrop.replace(map, &scenery);
+                    if let Screen::InGame(game) = &mut self.screen {
+                        if game.world.map.id == map {
+                            game.scenery = scenery;
+                        }
+                    }
+                }
+            }
+            Err(error) if again => {
+                tracing::warn!("a changed scenery cannot be built, the old one stays: {error:#}");
             }
             Err(error) => self.cannot_load(&error),
         }

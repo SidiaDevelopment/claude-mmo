@@ -23,7 +23,7 @@ use super::sparks::{Sparks, CHEST};
 use super::spell_light::SpellLights;
 use super::townsfolk::{self, Townsfolk, Villagers};
 use super::vfx::{Blade, Carrier, Swing, Vfx};
-use crate::assets::{Assets, Handle, Reader};
+use crate::assets::{Assets, Changed, Handle, Reader};
 use crate::game::effects::{Flare, CORPSE_SECONDS};
 use crate::game::entities::Kind;
 use crate::game::interpolation::lerp_angle;
@@ -81,7 +81,7 @@ struct Weapon {
     faded: Vec<Mesh>,
     /// Where its blade is, for the trail of a blow. `None`: it has none.
     blade: Option<Blade>,
-    _files: Reader,
+    files: Reader,
 }
 
 /// The body of every player, and what is the same for all of them.
@@ -89,7 +89,7 @@ struct Player {
     figure: Figure,
     /// The same with more and more holes, see [`fading`].
     faded: Vec<AnimatedModel>,
-    _files: Reader,
+    files: Reader,
 }
 
 struct Portal {
@@ -97,7 +97,7 @@ struct Portal {
     /// The same with a darker light in it, for when the engine makes glowing
     /// surfaces brighter: the swirl would be white.
     in_glow: Mesh,
-    _files: Reader,
+    files: Reader,
 }
 
 /// How tall somebody is whose model is not there.
@@ -247,46 +247,122 @@ impl Models {
     /// What every map needs.
     fn basics(&mut self, ctx: &Context) -> Result<(), ModelError> {
         if self.player.is_none() {
-            let files = self.assets.reader();
-            let player = files.animated(PLAYER)?;
-            let faded = fading::steps(&player.mesh).map(|mesh| {
-                let mut faded = player.clone();
-                faded.mesh = mesh;
-                ctx.create_animated_model(&faded)
-            });
-            let rest = Animator::new(&player.rig);
-            let top = player.mesh.bounds().map_or(STATURE, |(_, high)| high.y);
-            let joint = |name: &str| rest.joint(name).map(|at| at.w_axis.y);
-            self.build = Build::new(
-                top,
-                joint("chest").unwrap_or(top * 0.7),
-                joint("head").unwrap_or(top * 0.84),
-            );
-            self.player = Some(Player {
-                faded: faded.collect::<Result<_, _>>()?,
-                figure: Figure {
-                    model: self.assets.animated_of(ctx, PLAYER, &player)?,
-                    scale: 1.0,
-                    tint: Color::WHITE,
-                    stride: 4.8,
-                    four_legged: false,
-                },
-                _files: files,
-            });
+            let (player, build) = self.load_player(ctx)?;
+            (self.player, self.build) = (Some(player), build);
         }
         if self.loot.is_none() {
             self.loot = Some(self.assets.model(ctx, "models/loot.glb")?);
         }
         if self.portal.is_none() {
-            let files = self.assets.reader();
-            let portal = files.shape("models/portal.glb")?;
-            self.portal = Some(Portal {
-                arch: ctx.create_mesh(&portal)?,
-                in_glow: ctx.create_mesh(&dimmed(portal, PORTAL_IN_GLOW))?,
-                _files: files,
-            });
+            self.portal = Some(self.load_portal(ctx)?);
         }
         Ok(())
+    }
+
+    fn load_player(&self, ctx: &Context) -> Result<(Player, Build), ModelError> {
+        let files = self.assets.reader();
+        let player = files.animated(PLAYER)?;
+        let faded = fading::steps(&player.mesh).map(|mesh| {
+            let mut faded = player.clone();
+            faded.mesh = mesh;
+            ctx.create_animated_model(&faded)
+        });
+        let rest = Animator::new(&player.rig);
+        let top = player.mesh.bounds().map_or(STATURE, |(_, high)| high.y);
+        let joint = |name: &str| rest.joint(name).map(|at| at.w_axis.y);
+        let build = Build::new(
+            top,
+            joint("chest").unwrap_or(top * 0.7),
+            joint("head").unwrap_or(top * 0.84),
+        );
+        let player = Player {
+            faded: faded.collect::<Result<_, _>>()?,
+            figure: Figure {
+                model: self.assets.animated_of(ctx, PLAYER, &player)?,
+                scale: 1.0,
+                tint: Color::WHITE,
+                stride: 4.8,
+                four_legged: false,
+            },
+            files,
+        };
+        Ok((player, build))
+    }
+
+    fn load_portal(&self, ctx: &Context) -> Result<Portal, ModelError> {
+        let files = self.assets.reader();
+        let portal = files.shape("models/portal.glb")?;
+        Ok(Portal {
+            arch: ctx.create_mesh(&portal)?,
+            in_glow: ctx.create_mesh(&dimmed(portal, PORTAL_IN_GLOW))?,
+            files,
+        })
+    }
+
+    fn load_weapon(&self, ctx: &Context, model: &str) -> Result<Weapon, ModelError> {
+        let files = self.assets.reader();
+        let shape = files.shape(model)?;
+        let faded = fading::steps(&shape).map(|mesh| ctx.create_mesh(&mesh));
+        Ok(Weapon {
+            blade: Blade::of(&shape),
+            mesh: ctx.create_mesh(&shape)?,
+            faded: faded.collect::<Result<_, _>>()?,
+            files,
+        })
+    }
+
+    /// Files have changed: what was made of them here is made again. What
+    /// cannot be made keeps what it was. Returns whether somebody has
+    /// another skeleton now, so that whoever animates one begins again.
+    pub fn reload(&mut self, ctx: &Context, data: &GameData, changed: &Changed) -> bool {
+        // What could not be loaded may be whole now.
+        self.failed.clear();
+        let mut people = changed.figures() > 0;
+        let mut problems = Vec::new();
+        let touched = |files: &Reader| changed.touches(files);
+        if self.player.as_ref().is_some_and(|p| touched(&p.files)) {
+            match self.load_player(ctx) {
+                Ok((player, build)) => {
+                    (self.player, self.build) = (Some(player), build);
+                    people = true;
+                }
+                Err(error) => problems.push(error),
+            }
+        }
+        if self.portal.as_ref().is_some_and(|p| touched(&p.files)) {
+            match self.load_portal(ctx) {
+                Ok(portal) => self.portal = Some(portal),
+                Err(error) => problems.push(error),
+            }
+        }
+        let weapons = self.weapons.iter().filter(|(_, w)| touched(&w.files));
+        let weapons: Vec<ItemId> = weapons.map(|(id, _)| *id).collect();
+        for id in weapons {
+            let Some(model) = data.items.get(id).and_then(|item| item.model.as_ref()) else {
+                continue;
+            };
+            match self.load_weapon(ctx, model) {
+                Ok(weapon) => drop(self.weapons.insert(id, weapon)),
+                Err(error) => problems.push(error),
+            }
+        }
+        let stale = self.townsfolk.as_ref();
+        let stale = stale.filter(|(_, townsfolk)| townsfolk.out_of_date(changed));
+        if let Some(map) = stale.map(|(map, _)| *map) {
+            let persons = data.people.get(map).into_iter();
+            let persons = persons.flat_map(|people| people.persons.iter().map(|p| p.id));
+            match Townsfolk::load(ctx, &self.assets, data, persons) {
+                Ok(townsfolk) => {
+                    self.townsfolk = Some((map, townsfolk));
+                    people = true;
+                }
+                Err(error) => problems.push(error),
+            }
+        }
+        for problem in problems {
+            tracing::warn!("a file has changed and cannot be loaded, the old one stays: {problem}");
+        }
+        people
     }
 
     fn figure(&self, ctx: &Context, path: &str, stride: f32) -> Result<Figure, ModelError> {
@@ -345,15 +421,7 @@ impl Models {
         if !self.missing(self.weapons.contains_key(&id), model) {
             return Ok(());
         }
-        let files = self.assets.reader();
-        let shape = files.shape(model)?;
-        let faded = fading::steps(&shape).map(|mesh| ctx.create_mesh(&mesh));
-        let weapon = Weapon {
-            blade: Blade::of(&shape),
-            mesh: ctx.create_mesh(&shape)?,
-            faded: faded.collect::<Result<_, _>>()?,
-            _files: files,
-        };
+        let weapon = self.load_weapon(ctx, model)?;
         self.failed.remove(model);
         self.weapons.insert(id, weapon);
         Ok(())
@@ -375,7 +443,7 @@ impl Models {
         self.townsfolk.as_ref().map(|(_, townsfolk)| townsfolk)
     }
 
-    fn loot(&self) -> Option<&Mesh> {
+    fn loot(&self) -> Option<Mesh> {
         self.loot.as_ref().and_then(Handle::get)
     }
 
@@ -557,6 +625,13 @@ struct Pose {
 }
 
 impl Actors {
+    /// Everybody is set up again in the next frame: their models are others now.
+    pub fn forget(&mut self) {
+        self.bodies.clear();
+        self.leaving.clear();
+        self.villagers = Villagers::default();
+    }
+
     /// Where the feet of somebody of the town are drawn. The picture takes the steps
     /// for which they jump on the server. And how much lower the head is of who sits.
     pub fn villager(&self, id: EntityId) -> Option<(Vec3, f32)> {
@@ -712,7 +787,7 @@ impl Actors {
         };
         let swings = world.effects.swing_count(id);
         let body = self.bodies.entry(id).or_insert_with(|| {
-            let mut body = Body::new(model, kind, pose.position, swings, pose.dead);
+            let mut body = Body::new(&model, kind, pose.position, swings, pose.dead);
             let far = ground_distance(pose.position, world.own_drawn) > FAR_AWAY;
             body.arrived = far.then_some(now);
             body
@@ -775,7 +850,8 @@ fn draw_body(
     };
     let player = models.player.as_ref();
     let model = faded.and_then(|step| player?.faded.get(step));
-    let model = model.or(figure.model.get())?;
+    let whole = figure.model.get();
+    let model = model.or(whole.as_ref())?;
     let tilt = body.tilt.unwrap_or_default();
     // Whoever lies along the slope has all feet on it.
     let slope = scenery.land().gradient(Vec2::new(at.x, at.z));
@@ -860,7 +936,7 @@ fn draw_loot(
         * Mat4::from_quat(Quat::from_rotation_arc(Vec3::Y, land::normal(slope)))
         * Mat4::from_rotation_y(yaw);
     if yours {
-        ctx.draw(loot, transform, Color::WHITE.scaled(1.2));
+        ctx.draw(&loot, transform, Color::WHITE.scaled(1.2));
         let pulse = 0.62 + 0.08 * (now * 4.0).sin() as f32;
         let above = at + Vec3::Y * ABOVE_GRASS;
         let color = Color::hex(0xffd84a).scaled(1.4);
@@ -868,7 +944,7 @@ fn draw_loot(
     } else {
         let size = Mat4::from_scale(Vec3::splat(0.8));
         let grey = Color::linear(0.45, 0.5, 0.6);
-        ctx.draw(loot, transform * size, grey);
+        ctx.draw(&loot, transform * size, grey);
     }
 }
 
