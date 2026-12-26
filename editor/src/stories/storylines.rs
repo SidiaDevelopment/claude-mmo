@@ -115,7 +115,7 @@ fn texts(card: &QuestCard) -> Vec<Text> {
     for (i, reward) in card.rewards.iter().enumerate() {
         let or = if i == 0 { "Gives" } else { "or" };
         let green = Color32::from_rgb(140, 214, 150);
-        add(12.0, green, &format!("{or} {}", reward.text), 2);
+        add(12.0, green, &format!("{or} {}", reward.text), 4);
     }
     texts
 }

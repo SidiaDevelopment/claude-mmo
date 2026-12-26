@@ -1,44 +1,15 @@
 //! The variables of a story. Their numbers are in the database, so none is
 //! ever given twice: `last_var` in the file is the highest one that was.
-//!
-//! Until the story crate has that field, it is reached through the written
-//! form of the story, so that this works with the crate from before and from
-//! after the change. Once it is there, [`last`] and [`set_last`] can become
-//! `story.last_var` and nothing else has to change.
 
-use story::file::{self, StoryFile, Var};
+use story::file::{StoryFile, Var};
 use story::VarId;
 
 use super::graph::{used_vars, vars_in};
 
-const FIELD: &str = "last_var";
-
-/// None: the story crate does not know the field yet.
-pub fn last(story: &StoryFile) -> Option<VarId> {
-    let written = serde_json::to_value(story).ok()?;
-    let number = written.get(FIELD)?.as_u64()?;
-    u16::try_from(number).ok().map(VarId)
-}
-
-fn set_last(story: &mut StoryFile, id: VarId) {
-    let Ok(mut written) = serde_json::to_value(&*story) else {
-        return;
-    };
-    let Some(field) = written.get_mut(FIELD) else {
-        return;
-    };
-    *field = id.0.into();
-    let parsed = file::parse(&story.key, &written.to_string());
-    if let (Some(changed), true) = (parsed.story, parsed.problems.is_empty()) {
-        *story = changed;
-    }
-}
-
 /// The highest number given so far.
 pub fn highest(story: &StoryFile) -> VarId {
     let here = story.vars.iter().map(|var| var.id).max();
-    here.unwrap_or_default()
-        .max(last(story).unwrap_or_default())
+    here.unwrap_or_default().max(story.last_var)
 }
 
 /// None: there are no more numbers.
@@ -48,16 +19,14 @@ pub fn add(story: &mut StoryFile, name: &str) -> Option<VarId> {
         id,
         name: name.to_owned(),
     });
-    set_last(story, id);
+    story.last_var = id;
     Some(id)
 }
 
 /// Numbers up to this one stay given, even if the step that gave them is
 /// undone.
 pub fn keep(story: &mut StoryFile, given: VarId) {
-    if last(story).is_some_and(|last| last < given) {
-        set_last(story, given);
-    }
+    story.last_var = story.last_var.max(given);
 }
 
 /// How many places use it: boxes, and the words about the quest.
@@ -69,10 +38,9 @@ pub fn users(story: &StoryFile, id: VarId) -> usize {
     nodes.count() + usize::from(summary)
 }
 
-/// Only one that nothing uses, and only if the file can remember that its
-/// number was given.
+/// Only one that nothing uses.
 pub fn can_remove(story: &StoryFile, id: VarId) -> bool {
-    last(story).is_some() && users(story, id) == 0
+    users(story, id) == 0
 }
 
 pub fn remove(story: &mut StoryFile, id: VarId) {
@@ -100,8 +68,7 @@ mod tests {
         let second = add(&mut story, "two").unwrap();
         assert_eq!((first, second), (VarId(1), VarId(2)));
         remove(&mut story, second);
-        // Without `last_var` in the file it may not be removed at all.
-        assert_eq!(story.vars.len() == 1, last(&story).is_some());
+        assert_eq!((story.vars.len(), story.last_var), (1, second));
         assert_eq!(add(&mut story, "three"), Some(VarId(3)));
         assert_eq!(name(&story, first), Some("one"));
     }

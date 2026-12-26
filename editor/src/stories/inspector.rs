@@ -1,16 +1,15 @@
 //! The fields of the chosen box, and of the story as a whole.
 
-use engine::egui::{self, Color32, RichText, Sense, Ui};
-use story::file::{
-    During, Key, Kind, Number, Objective, ObjectiveKind, QuestInfo, Question, Slot as Filled,
-    Stack, StoryFile, Var,
-};
-use story::{NodeId, Outcome, Phase, VarId, MAX_PARTS};
+use engine::egui::{self, Color32, RichText, Sense, Ui, Vec2};
+use story::file::{During, Kind, ObjectiveKind, QuestInfo, Question, StoryFile, Var};
+use story::{Held, NodeId, Outcome, Phase, SlotAt, SlotInfo, SlotType, Sought, MAX_PARTS};
 
-use super::canvas::color;
-use super::facts::{Facts, Thing};
-use super::graph::{self, offer, Join, Pin, Slot, Wire};
-use super::pick::{card, field, inner, number, one_of, pick, text, tools, Move};
+use super::canvas::{color, type_color};
+use super::facts::{is_piece, Facts, Thing};
+use super::fields::{self, Field};
+use super::graph::{self, offer, Join, Pin, Wire};
+use super::layout;
+use super::pick::{card, field, inner, number, one_of, pick, text, tools, Fill, Move};
 use super::vars;
 use super::words::{self, Words};
 use crate::workspace::CHOSEN;
@@ -20,6 +19,8 @@ use crate::workspace::CHOSEN;
 struct Side<'a> {
     words: Words<'a>,
     id: NodeId,
+    /// The boxes that give a number, for texts.
+    numbers: &'a [(NodeId, String)],
 }
 
 impl<'a> Side<'a> {
@@ -30,110 +31,260 @@ impl<'a> Side<'a> {
     fn vars(&self) -> &'a [Var] {
         &self.words.story.vars
     }
-}
 
-/// What was clicked that is about more than the box itself.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Wish {
-    Go(NodeId),
-    /// A new check at a condition pin; how it is joined with what is there.
-    Check(Slot, Join),
-    Detach(Slot),
-}
-
-/// Does what was wished for, and returns the box to go to.
-pub fn grant(story: &mut StoryFile, id: NodeId, wish: Wish) -> Option<NodeId> {
-    match wish {
-        Wish::Go(id) => Some(id),
-        Wish::Detach(slot) => {
-            graph::disconnect(story, Wire::Logic(id, slot));
-            None
-        }
-        Wish::Check(slot, how) => {
-            let node = graph::node(story, id)?;
-            // Above the box, and beside what is there already.
-            let [x, y] = node.at;
-            let beside = match (graph::asked(&node.kind, slot), slot) {
-                (Some(_), _) => 200,
-                (None, Slot::Input(i)) => i32::try_from(i).unwrap_or(0) * 200,
-                (None, Slot::Answer(_)) => -200,
-                (None, Slot::When) => 20,
-            };
-            let at = [x.saturating_add(beside), y.saturating_sub(100)];
-            let check = Kind::Is {
-                question: Question::Quest {
-                    story: None,
-                    value: Phase::Active,
-                },
-            };
-            let new = graph::add(story, check, at, None)?;
-            let done = if graph::is_taken(story, (id, slot)) {
-                graph::join(story, (id, slot), new, how).map(|_| ())
-            } else {
-                graph::attach(story, (id, slot), new)
-            };
-            done.ok()?;
-            Some(new)
+    fn fill(&self) -> Fill<'a> {
+        Fill {
+            vars: self.vars(),
+            boxes: self.numbers,
         }
     }
 }
 
-/// The fields of a box. Returns the box to go to, if one was clicked.
+/// What was clicked that is about more than the box itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Wish {
+    Go(NodeId),
+    /// A new check at a condition pin; how it is joined with what is there.
+    Check(SlotAt, Join),
+    Detach(SlotAt),
+    /// This box is to feed the slot.
+    Plug(SlotAt, NodeId),
+    /// What is written in the slot becomes a box, for this slot or for all
+    /// that hold the same.
+    Turn(SlotAt, bool),
+    /// What the box at the other end holds is written into the slot.
+    WriteIn(SlotAt),
+    /// A list of all places that use this.
+    Used(Sought),
+    /// Show the boxes of this piece.
+    OpenPiece(String),
+}
+
+/// What of the game is written in a slot.
+pub fn sought_in(story: &StoryFile, slot: &SlotInfo) -> Option<Sought> {
+    match &slot.holds {
+        Held::Key(key) if key.is_empty() => None,
+        Held::Key(key) if slot.at == SlotAt::Speaker && special(key) => None,
+        Held::Key(key) => Some(Sought::Thing(slot.takes, key.clone())),
+        Held::Var(id) => Some(Sought::Var(story.key.clone(), *id)),
+        _ => None,
+    }
+}
+
+/// What of the game a box holds, or the piece it uses.
+pub fn sought_by(kind: &Kind) -> Option<Sought> {
+    match kind {
+        Kind::Piece { piece, .. } => Some(Sought::Piece(piece.clone())),
+        kind => {
+            let key = kind.key().filter(|key| !key.is_empty())?;
+            Some(Sought::Thing(kind.gives()?, key.to_owned()))
+        }
+    }
+}
+
+/// What came of a wish.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Granted {
+    /// The box to go to.
+    pub go: Option<NodeId>,
+    /// What there is to say about it.
+    pub say: Option<String>,
+}
+
+/// Does what was wished for. `size`: how big each box is, so that a new one
+/// covers none.
+pub fn grant(
+    story: &mut StoryFile,
+    id: NodeId,
+    wish: Wish,
+    size: impl Fn(NodeId) -> Vec2,
+) -> Granted {
+    let done = match wish {
+        Wish::Go(id) => Ok(Some(id)),
+        Wish::Detach(at) => {
+            graph::disconnect(story, Wire::Value(id, at));
+            Ok(None)
+        }
+        Wish::Plug(at, from) => graph::attach(story, (id, at), from).map(|()| None),
+        Wish::Turn(at, all) => {
+            let kind = graph::boxed(story, id, at);
+            let place = kind.and_then(|kind| beside(story, id, at, &kind, size));
+            let place = place.unwrap_or_default();
+            graph::turn(story, (id, at), all, place).map(|_| None)
+        }
+        Wish::WriteIn(at) => {
+            let from = story.node(id).and_then(|node| graph::fed(&node.kind, at));
+            let from = from.ok_or(graph::Refused::Missing);
+            from.and_then(|from| graph::write_in(story, from, Some((id, at))).map(|()| None))
+        }
+        Wish::Check(at, how) => check(story, id, at, how, size).map(Some),
+        // Not about this story alone.
+        Wish::Used(_) | Wish::OpenPiece(_) => Ok(None),
+    };
+    match done {
+        Ok(go) => Granted { go, say: None },
+        Err(refused) => Granted {
+            go: None,
+            say: Some(refused.words()),
+        },
+    }
+}
+
+/// Where a new value box stands that feeds this slot.
+pub fn beside(
+    story: &StoryFile,
+    id: NodeId,
+    at: SlotAt,
+    new: &Kind,
+    size: impl Fn(NodeId) -> Vec2,
+) -> Option<[i32; 2]> {
+    let node = story.node(id)?;
+    let [x, y] = node.at;
+    let new = super::boxes::small_size(new)?;
+    let taken = graph::fed(&node.kind, at).is_some();
+    #[expect(clippy::cast_possible_truncation, reason = "boxes are small")]
+    let [wide, high] = [new.x as i32, new.y as i32];
+    let place = match at {
+        SlotAt::When | SlotAt::Input(_) | SlotAt::Answer(_) => {
+            // Above the box, and beside what is there already.
+            let right = match at {
+                _ if taken => 260,
+                SlotAt::Input(i) => i32::try_from(i).unwrap_or(0) * 260,
+                SlotAt::Answer(_) => -80 - wide / 2,
+                _ => 0,
+            };
+            [x.saturating_add(right), y.saturating_sub(high + 40)]
+        }
+        _ => [x.saturating_sub(wide + 40), y],
+    };
+    Some(layout::free(story, size, place, new))
+}
+
+/// A new question at a condition pin.
+fn check(
+    story: &mut StoryFile,
+    id: NodeId,
+    at: SlotAt,
+    how: Join,
+    size: impl Fn(NodeId) -> Vec2,
+) -> Result<NodeId, graph::Refused> {
+    let missing = graph::Refused::Missing;
+    let check = Kind::Is {
+        question: Question::Quest {
+            story: None,
+            value: Phase::Active,
+        },
+    };
+    let place = beside(story, id, at, &check, size).ok_or(missing)?;
+    let new = graph::add(story, check, place, None).ok_or(graph::Refused::Full)?;
+    if graph::is_taken(story, (id, at)) {
+        graph::join(story, (id, at), new, how)?;
+    } else {
+        graph::attach(story, (id, at), new)?;
+    }
+    Ok(new)
+}
+
+/// The fields of a box. Returns what was clicked that is about more than it.
 pub fn node(
     ui: &mut Ui,
     story: &mut StoryFile,
     id: NodeId,
     facts: &Facts,
     focus: bool,
-) -> Option<NodeId> {
+) -> Option<Wish> {
     let before = story.clone();
     let words = Words {
         story: &before,
         facts,
     };
-    let side = Side { words, id };
+    let plain = words.plain();
+    let numbers = before.nodes.iter();
+    let numbers = numbers.filter(|node| node.kind.gives() == Some(SlotType::Number));
+    let numbers: Vec<(NodeId, String)> = numbers
+        .filter_map(|node| Some((node.id, words::short(&plain.value_box(&node.kind)?, 60))))
+        .collect();
+    let side = Side {
+        words,
+        id,
+        numbers: &numbers,
+    };
     let node = graph::node_mut(story, id)?;
     let offer = offer(&node.kind);
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::hover());
-        ui.painter().rect_filled(rect, 3.0, color(offer.group));
+        let gives = node.kind.gives();
+        let of = gives.map_or(color(offer.group), type_color);
+        let round = if gives.is_some() { 8.0 } else { 3.0 };
+        ui.painter().rect_filled(rect, round, of);
         ui.label(RichText::new(offer.label).heading().color(CHOSEN));
         ui.weak(format!("box {id}"));
     });
     ui.weak(offer.about);
     let mut wish = None;
     fields(ui, &mut node.kind, side, focus, &mut wish);
+    if let Some(sought) = sought_by(&node.kind) {
+        ui.add_space(6.0);
+        if ui.button("Where is this used?").clicked() {
+            wish = Some(Wish::Used(sought));
+        }
+    }
 
-    let mut go = None;
     let content = words.content(&node.kind);
     if !content.pins.is_empty() {
         card(ui, "Goes on with", |ui| {
             for (pin, name) in &content.pins {
-                leads(ui, &mut node.kind, *pin, name, words, &mut go);
+                leads(ui, &mut node.kind, *pin, name, words, &mut wish);
             }
             ui.weak("Drag from a dot at the right side of the box to draw a line.");
         });
     }
-    if node.kind.is_value() {
-        card(ui, "Asked by", |ui| {
-            let mut users = graph::users(&before, id);
-            users.dedup_by_key(|(id, _)| *id);
-            if users.is_empty() {
-                ui.weak(
-                    "Nothing yet. Drag from the diamond at its lower edge to that of another box.",
-                );
+    if let Some(gives) = node.kind.gives() {
+        card(ui, "Gives", |ui| {
+            if let Some(says) = plain.value_box(&node.kind) {
+                ui.label(RichText::new(says).color(type_color(gives)));
             }
-            for (user, _) in users {
-                if ui.link(called(words, user)).clicked() {
-                    go = Some(user);
-                }
+            feeds(ui, words, id, gives, &mut wish);
+        });
+    }
+    wish
+}
+
+/// All that needs a value box.
+fn feeds(ui: &mut Ui, words: Words, id: NodeId, gives: SlotType, wish: &mut Option<Wish>) {
+    let story = words.story;
+    let fed = story.fed_from(id);
+    let shown = story.nodes.iter();
+    let shown: Vec<NodeId> = shown
+        .filter(|node| node.kind.shown().contains(&id))
+        .map(|node| node.id)
+        .collect();
+    ui.add_space(4.0);
+    if fed.is_empty() && shown.is_empty() {
+        ui.weak(format!(
+            "Nothing needs it yet. Drag from its own pin to a slot for {gives}."
+        ));
+        return;
+    }
+    ui.weak("It feeds");
+    for (user, at) in fed {
+        ui.horizontal(|ui| {
+            if ui.link(called(words, user)).clicked() {
+                *wish = Some(Wish::Go(user));
+            }
+            if let Some(node) = story.node(user) {
+                ui.weak(fields::slot_name(&node.kind, at));
             }
         });
     }
-    match wish {
-        Some(wish) => grant(story, id, wish),
-        None => go,
+    for user in shown {
+        ui.horizontal(|ui| {
+            if ui.link(called(words, user)).clicked() {
+                *wish = Some(Wish::Go(user));
+            }
+            ui.weak("in the words");
+        });
     }
 }
 
@@ -142,13 +293,10 @@ fn called(words: Words, id: NodeId) -> String {
     let Some(node) = graph::node(words.story, id) else {
         return "a box that is gone".to_owned();
     };
-    let content = words.content(&node.kind);
-    let row = content.rows.first().map_or("", |(_, row)| row.as_str());
-    let title = format!("{} {id}", content.title);
-    if row.is_empty() {
-        title
-    } else {
-        format!("{title}: {}", words::short(row, 30))
+    let title = graph::box_name(words.story, id);
+    match words.brief(&node.kind) {
+        brief if brief.is_empty() => title,
+        brief => format!("{title}: {}", words::short(&brief, 30)),
     }
 }
 
@@ -158,7 +306,7 @@ fn leads(
     pin: Pin,
     name: &str,
     words: Words,
-    go: &mut Option<NodeId>,
+    wish: &mut Option<Wish>,
 ) {
     let to = graph::target(kind, pin);
     ui.horizontal(|ui| {
@@ -174,7 +322,7 @@ fn leads(
         };
         let what = called(words, to);
         if ui.link(what).on_hover_text("Shows that box").clicked() {
-            *go = Some(to);
+            *wish = Some(Wish::Go(to));
         }
         let hint = "Takes the line away";
         if ui.small_button("X").on_hover_text(hint).clicked() {
@@ -185,65 +333,24 @@ fn leads(
     });
 }
 
+/// A text of the box that the player reads.
+fn words_of(
+    ui: &mut Ui,
+    side: Side,
+    salt: impl std::hash::Hash,
+    line: &mut String,
+    focus: bool,
+    hint: &str,
+) {
+    text(ui, (side.id, salt), line, side.fill(), focus, hint);
+}
+
 fn fields(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool, wish: &mut Option<Wish>) {
     if let Some(during) = graph::during_mut(kind) {
         part(ui, during, side);
     }
-    let facts = side.facts();
-    let id = side.id;
+    // What is in lists of its own.
     match kind {
-        Kind::Talk {
-            who, topic, when, ..
-        } => {
-            card(ui, "Who", |ui| {
-                field(ui, "Spoken to", |ui| {
-                    choose(ui, "who", who, &facts.who, &[])
-                });
-                ui.add_space(4.0);
-                ui.label("What the player chooses to begin this");
-                let hint = "Empty: this is what they say when nothing else fits";
-                text(ui, (id, "topic"), topic, side.vars(), focus, hint);
-                ui.weak(
-                    "If several beginnings fit for the same person, the player first \
-                     chooses among these words.",
-                );
-            });
-            only_if(ui, *when, side, wish);
-        }
-        Kind::OnKill { monster, when, .. } => {
-            card(ui, "Which monster", |ui| {
-                field(ui, "Killed", |ui| {
-                    choose(ui, "monster", monster, &facts.monsters, &[])
-                });
-            });
-            only_if(ui, *when, side, wish);
-        }
-        Kind::OnPickup { item, when, .. } => {
-            card(ui, "Which item", |ui| {
-                field(ui, "Received", |ui| {
-                    choose(ui, "item", item, &facts.items, &[])
-                });
-            });
-            only_if(ui, *when, side, wish);
-        }
-        Kind::Say {
-            speaker,
-            text: line,
-            ..
-        } => {
-            card(ui, "Line", |ui| {
-                let more = [
-                    ("", "The one spoken to"),
-                    ("player", "The player"),
-                    ("narrator", "The narrator"),
-                ];
-                field(ui, "Speaker", |ui| {
-                    choose(ui, "speaker", speaker, &facts.who, &more)
-                });
-                ui.add_space(4.0);
-                text(ui, (id, "line"), line, side.vars(), focus, "What they say");
-            });
-        }
         Kind::Choice { options } => {
             card(ui, "Answers", |ui| {
                 let (mut order, len) = (None, options.len());
@@ -253,25 +360,20 @@ fn fields(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool, wish: &mut Opti
                             ui.strong(format!("Answer {}", i + 1));
                             tools(ui, i, len, &mut order);
                         });
-                        let salt = (id, "answer", i);
                         let hint = "What the player says";
-                        text(
-                            ui,
-                            salt,
-                            &mut option.text,
-                            side.vars(),
-                            focus && i == 0,
-                            hint,
-                        );
-                        condition(ui, Slot::Answer(i), option.when, side, wish);
+                        let focus = focus && i == 0;
+                        words_of(ui, side, ("answer", i), &mut option.text, focus, hint);
+                        ui.checkbox(&mut option.once, "Only once")
+                            .on_hover_text("A player who has chosen it is never offered it again");
+                        condition(ui, SlotAt::Answer(i), option.when, side, wish);
                     });
                     ui.add_space(4.0);
                 }
                 more(ui, "Add an answer", options, graph::new_option);
                 apply(order, options);
             });
+            return;
         }
-        Kind::Branch { when, .. } => only_if(ui, *when, side, wish),
         Kind::Random { outs } => {
             card(ui, "Ways", |ui| {
                 ui.weak("A way with a weight of 3 is taken three times as often as one with 1.");
@@ -289,115 +391,503 @@ fn fields(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool, wish: &mut Opti
                 more(ui, "Add a way", outs, graph::new_out);
                 apply(wish, outs);
             });
+            return;
         }
-        Kind::Set { var, op, value, .. } => {
-            card(ui, "What to remember", |ui| {
-                field(ui, "Variable", |ui| variable(ui, "set", 230.0, var, side));
-                field(ui, "It", |ui| {
-                    let ops = words::SET_OPS.map(|op| (op, words::set_op(op).to_owned()));
-                    one_of(ui, "set op", 110.0, op, &ops, "?");
-                    amount(ui, value, i32::MIN.into()..=i32::MAX.into());
-                });
-                if side.vars().is_empty() {
-                    ui.weak("The story has no variables yet. Add one under \"Story\".");
-                }
-            });
-        }
-        Kind::Exchange {
-            take,
-            take_gold,
-            give,
-            give_gold,
-            give_xp,
-            ..
-        } => {
-            card(ui, "Takes from the player", |ui| {
-                stacks(ui, "take", take, facts);
-                field(ui, "Gold", |ui| amount(ui, take_gold, 0..=1_000_000_000));
-            });
-            card(ui, "Gives to the player", |ui| {
-                stacks(ui, "give", give, facts);
-                field(ui, "Gold", |ui| amount(ui, give_gold, 0..=1_000_000_000));
-                field(ui, "Experience", |ui| {
-                    amount(ui, give_xp, 0..=1_000_000_000)
-                });
-                ui.weak(
-                    "It happens as a whole or not at all: it is not possible if something \
-                     to take is missing, or if the bag is full.",
-                );
-            });
-        }
-        Kind::And { inputs } => {
-            joined(ui, "All of these", inputs, side, wish);
-        }
-        Kind::Or { inputs } => {
-            joined(ui, "At least one of these", inputs, side, wish);
-        }
+        Kind::And { inputs } => return joined(ui, "All of these", inputs, side, wish),
+        Kind::Or { inputs } => return joined(ui, "At least one of these", inputs, side, wish),
         Kind::Not { input } => {
             card(ui, "The opposite of", |ui| {
-                condition(ui, Slot::Input(0), *input, side, wish);
+                condition(ui, SlotAt::Input(0), *input, side, wish);
             });
-        }
-        Kind::Stage {
-            text: words,
-            objectives,
-            ..
-        } => {
-            card(ui, "In the quest log", |ui| {
-                let hint = "What the player has to do";
-                text(ui, (id, "stage"), words, side.vars(), focus, hint);
-            });
-            card(ui, "Objectives", |ui| goals(ui, objectives, facts));
+            return;
         }
         Kind::Finish { outcome } => {
             card(ui, "How it ends", |ui| {
                 ui.radio_value(outcome, Outcome::Done, "The quest is done");
                 ui.radio_value(outcome, Outcome::Failed, "The quest has failed");
             });
+            return;
         }
-        Kind::Notify { text: words, .. } => {
-            card(ui, "Message", |ui| {
-                let hint = "What is shown on the screen";
-                text(ui, (id, "message"), words, side.vars(), focus, hint);
+        Kind::Exchange { .. } => return exchange(ui, kind, side, wish),
+        Kind::Stage { .. } => return stage(ui, kind, side, focus, wish),
+        _ => {}
+    }
+    let title = match kind {
+        Kind::Talk { .. } => "Who",
+        Kind::OnKill { .. } => "Which monster",
+        Kind::OnPickup { .. } => "Which item",
+        Kind::OnEnter { .. } => "Which area",
+        Kind::OnUse { .. } => "Which object",
+        Kind::ChangeRegard { .. } => "Whose regard",
+        Kind::Wait { .. } => "How long",
+        Kind::Piece { .. } => "The piece",
+        Kind::PieceInput { .. } => "Which input",
+        Kind::PieceOut { .. } => "This way out",
+        Kind::Say { .. } => "Line",
+        Kind::Notify { .. } => "Message",
+        Kind::Set { .. } => "What to remember",
+        Kind::Branch { .. }
+        | Kind::Shop {}
+        | Kind::PieceIn { .. }
+        | Kind::Start { .. }
+        | Kind::Gold {}
+        | Kind::Level {}
+        | Kind::Hour {} => "",
+        _ => "What it holds",
+    };
+    if !title.is_empty() {
+        card(ui, title, |ui| plain(ui, kind, side, focus, wish));
+    }
+    if let Some(when) = kind.slot(SlotAt::When) {
+        let when = match when.holds {
+            Held::Box(id) => Some(id),
+            _ => None,
+        };
+        only_if(ui, when, side, wish);
+    }
+}
+
+/// The fields of a box that has no lists.
+fn plain(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool, wish: &mut Option<Wish>) {
+    match kind {
+        Kind::Item { .. } => choice(ui, "Item", kind, Field::Thing, side),
+        Kind::Monster { .. } => choice(ui, "Monster", kind, Field::Thing, side),
+        Kind::Person { .. } => choice(ui, "Person", kind, Field::Thing, side),
+        Kind::Number { .. } => written(ui, "Number", kind, Field::Number),
+        Kind::Objective { .. } => {
+            written(ui, "Objective", kind, Field::Nth);
+            ui.weak("1 is the first objective of the stage that the player is in.");
+        }
+        Kind::Is { .. } => choice(ui, "Asks for", kind, Field::What, side),
+        Kind::PieceInput { .. } => {
+            choice(ui, "Input", kind, Field::Which, side);
+            ui.weak("The inputs themselves are changed under \"Story\".");
+        }
+        Kind::PieceOut { name } => {
+            field(ui, "Name", |ui| {
+                ui.add(egui::TextEdit::singleline(name).desired_width(f32::INFINITY));
             });
+            ui.weak(
+                "A story sees a way out with this name. Several with the same name are one \
+                 way for it.",
+            );
         }
-        Kind::Shop {} | Kind::Start { .. } => {}
-        // The other value boxes: what they give, as a sentence.
-        _ => {
-            card(ui, "Gives", |ui| {
-                ui.label(RichText::new(side.words.condition(Some(id))).color(CHOSEN));
+        Kind::Piece { piece, .. } => {
+            let key = piece.clone();
+            choice(ui, "Piece", kind, Field::Which, side);
+            let now = side.facts().piece(&key);
+            let now = now.and_then(|piece| super::library::renewed(piece, kind));
+            if let Some(now) = now.filter(|now| now != kind) {
+                inner(ui, |ui| {
+                    ui.colored_label(CHOSEN, "The piece has changed since.");
+                    for lost in super::pieces::lost(side.words, kind, &now) {
+                        ui.weak(lost);
+                    }
+                    let hint = "Its inputs and ways out as they are now";
+                    let button = ui.button("Take over the changes");
+                    if button.on_hover_text(hint).clicked() {
+                        *kind = now;
+                    }
+                });
+            }
+            if ui.button("Open the piece").clicked() {
+                *wish = Some(Wish::OpenPiece(key));
+            }
+            ui.add_space(4.0);
+        }
+        Kind::Var { .. } | Kind::Set { .. } if side.vars().is_empty() => {
+            ui.weak("The story has no variables yet. Add one under \"Story\".");
+        }
+        _ => {}
+    }
+    if let Kind::Set { .. } = kind {
+        choice(ui, "It", kind, Field::Op, side);
+    }
+    let between = matches!(kind, Kind::Math { .. } | Kind::Compare { .. });
+    for info in kind.slots() {
+        if info.takes == SlotType::YesNo {
+            if let (SlotAt::Piece(i), Kind::Piece { piece, slots, .. }) = (info.at, &*kind) {
+                let name = slots
+                    .get(i)
+                    .map(|slot| side.words.input_name(piece, slot.input));
+                ui.label(name.unwrap_or_default());
+                let from = match info.holds {
+                    Held::Box(id) => Some(id),
+                    _ => None,
+                };
+                condition(ui, info.at, from, side, wish);
+            }
+            continue;
+        }
+        if between && info.at == SlotAt::B {
+            let name = if matches!(kind, Kind::Math { .. }) {
+                "How"
+            } else {
+                "Is it so"
+            };
+            choice(ui, name, kind, Field::Op, side);
+        }
+        slot(ui, kind, info.at, side, wish);
+    }
+    match kind {
+        Kind::Is { .. } => choice(ui, "Yes if it is", kind, Field::Answer, side),
+        Kind::Talk { topic, .. } => {
+            ui.add_space(4.0);
+            ui.label("What the player chooses to begin this");
+            let hint = "Empty: this is what they say when nothing else fits";
+            words_of(ui, side, "topic", topic, focus, hint);
+            ui.weak(
+                "If several beginnings fit for the same person, the player first \
+                 chooses among these words.",
+            );
+        }
+        Kind::Say { text, .. } => {
+            ui.add_space(4.0);
+            words_of(ui, side, "line", text, focus, "What they say");
+        }
+        Kind::Notify { text, .. } => {
+            let hint = "What is shown on the screen";
+            words_of(ui, side, "message", text, focus, hint);
+        }
+        Kind::Roll { .. } => {
+            ui.weak("Both ends can come up.");
+        }
+        Kind::Chance { .. } => {
+            ui.weak("Yes so many times out of 100.");
+        }
+        Kind::ChangeRegard { .. } => {
+            ui.weak("Below 0 they think worse of the player. It stays from -100 to 100.");
+        }
+        Kind::Wait { .. } => {
+            ui.weak("Up to 60 seconds. Whoever leaves the game before goes on after it.");
+        }
+        _ => {}
+    }
+}
+
+/// One of a list, which is no slot.
+fn choice(ui: &mut Ui, name: &str, kind: &mut Kind, what: Field, side: Side) {
+    field(ui, name, |ui| {
+        let all = fields::choices(side.words, kind, what);
+        let mut key = fields::chosen(kind, what).unwrap_or_default();
+        let changed = if what == Field::Thing {
+            pick(ui, what, &mut key, &all, &[])
+        } else {
+            let all: Vec<(String, String)> = all
+                .into_iter()
+                .map(|thing| (thing.key, thing.label))
+                .collect();
+            one_of(ui, (what, name), 230.0, &mut key, &all, "choose one")
+        };
+        if changed {
+            fields::choose(side.words, kind, what, &key);
+        }
+    });
+}
+
+/// A number, which is no slot.
+fn written(ui: &mut Ui, name: &str, kind: &mut Kind, what: Field) {
+    field(ui, name, |ui| {
+        if let Some(now) = fields::number(kind, what) {
+            let mut value = now;
+            number(ui, &mut value, fields::range(what));
+            if value != now {
+                fields::set_number(kind, what, value);
+            }
+        }
+    });
+}
+
+/// A slot: what is written there, with a way to take it from a box, or what
+/// the box says that feeds it.
+fn slot(ui: &mut Ui, kind: &mut Kind, at: SlotAt, side: Side, wish: &mut Option<Wish>) {
+    let Some(info) = kind.slot(at) else {
+        return;
+    };
+    let name = match (at, &*kind) {
+        (SlotAt::Piece(i), Kind::Piece { piece, slots, .. }) => {
+            let input = slots.get(i).map_or(0, |slot| slot.input);
+            words::short(&side.words.input_name(piece, input), 14)
+        }
+        _ => words::capital(&fields::slot_name(kind, at)),
+    };
+    if let Held::Box(from) = info.holds {
+        field(ui, &name, |ui| {
+            let says = side.words.plain().slot(&info);
+            let says = RichText::new(says).color(type_color(info.takes));
+            ui.add(egui::Label::new(says).wrap());
+        });
+        field(ui, "", |ui| {
+            if ui
+                .button("Show it")
+                .on_hover_text("The box that feeds it")
+                .clicked()
+            {
+                *wish = Some(Wish::Go(from));
+            }
+            let from = side.words.story.node(from);
+            if from.is_some_and(|from| from.kind.is_constant()) {
+                let hint = "What the box holds is written here instead of the line";
+                let button = ui.button("Write into the slot").on_hover_text(hint);
+                if button.clicked() {
+                    *wish = Some(Wish::WriteIn(at));
+                }
+            }
+            if ui
+                .button("Take away")
+                .on_hover_text("Takes the line away")
+                .clicked()
+            {
+                *wish = Some(Wish::Detach(at));
+            }
+        });
+        return;
+    }
+    field(ui, &name, |ui| {
+        let what = Field::Slot(at);
+        let boxes = super::boxes::has_boxes(info.takes) || is_piece(side.words.story);
+        let sought = sought_in(side.words.story, &info);
+        if let Some(now) = fields::number(kind, what) {
+            let mut value = now;
+            number(ui, &mut value, fields::range(what));
+            if value != now {
+                fields::set_number(kind, what, value);
+            }
+        } else if let Some(mut key) = fields::chosen(kind, what) {
+            let all = fields::choices(side.words, kind, what);
+            let (more, all): (Vec<Thing>, Vec<Thing>) = all
+                .into_iter()
+                .partition(|thing| at == SlotAt::Speaker && special(&thing.key));
+            let more: Vec<(&str, &str)> = more
+                .iter()
+                .map(|thing| (thing.key.as_str(), thing.label.as_str()))
+                .collect();
+            let room = if boxes || sought.is_some() { 62.0 } else { 0.0 };
+            let picked = ui.scope(|ui| {
+                ui.set_max_width(ui.available_width() - room);
+                pick(ui, what, &mut key, &all, &more)
+            });
+            if picked.inner {
+                fields::choose(side.words, kind, what, &key);
+            }
+        }
+        if boxes || sought.is_some() {
+            ui.menu_button("More", |ui| {
+                if let Some(sought) = &sought {
+                    if ui.button("Where is this used?").clicked() {
+                        *wish = Some(Wish::Used(sought.clone()));
+                        ui.close();
+                    }
+                }
+                if boxes {
+                    from_box(ui, at, side, wish);
+                }
+            })
+            .response
+            .on_hover_text("Let a box give it, or see where it is used");
+        }
+    });
+}
+
+fn special(key: &str) -> bool {
+    fields::SPEAKERS.iter().any(|(special, ..)| *special == key)
+}
+
+/// How a slot can get its value from a box.
+fn from_box(ui: &mut Ui, at: SlotAt, side: Side, wish: &mut Option<Wish>) {
+    ui.set_min_width(300.0);
+    let (story, id) = (side.words.story, side.id);
+    let Some(info) = story.node(id).and_then(|node| node.kind.slot(at)) else {
+        return;
+    };
+    let same = story.same_written(id, at).len();
+    if same > 0 && ui.button("Turn into a box").clicked() {
+        *wish = Some(Wish::Turn(at, false));
+        ui.close();
+    }
+    if same > 1 {
+        let words = format!("The same for all {same} slots that hold it");
+        if ui.button(words).clicked() {
+            *wish = Some(Wish::Turn(at, true));
+            ui.close();
+        }
+    }
+    let boxes = story.nodes.iter();
+    let boxes = boxes.filter(|node| node.kind.gives() == Some(info.takes));
+    let mut boxes = boxes.peekable();
+    ui.separator();
+    if info.constant {
+        ui.weak(
+            "This has to be known when the story is loaded: only a box in which it is \
+             chosen or written fits, not one that works it out.",
+        );
+    }
+    if boxes.peek().is_none() {
+        ui.weak(format!("No box gives {} yet.", info.takes));
+    }
+    let words = side.words.plain();
+    for node in boxes {
+        let says = words.value_box(&node.kind).unwrap_or_default();
+        let says = format!("{}  (box {})", words::short(&says, 50), node.id);
+        let can = story.can_plug(id, at, node.id);
+        let button = ui.add_enabled(can.is_ok(), egui::Button::new(says).frame(false));
+        if button.clicked() {
+            *wish = Some(Wish::Plug(at, node.id));
+            ui.close();
+        }
+        if let Err(why) = can {
+            button.on_disabled_hover_text(why.to_string());
+        }
+    }
+}
+
+fn exchange(ui: &mut Ui, kind: &mut Kind, side: Side, wish: &mut Option<Wish>) {
+    card(ui, "Takes from the player", |ui| {
+        stacks(ui, kind, false, side, wish);
+        slot(ui, kind, SlotAt::TakeGold, side, wish);
+    });
+    card(ui, "Gives to the player", |ui| {
+        stacks(ui, kind, true, side, wish);
+        slot(ui, kind, SlotAt::GiveGold, side, wish);
+        slot(ui, kind, SlotAt::GiveXp, side, wish);
+        ui.weak(
+            "It happens as a whole or not at all: it is not possible if something \
+             to take is missing, or if the bag is full.",
+        );
+    });
+}
+
+fn stacks(ui: &mut Ui, kind: &mut Kind, gives: bool, side: Side, wish: &mut Option<Wish>) {
+    let len = match kind {
+        Kind::Exchange { give, .. } if gives => give.len(),
+        Kind::Exchange { take, .. } => take.len(),
+        _ => 0,
+    };
+    let mut order = None;
+    for i in 0..len {
+        inner(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.strong(format!("Item {}", i + 1));
+                tools(ui, i, len, &mut order);
+            });
+            let (item, count) = if gives {
+                (SlotAt::GiveItem(i), SlotAt::GiveCount(i))
+            } else {
+                (SlotAt::TakeItem(i), SlotAt::TakeCount(i))
+            };
+            slot(ui, kind, item, side, wish);
+            slot(ui, kind, count, side, wish);
+        });
+        ui.add_space(3.0);
+    }
+    if let Kind::Exchange { give, take, .. } = kind {
+        let list = if gives { give } else { take };
+        more(ui, "Add an item", list, || {
+            graph::new_stack(first(&side.facts().items))
+        });
+        apply(order, list);
+    }
+}
+
+fn stage(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool, wish: &mut Option<Wish>) {
+    let mut order = None;
+    if let Kind::Stage { text, .. } = kind {
+        card(ui, "In the quest log", |ui| {
+            words_of(ui, side, "stage", text, focus, "What the player has to do");
+        });
+    }
+    card(ui, "Objectives", |ui| {
+        let len = match kind {
+            Kind::Stage { objectives, .. } => objectives.len(),
+            _ => 0,
+        };
+        if len == 0 {
+            ui.weak("None: the quest waits here until another box moves it on.");
+        }
+        for i in 0..len {
+            inner(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let kinds = words::OBJECTIVES;
+                    let kinds = kinds.map(|kind| (kind, words::objective_kind(kind).to_owned()));
+                    if let Kind::Stage { objectives, .. } = kind {
+                        let goal = &mut objectives[i];
+                        if one_of(ui, ("goal", i), 110.0, &mut goal.kind, &kinds, "?") {
+                            goal.target = first(things(side.facts(), goal.kind)).into();
+                            let along = goal.kind == ObjectiveKind::Escort;
+                            goal.to = if along {
+                                goal.count = 1.into();
+                                first(&side.facts().places).into()
+                            } else {
+                                "".into()
+                            };
+                        }
+                    }
+                    tools(ui, i, len, &mut order);
+                });
+                slot(ui, kind, SlotAt::Target(i), side, wish);
+                if kind.slot(SlotAt::Goal(i)).is_some() {
+                    slot(ui, kind, SlotAt::Goal(i), side, wish);
+                    ui.weak(
+                        "They walk with the player from here on. If they fall or are left \
+                         behind, the way \"lost on the way\" is taken.",
+                    );
+                } else {
+                    slot(ui, kind, SlotAt::Count(i), side, wish);
+                }
+            });
+            ui.add_space(3.0);
+        }
+        if let Kind::Stage { objectives, .. } = kind {
+            more(ui, "Add an objective", objectives, || {
+                graph::new_objective(ObjectiveKind::Kill, first(&side.facts().monsters))
+            });
+            apply(order, objectives);
+        }
+    });
+    card(ui, "Time limit", |ui| {
+        let limit = Field::Slot(SlotAt::TimeLimit);
+        if let Some(now) = fields::number(kind, limit) {
+            let mut limited = now != 0;
+            ui.checkbox(&mut limited, "It has to be done in time");
+            if limited != (now != 0) {
+                fields::set_number(kind, limit, if limited { 60 } else { 0 });
+            }
+        }
+        if fields::number(kind, limit) != Some(0) {
+            slot(ui, kind, SlotAt::TimeLimit, side, wish);
+            if let Some(now) = fields::number(kind, limit) {
+                ui.weak(duration(now));
+            }
+            ui.weak("When it is over, the way \"time ran out\" is taken.");
+        }
+    });
+    if let Kind::Stage {
+        objectives, busy, ..
+    } = kind
+    {
+        let along = objectives
+            .iter()
+            .any(|goal| goal.kind == ObjectiveKind::Escort);
+        if along || !busy.is_empty() {
+            card(ui, "While they walk with somebody else", |ui| {
+                let hint = "Empty: they say nothing special";
+                words_of(ui, side, "busy", busy, false, hint);
+                ui.weak("What another player hears who speaks to them then.");
             });
         }
     }
 }
 
-/// A slot for a number. What a box gives can only be read here.
-fn amount(ui: &mut Ui, slot: &mut Number, range: std::ops::RangeInclusive<i64>) {
-    match slot {
-        Filled::Written(value) => {
-            number(ui, value, range);
-        }
-        Filled::From(id) => {
-            ui.weak(format!("from box {id}"));
-        }
-    }
-}
-
-/// The same for a thing.
-fn choose(
-    ui: &mut Ui,
-    salt: impl std::hash::Hash,
-    slot: &mut Key,
-    things: &[Thing],
-    more: &[(&str, &str)],
-) {
-    match slot {
-        Filled::Written(key) => {
-            pick(ui, salt, key, things, more);
-        }
-        Filled::From(id) => {
-            ui.weak(format!("from box {id}"));
-        }
+/// "90 seconds: 1 min 30 s".
+pub fn duration(seconds: i64) -> String {
+    let (hours, minutes, rest) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    let parts = [(hours, "h"), (minutes, "min"), (rest, "s")];
+    let parts = parts.iter().filter(|(many, _)| *many > 0);
+    let parts: Vec<String> = parts.map(|(many, of)| format!("{many} {of}")).collect();
+    if parts.is_empty() {
+        "0 s".to_owned()
+    } else {
+        parts.join(" ")
     }
 }
 
@@ -443,17 +933,17 @@ fn part(ui: &mut Ui, during: &mut During, side: Side) {
 
 fn only_if(ui: &mut Ui, when: Option<NodeId>, side: Side, wish: &mut Option<Wish>) {
     card(ui, "Only if", |ui| {
-        condition(ui, Slot::When, when, side, wish);
+        condition(ui, SlotAt::When, when, side, wish);
     });
 }
 
 /// What is attached to a condition pin, as a sentence.
-fn condition(ui: &mut Ui, slot: Slot, when: Option<NodeId>, side: Side, wish: &mut Option<Wish>) {
+fn condition(ui: &mut Ui, slot: SlotAt, when: Option<NodeId>, side: Side, wish: &mut Option<Wish>) {
     let Some(id) = when else {
         ui.horizontal(|ui| {
             ui.weak(match slot {
-                Slot::Input(_) => "Nothing is attached yet.",
-                Slot::When | Slot::Answer(_) => "No condition: always.",
+                SlotAt::Input(_) => "Nothing is attached yet.",
+                _ => "No condition: always.",
             });
             let hint = "Makes a new check and attaches it here";
             if ui.button("+ Condition").on_hover_text(hint).clicked() {
@@ -504,7 +994,7 @@ fn joined(ui: &mut Ui, title: &str, inputs: &mut Vec<NodeId>, side: Side, wish: 
         apply(order, inputs);
         let button = egui::Button::new("+ Add a check");
         if ui.add_enabled(len < MAX_PARTS, button).clicked() {
-            *wish = Some(Wish::Check(Slot::Input(len), Join::And));
+            *wish = Some(Wish::Check(SlotAt::Input(len), Join::And));
         }
     });
 }
@@ -526,67 +1016,15 @@ fn first(things: &[Thing]) -> &str {
     things.first().map_or("", |t| t.key.as_str())
 }
 
-fn stacks(ui: &mut Ui, salt: &str, list: &mut Vec<Stack>, facts: &Facts) {
-    let (mut wish, len) = (None, list.len());
-    for (i, stack) in list.iter_mut().enumerate() {
-        inner(ui, |ui| {
-            ui.horizontal(|ui| {
-                amount(ui, &mut stack.count, 1..=u16::MAX.into());
-                ui.label("x");
-                tools(ui, i, len, &mut wish);
-            });
-            choose(ui, (salt, i), &mut stack.item, &facts.items, &[]);
-        });
-    }
-    more(ui, "Add an item", list, || {
-        graph::new_stack(first(&facts.items))
-    });
-    apply(wish, list);
-}
-
 fn things(facts: &Facts, kind: ObjectiveKind) -> &[Thing] {
     match kind {
         ObjectiveKind::Kill => &facts.monsters,
         ObjectiveKind::Collect => &facts.items,
         ObjectiveKind::Talk => &facts.who,
-        ObjectiveKind::Reach => &facts.spots,
+        ObjectiveKind::Reach => &facts.places,
+        ObjectiveKind::Use => &facts.objects,
+        ObjectiveKind::Escort => &facts.persons,
     }
-}
-
-fn goals(ui: &mut Ui, list: &mut Vec<Objective>, facts: &Facts) {
-    if list.is_empty() {
-        ui.weak("None: the quest waits here until another box moves it on.");
-    }
-    let (mut wish, len) = (None, list.len());
-    for (i, objective) in list.iter_mut().enumerate() {
-        inner(ui, |ui| {
-            ui.horizontal(|ui| {
-                let kinds = words::OBJECTIVES;
-                let kinds = kinds.map(|kind| (kind, words::objective_kind(kind).to_owned()));
-                if one_of(ui, ("goal", i), 90.0, &mut objective.kind, &kinds, "?") {
-                    objective.target = first(things(facts, objective.kind)).into();
-                }
-                amount(ui, &mut objective.count, 1..=u16::MAX.into());
-                ui.label("x");
-                tools(ui, i, len, &mut wish);
-            });
-            let things = things(facts, objective.kind);
-            choose(ui, ("goal target", i), &mut objective.target, things, &[]);
-        });
-    }
-    more(ui, "Add an objective", list, || {
-        graph::new_objective(ObjectiveKind::Kill, first(&facts.monsters))
-    });
-    apply(wish, list);
-}
-
-fn variable(ui: &mut Ui, salt: impl std::hash::Hash, width: f32, var: &mut VarId, side: Side) {
-    let all: Vec<(VarId, String)> = side
-        .vars()
-        .iter()
-        .map(|var| (var.id, var.name.clone()))
-        .collect();
-    one_of(ui, (salt, "var"), width, var, &all, "choose one");
 }
 
 /// What the settings of the story ask for: things that are about other stories
@@ -599,6 +1037,7 @@ pub enum Asked {
     NewLine,
     Require(String),
     RemoveRequired(String),
+    Used(Sought),
 }
 
 /// How the quest stands among the others.
@@ -719,8 +1158,17 @@ pub fn settings(ui: &mut Ui, story: &mut StoryFile, among: &Among) -> Option<Ask
             ui.add_space(4.0);
             ui.label("What it is about, for the quest log");
             let salt = (story.id.0, "summary");
-            text(ui, salt, &mut info.summary, &story.vars, false, "");
+            let fill = Fill {
+                vars: &story.vars,
+                boxes: &[],
+            };
+            text(ui, salt, &mut info.summary, fill, false, "");
             ui.checkbox(&mut info.repeatable, "It can be done again and again");
+            ui.checkbox(&mut info.share, "Shared with the party")
+                .on_hover_text(
+                    "When one of a party begins it, the others are asked whether they want to, \
+                     too",
+                );
         }
     });
     if let Some(info) = &mut story.quest {
@@ -738,8 +1186,12 @@ pub fn settings(ui: &mut Ui, story: &mut StoryFile, among: &Among) -> Option<Ask
             ui.horizontal(|ui| {
                 let edit = egui::TextEdit::singleline(&mut story.vars[i].name)
                     .id(egui::Id::unique(("story variable", story.id.0, id.0)))
-                    .desired_width(210.0);
+                    .desired_width(190.0);
                 ui.add(edit);
+                let hint = "Where is this used?";
+                if ui.small_button("?").on_hover_text(hint).clicked() {
+                    asked = Some(Asked::Used(Sought::Var(story.key.clone(), id)));
+                }
                 ui.weak(match users {
                     0 => "not used".to_owned(),
                     1 => "used once".to_owned(),
@@ -749,11 +1201,7 @@ pub fn settings(ui: &mut Ui, story: &mut StoryFile, among: &Among) -> Option<Ask
                 let button = ui.add_enabled(can_remove, button);
                 if button
                     .on_hover_text("Removes it")
-                    .on_disabled_hover_text(if users > 0 {
-                        "Only one that nothing uses can be removed"
-                    } else {
-                        "The file cannot remember yet that its number was used"
-                    })
+                    .on_disabled_hover_text("Only one that nothing uses can be removed")
                     .clicked()
                 {
                     remove = Some(id);
@@ -774,32 +1222,64 @@ pub fn settings(ui: &mut Ui, story: &mut StoryFile, among: &Among) -> Option<Ask
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stories::boxes::small_size;
     use crate::stories::testing::example;
+    use engine::egui::vec2;
+
+    fn granted(story: &mut StoryFile, id: u16, wish: Wish) -> Granted {
+        let before = story.clone();
+        let size = |id| {
+            let kind = before.node(id).map(|node| &node.kind);
+            kind.and_then(small_size).unwrap_or(vec2(200.0, 100.0))
+        };
+        grant(story, NodeId(id), wish, size)
+    }
 
     #[test]
     fn a_new_check_is_attached_or_joined() {
         let mut story = example("wolves_at_the_gate");
-        let asked = |story: &StoryFile| {
-            let node = graph::node(story, NodeId(1)).unwrap();
-            graph::asked(&node.kind, Slot::When)
-        };
-        assert_eq!(asked(&story), None);
-        let first = grant(
-            &mut story,
-            NodeId(1),
-            Wish::Check(Slot::When, Join::Replace),
-        )
-        .unwrap();
-        assert_eq!(asked(&story), Some(first));
-        let second = grant(&mut story, NodeId(1), Wish::Check(Slot::When, Join::And)).unwrap();
-        let and = asked(&story).unwrap();
-        let kind = &graph::node(&story, and).unwrap().kind;
-        assert_eq!(kind.uses(), [first, second]);
+        let when = SlotAt::When;
+        let fed = |story: &StoryFile| graph::fed(&story.node(NodeId(1)).unwrap().kind, when);
+        assert_eq!(fed(&story), None);
+        let first = granted(&mut story, 1, Wish::Check(when, Join::Replace));
+        let first = first.go.unwrap();
+        assert_eq!(fed(&story), Some(first));
+        let second = granted(&mut story, 1, Wish::Check(when, Join::And));
+        let second = second.go.unwrap();
+        let and = fed(&story).unwrap();
+        assert_eq!(story.node(and).unwrap().kind.plugged(), [first, second]);
         // One more at the "and" itself.
-        let third = grant(&mut story, and, Wish::Check(Slot::Input(2), Join::And)).unwrap();
-        let kind = &graph::node(&story, and).unwrap().kind;
-        assert_eq!(kind.uses(), [first, second, third]);
-        assert_eq!(grant(&mut story, NodeId(1), Wish::Detach(Slot::When)), None);
-        assert_eq!(asked(&story), None);
+        let third = Wish::Check(SlotAt::Input(2), Join::And);
+        let third = granted(&mut story, and.0, third).go.unwrap();
+        let joined = story.node(and).unwrap().kind.plugged();
+        assert_eq!(joined, [first, second, third]);
+        granted(&mut story, 1, Wish::Detach(when));
+        assert_eq!(fed(&story), None);
+    }
+
+    #[test]
+    fn a_written_value_becomes_a_box_and_is_written_again() {
+        let before = example("wolves_at_the_gate");
+        let mut story = before.clone();
+        let xp = SlotAt::GiveXp;
+        granted(&mut story, 24, Wish::Turn(xp, false));
+        let new = graph::fed(&story.node(NodeId(24)).unwrap().kind, xp).unwrap();
+        let new = story.node(new).unwrap();
+        assert_eq!(new.kind, Kind::Number { value: 200 });
+        // To the left of the box, above whatever is there.
+        assert!(new.at[0] + 120 < story.node(NodeId(24)).unwrap().at[0]);
+        granted(&mut story, 24, Wish::WriteIn(xp));
+        assert_eq!(story.nodes, before.nodes);
+    }
+
+    #[test]
+    fn what_is_worked_out_does_not_fit_where_it_has_to_be_known() {
+        let mut story = example("wolves_at_the_gate");
+        let before = story.clone();
+        // How many wolves, from the variable.
+        let wish = Wish::Plug(SlotAt::Count(0), NodeId(56));
+        let done = granted(&mut story, 10, wish);
+        assert!(done.say.unwrap().contains("when the story is loaded"));
+        assert_eq!(story, before);
     }
 }

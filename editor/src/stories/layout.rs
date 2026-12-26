@@ -1,24 +1,32 @@
 //! Puts the boxes of a story in order. In a quest the stages are one row, from
 //! the start to the end, and below each of them is its lane. In a lane every
 //! entry has what comes after it to its right, with branches below each other,
-//! and the conditions above the box that asks them.
+//! and the value boxes above the box that needs them.
 
 use std::collections::{BTreeSet, HashMap};
 
 use engine::egui::Vec2;
 use story::file::StoryFile;
-use story::NodeId;
+use story::{NodeId, SlotAt};
 
-use super::boxes::{DONE, PIN_OUT};
-use super::graph::{outputs, Slot, GRID};
-use super::plan::{frames, put_into, Logic, Part, Plan, LANE_HEAD, LANE_PAD};
+use super::boxes::DONE;
+use super::graph::{outputs, GRID};
+use super::plan::{frames, put_into, value_of, Part, Plan, Value, LANE_HEAD, LANE_PAD};
 
-/// Between a box and the next one to the right.
-const BESIDE: i32 = 40;
+/// Between a box and the next one to the right: room for lines that go up or
+/// down there.
+const BESIDE: i32 = 60;
+/// Between a value box and the box to its right that it feeds.
+const VALUES: i32 = 40;
+/// From the left edge of a box with answers to the lines that lead to their
+/// conditions.
+const ANSWERS: i32 = 80;
 /// Between a box and the next one below, or a condition and what is above it.
 const BELOW: i32 = 40;
 /// Between what is in one lane and what is in the next.
 const LANES: i32 = 60;
+/// More room where the frame of a group is, with its name.
+const FRAME: i32 = 40;
 
 type Places = Vec<(NodeId, [i32; 2])>;
 
@@ -62,9 +70,20 @@ impl Block {
 
     fn put(&mut self, id: NodeId, at: [i32; 2], size: [i32; 2]) {
         self.places.push((id, at));
-        for i in 0..2 {
-            self.min[i] = self.min[i].min(at[i]);
-            self.max[i] = self.max[i].max(at[i] + size[i]);
+        for (i, (at, size)) in at.into_iter().zip(size).enumerate() {
+            self.min[i] = self.min[i].min(at);
+            self.max[i] = self.max[i].max(at + size);
+        }
+    }
+
+    /// Puts another one into it, with its first box at `at`.
+    fn join(&mut self, other: &Self, at: [i32; 2], sizes: &Sizes) {
+        for (id, place) in &other.places {
+            self.put(*id, [place[0] + at[0], place[1] + at[1]], sizes.of(*id));
+        }
+        for (i, at) in at.into_iter().enumerate() {
+            self.min[i] = self.min[i].min(other.min[i] + at);
+            self.max[i] = self.max[i].max(other.max[i] + at);
         }
     }
 
@@ -85,57 +104,155 @@ impl Block {
     }
 }
 
-/// How wide a logic box is with all that is attached to it.
-fn span(logic: &Logic, sizes: &Sizes) -> i32 {
-    let above: i32 = logic.inputs.iter().map(|l| span(l, sizes) + BELOW).sum();
-    sizes.of(logic.id)[0].max(above - BELOW)
+type Rect4 = ([i32; 2], [i32; 2]);
+
+/// Whether two boxes are nearer to each other than this.
+fn near(a: &Rect4, b: &Rect4, gap: i32) -> bool {
+    (0..2).all(|i| a.0[i] < b.0[i] + b.1[i] + gap && b.0[i] < a.0[i] + a.1[i] + gap)
 }
 
-/// Puts a logic box with its middle at `x` and its lower edge above `bottom`,
-/// and what is attached to it above that.
-fn put_logic(block: &mut Block, logic: &Logic, x: i32, bottom: i32, sizes: &Sizes) {
-    let size = sizes.of(logic.id);
-    let corner = [
-        (x - size[0] / 2).div_euclid(GRID) * GRID,
-        (bottom - size[1]).div_euclid(GRID) * GRID,
-    ];
-    block.put(logic.id, corner, size);
-    let spans: Vec<i32> = logic.inputs.iter().map(|l| span(l, sizes)).collect();
-    let all: i32 = spans.iter().map(|span| span + BELOW).sum::<i32>() - BELOW;
-    let mut left = x - all / 2;
-    for (input, span) in logic.inputs.iter().zip(spans) {
-        put_logic(block, input, left + span / 2, corner[1] - BELOW, sizes);
-        left += span + BELOW;
+fn down_to_grid(length: i32) -> i32 {
+    length.div_euclid(GRID) * GRID
+}
+
+/// Below each other at the left edge of a value box: which slot it is.
+fn row_of(slot: Option<SlotAt>) -> i32 {
+    match slot {
+        Some(SlotAt::B | SlotAt::To) => 1,
+        _ => 0,
     }
 }
 
-/// A box with the conditions above it.
-fn cell(plan: &Plan, index: usize, sizes: &Sizes) -> Block {
-    let placed = &plan.tree[index];
-    let size = sizes.of(placed.id);
+/// A value box with all that feeds it: numbers and things to its left, at the
+/// height of their slots, and conditions above it, beside each other. The box
+/// itself is at 0, 0.
+fn fed(value: &Value, sizes: &Sizes) -> Block {
+    let size = sizes.of(value.id);
     let mut block = Block::new();
-    if placed.answers {
-        // Room for the pins at its left, and for the word beside them.
-        block.min[0] = -40;
+    block.put(value.id, [0, 0], size);
+    let mut free = 0;
+    for input in value.inputs.iter().filter(|input| !input.yes_no) {
+        let other = fed(input, sizes);
+        let y = up_to_grid((row_of(input.slot) * GRID).max(free) - other.min[1]);
+        let x = -VALUES - sizes.of(input.id)[0];
+        block.join(&other, [down_to_grid(x), y], sizes);
+        free = y + other.max[1] + GRID / 2;
     }
-    block.put(placed.id, [0, 0], size);
-    let bottom = -BELOW + whole(PIN_OUT) - GRID / 2;
-    // Those of answers hang down at the left, the first answer nearest: so no
-    // line has to cross another.
-    let mut left = -GRID;
-    for logic in &placed.logic {
-        if let Slot::Answer(_) = logic.slot {
-            let half = span(logic, sizes) / 2;
-            put_logic(&mut block, logic, left, bottom, sizes);
-            left -= up_to_grid(half) + BELOW + up_to_grid(half);
-        } else {
-            put_logic(&mut block, logic, size[0] / 2, bottom, sizes);
+    let above = value.inputs.iter().filter(|input| input.yes_no);
+    let above: Vec<(Block, i32)> = above
+        .map(|input| (fed(input, sizes), sizes.of(input.id)[0]))
+        .collect();
+    let mut places: Vec<i32> = Vec::new();
+    let mut right: Option<i32> = None;
+    for (other, _) in &above {
+        let x = right.map_or(0, |right| up_to_grid(right + BELOW - other.min[0]));
+        places.push(x);
+        right = Some(x + other.max[0]);
+    }
+    // Their own middles over the middle of this one, not those of what feeds
+    // them.
+    let middle = |i: usize| places[i] + above[i].1 / 2;
+    let all = if above.is_empty() {
+        0
+    } else {
+        (middle(0) + middle(above.len() - 1)) / 2
+    };
+    for ((other, _), x) in above.iter().zip(&places) {
+        let at = [
+            down_to_grid(x + size[0] / 2 - all),
+            down_to_grid(-BELOW - other.max[1]),
+        ];
+        block.join(other, at, sizes);
+    }
+    block
+}
+
+/// Puts the boxes that feed a value box beside it, as tidying up would.
+pub fn gather(story: &mut StoryFile, id: NodeId, size: impl Fn(NodeId) -> Vec2) {
+    let at = story.node(id).map(|node| node.at);
+    let value = value_of(story, id);
+    let Some((at, value)) = at.zip(value) else {
+        return;
+    };
+    let mut places = HashMap::new();
+    fed(&value, &Sizes(&size)).write(at, &mut places);
+    for node in &mut story.nodes {
+        node.at = places.get(&node.id).copied().unwrap_or(node.at);
+    }
+}
+
+/// The nearest place above this one, or this one, where a box of this size
+/// covers no other.
+pub fn free(
+    story: &StoryFile,
+    size_of: impl Fn(NodeId) -> Vec2,
+    at: [i32; 2],
+    size: Vec2,
+) -> [i32; 2] {
+    let sizes = Sizes(&size_of);
+    let taken = story.nodes.iter().map(|node| (node.at, sizes.of(node.id)));
+    let taken: Vec<Rect4> = taken.collect();
+    let size = [whole(size.x), whole(size.y)];
+    let start = [down_to_grid(at[0]), down_to_grid(at[1])];
+    // Boxes far up are no reason to look any further.
+    let places = (0..100).map(|up| [start[0], start[1].saturating_sub(up * GRID)]);
+    let mut free = places.filter(|at| !taken.iter().any(|other| near(&(*at, size), other, 8)));
+    free.next().unwrap_or(start)
+}
+
+/// Boxes that follow each other in one row, with the value boxes above them.
+/// The first is at 0, 0. `x`: where each column begins.
+fn row(plan: &Plan, boxes: &[usize], x: &[i32], first: usize, sizes: &Sizes) -> Block {
+    let mut block = Block::new();
+    // What is above the row already.
+    let mut taken: Vec<Rect4> = Vec::new();
+    let mut raise = |block: &mut Block, other: &Block, at: [i32; 2]| {
+        let mut at = [down_to_grid(at[0]), down_to_grid(at[1])];
+        let rects: Vec<Rect4> = other
+            .places
+            .iter()
+            .map(|(id, place)| (*place, sizes.of(*id)))
+            .collect();
+        let moved = |rect: &Rect4, at: [i32; 2]| ([rect.0[0] + at[0], rect.0[1] + at[1]], rect.1);
+        while rects
+            .iter()
+            .any(|rect| taken.iter().any(|other| near(&moved(rect, at), other, 19)))
+        {
+            at[1] -= GRID;
+        }
+        taken.extend(rects.iter().map(|rect| moved(rect, at)));
+        block.join(other, at, sizes);
+    };
+    for index in boxes {
+        let placed = &plan.tree[*index];
+        let size = sizes.of(placed.id);
+        let left = x[placed.column - first];
+        block.put(placed.id, [left, 0], size);
+        // The one for the last slot is the nearest: so no line crosses another.
+        let slots = placed.values.iter().filter(|value| !value.yes_no);
+        for value in slots.rev() {
+            let other = fed(value, sizes);
+            let at = [left - VALUES - sizes.of(value.id)[0], -GRID - other.max[1]];
+            raise(&mut block, &other, at);
+        }
+        // Those of answers hang down at the left, the first answer nearest.
+        let mut middle = left - ANSWERS;
+        for value in placed.values.iter().filter(|value| value.yes_no) {
+            let other = fed(value, sizes);
+            let half = sizes.of(value.id)[0] / 2;
+            let y = -BELOW - other.max[1];
+            if let Some(SlotAt::Answer(_)) = value.slot {
+                raise(&mut block, &other, [middle - half, y]);
+                middle += other.min[0] - BELOW - 2 * half;
+            } else {
+                raise(&mut block, &other, [left + size[0] / 2 - half, y]);
+            }
         }
     }
     block
 }
 
-/// A box, what comes after it to the right, and the conditions above.
+/// A box, what comes after it to the right, and what feeds them above.
 fn tree(plan: &Plan, root: usize, sizes: &Sizes) -> Block {
     // A box is always later in this list than its parent.
     let mut order = vec![root];
@@ -144,64 +261,93 @@ fn tree(plan: &Plan, root: usize, sizes: &Sizes) -> Block {
         order.extend(&plan.tree[index].children);
         next += 1;
     }
-    let cells: HashMap<usize, Block> = order.iter().map(|i| (*i, cell(plan, *i, sizes))).collect();
-
-    let column = |index: usize| plan.tree[index].column - plan.tree[root].column;
-    let many = order.iter().map(|i| column(*i) + 1).max().unwrap_or(1);
-    let mut wide = vec![[0, 0]; many];
+    let first = plan.tree[root].column;
+    let many = order.iter().map(|i| plan.tree[*i].column - first + 1).max();
+    let mut wide = vec![[0, 0]; many.unwrap_or(1)];
     for index in &order {
-        let wide = &mut wide[column(*index)];
-        wide[0] = wide[0].max(-cells[index].min[0]);
-        wide[1] = wide[1].max(cells[index].max[0]);
+        let placed = &plan.tree[*index];
+        let wide = &mut wide[placed.column - first];
+        // Room for the pins at its left, and for the word beside them.
+        wide[0] = wide[0].max(if placed.answers { ANSWERS - GRID } else { 0 });
+        wide[1] = wide[1].max(sizes.of(placed.id)[0]);
     }
-    let mut x = vec![0; many];
-    for i in 1..many {
-        x[i] = up_to_grid(x[i - 1] + wide[i - 1][1] + BESIDE + wide[i][0]);
-    }
-
-    // How far each box reaches above and below its upper edge, with all that
-    // comes after it. The first that comes next is on the same height.
-    let mut above: HashMap<usize, i32> = HashMap::new();
-    let mut below: HashMap<usize, i32> = HashMap::new();
-    for index in order.iter().rev() {
-        let mut up = -cells[index].min[1];
-        let mut down = 0;
-        for (i, child) in plan.tree[*index].children.iter().enumerate() {
-            if i == 0 {
-                up = up.max(above[child]);
-                down = below[child];
-            } else {
-                down = up_to_grid(down + BELOW + above[child]) + below[child];
+    let mut x = vec![0; wide.len()];
+    // Room for the frame of a group that begins or ends between two columns.
+    let group = |index: usize| plan.groups.get(&plan.tree[index].id);
+    let mut edges = BTreeSet::new();
+    for index in &order {
+        for child in &plan.tree[*index].children {
+            if group(*index) != group(*child) {
+                edges.insert(plan.tree[*child].column - first);
             }
         }
-        above.insert(*index, up);
-        below.insert(*index, down.max(cells[index].max[1]));
     }
-    let mut y = HashMap::from([(root, 0)]);
+    for i in 1..x.len() {
+        let edge = if edges.contains(&i) { FRAME } else { 0 };
+        x[i] = up_to_grid(x[i - 1] + wide[i - 1][1] + BESIDE + edge + wide[i][0]);
+    }
+
+    // Row by row: the first that comes next goes straight on, and all others
+    // are below what is there already, those of the last box first.
     let mut block = Block::new();
-    for index in &order {
-        let at = [x[column(*index)], y[index]];
-        for (id, place) in &cells[index].places {
-            let place = [place[0] + at[0], place[1] + at[1]];
-            block.put(*id, place, sizes.of(*id));
+    block.min[0] = -wide[0][0];
+    let mut open = vec![root];
+    let mut bottom: Option<i32> = None;
+    let mut before = BTreeSet::new();
+    while let Some(start) = open.pop() {
+        let mut boxes = vec![start];
+        while let Some(next) = plan.tree[boxes[boxes.len() - 1]].children.first() {
+            boxes.push(*next);
         }
-        let mut next = at[1];
-        for (i, child) in plan.tree[*index].children.iter().enumerate() {
-            if i > 0 {
-                next = at[1] + up_to_grid(next - at[1] + BELOW + above[child]);
-            }
-            y.insert(*child, next);
-            next += below[child];
+        let row = row(plan, &boxes, &x, first, sizes);
+        let groups: BTreeSet<_> = boxes.iter().map(|index| group(*index)).collect();
+        let edge = if groups == before { 0 } else { FRAME };
+        before = groups;
+        let y = bottom.map_or(0, |bottom| up_to_grid(bottom + BELOW + edge - row.min[1]));
+        block.join(&row, [0, y], sizes);
+        bottom = Some(y + row.max[1]);
+        for index in &boxes {
+            let others = plan.tree[*index].children.iter().skip(1);
+            open.extend(others.rev());
         }
     }
     block
 }
 
+/// The group of the first box of a block.
+fn group_of(plan: &Plan, block: &Block) -> Option<u32> {
+    let (id, _) = block.places.first()?;
+    plan.groups.get(id).copied()
+}
+
+/// Those of one group after each other, where the first of them was.
+fn together(plan: &Plan, blocks: Vec<Block>) -> Vec<Block> {
+    let mut sorted: Vec<Block> = Vec::with_capacity(blocks.len());
+    for block in blocks {
+        let group = group_of(plan, &block);
+        let last = sorted
+            .iter()
+            .rposition(|other| group.is_some() && group_of(plan, other) == group);
+        match last {
+            Some(last) => sorted.insert(last + 1, block),
+            None => sorted.push(block),
+        }
+    }
+    sorted
+}
+
 /// Blocks below each other, their first boxes at the same height.
-fn stack(blocks: &[Block], x: i32, top: i32, all: &mut HashMap<NodeId, [i32; 2]>) -> i32 {
+fn stack(
+    plan: &Plan,
+    blocks: &[Block],
+    x: i32,
+    top: i32,
+    all: &mut HashMap<NodeId, [i32; 2]>,
+) -> i32 {
     let mut bottom = top;
     for (i, block) in blocks.iter().enumerate() {
-        let gap = if i == 0 { 0 } else { BELOW };
+        let edge = i > 0 && group_of(plan, &blocks[i - 1]) != group_of(plan, block);
+        let gap = if i == 0 { 0 } else { BELOW } + if edge { FRAME } else { 0 };
         let y = up_to_grid(bottom + gap - block.min[1]);
         block.write([x, y], all);
         bottom = y + block.max[1];
@@ -211,6 +357,7 @@ fn stack(blocks: &[Block], x: i32, top: i32, all: &mut HashMap<NodeId, [i32; 2]>
 
 /// Blocks beside each other, as many as fit up to `right`, and then below.
 fn pack(
+    plan: &Plan,
     blocks: &[Block],
     [left, right]: [i32; 2],
     top: i32,
@@ -218,7 +365,10 @@ fn pack(
 ) -> i32 {
     let mut rows: Vec<Vec<(&Block, i32)>> = vec![Vec::new()];
     let mut x = left;
-    for block in blocks {
+    for (i, block) in blocks.iter().enumerate() {
+        if i > 0 && group_of(plan, &blocks[i - 1]) != group_of(plan, block) {
+            x += FRAME;
+        }
         let mut at = up_to_grid(x - block.min[0]);
         if at + block.max[0] > right && x > left {
             at = up_to_grid(left - block.min[0]);
@@ -231,7 +381,8 @@ fn pack(
     }
     let mut bottom = top;
     for (i, row) in rows.iter().enumerate() {
-        let gap = if i == 0 { 0 } else { BELOW };
+        let grouped = row.iter().any(|(b, _)| group_of(plan, b).is_some());
+        let gap = if i == 0 { 0 } else { BELOW } + if grouped { FRAME } else { 0 };
         let up = row.iter().map(|(block, _)| -block.min[1]).max();
         let y = up_to_grid(bottom + gap + up.unwrap_or(0));
         for (block, x) in row {
@@ -252,19 +403,62 @@ fn widest(blocks: &[Block]) -> [i32; 2] {
 
 /// Moves all boxes. `size`: how big a box is drawn.
 pub fn arrange(story: &mut StoryFile, plan: &Plan, size: impl Fn(NodeId) -> Vec2) {
-    let places = places(story, plan, &Sizes(&size));
+    let sizes = Sizes(&size);
+    let places = places(story, plan, &sizes);
+    let near_to = story
+        .canvas
+        .notes
+        .iter()
+        .map(|note| nearest(story, note, &sizes));
+    let near_to: Vec<Option<(NodeId, [i32; 2])>> = near_to.collect();
     for node in &mut story.nodes {
         if let Some(at) = places.get(&node.id) {
             node.at = *at;
         }
     }
+    // Every note goes with the box that it is nearest to, and then up until it
+    // covers none.
+    let boxes = story.nodes.iter().map(|node| (node.at, sizes.of(node.id)));
+    let boxes: Vec<Rect4> = boxes.collect();
+    for (note, near_to) in story.canvas.notes.iter_mut().zip(near_to) {
+        let Some((id, before)) = near_to else {
+            continue;
+        };
+        let after = places.get(&id).copied().unwrap_or(before);
+        for i in 0..2 {
+            note.at[i] = note.at[i].saturating_add(after[i].saturating_sub(before[i]));
+        }
+        let covers = |at: [i32; 2]| boxes.iter().any(|other| near(&(at, note.size), other, 8));
+        let mut up = (0..400).map(|up| [note.at[0], note.at[1].saturating_sub(up * GRID)]);
+        note.at = up.find(|at| !covers(*at)).unwrap_or(note.at);
+    }
+}
+
+/// The box that a note is nearest to, and where that is.
+fn nearest(story: &StoryFile, note: &story::Note, sizes: &Sizes) -> Option<(NodeId, [i32; 2])> {
+    let far = |node: &story::file::Node| {
+        let size = sizes.of(node.id);
+        let gap = |i: usize| {
+            let (a, b) = (i64::from(note.at[i]), i64::from(node.at[i]));
+            let after = b - (a + i64::from(note.size[i]));
+            let before = a - (b + i64::from(size[i]));
+            after.max(before).max(0)
+        };
+        gap(0)
+            .saturating_pow(2)
+            .saturating_add(gap(1).saturating_pow(2))
+    };
+    let node = story.nodes.iter().min_by_key(|node| (far(node), node.id))?;
+    Some((node.id, node.at))
 }
 
 fn places(story: &StoryFile, plan: &Plan, sizes: &Sizes) -> HashMap<NodeId, [i32; 2]> {
     let mut all = HashMap::new();
     let trees = |roots: &[usize]| -> Vec<Block> {
-        roots.iter().map(|root| tree(plan, *root, sizes)).collect()
+        let blocks = roots.iter().map(|root| tree(plan, *root, sizes));
+        together(plan, blocks.collect())
     };
+    let frame = if plan.groups.is_empty() { 0 } else { FRAME };
     let of = |part: Part| -> Vec<usize> {
         let lane = plan.lane(part);
         lane.map_or_else(Vec::new, |lane| {
@@ -275,8 +469,10 @@ fn places(story: &StoryFile, plan: &Plan, sizes: &Sizes) -> HashMap<NodeId, [i32
     // The row of the stages: where each begins, and the blocks below.
     let mut row_down = 0;
     let mut x = 0;
+    let mut above: Vec<Rect4> = Vec::new();
     let mut lanes: Vec<(i32, Vec<Block>)> = Vec::new();
-    let mut section = |row: Vec<Block>, after: Option<i32>, part: Option<Part>| {
+    let mut section = |blocks_of_row: Vec<Block>, after: Option<i32>, part: Option<Part>| {
+        let row = blocks_of_row;
         let mut blocks = part.map_or_else(Vec::new, |part| trees(&of(part)));
         if let Some(Part::Stage(_)) = part {
             // To the right of the output that leads down to it.
@@ -288,19 +484,30 @@ fn places(story: &StoryFile, plan: &Plan, sizes: &Sizes) -> HashMap<NodeId, [i32
             }
         }
         let [min, max] = widest(&blocks);
-        let min = min.min(row.first().map_or(0, |block| block.min[0]));
-        let left = up_to_grid(x - min);
+        // What feeds a stage is above the one before it, if there is room.
+        let mut left = up_to_grid(x - min);
+        let crowded = row.first().is_some_and(|block| {
+            block.places.iter().any(|(id, at)| {
+                let rect = ([at[0] + left, at[1]], sizes.of(*id));
+                above.iter().any(|other| near(&rect, other, GRID))
+            })
+        });
+        if crowded {
+            left = up_to_grid(x - min.min(row.first().map_or(0, |block| block.min[0])));
+        }
         let mut right = left + max;
         let mut at = left + after.unwrap_or(0);
         for block in &row {
             at = up_to_grid(at);
             block.write([at, 0], &mut all);
+            let places = block.places.iter();
+            above.extend(places.map(|(id, place)| ([place[0] + at, place[1]], sizes.of(*id))));
             row_down = row_down.max(block.max[1]);
             right = right.max(at + block.max[0]);
             at += block.max[0] + BESIDE;
         }
         lanes.push((left, blocks));
-        x = right.max(left + 280) + LANES;
+        x = right.max(left + 280) + LANES + frame;
         [left, right]
     };
     let mut over_stages: Option<[i32; 2]> = None;
@@ -321,9 +528,7 @@ fn places(story: &StoryFile, plan: &Plan, sizes: &Sizes) -> HashMap<NodeId, [i32
         section(starts, Some(after), Some(Part::Before));
         for stage in &plan.stages {
             let part = Part::Stage(plan.tree[*stage].id);
-            let mut alone = Block::new();
-            let id = plan.tree[*stage].id;
-            alone.put(id, [0, 0], sizes.of(id));
+            let alone = row(plan, &[*stage], &[0], plan.tree[*stage].column, sizes);
             let [left, right] = section(vec![alone], None, Some(part));
             let before = over_stages.map_or(left, |[left, _]| left);
             over_stages = Some([before, right]);
@@ -336,20 +541,20 @@ fn places(story: &StoryFile, plan: &Plan, sizes: &Sizes) -> HashMap<NodeId, [i32
     let head = whole(LANE_HEAD);
     let mut top = 0;
     if plan.quest {
-        top = up_to_grid(row_down) + BESIDE + up_to_grid(head);
+        top = up_to_grid(row_down) + BESIDE + up_to_grid(head) + frame;
     }
     let mut bottom = top;
     for (left, blocks) in &lanes {
-        bottom = bottom.max(stack(blocks, *left, top, &mut all));
+        bottom = bottom.max(stack(plan, blocks, *left, top, &mut all));
     }
     // The last lane was that of the quest when it is done. Below it is the one
     // when it has failed.
     if let (Some((left, blocks)), Some(_)) = (lanes.last(), plan.lane(Part::Failed)) {
         let mut none = HashMap::new();
-        let done = stack(blocks, *left, top, &mut none).max(top + 40);
+        let done = stack(plan, blocks, *left, top, &mut none).max(top + 40);
         let failed = trees(&of(Part::Failed));
-        let gap = up_to_grid(whole(LANE_PAD) + 20 + head);
-        let end = stack(&failed, *left, up_to_grid(done) + gap, &mut all);
+        let gap = up_to_grid(whole(LANE_PAD) + 20 + head) + frame;
+        let end = stack(plan, &failed, *left, up_to_grid(done) + gap, &mut all);
         bottom = bottom.max(end.max(up_to_grid(done) + gap + 40));
     }
     if plan.quest {
@@ -357,7 +562,8 @@ fn places(story: &StoryFile, plan: &Plan, sizes: &Sizes) -> HashMap<NodeId, [i32
     }
 
     // The wide lanes below, and at last what belongs nowhere.
-    let next = |bottom: i32| up_to_grid(bottom) + whole(LANE_PAD) + BELOW + up_to_grid(head);
+    let next =
+        |bottom: i32| up_to_grid(bottom) + whole(LANE_PAD) + BELOW + up_to_grid(head) + frame;
     let stages = over_stages.unwrap_or(whole_row);
     for (part, over) in [
         (Part::Active, stages),
@@ -368,25 +574,20 @@ fn places(story: &StoryFile, plan: &Plan, sizes: &Sizes) -> HashMap<NodeId, [i32
         if !blocks.is_empty() {
             let top = if plan.quest { next(bottom) } else { 0 };
             bottom = if plan.quest {
-                pack(&blocks, over, top, &mut all)
+                pack(plan, &blocks, over, top, &mut all)
             } else {
-                stack(&blocks, 0, top, &mut all)
+                stack(plan, &blocks, 0, top, &mut all)
             };
         }
     }
     let right = whole_row[1].max(1600);
     let loose = trees(&plan.loose);
     if !loose.is_empty() {
-        bottom = pack(&loose, [0, right], next(bottom), &mut all);
+        bottom = pack(plan, &loose, [0, right], next(bottom), &mut all);
     }
-    let unused = plan.unused.iter().map(|logic| {
-        let mut block = Block::new();
-        put_logic(&mut block, logic, 0, 0, sizes);
-        block
-    });
-    let unused: Vec<Block> = unused.collect();
+    let unused: Vec<Block> = plan.unused.iter().map(|value| fed(value, sizes)).collect();
     if !unused.is_empty() {
-        pack(&unused, [0, right], next(bottom), &mut all);
+        pack(plan, &unused, [0, right], next(bottom), &mut all);
     }
     all
 }
@@ -487,7 +688,7 @@ mod tests {
     use story::file::{During, Kind};
 
     use super::*;
-    use crate::stories::boxes::corner;
+    use crate::stories::boxes::{corner, small_size};
     use crate::stories::graph;
     use crate::stories::testing::{empty, example, facts, EXAMPLES};
 
@@ -498,8 +699,7 @@ mod tests {
             .map(|node| {
                 let size = match &node.kind {
                     Kind::Stage { .. } => vec2(280.0, 130.0),
-                    Kind::And { .. } | Kind::Or { .. } => vec2(120.0, 47.0),
-                    kind if kind.is_value() => vec2(160.0, 44.0),
+                    kind if small_size(kind).is_some() => small_size(kind).unwrap(),
                     Kind::Choice { options } => vec2(200.0, 40.0 + 30.0 * options.len() as f32),
                     _ => vec2(200.0, 93.0),
                 };
@@ -556,7 +756,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "revision 3: editor agent"]
     fn the_examples_are_put_into_lanes() {
         for key in EXAMPLES {
             let mut story = example(key);
@@ -601,7 +800,7 @@ mod tests {
     }
 
     #[test]
-    fn what_comes_next_is_to_the_right_and_conditions_are_above() {
+    fn what_comes_next_is_to_the_right_and_what_feeds_it_above() {
         for key in EXAMPLES {
             let mut story = example(key);
             let plan = arranged(&mut story);
@@ -620,21 +819,27 @@ mod tests {
                     // The first goes straight on, the others below it.
                     assert_eq!(child[1] == own[1], i == 0, "{key} {}", placed.id);
                 }
-                let mut open: Vec<(&Logic, i32)> =
-                    placed.logic.iter().map(|logic| (logic, own[1])).collect();
-                while let Some((logic, below)) = open.pop() {
-                    let y = at(logic.id)[1];
-                    assert!(y < below, "{key} {}", logic.id);
-                    open.extend(logic.inputs.iter().map(|input| (input, y)));
+                let mut open: Vec<(&Value, [i32; 2])> =
+                    placed.values.iter().map(|value| (value, own)).collect();
+                while let Some((value, user)) = open.pop() {
+                    let at = at(value.id);
+                    let left = at[0] < user[0];
+                    assert!(
+                        at[1] < user[1] || left && !value.yes_no,
+                        "{key} {}",
+                        value.id
+                    );
+                    assert!(left || value.yes_no, "{key} {}", value.id);
+                    open.extend(value.inputs.iter().map(|input| (input, at)));
                 }
             }
         }
-        // One that is asked twice is with its first user.
+        // One that is used twice is with its first user.
         let mut story = example("wolves_at_the_gate");
         let plan = arranged(&mut story);
         let user = |id| plan.tree.iter().position(|placed| placed.id == NodeId(id));
-        assert_eq!(plan.tree[user(22).unwrap()].logic[0].inputs.len(), 2);
-        assert!(plan.tree[user(44).unwrap()].logic.is_empty());
+        assert_eq!(plan.tree[user(22).unwrap()].values[0].inputs.len(), 2);
+        assert!(plan.tree[user(44).unwrap()].values.is_empty());
     }
 
     #[test]
@@ -720,6 +925,6 @@ mod tests {
         }
         arranged(&mut story);
         assert_eq!(story.nodes[0].at[1], story.nodes[100].at[1]);
-        assert_eq!(story.nodes[100].at[0], 100 * 240);
+        assert_eq!(story.nodes[100].at[0], 100 * 260);
     }
 }
