@@ -54,7 +54,7 @@ pub struct Beach {
 impl Beach {
     pub fn new(ctx: &Context, options: &Options) -> Result<Self, Failure> {
         let models = options.assets.join("models");
-        let path = |name: &str| models.join(format!("{name}.gltf"));
+        let path = |name: &str| models.join(format!("{name}.glb"));
         let list = options.assets.join("../tools/blender/shore_layout.json");
         let mut things: Vec<(String, Mesh, Vec<Mat4>)> = Vec::new();
         let mut boats: Vec<(String, Vec3, f32)> = Vec::new();

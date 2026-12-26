@@ -68,7 +68,7 @@ impl Scene {
     pub fn new(ctx: &Context, assets: Option<&Path>) -> Result<Self, ModelError> {
         let mut problem = None;
         let figure = match assets {
-            Some(assets) => match ctx.load_animated_model(assets.join("models/player.gltf")) {
+            Some(assets) => match ctx.load_animated_model(assets.join("models/player.glb")) {
                 Ok(model) => {
                     let mut animator = Animator::new(model.rig());
                     animator.play("idle", PlayMode::Loop, 0.0);

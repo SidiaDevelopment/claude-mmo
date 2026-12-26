@@ -11,6 +11,8 @@ import os
 
 import numpy as np
 
+import glb
+
 KINDS = {5121: np.uint8, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
 PARTS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
 # Steeper than this looks like a hole, not like cloth or fur.
@@ -133,10 +135,7 @@ def dress(path):
 def check(path):
     """What is wrong with the maps and tangents of a finished model."""
     wrong = []
-    with open(path, encoding="utf-8") as f:
-        data = json.load(f)
-    with open(os.path.join(os.path.dirname(path), data["buffers"][0]["uri"]), "rb") as f:
-        blob = f.read()
+    data, (blob, *_) = glb.read(path)
 
     def read(i):
         a = data["accessors"][i]

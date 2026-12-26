@@ -18,6 +18,7 @@ sys.dont_write_bytecode = True
 import bpy  # noqa: E402
 from mathutils import Matrix, Vector  # noqa: E402
 
+import glb  # noqa: E402
 import kit  # noqa: E402
 
 loaded = {}
@@ -68,7 +69,7 @@ def reset(width, height, samples):
 def load(name):
     if name not in loaded:
         before = set(bpy.data.objects)
-        bpy.ops.import_scene.gltf(filepath=os.path.join(kit.MODELS, name + ".gltf"))
+        bpy.ops.import_scene.gltf(filepath=glb.file(os.path.join(kit.MODELS, name + ".gltf")))
         things = [o for o in bpy.data.objects if o not in before and o.type == "MESH"]
         for o in things:
             for slot in o.material_slots:

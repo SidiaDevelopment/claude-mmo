@@ -31,6 +31,7 @@ sys.dont_write_bytecode = True
 import numpy as np  # noqa: E402
 
 import beach  # noqa: E402
+import glb  # noqa: E402
 import town_export  # noqa: E402
 from paint import _write as write_png  # noqa: E402
 from town_design import (AREAS, ARRIVAL, BANK_PLANTS, EARTH_FLOORS, BOUNDS, BRIDGES, BUILDINGS, FENCES, FIELD, GATHER, LOOSE, NPCS, PORTAL, ROWS, SEA_EDGE, SIGNS, SPAWN,  # noqa: E402
@@ -928,8 +929,7 @@ def triangles(things):
     from collections import Counter
     count, total = Counter(t["model"] for t in things), 0
     for name, n in count.items():
-        with open(os.path.join(beach.kit.MODELS, name + ".gltf"), encoding="utf-8") as f:
-            g = json.load(f)
+        g = glb.document(os.path.join(beach.kit.MODELS, name + ".gltf"))
         total += n * sum(g["accessors"][p["indices"]]["count"] // 3 for m in g["meshes"] for p in m["primitives"])
     return total, count
 

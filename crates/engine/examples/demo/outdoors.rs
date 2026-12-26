@@ -21,7 +21,7 @@ impl Outdoors {
     pub fn new(ctx: &Context, options: &Options) -> Result<Self, ModelError> {
         let at = |x: f32, y: f32, z: f32| Mat4::from_translation(Vec3::new(x, y, z));
         let model = |name: &str| ctx.load_model(options.assets.join("models").join(name));
-        let (barrel, lamp) = (model("barrel.gltf")?, model("lamp_post.gltf")?);
+        let (barrel, lamp) = (model("barrel.glb")?, model("lamp_post.glb")?);
         let ground =
             MeshData::checker_plane(600.0, 200, Color::hex(0x6f9a55), Color::hex(0x668f4e));
         let mut things = vec![

@@ -17,6 +17,8 @@ import sys
 
 import numpy as np
 
+import glb
+
 TYPES = {5121: np.uint8, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
 PARTS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
 ORDER = ("POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "TEXCOORD_1", "COLOR_0")
@@ -35,10 +37,7 @@ class Primitive:
 
 
 def read(path):
-    with open(path, encoding="utf-8") as f:
-        data = json.load(f)
-    with open(os.path.join(os.path.dirname(path), data["buffers"][0]["uri"]), "rb") as f:
-        blob = f.read()
+    data, (blob, *_) = glb.read(path)
 
     def values(i):
         a = data["accessors"][i]

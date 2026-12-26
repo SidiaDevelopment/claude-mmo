@@ -22,7 +22,7 @@ and sounds open in the viewer; a `.bin` or a table does not.
 `mmo-editor.exe --picture FILE --size 2560x1440` writes one picture and
 stops. With it:
 
-* `--open assets/models/barrel.gltf` — any file, as a click would open it
+* `--open assets/models/barrel.glb` — any file, as a click would open it
 * `--screen NAME`, `--select own/health` — a screen and an element
 * `--effect NAME[:VARIANT]` — an effect
 * `--story KEY` — a story

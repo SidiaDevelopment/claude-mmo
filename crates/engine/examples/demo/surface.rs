@@ -41,7 +41,7 @@ impl Surface {
         let stones = Maps::new(cobble, 0.05, PAVED)?;
         let bricks = Maps::new(brick, 0.012, 1.0)?;
 
-        let mut figure = model("player.gltf")?;
+        let mut figure = model("player.glb")?;
         for vertex in &mut figure.mesh.vertices {
             let [x, y, _] = vertex.position;
             vertex.uv = [x * 2.0, y * 2.0];
@@ -57,7 +57,7 @@ impl Surface {
             ..Material::new(TextureData::white())
         });
         let figure = ctx.create_animated_model(&figure)?;
-        let wolf = ctx.create_animated_model(&model("wolf.gltf")?)?;
+        let wolf = ctx.create_animated_model(&model("wolf.glb")?)?;
         let animators = [&figure, &wolf].map(|model| {
             let mut animator = model.animator();
             animator.play(&options.clip, PlayMode::Loop, 0.0);

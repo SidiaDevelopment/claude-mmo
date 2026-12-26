@@ -18,6 +18,7 @@ sys.path.insert(0, HERE)
 sys.path.append(os.path.dirname(HERE))
 sys.dont_write_bytecode = True
 
+import glb  # noqa: E402
 import relief  # noqa: E402
 
 MODELS = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(HERE))), "assets", "models")
@@ -29,13 +30,9 @@ PACES = {"player": 4.8, "bandit": 4.8, "merchant": 1.25}  # Metres a second; the
 
 class File:
     def __init__(self, name):
-        with open(os.path.join(MODELS, name + ".gltf"), encoding="utf-8") as f:
-            self.data = json.load(f)
-        self.bytes = []
-        for b in self.data["buffers"]:
-            with open(os.path.join(MODELS, b["uri"]), "rb") as f:
-                self.bytes.append(f.read())
-            assert len(self.bytes[-1]) == b["byteLength"]
+        self.data, self.bytes = glb.read(os.path.join(MODELS, name + ".gltf"))
+        for b, content in zip(self.data["buffers"], self.bytes):
+            assert len(content) == b["byteLength"]
         self.nodes = self.data["nodes"]
         self.names = [n.get("name", "") for n in self.nodes]
         self.parent = {c: i for i, n in enumerate(self.nodes) for c in n.get("children", [])}
@@ -227,13 +224,13 @@ def table(complain):
         if abs(t["moves"][kind]["seconds"] - k["walk"]) > 1e-9 or abs(t["moves"][kind]["metres"] - k["walk"] * chores.PACE) > 1e-6:
             complain(f"the walk of {kind} differs from chores.py")
     for a in t["activities"].values():
-        if not {a["clip"], a.get("seated", "idle")} <= {"", *chores.ORDER} or "tool" in a and not os.path.exists(os.path.join(MODELS, a["tool"] + ".gltf")):
+        if not {a["clip"], a.get("seated", "idle")} <= {"", *chores.ORDER} or "tool" in a and not glb.exists(os.path.join(MODELS, a["tool"] + ".gltf")):
             complain(f"no such clip or tool: {a}")
     for a, does in t["activities"].items():
         if ("load" in does) != (does["clip"] == "carry"):
             complain(f"{a}: `load` belongs to the clip `carry`, and it needs one")
     for load_ in {a["load"] for a in t["activities"].values() if "load" in a} | set(t["own_loads"].values()):
-        if not os.path.exists(os.path.join(MODELS, load_ + ".gltf")):
+        if not glb.exists(os.path.join(MODELS, load_ + ".gltf")):
             complain(f"no such load: {load_}")
     if not set(t["own_loads"]) <= set(LOOKS) or set(t["hold"]) != set(chores.KINDS):
         complain("loads for strangers, or a kind that does not know how to hold them")

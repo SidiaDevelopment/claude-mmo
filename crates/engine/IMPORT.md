@@ -16,7 +16,7 @@ editor. What takes long is done once and kept.
 
 Where they apply:
 
-* **Models** (`.gltf`, and the textures the client reads for props): all of
+* **Models** (`.glb`, and the textures the client reads for props): all of
   them. Only the colours are compressed. Normal, roughness and height maps
   are packed into one picture of numbers and stay as they are.
 * **Pictures of effects** (`assets/vfx/pictures`): size, compression and

@@ -30,7 +30,7 @@ impl Trs {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RigNode {
     pub name: String,
     /// Always smaller than the node's own index.
@@ -39,7 +39,7 @@ pub(crate) struct RigNode {
 }
 
 /// One matrix of the skinning palette.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct SkinJoint {
     pub node: usize,
     pub inverse_bind: Mat4,
@@ -54,7 +54,7 @@ pub(crate) enum Interpolation {
 }
 
 /// Values over time for one property of one node.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Track<T> {
     /// Ascending, not empty.
     pub times: Vec<f32>,
@@ -121,14 +121,14 @@ impl<T: Animated> Track<T> {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Channel {
     Translation(Track<Vec3>),
     Rotation(Track<Quat>),
     Scale(Track<Vec3>),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Clip {
     pub name: String,
     /// Seconds.
@@ -140,7 +140,7 @@ pub(crate) struct Clip {
 /// The joints and animation clips of a model, without its mesh. Shared by all
 /// instances; get one from [`AnimatedModel::rig`](crate::AnimatedModel::rig)
 /// or [`load_animated_gltf`](crate::load_animated_gltf).
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct Rig {
     pub(crate) nodes: Vec<RigNode>,
     pub(crate) skin: Vec<SkinJoint>,
@@ -410,7 +410,7 @@ impl SkinVertex {
 
 /// An animated model in main memory; see
 /// [`load_animated_gltf`](crate::load_animated_gltf).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AnimatedModelData {
     /// In the pose the skeleton was bound in.
     pub mesh: crate::MeshData,

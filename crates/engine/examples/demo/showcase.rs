@@ -75,8 +75,8 @@ pub struct Showcase {
 impl Showcase {
     pub fn new(ctx: &mut Context, options: &Options) -> Result<Self, Box<dyn Error + Send + Sync>> {
         let models = options.assets.join("models");
-        let animated = |name: &str| ctx.load_animated_model(models.join(format!("{name}.gltf")));
-        let fixed = |name: &str| ctx.load_model(models.join(format!("{name}.gltf")));
+        let animated = |name: &str| ctx.load_animated_model(models.join(format!("{name}.glb")));
+        let fixed = |name: &str| ctx.load_model(models.join(format!("{name}.glb")));
         let player = animated("player")?;
         let wolf = animated("wolf")?;
         let boar = animated("boar")?;

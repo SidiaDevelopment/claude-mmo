@@ -1,6 +1,5 @@
-//! Writes models as self-contained glTF 2.0 files.
+//! Writes models as binary glTF 2.0 files (`.glb`) that need no other file.
 
-use base64::Engine as _;
 use engine::{Color, Mat4, MeshData};
 use serde_json::{json, Value};
 
@@ -90,17 +89,13 @@ impl Data {
         }))
     }
 
-    fn document(self, mut rest: Value) -> anyhow::Result<String> {
-        let data = base64::engine::general_purpose::STANDARD.encode(&self.bin);
+    fn document(self, mut rest: Value) -> anyhow::Result<Vec<u8>> {
         rest["asset"] = json!({ "version": "2.0", "generator": "assetgen" });
         rest["scene"] = 0.into();
         rest["accessors"] = self.accessors.into();
         rest["bufferViews"] = self.views.into();
-        rest["buffers"] = json!([{
-            "byteLength": self.bin.len(),
-            "uri": format!("data:application/octet-stream;base64,{data}"),
-        }]);
-        Ok(serde_json::to_string(&rest)? + "\n")
+        rest["buffers"] = json!([{ "byteLength": self.bin.len() }]);
+        crate::glb::pack(&rest, &self.bin)
     }
 }
 
@@ -120,7 +115,7 @@ fn material_json(material: &Material) -> Value {
 
 /// One mesh with one primitive and one material per colour, so the colours
 /// also show in other glTF viewers.
-pub fn static_model(name: &str, model: &Model) -> anyhow::Result<String> {
+pub fn static_model(name: &str, model: &Model) -> anyhow::Result<Vec<u8>> {
     let mut data = Data::default();
     let mut primitives = Vec::new();
     for (i, (_, mesh)) in model.parts.iter().enumerate() {
@@ -135,7 +130,7 @@ pub fn static_model(name: &str, model: &Model) -> anyhow::Result<String> {
     }))
 }
 
-pub fn animated_model(name: &str, figure: &Figure) -> anyhow::Result<String> {
+pub fn animated_model(name: &str, figure: &Figure) -> anyhow::Result<Vec<u8>> {
     let mut data = Data::default();
     let mut primitives = Vec::new();
     for (i, part) in figure.parts.iter().enumerate() {

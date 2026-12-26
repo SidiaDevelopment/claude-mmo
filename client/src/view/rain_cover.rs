@@ -157,7 +157,7 @@ fn pier(coast: &Coast, assets: &Path) -> anyhow::Result<(MeshData, Mat4)> {
     let place = Mat4::from_translation(Vec3::new(x, y, z + coast.edge))
         * Mat4::from_rotation_y(degrees.to_radians())
         * Mat4::from_scale(Vec3::splat(scale));
-    let model = load_gltf(assets.join("models/pier.gltf"))?;
+    let model = load_gltf(assets.join("models/pier.glb"))?;
     Ok((shape(&model), place))
 }
 

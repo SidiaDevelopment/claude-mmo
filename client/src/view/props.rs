@@ -74,7 +74,7 @@ impl Prop {
     ];
 
     pub fn path(self, assets: &Path) -> PathBuf {
-        assets.join("models").join(format!("{}.gltf", self.name()))
+        assets.join("models").join(format!("{}.glb", self.name()))
     }
 
     /// Name of the model file without its ending.

@@ -40,7 +40,7 @@ fn part(n: u32) -> f32 {
 
 impl Lit {
     pub fn new(ctx: &Context, options: &Options) -> Result<Self, ModelError> {
-        let model = |name: &str| ctx.load_model(options.assets.join(format!("models/{name}.gltf")));
+        let model = |name: &str| ctx.load_model(options.assets.join(format!("models/{name}.glb")));
         let shape = |data: MeshData| ctx.create_mesh(&data);
         let metal = |color: Color, roughness| {
             let material = Material {
@@ -64,7 +64,7 @@ impl Lit {
         )];
         let mut figures = Vec::new();
         let mut figure = |name: &str, x: f32, z: f32, angle: f32| {
-            let path = options.assets.join(format!("models/{name}.gltf"));
+            let path = options.assets.join(format!("models/{name}.glb"));
             let model = ctx.load_animated_model(path)?;
             let mut animator = model.animator();
             animator.play(&options.clip, PlayMode::Loop, 0.0);

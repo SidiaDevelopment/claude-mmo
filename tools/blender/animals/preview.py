@@ -14,12 +14,14 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.append(os.path.dirname(sys.path[0]))
 sys.dont_write_bytecode = True
 
 import bpy  # noqa: E402
 import numpy as np  # noqa: E402
 from mathutils import Vector  # noqa: E402
 
+import glb  # noqa: E402
 import rig  # noqa: E402
 
 SPEED = 4.2
@@ -85,7 +87,7 @@ def look(camera, at, angle, pitch, distance, lens=60):
 
 def load(name):
     before = set(bpy.data.objects)
-    bpy.ops.import_scene.gltf(filepath=os.path.join(rig.MODELS, name + ".gltf"))
+    bpy.ops.import_scene.gltf(filepath=glb.file(os.path.join(rig.MODELS, name + ".gltf")))
     new = [o for o in bpy.data.objects if o not in before]
     figure = next(o for o in new if o.type == "ARMATURE")
     for o in new:

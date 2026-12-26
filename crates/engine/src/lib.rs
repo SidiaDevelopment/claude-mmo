@@ -62,7 +62,7 @@
 //! fn main() -> Result<(), engine::EngineError> {
 //!     run(AppConfig { title: "My game".into(), ..Default::default() }, |ctx| {
 //!         Ok(Game {
-//!             player: ctx.load_model("assets/models/player.gltf")?,
+//!             player: ctx.load_model("assets/models/player.glb")?,
 //!             previous: Vec3::ZERO,
 //!             position: Vec3::ZERO,
 //!         })

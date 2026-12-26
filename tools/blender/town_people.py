@@ -7,13 +7,13 @@ heights and walking routes on the ground that town_layout.py has checked, and co
 Fixed NPCs, who never leave their post, are in town_design.NPCS and not here.
 """
 
-import base64
-import json
 import math
 import os
 import tomllib
 
 import numpy as np
+
+import glb
 
 # id: (building, x, z, facing, activity, belongs to, under a roof)
 SPOTS = {
@@ -269,16 +269,7 @@ def faces(model):
     if model in _faces:
         return _faces[model]
     folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "assets", "models")
-    with open(os.path.join(folder, model + ".gltf"), encoding="utf-8") as f:
-        g = json.load(f)
-
-    def buffer(uri):
-        if uri.startswith("data:"):
-            return base64.b64decode(uri.split(",")[1])
-        with open(os.path.join(folder, uri), "rb") as f:
-            return f.read()
-
-    raw = [buffer(b["uri"]) for b in g["buffers"]]
+    g, raw = glb.read(os.path.join(folder, model + ".gltf"))
 
     def values(accessor, wide):
         a = g["accessors"][accessor]

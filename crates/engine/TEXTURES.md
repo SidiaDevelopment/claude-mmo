@@ -7,6 +7,9 @@ Code: `src/gltf_load.rs`, `src/render/texture.rs`. Works now.
 
 - `.gltf` with external `.bin` and pictures (relative URIs, subfolders such as
   `textures/oak.png` included), `.gltf` with embedded data, or `.glb`.
+- The models of the game are `.glb` with their pictures as files in
+  `textures/`, which several models share. One that arrives as `.gltf`:
+  `cargo run -p assetgen -- --to-glb <file>`.
 - Spaces in file names must be written `%20` in URIs (Blender does that).
 - Pictures: **PNG** (8 or 16 bit, RGB/RGBA/grey) or JPEG. The file extension
   must be right.
@@ -194,7 +197,7 @@ Metres, Y up, facing +Z, standing on the origin.
 
 ```
 MMO_SILENT=1 cargo run -p engine --example demo -- \
-    --model path/to/model.gltf --screenshot shot.png --frames 30 \
+    --model path/to/model.glb --screenshot shot.png --frames 30 \
     --distance 12 --angle 30 --pitch 20
 ```
 

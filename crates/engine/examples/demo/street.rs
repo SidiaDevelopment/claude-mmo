@@ -47,7 +47,7 @@ fn place(x: f32, z: f32, angle: f32, scale: f32) -> Mat4 {
 
 impl Street {
     pub fn new(ctx: &Context, options: &Options) -> Result<Self, ModelError> {
-        let load = |name: &str| ctx.load_model(options.assets.join(format!("models/{name}.gltf")));
+        let load = |name: &str| ctx.load_model(options.assets.join(format!("models/{name}.glb")));
         let plant = |name: &str, strength: f32, flutter: f32| {
             let mesh = load(name)?;
             Ok::<_, ModelError>(if options.sway > 0.0 {
@@ -113,7 +113,7 @@ impl Street {
             ("merchant", place(1.2, -33.0, 0.0, 1.0)),
         ];
         let figures = figures.into_iter().map(|(name, at)| {
-            let path = options.assets.join(format!("models/{name}.gltf"));
+            let path = options.assets.join(format!("models/{name}.glb"));
             let model = ctx.load_animated_model(path)?;
             let mut animator = model.animator();
             animator.play(&options.clip, PlayMode::Loop, 0.0);

@@ -19,6 +19,7 @@ import bpy  # noqa: E402
 import numpy as np  # noqa: E402
 from mathutils import Matrix, Vector  # noqa: E402
 
+import glb  # noqa: E402
 import kit  # noqa: E402
 import preview  # noqa: E402
 
@@ -106,7 +107,7 @@ def model(folder, old, name):
         things = []
         for source in (old, kit.MODELS):
             before = set(bpy.data.objects)
-            bpy.ops.import_scene.gltf(filepath=os.path.join(source, name + ".gltf"))
+            bpy.ops.import_scene.gltf(filepath=glb.file(os.path.join(source, name + ".gltf")))
             new = [o for o in bpy.data.objects if o not in before and o.type == "MESH"]
             for o in new:
                 for slot in o.material_slots:
