@@ -10,9 +10,10 @@ use engine::egui::{
 use engine::egui::{text_edit::TextEditState, Id};
 use interface::skin;
 use story::file::Var;
+use story::NodeId;
 
 use super::facts::{find, Thing};
-use super::graph::var_mark;
+use super::graph::{box_mark, var_mark};
 
 /// How wide the names of the fields are, as in the other workspaces.
 pub const LABEL: f32 = 96.0;
@@ -236,15 +237,16 @@ pub fn tools(ui: &mut Ui, index: usize, len: usize, wish: &mut Option<Move>) {
     });
 }
 
+/// What can be filled into a text besides the name of the player.
+#[derive(Clone, Copy)]
+pub struct Fill<'a> {
+    pub vars: &'a [Var],
+    /// The boxes that give a number, and what each says.
+    pub boxes: &'a [(NodeId, String)],
+}
+
 /// A text that the player reads, with buttons for what is filled in.
-pub fn text(
-    ui: &mut Ui,
-    salt: impl Hash,
-    text: &mut String,
-    vars: &[Var],
-    focus: bool,
-    hint: &str,
-) {
+pub fn text(ui: &mut Ui, salt: impl Hash, text: &mut String, fill: Fill, focus: bool, hint: &str) {
     let id = Id::unique(("story text", hash(&salt)));
     let edit = egui::TextEdit::multiline(text)
         .id(id)
@@ -273,9 +275,17 @@ pub fn text(
         };
         let about = "The name of the player's character";
         insert(ui, "player's name", "{player}".to_owned(), about);
-        for var in vars {
+        for var in fill.vars {
             let about = "The number that the story remembers under this name";
             insert(ui, &var.name, var_mark(var.id), about);
+        }
+        if !fill.boxes.is_empty() {
+            ui.menu_button("a value", |ui| {
+                ui.weak("The number that one of these boxes gives");
+                for (id, says) in fill.boxes {
+                    insert(ui, says, box_mark(*id), &format!("Box {id}"));
+                }
+            });
         }
     });
 }

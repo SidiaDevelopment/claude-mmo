@@ -28,7 +28,7 @@ pub fn show(ui: &mut Ui, play: &mut Try, library: &Library, index: usize) {
         .show(ui, |ui| {
             happens(ui, play, &labels);
             conversation(ui, play, &labels);
-            quests(ui, play, &labels);
+            quests(ui, play, &labels, index);
             pretend(ui, play, &labels, index);
         });
 }
@@ -160,7 +160,7 @@ fn record(ui: &mut Ui, said: &Said) {
     }
 }
 
-fn quests(ui: &mut Ui, play: &Try, labels: &Labels) {
+fn quests(ui: &mut Ui, play: &Try, labels: &Labels, index: usize) {
     if play.character.quests.iter().next().is_none() {
         return;
     }
@@ -185,6 +185,11 @@ fn quests(ui: &mut Ui, play: &Try, labels: &Labels) {
             for var in super::graph::vars_in(text) {
                 let value = vars.get(&(id, var)).copied().unwrap_or(0);
                 shown = shown.replace(&super::graph::var_mark(var), &value.to_string());
+            }
+            // Known only of the open story.
+            let values = labels.library.position(&story.key) == Some(index);
+            for (from, says) in play.lit.values.iter().filter(|_| values) {
+                shown = shown.replace(&super::graph::box_mark(*from), &says.text);
             }
             ui.label(shown);
             let words = Words {

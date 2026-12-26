@@ -7,10 +7,10 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use engine::egui::{pos2, vec2, Rect, Vec2};
 use story::file::{During, Kind, StoryFile};
-use story::{outline, Does, NodeId, Outcome, Titles};
+use story::{outline, Does, NodeId, Outcome, SlotAt, SlotType, Titles};
 
 use super::boxes::corner;
-use super::graph::{attached, during, during_mut, outputs, Slot};
+use super::graph::{attached, during, during_mut, outputs};
 use super::words::short;
 
 /// A lane: the part of the quest in which its entries are offered.
@@ -75,20 +75,22 @@ pub struct Placed {
     pub children: Vec<usize>,
     /// It has condition pins at its left side.
     pub answers: bool,
-    /// The logic boxes above it: those that no box before it has claimed.
-    pub logic: Vec<Logic>,
+    /// The value boxes above it: those that no box before it has claimed.
+    pub values: Vec<Value>,
 }
 
-/// A logic box in the tree of what is attached to it.
+/// A value box in the tree of what feeds it.
 #[derive(Clone, Debug)]
-pub struct Logic {
+pub struct Value {
     pub id: NodeId,
-    /// The pin of the box below it.
-    pub slot: Slot,
-    pub inputs: Vec<Logic>,
+    /// The slot that it feeds. None: only a text shows it, or nothing uses it.
+    pub slot: Option<SlotAt>,
+    /// What it gives is yes or no.
+    pub yes_no: bool,
+    pub inputs: Vec<Value>,
 }
 
-impl Logic {
+impl Value {
     fn ids(&self, to: &mut Vec<NodeId>) {
         to.push(self.id);
         for input in &self.inputs {
@@ -113,7 +115,7 @@ pub struct Lane {
 pub struct Plan {
     /// There is a quest, or something that needs one.
     pub quest: bool,
-    /// All boxes but the logic ones. A box comes after its parent.
+    /// All boxes but the value boxes. A box comes after its parent.
     pub tree: Vec<Placed>,
     pub lanes: Vec<Lane>,
     /// The row of the stages: what begins the quest, with what comes after it;
@@ -123,8 +125,8 @@ pub struct Plan {
     pub ends: Vec<usize>,
     /// Boxes that no run comes to.
     pub loose: Vec<usize>,
-    /// Logic boxes that nothing asks.
-    pub unused: Vec<Logic>,
+    /// Value boxes that nothing uses.
+    pub unused: Vec<Value>,
     /// The boxes of the row of the stages.
     pub row: HashSet<NodeId>,
     /// The quest line: from the start to a stage, from there to the next.
@@ -153,7 +155,7 @@ impl Builder<'_> {
             column: parent.map_or(0, |parent| self.tree[parent].column + 1),
             children: Vec::new(),
             answers: matches!(self.kinds.get(&id), Some(Kind::Choice { .. })),
-            logic: Vec::new(),
+            values: Vec::new(),
         });
         if let Some(parent) = parent {
             self.tree[parent].children.push(index);
@@ -177,16 +179,18 @@ impl Builder<'_> {
         }
     }
 
-    fn logic(&mut self, id: NodeId, slot: Slot, depth: usize) -> Option<Logic> {
-        let kind = self.kinds.get(&id).copied().filter(|k| k.is_value())?;
+    fn value(&mut self, id: NodeId, slot: Option<SlotAt>, depth: usize) -> Option<Value> {
+        let kind = self.kinds.get(&id).copied()?;
+        let gives = kind.gives()?;
         if depth > DEEPEST || !self.known.insert(id) {
             return None;
         }
         let inputs = attached(kind);
-        let inputs = inputs.filter_map(|(slot, input)| self.logic(input, slot, depth + 1));
-        Some(Logic {
+        let inputs = inputs.filter_map(|(slot, id)| self.value(id, Some(slot), depth + 1));
+        Some(Value {
             id,
             slot,
+            yes_no: gives == SlotType::YesNo,
             inputs: inputs.collect(),
         })
     }
@@ -197,12 +201,22 @@ impl Builder<'_> {
         while let Some(index) = open.pop() {
             let placed = &self.tree[index];
             to.push(placed.id);
-            for logic in &placed.logic {
-                logic.ids(to);
+            for value in &placed.values {
+                value.ids(to);
             }
             open.extend(&placed.children);
         }
     }
+}
+
+/// A value box with all that feeds it.
+pub fn value_of(story: &StoryFile, id: NodeId) -> Option<Value> {
+    let mut builder = Builder {
+        kinds: story.nodes.iter().map(|n| (n.id, &n.kind)).collect(),
+        tree: Vec::new(),
+        known: HashSet::new(),
+    };
+    builder.value(id, None, 1)
 }
 
 impl Plan {
@@ -288,7 +302,7 @@ impl Plan {
             }
         }
 
-        // Every logic box goes to its first user, lane by lane.
+        // Every value box goes to its first user, lane by lane.
         let mut order: Vec<usize> = Vec::new();
         let lanes = plan.lanes.iter().flat_map(|lane| &lane.entries);
         let roots = plan.starts.iter().chain(&plan.stages).chain(&plan.ends);
@@ -303,19 +317,21 @@ impl Plan {
             let Some(kind) = builder.kinds.get(&builder.tree[index].id).copied() else {
                 continue;
             };
-            for (slot, id) in attached(kind) {
-                if let Some(logic) = builder.logic(id, slot, 1) {
-                    builder.tree[index].logic.push(logic);
+            let fed = attached(kind).map(|(slot, id)| (Some(slot), id));
+            let shown = kind.shown().into_iter().map(|id| (None, id));
+            for (slot, id) in fed.chain(shown) {
+                if let Some(value) = builder.value(id, slot, 1) {
+                    builder.tree[index].values.push(value);
                 }
             }
         }
-        // What nothing asks: first those that are the end of a tree.
-        let asked: HashSet<NodeId> = story.nodes.iter().flat_map(|n| n.kind.uses()).collect();
+        // What nothing uses: first those that are the end of a tree.
+        let used: HashSet<NodeId> = story.nodes.iter().flat_map(|n| n.kind.uses()).collect();
         for first in [true, false] {
             let boxes = story.nodes.iter().filter(|node| node.kind.is_value());
-            for node in boxes.filter(|node| first != asked.contains(&node.id)) {
-                let logic = builder.logic(node.id, Slot::When, 1);
-                plan.unused.extend(logic);
+            for node in boxes.filter(|node| first != used.contains(&node.id)) {
+                let value = builder.value(node.id, None, 1);
+                plan.unused.extend(value);
             }
         }
 
@@ -334,7 +350,13 @@ impl Plan {
         for root in plan.starts.iter().chain(&plan.ends) {
             builder.members(*root, &mut row);
         }
-        row.extend(plan.stages.iter().map(|stage| builder.tree[*stage].id));
+        for stage in &plan.stages {
+            let placed = &builder.tree[*stage];
+            row.push(placed.id);
+            for value in &placed.values {
+                value.ids(&mut row);
+            }
+        }
         plan.row = row.into_iter().collect();
         plan.line = quest_line(&told, &plan, &builder.tree);
         plan.tree = builder.tree;
@@ -408,8 +430,8 @@ impl Plan {
         while let Some(index) = open.pop() {
             let placed = &self.tree[index];
             let mut ids = vec![placed.id];
-            for logic in &placed.logic {
-                logic.ids(&mut ids);
+            for value in &placed.values {
+                value.ids(&mut ids);
             }
             group.extend(ids);
             open.extend(&placed.children);

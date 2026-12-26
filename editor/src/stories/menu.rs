@@ -4,10 +4,14 @@
 use engine::egui::{
     self, Align2, Color32, FontId, Id, Key, Order, Pos2, Rect, RichText, Sense, Ui, UiKind,
 };
-use story::NodeId;
+use story::file::Kind;
+use story::{NodeId, SlotAt};
 
-use super::canvas::color;
-use super::graph::{self, End, Join, Offer, Slot, Wire};
+use super::canvas::{color, type_color};
+use super::facts::find;
+use super::fields::{self, Field, Looks};
+use super::graph::{self, End, Join, Offer, Wanted, Wire};
+use super::words::Words;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum What {
@@ -15,14 +19,47 @@ pub enum What {
     Add {
         from: Option<End>,
     },
-    /// The chosen boxes.
-    Boxes,
+    /// The chosen boxes. `only`: there is just this one.
+    Boxes {
+        only: Option<NodeId>,
+    },
     Line(Wire),
     /// The pin has a condition already, and this is another one.
     Join {
-        pin: (NodeId, Slot),
+        pin: (NodeId, SlotAt),
         logic: NodeId,
     },
+    /// The list of a field on a box.
+    Pick {
+        id: NodeId,
+        field: Field,
+    },
+    /// Its number is being written. How wide the field is, and how big its
+    /// letters are.
+    Write {
+        id: NodeId,
+        field: Field,
+        size: egui::Vec2,
+        letters: f32,
+    },
+    /// What can be done with a slot.
+    Slot {
+        id: NodeId,
+        at: SlotAt,
+    },
+    /// The same is written in several slots: which of them get the new box?
+    Same {
+        id: NodeId,
+        at: SlotAt,
+        place: [i32; 2],
+    },
+}
+
+impl What {
+    /// It stands at a field, and is of no use when that is elsewhere.
+    pub fn is_at_field(self) -> bool {
+        matches!(self, Self::Pick { .. } | Self::Write { .. })
+    }
 }
 
 pub struct Menu {
@@ -37,7 +74,7 @@ pub struct Menu {
 }
 
 /// What was asked for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ask {
     Add(&'static str),
     Copy,
@@ -50,6 +87,20 @@ pub enum Ask {
     Disconnect(Wire),
     Join(Join),
     FrameChosen,
+    /// What was chosen from the list of a field.
+    Choose(String),
+    /// What was written into a field.
+    Write(i64),
+    /// The written value becomes a box, or it is asked for how many slots.
+    TurnIntoBox,
+    /// The answer to that: for all.
+    Same(bool),
+    /// What the box at the other end holds is written into this slot, or into
+    /// all that it feeds.
+    WriteIn,
+    WriteInAll,
+    /// Show this box.
+    Go(NodeId),
 }
 
 impl Menu {
@@ -64,19 +115,62 @@ impl Menu {
         }
     }
 
+    /// The one that belongs to a field: a list, or a place to write in.
+    pub fn at_field(
+        id: NodeId,
+        field: Field,
+        looks: Looks,
+        rect: Rect,
+        scale: f32,
+        kind: &Kind,
+    ) -> Option<Self> {
+        let below = rect.left_bottom() + egui::vec2(0.0, 2.0);
+        Some(match looks {
+            Looks::List => Self::new(What::Pick { id, field }, below, Pos2::ZERO),
+            Looks::Number => {
+                let what = What::Write {
+                    id,
+                    field,
+                    size: rect.size(),
+                    letters: super::boxes::FIELD_TEXT * scale,
+                };
+                let mut menu = Self::new(what, rect.min, Pos2::ZERO);
+                menu.search = fields::number(kind, field)?.to_string();
+                menu
+            }
+            Looks::Fed(..) | Looks::Button => return None,
+        })
+    }
+
     /// What was asked for, and whether the menu stays open.
-    pub fn show(&mut self, ctx: &egui::Context, copied: usize) -> (Option<Ask>, bool) {
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        copied: usize,
+        words: Option<Words>,
+    ) -> (Option<Ask>, bool) {
+        if let What::Write {
+            field,
+            size,
+            letters,
+            ..
+        } = self.what
+        {
+            return self.write(ctx, field, size, letters);
+        }
         let mut ask = None;
+        let node = |id| graph::node(words?.story, id).map(|node| &node.kind);
         let area = egui::Area::new(Id::unique("story menu"))
             .kind(UiKind::Menu)
             .order(Order::Foreground)
             .fixed_pos(self.window)
+            .default_size(egui::vec2(420.0, 760.0))
             .constrain(true)
             .fade_in(false)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| match self.what {
-                    What::Add { from } => self.offers(ui, from, copied, &mut ask),
-                    What::Boxes => boxes(ui, copied, &mut ask),
+                    What::Add { from } => self.offers(ui, from, copied, words, &mut ask),
+                    What::Boxes { only } => boxes(ui, copied, words.zip(only), &mut ask),
                     What::Line(line) => {
                         ui.set_width(200.0);
                         item(ui, "Take away this line", "Del", &mut ask, || {
@@ -84,6 +178,22 @@ impl Menu {
                         });
                     }
                     What::Join { .. } => joins(ui, &mut ask),
+                    What::Pick { id, field } => {
+                        if let Some((words, kind)) = words.zip(node(id)) {
+                            self.list(ui, words, kind, field, &mut ask);
+                        }
+                    }
+                    What::Slot { id, at } => {
+                        if let Some((words, kind)) = words.zip(node(id)) {
+                            slot(ui, words, (id, at), kind, &mut ask);
+                        }
+                    }
+                    What::Same { id, at, .. } => {
+                        if let Some((words, kind)) = words.zip(node(id)) {
+                            same(ui, words, (id, at), kind, &mut ask);
+                        }
+                    }
+                    What::Write { .. } => {}
                 });
             });
         let rect: Rect = area.response.rect;
@@ -98,8 +208,76 @@ impl Menu {
         (ask, open)
     }
 
-    fn offers(&mut self, ui: &mut Ui, from: Option<End>, copied: usize, ask: &mut Option<Ask>) {
-        ui.set_width(380.0);
+    /// A number is written right where it stands. Enter or a click elsewhere
+    /// takes it, Escape does not.
+    fn write(
+        &mut self,
+        ctx: &egui::Context,
+        field: Field,
+        size: egui::Vec2,
+        letters: f32,
+    ) -> (Option<Ask>, bool) {
+        let number = self.search.trim().parse::<i64>().ok();
+        let range = fields::range(field);
+        let fits = number.is_some_and(|number| range.contains(&number));
+        let area = egui::Area::new(Id::unique("story number"))
+            .order(Order::Foreground)
+            .fixed_pos(self.window)
+            .fade_in(false)
+            .show(ctx, |ui| {
+                let color = if fits {
+                    Color32::WHITE
+                } else {
+                    interface::skin::PROBLEM
+                };
+                let edit = egui::TextEdit::singleline(&mut self.search)
+                    .font(FontId::proportional(letters.max(12.0)))
+                    .text_color(color)
+                    .margin(egui::vec2(4.0, 0.0))
+                    .min_size(size)
+                    .align(egui::Align2::LEFT_CENTER)
+                    .desired_width(size.x.max(60.0) - 8.0);
+                let mut edit = edit.show(ui);
+                if self.frames < 2 {
+                    edit.response.request_focus();
+                    // So that typing replaces it.
+                    let all = egui::text::CCursorRange::select_all(&edit.galley);
+                    edit.state.cursor.set_char_range(Some(all));
+                    edit.state.store(ui.ctx(), edit.response.id);
+                }
+                if !fits {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.label(format!(
+                            "A number from {} to {}",
+                            range.start(),
+                            range.end()
+                        ));
+                    });
+                }
+            });
+        let rect = area.response.rect;
+        let (elsewhere, enter, left) = ctx.input(|i| {
+            let at = i.pointer.interact_pos();
+            (
+                i.pointer.any_pressed() && at.is_some_and(|at| !rect.contains(at)),
+                i.key_pressed(Key::Enter) || i.key_pressed(Key::Tab),
+                i.key_pressed(Key::Escape),
+            )
+        });
+        self.frames += 1;
+        if left {
+            return (None, false);
+        }
+        let done = enter || elsewhere && self.frames > 1;
+        if done && fits {
+            return (number.map(Ask::Write), false);
+        }
+        (None, !elsewhere || self.frames <= 1)
+    }
+
+    /// The field to search in, and where the keys have moved the mark to.
+    /// Returns whether it moved, and whether Enter was pressed.
+    fn searching(&mut self, ui: &mut Ui, hint: &str) -> (bool, bool) {
         // Before the field gets them.
         let (up, down, enter) = ui.input_mut(|i| {
             let mut pressed = |key| i.consume_key(egui::Modifiers::NONE, key);
@@ -110,14 +288,12 @@ impl Menu {
             )
         });
         let field = egui::TextEdit::singleline(&mut self.search)
-            .hint_text("Type to search, Enter to add")
+            .hint_text(hint)
             .desired_width(f32::INFINITY);
         let field = ui.add(field);
         if self.frames < 2 {
             field.request_focus();
         }
-        let mut offers = graph::search(&self.search);
-        offers.retain(|offer| graph::fits(offer, from));
         if field.changed() {
             self.marked = 0;
         }
@@ -127,6 +303,120 @@ impl Menu {
         if up {
             self.marked = self.marked.saturating_sub(1);
         }
+        (up || down, enter)
+    }
+
+    /// What can be chosen in a field.
+    fn list(
+        &mut self,
+        ui: &mut Ui,
+        words: Words,
+        kind: &Kind,
+        field: Field,
+        ask: &mut Option<Ask>,
+    ) {
+        let all = fields::choices(words, kind, field);
+        let now = fields::chosen(kind, field);
+        ui.set_width(300.0);
+        let (moved, enter) = if all.len() > 8 {
+            self.searching(ui, "Type to search, Enter to choose")
+        } else {
+            (false, false)
+        };
+        let found = find(&all, &self.search);
+        self.marked = self.marked.min(found.len().saturating_sub(1));
+        if enter {
+            *ask = found
+                .get(self.marked)
+                .map(|thing| Ask::Choose(thing.key.clone()));
+        }
+        if all.is_empty() {
+            ui.weak(match field {
+                Field::Var => "The story has no variables yet. Add one under \"Story\".",
+                _ => "There is nothing to choose.",
+            });
+        } else if found.is_empty() {
+            ui.weak("Nothing is called like that.");
+        }
+        ui.spacing_mut().item_spacing.y = 1.0;
+        // Numbers are how the editor keeps them, and say nothing to a person.
+        let keys = matches!(field, Field::Slot(_) | Field::Thing);
+        // As long as there is room, so that it does not cover the field.
+        let room = ui.ctx().content_rect().bottom() - ui.cursor().top() - 14.0;
+        egui::ScrollArea::vertical()
+            .max_height(room.clamp(160.0, 420.0))
+            .show(ui, |ui| {
+                for (index, thing) in found.iter().enumerate() {
+                    let size = egui::vec2(ui.available_width(), 24.0);
+                    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+                    // For tests: where it is.
+                    ui.data_mut(|d| d.insert_temp(row_id(&thing.key), rect));
+                    let marked = index == self.marked && all.len() > 8;
+                    let is_now = now.as_ref() == Some(&thing.key);
+                    let painter = ui.painter();
+                    if response.hovered() || marked {
+                        painter.rect_filled(rect, 4.0, ui.visuals().selection.bg_fill);
+                    }
+                    if is_now {
+                        let at = rect.left_center() + egui::vec2(7.0, 0.0);
+                        painter.circle_filled(at, 3.0, crate::workspace::CHOSEN);
+                    }
+                    let name = painter.text(
+                        rect.left_center() + egui::vec2(16.0, 0.0),
+                        Align2::LEFT_CENTER,
+                        &thing.label,
+                        FontId::proportional(13.5),
+                        Color32::WHITE,
+                    );
+                    let about = match (keys && !thing.key.is_empty(), thing.about.as_str()) {
+                        (true, "") => thing.key.clone(),
+                        (true, about) => format!("{}, {about}", thing.key),
+                        (false, about) => about.to_owned(),
+                    };
+                    let font = FontId::proportional(11.0);
+                    let gray = Color32::from_gray(150);
+                    let room = rect.right() - name.right() - 16.0;
+                    let about = super::paint::elided(painter, &about, font, gray, room.max(10.0));
+                    let at = egui::pos2(name.right() + 10.0, rect.center().y);
+                    let at = at - egui::vec2(0.0, about.size().y * 0.5);
+                    painter.galley(at, about, gray);
+                    if marked && moved {
+                        response.scroll_to_me(None);
+                    }
+                    if response.clicked() {
+                        *ask = Some(Ask::Choose(thing.key.clone()));
+                    }
+                }
+            });
+    }
+
+    fn offers(
+        &mut self,
+        ui: &mut Ui,
+        from: Option<End>,
+        copied: usize,
+        words: Option<Words>,
+        ask: &mut Option<Ask>,
+    ) {
+        ui.set_width(400.0);
+        let (moved, enter) = self.searching(ui, "Type to search, Enter to add");
+        let mut offers = graph::search(&self.search);
+        if let Some(words) = words {
+            let wanted = graph::wanted(words.story, from);
+            offers.retain(|offer| graph::fits(offer, wanted, words.story));
+            if let Wanted::Gives { type_, constant } = wanted {
+                let what = if constant {
+                    "that is chosen in a box"
+                } else {
+                    ""
+                };
+                let words = format!("Gives {type_} {what}");
+                ui.label(RichText::new(words.trim()).color(type_color(type_)));
+            }
+        }
+        // Every group once, beginning with that of the best.
+        let groups: Vec<_> = offers.iter().map(|offer| offer.group).collect();
+        offers.sort_by_key(|offer| groups.iter().position(|group| *group == offer.group));
         self.marked = self.marked.min(offers.len().saturating_sub(1));
         if enter {
             *ask = offers.get(self.marked).map(|offer| Ask::Add(offer.name));
@@ -150,7 +440,7 @@ impl Menu {
                     if row.hovered() && ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
                         self.marked = index;
                     }
-                    if index == self.marked && (up || down) {
+                    if index == self.marked && moved {
                         row.scroll_to_me(None);
                     }
                     if row.clicked() {
@@ -178,7 +468,8 @@ fn row(ui: &mut Ui, offer: &Offer, marked: bool) -> egui::Response {
     }
     let square =
         Rect::from_center_size(rect.left_center() + egui::vec2(13.0, 0.0), [10.0; 2].into());
-    painter.rect_filled(square, 2.0, color(offer.group));
+    let of = offer.gives().map_or(color(offer.group), type_color);
+    painter.rect_filled(square, if offer.gives().is_some() { 5.0 } else { 2.0 }, of);
     painter.text(
         rect.left_top() + egui::vec2(28.0, 3.0),
         Align2::LEFT_TOP,
@@ -203,7 +494,10 @@ pub fn row_id(name: &str) -> Id {
 fn item(ui: &mut Ui, text: &str, keys: &str, ask: &mut Option<Ask>, what: impl Fn() -> Ask) {
     let button = egui::Button::new(text).shortcut_text(keys).frame(false);
     let button = button.min_size(egui::vec2(ui.available_width(), 0.0));
-    if ui.add(button).clicked() {
+    let button = ui.add(button);
+    // For tests: where it is.
+    ui.data_mut(|d| d.insert_temp(row_id(text), button.rect));
+    if button.clicked() {
         *ask = Some(what());
     }
 }
@@ -232,8 +526,68 @@ fn joins(ui: &mut Ui, ask: &mut Option<Ask>) {
     }
 }
 
-fn boxes(ui: &mut Ui, copied: usize, ask: &mut Option<Ask>) {
+/// What can be done with what is in a slot.
+fn slot(ui: &mut Ui, words: Words, (id, at): (NodeId, SlotAt), kind: &Kind, ask: &mut Option<Ask>) {
+    ui.set_width(260.0);
+    let Some(from) = graph::fed(kind, at) else {
+        let can = !words.story.same_written(id, at).is_empty();
+        ui.add_enabled_ui(can, |ui| {
+            item(ui, "Turn into a box", "", ask, || Ask::TurnIntoBox);
+        });
+        if !can {
+            ui.weak("What is written here cannot be a box.");
+        }
+        return;
+    };
+    let value = graph::node(words.story, from);
+    item(ui, "Show the box that feeds it", "", ask, || Ask::Go(from));
+    if value.is_some_and(|node| node.kind.is_constant()) {
+        item(ui, "Write into the slot", "", ask, || Ask::WriteIn);
+    }
+    item(ui, "Take away the line", "Del", ask, || {
+        Ask::Disconnect(Wire::Value(id, at))
+    });
+}
+
+/// The question when the same is written in several slots.
+fn same(ui: &mut Ui, words: Words, (id, at): (NodeId, SlotAt), kind: &Kind, ask: &mut Option<Ask>) {
+    ui.set_width(330.0);
+    let slots = words.story.same_written(id, at);
+    let what = kind.slot(at).map(|slot| words.plain().slot(&slot));
+    let what = what.unwrap_or_default();
+    ui.strong(format!("{what} is written in {} slots.", slots.len()));
+    ui.weak("Which of them does the new box feed?");
+    ui.add_space(4.0);
+    let all = format!("All {}", slots.len());
+    for (key, name, all) in [("one", "Only this one", false), ("all", all.as_str(), true)] {
+        let button = egui::Button::new(RichText::new(name).size(15.0));
+        let button = ui.add(button.min_size(egui::vec2(ui.available_width(), 28.0)));
+        // For tests: where it is.
+        ui.data_mut(|d| d.insert_temp(row_id(key), button.rect));
+        if button.clicked() {
+            *ask = Some(Ask::Same(all));
+        }
+    }
+    let mut boxes: Vec<NodeId> = slots.iter().map(|(id, _)| *id).collect();
+    boxes.dedup();
+    for id in boxes.iter().take(8) {
+        if let Some(node) = graph::node(words.story, *id) {
+            let label = graph::offer(&node.kind).label;
+            ui.weak(format!("{label} {id}"));
+        }
+    }
+}
+
+fn boxes(ui: &mut Ui, copied: usize, only: Option<(Words, NodeId)>, ask: &mut Option<Ask>) {
     ui.set_width(220.0);
+    let writes = only.is_some_and(|(words, id)| {
+        let node = graph::node(words.story, id);
+        node.is_some_and(|node| node.kind.is_constant()) && !words.story.fed_from(id).is_empty()
+    });
+    if writes {
+        item(ui, "Write into its slots", "", ask, || Ask::WriteInAll);
+        ui.separator();
+    }
     item(ui, "Copy", "Ctrl+C", ask, || Ask::Copy);
     item(ui, "Cut", "Ctrl+X", ask, || Ask::Cut);
     if copied > 0 {

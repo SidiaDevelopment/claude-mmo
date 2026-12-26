@@ -10,7 +10,7 @@ use story::{
     ShownOption, Speaker, Stories, StoryId, Talked, Topic, VarId, Waits, Who, WhyNot,
 };
 
-use super::canvas::Lit;
+use super::canvas::{Lit, Says};
 use super::facts::{label, Facts};
 use super::graph::{self, Pin};
 use super::library::Library;
@@ -136,6 +136,30 @@ impl<'a> Labels<'a> {
         item.map_or_else(|| format!("item {id}"), |item| item.name.clone())
     }
 
+    /// What a value box gives now, with the names that people know.
+    fn says(&self, value: story::Value) -> Says {
+        use story::Value;
+        let text = match value {
+            Value::Number(number) => number.to_string(),
+            Value::Yes(yes) => (if yes { "yes" } else { "no" }).to_owned(),
+            Value::Item(id) => self.item(id),
+            Value::Monster(id) => {
+                let mut monsters = self.names.monsters.iter();
+                let key = monsters.find(|(_, monster)| **monster == id);
+                key.map_or_else(
+                    || format!("monster {id}"),
+                    |(key, _)| label(&self.facts.monsters, key).to_owned(),
+                )
+            }
+            Value::Person(who) => self.who(who),
+        };
+        let yes = match value {
+            Value::Yes(yes) => Some(yes),
+            _ => None,
+        };
+        Says { text, yes }
+    }
+
     pub fn story(&self, id: StoryId) -> Option<&'a StoryFile> {
         let mut stories = self
             .library
@@ -224,7 +248,7 @@ impl Try {
     /// What the conditions say about the character as it is now, and which
     /// entries are not offered.
     fn judge(&mut self, labels: &Labels) {
-        self.lit.answers.clear();
+        self.lit.values.clear();
         self.lit.closed.clear();
         let Some(story) = self.stories.get(self.open) else {
             return;
@@ -234,11 +258,8 @@ impl Try {
         // says yes from 51 % on.
         let mut dice = |sides: u32| sides / 2;
         let values = story.values(&view, self.character.talk.as_ref(), &mut dice);
-        let answers = values.into_iter().filter_map(|(id, value)| match value {
-            story::Value::Yes(yes) => Some((id, yes)),
-            _ => None,
-        });
-        self.lit.answers = answers.collect();
+        let values = values.into_iter();
+        self.lit.values = values.map(|(id, v)| (id, labels.says(v))).collect();
         for id in story.node_ids() {
             if let Some(why) = story.why_not(id, &view, &mut dice) {
                 self.lit.closed.insert(id, why_not(why, labels));
@@ -748,8 +769,14 @@ mod tests {
         play.play("hour:23,stage:10,kill:wolf,kill,kill", &labels)
             .unwrap();
         play.prepare(&library, index);
-        let says = |play: &Try| [41, 42, 43].map(|id| play.lit.answers[&NodeId(id)]);
+        let says =
+            |play: &Try| [41, 42, 43].map(|id| play.lit.values[&NodeId(id)].yes == Some(true));
         assert_eq!(says(&play), [false, true, false]);
+        // Numbers as numbers, and things by their names.
+        let text = |play: &Try, id| play.lit.values[&NodeId(id)].text.clone();
+        assert_eq!(text(&play, 56), "3");
+        assert_eq!(text(&play, 60), "120");
+        assert_eq!(text(&play, 53), "Wolf");
         play.play("item:wolf_pelt", &labels).unwrap();
         play.prepare(&library, index);
         assert_eq!(says(&play), [true, true, true]);

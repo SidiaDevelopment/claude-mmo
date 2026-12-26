@@ -6,18 +6,22 @@ mod boxes;
 mod canvas;
 mod dialogs;
 mod facts;
+mod fields;
 mod graph;
 mod history;
 mod inspector;
 mod layout;
 mod library;
 mod menu;
+mod paint;
 mod pick;
 mod plan;
 mod playing;
+mod route;
 mod storylines;
 mod tryit;
 mod vars;
+mod ways;
 mod words;
 
 use std::path::PathBuf;
@@ -26,12 +30,13 @@ use engine::egui::{
     self, vec2, Align, Color32, Id, Key, LayerId, Layout, Modifiers, RichText, Ui, UiBuilder,
 };
 use interface::skin;
-use story::{outline, NodeId};
+use story::{outline, NodeId, SlotAt};
 
 use canvas::{Around, Canvas, Frame};
 use dialogs::Dialog;
-use graph::{Clip, Defaults, End, Wire};
-use inspector::{Among, Asked};
+use fields::Field;
+use graph::{Clip, End, Wire};
+use inspector::{Among, Asked, Wish};
 use library::{Library, NotSaved};
 use menu::{Ask, Menu, What};
 use storylines::Storylines;
@@ -76,6 +81,10 @@ pub struct StoryOptions {
     /// with the one that the box with the first number has already: 22,48
     #[arg(long, value_name = "BOX,CONDITION", requires = "story", value_parser = two_boxes)]
     join: Option<(u16, u16)>,
+    /// Stories: open the list of a slot of a box, or ask for how many slots
+    /// its value is meant: 24,item given 1 or 24,item given 1,all
+    #[arg(long, value_name = "BOX,SLOT", requires = "story")]
+    slot: Option<String>,
 }
 
 fn part_of_canvas(text: &str) -> Result<egui::Rect, String> {
@@ -92,6 +101,17 @@ fn two_boxes(text: &str) -> Result<(u16, u16), String> {
     let numbers = text.split_once(',');
     let numbers = numbers.and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse().ok()?)));
     numbers.ok_or_else(|| "two numbers of boxes are needed".to_owned())
+}
+
+/// "24,item given 1", and ",all" behind it for the question.
+fn named_slot(story: &story::file::StoryFile, text: &str) -> Option<(NodeId, SlotAt, bool)> {
+    let mut parts = text.split(',').map(str::trim);
+    let id = NodeId(parts.next()?.parse().ok()?);
+    let name = parts.next()?;
+    let kind = &graph::node(story, id)?.kind;
+    let mut slots = kind.slots().into_iter();
+    let slot = slots.find(|slot| fields::slot_name(kind, slot.at) == name)?;
+    Some((id, slot.at, parts.next() == Some("all")))
 }
 
 impl StoryOptions {
@@ -149,6 +169,11 @@ pub struct Stories {
     wide: bool,
     /// Put the boxes in order as soon as it is known how big they are.
     tidy_first: Option<Frame>,
+    /// A slot whose list opens as soon as it is known where it is; true: the
+    /// question for how many slots its value is meant.
+    open_slot: Option<(NodeId, SlotAt, bool)>,
+    /// The view when it was to be opened last, and for how many frames.
+    resting: Option<(canvas::View, u8)>,
     shortcuts_open: bool,
     /// The window may close, whatever is not saved.
     pub leave: bool,
@@ -202,6 +227,8 @@ impl Stories {
             focus: false,
             wide: false,
             tidy_first: None,
+            open_slot: None,
+            resting: None,
             shortcuts_open: false,
             leave: false,
         }
@@ -230,12 +257,22 @@ impl Stories {
             self.tab = Tab::Box;
         }
         if let Some((id, logic)) = options.join {
-            let pin = (NodeId(id), graph::Slot::When);
+            let pin = (NodeId(id), SlotAt::When);
             let logic = NodeId(logic);
             // The middle of the canvas, in a window for a picture.
             let at = egui::pos2(1240.0, 560.0);
             let menu = Menu::new(What::Join { pin, logic }, at, egui::Pos2::ZERO);
             self.canvas.menu = Some(menu);
+        }
+        if let Some(asked) = &options.slot {
+            let story = library.entries[index].story();
+            self.open_slot = Some(
+                story
+                    .and_then(|story| named_slot(story, asked))
+                    .ok_or_else(|| {
+                        format!("there is no slot \"{asked}\": a box and the name of its slot")
+                    })?,
+            );
         }
         if let Some(steps) = &options.play {
             self.tab = Tab::Try;
@@ -338,6 +375,9 @@ impl Stories {
             self.arrange();
             self.frame(frame);
         }
+        if let Some((id, at, all)) = self.open_slot.filter(|_| self.tidy_first.is_none()) {
+            self.show_slot(id, at, all);
+        }
         self.menus(ctx);
         self.dialogs(ctx);
         self.shortcuts(ctx);
@@ -350,6 +390,43 @@ impl Stories {
             }
             library.check();
         }
+    }
+
+    /// Opens the menu of a slot that the command line named, once the view has
+    /// come to rest.
+    fn show_slot(&mut self, id: NodeId, at: SlotAt, all: bool) {
+        let index = self.index();
+        let Some((library, index)) = self.library.as_ref().ok().zip(index) else {
+            return;
+        };
+        let entry = &library.entries[index];
+        let (Some(view), Some(story), None) = (entry.look.view, entry.story(), entry.look.frame)
+        else {
+            return;
+        };
+        if self.canvas.boxes.get(id).is_none() {
+            return;
+        }
+        let frames = match self.resting {
+            Some((before, frames)) if before == view => frames + 1,
+            _ => 0,
+        };
+        self.resting = Some((view, frames));
+        if frames < 3 {
+            return;
+        }
+        if all {
+            let kind = graph::boxed(story, id, at);
+            let size = |id| self.canvas.boxes.size(id);
+            let place = kind.and_then(|kind| inspector::beside(story, id, at, &kind, size));
+            let place = place.unwrap_or_default();
+            let what = What::Same { id, at, place };
+            let on = boxes::corner(place);
+            self.canvas.menu = Some(Menu::new(what, view.to_window(on), on));
+        } else {
+            self.canvas.open_field(story, view, id, Field::Slot(at));
+        }
+        self.open_slot = None;
     }
 
     fn broken_data(&mut self, ui: &mut Ui, problem: &str) {
@@ -586,7 +663,7 @@ impl Stories {
             ui.colored_label(skin::PROBLEM, "The file of this story cannot be read.");
             return;
         };
-        let (mut go, mut asked) = (None, None);
+        let (mut wished, mut asked): (Option<(NodeId, Wish)>, _) = (None, None);
         egui::ScrollArea::vertical()
             .id_salt(("story fields", self.tab == Tab::Box))
             .auto_shrink(false)
@@ -594,7 +671,8 @@ impl Stories {
                 if self.tab == Tab::Story {
                     asked = inspector::settings(ui, &mut history.story, &among);
                 } else if let Some(id) = entry.look.only() {
-                    go = inspector::node(ui, &mut history.story, id, facts, focus);
+                    let wish = inspector::node(ui, &mut history.story, id, facts, focus);
+                    wished = wish.map(|wish| (id, wish));
                 } else {
                     let many = entry.look.chosen.len();
                     pick::card(
@@ -614,6 +692,10 @@ impl Stories {
                                 ui.weak("Right click beside the boxes adds one there.");
                                 ui.weak("Drag from a dot at the right side of a box to say what comes next.");
                                 ui.weak("Drag from a diamond at a box to say when it is possible.");
+                                ui.weak(
+                                    "Drag from a square at the left of a box to let another \
+                                     box give what is written there.",
+                                );
                             }
                         },
                     );
@@ -640,7 +722,33 @@ impl Stories {
                 self.edit(|library| story::remove_requirement(library.stories(), &key, &other));
             }
         }
-        if let Some(id) = go {
+        if let Some((id, wish)) = wished {
+            self.grant(id, wish);
+        }
+    }
+
+    /// Does what was clicked at the side and is about more than one box.
+    fn grant(&mut self, id: NodeId, wish: Wish) {
+        let new = matches!(wish, Wish::Turn(..));
+        let boxes = &self.canvas.boxes;
+        let index = self
+            .library
+            .as_ref()
+            .ok()
+            .and_then(|l| l.position(&self.open));
+        let Some((library, index)) = self.library.as_mut().ok().zip(index) else {
+            return;
+        };
+        let Some(history) = &mut library.entries[index].history else {
+            return;
+        };
+        let done = inspector::grant(&mut history.story, id, wish, |id| boxes.size(id));
+        if let Some(words) = done.say {
+            self.note = words;
+        } else if new {
+            self.note = "It is a box now, and feeds the slot. Ctrl+Z takes it back.".to_owned();
+        }
+        if let Some(id) = done.go {
             self.go(id);
         }
     }
@@ -910,7 +1018,14 @@ impl Stories {
         let Some(mut menu) = self.canvas.menu.take() else {
             return;
         };
-        let (ask, stays) = menu.show(ctx, self.clip.len());
+        let library = self.library.as_ref().ok().zip(self.index());
+        let words = library.and_then(|(library, index)| {
+            Some(Words {
+                story: library.entries[index].story()?,
+                facts: &library.facts,
+            })
+        });
+        let (ask, stays) = menu.show(ctx, self.clip.len(), words);
         let (what, at) = (menu.what, menu.canvas);
         if stays {
             self.canvas.menu = Some(menu);
@@ -918,10 +1033,92 @@ impl Stories {
         if let Some(ask) = ask {
             match (ask, what) {
                 (Ask::Join(how), What::Join { pin, logic }) => self.join(pin, logic, how),
-                (_, What::Add { from }) => self.apply(ask, Some(at), from),
-                _ => self.apply(ask, Some(at), None),
+                (ask, What::Add { from }) => self.apply(ask, Some(at), from),
+                (Ask::Choose(key), What::Pick { id, field }) => self.choose(id, field, &key),
+                (Ask::Write(number), What::Write { id, field, .. }) => {
+                    self.with_story(|history, _| {
+                        if let Some(node) = graph::node_mut(&mut history.story, id) {
+                            fields::set_number(&mut node.kind, field, number);
+                        }
+                    });
+                }
+                (Ask::TurnIntoBox, What::Slot { id, at: slot }) => self.turn(id, slot, at),
+                (Ask::Same(all), What::Same { id, at, place }) => {
+                    let made = self.with_story(|history, look| {
+                        let new = graph::turn(&mut history.story, (id, at), all, place)?;
+                        look.choose([new]);
+                        Ok(())
+                    });
+                    self.refused(made);
+                }
+                (Ask::WriteIn, What::Slot { id, at }) => self.grant(id, Wish::WriteIn(at)),
+                (Ask::WriteInAll, What::Boxes { only: Some(id) }) => {
+                    let done = self.with_story(|h, _| graph::write_in(&mut h.story, id, None));
+                    self.refused(done);
+                }
+                (ask, _) => self.apply(ask, Some(at), None),
             }
         }
+    }
+
+    /// Says why something was not possible.
+    fn refused(&mut self, done: Option<Result<(), graph::Refused>>) {
+        if let Some(Err(refused)) = done {
+            self.note = refused.words();
+        }
+    }
+
+    /// Puts what was chosen from the list of a field into it.
+    fn choose(&mut self, id: NodeId, field: Field, key: &str) {
+        let index = self.index();
+        let Some((library, index)) = self.library.as_mut().ok().zip(index) else {
+            return;
+        };
+        let Library { entries, facts, .. } = library;
+        if let Some(history) = &mut entries[index].history {
+            let before = history.story.clone();
+            let words = Words {
+                story: &before,
+                facts,
+            };
+            if let Some(node) = graph::node_mut(&mut history.story, id) {
+                fields::choose(words, &mut node.kind, field, key);
+            }
+        }
+    }
+
+    /// Makes a box of what is written in a slot. If the same is written in
+    /// others, it is asked first which of them are meant.
+    fn turn(&mut self, id: NodeId, slot: SlotAt, at: egui::Pos2) {
+        let boxes = &self.canvas.boxes;
+        let story = self.library.as_ref().ok().zip(self.index());
+        let story = story.and_then(|(library, index)| {
+            let entry = &library.entries[index];
+            entry.story().zip(entry.look.view)
+        });
+        let Some((story, view)) = story else {
+            return;
+        };
+        let Some(kind) = graph::boxed(story, id, slot) else {
+            return;
+        };
+        let place = inspector::beside(story, id, slot, &kind, |id| boxes.size(id));
+        let place = place.unwrap_or_default();
+        if story.same_written(id, slot).len() > 1 {
+            let what = What::Same {
+                id,
+                at: slot,
+                place,
+            };
+            self.canvas.menu = Some(Menu::new(what, view.to_window(at), at));
+            return;
+        }
+        let made = self.with_story(|history, look| {
+            let new = graph::turn(&mut history.story, (id, slot), false, place)?;
+            look.choose([new]);
+            Ok(())
+        });
+        self.refused(made);
     }
 
     // ------------------------------------------------------- what is done ---
@@ -1058,10 +1255,21 @@ impl Stories {
         if index.is_none() && !self.in_lines {
             return;
         }
+        let shown = library.position(&self.open).filter(|_| !self.in_lines);
+        let before = shown.and_then(|index| library.entries[index].story().cloned());
         if let Err(problem) = library.step(index, redo) {
             self.note = problem;
         }
-        self.with_story(|history, look| look.keep(&history.story));
+        let boxes = &self.canvas.boxes;
+        let entry = shown.map(|index| &mut library.entries[index]);
+        if let Some(entry) = entry {
+            if let Some(history) = &entry.history {
+                entry.look.keep(&history.story);
+                let size = |id| boxes.size(id);
+                let changed = before.and_then(|before| changed(&before, &history.story, size));
+                entry.look.frame = changed.map(Frame::Show);
+            }
+        }
     }
 
     fn frame(&mut self, frame: Frame) {
@@ -1116,19 +1324,16 @@ impl Stories {
         self.note = "Put all boxes in order. Ctrl+Z takes it back.".to_owned();
     }
 
-    fn join(&mut self, pin: (NodeId, graph::Slot), logic: NodeId, how: graph::Join) {
+    fn join(&mut self, pin: (NodeId, SlotAt), logic: NodeId, how: graph::Join) {
         let joined = self.with_story(|history, look| {
             let joined = graph::join(&mut history.story, pin, logic, how)?;
             look.choose(joined);
             if joined.is_none() {
-                look.line = Some(Wire::Logic(pin.0, pin.1));
+                look.line = Some(Wire::Value(pin.0, pin.1));
             }
             Ok(())
         });
-        if let Some(Err(refused)) = joined {
-            let refused: graph::Refused = refused;
-            refused.words().clone_into(&mut self.note);
-        }
+        self.refused(joined);
     }
 
     fn apply(&mut self, ask: Ask, at: Option<egui::Pos2>, from: Option<End>) {
@@ -1137,28 +1342,49 @@ impl Stories {
                 let Ok(library) = &self.library else {
                     return;
                 };
-                let first = |list: &[facts::Thing]| {
-                    list.first().map_or_else(String::new, |t| t.key.clone())
-                };
-                let defaults = Defaults {
-                    who: first(&library.facts.who),
-                    monster: first(&library.facts.monsters),
-                    item: first(&library.facts.items),
-                };
+                let defaults = library.facts.defaults();
                 let on = at.unwrap_or_default();
-                let at = canvas::place(on, from);
                 let part = self.canvas.lane_at(on).and_then(plan::Part::during);
-                let added = self.with_story(|history, look| {
-                    let mut kind = graph::new_kind(name, &history.story, &defaults)?;
-                    // In the part of the quest in whose lane it is put.
-                    if let (Some(during), Some(part)) = (graph::during_mut(&mut kind), part) {
-                        *during = part;
-                    }
-                    let id = graph::add(&mut history.story, kind, at, from)?;
+                let wanted = graph::OFFERS.iter().find(|offer| offer.name == name);
+                let boxes = &self.canvas.boxes;
+                let index = self
+                    .library
+                    .as_ref()
+                    .ok()
+                    .and_then(|l| l.position(&self.open));
+                let entry = self.library.as_mut().ok().zip(index);
+                let entry = entry.map(|(library, index)| &mut library.entries[index]);
+                let added = entry.and_then(|entry| {
+                    let (history, look) = (entry.history.as_mut()?, &mut entry.look);
+                    let story = &mut history.story;
+                    let ready = wanted.and_then(|offer| offer.ready(story, &defaults));
+                    let id = if let Some(ready) = ready {
+                        graph::add_ready(story, &ready, [0, 0], None).inspect(|id| {
+                            // Beside each other, and where the last one is
+                            // wanted.
+                            if let Some(node) = graph::node_mut(story, *id) {
+                                node.at = canvas::place(on, from, &node.kind);
+                            }
+                            layout::gather(story, *id, |id| boxes.size(id));
+                            if let Some(End::Slot(to, slot)) = from {
+                                // What does not fit stays alone, and is asked
+                                // about.
+                                let _ = graph::plug_new(story, (to, slot), *id);
+                            }
+                        })
+                    } else {
+                        let mut kind = graph::new_kind(name, story, &defaults)?;
+                        // In the part of the quest in whose lane it is put.
+                        if let (Some(during), Some(part)) = (graph::during_mut(&mut kind), part) {
+                            *during = part;
+                        }
+                        let at = canvas::place(on, from, &kind);
+                        graph::add(story, kind, at, from)
+                    }?;
                     look.choose([id]);
                     Some(id)
                 });
-                if let Some(new) = added.flatten() {
+                if let Some(new) = added {
                     self.ask_join(new, from, on);
                     self.tab = Tab::Box;
                     self.focus = true;
@@ -1197,8 +1423,15 @@ impl Stories {
             Ask::Disconnect(line) => {
                 self.with_story(|h, _| graph::disconnect(&mut h.story, line));
             }
+            Ask::Go(id) => self.go(id),
             // Done by `menus`, which knows of what.
-            Ask::Join(_) => {}
+            Ask::Join(_)
+            | Ask::Choose(_)
+            | Ask::Write(_)
+            | Ask::TurnIntoBox
+            | Ask::Same(_)
+            | Ask::WriteIn
+            | Ask::WriteInAll => {}
             Ask::FrameChosen => self.frame(Frame::Chosen),
         }
     }
@@ -1210,7 +1443,7 @@ impl Stories {
         };
         let pin = (id, slot);
         let waits = self.with_story(|history, look| {
-            let alone = graph::users(&history.story, new).is_empty();
+            let alone = history.story.fed_from(new).is_empty();
             let view = look.view?;
             (alone && graph::is_taken(&history.story, pin)).then(|| view.to_window(at))
         });
@@ -1376,12 +1609,24 @@ impl Stories {
             ),
             ("Drag from a dot to a box", "Draw a line: what comes next"),
             ("Drag from a dot to nowhere", "Add the box that comes next"),
+            ("Click a field on a box", "Choose or write what is in it"),
+            (
+                "Drag from a square to a box of its colour, or back",
+                "That box gives what is needed there",
+            ),
             (
                 "Drag from a diamond to a condition, or back",
                 "Attach the condition. If there is one: and, or, replace",
             ),
-            ("Drag from a diamond to nowhere", "Add a condition"),
-            ("Alt + click a dot or diamond", "Take its line away"),
+            (
+                "Drag from a square or diamond to nowhere",
+                "Add a box that fits there",
+            ),
+            (
+                "Drag a value off its field",
+                "Make a box of it, which can feed other slots too",
+            ),
+            ("Alt + click a dot, square or diamond", "Take its line away"),
             (
                 "Right click",
                 "Menu: add a box, or what can be done with one",
@@ -1416,6 +1661,33 @@ impl Stories {
                     });
             });
     }
+}
+
+/// Around all boxes that are not the same in both, where they are now, or were
+/// if they are gone.
+fn changed(
+    before: &story::file::StoryFile,
+    now: &story::file::StoryFile,
+    size: impl Fn(NodeId) -> egui::Vec2,
+) -> Option<egui::Rect> {
+    let rect = |node: &story::file::Node| {
+        let size = boxes::small_size(&node.kind).unwrap_or_else(|| size(node.id));
+        egui::Rect::from_min_size(boxes::corner(node.at), size)
+    };
+    let others = |from: &story::file::StoryFile| {
+        let nodes = from.nodes.iter().map(|node| (node.id, node.clone()));
+        nodes.collect::<std::collections::HashMap<_, _>>()
+    };
+    let (old, new) = (others(before), others(now));
+    let here = now
+        .nodes
+        .iter()
+        .filter(|node| old.get(&node.id) != Some(*node));
+    let gone = before
+        .nodes
+        .iter()
+        .filter(|node| !new.contains_key(&node.id));
+    here.chain(gone).map(rect).reduce(egui::Rect::union)
 }
 
 /// The story told as text. Returns the box of a line that was clicked.

@@ -4,18 +4,26 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use engine::egui::{
-    self, epaint::CubicBezierShape, pos2, vec2, Align2, Color32, CornerRadius, CursorIcon, FontId,
-    Key, Painter, PointerButton, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
+    self, pos2, vec2, Align2, Color32, CursorIcon, FontId, Key, Painter, PointerButton, Pos2, Rect,
+    Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
 };
-use story::file::StoryFile;
-use story::{NodeId, Problem};
+use story::file::{Kind, StoryFile};
+use story::{Held, NodeId, Problem, SlotAt, SlotType};
 
-use super::boxes::{self, corner, Boxes, Drawn, HEAD, PAD, WIDTH};
-use super::graph::{self, End, Flow, Group, Pin, Slot, Wire, GRID};
+use super::boxes::{self, corner, Boxes, Drawn, HEAD, WIDTH};
+use super::fields::{self, Field, Looks};
+use super::graph::{self, End, Flow, Group, Pin, Refused, Wire, GRID};
 use super::history::History;
 use super::layout;
 use super::menu::{Menu, What};
+use super::paint::{
+    self, chip, curve, dotted, elided, pin, Light, Style, LIT, NO, PAPER, PROBLEM, USABLE, WARNING,
+    YES,
+};
+pub use super::paint::{color, type_color};
 use super::plan::{self, Part, Plan};
+use super::route::{Side, Tip, Want};
+use super::ways::{self, curved, draft, Ways};
 use super::words::{self, Tone, Words};
 use crate::workspace::CHOSEN;
 
@@ -24,23 +32,8 @@ use crate::workspace::CHOSEN;
 const SMALL: f32 = 0.5;
 /// How near to a pin, on the monitor, the mouse has to be.
 const REACH: f32 = 11.0;
-const PROBLEM: Color32 = Color32::from_rgb(255, 92, 80);
-const WARNING: Color32 = Color32::from_rgb(255, 190, 70);
-const LIT: Color32 = Color32::from_rgb(255, 232, 150);
-const PAPER: Color32 = Color32::from_rgb(24, 24, 27);
-
-pub fn color(group: Group) -> Color32 {
-    let (r, g, b) = match group {
-        Group::Begins => (48, 112, 62),
-        Group::Conversation => (48, 84, 138),
-        Group::Deciding => (30, 108, 112),
-        Group::Conditions => (104, 66, 156),
-        Group::Remembering => (104, 98, 34),
-        Group::Items => (138, 84, 36),
-        Group::Quest => (136, 48, 66),
-    };
-    Color32::from_rgb(r, g, b)
-}
+/// How many seconds the words stay that say why something is not possible.
+const REFUSED: f64 = 4.0;
 
 /// The colours of the lines, and what they mean.
 const LINES: [(Color32, &str); 4] = [
@@ -50,10 +43,14 @@ const LINES: [(Color32, &str); 4] = [
     (Color32::from_rgb(222, 194, 96), "without a conversation"),
 ];
 
-/// The lines of conditions.
-const LOGIC: Color32 = Color32::from_rgb(190, 146, 255);
-const YES: Color32 = Color32::from_rgb(96, 214, 120);
-const NO: Color32 = Color32::from_rgb(238, 98, 92);
+/// The types of values that have a colour, and what it says.
+const VALUES: [(SlotType, &str); 5] = [
+    (SlotType::Number, "number"),
+    (SlotType::Item, "item"),
+    (SlotType::Monster, "monster"),
+    (SlotType::Person, "person"),
+    (SlotType::YesNo, "yes or no"),
+];
 
 fn line_color(from: &Drawn, to: &Drawn, flow: Flow) -> (Color32, bool) {
     let silent = LINES[3].0;
@@ -121,6 +118,8 @@ pub enum Frame {
     Reveal,
     /// This part of the canvas.
     Part(Rect),
+    /// The same, but it only moves the view, and only if it has to.
+    Show(Rect),
 }
 
 /// How one story is looked at.
@@ -155,14 +154,22 @@ impl Look {
     }
 }
 
+/// What a value box gives for the pretended character.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Says {
+    pub text: String,
+    /// If it says yes or no.
+    pub yes: Option<bool>,
+}
+
 /// What a try-out went through.
 #[derive(Default)]
 pub struct Lit {
     pub visited: HashSet<NodeId>,
     pub ways: HashSet<(NodeId, NodeId)>,
     pub current: Option<NodeId>,
-    /// What each logic box says for the pretended character.
-    pub answers: HashMap<NodeId, bool>,
+    /// What each value box gives for the pretended character.
+    pub values: HashMap<NodeId, Says>,
     /// The entries that are not offered now, and why.
     pub closed: HashMap<NodeId, String>,
 }
@@ -186,7 +193,45 @@ enum Drag {
     },
     Line {
         from: End,
+        /// Where it may end.
+        fits: Fits,
     },
+    /// A value that is written in a slot, on its way to become a box.
+    Value {
+        from: (NodeId, SlotAt),
+    },
+}
+
+/// Where a line that is being drawn may end.
+#[derive(Default)]
+struct Fits {
+    boxes: HashSet<NodeId>,
+    slots: HashSet<(NodeId, SlotAt)>,
+}
+
+impl Fits {
+    fn of(story: &StoryFile, from: End) -> Self {
+        match from {
+            End::Flow(..) => {
+                let steps = story.nodes.iter().filter(|n| graph::has_input(&n.kind));
+                Self {
+                    boxes: steps.map(|node| node.id).collect(),
+                    slots: HashSet::new(),
+                }
+            }
+            End::Slot(id, at) => Self {
+                boxes: story.boxes_for(id, at).into_iter().collect(),
+                slots: HashSet::new(),
+            },
+            End::Gives(id) => {
+                let slots: HashSet<_> = story.slots_for(id).into_iter().collect();
+                Self {
+                    boxes: slots.iter().map(|(id, _)| *id).collect(),
+                    slots,
+                }
+            }
+        }
+    }
 }
 
 /// The canvas, whichever story is on it.
@@ -203,6 +248,9 @@ pub struct Canvas {
     plan: Plan,
     /// The frames of the lanes of the plan.
     lanes: Vec<Rect>,
+    ways: Ways,
+    /// Why something was not possible, where on the canvas, and since when.
+    refused: Option<(String, Pos2, f64)>,
 }
 
 impl Default for Canvas {
@@ -216,6 +264,8 @@ impl Default for Canvas {
             space: Rect::NOTHING,
             plan: Plan::default(),
             lanes: Vec::new(),
+            ways: Ways::default(),
+            refused: None,
         }
     }
 }
@@ -232,9 +282,11 @@ pub struct Around<'a> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Under {
     Output(NodeId, Pin),
-    Slot(NodeId, Slot),
-    /// Where a logic box says yes or no.
+    Slot(NodeId, SlotAt),
+    /// Where a value box gives what it gives.
     Gives(NodeId),
+    /// Something on a box that can be changed there.
+    Field(NodeId, Field),
     Box(NodeId),
     Line(Wire),
     Nothing,
@@ -244,7 +296,11 @@ impl Under {
     /// The box that it is or belongs to.
     fn id(self) -> Option<NodeId> {
         match self {
-            Self::Output(id, _) | Self::Slot(id, _) | Self::Gives(id) | Self::Box(id) => Some(id),
+            Self::Output(id, _)
+            | Self::Slot(id, _)
+            | Self::Gives(id)
+            | Self::Field(id, _)
+            | Self::Box(id) => Some(id),
             Self::Line(_) | Self::Nothing => None,
         }
     }
@@ -273,6 +329,13 @@ impl Canvas {
             Some(Drag::Boxes { lanes, .. }) => lanes.clone(),
             _ => plan::frames(&self.plan, &history.story, |id| self.boxes.size(id)),
         };
+        let moving = match &self.drag {
+            Some(Drag::Boxes { starts, .. }) => Some(starts.iter().map(|(id, _)| *id).collect()),
+            _ => None,
+        };
+        let titles = self.titles(&history.story);
+        self.ways
+            .update(&history.story, &self.boxes, &titles, moving.as_ref());
         let mut note = None;
         let mut view = self.view(look, history);
         let before = view;
@@ -308,17 +371,20 @@ impl Canvas {
                     Some(self.under(&history.story, view, from))
                 };
                 let at = view.to_canvas(from);
+                let line = |from: End| Drag::Line {
+                    from,
+                    fits: Fits::of(&history.story, from),
+                };
                 match on {
-                    Some(Under::Output(id, pin)) => Drag::Line {
-                        from: End::Flow(id, pin),
-                    },
-                    Some(Under::Slot(id, slot)) => Drag::Line {
-                        from: End::Slot(id, slot),
-                    },
-                    Some(Under::Gives(id)) => Drag::Line {
-                        from: End::Gives(id),
-                    },
-                    Some(Under::Box(id)) => {
+                    Some(Under::Output(id, pin)) => line(End::Flow(id, pin)),
+                    Some(Under::Slot(id, slot)) => line(End::Slot(id, slot)),
+                    Some(Under::Gives(id)) => line(End::Gives(id)),
+                    Some(Under::Field(id, Field::Slot(at)))
+                        if fields::written(&history.story, id, Field::Slot(at)) > 0 =>
+                    {
+                        Drag::Value { from: (id, at) }
+                    }
+                    Some(Under::Box(id) | Under::Field(id, _)) => {
                         if !look.chosen.contains(&id) {
                             if !(ctrl || shift) {
                                 look.chosen.clear();
@@ -351,6 +417,7 @@ impl Canvas {
             self.drag = drag;
         }
         let mut dropped = None;
+        let mut taken = None;
         let mut into = None;
         if let (Some(drag), Some(now)) = (&self.drag, pointer) {
             let at = view.to_canvas(now);
@@ -402,9 +469,15 @@ impl Canvas {
                     let inside = boxes.map(|node| node.id);
                     look.choose(inside.chain(before.iter().copied()));
                 }
-                Drag::Line { from } => {
+                Drag::Line { from, .. } => {
                     if response.drag_stopped() {
                         dropped = Some((*from, now));
+                    }
+                }
+                Drag::Value { from } => {
+                    ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+                    if response.drag_stopped() {
+                        taken = Some((*from, now));
                     }
                 }
             }
@@ -415,6 +488,16 @@ impl Canvas {
         if let Some((from, now)) = dropped {
             note = self.drop_line(history, look, view, from, now);
         }
+        if let Some((from, now)) = taken {
+            note = self.drop_value(history, look, view, from, now);
+        }
+        if let Some(words) = &note {
+            if dropped.is_some() || taken.is_some() {
+                let at = pointer.map_or(self.space.center(), |now| view.to_canvas(now));
+                let since = ui.input(|i| i.time);
+                self.refused = Some((words.clone(), at, since));
+            }
+        }
 
         if response.clicked() {
             match hovered {
@@ -422,18 +505,22 @@ impl Canvas {
                     graph::disconnect(&mut history.story, Wire::Flow(id, pin));
                 }
                 Under::Slot(id, slot) if alt => {
-                    graph::disconnect(&mut history.story, Wire::Logic(id, slot));
+                    graph::disconnect(&mut history.story, Wire::Value(id, slot));
+                }
+                Under::Field(id, field) if !(ctrl || shift) => {
+                    look.choose([id]);
+                    self.use_field(&mut history.story, look, around, view, id, field);
                 }
                 Under::Line(line) => {
                     look.choose([]);
                     look.line = Some(line);
                 }
                 Under::Slot(id, slot)
-                    if graph::has_wire(&history.story, Wire::Logic(id, slot))
+                    if graph::has_wire(&history.story, Wire::Value(id, slot))
                         && !(ctrl || shift) =>
                 {
                     look.choose([]);
-                    look.line = Some(Wire::Logic(id, slot));
+                    look.line = Some(Wire::Value(id, slot));
                 }
                 on => match on.id() {
                     Some(id) if ctrl || shift => {
@@ -452,12 +539,25 @@ impl Canvas {
             let on = self.under(&history.story, view, at);
             let line = match on {
                 Under::Output(id, pin) => Some(Wire::Flow(id, pin)),
-                Under::Slot(id, slot) => Some(Wire::Logic(id, slot)),
                 Under::Line(line) => Some(line),
+                _ => None,
+            };
+            // Slots have a menu of their own; an empty condition has none.
+            let slot = match on {
+                Under::Slot(id, at) | Under::Field(id, Field::Slot(at)) => {
+                    let node = graph::node(&history.story, id);
+                    let slot = node.and_then(|node| node.kind.slot(at));
+                    slot.filter(|slot| slot.holds != Held::Empty)
+                        .map(|_| (id, at))
+                }
                 _ => None,
             };
             let line = line.filter(|line| graph::has_wire(&history.story, *line));
             let what = match (line, on.id()) {
+                _ if let Some((id, at)) = slot => {
+                    look.choose([id]);
+                    What::Slot { id, at }
+                }
                 (Some(line), _) => {
                     look.choose([]);
                     look.line = Some(line);
@@ -467,7 +567,7 @@ impl Canvas {
                     if !look.chosen.contains(&id) {
                         look.choose([id]);
                     }
-                    What::Boxes
+                    What::Boxes { only: look.only() }
                 }
                 (None, None) => What::Add { from: None },
             };
@@ -478,6 +578,9 @@ impl Canvas {
         look.view = Some(view);
         if view != before {
             look.framed = None;
+            // They stand at a field.
+            let menu = self.menu.take();
+            self.menu = menu.filter(|menu| !menu.what.is_at_field());
         }
         let scene = Scene {
             story: &history.story,
@@ -488,13 +591,25 @@ impl Canvas {
             into,
         };
         self.draw(ui, &painter, &scene);
+        if let Some((words, at, since)) = &self.refused {
+            let left = since + REFUSED - ui.input(|i| i.time);
+            if left > 0.0 {
+                paint::bubble(&painter, view.to_window(*at), words, self.space);
+                let left = std::time::Duration::from_secs_f64(left);
+                ui.ctx().request_repaint_after(left);
+            } else {
+                self.refused = None;
+            }
+        }
         if self.drag.is_none() && self.menu.is_none() {
             self.hint(&response, &history.story, around, hovered);
             match hovered {
                 Under::Output(..) | Under::Slot(..) | Under::Gives(_) => {
                     ui.ctx().set_cursor_icon(CursorIcon::Crosshair)
                 }
-                Under::Line(..) => ui.ctx().set_cursor_icon(CursorIcon::PointingHand),
+                Under::Line(..) | Under::Field(..) => {
+                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                }
                 _ if space_held && response.hovered() => {
                     ui.ctx().set_cursor_icon(CursorIcon::Grab);
                 }
@@ -514,6 +629,17 @@ impl Canvas {
             Some(Part::of(during, story))
         });
         parts.any(|of| of != part).then_some(part)
+    }
+
+    #[cfg(test)]
+    pub fn way(&self, wire: Wire) -> Option<&[Pos2]> {
+        self.ways.get(wire)
+    }
+
+    /// What the bubble says, if something was not possible.
+    #[cfg(test)]
+    pub fn why_not(&self) -> Option<&str> {
+        self.refused.as_ref().map(|(words, ..)| words.as_str())
     }
 
     pub fn lane_at(&self, at: Pos2) -> Option<Part> {
@@ -545,7 +671,7 @@ impl Canvas {
             return None;
         };
         let node = graph::node(story, to)?;
-        let line = match from {
+        match from {
             End::Flow(id, pin) => {
                 if to == id {
                     // Let go where it began, unless it was led to the input.
@@ -554,76 +680,204 @@ impl Canvas {
                         return None;
                     }
                 }
-                graph::connect(story, (id, pin), to).map(|()| Wire::Flow(id, pin))
-            }
-            End::Slot(id, _) | End::Gives(id) if id == to => return None,
-            End::Slot(id, slot) => {
-                return self.attach(story, look, (id, slot), to, (now, at));
-            }
-            End::Gives(logic) => {
-                // The pin that is nearest: of the answers of a choice, or the
-                // free one.
-                let drawn = self.boxes.get(to)?;
-                let slots = drawn.slots.iter().filter(|(slot, _)| match slot {
-                    Slot::Input(_) => graph::asked(&node.kind, *slot).is_none(),
-                    _ => true,
-                });
-                let by = |at: Vec2| (corner(node.at) + at).distance(view.to_canvas(now));
-                let slot = slots.min_by(|a, b| by(a.1).total_cmp(&by(b.1)));
-                // A "not" that has something already.
-                let slot = slot.or(drawn.slots.first()).map(|(slot, _)| *slot);
-                let Some(slot) = slot else {
-                    return Some(if node.kind.is_value() {
-                        "A check asks nothing else. Join two of them with an \"and\" or an \"or\"."
-                            .to_owned()
-                    } else {
-                        "This box has no condition. A \"Condition\" box before it can ask one."
-                            .to_owned()
-                    });
-                };
-                return self.attach(story, look, (to, slot), logic, (now, at));
-            }
-        };
-        match line {
-            Ok(line) => {
+                if let Err(refused) = graph::connect(story, (id, pin), to) {
+                    return said(refused);
+                }
                 look.choose([]);
-                look.line = Some(line);
+                look.line = Some(Wire::Flow(id, pin));
                 None
             }
-            Err(refused) => Some(refused.words().to_owned()),
+            End::Slot(id, _) | End::Gives(id) if id == to => None,
+            End::Slot(id, slot) => self.attach(story, look, (id, slot), to, (now, at)),
+            End::Gives(value) => {
+                let slot = self.slot_near(story, to, value, at)?;
+                match slot {
+                    Ok(slot) => self.attach(story, look, (to, slot), value, (now, at)),
+                    Err(words) => Some(words),
+                }
+            }
         }
     }
 
-    /// Attaches a logic box to a condition pin, or asks what is to become of
-    /// the one that is there. `at`: in the window and on the canvas.
+    /// The slot of a box that a line from a value box is meant for: the one it
+    /// was let go on, or the nearest one that it fits. Else why there is none.
+    fn slot_near(
+        &self,
+        story: &StoryFile,
+        to: NodeId,
+        value: NodeId,
+        at: Pos2,
+    ) -> Option<Result<SlotAt, String>> {
+        let node = graph::node(story, to)?;
+        let drawn = self.boxes.get(to)?;
+        let inside = at - corner(node.at);
+        let on = drawn.field(inside).and_then(|place| match place.field {
+            Field::Slot(at) => Some(at),
+            _ => None,
+        });
+        let by = |place: Vec2| (place - inside).length();
+        let pins = drawn.slots.iter().filter(|(.., place)| by(*place) <= 12.0);
+        let pin = pins.min_by(|a, b| by(a.2).total_cmp(&by(b.2)));
+        if let Some(slot) = pin.map(|(slot, ..)| *slot).or(on) {
+            return Some(match story.can_plug(to, slot, value) {
+                Ok(()) => Ok(slot),
+                Err(unfit) => Err(unfit.to_string()),
+            });
+        }
+        let gives = graph::node(story, value)?.kind.gives()?;
+        let slots = drawn.slots.iter().filter(|(_, takes, _)| *takes == gives);
+        let mut slots: Vec<_> = slots.collect();
+        slots.sort_by(|a, b| by(a.2).total_cmp(&by(b.2)));
+        let fits = slots
+            .iter()
+            .find(|(slot, ..)| story.can_plug(to, *slot, value).is_ok());
+        if let Some((slot, ..)) = fits {
+            return Some(Ok(*slot));
+        }
+        let first = slots.first().map(|(slot, ..)| *slot);
+        let why = first.and_then(|slot| story.can_plug(to, slot, value).err());
+        Some(Err(why.map_or_else(
+            || format!("This box has no slot for {gives}."),
+            |why| why.to_string(),
+        )))
+    }
+
+    /// Attaches a value box to a slot, or asks what is to become of the
+    /// condition that is there. `at`: in the window and on the canvas.
     fn attach(
         &mut self,
         story: &mut StoryFile,
         look: &mut Look,
-        pin: (NodeId, Slot),
+        pin: (NodeId, SlotAt),
         logic: NodeId,
         at: (Pos2, Pos2),
     ) -> Option<String> {
-        let now = graph::node(story, pin.0).and_then(|node| graph::asked(&node.kind, pin.1));
+        let now = graph::node(story, pin.0).and_then(|node| graph::fed(&node.kind, pin.1));
         if now == Some(logic) {
             return None;
         }
-        if graph::is_taken(story, pin) && graph::node(story, logic)?.kind.is_value() {
+        if graph::is_taken(story, pin) && story.can_plug(pin.0, pin.1, logic).is_ok() {
             self.menu = Some(Menu::new(What::Join { pin, logic }, at.0, at.1));
             return None;
         }
-        match graph::attach(story, pin, logic) {
-            Ok(()) => {
-                look.choose([]);
-                // An "and" always takes it at its last pin.
-                let node = graph::node(story, pin.0)?;
-                let mut lines = graph::attached(&node.kind);
-                let slot = lines.find(|(_, id)| *id == logic).map(|(slot, _)| slot);
-                look.line = slot.map(|slot| Wire::Logic(pin.0, slot));
+        if let Err(refused) = graph::attach(story, pin, logic) {
+            return said(refused);
+        }
+        look.choose([]);
+        let node = graph::node(story, pin.0)?;
+        let slot = if graph::fed(&node.kind, pin.1) == Some(logic) {
+            Some(pin.1)
+        } else {
+            // An "and" always takes it at its last pin.
+            let mut lines = graph::attached(&node.kind);
+            lines.find(|(_, id)| *id == logic).map(|(slot, _)| slot)
+        };
+        look.line = slot.map(|slot| Wire::Value(pin.0, slot));
+        None
+    }
+
+    /// A written value was dragged off its slot: it becomes a box where it was
+    /// let go.
+    fn drop_value(
+        &mut self,
+        history: &mut History,
+        look: &mut Look,
+        view: View,
+        (id, slot): (NodeId, SlotAt),
+        now: Pos2,
+    ) -> Option<String> {
+        let at = view.to_canvas(now);
+        let story = &mut history.story;
+        let on = story.nodes.iter().find(|node| {
+            let drawn = self.boxes.get(node.id);
+            drawn.is_some_and(|drawn| drawn.rect(node.at).contains(at))
+        });
+        if let Some(on) = on {
+            // Back where it was: nothing was meant.
+            let words = "Let it go beside the boxes, and it becomes a box of its own.";
+            return (on.id != id).then(|| words.to_owned());
+        }
+        let kind = graph::boxed(story, id, slot)?;
+        let place = place(at, Some(End::Slot(id, slot)), &kind);
+        if story.same_written(id, slot).len() > 1 {
+            let what = What::Same {
+                id,
+                at: slot,
+                place,
+            };
+            self.menu = Some(Menu::new(what, now, at));
+            return None;
+        }
+        match graph::turn(story, (id, slot), false, place) {
+            Ok(new) => {
+                look.choose([new]);
                 None
             }
-            Err(refused) => Some(refused.words().to_owned()),
+            Err(refused) => said(refused),
         }
+    }
+
+    /// A field was clicked.
+    fn use_field(
+        &mut self,
+        story: &mut StoryFile,
+        look: &mut Look,
+        around: &Around,
+        view: View,
+        id: NodeId,
+        field: Field,
+    ) {
+        let place = self.boxes.get(id).and_then(|drawn| {
+            let place = drawn.fields.iter().find(|place| place.field == field)?;
+            Some((place.rect, place.shown.looks))
+        });
+        let (Some((rect, looks)), Some(node)) = (place, graph::node_mut(story, id)) else {
+            return;
+        };
+        let rect = view.rect(rect.translate(corner(node.at).to_vec2()));
+        match (looks, field) {
+            (Looks::Fed(..), Field::Slot(at)) => {
+                look.choose([]);
+                look.line = Some(Wire::Value(id, at));
+            }
+            (Looks::Button, _) => {
+                let defaults = around.words.facts.defaults();
+                graph_add(&mut node.kind, field, &defaults);
+            }
+            _ => {
+                self.menu = Menu::at_field(id, field, looks, rect, view.scale, &node.kind);
+            }
+        }
+    }
+
+    /// Where the menu of a field stands: for what is asked by the command line.
+    pub fn open_field(&mut self, story: &StoryFile, view: View, id: NodeId, field: Field) {
+        let node = graph::node(story, id);
+        let drawn = self.boxes.get(id);
+        if let Some((node, drawn)) = node.zip(drawn) {
+            if let Some(place) = drawn.fields.iter().find(|place| place.field == field) {
+                let rect = view.rect(place.rect.translate(corner(node.at).to_vec2()));
+                let looks = place.shown.looks;
+                self.menu = Menu::at_field(id, field, looks, rect, view.scale, &node.kind);
+            }
+        }
+    }
+
+    /// Where the lanes are named: lines rather go around that.
+    fn titles(&self, story: &StoryFile) -> Vec<Rect> {
+        let lanes = self.plan.lanes.iter().zip(&self.lanes);
+        let titles = lanes.map(|(lane, frame)| {
+            let by = 12.0 + title_after(story, lane, *frame);
+            #[expect(clippy::cast_precision_loss, reason = "they are short")]
+            let wide = lane.title.len() as f32 * 8.4;
+            let wide = wide.min(frame.width() - by - 12.0).max(1.0);
+            // So that no line runs along the frame.
+            Rect::from_min_max(
+                frame.min + vec2(by, -8.0),
+                frame.min + vec2(by + wide, 33.0),
+            )
+        });
+        titles.collect()
     }
 
     /// The view of this frame, with what was asked to be brought into it.
@@ -649,7 +903,7 @@ impl Canvas {
             nodes.map(|node| Rect::from_min_size(corner(node.at), self.boxes.size(node.id)));
         let lanes = self.lanes.iter().copied().filter(|_| all);
         let part = match frame {
-            Frame::Part(part) => Some(part),
+            Frame::Part(part) | Frame::Show(part) => Some(part),
             _ => rects.chain(lanes).reduce(Rect::union),
         };
         let Some(bounds) = part else {
@@ -661,6 +915,15 @@ impl Canvas {
                 return view;
             }
             view.scale = view.scale.max(0.9);
+        } else if let Frame::Show(_) = frame {
+            let shown = view.rect(bounds);
+            let seen = shown.intersect(self.space.shrink(10.0));
+            if seen.is_positive() && seen.area() > 0.6 * shown.area() {
+                return view;
+            }
+            let room = self.space.shrink(40.0).size().max(vec2(64.0, 64.0));
+            let fit = (room.x / bounds.width()).min(room.y / bounds.height());
+            view.scale = view.scale.min(fit).max(0.1);
         } else {
             let room = self.space.shrink(40.0).size().max(vec2(64.0, 64.0));
             let fit = (room.x / bounds.width()).min(room.y / bounds.height());
@@ -697,143 +960,27 @@ impl Canvas {
             let outputs = drawn.outputs.iter();
             let outputs = outputs.map(|(pin, at)| (Under::Output(node.id, *pin), place + *at));
             let slots = drawn.slots.iter();
-            let slots = slots.map(|(slot, at)| (Under::Slot(node.id, *slot), place + *at));
+            let slots = slots.map(|(slot, _, at)| (Under::Slot(node.id, *slot), place + *at));
             let gives = drawn.gives(node.at).map(|at| (Under::Gives(node.id), at));
             let pins = outputs.chain(slots).chain(gives);
             let pins = pins.map(|(pin, at)| (pin, at.distance(point)));
-            // Not half of the box when it is small on the monitor.
-            let near = pins.filter(|(_, by)| *by <= reach.min(16.0));
+            let field = drawn.field(point - place);
+            // Not half of the box when it is small on the monitor, and not
+            // what is beside it.
+            let reach = reach.min(if field.is_some() { 7.0 } else { 16.0 });
+            let near = pins.filter(|(_, by)| *by <= reach);
             if let Some((pin, _)) = near.min_by(|a, b| a.1.total_cmp(&b.1)) {
                 return pin;
+            }
+            if let Some(field) = field.filter(|_| view.scale >= USABLE) {
+                return Under::Field(node.id, field.field);
             }
             if rect.contains(point) {
                 return Under::Box(node.id);
             }
         }
-        let near = |points: Vec<Pos2>| {
-            Rect::from_points(&points).expand(reach).contains(point)
-                && points
-                    .windows(2)
-                    .any(|part| distance_to(point, part[0], part[1]) <= 6.0 / view.scale)
-        };
-        for node in story.nodes.iter().rev() {
-            for (slot, logic) in graph::attached(&node.kind) {
-                if self
-                    .logic_curve(story, node.id, slot, logic)
-                    .is_some_and(near)
-                {
-                    return Under::Line(Wire::Logic(node.id, slot));
-                }
-            }
-        }
-        for node in story.nodes.iter().rev() {
-            for (pin, to) in graph::outputs(&node.kind) {
-                if self.curve(story, node.id, pin, to).is_some_and(near) {
-                    return Under::Line(Wire::Flow(node.id, pin));
-                }
-            }
-        }
-        Under::Nothing
-    }
-
-    /// The way of a line.
-    fn curve(&self, story: &StoryFile, from: NodeId, pin: Pin, to: NodeId) -> Option<Vec<Pos2>> {
-        let from_at = graph::node(story, from)?.at;
-        let to_at = graph::node(story, to)?.at;
-        self.way(
-            (self.boxes.get(from)?, from_at),
-            pin,
-            (self.boxes.get(to)?, to_at),
-        )
-    }
-
-    /// The way of a line, on which it hides behind as few boxes as possible.
-    fn way(
-        &self,
-        (from, from_at): (&Drawn, [i32; 2]),
-        pin: Pin,
-        (to, to_at): (&Drawn, [i32; 2]),
-    ) -> Option<Vec<Pos2>> {
-        let (start, stop) = (from.output(from_at, pin)?, to.input(to_at)?);
-        let (source, target) = (from.rect(from_at), to.rect(to_at));
-        if pin == Pin::Done {
-            if stop.y > start.y && stop.x > start.x {
-                return Some(rounded(&[start, pos2(start.x, stop.y), stop]));
-            }
-            return Some(curved(lead(pin, start, stop)));
-        }
-        let in_row = |id: NodeId| self.plan.row.contains(&id);
-        if in_row(to.id) && !in_row(from.id) {
-            // Up out of the lane, and above it to the row of the stages.
-            let lane = self.lanes.iter().find(|lane| lane.contains(start));
-            if let Some(lane) = lane.filter(|lane| lane.top() > target.bottom()) {
-                let (above, to) = (lane.top() - 20.0, stop.x - 30.0);
-                if (4.0..=30.0).contains(&(to - start.x)) {
-                    let up = [pos2(to, start.y), pos2(to, stop.y)];
-                    return Some(rounded(&[start, up[0], up[1], stop]));
-                }
-                let out = start.x + 14.0;
-                return Some(rounded(&[
-                    start,
-                    pos2(out, start.y),
-                    pos2(out, above),
-                    pos2(to, above),
-                    pos2(to, stop.y),
-                    stop,
-                ]));
-            }
-        }
-        let steep = (stop.y - start.y).abs() > 70.0;
-        if steep && stop.x > start.x + 24.0 {
-            // Up or down in the gap beside the box, not behind what is above
-            // the next one.
-            let x = start.x + 16.0;
-            return Some(rounded(&[start, pos2(x, start.y), pos2(x, stop.y), stop]));
-        }
-        if stop.x >= start.x {
-            return Some(curved(bend(start, stop)));
-        }
-        // Back to the left: between the rows, or below both boxes.
-        let (out, across) = if target.top() > source.bottom() + 20.0 {
-            (26.0, target.top() - 18.0)
-        } else if target.bottom() + 20.0 < source.top() {
-            (14.0, target.bottom() + 18.0)
-        } else {
-            (14.0, source.bottom().max(target.bottom()) + 18.0)
-        };
-        // Beside the pins of answers.
-        let answers = to
-            .slots
-            .iter()
-            .any(|(slot, _)| matches!(slot, Slot::Answer(_)));
-        let into = if answers && across > stop.y {
-            50.0
-        } else {
-            20.0
-        };
-        Some(rounded(&[
-            start,
-            pos2(start.x + out, start.y),
-            pos2(start.x + out, across),
-            pos2(stop.x - into, across),
-            pos2(stop.x - into, stop.y),
-            stop,
-        ]))
-    }
-
-    /// The same for a line from a logic box to a condition pin.
-    fn logic_curve(
-        &self,
-        story: &StoryFile,
-        to: NodeId,
-        slot: Slot,
-        logic: NodeId,
-    ) -> Option<Vec<Pos2>> {
-        let start = self.boxes.get(logic)?;
-        let end = self.boxes.get(to)?;
-        let start = start.gives(graph::node(story, logic)?.at)?;
-        let at = graph::node(story, to)?.at;
-        Some(logic_way(start, (end, at), slot, end.slot(at, slot)?))
+        let line = self.ways.near(point, 6.0 / view.scale);
+        line.map_or(Under::Nothing, Under::Line)
     }
 
     fn draw(&self, ui: &Ui, painter: &Painter, scene: &Scene) {
@@ -858,21 +1005,19 @@ impl Canvas {
 
         for node in &story.nodes {
             for (pin, to) in graph::outputs(&node.kind) {
-                let (Some(from), Some(end), Some(to_at)) =
-                    (self.boxes.get(node.id), self.boxes.get(to), ats.get(&to))
-                else {
+                let (Some(from), Some(end)) = (self.boxes.get(node.id), self.boxes.get(to)) else {
                     continue;
                 };
-                let Some(points) = self.way((from, node.at), pin, (end, *to_at)) else {
+                let line = Wire::Flow(node.id, pin);
+                let Some(points) = self.ways.get(line) else {
                     continue;
                 };
-                if !Rect::from_points(&points).expand(10.0).intersects(visible) {
+                if !is_visible(points, visible) {
                     continue;
                 }
                 let flow = flows.get(&node.id).copied().unwrap_or_default();
                 let (mut color, dashed) = line_color(from, end, flow);
                 let mut width = 2.0;
-                let line = Wire::Flow(node.id, pin);
                 let went = around.lit.is_some_and(|l| l.ways.contains(&(node.id, to)));
                 if went {
                     (color, width) = (LIT, 4.0);
@@ -882,39 +1027,34 @@ impl Canvas {
                 } else if hovered == Under::Line(line) {
                     width = 3.5;
                 }
-                curve(painter, view.path(&points), color, width, dashed && !went);
+                curve(painter, view.path(points), color, width, dashed && !went);
             }
         }
         let tree = self.lit_tree(story, look, hovered);
         for node in &story.nodes {
-            for (slot, logic) in graph::attached(&node.kind) {
-                let (Some(from), Some(to), Some(at)) = (
-                    self.boxes.get(logic),
-                    self.boxes.get(node.id),
-                    ats.get(&logic),
-                ) else {
+            for (slot, value) in graph::attached(&node.kind) {
+                let line = Wire::Value(node.id, slot);
+                let type_ = self.boxes.get(value).and_then(|drawn| drawn.type_);
+                let (Some(points), Some(type_)) = (self.ways.get(line), type_) else {
                     continue;
                 };
-                let (Some(start), Some(end)) = (from.gives(*at), to.slot(node.at, slot)) else {
-                    continue;
-                };
-                let points = logic_way(start, (to, node.at), slot, end);
-                if !Rect::from_points(&points).expand(10.0).intersects(visible) {
+                if !is_visible(points, visible) {
                     continue;
                 }
-                let line = Wire::Logic(node.id, slot);
-                let answer = around.lit.and_then(|lit| lit.answers.get(&logic));
-                let mut color = answer.map_or(LOGIC, |yes| if *yes { YES } else { NO });
-                let mut width = 1.6;
+                let says = around.lit.and_then(|lit| lit.values.get(&value));
+                let mut color = value_color(type_, says);
+                let mut width = 1.7;
                 let whole = tree.pin == Some((node.id, slot)) || tree.boxes.contains(&node.id);
-                if whole && tree.boxes.contains(&logic) {
+                if whole && tree.boxes.contains(&value) {
                     width = 3.0;
                     color = color.lerp_to_gamma(Color32::WHITE, 0.35);
                 }
                 if look.line == Some(line) {
                     (color, width) = (CHOSEN, 3.0);
+                } else if hovered == Under::Line(line) {
+                    width = 3.0;
                 }
-                dotted(painter, &view.path(&points), color, width);
+                dotted(painter, &view.path(points), color, width);
             }
         }
 
@@ -940,23 +1080,33 @@ impl Canvas {
                 visited: around.lit.is_some_and(|l| l.visited.contains(&drawn.id)),
                 current: around.lit.is_some_and(|l| l.current == Some(drawn.id)),
                 in_tree: tree.boxes.contains(&drawn.id),
-                answer: around.lit.and_then(|l| l.answers.get(&drawn.id)).copied(),
+                answer: around
+                    .lit
+                    .and_then(|lit| lit.values.get(&drawn.id))
+                    .and_then(|says| says.yes),
             };
             let closed = around.lit.is_some_and(|l| l.closed.contains_key(&drawn.id));
             // Those that are not offered now step back.
             let mut painter = painter.clone();
-            if closed && !style.chosen {
+            let fits = match &self.drag {
+                Some(Drag::Line { from, fits }) => {
+                    let (End::Flow(id, _) | End::Slot(id, _) | End::Gives(id)) = from;
+                    *id == drawn.id || fits.boxes.contains(&drawn.id)
+                }
+                _ => true,
+            };
+            if closed && !style.chosen || !fits {
                 painter.set_opacity(0.4);
             }
             let painter = &painter;
-            if drawn.shape == boxes::Shape::Logic {
-                draw_logic(painter, drawn, node.at, view, ppp, style);
-            } else {
-                let number = self.plan.number(drawn.id);
-                let title = number.map(|number| format!("{} {number}", drawn.title));
-                let title = title.as_ref().unwrap_or(&drawn.title);
-                draw_box(painter, drawn, title, node.at, view, ppp, style);
-            }
+            let number = self.plan.number(drawn.id);
+            let title = number.map(|number| format!("{} {number}", drawn.title));
+            let title = title.as_ref().unwrap_or(&drawn.title);
+            let field = match hovered {
+                Under::Field(id, field) if id == drawn.id => Some(field),
+                _ => None,
+            };
+            paint::draw(painter, drawn, title, node.at, view, ppp, &style, field);
             for (output, at) in &drawn.outputs {
                 let at = view.to_window(corner(node.at) + *at);
                 let leads = graph::target(&node.kind, *output).is_some();
@@ -964,13 +1114,18 @@ impl Canvas {
                 pin(painter, at, view.scale, leads, hot);
             }
             if let Some(at) = drawn.input(node.at) {
-                pin(painter, view.to_window(at), view.scale, true, false);
+                let wanted = matches!(
+                    &self.drag,
+                    Some(Drag::Line { from: End::Flow(id, _), .. }) if *id != drawn.id
+                );
+                pin(painter, view.to_window(at), view.scale, true, wanted);
             }
             self.draw_slots(painter, scene, drawn, node, &tree, ppp);
         }
         if view.scale < SMALL {
             self.draw_lane_titles(painter, scene);
         }
+        self.draw_values(painter, scene, &ats, visible);
         self.draw_new_line(painter, scene, &ats);
         self.legend(painter);
         if story.nodes.is_empty() {
@@ -987,14 +1142,14 @@ impl Canvas {
     /// The conditions behind what the mouse is on, or behind what is chosen.
     fn lit_tree(&self, story: &StoryFile, look: &Look, hovered: Under) -> Tree {
         let line = match (hovered, look.line) {
-            (Under::Slot(id, slot) | Under::Line(Wire::Logic(id, slot)), _)
-            | (_, Some(Wire::Logic(id, slot))) => Some((id, slot)),
+            (Under::Slot(id, slot) | Under::Line(Wire::Value(id, slot)), _)
+            | (_, Some(Wire::Value(id, slot))) => Some((id, slot)),
             _ => None,
         };
         let root = match (hovered, line) {
             (Under::Gives(id), _) => Some(id),
             (_, Some((id, slot))) => {
-                graph::node(story, id).and_then(|node| graph::asked(&node.kind, slot))
+                graph::node(story, id).and_then(|node| graph::fed(&node.kind, slot))
             }
             _ => hovered.id().or(look.only()),
         };
@@ -1046,11 +1201,16 @@ impl Canvas {
             let font = FontId::proportional((size * 2.0).floor() / 2.0);
             let pad = (12.0 * view.scale).max(6.0);
             // The line from the stage comes down at the left.
-            let by = if lane.follows.is_empty() || view.scale < SMALL {
+            let small = view.scale < SMALL;
+            let after = if small {
                 0.0
             } else {
-                58.0 * view.scale
+                title_after(scene.story, lane, *frame)
             };
+            let first = frame.left() + 12.0;
+            let begins = pos2(first + after, frame.top() + if small { 0.0 } else { 22.0 });
+            let most = (frame.width() - 160.0).clamp(0.0, 160.0);
+            let by = (self.ways.beside(begins, most) - first) * view.scale;
             let room = (rect.width() - 2.0 * pad - by).max(20.0);
             let title = elided(painter, &lane.title, font, color, room);
             // Of a wide lane, beside what of it is in the window.
@@ -1087,7 +1247,7 @@ impl Canvas {
         }
     }
 
-    /// The condition pins of a box.
+    /// The pins for values of a box.
     fn draw_slots(
         &self,
         painter: &Painter,
@@ -1098,74 +1258,133 @@ impl Canvas {
         ppp: f32,
     ) {
         let view = scene.view;
-        let wanted =
-            matches!(self.drag, Some(Drag::Line { from: End::Gives(id) }) if id != node.id);
-        let mark = |at: Pos2, fill: Option<Color32>, color: Color32, big: bool| {
-            let size = (6.0 * view.scale).clamp(2.5, 11.0) * if big { 1.5 } else { 1.0 };
-            let points = vec![
-                at - vec2(0.0, size),
-                at + vec2(size, 0.0),
-                at + vec2(0.0, size),
-                at - vec2(size, 0.0),
-            ];
-            let fill = fill.unwrap_or(PAPER);
-            painter.add(Shape::convex_polygon(points, fill, Stroke::new(1.5, color)));
+        // While a line is drawn, only those light up at which it may end.
+        let drawing = match &self.drag {
+            Some(Drag::Line { from, fits }) => Some((*from, fits)),
+            _ => None,
         };
-        let size = ((11.0 * view.scale) * 4.0).floor() / 4.0;
-        let always = (size * ppp >= 5.0).then(|| FontId::proportional(size));
-        for (slot, at) in &drawn.slots {
+        let values = scene.around.lit.map(|lit| &lit.values);
+        let always = paint::font(11.0, view.scale, ppp);
+        for (slot, type_, at) in &drawn.slots {
             let at = view.to_window(corner(node.at) + *at);
-            let asked = graph::asked(&node.kind, *slot);
-            let hot = scene.hovered == Under::Slot(node.id, *slot)
-                || tree.pin == Some((node.id, *slot)) && asked.is_some();
-            let answers = scene.around.lit.map(|lit| &lit.answers);
-            let color = match (asked, answers) {
-                (Some(asked), Some(answers)) => match answers.get(&asked) {
-                    Some(true) => YES,
-                    Some(false) => NO,
-                    None => LOGIC,
-                },
-                (None, Some(_)) if !matches!(slot, Slot::Input(_)) => YES,
-                _ => LOGIC,
+            let fed = graph::fed(&node.kind, *slot);
+            let light = match drawing {
+                Some((End::Slot(id, from), _)) if (id, from) == (node.id, *slot) => Light::Hot,
+                Some((_, fits)) if fits.slots.contains(&(node.id, *slot)) => Light::Fits,
+                Some(_) => Light::Dim,
+                None if scene.hovered == Under::Slot(node.id, *slot)
+                    || tree.pin == Some((node.id, *slot)) && fed.is_some() =>
+                {
+                    Light::Hot
+                }
+                None => Light::Normal,
             };
-            mark(at, asked.is_some().then_some(color), color, hot || wanted);
-            if asked.is_some() {
-                continue;
-            }
-            let Some(font) = always.clone() else {
+            let yes_no = *type_ == SlotType::YesNo;
+            let color = match (fed, values) {
+                (Some(fed), Some(values)) => value_color(*type_, values.get(&fed)),
+                // Without a condition it is always possible.
+                (None, Some(_)) if yes_no && !matches!(slot, SlotAt::Input(_)) => YES,
+                _ => type_color(*type_),
+            };
+            paint::mark(painter, at, view.scale, *type_, color, fed.is_some(), light);
+            let (Some(font), None) = (always.clone(), fed) else {
                 continue;
             };
             let gray = Color32::from_rgb(158, 140, 190);
-            let by = 9.0 * view.scale;
-            match slot {
-                Slot::When => {
-                    painter.text(
-                        at + vec2(by, -1.0),
-                        Align2::LEFT_CENTER,
-                        "always",
-                        font,
-                        gray,
-                    );
+            let by = boxes::BY_PIN * view.scale;
+            let (at, side) = match slot {
+                SlotAt::When => (at + vec2(by, -1.0), Align2::LEFT_CENTER),
+                SlotAt::Answer(_) => (at - vec2(by, 0.0), Align2::RIGHT_CENTER),
+                _ => continue,
+            };
+            painter.text(at, side, "always", font, gray);
+        }
+        if let (Some(at), Some(type_)) = (drawn.gives(node.at), drawn.type_) {
+            let says = values.and_then(|values| values.get(&node.id));
+            let light = match drawing {
+                Some((End::Gives(id), _)) if id == node.id => Light::Hot,
+                Some((End::Slot(..), fits)) if fits.boxes.contains(&node.id) => Light::Fits,
+                Some(_) => Light::Dim,
+                None if scene.hovered == Under::Gives(node.id) => Light::Hot,
+                None => Light::Normal,
+            };
+            let at = view.to_window(at);
+            let color = value_color(type_, says);
+            let used = tree.used.contains(&node.id);
+            paint::mark(painter, at, view.scale, type_, color, used, light);
+        }
+    }
+
+    /// What every value is for the pretended character: on its box, and on the
+    /// lines that are long enough to have room for it.
+    fn draw_values(
+        &self,
+        painter: &Painter,
+        scene: &Scene,
+        ats: &HashMap<NodeId, [i32; 2]>,
+        visible: Rect,
+    ) {
+        let view = scene.view;
+        let Some(lit) = scene.around.lit.filter(|_| view.scale >= 0.3) else {
+            return;
+        };
+        for node in &scene.story.nodes {
+            for (slot, value) in graph::attached(&node.kind) {
+                let type_ = self.boxes.get(value).and_then(|drawn| drawn.type_);
+                let way = self.ways.get(Wire::Value(node.id, slot));
+                let (Some(says), Some(type_), Some(way)) = (lit.values.get(&value), type_, way)
+                else {
+                    continue;
+                };
+                if !is_visible(way, visible) {
+                    continue;
                 }
-                Slot::Answer(_) => {
-                    painter.text(
-                        at - vec2(by, 0.0),
-                        Align2::RIGHT_CENTER,
-                        "always",
-                        font,
-                        gray,
+                let color = value_color(type_, Some(says));
+                let (length, middle) = ways::middle(way);
+                let wide = paint::chip_width(painter, &says.text, view.scale);
+                if length * view.scale > wide + 20.0 {
+                    chip(
+                        painter,
+                        view.to_window(middle),
+                        &says.text,
+                        color,
+                        view.scale,
                     );
+                    continue;
                 }
-                Slot::Input(_) => {}
+                // At the end of the field that it feeds.
+                let Some(drawn) = self.boxes.get(node.id) else {
+                    continue;
+                };
+                let mut fields = drawn.fields.iter();
+                if let Some(place) = fields.find(|place| {
+                    // Not again what stands there.
+                    place.field == Field::Slot(slot) && place.shown.text != says.text
+                }) {
+                    let right = corner(node.at) + place.rect.right_center().to_vec2();
+                    let at = view.to_window(right) - vec2(wide * 0.5 - 4.0, 0.0);
+                    chip(painter, at, &says.text, color, view.scale);
+                }
             }
         }
-        if let Some(at) = drawn.gives(node.at) {
-            let at = view.to_window(at);
-            let answer = scene.around.lit.and_then(|lit| lit.answers.get(&node.id));
-            let color = answer.map_or(LOGIC, |yes| if *yes { YES } else { NO });
-            let is_used = tree.used.contains(&node.id);
-            let hot = scene.hovered == Under::Gives(node.id);
-            mark(at, is_used.then_some(color), color, hot);
+        for drawn in &self.boxes.all {
+            let (Some(at), Some(says), Some(type_)) =
+                (ats.get(&drawn.id), lit.values.get(&drawn.id), drawn.type_)
+            else {
+                continue;
+            };
+            // What it holds stands on it.
+            let node = graph::node(scene.story, drawn.id);
+            if node.is_some_and(|node| node.kind.is_constant()) {
+                continue;
+            }
+            let rect = drawn.rect(*at);
+            if rect.expand(60.0).intersects(visible) {
+                let color = value_color(type_, Some(says));
+                let wide = paint::chip_width(painter, &says.text, view.scale);
+                let at = view.to_window(rect.left_bottom()) + vec2(wide * 0.5 + 8.0, 1.0);
+                chip(painter, at, &says.text, color, view.scale);
+            }
         }
     }
 
@@ -1173,7 +1392,23 @@ impl Canvas {
     fn draw_new_line(&self, painter: &Painter, scene: &Scene, ats: &HashMap<NodeId, [i32; 2]>) {
         let view = scene.view;
         let (from, to, waits) = match (&self.drag, self.pointer, &self.menu) {
-            (Some(Drag::Line { from }), Some(at), _) => (*from, at, false),
+            (Some(Drag::Line { from, .. }), Some(at), _) => (*from, at, false),
+            (Some(Drag::Value { from: (id, slot) }), Some(at), _) => {
+                let node = graph::node(scene.story, *id);
+                let place = self.boxes.get(*id).zip(node).and_then(|(drawn, node)| {
+                    let mut fields = drawn.fields.iter();
+                    let place = fields.find(|place| place.field == Field::Slot(*slot))?;
+                    Some((place, node.kind.slot(*slot)?.takes, node.at))
+                });
+                if let Some((place, type_, box_at)) = place {
+                    let color = type_color(type_);
+                    let from = place.rect.left_center() + corner(box_at).to_vec2();
+                    let line = [view.to_window(at), view.to_window(from)];
+                    dotted(painter, &line, color, 2.0);
+                    chip(painter, line[0], &place.shown.text, color, view.scale);
+                }
+                return;
+            }
             (Some(Drag::Choice { from, .. }), Some(at), _) => {
                 let frame = view.rect(Rect::from_two_pos(*from, at));
                 let fill = CHOSEN.gamma_multiply(0.08);
@@ -1187,10 +1422,10 @@ impl Canvas {
                     let line = ats.get(&pin.0).and_then(|at| {
                         let end = self.boxes.get(pin.0)?.slot(*at, pin.1)?;
                         let start = self.boxes.get(logic)?.gives(*ats.get(&logic)?)?;
-                        Some(hang(start, end, pin.1))
+                        Some(loose(start, Side::Below, end, ways::comes_from(pin.1)))
                     });
                     if let Some(points) = line {
-                        dotted(painter, &view.path(&curved(points)), CHOSEN, 3.0);
+                        dotted(painter, &view.path(&points), CHOSEN, 3.0);
                     }
                     return;
                 }
@@ -1199,27 +1434,41 @@ impl Canvas {
             _ => return,
         };
         let place = |id: NodeId| Some((self.boxes.get(id)?, *ats.get(&id)?));
+        let mut color = CHOSEN;
         let points = match from {
             End::Flow(id, pin) => {
                 let start = place(id).and_then(|(drawn, at)| drawn.output(at, pin));
-                start.map(|start| lead(pin, start, to))
+                let side = match pin {
+                    Pin::Done => Side::Below,
+                    _ => Side::Right,
+                };
+                start.map(|start| loose(start, side, to, Side::Left))
             }
-            End::Slot(id, slot) => {
-                let end = place(id).and_then(|(drawn, at)| drawn.slot(at, slot));
-                end.map(|end| hang(to, end, slot))
-            }
-            End::Gives(id) => {
-                let start = place(id).and_then(|(drawn, at)| drawn.gives(at));
-                start.map(|start| hang(start, to, Slot::When))
-            }
+            End::Slot(id, slot) => place(id).and_then(|(drawn, at)| {
+                let known = drawn.slots.iter().find(|(known, ..)| *known == slot);
+                let yes_no = known.is_some_and(|(_, type_, _)| *type_ == SlotType::YesNo);
+                color = known.map_or(CHOSEN, |(_, type_, _)| type_color(*type_));
+                let side = if yes_no { Side::Below } else { Side::Right };
+                let end = drawn.slot(at, slot)?;
+                Some(loose(to, side, end, ways::comes_from(slot)))
+            }),
+            End::Gives(id) => place(id).and_then(|(drawn, at)| {
+                color = drawn.type_.map_or(CHOSEN, type_color);
+                let side = ways::gives_to(drawn);
+                let into = match side {
+                    Side::Below => Side::Above,
+                    _ => Side::Left,
+                };
+                Some(loose(drawn.gives(at)?, side, to, into))
+            }),
         };
-        let Some(points) = points.map(|points| view.path(&curved(points))) else {
+        let Some(points) = points.map(|points| view.path(&points)) else {
             return;
         };
         if matches!(from, End::Flow(..)) {
-            curve(painter, points, CHOSEN, 2.5, waits);
+            curve(painter, points, color, 2.5, waits);
         } else {
-            dotted(painter, &points, CHOSEN, 2.5);
+            dotted(painter, &points, color, 2.5);
         }
     }
 
@@ -1250,7 +1499,7 @@ impl Canvas {
             self.space.left_bottom() - vec2(0.0, 28.0),
             self.space.right_bottom(),
         );
-        painter.rect_filled(strip, 0.0, PAPER.gamma_multiply(0.92));
+        painter.rect_filled(strip, 0.0, PAPER);
         let mut at = self.space.left_bottom() + vec2(14.0, -14.0);
         for (i, (color, what)) in LINES.iter().enumerate() {
             let end = at + vec2(22.0, 0.0);
@@ -1273,15 +1522,21 @@ impl Canvas {
             );
             at.x = words.right() + 18.0;
         }
-        let end = at + vec2(22.0, 0.0);
-        dotted(painter, &[at, end], LOGIC, 1.8);
-        let words = painter.text(
-            end + vec2(6.0, 0.0),
-            Align2::LEFT_CENTER,
-            "condition: yes or no",
-            FontId::proportional(12.0),
-            Color32::from_gray(165),
-        );
+        let mut words = Rect::from_min_size(at, Vec2::ZERO);
+        for (type_, what) in VALUES {
+            let end = at + vec2(20.0, 0.0);
+            let color = type_color(type_);
+            dotted(painter, &[at, end], color, 1.8);
+            paint::mark(painter, end, 1.0, type_, color, true, Light::Normal);
+            words = painter.text(
+                end + vec2(10.0, 0.0),
+                Align2::LEFT_CENTER,
+                what,
+                FontId::proportional(12.0),
+                Color32::from_gray(165),
+            );
+            at.x = words.right() + 16.0;
+        }
         if !self.plan.line.is_empty() {
             at.x = words.right() + 18.0;
             let end = at + vec2(22.0, 0.0);
@@ -1299,45 +1554,67 @@ impl Canvas {
     /// All words of a box and its problems, or the whole condition of a pin,
     /// while the mouse is on it.
     fn hint(&self, response: &egui::Response, story: &StoryFile, around: &Around, on: Under) {
-        let says = |yes: bool| {
-            if yes {
-                (YES, "For the pretended character: yes")
-            } else {
-                (NO, "For the pretended character: no")
-            }
+        let says = |id: NodeId| around.lit.and_then(|lit| lit.values.get(&id));
+        let now = |ui: &mut Ui, says: &Says| {
+            let words = format!("For the pretended character: {}", says.text);
+            match says.yes {
+                Some(yes) => ui.colored_label(if yes { YES } else { NO }, words),
+                None => ui.strong(words),
+            };
         };
-        let answer = |id: NodeId| around.lit.and_then(|lit| lit.answers.get(&id)).copied();
         let (id, slot) = match on {
-            Under::Slot(id, slot) | Under::Line(Wire::Logic(id, slot)) => (id, Some(slot)),
+            Under::Slot(id, slot) | Under::Line(Wire::Value(id, slot)) => (id, Some(slot)),
+            Under::Field(id, Field::Slot(slot)) => (id, Some(slot)),
             Under::Box(id) | Under::Gives(id) => (id, None),
-            Under::Output(..) | Under::Line(_) | Under::Nothing => return,
+            Under::Field(..) | Under::Output(..) | Under::Line(_) | Under::Nothing => return,
         };
         let Some(node) = graph::node(story, id) else {
             return;
         };
-        if let Some(slot) = slot {
-            let asked = graph::asked(&node.kind, slot);
-            let words = around.words.condition(asked);
+        if let Some(info) = slot.and_then(|slot| node.kind.slot(slot)) {
+            let fed = graph::fed(&node.kind, info.at);
+            let words = around.words.plain().slot(&info);
+            let boxed = !story.same_written(id, info.at).is_empty();
+            let on_pin = !matches!(on, Under::Field(..));
             response.clone().on_hover_ui_at_pointer(|ui| {
                 ui.set_max_width(420.0);
-                match (slot, asked) {
-                    (Slot::Input(_), None) => {
-                        ui.label("Free: attach one more condition here.");
+                match (info.takes, fed) {
+                    (SlotType::YesNo, None) => {
+                        ui.label(match info.at {
+                            SlotAt::Input(_) => "Free: attach one more condition here.",
+                            _ => "Always. Drag from here to ask for something.",
+                        });
                     }
-                    (_, None) => {
-                        ui.label("Always. Drag from here to ask for something.");
-                    }
-                    (Slot::Input(_), Some(_)) => {
+                    (SlotType::YesNo, Some(_)) => {
+                        if !matches!(info.at, SlotAt::Input(_)) {
+                            ui.strong("Only if");
+                        }
                         ui.label(words);
                     }
-                    (_, Some(_)) => {
-                        ui.strong("Only if");
+                    (takes, fed) => {
+                        let name = fields::slot_name(&node.kind, info.at);
+                        ui.strong(words::capital(&name));
                         ui.label(words);
+                        let has_boxes = !matches!(takes, SlotType::Spot | SlotType::Story);
+                        if fed.is_some() {
+                            ui.weak("A box gives it. Right click for what can be done.");
+                        } else if on_pin {
+                            ui.weak(format!("Drag from here to a box that gives {takes}."));
+                        } else if boxed {
+                            ui.weak("Click to change it. Drag it off to make a box of it.");
+                        } else if has_boxes {
+                            ui.weak("Click to choose.");
+                        }
+                        if info.constant && has_boxes {
+                            ui.weak(
+                                "It has to be known when the story is loaded: only a box in \
+                                 which it is chosen or written fits.",
+                            );
+                        }
                     }
                 }
-                if let Some(yes) = asked.and_then(answer) {
-                    let (color, words) = says(yes);
-                    ui.colored_label(color, words);
+                if let Some(says) = fed.and_then(says) {
+                    now(ui, says);
                 }
             });
             return;
@@ -1348,29 +1625,24 @@ impl Canvas {
         response.clone().on_hover_ui_at_pointer(|ui| {
             ui.set_max_width(380.0);
             ui.strong(format!("{}  (box {id})", content.title));
-            if let Some(yes) = answer(id) {
-                let (color, words) = says(yes);
-                ui.colored_label(color, words);
+            if let Some(says) = says(id) {
+                now(ui, says);
             }
             if let Some(why) = around.lit.and_then(|lit| lit.closed.get(&id)) {
                 ui.colored_label(NO, format!("Not offered now: {why}"));
             }
-            if matches!(
-                node.kind,
-                story::file::Kind::And { .. }
-                    | story::file::Kind::Or { .. }
-                    | story::file::Kind::Not { .. }
-            ) {
-                ui.label(around.words.condition(Some(id)));
-            }
-            if let Some(during) = graph::during(&node.kind).filter(|_| self.plan.quest) {
-                ui.weak(around.words.during(during));
-            }
-            for (tone, text) in &content.rows {
-                match tone {
-                    Tone::Condition => ui.weak(text),
-                    _ => ui.label(text),
-                };
+            if node.kind.is_value() {
+                ui.label(around.words.brief(&node.kind));
+            } else {
+                if let Some(during) = graph::during(&node.kind).filter(|_| self.plan.quest) {
+                    ui.weak(around.words.during(during));
+                }
+                for (tone, text) in &content.lines() {
+                    match tone {
+                        Tone::Condition => ui.weak(text),
+                        _ => ui.label(text),
+                    };
+                }
             }
             for (_, name) in content.pins.iter().filter(|(_, name)| !name.is_empty()) {
                 ui.label(format!("- {name}"));
@@ -1381,6 +1653,57 @@ impl Canvas {
             }
         });
     }
+}
+
+/// Words for whoever tried it, if there are any.
+fn said(refused: Refused) -> Option<String> {
+    Some(refused.words()).filter(|words| !words.is_empty())
+}
+
+/// One more item to take or give.
+fn graph_add(kind: &mut Kind, field: Field, defaults: &graph::Defaults) {
+    fields::add_item(kind, field, defaults);
+}
+
+/// The colour of a value: in a try-out green for yes and red for no.
+fn value_color(type_: SlotType, says: Option<&Says>) -> Color32 {
+    match says.and_then(|says| says.yes) {
+        Some(true) => YES,
+        Some(false) => NO,
+        None => type_color(type_),
+    }
+}
+
+fn is_visible(points: &[Pos2], visible: Rect) -> bool {
+    Rect::from_points(points).expand(10.0).intersects(visible)
+}
+
+/// A line that hangs in the air at one end.
+fn loose(from: Pos2, side: Side, to: Pos2, into: Side) -> Vec<Pos2> {
+    let tip = |at, side| Tip {
+        at,
+        side,
+        straight: 0.0,
+    };
+    draft(&Want {
+        from: tip(from, side),
+        to: tip(to, into),
+        apart: 0.0,
+        ends: (NodeId(0), None),
+    })
+}
+
+/// How far in the title of a lane begins: to the right of the line that comes
+/// down from the stage.
+fn title_after(story: &StoryFile, lane: &plan::Lane, frame: Rect) -> f32 {
+    let Part::Stage(id) = lane.part else {
+        return 0.0;
+    };
+    let stage = story.node(id).filter(|_| !lane.follows.is_empty());
+    stage.map_or(0.0, |stage| {
+        let line = corner(stage.at).x + boxes::DONE;
+        (line + 6.0 - frame.left()).clamp(0.0, (frame.width() - 160.0).max(0.0))
+    })
 }
 
 /// What is drawn, and how it is looked at.
@@ -1396,9 +1719,9 @@ struct Scene<'a> {
 
 /// Conditions that are shown together.
 struct Tree {
-    pin: Option<(NodeId, Slot)>,
+    pin: Option<(NodeId, SlotAt)>,
     boxes: BTreeSet<NodeId>,
-    /// All logic boxes of the story that something asks.
+    /// All value boxes of the story that something needs.
     used: HashSet<NodeId>,
 }
 
@@ -1413,20 +1736,6 @@ pub fn lane_color(part: Part) -> Color32 {
         Part::Lost => (255, 92, 80),
     };
     Color32::from_rgb(r, g, b)
-}
-
-/// One line of text, cut where the room ends.
-fn elided(
-    painter: &Painter,
-    text: &str,
-    font: FontId,
-    color: Color32,
-    room: f32,
-) -> std::sync::Arc<egui::Galley> {
-    let format = egui::TextFormat::simple(font, color);
-    let mut job = egui::text::LayoutJob::single_section(text.to_owned(), format);
-    job.wrap = egui::text::TextWrapping::truncate_at_width(room);
-    painter.layout_job(job)
 }
 
 /// How far all boxes move, so that the one that is held stands on the grid.
@@ -1448,12 +1757,6 @@ fn move_by(held: NodeId, starts: &[(NodeId, [i32; 2])], by: Vec2, snap: bool) ->
     [to[0] - start[0], to[1] - start[1]]
 }
 
-fn distance_to(point: Pos2, a: Pos2, b: Pos2) -> f32 {
-    let (way, to) = (b - a, point - a);
-    let along = to.dot(way) / way.length_sq().max(1e-6);
-    (to - way * along.clamp(0.0, 1.0)).length()
-}
-
 fn bend(from: Pos2, to: Pos2) -> [Pos2; 4] {
     let by = to - from;
     if by.x >= 0.0 {
@@ -1466,306 +1769,6 @@ fn bend(from: Pos2, to: Pos2) -> [Pos2; 4] {
     [from, from + vec2(pull, drop), to + vec2(-pull, drop), to]
 }
 
-/// The way of a line from an output to an input.
-fn lead(pin: Pin, from: Pos2, to: Pos2) -> [Pos2; 4] {
-    if pin != Pin::Done {
-        return bend(from, to);
-    }
-    // That of a stage is at its lower edge.
-    let by = to - from;
-    let down = vec2(0.0, (by.y.abs() * 0.7).clamp(20.0, 140.0));
-    let side = vec2((by.x.abs() * 0.5).clamp(14.0, 140.0), 0.0);
-    [from, from + down, to - side, to]
-}
-
-/// A line from below a logic box to a condition pin: from above to the pin of
-/// a box, from the left to that of an answer.
-fn hang(from: Pos2, to: Pos2, slot: Slot) -> [Pos2; 4] {
-    let by = to - from;
-    let pull = if by.y >= 0.0 {
-        (by.y * 0.5).clamp(10.0, 120.0)
-    } else {
-        (by.y.abs() * 0.4 + 40.0).min(200.0)
-    };
-    let down = vec2(0.0, pull);
-    if let Slot::Answer(_) = slot {
-        let side = vec2((by.x.abs() * 0.5).clamp(16.0, 80.0), 0.0);
-        return [from, from + down.max(vec2(0.0, by.y * 0.7)), to - side, to];
-    }
-    [from, from + down, to - down, to]
-}
-
-/// The same between two boxes: from far away beside what is above the box, not
-/// behind it.
-fn logic_way(from: Pos2, (of, at): (&Drawn, [i32; 2]), slot: Slot, to: Pos2) -> Vec<Pos2> {
-    let by = to - from;
-    let answer = matches!(slot, Slot::Answer(_));
-    if by.x.abs() < 130.0 || by.y < 100.0 || answer {
-        return curved(hang(from, to, slot));
-    }
-    let rect = of.rect(at);
-    let beside = if by.x > 0.0 {
-        rect.left() - 20.0
-    } else {
-        rect.right() + 20.0
-    };
-    let (below, above) = (from.y + 14.0, to.y - 16.0);
-    rounded(&[
-        from,
-        pos2(from.x, below),
-        pos2(beside, below),
-        pos2(beside, above),
-        pos2(to.x, above),
-        to,
-    ])
-}
-
-/// Points along a curve.
-fn curved(points: [Pos2; 4]) -> Vec<Pos2> {
-    let curve = CubicBezierShape::from_points_stroke(points, false, PAPER, Stroke::NONE);
-    (0..=32_u8)
-        .map(|step| curve.sample(f32::from(step) / 32.0))
-        .collect()
-}
-
-/// Straight lines with round corners.
-fn rounded(points: &[Pos2]) -> Vec<Pos2> {
-    let mut path: Vec<Pos2> = points.first().copied().into_iter().collect();
-    for corner in points.windows(3) {
-        let [before, at, after] = [corner[0], corner[1], corner[2]];
-        let (back, on) = (before - at, after - at);
-        let radius = 14.0_f32.min(back.length() * 0.5).min(on.length() * 0.5);
-        let (start, end) = (
-            at + back.normalized() * radius,
-            at + on.normalized() * radius,
-        );
-        path.extend((0..=6_u8).map(|step| {
-            let t = f32::from(step) / 6.0;
-            start.lerp(at, t).lerp(at.lerp(end, t), t)
-        }));
-    }
-    path.extend(points.last());
-    path
-}
-
-fn dotted(painter: &Painter, path: &[Pos2], color: Color32, width: f32) {
-    let stroke = Stroke::new(width, color);
-    painter.extend(Shape::dashed_line(path, stroke, 4.0, 3.0));
-}
-
-fn curve(painter: &Painter, path: Vec<Pos2>, color: Color32, width: f32, dashed: bool) {
-    let stroke = Stroke::new(width, color);
-    if dashed {
-        painter.extend(Shape::dashed_line(&path, stroke, 7.0, 5.0));
-    } else {
-        painter.add(Shape::line(path, stroke));
-    }
-}
-
-fn pin(painter: &Painter, at: Pos2, scale: f32, full: bool, hot: bool) {
-    let size = (5.0 * scale).clamp(2.0, 9.0) * if hot { 1.6 } else { 1.0 };
-    let color = if hot { CHOSEN } else { Color32::from_gray(205) };
-    let fill = if full || hot { color } else { PAPER };
-    painter.circle(at, size, fill, Stroke::new(1.5, color));
-}
-
-struct Style {
-    chosen: bool,
-    hovered: bool,
-    /// Some(true): an error.
-    problem: Option<bool>,
-    visited: bool,
-    current: bool,
-    /// A logic box behind the pin that is looked at.
-    in_tree: bool,
-    /// What a logic box says in a try-out.
-    answer: Option<bool>,
-}
-
-impl Style {
-    fn edge(&self) -> Stroke {
-        match (self.chosen, self.problem) {
-            (true, _) => Stroke::new(2.5, CHOSEN),
-            (_, Some(true)) => Stroke::new(2.5, PROBLEM),
-            (_, Some(false)) => Stroke::new(1.5, WARNING),
-            _ if self.hovered => Stroke::new(1.5, Color32::from_gray(190)),
-            _ => Stroke::new(1.0, Color32::from_gray(78)),
-        }
-    }
-}
-
-fn tone_color(tone: Tone) -> Color32 {
-    match tone {
-        Tone::Name => Color32::from_rgb(255, 226, 150),
-        Tone::Text | Tone::Output => Color32::from_gray(225),
-        Tone::Empty => Color32::from_rgb(240, 150, 130),
-        Tone::Condition => Color32::from_rgb(200, 170, 250),
-    }
-}
-
-/// The mark of a box that has a problem.
-fn exclamation(painter: &Painter, at: Pos2, error: bool, scale: f32) {
-    let color = if error { PROBLEM } else { WARNING };
-    let size = (9.0 * scale).clamp(5.0, 16.0);
-    painter.circle_filled(at, size, color);
-    let font = FontId::proportional(size * 1.5);
-    painter.text(at, Align2::CENTER_CENTER, "!", font, Color32::BLACK);
-}
-
-/// The size of letters: in steps, so that zooming does not fill the memory
-/// with letters of every size; rounded down, so that the words stay in the
-/// box. None: too small to be read.
-fn font(size: f32, scale: f32, ppp: f32) -> Option<FontId> {
-    let size = (size * scale * 4.0).floor() / 4.0;
-    (size * ppp >= 5.0).then(|| FontId::proportional(size))
-}
-
-/// Small, with slanted corners: it is no step.
-fn draw_logic(painter: &Painter, drawn: &Drawn, at: [i32; 2], view: View, ppp: f32, style: Style) {
-    let rect = view.rect(drawn.rect(at));
-    let scale = view.scale;
-    let cut = 9.0 * scale;
-    let shape = |rect: Rect, cut: f32| {
-        vec![
-            rect.left_top() + vec2(cut, 0.0),
-            rect.right_top() + vec2(-cut, 0.0),
-            rect.right_top() + vec2(0.0, cut),
-            rect.right_bottom() + vec2(0.0, -cut),
-            rect.right_bottom() + vec2(-cut, 0.0),
-            rect.left_bottom() + vec2(cut, 0.0),
-            rect.left_bottom() + vec2(0.0, -cut),
-            rect.left_top() + vec2(0.0, cut),
-        ]
-    };
-    let violet = color(Group::Conditions);
-    let mut fill = violet.lerp_to_gamma(PAPER, if drawn.title.is_empty() { 0.62 } else { 0.3 });
-    let mut edge = style.edge();
-    if edge.width <= 1.0 {
-        edge = Stroke::new(1.5, violet.lerp_to_gamma(LOGIC, 0.35));
-    }
-    if let Some(yes) = style.answer {
-        let answer = if yes { YES } else { NO };
-        fill = fill.lerp_to_gamma(answer, 0.14);
-        if !style.chosen {
-            edge = Stroke::new(2.5, answer);
-        }
-    }
-    if style.in_tree {
-        let glow = Stroke::new(6.0, LOGIC.gamma_multiply(0.4));
-        painter.add(Shape::closed_line(shape(rect.expand(2.0), cut), glow));
-    }
-    painter.add(Shape::convex_polygon(shape(rect, cut), fill, edge));
-    let point = |x: f32, y: f32| view.to_window(corner(at) + vec2(x, y));
-    let middle = drawn.size.x * 0.5;
-    if let (false, Some(font)) = (
-        drawn.title.is_empty(),
-        font(drawn.shape.title_size(), scale, ppp),
-    ) {
-        let title = drawn.title.to_lowercase();
-        let at = point(middle, 15.0);
-        painter.text(at, Align2::CENTER_CENTER, title, font, Color32::WHITE);
-    }
-    if let Some(font) = font(drawn.shape.text_size(), scale, ppp) {
-        for row in &drawn.rows {
-            let at = point(middle, row.y);
-            let color = tone_color(row.tone);
-            painter.text(at, Align2::CENTER_CENTER, &row.text, font.clone(), color);
-        }
-    }
-    if let Some(yes) = style.answer {
-        let (text, color) = if yes { ("yes", YES) } else { ("no", NO) };
-        let size = (12.0 * scale).clamp(8.0, 20.0);
-        let font = FontId::proportional((size * 4.0).floor() / 4.0);
-        let words = painter.layout_no_wrap(text.to_owned(), font, Color32::BLACK);
-        let at = rect.right_bottom() - vec2(2.0 * scale, 0.0);
-        let badge = Rect::from_center_size(at, words.size() + vec2(8.0, 2.0) * scale.max(0.6));
-        painter.rect_filled(badge, badge.height() * 0.5, color);
-        let corner = badge.center() - words.size() * 0.5;
-        painter.galley(corner, words, Color32::BLACK);
-    }
-    if let Some(error) = style.problem {
-        exclamation(painter, rect.right_top() + vec2(-2.0, 0.0), error, scale);
-    }
-}
-
-fn draw_box(
-    painter: &Painter,
-    drawn: &Drawn,
-    name: &str,
-    at: [i32; 2],
-    view: View,
-    ppp: f32,
-    style: Style,
-) {
-    let rect = view.rect(drawn.rect(at));
-    let scale = view.scale;
-    let round = (6.0 * scale).clamp(1.0, 12.0);
-    if style.current || style.visited {
-        let width = if style.current { 9.0 } else { 5.0 };
-        let glow = LIT.gamma_multiply(if style.current { 0.55 } else { 0.3 });
-        painter.rect_stroke(rect, round, Stroke::new(width, glow), StrokeKind::Outside);
-    }
-    let fill = if style.current {
-        Color32::from_rgb(66, 58, 36)
-    } else {
-        Color32::from_gray(40)
-    };
-    painter.rect_filled(rect, round, fill);
-    let height = drawn.shape.head();
-    let head = rect.with_max_y(rect.top() + height * scale);
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "it is from 1 to 12"
-    )]
-    let corners = CornerRadius {
-        nw: round as u8,
-        ne: round as u8,
-        sw: 0,
-        se: 0,
-    };
-    painter.rect_filled(head, corners, color(drawn.group));
-    let mut edge = style.edge();
-    if drawn.shape == boxes::Shape::Stage && edge.width <= 1.0 {
-        edge = Stroke::new(2.0, color(drawn.group));
-    }
-    painter.rect_stroke(rect, round, edge, StrokeKind::Outside);
-
-    let point = |x: f32, y: f32| view.to_window(corner(at) + vec2(x, y));
-    let title = drawn.shape.title_size();
-    if let Some(font) = font(title, scale, ppp) {
-        let at = point(PAD, height * 0.5);
-        painter.text(at, Align2::LEFT_CENTER, name, font, Color32::WHITE);
-    }
-    if let Some(font) = font(title - 3.0, scale, ppp) {
-        let at = point(drawn.size.x - PAD - 4.0, height * 0.5);
-        let color = Color32::from_white_alpha(120);
-        painter.text(at, Align2::RIGHT_CENTER, drawn.id, font, color);
-    }
-    if let Some(font) = font(drawn.shape.text_size(), scale, ppp) {
-        for row in &drawn.rows {
-            let at = point(PAD, row.y);
-            let color = tone_color(row.tone);
-            painter.text(at, Align2::LEFT_CENTER, &row.text, font.clone(), color);
-        }
-        // What an output is called stands beside it; the words of an answer
-        // are read like all others.
-        for row in &drawn.names {
-            let color = tone_color(row.tone);
-            let (at, side) = match row.tone {
-                Tone::Output if drawn.shape != boxes::Shape::Stage => {
-                    (point(drawn.size.x - 14.0, row.y), Align2::RIGHT_CENTER)
-                }
-                _ => (point(PAD, row.y), Align2::LEFT_CENTER),
-            };
-            painter.text(at, side, &row.text, font.clone(), color);
-        }
-    }
-    if let Some(error) = style.problem {
-        exclamation(painter, rect.right_top() + vec2(-2.0, 0.0), error, scale);
-    }
-}
-
 /// Where a copy of boxes goes: so that the middle of them is at `to`.
 pub fn paste_by(clip: Rect, to: Pos2) -> [i32; 2] {
     let by = to - clip.center();
@@ -1776,13 +1779,17 @@ pub fn paste_by(clip: Rect, to: Pos2) -> [i32; 2] {
 
 /// The place on the grid for a new box, so that the line ends at `at` that was
 /// drawn there.
-pub fn place(at: Pos2, from: Option<End>) -> [i32; 2] {
+pub fn place(at: Pos2, from: Option<End>, kind: &Kind) -> [i32; 2] {
     let by = match from {
+        // Where it gives what is wanted.
+        Some(End::Slot(..)) => boxes::gives_at(kind).unwrap_or_default(),
         // In the middle of the title.
         Some(End::Flow(..)) => vec2(0.0, HEAD * 0.5),
-        // Below a check, and above any other box.
-        Some(End::Slot(..)) => vec2(80.0, 40.0),
-        Some(End::Gives(_)) => vec2(WIDTH * 0.5, 0.0),
+        Some(End::Gives(_)) => match boxes::small_size(kind) {
+            Some(size) if matches!(kind.gives(), Some(SlotType::YesNo)) => vec2(size.x * 0.5, 0.0),
+            Some(_) => vec2(0.0, 15.0),
+            None => vec2(WIDTH * 0.25, 0.0),
+        },
         None => Vec2::ZERO,
     };
     let at = at - by;

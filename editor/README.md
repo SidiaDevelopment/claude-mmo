@@ -242,37 +242,66 @@ the rules are in `crates/story`, which the server uses as well.
   with it.
 * "Wide" (W) hides the panels at the sides.
 
-### Two kinds of lines
+### Lines and slots
 
-* **What happens:** from the dots at the right of a box to the dot at the
-  left of the next one. Green is where it begins, blue a conversation, red
-  the quest, dashed yellow what happens without a conversation. An empty dot
-  leads nowhere: there it ends.
-* **What must be so:** dotted violet lines between diamonds. "Spoken to",
-  "Monster killed", "Item received", "Decide" and every answer have a diamond
-  for a condition. An empty one means always.
+* **What happens:** solid lines from the dots at the right of a box to the dot
+  at the left of the next one. Green is where it begins, blue a conversation,
+  red the quest, dashed yellow what happens without a conversation. An empty
+  dot leads nowhere: there it ends.
+* **Values:** thin dotted lines into the squares and diamonds at the left or
+  the top of a box. Each kind of value has its colour: number, item, monster,
+  person, yes or no. The legend below the canvas shows them.
 
-A condition is made of small violet boxes. A **check** asks for one thing: a
-variable, a carried item, gold, the level, the hour, the weather, how far a
-quest is, a chance. **And**, **or** and **not** join what is attached to
-them. The diamond below a condition box can feed any number of others. The
-mouse over a diamond says the whole condition as a sentence and lights up all
-that belongs to it.
+Everything a box needs to know is a **slot**, a row with a pin in the colour
+of its kind. With nothing attached, the value is set right on the box: a list
+to search for an item, monster, person, place or story, a field for a number
+(Enter or a click elsewhere takes it, Escape does not). With a line attached,
+the row says what feeds it, for example `60 + 20 x "killed by night"`. The tab
+"Box" at the right has the same fields. When the canvas is far away the fields
+turn into plain text; zoom in to change them.
 
-Two checks and an "and", for "at least 3 killed by night and a pelt":
+### Value boxes
 
-1. Drag from the diamond of the box that asks to an empty place. The menu
-   offers only conditions: take "Check". At the right choose "A variable
-   of the story", "killed by night", "is at least", 3.
-2. Right click somewhere, "Check": "Carried items", Wolf Pelt, at least 1.
-3. Drag from the diamond below it to the diamond that is taken already. The
-   editor asks how the two belong together: **and**, **or**, or **replace**.
-   "and" puts the box between them.
+The small round boxes give a value to the slots they are attached to: a
+number, an item, a monster, a person, a variable, how many of an item are
+carried, the hour, a sum. The violet ones answer yes or no: they compare two
+numbers, look at the weather or a quest, or join others with **and**, **or**
+and **not**. A box can feed any number of slots. The olive box in the flow,
+"Remember", writes a variable.
 
-A third condition goes to the free diamond that an "and" or "or" always has.
-Alt and a click on a diamond, or a click on the line and Del, detaches. The
-inspector of an "and" or "or" lists what is attached as sentences, to remove
-and to reorder.
+* **Get one:** drag from the pin of a slot to an empty place. The menu offers
+  only what fits, and attaches it. Or right click anywhere for all boxes; type
+  to search.
+* **Attach one:** drag from its pin to a slot, or the other way. Pins that fit
+  light up; dropped elsewhere, the editor says why not.
+* **Turn a value into a box:** drag it off its slot, or right click the slot,
+  "Turn into a box". If the same value is written in other slots of the story
+  as well, the editor asks: only this one, or all of them.
+* **And back:** right click the slot, "Write into the slot"; for all slots of
+  a box, right click the box, "Write into its slots".
+* **Detach:** Alt and a click on the pin, or a click on the line and Del.
+* **Ready made conditions** in the menu place several boxes at once, already
+  attached to each other: "Carries at least ...", "Variable is at least ...",
+  "Level is at least ...", "Between these hours".
+
+Some numbers must be known when the game server loads the story, such as how
+many wolves a stage asks for. Only a box with a fixed number can feed those;
+the editor says so when something else is dropped there.
+
+A reward that depends on a variable: at "gold" of a "Take and give", drag from
+the pin to an empty place and take "Calculate", 60, "+". From its second pin
+drag again, "Calculate", 20, "x", and from the second pin of that one
+"Variable", "killed by night". The row at "gold" now says what is paid, and
+"Try it" shows the amount.
+
+A condition goes to the diamond of "Spoken to", "Monster killed", "Item
+received", "Decide" or an answer. An empty one means always. For "at least 3
+killed by night and a pelt" drag from the diamond to an empty place, "Variable
+is at least ..."; right click, "Carries at least ...", and drag from the
+diamond below it to the diamond that is taken already. The editor asks how the
+two belong together: **and**, **or**, or **replace**. A third condition goes to
+the free diamond that an "and" or "or" always has. The mouse over a diamond
+says the whole condition as a sentence and lights up all that belongs to it.
 
 ### A quest along its stages
 
@@ -326,8 +355,9 @@ fields. A change to several stories is one step for Ctrl+Z.
 ### Try it
 
 Speak to persons, kill, pick up, go somewhere, and answer. The way that was
-taken is lit up. Every condition says yes or no for the pretended character,
-at once when their level, gold, bag, hour or weather changes. What is not
+taken is lit up. Every value box and every line of a value shows what it is
+for the pretended character: the number, the name, yes in green or no in red.
+It changes at once with their level, gold, bag, hour or weather. What is not
 offered now is pale, and the mouse over it says why: another part of the
 quest, a condition that says no, or a quest that has to be done before. Other
 quests can be set to done. Nothing of this touches the game or its database.
@@ -360,6 +390,7 @@ quests can be set to done. Nothing of this touches the game or its database.
 | `--wide` | without the panels at the sides |
 | `--tidy-up` | puts all in order first; nothing is saved |
 | `--storylines` | the storylines instead of the boxes |
+| `--slot "BOX,SLOT[,all]"` | opens the field of a slot, named as in the inspector: `"24,item given 1"`. With `all`, turns it into a box and asks for which slots |
 | `--add-menu SEARCH` | opens the menu for new boxes |
 | `--join BOX,CONDITION` | asks how a second condition is to be joined |
 | `--play STEPS` | tries the story |
@@ -372,9 +403,10 @@ the pretended character.
 
 `editor/src/stories`: `library` (the files, and steps over several of them),
 `history` (undo), `graph` (what can be done with boxes, lines and
-conditions), `vars`, `plan` (which box belongs to which lane), `layout`
+values), `vars`, `plan` (which box belongs to which lane), `layout`
 ("Tidy up"), `words` (all that is said about a box), `boxes` and `canvas`
-(drawing and the mouse), `storylines` (the other view), `menu`, `inspector`,
+(drawing and the mouse), `fields` (what can be changed on a box), `paint`,
+`ways` and `route` (the lines, around the boxes), `storylines` (the other view), `menu`, `inspector`,
 `pick` (fields), `tryit` and `playing`, `dialogs`, and `mod` (the window).
 The boxes are drawn with egui directly and not with a library for node
 graphs, so that the story file is the only model: nothing has to be

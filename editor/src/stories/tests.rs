@@ -2,8 +2,10 @@
 
 use engine::egui::{Event, PointerButton, Pos2, RawInput, Rect, Vec2};
 use story::file::{During, Kind, StoryFile};
+use story::Held;
 
-use super::graph::{Pin, Slot};
+use super::fields::Field;
+use super::graph::{Pin, Wire};
 use super::plan::Part;
 use super::testing::{data, example, Folder, EXAMPLES};
 use super::*;
@@ -133,10 +135,17 @@ impl Run {
         self.stories.canvas.boxes.get(NodeId(id)).unwrap()
     }
 
-    /// On the title of a box.
+    /// On the title of a box, or at the upper edge of one that has none: there
+    /// is no field.
     fn title(&self, id: u16) -> Pos2 {
-        let rect = self.drawn(id).rect(self.at(id));
-        self.view().to_window(rect.left_top() + vec2(60.0, 12.0))
+        let drawn = self.drawn(id);
+        let rect = drawn.rect(self.at(id));
+        let by = if drawn.type_.is_some() && !drawn.fields.is_empty() {
+            vec2(30.0, 2.5)
+        } else {
+            vec2(60.0, 12.0)
+        };
+        self.view().to_window(rect.left_top() + by)
     }
 
     fn output(&self, id: u16, pin: Pin) -> Pos2 {
@@ -149,7 +158,7 @@ impl Run {
         self.stories.canvas.space.left_bottom() + vec2(20.0, -60.0)
     }
 
-    fn slot(&self, id: u16, slot: Slot) -> Pos2 {
+    fn slot(&self, id: u16, slot: SlotAt) -> Pos2 {
         let at = self.drawn(id).slot(self.at(id), slot).unwrap();
         self.view().to_window(at)
     }
@@ -161,7 +170,7 @@ impl Run {
     }
 
     fn asked(&self, id: u16) -> Option<u16> {
-        graph::asked(self.kind(id), Slot::When).map(|id| id.0)
+        graph::fed(self.kind(id), SlotAt::When).map(|id| id.0)
     }
 
     fn during(&self, id: u16) -> During {
@@ -531,11 +540,10 @@ fn hundreds_of_boxes_are_drawn_quickly() {
 /// 44 asks 42 as well.
 fn at_the_report(name: &str) -> Run {
     let mut run = Run::new(name, "wolves_at_the_gate");
-    let (from, to) = (run.at(21), run.at(44));
-    run.look_at(Rect::from_min_max(
-        pos(from[0] as f32 - 40.0, from[1] as f32 - 320.0),
-        pos(to[0] as f32 + 300.0, to[1] as f32 + 200.0),
-    ));
+    let rects = [21, 22, 41, 42, 43, 44].map(|id| run.drawn(id).rect(run.at(id)));
+    let all = rects.into_iter().reduce(Rect::union).unwrap();
+    // Room for a new box above the first.
+    run.look_at(all.expand2(vec2(60.0, 140.0)));
     assert_eq!((run.asked(22), run.asked(44)), (Some(41), Some(42)));
     run
 }
@@ -544,14 +552,14 @@ fn at_the_report(name: &str) -> Run {
 fn conditions_are_attached_by_dragging_either_way() {
     let mut run = at_the_report("logic");
     assert_eq!(run.asked(21), None);
-    run.drag(run.gives(43), run.slot(21, Slot::When));
+    run.drag(run.gives(43), run.slot(21, SlotAt::When));
     assert_eq!(run.asked(21), Some(43));
     // The new line is chosen, and Del takes it and no box.
     let boxes = run.story().nodes.len();
     run.key(Modifiers::NONE, Key::Delete);
     assert_eq!((run.asked(21), run.story().nodes.len()), (None, boxes));
     // From the pin to the box.
-    run.drag(run.slot(21, Slot::When), run.title(43));
+    run.drag(run.slot(21, SlotAt::When), run.title(43));
     assert_eq!(run.asked(21), Some(43));
     run.undo();
     assert_eq!(run.asked(21), None);
@@ -559,11 +567,11 @@ fn conditions_are_attached_by_dragging_either_way() {
     assert_eq!((run.asked(22), run.asked(44)), (Some(41), Some(42)));
     // Alt and a click on a pin.
     run.modifiers = Modifiers::ALT;
-    run.click(run.slot(44, Slot::When));
+    run.click(run.slot(44, SlotAt::When));
     run.modifiers = Modifiers::NONE;
     assert_eq!(run.asked(44), None);
     // A third into the free pin of the "and".
-    run.drag(run.gives(41), run.slot(44, Slot::When));
+    run.drag(run.gives(41), run.slot(44, SlotAt::When));
     assert_eq!(run.asked(44), Some(41));
 }
 
@@ -571,7 +579,7 @@ fn conditions_are_attached_by_dragging_either_way() {
 fn a_condition_is_not_attached_to_itself() {
     let mut run = at_the_report("circle");
     let before = run.story().clone();
-    run.drag(run.gives(41), run.slot(41, Slot::Input(2)));
+    run.drag(run.gives(41), run.slot(41, SlotAt::Input(2)));
     assert_eq!(*run.story(), before);
 }
 
@@ -580,7 +588,7 @@ fn a_second_condition_asks_how_they_belong_together() {
     for (name, how) in [("and", 0), ("or", 1), ("replace", 2)] {
         let mut run = at_the_report(&format!("join-{name}"));
         let many = run.story().nodes.len();
-        run.drag(run.gives(43), run.slot(44, Slot::When));
+        run.drag(run.gives(43), run.slot(44, SlotAt::When));
         // Nothing is changed before the answer.
         assert_eq!(run.asked(44), Some(42));
         run.frames(2);
@@ -599,11 +607,10 @@ fn a_second_condition_asks_how_they_belong_together() {
 }
 
 #[test]
-#[ignore = "revision 3: editor agent"]
 fn a_condition_line_into_nowhere_offers_only_conditions() {
     let mut run = at_the_report("logic-menu");
-    let from = run.slot(21, Slot::When);
-    run.drag(from, from - vec2(0.0, 150.0));
+    let from = run.slot(21, SlotAt::When);
+    run.drag(from, from - vec2(170.0, 30.0));
     run.frames(2);
     assert!(run.stories.canvas.menu.is_some());
     assert!(run.row(menu::row_id("say")).is_none());
@@ -640,6 +647,351 @@ fn conditions_are_copied_with_their_lines() {
     // Deleting them takes nothing from the others.
     run.key(Modifiers::NONE, Key::Delete);
     assert_eq!((run.asked(22), run.asked(44)), (Some(41), Some(42)));
+}
+
+impl Run {
+    /// In the middle of a field on a box.
+    fn field(&self, id: u16, field: Field) -> Pos2 {
+        let drawn = self.drawn(id);
+        let place = drawn.fields.iter().find(|place| place.field == field);
+        let inside = place.expect("the field").rect.center().to_vec2();
+        self.view().to_window(boxes::corner(self.at(id)) + inside)
+    }
+
+    fn holds(&self, id: u16, at: SlotAt) -> Held {
+        self.kind(id).slot(at).expect("the slot").holds
+    }
+
+    fn many(&self) -> usize {
+        self.story().nodes.len()
+    }
+
+    fn press(&mut self, name: &str) {
+        self.frames(2);
+        let at = self.row(menu::row_id(name));
+        self.click(at.unwrap_or_else(|| panic!("no {name}")));
+    }
+
+    /// Near some boxes, large enough to change them.
+    fn near(&mut self, ids: &[u16]) {
+        let rects = ids.iter().map(|id| self.drawn(*id).rect(self.at(*id)));
+        let all = rects.reduce(Rect::union).unwrap();
+        self.look_at(all.expand(160.0));
+        assert!(self.view().scale >= paint::USABLE, "{:?}", self.view());
+    }
+
+    fn free_near(&self, at: Pos2) -> Pos2 {
+        let free = |at: &Pos2| {
+            let here = Rect::from_center_size(self.view().to_canvas(*at), vec2(30.0, 30.0));
+            self.stories.canvas.space.contains(*at)
+                && self.story().nodes.iter().all(|node| {
+                    let drawn = self.stories.canvas.boxes.get(node.id).unwrap();
+                    !drawn.rect(node.at).expand(14.0).intersects(here)
+                })
+        };
+        let mut spots = (4..80_u8).flat_map(|far| {
+            let far = f32::from(far) * 10.0;
+            (0..24_u8).map(move |turn| at + Vec2::angled(f32::from(turn) * 0.262) * far)
+        });
+        spots.find(free).expect("a free place")
+    }
+}
+
+const IRON_HELM: SlotAt = SlotAt::GiveItem(0);
+
+#[test]
+fn an_item_is_chosen_on_the_box_itself() {
+    let mut run = Run::new("choose-item", "wolves_at_the_gate");
+    run.near(&[24]);
+    assert_eq!(run.holds(24, IRON_HELM), Held::Key("iron_helm".to_owned()));
+    run.click(run.field(24, Field::Slot(IRON_HELM)));
+    assert!(run.stories.canvas.menu.is_some());
+    // Found by its name.
+    run.frame(vec![Event::Text("wolf pelt".to_owned())]);
+    run.press("wolf_pelt");
+    assert_eq!(run.holds(24, IRON_HELM), Held::Key("wolf_pelt".to_owned()));
+    assert!(run.stories.canvas.menu.is_none());
+    run.undo();
+    assert_eq!(run.holds(24, IRON_HELM), Held::Key("iron_helm".to_owned()));
+}
+
+#[test]
+fn a_number_is_written_on_the_box_itself() {
+    let mut run = Run::new("write-number", "wolves_at_the_gate");
+    run.near(&[24]);
+    let xp = SlotAt::GiveXp;
+    run.click(run.field(24, Field::Slot(xp)));
+    run.frame(vec![Event::Text("250".to_owned())]);
+    // Not before it is finished.
+    assert_eq!(run.holds(24, xp), Held::Number(200));
+    run.key(Modifiers::NONE, Key::Enter);
+    assert_eq!(run.holds(24, xp), Held::Number(250));
+    run.undo();
+    assert_eq!(run.holds(24, xp), Held::Number(200));
+    // Escape leaves it, and what is no number of this slot is not taken.
+    for (text, key) in [("300", Key::Escape), ("-5", Key::Enter)] {
+        run.click(run.field(24, Field::Slot(xp)));
+        run.frame(vec![Event::Text(text.to_owned())]);
+        run.key(Modifiers::NONE, key);
+        assert_eq!(run.holds(24, xp), Held::Number(200));
+        run.key(Modifiers::NONE, Key::Escape);
+    }
+    // A click elsewhere takes it.
+    run.click(run.field(24, Field::Slot(xp)));
+    run.frame(vec![Event::Text("333".to_owned())]);
+    run.click(run.free_near(run.title(24)));
+    run.frames(2);
+    assert_eq!(run.holds(24, xp), Held::Number(333));
+}
+
+#[test]
+fn one_more_item_is_given_with_the_button() {
+    let mut run = Run::new("more-items", "wolves_at_the_gate");
+    run.near(&[24]);
+    run.click(run.field(24, Field::AddGive));
+    assert!(run.kind(24).slot(SlotAt::GiveItem(1)).is_some());
+    run.undo();
+    assert!(run.kind(24).slot(SlotAt::GiveItem(1)).is_none());
+}
+
+#[test]
+fn fields_are_only_read_from_far_away() {
+    let mut run = Run::new("far", "wolves_at_the_gate");
+    let all = run.drawn(24).rect(run.at(24)).expand(1500.0);
+    run.look_at(all);
+    assert!(run.view().scale < paint::USABLE);
+    run.click(run.field(24, Field::Slot(IRON_HELM)));
+    assert!(run.stories.canvas.menu.is_none());
+    assert_eq!(run.chosen(), [24]);
+}
+
+#[test]
+fn a_line_from_a_slot_into_nowhere_offers_what_fits() {
+    let mut run = Run::new("slot-menu", "wolves_at_the_gate");
+    run.near(&[24]);
+    let many = run.many();
+    let xp = SlotAt::GiveXp;
+    let from = run.slot(24, xp);
+    run.drag(from, run.free_near(from));
+    run.frames(2);
+    // Numbers, and nothing else.
+    for name in ["math", "var", "level", "number"] {
+        assert!(run.row(menu::row_id(name)).is_some(), "{name}");
+    }
+    for name in ["say", "item", "monster", "compare", "carries_at_least"] {
+        assert!(run.row(menu::row_id(name)).is_none(), "{name}");
+    }
+    run.press("math");
+    let Held::Box(new) = run.holds(24, xp) else {
+        panic!("a line");
+    };
+    assert!(matches!(run.kind(new.0), Kind::Math { .. }));
+    assert_eq!((run.many(), run.chosen()), (many + 1, vec![new.0]));
+    // The box and its line are one step.
+    run.undo();
+    assert_eq!((run.holds(24, xp), run.many()), (Held::Number(200), many));
+}
+
+#[test]
+fn a_drop_on_what_does_not_fit_is_refused_with_the_reason() {
+    let mut run = Run::new("refused", "wolves_at_the_gate");
+    run.near(&[24, 57]);
+    let before = run.story().clone();
+    // The pelt where gold is given.
+    let item = run
+        .story()
+        .nodes
+        .iter()
+        .find(|node| matches!(node.kind, Kind::Item { .. }))
+        .unwrap()
+        .id
+        .0;
+    run.drag(run.gives(item), run.field(24, Field::Slot(SlotAt::GiveXp)));
+    assert_eq!(*run.story(), before);
+    let why = run.stories.canvas.why_not().expect("a reason").to_owned();
+    assert!(why.contains("number") && why.contains("item"), "{why}");
+    // And where it fits.
+    run.drag(run.gives(item), run.field(24, Field::Slot(IRON_HELM)));
+    assert_eq!(run.holds(24, IRON_HELM), Held::Box(NodeId(item)));
+    // One box feeds many slots.
+    assert!(run.story().fed_from(NodeId(item)).len() >= 3);
+    run.undo();
+    assert_eq!(*run.story(), before);
+}
+
+#[test]
+fn a_count_of_a_stage_says_that_it_must_be_known_when_loaded() {
+    let mut run = Run::new("constant", "the_men_behind_the_wolves");
+    let level = run.stories.with_story(|history, _| {
+        let at = graph::node(&history.story, NodeId(8)).unwrap().at;
+        let at = [at[0] - 300, at[1] + 100];
+        graph::add(&mut history.story, Kind::Level {}, at, None).unwrap()
+    });
+    let level = level.unwrap().0;
+    run.frames(2);
+    run.near(&[8, level]);
+    let before = run.story().clone();
+    let to = run.field(8, Field::Slot(SlotAt::Count(0)));
+    run.drag(run.gives(level), to);
+    assert_eq!(*run.story(), before);
+    let why = run.stories.canvas.why_not().expect("a reason").to_owned();
+    assert!(why.contains("loaded"), "{why}");
+}
+
+#[test]
+fn a_written_value_is_dragged_off_its_slot() {
+    let mut run = Run::new("off", "wolves_at_the_gate");
+    run.near(&[24]);
+    let many = run.many();
+    let from = run.field(24, Field::Slot(IRON_HELM));
+    run.drag(from, run.free_near(run.slot(24, IRON_HELM)));
+    let Held::Box(new) = run.holds(24, IRON_HELM) else {
+        panic!(
+            "a line: {:?}",
+            run.stories.canvas.menu.as_ref().map(|m| m.what)
+        );
+    };
+    assert!(matches!(run.kind(new.0), Kind::Item { .. }));
+    assert_eq!(run.many(), many + 1);
+    // And back, with the menu of the slot.
+    run.frames(2);
+    run.click_with(PointerButton::Secondary, run.slot(24, IRON_HELM));
+    run.press("Write into the slot");
+    assert_eq!(run.holds(24, IRON_HELM), Held::Key("iron_helm".to_owned()));
+    run.undo();
+    assert_eq!(run.holds(24, IRON_HELM), Held::Box(new));
+    run.undo();
+    assert_eq!(run.many(), many);
+}
+
+/// Somebody that is written in several slots.
+fn written_often(story: &StoryFile) -> ((NodeId, SlotAt), usize) {
+    let slots = story.nodes.iter().flat_map(|node| {
+        let slots = node.kind.slots().into_iter();
+        slots.map(|slot| (node.id, slot.at))
+    });
+    let slots = slots.filter(|(_, at)| *at == SlotAt::Who);
+    let slots = slots.map(|(id, at)| ((id, at), story.same_written(id, at).len()));
+    slots.max_by_key(|(_, many)| *many).unwrap()
+}
+
+#[test]
+fn a_value_written_often_asks_for_how_many_slots() {
+    for (answer, all) in [("one", false), ("all", true)] {
+        let mut run = Run::new(&format!("same-{answer}"), "wolves_at_the_gate");
+        let ((id, at), same) = written_often(run.story());
+        assert!(same > 1);
+        run.near(&[id.0]);
+        let many = run.many();
+        run.click_with(PointerButton::Secondary, run.slot(id.0, at));
+        run.press("Turn into a box");
+        // Nothing has changed before the answer.
+        assert_eq!(run.many(), many);
+        run.press(answer);
+        let Held::Box(new) = run.holds(id.0, at) else {
+            panic!("a line");
+        };
+        let fed = run.story().fed_from(new).len();
+        assert_eq!((run.many(), fed), (many + 1, if all { same } else { 1 }));
+        run.undo();
+        assert_eq!(run.many(), many);
+    }
+}
+
+#[test]
+fn ready_pairs_are_placed_and_joined_at_once() {
+    let mut run = at_the_report("ready");
+    let many = run.many();
+    let from = run.slot(21, SlotAt::When);
+    run.drag(from, run.free_near(from - vec2(60.0, 40.0)));
+    run.press("carries_at_least");
+    let compare = run.asked(21).expect("it is attached");
+    assert!(matches!(run.kind(compare), Kind::Compare { .. }));
+    let Held::Box(carried) = run.holds(compare, SlotAt::A) else {
+        panic!("a line within the pair");
+    };
+    assert!(matches!(run.kind(carried.0), Kind::Carried { .. }));
+    assert_eq!(run.many(), many + 2);
+    run.undo();
+    assert_eq!((run.asked(21), run.many()), (None, many));
+    // The hours are more than two boxes.
+    run.click_with(PointerButton::Secondary, run.free_near(from));
+    run.frame(vec![Event::Text("between these hours".to_owned())]);
+    run.key(Modifiers::NONE, Key::Enter);
+    assert!(run.many() >= many + 4);
+}
+
+#[test]
+fn a_step_back_is_shown_where_it_happened() {
+    let mut run = Run::new("scroll", "wolves_at_the_gate");
+    run.near(&[24]);
+    run.click(run.field(24, Field::AddGive));
+    run.near(&[1]);
+    let shown = |run: &Run| {
+        let rect = run.view().rect(run.drawn(24).rect(run.at(24)));
+        run.stories.canvas.space.contains(rect.center())
+    };
+    assert!(!shown(&run));
+    run.undo();
+    run.frames(4);
+    assert!(shown(&run));
+    run.near(&[1]);
+    run.key(Modifiers::COMMAND, Key::Y);
+    run.frames(4);
+    assert!(shown(&run));
+    // What is in view already does not move.
+    let before = run.view();
+    run.undo();
+    run.frames(4);
+    assert_eq!(run.view().origin, before.origin);
+}
+
+#[test]
+fn boxes_of_the_examples_stay_clear_of_lines_and_each_other() {
+    for key in EXAMPLES {
+        let run = Run::new("clear", key);
+        let story = run.story();
+        let rect = |node: &story::file::Node| run.drawn(node.id.0).rect(node.at);
+        for (i, node) in story.nodes.iter().enumerate() {
+            for other in &story.nodes[i + 1..] {
+                let apart = !rect(node).intersects(rect(other));
+                assert!(apart, "{key}: {} on {}", node.id, other.id);
+            }
+        }
+        // A bit smaller: lines end on the edges.
+        let mut rects: Vec<Rect> = story.nodes.iter().map(|n| rect(n).shrink(2.0)).collect();
+        for node in &story.nodes {
+            let empty = node.kind.slots().into_iter();
+            let empty = empty.filter(|slot| slot.holds == Held::Empty);
+            let drawn = run.drawn(node.id.0);
+            rects.extend(empty.filter_map(|slot| drawn.always(node.at, slot.at)));
+        }
+        let mut lines = 0;
+        for node in &story.nodes {
+            let flows = graph::outputs(&node.kind).map(|(pin, _)| Wire::Flow(node.id, pin));
+            let values = graph::attached(&node.kind).map(|(at, _)| Wire::Value(node.id, at));
+            for wire in flows.chain(values) {
+                let way = run.stories.canvas.way(wire).expect("a way");
+                let through = rects.iter().find(|r| route::meets(way, &[**r]));
+                assert!(through.is_none(), "{key}: {wire:?} at {through:?}");
+                lines += 1;
+            }
+        }
+        assert!(lines > 0, "{key}");
+    }
+}
+
+#[test]
+fn trying_it_shows_every_value() {
+    let mut run = Run::new("values", "wolves_at_the_gate");
+    run.stories.tab = Tab::Try;
+    run.frames(4);
+    let lit = &run.stories.play.lit;
+    for node in &run.story().nodes {
+        if graph::offer(&node.kind).gives().is_some() {
+            assert!(lit.values.contains_key(&node.id), "{}", node.id);
+        }
+    }
 }
 
 #[test]
@@ -694,7 +1046,6 @@ fn a_click_in_the_outline_shows_the_box() {
 }
 
 #[test]
-#[ignore = "revision 3: editor agent"]
 fn the_examples_are_tidy() {
     for key in EXAMPLES {
         let mut run = Run::new("tidy", key);
