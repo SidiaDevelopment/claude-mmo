@@ -1,9 +1,14 @@
 //! Database access of the core. Every write is fenced: it first locks the
 //! character row and checks that this core still owns it at the epoch it was
 //! admitted with (docs/architecture.md, section 4).
+//!
+//! Experience, quests and story variables are state like the position, except
+//! that an exchange of a story writes them together with items and gold. They
+//! have a number of their own ([`Progress::rev`]), so that a save which comes
+//! late never undoes such an exchange.
 
 use gamedata::ids::InvalidId;
-use protocol::MapId;
+use protocol::{MapId, StoryId};
 use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
@@ -12,6 +17,7 @@ use protocol::Vec3;
 use rules::{Action, Change, Item, Place, Reason};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{PgPool, Postgres, Row, Transaction};
+use story::{NodeId, Phase, Quest, VarId};
 use uuid::Uuid;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -22,6 +28,26 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub struct Possessions {
     pub items: Vec<Item>,
     pub gold: i64,
+}
+
+/// The quests of a character, and what stories remember of it. Ascending by
+/// id. A variable that is not here is 0.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct StoredStories {
+    pub quests: Vec<(StoryId, Quest)>,
+    pub vars: Vec<(StoryId, VarId, i32)>,
+}
+
+/// Experience and [`StoredStories`] at one moment, to be written.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Progress {
+    /// Each state that a core wants to write gets the next number. It is
+    /// written only over one with a lower number.
+    pub rev: i64,
+    pub level: u8,
+    pub xp: u64,
+    /// None: there are none, and never were.
+    pub stories: Option<StoredStories>,
 }
 
 /// When a character was last saved. Every core saves a character before it
@@ -44,6 +70,9 @@ pub struct StoredCharacter {
     pub hp: i32,
     pub mana: i32,
     pub xp: i64,
+    /// [`Progress::rev`] of what is stored.
+    pub progress_rev: i64,
+    pub stories: StoredStories,
     pub possessions: Possessions,
     pub last_save: LastSave,
 }
@@ -58,8 +87,11 @@ pub struct CharacterSave {
     pub yaw: f32,
     pub hp: u32,
     pub mana: u32,
-    pub level: u8,
-    pub xp: u64,
+    pub progress: Progress,
+    /// The number of an exchange whose outcome was not known when the state
+    /// was taken. If it has been written, its progress stays: that is newer
+    /// in what matters.
+    pub uncertain: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +100,7 @@ pub enum GoldReason {
     ShopBuy,
     ShopSell,
     Trade,
+    Story,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -101,6 +134,9 @@ pub struct Write {
     /// In the order they have to be made. An item may occur more than once.
     pub items: Vec<ItemChange>,
     pub gold: Vec<GoldChange>,
+    /// The state of a character after an exchange of a story. If something
+    /// newer is stored, nothing of the operation is written.
+    pub progress: Option<(Uuid, Progress)>,
 }
 
 /// The committed truth about a character after an operation whose outcome
@@ -108,8 +144,11 @@ pub struct Write {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Truth {
     pub possessions: Possessions,
-    /// Whether the operation has been written.
+    /// Whether the operation has left audit rows.
     pub written: bool,
+    /// [`Progress::rev`] of what is stored. Tells whether an exchange was
+    /// written, which may leave no audit rows.
+    pub progress_rev: i64,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -207,7 +246,7 @@ impl PgStore {
         // One transaction, so that the items belong to the checked epoch.
         let mut tx = self.pool.begin().await?;
         let row = sqlx::query(
-            "SELECT name, map_id, pos_x, pos_y, pos_z, yaw, hp, mana, xp, gold,
+            "SELECT name, map_id, pos_x, pos_y, pos_z, yaw, hp, mana, xp, gold, progress_rev,
                     (EXTRACT(EPOCH FROM saved_at) * 1000000)::BIGINT AS save_id,
                     saved_at = created_at AS never_saved,
                     EXTRACT(EPOCH FROM clock_timestamp() - saved_at)::DOUBLE PRECISION AS save_age,
@@ -224,6 +263,7 @@ impl PgStore {
             return Err(StoreError::NotOwner);
         }
         let items = select_items(&mut tx, character).await?;
+        let stories = select_stories(&mut tx, character).await?;
         tx.commit().await?;
         let age = Duration::try_from_secs_f64(row.try_get("save_age")?).unwrap_or_default();
         let new = row.try_get::<bool, _>("never_saved")?;
@@ -239,6 +279,8 @@ impl PgStore {
             hp: row.try_get("hp")?,
             mana: row.try_get("mana")?,
             xp: row.try_get("xp")?,
+            progress_rev: row.try_get("progress_rev")?,
+            stories,
             possessions: Possessions {
                 items,
                 gold: row.try_get("gold")?,
@@ -252,13 +294,22 @@ impl PgStore {
 
     async fn save_character(&self, save: CharacterSave) -> Result<i64, StoreError> {
         // The fencing check and the write are one statement. Level is derived
-        // from the experience; it is stored for others to read.
-        let saved: Option<i64> = sqlx::query_scalar(
+        // from the experience; it is stored for others to read. All columns on
+        // the right are as they were before.
+        let progress = &save.progress;
+        let query = sqlx::query(
             "UPDATE characters
              SET map_id = $4, pos_x = $5, pos_y = $6, pos_z = $7, yaw = $8, hp = $9, mana = $10,
-                 level = $11, xp = $12, saved_at = now()
+                 level = CASE WHEN progress_rev < $13 AND progress_rev IS DISTINCT FROM $14
+                         THEN $11 ELSE level END,
+                 xp = CASE WHEN progress_rev < $13 AND progress_rev IS DISTINCT FROM $14
+                      THEN $12 ELSE xp END,
+                 progress_rev = CASE WHEN progress_rev < $13 AND progress_rev IS DISTINCT FROM $14
+                                THEN $13 ELSE progress_rev END,
+                 saved_at = now()
              WHERE id = $1 AND owner_core = $2 AND owner_epoch = $3
-             RETURNING (EXTRACT(EPOCH FROM saved_at) * 1000000)::BIGINT",
+             RETURNING (EXTRACT(EPOCH FROM saved_at) * 1000000)::BIGINT AS save_id,
+                       progress_rev = $13 AS is_newest",
         )
         .bind(save.character)
         .bind(&self.core_id)
@@ -270,11 +321,22 @@ impl PgStore {
         .bind(save.yaw)
         .bind(i32::try_from(save.hp).unwrap_or(i32::MAX))
         .bind(i32::try_from(save.mana).unwrap_or(i32::MAX))
-        .bind(i32::from(save.level))
-        .bind(i64::try_from(save.xp).unwrap_or(i64::MAX))
-        .fetch_optional(&self.pool)
-        .await?;
-        saved.ok_or(StoreError::NotOwner)
+        .bind(i32::from(progress.level))
+        .bind(i64::try_from(progress.xp).unwrap_or(i64::MAX))
+        .bind(progress.rev)
+        .bind(save.uncertain);
+        let Some(stories) = &progress.stories else {
+            let row = query.fetch_optional(&self.pool).await?;
+            return Ok(row.ok_or(StoreError::NotOwner)?.try_get("save_id")?);
+        };
+        let mut tx = self.pool.begin().await?;
+        let row = query.fetch_optional(&mut *tx).await?;
+        let row = row.ok_or(StoreError::NotOwner)?;
+        if row.try_get("is_newest")? {
+            write_stories(&mut tx, save.character, stories).await?;
+        }
+        tx.commit().await?;
+        Ok(row.try_get("save_id")?)
     }
 
     async fn write_changes(&self, write: Write) -> Result<(), StoreError> {
@@ -315,6 +377,10 @@ impl PgStore {
                 .map(|(_, epoch)| *epoch)
                 .ok_or_else(|| StoreError::Uncertain("a change for somebody else".into()))
         };
+        if let Some((character, progress)) = &write.progress {
+            epoch_of(*character)?;
+            write_progress(tx, *character, progress).await?;
+        }
         for item in &write.items {
             let epoch = epoch_of(item.owner)?;
             self.write_item(tx, write.op, epoch, item).await?;
@@ -466,6 +532,7 @@ impl PgStore {
             GoldReason::ShopBuy => "shop_buy",
             GoldReason::ShopSell => "shop_sell",
             GoldReason::Trade => "trade",
+            GoldReason::Story => "story",
         };
         sqlx::query(
             "INSERT INTO gold_audit (character_id, delta, balance_after, reason, op_id, counterparty,
@@ -488,16 +555,19 @@ impl PgStore {
     async fn read_truth(&self, character: Uuid, epoch: i64, op: Uuid) -> Result<Truth, StoreError> {
         let mut tx = self.pool.begin().await?;
         self.lock_owned(&mut tx, character, epoch).await?;
-        let gold = sqlx::query_scalar("SELECT gold FROM characters WHERE id = $1")
+        let row = sqlx::query("SELECT gold, progress_rev FROM characters WHERE id = $1")
             .bind(character)
             .fetch_one(&mut *tx)
             .await?;
+        let gold = row.try_get("gold")?;
+        let progress_rev = row.try_get("progress_rev")?;
         let items = select_items(&mut tx, character).await?;
         let written = was_written(&mut tx, op).await?;
         tx.commit().await?;
         Ok(Truth {
             possessions: Possessions { items, gold },
             written,
+            progress_rev,
         })
     }
 
@@ -582,6 +652,166 @@ async fn was_written(
     Ok(written)
 }
 
+/// Experience and stories after an exchange. The caller holds the ownership.
+async fn write_progress(
+    tx: &mut Transaction<'static, Postgres>,
+    character: Uuid,
+    progress: &Progress,
+) -> Result<(), StoreError> {
+    let updated = sqlx::query(
+        "UPDATE characters SET level = $2, xp = $3, progress_rev = $4
+         WHERE id = $1 AND progress_rev < $4",
+    )
+    .bind(character)
+    .bind(i32::from(progress.level))
+    .bind(i64::try_from(progress.xp).unwrap_or(i64::MAX))
+    .bind(progress.rev)
+    .execute(&mut **tx)
+    .await?;
+    if updated.rows_affected() != 1 {
+        // The exchange itself, or the last save of a character that did not
+        // wait for it.
+        return Err(StoreError::AlreadyWritten);
+    }
+    match &progress.stories {
+        Some(stories) => write_stories(tx, character, stories).await,
+        None => Ok(()),
+    }
+}
+
+/// Makes the stored quests and variables exactly these.
+async fn write_stories(
+    tx: &mut Transaction<'static, Postgres>,
+    character: Uuid,
+    stories: &StoredStories,
+) -> Result<(), StoreError> {
+    let (mut ids, mut phases, mut stages, mut counts) = (vec![], vec![], vec![], vec![]);
+    for (id, quest) in &stories.quests {
+        let Some(phase) = phase_number(quest.phase) else {
+            continue;
+        };
+        ids.push(i32::from(*id));
+        phases.push(phase);
+        stages.push(quest.stage.map(|stage| i32::from(stage.0)));
+        // An array of arrays of different lengths does not exist in SQL, so
+        // each goes as the text of one.
+        let numbers: Vec<String> = quest.counts.iter().map(u16::to_string).collect();
+        counts.push(format!("{{{}}}", numbers.join(",")));
+    }
+    sqlx::query("DELETE FROM character_quests WHERE character_id = $1 AND story_id <> ALL ($2)")
+        .bind(character)
+        .bind(&ids)
+        .execute(&mut **tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO character_quests AS q (character_id, story_id, phase, stage, counts)
+         SELECT $1, story_id, phase, stage, counts::INTEGER[]
+         FROM UNNEST($2::INTEGER[], $3::SMALLINT[], $4::INTEGER[], $5::TEXT[])
+              AS new (story_id, phase, stage, counts)
+         ON CONFLICT (character_id, story_id) DO UPDATE
+         SET phase = excluded.phase, stage = excluded.stage, counts = excluded.counts,
+             updated_at = now()
+         WHERE (q.phase, q.stage, q.counts)
+               IS DISTINCT FROM (excluded.phase, excluded.stage, excluded.counts)",
+    )
+    .bind(character)
+    .bind(&ids)
+    .bind(&phases)
+    .bind(&stages)
+    .bind(&counts)
+    .execute(&mut **tx)
+    .await?;
+
+    let (mut ids, mut vars, mut values) = (vec![], vec![], vec![]);
+    for (story, var, value) in &stories.vars {
+        ids.push(i32::from(*story));
+        vars.push(i32::from(var.0));
+        values.push(*value);
+    }
+    // Variables are only ever set, never forgotten.
+    sqlx::query(
+        "INSERT INTO character_story_vars AS v (character_id, story_id, var_id, value)
+         SELECT $1, story_id, var_id, value
+         FROM UNNEST($2::INTEGER[], $3::INTEGER[], $4::INTEGER[]) AS new (story_id, var_id, value)
+         ON CONFLICT (character_id, story_id, var_id) DO UPDATE
+         SET value = excluded.value WHERE v.value <> excluded.value",
+    )
+    .bind(character)
+    .bind(&ids)
+    .bind(&vars)
+    .bind(&values)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+async fn select_stories(
+    tx: &mut Transaction<'static, Postgres>,
+    character: Uuid,
+) -> Result<StoredStories, StoreError> {
+    let quests = sqlx::query(
+        "SELECT story_id, phase, stage, counts FROM character_quests
+         WHERE character_id = $1 ORDER BY story_id",
+    )
+    .bind(character)
+    .fetch_all(&mut **tx)
+    .await?;
+    let vars = sqlx::query(
+        "SELECT story_id, var_id, value FROM character_story_vars
+         WHERE character_id = $1 ORDER BY story_id, var_id",
+    )
+    .bind(character)
+    .fetch_all(&mut **tx)
+    .await?;
+    let quest = |row: &sqlx::postgres::PgRow| {
+        let phase: i16 = row.try_get("phase")?;
+        let stage: Option<i32> = row.try_get("stage")?;
+        let counts: Vec<i32> = row.try_get("counts")?;
+        let quest = Quest {
+            phase: match phase {
+                1 => Phase::Active,
+                2 => Phase::Done,
+                3 => Phase::Failed,
+                _ => return Err(out_of_range("phase")),
+            },
+            stage: stage.map(small).transpose()?.map(NodeId),
+            counts: counts.into_iter().map(small).collect::<Result<_, _>>()?,
+        };
+        Ok((stored_id(row.try_get("story_id")?)?, quest))
+    };
+    let var = |row: &sqlx::postgres::PgRow| {
+        let var = VarId(small(row.try_get("var_id")?)?);
+        let story = stored_id(row.try_get("story_id")?)?;
+        Ok((story, var, row.try_get("value")?))
+    };
+    Ok(StoredStories {
+        quests: quests
+            .iter()
+            .map(quest)
+            .collect::<Result<_, StoreError>>()?,
+        vars: vars.iter().map(var).collect::<Result<_, StoreError>>()?,
+    })
+}
+
+/// `character_quests.phase`. None: there is no row.
+fn phase_number(phase: Phase) -> Option<i16> {
+    match phase {
+        Phase::None => None,
+        Phase::Active => Some(1),
+        Phase::Done => Some(2),
+        Phase::Failed => Some(3),
+    }
+}
+
+fn small(number: i32) -> Result<u16, StoreError> {
+    u16::try_from(number).map_err(|_| out_of_range("number"))
+}
+
+/// The tables have a CHECK for this.
+fn out_of_range(what: &str) -> StoreError {
+    StoreError::Unavailable(format!("a stored {what} is out of range"))
+}
+
 async fn select_items(
     tx: &mut Transaction<'static, Postgres>,
     character: Uuid,
@@ -643,5 +873,6 @@ fn reason_text(reason: Reason) -> &'static str {
         Reason::ShopBuy => "shop_buy",
         Reason::ShopSell => "shop_sell",
         Reason::Trade => "trade",
+        Reason::Story => "story",
     }
 }

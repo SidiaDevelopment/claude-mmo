@@ -85,7 +85,7 @@ fn trade_error(error: rules::TradeError) -> TradeError {
 }
 
 impl Player {
-    fn is_dealing(&self) -> bool {
+    pub(super) fn is_dealing(&self) -> bool {
         self.deal.is_some() || self.character.belongings.is_trading()
     }
 }
@@ -448,6 +448,7 @@ impl Sim {
                     after,
                     check: None,
                     repeated: false,
+                    rev: None,
                 });
             }
         }
@@ -474,6 +475,7 @@ impl Sim {
                 owners: vec![(characters[0], a.1), (characters[1], b.1)],
                 items: items.collect(),
                 gold: gold.into_iter().flatten().collect(),
+                progress: None,
             },
             drop: None,
         });

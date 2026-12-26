@@ -5,8 +5,8 @@
 //! and messages leave through channels.
 //!
 //! This file is about *characters*: loading, attaching to a gateway session,
-//! saving, and leaving. Their items and gold are in [`operations`], moving to
-//! other maps is in [`transfer`], what happens on a map is in [`map`].
+//! saving, and leaving. Their items and gold are in [`operations`], their
+//! quests and conversations in [`stories`] and [`talk`], moving to other maps is in [`transfer`], what happens on a map is in [`map`].
 //!
 //! ```text
 //!  admit ─▶ Loading ─▶ Waiting ─attach─▶ Active ─▶ Leaving ─saved─▶ (gone, released)
@@ -31,6 +31,9 @@ pub mod outbox;
 mod progress;
 pub mod runner;
 mod shop;
+mod stories;
+mod story_state;
+mod talk;
 mod timers;
 mod townsfolk;
 mod trade;
@@ -51,11 +54,12 @@ use uuid::Uuid;
 use crate::config::Timings;
 use crate::persistence::{Job, JobResult, StayId};
 use crate::social::{Parties, PartyChange};
-use crate::store::{CharacterSave, LastSave, StoreError, StoredCharacter};
+use crate::store::{CharacterSave, LastSave, Progress, StoreError, StoredCharacter};
 use crate::world::{Release, TransferCall, TransferOutcome};
 use belongings::Belongings;
 use map::{Character, MapState};
 use outbox::{Link, LinkId, LinkSender, Session};
+use story_state::StoryState;
 use timers::{Arrival, Timers};
 use trade::OfferVersions;
 use transfer::{Handover, Transfer};
@@ -374,6 +378,11 @@ impl Sim {
             map.tick(self.tick, &self.parties);
         }
         self.collect_earnings();
+        for map in 0..self.maps.len() {
+            for character in std::mem::take(&mut self.maps[map].stirred) {
+                self.run(character);
+            }
+        }
         self.enter_portals(now);
         let (tick, longest) = (self.tick, self.longest_timer);
         self.departed
@@ -537,6 +546,8 @@ impl Sim {
             .map_err(|e| AdmitError::LoadFailed(e.to_string()))?;
         let xp = u64::try_from(stored.xp).unwrap_or(0);
         let mut character = Character::new(id, stored.name, xp, belongings, &self.data);
+        character.stories =
+            StoryState::restore(&self.data.stories, stored.stories, stored.progress_rev);
         character.position = self.maps[map].entry_position(stored.position);
         if stored.yaw.is_finite() {
             character.yaw = stored.yaw;
@@ -699,12 +710,13 @@ impl Sim {
     fn leave(&mut self, character: Uuid, now: Instant) -> Option<Session> {
         let last_save = self.stays.get(&character)?.saving.last;
         let stay = self.stays.get_mut(&character)?;
-        let (save, session) = match &stay.phase {
-            Phase::Waiting { character, map, .. } => {
-                (snapshot(character, stay.epoch, &self.maps[*map]), None)
-            }
+        let (save, session) = match &mut stay.phase {
+            Phase::Waiting { character, map, .. } => (
+                snapshot(character, stay.epoch, self.maps[*map].id, &self.data),
+                None,
+            ),
             Phase::Active { map, entity, .. } => {
-                let departed = self.maps[*map].remove_player(*entity)?;
+                let mut departed = self.maps[*map].remove_player(*entity)?;
                 let left = departed.timers.left;
                 self.departed.insert(
                     character,
@@ -715,7 +727,12 @@ impl Sim {
                     },
                 );
                 (
-                    snapshot(&departed.character, stay.epoch, &self.maps[*map]),
+                    snapshot(
+                        &mut departed.character,
+                        stay.epoch,
+                        self.maps[*map].id,
+                        &self.data,
+                    ),
                     departed.session,
                 )
             }
@@ -888,11 +905,17 @@ impl Sim {
         }
         let save = match &mut stay.phase {
             Phase::Active { map, entity, .. } => {
-                let state = &self.maps[*map];
-                let Some(player) = state.player(*entity) else {
+                let state = &mut self.maps[*map];
+                let map = state.id;
+                let Some(player) = state.player_mut(*entity) else {
                     return false;
                 };
-                snapshot(&player.character, stay.epoch, state)
+                // A state from before the exchange would be the newer one: the
+                // exchange could not be written any more.
+                if player.character.belongings.exchange_in_flight().is_some() {
+                    return false;
+                }
+                snapshot(&mut player.character, stay.epoch, map, &self.data)
             }
             Phase::Leaving(leaving) => {
                 leaving.submitted = true;
@@ -1019,16 +1042,23 @@ impl Sim {
     }
 }
 
-fn snapshot(character: &Character, epoch: i64, map: &MapState) -> CharacterSave {
+fn snapshot(character: &mut Character, epoch: i64, map: MapId, data: &GameData) -> CharacterSave {
+    let (level, xp) = (character.level(), character.xp());
+    let progress = Progress {
+        rev: character.stories.next_rev(),
+        level,
+        xp,
+        stories: character.stories.to_save(&data.stories),
+    };
     CharacterSave {
         character: character.id,
         epoch,
-        map: map.id,
+        map,
         position: character.position,
         yaw: character.yaw,
         hp: character.hp,
         mana: character.mana,
-        level: character.level(),
-        xp: character.xp(),
+        progress,
+        uncertain: character.stories.uncertain,
     }
 }
