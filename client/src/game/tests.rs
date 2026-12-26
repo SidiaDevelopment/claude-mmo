@@ -453,6 +453,9 @@ fn talking_to_somebody() {
     assert_eq!(w.take_requests(), [GameRequest::Talk { target }]);
     w.interact(0.0);
     assert!(w.take_requests().is_empty(), "not before the answer");
+    w.interact(3.0);
+    let again = w.take_requests();
+    assert_eq!(again, [GameRequest::Talk { target }], "none came");
     w.on_event(say("Yes?"), 0.0);
     w.interact(0.0);
     assert_eq!(w.take_requests(), [GameRequest::TalkContinue]);

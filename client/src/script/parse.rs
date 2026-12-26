@@ -1236,6 +1236,36 @@ mod tests {
     }
 
     #[test]
+    fn steps_of_a_conversation() {
+        let option = "What is in it for me?".to_owned();
+        assert_eq!(
+            steps(
+                "walk_to_person baker\ntalk baker\ncontinue\nchoose What is in it for me?\n\
+                 leave_talk\nexpect option What is in it for me?\nexpect quest wolves stage 10\n\
+                 expect not quest wolves done"
+            ),
+            [
+                Step::WalkToEntity {
+                    who: Who::Somebody("baker".into()),
+                    stop: 2.5
+                },
+                Step::Talk("baker".into()),
+                Step::TalkOn,
+                Step::Choose(option.clone()),
+                Step::LeaveTalk,
+                Step::Expect(Condition::Option(Some(option))),
+                Step::Expect(Condition::Quest("wolves".into(), QuestIs::Stage(10))),
+                Step::Expect(Condition::Not(Box::new(Condition::Quest(
+                    "wolves".into(),
+                    QuestIs::Done
+                )))),
+            ]
+        );
+        assert!(error("expect quest wolves stage 70000").contains("no stage"));
+        assert!(error("expect quest wolves half").contains("never"));
+    }
+
+    #[test]
     fn steps_of_a_film() {
         let s = steps(
             "film_rate 60\ninterface off\nstand_still_at off\npose 0 1 2 3 4 5 6\n\

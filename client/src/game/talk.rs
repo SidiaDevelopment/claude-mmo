@@ -14,6 +14,10 @@ use super::entities::{Entity, Kind};
 use super::log::Tone;
 use super::World;
 
+/// The server is silent about a request to talk that it cannot grant, for
+/// example because they just walked away. After so many seconds the player may ask again.
+const ANSWER_LIMIT: f64 = 2.0;
+
 /// The conversation that is open.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Conversation {
@@ -25,6 +29,8 @@ pub struct Conversation {
     pub options: Vec<String>,
     /// The server has not answered yet.
     pub waiting: bool,
+    /// When it was asked for.
+    since: f64,
 }
 
 /// How far a quest is. Its name and the text of its stages are in
@@ -38,13 +44,14 @@ pub struct QuestState {
 }
 
 impl Conversation {
-    fn new(with: EntityId, name: String) -> Self {
+    fn new(with: EntityId, name: String, since: f64) -> Self {
         Self {
             with,
             name,
             line: None,
             options: Vec::new(),
             waiting: true,
+            since,
         }
     }
 }
@@ -52,11 +59,11 @@ impl Conversation {
 impl World {
     /// The conversation that a line or a choice belongs to. The end of the one
     /// before may have arrived after this one was asked for, and closed it.
-    fn answered(&mut self) -> Option<&mut Conversation> {
+    fn answered(&mut self, now: f64) -> Option<&mut Conversation> {
         self.answers += 1;
         if self.talk.is_none() {
             let (with, name) = self.talk_asked.clone()?;
-            self.talk = Some(Conversation::new(with, name));
+            self.talk = Some(Conversation::new(with, name, now));
         }
         let talk = self.talk.as_mut()?;
         talk.waiting = false;
@@ -92,7 +99,7 @@ impl World {
         } else if self.distance_to(entity) > TALK_RANGE {
             format!("Walk closer to {name} to talk.")
         } else {
-            self.talk = Some(Conversation::new(target, name.clone()));
+            self.talk = Some(Conversation::new(target, name.clone(), now));
             self.talk_asked = Some((target, name));
             self.requests.push(GameRequest::Talk { target });
             return;
@@ -111,6 +118,10 @@ impl World {
         if !talk.waiting {
             talk.waiting = true;
             self.requests.push(GameRequest::TalkContinue);
+        } else if talk.line.is_none() && now > talk.since + ANSWER_LIMIT {
+            let with = talk.with;
+            self.talk = None;
+            self.talk_to(with, now);
         }
     }
 
@@ -150,13 +161,13 @@ impl World {
                             .map_or("?".into(), |e| e.name.clone()),
                     ),
                 };
-                if let Some(talk) = self.answered() {
+                if let Some(talk) = self.answered(now) {
                     talk.line = Some((name.clone(), text.clone()));
                     self.show_line(name.as_deref(), &text, now);
                 }
             }
             GameEvent::TalkOptions { options } => {
-                if let Some(talk) = self.answered() {
+                if let Some(talk) = self.answered(now) {
                     talk.options = options;
                     self.show_options(now);
                 }
