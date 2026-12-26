@@ -251,7 +251,7 @@ async fn frames_are_reassembled_however_they_are_split() {
             list: vec![CharacterSummary {
                 id: uuid::Uuid::nil(),
                 name: name.into(),
-                map: "meadow".into(),
+                map: MapId(2),
             }],
         };
         // One frame in many small writes.
@@ -786,10 +786,10 @@ async fn malformed_social_data_closes_with_a_clear_reason() {
 
 // ----------------------------------------------------------- map change ---
 
-fn entered(map: &str, next_input_seq: u32) -> ServerMsg {
+fn entered(map: MapId, next_input_seq: u32) -> ServerMsg {
     ServerMsg::EnteredWorld(Box::new(EnteredWorld {
         character_id: uuid::Uuid::from_u128(1),
-        map: map.into(),
+        map,
         you: EntityId(next_input_seq),
         position: Vec3::new(0.0, 0.0, 8.0),
         yaw: 0.0,
@@ -819,8 +819,8 @@ fn entered(map: &str, next_input_seq: u32) -> ServerMsg {
 async fn a_map_change_keeps_the_session_and_restarts_the_inputs() {
     let (_gateway, mut session) = session_with(|mut peer| async move {
         let mut social = peer.accept_social().await.unwrap();
-        for (map, first_seq) in [("town", 70), ("meadow", 1)] {
-            assert_eq!(social.read().await, Some(whisper(map)));
+        for (map, first_seq) in [(MapId(1), 70), (MapId(2), 1)] {
+            assert_eq!(social.read().await, Some(whisper(&map.to_string())));
             peer.write(&entered(map, first_seq)).await;
             let bytes = peer.conn.read_datagram().await.unwrap();
             let ClientDatagram::Move(moves) = decode(&bytes).unwrap();
@@ -830,8 +830,8 @@ async fn a_map_change_keeps_the_session_and_restarts_the_inputs() {
         stay_open(peer).await;
     })
     .await;
-    for (map, first_seq) in [("town", 70), ("meadow", 1)] {
-        session.send_social(&whisper(map)).unwrap();
+    for (map, first_seq) in [(MapId(1), 70), (MapId(2), 1)] {
+        session.send_social(&whisper(&map.to_string())).unwrap();
         assert_eq!(
             next(&mut session).await,
             Event::Msg(entered(map, first_seq))

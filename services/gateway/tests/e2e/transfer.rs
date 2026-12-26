@@ -6,7 +6,7 @@ use protocol::*;
 use rpc::core::DropReason;
 use sqlx::PgPool;
 
-use crate::fake_core::{Behaviour, Event, Outcome};
+use crate::fake_core::{map_key, Behaviour, Event, Outcome};
 use crate::support::*;
 
 const TARGET: (f32, f32) = (0.0, 8.0);
@@ -40,7 +40,7 @@ async fn client_stays_connected_and_plays_on_the_other_core(pool: PgPool) {
             line.dropped(DropReason::Shutdown).await;
 
             let entered = alice.expect_entered(character).await;
-            assert_eq!(entered.map, map);
+            assert_eq!(map_key(entered.map), map);
             assert_eq!((entered.position.x, entered.position.z), TARGET);
             line.game(marker()).await;
             line.movement(9999).await;
@@ -90,7 +90,7 @@ async fn between_maps_of_one_core(pool: PgPool) {
     for (i, map) in ["meadow", "town", "meadow"].into_iter().enumerate() {
         let outcome = core.transfer(character, map, TARGET).await;
         assert!(matches!(outcome, Outcome::Moved(_)), "{outcome:?}");
-        assert_eq!(alice.expect_entered(character).await.map, map);
+        assert_eq!(map_key(alice.expect_entered(character).await.map), map);
         alice.check_playing(i as u32).await;
     }
     assert_eq!(core.violations(), Vec::<String>::new());

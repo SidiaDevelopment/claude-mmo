@@ -277,13 +277,15 @@ async fn client_that_does_not_read_is_disconnected(pool: PgPool) {
     let (env, core) = Env::with_core(pool).await;
     let (mut witness, _) = env.player_in_world("Witness").await;
     let (lazy, character) = env.player_in_world("Lazy").await;
-    let event = GameEvent::Attack {
-        attacker: EntityId(1),
-        target: EntityId(2),
-        skill: Some("x".repeat(8000)),
-        damage: 1,
-        target_hp: 1,
-    };
+    let event = GameEvent::Spawn(EntitySpawn {
+        id: EntityId(1),
+        position: Vec3::default(),
+        yaw: 0.0,
+        kind: EntityKind::Portal {
+            name: "x".repeat(8000),
+            target_map: MapId(1),
+        },
+    });
     let payload = encode(&ServerMsg::Game(event)).unwrap();
     let mut sent = 0;
     // Once the gateway gives up, it detaches the character.

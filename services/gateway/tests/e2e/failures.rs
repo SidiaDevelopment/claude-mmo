@@ -9,8 +9,8 @@ use uuid::Uuid;
 use crate::fake_core::Behaviour;
 use crate::support::*;
 
-async fn saved_state(env: &Env, character: Uuid) -> (String, f32, f32, i32) {
-    sqlx::query_as("SELECT map_key, pos_x, pos_z, hp FROM characters WHERE id = $1")
+async fn saved_state(env: &Env, character: Uuid) -> (i32, f32, f32, i32) {
+    sqlx::query_as("SELECT map_id, pos_x, pos_z, hp FROM characters WHERE id = $1")
         .bind(character)
         .fetch_one(&env.pool)
         .await

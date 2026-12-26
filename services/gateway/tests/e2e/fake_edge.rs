@@ -17,6 +17,7 @@ use tonic::transport::server::TcpIncoming;
 use tonic::{Request, Response, Status, Streaming};
 use uuid::Uuid;
 
+use crate::fake_core::map_key;
 use crate::isolated::{Isolated, SECRET};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -182,7 +183,7 @@ impl Api {
                             session: online.session_id,
                             character: online.character_id,
                             name: online.character_name,
-                            map: online.map_key,
+                            map: map_key(online.map_id),
                         }
                     }
                     Msg::Offline(offline) => {

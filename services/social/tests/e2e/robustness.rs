@@ -198,25 +198,25 @@ async fn restart_keeps_everything_but_presence(pool: PgPool) {
     // Before the gateway has announced it, nobody is in the world.
     env.refused(&a, SocialRequest::Refresh, SocialError::NotInWorld)
         .await;
-    let state = env.enter(&a, "town").await;
+    let state = env.enter(&a, TOWN).await;
     assert_eq!(state.friends, [off("Cleo")]);
     assert_eq!(state.ignores, ["Bert"]);
     let party = state.party.unwrap();
     assert_eq!(party.leader, "Anna");
-    assert_eq!(party.members, [on("Anna", "town"), off("Bert")]);
-    env.enter(&b, "town").await;
-    let state = env.enter(&c, "meadow").await;
+    assert_eq!(party.members, [on("Anna", TOWN), off("Bert")]);
+    env.enter(&b, TOWN).await;
+    let state = env.enter(&c, MEADOW).await;
     let guild = state.guild.unwrap();
     assert_eq!(
         (guild.name.as_str(), guild.leader.as_str()),
         ("Owls", "Bert")
     );
-    assert_eq!(guild.members, [on("Bert", "town"), on("Cleo", "meadow")]);
+    assert_eq!(guild.members, [on("Bert", TOWN), on("Cleo", MEADOW)]);
     let complete = |s: &protocol::SocialState| {
-        s.friends == [on("Cleo", "meadow")]
+        s.friends == [on("Cleo", MEADOW)]
             && s.party
                 .as_ref()
-                .is_some_and(|p| p.members[1] == on("Bert", "town"))
+                .is_some_and(|p| p.members[1] == on("Bert", TOWN))
     };
     env.state(&a, complete).await;
     // And everything works as before.
@@ -230,7 +230,7 @@ async fn a_broken_gateway_link(pool: PgPool) {
     let watcher_gateway = connect(&env.config, "g2").await;
     let (stays, goes) = (env.player("Stays").await, env.player("Goes").await);
     let friend = env.character("Friend").await;
-    watcher_gateway.online(&friend, "town").await;
+    watcher_gateway.online(&friend, TOWN).await;
     for name in ["Stays", "Goes"] {
         watcher_gateway.request(&friend, friend_add(name)).await;
     }
@@ -247,7 +247,7 @@ async fn a_broken_gateway_link(pool: PgPool) {
         connect(&env.config, "g1").await,
     ));
     let back = Instant::now();
-    env.enter(&stays, "town").await;
+    env.enter(&stays, TOWN).await;
     env.refused(&goes, SocialRequest::Refresh, SocialError::NotInWorld)
         .await;
     let offline =
@@ -259,7 +259,7 @@ async fn a_broken_gateway_link(pool: PgPool) {
     let events = watcher_gateway.drain(&friend).await;
     assert!(
         matches!(&events[..], [SocialEvent::State(s)]
-            if s.friends == [off("Goes"), on("Stays", "town")]),
+            if s.friends == [off("Goes"), on("Stays", TOWN)]),
         "nothing about Stays: {events:?}"
     );
 
@@ -390,13 +390,13 @@ async fn the_database_goes_away_and_comes_back(pool: PgPool) {
         .await;
     env.refused(&a, SocialRequest::Refresh, SocialError::Unavailable)
         .await;
-    env.gateway.online(&b, "meadow").await;
+    env.gateway.online(&b, MEADOW).await;
     tokio::time::sleep(QUIET).await;
     sqlx::query(sql(true)).execute(&env.pool).await.unwrap();
     // The states that could not be sent arrive by themselves.
     env.state(&b, |_| true).await;
     env.ask(&a, friend_add("Bert")).await;
-    env.state(&a, |s| s.friends == [on("Bert", "meadow")]).await;
+    env.state(&a, |s| s.friends == [on("Bert", MEADOW)]).await;
 }
 
 #[sqlx::test(migrations = "../../migrations")]
@@ -443,7 +443,7 @@ async fn stops_when_asked_with_streams_open(pool: PgPool) {
     let service = tokio::spawn(social.run(async { stopped.await.unwrap() }));
     let gateway = FakeGateway::connect(Edge::Social, &url, "g1", SECRET).await;
     let anna = create_character(&pool, "Anna").await;
-    gateway.online(&anna, "town").await;
+    gateway.online(&anna, TOWN).await;
     gateway.next(&anna).await;
     let mut directory = SocialDirectoryClient::with_interceptor(
         svc_common::lazy_channel(&url).unwrap(),
