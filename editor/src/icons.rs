@@ -75,3 +75,184 @@ pub fn button(ui: &mut Ui, of: &Kind, text: &str) -> Response {
     ui.painter().galley(at, words, visuals.text_color());
     response
 }
+
+/// What a file of the assets is, for its picture in the Project panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum File {
+    Folder,
+    Screen,
+    Component,
+    Styles,
+    Effect,
+    /// A named set of settings of an effect.
+    Variant,
+    Picture,
+    Sound,
+    Model,
+    Data,
+    Other,
+}
+
+impl File {
+    /// Many of them, in a sentence.
+    pub fn plural(self) -> &'static str {
+        match self {
+            Self::Folder => "folders",
+            Self::Screen => "screens",
+            Self::Component => "components",
+            Self::Styles => "styles",
+            Self::Effect => "effects",
+            Self::Variant => "variants",
+            Self::Picture => "pictures",
+            Self::Sound => "sounds",
+            Self::Model => "models",
+            Self::Data => "data files",
+            Self::Other => "files of this kind",
+        }
+    }
+
+    /// The colour that tells the sorts apart at a glance.
+    fn tint(self) -> Option<Color32> {
+        match self {
+            Self::Folder => Some(Color32::from_rgb(214, 180, 110)),
+            Self::Screen => Some(Color32::from_rgb(120, 180, 240)),
+            Self::Component => Some(Color32::from_rgb(110, 200, 190)),
+            Self::Styles => Some(Color32::from_rgb(210, 150, 220)),
+            Self::Effect => Some(Color32::from_rgb(245, 160, 90)),
+            Self::Variant => Some(Color32::from_rgb(245, 200, 150)),
+            _ => None,
+        }
+    }
+}
+
+/// Draws the picture of a sort of file into a square.
+pub fn file(painter: &Painter, rect: Rect, sort: File, color: Color32) {
+    let rect = Rect::from_center_size(rect.center(), vec2(14.0, 14.0));
+    let color = match sort.tint() {
+        // Chosen rows are white on the colour of the choice.
+        Some(tint) if color != Color32::WHITE => tint,
+        _ => color,
+    };
+    let thin = Stroke::new(1.0, color);
+    let line = Stroke::new(1.5, color);
+    let c = rect.center();
+    match sort {
+        File::Folder => {
+            let tab = Rect::from_min_size(rect.left_top() + vec2(0.0, 1.0), vec2(6.0, 3.0));
+            painter.rect_filled(tab, 1.0, color);
+            let body = Rect::from_min_max(
+                rect.left_top() + vec2(0.0, 3.5),
+                rect.right_bottom() - vec2(0.0, 1.0),
+            );
+            painter.rect_filled(body, 1.5, color);
+        }
+        File::Screen => {
+            painter.rect_stroke(rect.shrink2(vec2(0.0, 1.5)), 1.5, line, StrokeKind::Inside);
+            let bar = Rect::from_min_size(rect.left_top() + vec2(0.0, 1.5), vec2(14.0, 3.5));
+            painter.rect_filled(bar, 1.5, color);
+        }
+        File::Component => {
+            painter.rect_stroke(rect, 2.0, thin, StrokeKind::Inside);
+            painter.rect_filled(rect.shrink(3.5), 1.0, color);
+        }
+        File::Styles => {
+            for (x, y) in [(-3.5, -3.5), (3.5, -3.5), (-3.5, 3.5), (3.5, 3.5)] {
+                let swatch = Rect::from_center_size(c + vec2(x, y), vec2(5.5, 5.5));
+                painter.rect_filled(swatch, 1.5, color);
+            }
+        }
+        File::Effect => {
+            // A spark: four rays around a point.
+            for (x, y) in [(0.0, 7.0), (7.0, 0.0)] {
+                painter.line_segment([c - vec2(x, y), c + vec2(x, y)], line);
+            }
+            for (x, y) in [(3.5, 3.5), (3.5, -3.5)] {
+                painter.line_segment([c - vec2(x, y), c + vec2(x, y)], thin);
+            }
+        }
+        File::Variant => {
+            painter.circle_stroke(c, 3.5, line);
+        }
+        File::Picture => {
+            painter.rect_stroke(rect.shrink2(vec2(0.0, 1.5)), 1.5, thin, StrokeKind::Inside);
+            painter.circle_filled(c + vec2(-3.0, -1.5), 1.5, color);
+            let hill = [c + vec2(-5.0, 4.0), c + vec2(1.0, -1.0), c + vec2(5.0, 4.0)];
+            painter.add(Shape::convex_polygon(hill.to_vec(), color, Stroke::NONE));
+        }
+        File::Sound => {
+            for (x, half) in [(-5.0, 2.0), (-2.5, 5.0), (0.0, 3.0), (2.5, 6.0), (5.0, 2.5)] {
+                painter.line_segment([c + vec2(x, -half), c + vec2(x, half)], line);
+            }
+        }
+        File::Model => {
+            let top = [
+                c + vec2(0.0, -7.0),
+                c + vec2(6.0, -3.5),
+                c + vec2(0.0, 0.0),
+                c + vec2(-6.0, -3.5),
+            ];
+            painter.add(Shape::closed_line(top.to_vec(), thin));
+            painter.line_segment([c + vec2(-6.0, -3.5), c + vec2(-6.0, 3.5)], thin);
+            painter.line_segment([c + vec2(6.0, -3.5), c + vec2(6.0, 3.5)], thin);
+            painter.line_segment([c, c + vec2(0.0, 7.0)], thin);
+            painter.line_segment([c + vec2(-6.0, 3.5), c + vec2(0.0, 7.0)], thin);
+            painter.line_segment([c + vec2(6.0, 3.5), c + vec2(0.0, 7.0)], thin);
+        }
+        File::Data | File::Other => {
+            let page = rect.shrink2(vec2(2.0, 0.0));
+            painter.rect_stroke(page, 1.5, thin, StrokeKind::Inside);
+            if sort == File::Data {
+                for y in [-3.0, 0.0, 3.0] {
+                    painter.line_segment([c + vec2(-2.5, y), c + vec2(2.5, y)], thin);
+                }
+            }
+        }
+    }
+}
+
+/// The signs of a player.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Sign {
+    Play,
+    Pause,
+    Restart,
+}
+
+/// A square button with a sign on it.
+pub fn sign(ui: &mut Ui, sign: Sign) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(30.0, 26.0), Sense::click());
+    let visuals = ui.style().interact(&response);
+    ui.painter().rect(
+        rect,
+        visuals.corner_radius,
+        visuals.weak_bg_fill,
+        visuals.bg_stroke,
+        StrokeKind::Inside,
+    );
+    let color = visuals.text_color();
+    let c = rect.center();
+    let painter = ui.painter();
+    match sign {
+        Sign::Play => {
+            let points = vec![
+                c + vec2(-4.0, -6.0),
+                c + vec2(6.0, 0.0),
+                c + vec2(-4.0, 6.0),
+            ];
+            painter.add(Shape::convex_polygon(points, color, Stroke::NONE));
+        }
+        Sign::Pause => {
+            for x in [-3.5, 3.5] {
+                let bar = Rect::from_center_size(c + vec2(x, 0.0), vec2(3.5, 12.0));
+                painter.rect_filled(bar, 0.5, color);
+            }
+        }
+        Sign::Restart => {
+            let bar = Rect::from_center_size(c + vec2(-5.0, 0.0), vec2(2.5, 12.0));
+            painter.rect_filled(bar, 0.5, color);
+            let points = vec![c + vec2(6.0, -6.0), c + vec2(-3.0, 0.0), c + vec2(6.0, 6.0)];
+            painter.add(Shape::convex_polygon(points, color, Stroke::NONE));
+        }
+    }
+    response
+}

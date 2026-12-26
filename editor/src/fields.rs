@@ -21,6 +21,7 @@ use crate::workspace::{Shared, CHOSEN};
 
 impl Editing {
     pub fn side(&mut self, ui: &mut Ui, shared: &mut Shared) {
+        crate::shell::header(ui, "Inspector", |_| {});
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.tab, Tab::Element, "Element");

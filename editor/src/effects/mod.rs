@@ -13,10 +13,10 @@ mod tuning;
 
 use std::path::PathBuf;
 
-use engine::egui::{
-    self, vec2, Align, Color32, Id, Key, LayerId, Layout, Modifiers, PointerButton, RichText,
-    Sense, Ui, UiBuilder,
-};
+use std::collections::HashMap;
+use std::path::Path;
+
+use engine::egui::{self, vec2, Align, Key, Layout, Modifiers, PointerButton, RichText, Sense, Ui};
 use engine::{Camera, Context};
 use vfx::Library;
 
@@ -25,8 +25,23 @@ pub use orbit::{Orbit, Preset};
 use playback::{Playback, PREVIEW, SPEEDS};
 use scene::Scene;
 
-const BAD: Color32 = Color32::from_rgb(240, 110, 100);
-const DOUBT: Color32 = Color32::from_rgb(232, 190, 90);
+use crate::icons::{self, Sign};
+use crate::project::Mark;
+use crate::shell::{self, Can, Keys, BAD, DOUBT};
+
+/// The keys of this workspace, for the list of shortcuts.
+pub const KEYS: Keys = &[
+    ("Drag", "Turn the view"),
+    ("Right drag, middle drag", "Move the view"),
+    ("Scroll", "Zoom"),
+    ("F", "The view as it was chosen"),
+    ("1, 2, 3", "Near, mid, far"),
+    ("Space", "Play, pause"),
+    ("Home", "From the beginning"),
+    ("Left, Right", "A thirtieth of a second back, on"),
+    ("Tab", "Hide and show everything but the scene"),
+    ("Click a bar of the timeline", "Only that layer; again: all"),
+];
 
 /// How the workspace starts.
 pub struct Start {
@@ -72,25 +87,6 @@ pub struct Effects {
     /// The window and the part of it that the panels left free, as of the
     /// last frame.
     room: Room,
-    /// The user asked for the interface.
-    pub leave: bool,
-}
-
-/// The two workspaces to choose from, at the right end of the bar at the top
-/// in both of them: call it in a layout that goes from the right to the left.
-/// `true` if the other one was clicked.
-pub fn switch(ui: &mut Ui, in_effects: bool) -> bool {
-    let effects = ui
-        .selectable_label(in_effects, "Effects")
-        .on_hover_text("The effects of spells and blows, to look at");
-    let interface = ui
-        .selectable_label(!in_effects, "Interface")
-        .on_hover_text("The screens of the interface");
-    if in_effects {
-        interface.clicked()
-    } else {
-        effects.clicked()
-    }
 }
 
 impl Effects {
@@ -185,12 +181,7 @@ impl Effects {
             bare: start.bare,
             shake: start.shake,
             room: Room::whole(1920.0, 1080.0),
-            leave: false,
         })
-    }
-
-    pub fn title(&self) -> String {
-        format!("MMO editor - {}", self.library.folder().display())
     }
 
     /// The length of the chosen effect, if it has one that can be played.
@@ -228,9 +219,46 @@ impl Effects {
         others.collect()
     }
 
-    /// One frame: the panels, the effect and the scene behind them.
-    pub fn frame(&mut self, ctx: &mut Context) {
+    /// Looks for files that changed while another workspace is shown: the
+    /// Project panel lists them.
+    pub fn watch(&mut self) {
+        self.library.refresh();
+    }
+
+    /// Nothing of the effect goes on sounding once it is not shown.
+    pub fn hush(&mut self, ctx: &mut Context) {
+        self.heard.clear();
+        ctx.audio().set_loops(&[], 0.3);
+    }
+
+    /// Whether everything but the scene is hidden.
+    pub fn bare(&self) -> bool {
+        self.bare
+    }
+
+    /// The start of a frame, before the panels: the files as they are now,
+    /// and the scene.
+    pub fn prepare(&mut self, ctx: &mut Context) {
         let read_again = self.library.refresh();
+        self.settle(read_again);
+        // With nothing new this costs next to nothing.
+        self.library.load_pictures(ctx);
+        if self.scene.is_none() && self.scene_problem.is_none() {
+            match Scene::new(ctx, self.assets.as_deref()) {
+                Ok(scene) => self.scene = Some(scene),
+                Err(error) => self.scene_problem = Some(format!("No scene: {error}")),
+            }
+        }
+    }
+
+    /// The settings of the chosen effect follow what is chosen.
+    fn settle(&mut self, read_again: bool) {
+        if self.playback.chosen().is_none() {
+            let first = self.library.names().find(|name| *name != PREVIEW);
+            if let Some(first) = first.map(str::to_owned) {
+                self.playback.choose(&first);
+            }
+        }
         let chosen = self.playback.chosen().map(str::to_owned);
         let other = self.tuning.follow(&mut self.library, chosen.as_deref());
         if other {
@@ -243,17 +271,11 @@ impl Effects {
         if other || read_again {
             self.tuning.apply(&mut self.library);
         }
-        // With nothing new this costs next to nothing.
-        self.library.load_pictures(ctx);
-        if self.scene.is_none() && self.scene_problem.is_none() {
-            match Scene::new(ctx, self.assets.as_deref()) {
-                Ok(scene) => self.scene = Some(scene),
-                Err(error) => self.scene_problem = Some(format!("No scene: {error}")),
-            }
-        }
-        let egui = ctx.egui();
-        self.show(&egui);
+    }
 
+    /// The end of a frame, after the panels: the effect and the scene
+    /// behind them.
+    pub fn finish(&mut self, ctx: &mut Context) {
         let camera = self.orbit.camera(&self.room);
         let seconds = f64::from(ctx.frame_dt());
         self.heard.clear();
@@ -283,43 +305,187 @@ impl Effects {
         }
     }
 
-    /// The panels, and what the mouse and the keys do. It needs no graphics
-    /// card.
-    pub fn show(&mut self, ctx: &egui::Context) {
-        if self.playback.chosen().is_none() {
-            let first = self.library.names().find(|name| *name != PREVIEW);
-            if let Some(first) = first.map(str::to_owned) {
-                self.playback.choose(&first);
+    /// The file of the chosen effect.
+    pub fn current_path(&self) -> Option<PathBuf> {
+        let name = self.playback.chosen()?;
+        let report = self.library.reports().find(|r| r.name == name);
+        let file = report.map(|r| r.file.clone());
+        Some(file.unwrap_or_else(|| self.library.folder().join(format!("{name}.vfx"))))
+    }
+
+    /// The variant of it that is shown.
+    pub fn current_variant(&self) -> Option<&str> {
+        self.tuning.variant()
+    }
+
+    /// Chooses the effect of this file, and a variant of it. False if the
+    /// file is no effect of the folder.
+    pub fn open_path(&mut self, path: &Path, variant: Option<&str>) -> bool {
+        let is_effect = path.extension().is_some_and(|e| e == "vfx");
+        let Some(name) = path.file_stem().map(|n| n.to_string_lossy().into_owned()) else {
+            return false;
+        };
+        let known = self.library.reports().any(|r| r.name == name);
+        if !is_effect || !known || path.parent() != Some(self.library.folder()) {
+            return false;
+        }
+        if self.playback.chosen() != Some(name.as_str()) {
+            self.playback.choose(&name);
+            self.variant = variant.map(str::to_owned);
+            self.settle(false);
+        } else if let Some(variant) = variant {
+            if self.tuning.variant() != Some(variant) {
+                let variants = self.library.variants(&name).cloned().unwrap_or_default();
+                self.tuning.take(&variants, Some(variant));
+                self.tuning.apply(&mut self.library);
+                self.playback.keep_time();
             }
         }
-        self.keys(ctx);
-        let content = ctx.content_rect();
-        let builder = UiBuilder::new()
-            .layer_id(LayerId::background())
-            .max_rect(content);
-        let mut root = Ui::new(ctx.clone(), Id::unique("effects workspace"), builder);
-        root.spacing_mut().item_spacing = vec2(8.0, 6.0);
-        if !self.bare {
-            egui::Panel::top("effects bar").show(&mut root, |ui| self.bar(ui));
-            let layers = self.playback.effect().map_or(0, |e| e.layers.len());
-            let rows = timeline::height(layers).min(timeline::RULER + timeline::ROW * 9.5);
-            egui::Panel::bottom("effects time")
-                .exact_size(rows + 62.0)
-                .show(&mut root, |ui| self.transport(ui));
-            egui::Panel::left("effects list")
-                .exact_size(320.0)
-                .show(&mut root, |ui| self.list(ui));
-            egui::Panel::right("effects facts")
-                .exact_size(400.0)
-                .show(&mut root, |ui| self.facts(ui));
+        true
+    }
+
+    /// What the Project panel shows beside the files of this workspace.
+    pub fn marks(&self, marks: &mut HashMap<PathBuf, Mark>) {
+        let chosen = self.playback.chosen();
+        for report in self.library.reports().filter(|r| r.name != PREVIEW) {
+            let file = format!("{}.vfx", report.name);
+            let plain = |said: &Vec<String>| -> Vec<String> {
+                said.iter()
+                    .map(|m| facts::plain(m, &file).to_owned())
+                    .collect()
+            };
+            let variants = self.library.variants(&report.name);
+            let is_chosen = chosen == Some(report.name.as_str());
+            let unsaved = |name: &String| {
+                is_chosen
+                    && self.tuning.variant() == Some(name.as_str())
+                    && variants.is_some_and(|v| self.tuning.unsaved(v))
+            };
+            let effect = self.library.get(&report.name);
+            let mark = Mark {
+                about: effect.map(|e| e.description.clone()).unwrap_or_default(),
+                errors: plain(&report.errors),
+                warnings: plain(&report.warnings),
+                variants: variants
+                    .map(|v| v.keys().map(|name| (name.clone(), unsaved(name))).collect())
+                    .unwrap_or_default(),
+                ..Mark::default()
+            };
+            marks.insert(report.file.clone(), mark);
         }
+    }
+
+    /// What the menus can do here: effects are files that are not changed.
+    pub fn can(&self) -> Can {
+        Can {
+            file: self.playback.chosen().is_some(),
+            ..Can::default()
+        }
+    }
+
+    /// What the workspace adds to the View menu.
+    pub fn view_menu(&mut self, ui: &mut Ui) {
+        ui.separator();
+        for (preset, keys) in [(Preset::Near, "1"), (Preset::Mid, "2"), (Preset::Far, "3")] {
+            let chosen = self.orbit == Orbit::of(preset);
+            let button = egui::Button::new(format!("View: {}", preset.label().to_lowercase()))
+                .shortcut_text(keys)
+                .selected(chosen);
+            if ui.add(button).clicked() {
+                self.orbit = Orbit::of(preset);
+            }
+        }
+        if ui
+            .add(egui::Button::new("Reset the view").shortcut_text("F"))
+            .clicked()
+        {
+            self.orbit = Orbit::of(self.orbit.preset);
+            ui.close();
+        }
+        ui.separator();
+        if ui
+            .add(egui::Button::new("Daylight").selected(self.day))
+            .clicked()
+        {
+            self.day = !self.day;
+        }
+        if ui
+            .add(egui::Button::new("Camera shake").selected(self.shake))
+            .clicked()
+        {
+            self.shake = !self.shake;
+        }
+        if ui
+            .add(egui::Button::new("Only the scene").shortcut_text("Tab"))
+            .clicked()
+        {
+            self.bare = true;
+            ui.close();
+        }
+    }
+
+    /// For the right end of the line at the bottom.
+    pub fn status(&self) -> Vec<String> {
+        let mut said = Vec::new();
+        if let Some(effect) = self.playback.effect() {
+            said.push(format!("{} layers", effect.layers.len()));
+            said.push(format!(
+                "{:.2} / {:.2} s",
+                self.playback.shown_time(),
+                effect.length
+            ));
+        }
+        said
+    }
+
+    /// The tools of the scene, below the menus.
+    pub fn toolbar(&mut self, root: &mut Ui) {
+        egui::Panel::top("effects bar").show(root, |ui| self.bar(ui));
+    }
+
+    /// The timeline at the bottom and the facts at the right.
+    pub fn sides(&mut self, root: &mut Ui, inspector: bool) {
+        let layers = self.playback.effect().map_or(0, |e| e.layers.len());
+        let rows = timeline::height(layers).min(timeline::RULER + timeline::ROW * 9.5);
+        egui::Panel::bottom("effects time")
+            .exact_size(rows + 66.0)
+            .show(root, |ui| self.transport(ui));
+        if inspector {
+            egui::Panel::right("effects facts")
+                .resizable(true)
+                .default_size(400.0)
+                .size_range(340.0..=720.0)
+                .show(root, |ui| self.facts(ui));
+        }
+    }
+
+    /// The free middle, behind which the engine draws the scene.
+    pub fn center(&mut self, root: &mut Ui) {
+        let content = root.ctx().content_rect();
         // Nothing is painted here: the engine has drawn the scene behind.
         egui::CentralPanel::default()
             .frame(egui::Frame::new())
-            .show(&mut root, |ui| self.view(ui, content));
+            .show(root, |ui| self.view(ui, content));
     }
 
-    fn keys(&mut self, ctx: &egui::Context) {
+    /// Everything of the workspace in a window of its own, for the tests.
+    #[cfg(test)]
+    pub fn show(&mut self, ctx: &egui::Context) {
+        self.settle(false);
+        self.keys(ctx);
+        let mut root = shell::root(ctx);
+        if !self.bare {
+            self.toolbar(&mut root);
+            egui::Panel::left("left")
+                .exact_size(320.0)
+                .show(&mut root, |_| {});
+            self.sides(&mut root, true);
+        }
+        self.center(&mut root);
+    }
+
+    /// What the keys do. Call it before the panels.
+    pub fn keys(&mut self, ctx: &egui::Context) {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
@@ -370,13 +536,13 @@ impl Effects {
 
     fn bar(&mut self, ui: &mut Ui) {
         ui.add_space(3.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Light");
+        ui.horizontal(|ui| {
+            ui.weak("Light");
             ui.selectable_value(&mut self.day, false, "Dusk")
                 .on_hover_text("Dark enough for light to glow: effects read best");
             ui.selectable_value(&mut self.day, true, "Day");
             ui.separator();
-            ui.label("View");
+            ui.weak("View");
             for (preset, hint) in [
                 (Preset::Near, "The caster: a sword trail, an aura (1)"),
                 (Preset::Mid, "8 m around the caster: a circle, a wave (2)"),
@@ -401,147 +567,34 @@ impl Effects {
             ui.separator();
             ui.checkbox(&mut self.shake, "Camera shake")
                 .on_hover_text("Lets the effect shake the camera, as in the game");
-            ui.separator();
-            ui.weak("Drag turns, right drag moves, the wheel zooms. Tab hides the panels.");
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if switch(ui, true) {
-                    self.leave = true;
-                }
-            });
         });
         ui.add_space(3.0);
     }
 
-    fn list(&mut self, ui: &mut Ui) {
-        ui.add_space(4.0);
-        ui.strong("Effects");
-        ui.weak(self.library.folder().display().to_string());
-        ui.separator();
-        struct Row {
-            name: String,
-            errors: Vec<String>,
-            warnings: Vec<String>,
-            playable: bool,
-            variants: usize,
-        }
-        let reports = self.library.reports().filter(|r| r.name != PREVIEW);
-        let rows: Vec<Row> = reports
-            .map(|report| Row {
-                name: report.name.clone(),
-                errors: report.errors.clone(),
-                warnings: report.warnings.clone(),
-                playable: self.library.get(&report.name).is_some(),
-                variants: self.library.variants(&report.name).map_or(0, |v| v.len()),
-            })
-            .collect();
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            if rows.is_empty() {
-                ui.label("There are no effects in this folder yet.");
-                ui.weak("A .vfx file that is put there appears here by itself.");
-            }
-            for row in rows {
-                ui.horizontal(|ui| {
-                    let chosen = self.playback.chosen() == Some(row.name.as_str());
-                    let label = ui.selectable_label(chosen, &row.name);
-                    let said: Vec<&str> = row
-                        .errors
-                        .iter()
-                        .chain(&row.warnings)
-                        .map(|m| facts::plain(m, &format!("{}.vfx", row.name)))
-                        .collect();
-                    let label = if said.is_empty() {
-                        label
-                    } else {
-                        label.on_hover_text(said.join("\n"))
-                    };
-                    if label.clicked() {
-                        self.playback.choose(&row.name);
-                    }
-                    let mark = match (row.errors.len(), row.warnings.len(), row.playable) {
-                        (0, 0, _) => None,
-                        (0, 1, _) => Some((DOUBT, "1 warning".to_owned())),
-                        (0, many, _) => Some((DOUBT, format!("{many} warnings"))),
-                        (_, _, true) => Some((BAD, "errors: an older version is shown".to_owned())),
-                        (_, _, false) => Some((BAD, "errors: not shown".to_owned())),
-                    };
-                    if let Some((color, mark)) = mark {
-                        ui.label(RichText::new(mark).color(color).small())
-                            .on_hover_text(said.join("\n"));
-                    }
-                    if !chosen && row.variants > 0 {
-                        let many = if row.variants == 1 {
-                            "variant"
-                        } else {
-                            "variants"
-                        };
-                        ui.weak(RichText::new(format!("{} {many}", row.variants)).small());
-                    }
-                });
-                // The variants of the chosen one, to go from one to the next.
-                if self.playback.chosen() == Some(row.name.as_str()) && row.variants > 0 {
-                    let variants = self
-                        .library
-                        .variants(&row.name)
-                        .cloned()
-                        .unwrap_or_default();
-                    for variant in variants.keys() {
-                        ui.horizontal(|ui| {
-                            ui.add_space(18.0);
-                            let now = self.tuning.variant() == Some(variant.as_str());
-                            let mut text = RichText::new(variant).small();
-                            if now && self.tuning.unsaved(&variants) {
-                                text = RichText::new(format!("{variant} (changed)")).small();
-                            }
-                            if ui.selectable_label(now, text).clicked() && !now {
-                                self.tuning.take(&variants, Some(variant));
-                                self.tuning.apply(&mut self.library);
-                                self.playback.keep_time();
-                            }
-                        });
-                    }
-                }
-            }
-            let others = self.other_errors();
-            if !others.is_empty() {
-                ui.separator();
-                for error in others {
-                    ui.label(RichText::new(error).color(BAD));
-                }
-            }
-            if let Some(problem) = self
-                .scene_problem
-                .as_ref()
-                .or(self.scene.as_ref().and_then(|s| s.problem.as_ref()))
-            {
-                ui.separator();
-                ui.label(RichText::new(problem).color(DOUBT));
-            }
-        });
-    }
-
     fn transport(&mut self, ui: &mut Ui) {
-        ui.add_space(4.0);
+        shell::header(ui, "Timeline", |_| {});
+        ui.add_space(2.0);
         let Some(effect) = self.playback.effect().cloned() else {
-            ui.weak("Choose an effect at the left.");
+            ui.weak("This effect cannot be played.");
             return;
         };
         ui.horizontal(|ui| {
-            let label = if self.playback.playing {
-                "Pause"
-            } else {
-                "Play"
-            };
-            let play = ui.add_sized([64.0, 22.0], egui::Button::new(label));
-            if play.on_hover_text("Space").clicked() {
-                self.toggle_playing();
-            }
-            if ui.button("Restart").on_hover_text("Home").clicked() {
+            let restart = icons::sign(ui, Sign::Restart);
+            if restart.on_hover_text("From the beginning (Home)").clicked() {
                 self.playback.restart();
+            }
+            let (sign, hint) = if self.playback.playing {
+                (Sign::Pause, "Pause (Space)")
+            } else {
+                (Sign::Play, "Play (Space)")
+            };
+            if icons::sign(ui, sign).on_hover_text(hint).clicked() {
+                self.toggle_playing();
             }
             ui.checkbox(&mut self.playback.looping, "Loop")
                 .on_hover_text("Begins again once its last particles are gone");
             ui.separator();
-            ui.label("Speed");
+            ui.weak("Speed");
             for speed in SPEEDS {
                 let chosen = self.playback.speed == speed;
                 if ui.selectable_label(chosen, facts::number(speed)).clicked() {
@@ -581,6 +634,7 @@ impl Effects {
     }
 
     fn facts(&mut self, ui: &mut Ui) {
+        shell::header(ui, "Inspector", |_| {});
         ui.add_space(4.0);
         let Some(name) = self.playback.chosen().map(str::to_owned) else {
             ui.weak("No effect is chosen.");
@@ -647,6 +701,9 @@ impl Effects {
                 };
                 ui.label(format!("{point}: {place}"));
             }
+            let mut warnings = warnings;
+            let scene = self.scene.as_ref().and_then(|s| s.problem.clone());
+            warnings.extend(self.scene_problem.clone().or(scene));
             if !errors.is_empty() || !warnings.is_empty() {
                 ui.add_space(6.0);
                 ui.strong("Problems");

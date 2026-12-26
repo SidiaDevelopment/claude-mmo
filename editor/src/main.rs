@@ -1,6 +1,7 @@
-//! The editor of the game. It has two workspaces: the screens of the
-//! interface, and the effects. `mmo-editor --help` lists the options;
-//! `README.md` describes how to use it.
+//! The editor of the game. The files of the assets are at the left; a file is
+//! opened in the workspace that is for it: the screens of the interface, or
+//! the effects. `shell` is what the workspaces share. `mmo-editor --help`
+//! lists the options; `README.md` describes how to use it.
 
 mod canvas;
 mod edit;
@@ -9,21 +10,26 @@ mod effects;
 mod fields;
 mod icons;
 mod preview;
+mod project;
+mod shell;
 mod shots;
 mod styling;
 mod tree;
 mod workspace;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::Context as _;
 use clap::Parser;
-use engine::{App, AppConfig, Context, ScreenshotError};
+use engine::{egui, App, AppConfig, Context, ScreenshotError};
 use interface::style::Sort;
 use interface::{file, skin};
 
 use effects::{Effects, Orbit, Preset, Start};
+use project::Project;
+use shell::{Answer, Ask, Can, Command, Shell};
 use shots::Shots;
 use workspace::Workspace;
 
@@ -112,6 +118,11 @@ struct Options {
     /// 0,0,0 and looks along +Z, the target is at 0,0,12.
     #[arg(long, value_name = "X,Y,Z", value_parser = shots::parse_place, allow_hyphen_values = true)]
     look_at: Option<[f32; 3]>,
+    /// For pictures of what only shows after a click: question (an element
+    /// is deleted and the editor asks about it on closing), new-panel,
+    /// shortcuts, or search=TEXT in the Project panel.
+    #[arg(long, value_name = "WHAT", hide = true)]
+    stage: Option<String>,
 }
 
 impl Options {
@@ -151,30 +162,291 @@ fn parse_size(text: &str) -> Result<(u32, u32), String> {
         .ok_or_else(|| format!("\"{text}\" is not a size like 1920x1080 (at least 640x360)"))
 }
 
+/// Which workspace has the middle of the window.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Active {
+    /// No file is open.
+    Nothing,
+    /// A screen, a component or the styles.
+    Interface,
+    /// An effect.
+    Effects,
+}
+
 struct Editor {
     workspace: Workspace,
-    /// Made when it is first shown: only then is its folder read.
-    effects: Option<Effects>,
-    /// How to make it; taken when it is made.
-    start: Option<Start>,
-    in_effects: bool,
+    effects: Effects,
+    shell: Shell,
+    active: Active,
+    /// What last happened, for the line at the bottom while the interface
+    /// is not shown.
+    note: String,
+    /// The effects were shown in the last frame.
+    was_effects: bool,
+    styled: bool,
     shots: Shots,
     frames: u32,
     title: String,
 }
 
 impl Editor {
-    /// The effects workspace, made if it was not yet.
-    fn effects(&mut self) -> Option<&mut Effects> {
-        if let Some(start) = self.start.take() {
-            match Effects::new(start) {
-                Ok(effects) => self.effects = Some(effects),
-                // Only what the command line asks for can fail, and that was
-                // tried before the window was made.
-                Err(error) => eprintln!("FAILED: {error}"),
+    /// The file that is worked on.
+    fn current(&self) -> Option<PathBuf> {
+        match self.active {
+            Active::Nothing => None,
+            Active::Interface => Some(self.workspace.current_path()),
+            Active::Effects => self.effects.current_path(),
+        }
+    }
+
+    fn say(&mut self, note: String) {
+        self.workspace.shared.note.clone_from(&note);
+        self.note = note;
+    }
+
+    /// Opens a file in the workspace that is for it.
+    fn open(&mut self, path: &Path, variant: Option<&str>) {
+        if self.workspace.open_path(path) {
+            self.active = Active::Interface;
+        } else if self.effects.open_path(path, variant) {
+            self.active = Active::Effects;
+            self.note = format!("Opened {}.", self.shell.project.short(path));
+        } else {
+            let short = self.shell.project.short(path);
+            self.say(format!("{short} cannot be opened here."));
+        }
+    }
+
+    /// Closes the tab of a file. One with changes is asked about first,
+    /// unless `sure`.
+    fn close(&mut self, path: &Path, sure: bool) {
+        if !sure && self.workspace.changed_paths().iter().any(|p| p == path) {
+            self.shell.ask = Some(Ask::Close(path.to_owned()));
+            return;
+        }
+        let was_current = self.current().as_deref() == Some(path);
+        self.workspace.close_path(path);
+        let Some(index) = self.shell.tabs.iter().position(|tab| tab == path) else {
+            return;
+        };
+        self.shell.tabs.remove(index);
+        if !was_current {
+            return;
+        }
+        self.active = Active::Nothing;
+        let next = index.min(self.shell.tabs.len().saturating_sub(1));
+        if let Some(next) = self.shell.tabs.get(next).cloned() {
+            self.open(&next, None);
+        }
+    }
+
+    /// The panels of the window. True if the editor is to end.
+    fn panels(&mut self, ctx: &egui::Context) -> bool {
+        let egui = ctx;
+        let mut root = shell::root(egui);
+        let mut quit = false;
+        let current = self.current();
+        if let Some(path) = &current {
+            if !self.shell.tabs.contains(path) {
+                self.shell.tabs.push(path.clone());
+                self.shell.project.reveal(path);
             }
         }
-        self.effects.as_mut()
+        if self.active == Active::Effects && self.effects.bare() {
+            self.effects.keys(egui);
+            self.effects.center(&mut root);
+            return false;
+        }
+        let mut marks = HashMap::new();
+        self.workspace.marks(&mut marks);
+        self.effects.marks(&mut marks);
+
+        let active = self.active;
+        let can = match active {
+            Active::Nothing => Can {
+                save_all: !self.workspace.changed_paths().is_empty(),
+                new_panel: true,
+                ..Can::default()
+            },
+            Active::Interface => self.workspace.can(),
+            Active::Effects => Can {
+                save_all: !self.workspace.changed_paths().is_empty(),
+                new_panel: true,
+                ..self.effects.can()
+            },
+        };
+        let (workspace, effects) = (&mut self.workspace, &mut self.effects);
+        let mut commands = self.shell.menu(&mut root, can, |ui| match active {
+            Active::Nothing => {}
+            Active::Interface => workspace.view_menu(ui),
+            Active::Effects => effects.view_menu(ui),
+        });
+        match active {
+            Active::Nothing => {}
+            Active::Interface => {
+                self.workspace.begin(egui);
+                self.workspace.toolbar(&mut root);
+            }
+            Active::Effects => {
+                self.effects.keys(egui);
+                self.effects.toolbar(&mut root);
+            }
+        }
+        let (note, right) = match active {
+            Active::Nothing => (&self.note, Vec::new()),
+            Active::Interface => (&self.workspace.shared.note, self.workspace.status()),
+            Active::Effects => (&self.note, self.effects.status()),
+        };
+        let mut right = right;
+        if let Some(path) = &current {
+            right.push(self.shell.project.short(path).replace('\\', "/"));
+        }
+        right.reverse();
+        Shell::status(&mut root, note, &right);
+
+        let variant = match active {
+            Active::Effects => self.effects.current_variant().map(str::to_owned),
+            _ => None,
+        };
+        let shown = current.as_deref().map(|path| (path, variant.as_deref()));
+        let mut asked = project::Asked::default();
+        if self.shell.show_project || active == Active::Interface {
+            let (shell, workspace) = (&mut self.shell, &mut self.workspace);
+            egui::Panel::left("left")
+                .resizable(true)
+                .default_size(320.0)
+                .size_range(240.0..=640.0)
+                .show(&mut root, |ui| {
+                    if active == Active::Interface {
+                        if !shell.show_project {
+                            workspace.hierarchy(ui);
+                            return;
+                        }
+                        let (top, bottom) = shell.split(ui);
+                        let mut below = ui.new_child(egui::UiBuilder::new().max_rect(bottom));
+                        below.set_clip_rect(bottom.expand2(egui::vec2(8.0, 0.0)));
+                        workspace.hierarchy(&mut below);
+                        let mut above = ui.new_child(egui::UiBuilder::new().max_rect(top));
+                        above.set_clip_rect(top.expand2(egui::vec2(8.0, 0.0)));
+                        asked = shell.project.show(&mut above, &marks, shown);
+                        return;
+                    }
+                    asked = shell.project.show(ui, &marks, shown);
+                });
+        }
+        match active {
+            Active::Nothing => {}
+            Active::Interface => self.workspace.sides(&mut root, self.shell.show_inspector),
+            Active::Effects => self.effects.sides(&mut root, self.shell.show_inspector),
+        }
+        commands.extend(self.shell.tab_strip(&mut root, current.as_deref(), &marks));
+        // What the menus ask of the open screen, before its frame ends.
+        for command in &commands {
+            match (active, command) {
+                (Active::Interface, _) => self.workspace.run(command),
+                (_, Command::SaveAll) => {
+                    self.workspace.save_all();
+                    self.note.clone_from(&self.workspace.shared.note);
+                }
+                _ => {}
+            }
+        }
+        match active {
+            Active::Nothing => Shell::empty(&mut root),
+            Active::Interface => self.workspace.center(&mut root),
+            Active::Effects => self.effects.center(&mut root),
+        }
+        match active {
+            Active::Nothing => self.shell.shortcuts(egui, "", &[]),
+            Active::Interface => self.shell.shortcuts(egui, "Screens", workspace::KEYS),
+            Active::Effects => self.shell.shortcuts(egui, "Effects", effects::KEYS),
+        }
+
+        if let Some((path, variant)) = asked.open {
+            self.open(&path, variant.as_deref());
+        }
+        if let Some(path) = asked.reveal {
+            commands.push(Command::Reveal(Some(path)));
+        }
+        if asked.new_panel {
+            commands.push(Command::NewPanel);
+        }
+        if let Some(note) = asked.note {
+            self.say(note);
+        }
+        for command in commands {
+            match command {
+                Command::Activate(path) => self.open(&path, None),
+                Command::Close(path) => {
+                    if let Some(path) = path.or_else(|| self.current()) {
+                        self.close(&path, false);
+                    }
+                }
+                Command::CloseOthers(keep) => {
+                    for path in self.shell.tabs.clone() {
+                        // One with changes stays: one question at a time.
+                        let changed = self.workspace.changed_paths().contains(&path);
+                        if path != keep && !changed {
+                            self.close(&path, true);
+                        }
+                    }
+                    self.open(&keep, None);
+                }
+                Command::Reveal(path) => {
+                    if let Some(path) = path.or_else(|| self.current()) {
+                        self.say(shell::reveal(&path));
+                    }
+                }
+                Command::NewPanel if active != Active::Interface => {
+                    self.active = Active::Interface;
+                    self.workspace.run(&Command::NewPanel);
+                }
+                Command::Quit => {
+                    if self.workspace.changed_paths().is_empty() {
+                        quit = true;
+                    } else {
+                        self.shell.ask = Some(Ask::Quit);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let about: Vec<PathBuf> = match &self.shell.ask {
+            Some(Ask::Close(path)) => vec![path.clone()],
+            Some(Ask::Quit) => self.workspace.changed_paths(),
+            None => Vec::new(),
+        };
+        let names: Vec<String> = about
+            .iter()
+            .map(|path| self.shell.project.short(path).replace('\\', "/"))
+            .collect();
+        match self.shell.question(egui, &names) {
+            Some((Ask::Close(path), Answer::Save)) => {
+                if self.workspace.save_path(&path) {
+                    self.close(&path, true);
+                }
+            }
+            Some((Ask::Close(path), Answer::Discard)) => self.close(&path, true),
+            Some((Ask::Quit, Answer::Save)) => {
+                self.workspace.save_all();
+                quit = self.workspace.changed_paths().is_empty();
+            }
+            Some((Ask::Quit, Answer::Discard)) => quit = true,
+            Some((_, Answer::Cancel)) | None => {}
+        }
+        quit
+    }
+
+    /// The name of the window: the open file first, as it is what differs.
+    fn window_title(&self) -> String {
+        let Some(path) = self.current() else {
+            return "MMO editor".to_owned();
+        };
+        let changed = self.workspace.changed_paths().contains(&path);
+        let mark = if changed { " *" } else { "" };
+        let short = self.shell.project.short(&path).replace('\\', "/");
+        format!("{short}{mark} - MMO editor")
     }
 }
 
@@ -182,34 +454,36 @@ impl App for Editor {
     fn frame(&mut self, ctx: &mut Context) {
         let egui = ctx.egui();
         fit(&egui);
-        self.frames += 1;
-        let frames = self.frames;
-        let mut title = None;
-        if self.in_effects {
-            let mut shots = std::mem::take(&mut self.shots);
-            match self.effects() {
-                Some(effects) => {
-                    if let Some(time) = shots.time_to_show(effects.length()) {
-                        effects.stand_at(time);
-                    }
-                    effects.frame(ctx);
-                    title = Some(effects.title());
-                    let leave = std::mem::take(&mut effects.leave);
-                    self.in_effects = !leave;
-                }
-                None => self.in_effects = false,
-            }
-            self.shots = shots;
-        } else {
-            self.workspace.show(&egui);
-            self.in_effects = std::mem::take(&mut self.workspace.to_effects);
-            title = Some(self.workspace.title());
+        if !std::mem::replace(&mut self.styled, true) {
+            shell::style(&egui);
         }
-        if let Some(title) = title.filter(|title| *title != self.title) {
+        self.frames += 1;
+        let in_effects = self.active == Active::Effects;
+        if in_effects {
+            if let Some(time) = self.shots.time_to_show(self.effects.length()) {
+                self.effects.stand_at(time);
+            }
+            self.effects.prepare(ctx);
+        } else {
+            self.effects.watch();
+            if self.was_effects {
+                self.effects.hush(ctx);
+            }
+        }
+        self.was_effects = in_effects;
+        if self.panels(&egui) {
+            ctx.exit();
+        }
+        // The panels may have gone to another workspace.
+        if in_effects && self.active == Active::Effects {
+            self.effects.finish(ctx);
+        }
+        let title = self.window_title();
+        if title != self.title {
             ctx.set_window_title(&title);
             self.title = title;
         }
-        if let Some(path) = self.shots.due(frames) {
+        if let Some(path) = self.shots.due(self.frames) {
             ctx.save_screenshot(path);
         }
     }
@@ -224,11 +498,20 @@ impl App for Editor {
             ctx.exit();
         }
     }
+
+    /// Changes that are not saved are asked about first.
+    fn close_requested(&mut self, _ctx: &mut Context) -> bool {
+        if self.workspace.changed_paths().is_empty() {
+            return true;
+        }
+        self.shell.ask = Some(Ask::Quit);
+        false
+    }
 }
 
 /// The editor's own texts grow with the window, so that they can be read on
 /// a big monitor: as on a window 1080 pixels high, never smaller.
-fn fit(ctx: &engine::egui::Context) {
+fn fit(ctx: &egui::Context) {
     let pixels = ctx.content_rect().height() * ctx.pixels_per_point();
     if pixels < 1.0 {
         return;
@@ -250,6 +533,7 @@ fn run(options: Options) -> anyhow::Result<()> {
             assets.join("ui")
         }
     };
+    let ui_folder = folder.clone();
     let mut workspace = Workspace::new(folder);
     if options.tidy {
         let changed = workspace.tidy().context("cannot tidy the screens")?;
@@ -319,6 +603,7 @@ fn run(options: Options) -> anyhow::Result<()> {
     let variant = named
         .map(|(_, variant)| variant.to_owned())
         .filter(|v| !v.is_empty());
+    let project = Project::new(assets.clone(), ui_folder, effects_folder.clone());
     let start = Start {
         folder: effects_folder,
         assets,
@@ -333,24 +618,17 @@ fn run(options: Options) -> anyhow::Result<()> {
         solo: options.solo.clone(),
     };
     // What the command line asks for is tried before there is a window.
-    let (effects, start) = if in_effects {
-        let effects = Effects::new(start).map_err(anyhow::Error::msg)?;
+    let effects = Effects::new(start).map_err(anyhow::Error::msg)?;
+    if in_effects {
         let (errors, warnings) = effects.problems();
         for message in errors.iter().chain(&warnings) {
             println!("{message}");
         }
-        (Some(effects), None)
-    } else {
-        (None, Some(start))
-    };
+    }
 
     let hidden = shots.wanted();
-    let title = match &effects {
-        Some(effects) => effects.title(),
-        None => workspace.title(),
-    };
     let config = AppConfig {
-        title: title.clone(),
+        title: "MMO editor".to_owned(),
         size: options.size,
         take_focus: !hidden,
         visible: !hidden,
@@ -358,16 +636,40 @@ fn run(options: Options) -> anyhow::Result<()> {
         sound: false,
         ..Default::default()
     };
+    let active = if in_effects {
+        Active::Effects
+    } else {
+        Active::Interface
+    };
+    let mut shell = Shell::new(project);
+    match options.stage.as_deref() {
+        None => {}
+        Some("question") => {
+            workspace.editing().doc.screen.elements.pop();
+            shell.ask = Some(Ask::Quit);
+        }
+        Some("new-panel") => workspace.run(&Command::NewPanel),
+        Some("shortcuts") => shell.open_shortcuts(),
+        Some(other) => match other.strip_prefix("search=") {
+            Some(text) => shell.project.search(text),
+            None => {
+                anyhow::bail!("--stage {other}: not question, new-panel, shortcuts or search=TEXT")
+            }
+        },
+    }
     let editor = engine::run(config, |ctx| {
         skin::fonts(&ctx.egui());
         Ok(Editor {
-            title,
             workspace,
             effects,
-            start,
-            in_effects,
+            shell,
+            active,
+            note: String::new(),
+            was_effects: false,
+            styled: false,
             shots,
             frames: 0,
+            title: String::new(),
         })
     })?;
     editor.shots.result().map_err(anyhow::Error::msg)
@@ -398,4 +700,243 @@ fn settings_of(given: &[String]) -> anyhow::Result<vfx::Settings> {
         settings.insert(name.to_owned(), setting);
     }
     Ok(settings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Pos2, Rect};
+
+    /// The editor on the assets of the game, as it starts.
+    fn editor() -> (Editor, PathBuf) {
+        let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../assets");
+        let (ui, vfx) = (assets.join("ui"), assets.join("vfx"));
+        let mut workspace = Workspace::new(ui.clone());
+        assert!(workspace.open("hud"));
+        let start = Start {
+            folder: vfx.clone(),
+            assets: None,
+            effect: None,
+            variant: None,
+            settings: vfx::Settings::new(),
+            at: None,
+            bare: false,
+            day: false,
+            shake: true,
+            orbit: Orbit::of(Preset::Near),
+            solo: None,
+        };
+        let editor = Editor {
+            workspace,
+            effects: Effects::new(start).unwrap(),
+            shell: Shell::new(Project::new(Some(assets.clone()), ui, vfx)),
+            active: Active::Interface,
+            note: String::new(),
+            was_effects: false,
+            styled: false,
+            shots: Shots::plan(None, None, &[], None, false).unwrap(),
+            frames: 0,
+            title: String::new(),
+        };
+        (editor, assets)
+    }
+
+    fn frames(editor: &mut Editor, ctx: &egui::Context, count: usize) {
+        for _ in 0..count {
+            events(editor, ctx, Vec::new());
+        }
+    }
+
+    fn events(editor: &mut Editor, ctx: &egui::Context, events: Vec<egui::Event>) {
+        editor.frames += 1;
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1920.0, 1080.0))),
+            time: Some(f64::from(editor.frames) * 0.016),
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            assert!(!editor.panels(ui.ctx()));
+        });
+        output.textures_delta.clear();
+    }
+
+    fn button(at: Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    fn click(editor: &mut Editor, ctx: &egui::Context, at: Pos2) {
+        events(editor, ctx, vec![egui::Event::PointerMoved(at)]);
+        events(editor, ctx, vec![button(at, true)]);
+        events(editor, ctx, vec![button(at, false)]);
+        // Long enough ago that the next click is not a double click.
+        editor.frames += 60;
+        frames(editor, ctx, 2);
+    }
+
+    /// Where something that was drawn is in the window.
+    fn place(ctx: &egui::Context, what: &str, name: &str) -> Rect {
+        let id = egui::Id::unique((what, name));
+        let rect = ctx.data(|data| data.get_temp(id));
+        rect.unwrap_or_else(|| panic!("{what} {name} was not drawn"))
+    }
+
+    #[test]
+    fn clicks_in_the_project_panel_and_on_tabs_open_and_close_files() {
+        let (mut editor, assets) = editor();
+        let ctx = egui::Context::default();
+        frames(&mut editor, &ctx, 3);
+        let shop = assets.join("ui").join("panels").join("shop.json");
+        // The rows of the tree are far down: the search brings them up.
+        editor.shell.project.search("shop");
+        frames(&mut editor, &ctx, 3);
+        click(&mut editor, &ctx, place(&ctx, "file", "shop.json").center());
+        assert_eq!(editor.current(), Some(shop.clone()));
+
+        editor.shell.project.search("holy_wave.vfx");
+        frames(&mut editor, &ctx, 3);
+        click(
+            &mut editor,
+            &ctx,
+            place(&ctx, "file", "holy_wave.vfx").center(),
+        );
+        assert!(editor.active == Active::Effects);
+        assert_eq!(editor.shell.tabs.len(), 3);
+
+        // A file without a workspace says so and nothing else happens.
+        editor.shell.project.search("townsfolk");
+        frames(&mut editor, &ctx, 3);
+        click(
+            &mut editor,
+            &ctx,
+            place(&ctx, "file", "townsfolk.toml").center(),
+        );
+        assert!(editor.active == Active::Effects);
+        assert!(editor.note.contains("no workspace"), "{}", editor.note);
+
+        // A tab brings its file to the front, its cross closes it.
+        click(&mut editor, &ctx, place(&ctx, "tab", "shop.json").center());
+        assert_eq!(editor.current(), Some(shop.clone()));
+        click(
+            &mut editor,
+            &ctx,
+            place(&ctx, "tab cross", "shop.json").center(),
+        );
+        assert!(!editor.shell.tabs.contains(&shop));
+        assert!(
+            editor.active == Active::Effects,
+            "the neighbour is in front"
+        );
+    }
+
+    #[test]
+    fn a_component_is_dragged_from_the_project_panel_onto_the_screen() {
+        let (mut editor, _) = editor();
+        let ctx = egui::Context::default();
+        editor.shell.project.search("badge");
+        frames(&mut editor, &ctx, 3);
+        let instances = |editor: &mut Editor| {
+            let screen = &editor.workspace.editing().doc.screen;
+            let of_badge = |r: &String| {
+                let kind = &screen.find(r).unwrap().kind;
+                matches!(kind, interface::screen::Kind::Instance { component, .. } if component == "badge")
+            };
+            screen.references().iter().filter(|r| of_badge(r)).count()
+        };
+        let before = instances(&mut editor);
+        let from = place(&ctx, "file", "badge.component").center();
+        let to = Pos2::new(960.0, 560.0);
+        events(&mut editor, &ctx, vec![egui::Event::PointerMoved(from)]);
+        events(&mut editor, &ctx, vec![button(from, true)]);
+        for part in [0.2, 0.6, 1.0] {
+            let at = from + (to - from) * part;
+            events(&mut editor, &ctx, vec![egui::Event::PointerMoved(at)]);
+        }
+        events(&mut editor, &ctx, vec![button(to, false)]);
+        frames(&mut editor, &ctx, 2);
+        assert_eq!(instances(&mut editor), before + 1);
+        assert!(editor.workspace.can().undo);
+    }
+
+    #[test]
+    fn a_file_opens_in_its_workspace_and_has_a_tab_that_closes() {
+        let (mut editor, assets) = editor();
+        let ctx = egui::Context::default();
+        frames(&mut editor, &ctx, 2);
+        let hud = assets.join("ui").join("hud.json");
+        assert_eq!(editor.shell.tabs, vec![hud.clone()]);
+        assert_eq!(editor.window_title(), "assets/ui/hud.json - MMO editor");
+
+        // An effect, with one of its variants.
+        let campfire = assets.join("vfx").join("campfire.vfx");
+        editor.open(&campfire, Some("blue"));
+        frames(&mut editor, &ctx, 2);
+        assert!(editor.active == Active::Effects);
+        assert_eq!(editor.effects.current_variant(), Some("blue"));
+        assert_eq!(editor.shell.tabs, vec![hud.clone(), campfire.clone()]);
+
+        // The styles and a panel are of the interface.
+        let styles = assets.join("ui").join("styles.json");
+        editor.open(&styles, None);
+        frames(&mut editor, &ctx, 2);
+        assert!(editor.active == Active::Interface && editor.workspace.styles_open);
+        let shop = assets.join("ui").join("panels").join("shop.json");
+        editor.open(&shop, None);
+        frames(&mut editor, &ctx, 2);
+        assert_eq!(editor.current(), Some(shop.clone()));
+        assert_eq!(editor.shell.tabs.len(), 4);
+
+        // What has no workspace stays where it is and says so.
+        editor.open(&assets.join("townsfolk.toml"), None);
+        assert_eq!(editor.current(), Some(shop.clone()));
+        assert!(editor.note.contains("cannot be opened"), "{}", editor.note);
+
+        // Closing the tab in front goes to its neighbour.
+        editor.close(&shop, false);
+        frames(&mut editor, &ctx, 2);
+        assert_eq!(editor.current(), Some(styles.clone()));
+        editor.close(&hud, false);
+        assert_eq!(editor.shell.tabs, vec![campfire.clone(), styles.clone()]);
+        editor.close(&styles, false);
+        frames(&mut editor, &ctx, 2);
+        assert!(editor.active == Active::Effects);
+        editor.close(&campfire, false);
+        frames(&mut editor, &ctx, 2);
+        assert!(editor.active == Active::Nothing && editor.shell.tabs.is_empty());
+        assert_eq!(editor.window_title(), "MMO editor");
+    }
+
+    #[test]
+    fn a_file_with_changes_is_asked_about_before_its_tab_closes() {
+        let (mut editor, assets) = editor();
+        let ctx = egui::Context::default();
+        frames(&mut editor, &ctx, 2);
+        let hud = assets.join("ui").join("hud.json");
+        let count = editor.workspace.editing().doc.screen.elements.len();
+        editor.workspace.editing().doc.screen.elements.pop();
+        frames(&mut editor, &ctx, 2);
+        assert_eq!(editor.workspace.changed_paths(), vec![hud.clone()]);
+        assert_eq!(editor.window_title(), "assets/ui/hud.json * - MMO editor");
+
+        editor.close(&hud, false);
+        assert_eq!(editor.shell.ask, Some(Ask::Close(hud.clone())));
+        assert_eq!(editor.shell.tabs, vec![hud.clone()]);
+        // The question stays until it is answered.
+        frames(&mut editor, &ctx, 2);
+        assert_eq!(editor.shell.ask, Some(Ask::Close(hud.clone())));
+
+        // "Don't save": the tab closes and the file is as it was.
+        editor.shell.ask = None;
+        editor.close(&hud, true);
+        assert!(editor.shell.tabs.is_empty());
+        assert!(editor.workspace.changed_paths().is_empty());
+        editor.open(&hud, None);
+        frames(&mut editor, &ctx, 2);
+        assert_eq!(editor.workspace.editing().doc.screen.elements.len(), count);
+    }
 }

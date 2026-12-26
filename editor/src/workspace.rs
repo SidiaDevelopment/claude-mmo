@@ -6,18 +6,16 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use engine::egui::{
-    self, vec2, Align, Color32, ComboBox, Id, Key, LayerId, Layout, Modifiers, RichText, Ui,
-    UiBuilder,
-};
+use engine::egui::{self, vec2, Align, Color32, ComboBox, Id, Key, Layout, Modifiers, Ui};
 use interface::screen::{clean_name, within, Anchor, Element, Fill, Font, Kind, Screen, Tint};
 use interface::style::{self, Sort, Styles, Tints};
 use interface::{catalogue, component, file, hud, panels, skin, Catalogue, Component};
 
-use crate::canvas::ComponentDrag;
 use crate::editing::Editing;
 use crate::fields;
 use crate::icons;
+use crate::project::Mark;
+use crate::shell::{self, Can, Command, Keys};
 use crate::styling::Styling;
 
 pub const CHOSEN: Color32 = Color32::from_rgb(255, 196, 64);
@@ -96,7 +94,8 @@ pub struct Workspace {
     entries: Vec<Entry>,
     current: usize,
     pub shared: Shared,
-    shortcuts_open: bool,
+    /// The styles and the screen as they were when the frame began.
+    start: Option<(Styles, Screen)>,
     /// The game was told where the pictures of this folder are.
     pictures_set: bool,
     pub styling: Styling,
@@ -104,9 +103,34 @@ pub struct Workspace {
     pub styles_open: bool,
     /// The name of a panel that is about to be made.
     new_panel: Option<String>,
-    /// The user asked for the effects workspace.
-    pub to_effects: bool,
 }
+
+/// The keys of this workspace, for the list of shortcuts.
+pub const KEYS: Keys = &[
+    ("Click", "Choose; again on the same spot: what is below"),
+    ("Double click", "Write the text of a text or button"),
+    ("Drag", "Move; corners and sides resize"),
+    ("Shift + drag", "Steps of 10"),
+    ("Alt + drag", "Without snapping"),
+    ("Arrows", "Move by 1, with Shift by 10"),
+    ("Right click", "Menu: add here, order, copy, delete"),
+    ("Scroll", "Zoom"),
+    ("Middle drag, Space + drag", "Move the view"),
+    ("F", "Fit the screen into the window"),
+    ("F2", "Rename"),
+    ("Ctrl+C, X, V, D", "Copy, cut, paste, duplicate"),
+    ("Ctrl+] and Ctrl+[", "To the front, to the back"),
+    ("Del", "Delete"),
+    ("Esc", "Choose nothing"),
+    (
+        "In the list of elements",
+        "Drag to reorder, onto a frame or group to put in",
+    ),
+    (
+        "In the Project panel",
+        "Drag a component onto the screen for an instance",
+    ),
+];
 
 /// What can be added to a screen: its label, the name it gets, its size and
 /// how it starts.
@@ -197,10 +221,9 @@ impl Workspace {
                 pictures: Vec::new(),
                 want: None,
             },
-            shortcuts_open: false,
+            start: None,
             pictures_set: false,
             new_panel: None,
-            to_effects: false,
         };
         workspace.list();
         workspace.list_components();
@@ -353,23 +376,17 @@ impl Workspace {
         Ok(changed)
     }
 
-    pub fn title(&self) -> String {
-        let mark = if self.changed() { " *" } else { "" };
-        let path = if self.styles_open {
-            self.styling.path()
-        } else {
-            &self.entries[self.current].path
-        };
-        format!("MMO editor - {}{mark}", path.display())
-    }
-
     /// Writes the open screen to its file.
     pub fn save(&mut self) {
         if self.styles_open {
             self.shared.note = self.styling.save();
             return;
         }
-        let entry = &mut self.entries[self.current];
+        self.save_entry(self.current);
+    }
+
+    fn save_entry(&mut self, index: usize) {
+        let entry = &mut self.entries[index];
         let Some(editing) = &mut entry.editing else {
             return;
         };
@@ -558,8 +575,9 @@ impl Workspace {
         self.shared.components = self.components();
     }
 
-    /// One frame of the editor in the whole window.
-    pub fn show(&mut self, ctx: &egui::Context) {
+    /// The start of a frame: what was asked for since the last one, and the
+    /// screen as it is before anything of this frame changes it.
+    pub fn begin(&mut self, ctx: &egui::Context) {
         let wanted =
             ctx.data_mut(|d| d.remove_temp::<Option<(Sort, String)>>(fields::wanted_style()));
         if let Some((sort, name)) = wanted.flatten() {
@@ -581,59 +599,25 @@ impl Workspace {
         }
         // Everything drawn from here on has the styles as they are edited.
         style::set(ctx, Arc::new(self.styling.styles.clone()));
-        let styles_before = self.styling.styles.clone();
-        let before = self.editing().doc.screen.clone();
-        let builder = UiBuilder::new()
-            .layer_id(LayerId::background())
-            .max_rect(ctx.content_rect());
-        let mut root = Ui::new(ctx.clone(), Id::unique("editor"), builder);
-        root.spacing_mut().item_spacing = vec2(8.0, 6.0);
+        let styles = self.styling.styles.clone();
+        let screen = self.editing().doc.screen.clone();
+        self.start = Some((styles, screen));
         self.keys(ctx);
-        egui::Panel::top("bar").show(&mut root, |ui| self.bar(ui));
-        egui::Panel::bottom("note").show(&mut root, |ui| self.status(ui));
-        egui::Panel::left("tree")
-            .exact_size(320.0)
-            .show(&mut root, |ui| {
-                self.screens(ui);
-                ui.separator();
-                if self.styles_open {
-                    self.styling.list(ui, &mut self.shared.note);
-                    return;
-                }
-                let Self {
-                    entries,
-                    current,
-                    shared,
-                    ..
-                } = self;
-                if let Some(editing) = &mut entries[*current].editing {
-                    if let Some(size) = &mut editing.component_size {
-                        ui.horizontal(|ui| {
-                            ui.strong("Component");
-                            ui.label("W");
-                            ui.add(egui::DragValue::new(&mut size[0]).range(1.0..=4000.0));
-                            ui.label("H");
-                            ui.add(egui::DragValue::new(&mut size[1]).range(1.0..=4000.0))
-                                .on_hover_text("How big a new instance of the component is");
-                        });
-                        ui.separator();
-                    }
-                    editing.tree(ui, shared);
-                }
-            });
-        let busy = ctx.input(|i| i.pointer.any_down()) || ctx.egui_wants_keyboard_input();
+    }
+
+    /// The tools of a screen, below the menus.
+    pub fn toolbar(&mut self, root: &mut Ui) {
         if self.styles_open {
-            let Self {
-                styling, shared, ..
-            } = self;
-            egui::Panel::right("style fields")
-                .exact_size(400.0)
-                .show(&mut root, |ui| styling.side(ui, &mut shared.note));
-            egui::CentralPanel::default()
-                .frame(egui::Frame::new())
-                .show(&mut root, |ui| styling.samples(ui, &shared.game_style));
-            styling.settle(styles_before, busy);
-            self.shortcuts(ctx);
+            return;
+        }
+        egui::Panel::top("tools").show(root, |ui| self.bar(ui));
+    }
+
+    /// The left side below the files: the elements of the open screen, or
+    /// the list of styles.
+    pub fn hierarchy(&mut self, ui: &mut Ui) {
+        if self.styles_open {
+            self.styling.list(ui, &mut self.shared.note);
             return;
         }
         let Self {
@@ -643,15 +627,424 @@ impl Workspace {
             ..
         } = self;
         if let Some(editing) = &mut entries[*current].editing {
-            egui::Panel::right("fields")
-                .exact_size(400.0)
-                .show(&mut root, |ui| editing.side(ui, shared));
-            egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(Color32::from_rgb(24, 24, 27)))
-                .show(&mut root, |ui| editing.canvas(ui, shared));
-            editing.doc.settle(before, busy);
+            editing.tree(ui, shared);
         }
-        self.shortcuts(ctx);
+    }
+
+    /// The fields at the right.
+    pub fn sides(&mut self, root: &mut Ui, inspector: bool) {
+        if !inspector {
+            return;
+        }
+        let side = |name: &'static str| {
+            egui::Panel::right(name)
+                .resizable(true)
+                .default_size(400.0)
+                .size_range(340.0..=720.0)
+        };
+        if self.styles_open {
+            let Self {
+                styling, shared, ..
+            } = self;
+            side("style fields").show(root, |ui| styling.side(ui, &mut shared.note));
+            return;
+        }
+        let Self {
+            entries,
+            current,
+            shared,
+            ..
+        } = self;
+        if let Some(editing) = &mut entries[*current].editing {
+            side("fields").show(root, |ui| editing.side(ui, shared));
+        }
+    }
+
+    /// The middle: the screen to work on. It ends the frame that
+    /// [`Self::begin`] began.
+    pub fn center(&mut self, root: &mut Ui) {
+        let ctx = root.ctx().clone();
+        let busy = ctx.input(|i| i.pointer.any_down()) || ctx.egui_wants_keyboard_input();
+        let (styles_before, before) = self.start.take().expect("the frame was begun");
+        if self.styles_open {
+            let Self {
+                styling, shared, ..
+            } = self;
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(shell::STAGE))
+                .show(root, |ui| styling.samples(ui, &shared.game_style));
+            styling.settle(styles_before, busy);
+        } else {
+            let Self {
+                entries,
+                current,
+                shared,
+                ..
+            } = self;
+            if let Some(editing) = &mut entries[*current].editing {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::new().fill(shell::STAGE))
+                    .show(root, |ui| editing.canvas(ui, shared));
+                editing.doc.settle(before, busy);
+            }
+        }
+        self.new_panel_dialog(&ctx);
+    }
+
+    /// Everything of the workspace in a window of its own, for the tests.
+    #[cfg(test)]
+    pub fn show(&mut self, ctx: &egui::Context, commands: &[Command]) {
+        let mut root = shell::root(ctx);
+        self.begin(ctx);
+        for command in commands {
+            self.run(command);
+        }
+        self.toolbar(&mut root);
+        egui::Panel::left("left")
+            .exact_size(320.0)
+            .show(&mut root, |ui| self.hierarchy(ui));
+        self.sides(&mut root, true);
+        self.center(&mut root);
+    }
+
+    /// What the menus can do with the open screen.
+    pub fn can(&self) -> Can {
+        let any_changed = self.changed();
+        if self.styles_open {
+            let styling = &self.styling;
+            return Can {
+                save: styling.changed(),
+                save_all: any_changed,
+                undo: styling.can_undo(),
+                redo: styling.can_redo(),
+                file: true,
+                new_panel: true,
+                ..Can::default()
+            };
+        }
+        let editing = self.entries[self.current].editing.as_ref();
+        let doc = editing.map(|e| &e.doc);
+        Can {
+            save: editing.is_some_and(Editing::changed),
+            save_all: any_changed,
+            undo: doc.is_some_and(|d| d.can_undo()),
+            redo: doc.is_some_and(|d| d.can_redo()),
+            element: doc.is_some_and(|d| d.selected.is_some()),
+            paste: self.shared.clipboard.is_some(),
+            file: true,
+            new_panel: true,
+        }
+    }
+
+    /// One step back, or forward again. The frame then counts as begun with
+    /// what that gives: a step is not itself a change to step back from.
+    fn step(&mut self, back: bool) {
+        if self.styles_open {
+            if back {
+                self.styling.undo();
+            } else {
+                self.styling.redo();
+            }
+        } else {
+            let doc = &mut self.editing().doc;
+            if back {
+                doc.undo();
+            } else {
+                doc.redo();
+            }
+        }
+        if self.start.is_some() {
+            let styles = self.styling.styles.clone();
+            let screen = self.editing().doc.screen.clone();
+            self.start = Some((styles, screen));
+        }
+    }
+
+    /// Does what a menu asked for.
+    pub fn run(&mut self, command: &Command) {
+        match command {
+            Command::Save => return self.save(),
+            Command::SaveAll => return self.save_all(),
+            Command::NewPanel => {
+                self.new_panel = Some(String::new());
+                return;
+            }
+            _ => {}
+        }
+        match command {
+            Command::Undo => return self.step(true),
+            Command::Redo => return self.step(false),
+            _ if self.styles_open => return,
+            _ => {}
+        }
+        let Self {
+            entries,
+            current,
+            shared,
+            ..
+        } = self;
+        let Some(editing) = &mut entries[*current].editing else {
+            return;
+        };
+        match command {
+            Command::Copy => editing.copy(shared),
+            Command::Cut => {
+                editing.copy(shared);
+                editing.doc.delete();
+            }
+            Command::Paste => editing.paste(shared),
+            Command::Duplicate => editing.doc.duplicate(),
+            Command::Delete => editing.doc.delete(),
+            Command::Rename => editing.start_naming(),
+            _ => {}
+        }
+    }
+
+    /// What the workspace adds to the View menu.
+    pub fn view_menu(&mut self, ui: &mut Ui) {
+        if self.styles_open {
+            return;
+        }
+        ui.separator();
+        let snap = egui::Button::new("Snap to neighbours").selected(self.shared.snap);
+        if ui.add(snap).clicked() {
+            self.shared.snap = !self.shared.snap;
+        }
+        let outlines = egui::Button::new("Outlines of all elements").selected(self.shared.outlines);
+        if ui.add(outlines).clicked() {
+            self.shared.outlines = !self.shared.outlines;
+        }
+        if ui
+            .add(egui::Button::new("Fit the screen").shortcut_text("F"))
+            .clicked()
+        {
+            self.editing().view = None;
+            ui.close();
+        }
+        ui.menu_button("Shape of the window", |ui| {
+            for shape in Shape::ALL {
+                let size = shape.size();
+                let label = format!("{}   {} x {}", shape.label(), size.x, size.y);
+                ui.selectable_value(&mut self.shared.shape, shape, label);
+            }
+        });
+    }
+
+    /// For the right end of the line at the bottom.
+    pub fn status(&self) -> Vec<String> {
+        let mut said = Vec::new();
+        if self.styles_open {
+            return said;
+        }
+        let size = self.shared.shape.size();
+        said.push(format!("{} x {}", size.x, size.y));
+        if let Some(editing) = &self.entries[self.current].editing {
+            said.push(format!("{:.0} %", editing.zoom_shown * 100.0));
+        }
+        if let Some(at) = self.shared.pointer {
+            said.push(format!("x {:>5.0}  y {:>5.0}", at.x, at.y));
+        }
+        said
+    }
+
+    /// The file that is shown.
+    pub fn current_path(&self) -> PathBuf {
+        if self.styles_open {
+            self.styling.path().clone()
+        } else {
+            self.entries[self.current].path.clone()
+        }
+    }
+
+    /// Opens the screen, the component or the styles of this file. False if
+    /// it is none of them.
+    pub fn open_path(&mut self, path: &Path) -> bool {
+        if path == self.styling.path().as_path() {
+            self.styles_open = true;
+            return true;
+        }
+        if !self.entries.iter().any(|e| e.path == path) && !self.adopt(path) {
+            return false;
+        }
+        let name = self.entries.iter().find(|e| e.path == path);
+        let Some(name) = name.map(|e| e.name.clone()) else {
+            return false;
+        };
+        self.styles_open = false;
+        self.open(&name)
+    }
+
+    /// A file that was put into the folders while the editor is open.
+    fn adopt(&mut self, path: &Path) -> bool {
+        let Some(name) = path.file_stem().map(|n| n.to_string_lossy().into_owned()) else {
+            return false;
+        };
+        if self.entries.iter().any(|e| e.name == name) || !path.exists() {
+            return false;
+        }
+        let parent = path.parent();
+        let ext = path.extension().unwrap_or_default();
+        if parent == Some(self.folder.join("panels").as_path()) && ext == "json" {
+            self.entries.push(Entry {
+                name,
+                path: path.to_owned(),
+                about: "A panel the game does not open yet".to_owned(),
+                editing: None,
+                component: None,
+            });
+            return true;
+        }
+        if parent == Some(self.folder.join("components").as_path()) && ext == "component" {
+            match component::load(path) {
+                Ok(found) => self.entries.push(Entry {
+                    name,
+                    path: path.to_owned(),
+                    about: "A component: a piece that screens have instances of".to_owned(),
+                    editing: None,
+                    component: Some(found),
+                }),
+                Err(problem) => {
+                    self.shared.note = problem;
+                    return false;
+                }
+            }
+            return true;
+        }
+        false
+    }
+
+    /// The files with changes that are not saved.
+    pub fn changed_paths(&self) -> Vec<PathBuf> {
+        let changed = |e: &&Entry| e.editing.as_ref().is_some_and(Editing::changed);
+        let mut paths: Vec<PathBuf> = self
+            .entries
+            .iter()
+            .filter(changed)
+            .map(|e| e.path.clone())
+            .collect();
+        if self.styling.changed() {
+            paths.push(self.styling.path().clone());
+        }
+        paths
+    }
+
+    /// Saves this file. True if it has no changes left.
+    pub fn save_path(&mut self, path: &Path) -> bool {
+        if path == self.styling.path().as_path() {
+            self.shared.note = self.styling.save();
+            return !self.styling.changed();
+        }
+        let Some(index) = self.entries.iter().position(|e| e.path == path) else {
+            return true;
+        };
+        self.save_entry(index);
+        let entry = &self.entries[index];
+        !entry.editing.as_ref().is_some_and(Editing::changed)
+    }
+
+    /// Saves everything that has changes.
+    pub fn save_all(&mut self) {
+        let paths = self.changed_paths();
+        let mut failed = Vec::new();
+        for path in &paths {
+            if !self.save_path(path) {
+                failed.push(self.shared.note.clone());
+            }
+        }
+        self.shared.note = match (paths.len(), failed.first()) {
+            (0, _) => "Nothing to save.".to_owned(),
+            (_, Some(problem)) => problem.clone(),
+            (1, None) => return,
+            (many, None) => format!("Saved {many} files. A running game shows them at once."),
+        };
+    }
+
+    /// Lets go of this file and of its changes: it is read again when it is
+    /// next opened.
+    pub fn close_path(&mut self, path: &Path) {
+        if path == self.styling.path().as_path() {
+            if self.styling.changed() {
+                self.styling = Styling::open(path.to_owned()).0;
+            }
+            self.styles_open = false;
+            return;
+        }
+        let Some(index) = self.entries.iter().position(|e| e.path == path) else {
+            return;
+        };
+        self.entries[index].editing = None;
+        // One that never had a file is gone with its tab.
+        let known = index == 0 || panels::find(&self.entries[index].name).is_some();
+        if !known && !path.exists() {
+            self.entries.remove(index);
+            if self.current > index {
+                self.current -= 1;
+            } else if self.current == index {
+                self.current = 0;
+            }
+        }
+    }
+
+    /// What the Project panel shows beside the files of this workspace.
+    pub fn marks(&self, marks: &mut HashMap<PathBuf, Mark>) {
+        for entry in &self.entries {
+            let changed = entry.editing.as_ref().is_some_and(Editing::changed);
+            let mark = Mark {
+                changed,
+                about: entry.about.clone(),
+                unsaved_new: changed && entry.component.is_none(),
+                ..Mark::default()
+            };
+            marks.insert(entry.path.clone(), mark);
+        }
+        let styles = Mark {
+            changed: self.styling.changed(),
+            about: "How frames, buttons, bars and dividers look, in all screens".to_owned(),
+            ..Mark::default()
+        };
+        marks.insert(self.styling.path().clone(), styles);
+    }
+
+    /// Asks for the name of a panel that is to be made.
+    fn new_panel_dialog(&mut self, ctx: &egui::Context) {
+        let Some(name) = &mut self.new_panel else {
+            return;
+        };
+        let mut make = false;
+        let mut cancel = false;
+        let folder = self.folder.join("panels");
+        let modal = egui::Modal::new(Id::unique("new panel")).show(ctx, |ui| {
+            ui.set_width(380.0);
+            ui.heading("New panel");
+            ui.add_space(4.0);
+            ui.weak("A window that the game loads when it is needed.");
+            ui.add_space(6.0);
+            let field = egui::TextEdit::singleline(name)
+                .hint_text("Name, for example Inventory")
+                .desired_width(f32::INFINITY);
+            ui.add(field).request_focus();
+            let named = !name.trim().is_empty();
+            let file = clean_name(name);
+            if named {
+                let path = folder.join(format!("{file}.json"));
+                ui.weak(path.display().to_string());
+            }
+            ui.add_space(10.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                cancel = ui.button("Cancel").clicked();
+                let enter = ui.input(|i| i.key_pressed(Key::Enter));
+                let button = egui::Button::new("Make").fill(ui.visuals().selection.bg_fill);
+                let clicked = ui.add_enabled(named, button).clicked();
+                make = (clicked || enter) && named;
+            });
+        });
+        if make {
+            let name = self.new_panel.take().unwrap_or_default();
+            self.make_panel(&name);
+            self.styles_open = false;
+        } else if cancel || modal.should_close() {
+            self.new_panel = None;
+        }
     }
 
     fn keys(&mut self, ctx: &egui::Context) {
@@ -666,9 +1059,9 @@ impl Workspace {
             if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
                 || pressed(Modifiers::COMMAND, Key::Y)
             {
-                self.styling.redo();
+                self.step(false);
             } else if pressed(Modifiers::COMMAND, Key::Z) {
-                self.styling.undo();
+                self.step(true);
             }
             return;
         }
@@ -698,14 +1091,14 @@ impl Workspace {
         if paste {
             editing.paste(shared);
         }
-        let doc = &mut editing.doc;
-        if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
-            || pressed(Modifiers::COMMAND, Key::Y)
-        {
-            doc.redo();
-        } else if pressed(Modifiers::COMMAND, Key::Z) {
-            doc.undo();
+        let redo = pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
+            || pressed(Modifiers::COMMAND, Key::Y);
+        let undo = !redo && pressed(Modifiers::COMMAND, Key::Z);
+        if redo || undo {
+            self.step(undo);
+            return;
         }
+        let doc = &mut editing.doc;
         if pressed(Modifiers::COMMAND, Key::D) {
             doc.duplicate();
         }
@@ -750,161 +1143,10 @@ impl Workspace {
         }
     }
 
-    /// The list of screens: the one in the world and the panels.
-    fn screens(&mut self, ui: &mut Ui) {
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.strong("Screens");
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let hint = "A new window that the game loads when it is needed";
-                if ui.small_button("New panel").on_hover_text(hint).clicked() {
-                    self.new_panel = Some(String::new());
-                }
-            });
-        });
-        if let Some(name) = &mut self.new_panel {
-            let mut make = false;
-            let mut cancel = false;
-            ui.horizontal(|ui| {
-                let field = egui::TextEdit::singleline(name)
-                    .hint_text("Name, for example Inventory")
-                    .desired_width(180.0);
-                let field = ui.add(field);
-                field.request_focus();
-                let enter = ui.input(|i| i.key_pressed(Key::Enter));
-                make = (ui.button("Make").clicked() || enter) && !name.trim().is_empty();
-                cancel = ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape));
-            });
-            if make {
-                let name = self.new_panel.take().unwrap_or_default();
-                self.make_panel(&name);
-            } else if cancel {
-                self.new_panel = None;
-            }
-        }
-        let mut open = None;
-        // The elements below keep most of the room.
-        let any_components = self.entries.iter().any(|e| e.component.is_some());
-        for components in [false, true] {
-            if components {
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.strong("Components");
-                    ui.weak(if any_components {
-                        "drag one onto the screen"
-                    } else {
-                        "right click an element to make one"
-                    });
-                });
-            }
-            let height = if components { 130.0 } else { 190.0 };
-            egui::ScrollArea::vertical()
-                .id_salt(("screens", components))
-                .max_height(height)
-                .show(ui, |ui| {
-                    for (index, entry) in self.entries.iter().enumerate() {
-                        let changed = entry.editing.as_ref().is_some_and(Editing::changed);
-                        let is_component = entry.component.is_some();
-                        if is_component != components {
-                            continue;
-                        }
-                        let kind = match index {
-                            _ if is_component => "component",
-                            0 => "always shown",
-                            _ => "panel",
-                        };
-                        ui.horizontal(|ui| {
-                            let chosen = index == self.current && !self.styles_open;
-                            let label = ui.selectable_label(chosen, &entry.name);
-                            let label = if is_component {
-                                let label = label.interact(egui::Sense::click_and_drag());
-                                if label.drag_started() {
-                                    let carried = ComponentDrag(entry.name.clone());
-                                    egui::DragAndDrop::set_payload(ui.ctx(), carried);
-                                }
-                                if label.dragged() {
-                                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-                                }
-                                label
-                            } else {
-                                label
-                            };
-                            if label.on_hover_text(&entry.about).clicked() {
-                                open = Some(entry.name.clone());
-                            }
-                            ui.weak(kind);
-                            if changed {
-                                ui.label(RichText::new("not saved").color(CHOSEN).small());
-                            }
-                        });
-                    }
-                });
-        }
-        if let Some(name) = open {
-            self.open(&name);
-            self.styles_open = false;
-        }
-        ui.horizontal(|ui| {
-            let hint = "How frames, buttons, bars and dividers look, in all screens";
-            let label = ui.selectable_label(self.styles_open, "Styles");
-            if label.on_hover_text(hint).clicked() {
-                self.styles_open = true;
-            }
-            ui.weak("looks of all screens");
-            if self.styling.changed() {
-                ui.label(RichText::new("not saved").color(CHOSEN).small());
-            }
-        });
-    }
-
     fn bar(&mut self, ui: &mut Ui) {
         ui.add_space(3.0);
-        ui.horizontal_wrapped(|ui| {
-            let styles = self.styles_open;
-            let editing = self.entries[self.current].editing.as_ref();
-            let (changed, can_undo, can_redo) = if styles {
-                let styling = &self.styling;
-                (styling.changed(), styling.can_undo(), styling.can_redo())
-            } else {
-                let doc = editing.map(|e| &e.doc);
-                (
-                    editing.is_some_and(Editing::changed),
-                    doc.is_some_and(|d| d.can_undo()),
-                    doc.is_some_and(|d| d.can_redo()),
-                )
-            };
-            let save = egui::Button::new(if changed { "Save *" } else { "Save" });
-            let hint = if styles {
-                "Writes the styles to their file (Ctrl+S)"
-            } else {
-                "Writes the screen to its file (Ctrl+S)"
-            };
-            if ui.add_enabled(changed, save).on_hover_text(hint).clicked() {
-                self.save();
-            }
-            let undo = ui.add_enabled(can_undo, egui::Button::new("Undo"));
-            if undo.on_hover_text("Ctrl+Z").clicked() {
-                if styles {
-                    self.styling.undo();
-                } else {
-                    self.editing().doc.undo();
-                }
-            }
-            let redo = ui.add_enabled(can_redo, egui::Button::new("Redo"));
-            if redo.on_hover_text("Ctrl+Y").clicked() {
-                if styles {
-                    self.styling.redo();
-                } else {
-                    self.editing().doc.redo();
-                }
-            }
-            if styles {
-                ui.separator();
-                ui.label("Styles are the looks that the elements of all screens name.");
-                return;
-            }
-            ui.separator();
-            ui.label("Add");
+        ui.horizontal(|ui| {
+            ui.weak("Add");
             let name = self.entries[self.current].name.clone();
             for (label, name, size, kind) in templates(catalogue::of(&name)) {
                 let hint = format!("Adds a {} to the chosen element", label.to_lowercase());
@@ -926,7 +1168,7 @@ impl Workspace {
             ui.toggle_value(&mut self.shared.outlines, "Outlines")
                 .on_hover_text("Shows the outline and name of every element");
             ui.separator();
-            ui.label("Window");
+            ui.weak("Window");
             ComboBox::from_id_salt("shape")
                 .selected_text(self.shared.shape.label())
                 .width(60.0)
@@ -948,64 +1190,8 @@ impl Workspace {
             {
                 editing.view = None;
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("Shortcuts").clicked() {
-                    self.shortcuts_open = !self.shortcuts_open;
-                }
-                ui.separator();
-                self.to_effects |= crate::effects::switch(ui, false);
-            });
         });
         ui.add_space(3.0);
-    }
-
-    fn status(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.label(&self.shared.note);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if let Some(at) = self.shared.pointer {
-                    ui.monospace(format!("x {:>5.0}  y {:>5.0}", at.x, at.y));
-                }
-            });
-        });
-    }
-
-    fn shortcuts(&mut self, ctx: &egui::Context) {
-        let rows = [
-            ("Click", "Choose; again on the same spot: what is below"),
-            ("Double click", "Write the text of a text or button"),
-            ("Drag", "Move; corners and sides resize"),
-            ("Shift + drag", "Steps of 10"),
-            ("Alt + drag", "Without snapping"),
-            ("Arrows", "Move by 1, with Shift by 10"),
-            ("Right click", "Menu: add here, order, copy, delete"),
-            ("Scroll", "Zoom"),
-            ("Middle drag, Space + drag", "Move the view"),
-            ("F", "Fit the screen into the window"),
-            ("F2", "Rename"),
-            ("Ctrl+C, X, V, D", "Copy, cut, paste, duplicate"),
-            ("Ctrl+] and Ctrl+[", "To the front, to the back"),
-            ("Del", "Delete"),
-            ("Esc", "Choose nothing"),
-            ("Ctrl+Z, Ctrl+Y", "Undo, redo"),
-            ("Ctrl+S", "Save"),
-        ];
-        egui::Window::new("Shortcuts")
-            .open(&mut self.shortcuts_open)
-            .collapsible(false)
-            .resizable(false)
-            .show(ctx, |ui| {
-                egui::Grid::new("shortcuts")
-                    .num_columns(2)
-                    .striped(true)
-                    .show(ui, |ui| {
-                        for (keys, what) in rows {
-                            ui.strong(keys);
-                            ui.label(what);
-                            ui.end_row();
-                        }
-                    });
-            });
     }
 }
 
@@ -1046,6 +1232,7 @@ mod tests {
         ctx: egui::Context,
         workspace: Workspace,
         time: f64,
+        commands: Vec<Command>,
     }
 
     impl Run {
@@ -1058,6 +1245,7 @@ mod tests {
                 ctx: egui::Context::default(),
                 workspace,
                 time: 0.0,
+                commands: Vec::new(),
             };
             for _ in 0..4 {
                 run.frame(Vec::new());
@@ -1074,8 +1262,18 @@ mod tests {
                 ..Default::default()
             };
             let workspace = &mut self.workspace;
-            let mut output = self.ctx.run_ui(input, |ui| workspace.show(ui.ctx()));
+            let commands = std::mem::take(&mut self.commands);
+            let mut output = self
+                .ctx
+                .run_ui(input, |ui| workspace.show(ui.ctx(), &commands));
             output.textures_delta.clear();
+        }
+
+        /// What a menu asks for, in a frame of its own.
+        fn command(&mut self, command: Command) {
+            self.commands.push(command);
+            self.frame(Vec::new());
+            self.frame(Vec::new());
         }
 
         /// Where a point of the screen is in the window.
@@ -1163,7 +1361,7 @@ mod tests {
     fn an_element_is_dragged_from_the_list_into_a_slot_of_a_script() {
         let mut run = Run::new();
         // With the components of the game: the buttons are instances of them.
-        let folder = interface::file::locate("assets/ui").expect("the screens of the game");
+        let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../assets/ui");
         run.workspace = Workspace::new(folder);
         run.workspace.open("leaving");
         let slot_of = |run: &mut Run| {
@@ -1300,6 +1498,67 @@ mod tests {
         assert!(editing.changed());
         run.workspace.save();
         assert_eq!(component::load(&file).unwrap().size, [900.0, 300.0]);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn the_menus_delete_and_every_undo_goes_one_step_back() {
+        let mut run = Run::new();
+        let has =
+            |run: &mut Run, name: &str| run.workspace.editing().doc.screen.find(name).is_some();
+        for name in ["banner", "target"] {
+            run.workspace.editing().doc.selected = Some(name.to_owned());
+            assert!(run.workspace.can().element);
+            run.command(Command::Delete);
+            assert!(!has(&mut run, name));
+        }
+        assert!(run.workspace.can().undo && !run.workspace.can().redo);
+        run.command(Command::Undo);
+        assert!(has(&mut run, "target") && !has(&mut run, "banner"));
+        // A second step goes further back, not forward again.
+        run.command(Command::Undo);
+        assert!(has(&mut run, "target") && has(&mut run, "banner"));
+        assert!(!run.workspace.can().undo);
+        run.command(Command::Redo);
+        run.command(Command::Redo);
+        assert!(!has(&mut run, "target") && !has(&mut run, "banner"));
+        assert!(run.workspace.changed());
+    }
+
+    #[test]
+    fn a_file_is_opened_saved_and_closed_by_its_path() {
+        let folder = std::env::temp_dir().join(format!("mmo-editor-paths-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let mut workspace = Workspace::new(folder.clone());
+        let death = folder.join("panels").join("death.json");
+        assert!(workspace.open_path(&death));
+        assert_eq!(workspace.current_path(), death);
+        assert!(workspace.open_path(&folder.join("styles.json")));
+        assert!(workspace.styles_open);
+        assert!(!workspace.open_path(&folder.join("models").join("wolf.glb")));
+
+        // A new panel is in no file until it is saved, and gone if it is closed before.
+        workspace.make_panel("My Bag");
+        let bag = folder.join("panels").join("my_bag.json");
+        assert_eq!(workspace.changed_paths(), vec![bag.clone()]);
+        let mut marks = HashMap::new();
+        workspace.marks(&mut marks);
+        assert!(marks[&bag].changed && marks[&bag].unsaved_new && !marks[&death].changed);
+        workspace.close_path(&bag);
+        assert!(workspace.changed_paths().is_empty());
+        assert!(!workspace.open_path(&bag));
+
+        workspace.make_panel("My Bag");
+        assert!(workspace.save_path(&bag));
+        assert!(bag.exists() && workspace.changed_paths().is_empty());
+        workspace.close_path(&bag);
+        assert!(workspace.open_path(&bag), "it has a file now");
+
+        // One that is put into the folder later is found when it is asked for.
+        let later = folder.join("panels").join("later.json");
+        std::fs::copy(&bag, &later).unwrap();
+        assert!(workspace.open_path(&later));
+        assert_eq!(workspace.current_path(), later);
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

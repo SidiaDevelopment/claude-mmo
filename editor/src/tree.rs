@@ -43,10 +43,23 @@ struct Rows<'a> {
 
 impl Editing {
     pub fn tree(&mut self, ui: &mut Ui, shared: &mut Shared) {
-        ui.horizontal(|ui| {
-            ui.strong("Elements");
-            ui.weak("drag to reorder, onto a frame to put in");
-        });
+        crate::shell::header(ui, "Hierarchy", |_| {});
+        if let Some(size) = &mut self.component_size {
+            ui.horizontal(|ui| {
+                ui.weak("Size of an instance");
+                ui.add(
+                    egui::DragValue::new(&mut size[0])
+                        .range(1.0..=4000.0)
+                        .prefix("W "),
+                );
+                ui.add(
+                    egui::DragValue::new(&mut size[1])
+                        .range(1.0..=4000.0)
+                        .prefix("H "),
+                )
+                .on_hover_text("How big a new instance of the component is");
+            });
+        }
         let mut happened = Happened::default();
         let mut rows = Rows {
             chosen: self.doc.selected.as_deref(),
@@ -64,7 +77,7 @@ impl Editing {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 if self.doc.screen.elements.is_empty() {
                     ui.add_space(12.0);
-                    ui.weak("Nothing here yet. Add an element with the buttons at the top.");
+                    ui.weak("Nothing here yet. Add an element with the tools at the top.");
                 }
                 rows.show(ui, &self.doc.screen.elements, "", 0, &mut happened);
             });

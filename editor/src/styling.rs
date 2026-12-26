@@ -5,9 +5,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use engine::egui::{
-    self, vec2, Align, Color32, DragValue, Key, Layout, Rect, RichText, ScrollArea, Sense, Ui,
-};
+use engine::egui::{self, vec2, Color32, DragValue, Key, Rect, RichText, ScrollArea, Sense, Ui};
 use interface::screen::clean_name;
 use interface::skin;
 use interface::style::{self, DividerLook, FrameLook, Rgba, Sort, Styles, Tints};
@@ -147,14 +145,11 @@ impl Styling {
 
     /// The list of styles, by what they are for.
     pub fn list(&mut self, ui: &mut Ui, note: &mut String) {
-        ui.horizontal(|ui| {
-            ui.strong("Styles");
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let hint = "A new style that starts as a copy of the chosen one";
-                if ui.small_button("New style").on_hover_text(hint).clicked() {
-                    self.naming = Some(String::new());
-                }
-            });
+        crate::shell::header(ui, "Styles", |ui| {
+            let hint = "A new style that starts as a copy of the chosen one";
+            if ui.small_button("New style").on_hover_text(hint).clicked() {
+                self.naming = Some(String::new());
+            }
         });
         if let Some(name) = &mut self.naming {
             let mut make = false;
@@ -225,6 +220,7 @@ impl Styling {
     /// The fields of the chosen style.
     pub fn side(&mut self, ui: &mut Ui, note: &mut String) {
         let (sort, name) = (self.sort, self.name.clone());
+        crate::shell::header(ui, "Inspector", |_| {});
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.heading(&name);
