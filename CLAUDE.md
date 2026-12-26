@@ -4,6 +4,14 @@ A small 3D MMORPG in Rust. Start with [README.md](README.md),
 [docs/architecture.md](docs/architecture.md) and, before delegating work,
 [docs/agent-guide.md](docs/agent-guide.md).
 
+## Platforms
+
+- **No web build and no phone build (Android, iOS) is wanted.** Do not keep
+  code, dependencies or designs compatible with them, and do not give up or
+  weaken a feature for their sake (compute shaders, native threads, blocking
+  calls, direct file access, QUIC and desktop graphics limits are all fine).
+  Do not raise them as a concern in plans or reviews.
+
 ## Testing
 
 - **Never run the full test suite unless the user explicitly asks for it.**
