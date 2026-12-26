@@ -10,7 +10,8 @@ use serde::ser::{SerializeMap, Serializer};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{NodeId, Outcome, Phase, Problem, Severity, VarId, Weather};
+use crate::canvas::Canvas;
+use crate::{Held, NodeId, Outcome, Phase, Problem, Severity, SlotType, VarId, Weather};
 
 /// A whole file. The fields are written in this order.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -30,6 +31,9 @@ pub struct StoryFile {
     pub last_node: NodeId,
     /// In the order of the file, which has no meaning.
     pub nodes: Vec<Node>,
+    /// How the editor shows it. Nothing else looks at that.
+    #[serde(skip_serializing_if = "Canvas::is_empty")]
+    pub canvas: Canvas,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -51,6 +55,9 @@ pub struct QuestInfo {
     /// The level it is meant for, only to be shown. 0: not said.
     #[serde(default)]
     pub level: u32,
+    /// Whoever begins it asks the party along.
+    #[serde(default)]
+    pub share: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -164,6 +171,28 @@ kinds! {
         #[serde(default)]
         next: Option<NodeId>,
     }
+    /// Entry: the character comes into an area.
+    OnEnter = "on_enter" {
+        area: Key,
+        /// Without it: while the quest is active.
+        #[serde(default = "while_active")]
+        during: During,
+        #[serde(default)]
+        when: Option<NodeId>,
+        #[serde(default)]
+        next: Option<NodeId>,
+    }
+    /// Entry: the character uses an object.
+    OnUse = "on_use" {
+        object: Key,
+        /// Without it: while the quest is active.
+        #[serde(default = "while_active")]
+        during: During,
+        #[serde(default)]
+        when: Option<NodeId>,
+        #[serde(default)]
+        next: Option<NodeId>,
+    }
     /// One line; waits until the player continues.
     Say = "say" {
         /// "" (the one spoken to), `player`, `narrator`, or a person or NPC.
@@ -192,9 +221,23 @@ kinds! {
     }
     /// Changes a variable.
     Set = "set" {
-        var: VarId,
+        var: Variable,
         op: SetOp,
         value: Number,
+        #[serde(default)]
+        next: Option<NodeId>,
+    }
+    /// Changes what somebody thinks of the player.
+    ChangeRegard = "change_regard" {
+        who: Key,
+        by: Number,
+        #[serde(default)]
+        next: Option<NodeId>,
+    }
+    /// Lets some time pass, only in runs without a conversation.
+    Wait = "wait" {
+        /// Up to [`MAX_WAIT`].
+        seconds: Number,
         #[serde(default)]
         next: Option<NodeId>,
     }
@@ -230,10 +273,42 @@ kinds! {
         /// Runs by itself as soon as all objectives are met.
         #[serde(default)]
         done: Option<NodeId>,
+        /// So many seconds after the stage was entered `timeout` runs, if the
+        /// quest is still in it. 0: never.
+        #[serde(default)]
+        time_limit: Number,
+        #[serde(default)]
+        timeout: Option<NodeId>,
+        /// Runs when the one who is escorted was lost.
+        #[serde(default)]
+        lost: Option<NodeId>,
+        /// What the player is told if the one to be escorted is with somebody
+        /// else.
+        #[serde(default)]
+        busy: String,
     }
     /// The quest ends.
     Finish = "finish" {
         outcome: Outcome,
+    }
+    /// Everything that a piece does, see [`crate::PieceFile`].
+    Piece = "piece" {
+        piece: String,
+        /// What its inputs get. One that is missing gets its default.
+        #[serde(default)]
+        slots: Vec<PieceSlot>,
+        /// Where runs go on that leave it. One that is missing ends the run.
+        #[serde(default)]
+        exits: Vec<PieceExit>,
+    }
+    /// Only in a piece: where runs come in.
+    PieceIn = "piece_in" {
+        #[serde(default)]
+        next: Option<NodeId>,
+    }
+    /// Only in a piece: where they leave it. Several may have the same name.
+    PieceOut = "piece_out" {
+        name: String,
     }
     /// A message on the screen, without a conversation.
     Notify = "notify" {
@@ -260,7 +335,18 @@ kinds! {
     }
     /// Gives the value of a variable.
     Var = "var" {
-        var: VarId,
+        var: Variable,
+    }
+    /// Gives what somebody thinks of the player: -100 to 100.
+    Regard = "regard" {
+        who: Key,
+    }
+    /// Only in a piece: gives what one of its inputs got.
+    PieceInput = "piece_input" {
+        /// [`crate::PieceInput::id`]
+        input: u16,
+        /// The type of that input.
+        gives: SlotType,
     }
     /// Gives how many of an item the character carries.
     Carried = "carried" {
@@ -328,6 +414,13 @@ pub enum Slot<T> {
 pub type Number = Slot<i64>;
 /// A slot for a thing: the key of an item, a monster, a person...
 pub type Key = Slot<String>;
+/// A slot for a variable of the story. Only an input of a piece can feed it.
+pub type Variable = Slot<VarId>;
+
+/// Most seconds of a `wait`.
+pub const MAX_WAIT: i64 = 60;
+/// Most seconds that a stage can last: a day.
+pub const MAX_TIME_LIMIT: i64 = 86_400;
 
 impl<T> Slot<T> {
     /// The box that feeds it.
@@ -346,6 +439,13 @@ impl<T> Slot<T> {
     }
 }
 
+impl<T: Default + PartialEq> Slot<T> {
+    /// Nothing was put into it yet.
+    fn is_new(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 impl<T: Default> Default for Slot<T> {
     fn default() -> Self {
         Self::Written(T::default())
@@ -355,6 +455,12 @@ impl<T: Default> Default for Slot<T> {
 impl From<i64> for Number {
     fn from(number: i64) -> Self {
         Self::Written(number)
+    }
+}
+
+impl From<VarId> for Variable {
+    fn from(var: VarId) -> Self {
+        Self::Written(var)
     }
 }
 
@@ -391,6 +497,10 @@ impl Written for i64 {
 
 impl Written for String {
     const WHAT: &'static str = "a text";
+}
+
+impl Written for VarId {
+    const WHAT: &'static str = "the number of a variable";
 }
 
 impl<'de, T: Written> Deserialize<'de> for Slot<T> {
@@ -497,6 +607,51 @@ pub struct ChoiceOption {
     pub when: Option<NodeId>,
     #[serde(default)]
     pub to: Option<NodeId>,
+    /// Once the player has chosen it, it is never offered again.
+    #[serde(default)]
+    pub once: bool,
+}
+
+/// What an input of a piece gets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "PieceSlotText")]
+pub struct PieceSlot {
+    /// [`crate::PieceInput::id`]
+    pub input: u16,
+    /// The type of that input, so that a box can be read and drawn without its
+    /// piece. The checks compare it.
+    pub takes: SlotType,
+    pub value: Held,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PieceSlotText {
+    input: u16,
+    takes: SlotType,
+    #[serde(default)]
+    value: Value,
+}
+
+impl TryFrom<PieceSlotText> for PieceSlot {
+    type Error = String;
+
+    fn try_from(text: PieceSlotText) -> Result<Self, String> {
+        Ok(Self {
+            input: text.input,
+            takes: text.takes,
+            value: Held::read(text.value, text.takes)?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PieceExit {
+    /// The name of a `piece_out`.
+    pub exit: String,
+    #[serde(default)]
+    pub to: Option<NodeId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -520,8 +675,12 @@ pub struct Stack {
 #[serde(deny_unknown_fields)]
 pub struct Objective {
     pub kind: ObjectiveKind,
-    /// The key of a monster, an item, a person or NPC, or a spot.
+    /// The key of a monster, an item, a person or NPC, a spot or area, or an
+    /// object. Of an escort: the person.
     pub target: Key,
+    /// Where an escort leads to: a spot or an area.
+    #[serde(default, skip_serializing_if = "Slot::is_new")]
+    pub to: Key,
     #[serde(default = "one")]
     pub count: Number,
 }
@@ -536,7 +695,11 @@ pub enum ObjectiveKind {
     Kill,
     Collect,
     Talk,
+    /// Be at a spot or in an area.
     Reach,
+    Use,
+    /// Bring a person somewhere.
+    Escort,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -674,11 +837,15 @@ impl StoryFile {
     /// The text of the file: 2 spaces, a line feed at the end, always the same
     /// for the same story.
     pub fn to_json(&self) -> String {
-        // Fails only for maps with keys that are not text; there are none.
-        let mut text = serde_json::to_string_pretty(self).expect("a story can always be written");
-        text.push('\n');
-        text
+        to_json(self)
     }
+}
+
+pub(crate) fn to_json(file: &impl Serialize) -> String {
+    // Fails only for maps with keys that are not text; there are none.
+    let mut text = serde_json::to_string_pretty(file).expect("a story can always be written");
+    text.push('\n');
+    text
 }
 
 /// What [`parse`] made of a text.
@@ -698,25 +865,9 @@ pub struct Parsed {
 /// problems. Of the fields inside one node that have a wrong value only the
 /// first is reported; everything else that is wrong is reported at once.
 pub fn parse(key: &str, text: &str) -> Parsed {
-    let mut reader = Reader {
-        key,
-        problems: Vec::new(),
-        unreadable: BTreeSet::new(),
-    };
-    let story = match serde_json::from_str(text) {
-        Ok(Value::Object(fields)) => reader.story(fields),
-        Ok(_) => {
-            reader.problem(
-                None,
-                "a story file has to be one JSON object { ... }".into(),
-            );
-            None
-        }
-        Err(error) => {
-            reader.problem(None, format!("this is not valid JSON: {error}"));
-            None
-        }
-    };
+    let mut reader = Reader::new(key);
+    let fields = reader.object(text);
+    let story = fields.and_then(|fields| reader.story(fields));
     Parsed {
         story,
         problems: reader.problems,
@@ -724,13 +875,31 @@ pub fn parse(key: &str, text: &str) -> Parsed {
     }
 }
 
-struct Reader<'a> {
+pub(crate) struct Reader<'a> {
     key: &'a str,
-    problems: Vec<Problem>,
-    unreadable: BTreeSet<NodeId>,
+    pub problems: Vec<Problem>,
+    pub unreadable: BTreeSet<NodeId>,
 }
 
-impl Reader<'_> {
+impl<'a> Reader<'a> {
+    pub fn new(key: &'a str) -> Self {
+        Self {
+            key,
+            problems: Vec::new(),
+            unreadable: BTreeSet::new(),
+        }
+    }
+
+    pub fn object(&mut self, text: &str) -> Option<Map<String, Value>> {
+        let reason = match serde_json::from_str(text) {
+            Ok(Value::Object(fields)) => return Some(fields),
+            Ok(_) => "a story file has to be one JSON object { ... }".into(),
+            Err(error) => format!("this is not valid JSON: {error}"),
+        };
+        self.problem(None, reason);
+        None
+    }
+
     fn problem(&mut self, node: Option<NodeId>, reason: String) {
         self.problems.push(Problem {
             severity: Severity::Error,
@@ -748,12 +917,9 @@ impl Reader<'_> {
         let vars = self.optional(&mut fields, "vars");
         let last_var = self.required(None, &mut fields, "last_var");
         let last_node = self.required(None, &mut fields, "last_node");
-        let nodes: Option<Vec<Value>> = self.required(None, &mut fields, "nodes");
-        for field in fields.keys() {
-            self.problem(None, format!("unknown field `{field}`"));
-        }
-        let nodes = nodes.unwrap_or_default().into_iter().enumerate();
-        let nodes = nodes.filter_map(|(i, node)| self.node(i, node)).collect();
+        let nodes = self.nodes(&mut fields);
+        let canvas = self.optional(&mut fields, "canvas");
+        self.finish(&fields);
         Some(StoryFile {
             id: id?,
             key: key?,
@@ -763,7 +929,21 @@ impl Reader<'_> {
             last_var: last_var?,
             last_node: last_node?,
             nodes,
+            canvas: canvas?.unwrap_or_default(),
         })
+    }
+
+    pub fn nodes(&mut self, fields: &mut Map<String, Value>) -> Vec<Node> {
+        let nodes: Option<Vec<Value>> = self.required(None, fields, "nodes");
+        let nodes = nodes.unwrap_or_default().into_iter().enumerate();
+        nodes.filter_map(|(i, node)| self.node(i, node)).collect()
+    }
+
+    /// Reports what nobody has taken out.
+    pub fn finish(&mut self, fields: &Map<String, Value>) {
+        for field in fields.keys() {
+            self.problem(None, format!("unknown field `{field}`"));
+        }
     }
 
     fn node(&mut self, position: usize, node: Value) -> Option<Node> {
@@ -848,7 +1028,7 @@ impl Reader<'_> {
         known
     }
 
-    fn required<T: DeserializeOwned>(
+    pub fn required<T: DeserializeOwned>(
         &mut self,
         node: Option<NodeId>,
         fields: &mut Map<String, Value>,
@@ -862,7 +1042,7 @@ impl Reader<'_> {
     }
 
     /// The outer None: it is there, but cannot be read.
-    fn optional<T: DeserializeOwned>(
+    pub fn optional<T: DeserializeOwned>(
         &mut self,
         fields: &mut Map<String, Value>,
         field: &str,

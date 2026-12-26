@@ -222,7 +222,7 @@ fn a_story_told_in_order() {
     let files = files();
     let told = outline(one(&files, "wolves_at_the_gate"), &files.titles);
     let ids = |parts: &[story::Part]| parts.iter().map(|p| p.node.0).collect::<Vec<_>>();
-    assert_eq!(ids(&told.before), [1]);
+    assert_eq!(ids(&told.before), [1, 69]);
     assert_eq!(
         told.before[0].text,
         "Speak to Berta Pike about \"Is there any work for me?\""
@@ -503,4 +503,26 @@ fn what_refers_to_what() {
     let branch = &wolves.node(NodeId(22)).unwrap().kind;
     assert!(matches!(branch, Kind::Branch { .. }));
     assert_eq!(branch.leads_to(), [NodeId(23), NodeId(44)]);
+}
+
+#[test]
+fn what_happens_around_a_character_in_words() {
+    let files = files();
+    let told = outline(one(&files, "the_men_behind_the_wolves"), &files.titles).lines();
+    let lines: Vec<&str> = told.iter().map(|line| line.text.as_str()).collect();
+    for expected in [
+        "Go to the camp of the crew",
+        "Use the signal fire",
+        "What Captain Aldous thinks of the player: +10",
+        "When the time is over (90 seconds)",
+        "Bring Emmerich Quill to the quay",
+        "If the one to be brought there is lost",
+        "Whenever Greyfang's den is entered",
+        "Waits 4 seconds",
+    ] {
+        assert!(lines.contains(&expected), "{expected}: {lines:#?}");
+    }
+    let flour = outline(one(&files, "flour_for_the_baker"), &files.titles);
+    let uses = "Uses the piece Take it and pay (brought: Sack of Flour, how many: 2, ";
+    assert!(flour.lines().iter().any(|line| line.text.starts_with(uses)));
 }

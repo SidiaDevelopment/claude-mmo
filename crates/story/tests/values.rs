@@ -18,11 +18,7 @@ fn told(nodes: Value) -> Stories {
 }
 
 fn run() -> Run {
-    let entry = Entry {
-        story: TEST,
-        node: NodeId(1),
-    };
-    Run::talk(entry, BAKER)
+    Run::talk(Entry::new(TEST, NodeId(1)), BAKER)
 }
 
 /// One turn with dice that roll these numbers, and then no more.

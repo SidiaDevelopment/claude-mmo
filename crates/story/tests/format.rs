@@ -15,7 +15,7 @@ fn everything() -> Value {
         { "id": 3, "kind": "on_pickup", "at": [0, -2], "item": "pelt", "during": { "stage": 11, "ready": true }, "when": null, "next": null },
         { "id": 4, "kind": "say", "at": [1, 0], "speaker": "player", "text": "Größe „{player}“\n\"{var:1}\"", "next": 5 },
         { "id": 5, "kind": "choice", "at": [2, 0], "options": [
-            { "text": "Yes", "when": 16, "to": 6 }, { "text": "No", "when": null, "to": null } ] },
+            { "text": "Yes", "when": 16, "to": 6, "once": true }, { "text": "No", "when": null, "to": null, "once": false } ] },
         { "id": 6, "kind": "branch", "at": [3, 0], "when": 17, "yes": 8, "no": null },
         { "id": 7, "kind": "set", "at": [1, 1], "var": 2, "op": "+", "value": -5, "next": null },
         { "id": 8, "kind": "random", "at": [4, 0], "outs": [ { "weight": 2, "to": 9 }, { "weight": 1, "to": 13 } ] },
@@ -24,7 +24,10 @@ fn everything() -> Value {
           "give": [ { "item": "flour", "count": 1 } ], "give_gold": 2, "give_xp": 3, "ok": 12, "failed": 14 },
         { "id": 11, "kind": "stage", "at": [6, 0], "text": "Do it.", "objectives": [
             { "kind": "kill", "target": { "from": 42 }, "count": { "from": 44 } }, { "kind": "collect", "target": "pelt", "count": 2 },
-            { "kind": "talk", "target": "guard", "count": 1 }, { "kind": "reach", "target": "gate", "count": 1 } ], "done": 10 },
+            { "kind": "talk", "target": "guard", "count": 1 }, { "kind": "reach", "target": "gate", "count": 1 },
+            { "kind": "reach", "target": "camp", "count": 1 }, { "kind": "use", "target": "trap", "count": 2 },
+            { "kind": "escort", "target": "guard", "to": "camp", "count": 1 } ], "done": 10,
+          "time_limit": { "from": 44 }, "timeout": 7, "lost": 14, "busy": "Not now." },
         { "id": 12, "kind": "finish", "at": [8, 0], "outcome": "done" },
         { "id": 13, "kind": "shop", "at": [5, 1] },
         { "id": 14, "kind": "notify", "at": [8, 1], "text": "No.", "next": null },
@@ -62,15 +65,41 @@ fn everything() -> Value {
         { "id": 47, "kind": "exchange", "at": [0, 0], "take": [ { "item": { "from": 41 }, "count": { "from": 40 } } ],
           "take_gold": { "from": 39 }, "give": [], "give_gold": { "from": 44 }, "give_xp": { "from": 44 }, "ok": 48, "failed": null },
         { "id": 48, "kind": "set", "at": [0, 0], "var": 1, "op": "=", "value": { "from": 40 }, "next": null },
-        { "id": 49, "kind": "on_kill", "at": [0, 1], "monster": { "from": 42 }, "during": "always", "when": null, "next": null }
+        { "id": 49, "kind": "on_kill", "at": [0, 1], "monster": { "from": 42 }, "during": "always", "when": null, "next": 51 },
+        { "id": 50, "kind": "on_enter", "at": [0, 1], "area": "camp", "during": "active", "when": 18, "next": 52 },
+        { "id": 51, "kind": "wait", "at": [0, 1], "seconds": { "from": 44 }, "next": null },
+        { "id": 52, "kind": "change_regard", "at": [0, 1], "who": { "from": 43 }, "by": -5, "next": 7 },
+        { "id": 54, "kind": "on_use", "at": [0, 1], "object": "trap", "during": "active", "when": 55, "next": 7 },
+        { "id": 55, "kind": "compare", "at": [0, 1], "a": { "from": 56 }, "op": ">=", "b": 10 },
+        { "id": 56, "kind": "regard", "at": [0, 1], "who": { "from": 43 } }
     ]))
+}
+
+/// What has to do with pieces: no story can have all of that without a mistake.
+fn of_pieces() -> Vec<Value> {
+    let boxes = json!([
+        { "id": 53, "kind": "piece", "at": [0, 1], "piece": "pay", "slots": [
+            { "input": 1, "takes": "item", "value": { "from": 41 } }, { "input": 2, "takes": "number", "value": 40 },
+            { "input": 3, "takes": "yes_no", "value": null }, { "input": 4, "takes": "variable", "value": 2 } ],
+          "exits": [ { "exit": "paid", "to": 7 }, { "exit": "full", "to": null } ] },
+        { "id": 57, "kind": "piece_in", "at": [0, 1], "next": 58 },
+        { "id": 58, "kind": "piece_out", "at": [0, 1], "name": "paid" },
+        { "id": 59, "kind": "piece_input", "at": [0, 1], "input": 1, "gives": "place" }
+    ]);
+    boxes.as_array().unwrap().clone()
 }
 
 #[test]
 fn a_story_with_everything_survives() {
-    let mut written = everything();
+    let with_all_but_pieces = everything();
+    let mut written = with_all_but_pieces.clone();
     written["quest"] = json!({ "summary": "A test.", "repeatable": true, "line": "Tests",
-        "order": 2, "requires": ["other"], "level": 4 });
+        "order": 2, "requires": ["other"], "level": 4, "share": true });
+    written["canvas"] = json!({
+        "groups": [ { "id": 1, "name": "The offer", "colour": "#d08040", "nodes": [1, 4, 5], "folded": true } ],
+        "notes": [ { "id": 1, "at": [0, -200], "size": [200, 80], "text": "Ask twice.", "colour": "" } ] });
+    let nodes = written["nodes"].as_array_mut().unwrap();
+    nodes.extend(of_pieces());
     let story = read(&written);
     let kinds: std::collections::HashSet<_> = story.nodes.iter().map(|n| n.kind.name()).collect();
     assert_eq!(kinds.len(), Kind::NAMES.len());
@@ -80,7 +109,7 @@ fn a_story_with_everything_survives() {
     });
     let questions: std::collections::HashSet<_> = questions.collect();
     assert_eq!(questions.len(), Question::NAMES.len());
-    let problems = parse("test", &written.to_string()).check(&common::names());
+    let problems = parse("test", &with_all_but_pieces.to_string()).check(&common::names());
     // Only that the baker has no shop.
     assert_eq!(problems.len(), 1, "{problems:?}");
 
@@ -247,7 +276,10 @@ fn what_is_no_story_is_refused() {
 /// of kinds are right.
 #[test]
 fn every_slot_can_be_read_and_written() {
-    let story = read(&everything());
+    let mut story = everything();
+    let nodes = story["nodes"].as_array_mut().unwrap();
+    nodes.extend(of_pieces());
+    let story = read(&story);
     let mut plugged = 0;
     for node in &story.nodes {
         let slots = node.kind.slots();
@@ -263,6 +295,11 @@ fn every_slot_can_be_read_and_written() {
             }
         }
         let name = node.kind.name();
+        if name == "piece_input" {
+            // What it gives depends on the input.
+            assert!(node.kind.is_constant() && node.kind.is_value());
+            continue;
+        }
         let listed = Kind::VALUES.iter().find(|(kind, _)| *kind == name);
         assert_eq!(listed.map(|(_, gives)| *gives), node.kind.gives(), "{name}");
         assert_eq!(
@@ -271,5 +308,5 @@ fn every_slot_can_be_read_and_written() {
             "{name}"
         );
     }
-    assert_eq!(plugged, 40);
+    assert_eq!(plugged, 48);
 }

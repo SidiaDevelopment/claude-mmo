@@ -1,7 +1,7 @@
 //! Small stories written in the test, and the things they can name.
 #![allow(dead_code)]
 
-use ids::{ItemId, MonsterId, NpcId, PersonId, SpotId, StoryId};
+use ids::{AreaId, ItemId, MonsterId, NpcId, ObjectId, PersonId, PieceId, SpotId, StoryId};
 use serde_json::{json, Value};
 use story::file::{parse, StoryFile};
 use story::{compile, KnownNpc, KnownStory, Names, NodeId, Stories, Who};
@@ -13,6 +13,8 @@ pub const WOLF: MonsterId = MonsterId(1);
 pub const PELT: ItemId = ItemId(1);
 pub const FLOUR: ItemId = ItemId(2);
 pub const GATE: SpotId = SpotId(1);
+pub const CAMP: AreaId = AreaId(1);
+pub const TRAP: ObjectId = ObjectId(1);
 
 pub fn names() -> Names {
     let key = |text: &str| text.to_owned();
@@ -35,7 +37,10 @@ pub fn names() -> Names {
         .into(),
         monsters: [(key("wolf"), WOLF)].into(),
         items: [(key("pelt"), PELT), (key("flour"), FLOUR)].into(),
-        spots: [(key("gate"), GATE)].into(),
+        spots: [(key("gate"), GATE), (key("both"), SpotId(2))].into(),
+        areas: [(key("camp"), CAMP), (key("both"), AreaId(2))].into(),
+        objects: [(key("trap"), TRAP)].into(),
+        pieces: Default::default(),
         stories: [
             (
                 key("other"),
@@ -58,6 +63,7 @@ pub fn names() -> Names {
         ]
         .into(),
         retired: [StoryId(66)].into(),
+        retired_pieces: [PieceId(66)].into(),
     }
 }
 

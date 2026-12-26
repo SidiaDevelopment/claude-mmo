@@ -3,19 +3,31 @@
 
 use std::fmt;
 
-use crate::file::{Key, Kind, Number, ObjectiveKind, Question, Slot, StoryFile};
+use serde::{Deserialize, Serialize, Serializer};
+use serde_json::{json, Value};
+
+use crate::file::{
+    Key, Kind, Number, ObjectiveKind, PieceSlot, Question, Slot, StoryFile, Variable,
+};
 use crate::{text, NodeId, VarId, MAX_PARTS};
 
 /// What a slot takes, and what a value box gives.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SlotType {
     Number,
     Item,
     Monster,
     /// Townsfolk and NPCs.
     Person,
-    /// No box gives a spot or a story: they are only written.
-    Spot,
+    // Of these only an input of a piece can give one. Otherwise they are
+    // written.
+    /// A spot or an area.
+    Place,
+    Area,
+    Object,
+    /// A variable itself, not its value.
+    Variable,
     Story,
     YesNo,
 }
@@ -27,7 +39,10 @@ impl fmt::Display for SlotType {
             Self::Item => "an item",
             Self::Monster => "a monster",
             Self::Person => "a person",
-            Self::Spot => "a spot",
+            Self::Place => "a spot or an area",
+            Self::Area => "an area",
+            Self::Object => "an object",
+            Self::Variable => "a variable",
             Self::Story => "a story",
             Self::YesNo => "yes or no",
         })
@@ -46,7 +61,14 @@ pub enum SlotAt {
     Who,
     Monster,
     Item,
+    Area,
+    Object,
     Speaker,
+    /// The variable that a `set` changes or a `var` gives.
+    Variable,
+    /// Of a `change_regard`.
+    By,
+    Seconds,
     Value,
     TakeItem(usize),
     TakeCount(usize),
@@ -58,6 +80,9 @@ pub enum SlotAt {
     /// Of an objective.
     Target(usize),
     Count(usize),
+    /// Where an escort leads to, of an objective.
+    Goal(usize),
+    TimeLimit,
     A,
     B,
     From,
@@ -65,6 +90,8 @@ pub enum SlotAt {
     Percent,
     /// The other story that an `is` asks about.
     Story,
+    /// Of a `piece`: which of its `slots`.
+    Piece(usize),
 }
 
 /// For problems: "`give_gold`", "the count of `take` 2".
@@ -75,6 +102,12 @@ impl fmt::Display for SlotAt {
             Self::Who => "`who`",
             Self::Monster => "`monster`",
             Self::Item => "`item`",
+            Self::Area => "`area`",
+            Self::Object => "`object`",
+            Self::Variable => "`var`",
+            Self::By => "`by`",
+            Self::Seconds => "`seconds`",
+            Self::TimeLimit => "`time_limit`",
             Self::Speaker => "`speaker`",
             Self::Value => "`value`",
             Self::TakeGold => "`take_gold`",
@@ -94,6 +127,8 @@ impl fmt::Display for SlotAt {
             Self::GiveCount(i) => return write!(f, "the count of `give` {}", i + 1),
             Self::Target(i) => return write!(f, "the target of objective {}", i + 1),
             Self::Count(i) => return write!(f, "the count of objective {}", i + 1),
+            Self::Goal(i) => return write!(f, "`to` of objective {}", i + 1),
+            Self::Piece(i) => return write!(f, "input {} of the piece", i + 1),
         };
         f.write_str(field)
     }
@@ -108,8 +143,78 @@ pub enum Held {
     /// The key of a thing. "" is nothing chosen, or the one spoken to for a
     /// speaker, who can also be `player` or `narrator`.
     Key(String),
+    /// A variable itself, not its value. 0 is nothing chosen.
+    Var(VarId),
     /// The line from a value box.
     Box(NodeId),
+}
+
+impl Held {
+    /// What is in a slot of this type that nobody has put anything into.
+    pub fn nothing(takes: SlotType) -> Self {
+        match takes {
+            SlotType::Number => Self::Number(0),
+            SlotType::YesNo => Self::Empty,
+            SlotType::Variable => Self::Var(VarId(0)),
+            _ => Self::Key(String::new()),
+        }
+    }
+
+    /// From a file, where it is a number, a text, null or `{ "from": id }`.
+    pub(crate) fn read(value: Value, takes: SlotType) -> Result<Self, String> {
+        let wrong = format!("{value} is not {takes} and no {{ \"from\": id }}");
+        let slot = match (value, takes) {
+            (Value::Null, _) => Some(Self::nothing(takes)),
+            (value @ Value::Object(_), _) => {
+                let slot = serde_json::from_value::<Number>(value).ok();
+                slot.and_then(|slot| slot.plugged()).map(Self::Box)
+            }
+            (Value::Number(number), SlotType::Number) => number.as_i64().map(Self::Number),
+            (Value::Number(number), SlotType::Variable) => {
+                let id = number.as_u64().and_then(|id| u16::try_from(id).ok());
+                id.map(|id| Self::Var(VarId(id)))
+            }
+            (_, SlotType::Number | SlotType::Variable | SlotType::YesNo) => None,
+            (Value::String(key), _) => Some(Self::Key(key)),
+            _ => None,
+        };
+        slot.ok_or(wrong)
+    }
+
+    /// Whether it can be in a slot of this type, as far as it shows by itself.
+    pub(crate) fn fits(&self, takes: SlotType) -> bool {
+        match self {
+            Self::Box(_) => true,
+            Self::Empty => takes == SlotType::YesNo,
+            Self::Number(_) => takes == SlotType::Number,
+            Self::Var(_) => takes == SlotType::Variable,
+            Self::Key(_) => !matches!(
+                takes,
+                SlotType::Number | SlotType::YesNo | SlotType::Variable
+            ),
+        }
+    }
+}
+
+impl Serialize for Held {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Empty => serializer.serialize_none(),
+            Self::Number(number) => number.serialize(serializer),
+            Self::Key(key) => key.serialize(serializer),
+            Self::Var(var) => var.serialize(serializer),
+            Self::Box(id) => json!({ "from": id }).serialize(serializer),
+        }
+    }
+}
+
+impl From<&Variable> for Held {
+    fn from(slot: &Variable) -> Self {
+        match slot {
+            Slot::Written(var) => Self::Var(*var),
+            Slot::From(id) => Self::Box(*id),
+        }
+    }
 }
 
 impl From<&Number> for Held {
@@ -164,7 +269,8 @@ impl SlotInfo {
 }
 
 impl Kind {
-    /// The names of all value boxes and what they give.
+    /// The names of all value boxes and what they give. A `piece_input` is
+    /// one as well, but what it gives depends on the input.
     pub const VALUES: &'static [(&'static str, SlotType)] = &[
         ("item", SlotType::Item),
         ("monster", SlotType::Monster),
@@ -175,6 +281,7 @@ impl Kind {
         ("gold", SlotType::Number),
         ("level", SlotType::Number),
         ("hour", SlotType::Number),
+        ("regard", SlotType::Number),
         ("objective", SlotType::Number),
         ("roll", SlotType::Number),
         ("math", SlotType::Number),
@@ -192,6 +299,9 @@ impl Kind {
     /// What it gives to the slots that it feeds. None: it is no value box but
     /// an entry or a step.
     pub fn gives(&self) -> Option<SlotType> {
+        if let Self::PieceInput { gives, .. } = self {
+            return Some(*gives);
+        }
         let name = self.name();
         let known = Self::VALUES.iter().find(|(value, _)| *value == name);
         known.map(|(_, gives)| *gives)
@@ -206,6 +316,8 @@ impl Kind {
     /// known when the story is loaded.
     pub fn is_constant(&self) -> bool {
         Self::CONSTANTS.contains(&self.name())
+            // Whether it is shows only where the piece is used.
+            || matches!(self, Self::PieceInput { .. })
     }
 
     /// All slots, in the order of the fields. `and` and `or` have an empty one
@@ -220,7 +332,7 @@ impl Kind {
                 holds,
             });
         };
-        use SlotType::{Item, Monster, Person, Spot, Story, YesNo};
+        use SlotType::{Area, Item, Monster, Object, Person, Place, Story, Variable, YesNo};
         // It has the name of a slot, too.
         const NUMBER: SlotType = SlotType::Number;
         match self {
@@ -236,6 +348,14 @@ impl Kind {
                 put(SlotAt::Item, Item, true, item.into());
                 put(SlotAt::When, YesNo, false, (*when).into());
             }
+            Self::OnEnter { area, when, .. } => {
+                put(SlotAt::Area, Area, true, area.into());
+                put(SlotAt::When, YesNo, false, (*when).into());
+            }
+            Self::OnUse { object, when, .. } => {
+                put(SlotAt::Object, Object, true, object.into());
+                put(SlotAt::When, YesNo, false, (*when).into());
+            }
             Self::Say { speaker, .. } => put(SlotAt::Speaker, Person, false, speaker.into()),
             Self::Choice { options } => {
                 for (i, option) in options.iter().enumerate() {
@@ -243,7 +363,15 @@ impl Kind {
                 }
             }
             Self::Branch { when, .. } => put(SlotAt::When, YesNo, false, (*when).into()),
-            Self::Set { value, .. } => put(SlotAt::Value, NUMBER, false, value.into()),
+            Self::Set { var, value, .. } => {
+                put(SlotAt::Variable, Variable, true, var.into());
+                put(SlotAt::Value, NUMBER, false, value.into());
+            }
+            Self::ChangeRegard { who, by, .. } => {
+                put(SlotAt::Who, Person, false, who.into());
+                put(SlotAt::By, NUMBER, false, by.into());
+            }
+            Self::Wait { seconds, .. } => put(SlotAt::Seconds, NUMBER, false, seconds.into()),
             Self::Exchange {
                 take,
                 take_gold,
@@ -264,18 +392,34 @@ impl Kind {
                 put(SlotAt::GiveGold, NUMBER, false, give_gold.into());
                 put(SlotAt::GiveXp, NUMBER, false, give_xp.into());
             }
-            Self::Stage { objectives, .. } => {
+            Self::Stage {
+                objectives,
+                time_limit,
+                ..
+            } => {
                 for (i, objective) in objectives.iter().enumerate() {
                     let takes = match objective.kind {
                         ObjectiveKind::Kill => Monster,
                         ObjectiveKind::Collect => Item,
-                        ObjectiveKind::Talk => Person,
-                        ObjectiveKind::Reach => Spot,
+                        ObjectiveKind::Talk | ObjectiveKind::Escort => Person,
+                        ObjectiveKind::Reach => Place,
+                        ObjectiveKind::Use => Object,
                     };
                     put(SlotAt::Target(i), takes, true, (&objective.target).into());
                     put(SlotAt::Count(i), NUMBER, true, (&objective.count).into());
+                    if objective.kind == ObjectiveKind::Escort {
+                        put(SlotAt::Goal(i), Place, true, (&objective.to).into());
+                    }
+                }
+                put(SlotAt::TimeLimit, NUMBER, true, time_limit.into());
+            }
+            Self::Piece { slots, .. } => {
+                for (i, slot) in slots.iter().enumerate() {
+                    put(SlotAt::Piece(i), slot.takes, false, slot.value.clone());
                 }
             }
+            Self::Var { var } => put(SlotAt::Variable, Variable, true, var.into()),
+            Self::Regard { who } => put(SlotAt::Who, Person, false, who.into()),
             Self::Carried { item } => put(SlotAt::Item, Item, false, item.into()),
             Self::Roll { from, to } => {
                 put(SlotAt::From, NUMBER, false, from.into());
@@ -310,7 +454,9 @@ impl Kind {
             | Self::Monster { .. }
             | Self::Person { .. }
             | Self::Number { .. }
-            | Self::Var { .. }
+            | Self::PieceIn { .. }
+            | Self::PieceOut { .. }
+            | Self::PieceInput { .. }
             | Self::Gold {}
             | Self::Level {}
             | Self::Hour {}
@@ -352,6 +498,11 @@ impl Kind {
             }
             (SlotMut::Story(slot), Held::Key(key)) => *slot = Some(key),
             (SlotMut::Story(slot), Held::Empty) => *slot = None,
+            (SlotMut::Var(slot), Held::Var(var)) => *slot = Slot::Written(var),
+            (SlotMut::Var(slot), Held::Box(id)) => *slot = Slot::From(id),
+            (SlotMut::Var(slot), Held::Empty) => *slot = Slot::default(),
+            (SlotMut::Piece(slot), Held::Empty) => slot.value = Held::nothing(slot.takes),
+            (SlotMut::Piece(slot), held) if held.fits(slot.takes) => slot.value = held,
             _ => return false,
         }
         true
@@ -363,6 +514,8 @@ impl Kind {
                 Self::Talk { when, .. }
                 | Self::OnKill { when, .. }
                 | Self::OnPickup { when, .. }
+                | Self::OnEnter { when, .. }
+                | Self::OnUse { when, .. }
                 | Self::Branch { when, .. },
                 SlotAt::When,
             )
@@ -376,7 +529,16 @@ impl Kind {
                 }
                 SlotMut::Input(inputs, i)
             }
-            (Self::Talk { who: key, .. }, SlotAt::Who)
+            (Self::Piece { slots, .. }, SlotAt::Piece(i)) => SlotMut::Piece(slots.get_mut(i)?),
+            (Self::Set { var, .. } | Self::Var { var }, SlotAt::Variable) => SlotMut::Var(var),
+            (
+                Self::Talk { who: key, .. }
+                | Self::ChangeRegard { who: key, .. }
+                | Self::Regard { who: key },
+                SlotAt::Who,
+            )
+            | (Self::OnEnter { area: key, .. }, SlotAt::Area)
+            | (Self::OnUse { object: key, .. }, SlotAt::Object)
             | (Self::OnKill { monster: key, .. }, SlotAt::Monster)
             | (Self::OnPickup { item: key, .. } | Self::Carried { item: key }, SlotAt::Item)
             | (Self::Say { speaker: key, .. }, SlotAt::Speaker) => SlotMut::Key(key),
@@ -394,6 +556,13 @@ impl Kind {
             }
             (Self::Stage { objectives, .. }, SlotAt::Target(i)) => {
                 SlotMut::Key(&mut objectives.get_mut(i)?.target)
+            }
+            (Self::Stage { objectives, .. }, SlotAt::Goal(i)) => {
+                let objective = objectives.get_mut(i)?;
+                if objective.kind != ObjectiveKind::Escort {
+                    return None;
+                }
+                SlotMut::Key(&mut objective.to)
             }
             (Self::Stage { objectives, .. }, SlotAt::Count(i)) => {
                 SlotMut::Number(&mut objectives.get_mut(i)?.count, 1)
@@ -417,6 +586,19 @@ impl Kind {
                 SlotAt::GiveXp,
             )
             | (Self::Set { value: number, .. }, SlotAt::Value)
+            | (Self::ChangeRegard { by: number, .. }, SlotAt::By)
+            | (
+                Self::Wait {
+                    seconds: number, ..
+                },
+                SlotAt::Seconds,
+            )
+            | (
+                Self::Stage {
+                    time_limit: number, ..
+                },
+                SlotAt::TimeLimit,
+            )
             | (Self::Roll { from: number, .. }, SlotAt::From)
             | (Self::Roll { to: number, .. }, SlotAt::To)
             | (Self::Math { a: number, .. } | Self::Compare { a: number, .. }, SlotAt::A)
@@ -431,10 +613,10 @@ impl Kind {
     /// shown](Self::shown).
     pub fn texts(&self) -> Vec<&str> {
         match self {
-            Self::Talk { topic: text, .. }
-            | Self::Say { text, .. }
-            | Self::Stage { text, .. }
-            | Self::Notify { text, .. } => vec![text],
+            Self::Talk { topic: text, .. } | Self::Say { text, .. } | Self::Notify { text, .. } => {
+                vec![text]
+            }
+            Self::Stage { text, busy, .. } => vec![text, busy],
             Self::Choice { options } => options.iter().map(|o| o.text.as_str()).collect(),
             _ => Vec::new(),
         }
@@ -442,10 +624,10 @@ impl Kind {
 
     pub fn texts_mut(&mut self) -> Vec<&mut String> {
         match self {
-            Self::Talk { topic: text, .. }
-            | Self::Say { text, .. }
-            | Self::Stage { text, .. }
-            | Self::Notify { text, .. } => vec![text],
+            Self::Talk { topic: text, .. } | Self::Say { text, .. } | Self::Notify { text, .. } => {
+                vec![text]
+            }
+            Self::Stage { text, busy, .. } => vec![text, busy],
             Self::Choice { options } => options.iter_mut().map(|o| &mut o.text).collect(),
             _ => Vec::new(),
         }
@@ -488,19 +670,15 @@ impl Kind {
         }
     }
 
-    /// The variable that it reads or changes. Texts can show others.
-    pub fn var(&self) -> Option<VarId> {
-        match self {
-            Self::Set { var, .. } | Self::Var { var } => Some(*var),
+    /// The variables that it reads, changes or hands to a piece. Texts can
+    /// show others.
+    pub fn vars(&self) -> Vec<VarId> {
+        let slots = self.slots().into_iter();
+        let vars = slots.filter_map(|slot| match slot.holds {
+            Held::Var(var) if var.0 != 0 => Some(var),
             _ => None,
-        }
-    }
-
-    pub fn var_mut(&mut self) -> Option<&mut VarId> {
-        match self {
-            Self::Set { var, .. } | Self::Var { var } => Some(var),
-            _ => None,
-        }
+        });
+        vars.collect()
     }
 }
 
@@ -511,6 +689,8 @@ enum SlotMut<'a> {
     When(&'a mut Option<NodeId>),
     Input(&'a mut Vec<NodeId>, usize),
     Story(&'a mut Option<String>),
+    Var(&'a mut Variable),
+    Piece(&'a mut PieceSlot),
 }
 
 impl Question {

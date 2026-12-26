@@ -6,15 +6,21 @@ use std::ops::RangeInclusive;
 
 use ids::StoryId;
 
+use crate::build_in::{expand, nesting, Expanded};
 use crate::file::{
-    self, During, Key, Kind, Number, ObjectiveKind, Parsed, Question, Slot, StoryFile,
+    self, During, Key, Kind, Number, ObjectiveKind, Parsed, PieceExit, PieceSlot, Question, Slot,
+    StoryFile, Variable, MAX_TIME_LIMIT, MAX_WAIT,
 };
 use crate::names::{KnownStory, Names};
-use crate::stories::{Answer, Deal, Next, Node, Objective, QuestInfo, Stage, Step, Target};
+use crate::piece::{ParsedPiece, PieceFile};
+use crate::stories::{
+    Answer, Deal, Next, Node, Objective, QuestInfo, Stage, Step, Target, Trigger,
+};
 use crate::text::{self, Shown};
 use crate::values::{Num, Rule, Value, When, MAX_DEPTH};
 use crate::{
-    NodeId, Problem, Severity, SlotAt, SlotType, Speaker, Story, Text, VarId, Who, MAX_PARTS,
+    Held, Inside, NodeId, Place, Problem, Severity, SlotAt, SlotType, Speaker, Story, Text, VarId,
+    Who, FIRST_ONCE_VAR, MAX_NESTING, MAX_PARTS,
 };
 
 /// How many of an item or an objective there can be.
@@ -27,6 +33,24 @@ const ANY: RangeInclusive<i64> = i64::MIN..=i64::MAX;
 /// the nodes. What `parse` has already reported is not repeated.
 pub fn check(story: &StoryFile, names: &Names) -> Vec<Problem> {
     build(story, &BTreeSet::new(), names).1
+}
+
+/// The same for a piece by itself. Stories that use it do not repeat it: they
+/// only say that the piece has mistakes.
+pub fn check_piece(piece: &PieceFile, names: &Names) -> Vec<Problem> {
+    build_piece(piece, &BTreeSet::new(), names)
+}
+
+impl ParsedPiece {
+    /// What could not be read and what is wrong with the rest.
+    pub fn check(&self, names: &Names) -> Vec<Problem> {
+        let mut problems = self.problems.clone();
+        if let Some(piece) = &self.piece {
+            problems.extend(build_piece(piece, &self.unreadable, names));
+        }
+        sort(&mut problems);
+        problems
+    }
 }
 
 impl Parsed {
@@ -57,24 +81,53 @@ fn sort(problems: &mut [Problem]) {
 }
 
 fn build(file: &StoryFile, unreadable: &BTreeSet<NodeId>, names: &Names) -> (Story, Vec<Problem>) {
-    let mut builder = Builder {
-        file,
-        unreadable,
-        names,
-        own: KnownStory::of(file),
-        places: BTreeMap::new(),
-        kinds: BTreeMap::new(),
-        node: None,
-        problems: Vec::new(),
-    };
-    let story = builder.story();
-    let mut problems = builder.problems;
-    sort(&mut problems);
+    let above = unreadable.last().copied().unwrap_or_default();
+    let expanded = expand(file, names, above);
+    let mut builder = Builder::new(&expanded, unreadable, names, file.last_node, None);
+    let mut story = builder.story();
+    let problems = builder.finish();
+    story.inside = expanded.inside;
     (story, problems)
 }
 
+fn build_piece(piece: &PieceFile, unreadable: &BTreeSet<NodeId>, names: &Names) -> Vec<Problem> {
+    let above = unreadable.last().copied().unwrap_or_default();
+    let file = piece.as_story();
+    let deep = nesting(piece, names);
+    let expanded = if matches!(deep, Ok(depth) if depth <= MAX_NESTING) {
+        expand(&file, names, above)
+    } else {
+        Expanded {
+            story: file,
+            inside: BTreeMap::new(),
+            passes: BTreeMap::new(),
+            problems: Vec::new(),
+        }
+    };
+    let last_node = piece.last_node;
+    let mut builder = Builder::new(&expanded, unreadable, names, last_node, Some(piece));
+    match deep {
+        Err(way) => builder.error(format!(
+            "pieces cannot be in each other in a circle: {}",
+            way.join(" uses ")
+        )),
+        Ok(depth) if depth > MAX_NESTING => builder.error(format!(
+            "pieces can be in each other {MAX_NESTING} deep, and here they are {depth} deep"
+        )),
+        Ok(_) => {}
+    }
+    builder.story();
+    builder.finish()
+}
+
 struct Builder<'a> {
+    /// With the pieces built in.
     file: &'a StoryFile,
+    /// Which piece it is, if it is no story.
+    piece: Option<&'a PieceFile>,
+    expanded: &'a Expanded,
+    /// That of the file itself.
+    last_node: NodeId,
     /// Nodes that are known to be there, but no more than that.
     unreadable: &'a BTreeSet<NodeId>,
     names: &'a Names,
@@ -86,10 +139,61 @@ struct Builder<'a> {
     /// The one that problems are about.
     node: Option<NodeId>,
     problems: Vec<Problem>,
+    /// Errors in what was built in: at which box of the file, and what.
+    inner: Vec<(NodeId, String)>,
 }
 
-impl Builder<'_> {
+impl<'a> Builder<'a> {
+    fn new(
+        expanded: &'a Expanded,
+        unreadable: &'a BTreeSet<NodeId>,
+        names: &'a Names,
+        last_node: NodeId,
+        piece: Option<&'a PieceFile>,
+    ) -> Self {
+        Self {
+            file: &expanded.story,
+            piece,
+            expanded,
+            last_node,
+            unreadable,
+            names,
+            own: KnownStory::of(&expanded.story),
+            places: BTreeMap::new(),
+            kinds: BTreeMap::new(),
+            node: None,
+            problems: Vec::new(),
+            inner: Vec::new(),
+        }
+    }
+
+    /// All problems. What is wrong within a piece only because of how it is
+    /// used is said at the box that uses it, unless that has a mistake itself.
+    fn finish(mut self) -> Vec<Problem> {
+        for (node, reason) in std::mem::take(&mut self.inner) {
+            let is_wrong = |p: &Problem| p.node == Some(node) && p.is_error();
+            if !self.problems.iter().any(is_wrong) {
+                self.node = Some(node);
+                self.error(reason);
+            }
+        }
+        sort(&mut self.problems);
+        self.problems
+    }
+
     fn report(&mut self, severity: Severity, reason: String) {
+        if let Some(Inside { at, path }) =
+            self.node.and_then(|node| self.expanded.inside.get(&node))
+        {
+            // The piece has said its warnings by itself.
+            if severity == Severity::Error {
+                let (piece, node) = path.last().cloned().unwrap_or_default();
+                let reason =
+                    format!("as it is used here, the piece {piece:?}, node {node}: {reason}");
+                self.inner.push((*at, reason));
+            }
+            return;
+        }
         self.problems.push(Problem {
             severity,
             story: self.file.key.clone(),
@@ -107,7 +211,11 @@ impl Builder<'_> {
     }
 
     fn story(&mut self) -> Story {
-        self.head();
+        match self.piece {
+            None => self.head(),
+            Some(piece) => self.piece_head(piece),
+        }
+        self.canvas();
         let mut files: Vec<&file::Node> = self.file.nodes.iter().collect();
         files.sort_by_key(|n| n.id);
         for node in &files {
@@ -122,6 +230,7 @@ impl Builder<'_> {
             order: quest.order,
             requires: self.requires(&quest.requires),
             level: quest.level,
+            share: quest.share,
         });
 
         let mut nodes: Vec<Node> = Vec::new();
@@ -134,10 +243,10 @@ impl Builder<'_> {
             }
             if node.id.0 == 0 {
                 self.error("0 is not a valid node id");
-            } else if node.id > self.file.last_node {
+            } else if node.id > self.last_node && !self.expanded.inside.contains_key(&node.id) {
                 self.error(format!(
                     "the id is above `last_node`, which is {}",
-                    self.file.last_node
+                    self.last_node
                 ));
             }
             nodes.push(Node { id: node.id, step });
@@ -150,6 +259,93 @@ impl Builder<'_> {
             name: self.file.name.clone(),
             quest,
             nodes,
+            inside: BTreeMap::new(),
+        }
+    }
+
+    fn canvas(&mut self) {
+        let is_there = |id| {
+            let mut nodes = self.file.nodes.iter();
+            self.unreadable.contains(&id)
+                || !self.expanded.inside.contains_key(&id) && nodes.any(|node| node.id == id)
+        };
+        for (node, reason) in self.file.canvas.problems(is_there) {
+            self.node = node;
+            self.warn(reason);
+        }
+        self.node = None;
+    }
+
+    fn key_and_name(&mut self) {
+        let key = &self.file.key;
+        let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
+        if key.is_empty() || !key.chars().all(allowed) {
+            self.error(format!(
+                "the key {key:?} must be lowercase letters, digits or _"
+            ));
+        }
+        if self.file.name.trim().is_empty() {
+            self.error("has no name");
+        }
+    }
+
+    fn piece_head(&mut self, piece: &PieceFile) {
+        let PieceFile { id, key, .. } = piece;
+        if id.0 == 0 {
+            self.error("0 is not a valid piece id");
+        }
+        if self.names.retired_pieces.contains(id) {
+            self.error(format!(
+                "id {id} was that of a deleted piece and cannot be used again"
+            ));
+        }
+        let others = self.names.pieces.iter();
+        let same = others.filter(|(other, known)| *other != key && known.id == *id);
+        if let Some(other) = same.map(|(other, _)| other).min() {
+            self.error(format!("the piece {other:?} has the same id {id}"));
+        }
+        self.key_and_name();
+        let mut ids = BTreeSet::new();
+        for input in &piece.inputs {
+            let (id, takes, name) = (input.id, input.takes, input.name.trim());
+            if id == 0 || id > piece.last_input {
+                let last = piece.last_input;
+                self.error(format!(
+                    "input {name:?}: the id {id} is not 1 to `last_input` {last}"
+                ));
+            }
+            if !ids.insert(id) {
+                self.error(format!("two inputs have the id {id}"));
+            }
+            if name.is_empty() {
+                self.error(format!("the input {id} has no name"));
+            }
+            if takes == SlotType::Story {
+                self.error(format!("input {name:?}: a piece cannot get {takes}"));
+            }
+            match &input.default {
+                Held::Box(_) => {
+                    self.error(format!("input {name:?}: a line cannot be the default"));
+                }
+                // No story is known whose variable it could be.
+                Held::Var(var) if var.0 != 0 => {
+                    self.error(format!("input {name:?}: a variable cannot be the default"));
+                }
+                Held::Key(key) if !key.is_empty() => {
+                    if let Err(reason) = is_known(self.names, takes, key) {
+                        self.error(format!("input {name:?}: {reason}"));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let entrances = piece.nodes.iter();
+        let entrances = entrances.filter(|n| matches!(n.kind, Kind::PieceIn { .. }));
+        let entrances = entrances.count();
+        if entrances != 1 && self.unreadable.is_empty() {
+            self.error(format!(
+                "a piece needs exactly one `piece_in`, and this one has {entrances}"
+            ));
         }
     }
 
@@ -168,19 +364,17 @@ impl Builder<'_> {
         if let Some(other) = same.map(|(other, _)| other).min() {
             self.error(format!("the story {other:?} has the same id {id}"));
         }
-        let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
-        if key.is_empty() || !key.chars().all(allowed) {
-            self.error(format!(
-                "the key {key:?} must be lowercase letters, digits or _"
-            ));
-        }
-        if self.file.name.trim().is_empty() {
-            self.error("has no name");
-        }
+        self.key_and_name();
         let mut vars = BTreeSet::new();
         for var in &self.file.vars {
             if var.id.0 == 0 {
                 self.error(format!("variable {:?}: 0 is not a valid id", var.name));
+            } else if var.id >= FIRST_ONCE_VAR {
+                self.error(format!(
+                    "variable {}: ids from {FIRST_ONCE_VAR} on are for answers that can be chosen \
+                     only once",
+                    var.id
+                ));
             } else if !vars.insert(var.id) {
                 self.error(format!("two variables have the id {}", var.id));
             }
@@ -248,12 +442,27 @@ impl Builder<'_> {
             kind,
             Kind::OnKill { .. }
                 | Kind::OnPickup { .. }
+                | Kind::OnEnter { .. }
+                | Kind::OnUse { .. }
                 | Kind::Start { .. }
                 | Kind::Stage { .. }
                 | Kind::Finish { .. }
                 | Kind::Objective { .. }
         );
-        if of_quest && self.file.quest.is_none() {
+        let of_piece = matches!(
+            kind,
+            Kind::PieceIn { .. } | Kind::PieceOut { .. } | Kind::PieceInput { .. }
+        );
+        if self.piece.is_some() {
+            let is_objective = matches!(kind, Kind::Objective { .. });
+            if (of_quest && !is_objective) || matches!(kind, Kind::Talk { .. }) {
+                self.error(format!("a `{}` cannot be in a piece", kind.name()));
+            }
+        } else if of_piece {
+            if !self.is_inside() {
+                self.error(format!("a `{}` can only be in a piece", kind.name()));
+            }
+        } else if of_quest && self.file.quest.is_none() {
             self.error(format!(
                 "a `{}` needs a quest, and this story has none",
                 kind.name()
@@ -278,8 +487,8 @@ impl Builder<'_> {
                 during,
                 when,
                 next,
-            } => Step::OnKill {
-                monster: self.monster(monster, SlotAt::Monster),
+            } => Step::On {
+                trigger: Trigger::Kill(self.monster(monster, SlotAt::Monster)),
                 during: self.during(*during),
                 when: self.when(*when, SlotAt::When),
                 next: self.output(*next),
@@ -289,8 +498,35 @@ impl Builder<'_> {
                 during,
                 when,
                 next,
-            } => Step::OnPickup {
-                item: self.item(item, SlotAt::Item),
+            } => Step::On {
+                trigger: Trigger::Pickup(self.item(item, SlotAt::Item)),
+                during: self.during(*during),
+                when: self.when(*when, SlotAt::When),
+                next: self.output(*next),
+            },
+            Kind::OnEnter {
+                area,
+                during,
+                when,
+                next,
+            } => {
+                let area = self.thing(area, SlotType::Area, SlotAt::Area, |names, key| {
+                    found(names.areas.get(key), "area", key)
+                });
+                Step::On {
+                    trigger: Trigger::Enter(area.unwrap_or(ids::AreaId(0))),
+                    during: self.during(*during),
+                    when: self.when(*when, SlotAt::When),
+                    next: self.output(*next),
+                }
+            }
+            Kind::OnUse {
+                object,
+                during,
+                when,
+                next,
+            } => Step::On {
+                trigger: Trigger::Use(self.object(object, SlotAt::Object)),
                 during: self.during(*during),
                 when: self.when(*when, SlotAt::When),
                 next: self.output(*next),
@@ -311,7 +547,14 @@ impl Builder<'_> {
             },
             Kind::Choice { options } => {
                 self.parts(options.len(), "option");
+                if options.iter().any(|option| option.once) {
+                    self.once();
+                }
+                if !options.is_empty() && options.iter().all(|option| option.once) {
+                    self.warn("every answer can be chosen only once: after that the conversation just ends here");
+                }
                 let options = options.iter().enumerate().map(|(i, option)| Answer {
+                    once: option.once,
                     text: self.shown(&option.text),
                     when: self.when(option.when, SlotAt::Answer(i)),
                     to: self.output(option.to),
@@ -336,14 +579,32 @@ impl Builder<'_> {
                 op,
                 value,
                 next,
-            } => {
-                self.var(*var);
-                Step::Set {
-                    var: *var,
-                    op: *op,
-                    value: self.number(value, SlotAt::Value, ANY),
-                    next: self.output(*next),
+            } => Step::Set {
+                var: self.variable(var),
+                op: *op,
+                value: self.number(value, SlotAt::Value, ANY),
+                next: self.output(*next),
+            },
+            Kind::ChangeRegard { who, by, next } => Step::ChangeRegard {
+                who: self.person(who, SlotAt::Who),
+                by: self.number(by, SlotAt::By, ANY),
+                next: self.output(*next),
+            },
+            Kind::Wait { seconds, next } => Step::Wait {
+                seconds: self.number(seconds, SlotAt::Seconds, 1..=MAX_WAIT),
+                next: self.output(*next),
+            },
+            Kind::Piece {
+                piece,
+                slots,
+                exits,
+            } => self.piece(piece, slots, exits),
+            Kind::PieceIn { next } => Step::In(self.output(*next)),
+            Kind::PieceOut { name } => {
+                if name.trim().is_empty() {
+                    self.error("a way out needs a name");
                 }
+                self.pass().unwrap_or(Step::Pass(None))
             }
             Kind::Exchange {
                 take,
@@ -382,6 +643,10 @@ impl Builder<'_> {
                 text,
                 objectives,
                 done,
+                time_limit,
+                timeout,
+                lost,
+                busy,
             } => {
                 if objectives.len() > MAX_PARTS {
                     self.parts(objectives.len(), "objective");
@@ -391,12 +656,29 @@ impl Builder<'_> {
                 }
                 let objectives = objectives.iter().enumerate();
                 let objectives = objectives.map(|(i, o)| self.objective(i, o)).collect();
+                let limit = self.constant(time_limit, SlotAt::TimeLimit, 0..=MAX_TIME_LIMIT);
+                let limit = u32::try_from(limit).ok().filter(|limit| *limit > 0);
+                match (limit, timeout) {
+                    (Some(_), None) => self.warn(
+                        "nothing happens when the time is over, because `timeout` leads nowhere",
+                    ),
+                    (None, Some(_)) if *time_limit == Number::default() => {
+                        self.warn("`timeout` is never used: the stage has no `time_limit`");
+                    }
+                    _ => {}
+                }
+                let stage = Stage {
+                    text: self.shown(text),
+                    objectives,
+                    time_limit: limit,
+                    busy: self.text(busy),
+                };
+                self.escort(&stage, lost.is_some());
                 Step::Stage {
-                    stage: Stage {
-                        text: self.in_the_log(text),
-                        objectives,
-                    },
+                    stage,
                     done: self.output(*done),
+                    timeout: self.output(*timeout),
+                    lost: self.output(*lost),
                 }
             }
             Kind::Finish { outcome } => Step::Finish(*outcome),
@@ -417,31 +699,152 @@ impl Builder<'_> {
                 let who = self.person(slot, at);
                 Target::Talk(who.unwrap_or(Who::Person(ids::PersonId(0))))
             }
-            ObjectiveKind::Reach => {
-                let spot = self.thing(slot, SlotType::Spot, at, |names, key| {
-                    found(names.spots.get(key), "spot", key)
-                });
-                Target::Reach(spot.unwrap_or(ids::SpotId(0)))
+            ObjectiveKind::Reach => Target::Reach(self.place(slot, at)),
+            ObjectiveKind::Use => Target::Use(self.object(slot, at)),
+            ObjectiveKind::Escort => {
+                let who = match self.person(slot, at) {
+                    Some(Who::Person(id)) => id,
+                    Some(Who::Npc(_)) => {
+                        self.error(format!("{at}: an npc never leaves its place"));
+                        ids::PersonId(0)
+                    }
+                    None => ids::PersonId(0),
+                };
+                let to = self.place(&objective.to, SlotAt::Goal(i));
+                Target::Escort { who, to }
             }
         };
-        let at = SlotAt::Count(i);
-        let count = match self.number(&objective.count, at, COUNT) {
-            Num::Written(count) => count,
-            Num::Box(_) => {
-                // Err only for one that is written.
-                let id = objective.count.plugged().unwrap_or_default();
-                let kind = self.kind(id);
-                self.error(format!(
-                    "{at} has to be known when the story is loaded, because the server counts \
-                     up to it: it can be written, or come from a `number` box, but node {id} \
-                     (`{kind}`) is worked out while the story runs"
-                ));
-                1
-            }
-        };
+        let is_escort = objective.kind == ObjectiveKind::Escort;
+        if !is_escort && objective.to != Key::default() {
+            self.error(format!("objective {}: only an escort has a `to`", i + 1));
+        }
+        let count = self.constant(&objective.count, SlotAt::Count(i), COUNT);
+        if is_escort && count != 1 {
+            self.error(format!("{}: an escort is done once", SlotAt::Count(i)));
+        }
         Objective {
             target,
             count: u16::try_from(count).unwrap_or(1),
+        }
+    }
+
+    /// What a stage says about an escort, as a whole.
+    fn escort(&mut self, stage: &Stage, has_lost: bool) {
+        let escorts = stage.objectives.iter();
+        let escorts = escorts.filter(|o| matches!(o.target, Target::Escort { .. }));
+        match escorts.count() {
+            0 => {
+                if has_lost {
+                    self.warn("`lost` is never used: nobody is escorted in this stage");
+                }
+                if !stage.busy.is_empty() {
+                    self.warn("`busy` is never said: nobody is escorted in this stage");
+                }
+            }
+            1 => {
+                if stage.busy.is_empty() {
+                    self.warn("`busy` is empty: the player is not told when the one to be escorted is with somebody else");
+                }
+            }
+            many => self.error(format!("a stage can have one escort, not {many}")),
+        }
+    }
+
+    /// A `piece`: whether what it gets and where it leads fits the piece.
+    fn piece(&mut self, key: &str, slots: &[PieceSlot], exits: &[PieceExit]) -> Step {
+        for (node, reason) in &self.expanded.problems {
+            if Some(*node) == self.node {
+                self.error(reason.clone());
+            }
+        }
+        for exit in exits {
+            self.output(exit.to);
+        }
+        if let Some(piece) = self.names.pieces.get(key).cloned() {
+            let mut seen = BTreeSet::new();
+            for (i, slot) in slots.iter().enumerate() {
+                let at = SlotAt::Piece(i);
+                let Some(input) = piece.input(slot.input) else {
+                    self.error(format!("{at}: the piece has no input {}", slot.input));
+                    continue;
+                };
+                if !seen.insert(slot.input) {
+                    self.error(format!("the input {:?} is there twice", input.name));
+                }
+                if input.takes != slot.takes || !slot.value.fits(slot.takes) {
+                    let takes = input.takes;
+                    self.error(format!("{at}: {:?} takes {takes} now", input.name));
+                    continue;
+                }
+                match &slot.value {
+                    Held::Box(id) => {
+                        self.line(*id, slot.takes, &at.to_string());
+                    }
+                    Held::Var(var) if var.0 != 0 => self.var(*var),
+                    // An empty one is a mistake only where the piece needs it.
+                    Held::Key(key) if !key.is_empty() => {
+                        if let Err(reason) = is_known(self.names, slot.takes, key) {
+                            self.error(format!("{at}: {reason}"));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for input in piece
+                .inputs
+                .iter()
+                .filter(|input| !seen.contains(&input.id))
+            {
+                self.warn(format!(
+                    "the piece has got the input {:?} since",
+                    input.name
+                ));
+            }
+            let there = piece.exits();
+            let mut seen = BTreeSet::new();
+            for exit in exits {
+                if !there.contains(&exit.exit.as_str()) {
+                    self.error(format!("the piece has no way out {:?}", exit.exit));
+                } else if !seen.insert(exit.exit.as_str()) {
+                    self.error(format!("the way out {:?} is there twice", exit.exit));
+                }
+            }
+            for name in there.iter().filter(|name| !seen.contains(*name)) {
+                self.warn(format!("the piece has got the way out {name:?} since"));
+            }
+        }
+        // If it could not be built in, any way may be the one.
+        self.pass().unwrap_or_else(|| {
+            let places = exits
+                .iter()
+                .filter_map(|exit| self.places.get(&exit.to?).copied());
+            Step::Random(places.map(|place| (1, Some(place))).collect())
+        })
+    }
+
+    /// The step of a box that was built in and does nothing itself.
+    fn pass(&mut self) -> Option<Step> {
+        let to = *self.expanded.passes.get(&self.node?)?;
+        Some(Step::Pass(self.output(to)))
+    }
+
+    fn is_inside(&self) -> bool {
+        let node = self.node;
+        node.is_some_and(|node| self.expanded.inside.contains_key(&node))
+    }
+
+    /// The box has answers that are gone once they were chosen.
+    fn once(&mut self) {
+        if self.piece.is_some() {
+            self.error(
+                "an answer in a piece cannot be gone once it was chosen: it is stored for the box, \
+                 and the boxes of a piece are in several stories",
+            );
+        } else if self.node.is_some_and(|node| node.0 >= FIRST_ONCE_VAR.0) {
+            self.error(format!(
+                "only a box with a number below {FIRST_ONCE_VAR} can have answers that are gone \
+                 once they were chosen"
+            ));
         }
     }
 
@@ -529,6 +932,17 @@ impl Builder<'_> {
         self.thing(slot, SlotType::Person, at, Names::who)
     }
 
+    fn object(&mut self, slot: &Key, at: SlotAt) -> ids::ObjectId {
+        let find = |names: &Names, key: &str| found(names.objects.get(key), "object", key);
+        let id = self.thing(slot, SlotType::Object, at, find);
+        id.unwrap_or(ids::ObjectId(0))
+    }
+
+    fn place(&mut self, slot: &Key, at: SlotAt) -> Place {
+        let place = self.thing(slot, SlotType::Place, at, Names::place);
+        place.unwrap_or(Place::Spot(ids::SpotId(0)))
+    }
+
     /// A line into something that takes this type: the place of the box.
     fn line(&mut self, id: NodeId, takes: SlotType, into: &str) -> Option<u16> {
         let Some(kind) = self.kinds.get(&id) else {
@@ -572,8 +986,48 @@ impl Builder<'_> {
         Num::Written(number)
     }
 
+    /// A number that is known when the story is loaded.
+    fn constant(&mut self, slot: &Number, at: SlotAt, range: RangeInclusive<i64>) -> i64 {
+        let instead = *range.start();
+        match self.number(slot, at, range) {
+            Num::Written(number) => number,
+            Num::Box(_) => {
+                let id = slot.plugged().unwrap_or_default();
+                let kind = self.kind(id);
+                self.error(format!(
+                    "{at} has to be known when the story is loaded, because the server counts \
+                     up to it: it can be written, or come from a `number` box, but node {id} \
+                     (`{kind}`) is worked out while the story runs"
+                ));
+                instead
+            }
+        }
+    }
+
+    /// The variable in a slot. 0 stands for one that is wrong.
+    fn variable(&mut self, slot: &Variable) -> VarId {
+        match slot {
+            Slot::Written(VarId(0)) => {
+                self.error(format!("{}: nothing is chosen", SlotAt::Variable));
+                VarId(0)
+            }
+            Slot::Written(id) => {
+                self.var(*id);
+                *id
+            }
+            Slot::From(id) => {
+                self.line(*id, SlotType::Variable, &SlotAt::Variable.to_string());
+                VarId(0)
+            }
+        }
+    }
+
     fn var(&mut self, id: VarId) {
-        if !self.file.vars.iter().any(|v| v.id == id) {
+        if self.piece.is_some() {
+            self.error(format!(
+                "a piece has no variables: instead of {id} it needs an input that takes a variable"
+            ));
+        } else if !self.file.vars.iter().any(|v| v.id == id) {
             self.error(format!("the story has no variable {id}"));
         }
     }
@@ -599,18 +1053,14 @@ impl Builder<'_> {
         text
     }
 
-    /// One that the client reads from its own files, without the character.
+    /// The summary, which the client reads from its own files, without the
+    /// character. It may be missing.
     fn in_the_log(&mut self, text: &str) -> Text {
-        // The summary may be missing.
-        let text = if self.node.is_some() {
-            self.shown(text)
-        } else {
-            self.text(text)
-        };
+        let text = self.text(text);
         if text.shows().next().is_some() {
             self.warn(
-                "the quest log shows a \"?\" in the place of a number that changes: the game of \
-                 the player does not know it",
+                "the summary shows a \"?\" in the place of a number that changes: only stages can \
+                 show one",
             );
         }
         text
@@ -651,10 +1101,13 @@ impl Builder<'_> {
     // ------------------------------------------------------- conditions ---
 
     fn during(&mut self, during: During) -> During {
-        if self.file.quest.is_none() {
+        if self.file.quest.is_none() || self.piece.is_some() {
             // Of the others it has been said that they need a quest at all.
             let talks = self.node.and_then(|id| self.kinds.get(&id));
-            if during != During::Always && matches!(talks, Some(Kind::Talk { .. })) {
+            if during != During::Always
+                && self.piece.is_none()
+                && matches!(talks, Some(Kind::Talk { .. }))
+            {
                 self.error("`during` can only be `always` in a story without a quest");
             }
             return during;
@@ -712,9 +1165,20 @@ impl Builder<'_> {
                 Rule::Gives(Value::Person(who.unwrap_or(nobody)))
             }
             Kind::Number { value } => Rule::Gives(Value::Number(*value)),
-            Kind::Var { var } => {
-                self.var(*var);
-                Rule::Var(*var)
+            Kind::Var { var } => Rule::Var(self.variable(var)),
+            Kind::Regard { who } => Rule::Regard(self.person(who, SlotAt::Who)),
+            Kind::PieceInput { input, gives } => {
+                if let Some(piece) = self.piece {
+                    let takes = piece.input(*input).map(|input| input.takes);
+                    match takes {
+                        None => self.error(format!("the piece has no input {input}")),
+                        Some(takes) if takes != *gives => {
+                            self.error(format!("the input {input} takes {takes} now, not {gives}"));
+                        }
+                        Some(_) => {}
+                    }
+                }
+                Rule::Gives(Value::Unknown)
             }
             Kind::Carried { item } => Rule::Carried(self.item(item, SlotAt::Item)),
             Kind::Gold {} => Rule::Gold,
@@ -780,6 +1244,9 @@ impl Builder<'_> {
     }
 
     fn question(&mut self, question: &Question) -> Rule {
+        if let (Some(_), Question::Stage { story: None, .. }) = (self.piece, question) {
+            self.error("a piece cannot ask for a stage of the story that it is used in");
+        }
         match question {
             Question::Weather { value } => Rule::Weather(*value),
             Question::Quest { story, value } => Rule::Quest {
@@ -811,8 +1278,12 @@ impl Builder<'_> {
 
     /// The story with the quest that an `is` is about, if it has one.
     fn quest(&mut self, key: Option<&str>) -> (StoryId, Option<KnownStory>) {
+        if key.is_none() && self.piece.is_some() {
+            // That of the story that it will be used in.
+            return (StoryId(0), None);
+        }
         let key = key.unwrap_or(&self.file.key);
-        let known = if key == self.file.key {
+        let known = if key == self.file.key && self.piece.is_none() {
             Some(&self.own)
         } else {
             self.names.stories.get(key)
@@ -844,21 +1315,45 @@ impl Builder<'_> {
         // Runs without a conversation. A stage is where such a run begins as
         // well as where any run ends.
         let mut refused = BTreeSet::new();
-        for root in places(|step| {
-            matches!(
-                step,
-                Step::OnKill { .. } | Step::OnPickup { .. } | Step::Stage { .. }
-            )
-        }) {
+        let is_shared = self.file.quest.as_ref().is_some_and(|quest| quest.share);
+        let is_silent = |step: &Step| match step {
+            Step::On { .. } | Step::Stage { .. } => true,
+            // Whoever joins begins there.
+            Step::Start(_) => is_shared,
+            _ => false,
+        };
+        let steps = nodes.iter().enumerate();
+        let silent = steps.filter(|(_, node)| is_silent(&node.step));
+        let silent: Vec<usize> = silent.map(|(place, _)| place).collect();
+        for root in silent {
             for place in reached(nodes, &nodes[root].step.outputs(), false) {
                 let node = &nodes[place];
                 let talks = matches!(node.step, Step::Say { .. } | Step::Choice(_) | Step::Shop);
                 if talks && refused.insert(place) {
                     self.node = Some(node.id);
                     let (kind, from) = (self.kind(node.id), nodes[root].id);
-                    let root = self.kind(from);
+                    let start = self.kind(from);
+                    let more = if matches!(nodes[root].step, Step::Start(_)) {
+                        " for those of the party who join"
+                    } else {
+                        ""
+                    };
                     self.error(format!(
-                        "a `{kind}` needs a conversation, but the way from node {from} (`{root}`) leads here without one"
+                        "a `{kind}` needs a conversation, but the way from node {from} (`{start}`) leads here without one{more}"
+                    ));
+                }
+            }
+        }
+
+        // The other way round: nobody waits for a run that keeps silent.
+        let mut refused = BTreeSet::new();
+        for root in places(|step| matches!(step, Step::Talk { .. })) {
+            for place in reached(nodes, &nodes[root].step.outputs(), false) {
+                if matches!(nodes[place].step, Step::Wait { .. }) && refused.insert(place) {
+                    self.node = Some(nodes[place].id);
+                    let from = nodes[root].id;
+                    self.error(format!(
+                        "a `wait` is only for runs without a conversation, but the one from node {from} leads here"
                     ));
                 }
             }
@@ -885,11 +1380,11 @@ impl Builder<'_> {
         }
 
         let goes_on = |place: usize| {
-            let step = &nodes[place].step;
-            if waits(step) {
-                Vec::new()
-            } else {
-                step.outputs()
+            match &nodes[place].step {
+                step if waits(step) => Vec::new(),
+                // The other two take their time.
+                Step::Stage { done, .. } => done.iter().copied().collect(),
+                step => step.outputs(),
             }
         };
         for place in circles(nodes.len(), goes_on) {
@@ -963,12 +1458,21 @@ impl Builder<'_> {
             }
         }
 
-        // The run that begins with a topic rolls anew.
+        // The run that begins with a topic rolls anew, and the quest log is
+        // worked out again and again.
         for (place, node) in nodes.iter().enumerate() {
-            let Some(Kind::Talk { topic, .. }) = self.kinds.get(&node.id) else {
-                continue;
+            let (text, warning) = match self.kinds.get(&node.id) {
+                Some(Kind::Talk { topic, .. }) => (
+                    topic,
+                    "the topic shows a `roll`, which is rolled again when the conversation begins",
+                ),
+                Some(Kind::Stage { text, .. }) => (
+                    text,
+                    "the quest log shows a `roll`, which is rolled again whenever something changes",
+                ),
+                _ => continue,
             };
-            let shown = text::boxes(topic).into_iter();
+            let shown = text::boxes(text).into_iter();
             let shown = shown.filter_map(|id| self.places.get(&id).copied());
             let mut open: Vec<u16> = shown.collect();
             let mut seen = BTreeSet::new();
@@ -978,10 +1482,7 @@ impl Builder<'_> {
                 }
                 if matches!(nodes[next].step, Step::Value(Rule::Roll(..))) {
                     self.node = Some(nodes[place].id);
-                    self.warn(
-                        "the topic shows a `roll`, which is rolled again when the conversation \
-                         begins",
-                    );
+                    self.warn(warning);
                     break;
                 }
                 open.extend(behind(next));
@@ -1011,6 +1512,29 @@ impl Builder<'_> {
 fn found<T: Copy>(id: Option<&T>, what: &str, key: &str) -> Result<T, String> {
     id.copied()
         .ok_or_else(|| format!("there is no {what} {key:?}"))
+}
+
+/// Err: there is no such thing. For types that have a key.
+fn is_known(names: &Names, takes: SlotType, key: &str) -> Result<(), String> {
+    fn is_in<T>(
+        things: &std::collections::HashMap<String, T>,
+        what: &str,
+        key: &str,
+    ) -> Result<(), String> {
+        let missing = || format!("there is no {what} {key:?}");
+        things.contains_key(key).then_some(()).ok_or_else(missing)
+    }
+    match takes {
+        SlotType::Item => is_in(&names.items, "item", key),
+        SlotType::Monster => is_in(&names.monsters, "monster", key),
+        SlotType::Person if matches!(key, "player" | "narrator") => Ok(()),
+        SlotType::Person => names.who(key).map(drop),
+        SlotType::Place => names.place(key).map(drop),
+        SlotType::Area => is_in(&names.areas, "area", key),
+        SlotType::Object => is_in(&names.objects, "object", key),
+        SlotType::Story => is_in(&names.stories, "story", key),
+        SlotType::Number | SlotType::YesNo | SlotType::Variable => Ok(()),
+    }
 }
 
 /// The way from a quest over what it requires back to itself, if there is

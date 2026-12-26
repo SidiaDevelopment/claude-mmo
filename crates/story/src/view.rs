@@ -1,6 +1,6 @@
 use ids::{ItemId, StoryId};
 
-use crate::{QuestStatus, VarId, Weather};
+use crate::{QuestStatus, VarId, Weather, Who};
 
 /// The character and the world, as conditions and texts see them. Everything
 /// that earlier effects changed has to be in it.
@@ -22,6 +22,9 @@ pub trait View {
 
     /// 0 if it was never set.
     fn var(&self, story: StoryId, var: VarId) -> i32;
+
+    /// What somebody thinks of the character, -100 to 100. 0 at first.
+    fn regard(&self, who: Who) -> i32;
 
     /// See [`crate::QuestBook::status`].
     fn quest(&self, story: StoryId) -> QuestStatus;

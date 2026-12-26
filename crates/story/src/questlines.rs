@@ -168,7 +168,7 @@ fn card(story: &StoryFile, quest: &QuestInfo, titles: &Titles) -> QuestCard {
 
 /// What is given by exchanges from which the quest can be done without
 /// anything else that is given, and without another stage.
-fn rewards(story: &StoryFile, outline: &crate::Outline, titles: &Titles) -> Vec<Reward> {
+pub(crate) fn rewards(story: &StoryFile, outline: &crate::Outline, titles: &Titles) -> Vec<Reward> {
     let words = Words::new(story, titles);
     let is_last = |exchange: NodeId| {
         let (mut open, mut seen) = (vec![exchange], BTreeSet::new());

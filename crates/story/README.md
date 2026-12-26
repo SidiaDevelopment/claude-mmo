@@ -12,18 +12,25 @@ files.
 | For | Use |
 |---|---|
 | All stories, loaded and checked | `GameData::load(dir)?.stories`, a `Stories` |
-| The files as they are, for the editor | `GameData::load_with_story_files(dir)?` → `StoryFiles { files, keys, names, titles }` |
-| Reading and writing one file | `file::parse(key, text)` → `Parsed { story, problems }`, `StoryFile::to_json()` |
+| The files as they are, for the editor | `GameData::load_with_story_files(dir)?` → `StoryFiles { files, keys, pieces, piece_keys, names, titles, world }` |
+| Reading and writing one file | `file::parse(key, text)` → `Parsed { story, problems }`, `StoryFile::to_json()`; for a piece `parse_piece` → `ParsedPiece`, `PieceFile::to_json()` |
 | Checking while somebody edits | `check(&story_file, &names)` → `Vec<Problem>`, errors and warnings |
 | Stories in plain English | `Words::new(&story_file, &titles)`; `StoryFiles::titles` has the names |
 | One story told in order | `outline(&story_file, &titles)` → `Outline` |
 | The storylines, and changing them | `overview(files, &titles)` → `Overview`; `put_in_line`, `rename_line`, `require`, `remove_requirement` |
 | Making a story runnable | `compile(&story_file, &names)` → `(Story, warnings)` or all problems |
-| What begins | `Stories::talk`, `on_kill`, `on_pickup`, and `ready` of quest events |
+| Pieces: built into the stories that use them | `compile` does it; `PieceFile`, `StoryFile::cut_out`, `check_piece` |
+| What begins | `Stories::talk`, `on_kill`, `on_pickup`, `on_enter`, `on_use`, and `ready` of quest events |
+| The mark above a head | `Stories::mark(who, &view)` → `Mark` |
+| Whether an object is good for something now | `Stories::is_useful(object, &view, dice)` |
+| The numbers in a stage text | `Story::stage_values` at the server, `Text::fill_in` at the client |
 | Running | `Run::talk`, `Run::silent`, `advance` → `Turn { run, effects, visited }` |
 | Slots, and changing lines and boxes | `Kind::slots`, `put`; `StoryFile::can_plug`, `turn_into_box`, `add_ready` ... |
 | Quests of one character | `QuestBook::change`, `happened`, `status`; stored per story as `Quest` |
 | A pretended character, "try it" | `Sandbox` |
+| Playing a story in every way | `walk`, `way_to_start` |
+| Finding things | `search`, `where_used` |
+| What all quests give | `rewards_table`, `set_reward`, `set_level`, `rewards_to_csv`, `rewards_from_csv` |
 
 From the command line: `scripts\mmo.ps1 stories`, or
 `cargo run -p storycheck [data folder]`.
@@ -47,7 +54,7 @@ let mut character = Sandbox { player: "Ann".into(), level: 3, ..Sandbox::default
 use story::{Outcome, QuestStep};
 let flour = stories.by_key("flour_for_the_baker").unwrap().id;
 for step in [QuestStep::Start, QuestStep::Finish(Outcome::Done)] {
-    character.quests.change(stories, flour, step, |_item| 0).unwrap();
+    character.quests.change(stories, flour, step, 0, |_item| 0).unwrap();
 }
 
 // She says a line, then there are answers; the first one starts the quest.
@@ -133,11 +140,92 @@ fn begin(stories: &Stories, entry: Entry, who: Who, view: &dyn View, dice: &mut 
     the same `Effect::Exchange` again; do not ask the story again, or a `roll`
     or a changed variable could give another amount.
 
+## Areas, objects, escorts, time, regard, the party
+
+`Sandbox` does all of this, with a method for each thing that can happen.
+What a host has to do:
+
+| When | Do |
+|---|---|
+| a character comes into an area (not while it stays; after entering the game or the map it counts as coming in) | runs of `Stories::on_enter`, then `Event::Entered(area)`, then what is `ready` |
+| it uses an object, and is near enough | runs of `Stories::on_use`, then `Event::Used(object)`, then what is `ready`. Offer the use only where `is_useful` says so, and ask again when it is used |
+| it comes to a spot | `Event::Reached(spot)` as before. An objective has a `Place`: a spot or an area |
+| a stage is entered, or a character returns to the game | nothing for the time: `Quest::deadline` is set. Look at `next_deadline()` |
+| the time of the clock passes `next_deadline()` | `QuestBook::time_over(now)`, then a `Run::silent` for each entry. It hands out each of them once; `is_due` then says no if the stage was entered again meanwhile |
+| the character begins to need an escort | compare `QuestBook::escorts(stories)` before and after each `change` and `happened`, and on each talk with that person: somebody new in the list starts to follow, somebody who is no longer in it goes home |
+| that person is with somebody else | they do not follow, and the player is told `Story::busy_text`. The next talk to them tries again |
+| the one who follows is at `Escort::to`, near the character | `Event::Escorted { who, to }`, then what is `ready` |
+| the one who follows is lost: too far away, the character dies, changes the map or leaves the game | `QuestBook::lost(stories, escort)`, then a `Run::silent` for the entry it returns. They go home |
+
+`now` in `QuestBook::change` is any clock in whole seconds that never goes back
+and that goes on while the character is away, such as Unix time. `deadline` is a
+moment of the same clock and has to be stored with the quest.
+
+| Effect | Do |
+|---|---|
+| `SetRegard { who, value }` | store what somebody thinks of the character: 0 without an entry, already between -100 and 100. It belongs to the character and the person, not to a story. In `with` of an exchange it is part of the transaction |
+| `Wait { seconds }` | the run waits (`Waits::Time`): advance it with `Happened::Waited` after that time. Unlike an exchange it holds up nothing, and several can wait at once. It is forgotten when the character leaves the game. Runs with a conversation never have it |
+| `Share(entry)` | offer the quest to those of the party who are near and for whom `is_due(entry, view)` holds. For whoever says yes, ask `is_due` again and begin `Run::silent(entry)`. In `with`: after the transaction, and only if it worked |
+| `SetVar` with a variable from `FIRST_ONCE_VAR` on | nothing special, store it like any other: it says which answers are gone |
+
+```rust
+use gamedata::GameData;
+use story::{By, Effect, Entry, Mark, NodeId, Outcome, QuestStep, Sandbox, Who};
+
+let (data, files) = GameData::load_with_story_files(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data")).unwrap();
+let stories = &files.compile().unwrap();
+let clerk = data.people["town"].persons["clerk"].id;
+let men = stories.by_key("the_men_behind_the_wolves").unwrap().id;
+let mut character = Sandbox::default();
+let mut enter = |character: &mut Sandbox, step| {
+    character.quests.change(stories, men, step, character.now, |_item| 0).unwrap();
+};
+for quest in ["flour_for_the_baker", "wolves_at_the_gate", "the_scarred_pelt"] {
+    let id = stories.by_key(quest).unwrap().id;
+    for step in [QuestStep::Start, QuestStep::Finish(Outcome::Done)] {
+        character.quests.change(stories, id, step, 0, |_item| 0).unwrap();
+    }
+}
+let captain = Who::Person(data.people["town"].persons["captain"].id);
+assert_eq!(stories.mark(captain, &character.view(stories)), Mark::New);
+
+// A stage with a time limit, entered at 0.
+enter(&mut character, QuestStep::Start);
+enter(&mut character, QuestStep::Stage(NodeId(61)));
+assert_eq!(character.quests.next_deadline(), Some(90));
+let late = character.quests.clone().time_over(90);
+assert_eq!(late, [Entry::new(men, NodeId(61)).by(By::Timeout)]);
+let fire = files.names.objects["signal_fire"];
+assert!(stories.is_useful(fire, &character.view(stories), &mut |_sides| 0));
+let used = character.use_object(stories, fire);
+assert!(used.effects().any(|e| matches!(e, Effect::SetRegard { value: 10, .. })));
+
+// The clerk follows as soon as he is asked, and is lost on the way.
+enter(&mut character, QuestStep::Stage(NodeId(67)));
+character.talk(stories, Who::Person(clerk));
+assert_eq!(character.escorts[0].who, clerk);
+character.lose(stories, clerk);
+assert_eq!(character.quests.get(men).unwrap().stage, Some(NodeId(70)));
+```
+
+**The mark** changes only with what `View` gives: quests and their counts,
+variables, regard, what is carried, gold, level, and the hour and the weather
+for conditions that ask for them. So ask again, for everybody in sight, when one
+of the first six of the character changed, and at each full hour and change of
+the weather. A `chance` counts as true: nothing is rolled for a mark.
+
+**The numbers of a stage text**: `Story::stage_values(stage, &view, dice)` gives
+those that are not known from the file, in the order in which the text shows
+them. Send them with the state of the quest; the client puts them in with
+`Text::fill_in(player, &numbers)`, which shows a "?" for one that is missing.
+They change with the same things as a mark.
+
 The weather is `story::Weather`; the server translates it from
 `worldclock::weather::State` (same names, `Thunderstorm` is `Storm`).
 
-To be stored: per character and story a `Quest` (phase, stage, counts), and per
-character, story and variable an `i32`. A `Run` is serialisable, but a
+To be stored: per character and story a `Quest` (phase, stage, counts,
+deadline), per character, story and variable an `i32`, and per character and
+person or NPC the regard. A `Run` is serialisable, but a
 conversation need not survive a restart. What its `roll` boxes gave is in it.
 
 ## For the editor
@@ -234,6 +322,103 @@ slot with `slot(&slot_info)`, one box by itself with `value_box(&kind)`, and a
 reward with `amount`: "40 gold" if it is known, "gold: 40 + 10 x "helped"" if
 it is worked out.
 
+### Pieces
+
+A piece is a file in `data/stories/pieces`, with inputs, one `piece_in` and a
+`piece_out` for each way out. `compile` puts its boxes in the place of the `piece`
+box, so nothing behind a compiled `Story` knows about pieces, except that
+`Turn::visited` can have a box that is in no file: `Story::inside(node)` says in
+which `piece` box it is (`at`) and where there (`path`).
+
+* `names.pieces[key]` is the `PieceFile` itself. After an edit of a piece set it
+  and `titles.pieces[key] = PieceTitle::of(&piece)`, and check the stories again
+  that use it (`where_used` with `Sought::Piece`).
+* `check_piece(&piece, &names)` reports what is wrong with the piece; a story
+  that uses a wrong one has one error, at its box. What is only wrong as it is
+  used there is reported at the box that uses it.
+* To edit a piece with the tools for stories: `as_story()`, and
+  `take_back(story)` afterwards. An undo step is the same `StoryEdit`.
+* `new_box()` is the box to add to a story, `renew(&kind)` one with the pins that
+  the piece has now, everything that still fits kept.
+* `Kind::slots` has the inputs of a `piece` box as `SlotAt::Piece(i)`, and
+  `Kind::outputs` its ways out with their names, as for all other boxes.
+  `Words::piece_box(&kind)` says the box in a sentence.
+* `cut_out(&nodes, id, key, name)` makes a piece from boxes of a story: `Cut {
+  piece, edit }`. `Uncut` is a sentence.
+
+### The canvas
+
+`StoryFile::canvas` has the groups and the notes. The game does not know them,
+so all mistakes in them are warnings. `StoryEdit::apply` takes deleted boxes out
+of their groups; a new box is in none.
+
+### Walking, searching, rewards
+
+```rust
+use gamedata::GameData;
+use story::file::StoryFile;
+use story::{
+    rewards_from_csv, rewards_table, rewards_to_csv, search, set_reward, walk, way_to_start,
+    where_used, Bounds, NodeId, PieceFile, Sandbox, SlotType, Sought,
+};
+
+let (_, files) = GameData::load_with_story_files(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data")).unwrap();
+let stories: Vec<StoryFile> = files.files.iter().filter_map(|f| f.story.clone()).collect();
+let pieces: Vec<&PieceFile> = files.pieces.iter().filter_map(|p| p.piece.as_ref()).collect();
+let all = files.compile().unwrap();
+
+// Every way through a story. A finding has the steps that lead there.
+let wolves = all.by_key("wolves_at_the_gate").unwrap().id;
+let walked = walk(&all, &files.world, wolves, Bounds::default()).unwrap();
+assert!(walked.findings.is_empty() && !walked.stopped);
+let mut character = walked.start.clone();
+for step in walked.done.as_ref().unwrap() {
+    println!("{}", step.words(&all, &files.names, &files.titles));
+    character.step(&all, step);
+}
+// Or from nothing to where a quest of a storyline can begin.
+let way = way_to_start(&all, &files.world, wolves, Bounds::default()).unwrap();
+let mut new = Sandbox::default();
+way.iter().for_each(|step| {
+    new.step(&all, step);
+});
+
+let hits = search(&stories, pieces.iter().copied(), &files.titles, "somebody who is not afraid");
+assert_eq!(hits.len(), 1);
+let camp = Sought::Thing(SlotType::Place, "crew_camp".into());
+assert_eq!(where_used(&stories, pieces.iter().copied(), &camp)[0].node, Some(NodeId(59)));
+
+// Four quests in one storyline, some with several rewards.
+let rows = rewards_table(&stories, &files.names, &files.titles);
+let first = &rows[0];
+assert_eq!((first.story.as_str(), first.gold.text.as_str()), ("flour_for_the_baker", "40"));
+let edit = set_reward(&stories[1], first.gold.edit.unwrap(), 45).unwrap();
+let mut flour = stories[1].clone();
+edit.apply(&mut flour);
+
+// A spreadsheet gives an edit for each story in which something changed.
+let text = rewards_to_csv(&rows).replacen(",40,80,", ",45,80,", 1);
+let edits = rewards_from_csv(&text, &stories, &files.names, &files.titles).unwrap();
+assert_eq!(edits.keys().collect::<Vec<_>>(), ["flour_for_the_baker"]);
+```
+
+* **`walk`** visits every state that the quest and the character can be in once,
+  the nearest first, and tries in each everything that the story reacts to. It
+  begins where all required quests are done, with nothing in the bag. What the
+  story asks for beyond that (hour, weather, level, gold, a full bag, regard,
+  other quests, dice) is tried on both sides of each number that is written in
+  the story, so a condition that only holds for a number that is worked out can
+  be missed. `stopped` says that it gave up at one of the `Bounds`; then nothing
+  is said about what is never reached.
+* It reports: `Stuck` (no way leads to an end any more), `NeverReached`,
+  `NobodyGets` (an exchange that gives something never works), `NoSource` (an
+  item that nobody gives, drops or sells) and `Broken` (a run ends with a
+  mistake).
+* In the **table of rewards** a cell with `edit` is a plain number in the story
+  and can be changed there. All others are worked out, or belong to a piece.
+  The CSV has a row for each reward; only level, gold, experience and the counts
+  of items can be changed in it, anything else is refused with the line.
+
 ### Words, the outline and the storylines
 
 ```rust
@@ -286,8 +471,8 @@ Where `docs/story-graphs.md` leaves something open, this is what the crate does:
 * **Condition pins** hold the bare id of a box (`"when": 7`, `"inputs": [7, 8]`)
   or null: there is nothing else that could be written there. All other slots
   hold a value or `{ "from": id }`.
-* **Always written**: spots and stories, which no box gives; the variable of
-  `var` and `set`; `n` of `objective`; the weights of `random`; the stage of
+* **Always written**: places, objects and stories, which no box gives (within a
+  piece an input can give all but a story); `n` of `objective`; the weights of `random`; the stage of
   `during`; and what an `is` asks.
 * **`is`** has no `op`: the opposite is a `not` behind it.
 * **`objective`** is about the quest of its own story.
@@ -312,9 +497,35 @@ Where `docs/story-graphs.md` leaves something open, this is what the crate does:
 * **The count of an objective** is known only if it is written or from a
   `number` box, not from a `math` of two written numbers.
 * **A mistake in a box** is reported there, once, and not at all that use it.
-* **The quest log** (text of a stage, summary) is shown by the client from its
-  own files. It knows no variables: a number that changes is a "?" there, and
-  a warning.
+* **The quest log**: the server sends the numbers in the text of a stage. The
+  summary comes from the files of the client only: a number that changes is a
+  "?" there, and a warning. A `roll` in the text of a stage is a warning, too:
+  it would be another one each time.
+* **`reach`** has a spot or an area as its target. A key that is both is an
+  error.
+* **One escort for a stage**, with the count 1, and only persons: NPCs never
+  leave their place.
+* **`busy`** is said when the person is with somebody else, `lost` begins a run.
+  After `lost` the stage goes on, unless the run leaves it: an escort can then be
+  asked for again by talking to the person.
+* **`time_limit`** 0 is none. It begins anew each time the stage is entered,
+  also from itself. A stage that is complete but was not left still runs out.
+* **`wait`** is 1 to 60 seconds; what is worked out beyond that is used as the
+  nearest possible, and 0 does not wait. A way from a `talk` to a `wait` is an
+  error, whether or not the conversation could be over by then.
+* **`once`** is stored as a number for each `choice`, one bit for each answer, in
+  a variable of the story from `FIRST_ONCE_VAR` on: 0x8000 and the id of the box.
+  The answers are counted by their place, so moving them in a released story
+  moves what is gone, too. Own variables stay below. It is stored when the answer
+  is chosen, whatever comes after it.
+* **Regard** is one number for each character and person or NPC, for all stories
+  together. `change_regard` adds to it.
+* **`share`**: whoever joins begins at `start` without a conversation, so the way
+  from there to the first stage must not need one; that is an error. They must
+  fulfil what the quest requires, but not what the `talk` before `start` asks for.
+* **Pieces** cannot have entries, stages, `start`, `finish`, answers that are gone
+  once, own variables, or an `is` that asks for a stage. They can use other pieces,
+  `MAX_NESTING` deep.
 * **`during: "before"`** is whenever `start` would not be refused: the quest is
   not active, all that it requires is done, and it is not done itself unless it
   is repeatable. A quest that has failed can be offered again.
