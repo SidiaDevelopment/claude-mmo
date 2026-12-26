@@ -30,11 +30,12 @@ mod walking;
 mod ways;
 mod words;
 
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
-use engine::egui::{
-    self, vec2, Align, Color32, Id, Key, LayerId, Layout, Modifiers, RichText, Ui, UiBuilder,
-};
+#[cfg(test)]
+use engine::egui::UiBuilder;
+use engine::egui::{self, vec2, Align, Color32, Id, Key, LayerId, Layout, Modifiers, RichText, Ui};
 use interface::skin;
 use story::{outline, NodeId, SlotAt, SlotType, Sought};
 
@@ -50,7 +51,8 @@ use storylines::Storylines;
 use tryit::{Labels, Try};
 use words::Words;
 
-use crate::switch;
+use crate::project::{FileAsk, Mark};
+use crate::shell::{self, Can, Command};
 use crate::workspace::CHOSEN;
 
 /// What the command line can say about stories.
@@ -149,6 +151,11 @@ impl StoryOptions {
     pub fn wanted(&self) -> bool {
         self.story.is_some()
     }
+
+    /// The folder of the game data.
+    pub fn folder(&self) -> PathBuf {
+        data_folder(self.data.clone())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -200,10 +207,86 @@ pub struct Stories {
     open_slot: Option<(NodeId, SlotAt, bool)>,
     /// The view when it was to be opened last, and for how many frames.
     resting: Option<(canvas::View, u8)>,
-    shortcuts_open: bool,
-    /// The window may close, whatever is not saved.
-    pub leave: bool,
 }
+
+/// A piece that is dragged from the Project panel, by its key.
+pub struct PieceDrag(pub String);
+
+/// The keys of this workspace, for the list of shortcuts.
+pub const KEYS: shell::Keys = &[
+    ("Click", "Choose a box or a line"),
+    ("Shift or Ctrl + click", "Choose one more, or one less"),
+    (
+        "Shift + drag beside the boxes",
+        "Choose all boxes in a frame",
+    ),
+    (
+        "Ctrl + drag beside the boxes",
+        "The same, and keep what is chosen",
+    ),
+    ("Drag a box", "Move the chosen boxes"),
+    ("Alt + drag", "Move without the grid"),
+    (
+        "Drag the beginning of something into another lane",
+        "It belongs to that part of the quest",
+    ),
+    ("Drag from a dot to a box", "Draw a line: what comes next"),
+    ("Drag from a dot to nowhere", "Add the box that comes next"),
+    ("Click a field on a box", "Choose or write what is in it"),
+    (
+        "Drag from a square to a box of its colour, or back",
+        "That box gives what is needed there",
+    ),
+    (
+        "Drag from a diamond to a condition, or back",
+        "Attach the condition. If there is one: and, or, replace",
+    ),
+    (
+        "Drag from a square or diamond to nowhere",
+        "Add a box that fits there",
+    ),
+    (
+        "Drag a value off its field",
+        "Make a box of it, which can feed other slots too",
+    ),
+    ("Alt + click a dot, square or diamond", "Take its line away"),
+    (
+        "Right click",
+        "Menu: add a box, or what can be done with one",
+    ),
+    ("N", "Add a box where the mouse is"),
+    ("Ctrl+G", "Make a group of the chosen boxes"),
+    (
+        "Drag the bar of a group",
+        "Move all of it, with the notes in it",
+    ),
+    (
+        "Drag a box into a group or out of it",
+        "It belongs to it, or not any more",
+    ),
+    (
+        "Click the triangle of a group",
+        "Fold it into one block, or unfold it",
+    ),
+    (
+        "Double click a piece, or its box",
+        "Open it, to see what is in it",
+    ),
+    (
+        "Drag a piece from the Project panel",
+        "Put it into the story",
+    ),
+    ("Ctrl+F, Ctrl+Shift+F", "Search here, in all stories"),
+    ("M", "Show or hide the small map"),
+    ("Scroll", "Zoom"),
+    ("Drag beside the boxes, middle drag", "Move the view"),
+    ("F, Shift+F", "Show the whole story, the chosen boxes"),
+    ("W", "Hide or show the panels at the sides"),
+    ("Arrows", "Move the chosen boxes by one step of the grid"),
+    ("Ctrl+C, X, V, D", "Copy, cut, paste, duplicate"),
+    ("Ctrl+A, Esc", "Choose all, nothing"),
+    ("Del", "Delete the chosen boxes or line"),
+];
 
 impl Default for Stories {
     /// The first story of the usual folder.
@@ -235,7 +318,7 @@ impl Stories {
         Ok(stories)
     }
 
-    fn at(folder: PathBuf) -> Self {
+    pub fn at(folder: PathBuf) -> Self {
         let library = Library::load(&folder);
         let first = library.as_ref().ok().and_then(|l| l.entries.first());
         Self {
@@ -259,8 +342,6 @@ impl Stories {
             tidy_first: None,
             open_slot: None,
             resting: None,
-            shortcuts_open: false,
-            leave: false,
         }
     }
 
@@ -397,51 +478,58 @@ impl Stories {
             .map_or_else(|_| Vec::new(), Library::unsaved)
     }
 
-    /// Whether the window may close now. If not, it asks.
-    pub fn may_close(&mut self) -> bool {
-        let unsaved = self.unsaved();
-        if unsaved.is_empty() || self.leave {
-            return true;
-        }
-        self.dialog = Some(Dialog::Close(unsaved));
-        false
-    }
-
-    pub fn title(&self) -> String {
-        let mark = if self.unsaved().is_empty() { "" } else { " *" };
-        let path = self.folder.join("stories").join(&self.open);
-        format!("MMO editor - {}.json{mark}", path.display())
-    }
-
-    /// One frame of the workspace in the whole window.
-    pub fn show(&mut self, ctx: &egui::Context) {
-        let builder = UiBuilder::new()
-            .layer_id(LayerId::background())
-            .max_rect(ctx.content_rect());
-        let mut root = Ui::new(ctx.clone(), Id::unique("stories"), builder);
-        root.spacing_mut().item_spacing = vec2(8.0, 6.0);
+    /// The keys, and a piece that is dragged from the Project panel.
+    pub fn begin(&mut self, ctx: &egui::Context) {
         if self.dialog.is_none() {
             self.keys(ctx);
         }
-        egui::Panel::top("story bar").show(&mut root, |ui| self.bar(ui));
-        egui::Panel::bottom("story note").show(&mut root, |ui| self.status(ui));
-        if let Err(problem) = &self.library {
-            let problem = problem.clone();
-            egui::CentralPanel::default().show(&mut root, |ui| self.broken_data(ui, &problem));
+        if self.dragged.is_none() {
+            let carried = egui::DragAndDrop::payload::<PieceDrag>(ctx);
+            self.dragged = carried.map(|piece| piece.0.clone());
+        }
+    }
+
+    /// The tools, below the menus.
+    pub fn toolbar(&mut self, root: &mut Ui) {
+        egui::Panel::top("story bar").show(root, |ui| self.bar(ui));
+    }
+
+    /// The left side below the files: the pieces and the outline.
+    pub fn lower(&mut self, ui: &mut Ui) {
+        self.list(ui, false);
+    }
+
+    /// The panels at the sides are hidden.
+    pub fn wide(&self) -> bool {
+        self.wide
+    }
+
+    /// What is beside the boxes: the side at the right, the problems below.
+    pub fn sides(&mut self, root: &mut Ui, inspector: bool) {
+        if self.library.is_err() {
             return;
         }
-        if !self.wide {
-            egui::Panel::left("story list")
-                .exact_size(380.0)
-                .show(&mut root, |ui| self.list(ui));
+        if inspector && !self.wide {
             egui::Panel::right("story side")
-                .exact_size(440.0)
-                .show(&mut root, |ui| self.side(ui));
+                .resizable(true)
+                .default_size(440.0)
+                .size_range(380.0..=720.0)
+                .show(root, |ui| self.side(ui));
         }
-        egui::Panel::bottom("story problems").show(&mut root, |ui| self.problems(ui));
+        egui::Panel::bottom("story problems").show(root, |ui| self.problems(ui));
+    }
+
+    /// The middle of the window, and what is over it.
+    pub fn center(&mut self, root: &mut Ui) {
+        let ctx = root.ctx().clone();
+        if let Err(problem) = &self.library {
+            let problem = problem.clone();
+            egui::CentralPanel::default().show(root, |ui| self.broken_data(ui, &problem));
+            return;
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(Color32::from_rgb(24, 24, 27)))
-            .show(&mut root, |ui| self.middle(ui));
+            .show(root, |ui| self.middle(ui));
         if let Some(frame) = self.tidy_first.take() {
             self.arrange();
             self.frame(frame);
@@ -449,10 +537,9 @@ impl Stories {
         if let Some((id, at, all)) = self.open_slot.filter(|_| self.tidy_first.is_none()) {
             self.show_slot(id, at, all);
         }
-        self.drop_piece(ctx);
-        self.menus(ctx);
-        self.dialogs(ctx);
-        self.shortcuts(ctx);
+        self.drop_piece(&ctx);
+        self.menus(&ctx);
+        self.dialogs(&ctx);
         let busy = ctx.input(|i| i.pointer.any_down()) || ctx.egui_wants_keyboard_input();
         if let Ok(library) = &mut self.library {
             for entry in &mut library.entries {
@@ -462,6 +549,255 @@ impl Stories {
             }
             library.check();
         }
+    }
+
+    /// One frame of the workspace in a whole window, with its list of
+    /// stories: as the tests look at it.
+    #[cfg(test)]
+    pub fn show(&mut self, ctx: &egui::Context) {
+        let builder = UiBuilder::new()
+            .layer_id(LayerId::background())
+            .max_rect(ctx.content_rect());
+        let mut root = Ui::new(ctx.clone(), Id::unique("stories"), builder);
+        root.spacing_mut().item_spacing = vec2(8.0, 6.0);
+        self.begin(ctx);
+        self.toolbar(&mut root);
+        egui::Panel::bottom("story note").show(&mut root, |ui| {
+            ui.label(&self.note);
+        });
+        if self.library.is_ok() && !self.wide {
+            egui::Panel::left("story list")
+                .exact_size(380.0)
+                .show(&mut root, |ui| self.list(ui, true));
+        }
+        self.sides(&mut root, true);
+        self.center(&mut root);
+    }
+
+    /// What last happened, for the line at the bottom.
+    pub fn note(&self) -> &str {
+        &self.note
+    }
+
+    /// What the line at the bottom says at its right end.
+    pub fn status(&self) -> Vec<String> {
+        let at = self.canvas.pointer;
+        at.map(|at| format!("x {:>5.0}  y {:>5.0}", at.x, at.y))
+            .into_iter()
+            .collect()
+    }
+
+    /// What the menus can do now.
+    pub fn can(&self) -> Can {
+        let entry = self.library.as_ref().ok().zip(self.index());
+        let entry = entry.map(|(library, index)| &library.entries[index]);
+        let history = entry.and_then(|entry| entry.history.as_ref());
+        let (mut undo, mut redo) = history.map_or((false, false), |h| (h.can_undo(), h.can_redo()));
+        if let (true, Ok(library)) = (self.in_lines(), &self.library) {
+            (undo, redo) = (library.can_step(false), library.can_step(true));
+        }
+        let boxes = !self.in_lines();
+        Can {
+            save: entry.is_some_and(library::Entry::changed),
+            save_all: !self.unsaved().is_empty(),
+            undo,
+            redo,
+            element: boxes && entry.is_some_and(|entry| !entry.look.chosen.is_empty()),
+            paste: boxes && !self.clip.is_empty(),
+            file: entry.is_some(),
+            new_panel: true,
+        }
+    }
+
+    /// What a menu asks for.
+    pub fn run(&mut self, command: &Command) {
+        match command {
+            Command::Save => {
+                self.save(false);
+            }
+            Command::SaveAll => {
+                self.save_all();
+            }
+            Command::Undo => self.step(false),
+            Command::Redo => self.step(true),
+            Command::Cut => self.apply(Ask::Cut, None, None),
+            Command::Copy => self.apply(Ask::Copy, None, None),
+            Command::Paste => self.apply(Ask::Paste, self.canvas.pointer, None),
+            Command::Duplicate => self.apply(Ask::Duplicate, None, None),
+            Command::Delete => self.apply(Ask::Delete, None, None),
+            // The words of the chosen box.
+            Command::Rename => {
+                self.tab = Tab::Box;
+                self.focus = true;
+            }
+            _ => {}
+        }
+    }
+
+    /// What the View menu has for stories.
+    pub fn view_menu(&mut self, ui: &mut Ui) {
+        ui.separator();
+        let snap = egui::Button::new("Snap to the grid").selected(self.canvas.snap);
+        if ui.add(snap).clicked() {
+            self.canvas.snap = !self.canvas.snap;
+        }
+        let map = egui::Button::new("Small map")
+            .shortcut_text("M")
+            .selected(self.canvas.map);
+        if ui.add(map).clicked() {
+            self.canvas.map = !self.canvas.map;
+        }
+        let wide = egui::Button::new("Hide the panels at the sides")
+            .shortcut_text("W")
+            .selected(self.wide);
+        if ui.add(wide).clicked() {
+            self.wide = !self.wide;
+        }
+        if ui
+            .add(egui::Button::new("Show all of it").shortcut_text("F"))
+            .clicked()
+        {
+            self.frame(Frame::All);
+            ui.close();
+        }
+    }
+
+    /// The key of the story or piece in this file.
+    fn key_at(&self, path: &Path) -> Option<String> {
+        let inside = path.strip_prefix(self.folder.join("stories")).ok()?;
+        let is_json = inside.extension().is_some_and(|e| e == "json");
+        let key = inside
+            .with_extension("")
+            .to_string_lossy()
+            .replace('\\', "/");
+        is_json.then_some(key)
+    }
+
+    /// The file of the open story or piece.
+    pub fn current_path(&self) -> Option<PathBuf> {
+        let library = self.library.as_ref().ok()?;
+        self.index()?;
+        Some(library.path(&self.open))
+    }
+
+    /// Shows the story or piece of this file. False if there is none.
+    pub fn open_path(&mut self, path: &Path) -> bool {
+        let Some(key) = self.key_at(path) else {
+            return false;
+        };
+        let opened = self.open(&key);
+        if opened {
+            self.shown = Shown::Boxes;
+        }
+        opened
+    }
+
+    /// There is a story or piece for this file, saved or not.
+    pub fn knows(&self, path: &Path) -> bool {
+        let library = self.library.as_ref().ok();
+        let key = self.key_at(path);
+        library
+            .zip(key)
+            .is_some_and(|(library, key)| library.position(&key).is_some())
+    }
+
+    /// The files with changes that are not saved.
+    pub fn changed_paths(&self) -> Vec<PathBuf> {
+        let Ok(library) = &self.library else {
+            return Vec::new();
+        };
+        let changed = library.entries.iter().filter(|entry| entry.changed());
+        changed.map(|entry| library.path(&entry.key)).collect()
+    }
+
+    /// False if it was not saved.
+    pub fn save_path(&mut self, path: &Path) -> bool {
+        let Some(key) = self.key_at(path) else {
+            return false;
+        };
+        let was = std::mem::replace(&mut self.open, key);
+        let saved = self.index().is_some() && self.save(false);
+        self.open = was;
+        saved
+    }
+
+    /// Forgets the changes to the story of this file: it is as on the disk
+    /// again, and one that was never saved is gone.
+    pub fn discard(&mut self, path: &Path) {
+        let key = self.key_at(path);
+        let Ok(library) = &mut self.library else {
+            return;
+        };
+        let Some(index) = key.and_then(|key| library.position(&key)) else {
+            return;
+        };
+        if !library.entries[index].changed() {
+            return;
+        }
+        if let Err(problem) = library.reload(Some(index)) {
+            self.note = format!("Cannot read the game data: {problem}");
+        }
+        if self.index().is_none() {
+            let first = self.library.as_ref().ok().and_then(|l| l.entries.first());
+            self.open = first.map_or_else(String::new, |entry| entry.key.clone());
+        }
+    }
+
+    /// What the Project panel shows beside the files of the stories.
+    pub fn marks(&self, marks: &mut HashMap<PathBuf, Mark>) {
+        let Ok(library) = &self.library else {
+            return;
+        };
+        for entry in &library.entries {
+            let sort = if entry.is_piece() { "Piece" } else { "Story" };
+            let mut mark = Mark {
+                changed: entry.changed(),
+                about: format!("{sort}: {}", entry.name()),
+                unsaved_new: !entry.has_file(),
+                ..Mark::default()
+            };
+            for problem in entry.problems.iter().take(8) {
+                if problem.severity == story::Severity::Error {
+                    mark.errors.push(problem.reason.clone());
+                } else {
+                    mark.warnings.push(problem.reason.clone());
+                }
+            }
+            marks.insert(library.path(&entry.key), mark);
+        }
+    }
+
+    /// What the Project panel asks about the file of a story. False if it is
+    /// none.
+    pub fn ask_file(&mut self, path: &Path, what: FileAsk) -> bool {
+        let key = self.key_at(path);
+        let Ok(library) = &self.library else {
+            return false;
+        };
+        let Some(index) = key.and_then(|key| library.position(&key)) else {
+            return false;
+        };
+        match what {
+            FileAsk::Rename => self.dialog = Some(Dialog::rename(&library.entries[index])),
+            FileAsk::Duplicate => self.duplicate_story(index),
+            FileAsk::Delete => self.dialog = Some(Dialog::delete(library, index)),
+        }
+        true
+    }
+
+    /// Asks for the name of a new story, or of a new piece.
+    pub fn ask_new(&mut self, piece: bool) {
+        self.dialog = Some(if piece {
+            Dialog::NewPiece {
+                name: String::new(),
+                cut: false,
+            }
+        } else {
+            Dialog::New {
+                name: String::new(),
+                quest: false,
+            }
+        });
     }
 
     /// Opens the menu of a slot that the command line named, once the view has
@@ -520,34 +856,9 @@ impl Stories {
             let index = self.index();
             let entry = self.library.as_ref().ok().zip(index);
             let entry = entry.map(|(library, index)| &library.entries[index]);
-            let changed = entry.is_some_and(library::Entry::changed);
             let history = entry.and_then(|entry| entry.history.as_ref());
-            let (mut undo, mut redo) =
-                history.map_or((false, false), |h| (h.can_undo(), h.can_redo()));
             let there = history.is_some() && !self.in_lines();
             let grouped = there && history.is_some_and(|h| !h.story.canvas.groups.is_empty());
-            if let (true, Ok(library)) = (self.in_lines(), &self.library) {
-                (undo, redo) = (library.can_step(false), library.can_step(true));
-            }
-            let save = egui::Button::new(if changed { "Save *" } else { "Save" });
-            let hint = "Writes the story to its file (Ctrl+S)";
-            if ui.add_enabled(changed, save).on_hover_text(hint).clicked() {
-                self.save(false);
-            }
-            if ui
-                .add_enabled(undo, egui::Button::new("Undo"))
-                .on_hover_text("Ctrl+Z")
-                .clicked()
-            {
-                self.step(false);
-            }
-            if ui
-                .add_enabled(redo, egui::Button::new("Redo"))
-                .on_hover_text("Ctrl+Y")
-                .clicked()
-            {
-                self.step(true);
-            }
             let hint = "Reads all stories and the game data again from the disk";
             if ui.button("Reload").on_hover_text(hint).clicked() {
                 self.reload(false);
@@ -593,42 +904,25 @@ impl Stories {
             {
                 self.frame(Frame::All);
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("Shortcuts").clicked() {
-                    self.shortcuts_open = !self.shortcuts_open;
-                }
-                ui.separator();
-                switch::buttons(ui, switch::Shown::Stories);
-            });
         });
         ui.add_space(3.0);
     }
 
-    fn status(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.label(&self.note);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if let Some(at) = self.canvas.pointer {
-                    ui.monospace(format!("x {:>5.0}  y {:>5.0}", at.x, at.y));
-                }
-            });
-        });
-    }
-
     /// The stories, and where the open one begins.
-    fn list(&mut self, ui: &mut Ui) {
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.strong("Stories");
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.small_button("New story").clicked() {
-                    self.dialog = Some(Dialog::New {
-                        name: String::new(),
-                        quest: false,
-                    });
-                }
+    /// `whole`: with the stories themselves, where no Project panel lists
+    /// their files.
+    fn list(&mut self, ui: &mut Ui, whole: bool) {
+        if whole {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.strong("Stories");
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.small_button("New story").clicked() {
+                        self.ask_new(false);
+                    }
+                });
             });
-        });
+        }
         let Ok(library) = &self.library else {
             return;
         };
@@ -667,28 +961,36 @@ impl Stories {
             });
         };
         let entries = || library.entries.iter().enumerate();
-        egui::ScrollArea::vertical()
-            .id_salt("stories")
-            .max_height(ui.available_height() * 0.32)
-            .show(ui, |ui| {
-                let mut none = true;
-                for (index, entry) in entries().filter(|(_, entry)| !entry.is_piece()) {
-                    row(ui, index, entry);
-                    none = false;
-                }
-                if none {
-                    ui.weak("There are no stories yet.");
-                }
-            });
-        ui.separator();
         let mut new_piece = false;
-        ui.horizontal(|ui| {
-            ui.strong("Pieces")
-                .on_hover_text("Boxes that several stories can use. Drag one into a story.");
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                new_piece = ui.small_button("New piece").clicked();
+        if whole {
+            egui::ScrollArea::vertical()
+                .id_salt("stories")
+                .max_height(ui.available_height() * 0.32)
+                .show(ui, |ui| {
+                    let mut none = true;
+                    for (index, entry) in entries().filter(|(_, entry)| !entry.is_piece()) {
+                        row(ui, index, entry);
+                        none = false;
+                    }
+                    if none {
+                        ui.weak("There are no stories yet.");
+                    }
+                });
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.strong("Pieces")
+                    .on_hover_text("Boxes that several stories can use. Drag one into a story.");
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    new_piece = ui.small_button("New piece").clicked();
+                });
             });
-        });
+        } else {
+            shell::header(ui, "Pieces", |ui| {
+                let hint = "A new piece: boxes that several stories can use";
+                new_piece = ui.small_button("+").on_hover_text(hint).clicked();
+            });
+            ui.add_space(4.0);
+        }
         egui::ScrollArea::vertical()
             .id_salt("pieces")
             .max_height(ui.available_height() * 0.22)
@@ -2189,98 +2491,6 @@ impl Stories {
             }
             Err(problem) => self.note = problem,
         }
-    }
-
-    fn shortcuts(&mut self, ctx: &egui::Context) {
-        let rows = [
-            ("Click", "Choose a box or a line"),
-            ("Shift or Ctrl + click", "Choose one more, or one less"),
-            (
-                "Shift + drag beside the boxes",
-                "Choose all boxes in a frame",
-            ),
-            (
-                "Ctrl + drag beside the boxes",
-                "The same, and keep what is chosen",
-            ),
-            ("Drag a box", "Move the chosen boxes"),
-            ("Alt + drag", "Move without the grid"),
-            (
-                "Drag the beginning of something into another lane",
-                "It belongs to that part of the quest",
-            ),
-            ("Drag from a dot to a box", "Draw a line: what comes next"),
-            ("Drag from a dot to nowhere", "Add the box that comes next"),
-            ("Click a field on a box", "Choose or write what is in it"),
-            (
-                "Drag from a square to a box of its colour, or back",
-                "That box gives what is needed there",
-            ),
-            (
-                "Drag from a diamond to a condition, or back",
-                "Attach the condition. If there is one: and, or, replace",
-            ),
-            (
-                "Drag from a square or diamond to nowhere",
-                "Add a box that fits there",
-            ),
-            (
-                "Drag a value off its field",
-                "Make a box of it, which can feed other slots too",
-            ),
-            ("Alt + click a dot, square or diamond", "Take its line away"),
-            (
-                "Right click",
-                "Menu: add a box, or what can be done with one",
-            ),
-            ("N", "Add a box where the mouse is"),
-            ("Ctrl+G", "Make a group of the chosen boxes"),
-            (
-                "Drag the bar of a group",
-                "Move all of it, with the notes in it",
-            ),
-            (
-                "Drag a box into a group or out of it",
-                "It belongs to it, or not any more",
-            ),
-            (
-                "Click the triangle of a group",
-                "Fold it into one block, or unfold it",
-            ),
-            (
-                "Double click a piece, or its box",
-                "Open it, to see what is in it",
-            ),
-            ("Ctrl+F, Ctrl+Shift+F", "Search here, in all stories"),
-            ("M", "Show or hide the small map"),
-            ("Scroll", "Zoom"),
-            ("Drag beside the boxes, middle drag", "Move the view"),
-            ("F, Shift+F", "Show the whole story, the chosen boxes"),
-            ("W", "Hide or show the panels at the sides"),
-            ("Arrows", "Move the chosen boxes by one step of the grid"),
-            ("Ctrl+C, X, V, D", "Copy, cut, paste, duplicate"),
-            ("Ctrl+A, Esc", "Choose all, nothing"),
-            ("Del", "Delete the chosen boxes or line"),
-            ("Ctrl+Z, Ctrl+Y", "Undo, redo"),
-            ("Ctrl+S", "Save"),
-        ];
-        egui::Window::new("Shortcuts")
-            .id(Id::unique("story shortcuts"))
-            .open(&mut self.shortcuts_open)
-            .collapsible(false)
-            .resizable(false)
-            .show(ctx, |ui| {
-                egui::Grid::new("story shortcuts")
-                    .num_columns(2)
-                    .striped(true)
-                    .show(ui, |ui| {
-                        for (keys, what) in rows {
-                            ui.strong(keys);
-                            ui.label(what);
-                            ui.end_row();
-                        }
-                    });
-            });
     }
 }
 

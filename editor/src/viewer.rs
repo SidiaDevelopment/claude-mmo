@@ -1,0 +1,614 @@
+//! Looking at the files the editor does not change: pictures, models and
+//! sounds. A picture is shown as it is, a model stands in a scene that the
+//! mouse turns, a sound is drawn as its wave.
+
+use std::path::{Path, PathBuf};
+
+use engine::egui::{
+    self, pos2, vec2, Color32, PointerButton, Rect, RichText, Sense, Stroke, TextureHandle, Ui,
+};
+use engine::{Camera, Color, Context, Mat4, Mesh, MeshData, Vec3};
+
+use crate::effects::{distance_to_fit, Orbit, Preset, Room, Scene};
+use crate::shell::{self, Keys, BAD, STAGE};
+
+pub const KEYS: Keys = &[
+    ("Drag", "Turn the model"),
+    ("Right drag, middle drag", "Move the view"),
+    ("Scroll", "Zoom"),
+    ("F", "Show all of it again"),
+];
+
+/// How many columns the wave of a sound is drawn with at most.
+const COLUMNS: usize = 2000;
+
+/// A sound as it is drawn.
+#[derive(Debug, PartialEq)]
+pub struct Wave {
+    pub rate: u32,
+    pub channels: u16,
+    pub bits: u16,
+    /// How many samples each channel has.
+    pub frames: usize,
+    /// The lowest and the highest sample of each column, -1 to 1.
+    pub columns: Vec<(f32, f32)>,
+}
+
+impl Wave {
+    pub fn seconds(&self) -> f32 {
+        self.frames as f32 / self.rate.max(1) as f32
+    }
+
+    /// Reads a `.wav` file with whole or floating numbers.
+    pub fn read(bytes: &[u8]) -> Result<Self, String> {
+        let number = |at: usize, size: usize| -> Option<u32> {
+            let part = bytes.get(at..at + size)?;
+            Some(part.iter().rev().fold(0, |sum, b| sum << 8 | u32::from(*b)))
+        };
+        if bytes.get(0..4) != Some(b"RIFF") || bytes.get(8..12) != Some(b"WAVE") {
+            return Err("it is not a .wav file".to_owned());
+        }
+        let (mut format, mut data) = (None, None);
+        let mut at = 12;
+        while let (Some(name), Some(size)) = (bytes.get(at..at + 4), number(at + 4, 4)) {
+            let size = size as usize;
+            match name {
+                b"fmt " => format = Some(at + 8),
+                b"data" => data = Some((at + 8, size.min(bytes.len().saturating_sub(at + 8)))),
+                _ => {}
+            }
+            at += 8 + size + size % 2;
+        }
+        let format = format.ok_or("it does not say how it is stored")?;
+        let (start, size) = data.ok_or("it has no samples")?;
+        let read = |at, size| number(format + at, size).ok_or("it is cut off");
+        let (kind, channels) = (read(0, 2)?, read(2, 2)? as u16);
+        let (rate, bits) = (read(4, 4)?, read(14, 2)? as u16);
+        let floating = kind == 3;
+        // 0xFFFE: the same numbers, described at more length.
+        if !matches!(kind, 1 | 3 | 0xFFFE) || channels == 0 || !matches!(bits, 8 | 16 | 24 | 32) {
+            return Err(format!("{bits} bits of kind {kind} cannot be drawn"));
+        }
+        let bytes_each = usize::from(bits / 8);
+        let step = bytes_each * usize::from(channels);
+        let frames = size / step;
+        let sample = |at: usize| -> f32 {
+            let part = &bytes[at..at + bytes_each];
+            match (bits, floating) {
+                (8, _) => (f32::from(part[0]) - 128.0) / 128.0,
+                (16, _) => f32::from(i16::from_le_bytes([part[0], part[1]])) / 32768.0,
+                (24, _) => {
+                    let whole = i32::from_le_bytes([0, part[0], part[1], part[2]]) >> 8;
+                    whole as f32 / 8_388_608.0
+                }
+                (_, true) => f32::from_le_bytes([part[0], part[1], part[2], part[3]]),
+                _ => {
+                    i32::from_le_bytes([part[0], part[1], part[2], part[3]]) as f32
+                        / 2_147_483_648.0
+                }
+            }
+        };
+        let many = COLUMNS.min(frames.max(1));
+        let mut columns = vec![(0.0_f32, 0.0_f32); many];
+        for frame in 0..frames {
+            let column = &mut columns[frame * many / frames];
+            for channel in 0..usize::from(channels) {
+                let value = sample(start + frame * step + channel * bytes_each);
+                *column = (column.0.min(value), column.1.max(value));
+            }
+        }
+        Ok(Self {
+            rate,
+            channels,
+            bits,
+            frames,
+            columns,
+        })
+    }
+}
+
+struct Model {
+    /// Until it is with the graphics device.
+    data: Option<MeshData>,
+    mesh: Option<Mesh>,
+    low: Vec3,
+    high: Vec3,
+    vertices: usize,
+    triangles: usize,
+}
+
+enum Shown {
+    /// Not read yet.
+    Waiting,
+    Picture(TextureHandle, [usize; 2]),
+    Sound(Wave),
+    Model(Box<Model>),
+    Broken(String),
+}
+
+struct Open {
+    path: PathBuf,
+    bytes: u64,
+    shown: Shown,
+}
+
+pub struct Viewer {
+    open: Option<Open>,
+    orbit: Orbit,
+    room: Room,
+    /// The camera is to be put so that all of the model is seen.
+    fit: bool,
+    ground: Option<Mesh>,
+    pub day: bool,
+    /// How much a picture is enlarged; None: so that it fits.
+    zoom: Option<f32>,
+}
+
+fn ending(path: &Path) -> String {
+    let ending = path.extension().unwrap_or_default();
+    ending.to_string_lossy().to_ascii_lowercase()
+}
+
+impl Viewer {
+    pub fn new() -> Self {
+        Self {
+            open: None,
+            orbit: Orbit::of(Preset::Near),
+            room: Room::whole(1920.0, 1080.0),
+            fit: true,
+            ground: None,
+            day: true,
+            zoom: None,
+        }
+    }
+
+    /// The file can be looked at here.
+    pub fn handles(path: &Path) -> bool {
+        matches!(ending(path).as_str(), "png" | "wav" | "gltf" | "glb")
+    }
+
+    pub fn current_path(&self) -> Option<PathBuf> {
+        self.open.as_ref().map(|open| open.path.clone())
+    }
+
+    pub fn open_path(&mut self, path: &Path) -> bool {
+        if !Self::handles(path) || !path.is_file() {
+            return false;
+        }
+        if self.current_path().as_deref() != Some(path) {
+            self.open = Some(Open {
+                path: path.to_owned(),
+                bytes: std::fs::metadata(path).map_or(0, |m| m.len()),
+                shown: Shown::Waiting,
+            });
+            self.fit = true;
+            self.zoom = None;
+        }
+        true
+    }
+
+    /// A model is shown: the engine draws behind the panels.
+    pub fn is_model(&self) -> bool {
+        matches!(&self.open, Some(open) if matches!(open.shown, Shown::Model(_)))
+    }
+
+    /// Reads the file that was opened. Call it before the panels.
+    pub fn read(&mut self, ctx: &egui::Context) {
+        let Some(open) = &mut self.open else {
+            return;
+        };
+        if !matches!(open.shown, Shown::Waiting) {
+            return;
+        }
+        let path = &open.path;
+        let read = || -> Result<Shown, String> {
+            match ending(path).as_str() {
+                "png" => {
+                    let (width, height, rgba) = interface::picture::read(path)?;
+                    let image = egui::ColorImage::from_rgba_unmultiplied([width, height], &rgba);
+                    let name = format!("viewed {}", path.display());
+                    // Small pictures are for small places: their points stay sharp.
+                    let options = if width.max(height) <= 128 {
+                        egui::TextureOptions::NEAREST
+                    } else {
+                        egui::TextureOptions::LINEAR
+                    };
+                    Ok(Shown::Picture(
+                        ctx.load_texture(name, image, options),
+                        [width, height],
+                    ))
+                }
+                "wav" => {
+                    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+                    Ok(Shown::Sound(Wave::read(&bytes)?))
+                }
+                _ => {
+                    let data = engine::load_gltf(path).map_err(|e| e.to_string())?;
+                    let (low, high) = data.bounds().ok_or("it has no shape")?;
+                    Ok(Shown::Model(Box::new(Model {
+                        vertices: data.vertices.len(),
+                        triangles: data.indices.len() / 3,
+                        data: Some(data),
+                        mesh: None,
+                        low,
+                        high,
+                    })))
+                }
+            }
+        };
+        open.shown = read().unwrap_or_else(Shown::Broken);
+    }
+
+    /// Gives a model to the graphics device. Call it before the panels.
+    pub fn prepare(&mut self, ctx: &mut Context) {
+        let Some(Shown::Model(model)) = self.open.as_mut().map(|open| &mut open.shown) else {
+            return;
+        };
+        if self.ground.is_none() {
+            let ground = MeshData::plane(400.0).colored(Color::hex(0x4f564b));
+            self.ground = ctx.create_mesh(&ground).ok();
+        }
+        if let Some(data) = model.data.take() {
+            match ctx.create_mesh(&data) {
+                Ok(mesh) => model.mesh = Some(mesh),
+                Err(error) => {
+                    let problem = error.to_string();
+                    if let Some(open) = &mut self.open {
+                        open.shown = Shown::Broken(problem);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Draws the model behind the panels. Call it after them.
+    pub fn finish(&mut self, ctx: &mut Context) {
+        let Some(Shown::Model(model)) = self.open.as_ref().map(|open| &open.shown) else {
+            return;
+        };
+        ctx.set_camera(self.orbit.camera(&self.room));
+        Scene::light(ctx, self.day);
+        // It stands on the ground, in the middle.
+        let middle = (model.low + model.high) * 0.5;
+        let place = Mat4::from_translation(Vec3::new(-middle.x, -model.low.y, -middle.z));
+        if let Some(ground) = &self.ground {
+            ctx.draw(
+                ground,
+                Mat4::from_translation(Vec3::Y * -0.002),
+                Color::WHITE,
+            );
+        }
+        if let Some(mesh) = &model.mesh {
+            ctx.draw(mesh, place, Color::WHITE);
+        }
+    }
+
+    pub fn status(&self) -> Vec<String> {
+        match self.open.as_ref().map(|open| &open.shown) {
+            Some(Shown::Picture(_, [width, height])) => vec![format!("{width} x {height}")],
+            Some(Shown::Sound(wave)) => vec![format!("{:.2} s", wave.seconds())],
+            Some(Shown::Model(model)) => vec![format!("{} triangles", model.triangles)],
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn view_menu(&mut self, ui: &mut Ui) {
+        if !self.is_model() {
+            return;
+        }
+        ui.separator();
+        let day = egui::Button::new("Daylight").selected(self.day);
+        if ui.add(day).clicked() {
+            self.day = !self.day;
+        }
+        if ui
+            .add(egui::Button::new("Show all of it").shortcut_text("F"))
+            .clicked()
+        {
+            self.fit = true;
+            ui.close();
+        }
+    }
+
+    /// What is known about the file, at the right.
+    pub fn sides(&mut self, root: &mut Ui, inspector: bool) {
+        let Some(open) = self.open.as_ref().filter(|_| inspector) else {
+            return;
+        };
+        egui::Panel::right("viewer side")
+            .resizable(true)
+            .default_size(360.0)
+            .size_range(280.0..=640.0)
+            .show(root, |ui| {
+                shell::header(ui, "Inspector", |_| {});
+                ui.add_space(8.0);
+                let name = open.path.file_name().unwrap_or_default().to_string_lossy();
+                ui.label(RichText::new(name).size(18.0));
+                ui.add_space(6.0);
+                let mut rows = vec![("Size of the file", size_of(open.bytes))];
+                match &open.shown {
+                    Shown::Picture(_, [width, height]) => {
+                        rows.insert(0, ("Picture", format!("{width} x {height} points")));
+                    }
+                    Shown::Sound(wave) => {
+                        rows.insert(0, ("Sound", format!("{:.2} seconds", wave.seconds())));
+                        let channels = match wave.channels {
+                            1 => "one (mono)".to_owned(),
+                            2 => "two (stereo)".to_owned(),
+                            many => many.to_string(),
+                        };
+                        rows.push(("Channels", channels));
+                        rows.push(("Samples a second", wave.rate.to_string()));
+                        rows.push(("Bits a sample", wave.bits.to_string()));
+                    }
+                    Shown::Model(model) => {
+                        let size = model.high - model.low;
+                        rows.insert(
+                            0,
+                            (
+                                "Model",
+                                format!("{:.2} x {:.2} x {:.2} m", size.x, size.y, size.z),
+                            ),
+                        );
+                        rows.push(("Triangles", model.triangles.to_string()));
+                        rows.push(("Points", model.vertices.to_string()));
+                    }
+                    Shown::Waiting | Shown::Broken(_) => {}
+                }
+                egui::Grid::new("viewer facts")
+                    .num_columns(2)
+                    .spacing([16.0, 7.0])
+                    .show(ui, |ui| {
+                        for (name, value) in rows {
+                            ui.weak(name);
+                            ui.label(value);
+                            ui.end_row();
+                        }
+                    });
+                if matches!(open.shown, Shown::Model(_)) {
+                    ui.add_space(8.0);
+                    ui.weak("Width, height and depth, as the file has them.");
+                }
+            });
+    }
+
+    /// The middle of the window.
+    pub fn center(&mut self, root: &mut Ui) {
+        let content = root.ctx().content_rect();
+        let model = self.is_model();
+        // Nothing is painted over a model: the engine has drawn it behind.
+        let frame = if model {
+            egui::Frame::new()
+        } else {
+            egui::Frame::new().fill(STAGE)
+        };
+        egui::CentralPanel::default().frame(frame).show(root, |ui| {
+            if model {
+                self.turn(ui, content);
+                return;
+            }
+            let space = ui.available_rect_before_wrap();
+            let response = ui.allocate_rect(space, Sense::click_and_drag());
+            let scroll = ui.input(|input| input.smooth_scroll_delta.y);
+            match self.open.as_ref().map(|open| &open.shown) {
+                Some(Shown::Picture(texture, [width, height])) => {
+                    let size = vec2(*width as f32, *height as f32);
+                    let room = space.shrink(24.0).size();
+                    let fits = (room.x / size.x).min(room.y / size.y).min(8.0);
+                    let zoom = self.zoom.unwrap_or(fits);
+                    if response.hovered() && scroll.abs() > 0.01 {
+                        self.zoom = Some((zoom * (scroll * 0.0025).exp()).clamp(0.05, 32.0));
+                    }
+                    if response.double_clicked() {
+                        self.zoom = None;
+                    }
+                    let rect = Rect::from_center_size(space.center(), size * zoom);
+                    let painter = ui.painter().with_clip_rect(space);
+                    checks(&painter, rect.intersect(space));
+                    let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                    painter.image(texture.id(), rect, whole, Color32::WHITE);
+                }
+                Some(Shown::Sound(wave)) => draw_wave(ui, space.shrink(24.0), wave),
+                Some(Shown::Broken(problem)) => {
+                    let text = format!("It cannot be shown: {problem}.");
+                    let font = egui::FontId::proportional(16.0);
+                    let at = space.center();
+                    ui.painter()
+                        .text(at, egui::Align2::CENTER_CENTER, text, font, BAD);
+                }
+                _ => {}
+            }
+        });
+    }
+
+    /// The free middle: the mouse moves the camera around the model.
+    fn turn(&mut self, ui: &mut Ui, content: Rect) {
+        let space = ui.available_rect_before_wrap();
+        let response = ui.allocate_rect(space, Sense::click_and_drag());
+        let free = space.translate(-content.min.to_vec2());
+        self.room = Room {
+            window: [content.width(), content.height()],
+            free: [free.left(), free.top(), free.right(), free.bottom()],
+        };
+        let fov_y = Camera::default().fov_y;
+        let pressed = ui.input(|input| input.key_pressed(egui::Key::F));
+        if pressed && !ui.ctx().egui_wants_keyboard_input() {
+            self.fit = true;
+        }
+        if let (true, Some(Shown::Model(model))) = (self.fit, self.open.as_ref().map(|o| &o.shown))
+        {
+            let size = model.high - model.low;
+            let radius = (size * 0.5).length().max(0.05);
+            self.orbit = Orbit::of(Preset::Near);
+            self.orbit.look_at = Vec3::Y * size.y * 0.5;
+            self.orbit.distance = Some(distance_to_fit(radius, fov_y, &self.room));
+            self.fit = false;
+        }
+        let distance = self.orbit.distance(fov_y, &self.room);
+        if response.dragged_by(PointerButton::Primary) {
+            let by = response.drag_delta();
+            self.orbit.turn(by.x, by.y);
+        }
+        if response.dragged_by(PointerButton::Secondary)
+            || response.dragged_by(PointerButton::Middle)
+        {
+            let by = response.drag_delta();
+            self.orbit
+                .pan(by.x, by.y, content.height(), fov_y, distance);
+        }
+        let scroll = ui.input(|input| input.smooth_scroll_delta.y);
+        if response.hovered() && scroll.abs() > 0.01 {
+            self.orbit.zoom(scroll, distance);
+        }
+    }
+}
+
+fn size_of(bytes: u64) -> String {
+    if bytes >= 1_048_576 {
+        format!("{:.1} MB", bytes as f64 / 1_048_576.0)
+    } else if bytes >= 1024 {
+        format!("{:.1} kB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} bytes")
+    }
+}
+
+/// Squares behind a picture, so that what it leaves free is seen.
+fn checks(painter: &egui::Painter, rect: Rect) {
+    const SIDE: f32 = 12.0;
+    painter.rect_filled(rect, 0.0, Color32::from_gray(52));
+    let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
+    let (columns, rows) = (
+        (rect.width() / SIDE) as usize + 1,
+        (rect.height() / SIDE) as usize + 1,
+    );
+    for row in 0..rows.min(400) {
+        for column in (row % 2..columns.min(400)).step_by(2) {
+            let corner = rect.min + vec2(column as f32 * SIDE, row as f32 * SIDE);
+            let square = Rect::from_min_size(corner, vec2(SIDE, SIDE));
+            painter.rect_filled(square, 0.0, Color32::from_gray(64));
+        }
+    }
+}
+
+fn draw_wave(ui: &Ui, space: Rect, wave: &Wave) {
+    let painter = ui.painter().with_clip_rect(space);
+    painter.rect_filled(space, 4.0, Color32::from_rgb(26, 27, 31));
+    let middle = space.center().y;
+    let half = space.height() * 0.46;
+    let quiet = Stroke::new(1.0, Color32::from_gray(60));
+    painter.line_segment(
+        [pos2(space.left(), middle), pos2(space.right(), middle)],
+        quiet,
+    );
+    let many = wave.columns.len().max(1);
+    let wide = (space.width() / many as f32).max(1.0);
+    let stroke = Stroke::new(wide, Color32::from_rgb(110, 190, 150));
+    for (index, (low, high)) in wave.columns.iter().enumerate() {
+        let x = space.left() + (index as f32 + 0.5) / many as f32 * space.width();
+        let top = middle - high.clamp(-1.0, 1.0) * half;
+        let bottom = middle - low.clamp(-1.0, 1.0) * half;
+        painter.line_segment([pos2(x, top - 0.5), pos2(x, bottom + 0.5)], stroke);
+    }
+    // A mark at every second, or at every ten if it is long.
+    let seconds = wave.seconds();
+    let step = if seconds > 30.0 { 10.0 } else { 1.0 };
+    let font = egui::FontId::monospace(11.0);
+    let mut at = 0.0;
+    while at <= seconds && seconds > 0.0 {
+        let x = space.left() + at / seconds * space.width();
+        painter.line_segment(
+            [pos2(x, space.bottom() - 8.0), pos2(x, space.bottom())],
+            quiet,
+        );
+        let label = format!("{at:.0} s");
+        let place = pos2(x + 3.0, space.bottom() - 2.0);
+        painter.text(
+            place,
+            egui::Align2::LEFT_BOTTOM,
+            label,
+            font.clone(),
+            Color32::from_gray(120),
+        );
+        at += step;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wav(channels: u16, bits: u16, samples: &[i16]) -> Vec<u8> {
+        let mut data = Vec::new();
+        for sample in samples {
+            match bits {
+                8 => data.push((sample / 256 + 128) as u8),
+                _ => data.extend(sample.to_le_bytes()),
+            }
+        }
+        let mut bytes = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+        bytes.extend(16_u32.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend(channels.to_le_bytes());
+        bytes.extend(8000_u32.to_le_bytes());
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend(0_u16.to_le_bytes());
+        bytes.extend(bits.to_le_bytes());
+        // A part that says something else comes before the samples.
+        bytes.extend(b"LIST");
+        bytes.extend(3_u32.to_le_bytes());
+        bytes.extend(b"abc\0");
+        bytes.extend(b"data");
+        bytes.extend((data.len() as u32).to_le_bytes());
+        bytes.extend(data);
+        bytes
+    }
+
+    #[test]
+    fn a_wave_is_read_with_its_length_and_its_loudest_places() {
+        let samples = [0, 16384, -32768, 0, 8192, 0, 0, 0];
+        let wave = Wave::read(&wav(1, 16, &samples)).unwrap();
+        assert_eq!(
+            (wave.rate, wave.channels, wave.bits, wave.frames),
+            (8000, 1, 16, 8)
+        );
+        assert!((wave.seconds() - 0.001).abs() < 1e-6);
+        assert_eq!(wave.columns.len(), 8);
+        assert_eq!(wave.columns[1], (0.0, 0.5));
+        assert_eq!(wave.columns[2], (-1.0, 0.0));
+
+        // Two channels are drawn as one: the widest of both.
+        let wave = Wave::read(&wav(2, 16, &samples)).unwrap();
+        assert_eq!(wave.frames, 4);
+        assert_eq!(wave.columns[0], (0.0, 0.5));
+        assert_eq!(wave.columns[1], (-1.0, 0.0));
+
+        assert!(Wave::read(b"not a sound").is_err());
+        assert!(Wave::read(&wav(1, 16, &samples)[..30]).is_err());
+    }
+
+    #[test]
+    fn the_sounds_of_the_game_can_be_drawn() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/sounds");
+        let mut seen = 0;
+        let mut folders = vec![folder];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if ending(&path) == "wav" {
+                    let wave = Wave::read(&std::fs::read(&path).unwrap());
+                    let wave = wave.unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                    assert!(
+                        wave.frames > 0 && wave.seconds() > 0.0,
+                        "{}",
+                        path.display()
+                    );
+                    seen += 1;
+                }
+            }
+        }
+        assert!(seen > 10, "{seen} sounds");
+    }
+}

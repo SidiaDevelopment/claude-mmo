@@ -1,0 +1,220 @@
+//! What the Project panel does with a file: the questions before it is
+//! renamed or deleted, and before a folder is made.
+
+use std::path::{Path, PathBuf};
+
+use engine::egui::{self, Align, Id, Key, Layout, RichText, Ui};
+
+use crate::shell::BAD;
+
+/// A question that is open.
+pub enum Dialog {
+    Rename {
+        path: PathBuf,
+        /// The new name, without the ending of the file.
+        name: String,
+        /// What follows from it, said under the field.
+        notes: Vec<String>,
+    },
+    Delete {
+        path: PathBuf,
+        /// What still uses it: then it cannot be deleted.
+        users: Vec<String>,
+        /// What goes with it.
+        notes: Vec<String>,
+    },
+    NewFolder {
+        parent: PathBuf,
+        name: String,
+    },
+}
+
+/// What was decided.
+pub enum Wanted {
+    Rename { from: PathBuf, to: PathBuf },
+    Delete(PathBuf),
+    NewFolder(PathBuf),
+}
+
+pub enum Step {
+    /// The question is still open.
+    Open,
+    Cancelled,
+    Do(Wanted),
+}
+
+/// The name a file is shown and asked by: without its ending.
+pub fn stem(path: &Path) -> String {
+    let stem = if path.is_dir() {
+        path.file_name()
+    } else {
+        path.file_stem()
+    };
+    stem.unwrap_or_default().to_string_lossy().into_owned()
+}
+
+/// The file beside `path` with this name and the ending of `path`.
+pub fn renamed(path: &Path, name: &str) -> PathBuf {
+    let ending = path.extension().filter(|_| !path.is_dir());
+    match ending {
+        Some(ending) => path.with_file_name(format!("{name}.{}", ending.to_string_lossy())),
+        None => path.with_file_name(name),
+    }
+}
+
+/// A name for a copy of this file that no file has yet.
+pub fn free_copy(path: &Path) -> PathBuf {
+    let stem = stem(path);
+    let mut number = 1;
+    loop {
+        let name = if number == 1 {
+            format!("{stem}_copy")
+        } else {
+            format!("{stem}_copy{number}")
+        };
+        let free = renamed(path, &name);
+        if !free.exists() {
+            return free;
+        }
+        number += 1;
+    }
+}
+
+/// Why a file cannot have this name; empty if it can.
+fn problem(name: &str, taken: bool) -> &'static str {
+    let name = name.trim();
+    if name.is_empty() {
+        "It needs a name."
+    } else if name.starts_with('.') || name.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|'])
+    {
+        "A name cannot have \\ / : * ? \" < > | in it, or begin with a dot."
+    } else if taken {
+        "There is a file with this name already."
+    } else {
+        ""
+    }
+}
+
+impl Dialog {
+    pub fn rename(path: &Path, notes: Vec<String>) -> Self {
+        Self::Rename {
+            name: stem(path),
+            path: path.to_owned(),
+            notes,
+        }
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context) -> Step {
+        let mut step = Step::Open;
+        let enter = ctx.input(|i| i.key_pressed(Key::Enter));
+        let modal = egui::Modal::new(Id::unique("file question")).show(ctx, |ui| {
+            ui.set_width(440.0);
+            match self {
+                Self::Rename { path, name, notes } => {
+                    ui.heading(format!("Rename {}", stem(path)));
+                    ui.add_space(6.0);
+                    field(ui, name);
+                    let to = renamed(path, name.trim());
+                    let same = name.trim() == stem(path);
+                    let problem = problem(name, !same && to.exists());
+                    said(ui, problem, notes);
+                    let ok = problem.is_empty() && !same;
+                    if buttons(ui, "Rename", ok, &mut step) || (enter && ok) {
+                        step = Step::Do(Wanted::Rename {
+                            from: path.clone(),
+                            to,
+                        });
+                    }
+                }
+                Self::Delete { path, users, notes } => {
+                    ui.heading(format!("Delete {}?", stem(path)));
+                    ui.add_space(6.0);
+                    if users.is_empty() {
+                        ui.label("It is moved to the recycle bin.");
+                    } else {
+                        ui.colored_label(BAD, "It is still used, so it cannot be deleted. By:");
+                        for user in users.iter() {
+                            ui.label(format!("  {user}"));
+                        }
+                    }
+                    said(ui, "", notes);
+                    if buttons(ui, "Delete", users.is_empty(), &mut step) {
+                        step = Step::Do(Wanted::Delete(path.clone()));
+                    }
+                }
+                Self::NewFolder { parent, name } => {
+                    ui.heading(format!("New folder in {}", stem(parent)));
+                    ui.add_space(6.0);
+                    field(ui, name);
+                    let folder = parent.join(name.trim());
+                    let problem = problem(name, folder.exists());
+                    said(ui, problem, &[]);
+                    let ok = problem.is_empty();
+                    if buttons(ui, "Make it", ok, &mut step) || (enter && ok) {
+                        step = Step::Do(Wanted::NewFolder(folder));
+                    }
+                }
+            }
+        });
+        if modal.should_close() && matches!(step, Step::Open) {
+            step = Step::Cancelled;
+        }
+        step
+    }
+}
+
+fn field(ui: &mut Ui, name: &mut String) {
+    let edit = ui.add(egui::TextEdit::singleline(name).desired_width(f32::INFINITY));
+    if ui.memory(|m| m.focused().is_none()) {
+        edit.request_focus();
+    }
+}
+
+fn said(ui: &mut Ui, problem: &str, notes: &[String]) {
+    ui.add_space(4.0);
+    if !problem.is_empty() {
+        ui.colored_label(BAD, problem);
+    }
+    for note in notes {
+        ui.label(RichText::new(note).weak());
+    }
+    ui.add_space(8.0);
+}
+
+/// The buttons at the bottom. True if the one that does it was clicked.
+fn buttons(ui: &mut Ui, yes: &str, enabled: bool, step: &mut Step) -> bool {
+    let mut done = false;
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        if ui.button("Cancel").clicked() {
+            *step = Step::Cancelled;
+        }
+        let button = egui::Button::new(yes).fill(ui.visuals().selection.bg_fill);
+        done = ui.add_enabled(enabled, button).clicked();
+    });
+    done
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_keep_the_ending_and_copies_get_a_free_name() {
+        let folder = std::env::temp_dir().join(format!("mmo-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("badge.component");
+        std::fs::write(&file, "x").unwrap();
+        assert_eq!(stem(&file), "badge");
+        assert_eq!(renamed(&file, "medal"), folder.join("medal.component"));
+        let copy = free_copy(&file);
+        assert_eq!(copy, folder.join("badge_copy.component"));
+        std::fs::write(&copy, "x").unwrap();
+        assert_eq!(free_copy(&file), folder.join("badge_copy2.component"));
+        assert_eq!(problem("medal", false), "");
+        assert!(!problem(" ", false).is_empty());
+        assert!(!problem("a/b", false).is_empty());
+        assert!(!problem("medal", true).is_empty());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+}

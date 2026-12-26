@@ -44,8 +44,6 @@ pub enum Dialog {
     Refused(String),
     ChangedOnDisk,
     Reload,
-    /// The window is to be closed, but these stories are not saved.
-    Close(Vec<String>),
 }
 
 impl Dialog {
@@ -254,14 +252,6 @@ impl Stories {
                 ui.label("The changes to the open story are lost. Others that are not saved stay.");
                 buttons(ui, "Reload", true, None)
             }
-            Dialog::Close(unsaved) => {
-                ui.heading("Close without saving?");
-                ui.label("These stories are not saved:");
-                for name in unsaved {
-                    ui.strong(name.as_str());
-                }
-                buttons(ui, "Save all and close", true, Some("Close without saving"))
-            }
         }
     }
 
@@ -278,7 +268,6 @@ impl Stories {
             }
             Dialog::Refused(_) => {}
             Dialog::ChangedOnDisk | Dialog::Reload => self.reload(true),
-            Dialog::Close(_) => self.leave = answer == Answer::Other || self.save_all(),
         }
     }
 

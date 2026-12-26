@@ -21,6 +21,7 @@ use crate::workspace::{Shared, CHOSEN};
 
 impl Editing {
     pub fn side(&mut self, ui: &mut Ui, shared: &mut Shared) {
+        crate::shell::header(ui, "Inspector", |_| {});
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.tab, Tab::Element, "Element");
@@ -137,50 +138,10 @@ impl Editing {
             return;
         };
 
-        let mut ask = None;
-        let label = element.kind.label();
-        card(ui, label, |ui| {
-            if let Kind::Instance { component, set } = &mut element.kind {
-                let known = shared.components.contains_key(component.as_str());
-                ui.horizontal(|ui| {
-                    ui.label("of");
-                    ui.strong(component.as_str());
-                    if !known {
-                        ui.colored_label(skin::PROBLEM, "missing");
-                    }
-                    let hint = "Opens the component. What is changed there changes every \
-                                instance of it.";
-                    let open = egui::Button::new("Open");
-                    if ui.add_enabled(known, open).on_hover_text(hint).clicked() {
-                        ask = Some(Ask::OpenComponent);
-                    }
-                    let hint = "Puts the elements of the component here. They no longer follow it.";
-                    let unpack = egui::Button::new("Unpack");
-                    if ui.add_enabled(known, unpack).on_hover_text(hint).clicked() {
-                        ask = Some(Ask::Unpack);
-                    }
-                });
-                if let Some(found) = shared.components.get(component.as_str()) {
-                    overrides(ui, found, set, catalogue);
-                }
-            }
-            kind_fields(
-                ui,
-                element,
-                catalogue,
-                focus_text,
-                &offered,
-                &shared.pictures,
-            );
-        });
-
-        card(ui, "Script", |ui| {
-            script_fields(ui, &mut element.script, &fitting)
-        });
-
+        // Where it is and how big: first, as it is the same for every type.
         let mut anchor = element.anchor;
         let mut attach = element.attach.clone();
-        card(ui, "Place", |ui| {
+        card(ui, "Transform", |ui| {
             grid("place").show(ui, |ui| {
                 let wide = element.fill.width();
                 let high = element.fill.height();
@@ -261,7 +222,57 @@ impl Editing {
             });
         });
 
-        card(ui, "Children", |ui| {
+        let mut ask = None;
+        let label = element.kind.label();
+        card(ui, label, |ui| {
+            if let Kind::Instance { component, set } = &mut element.kind {
+                let known = shared.components.contains_key(component.as_str());
+                ui.horizontal(|ui| {
+                    ui.label("of");
+                    ui.strong(component.as_str());
+                    if !known {
+                        ui.colored_label(skin::PROBLEM, "missing");
+                    }
+                    let hint = "Opens the component. What is changed there changes every \
+                                instance of it.";
+                    let open = egui::Button::new("Open");
+                    if ui.add_enabled(known, open).on_hover_text(hint).clicked() {
+                        ask = Some(Ask::OpenComponent);
+                    }
+                    let hint = "Puts the elements of the component here. They no longer follow it.";
+                    let unpack = egui::Button::new("Unpack");
+                    if ui.add_enabled(known, unpack).on_hover_text(hint).clicked() {
+                        ask = Some(Ask::Unpack);
+                    }
+                });
+                if let Some(found) = shared.components.get(component.as_str()) {
+                    overrides(ui, found, set, catalogue);
+                }
+            }
+            kind_fields(
+                ui,
+                element,
+                catalogue,
+                focus_text,
+                &offered,
+                &shared.pictures,
+            );
+        });
+
+        // What an element only has when it is given it: not shown until then,
+        // and offered by the button below.
+        let mut offered = Vec::new();
+        let used = element.script.is_some();
+        let hint = "Lets code of the game work with this element and others of the screen";
+        if optional(ui, "Script", &chosen, used, hint, &mut offered, |ui| {
+            script_fields(ui, &mut element.script, &fitting)
+        }) {
+            element.script = None;
+        }
+
+        let used = element.arrange.is_some();
+        let hint = "Puts what is in the element in a row, in a column or in a grid";
+        let removed = optional(ui, "Children", &chosen, used, hint, &mut offered, |ui| {
             grid("arrange").show(ui, |ui| {
                 ui.label("Arranged").on_hover_text(
                     "Puts what is in the element side by side, below each other or in a grid, \
@@ -314,8 +325,13 @@ impl Editing {
                 }
             });
         });
+        if removed {
+            element.arrange = None;
+        }
 
-        card(ui, "Behaviour", |ui| {
+        let used = !element.visible.is_empty() || !element.hint.is_empty();
+        let hint = "Shows the element only at times, or gives it a hint for the mouse";
+        let removed = optional(ui, "Visibility", &chosen, used, hint, &mut offered, |ui| {
             grid("behaviour").show(ui, |ui| {
                 ui.label("Shown");
                 pick(
@@ -337,6 +353,11 @@ impl Editing {
                 ui.end_row();
             });
         });
+        if removed {
+            element.visible.clear();
+            element.hint.clear();
+        }
+        add_behaviour(ui, &chosen, &offered);
         if anchor != element.anchor || attach != element.attach {
             self.doc.rehang(&chosen, area, |element| {
                 element.anchor = anchor;
@@ -377,7 +398,14 @@ const NUMBER: f32 = 111.0;
 
 /// A part of the side with a title that folds it away.
 fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
+    framed(ui, title, None, body);
+}
+
+/// The frame of a [`card`]. With a hint for it, a cross at the right of the
+/// title takes the part away; true if it was clicked.
+fn framed(ui: &mut Ui, title: &str, remove: Option<&str>, body: impl FnOnce(&mut Ui)) -> bool {
     ui.add_space(8.0);
+    let mut removed = false;
     egui::Frame::new()
         .fill(Color32::from_gray(33))
         .stroke(Stroke::new(1.0, Color32::from_gray(52)))
@@ -385,6 +413,7 @@ fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
         .inner_margin(egui::Margin::symmetric(10, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            let corner = ui.max_rect().right_top();
             let words = RichText::new(title).strong().color(Color32::from_gray(225));
             egui::CollapsingHeader::new(words)
                 .id_salt(("card", title))
@@ -393,7 +422,115 @@ fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
                     ui.add_space(4.0);
                     body(ui);
                 });
+            if let Some(hint) = remove {
+                let place = egui::Rect::from_min_size(corner - vec2(22.0, 0.0), vec2(22.0, 20.0));
+                let cross = egui::Button::new(RichText::new("×").size(15.0)).frame(false);
+                removed = ui.put(place, cross).on_hover_text(hint).clicked();
+            }
         });
+    removed
+}
+
+/// A part that an element only has once it is given it. Until then it is
+/// not shown, and added to `offered` for [`add_behaviour`]; shown, it has a
+/// cross that takes it away again. `used`: the element has it. True if it is
+/// to be taken away: the caller then makes its values as if it had never
+/// been there.
+fn optional(
+    ui: &mut Ui,
+    title: &'static str,
+    of: &str,
+    used: bool,
+    hint: &'static str,
+    offered: &mut Vec<(&'static str, &'static str)>,
+    body: impl FnOnce(&mut Ui),
+) -> bool {
+    // Added, and nothing set in it yet.
+    let id = opened_id(title, of);
+    let opened = ui
+        .ctx()
+        .data(|data| data.get_temp::<bool>(id))
+        .unwrap_or(false);
+    if !used && !opened {
+        offered.push((title, hint));
+        return false;
+    }
+    let removed = framed(ui, title, Some("Takes this away from the element"), body);
+    if removed {
+        ui.ctx().data_mut(|data| data.remove::<bool>(id));
+    }
+    removed
+}
+
+fn opened_id(title: &str, of: &str) -> egui::Id {
+    egui::Id::unique(("opened part", title, of))
+}
+
+/// Set for a picture of the list of [`add_behaviour`]: it opens by itself once.
+pub static OPEN_ADD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The button below the parts of an element, with what it does not have yet.
+fn add_behaviour(ui: &mut Ui, of: &str, offered: &[(&'static str, &'static str)]) {
+    if offered.is_empty() {
+        return;
+    }
+    ui.add_space(12.0);
+    let button = ui
+        .vertical_centered(|ui| ui.add_sized([220.0, 28.0], egui::Button::new("Add behaviour")))
+        .inner;
+    #[cfg(test)]
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(egui::Id::unique("add behaviour"), button.rect));
+    if OPEN_ADD.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&button));
+    }
+    // What is typed to find one, while the list is open.
+    let sought = egui::Id::unique("sought behaviour");
+    let popup = egui::Popup::menu(&button)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.set_width(240.0);
+            let mut text: String = ui.data(|data| data.get_temp(sought)).unwrap_or_default();
+            let field = egui::TextEdit::singleline(&mut text)
+                .hint_text("Search")
+                .desired_width(f32::INFINITY);
+            let field = ui.add(field);
+            if !field.has_focus() && ui.memory(|m| m.focused().is_none()) {
+                field.request_focus();
+            }
+            ui.add_space(2.0);
+            let wanted = text.trim().to_lowercase();
+            let found = offered.iter().filter(|(title, hint)| {
+                title.to_lowercase().contains(&wanted) || hint.to_lowercase().contains(&wanted)
+            });
+            let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let mut picked = None;
+            let mut none = true;
+            for (index, (title, hint)) in found.enumerate() {
+                none = false;
+                let item = ui.button(*title).on_hover_text(*hint);
+                #[cfg(test)]
+                ui.ctx().data_mut(|data| {
+                    data.insert_temp(egui::Id::unique(("add", *title)), item.rect)
+                });
+                // Enter takes the first that is found.
+                if item.clicked() || (enter && index == 0) {
+                    picked = Some(*title);
+                }
+            }
+            if none {
+                ui.weak("Nothing is called so.");
+            }
+            ui.data_mut(|data| data.insert_temp(sought, text));
+            if let Some(title) = picked {
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp(opened_id(title, of), true));
+                ui.close();
+            }
+        });
+    if popup.is_none() {
+        ui.data_mut(|data| data.remove::<String>(sought));
+    }
 }
 
 /// Names at the left, fields at the right.

@@ -475,24 +475,22 @@ fn pos(x: f32, y: f32) -> Pos2 {
 }
 
 #[test]
-fn saving_writes_the_file_and_closing_asks() {
+fn saving_writes_the_file_and_what_is_not_saved_is_known() {
     let mut run = Run::new("save", "merchant_shop");
-    assert!(run.stories.may_close());
+    assert!(run.stories.changed_paths().is_empty());
     let id = run.story().nodes[0].id.0;
     let from = run.title(id);
     run.drag(from, from + vec2(0.0, 200.0));
-    assert!(run.stories.title().ends_with('*'));
-    assert!(!run.stories.may_close());
-    assert!(matches!(run.stories.dialog, Some(Dialog::Close(_))));
-    run.key(Modifiers::NONE, Key::Escape);
-    assert!(!run.stories.leave);
+    // The window asks about this file before it closes.
+    let path = run.stories.current_path().unwrap();
+    assert_eq!(run.stories.changed_paths(), vec![path]);
     run.key(Modifiers::COMMAND, Key::S);
     assert!(!run.entry().changed());
     let path = run.stories.folder.join("stories/merchant_shop.json");
     let text = std::fs::read_to_string(path).unwrap();
     assert_eq!(text, run.story().to_json());
     assert_ne!(run.story(), &example("merchant_shop"));
-    assert!(run.stories.may_close());
+    assert!(run.stories.changed_paths().is_empty());
 }
 
 #[test]

@@ -1,11 +1,9 @@
 # The editor
 
-`mmo-editor` is the tool for the parts of the game that are data. It has three
-workspaces: the screens of the interface ("Interface"), the effects
-("Effects", see [Effects](#effects)), and what persons say and quests
-("Stories", see [Stories](#stories)). The buttons at the top right of every
-workspace switch between them. The placing of things on maps is meant to
-follow as a further workspace in the same program.
+`mmo-editor` is the tool for the parts of the game that are data: the screens
+of the interface, the effects (see [Effects](#effects)), and what persons say
+and quests (see [Stories](#stories)). The placing of things on maps is meant
+to follow in the same program.
 
 ```
 cargo run -p editor
@@ -14,6 +12,58 @@ cargo run -p editor
 It opens the screens in `assets/ui` (`--folder` names another folder) and
 starts with `hud`, the screen in the world; `--screen death` starts with a
 panel.
+
+## The window
+
+The window is the same whatever is worked on:
+
+* **Menus** at the top. File: new panel, save, save all, close the tab, show
+  the file in Explorer. Edit: undo, redo, and cut, copy, paste, duplicate,
+  rename and delete for the chosen element. View: show and hide the Project
+  panel and the Inspector, and what the open file has to show (snapping and
+  outlines for a screen, the views and the light for an effect). Help: the
+  keyboard shortcuts of what is open.
+* **Project** at the left: the folders `assets` and `data` as a tree. A click
+  on a folder opens it; a click on a screen, a component, `styles`, an effect
+  or a story opens that
+  file in the middle. The variants of an effect are under it. A picture
+  (`.png`), a model (`.gltf`, `.glb`) and a sound (`.wav`) open to be looked
+  at: the picture with its size, the model in a scene that the mouse turns,
+  the sound as its wave (the editor plays no sound). Files the editor has
+  nothing to open with (maps, tables) are listed greyed. A dot marks a file with changes that are not saved, a "!" one with
+  errors or warnings; the mouse over a row says what the file is. "Search
+  files" lists the files with those letters in their names, from all folders.
+  Right click: open, show in Explorer, copy the path; rename, duplicate and
+  delete for a file, "New folder…" for a folder. A renamed component is
+  followed by every screen and component that has instances of it, and one
+  that is still used cannot be deleted; an effect takes its variants along;
+  for every other file, what names it elsewhere is not changed. What is
+  deleted goes to the recycle bin. The screens have to be saved before one of
+  their files is renamed, copied or deleted. `hud`, `styles` and the tables
+  of the game cannot be renamed or deleted here. Files that are put into
+  the folders or taken away while the editor is open follow by themselves.
+* **Tabs** above the middle: one for every file that was opened. A click
+  brings a file to the front, the cross (or the middle button, or Ctrl+W)
+  closes it; the cross is a dot while the file has changes.
+* **Inspector** at the right: the fields of what is chosen.
+* **The line at the bottom**: what last happened, and at the right the open
+  file and what the workspace measures (zoom, mouse, time).
+
+The left and the right side can be made wider and narrower at their edges.
+Closing a tab or the window with changes that are not saved asks first: save,
+don't save, or cancel.
+
+A run without anything on the command line opens the files the last one had
+open and lays the window out as it was (`.editor/session.json` beside the
+assets, which is not checked in). `--open assets/models/barrel.gltf` starts
+with a file open, as a click on it would.
+
+For whoever adds a workspace: `editor/src/shell.rs` is all of the above, and
+`main.rs` hands a file to the workspace that opens it. A workspace gives the
+shell what it can do (`can`), its tools (`toolbar`), its panels (`sides`) and
+its middle (`center`), takes the commands of the menus (`run`), and says what
+the Project panel shows beside its files (`marks`). `viewer.rs` is the
+smallest example, `stories/mod.rs` the largest.
 
 ## Screens and panels
 
@@ -24,7 +74,7 @@ action bar, the target, the party, the banner), which the editor shows as
 dashed boxes. The format and the drawing are in `crates/interface`; the
 client and the editor draw a screen with the same code.
 
-There are two sorts, both listed at the top left:
+There are two sorts, both in the Project panel:
 
 * `hud` (`assets/ui/hud.json`) is on the screen all the time in the world.
 * **Panels** (`assets/ui/panels/*.json`) are the windows: the inventory, the
@@ -37,7 +87,8 @@ changes with the game (the places of the bag, a list of friends, a field to
 type in) is a game part: a box in the panel that the game fills. Move and
 resize the box; what is in it is code.
 
-"New panel" makes one with a frame and a title. For the game to show it:
+"New panel…" in the File menu (or "+" in the Project panel) makes one with a
+frame and a title. For the game to show it:
 
 1. Save it. It is `assets/ui/panels/<name>.json`.
 2. Give it an entry in `PANELS` in `crates/interface/src/panels.rs`, with the
@@ -66,7 +117,7 @@ pieces are put together from them:
   is shown that much of its width.
 * **Group**: holds elements together.
 
-"Fills" under "Place" lets an element be as wide or as high as what it is
+"Fills" under "Transform" lets an element be as wide or as high as what it is
 in: that is how the face of a button follows the size of the button.
 
 ## Scripts
@@ -130,8 +181,9 @@ in a running game.
 
 * **Make one:** right click an element, "Make a component of it". The element and
   all that is in it become the component, and an instance of it stays where it was.
-* **Use it:** drag a component from the "Components" list onto the screen.
-* **Change it:** click it in the list (or "Open component" on an instance). It is
+* **Use it:** drag a component from the Project panel (`ui/components`) onto
+  the screen.
+* **Change it:** click it there (or "Open component" on an instance). It is
   worked on like a screen of its own size; saving updates everything.
 * **Let go of it:** "Unpack" on an instance puts the elements of the component there
   as a group that no longer follows it.
@@ -146,10 +198,10 @@ components; one that would hold itself shows nothing.
 ## Styles
 
 The looks of images are in `assets/ui/styles.json`: boxes (a fill, a band, a
-rim, corners, a shadow) and lines. An image names its look; "Styles" below
-the list of screens opens the page where they are changed: the list at the
-left, the colours and widths of the chosen one at the right, and samples in
-the middle.
+rim, corners, a shadow) and lines. An image names its look; `styles` in the
+Project panel (`ui/styles.json`) opens the page where they are changed: the
+list at the left below the files, the colours and widths of the chosen one at
+the right, and samples in the middle.
 
 * "New style" makes a copy of the chosen style under a new name. Elements
   Images choose it under "Look" in their fields; "Edit" there opens it.
@@ -166,7 +218,7 @@ file was changed by hand.
 
 ## Working on a screen
 
-* **Left, below the screens:** the elements. Later in the list is drawn in
+* **Left, below the files ("Hierarchy"):** the elements. Later in the list is drawn in
   front. Drag an element to another place, or onto a frame or group to put it
   in. Double click or F2 renames. The triangle hides what is in an element.
 * **Middle:** the screen for a window of 2560 x 1440. Click to choose; again
@@ -175,12 +227,14 @@ file was changed by hand.
   of 10). Scroll zooms, the middle button or Space with a drag moves the
   view, F fits it again. Right click: a menu, with "Add here". Double click
   on a text goes to its words.
-* **Right:** the fields of the chosen element, or under "Preview values" the
+* **Right:** the fields of the chosen element ("Transform" first; "Script",
+  "Children" and "Visibility" are only there once the element is given them
+  with "Add behaviour" below, whose list can be searched, and the cross takes
+  them away again), or under "Preview values" the
   values the screen is shown with: change them to see a long name, an empty
   bar, a state in which something is hidden. They are not saved.
-* **Top:** save, undo, add an element, snapping, outlines of everything, the
-  shape of the window (to see how the anchors hold), the zoom, and the list
-  of all shortcuts.
+* **Top, below the menus:** add an element, snapping, outlines of everything,
+  the shape of the window (to see how the anchors hold), and the zoom.
 
 A running game reads a file again when it changes: save, and look at the
 game.
@@ -219,18 +273,19 @@ size) can be set on the right, with a slider or a colour field each, and is
 seen at once. Such settings are saved under a name as a **variant**, into
 `NAME.variants` beside the file; the game plays one as `NAME:VARIANT`.
 A variable that is not as the file says is shown brighter and has an arrow
-that puts it back; the variants of the chosen effect are also listed under it
-on the left; what is set for an effect is kept while another one is looked at,
+that puts it back; the variants of an effect are also listed under it
+in the Project panel; what is set for an effect is kept while another one is looked at,
 and lost when the editor is closed without saving it as a variant.
 `--effects-folder` names another folder, `--effect explosion` starts with an
 effect, `--effect campfire:blue` with one of its variants, and `--set
 smoke=2` or `--set flame=0.2,0.5,1` sets a variable as the panel would (for
 pictures).
 
-* **Left:** the effects of the folder. One whose file has errors or warnings
-  is marked; the mouse over it says what they are. A file that is put there or
-  changed while the editor is open appears by itself, and the chosen one plays
-  again from its beginning.
+* **Left:** the Project panel; the effects are in `vfx`, each with its
+  variants under it. One whose file has errors or warnings is marked; the
+  mouse over it says what they are. A file that is put there or changed while
+  the editor is open appears by itself, and the open one plays again from its
+  beginning.
 * **Middle:** the effect in a small scene: a ground with squares of one metre
   (blocks of five are a little lighter or darker), the caster at its middle,
   looking along +Z, and a post 12 m in front of it as the target. Drag turns
@@ -240,8 +295,9 @@ pictures).
   daylight. "Camera shake" lets the effect shake the view as in the game. A
   `dim` layer darkens the scene as it does the game's, as far as this camera is
   within its reach, and a `flash` layer fills this view with its light in the
-  same way (the panels are not covered). Tab hides and shows the panels.
-* **Bottom:** play and pause (Space), restart (Home), "Loop" (begins again once
+  same way (the panels are not covered). Tab hides and shows everything but
+  the scene.
+* **Bottom ("Timeline"):** restart (Home), play and pause (Space), "Loop" (begins again once
   the last particles are gone), the speed, and the time: drag the slider or
   the timeline to go to any moment, the arrow keys step by a thirtieth of a
   second. The timeline has one bar for every layer from its start to its end.
@@ -292,10 +348,7 @@ differ, it is in that.
 
 `mmo-editor --picture FILE` saves a picture of the editor and ends, without
 showing a window; `--select own/health` chooses an element first,
-`--outlines` shows all outlines. With `--effect NAME` or `--story KEY` the
-picture is of that workspace (one of the two, not both): see
-[Pictures of an effect](#pictures-of-an-effect) and
-[Pictures without a window](#pictures-without-a-window).
+`--outlines` shows all outlines.
 
 ## Stories
 
@@ -303,8 +356,8 @@ picture is of that workspace (one of the two, not both): see
 cargo run -p editor -- --story wolves_at_the_gate
 ```
 
-or click "Stories" at the top right. The workspace shows the stories in
-`data/stories` (`--data` names another folder of game data) as boxes with
+or click a story in the Project panel (`data/stories`; `--data` names another
+folder of game data). A story is shown as boxes with
 lines between them. A story is a conversation with somebody, a quest, or
 both. What the boxes mean and how a story runs is in
 [docs/story-graphs.md](../docs/story-graphs.md); the format, the checks and
@@ -312,8 +365,10 @@ the rules are in `crates/story`, which the server uses as well.
 
 ### The window
 
-* **Left:** all stories and all pieces, with what is a quest, what has
-  problems and what is not saved; new, rename, duplicate, delete. Below, the
+* **Left:** the Project panel lists the stories and, in `pieces`, the pieces,
+  with what has problems and what is not saved; "+" makes a new story or
+  piece, a right click renames, duplicates or deletes one. Below the files:
+  the pieces, to drag into a story, and the
   **outline**: the open
   story told as text, stage by stage, with a mark where something is wrong. A
   click shows the box that is told about.
@@ -440,7 +495,7 @@ over it. Neither groups nor notes change anything in the game.
 A piece is a group of boxes that several stories use, like "Take it and pay".
 It has **inputs**, which each story fills, an entrance, and named ways out.
 
-* **Use one:** drag it from the list at the left into the story, or right
+* **Use one:** drag it from the left (the Project panel or "Pieces") into the story, or right
   click, and take it from the menu. Its box has a slot for each input and a
   dot for each way out. A double click opens the piece.
 * **Make one:** "New piece", or choose boxes in a story, right click, "Make a
@@ -477,7 +532,7 @@ the quests without a storyline, and the stories that are only talk.
 * Double click on a card opens the story, on the name of a row renames it.
 * "+ New storyline" adds an empty row. It is kept once a quest is in it.
 
-To put a new quest into a storyline: "New story", tick "It is a quest", go to
+To put a new quest into a storyline: "New story…" (the "+" of the Project panel), tick "It is a quest", go to
 "Storylines", drag its card from "Quests without a storyline" to its place,
 and draw the arrow from the quest before. The tab "Story" has the same as
 fields. A change to several stories is one step for Ctrl+Z.
@@ -497,7 +552,7 @@ and why, and changes nothing at all.
 
 ### A small quest
 
-1. "New story", a name, tick "It is a quest".
+1. "New story…" in the "+" of the Project panel, a name, tick "It is a quest".
 2. Right click in the lane "Before it begins", "Spoken to". At the right
    choose who, and write what the player chooses ("Do you need help?").
 3. Drag from the dot of that box to an empty place, choose "Line", and write
@@ -560,7 +615,8 @@ that not everything has been looked at.
 * If a file was changed by somebody else since it was opened, saving asks
   whose version is to stay. A file that cannot be read completely is not
   shown and never written.
-* "Shortcuts" at the top right lists the mouse and the keys.
+* Help > Keyboard shortcuts lists the mouse and the keys. Save, undo and
+  redo are in the menus, as for every file.
 
 ### Pictures without a window
 
