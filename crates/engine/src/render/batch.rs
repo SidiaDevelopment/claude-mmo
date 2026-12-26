@@ -54,6 +54,8 @@ pub(super) struct LevelView {
     fov_y: f32,
     /// Of the picture, in pixels. 0: everything in full detail.
     height: f32,
+    /// For development: every mesh at this level, or at its coarsest.
+    forced: Option<usize>,
 }
 
 impl LevelView {
@@ -62,18 +64,31 @@ impl LevelView {
         eye: Vec3::ZERO,
         fov_y: 0.0,
         height: 0.0,
+        forced: None,
     };
+
+    /// Every mesh at this level, or at its coarsest.
+    pub fn forced(level: usize) -> Self {
+        Self {
+            forced: Some(level),
+            ..Self::FULL
+        }
+    }
 
     pub fn new(camera: &Camera, height: u32) -> Self {
         Self {
             eye: camera.position,
             fov_y: camera.fov_y,
             height: height as f32,
+            forced: None,
         }
     }
 
     /// For a mesh whose bounds have this middle and radius in the world.
     fn level(&self, mesh: &Mesh, middle: Vec3, radius: f32) -> usize {
+        if let Some(level) = self.forced {
+            return level.min(mesh.levels().saturating_sub(1));
+        }
         if self.height <= 0.0 {
             return 0;
         }
@@ -204,7 +219,7 @@ impl DrawList {
         for Batch { mesh, instances } in &self.batches {
             let sphere = sphere_of(mesh);
             let first = out.len() as u32;
-            if mesh.levels() < 2 || view.height <= 0.0 {
+            if mesh.levels() < 2 || (view.height <= 0.0 && view.forced.is_none()) {
                 out.extend(instances.iter().filter(|i| {
                     let (center, radius, _) = sphere(i);
                     wanted(center, radius)

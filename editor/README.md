@@ -59,7 +59,10 @@ pixels sharp and what it does outside of itself; whether a sound is made as
 loud as the others and loses the silence at its ends. A change is written at
 once, beside the file as `<name>.meta` if it differs from what the folder
 says in `assets/import.json`, and "As its folder says" takes it away again.
-`crates/engine/IMPORT.md` describes all of it. `--import-all` imports every
+The Inspector of a model shows what the import makes of it (points, the
+triangles of its levels of detail) and what is wrong or unusual about the
+file; View, "Level of detail" (or `--level 2`) shows one level, however
+near the model is. `crates/engine/IMPORT.md` describes all of it. `--import-all` imports every
 model and every picture of an effect without a window and stops.
 
 A run without anything on the command line opens the files the last one had

@@ -135,6 +135,10 @@ struct Options {
     /// them
     #[arg(long)]
     import_all: bool,
+    /// Show a model at this level of detail: 0 is the full one, 3 the
+    /// coarsest
+    #[arg(long, value_name = "LEVEL")]
+    level: Option<u32>,
     /// For pictures of what only shows after a click: question (an element
     /// is deleted and the editor asks about it on closing), new-panel,
     /// shortcuts, or search=TEXT in the Project panel.
@@ -1174,6 +1178,7 @@ fn run(options: Options) -> anyhow::Result<()> {
         if let Some(last) = &last {
             editor.restore(last);
         }
+        editor.viewer.level = options.level;
         if let Some(file) = &options.open {
             let path = editor.base.join(file);
             editor.open(&path, None);

@@ -126,6 +126,8 @@ pub(crate) struct Scene {
     pub show_cascades: bool,
     /// See `Context::set_levels_of_detail`.
     pub levels_of_detail: bool,
+    /// See `Context::force_level_of_detail`.
+    pub forced_level: Option<u32>,
     pub post: PostSettings,
     pub particles: ParticleSystem,
     /// The surfaces and ribbons of this frame; see `effects`.

@@ -37,7 +37,20 @@ a warning that names the file; unknown names count as not readable.
 Cannot happen: what is kept is named by the contents of the picture and
 its settings. If in doubt, delete `.import/`.
 
+### A model looks different far away than up close
+
+**Cause:** levels of detail. Far away, small pieces (nails, loaves,
+window bars) are gone and a figure has fewer triangles.
+**Fix:** to compare, `ctx.set_levels_of_detail(false)`. To look at one
+level: `mmo-editor.exe --open <model> --level 2 --picture <file>`.
+
 ## Tips
+
+### Check every model at once
+
+`cargo run -p engine --example model_report -- assets/models` (about 40 s).
+The only findings today are thigh joints of the townsfolk that move no
+vertex, because a robe hides them.
 
 ### A `.meta` only where something differs
 

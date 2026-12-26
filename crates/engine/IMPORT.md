@@ -40,8 +40,26 @@ files as they are. `Sound::loudness`, `peak` and `silence` measure a sound.
 
 ## Models
 
-A mesh is made ready when it is uploaded: see `crates/engine/MODELS.md`.
-A model has no settings of its own.
+A mesh is made ready when it is uploaded (`model_import.rs`); a model has no
+settings of its own.
+
+* **Order.** Vertices that are the same in everything become one, those no
+  triangle uses are dropped, and the triangles of each texture are put in
+  the order the graphics device works through fastest. The picture does
+  not change.
+* **Levels of detail.** A mesh with 600 triangles or more gets up to three
+  coarser lists of triangles (about a half, a quarter, an eighth). Each
+  instance is drawn with the coarsest one that is at most a pixel off at
+  its size in the picture (`MOST_ERROR_PIXELS`). Ground with layers or
+  displacement gets none. `Context::set_levels_of_detail(false)` switches
+  them off; `force_level_of_detail(Some(2))` shows one level everywhere, to
+  look at it. In the editor: View, "Level of detail", or `--level 2`.
+* **Checked.** `engine::inspect_model(path)` lists what is wrong or unusual
+  about a file: missing or oddly sized textures, too many triangles,
+  triangles without an area, vertices and joints that nothing uses, weights
+  that do not add up, a size or a place that cannot be meant. The editor
+  shows it in the Inspector. `cargo run -p engine --example model_report --
+  assets/models` prints it for a folder.
 
 ## Where a setting is written
 

@@ -91,6 +91,7 @@ impl Context {
                 shadow_quality: ShadowQuality::default(),
                 show_cascades: false,
                 levels_of_detail: true,
+                forced_level: None,
                 post: PostSettings::default(),
                 particles: ParticleSystem::default(),
                 surfaces: Default::default(),
@@ -718,7 +719,15 @@ impl Context {
     /// pixel off; switch it off to compare, with the triangles in
     /// [`render_stats`](Self::render_stats).
     pub fn set_levels_of_detail(&mut self, on: bool) {
+        self.scene.forced_level = None;
         self.scene.levels_of_detail = on;
+    }
+
+    /// For development: draws every mesh at this level of detail (0 is the
+    /// full one) or at its coarsest, however large it is in the picture.
+    /// `None` and [`set_levels_of_detail`](Self::set_levels_of_detail) end it.
+    pub fn force_level_of_detail(&mut self, level: Option<u32>) {
+        self.scene.forced_level = level;
     }
 
     pub fn levels_of_detail(&self) -> bool {

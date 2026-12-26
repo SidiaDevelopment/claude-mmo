@@ -492,7 +492,9 @@ impl MeshPass {
         let camera_frustum = Frustum::new(view_projection);
         // Shadows are of the same triangles as the picture: other ones would
         // throw shadows onto their own surface.
-        let level_view = if scene.levels_of_detail {
+        let level_view = if let Some(level) = scene.forced_level {
+            LevelView::forced(level as usize)
+        } else if scene.levels_of_detail {
             LevelView::new(&scene.camera, targets.size().1)
         } else {
             LevelView::FULL
@@ -1465,6 +1467,7 @@ mod tests {
             shadow_quality: ShadowQuality::SINGLE,
             show_cascades: false,
             levels_of_detail: true,
+            forced_level: None,
             post: Default::default(),
             particles: Default::default(),
             surfaces: Default::default(),
@@ -1783,6 +1786,7 @@ mod tests {
             shadow_quality: ShadowQuality::SINGLE,
             show_cascades: false,
             levels_of_detail: true,
+            forced_level: None,
             post: Default::default(),
             particles: Default::default(),
             surfaces: Default::default(),

@@ -10,7 +10,7 @@ use engine::egui::{
 use engine::{Camera, Color, Context, Mat4, Mesh, MeshData, Vec3};
 
 use crate::effects::{distance_to_fit, Orbit, Preset, Room, Scene};
-use crate::shell::{self, Keys, BAD, STAGE};
+use crate::shell::{self, Keys, BAD, DOUBT, STAGE};
 
 pub const KEYS: Keys = &[
     ("Drag", "Turn the model"),
@@ -115,6 +115,10 @@ struct Model {
     high: Vec3,
     vertices: usize,
     triangles: usize,
+    /// What the import makes of it.
+    stats: engine::ImportStats,
+    /// What is wrong or unusual about the file.
+    findings: Vec<String>,
 }
 
 /// What is measured of a sound as the game plays it.
@@ -150,6 +154,9 @@ pub struct Viewer {
     fit: bool,
     ground: Option<Mesh>,
     pub day: bool,
+    /// The level of detail every model is shown at; `None`: as the game
+    /// would choose for its size in the picture.
+    pub level: Option<u32>,
     /// How much a picture is enlarged; None: so that it fits.
     zoom: Option<f32>,
 }
@@ -168,6 +175,7 @@ impl Viewer {
             fit: true,
             ground: None,
             day: true,
+            level: None,
             zoom: None,
         }
     }
@@ -249,7 +257,10 @@ impl Viewer {
                 _ => {
                     let data = engine::load_gltf(path).map_err(|e| e.to_string())?;
                     let (low, high) = data.bounds().ok_or("it has no shape")?;
+                    let report = engine::inspect_model(path);
                     Ok(Shown::Model(Box::new(Model {
+                        stats: engine::ImportStats::of(&data),
+                        findings: report.findings.into_iter().map(|f| f.text).collect(),
                         vertices: data.vertices.len(),
                         triangles: data.indices.len() / 3,
                         data: Some(data),
@@ -291,6 +302,7 @@ impl Viewer {
             return;
         };
         ctx.set_camera(self.orbit.camera(&self.room));
+        ctx.force_level_of_detail(self.level);
         Scene::light(ctx, self.day);
         // It stands on the ground, in the middle.
         let middle = (model.low + model.high) * 0.5;
@@ -325,6 +337,22 @@ impl Viewer {
         if ui.add(day).clicked() {
             self.day = !self.day;
         }
+        ui.menu_button("Level of detail", |ui| {
+            let mut pick = |ui: &mut Ui, level: Option<u32>, name: &str| {
+                if ui
+                    .add(egui::Button::new(name).selected(self.level == level))
+                    .clicked()
+                {
+                    self.level = level;
+                    ui.close();
+                }
+            };
+            pick(ui, None, "As in the game");
+            pick(ui, Some(0), "Full");
+            pick(ui, Some(1), "First coarser");
+            pick(ui, Some(2), "Second coarser");
+            pick(ui, Some(3), "Coarsest");
+        });
         if ui
             .add(egui::Button::new("Show all of it").shortcut_text("F"))
             .clicked()
@@ -377,6 +405,15 @@ impl Viewer {
                         );
                         rows.push(("Triangles", model.triangles.to_string()));
                         rows.push(("Points", model.vertices.to_string()));
+                        rows.push(("Points, imported", model.stats.vertices_after.to_string()));
+                        let levels = model.stats.level_triangles.iter();
+                        let levels: Vec<String> = levels.map(usize::to_string).collect();
+                        let levels = if levels.is_empty() {
+                            "none".to_owned()
+                        } else {
+                            format!("{} triangles", levels.join(", "))
+                        };
+                        rows.push(("Levels of detail", levels));
                     }
                     Shown::Waiting | Shown::Broken(_) => {}
                 }
@@ -393,6 +430,15 @@ impl Viewer {
                 if matches!(open.shown, Shown::Model(_)) {
                     ui.add_space(8.0);
                     ui.weak("Width, height and depth, as the file has them.");
+                }
+                if let Shown::Model(model) = &open.shown {
+                    part(ui, "Checked");
+                    if model.findings.is_empty() {
+                        ui.weak("Nothing is wrong with it.");
+                    }
+                    for finding in &model.findings {
+                        ui.add(egui::Label::new(RichText::new(finding).color(DOUBT)).wrap());
+                    }
                 }
                 match &open.shown {
                     Shown::Picture(_, _, imported) => {

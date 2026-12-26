@@ -21,6 +21,14 @@ the device must have `Features::TEXTURE_COMPRESSION_BC`.
 **Fix:** `Mips::imported` leaves such pictures as they are; do the same in
 new code. Smaller levels may have any size: their blocks are filled up.
 
+### A switch for development has no effect
+
+Seen: `LevelView::forced` did nothing, because the code that draws took a
+shortcut for "no levels" before it asked the view.
+**Fix:** when a new mode is added beside an "off" state, look for every
+early return that tests the off state. Two pictures that are the same to
+the byte (`cmp a.png b.png`) show at once that nothing changed.
+
 ## Tips
 
 ### egui 0.38, as it is used here
