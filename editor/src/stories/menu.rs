@@ -718,10 +718,7 @@ fn same(ui: &mut Ui, words: Words, (id, at): (NodeId, SlotAt), kind: &Kind, ask:
     let mut boxes: Vec<NodeId> = slots.iter().map(|(id, _)| *id).collect();
     boxes.dedup();
     for id in boxes.iter().take(8) {
-        if let Some(node) = graph::node(words.story, *id) {
-            let label = graph::offer(&node.kind).label;
-            ui.weak(format!("{label} {id}"));
-        }
+        ui.weak(graph::box_name(words.story, *id));
     }
 }
 

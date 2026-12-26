@@ -228,8 +228,13 @@ impl Words<'_> {
         if let Some(words) = self.plain().value_box(kind) {
             return words;
         }
-        let lines = self.content(kind).lines();
-        lines
+        let mut content = self.content(kind);
+        if matches!(kind, Kind::ChangeRegard { .. } | Kind::Wait { .. }) {
+            // Not its heading: that is what it is called already.
+            content.items.remove(0);
+        }
+        content
+            .lines()
             .into_iter()
             .next()
             .map_or_else(String::new, |(_, l)| l)
@@ -265,6 +270,9 @@ impl Words<'_> {
             let ready = matches!(during, During::Stage { ready: true, .. });
             ready.then(|| Item::Text(Tone::Condition, "when all objectives are met".to_owned()))
         };
+        // Of a small box that lines come to: they arrive beside it, and not on
+        // the pin of its first field.
+        let heading = |words: &str| Item::Text(Tone::Name, words.to_owned());
         let shown = |field| fields::shown(*self, plain, kind, field);
         let field = |field| {
             let shown = shown(field);
@@ -341,11 +349,13 @@ impl Words<'_> {
                 }
             }
             Kind::ChangeRegard { .. } => {
+                items.push(heading("Regard"));
                 items.extend(slot(SlotAt::Who));
-                items.extend(named("regard +", Field::Slot(SlotAt::By)));
+                items.extend(named("changes by", Field::Slot(SlotAt::By)));
             }
             Kind::Wait { .. } => {
-                items.extend(named("wait seconds", Field::Slot(SlotAt::Seconds)));
+                items.push(heading("Wait"));
+                items.extend(named("seconds", Field::Slot(SlotAt::Seconds)));
             }
             Kind::Say { text, .. } => {
                 items.extend(slot(SlotAt::Speaker));

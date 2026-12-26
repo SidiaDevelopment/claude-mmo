@@ -35,21 +35,22 @@ pub fn show(ui: &mut Ui, play: &mut Try, library: &Library, index: usize) -> Opt
         open = play.arrive(&labels, false);
         ui.ctx().request_repaint();
     }
-    egui::ScrollArea::vertical()
-        .id_salt("try it")
-        .auto_shrink(false)
-        .show(ui, |ui| {
-            replay(ui, play, &labels);
-            conversation(ui, play, &labels, &mut open);
-            happens(ui, play, &labels);
-            quests(ui, play, &labels, index);
-            time(ui, play, &labels);
-            storyline(ui, play, &labels, index, &mut open);
-            party(ui, play, &labels, index);
-            moments(ui, play);
-            regards(ui, play, &labels, index);
-            pretend(ui, play, &labels, index);
-        });
+    let mut area = egui::ScrollArea::vertical().id_salt("try it");
+    if let Some(scrolled) = play.scrolled {
+        area = area.vertical_scroll_offset(scrolled);
+    }
+    area.auto_shrink(false).show(ui, |ui| {
+        replay(ui, play, &labels);
+        conversation(ui, play, &labels, &mut open);
+        happens(ui, play, &labels);
+        quests(ui, play, &labels, index);
+        time(ui, play, &labels);
+        storyline(ui, play, &labels, index, &mut open);
+        party(ui, play, &labels, index);
+        moments(ui, play);
+        regards(ui, play, &labels, index);
+        pretend(ui, play, &labels, index);
+    });
     open
 }
 

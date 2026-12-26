@@ -123,8 +123,9 @@ pub fn small_size(kind: &Kind) -> Option<Vec2> {
             let width = ((pins * 22.0 + 20.0) / 40.0).ceil().max(4.0) * 40.0;
             vec2(width, 46.0)
         }
-        Kind::Set { .. } | Kind::ChangeRegard { .. } => vec2(200.0, rows(2.0)),
-        Kind::Wait { .. } => vec2(160.0, rows(1.0)),
+        Kind::Set { .. } => vec2(200.0, rows(2.0)),
+        Kind::ChangeRegard { .. } => vec2(200.0, rows(3.0)),
+        Kind::Wait { .. } => vec2(160.0, rows(2.0)),
         _ => return None,
     })
 }

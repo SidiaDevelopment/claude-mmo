@@ -494,6 +494,7 @@ that not everything has been looked at.
 | `--add-menu SEARCH` | opens the menu for new boxes |
 | `--join BOX,CONDITION` | asks how a second condition is to be joined |
 | `--play STEPS` | tries the story |
+| `--scrolled PIXELS` | how far down "Try it" is scrolled |
 | `--rewards` | the table of rewards instead of the boxes |
 | `--find WORDS` | searches in all stories and pieces |
 | `--used ITEM` | lists where an item is used |

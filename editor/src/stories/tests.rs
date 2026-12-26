@@ -1528,3 +1528,40 @@ fn a_double_click_on_a_card_opens_its_story() {
     assert_eq!(run.stories.open, "the_scarred_pelt");
     assert!(!run.stories.in_lines());
 }
+
+#[test]
+fn the_pin_where_lines_arrive_is_clear_of_those_of_the_fields() {
+    for key in EXAMPLES {
+        let run = Run::new("pins", key);
+        for node in &run.story().nodes {
+            let drawn = run.stories.canvas.boxes.get(node.id).unwrap();
+            let Some(input) = drawn.input(node.at) else {
+                continue;
+            };
+            for (at, ..) in &drawn.slots {
+                let slot = drawn.slot(node.at, *at).unwrap();
+                assert!(slot.distance(input) > 11.0, "{key}, box {}", node.id);
+            }
+        }
+    }
+}
+
+#[test]
+fn lists_call_a_stage_by_the_number_that_is_on_it() {
+    let run = Run::new("names", "flour_for_the_baker");
+    let name = |id| graph::box_name(run.story(), NodeId(id));
+    assert_eq!(name(8), "Stage 2 (box 8)");
+    assert_eq!(name(24), "Line 24");
+    assert_eq!(name(999), "Box 999");
+}
+
+#[test]
+fn a_box_with_a_heading_is_described_by_what_it_holds() {
+    let run = Run::new("brief", "wolves_at_the_gate");
+    let library = run.stories.library.as_ref().unwrap();
+    let words = words::Words {
+        story: run.story(),
+        facts: &library.facts,
+    };
+    assert_eq!(words.brief(run.kind(66)), "Berta Pike");
+}

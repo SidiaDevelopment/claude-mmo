@@ -140,9 +140,8 @@ fn told(library: &Library, job: &Job, walked: Option<Walked>) -> Result {
     let story = entry.and_then(|index| library.entries[index].story());
     let rows = walked.findings.into_iter().map(|finding| {
         let node = finding.node;
-        let boxed = node.and_then(|id| graph::node(story?, id));
-        let mut place = match (node, boxed) {
-            (Some(id), Some(node)) => format!("{} {id}", graph::offer(&node.kind).label),
+        let mut place = match (node, story) {
+            (Some(id), Some(story)) => graph::box_name(story, id),
             (Some(id), None) => format!("Box {id}"),
             (None, _) => "The story".to_owned(),
         };

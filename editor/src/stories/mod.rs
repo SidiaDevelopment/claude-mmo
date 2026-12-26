@@ -94,6 +94,9 @@ pub struct StoryOptions {
     /// this number, so many steps of it: 1,3
     #[arg(long, value_name = "FINDING,STEPS", requires = "story", value_parser = two_boxes)]
     follow: Option<(u16, u16)>,
+    /// Stories: how far down "Try it" is scrolled.
+    #[arg(long, value_name = "PIXELS", requires = "story")]
+    scrolled: Option<f32>,
     /// Stories: put all boxes in order first. Nothing is saved.
     #[arg(long, requires = "story")]
     tidy_up: bool,
@@ -292,6 +295,7 @@ impl Stories {
             self.shown = Shown::Storylines;
         }
         self.wide = options.wide;
+        self.play.scrolled = options.scrolled;
         library.entries[index].look.frame = options.part.map(Frame::Part);
         if let Some(id) = options.chosen.map(NodeId) {
             let story = library.entries[index].story();

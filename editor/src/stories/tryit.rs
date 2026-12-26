@@ -91,6 +91,8 @@ pub struct Try {
     /// Somebody else in the party, who said yes to a quest.
     pub friend: Option<Sandbox>,
     pub replay: Option<Replay>,
+    /// For pictures: how far down it is scrolled.
+    pub scrolled: Option<f32>,
     search: Option<Search>,
     trails: HashMap<StoryId, Trail>,
     pub area: String,
@@ -123,6 +125,7 @@ impl Default for Try {
             back: Vec::new(),
             friend: None,
             replay: None,
+            scrolled: None,
             search: None,
             trails: HashMap::new(),
             area: String::new(),

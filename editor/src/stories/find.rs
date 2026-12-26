@@ -52,9 +52,10 @@ pub enum To {
 }
 
 fn box_name(entry: &Entry, id: NodeId) -> String {
-    let node = entry.story().and_then(|story| graph::node(story, id));
-    let label = node.map_or("Box", |node| graph::offer(&node.kind).label);
-    format!("{label} {id}")
+    match entry.story() {
+        Some(story) => graph::box_name(story, id),
+        None => format!("Box {id}"),
+    }
 }
 
 /// All that has these words. `only`: just this entry.

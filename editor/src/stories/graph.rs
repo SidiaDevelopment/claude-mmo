@@ -967,6 +967,22 @@ fn slot_for(kind: &Kind, type_: SlotType, constant: bool) -> Option<SlotAt> {
 
 // ------------------------------------------------------------ the boxes ---
 
+/// What a box is called in lists: "Line 12". A stage has the number that is on
+/// it, which is its place in the quest.
+pub fn box_name(story: &StoryFile, id: NodeId) -> String {
+    let Some(node) = node(story, id) else {
+        return format!("Box {id}");
+    };
+    let label = offer(&node.kind).label;
+    if matches!(node.kind, Kind::Stage { .. }) {
+        let stages = story::outline(story, &story::Titles::default()).stages;
+        if let Some(place) = stages.iter().position(|stage| stage.node == id) {
+            return format!("{label} {} (box {id})", place + 1);
+        }
+    }
+    format!("{label} {id}")
+}
+
 pub fn node(story: &StoryFile, id: NodeId) -> Option<&Node> {
     story.nodes.iter().find(|node| node.id == id)
 }

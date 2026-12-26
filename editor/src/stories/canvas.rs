@@ -1607,6 +1607,10 @@ impl Canvas {
         let Some(lit) = scene.around.lit.filter(|_| view.scale >= 0.3) else {
             return;
         };
+        let shown = || {
+            let all = self.boxes.all.iter();
+            all.filter(|drawn| !self.folds.hides(drawn.id))
+        };
         for node in &scene.story.nodes {
             for (slot, value) in graph::attached(&node.kind) {
                 let type_ = self.boxes.get(value).and_then(|drawn| drawn.type_);
@@ -1621,7 +1625,14 @@ impl Canvas {
                 let color = value_color(type_, Some(says));
                 let (length, middle) = ways::middle(way);
                 let wide = paint::chip_width(painter, &says.text, view.scale);
-                if length * view.scale > wide + 20.0 {
+                // Not on a box: it would cover its words.
+                let there = vec2(wide, 18.0 * view.scale) / view.scale;
+                let there = Rect::from_center_size(middle, there);
+                let covers = shown().any(|drawn| {
+                    let at = ats.get(&drawn.id);
+                    at.is_some_and(|at| drawn.rect(*at).intersects(there))
+                });
+                if length * view.scale > wide + 20.0 && !covers {
                     chip(
                         painter,
                         view.to_window(middle),
@@ -1649,8 +1660,7 @@ impl Canvas {
                 }
             }
         }
-        let shown = self.boxes.all.iter();
-        for drawn in shown.filter(|drawn| !self.folds.hides(drawn.id)) {
+        for drawn in shown() {
             let (Some(at), Some(says), Some(type_)) =
                 (ats.get(&drawn.id), lit.values.get(&drawn.id), drawn.type_)
             else {

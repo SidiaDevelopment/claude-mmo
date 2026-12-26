@@ -293,7 +293,7 @@ fn called(words: Words, id: NodeId) -> String {
     let Some(node) = graph::node(words.story, id) else {
         return "a box that is gone".to_owned();
     };
-    let title = format!("{} {id}", offer(&node.kind).label);
+    let title = graph::box_name(words.story, id);
     match words.brief(&node.kind) {
         brief if brief.is_empty() => title,
         brief => format!("{title}: {}", words::short(&brief, 30)),
