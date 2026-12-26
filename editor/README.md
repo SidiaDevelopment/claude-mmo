@@ -1,17 +1,9 @@
 # The editor
 
-<<<<<<< HEAD
 `mmo-editor` is the tool for the parts of the game that are data: the screens
-of the interface and the effects (see "Effects" below). The placing of things
-on maps is meant to follow in the same program.
-=======
-`mmo-editor` is the tool for the parts of the game that are data. It has three
-workspaces: the screens of the interface ("Interface"), the effects
-("Effects", see [Effects](#effects)), and what persons say and quests
-("Stories", see [Stories](#stories)). The buttons at the top right of every
-workspace switch between them. The placing of things on maps is meant to
-follow as a further workspace in the same program.
->>>>>>> main
+of the interface, the effects (see [Effects](#effects)), and what persons say
+and quests (see [Stories](#stories)). The placing of things on maps is meant
+to follow in the same program.
 
 ```
 cargo run -p editor
@@ -31,8 +23,9 @@ The window is the same whatever is worked on:
   panel and the Inspector, and what the open file has to show (snapping and
   outlines for a screen, the views and the light for an effect). Help: the
   keyboard shortcuts of what is open.
-* **Project** at the left: the folder `assets` as a tree. A click on a folder
-  opens it; a click on a screen, a component, `styles` or an effect opens that
+* **Project** at the left: the folders `assets` and `data` as a tree. A click
+  on a folder opens it; a click on a screen, a component, `styles`, an effect
+  or a story opens that
   file in the middle. The variants of an effect are under it. Files the editor
   has nothing to open with yet (models, sounds, maps, pictures) are listed
   greyed. A dot marks a file with changes that are not saved, a "!" one with
@@ -339,10 +332,7 @@ differ, it is in that.
 
 `mmo-editor --picture FILE` saves a picture of the editor and ends, without
 showing a window; `--select own/health` chooses an element first,
-`--outlines` shows all outlines. With `--effect NAME` or `--story KEY` the
-picture is of that workspace (one of the two, not both): see
-[Pictures of an effect](#pictures-of-an-effect) and
-[Pictures without a window](#pictures-without-a-window).
+`--outlines` shows all outlines.
 
 ## Stories
 
@@ -350,8 +340,8 @@ picture is of that workspace (one of the two, not both): see
 cargo run -p editor -- --story wolves_at_the_gate
 ```
 
-or click "Stories" at the top right. The workspace shows the stories in
-`data/stories` (`--data` names another folder of game data) as boxes with
+or click a story in the Project panel (`data/stories`; `--data` names another
+folder of game data). A story is shown as boxes with
 lines between them. A story is a conversation with somebody, a quest, or
 both. What the boxes mean and how a story runs is in
 [docs/story-graphs.md](../docs/story-graphs.md); the format, the checks and
@@ -359,8 +349,10 @@ the rules are in `crates/story`, which the server uses as well.
 
 ### The window
 
-* **Left:** all stories and all pieces, with what is a quest, what has
-  problems and what is not saved; new, rename, duplicate, delete. Below, the
+* **Left:** the Project panel lists the stories and, in `pieces`, the pieces,
+  with what has problems and what is not saved; "+" makes a new story or
+  piece, a right click renames, duplicates or deletes one. Below the files:
+  the pieces, to drag into a story, and the
   **outline**: the open
   story told as text, stage by stage, with a mark where something is wrong. A
   click shows the box that is told about.
@@ -487,7 +479,7 @@ over it. Neither groups nor notes change anything in the game.
 A piece is a group of boxes that several stories use, like "Take it and pay".
 It has **inputs**, which each story fills, an entrance, and named ways out.
 
-* **Use one:** drag it from the list at the left into the story, or right
+* **Use one:** drag it from the left (the Project panel or "Pieces") into the story, or right
   click, and take it from the menu. Its box has a slot for each input and a
   dot for each way out. A double click opens the piece.
 * **Make one:** "New piece", or choose boxes in a story, right click, "Make a
@@ -524,7 +516,7 @@ the quests without a storyline, and the stories that are only talk.
 * Double click on a card opens the story, on the name of a row renames it.
 * "+ New storyline" adds an empty row. It is kept once a quest is in it.
 
-To put a new quest into a storyline: "New story", tick "It is a quest", go to
+To put a new quest into a storyline: "New story…" (the "+" of the Project panel), tick "It is a quest", go to
 "Storylines", drag its card from "Quests without a storyline" to its place,
 and draw the arrow from the quest before. The tab "Story" has the same as
 fields. A change to several stories is one step for Ctrl+Z.
@@ -544,7 +536,7 @@ and why, and changes nothing at all.
 
 ### A small quest
 
-1. "New story", a name, tick "It is a quest".
+1. "New story…" in the "+" of the Project panel, a name, tick "It is a quest".
 2. Right click in the lane "Before it begins", "Spoken to". At the right
    choose who, and write what the player chooses ("Do you need help?").
 3. Drag from the dot of that box to an empty place, choose "Line", and write
@@ -607,7 +599,8 @@ that not everything has been looked at.
 * If a file was changed by somebody else since it was opened, saving asks
   whose version is to stay. A file that cannot be read completely is not
   shown and never written.
-* "Shortcuts" at the top right lists the mouse and the keys.
+* Help > Keyboard shortcuts lists the mouse and the keys. Save, undo and
+  redo are in the menus, as for every file.
 
 ### Pictures without a window
 
