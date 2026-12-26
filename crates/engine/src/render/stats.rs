@@ -47,7 +47,9 @@ pub struct RenderStats {
     pub gpu: GpuTiming,
 }
 
-/// What one pass of a frame was told to draw.
+/// What one pass of a frame was told to draw. `triangles` are those of the
+/// levels of detail that were chosen; see
+/// [`Context::set_levels_of_detail`](crate::Context::set_levels_of_detail).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PassStats {
     pub draw_calls: usize,
@@ -70,7 +72,7 @@ impl PassStats {
         for call in calls {
             stats.add(
                 call.mesh.parts(shape_only).len(),
-                call.mesh.triangles(),
+                call.mesh.triangles_at(call.level),
                 call.mesh.vertices(),
                 call.instances.len() as u32,
             );

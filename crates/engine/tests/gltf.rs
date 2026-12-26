@@ -568,3 +568,36 @@ fn empty_nodes_say_where_things_belong() {
     assert!(!marks.iter().any(|m| m.name == "boat"), "it has a mesh");
     assert!(engine::load_gltf_marks(models.join("missing.gltf")).is_err());
 }
+
+/// What the report says of the models of the game. Change the numbers when
+/// the models change; a new kind of finding is worth a look.
+#[test]
+fn the_games_models_have_nothing_wrong_but_joints_under_clothes() {
+    use engine::{inspect_model_sharing, FindingKind, Pictures};
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/models");
+    let pictures = Pictures::default();
+    let mut models = 0;
+    let mut joints = 0;
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "gltf") {
+            continue;
+        }
+        models += 1;
+        let report = inspect_model_sharing(&path, &pictures);
+        assert!(report.triangles > 0 && report.bounds.is_some());
+        for finding in report.findings {
+            // A thigh or a shin that a robe hides moves nothing.
+            assert_eq!(
+                finding.kind,
+                FindingKind::UnusedJoints,
+                "{}: {}",
+                path.display(),
+                finding.text
+            );
+            joints += 1;
+        }
+    }
+    assert!(models > 400, "{models} models");
+    assert!(joints < 30, "{joints} models with joints that move nothing");
+}

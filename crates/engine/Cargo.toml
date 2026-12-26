@@ -28,6 +28,8 @@ tracing.workspace = true
 intel_tex_2 = "0.5.0"
 serde_json = "1.0.157"
 serde = { workspace = true, features = ["derive"] }
+# Triangle order and levels of detail when a mesh is uploaded; see `import`.
+meshopt = "0.7.0"
 
 [dev-dependencies]
 # A pretend graphics device, to test the renderer without a real one.
