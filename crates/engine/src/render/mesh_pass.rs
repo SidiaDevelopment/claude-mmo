@@ -1978,9 +1978,9 @@ mod tests {
         for pipelines in [&pass.lit, &pass.shadows, &pass.depth] {
             assert!(pipelines.0.iter().any(|p| p.1 == Displaced));
         }
-        // The colour is shared, the height is not: plain materials do not keep
-        // it.
-        assert_eq!(uploader.textures.memory.count(), 3);
+        // The colour is shared, the detail is not: plain materials do not
+        // keep the height, and have it in two pictures.
+        assert_eq!(uploader.textures.memory.count(), 4);
     }
 
     #[test]

@@ -25,6 +25,17 @@ it. [engine.md](engine.md) lists what was found for egui.
 **Fix:** take what clippy proposes. Two that came up: `Id::new` of egui is
 deprecated (`Id::unique`), and `push_str("\n")` wants `push('\n')`.
 
+### A build says "Finished" and the program is the old one
+
+Seen: a copy of the sources (made with `git archive` to build the state
+before a change) was built into the same target directory as the
+worktree. Both trees have the same names for cargo, and it compares
+times: whichever was built last makes the other one look up to date, and
+`debug/*.exe` stays what the last real build made.
+**Fix:** a target directory of its own for every copy of the sources. If
+it happened: `cargo clean -p <crate>` for the crates that differ, then
+build. `cmp` of two programs shows whether they are the same.
+
 ## Tips
 
 ### Lint and test one crate

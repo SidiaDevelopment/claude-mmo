@@ -48,6 +48,8 @@ struct Demo {
     grass: engine::PassStats,
     /// Draw calls, instances and triangles of all frames.
     shadows: (f64, f64, f64),
+    /// How many textures the last frame had, and their bytes.
+    textures: (usize, u64),
     render_times: Vec<std::time::Duration>,
     /// The rest of a frame, without the UI: here mostly the particles.
     app_times: Vec<std::time::Duration>,
@@ -109,6 +111,7 @@ impl Demo {
             frames: 0,
             seconds: 0.0,
             screenshot: None,
+            textures: (0, 0),
             grass: Default::default(),
             shadows: Default::default(),
             render_times: Vec::new(),
@@ -136,6 +139,10 @@ impl App for Demo {
         ctx.dim_scene(self.options.dim);
         self.seconds = ctx.elapsed();
         self.grass = ctx.render_stats().grass;
+        self.textures = (
+            ctx.render_stats().textures,
+            ctx.render_stats().texture_bytes,
+        );
         let shadows = ctx.render_stats().shadows;
         self.shadows.0 += shadows.draw_calls as f64;
         self.shadows.1 += shadows.instances as f64;
@@ -249,6 +256,12 @@ fn main() -> ExitCode {
         }
     };
     let wants_screenshot = options.screenshot.is_some();
+    // Pictures are compressed and kept only where this says so, so that the
+    // pictures the demo takes stay what they were.
+    let kept = std::env::var_os("MMO_IMPORT_CACHE").is_some();
+    if kept {
+        engine::import::set_cache(Some(engine::import::cache_beside(&options.assets)));
+    }
     let config = AppConfig {
         title: "Engine demo".into(),
         size: options.size,
@@ -266,7 +279,13 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if kept {
+        // So that the next run finds all of them.
+        engine::import::wait();
+    }
     println!("{} frames in {:.2} s", demo.frames, demo.seconds);
+    let (textures, bytes) = demo.textures;
+    println!("textures: {textures} with {:.1} MB", bytes as f64 / 1e6);
     println!(
         "shadows, average of a frame: {:.0} draw calls, {:.0} instances, {:.0} triangles",
         demo.shadows.0 / demo.frames as f64,

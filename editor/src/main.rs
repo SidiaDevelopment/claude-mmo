@@ -966,6 +966,8 @@ fn import_all(ctx: &mut Context, assets: &Path) -> String {
             }
         }
     }
+    // What is still being compressed belongs to this run.
+    engine::import::wait();
     let kept = engine::import::cache().map_or("nowhere".to_owned(), |c| c.display().to_string());
     let mut said = format!(
         "imported {models} models and {pictures} pictures of effects in {:.1} s; kept in {kept}",

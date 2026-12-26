@@ -18,8 +18,11 @@ struct GroundSettings {
 @group(1) @binding(0) var base_color: texture_2d<f32>;
 @group(1) @binding(1) var base_color_sampler: sampler;
 // Only for materials with detail: direction to the right and up, roughness, and
-// how metallic it is, or for ground its height. See `detail.rs`.
+// how metallic it is, or for ground its height. Ground has all four in this
+// one. Everything else has the first two here and the others in the picture
+// after it, so that both can be compressed. See `detail.rs`.
 @group(1) @binding(2) var detail_map: texture_2d<f32>;
+@group(1) @binding(8) var surface_map: texture_2d<f32>;
 // Only for ground.
 @group(1) @binding(3) var layer_1: texture_2d<f32>;
 @group(1) @binding(4) var layer_2: texture_2d<f32>;
@@ -291,6 +294,14 @@ fn detail_of(texel: vec4<f32>) -> Detail {
     return Detail((texel.xy * 255.0 - 128.0) / 127.0, texel.z, texel.w);
 }
 
+// Of a surface that is not ground.
+fn detail_at(uv: vec2<f32>) -> Detail {
+    return detail_of(vec4<f32>(
+        textureSample(detail_map, base_color_sampler, uv).rg,
+        textureSample(surface_map, base_color_sampler, uv).rg,
+    ));
+}
+
 fn brightness(color: vec3<f32>) -> f32 {
     return dot(color, vec3<f32>(0.2126, 0.7152, 0.0722));
 }
@@ -407,8 +418,7 @@ fn fs_detailed(in: VertexOutput) -> @location(0) vec4<f32> {
     if globals.detail.x == 0.0 {
         return vec4<f32>(shade(in, base.rgb), 1.0);
     }
-    let detail = detail_of(textureSample(detail_map, base_color_sampler, in.uv));
-    return vec4<f32>(shade_detailed(in, base.rgb, detail), 1.0);
+    return vec4<f32>(shade_detailed(in, base.rgb, detail_at(in.uv)), 1.0);
 }
 
 // How much of a layer is seen. Its high parts are ahead of the low ones, but at
@@ -568,7 +578,7 @@ fn fs_masked(in: VertexOutput) -> @location(0) vec4<f32> {
 @fragment
 fn fs_detailed_masked(in: VertexOutput) -> @location(0) vec4<f32> {
     let base = textureSample(base_color, base_color_sampler, in.uv);
-    let detail = detail_of(textureSample(detail_map, base_color_sampler, in.uv));
+    let detail = detail_at(in.uv);
     let coverage = coverage_of(base.a);
     if coverage <= 0.0 {
         discard;
