@@ -573,7 +573,7 @@ impl Canvas {
                 // A "not" that has something already.
                 let slot = slot.or(drawn.slots.first()).map(|(slot, _)| *slot);
                 let Some(slot) = slot else {
-                    return Some(if node.kind.is_logic() {
+                    return Some(if node.kind.is_value() {
                         "A check asks nothing else. Join two of them with an \"and\" or an \"or\"."
                             .to_owned()
                     } else {
@@ -608,7 +608,7 @@ impl Canvas {
         if now == Some(logic) {
             return None;
         }
-        if graph::is_taken(story, pin) && graph::node(story, logic)?.kind.is_logic() {
+        if graph::is_taken(story, pin) && graph::node(story, logic)?.kind.is_value() {
             self.menu = Some(Menu::new(What::Join { pin, logic }, at.0, at.1));
             return None;
         }
@@ -1001,7 +1001,7 @@ impl Canvas {
         Tree {
             pin: line,
             boxes: root.map_or_else(BTreeSet::new, |id| graph::behind(story, id)),
-            used: story.nodes.iter().flat_map(|n| n.kind.asks()).collect(),
+            used: story.nodes.iter().flat_map(|n| n.kind.uses()).collect(),
         }
     }
 

@@ -193,12 +193,9 @@ fn quests(ui: &mut Ui, play: &Try, labels: &Labels) {
             };
             for (i, objective) in objectives.iter().enumerate() {
                 let count = quest.counts.get(i).copied().unwrap_or(0);
-                let done = count >= objective.count;
-                let row = format!(
-                    "{}: {count} of {}",
-                    words.objective(objective),
-                    objective.count
-                );
+                let most = story.number_in(&objective.count).unwrap_or(1);
+                let done = i64::from(count) >= most;
+                let row = format!("{}: {count} of {most}", words.objective(objective));
                 let color = if done {
                     skin::GAIN
                 } else {

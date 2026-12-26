@@ -169,7 +169,7 @@ impl Builder<'_> {
                 continue;
             };
             for (_, to) in outputs(kind) {
-                let step = self.kinds.get(&to).is_some_and(|kind| !kind.is_logic());
+                let step = self.kinds.get(&to).is_some_and(|kind| !kind.is_value());
                 if step && self.known.insert(to) {
                     open.push_back(self.put(to, Some(index)));
                 }
@@ -178,7 +178,7 @@ impl Builder<'_> {
     }
 
     fn logic(&mut self, id: NodeId, slot: Slot, depth: usize) -> Option<Logic> {
-        let kind = self.kinds.get(&id).copied().filter(|k| k.is_logic())?;
+        let kind = self.kinds.get(&id).copied().filter(|k| k.is_value())?;
         if depth > DEEPEST || !self.known.insert(id) {
             return None;
         }
@@ -278,7 +278,7 @@ impl Plan {
             .iter()
             .flat_map(|node| outputs(&node.kind).map(|(_, to)| to))
             .collect();
-        let steps = || story.nodes.iter().filter(|node| !node.kind.is_logic());
+        let steps = || story.nodes.iter().filter(|node| !node.kind.is_value());
         for first in [true, false] {
             for node in steps().filter(|node| first != led_to.contains(&node.id)) {
                 if let Some(root) = builder.root(node.id) {
@@ -310,9 +310,9 @@ impl Plan {
             }
         }
         // What nothing asks: first those that are the end of a tree.
-        let asked: HashSet<NodeId> = story.nodes.iter().flat_map(|n| n.kind.asks()).collect();
+        let asked: HashSet<NodeId> = story.nodes.iter().flat_map(|n| n.kind.uses()).collect();
         for first in [true, false] {
-            let boxes = story.nodes.iter().filter(|node| node.kind.is_logic());
+            let boxes = story.nodes.iter().filter(|node| node.kind.is_value());
             for node in boxes.filter(|node| first != asked.contains(&node.id)) {
                 let logic = builder.logic(node.id, Slot::When, 1);
                 plan.unused.extend(logic);

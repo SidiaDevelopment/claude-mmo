@@ -1,10 +1,10 @@
 //! Stories in words: what a box shows on the canvas, conditions, and the
 //! problems that the checks find.
 
-use story::file::{During, Kind, Objective, ObjectiveKind, Op, SetOp, Stack, StoryFile};
-use story::{NodeId, Outcome, Phase, Problem, VarId, Weather};
+use story::file::{During, Key, Kind, Number, Objective, ObjectiveKind, SetOp, Stack, StoryFile};
+use story::{NodeId, Outcome, Phase, Problem, SlotType, VarId, Weather};
 
-use super::facts::{label, Facts};
+use super::facts::Facts;
 use super::graph::{self, offer, Pin};
 use super::vars;
 
@@ -68,26 +68,6 @@ pub fn phase(phase: Phase) -> &'static str {
         Phase::Active => "active",
         Phase::Done => "done",
         Phase::Failed => "failed",
-    }
-}
-
-pub const OPS: [Op; 6] = [
-    Op::Equal,
-    Op::NotEqual,
-    Op::Below,
-    Op::AtMost,
-    Op::Above,
-    Op::AtLeast,
-];
-
-pub fn op(op: Op) -> &'static str {
-    match op {
-        Op::Equal => "is",
-        Op::NotEqual => "is not",
-        Op::Below => "is less than",
-        Op::AtMost => "is at most",
-        Op::Above => "is more than",
-        Op::AtLeast => "is at least",
     }
 }
 
@@ -183,53 +163,47 @@ impl Words<'_> {
         self.plain().condition(when)
     }
 
-    fn stacks(&self, stacks: &[Stack], gold: u32, xp: u32) -> Option<String> {
-        let mut parts: Vec<String> = stacks
-            .iter()
-            .map(|stack| {
-                format!(
-                    "{} x {}",
-                    stack.count,
-                    label(&self.facts.items, &stack.item)
-                )
-            })
-            .collect();
-        if gold > 0 {
-            parts.push(format!("{gold} gold"));
-        }
-        if xp > 0 {
-            parts.push(format!("{xp} experience"));
-        }
+    fn stacks(
+        &self,
+        stacks: &[Stack],
+        gold: Option<&Number>,
+        xp: Option<&Number>,
+    ) -> Option<String> {
+        let plain = self.plain();
+        let items = stacks.iter().map(|stack| {
+            let item = plain.thing(&stack.item, SlotType::Item);
+            format!("{} x {item}", plain.number(&stack.count))
+        });
+        let mut parts: Vec<String> = items.collect();
+        parts.extend(gold.and_then(|gold| plain.amount(gold, "gold")));
+        parts.extend(xp.and_then(|xp| plain.amount(xp, "experience")));
         (!parts.is_empty()).then(|| parts.join(", "))
-    }
-
-    pub fn target<'b>(&'b self, kind: ObjectiveKind, key: &'b str) -> &'b str {
-        let things = match kind {
-            ObjectiveKind::Kill => &self.facts.monsters,
-            ObjectiveKind::Collect => &self.facts.items,
-            ObjectiveKind::Talk => &self.facts.who,
-            ObjectiveKind::Reach => &self.facts.spots,
-        };
-        label(things, key)
     }
 
     pub fn objective(&self, objective: &Objective) -> String {
         let what = objective_kind(objective.kind);
-        let target = self.target(objective.kind, &objective.target);
+        let takes = match objective.kind {
+            ObjectiveKind::Kill => SlotType::Monster,
+            ObjectiveKind::Collect => SlotType::Item,
+            ObjectiveKind::Talk => SlotType::Person,
+            ObjectiveKind::Reach => SlotType::Spot,
+        };
+        let target = self.plain().thing(&objective.target, takes);
+        let count = self.plain().number(&objective.count);
         match objective.kind {
-            ObjectiveKind::Talk | ObjectiveKind::Reach if objective.count == 1 => {
+            ObjectiveKind::Talk | ObjectiveKind::Reach if count == "1" => {
                 format!("{what} {target}")
             }
-            _ => format!("{what} {} x {target}", objective.count),
+            _ => format!("{what} {count} x {target}"),
         }
     }
 
-    pub fn speaker<'b>(&'b self, speaker: &'b str) -> &'b str {
-        match speaker {
-            "" => "The one spoken to",
-            "player" => "The player",
-            "narrator" => "The narrator",
-            key => label(&self.facts.who, key),
+    pub fn speaker(&self, speaker: &Key) -> String {
+        match speaker.written().map(String::as_str) {
+            Some("") => "The one spoken to".to_owned(),
+            Some("player") => "The player".to_owned(),
+            Some("narrator") => "The narrator".to_owned(),
+            _ => self.plain().thing(speaker, SlotType::Person),
         }
     }
 
@@ -255,7 +229,7 @@ impl Words<'_> {
             Kind::Talk {
                 who, topic, during, ..
             } => {
-                rows.push((Tone::Name, label(&self.facts.who, who).to_owned()));
+                rows.push((Tone::Name, self.plain().thing(who, SlotType::Person)));
                 if !topic.trim().is_empty() {
                     rows.push((Tone::Text, format!("\"{}\"", self.text(topic))));
                 }
@@ -264,34 +238,27 @@ impl Words<'_> {
             Kind::OnKill {
                 monster, during, ..
             } => {
-                let monster = label(&self.facts.monsters, monster);
-                rows.push((Tone::Name, monster.to_owned()));
+                rows.push((Tone::Name, self.plain().thing(monster, SlotType::Monster)));
                 rows.extend(ready(during));
             }
             Kind::OnPickup { item, during, .. } => {
-                rows.push((Tone::Name, label(&self.facts.items, item).to_owned()));
+                rows.push((Tone::Name, self.plain().thing(item, SlotType::Item)));
                 rows.extend(ready(during));
             }
             Kind::Say { speaker, text, .. } => {
-                if !speaker.is_empty() {
-                    rows.push((Tone::Name, self.speaker(speaker).to_owned()));
+                if speaker.written().is_none_or(|key| !key.is_empty()) {
+                    rows.push((Tone::Name, self.speaker(speaker)));
                 }
                 rows.push(written(text));
             }
             Kind::Choice { .. } | Kind::Random { .. } | Kind::Shop {} | Kind::Branch { .. } => {}
-            Kind::Check { .. } | Kind::And { .. } | Kind::Or { .. } | Kind::Not { .. } => {
-                let words = self.plain().logic_box(kind);
-                rows.extend(words.map(|words| (Tone::Text, words)));
-            }
             Kind::Set { var, op, value, .. } => {
                 let tone = match vars::name(self.story, *var) {
                     Some(_) => Tone::Text,
                     None => Tone::Empty,
                 };
-                rows.push((
-                    tone,
-                    format!("\"{}\" {} {value}", self.var(*var), set_op(*op)),
-                ));
+                let (var, value) = (self.var(*var), self.plain().number(value));
+                rows.push((tone, format!("\"{var}\" {} {value}", set_op(*op))));
             }
             Kind::Exchange {
                 take,
@@ -301,8 +268,8 @@ impl Words<'_> {
                 give_xp,
                 ..
             } => {
-                let takes = self.stacks(take, *take_gold, 0);
-                let gives = self.stacks(give, *give_gold, *give_xp);
+                let takes = self.stacks(take, Some(take_gold), None);
+                let gives = self.stacks(give, Some(give_gold), Some(give_xp));
                 if takes.is_none() && gives.is_none() {
                     rows.push((Tone::Empty, "(nothing yet)".to_owned()));
                 }
@@ -328,6 +295,10 @@ impl Words<'_> {
                 rows.push((Tone::Text, words.to_owned()));
             }
             Kind::Notify { text, .. } => rows.push(written(text)),
+            kind => {
+                let words = self.plain().value_box(kind);
+                rows.extend(words.map(|words| (Tone::Text, words)));
+            }
         }
         let pins = graph::pins(kind).into_iter();
         content.pins = pins.map(|pin| (pin, self.pin(kind, pin))).collect();

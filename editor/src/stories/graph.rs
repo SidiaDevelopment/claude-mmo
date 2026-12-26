@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use engine::egui::{Rect, Vec2};
 use story::file::{
-    Check, ChoiceOption, During, Kind, Node, Objective, Op, Out, SetOp, Stack, StoryFile,
+    ChoiceOption, During, Kind, MathOp, Node, Objective, Op, Out, Question, SetOp, Stack, StoryFile,
 };
-use story::{NodeId, Outcome, VarId, MAX_PARTS};
+use story::{NodeId, Outcome, Phase, VarId, MAX_PARTS};
 
 /// The canvas pulls boxes onto multiples of this.
 pub const GRID: i32 = 20;
@@ -49,7 +49,7 @@ pub struct Offer {
 }
 
 /// All kinds, in the order of the menu.
-pub const OFFERS: [Offer; 18] = [
+pub const OFFERS: [Offer; 32] = [
     Offer {
         name: "talk",
         label: "Spoken to",
@@ -99,9 +99,93 @@ pub const OFFERS: [Offer; 18] = [
         group: Group::Deciding,
     },
     Offer {
-        name: "check",
-        label: "Check",
-        about: "Asks for one thing: an item, a variable, the hour. Says yes or no.",
+        name: "item",
+        label: "Item",
+        about: "One sort of item, for all slots it is attached to.",
+        group: Group::Conditions,
+    },
+    Offer {
+        name: "monster",
+        label: "Monster",
+        about: "One sort of monster, for all slots it is attached to.",
+        group: Group::Conditions,
+    },
+    Offer {
+        name: "person",
+        label: "Person",
+        about: "Somebody of the town, for all slots it is attached to.",
+        group: Group::Conditions,
+    },
+    Offer {
+        name: "number",
+        label: "Number",
+        about: "One number, for all slots it is attached to.",
+        group: Group::Conditions,
+    },
+    Offer {
+        name: "var",
+        label: "Variable",
+        about: "The value of a variable of the story.",
+        group: Group::Conditions,
+    },
+    Offer {
+        name: "carried",
+        label: "Carried",
+        about: "How many of an item the player carries.",
+        group: Group::Conditions,
+    },
+    Offer {
+        name: "gold",
+        label: "Gold",
+        about: "How much gold the player has.",
+        group: Group::Conditions,
+    },
+    Offer {
+        name: "level",
+        label: "Level",
+        about: "The level of the player.",
+        group: Group::Conditions,
+    },
+    Offer {
+        name: "hour",
+        label: "Hour",
+        about: "The hour of the day in the game, 0 to 23.",
+        group: Group::Conditions,
+    },
+    Offer {
+        name: "objective",
+        label: "Objective",
+        about: "How far an objective of the current stage is.",
+        group: Group::Conditions,
+    },
+    Offer {
+        name: "roll",
+        label: "Roll",
+        about: "A number by chance, the same for the whole conversation.",
+        group: Group::Conditions,
+    },
+    Offer {
+        name: "math",
+        label: "Calculate",
+        about: "Two numbers added, multiplied, or the lower of them.",
+        group: Group::Conditions,
+    },
+    Offer {
+        name: "compare",
+        label: "Compare",
+        about: "Says yes if two numbers are like this to each other.",
+        group: Group::Conditions,
+    },
+    Offer {
+        name: "is",
+        label: "Is it so",
+        about: "Asks for a quest, its stage or the weather. Says yes or no.",
+        group: Group::Conditions,
+    },
+    Offer {
+        name: "chance",
+        label: "Chance",
+        about: "Says yes so many times out of 100.",
         group: Group::Conditions,
     },
     Offer {
@@ -205,26 +289,26 @@ pub fn new_kind(name: &str, story: &StoryFile, defaults: &Defaults) -> Option<Ki
     let when = None;
     Some(match name {
         "talk" => Kind::Talk {
-            who: who.unwrap_or_else(|| defaults.who.clone()),
+            who: who.unwrap_or_else(|| defaults.who.as_str().into()),
             topic: String::new(),
             during: During::Always,
             when,
             next: None,
         },
         "on_kill" => Kind::OnKill {
-            monster: defaults.monster.clone(),
+            monster: defaults.monster.as_str().into(),
             during: During::Active,
             when,
             next: None,
         },
         "on_pickup" => Kind::OnPickup {
-            item: defaults.item.clone(),
+            item: defaults.item.as_str().into(),
             during: During::Active,
             when,
             next: None,
         },
         "say" => Kind::Say {
-            speaker: String::new(),
+            speaker: "".into(),
             text: String::new(),
             next: None,
         },
@@ -236,12 +320,47 @@ pub fn new_kind(name: &str, story: &StoryFile, defaults: &Defaults) -> Option<Ki
             yes: None,
             no: None,
         },
-        "check" => Kind::Check {
-            test: Check::Hour {
-                op: Op::AtLeast,
-                value: 8.into(),
+        "item" => Kind::Item {
+            item: defaults.item.clone(),
+        },
+        "monster" => Kind::Monster {
+            monster: defaults.monster.clone(),
+        },
+        "person" => Kind::Person {
+            person: defaults.who.clone(),
+        },
+        "number" => Kind::Number { value: 1 },
+        "var" => Kind::Var {
+            var: story.vars.first().map_or(VarId(0), |var| var.id),
+        },
+        "carried" => Kind::Carried {
+            item: defaults.item.as_str().into(),
+        },
+        "gold" => Kind::Gold {},
+        "level" => Kind::Level {},
+        "hour" => Kind::Hour {},
+        "objective" => Kind::Objective { n: 1 },
+        "roll" => Kind::Roll {
+            from: 1.into(),
+            to: 6.into(),
+        },
+        "math" => Kind::Math {
+            a: 1.into(),
+            op: MathOp::Plus,
+            b: 1.into(),
+        },
+        "compare" => Kind::Compare {
+            a: 1.into(),
+            op: Op::AtLeast,
+            b: 1.into(),
+        },
+        "is" => Kind::Is {
+            question: Question::Quest {
+                story: None,
+                value: Phase::Active,
             },
         },
+        "chance" => Kind::Chance { percent: 50.into() },
         "and" => Kind::And { inputs: Vec::new() },
         "or" => Kind::Or { inputs: Vec::new() },
         "not" => Kind::Not { input: None },
@@ -251,15 +370,15 @@ pub fn new_kind(name: &str, story: &StoryFile, defaults: &Defaults) -> Option<Ki
         "set" => Kind::Set {
             var: story.vars.first().map_or(VarId(0), |var| var.id),
             op: SetOp::To,
-            value: 1,
+            value: 1.into(),
             next: None,
         },
         "exchange" => Kind::Exchange {
             take: Vec::new(),
-            take_gold: 0,
+            take_gold: 0.into(),
             give: Vec::new(),
-            give_gold: 0,
-            give_xp: 0,
+            give_gold: 0.into(),
+            give_xp: 0.into(),
             ok: None,
             failed: None,
         },
@@ -326,12 +445,7 @@ pub fn pins(kind: &Kind) -> Vec<Pin> {
         Kind::Random { outs } => (0..outs.len()).map(Pin::Out).collect(),
         Kind::Exchange { .. } => vec![Pin::Ok, Pin::Failed],
         Kind::Stage { .. } => vec![Pin::Done],
-        Kind::Shop {}
-        | Kind::Finish { .. }
-        | Kind::Check { .. }
-        | Kind::And { .. }
-        | Kind::Or { .. }
-        | Kind::Not { .. } => Vec::new(),
+        _ => Vec::new(),
     }
 }
 
@@ -389,9 +503,14 @@ pub fn outputs(kind: &Kind) -> impl Iterator<Item = (Pin, NodeId)> + '_ {
     pins.filter_map(|pin| Some((pin, target(kind, pin)?)))
 }
 
+/// A value box that joins nothing: its sentence says it all.
+pub fn is_plain(kind: &Kind) -> bool {
+    kind.is_value() && !matches!(kind, Kind::And { .. } | Kind::Or { .. } | Kind::Not { .. })
+}
+
 /// Whether a flow line can lead to it: no run begins there, and it is a step.
 pub fn has_input(kind: &Kind) -> bool {
-    !kind.is_entry() && !kind.is_logic()
+    !kind.is_entry() && !kind.is_value()
 }
 
 // ------------------------------------------------------- the conditions ---
@@ -495,11 +614,11 @@ pub fn attached(kind: &Kind) -> impl Iterator<Item = (Slot, NodeId)> + '_ {
 pub fn behind(story: &StoryFile, id: NodeId) -> BTreeSet<NodeId> {
     let (mut found, mut open) = (BTreeSet::new(), vec![id]);
     while let Some(id) = open.pop() {
-        let Some(node) = node(story, id).filter(|node| node.kind.is_logic()) else {
+        let Some(node) = node(story, id).filter(|node| node.kind.is_value()) else {
             continue;
         };
         if found.insert(id) {
-            open.extend(node.kind.asks());
+            open.extend(node.kind.uses());
         }
     }
     found
@@ -513,7 +632,7 @@ pub fn attach(
     logic: NodeId,
 ) -> Result<(), Refused> {
     let from = &node(story, logic).ok_or(Refused::Missing)?.kind;
-    if !from.is_logic() {
+    if !from.is_value() {
         return Err(Refused::NoCondition);
     }
     let kind = &node(story, to).ok_or(Refused::Missing)?.kind;
@@ -573,7 +692,7 @@ pub fn join(
     if behind(story, logic).contains(&pin.0) {
         return Err(Refused::Circle);
     }
-    if !node(story, logic).is_some_and(|node| node.kind.is_logic()) {
+    if !node(story, logic).is_some_and(|node| node.kind.is_value()) {
         return Err(Refused::NoCondition);
     }
     let before = node(story, old).ok_or(Refused::Missing)?;
@@ -742,7 +861,7 @@ pub fn connect(
     to: NodeId,
 ) -> Result<(), Refused> {
     let kind = &node(story, to).ok_or(Refused::Missing)?.kind;
-    if kind.is_logic() {
+    if kind.is_value() {
         return Err(Refused::Condition);
     }
     if kind.is_entry() {
@@ -786,7 +905,7 @@ pub fn isolate(story: &mut StoryFile, id: NodeId) {
                 *target = None;
             }
         }
-        node.kind.change_asked(|_| None);
+        node.kind.change_used(|_| None);
     }
     unlink(story, &BTreeSet::from([id]));
 }
@@ -800,7 +919,7 @@ fn unlink(story: &mut StoryFile, gone: &BTreeSet<NodeId>) {
             }
         }
         node.kind
-            .change_asked(|id| (!gone.contains(&id)).then_some(id));
+            .change_used(|id| (!gone.contains(&id)).then_some(id));
     }
 }
 
@@ -893,15 +1012,14 @@ pub fn paste(story: &mut StoryFile, clip: &Clip, by: [i32; 2]) -> BTreeSet<NodeI
                 *target = target.and_then(|to| numbers.get(&to).copied());
             }
         }
-        node.kind.change_asked(|id| numbers.get(&id).copied());
+        node.kind.change_used(|id| numbers.get(&id).copied());
         // A stage that was copied as well is meant to be the copy.
         match &mut node.kind {
-            Kind::Check {
-                test:
-                    Check::Stage {
+            Kind::Is {
+                question:
+                    Question::Stage {
                         story: None,
                         value: stage,
-                        ..
                     },
             }
             | Kind::Talk {
@@ -958,13 +1076,7 @@ pub fn var_mark(id: VarId) -> String {
 
 /// Every variable the box uses, also in its texts.
 pub fn used_vars(kind: &Kind) -> BTreeSet<VarId> {
-    let mut used = BTreeSet::new();
-    if let Kind::Set { var, .. } = kind {
-        used.insert(*var);
-    }
-    if let Kind::Check { test } = kind {
-        used.extend(test.vars());
-    }
+    let mut used: BTreeSet<VarId> = kind.var().into_iter().collect();
     for text in texts(kind) {
         used.extend(vars_in(text));
     }
@@ -979,13 +1091,8 @@ pub fn vars_in(text: &str) -> Vec<VarId> {
 
 fn change_vars(kind: &mut Kind, to: &BTreeMap<VarId, VarId>) {
     let new = |id: VarId| to.get(&id).copied().unwrap_or(id);
-    if let Kind::Set { var, .. } = kind {
+    if let Some(var) = kind.var_mut() {
         *var = new(*var);
-    }
-    if let Kind::Check { test } = kind {
-        for var in test.vars_mut() {
-            *var = new(*var);
-        }
     }
     for text in texts_mut(kind) {
         let mut changed = String::new();
@@ -1048,16 +1155,19 @@ pub fn flows(story: &StoryFile) -> HashMap<NodeId, Flow> {
     flows
 }
 
-pub fn new_objective(kind: story::file::ObjectiveKind, target: String) -> Objective {
+pub fn new_objective(kind: story::file::ObjectiveKind, target: &str) -> Objective {
     Objective {
         kind,
-        target,
-        count: 1,
+        target: target.into(),
+        count: 1.into(),
     }
 }
 
-pub fn new_stack(item: String) -> Stack {
-    Stack { item, count: 1 }
+pub fn new_stack(item: &str) -> Stack {
+    Stack {
+        item: item.into(),
+        count: 1.into(),
+    }
 }
 
 #[cfg(test)]
@@ -1093,7 +1203,7 @@ mod tests {
     fn typing_finds_kinds() {
         assert_eq!(search("").len(), OFFERS.len());
         assert_eq!(search("LINE")[0].name, "say");
-        assert_eq!(search("gold")[0].name, "exchange");
+        assert_eq!(search("gold")[0].name, "gold");
         assert!(search("no such thing").is_empty());
     }
 
@@ -1145,7 +1255,7 @@ mod tests {
     }
 
     fn check() -> Kind {
-        new_kind("check", &empty(), &Defaults::default()).unwrap()
+        new_kind("is", &empty(), &Defaults::default()).unwrap()
     }
 
     #[test]
@@ -1176,7 +1286,8 @@ mod tests {
         let not = add(&mut story, not, [0, 0], None).unwrap();
         let circle = attach(&mut story, (and, Slot::Input(3)), not);
         assert_eq!(circle, Err(Refused::Circle));
-        assert_eq!(behind(&story, not).len(), 5);
+        // Those that 42 and 43 compare, and the item, are behind them.
+        assert_eq!(behind(&story, not).len(), 8);
         // Deleted: nothing refers to it any more.
         delete(&mut story, &BTreeSet::from([new]));
         assert_eq!(at(&story, talk), None);
@@ -1231,19 +1342,19 @@ mod tests {
         let many = story.nodes.len();
         let clip = copy(&story, &set(&[8, 9, 10, 14]));
         let new = paste(&mut story, &clip, [0, 200]);
-        assert_eq!(new, set(&[52, 53, 54, 55]));
-        assert_eq!(story.last_node, NodeId(55));
+        assert_eq!(new, set(&[62, 63, 64, 65]));
+        assert_eq!(story.last_node, NodeId(65));
         let kind = |id| &node(&story, NodeId(id)).unwrap().kind;
-        assert_eq!(target(kind(52), Pin::Done), Some(NodeId(53)));
-        assert_eq!(target(kind(54), Pin::Done), None, "11 was not copied");
-        let Kind::Talk { during, .. } = kind(55) else {
+        assert_eq!(target(kind(62), Pin::Done), Some(NodeId(63)));
+        assert_eq!(target(kind(64), Pin::Done), None, "11 was not copied");
+        let Kind::Talk { during, .. } = kind(65) else {
             panic!("a copy is of the same kind");
         };
-        let stage = NodeId(54);
+        let stage = NodeId(64);
         let ready = false;
         assert_eq!(*during, During::Stage { stage, ready });
         let [x, y] = node(&story, NodeId(8)).unwrap().at;
-        assert_eq!(node(&story, NodeId(52)).unwrap().at, [x, y + 200]);
+        assert_eq!(node(&story, NodeId(62)).unwrap().at, [x, y + 200]);
         assert_eq!(ids(&story).len(), many + 4);
     }
 
@@ -1252,8 +1363,8 @@ mod tests {
         let wolves = example("wolves_at_the_gate");
         let mut other = empty();
         super::super::vars::add(&mut other, "something else").unwrap();
-        // 23: a text with {var:1}. 18: sets it. 42: asks for it.
-        let clip = copy(&wolves, &set(&[18, 23, 42]));
+        // 23: a text with {var:1}. 18: sets it. 56: gives it.
+        let clip = copy(&wolves, &set(&[18, 23, 56]));
         paste(&mut other, &clip, [0, 0]);
         assert_eq!(other.vars.len(), 2);
         assert_eq!(other.vars[1].name, "killed by night");

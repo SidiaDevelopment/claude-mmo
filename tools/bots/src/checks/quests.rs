@@ -30,8 +30,8 @@ const ASK_IVO: u16 = 8;
 const HUNT: u16 = 10;
 const REPORT: u16 = 12;
 const FLOUR_PAY: i64 = 40;
-/// Less, or more for those who hunted by night.
-const WOLF_PAY: [i64; 2] = [60, 120];
+/// Less, or more for those who hunted by night: the more by night, the more.
+const WOLF_PAY: [i64; 4] = [60, 120, 140, 160];
 const HUNTING: Duration = Duration::from_secs(900);
 
 pub async fn run(backend: &'static Backend) -> Result<String> {

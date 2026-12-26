@@ -11,7 +11,7 @@ use engine::egui::{
 use story::file::{Kind, Node, Var};
 use story::NodeId;
 
-use super::graph::{has_input, offer, slots, Group, Pin, Slot};
+use super::graph::{has_input, is_plain, offer, slots, Group, Pin, Slot};
 use super::words::{Tone, Words};
 
 pub const WIDTH: f32 = 200.0;
@@ -40,7 +40,7 @@ impl Shape {
     fn of(kind: &Kind) -> Self {
         match kind {
             Kind::Stage { .. } => Self::Stage,
-            kind if kind.is_logic() => Self::Logic,
+            kind if kind.is_value() => Self::Logic,
             _ => Self::Step,
         }
     }
@@ -171,7 +171,7 @@ fn measure(painter: &Painter, node: &Node, words: Words) -> Drawn {
     let shape = Shape::of(&node.kind);
     let slots = slots(&node.kind);
     let width = match (&node.kind, shape) {
-        (Kind::Check { .. }, _) => CHECK_WIDTH,
+        (kind, _) if is_plain(kind) => CHECK_WIDTH,
         // Whole steps of 40, so that its middle is on the grid like that of
         // the box it belongs to.
         #[expect(clippy::cast_precision_loss, reason = "there are at most 32")]
@@ -187,7 +187,7 @@ fn measure(painter: &Painter, node: &Node, words: Words) -> Drawn {
     };
     let mut rows = Vec::new();
     let title = match &node.kind {
-        Kind::Check { .. } => String::new(),
+        kind if is_plain(kind) => String::new(),
         _ => content.title,
     };
     if shape == Shape::Logic {

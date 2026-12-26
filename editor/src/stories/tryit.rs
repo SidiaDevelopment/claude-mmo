@@ -233,7 +233,12 @@ impl Try {
         // Chance is not rolled again and again while somebody looks at it: it
         // says yes from 51 % on.
         let mut dice = |sides: u32| sides / 2;
-        self.lit.answers = story.answers(&view, &mut dice).into_iter().collect();
+        let values = story.values(&view, self.character.talk.as_ref(), &mut dice);
+        let answers = values.into_iter().filter_map(|(id, value)| match value {
+            story::Value::Yes(yes) => Some((id, yes)),
+            _ => None,
+        });
+        self.lit.answers = answers.collect();
         for id in story.node_ids() {
             if let Some(why) = story.why_not(id, &view, &mut dice) {
                 self.lit.closed.insert(id, why_not(why, labels));
@@ -291,19 +296,21 @@ impl Try {
                 _ => None,
             });
             let mut goals = goals.flatten().filter(move |goal| goal.kind == wanted);
-            goals.next().map(|goal| goal.target.clone())
+            goals
+                .next()
+                .and_then(|goal| story.key_in(&goal.target).map(str::to_owned))
         };
         let first = |list: &[super::facts::Thing]| list.first().map(|thing| thing.key.clone());
         let who = kinds().find_map(|kind| match kind {
-            Kind::Talk { who, .. } => Some(who.clone()),
+            Kind::Talk { who, .. } => story.key_in(who).map(str::to_owned),
             _ => None,
         });
         let monster = kinds().find_map(|kind| match kind {
-            Kind::OnKill { monster, .. } => Some(monster.clone()),
+            Kind::OnKill { monster, .. } => story.key_in(monster).map(str::to_owned),
             _ => None,
         });
         let item = kinds().find_map(|kind| match kind {
-            Kind::OnPickup { item, .. } => Some(item.clone()),
+            Kind::OnPickup { item, .. } => story.key_in(item).map(str::to_owned),
             _ => None,
         });
         let or = |found: Option<String>, list| found.or_else(|| first(list)).unwrap_or_default();
