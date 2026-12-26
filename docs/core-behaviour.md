@@ -272,3 +272,44 @@ Where these differ from the sections above, these apply.
   two maps with everything it had.
 - A position that is blocked becomes the nearest free one within 10 m, otherwise the
   map's spawn. A position from which one cannot walk to the spawn becomes the spawn.
+
+## Conversations and quests
+- `Talk` is answered at once with `TalkLine`, `TalkOptions` or `TalkEnded`, unless an
+  exchange of a story is being stored. It is
+  ignored, without any answer, if the player is dead, in a trade or logging out, if the
+  target is farther than 4 m, is no NPC or person, or has to go on with their day. Only an open trade counts, not
+  an invitation to one. A `Talk` during a conversation ends that one first: `TalkEnded`
+  comes before the answer to the new one.
+- `TalkContinue` and `TalkChoose` that do not fit what the conversation waits for are
+  ignored too, and so is an option that is not in the list.
+- `TalkEnded` always comes when a conversation ends, whatever ended it: the last line, `TalkLeave`, more
+  than 6 m of distance, a hit, death, a portal, logging out, or 60 s without a request of
+  the conversation. After leaving the world nothing comes; forget it.
+- The merchant's shop: `TalkEnded { shop }`. Shop requests need no conversation and
+  work as before.
+- Whoever is spoken to turns to the player and does `chat` (`[townsfolk] talking` of game.toml), and
+  stays for the conversation, but at most 60 s longer than the day allows. Several players can talk
+  to one person; each has a conversation of their own.
+- After `EnteredWorld` comes one `Quest` for each quest ever begun, also after a portal.
+  Later one comes whenever phase, stage or counts change.
+- Objectives: `kill` counts for all who share the experience of the kill. `collect` is what is in the bag
+  (not what is worn) and can go down again until the stage is over. `reach` is a living player within
+  3 m of the step of the spot, looked at four times a second; `talk` is speaking to that person.
+- What a story gives and takes is stored in one transaction together with the
+  quest. The conversation waits for it; then come `InventoryChanged`, `Stats`, and what the
+  story says next. If the database is away it is tried again every 5 s and nobody is told. A full
+  bag or missing items are answers of the story (`failed`), and then nothing has changed.
+- Experience of a story is given by the same rules as that of a kill (`XpGained`, `LevelUp`).
+- A quest whose stage is no longer in the data is given up on entering: a `Notice` says so, and it
+  can be begun again. One whose story is gone is kept in the database but not sent.
+
+### Exactly once
+- Everything a player has achieved (`xp`, `level`, quests, variables) has a number, `progress_rev`. Each
+  save and each exchange takes the next one. The database accepts only a higher number than it has.
+- An exchange is refused as a whole if its number is not higher, so a repeated one changes
+  nothing. A save that arrives late cannot bring back the state before a reward.
+- If the answer to an exchange is lost, the core reads the number back: if it is that of the
+  exchange, it was stored. No save goes out in between that could hide this.
+- A story that waits (or was to begin) when the core dies is triggered again on entering. What it did after its
+  first exchange and before the end of the core is not repeated: put what must not be lost before
+  the exchange, or into a stage.
