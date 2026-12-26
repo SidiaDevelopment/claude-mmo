@@ -484,19 +484,53 @@ fn add_behaviour(ui: &mut Ui, of: &str, offered: &[(&'static str, &'static str)]
     if OPEN_ADD.swap(false, std::sync::atomic::Ordering::Relaxed) {
         egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&button));
     }
-    egui::Popup::menu(&button).show(|ui| {
-        ui.set_min_width(220.0);
-        for (title, hint) in offered {
-            let item = ui.button(*title).on_hover_text(*hint);
-            #[cfg(test)]
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(egui::Id::unique(("add", *title)), item.rect));
-            if item.clicked() {
+    // What is typed to find one, while the list is open.
+    let sought = egui::Id::unique("sought behaviour");
+    let popup = egui::Popup::menu(&button)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.set_width(240.0);
+            let mut text: String = ui.data(|data| data.get_temp(sought)).unwrap_or_default();
+            let field = egui::TextEdit::singleline(&mut text)
+                .hint_text("Search")
+                .desired_width(f32::INFINITY);
+            let field = ui.add(field);
+            if !field.has_focus() && ui.memory(|m| m.focused().is_none()) {
+                field.request_focus();
+            }
+            ui.add_space(2.0);
+            let wanted = text.trim().to_lowercase();
+            let found = offered.iter().filter(|(title, hint)| {
+                title.to_lowercase().contains(&wanted) || hint.to_lowercase().contains(&wanted)
+            });
+            let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let mut picked = None;
+            let mut none = true;
+            for (index, (title, hint)) in found.enumerate() {
+                none = false;
+                let item = ui.button(*title).on_hover_text(*hint);
+                #[cfg(test)]
+                ui.ctx().data_mut(|data| {
+                    data.insert_temp(egui::Id::unique(("add", *title)), item.rect)
+                });
+                // Enter takes the first that is found.
+                if item.clicked() || (enter && index == 0) {
+                    picked = Some(*title);
+                }
+            }
+            if none {
+                ui.weak("Nothing is called so.");
+            }
+            ui.data_mut(|data| data.insert_temp(sought, text));
+            if let Some(title) = picked {
                 ui.ctx()
                     .data_mut(|data| data.insert_temp(opened_id(title, of), true));
+                ui.close();
             }
-        }
-    });
+        });
+    if popup.is_none() {
+        ui.data_mut(|data| data.remove::<String>(sought));
+    }
 }
 
 /// Names at the left, fields at the right.

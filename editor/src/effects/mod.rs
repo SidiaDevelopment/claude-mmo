@@ -20,10 +20,9 @@ use engine::egui::{self, vec2, Align, Key, Layout, Modifiers, PointerButton, Ric
 use engine::{Camera, Context};
 use vfx::Library;
 
-use orbit::Room;
-pub use orbit::{Orbit, Preset};
+pub use orbit::{distance_to_fit, Orbit, Preset, Room};
 use playback::{Playback, PREVIEW, SPEEDS};
-use scene::Scene;
+pub use scene::Scene;
 
 use crate::icons::{self, Sign};
 use crate::project::Mark;

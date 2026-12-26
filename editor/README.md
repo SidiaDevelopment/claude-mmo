@@ -26,12 +26,21 @@ The window is the same whatever is worked on:
 * **Project** at the left: the folders `assets` and `data` as a tree. A click
   on a folder opens it; a click on a screen, a component, `styles`, an effect
   or a story opens that
-  file in the middle. The variants of an effect are under it. Files the editor
-  has nothing to open with yet (models, sounds, maps, pictures) are listed
-  greyed. A dot marks a file with changes that are not saved, a "!" one with
+  file in the middle. The variants of an effect are under it. A picture
+  (`.png`), a model (`.gltf`, `.glb`) and a sound (`.wav`) open to be looked
+  at: the picture with its size, the model in a scene that the mouse turns,
+  the sound as its wave (the editor plays no sound). Files the editor has
+  nothing to open with (maps, tables) are listed greyed. A dot marks a file with changes that are not saved, a "!" one with
   errors or warnings; the mouse over a row says what the file is. "Search
   files" lists the files with those letters in their names, from all folders.
-  Right click: open, show in Explorer, copy the path. Files that are put into
+  Right click: open, show in Explorer, copy the path; rename, duplicate and
+  delete for a file, "New folder…" for a folder. A renamed component is
+  followed by every screen and component that has instances of it, and one
+  that is still used cannot be deleted; an effect takes its variants along;
+  for every other file, what names it elsewhere is not changed. What is
+  deleted goes to the recycle bin. The screens have to be saved before one of
+  their files is renamed, copied or deleted. `hud`, `styles` and the tables
+  of the game cannot be renamed or deleted here. Files that are put into
   the folders or taken away while the editor is open follow by themselves.
 * **Tabs** above the middle: one for every file that was opened. A click
   brings a file to the front, the cross (or the middle button, or Ctrl+W)
@@ -44,11 +53,17 @@ The left and the right side can be made wider and narrower at their edges.
 Closing a tab or the window with changes that are not saved asks first: save,
 don't save, or cancel.
 
+A run without anything on the command line opens the files the last one had
+open and lays the window out as it was (`.editor/session.json` beside the
+assets, which is not checked in). `--open assets/models/barrel.gltf` starts
+with a file open, as a click on it would.
+
 For whoever adds a workspace: `editor/src/shell.rs` is all of the above, and
 `main.rs` hands a file to the workspace that opens it. A workspace gives the
 shell what it can do (`can`), its tools (`toolbar`), its panels (`sides`) and
 its middle (`center`), takes the commands of the menus (`run`), and says what
-the Project panel shows beside its files (`marks`).
+the Project panel shows beside its files (`marks`). `viewer.rs` is the
+smallest example, `stories/mod.rs` the largest.
 
 ## Screens and panels
 
@@ -214,7 +229,8 @@ file was changed by hand.
   on a text goes to its words.
 * **Right:** the fields of the chosen element ("Transform" first; "Script",
   "Children" and "Visibility" are only there once the element is given them
-  with "Add behaviour" below, and the cross takes them away again), or under "Preview values" the
+  with "Add behaviour" below, whose list can be searched, and the cross takes
+  them away again), or under "Preview values" the
   values the screen is shown with: change them to see a long name, an empty
   bar, a state in which something is hidden. They are not saved.
 * **Top, below the menus:** add an element, snapping, outlines of everything,

@@ -130,7 +130,7 @@ impl Places {
                 | File::Effect
                 | File::Story
                 | File::Piece
-        )
+        ) || crate::viewer::Viewer::handles(path)
     }
 }
 
@@ -462,8 +462,9 @@ impl Project {
         }
         let picture = Rect::from_min_size(pos2(left + 15.0, rect.top() + 3.0), vec2(18.0, 18.0));
         icons::file(&painter, picture, sort, color);
-        // A file with a workspace is named as the game names it.
-        let name = match (opens, node.path.file_stem()) {
+        // A file that is worked on here is named as the game names it.
+        let viewed = matches!(sort, File::Picture | File::Sound | File::Model);
+        let name = match (opens && !viewed, node.path.file_stem()) {
             (true, Some(stem)) => stem.to_string_lossy().into_owned(),
             _ => node.name.clone(),
         };
@@ -700,7 +701,9 @@ mod tests {
         assert_eq!(sort("models/wolf.glb"), File::Model);
         assert_eq!(sort("townsfolk.toml"), File::Data);
         assert!(project.places.opens(&assets.join("vfx/campfire.vfx")));
-        assert!(!project.places.opens(&assets.join("models/wolf.glb")));
+        // A model is looked at, the file with its numbers is not.
+        assert!(project.places.opens(&assets.join("models/wolf.glb")));
+        assert!(!project.places.opens(&assets.join("models/wolf.bin")));
         assert_eq!(project.roots, vec![assets]);
     }
 

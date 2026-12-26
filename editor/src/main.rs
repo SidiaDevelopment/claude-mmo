@@ -18,6 +18,7 @@ mod shots;
 mod stories;
 mod styling;
 mod tree;
+mod viewer;
 mod workspace;
 
 use std::collections::HashMap;
@@ -124,6 +125,11 @@ struct Options {
     look_at: Option<[f32; 3]>,
     #[command(flatten)]
     stories: stories::StoryOptions,
+    /// Start with this file open, as a click on it in the Project panel
+    /// opens it: a picture, a model, a sound, or any file with a workspace.
+    /// From the folder above the assets, or a whole path
+    #[arg(long, value_name = "FILE")]
+    open: Option<PathBuf>,
     /// For pictures of what only shows after a click: question (an element
     /// is deleted and the editor asks about it on closing), new-panel,
     /// shortcuts, or search=TEXT in the Project panel.
@@ -179,11 +185,14 @@ enum Active {
     Effects,
     /// A story or a piece of stories.
     Stories,
+    /// A picture, a model or a sound, to look at.
+    Viewer,
 }
 
 struct Editor {
     workspace: Workspace,
     effects: Effects,
+    viewer: viewer::Viewer,
     /// Made when a story is first opened: only then is the game data read.
     stories: Option<Stories>,
     /// The folder of the game data, with the stories.
@@ -217,6 +226,7 @@ impl Editor {
             Active::Interface => Some(self.workspace.current_path()),
             Active::Effects => self.effects.current_path(),
             Active::Stories => self.stories.as_ref().and_then(Stories::current_path),
+            Active::Viewer => self.viewer.current_path(),
         }
     }
 
@@ -267,6 +277,9 @@ impl Editor {
                 let short = self.shell.project.short(path);
                 self.say(format!("{short} cannot be opened here."));
             }
+        } else if self.viewer.open_path(path) {
+            self.active = Active::Viewer;
+            self.note = format!("Opened {}.", self.shell.project.short(path));
         } else if self.workspace.open_path(path) {
             self.active = Active::Interface;
         } else if self.effects.open_path(path, variant) {
@@ -507,12 +520,18 @@ impl Editor {
                 ..self.effects.can()
             },
             Active::Stories => self.stories.as_ref().map(Stories::can).unwrap_or_default(),
+            Active::Viewer => Can {
+                file: true,
+                new_panel: true,
+                ..Can::default()
+            },
         };
         let can = Can { save_all, ..can };
         let (workspace, effects) = (&mut self.workspace, &mut self.effects);
-        let stories = &mut self.stories;
+        let (stories, viewer) = (&mut self.stories, &mut self.viewer);
         let mut commands = self.shell.menu(&mut root, can, |ui| match active {
             Active::Nothing => {}
+            Active::Viewer => viewer.view_menu(ui),
             Active::Interface => workspace.view_menu(ui),
             Active::Effects => effects.view_menu(ui),
             Active::Stories => {
@@ -523,6 +542,7 @@ impl Editor {
         });
         match active {
             Active::Nothing => {}
+            Active::Viewer => self.viewer.read(egui),
             Active::Interface => {
                 self.workspace.begin(egui);
                 self.workspace.toolbar(&mut root);
@@ -544,6 +564,7 @@ impl Editor {
             }
             (Active::Effects, _) => (self.note.as_str(), self.effects.status()),
             (Active::Stories, Some(stories)) => (stories.note(), stories.status()),
+            (Active::Viewer, _) => (self.note.as_str(), self.viewer.status()),
             _ => (self.note.as_str(), Vec::new()),
         };
         let mut right = right;
@@ -602,6 +623,7 @@ impl Editor {
                     stories.sides(&mut root, self.shell.show_inspector);
                 }
             }
+            Active::Viewer => self.viewer.sides(&mut root, self.shell.show_inspector),
         }
         commands.extend(self.shell.tab_strip(&mut root, current.as_deref(), &marks));
         // What the menus ask of the open file, before its frame ends.
@@ -617,6 +639,7 @@ impl Editor {
             (Active::Interface, _) => self.workspace.center(&mut root),
             (Active::Effects, _) => self.effects.center(&mut root),
             (Active::Stories, Some(stories)) => stories.center(&mut root),
+            (Active::Viewer, _) => self.viewer.center(&mut root),
             _ => Shell::empty(&mut root),
         }
         match active {
@@ -624,6 +647,7 @@ impl Editor {
             Active::Interface => self.shell.shortcuts(egui, "Screens", workspace::KEYS),
             Active::Effects => self.shell.shortcuts(egui, "Effects", effects::KEYS),
             Active::Stories => self.shell.shortcuts(egui, "Stories", stories::KEYS),
+            Active::Viewer => self.shell.shortcuts(egui, "Models", viewer::KEYS),
         }
 
         if let Some((path, variant)) = asked.open {
@@ -818,6 +842,10 @@ impl App for Editor {
             }
         }
         self.was_effects = in_effects;
+        let in_viewer = self.active == Active::Viewer;
+        if in_viewer {
+            self.viewer.prepare(ctx);
+        }
         let quit = self.panels(&egui);
         // Now and then, so that a run that is killed is remembered too.
         if quit || self.frames.is_multiple_of(120) {
@@ -832,6 +860,9 @@ impl App for Editor {
         // The panels may have gone to another workspace.
         if in_effects && self.active == Active::Effects {
             self.effects.finish(ctx);
+        }
+        if in_viewer && self.active == Active::Viewer {
+            self.viewer.finish(ctx);
         }
         let title = self.window_title();
         if title != self.title {
@@ -1052,6 +1083,7 @@ fn run(options: Options) -> anyhow::Result<()> {
             workspace,
             effects,
             stories,
+            viewer: viewer::Viewer::new(),
             data,
             session: None,
             base,
@@ -1067,6 +1099,10 @@ fn run(options: Options) -> anyhow::Result<()> {
         };
         if let Some(last) = &last {
             editor.restore(last);
+        }
+        if let Some(file) = &options.open {
+            let path = editor.base.join(file);
+            editor.open(&path, None);
         }
         editor.session = session_file.map(|file| (file, last.unwrap_or_default()));
         Ok(editor)
@@ -1130,6 +1166,7 @@ mod tests {
             workspace,
             effects: Effects::new(start).unwrap(),
             stories: None,
+            viewer: viewer::Viewer::new(),
             data: data.clone(),
             session: None,
             base: assets.parent().unwrap().to_owned(),
@@ -1269,6 +1306,30 @@ mod tests {
             editor.note
         );
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_picture_and_a_sound_open_to_be_looked_at() {
+        let (mut editor, assets) = editor();
+        let ctx = egui::Context::default();
+        frames(&mut editor, &ctx, 2);
+        let frame = assets.join("ui").join("images").join("gold_frame.png");
+        editor.open(&frame, None);
+        frames(&mut editor, &ctx, 3);
+        assert!(editor.active == Active::Viewer);
+        assert_eq!(editor.viewer.status(), vec!["48 x 48".to_owned()]);
+        let birds = assets.join("sounds").join("ambient_birds.wav");
+        editor.open(&birds, None);
+        frames(&mut editor, &ctx, 3);
+        assert_eq!(editor.current(), Some(birds.clone()));
+        assert!(editor.viewer.status()[0].ends_with(" s"));
+        assert_eq!(editor.shell.tabs.len(), 3);
+        // Its tab closes, and the one before it is in front again.
+        editor.close(&birds, false);
+        assert_eq!(editor.current(), Some(frame));
+        // What only goes with a model is not opened.
+        editor.open(&assets.join("models").join("barrel.bin"), None);
+        assert!(editor.note.contains("cannot be opened"), "{}", editor.note);
     }
 
     #[test]
