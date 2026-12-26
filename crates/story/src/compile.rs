@@ -508,7 +508,7 @@ impl Builder<'_> {
         }
         if kind.is_logic() {
             self.error(format!(
-                "leads to node {to}, but a `{name}` is a logic box: it only answers conditions"
+                "leads to node {to}, but a `{name}` is a condition: it only says yes or no"
             ));
             return None;
         }
@@ -554,7 +554,7 @@ impl Builder<'_> {
             Some(kind) => {
                 let kind = kind.name();
                 self.error(format!(
-                    "a condition is attached to node {id}, but a `{kind}` is no logic box"
+                    "a condition is attached to node {id}, but a `{kind}` is no condition"
                 ));
                 None
             }
@@ -793,7 +793,7 @@ impl Builder<'_> {
         let circles = circles(nodes.len(), inputs);
         for place in &circles {
             self.node = Some(nodes[*place].id);
-            self.error("logic boxes are attached to each other in a circle that leads back here");
+            self.error("conditions are attached to each other in a circle that leads back here");
         }
 
         // How many boxes are behind each other, up to one more than allowed:
@@ -816,7 +816,7 @@ impl Builder<'_> {
                 if depth == MAX_LOGIC_DEPTH + 1 && !inner.contains(&place) {
                     self.node = Some(node.id);
                     self.error(format!(
-                        "more than {MAX_LOGIC_DEPTH} logic boxes are attached behind each other"
+                        "more than {MAX_LOGIC_DEPTH} conditions are attached behind each other"
                     ));
                 }
             }
@@ -828,7 +828,7 @@ impl Builder<'_> {
             for (place, node) in (0..=u16::MAX).zip(nodes) {
                 if matches!(node.step, Step::Logic(_)) && !asked.contains(&place) {
                     self.node = Some(node.id);
-                    self.warn("this logic box is attached to nothing");
+                    self.warn("this condition is used nowhere");
                 }
             }
         }

@@ -84,7 +84,7 @@ fn trees_in_words() {
     assert_eq!(tree(&[gate(1, "or", &[])]), "never");
     assert_eq!(
         tree(&[gate(1, "or", &[8, 99])]),
-        format!("{a} or (number 99 is no logic box)")
+        format!("{a} or (number 99 is no condition)")
     );
 
     // Files that no check has let through end too, and soon.

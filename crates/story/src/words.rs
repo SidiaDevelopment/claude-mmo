@@ -239,7 +239,7 @@ impl<'a> Words<'a> {
             }
             Some(Kind::And { inputs }) => (inputs, " and ", "always"),
             Some(Kind::Or { inputs }) => (inputs, " or ", "never"),
-            _ => return format!("(number {id} is no logic box)"),
+            _ => return format!("(number {id} is no condition)"),
         };
         if let [input] = inputs[..] {
             return self.tree(input, depth + 1, left, inner);

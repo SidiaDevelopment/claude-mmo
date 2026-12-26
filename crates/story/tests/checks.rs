@@ -509,21 +509,21 @@ fn logic_boxes() {
         "node 1: a condition is attached to node 99, which does not exist",
     );
     story["nodes"][0]["when"] = json!(2);
-    error(&story, "attached to node 2, but a `start` is no logic box");
+    error(&story, "attached to node 2, but a `start` is no condition");
     error(
         &with(json!([
             { "id": 10, "kind": "talk", "at": [0, 0], "who": "guard", "when": 20, "next": 20 },
             yes(20),
         ])),
-        "leads to node 20, but a `check` is a logic box",
+        "leads to node 20, but a `check` is a condition",
     );
     error(
         &asked_by_a_talk(&[gate(20, "and", &[21]), gate(21, "not", &[20])]),
-        "node 20: logic boxes are attached to each other in a circle",
+        "node 20: conditions are attached to each other in a circle",
     );
     error(
         &asked_by_a_talk(&[gate(20, "or", &[20])]),
-        "node 20: logic boxes are attached",
+        "node 20: conditions are attached",
     );
     error(
         &asked_by_a_talk(&[gate(20, "not", &[])]),
@@ -539,7 +539,7 @@ fn logic_boxes() {
     );
     warning(
         &with(json!([yes(20)])),
-        "node 20: this logic box is attached to nothing",
+        "node 20: this condition is used nowhere",
     );
     error(
         &asked_by_a_talk(&[gate(20, "or", &[21; 33]), yes(21)]),
@@ -556,8 +556,8 @@ fn logic_boxes() {
     };
     let most = story::MAX_LOGIC_DEPTH as u16;
     assert_eq!(said(&row(most)), []);
-    error(&row(most + 1), "node 20: more than 32 logic boxes");
-    error(&row(most + 200), "more than 32 logic boxes");
+    error(&row(most + 1), "node 20: more than 32 conditions");
+    error(&row(most + 200), "more than 32 conditions");
 }
 
 #[test]
