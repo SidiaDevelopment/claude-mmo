@@ -684,3 +684,12 @@ values), `vars`, `plan` (which box belongs to which lane), `layout`
 The boxes are drawn with egui directly and not with a library for node
 graphs, so that the story file is the only model: nothing has to be
 converted, and what was not changed is saved as it was.
+
+## Play
+
+**Play > Play** (F5) starts the game in a window of its own, without a
+server and straight in the world; **Play on <map>** begins on that map,
+**Stop** (Shift+F5) closes it. It is `mmo-client --play [MAP[@X,Z]] --watch`
+with the editor's `assets` and `data`, so a file that is saved in the editor
+shows in the running game. The game's program has to be built beside the
+editor's (`cargo build -p client`).

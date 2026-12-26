@@ -20,6 +20,7 @@ cargo run -p client --bin mmo-client
 | `--size WxH` | `1280x720` |
 | `--position X,Y`, `--title TEXT` | chosen by Windows, `MMO` |
 | `--showcase` | play offline, without any backend |
+| `--play [MAP[@X,Z]]` | as `--showcase`, but straight in the world: on that map and at that place, or where the game begins. The editor's Play |
 | `--script FILE` | play a script instead of a person, in a hidden window; the audio device is not opened |
 | `--show` | show the window of a script, to watch it |
 | `--watch` | load a file of the assets again when it changes on disk, for whoever makes them; `MMO_WATCH=1` does the same. See `ASSETS.md` |

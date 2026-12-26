@@ -39,6 +39,10 @@ use talk::Circle;
 
 const ME: EntityId = EntityId(1);
 pub const HERO: &str = "Mira";
+
+/// Where `--play` asks to begin: the key of a map and a place on it. Unset:
+/// where the game begins.
+pub static START: std::sync::OnceLock<(String, Option<[f32; 2]>)> = std::sync::OnceLock::new();
 pub const PARTNER: &str = "Brenna";
 
 pub struct FakeServer {
@@ -84,13 +88,19 @@ pub struct FakeServer {
 impl FakeServer {
     pub fn new(data: Arc<GameData>) -> Result<Self, String> {
         let start = data.game.world.start_map;
-        let map = data.maps.get(start).cloned().ok_or("no start map")?;
+        let asked = START.get();
+        let map = match asked {
+            Some((key, _)) => data.maps.iter().find(|map| map.key == *key).cloned(),
+            None => data.maps.get(start).cloned(),
+        };
+        let map = map.ok_or("no such map to start on")?;
         let collision = CollisionWorld::new(&map);
+        let spawn = asked.and_then(|(_, at)| *at).map_or(map.spawn, Into::into);
         let mut server = Self {
             out: VecDeque::new(),
             social_out: VecDeque::new(),
             in_world: false,
-            position: collision.ground_at(map.spawn),
+            position: collision.ground_at(spawn),
             collision,
             map,
             tick: 1,
