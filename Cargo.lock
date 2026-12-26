@@ -749,6 +749,7 @@ dependencies = [
  "rules",
  "serde",
  "serde_json",
+ "story",
  "toml",
  "tracing",
  "tracing-subscriber",

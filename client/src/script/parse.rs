@@ -11,7 +11,7 @@ use engine::{
     SurfaceDetail, WaterQuality,
 };
 
-use super::condition::{Condition, Number, TradeState};
+use super::condition::{Condition, Number, QuestIs, TradeState};
 use super::film::Pose;
 use crate::game::Destination;
 use crate::preferences::{
@@ -173,6 +173,8 @@ pub enum Who {
     NearestMonster(Option<String>),
     Player(String),
     Npc(Option<String>),
+    /// An NPC or somebody of the town.
+    Somebody(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -316,6 +318,12 @@ pub enum Step {
     SocialTab(Tab),
     Use(String),
     Shop(bool),
+    /// Begins a conversation with somebody in reach.
+    Talk(String),
+    TalkOn,
+    /// The option with this in it.
+    Choose(String),
+    LeaveTalk,
     ShopTab {
         selling: bool,
     },
@@ -783,6 +791,14 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
             who: Who::Npc(args.optional_word()),
             stop: args.optional_number("a distance")?.unwrap_or(2.5),
         },
+        "walk_to_person" => Step::WalkToEntity {
+            who: Who::Somebody(args.word("a person or NPC")?.to_owned()),
+            stop: args.optional_number("a distance")?.unwrap_or(2.5),
+        },
+        "talk" => Step::Talk(args.word("a person or NPC")?.to_owned()),
+        "continue" => Step::TalkOn,
+        "choose" => Step::Choose(args.remaining("a part of an option")?),
+        "leave_talk" => Step::LeaveTalk,
         "enter_portal" => Step::EnterPortal,
         "panel" => match args.word("a panel")? {
             "help" => Step::Panel(Some(Dock::Help)),
@@ -942,6 +958,23 @@ fn condition(args: &mut Args) -> Result<Condition> {
         "npc" => Condition::Npc(args.optional_word()),
         "portal" => Condition::Portal,
         "shop_open" => Condition::ShopOpen,
+        "talking" => Condition::Talking,
+        "option" => Condition::Option(args.remaining("a part of an option").ok()),
+        "quest" => {
+            let key = args.word("the key of a story")?.to_owned();
+            let state = match args.word("none, active, stage, done or failed")? {
+                "none" => QuestIs::None,
+                "active" => QuestIs::Active,
+                "stage" => {
+                    let stage = args.whole("the number of a stage")?;
+                    QuestIs::Stage(stage.try_into().context("no stage has this number")?)
+                }
+                "done" => QuestIs::Done,
+                "failed" => QuestIs::Failed,
+                other => bail!("a quest is never {other:?}"),
+            };
+            Condition::Quest(key, state)
+        }
         "their_item" => Condition::TheirItem(args.word("an item template")?.to_owned()),
         "their_gold" => Condition::TheirGold(args.whole("gold")?.into()),
         "chat" => Condition::Chat(args.remaining("a part of a line")?),

@@ -11,7 +11,7 @@ use protocol::{
 };
 use uuid::Uuid;
 
-use super::condition::{is_monster, is_npc, Condition, Place};
+use super::condition::{is_monster, is_npc, is_somebody, Condition, Place};
 use super::film::Film;
 use super::measure::{self, Sample};
 use super::parse::{MenuStep, Script, ScriptStep, Step, Who};
@@ -458,6 +458,9 @@ impl Runner {
                 }
             }
             Step::Shop(open) => shop(client, memory, *open, now),
+            Step::Talk(_) | Step::TalkOn | Step::Choose(_) | Step::LeaveTalk => {
+                talk(step, &mut game_mut(client)?.world, memory, now)
+            }
             Step::EnterPortal => enter_portal(client, memory, now),
             Step::Say(channel, text) => {
                 let line = match channel {
@@ -852,16 +855,62 @@ fn shop(client: &mut Client, memory: &mut Memory, open: bool, now: f64) -> Outco
     if game.world.shop.is_some() == open {
         return Ok(Progress::Done);
     }
-    let action = if open {
-        let npc = game.world.shop_in_reach();
-        let (npc, _) = npc.ok_or("there is no merchant in reach")?;
-        Action::OpenShop(npc)
-    } else {
-        Action::CloseShop
-    };
-    if memory.try_again(now) {
-        client.perform(action, now);
+    if !open {
+        client.perform(Action::CloseShop, now);
+        return Ok(Progress::Running);
     }
+    // It opens at the end of what the merchant says.
+    match &game.world.talk {
+        Some(talk) if talk.waiting => {}
+        Some(talk) if talk.options.is_empty() => game.world.talk_on(now),
+        Some(_) => return Err("the merchant asks something first".into()),
+        None if memory.try_again(now) => {
+            let npc = game.world.shop_in_reach();
+            let (npc, _) = npc.ok_or("there is no merchant in reach")?;
+            client.perform(Action::OpenShop(npc), now);
+        }
+        None => {}
+    }
+    Ok(Progress::Running)
+}
+
+/// A step of a conversation is done when the server has answered it.
+fn talk(step: &Step, world: &mut World, memory: &mut Memory, now: f64) -> Outcome {
+    if let Some(before) = memory.lines {
+        // A shop opens with the end, which is an answer too.
+        return done_if(u64::from(world.answers) > before);
+    }
+    memory.lines = Some(world.answers.into());
+    world.refused = None;
+    match step {
+        Step::Talk(key) => {
+            if world.leave_talk() {
+                return Err("another conversation is open".into());
+            }
+            let somebody = world.nearest(|e| is_somebody(world, e, key));
+            let (target, _) = somebody.ok_or("nobody like that is in view")?;
+            world.talk_to(target, now);
+        }
+        Step::TalkOn => {
+            let talk = world.talk.as_ref().ok_or("there is no conversation")?;
+            if !talk.options.is_empty() {
+                return Err("there is something to choose".into());
+            }
+            world.talk_on(now);
+        }
+        Step::Choose(text) => {
+            let talk = world.talk.as_ref().ok_or("there is no conversation")?;
+            let option = talk.options.iter().position(|o| o.contains(text.as_str()));
+            let option = option.ok_or_else(|| format!("only {:?} can be chosen", talk.options))?;
+            world.choose(option as u8);
+        }
+        _ => {
+            if !world.leave_talk() {
+                return Err("there is no conversation".into());
+            }
+        }
+    }
+    not_refused(world)?;
     Ok(Progress::Running)
 }
 
@@ -1008,6 +1057,7 @@ fn find<'a>(world: &'a World, who: &Who) -> Option<(EntityId, &'a Entity)> {
         Who::NearestMonster(key) => world.nearest(|e| is_monster(&world.data, e, key.as_deref())),
         Who::Player(name) => world.player_named(name),
         Who::Npc(key) => world.nearest(|e| is_npc(&world.data, e, key.as_deref())),
+        Who::Somebody(key) => world.nearest(|e| is_somebody(world, e, key)),
     }
 }
 

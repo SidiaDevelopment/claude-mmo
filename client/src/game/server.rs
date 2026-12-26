@@ -139,6 +139,11 @@ impl World {
                 }
             }
             GameEvent::Trade(event) => self.on_trade(&event, now),
+            GameEvent::TalkLine { .. }
+            | GameEvent::TalkOptions { .. }
+            | GameEvent::TalkEnded { .. }
+            | GameEvent::Quest { .. }
+            | GameEvent::Notice { .. } => self.on_talk(event, now),
             GameEvent::Logout(event) => self.on_logout(&event, now),
         }
     }
