@@ -831,7 +831,9 @@ fn kind_of(request: &GameRequest) -> Option<ActionKind> {
         | GameRequest::Talk { .. }
         | GameRequest::TalkContinue
         | GameRequest::TalkChoose { .. }
-        | GameRequest::TalkLeave => None,
+        | GameRequest::TalkLeave
+        | GameRequest::Use { .. }
+        | GameRequest::AnswerQuest { .. } => None,
     }
 }
 

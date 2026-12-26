@@ -125,8 +125,8 @@ enum Check {
     Trade,
     /// Map changes broken off at every stage.
     Transfer,
-    /// One bot does the quests of the baker and of the guard. Takes about a
-    /// day of the world, 60 minutes by default; not in the suite.
+    /// One bot does all quests, up to the men behind the wolves. Takes one or
+    /// two days of the world, 60 minutes each by default; not in the suite.
     Quests,
     /// Chat and social are killed again and again while bots fight.
     EdgeKill,
