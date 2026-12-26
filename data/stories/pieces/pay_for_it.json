@@ -48,7 +48,7 @@
       "kind": "piece_in",
       "at": [
         0,
-        0
+        360
       ],
       "next": 2
     },
@@ -56,8 +56,8 @@
       "id": 2,
       "kind": "exchange",
       "at": [
-        520,
-        0
+        260,
+        360
       ],
       "take": [
         {
@@ -93,8 +93,8 @@
       "id": 3,
       "kind": "piece_out",
       "at": [
-        800,
-        0
+        520,
+        360
       ],
       "name": "paid"
     },
@@ -102,8 +102,8 @@
       "id": 4,
       "kind": "say",
       "at": [
-        800,
-        160
+        520,
+        660
       ],
       "speaker": "",
       "text": "Your bag is too full for what I have for you. Come back when there is some room.",
@@ -113,8 +113,8 @@
       "id": 5,
       "kind": "piece_input",
       "at": [
-        240,
-        -120
+        20,
+        0
       ],
       "input": 1,
       "gives": "item"
@@ -123,8 +123,8 @@
       "id": 6,
       "kind": "piece_input",
       "at": [
-        240,
-        -40
+        20,
+        60
       ],
       "input": 2,
       "gives": "number"
@@ -133,8 +133,8 @@
       "id": 7,
       "kind": "piece_input",
       "at": [
-        240,
-        40
+        20,
+        120
       ],
       "input": 3,
       "gives": "item"
@@ -143,8 +143,8 @@
       "id": 8,
       "kind": "piece_input",
       "at": [
-        240,
-        120
+        20,
+        180
       ],
       "input": 4,
       "gives": "number"
@@ -153,8 +153,8 @@
       "id": 9,
       "kind": "piece_input",
       "at": [
-        240,
-        200
+        20,
+        240
       ],
       "input": 5,
       "gives": "number"
@@ -163,8 +163,8 @@
       "id": 10,
       "kind": "piece_input",
       "at": [
-        240,
-        280
+        20,
+        300
       ],
       "input": 6,
       "gives": "number"
@@ -176,8 +176,8 @@
       {
         "id": 1,
         "at": [
-          520,
-          -180
+          260,
+          180
         ],
         "size": [
           320,

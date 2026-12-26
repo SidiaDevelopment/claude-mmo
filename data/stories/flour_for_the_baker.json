@@ -20,7 +20,7 @@
       "kind": "talk",
       "at": [
         0,
-        220
+        260
       ],
       "who": "baker",
       "topic": "Do you need a hand?",
@@ -32,8 +32,8 @@
       "id": 2,
       "kind": "say",
       "at": [
-        240,
-        220
+        260,
+        260
       ],
       "speaker": "",
       "text": "Do I ever. Corwin has two sacks of flour for me at the mill, and since the wolves are about, no carter wants to drive. Would you fetch them?",
@@ -43,8 +43,8 @@
       "id": 3,
       "kind": "choice",
       "at": [
-        520,
-        220
+        580,
+        260
       ],
       "options": [
         {
@@ -71,8 +71,8 @@
       "id": 4,
       "kind": "say",
       "at": [
-        760,
-        220
+        840,
+        260
       ],
       "speaker": "",
       "text": "Forty gold, and three of the potions my sister brews. That is fair for a walk to the mill.",
@@ -82,7 +82,7 @@
       "id": 5,
       "kind": "start",
       "at": [
-        760,
+        840,
         0
       ],
       "next": 6
@@ -91,7 +91,7 @@
       "id": 6,
       "kind": "stage",
       "at": [
-        1020,
+        1100,
         0
       ],
       "text": "Get two sacks of flour from Corwin Grist, the miller.",
@@ -116,8 +116,8 @@
       "id": 7,
       "kind": "notify",
       "at": [
-        1080,
-        220
+        1160,
+        260
       ],
       "text": "You have the flour. Osric is waiting for it.",
       "next": 8
@@ -126,7 +126,7 @@
       "id": 8,
       "kind": "stage",
       "at": [
-        1520,
+        1620,
         0
       ],
       "text": "Bring the two sacks of flour to Osric Crumb, the baker.",
@@ -141,8 +141,8 @@
       "id": 9,
       "kind": "talk",
       "at": [
-        1020,
-        800
+        1120,
+        920
       ],
       "who": "miller",
       "topic": "Osric sends me for his flour.",
@@ -154,8 +154,8 @@
       "id": 10,
       "kind": "say",
       "at": [
-        1260,
-        800
+        1380,
+        920
       ],
       "speaker": "",
       "text": "About time. They have been standing here since yesterday, two sacks, paid for.",
@@ -165,8 +165,8 @@
       "id": 11,
       "kind": "exchange",
       "at": [
-        1500,
-        800
+        1640,
+        920
       ],
       "take": [],
       "take_gold": 0,
@@ -189,8 +189,8 @@
       "id": 12,
       "kind": "say",
       "at": [
-        1740,
-        800
+        1900,
+        920
       ],
       "speaker": "",
       "text": "Mind your back, {player}. And keep them dry!",
@@ -200,8 +200,8 @@
       "id": 13,
       "kind": "say",
       "at": [
-        1740,
-        920
+        1900,
+        1180
       ],
       "speaker": "",
       "text": "And where do you want to put them? Make some room in your bag first.",
@@ -211,8 +211,8 @@
       "id": 14,
       "kind": "talk",
       "at": [
-        1020,
-        340
+        1100,
+        380
       ],
       "who": "baker",
       "topic": "About the flour...",
@@ -226,8 +226,8 @@
       "id": 15,
       "kind": "say",
       "at": [
-        1260,
-        340
+        1360,
+        380
       ],
       "speaker": "",
       "text": "The mill is on the other side of the stream, {player}. You cannot miss the sails.",
@@ -237,8 +237,8 @@
       "id": 16,
       "kind": "talk",
       "at": [
-        1520,
-        320
+        1620,
+        360
       ],
       "who": "baker",
       "topic": "I have your flour.",
@@ -252,8 +252,8 @@
       "id": 17,
       "kind": "branch",
       "at": [
-        1760,
-        320
+        1880,
+        360
       ],
       "when": 27,
       "yes": 18,
@@ -263,8 +263,8 @@
       "id": 18,
       "kind": "say",
       "at": [
-        2000,
-        320
+        2140,
+        360
       ],
       "speaker": "",
       "text": "Two sacks, and dry ones! You have saved my morning, {player}. Here is what I promised.",
@@ -274,7 +274,7 @@
       "id": 20,
       "kind": "finish",
       "at": [
-        2740,
+        2720,
         0
       ],
       "outcome": "done"
@@ -283,8 +283,8 @@
       "id": 22,
       "kind": "say",
       "at": [
-        2000,
-        480
+        2140,
+        580
       ],
       "speaker": "",
       "text": "I see no two sacks, {player}. If you have lost them, ask Corwin for others.",
@@ -294,8 +294,8 @@
       "id": 23,
       "kind": "talk",
       "at": [
-        2740,
-        220
+        2720,
+        260
       ],
       "who": "baker",
       "topic": "How is the bread?",
@@ -308,7 +308,7 @@
       "kind": "say",
       "at": [
         2980,
-        220
+        260
       ],
       "speaker": "",
       "text": "Better than ever, thanks to you, {player}. But I need a carter, not a hero with a sack. Speak to Berta Pike at the gate: she wants somebody for those wolves.",
@@ -318,8 +318,8 @@
       "id": 26,
       "kind": "compare",
       "at": [
-        1040,
-        700
+        1100,
+        820
       ],
       "a": {
         "from": 29
@@ -333,8 +333,8 @@
       "id": 27,
       "kind": "compare",
       "at": [
-        1780,
-        220
+        1860,
+        260
       ],
       "a": {
         "from": 29
@@ -348,8 +348,8 @@
       "id": 28,
       "kind": "item",
       "at": [
-        1020,
-        -100
+        860,
+        -120
       ],
       "item": "flour_sack"
     },
@@ -357,8 +357,8 @@
       "id": 30,
       "kind": "number",
       "at": [
-        1220,
-        -100
+        940,
+        -60
       ],
       "value": 2
     },
@@ -366,8 +366,8 @@
       "id": 29,
       "kind": "carried",
       "at": [
-        840,
-        700
+        1620,
+        260
       ],
       "item": {
         "from": 28
@@ -377,8 +377,8 @@
       "id": 31,
       "kind": "piece",
       "at": [
-        2240,
-        320
+        2400,
+        360
       ],
       "piece": "pay_for_it",
       "slots": [

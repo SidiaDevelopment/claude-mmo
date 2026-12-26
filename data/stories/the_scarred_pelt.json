@@ -31,7 +31,7 @@
       "kind": "talk",
       "at": [
         0,
-        260
+        300
       ],
       "who": "guard",
       "topic": "What about those scars?",
@@ -43,8 +43,8 @@
       "id": 2,
       "kind": "say",
       "at": [
-        240,
-        260
+        260,
+        300
       ],
       "speaker": "",
       "text": "You have seen it too, {player}? Those wolves had scars from iron traps. They did not come to the gate because they were hungry. Something drove them.",
@@ -54,8 +54,8 @@
       "id": 3,
       "kind": "say",
       "at": [
-        480,
-        260
+        520,
+        300
       ],
       "speaker": "",
       "text": "Rulf Hyde, the tanner, reads a pelt like others read a letter. Would you take one to him?",
@@ -65,8 +65,8 @@
       "id": 4,
       "kind": "choice",
       "at": [
-        760,
-        260
+        840,
+        300
       ],
       "options": [
         {
@@ -87,7 +87,7 @@
       "id": 5,
       "kind": "start",
       "at": [
-        1000,
+        1100,
         0
       ],
       "next": 6
@@ -96,7 +96,7 @@
       "id": 6,
       "kind": "set",
       "at": [
-        1240,
+        1360,
         0
       ],
       "var": 1,
@@ -108,7 +108,7 @@
       "id": 7,
       "kind": "stage",
       "at": [
-        1740,
+        2120,
         0
       ],
       "text": "Take a wolf pelt to Rulf Hyde, the tanner. He works at the vats beyond the stream.",
@@ -131,8 +131,8 @@
       "id": 8,
       "kind": "talk",
       "at": [
-        1740,
-        260
+        2120,
+        360
       ],
       "who": {
         "from": 63
@@ -149,8 +149,8 @@
       "id": 9,
       "kind": "say",
       "at": [
-        1980,
-        260
+        2380,
+        360
       ],
       "speaker": "",
       "text": "Give it here. Hm. Iron teeth, and a chain. That is no hunter's trap: it holds the animal and lets it go again, wild with fear.",
@@ -160,8 +160,8 @@
       "id": 10,
       "kind": "choice",
       "at": [
-        2260,
-        260
+        2700,
+        360
       ],
       "options": [
         {
@@ -182,8 +182,8 @@
       "id": 11,
       "kind": "set",
       "at": [
-        2500,
-        260
+        2960,
+        360
       ],
       "var": 1,
       "op": "=",
@@ -194,8 +194,8 @@
       "id": 12,
       "kind": "say",
       "at": [
-        2740,
-        260
+        3220,
+        360
       ],
       "speaker": "",
       "text": "To drive a pack where you want it. To the gate, say, so that nobody looks at the road.",
@@ -205,8 +205,8 @@
       "id": 13,
       "kind": "say",
       "at": [
-        2500,
-        480
+        2960,
+        600
       ],
       "speaker": "",
       "text": "Ask Hake Birch, the woodcutter. He is out there every day. And leave the pelt with me, it is a good one: {box:56} gold for it.",
@@ -216,8 +216,8 @@
       "id": 14,
       "kind": "exchange",
       "at": [
-        2740,
-        480
+        3220,
+        600
       ],
       "take": [
         {
@@ -240,7 +240,7 @@
       "id": 15,
       "kind": "stage",
       "at": [
-        3000,
+        3480,
         0
       ],
       "text": "Ask Hake Birch, the woodcutter, about iron traps. He works near the gate.",
@@ -255,8 +255,8 @@
       "id": 16,
       "kind": "talk",
       "at": [
-        1740,
-        760
+        2120,
+        1060
       ],
       "who": {
         "from": 63
@@ -272,8 +272,8 @@
       "id": 17,
       "kind": "say",
       "at": [
-        1980,
-        760
+        2380,
+        1060
       ],
       "speaker": "",
       "text": "Then bring me one. There are enough wolves in the Meadow, and I cannot read what I cannot touch.",
@@ -283,8 +283,8 @@
       "id": 18,
       "kind": "talk",
       "at": [
-        3000,
-        440
+        3480,
+        420
       ],
       "who": "woodcutter",
       "topic": "Have you seen any iron traps?",
@@ -298,8 +298,8 @@
       "id": 19,
       "kind": "say",
       "at": [
-        3240,
-        440
+        3740,
+        420
       ],
       "speaker": "",
       "text": "Seen? I have stepped into one. It hangs in my shed, what is left of it.",
@@ -309,8 +309,8 @@
       "id": 20,
       "kind": "choice",
       "at": [
-        3680,
-        440
+        4060,
+        420
       ],
       "options": [
         {
@@ -331,8 +331,8 @@
       "id": 21,
       "kind": "exchange",
       "at": [
-        3920,
-        580
+        4320,
+        680
       ],
       "take": [],
       "take_gold": {
@@ -348,8 +348,8 @@
       "id": 22,
       "kind": "set",
       "at": [
-        4160,
-        580
+        4580,
+        680
       ],
       "var": 2,
       "op": "=",
@@ -360,8 +360,8 @@
       "id": 23,
       "kind": "say",
       "at": [
-        4400,
-        580
+        5100,
+        680
       ],
       "speaker": "",
       "text": "You are a decent one. There were men with it, five or so, and one had a purse too fine for his coat. They camp in the Meadow, far from the gate.",
@@ -371,8 +371,8 @@
       "id": 24,
       "kind": "say",
       "at": [
-        3920,
-        440
+        4320,
+        420
       ],
       "speaker": "",
       "text": "Take it. There is a mark on the iron. I cannot make sense of it.",
@@ -382,8 +382,8 @@
       "id": 25,
       "kind": "exchange",
       "at": [
-        4160,
-        440
+        4580,
+        420
       ],
       "take": [],
       "take_gold": 0,
@@ -404,7 +404,7 @@
       "id": 26,
       "kind": "stage",
       "at": [
-        4660,
+        6020,
         0
       ],
       "text": "Show the broken trap to Berta Pike, and tell her what you know. A purse that was stolen in the Meadow would convince her too.",
@@ -427,8 +427,8 @@
       "id": 27,
       "kind": "say",
       "at": [
-        4400,
-        440
+        4840,
+        420
       ],
       "speaker": "",
       "text": "Your bag is full. Make some room, it is a heavy thing.",
@@ -438,8 +438,8 @@
       "id": 28,
       "kind": "talk",
       "at": [
-        4660,
-        360
+        6020,
+        460
       ],
       "who": "woodcutter",
       "topic": "I have lost the trap.",
@@ -453,8 +453,8 @@
       "id": 29,
       "kind": "say",
       "at": [
-        4900,
-        360
+        6540,
+        720
       ],
       "speaker": "",
       "text": "Lost it? You are lucky, there was a second one.",
@@ -464,8 +464,8 @@
       "id": 30,
       "kind": "exchange",
       "at": [
-        5140,
-        360
+        6800,
+        460
       ],
       "take": [],
       "take_gold": 0,
@@ -486,8 +486,8 @@
       "id": 31,
       "kind": "talk",
       "at": [
-        4660,
-        800
+        6020,
+        1160
       ],
       "who": "guard",
       "topic": "Look at this trap.",
@@ -502,8 +502,8 @@
       "id": 32,
       "kind": "branch",
       "at": [
-        5080,
-        800
+        6280,
+        1160
       ],
       "when": 46,
       "yes": 33,
@@ -513,8 +513,8 @@
       "id": 33,
       "kind": "say",
       "at": [
-        5500,
-        800
+        6540,
+        1160
       ],
       "speaker": "",
       "text": "So there are men in the Meadow. They drive the wolves to my gate, and while I stand here they rob the road. That is worth more than I promised, {player}.",
@@ -524,7 +524,7 @@
       "id": 35,
       "kind": "finish",
       "at": [
-        6240,
+        7120,
         0
       ],
       "outcome": "done"
@@ -533,8 +533,8 @@
       "id": 36,
       "kind": "say",
       "at": [
-        5500,
-        960
+        6540,
+        1380
       ],
       "speaker": "",
       "text": "Iron, and a mark on it. So it was men who did this. But who, and how many? It is a beginning, {player}.",
@@ -544,8 +544,8 @@
       "id": 37,
       "kind": "exchange",
       "at": [
-        5740,
-        960
+        6800,
+        1380
       ],
       "take": [
         {
@@ -566,8 +566,8 @@
       "id": 39,
       "kind": "talk",
       "at": [
-        6240,
-        260
+        7120,
+        300
       ],
       "who": "guard",
       "topic": "What about the mark on the trap?",
@@ -579,8 +579,8 @@
       "id": 41,
       "kind": "not",
       "at": [
-        1780,
-        660
+        2140,
+        960
       ],
       "input": 42
     },
@@ -588,8 +588,8 @@
       "id": 42,
       "kind": "is",
       "at": [
-        1760,
-        560
+        2100,
+        860
       ],
       "what": "stage_ready",
       "value": true
@@ -598,8 +598,8 @@
       "id": 44,
       "kind": "compare",
       "at": [
-        4680,
-        260
+        6000,
+        360
       ],
       "a": {
         "from": 57
@@ -611,8 +611,8 @@
       "id": 45,
       "kind": "and",
       "at": [
-        5020,
-        580
+        5900,
+        960
       ],
       "inputs": [
         47,
@@ -623,8 +623,8 @@
       "id": 46,
       "kind": "or",
       "at": [
-        5120,
-        680
+        6300,
+        1060
       ],
       "inputs": [
         45,
@@ -635,8 +635,8 @@
       "id": 47,
       "kind": "compare",
       "at": [
-        4900,
-        500
+        5600,
+        860
       ],
       "a": {
         "from": 61
@@ -648,8 +648,8 @@
       "id": 48,
       "kind": "compare",
       "at": [
-        5300,
-        580
+        6640,
+        960
       ],
       "a": {
         "from": 62
@@ -661,7 +661,7 @@
       "id": 49,
       "kind": "set",
       "at": [
-        1480,
+        1620,
         0
       ],
       "var": 2,
@@ -673,8 +673,8 @@
       "id": 50,
       "kind": "say",
       "at": [
-        6480,
-        260
+        7380,
+        300
       ],
       "speaker": "",
       "text": "It is a ship's mark, that much I can see. Captain Aldous knows them all. By day he looks out over the harbour.",
@@ -684,8 +684,8 @@
       "id": 51,
       "kind": "compare",
       "at": [
-        5100,
-        500
+        6120,
+        860
       ],
       "a": {
         "from": 60
@@ -697,8 +697,8 @@
       "id": 52,
       "kind": "compare",
       "at": [
-        3480,
-        260
+        3860,
+        300
       ],
       "a": {
         "from": 58
@@ -712,8 +712,8 @@
       "id": 54,
       "kind": "item",
       "at": [
-        1740,
-        -100
+        1880,
+        -60
       ],
       "item": "wolf_pelt"
     },
@@ -721,8 +721,8 @@
       "id": 56,
       "kind": "roll",
       "at": [
-        2740,
-        400
+        2800,
+        520
       ],
       "from": 6,
       "to": 9
@@ -731,8 +731,8 @@
       "id": 55,
       "kind": "item",
       "at": [
-        4160,
-        350
+        5780,
+        -60
       ],
       "item": "broken_trap"
     },
@@ -740,8 +740,8 @@
       "id": 57,
       "kind": "carried",
       "at": [
-        4480,
-        260
+        5760,
+        360
       ],
       "item": {
         "from": 55
@@ -751,16 +751,16 @@
       "id": 58,
       "kind": "gold",
       "at": [
-        3480,
-        180
+        3740,
+        300
       ]
     },
     {
       "id": 59,
       "kind": "number",
       "at": [
-        3300,
-        260
+        3700,
+        340
       ],
       "value": 10
     },
@@ -768,8 +768,8 @@
       "id": 60,
       "kind": "var",
       "at": [
-        3680,
-        180
+        5880,
+        860
       ],
       "var": 2
     },
@@ -777,8 +777,8 @@
       "id": 61,
       "kind": "var",
       "at": [
-        4700,
-        500
+        5360,
+        860
       ],
       "var": 1
     },
@@ -786,8 +786,8 @@
       "id": 62,
       "kind": "carried",
       "at": [
-        5300,
-        500
+        6400,
+        960
       ],
       "item": "stolen_coin_purse"
     },
@@ -795,8 +795,8 @@
       "id": 63,
       "kind": "person",
       "at": [
-        1540,
-        260
+        1880,
+        300
       ],
       "person": "tanner"
     },
@@ -804,8 +804,8 @@
       "id": 64,
       "kind": "change_regard",
       "at": [
-        4400,
-        720
+        4840,
+        680
       ],
       "who": "woodcutter",
       "by": 15,
@@ -815,8 +815,8 @@
       "id": 65,
       "kind": "piece",
       "at": [
-        5740,
-        800
+        6800,
+        1160
       ],
       "piece": "pay_for_it",
       "slots": [
@@ -864,8 +864,8 @@
       "id": 67,
       "kind": "branch",
       "at": [
-        4780,
-        360
+        6280,
+        460
       ],
       "when": 68,
       "yes": 70,
@@ -875,8 +875,8 @@
       "id": 68,
       "kind": "compare",
       "at": [
-        4900,
-        260
+        6260,
+        300
       ],
       "a": {
         "from": 69
@@ -888,8 +888,8 @@
       "id": 69,
       "kind": "regard",
       "at": [
-        4700,
-        180
+        6020,
+        300
       ],
       "who": "woodcutter"
     },
@@ -897,8 +897,8 @@
       "id": 70,
       "kind": "say",
       "at": [
-        4900,
-        520
+        6540,
+        460
       ],
       "speaker": "",
       "text": "Never mind, {player}. For somebody who thinks of my foot I have a second one.",
