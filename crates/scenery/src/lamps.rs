@@ -1,6 +1,6 @@
 //! The lanterns on lamp posts and houses: their glass and the light they throw.
 
-use protocol::MapId;
+use ids::MapId;
 use std::cell::RefCell;
 
 use engine::{Color, Context, LocalLight, MeshData, PointLight, Vec3};
@@ -157,7 +157,7 @@ mod tests {
 
     #[test]
     fn a_lamp_post_has_one_glass_and_a_barrel_none() {
-        let models = crate::game::testing::assets().join("models");
+        let models = crate::testing::assets().join("models");
         let load = |name: &str| engine::load_gltf(models.join(name)).unwrap();
         assert!(split_glass(&mut load("barrel.gltf")).is_none());
         let mut post = load("lamp_post.gltf");

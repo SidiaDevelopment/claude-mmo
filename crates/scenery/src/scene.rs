@@ -1,7 +1,7 @@
 //! Everything of a map that does not move: its things, and what follows from rules around
 //! them.
 
-use protocol::MapId;
+use ids::MapId;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -11,7 +11,7 @@ use engine::{
     load_gltf_sharing, Color, Context, InlandWater, Mat4, Mesh, ModelError, Quat, Ray,
     SurfaceDetail, Surroundings, Vec2, Vec3, Water, WaterQuality,
 };
-use gamedata::{GameData, MapDef};
+use gamedata::MapDef;
 
 use super::atmosphere::{Look, HORIZON};
 use super::clock::Clock;
@@ -27,15 +27,12 @@ use super::plan::{Object, Plan, Role};
 use super::props::{Prop, Props};
 use super::rain_cover::Things;
 use super::scene_options::ViewDistance;
-use super::shore::ShoreScene;
+use super::shore::{Seaside, ShoreScene};
+use super::skies::Ground;
 use super::smoke::{Chimneys, Rising};
 use super::things::{Moment as ThingsMoment, Seat, ThingScene};
-use super::weather::Ground;
-use super::{beyond, forest, ground, townsfolk};
-use crate::ambience::heard::{Now, Sources};
-use crate::sea_sound::AtSea;
-use crate::weather::sound::Heard;
-use crate::weather::{lamps_at, Shown};
+use super::{beyond, forest, ground};
+use crate::weather::lamps_at;
 
 /// Plants are drawn up to this distance and shrink away from the first on.
 /// The ground texture has grass of its own farther out.
@@ -108,8 +105,6 @@ pub struct Scenery {
     dark: Cell<f32>,
     /// Of the day that is shown, 0 to 24. Without a sky that can get dark it is noon.
     hour: Cell<f32>,
-    /// Where sounds come from.
-    sources: Sources,
 }
 
 /// What goes on from one map to the next.
@@ -131,12 +126,10 @@ pub struct Sceneries {
 }
 
 impl Sceneries {
-    pub fn new(props: Props, data: &GameData) -> Self {
-        let people = data.people.iter();
+    /// `sitting`: where townsfolk sit, by map.
+    pub fn new(props: Props, sitting: HashMap<MapId, Vec<Vec2>>) -> Self {
         Self {
-            sitting: people
-                .map(|people| (people.id, townsfolk::sitting(people)))
-                .collect(),
+            sitting,
             props: Rc::new(props),
             shared: Rc::default(),
             known: HashMap::new(),
@@ -189,11 +182,6 @@ impl Scenery {
         let drawn: Vec<_> = drawn.collect();
         let things = ThingScene::new(ctx, props, &drawn, &layout.land, sitting)?;
         let rising = things.rising();
-        let forges = rising
-            .iter()
-            .filter(|(rising, _)| *rising == Rising::Sparks);
-        let forges = forges.map(|(_, at)| *at).collect();
-        let sources = Sources::new(whole, forges);
         let plan = Plan::new(map, &layout, &props.textures);
         let pier = shore.iter().filter_map(ShoreScene::roof);
         let roofs = Things::new(whole, layout.clone(), things.shelters().chain(pier));
@@ -300,7 +288,6 @@ impl Scenery {
             particles: Cell::new(false),
             dark: Cell::new(0.0),
             hour: Cell::new(NOON),
-            sources,
         })
     }
 
@@ -328,28 +315,30 @@ impl Scenery {
         self.dark.get()
     }
 
-    /// What of the sea is heard at a place; `None` on a map without one.
-    pub fn at_sea(&self, ears: Vec3, shown: &Shown) -> Option<AtSea> {
-        let sea = self.shore.as_ref()?.heard(ears);
-        Some(sea.in_weather(shown.numbers.sea))
+    /// `None` on a map without a sea.
+    pub fn seaside(&self) -> Option<&Seaside> {
+        self.shore.as_ref().map(ShoreScene::seaside)
     }
 
-    pub fn weather_at(&self, ears: Vec3, shown: &Shown) -> Heard {
-        self.rained_on.heard(shown, self.look.wind(), ears)
+    /// Strength of the wind in good weather, 0 to 1.
+    pub fn wind(&self) -> f32 {
+        self.look.wind()
     }
 
-    /// The hour and the weather that are shown, for the sounds of [`Self::sources`].
-    pub fn now(&self, shown: &Shown, sea: Option<&AtSea>) -> Now {
-        Now {
-            hour: self.hour.get(),
-            rain: shown.numbers.rain,
-            wind: shown.numbers.wind,
-            sea: sea.map_or(0.0, |sea| sea.heard.sea),
-        }
+    /// Of the day that was last shown, 0 to 24.
+    pub fn hour(&self) -> f32 {
+        self.hour.get()
     }
 
-    pub fn sources(&self) -> &Sources {
-        &self.sources
+    /// Whether there is a roof over somebody with ears here.
+    pub fn has_roof(&self, ears: Vec3) -> bool {
+        self.rained_on.has_roof(ears)
+    }
+
+    /// Where the fires of forges burn.
+    pub fn forges(&self) -> Vec<Vec3> {
+        let sparks = self.rising.iter().filter(|(r, _)| *r == Rising::Sparks);
+        sparks.map(|(_, at)| *at).collect()
     }
 
     /// `subject` is what the camera looks at and must stay visible. `time`: that
@@ -566,7 +555,7 @@ fn patches(plants: &[Object]) -> Vec<Patch> {
 mod tests {
     use super::super::props::Textures;
     use super::*;
-    use crate::game::testing;
+    use crate::testing;
 
     #[test]
     fn plants_are_all_in_the_patch_that_is_looked_up() {

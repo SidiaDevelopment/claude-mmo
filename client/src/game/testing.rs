@@ -19,7 +19,7 @@ pub fn shared() -> &'static GameData {
 pub fn lands() -> GameData {
     let mut data = data();
     for map in data.maps.iter_mut() {
-        *map = crate::view::coast::Coast::land(map).into_owned();
+        *map = scenery::coast::Coast::land(map).into_owned();
     }
     data
 }

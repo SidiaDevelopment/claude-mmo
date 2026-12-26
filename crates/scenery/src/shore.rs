@@ -21,7 +21,6 @@ use super::lamps::{self, Lantern};
 use super::props::Props;
 use super::things::transform;
 use super::{rain_cover, Scatter};
-use crate::sea_sound::{AtSea, Earshot};
 
 /// How the height map of the beach is to be read, for the same place.
 const HEIGHTS: &str = include_str!("../../../assets/models/beach.height.json");
@@ -105,7 +104,21 @@ pub struct ShoreScene {
     /// The same of streams and ponds, if the map has any.
     flat_inland: Option<Mesh>,
     time: Cell<Option<f64>>,
-    earshot: Earshot,
+    seaside: Seaside,
+}
+
+/// Where water meets land: for whoever wants to know what is heard of the sea.
+pub struct Seaside {
+    pub shore: Arc<Shore>,
+    /// The part of the coast that somebody on the map can be near to, from the lowest
+    /// corner to the highest.
+    pub near: (Vec2, Vec2),
+    /// The pier from its land end to the other.
+    pub pier: Option<(Vec2, Vec2)>,
+    /// Where boats float.
+    pub boats: Vec<Vec2>,
+    /// How rough the water is on a calm day, 0 to 1.
+    pub sea_state: f32,
 }
 
 impl ShoreScene {
@@ -214,11 +227,15 @@ impl ShoreScene {
         let picture = std::fs::read(models.join("beach.height.png"))?;
         let mut water = sea(coast, &heights, &picture)?;
         water.obstacles = obstacles.into();
-        let shore = water.shore.as_ref().context("the sea has no shore")?;
-        let line = pier.as_ref().map(|pier| pier_line(pier.at));
-        let earshot = Earshot::of_shore(shore, within_earshot(coast), line, hulls);
+        let shore = water.shore.clone().context("the sea has no shore")?;
         Ok(Self {
-            earshot,
+            seaside: Seaside {
+                shore,
+                near: within_reach(coast),
+                pier: pier.as_ref().map(|pier| pier_line(pier.at)),
+                boats: hulls,
+                sea_state: water.sea_state,
+            },
             things: drawn,
             glass,
             lanterns: lanterns.collect(),
@@ -252,16 +269,8 @@ impl ShoreScene {
         self.flat_inland = Some(flat);
     }
 
-    /// What is heard of the sea by somebody at a place.
-    pub fn heard(&self, ears: Vec3) -> AtSea {
-        let at = ears.xz();
-        let shore = self.water.shore.as_ref();
-        let wet = shore.is_some_and(|s| s.depth_at(at.x, at.y) >= 0.0);
-        let nearest = self.earshot.nearest(at);
-        AtSea {
-            heard: self.earshot.heard(at, wet, self.water.sea_state),
-            to_shore: nearest.map_or(Vec2::ZERO, |p| p - at),
-        }
+    pub fn seaside(&self) -> &Seaside {
+        &self.seaside
     }
 
     /// What stands or lies there and does not move.
@@ -342,7 +351,7 @@ impl ShoreScene {
 
 /// The part of the coast that somebody on the map can be near to. On both sides
 /// the height map goes on as it ends.
-fn within_earshot(coast: &Coast) -> (Vec2, Vec2) {
+fn within_reach(coast: &Coast) -> (Vec2, Vec2) {
     const SIDE: f32 = 100.0;
     const OUT: f32 = 60.0;
     (
@@ -562,7 +571,7 @@ fn hanging(from: Vec3, to: Vec3, length: f32) -> impl Iterator<Item = Mat4> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::testing;
+    use crate::testing;
 
     #[test]
     fn the_models_of_the_beach_are_there() {

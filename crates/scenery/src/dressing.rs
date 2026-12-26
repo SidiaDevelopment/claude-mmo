@@ -282,7 +282,7 @@ pub fn distance_to(obstacle: &Obstacle, at: Vec2) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::testing;
+    use crate::testing;
 
     #[test]
     fn the_same_on_every_client() {

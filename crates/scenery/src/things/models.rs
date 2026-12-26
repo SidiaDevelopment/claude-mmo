@@ -179,7 +179,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
-    use crate::game::testing;
+    use crate::testing;
 
     /// Every model that a map names is there, whole, and has a mark for each of its
     /// lanterns.

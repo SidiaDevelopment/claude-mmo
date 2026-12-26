@@ -13,13 +13,13 @@ use engine::{
 };
 use gamedata::{GameData, MapDef};
 use protocol::EntityId;
+use scenery::land::{self, Land};
+use scenery::scene::Scenery;
 
 use super::animation::{Clip, Moment, Playing};
 use super::camera::{visible_part, Build};
 use super::fading::{self, Shown};
-use super::land::{self, Land};
 use super::raycast;
-use super::scenery::Scenery;
 use super::sparks::{Sparks, CHEST};
 use super::spell_light::SpellLights;
 use super::townsfolk::{self, Townsfolk, Villagers};

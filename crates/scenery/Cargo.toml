@@ -1,0 +1,26 @@
+[package]
+name = "scenery"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Draws a map: its ground, its things, its water and its sky. For the client and the editor."
+
+[lints]
+workspace = true
+
+[dependencies]
+engine.workspace = true
+gamedata.workspace = true
+ids.workspace = true
+worldclock.workspace = true
+
+anyhow.workspace = true
+serde.workspace = true
+serde_json = "1"
+# Ground textures, which no model refers to.
+png = "0.18.1"
+tracing.workspace = true
+
+[dev-dependencies]
+collision.workspace = true
+protocol.workspace = true

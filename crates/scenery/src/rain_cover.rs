@@ -104,7 +104,7 @@ pub fn has_roof(cover: &RainCover, ears: Vec3) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::testing;
+    use crate::testing;
 
     /// With one model on it.
     fn of(map: &MapDef, model: &str, place: Mat4) -> Things {
@@ -137,7 +137,7 @@ mod tests {
         let model = testing::assets().join(pier.model.as_deref().unwrap());
         let model = shape(&engine::load_gltf(model).unwrap());
         let mut sea = RainCover::new(Vec2::new(0.0, 40.0), CELL, (50, 100), -3.0).unwrap();
-        sea.add(&model, crate::view::things::transform(pier));
+        sea.add(&model, crate::things::transform(pier));
         let deck = sea.height_at(8.0, 60.0);
         assert!((-0.3..0.3).contains(&deck), "{deck}");
         assert!(!has_roof(&sea, Vec3::new(8.0, deck, 60.0)));

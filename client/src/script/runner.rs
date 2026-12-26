@@ -9,6 +9,7 @@ use engine::{Context, KeyCode, Quat, Vec2, Vec3};
 use protocol::{
     ChatChannel, EntityId, ItemId, ItemLocation, ItemRequest, ItemView, MapId, SocialRequest,
 };
+use scenery::weather::schedule::Strike;
 use uuid::Uuid;
 use vfx::{Point, Points};
 
@@ -27,7 +28,6 @@ use crate::net::Mode;
 use crate::ui::menu::Page;
 use crate::ui::Action;
 use crate::view::picking;
-use crate::weather::schedule::Strike;
 
 /// Pause before something without an effect is tried again.
 const RETRY: f64 = 0.6;

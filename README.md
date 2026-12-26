@@ -269,7 +269,7 @@ on the development PostgreSQL).
 ## Layout
 
 ```
-crates/     ids, protocol, rpc, gamedata, svc-common, rules, collision, engine, netclient, interface
+crates/     ids, protocol, rpc, gamedata, svc-common, rules, collision, engine, netclient, interface, scenery
 services/   login, gateway, world, core, social, chat
 client/     the game client
 editor/     the editor for the screens of the interface

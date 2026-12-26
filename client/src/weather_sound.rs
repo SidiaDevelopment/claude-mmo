@@ -7,9 +7,9 @@ use std::f32::consts::FRAC_PI_2;
 use std::path::Path;
 
 use engine::{Context, Loop, Playing, Sound, SoundError, Vec3};
+use scenery::weather::schedule::Strike;
+use scenery::weather::Shown;
 
-use super::schedule::Strike;
-use super::Shown;
 use crate::sea_sound::anywhere;
 
 /// With the volume of the sound effects at its highest: light rain, heavy rain,
@@ -185,8 +185,8 @@ fn loudness(distance: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Look, State};
     use super::*;
+    use scenery::weather::{Look, State};
 
     fn heard(state: State, roof: bool) -> Heard {
         let shown = Shown {

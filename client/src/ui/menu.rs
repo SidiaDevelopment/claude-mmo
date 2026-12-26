@@ -4,14 +4,14 @@
 use engine::egui::{self, Button, Color32, Slider, Ui};
 use engine::{AmbientOcclusion, DisplayInfo, Effects, GraphicsInterface, SurfaceDetail};
 use interface::Values;
+use scenery::grass::GrassLevel;
+use scenery::scene_options::SceneOptions;
 
 use super::{theme, window, Action};
 use crate::fps::FrameLimit;
 use crate::game::Destination;
 use crate::sound::Sounds;
 use crate::view::camera::{CameraOptions, Stage};
-use crate::view::grass::GrassLevel;
-use crate::view::scene_options::SceneOptions;
 
 /// What of the menu is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

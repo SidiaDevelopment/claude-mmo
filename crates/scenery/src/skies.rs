@@ -10,7 +10,6 @@ use engine::{
 
 use super::grass::GrassOptions;
 use super::rain_cover::{has_roof, Things};
-use crate::weather::sound::Heard;
 use crate::weather::{Numbers, Shown};
 
 /// How much more of its light the sky keeps on a stormy night than it looks like, or
@@ -136,11 +135,10 @@ impl Ground {
         });
     }
 
-    /// `own`: the wind of the map.
-    pub fn heard(&self, shown: &Shown, own: f32, ears: Vec3) -> Heard {
+    /// Whether there is a roof over somebody with ears here.
+    pub fn has_roof(&self, ears: Vec3) -> bool {
         let cover = self.cover.get().and_then(Option::as_ref);
-        let roof = cover.is_some_and(|cover| has_roof(cover, ears));
-        Heard::of(shown, own, roof)
+        cover.is_some_and(|cover| has_roof(cover, ears))
     }
 }
 

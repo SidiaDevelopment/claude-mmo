@@ -7,6 +7,7 @@ mod client;
 mod controls;
 mod fps;
 mod game;
+mod hearing;
 mod net;
 mod performance;
 mod preferences;
@@ -18,7 +19,7 @@ mod sound;
 mod text;
 mod ui;
 mod view;
-mod weather;
+mod weather_sound;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -35,9 +36,9 @@ use account::SavedAccount;
 use client::Client;
 use net::{Network, Servers};
 use preferences::PreferencesFile;
+use scenery::clock::TimeOfDay;
+use scenery::weather::{Choice, State};
 use script::{Runner, Script};
-use view::clock::TimeOfDay;
-use weather::{Choice, State};
 
 #[derive(Parser)]
 #[command(about = "The game client")]

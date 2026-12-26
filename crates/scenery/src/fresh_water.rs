@@ -215,7 +215,7 @@ fn disc(pond: &Pond, vertices: &mut Vec<InlandVertex>, indices: &mut Vec<u32>) {
 mod tests {
     use super::super::layout::Layout;
     use super::*;
-    use crate::game::testing;
+    use crate::testing;
 
     #[test]
     fn the_water_lies_in_its_bed_and_looks_up() {

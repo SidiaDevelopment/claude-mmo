@@ -7,7 +7,7 @@ use engine::{
 
 use super::clock::Moment;
 use super::grass::GrassOptions;
-use super::weather;
+use super::skies;
 
 /// Nothing is visible beyond this many metres from the camera, times
 /// [`ViewDistance::fog`](super::scene_options::ViewDistance::fog).
@@ -105,12 +105,12 @@ impl Look {
                 haze: self.haze,
                 ground,
                 clouds: Clouds {
-                    front: weather::cloud_front(shown, self.cloud_cover(thick))
+                    front: skies::cloud_front(shown, self.cloud_cover(thick))
                         .filter(|_| options.sky.clouds.is_none()),
                     cover: options
                         .sky
                         .clouds
-                        .unwrap_or_else(|| weather::cover(shown, self.cloud_cover(thick)))
+                        .unwrap_or_else(|| skies::cover(shown, self.cloud_cover(thick)))
                         .clamp(0.0, 1.0),
                     velocity: self.drift * (1.0 + 1.6 * shown.numbers.wind) * hurry,
                     time: options.wind_time,
@@ -128,7 +128,7 @@ impl Look {
                 (light.direction, light.color) = moment.night.main_light(sky);
             }
             let night = moment.map_or(0.0, Moment::lamps);
-            levels = weather::change_light(shown, night, sky);
+            levels = skies::change_light(shown, night, sky);
         }
         ctx.set_night(moment.map(|m| engine::Night {
             time: options.wind_time,
@@ -160,7 +160,7 @@ mod tests {
 
     #[test]
     fn every_map_has_its_own_look() {
-        let data = crate::game::testing::data();
+        let data = crate::testing::data();
         let looks = data.maps.iter().map(|map| Look::of(&map.scene.look));
         let looks: Vec<Look> = looks.collect();
         assert!(looks.iter().all(|l| l.air.fog_start < l.air.fog_end));

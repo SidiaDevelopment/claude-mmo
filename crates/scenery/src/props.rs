@@ -186,7 +186,7 @@ mod tests {
 
     #[test]
     fn the_list_is_complete_and_the_files_exist() {
-        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets");
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
         for (i, prop) in Prop::ALL.into_iter().enumerate() {
             assert_eq!(prop as usize, i, "{prop:?}");
             let file = prop.path(&assets);
@@ -196,7 +196,7 @@ mod tests {
 
     #[test]
     fn ground_textures_are_readable() {
-        let textures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/models/textures");
+        let textures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/models/textures");
         let grass = read_png(&textures.join("ground_grass.png")).unwrap();
         assert_eq!(grass.size(), (1024, 1024));
         assert!(read_png(&textures.join("no such file.png")).is_err());

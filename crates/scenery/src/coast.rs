@@ -51,7 +51,7 @@ mod tests {
     use collision::CollisionWorld;
 
     use super::*;
-    use crate::game::testing;
+    use crate::testing;
 
     #[test]
     fn one_can_walk_to_the_end_of_the_pier_and_not_into_the_sea() {

@@ -6,10 +6,9 @@
 
 pub mod front;
 pub mod schedule;
-pub mod sound;
 
 use engine::{RainQuality, Vec2, Vec3};
-use protocol::MapId;
+use ids::MapId;
 pub use worldclock::weather::State;
 
 use front::{blows_to, Front, Passage};

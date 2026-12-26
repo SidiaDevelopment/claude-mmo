@@ -81,7 +81,7 @@ impl PaintedLand {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::testing;
+    use crate::testing;
 
     fn town() -> Arc<PaintedLand> {
         PaintedLand::of(&testing::data().maps["town"]).unwrap()

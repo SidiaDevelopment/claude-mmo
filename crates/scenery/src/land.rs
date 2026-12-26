@@ -172,7 +172,7 @@ pub fn sheared(gradient: Vec2) -> Mat4 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::testing;
+    use crate::testing;
 
     #[test]
     fn without_heights_everything_is_at_0() {

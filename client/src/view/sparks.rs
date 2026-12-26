@@ -7,9 +7,9 @@ use std::collections::HashMap;
 
 use engine::{Color, Context, Emitter, Mat4, ParticleStyle, Quat, SpawnArea, Vec2, Vec3};
 use protocol::EntityId;
+use scenery::land::{self, Land};
+use scenery::scene::Scenery;
 
-use super::land::{self, Land};
-use super::scenery::Scenery;
 use crate::game::effects::{Flare, HitKind};
 use crate::game::World;
 

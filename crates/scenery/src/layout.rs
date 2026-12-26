@@ -176,7 +176,7 @@ fn value_noise(at: Vec2, seed: u32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::testing;
+    use crate::testing;
 
     #[test]
     fn a_path_leads_from_the_portal_through_the_meadow() {

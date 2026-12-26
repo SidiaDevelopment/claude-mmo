@@ -4,14 +4,14 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use engine::{Context, SoundError, Vec3};
+use scenery::weather::schedule::Strike;
 
 use crate::ambience::heard::{Now, Sources};
 use crate::ambience::PlaceSounds;
 use crate::game::cues::{Cue, Sound};
 use crate::sea_sound::{AtSea, SeaSounds};
 use crate::view::vfx::EffectSound;
-use crate::weather::schedule::Strike;
-use crate::weather::sound::{Heard, WeatherSounds};
+use crate::weather_sound::{Heard, WeatherSounds};
 
 /// Seconds in which the sounds of the place, the sea and the weather end when a place is left.
 const AROUND_FADE: f32 = 1.0;

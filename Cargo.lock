@@ -747,9 +747,9 @@ dependencies = [
  "ids",
  "interface",
  "netclient",
- "png",
  "protocol",
  "rules",
+ "scenery",
  "serde",
  "serde_json",
  "story",
@@ -758,7 +758,6 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "vfx",
- "worldclock",
 ]
 
 [[package]]
@@ -4302,6 +4301,23 @@ dependencies = [
  "quick-error 1.2.3",
  "tempfile",
  "wait-timeout",
+]
+
+[[package]]
+name = "scenery"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "collision",
+ "engine",
+ "gamedata",
+ "ids",
+ "png",
+ "protocol",
+ "serde",
+ "serde_json",
+ "tracing",
+ "worldclock",
 ]
 
 [[package]]

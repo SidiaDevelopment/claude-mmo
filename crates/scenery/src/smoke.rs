@@ -1,6 +1,6 @@
 //! Smoke from the chimneys and the fires of the map that is being shown.
 
-use protocol::MapId;
+use ids::MapId;
 use std::cell::RefCell;
 
 use engine::{Context, Emitter, Mat4, ParticleStyle, SpawnArea, Vec3};

@@ -6,9 +6,8 @@ use std::rc::Rc;
 use engine::egui::{self, Align2, Color32, FontId};
 use engine::{Camera, Context, ModelError, Vec3};
 use gamedata::GameData;
-
-use super::grass::GrassOptions;
-use super::scenery::{Sceneries, Scenery};
+use scenery::grass::GrassOptions;
+use scenery::scene::{Sceneries, Scenery};
 
 /// Radians per second.
 const TURN: f64 = 0.03;

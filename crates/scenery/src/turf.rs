@@ -354,7 +354,7 @@ mod tests {
     use super::super::plan::Plan;
     use super::super::props::Textures;
     use super::*;
-    use crate::game::testing;
+    use crate::testing;
 
     /// Where one knows how far it is to a path; a painted map has only a few metres of it.
     fn on_the_meadow(check: impl Fn(&Turf)) {

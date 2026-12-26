@@ -3,6 +3,7 @@
 //! through [`Client::perform`], whether it comes from a button, a key or a
 //! script.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -13,8 +14,14 @@ use engine::{egui, CloudQuality, Context, KeyCode, Vec2, Vec3};
 use gamedata::GameData;
 use netclient::Event;
 use protocol::{
-    ChatChannel, ClientMsg, EnteredWorld, EntityId, LeaveReason, ServerMsg, TALK_RANGE,
+    ChatChannel, ClientMsg, EnteredWorld, EntityId, LeaveReason, MapId, ServerMsg, TALK_RANGE,
 };
+use scenery::atmosphere::{Look, SkyTuning};
+use scenery::clock::WorldTime;
+use scenery::grass::GrassOptions;
+use scenery::props::Props;
+use scenery::scene::{Sceneries, Scenery};
+use scenery::weather::{Control, Place, Shown};
 
 use crate::account::SavedAccount;
 use crate::controls::{Controls, Injected, IN_MENU, WHILE_LEAVING};
@@ -25,6 +32,7 @@ use crate::game::inventory::Potion;
 use crate::game::log::Tone;
 use crate::game::talk::Conversation;
 use crate::game::{Destination, World};
+use crate::hearing::{self, Hearing};
 use crate::net::{Mode, NetEvent, Network};
 use crate::performance::Performance;
 use crate::preferences::{Preferences, PreferencesFile};
@@ -38,17 +46,12 @@ use crate::ui::menu::{Display, Graphics, GraphicsInUse, Settings};
 use crate::ui::performance::{PerformanceWindow, Sources};
 use crate::ui::{self, theme, Action, Dock, Panels};
 use crate::view::actors::{Actors, Models};
-use crate::view::atmosphere::{Look, SkyTuning};
 use crate::view::backdrop::Backdrop;
 use crate::view::camera::{Around as CameraAround, CameraOptions, OrbitCamera, Stage};
-use crate::view::clock::WorldTime;
-use crate::view::grass::GrassOptions;
 use crate::view::nameplates::Nameplates;
 use crate::view::picking;
-use crate::view::props::Props;
-use crate::view::scenery::{Sceneries, Scenery};
+use crate::view::townsfolk;
 use crate::view::vfx::Vfx;
-use crate::weather::{Control, Place, Shown};
 
 /// Seconds after a conversation in which its keys do nothing else.
 const KEYS_AFTER_TALK: f64 = 0.4;
@@ -59,6 +62,7 @@ pub struct InGame {
     pub camera: OrbitCamera,
     pub panels: Panels,
     scenery: Rc<Scenery>,
+    hearing: Rc<Hearing>,
     actors: Actors,
     nameplates: Nameplates,
     /// Nameplates are not drawn.
@@ -118,6 +122,8 @@ pub struct Client {
     preferences: PreferencesFile,
     backdrop: Backdrop,
     sceneries: Sceneries,
+    /// What is heard on each of the maps.
+    hearing: HashMap<MapId, Rc<Hearing>>,
     /// Effects from `assets/vfx`, and what of them is playing.
     pub vfx: Vfx,
 }
@@ -137,16 +143,21 @@ impl Client {
         sounds.music = chosen.music;
         sounds.effects = chosen.effects;
         let props = Props::load(ctx, assets).context("loading the world")?;
-        let mut sceneries = Sceneries::new(props, &data);
+        let people = data.people.iter();
+        let sitting = people.map(|people| (people.id, townsfolk::sitting(people)));
+        let mut sceneries = Sceneries::new(props, sitting.collect());
         let backdrop = Backdrop::new(ctx, &mut sceneries, &data)?;
         // Now rather than when somebody walks through a portal.
+        let mut hearing = HashMap::new();
         for map in &data.maps {
-            sceneries.get(ctx, map)?;
+            let scenery = sceneries.get(ctx, map)?;
+            hearing.insert(map.id, Rc::new(Hearing::new(map, &scenery)));
         }
         Ok(Self {
             models: Models::load(ctx, assets, &data).context("loading the models")?,
             sounds,
             backdrop,
+            hearing,
             data,
             data_dir,
             network,
@@ -386,15 +397,16 @@ impl Client {
         let around = match &self.screen {
             Screen::InGame(game) => {
                 let ears = game.world.own_drawn;
-                let sea = game.scenery.at_sea(ears, &shown);
+                let scenery = &game.scenery;
+                let sea = game.hearing.at_sea(scenery, ears, &shown);
                 Some(Around {
                     ears,
                     sea,
-                    weather: game.scenery.weather_at(ears, &shown),
+                    weather: hearing::weather_at(scenery, ears, &shown),
                     thunder: self.weather.thunder(),
                     effects: self.vfx.heard(),
-                    sources: game.scenery.sources(),
-                    now: game.scenery.now(&shown, sea.as_ref()),
+                    sources: game.hearing.sources(),
+                    now: hearing::now(scenery, &shown, sea.as_ref()),
                     blows: &blows,
                 })
             }
@@ -710,10 +722,14 @@ impl Client {
             }
         };
         world.estimate_time(wall_clock(), now);
+        let hearing = self.hearing.entry(world.map.id);
+        let hearing = hearing.or_insert_with(|| Rc::new(Hearing::new(&world.map, &scenery)));
+        let hearing = hearing.clone();
         if let Screen::InGame(game) = &mut self.screen {
             let before = std::mem::replace(&mut game.world, world);
             game.world.follow(before, now);
             game.scenery = scenery;
+            game.hearing = hearing;
             game.actors = Actors::default();
             game.nameplates = Nameplates::default();
             game.camera.yaw = yaw;
@@ -722,6 +738,7 @@ impl Client {
         self.social.begin(&world.name);
         let mut game = InGame {
             scenery,
+            hearing,
             camera: OrbitCamera::new(yaw),
             panels: Panels::new(),
             actors: Actors::default(),

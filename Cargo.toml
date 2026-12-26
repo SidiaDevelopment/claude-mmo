@@ -20,6 +20,7 @@ members = [
     "services/social",
     "crates/interface",
     "crates/vfx",
+    "crates/scenery",
     "client",
     "editor",
     "tools/bots",
@@ -52,6 +53,7 @@ worldclock = { path = "crates/worldclock" }
 engine = { path = "crates/engine" }
 netclient = { path = "crates/netclient" }
 vfx = { path = "crates/vfx" }
+scenery = { path = "crates/scenery" }
 
 serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", features = ["use-std"] }

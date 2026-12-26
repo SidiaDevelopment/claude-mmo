@@ -7,11 +7,11 @@ use engine::egui::{self, Align2, Color32, FontId, Painter, Pos2, Rect, Stroke};
 use engine::{Context, Ray, Vec2, Vec3};
 use gamedata::Obstacle;
 use protocol::{EntityId, Mark};
+use scenery::dressing::distance_to;
+use scenery::scene_options::ViewDistance;
 
 use super::actors::{portal_covers_player, Actors, Models};
-use super::dressing::distance_to;
 use super::raycast;
-use super::scene_options::ViewDistance;
 use super::townsfolk;
 use crate::game::effects::{FloatingText, HitKind, NUMBER_SECONDS};
 use crate::game::entities::{Entity, Kind};

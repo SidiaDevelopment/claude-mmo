@@ -480,7 +480,7 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
-    use crate::game::testing;
+    use crate::testing;
 
     /// How much of a layer is seen: the same as `layer_share` in the engine's
     /// `mesh.wgsl`.

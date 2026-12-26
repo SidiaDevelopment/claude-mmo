@@ -4,7 +4,7 @@ Rain, wet ground, puddles, lightning, and a darkness by day. Code:
 `src/weather.rs`, `src/render/rain.rs`, `src/render/rain.wgsl` (drops,
 splashes, bolts) and `src/render/wet.wgsl` (what is wet). Which weather it is,
 when it changes and what it sounds like is the business of the game: here it
-is `client/src/weather/`.
+is `crates/scenery/src/weather/`.
 
 ## Use
 

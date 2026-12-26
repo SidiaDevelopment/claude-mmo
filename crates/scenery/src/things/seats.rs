@@ -111,7 +111,7 @@ mod tests {
 
     use super::super::super::layout::Layout;
     use super::*;
-    use crate::game::testing;
+    use crate::testing;
 
     #[test]
     fn seats_of_the_town_are_as_high_as_what_stands_there() {

@@ -96,7 +96,7 @@ pub fn covers(tree: &Object, sight: &engine::Ray, distance: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::testing;
+    use crate::testing;
 
     #[test]
     fn a_mixed_forest_outside_the_border() {

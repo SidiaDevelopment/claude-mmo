@@ -160,10 +160,10 @@ Everything but moving also has a button. Walk into a portal to change the map.
   `ui/menu.rs`, and is stored by `preferences.rs`.
 - **Weather** is the same for everybody on a map, without the server knowing
   of it: it follows from the server's clock and the map's name
-  (`weather/schedule.rs`). A weather lasts 8 to 24 minutes. They follow each other in
+  (`crates/scenery/src/weather/schedule.rs`). A weather lasts 8 to 24 minutes. They follow each other in
   groups that make sense (`GROUPS`): a thunderstorm only after rain, which only comes
   after clouds. About one in fifteen is a thunderstorm.
-- **Fronts** (`weather/front.rs`): the next weather comes as a line of clouds from where the
+- **Fronts** (`weather/front.rs` there): the next weather comes as a line of clouds from where the
   wind comes from. It begins 14 km away, is overhead after 150 s (clouds), 200 s (rain) or
   240 s (thunderstorm), and is gone after as long again. All follows from where the
   line is: clouds come up on the horizon, lightning is seen and heard far away; the
@@ -251,19 +251,36 @@ window and saves 42 pictures to `client/screenshots/showcase/`.
 | `preferences.rs` | `settings.json`: the stored options |
 | `controls.rs` | keyboard and mouse, real or injected by a script |
 | `text.rs` | all error texts |
-| `weather/` | which weather it is: `schedule.rs` (which weather when, lightning, wetness; pure functions of time and map), `front.rs` (how one comes and the other goes), `mod.rs` (the numbers of each weather, what is chosen or overridden), `sound.rs` (rain, wind, thunder). `view/weather.rs` puts it into the scene, and its `change_light` is the one place where weather changes the light; `view/rain_cover.rs` knows the roofs; `ui/weather.rs` is the window. See also [WEATHER.md](../crates/engine/WEATHER.md) |
+| `weather_sound.rs` | rain, wind and thunder are heard. Which weather it is and how it looks is in the crate `scenery` |
+| `hearing.rs` | what is heard on a map without anything happening, worked out from its scenery: the sea, voices, animals, water and work |
 | `sea_sound.rs` | the sea is heard: how loud surf, open water and lapping are at a place |
 | `sound.rs` | which file belongs to which event, volumes of music and effects, ambience per map |
 | `game/` | game state without drawing: `World` (server events in, requests out), prediction, interpolation, targeting, inventory, skills, shop, trade, conversations and quests, progress, effects, log |
 | `social/` | chat, friends, party, guild |
-| `view/` | camera, scenery, the sky, light, fog and wind of each map (`atmosphere.rs`), where grass grows (`turf.rs`), how long it is there (`turf/length.rs`: patches, path edges, walls) and how it is drawn (`grass.rs`), ground and trees beyond the map (`beyond.rs`), where the town meets the sea and what of the map is land (`coast.rs`), beach, pier, boats and water (`shore.rs`), smoke from chimneys (`smoke.rs`), particles of fights, skills and portals (`sparks.rs`), effects from `assets/vfx` and the trails of blades (`vfx.rs`, see below), the light these throw (`spell_light.rs`), the time of day and what follows from it (`clock.rs`), the lanterns of lamp posts and houses, found by the glowing part of their models (`lamps.rs`), which of the costlier effects are on (`scene_options.rs`), characters, animation choice, name plates, clicking |
-| `view/scenery.rs` | draws a map; `plan.rs` puts it together (without a window), `props.rs` loads the models and textures, `things/` draws what stands on the map (every thing of the `.map` file, grouped by model; what a thing does, such as float or turn, is the `behaviour` of its component), `fresh_water.rs` streams and ponds, `layout.rs` where paths are and where the town ends, `painted.rs` reads the painted ground, `ground.rs` lays the ground (one material that mixes grass, dirt and stones), `surface.rs` gives it its normal, roughness and height maps, `cobbles.rs` lays fine ground with raised stones over it near the camera, `dressing.rs` the fence at the edge and plants and rocks outside, `forest.rs` the trees outside. All of it follows from the map file (see [docs/maps.md](../docs/maps.md)), so every player sees the same. `scenery.rs` also tells the engine what takes light away from other things (`Surroundings`, see `crates/engine/LIGHTS.md`): nothing has to be baked after a change |
-| `view/land.rs` | how high the ground is: maps with a `terrain` in their file have hills, the others are flat at 0. Whatever stands or lies on the ground asks it: the ground itself (`ground.rs` divides a 4 m square finer where the hill needs it, and shows bare earth where nobody can walk), the ground and trees outside, grass, dressing, rings, loot, animals and corpses. The bodies get their height from the collision world (`World::on_ground`), because the server sends none. |
-| `view/townsfolk/` | the people of the town: `mod.rs` walks, turns and animates them and takes them through their doors; `looks.rs` reads `assets/models/townsfolk.toml`, which says who has which model and which clip and tool show an activity. A model that does not exist is replaced by the stand-in in `assets/townsfolk.toml`, a clip that a model lacks by `idle`. How high they sit is measured at the things of the map (`things/seats.rs`); the log warns of a seat with nothing below it |
+| `view/` | what is drawn on top of the scenery: camera, characters and which animation they show, name plates, clicking, particles of fights, skills and portals (`sparks.rs`), effects from `assets/vfx` and the trails of blades (`vfx.rs`, see below), the light these throw (`spell_light.rs`) |
+| [`crates/scenery`](../crates/scenery/src/lib.rs) | draws a map, for the client and the editor. See the next table |
+| `view/townsfolk/` | the people of the town: `mod.rs` walks, turns and animates them and takes them through their doors; `looks.rs` reads `assets/models/townsfolk.toml`, which says who has which model and which clip and tool show an activity. A model that does not exist is replaced by the stand-in in `assets/townsfolk.toml`, a clip that a model lacks by `idle`. How high they sit is measured at the things of the map (`things/seats.rs` of the crate `scenery`); the log warns of a seat with nothing below it |
 | `performance.rs`, `ui/performance.rs` | the numbers of the performance window, and the window |
 | `ui/` | one module per panel; panels produce `Action`s |
 | `showcase/` | the pretend server |
 | `script/` | scripted mode |
+
+The crate `scenery` draws a map and knows nothing of the game: no players, no effects, no
+sounds. The editor draws its maps with it as well.
+
+| In `crates/scenery/src/` | |
+|---|---|
+| `scene.rs` | `Scenery`: everything of a map, built from its `MapDef` and drawn with the `GrassOptions` of the moment. It also tells the engine what takes light away from other things (`Surroundings`, see `crates/engine/LIGHTS.md`): nothing has to be baked after a change. All of it follows from the map file (see [docs/maps.md](../docs/maps.md)), so every player sees the same |
+| `things/` | what stands on the map: every thing of the `.map` file, grouped by model. What a thing does, such as float or turn, is the `behaviour` of its component. `seats.rs` measures how high somebody sits there |
+| `plan.rs`, `layout.rs`, `painted.rs` | put the rest together (without a window); where paths are and where the town ends; the painted ground |
+| `land.rs` | how high the ground is: maps with a `terrain` in their file have hills, the others are flat at 0. Whatever stands or lies on the ground asks it, in the client as well: rings, loot, animals and corpses. The bodies get their height from the collision world (`World::on_ground`), because the server sends none |
+| `ground.rs`, `surface.rs`, `cobbles.rs`, `beyond.rs` | the ground: one material that mixes grass, dirt and stones, divided finer where a hill needs it, bare earth where nobody can walk; its normal, roughness and height maps; fine ground with raised stones near the camera; the ground outside the map |
+| `turf.rs`, `turf/length.rs`, `grass.rs`, `dressing.rs`, `forest.rs` | where grass grows, how long it is there (patches, path edges, walls) and how it is drawn; the fence at the edge, plants and rocks; the trees outside |
+| `coast.rs`, `shore.rs`, `fresh_water.rs` | where the town meets the sea and what of the map is land; beach, pier, boats and water; streams and ponds |
+| `atmosphere.rs`, `clock.rs`, `scene_options.rs` | sky, light, fog and wind of each map; the time of day and what follows from it; which of the costlier effects are on |
+| `lamps.rs`, `smoke.rs` | the lanterns of lamp posts and houses, found by the glowing part of their models; smoke from chimneys |
+| `weather/` | which weather it is: `schedule.rs` (which weather when, lightning, wetness; pure functions of time and map), `front.rs` (how one comes and the other goes), `mod.rs` (the numbers of each weather, what is chosen or overridden). `skies.rs` puts it into the scene, and its `change_light` is the one place where weather changes the light; `rain_cover.rs` knows the roofs. See also [WEATHER.md](../crates/engine/WEATHER.md) |
+| `props.rs`, `raycast.rs` | the models and textures that every map needs; rays against obstacles and the ground |
 
 A new panel is a module in `ui/` plus an `Action`; a new server message is a
 branch in `World::on_event`.

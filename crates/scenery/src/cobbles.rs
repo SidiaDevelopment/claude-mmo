@@ -241,9 +241,9 @@ fn between<const N: usize>([a, b, c, d]: &[[f32; N]; 4], at: Vec2) -> [f32; N] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::testing;
-    use crate::view::props::Textures;
-    use crate::view::surface::Surfaces;
+    use crate::props::Textures;
+    use crate::surface::Surfaces;
+    use crate::testing;
 
     fn material(textures: &Textures) -> Material {
         let mut mesh = MeshData::cuboid(Vec3::ONE).textured(ground::material(textures, false));

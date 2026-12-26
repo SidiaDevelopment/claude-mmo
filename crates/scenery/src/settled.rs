@@ -52,7 +52,7 @@ impl Settled {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::testing;
+    use crate::testing;
 
     #[test]
     fn a_town_ends_at_its_wall_and_other_maps_at_their_edge() {

@@ -115,7 +115,7 @@ pub fn trees(map: &MapDef, layout: &Layout) -> Vec<Object> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::testing;
+    use crate::testing;
 
     #[test]
     fn the_ground_goes_on_around_that_of_the_plan() {

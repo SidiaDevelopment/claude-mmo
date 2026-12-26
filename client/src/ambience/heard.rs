@@ -6,9 +6,8 @@ use engine::{Vec2, Vec3};
 
 use gamedata::map::component::Behaviour;
 use gamedata::MapDef;
-
-use crate::view::fresh_water::courses;
-use crate::view::settled::Settled;
+use scenery::fresh_water::courses;
+use scenery::settled::Settled;
 
 /// Sounds that go on, in the order of [`Heard::parts`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

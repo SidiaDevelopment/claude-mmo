@@ -99,7 +99,7 @@ fn optional(path: &Path) -> Option<Arc<TextureData>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::testing;
+    use crate::testing;
 
     #[test]
     fn each_texture_gets_its_own_maps() {

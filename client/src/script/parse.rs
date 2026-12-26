@@ -10,6 +10,11 @@ use engine::{
     AmbientOcclusion, CloudQuality, Effects, GraphicsInterface, KeyCode, Lighting, RainQuality,
     SurfaceDetail, WaterQuality,
 };
+use scenery::clock::TimeOfDay;
+use scenery::grass::GrassLevel;
+use scenery::scene_options::{SceneOptions, ShadowLevel, TextureLevel, ViewDistance};
+use scenery::weather::schedule::Strike;
+use scenery::weather::{Choice, Flashes, State};
 
 use super::condition::{Condition, Number, QuestIs, TradeState};
 use super::film::Pose;
@@ -23,11 +28,6 @@ use crate::ui::menu::{Graphics, Section};
 use crate::ui::social::Tab;
 use crate::ui::Dock;
 use crate::view::camera::{CameraOptions, Stage};
-use crate::view::clock::TimeOfDay;
-use crate::view::grass::GrassLevel;
-use crate::view::scene_options::{SceneOptions, ShadowLevel, TextureLevel, ViewDistance};
-use crate::weather::schedule::Strike;
-use crate::weather::{Choice, Flashes, State};
 use protocol::{ChatChannel, SocialRequest};
 
 const DEFAULT_STEP_TIMEOUT: Duration = Duration::from_secs(20);
