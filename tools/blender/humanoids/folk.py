@@ -1,6 +1,6 @@
 """The townsfolk: one body builder, dressed by a table.
 
-Every person of `people.cast` in tools/blender/town_layout.json has an entry in
+Every person of `people` in the files data/maps/*.map has an entry in
 LOOKS below: face, hair, clothes, colours, extras. `build(id)` makes the model.
 All of them share one skeleton, so that people with the same `moves` also share
 their clips (chores.py). A child is built as an adult and then shrunk, legs and

@@ -211,7 +211,8 @@ Every thing has an `id`, the number by which the database and the network know
 it, and a `key`, the name by which the data files refer to each other. For a new
 one take the next number that is free in its kind (0 is not allowed); never
 change the number of an existing one. When you delete something, add its number
-to `data\retired.toml`, so that nothing else ever gets it.
+to `data\retired.toml`, so that nothing else ever gets it (things, spots and
+townsfolk of a map: to `retired` in the map file).
 
 - **Item:** add an `[[item]]` block to `data\items.toml`. `kind` is `weapon`, `head`, `chest`, `ring`
   or `consumable`; the file's header lists the numbers each kind takes.
@@ -221,18 +222,20 @@ to `data\retired.toml`, so that nothing else ever gets it.
   numbers (health, attack, `xp`, `gold`, optionally `elite`, `scale`, `tint`)
   and `[[monster.loot]]` entries, put a model in `assets\models\` (glTF,
   metres, Y up, feet at the origin, facing +Z; `tools\assetgen` makes the
-  existing ones), and add a `[[spawner]]` for it to a map file.
-- **Map:** copy `data\maps\meadow.toml` to `data\maps\<key>.toml`, change
-  `id`, `key`, the size, obstacles and spawners, and add a `[[portal]]` to it and
-  one leading to it from an existing map. Then tell a core to host it: add
+  existing ones), and add a line for it to `spawners` of a map file.
+- **Map:** copy `data\maps\meadow.map` to `data\maps\<key>.map`, change
+  `id`, `key`, the size, things and spawners, and add a portal to it and
+  one leading to it from an existing map ([docs/maps.md](docs/maps.md)).
+  `scripts\mmo.ps1 maps` checks the result. Then tell a core to host it: add
   the key to `CORE_MAPS` of `core-1` or `core-2` in `compose.yaml`
   (comma separated), or copy the `core-2` block as `core-3`. Every map must
   be hosted by exactly one core. `safe = true` forbids combat.
 - **Skill:** `data\skills.toml` (damage or heal, range, cooldown, mana cost,
   hotkey). The client has four skill buttons.
-- **What townsfolk do:** `data\activities.toml`. The townsfolk themselves are
-  generated with the town, see `tools\blender\README.md`.
-- **Shop or NPC:** `data\npcs.toml`, placed with `[[npc]]` in a map file.
+- **What townsfolk do:** `data\activities.toml`. The townsfolk themselves,
+  their spots and their days are in the map file; run `scripts\mmo.ps1 maps`
+  after a change, it finds their ways.
+- **Shop or NPC:** `data\npcs.toml`, placed under `npcs` in a map file.
 - **Levels, gold, party sharing:** `data\game.toml`.
 
 ## Checks

@@ -1,9 +1,8 @@
 # Who of the townsfolk looks how, and which clip shows which activity.
 #
-# The ids are those of `people.cast` and `people.animals` in
-# tools/blender/town_layout.json; the activities are those of
-# `people.activities`. Made by hand; tools/blender/humanoids/check.py compares
-# it with the models (`-- folk`).
+# The names are the keys of `people` in the files data/maps/*.map, the activities
+# what they are `doing` there. Made by hand; tools/blender/humanoids/check.py
+# compares it with the models and the maps (`-- folk`).
 #
 # Every person has a model of their own. Draw it at `scale` (times the
 # position's own scale); its `tint` stays white. All people have the same clips:

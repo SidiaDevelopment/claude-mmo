@@ -44,7 +44,7 @@ bandit goes at 4.8 m/s (`PACE`), which the client counts on. The merchant's
 
 ## Townsfolk
 
-25 people for `people.cast` of `tools/blender/town_layout.json`, one model each:
+25 people for `people` in the maps (`data/maps/*.map`), one model each:
 `folk_<id>.gltf`, `.bin` and `textures/folk_<id>.png` (768 px). They are one body
 builder and a table: a line of `LOOKS` in `folk.py` says face, hair, beard,
 clothes, colours, hat and extras of a person. To add somebody, add a line, build,

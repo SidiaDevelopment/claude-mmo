@@ -112,7 +112,7 @@ ids! {
     NpcId, "npc";
     /// `[[skill]]` in data/skills.toml.
     SkillId, "skill";
-    /// data/maps/<key>.toml. Stored in the database.
+    /// data/maps/<key>.map. Stored in the database.
     MapId, "map";
     /// `people` in data/maps/<map>.map. Unique over all maps.
     PersonId, "person";
@@ -127,9 +127,9 @@ ids! {
     /// data/stories/pieces/<key>.json: a part that several stories use. Built
     /// into them when they are loaded, so nothing at run time knows it.
     PieceId, "piece";
-    /// `[[area]]` in data/maps/<map>.toml. Unique over all maps.
+    /// One of `areas` in data/maps/<map>.map. Unique over all maps.
     AreaId, "area";
-    /// `[[object]]` in data/maps/<map>.toml: something that can be used.
+    /// One of `objects` in data/maps/<map>.map: something that can be used.
     /// Unique over all maps.
     ObjectId, "object";
 }

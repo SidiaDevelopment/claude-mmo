@@ -232,7 +232,7 @@ def village():
     ground("ground_grass", square(120), 5.0)
     ground("ground_cobble", disc(11.5), 4.0, 0.012)
     ground("ground_dirt", [(-1.9, -60), (2.1, -60), (2.4, -30), (1.9, -10), (-2.0, -10), (-2.3, -30)], 4.0, 0.006)
-    # The three houses of data/maps/town.toml, stretched as the game does. In
+    # The three houses of the first town, stretched as the game does. In
     # Blender's axes the map's z is -y.
     high = 6.32
     put("house", -16, -12, 0, (6 / 5, 4 / 4, 5.0 / high))

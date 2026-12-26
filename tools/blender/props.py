@@ -3,8 +3,8 @@ street and harbour things, paving.
 
     blender -b --factory-startup --python tools/blender/build.py -- --props [NAME,NAME]
 
-builds the models and writes `props.json`, the list for whoever lays out the
-town. Each model is one `add(name, category, draw, ...)`; `draw` puts the pieces
+builds the models and says what blocks a walker, for their components
+(data/maps/components). Each model is one `add(name, category, draw, ...)`; `draw` puts the pieces
 into the Model it is given. Axes as everywhere: Z up, front to -Y.
 
 Fences are sections from x = 0 to x = 2 with a post at x = 0 only, so that they
@@ -2879,11 +2879,8 @@ add("puddle", "paving", puddle)
 
 # --- the list ----------------------------------------------------------------
 
-LIST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "props.json")
-
-
 def describe(name):
-    """What props.json says about a model, in the game's axes (Y up, front +Z)."""
+    """What there is to say about an exported model, in the game's axes (Y up, front +Z)."""
     spec = SPECS[name]
     with open(os.path.join(kit.MODELS, name + ".gltf"), encoding="utf-8") as f:
         data = json.load(f)
@@ -2914,12 +2911,12 @@ def describe(name):
     return entry
 
 
-def save_list():
-    models = [describe(name) for name in SPECS]
-    order = sorted(models, key=lambda e: CATEGORIES.index(e["category"]))
-    with open(LIST, "w", encoding="utf-8", newline="\n") as f:
-        f.write('{\n "axes": "Y up, front +Z, metres; height above the origin",\n "models": [\n')
-        f.write(",\n".join("  " + json.dumps(e) for e in order))
-        f.write("\n ]\n}\n")
-    count = {c: sum(e["category"] == c for e in models) for c in CATEGORIES}
-    print(f"LIST {len(models)} models: {count}", flush=True)
+def described():
+    """{name: `describe`} of every model that has been exported."""
+    return {name: describe(name) for name in SPECS if os.path.exists(os.path.join(kit.MODELS, name + ".gltf"))}
+
+
+def tell(names):
+    """What a new component (data/maps/components) needs to know about these."""
+    for name in names:
+        print(f"MADE {json.dumps(describe(name))}", flush=True)

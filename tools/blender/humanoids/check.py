@@ -7,6 +7,7 @@ Names: also `folk` (all townsfolk, their tools and loads), `folk_smith`,
 `tool_broom`, `load_sack`.
 """
 
+import glob
 import json
 import os
 import sys
@@ -208,7 +209,7 @@ def townsman(name, complain):
 
 
 def table(complain):
-    """townsfolk.toml agrees with the scripts, the files and the town's plan."""
+    """townsfolk.toml agrees with the scripts, the files and the people of the maps."""
     import tomllib
 
     import chores
@@ -216,10 +217,14 @@ def table(complain):
 
     with open(os.path.join(MODELS, "townsfolk.toml"), "rb") as f:
         t = tomllib.load(f)
-    with open(os.path.join(HERE, "..", "town_layout.json"), encoding="utf-8") as f:
-        plan = json.load(f)["people"]
-    if set(t["people"]) != {p["id"] for p in plan["cast"] + plan["animals"]} or set(t["activities"]) != set(plan["activities"]):
-        complain("other people or activities than in the plan")
+    folk = []
+    for path in glob.glob(os.path.join(HERE, "..", "..", "..", "data", "maps", "*.map")):
+        with open(path, encoding="utf-8") as f:
+            folk += json.load(f).get("people", [])
+    if set(t["people"]) != {p["key"] for p in folk}:
+        complain("other people than on the maps")
+    if not {d["doing"] for p in folk for d in p["day"] if d["doing"] != "sleep"} <= set(t["activities"]):
+        complain("somebody on a map does what is not in the table")
     for who, look in LOOKS.items():
         if t["people"][who] != dict(model="folk_" + who, moves=look["moves"], scale=look["scale"]):
             complain(f"{who} differs from folk.py")

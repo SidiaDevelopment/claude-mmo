@@ -5,7 +5,7 @@
 --only NAME,NAME   only these models (and no textures)
 --shore            only the shore: beach.py, shore.py and their textures
 --town             only town_buildings.py, with the textures as they are
---props [NAME,..]  only props.py (or these of it), its atlas of plants and props.json
+--props [NAME,..]  only props.py (or these of it), its atlas of plants
 --textures         only the textures
 --world            textures and world models, but not humanoids/ and animals/
 """
@@ -75,7 +75,8 @@ def build_props(names):
     for make in props.ALL:
         if not names or make.__name__ in names:
             make().export()
-    props.save_list()
+    if names:
+        props.tell(names)
 
 
 def others():
