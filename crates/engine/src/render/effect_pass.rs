@@ -579,8 +579,8 @@ mod tests {
         assert_eq!(offset_of!(EffectVertex, u), expected[2] + 12);
         assert_eq!(offset_of!(EffectVertex, v), expected[3] + 12);
         assert_eq!(size_of::<EffectVertex>(), 48);
-        // As `Look` in the shader: six times four numbers.
-        assert_eq!(size_of::<LookData>(), 96);
+        // As `Look` in the shader: nine times four numbers.
+        assert_eq!(size_of::<LookData>(), 144);
         assert_eq!(size_of::<Settings>(), 32);
     }
 

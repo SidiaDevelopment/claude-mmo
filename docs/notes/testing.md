@@ -22,6 +22,15 @@ worktree, the tests that need certificates can only pass on `main`.
 **Fix:** read both the same way, or give both the same
 `with_import(..)`. The size limit is not carried: it is applied on reading.
 
+### A test that fails on `main` too
+
+Seen: `effect_pass::the_layout_fits_the_vertex` still expected the size a
+struct had before decals were added, and nobody had run `cargo test -p
+engine` since.
+**Fix:** before you take a failure for your own, look at what the test
+checks and at `git log` of the file. If it is plainly out of date and
+small, correct it and say so in the report; otherwise report it.
+
 ## Tips
 
 ### What `check` runs last is not run after a failure
