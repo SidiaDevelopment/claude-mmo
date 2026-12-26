@@ -10,10 +10,12 @@ use story::StoryId;
 use super::facts::{Facts, StoryFacts};
 use super::library::{blank, Library};
 
-pub const EXAMPLES: [&str; 4] = [
+pub const EXAMPLES: [&str; 6] = [
     "baker_greetings",
     "flour_for_the_baker",
     "merchant_shop",
+    "the_men_behind_the_wolves",
+    "the_scarred_pelt",
     "wolves_at_the_gate",
 ];
 
@@ -36,7 +38,7 @@ pub fn facts() -> Facts {
     let make = || {
         let mut facts = Facts::of(&GameData::load(data()).unwrap());
         let stories = EXAMPLES.iter().map(|key| StoryFacts::of(&example(key)));
-        facts.stories = stories.collect();
+        facts.set_stories(stories.collect());
         facts
     };
     FACTS.get_or_init(make).clone()

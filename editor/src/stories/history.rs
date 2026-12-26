@@ -158,16 +158,16 @@ mod tests {
     #[test]
     fn saved_numbers_stay_given_after_undo() {
         let mut history = History::new(example("merchant_shop"), true);
-        assert_eq!(add(&mut history), NodeId(8));
+        assert_eq!(add(&mut history), NodeId(16));
         history.settle(false);
         history.undo();
-        assert_eq!(history.story.last_node, NodeId(7), "it was never saved");
-        assert_eq!(add(&mut history), NodeId(8));
+        assert_eq!(history.story.last_node, NodeId(15), "it was never saved");
+        assert_eq!(add(&mut history), NodeId(16));
         history.settle(false);
         history.mark_saved();
         assert!(!history.changed());
         history.undo();
-        assert_eq!(history.story.last_node, NodeId(8));
-        assert_eq!(add(&mut history), NodeId(9));
+        assert_eq!(history.story.last_node, NodeId(16));
+        assert_eq!(add(&mut history), NodeId(17));
     }
 }

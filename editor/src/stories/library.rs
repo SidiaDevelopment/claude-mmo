@@ -10,7 +10,6 @@ use story::{KnownStory, Names, NodeId, Problem, StoryId};
 
 use super::canvas::Look;
 use super::facts::{Facts, StoryFacts};
-use super::graph;
 use super::history::History;
 
 /// A story in the list.
@@ -225,7 +224,7 @@ impl Library {
         }
         if known != self.names.stories || facts != self.facts.stories {
             self.names.stories = known;
-            self.facts.stories = facts;
+            self.facts.set_stories(facts);
             self.generation += 1;
         }
         for entry in &mut self.entries {
@@ -321,7 +320,7 @@ impl Library {
         };
         story.id = self.next_id()?;
         let key = self.free_key(&story.key);
-        graph::rename_story(&mut story, &entry.key, &key);
+        story.rename_story(&entry.key, &key);
         story.key = key;
         story.name = format!("{} (copy)", story.name);
         Ok(self.insert(story))
@@ -341,7 +340,7 @@ impl Library {
         let others = self.entries.iter().filter(|entry| entry.key != *key);
         let asking = others.filter(|entry| {
             let story = entry.story();
-            story.is_some_and(|story| graph::asked_stories(story).contains(key))
+            story.is_some_and(|story| story.other_stories().contains(key))
         });
         asking.map(|entry| entry.name().to_owned()).collect()
     }
@@ -393,7 +392,7 @@ impl Library {
         }
         let asking = |entry: &Entry| {
             let story = entry.story();
-            story.is_some_and(|story| graph::asked_stories(story).contains(&old))
+            story.is_some_and(|story| story.other_stories().contains(&old))
         };
         let affected: Vec<usize> = (0..self.entries.len())
             .filter(|i| *i == index || asking(&self.entries[*i]))
@@ -412,7 +411,7 @@ impl Library {
             let Some(mut story) = self.entries[i].story().cloned() else {
                 continue;
             };
-            graph::rename_story(&mut story, &old, key);
+            story.rename_story(&old, key);
             let entry = &mut self.entries[i];
             if i == index {
                 key.clone_into(&mut story.key);
@@ -525,7 +524,7 @@ mod tests {
         let entry = &library.entries[new];
         assert_eq!(
             (entry.key.as_str(), entry.id()),
-            ("the_lost_cat", Some(StoryId(5)))
+            ("the_lost_cat", Some(StoryId(7)))
         );
         assert!(entry.changed() && !entry.has_file());
         // Not saved: it can go without a trace.
@@ -533,18 +532,18 @@ mod tests {
         let list = folder.path.join("retired.toml");
         let before = std::fs::read_to_string(&list).unwrap();
         let new = library.create("The lost cat!", true).unwrap();
-        assert_eq!(library.entries[new].id(), Some(StoryId(5)));
+        assert_eq!(library.entries[new].id(), Some(StoryId(7)));
         library.save(new, false).unwrap();
         library.delete(new).unwrap();
         assert!(!library.path("the_lost_cat").exists());
         let after = std::fs::read_to_string(&list).unwrap();
-        assert_eq!(after, before.replace("story = []", "story = [5]"));
+        assert_eq!(after, before.replace("story = []", "story = [7]"));
         let new = library.create("The lost cat!", true).unwrap();
-        assert_eq!(library.entries[new].id(), Some(StoryId(6)));
+        assert_eq!(library.entries[new].id(), Some(StoryId(8)));
         let copy = library
             .duplicate(library.position("merchant_shop").unwrap())
             .unwrap();
-        assert_eq!(library.entries[copy].id(), Some(StoryId(7)));
+        assert_eq!(library.entries[copy].id(), Some(StoryId(9)));
         assert_eq!(library.entries[copy].key, "merchant_shop_2");
         assert_eq!(library.entries[copy].errors(), 0);
         // And the game data loads with the noted number.
@@ -571,7 +570,7 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
             // Its number is known all the same.
             let new = library.create("Another", false).unwrap();
-            assert_eq!(library.entries[new].id(), Some(StoryId(5)));
+            assert_eq!(library.entries[new].id(), Some(StoryId(7)));
         }
     }
 
@@ -601,13 +600,15 @@ mod tests {
         let folder = Folder::new("key");
         let mut library = folder.library();
         let hunt = library.position("wolves_at_the_gate").unwrap();
-        assert_eq!(library.asked_by(hunt).len(), 1);
+        assert_eq!(library.asked_by(hunt).len(), 2);
         assert!(library.change_key(hunt, "merchant_shop").is_err());
         assert!(library.change_key(hunt, "Not good").is_err());
         let hunt = library.change_key(hunt, "hunt").unwrap();
         assert_eq!(library.entries[hunt].key, "hunt");
         assert!(!library.path("wolves_at_the_gate").exists());
-        assert!(text(&library, "merchant_shop").contains("\"hunt\""));
+        for key in ["merchant_shop", "the_scarred_pelt"] {
+            assert!(text(&library, key).contains("\"hunt\""), "{key}");
+        }
         assert!(library.unsaved().is_empty());
         let again = folder.library();
         assert_eq!(again.entries.iter().map(Entry::errors).sum::<usize>(), 0);

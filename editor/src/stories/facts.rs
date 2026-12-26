@@ -3,7 +3,7 @@
 
 use gamedata::GameData;
 use story::file::{Kind, StoryFile};
-use story::NodeId;
+use story::{NodeId, StoryTitle, Titles};
 
 /// Something of the game that is chosen from a list.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +31,8 @@ pub struct Facts {
     pub items: Vec<Thing>,
     pub spots: Vec<Thing>,
     pub stories: Vec<StoryFacts>,
+    /// The same names, for the sentences that the crate makes.
+    pub titles: Titles,
 }
 
 impl StoryFacts {
@@ -79,7 +81,16 @@ impl Facts {
             items: items.map(|i| thing(&i.key, &i.name, "")).collect(),
             spots,
             stories: Vec::new(),
+            titles: Titles::default(),
         };
+        let names = |things: &[Thing]| {
+            let names = things.iter().map(|t| (t.key.clone(), t.label.clone()));
+            names.collect()
+        };
+        facts.titles.who = names(&facts.who);
+        facts.titles.monsters = names(&facts.monsters);
+        facts.titles.items = names(&facts.items);
+        facts.titles.spots = names(&facts.spots);
         for list in [
             &mut facts.who,
             &mut facts.monsters,
@@ -89,6 +100,18 @@ impl Facts {
             list.sort_by(|a, b| (&a.label, &a.key).cmp(&(&b.label, &b.key)));
         }
         facts
+    }
+
+    pub fn set_stories(&mut self, stories: Vec<StoryFacts>) {
+        let titles = stories.iter().map(|story| {
+            let title = StoryTitle {
+                name: story.name.clone(),
+                stages: story.stages.iter().cloned().collect(),
+            };
+            (story.key.clone(), title)
+        });
+        self.titles.stories = titles.collect();
+        self.stories = stories;
     }
 
     pub fn story(&self, key: &str) -> Option<&StoryFacts> {

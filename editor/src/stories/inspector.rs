@@ -1,7 +1,9 @@
 //! The fields of the chosen box, and of the story as a whole.
 
 use engine::egui::{self, Color32, RichText, Sense, Ui};
-use story::file::{Kind, Objective, ObjectiveKind, Op, QuestInfo, Stack, StoryFile, Term, Var};
+use story::file::{
+    Amount, Check, During, Kind, Objective, ObjectiveKind, Op, QuestInfo, Stack, StoryFile, Var,
+};
 use story::{NodeId, Outcome, Phase, VarId, Weather, MAX_PARTS};
 
 use super::canvas::color;
@@ -118,7 +120,11 @@ fn fields(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool) {
     let id = side.id;
     match kind {
         Kind::Talk {
-            who, topic, when, ..
+            who,
+            topic,
+            during,
+            when,
+            ..
         } => {
             card(ui, "Who", |ui| {
                 field(ui, "Spoken to", |ui| pick(ui, "who", who, &facts.who, &[]));
@@ -131,23 +137,30 @@ fn fields(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool) {
                      chooses among these words.",
                 );
             });
-            only_if(ui, when, side);
+            only_if(ui, *during, *when, side);
         }
-        Kind::OnKill { monster, when, .. } => {
+        Kind::OnKill {
+            monster,
+            during,
+            when,
+            ..
+        } => {
             card(ui, "Which monster", |ui| {
                 field(ui, "Killed", |ui| {
                     pick(ui, "monster", monster, &facts.monsters, &[])
                 });
             });
-            only_if(ui, when, side);
+            only_if(ui, *during, *when, side);
         }
-        Kind::OnPickup { item, when, .. } => {
+        Kind::OnPickup {
+            item, during, when, ..
+        } => {
             card(ui, "Which item", |ui| {
                 field(ui, "Received", |ui| {
                     pick(ui, "item", item, &facts.items, &[])
                 });
             });
-            only_if(ui, when, side);
+            only_if(ui, *during, *when, side);
         }
         Kind::Say {
             speaker,
@@ -186,8 +199,7 @@ fn fields(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool) {
                             focus && i == 0,
                             hint,
                         );
-                        let empty = "Always shown.";
-                        conditions(ui, ("answer", i), &mut option.when, side, empty);
+                        offered(ui, During::Always, option.when, side, "Always shown.");
                     });
                     ui.add_space(4.0);
                 }
@@ -195,23 +207,15 @@ fn fields(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool) {
                 apply(wish, options);
             });
         }
-        Kind::Branch { cases, .. } => {
-            card(ui, "Ways", |ui| {
-                ui.weak("The first way whose conditions all hold is taken.");
-                let (mut wish, len) = (None, cases.len());
-                for (i, case) in cases.iter_mut().enumerate() {
-                    inner(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.strong(format!("Way {}", i + 1));
-                            tools(ui, i, len, &mut wish);
-                        });
-                        let empty = "Without a condition it is always taken.";
-                        conditions(ui, ("case", i), &mut case.when, side, empty);
-                    });
-                    ui.add_space(4.0);
+        Kind::Branch { when, .. } => only_if(ui, During::Always, *when, side),
+        Kind::Check { test } => {
+            card(ui, "Asks for", |ui| {
+                let mut now = sort(test);
+                let sorts = SORTS.map(|(sort, name)| (sort, name.to_owned()));
+                if one_of(ui, (id, "sort"), 175.0, &mut now, &sorts, "?") {
+                    *test = new_check(now, side.words);
                 }
-                more(ui, "Add a way", cases, graph::new_case);
-                apply(wish, cases);
+                ui.horizontal_wrapped(|ui| check_fields(ui, id, test, side));
             });
         }
         Kind::Random { outs } => {
@@ -269,7 +273,11 @@ fn fields(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool) {
                 );
             });
         }
-        Kind::Shop {} | Kind::Start { .. } => {}
+        Kind::Shop {}
+        | Kind::Start { .. }
+        | Kind::And { .. }
+        | Kind::Or { .. }
+        | Kind::Not { .. } => {}
         Kind::Stage {
             text: words,
             objectives,
@@ -296,10 +304,21 @@ fn fields(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool) {
     }
 }
 
-fn only_if(ui: &mut Ui, when: &mut Vec<Term>, side: Side) {
+fn only_if(ui: &mut Ui, during: During, when: Option<NodeId>, side: Side) {
     card(ui, "Only if", |ui| {
-        conditions(ui, "when", when, side, "No conditions: always.");
+        offered(ui, during, when, side, "No conditions: always.");
     });
+}
+
+/// Only to be read. The lines to logic boxes are drawn on the canvas.
+fn offered(ui: &mut Ui, during: During, when: Option<NodeId>, side: Side, empty: &str) {
+    let words = side.words.offered(during, when);
+    if words.is_empty() {
+        ui.weak(empty);
+    }
+    for words in words {
+        ui.label(words);
+    }
 }
 
 fn more<T>(ui: &mut Ui, label: &str, list: &mut Vec<T>, new: impl Fn() -> T) {
@@ -394,13 +413,15 @@ enum Sort {
     Quest,
     Stage,
     StageReady,
+    Objective,
     Chance,
 }
 
-const SORTS: [(Sort, &str); 10] = [
+const SORTS: [(Sort, &str); 11] = [
     (Sort::Quest, "The state of a quest"),
     (Sort::Stage, "The stage of a quest"),
     (Sort::StageReady, "The stage is fulfilled"),
+    (Sort::Objective, "The count of an objective"),
     (Sort::Var, "A variable of the story"),
     (Sort::Item, "Carried items"),
     (Sort::Gold, "Gold"),
@@ -410,66 +431,73 @@ const SORTS: [(Sort, &str); 10] = [
     (Sort::Chance, "Chance"),
 ];
 
-fn sort(term: &Term) -> Sort {
-    match term {
-        Term::Hour { .. } => Sort::Hour,
-        Term::Weather { .. } => Sort::Weather,
-        Term::Level { .. } => Sort::Level,
-        Term::Gold { .. } => Sort::Gold,
-        Term::Item { .. } => Sort::Item,
-        Term::Var { .. } => Sort::Var,
-        Term::Quest { .. } => Sort::Quest,
-        Term::Stage { .. } => Sort::Stage,
-        Term::StageReady { .. } => Sort::StageReady,
-        Term::Chance { .. } => Sort::Chance,
+fn sort(check: &Check) -> Sort {
+    match check {
+        Check::Hour { .. } => Sort::Hour,
+        Check::Weather { .. } => Sort::Weather,
+        Check::Level { .. } => Sort::Level,
+        Check::Gold { .. } => Sort::Gold,
+        Check::Item { .. } => Sort::Item,
+        Check::Var { .. } => Sort::Var,
+        Check::Quest { .. } => Sort::Quest,
+        Check::Stage { .. } => Sort::Stage,
+        Check::StageReady { .. } => Sort::StageReady,
+        Check::Objective { .. } => Sort::Objective,
+        Check::Chance { .. } => Sort::Chance,
     }
 }
 
-fn new_term(sort: Sort, words: Words) -> Term {
+fn new_check(sort: Sort, words: Words) -> Check {
     let op = Op::Equal;
     match sort {
-        Sort::Hour => Term::Hour {
+        Sort::Hour => Check::Hour {
             op: Op::AtLeast,
-            value: 8,
+            value: 8.into(),
         },
-        Sort::Weather => Term::Weather {
+        Sort::Weather => Check::Weather {
             op,
             value: Weather::Rain,
         },
-        Sort::Level => Term::Level {
+        Sort::Level => Check::Level {
             op: Op::AtLeast,
-            value: 2,
+            value: 2.into(),
         },
-        Sort::Gold => Term::Gold {
+        Sort::Gold => Check::Gold {
             op: Op::AtLeast,
-            value: 10,
+            value: 10.into(),
         },
-        Sort::Item => Term::Item {
+        Sort::Item => Check::Item {
             item: first(&words.facts.items),
             op: Op::AtLeast,
-            value: 1,
+            value: 1.into(),
         },
-        Sort::Var => Term::Var {
+        Sort::Var => Check::Var {
             var: words.story.vars.first().map_or(VarId(0), |var| var.id),
             op,
-            value: 0,
+            value: 0.into(),
         },
-        Sort::Quest => Term::Quest {
+        Sort::Quest => Check::Quest {
             story: None,
             op,
             value: Phase::Active,
         },
-        Sort::Stage => Term::Stage {
+        Sort::Stage => Check::Stage {
             story: None,
             op,
             value: stages(words, None).first().map_or(NodeId(0), |(id, _)| *id),
         },
-        Sort::StageReady => Term::StageReady {
+        Sort::StageReady => Check::StageReady {
             story: None,
             op,
             value: true,
         },
-        Sort::Chance => Term::Chance { value: 50 },
+        Sort::Objective => Check::Objective {
+            story: None,
+            objective: 1,
+            op: Op::AtLeast,
+            value: 1.into(),
+        },
+        Sort::Chance => Check::Chance { value: 50.into() },
     }
 }
 
@@ -490,42 +518,6 @@ fn stages(words: Words, story: Option<&str>) -> Vec<(NodeId, String)> {
     named.collect()
 }
 
-/// A list of terms that must all hold.
-fn conditions(
-    ui: &mut Ui,
-    salt: impl std::hash::Hash + Copy,
-    when: &mut Vec<Term>,
-    side: Side,
-    empty: &str,
-) {
-    if when.is_empty() {
-        ui.weak(empty);
-    }
-    let (mut wish, len) = (None, when.len());
-    for (i, term) in when.iter_mut().enumerate() {
-        egui::Frame::new()
-            .stroke(egui::Stroke::new(1.0, Color32::from_gray(58)))
-            .corner_radius(4.0)
-            .inner_margin(egui::Margin::symmetric(7, 5))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.weak(if i == 0 { "if" } else { "and" });
-                    let mut now = sort(term);
-                    let sorts = SORTS.map(|(sort, name)| (sort, name.to_owned()));
-                    if one_of(ui, (salt, i, "sort"), 175.0, &mut now, &sorts, "?") {
-                        *term = new_term(now, side.words);
-                    }
-                    tools(ui, i, len, &mut wish);
-                });
-                ui.horizontal_wrapped(|ui| term_fields(ui, (salt, i), term, side));
-            });
-    }
-    let quest = side.words.story.quest.is_some();
-    more(ui, "Add a condition", when, || graph::new_term(quest));
-    apply(wish, when);
-}
-
 fn ops(ui: &mut Ui, salt: impl std::hash::Hash, op: &mut Op, only_equal: bool) {
     let most = if only_equal { 2 } else { words::OPS.len() };
     let all: Vec<(Op, String)> = words::OPS[..most]
@@ -535,7 +527,7 @@ fn ops(ui: &mut Ui, salt: impl std::hash::Hash, op: &mut Op, only_equal: bool) {
     one_of(ui, (salt, "op"), 88.0, op, &all, words::op(*op));
 }
 
-/// Which story a term is about. True if it is another one now.
+/// Which story a check is about. True if it is another one now.
 fn whose(
     ui: &mut Ui,
     salt: impl std::hash::Hash,
@@ -551,41 +543,53 @@ fn whose(
     one_of(ui, (salt, "story"), 140.0, story, &all, &unknown)
 }
 
-fn term_fields(ui: &mut Ui, salt: impl std::hash::Hash + Copy, term: &mut Term, side: Side) {
+/// A number can be changed here, a variable only be read.
+fn amount(ui: &mut Ui, value: &mut Amount, range: std::ops::RangeInclusive<i64>) {
+    match value {
+        Amount::Number(value) => {
+            number(ui, value, range);
+        }
+        Amount::Var { var } => {
+            ui.label(format!("the variable {var}"));
+        }
+    }
+}
+
+fn check_fields(ui: &mut Ui, salt: impl std::hash::Hash + Copy, check: &mut Check, side: Side) {
     const MOST: i64 = 1_000_000_000;
     let words = side.words;
-    match term {
-        Term::Hour { op, value } => {
+    match check {
+        Check::Hour { op, value } => {
             ops(ui, salt, op, false);
-            number(ui, value, 0..=23);
+            amount(ui, value, 0..=23);
             ui.weak("o'clock");
         }
-        Term::Weather { op, value } => {
+        Check::Weather { op, value } => {
             ops(ui, salt, op, true);
             let all = words::WEATHERS.map(|w| (w, words::weather(w).to_owned()));
             one_of(ui, (salt, "weather"), 110.0, value, &all, "?");
         }
-        Term::Level { op, value } | Term::Gold { op, value } => {
+        Check::Level { op, value } | Check::Gold { op, value } => {
             ops(ui, salt, op, false);
-            number(ui, value, 0..=MOST);
+            amount(ui, value, 0..=MOST);
         }
-        Term::Item { item, op, value } => {
+        Check::Item { item, op, value } => {
             pick(ui, (salt, "item"), item, &words.facts.items, &[]);
             ops(ui, salt, op, false);
-            number(ui, value, 0..=MOST);
+            amount(ui, value, 0..=MOST);
         }
-        Term::Var { var, op, value } => {
+        Check::Var { var, op, value } => {
             variable(ui, salt, 120.0, var, side);
             ops(ui, salt, op, false);
-            number(ui, value, -MOST..=MOST);
+            amount(ui, value, -MOST..=MOST);
         }
-        Term::Quest { story, op, value } => {
+        Check::Quest { story, op, value } => {
             whose(ui, salt, story, words);
             ops(ui, salt, op, true);
             let all = words::PHASES.map(|p| (p, words::phase(p).to_owned()));
             one_of(ui, (salt, "phase"), 92.0, value, &all, "?");
         }
-        Term::Stage { story, op, value } => {
+        Check::Stage { story, op, value } => {
             if whose(ui, salt, story, words) {
                 let all = stages(words, story.as_deref());
                 *value = all.first().map_or(NodeId(0), |(id, _)| *id);
@@ -595,7 +599,7 @@ fn term_fields(ui: &mut Ui, salt: impl std::hash::Hash + Copy, term: &mut Term, 
             let unknown = format!("{value} is no stage");
             one_of(ui, (salt, "stage"), 290.0, value, &all, &unknown);
         }
-        Term::StageReady { story, op, value } => {
+        Check::StageReady { story, op, value } => {
             whose(ui, salt, story, words);
             let mut ready = (*op != Op::NotEqual) == *value;
             let all = [
@@ -606,9 +610,21 @@ fn term_fields(ui: &mut Ui, salt: impl std::hash::Hash + Copy, term: &mut Term, 
                 (*op, *value) = (Op::Equal, ready);
             }
         }
-        Term::Chance { value } => {
-            number(ui, value, 0..=100);
+        Check::Chance { value } => {
+            amount(ui, value, 0..=100);
             ui.weak("times out of 100");
+        }
+        Check::Objective {
+            story,
+            objective,
+            op,
+            value,
+        } => {
+            whose(ui, salt, story, words);
+            ui.label("number");
+            number(ui, objective, 1..=MAX_PARTS as u16);
+            ops(ui, salt, op, false);
+            amount(ui, value, 0..=MOST);
         }
     }
 }

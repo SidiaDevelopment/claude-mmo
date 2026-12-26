@@ -458,7 +458,7 @@ impl Stories {
             egui::ScrollArea::vertical()
                 .id_salt("begins")
                 .show(ui, |ui| {
-                    let begins = story.nodes.iter().filter(|n| graph::is_entry(&n.kind));
+                    let begins = story.nodes.iter().filter(|n| n.kind.is_entry());
                     let mut begins: Vec<_> = begins.collect();
                     begins.sort_by_key(|node| (node.at[1], node.at[0]));
                     for node in begins {

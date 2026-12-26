@@ -219,8 +219,9 @@ fn lines_are_drawn_and_taken_away() {
 #[test]
 fn a_line_into_nowhere_adds_the_next_box() {
     let mut run = Run::new("next", "flour_for_the_baker");
+    run.key(Modifiers::NONE, Key::F);
     let from = run.output(24, Pin::Next);
-    run.drag(from, from + vec2(300.0, 40.0));
+    run.drag(from, from + vec2(-40.0, 200.0));
     assert!(run.stories.canvas.menu.is_some());
     run.frames(2);
     let row = run.ctx.data(|d| d.get_temp::<Rect>(menu::row_id("say")));
@@ -260,6 +261,7 @@ fn a_right_click_opens_the_menu_and_typing_finds_a_box() {
 fn boxes_are_chosen_with_a_frame_copied_and_deleted() {
     let mut run = Run::new("choose", "flour_for_the_baker");
     let many = run.story().nodes.len();
+    run.key(Modifiers::NONE, Key::F);
     run.click(run.title(14));
     assert_eq!((run.chosen(), run.stories.tab), (vec![14], Tab::Box));
     run.modifiers = Modifiers::COMMAND;
@@ -279,13 +281,13 @@ fn boxes_are_chosen_with_a_frame_copied_and_deleted() {
     run.frames(2);
     assert_eq!(run.story().nodes.len(), many + 2);
     let new = run.chosen();
-    assert_eq!(new, [25, 26]);
+    assert_eq!(new, [28, 29]);
     // The line between them was copied too.
-    assert_eq!(graph::target(run.kind(25), Pin::Next), Some(NodeId(26)));
+    assert_eq!(graph::target(run.kind(28), Pin::Next), Some(NodeId(29)));
     run.key(Modifiers::NONE, Key::Delete);
     assert_eq!(run.story().nodes.len(), many);
     // Their numbers are not used again.
-    assert_eq!(run.story().last_node, NodeId(26));
+    assert_eq!(run.story().last_node, NodeId(29));
 }
 
 #[test]

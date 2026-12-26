@@ -295,6 +295,14 @@ Where these differ from the sections above, these apply.
 - Objectives: `kill` counts for all who share the experience of the kill. `collect` is what is in the bag
   (not what is worn) and can go down again until the stage is over. `reach` is a living player within
   3 m of the step of the spot, looked at four times a second; `talk` is speaking to that person.
+- Who offers a quest speaks of it only when all quests that it `requires` are done. This is
+  looked at when a conversation begins, and again when the quest is to begin; one that is
+  active already goes on, whatever it requires. There is no message for it: the topic is not there.
+- An entry of a story is offered during one part of its quest (`during`: before it, while it is
+  active, in one stage, when that stage is ready, after it). A run that waits, for example behind
+  an exchange, does not begin any more if the quest has moved on to another part.
+- The conditions of an entry are looked at when it could begin, those of an answer when the
+  answers are shown, and not again when one is chosen.
 - What a story gives and takes is stored in one transaction together with the
   quest. The conversation waits for it; then come `InventoryChanged`, `Stats`, and what the
   story says next. If the database is away it is tried again every 5 s and nobody is told. A full

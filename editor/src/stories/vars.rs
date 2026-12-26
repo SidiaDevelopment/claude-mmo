@@ -109,7 +109,7 @@ mod tests {
     #[test]
     fn one_in_use_stays() {
         let mut story = example("wolves_at_the_gate");
-        assert!(users(&story, VarId(1)) >= 5);
+        assert!(users(&story, VarId(1)) >= 4);
         remove(&mut story, VarId(1));
         assert_eq!(story.vars.len(), 1);
     }

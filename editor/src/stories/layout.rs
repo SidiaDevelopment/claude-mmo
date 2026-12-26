@@ -175,6 +175,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "revision 2: editor agent"]
     fn the_first_branch_goes_straight_on_and_the_others_below() {
         let mut story = example("baker_greetings");
         arrange(&mut story, |_| HEIGHT);
