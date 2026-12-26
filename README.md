@@ -270,7 +270,7 @@ crates/     ids, protocol, rpc, gamedata, svc-common, rules, collision, engine, 
 services/   login, gateway, world, core, social, chat
 client/     the game client
 editor/     the editor for the screens of the interface
-tools/      bots (checks), migrate, devcert, assetgen, terraingen (heights of the meadow), blender (models)
+tools/      bots (checks), migrate, devcert, assetgen, maptool (checks maps, finds ways), storycheck, blender (models)
 data/       game rules, items, monsters, skills, npcs, maps
 docs/       architecture, decisions, the guide for the agents
 ```

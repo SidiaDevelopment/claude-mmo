@@ -2279,7 +2279,7 @@
     { "id": 78, "key": "lamp_quay", "name": "the eastern lamp on the quay", "of": 1094, "mark": "work_3", "pose": "ground", "doing": "light_lamp" },
     { "id": 79, "key": "lamp_quay_west", "name": "the western lamp on the quay", "of": 1096, "mark": "work_3", "pose": "ground", "doing": "light_lamp" },
     { "id": 80, "key": "lamp_church", "name": "the lamp at the churchyard", "of": 991, "mark": "work_2", "pose": "ground", "doing": "light_lamp" },
-    { "id": 81, "key": "mouser_1", "name": "a place of Mouser, number 1", "at": [-7.2, -17.6], "pose": "ground", "doing": "sit" },
+    { "id": 81, "key": "mouser_1", "name": "a place of Mouser, number 1", "at": [-6.1, -17.7], "pose": "ground", "doing": "sit" },
     { "id": 82, "key": "mouser_2", "name": "a place of Mouser, number 2", "at": [13, -12.6], "pose": "ground", "doing": "sit" },
     { "id": 83, "key": "mouser_3", "name": "a place of Mouser, number 3", "at": [9, -29.6], "pose": "ground", "doing": "sit" },
     { "id": 84, "key": "mouser_4", "name": "a place of Mouser, number 4", "at": [-2, 7], "pose": "ground", "doing": "sit" },

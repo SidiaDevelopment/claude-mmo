@@ -165,6 +165,7 @@ mod tests {
             area: vec![],
             object: vec![],
             terrain: None,
+            scene: Default::default(),
         };
         let origin = Vec3::default();
         let world = CollisionWorld::new(&map);

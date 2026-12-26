@@ -100,7 +100,7 @@ work_bellows = { clip = "saw" }
 [own_loads]
 # What somebody carries on their ways, and in activities with `own = true`. Whoever
 # is not here has the load of `carry`. Who carries something on their ways at all is
-# in assets/townsfolk.toml (`walk`) and data/maps/town.people.toml (`carries`).
+# in assets/townsfolk.toml (`walk`) and data/maps/town.map (`carries`).
 baker       = "load_bread"
 greengrocer = "load_vegetables"
 fisher      = "load_fish"

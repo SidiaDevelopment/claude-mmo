@@ -114,9 +114,9 @@ ids! {
     SkillId, "skill";
     /// data/maps/<key>.toml. Stored in the database.
     MapId, "map";
-    /// `[[person]]` in data/maps/<map>.people.toml. Unique over all maps.
+    /// `people` in data/maps/<map>.map. Unique over all maps.
     PersonId, "person";
-    /// `[[spot]]` in data/maps/<map>.people.toml: a place where townsfolk do
+    /// `spots` in data/maps/<map>.map: a place where townsfolk do
     /// something. Unique over all maps.
     SpotId, "spot";
     /// `[[activity]]` in data/activities.toml: what somebody is doing.

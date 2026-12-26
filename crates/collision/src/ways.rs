@@ -25,7 +25,7 @@ use std::sync::{Mutex, PoisonError};
 
 use gamedata::map::problem::{At, Problem};
 use gamedata::map::ways::{fingerprint, Doorstep, Line, Step, Ways};
-use gamedata::{MapDef, People, Person, Pose, Stay};
+use gamedata::{sin_cos_degrees, MapDef, People, Person, Pose, Stay};
 
 use field::Field;
 use search::{Cell, Cells};
@@ -34,6 +34,8 @@ use search::{Cell, Cells};
 /// deep in a yard.
 const FAR: f64 = 1.7;
 const FAR_SEAT: f64 = 3.0;
+/// Metres from the middle of a seat to who stands before it.
+const LEGS: f32 = 0.6;
 
 /// The nearest place to walk to, and what is wrong with it.
 type Stop = Option<Cell>;
@@ -65,12 +67,17 @@ pub fn find(map: &MapDef, people: &People) -> (Ways, Vec<Problem>) {
     };
     let mut steps = BTreeMap::new();
     for spot in &people.spots {
-        let far = match spot.pose {
-            Pose::Seat => FAR_SEAT,
-            Pose::Ground => FAR,
+        let (at, far) = match spot.pose {
+            // One sits down from before the seat, not from the board or from behind.
+            Pose::Seat => {
+                let (sin, cos) = sin_cos_degrees(spot.yaw_degrees);
+                let front = [spot.step[0] + sin * LEGS, spot.step[1] + cos * LEGS];
+                (front, FAR_SEAT)
+            }
+            Pose::Ground => (spot.step, FAR),
         };
         let name = format!("spot {}", spot.key);
-        if let Some(cell) = stop(spot.step, far, At::Spot(spot.id), name) {
+        if let Some(cell) = stop(at, far, At::Spot(spot.id), name) {
             steps.insert(spot.id, cell);
         }
     }

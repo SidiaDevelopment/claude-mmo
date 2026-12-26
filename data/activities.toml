@@ -1,4 +1,4 @@
-# What the people of data/maps/<map>.people.toml can be doing, named there by `key`.
+# What the people of data/maps/<map>.map can be doing, named there by `key`.
 # `id` is permanent: see items.toml. How an activity looks is up to the client
 # (assets/models/townsfolk.toml); one that it does not know it shows as standing.
 #
