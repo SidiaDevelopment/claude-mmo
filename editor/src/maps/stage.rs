@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use engine::{Context, Ray, Vec3};
 use gamedata::map::file::{MapFile, Thing};
-use gamedata::map::place::{Blocker, Placed};
+use gamedata::map::place::{blockers, place, Blocker, Placed};
 use gamedata::{MapDef, People, Portal};
 use scenery::raycast;
 use scenery::scene::{Scenery, Workshop};
@@ -70,6 +70,10 @@ pub struct Stage {
     drawn_ghost: Option<Thing>,
     /// Shade, smoke and lanterns are still those from before a change.
     unsettled: bool,
+    /// The same for the objects of stories.
+    late_objects: bool,
+    /// Only the things are those of now, as something is being dragged.
+    rough: bool,
     pub problem: Option<String>,
 }
 
@@ -116,12 +120,17 @@ fn make(store: &Store, doc: &Doc, ghost: Option<&Thing>) -> Option<Made> {
     });
     def.portal = portals.collect();
     let things = &def.scene.things;
-    let blockers = gamedata::map::place::blockers(things, &map.walls, map.min, map.max);
+    let blockers = blockers(things, &map.walls, map.min, map.max);
+    let parts = parts(things);
+    Some((def, people, blockers, parts))
+}
+
+fn parts(things: &[Placed]) -> HashMap<u32, (usize, usize)> {
     let mut parts = HashMap::new();
     for (i, placed) in things.iter().enumerate() {
         parts.entry(placed.n).or_insert((i, i)).1 = i + 1;
     }
-    Some((def, people, blockers, parts))
+    parts
 }
 
 impl Stage {
@@ -138,14 +147,23 @@ impl Stage {
             drawn: doc.map.clone(),
             drawn_ghost: None,
             unsettled: false,
+            late_objects: false,
+            rough: false,
             problem: None,
         })
     }
 
     /// Goes on to the state that is worked on now. `ghost`: something that is only held
-    /// over the map.
-    pub fn follow(&mut self, store: &Store, doc: &Doc, ghost: Option<&Thing>) {
-        if Arc::ptr_eq(&self.of, &doc.map) && self.ghost.as_ref() == ghost {
+    /// over the map. `resting`: nothing is being dragged.
+    pub fn follow(&mut self, store: &Store, doc: &Doc, ghost: Option<&Thing>, resting: bool) {
+        let same = Arc::ptr_eq(&self.of, &doc.map) && self.ghost.as_ref() == ghost;
+        if same && !(self.rough && resting) {
+            return;
+        }
+        self.rough = !resting && self.follow_things(store, &doc.map, ghost);
+        if self.rough {
+            self.of = doc.map.clone();
+            self.ghost = ghost.cloned();
             return;
         }
         if let Some((def, people, blockers, parts)) = make(store, doc, ghost) {
@@ -156,6 +174,37 @@ impl Stage {
         }
         self.of = doc.map.clone();
         self.ghost = ghost.cloned();
+    }
+
+    /// Places only the things that are others now: quick enough for every picture of a drag.
+    /// False: more than that has changed.
+    fn follow_things(&mut self, store: &Store, map: &MapFile, ghost: Option<&Thing>) -> bool {
+        let work = Work::between(&self.of, map);
+        if work.all || work.look || self.of.walls != map.walls {
+            return false;
+        }
+        let terrain = self.def.terrain.clone();
+        let components = &store.base.components;
+        let before: HashMap<u32, &Thing> = self.of.things.iter().map(|t| (t.n, t)).collect();
+        let mut things = Vec::with_capacity(self.def.scene.things.len() + 4);
+        for thing in &map.things {
+            if before.get(&thing.n) == Some(&thing) {
+                things.extend_from_slice(self.placed(thing.n));
+            } else {
+                things.extend(place(thing, components, terrain.as_deref()));
+            }
+        }
+        if let Some(ghost) = ghost {
+            let ghost = Thing {
+                n: map.next,
+                ..ghost.clone()
+            };
+            things.extend(place(&ghost, components, terrain.as_deref()));
+        }
+        self.blockers = blockers(&things, &map.walls, map.min, map.max);
+        self.parts = parts(&things);
+        Arc::make_mut(&mut self.def.scene).things = things;
+        true
     }
 
     /// All has to be read and made, which takes seconds.
@@ -191,8 +240,10 @@ impl Stage {
                         scenery.set_things(ctx, &self.def)?;
                         self.unsettled = true;
                     }
-                    if work.objects {
+                    self.late_objects |= work.objects;
+                    if self.late_objects && !self.rough {
                         scenery.set_objects(ctx, &self.def)?;
+                        self.late_objects = false;
                         self.unsettled = true;
                     }
                     if self.unsettled && resting {

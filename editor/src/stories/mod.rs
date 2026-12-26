@@ -699,6 +699,11 @@ impl Stories {
         Some(library.path(&self.open))
     }
 
+    /// The maps were saved: their spots, areas, objects and people may have other names.
+    pub fn maps_changed(&mut self) {
+        self.read_again(None);
+    }
+
     /// Shows the story or piece of this file. False if there is none.
     pub fn open_path(&mut self, path: &Path) -> bool {
         let Some(key) = self.key_at(path) else {

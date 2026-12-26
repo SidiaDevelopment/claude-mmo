@@ -265,7 +265,7 @@ pub struct Store {
 }
 
 fn sources(folder: &Path) -> Result<(Base, Vec<Draft>), String> {
-    let sources = GameData::load_map_sources(folder).map_err(|e| e.to_string())?;
+    let sources = GameData::load_maps_to_repair(folder).map_err(|e| e.to_string())?;
     let base = Base {
         data: sources.data,
         components: sources.files.components,
@@ -592,6 +592,8 @@ impl Store {
             self.docs.push(doc);
         }
         self.checked = None;
+        // That is known now, also what was written by the editor itself.
+        self.stamps = stamps(&self.folder);
         Ok(kept)
     }
 

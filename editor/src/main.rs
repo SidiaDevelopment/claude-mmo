@@ -675,6 +675,11 @@ impl Editor {
                 }
             }
         }
+        if let (Some(maps), Some(stories)) = (&mut self.maps, &mut self.stories) {
+            if maps.take_saved() {
+                stories.maps_changed();
+            }
+        }
         let (note, right) = match (active, &self.stories) {
             (Active::Interface, _) => {
                 (self.workspace.shared.note.as_str(), self.workspace.status())
@@ -1712,6 +1717,53 @@ mod tests {
         editor.close(&story, false);
         assert!(editor.shell.ask.is_none());
         assert!(!editor.shell.tabs.contains(&story));
+    }
+
+    #[test]
+    fn a_map_is_opened_saved_and_closed_like_any_file() {
+        fn copy(from: &Path, to: &Path) {
+            std::fs::create_dir_all(to).unwrap();
+            for entry in std::fs::read_dir(from).unwrap().flatten() {
+                let to = to.join(entry.file_name());
+                if entry.path().is_dir() {
+                    copy(&entry.path(), &to);
+                } else {
+                    std::fs::copy(entry.path(), to).unwrap();
+                }
+            }
+        }
+        let (mut editor, _) = editor();
+        let folder = std::env::temp_dir().join(format!("mmo-editor-map-{}", std::process::id()));
+        copy(&editor.data, &folder);
+        editor.data.clone_from(&folder);
+        let ctx = egui::Context::default();
+        frames(&mut editor, &ctx, 2);
+        editor.stories();
+        let meadow = folder.join("maps").join("meadow.map");
+        editor.open(&meadow, None);
+        frames(&mut editor, &ctx, 3);
+        assert!(editor.active == Active::Maps);
+        assert_eq!(editor.current(), Some(meadow.clone()));
+        assert!(editor.shell.tabs.contains(&meadow));
+        assert!(editor.changed_paths().is_empty());
+
+        editor.maps().unwrap().rename_for_test("The wide meadow");
+        frames(&mut editor, &ctx, 2);
+        assert_eq!(editor.changed_paths(), [meadow.clone()]);
+        // Closing asks, and the question can be answered with saving.
+        editor.close(&meadow, false);
+        assert!(editor.shell.ask.is_some());
+        editor.shell.ask = None;
+        assert!(editor.save_path(&meadow));
+        assert!(editor.changed_paths().is_empty());
+        let text = std::fs::read_to_string(&meadow).unwrap();
+        assert!(text.contains("The wide meadow"));
+        // The stories have read the maps again after the next frame.
+        frames(&mut editor, &ctx, 1);
+        assert!(!editor.maps().unwrap().take_saved());
+        editor.close(&meadow, false);
+        assert!(!editor.shell.tabs.contains(&meadow));
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

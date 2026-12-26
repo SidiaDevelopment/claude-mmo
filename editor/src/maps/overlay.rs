@@ -246,7 +246,18 @@ impl View<'_> {
         let mut icons = Vec::new();
         let lens = lines.lens();
         let mut icon = |item: Item, at: Vec3| {
-            if let Some(at) = lens.on_window(at) {
+            if let Some(mut at) = lens.on_window(at) {
+                // Two at the same place stand over each other.
+                let covers = |icons: &[Icon], at: Vec2| {
+                    icons
+                        .iter()
+                        .any(|one: &Icon| one.at.distance(at) < ICON * 1.6)
+                };
+                for _ in 0..4 {
+                    if covers(&icons, at) {
+                        at.y -= ICON * 2.2;
+                    }
+                }
                 icons.push(Icon { item, at });
             }
         };
@@ -278,6 +289,8 @@ impl View<'_> {
                 self.thing(lines, *n);
             }
         }
+        // What is held over the map has the next number.
+        self.thing(lines, self.map.next);
         self.edge(lines);
         icons
     }
@@ -541,6 +554,12 @@ impl View<'_> {
 
     /// The signs, over everything else, and the names beside them.
     pub fn signs(&self, painter: &Painter, lines: &Lines, icons: &[Icon], hover: Option<Item>) {
+        let mut said = Vec::new();
+        // Names do not lie on each other, and on no sign.
+        let mut taken: Vec<Rect> = icons
+            .iter()
+            .map(|icon| Rect::from_center_size(pos(icon.at), both(ICON * 2.0)))
+            .collect();
         for icon in icons {
             let sort = match icon.item {
                 Item::Spawn => None,
@@ -552,7 +571,7 @@ impl View<'_> {
             } else {
                 sort.map_or(Color32::WHITE, color)
             };
-            sign(painter, icon.at, sort, color, hover == Some(icon.item));
+            let over = hover == Some(icon.item);
             let place = match icon.item {
                 Item::Spawn => Some(self.map.spawn.at),
                 Item::Of(at) => {
@@ -561,13 +580,35 @@ impl View<'_> {
                 }
             };
             let near = place.is_some_and(|at| lines.lens().scale_at(self.on(at, 0.0)) > NAMED);
-            let named = self.show.names && near;
-            if named || chosen || hover == Some(icon.item) {
+            // From far away the many spots would cover the map.
+            if near || chosen || over || sort != Some(Sort::Spot) {
+                sign(painter, icon.at, sort, color, over);
+            } else {
+                let line = Stroke::new(1.0, Color32::from_black_alpha(160));
+                painter.circle(pos(icon.at), 3.5, color, line);
+            }
+            if self.show.names && near || chosen || over {
                 let name = names::item(self.store, self.map, icon.item);
-                label(painter, icon.at + Vec2::new(ICON + 5.0, 0.0), &name, color);
+                // The arrows are beside what is chosen.
+                let up = if chosen { ICON * 2.0 } else { 0.0 };
+                let at = icon.at + Vec2::new(ICON + 5.0, -up);
+                let width = name.chars().count() as f32 * 6.5;
+                let around = pos(at - Vec2::new(0.0, 8.0));
+                let around = Rect::from_min_size(around, engine::egui::vec2(width, 16.0));
+                if chosen || over || !taken.iter().any(|one| one.intersects(around)) {
+                    taken.push(around);
+                    said.push((at, name, color));
+                }
             }
         }
+        for (at, name, color) in said {
+            label(painter, at, &name, color);
+        }
     }
+}
+
+fn both(side: f32) -> engine::egui::Vec2 {
+    engine::egui::Vec2::splat(side)
 }
 
 const EDGES: [(usize, usize); 12] = [

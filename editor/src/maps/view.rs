@@ -654,13 +654,13 @@ impl Maps {
         }
     }
 
-    /// Where the square between the arrows is in the window.
+    /// Where a handle is in the window.
     #[cfg(test)]
-    pub(super) fn gizmo_square(&self) -> egui::Pos2 {
+    pub(super) fn grip(&self, handle: Handle) -> egui::Pos2 {
         let gizmo = self.gizmo().unwrap();
         let near = |x: f32, y: f32| {
             let at = self.lens.on_window(gizmo.at).unwrap() + Vec2::new(x, y);
-            (gizmo.hit(&self.lens, at) == Some(Handle::Ground)).then_some(pos2(at.x, at.y))
+            (gizmo.hit(&self.lens, at) == Some(handle)).then_some(pos2(at.x, at.y))
         };
         let steps = || (-60..60).map(|i| i as f32 * 2.0);
         let mut all = steps().flat_map(|x| steps().filter_map(move |y| near(x, y)));

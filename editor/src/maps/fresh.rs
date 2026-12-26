@@ -81,7 +81,12 @@ impl Dialog {
             ui.heading("New map");
             ui.add_space(8.0);
             let field = |ui: &mut Ui, name: &str| {
-                ui.add_sized([110.0, 20.0], egui::Label::new(name).halign(Align::Min));
+                let size = egui::vec2(110.0, 20.0);
+                let from_left = egui::Layout::left_to_right(Align::Center);
+                ui.allocate_ui_with_layout(size, from_left, |ui| {
+                    ui.set_min_width(size.x);
+                    ui.label(name);
+                });
             };
             ui.horizontal(|ui| {
                 field(ui, "Name");

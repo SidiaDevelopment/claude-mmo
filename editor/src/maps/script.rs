@@ -58,7 +58,12 @@ enum Act {
     Tree(String),
     Inspector(f32),
     Save,
+    /// The question for a new map.
     NewMap(String),
+    /// Makes it without a question.
+    Make(String),
+    /// Chooses the group of a thing.
+    Group(u32),
     Wait(u32),
     /// Draw so many pictures while turning, and say how long they took.
     Measure(u32),
@@ -149,6 +154,8 @@ impl Act {
             "inspector" => Self::Inspector(numbers::<1>(rest)?[0]),
             "save" => Self::Save,
             "new-map" => Self::NewMap(rest.join(" ")),
+            "make" => Self::Make(rest.join(" ")),
+            "group" => Self::Group(rest.first()?.parse().ok()?),
             "wait" => Self::Wait(numbers::<1>(rest)?[0] as u32),
             "measure" => Self::Measure(numbers::<1>(rest)?[0] as u32),
             "drag" => Self::Drag(numbers::<1>(rest)?[0] as u32),
@@ -327,6 +334,18 @@ impl Maps {
             Act::Save => self.run(&Command::Save),
             Act::NewMap(name) => {
                 self.dialog = Some(Dialog::New(super::fresh::Dialog::named(&name)));
+            }
+            Act::Make(name) => self.make_map(&super::fresh::Wish {
+                key: super::fresh::key_of(&name),
+                name,
+                side: 80.0,
+            }),
+            Act::Group(n) => {
+                if let Some(doc) = self.doc_mut() {
+                    let things = super::acts::with_group(&doc.map, n, None);
+                    doc.choose(things.into_iter().map(|n| Item::Of(At::Thing(n))).collect());
+                }
+                self.tree.reveal = Some(Item::Of(At::Thing(n)));
             }
             Act::Wait(frames) => script.wait = frames,
             Act::Measure(count) | Act::Drag(count) => {

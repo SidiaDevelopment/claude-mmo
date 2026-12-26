@@ -131,6 +131,8 @@ impl Pace {
 }
 
 pub struct Maps {
+    /// Something was saved, which nobody has asked for yet.
+    saved: bool,
     store: Store,
     assets: Option<PathBuf>,
     lists: Lists,
@@ -187,6 +189,7 @@ impl Maps {
             Thumbs::new(assets, cache)
         });
         Ok(Self {
+            saved: false,
             open: String::new(),
             lists,
             store,
@@ -328,6 +331,7 @@ impl Maps {
         match saved {
             Ok(note) => {
                 self.note = note;
+                self.saved = true;
                 true
             }
             Err(reasons) => {
@@ -337,6 +341,19 @@ impl Maps {
                 false
             }
         }
+    }
+
+    #[cfg(test)]
+    pub fn rename_for_test(&mut self, name: &str) {
+        let map = &self.doc().expect("a map is open").map;
+        let mut head = gamedata::map::edit::Head::of(map);
+        name.clone_into(&mut head.name);
+        self.change(gamedata::map::edit::change_head(head));
+    }
+
+    /// True once after maps were saved: stories name what is on them.
+    pub fn take_saved(&mut self) -> bool {
+        std::mem::take(&mut self.saved)
     }
 
     fn reload(&mut self, all: bool) {
@@ -375,6 +392,14 @@ impl Maps {
 
     /// A problem with the name of what it is about.
     fn said(&self, found: &Found) -> String {
+        let reason = found
+            .reason
+            .replace("the spawn", "the place where players appear")
+            .replace("thing ", "instance ");
+        let found = &Found {
+            reason,
+            ..found.clone()
+        };
         let map = self
             .store
             .by_key(&found.map)
@@ -848,7 +873,10 @@ impl Maps {
         };
         let doc = &self.store.docs[index];
         match self.stages.get_mut(&self.open) {
-            Some(stage) => stage.follow(&self.store, doc, self.ghost.as_ref()),
+            Some(stage) => {
+                let resting = !doc.in_gesture() && self.ghost.is_none();
+                stage.follow(&self.store, doc, self.ghost.as_ref(), resting);
+            }
             None => {
                 if let Some(stage) = Stage::new(&self.store, doc) {
                     self.stages.insert(self.open.clone(), stage);
@@ -1300,6 +1328,10 @@ impl Maps {
     /// Brings the picture up to date. Call it before the panels.
     pub fn prepare(&mut self, ctx: &mut Context) {
         self.pace.add(ctx.frame_dt());
+        if self.script.is_some() {
+            // As fast as it goes, to measure it.
+            ctx.set_hidden_frame_interval(std::time::Duration::ZERO);
+        }
         self.follow();
         let resting = !self.doc().is_some_and(Doc::in_gesture) && self.ghost.is_none();
         let Some(assets) = &self.assets else {

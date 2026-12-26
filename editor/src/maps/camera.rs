@@ -31,7 +31,7 @@ impl View {
     /// All of a map between these corners.
     pub fn of_map(min: [f32; 2], max: [f32; 2], height: f32, room: &Room) -> Self {
         let middle = Vec3::new((min[0] + max[0]) / 2.0, height, (min[1] + max[1]) / 2.0);
-        let radius = Vec2::new(max[0] - min[0], max[1] - min[1]).length() * 0.36;
+        let radius = Vec2::new(max[0] - min[0], max[1] - min[1]).length() * 0.42;
         Self {
             look_at: middle,
             distance: distance_to_fit(radius, Camera::default().fov_y, room),

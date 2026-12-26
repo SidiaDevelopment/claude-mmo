@@ -8,6 +8,7 @@ use gamedata::map::problem::At;
 use gamedata::{GameData, Shape};
 use ids::SpotId;
 
+use super::gizmo::Handle;
 use super::*;
 use crate::stories::testing::Folder;
 
@@ -259,7 +260,7 @@ fn a_house_is_clicked_moved_turned_and_saved() {
     // The square between the arrows moves it over the ground.
     let middle = window.maps.middle_of_chosen().unwrap();
     let to = [middle[0] - 4.0, middle[1] + 3.0];
-    let grip = window.maps.gizmo_square();
+    let grip = window.maps.grip(Handle::Ground);
     let by = window.at(to) - window.at(middle);
     window.drag(grip, grip + by);
     let after = window.thing(45);
@@ -285,6 +286,89 @@ fn a_house_is_clicked_moved_turned_and_saved() {
     // The server loads it.
     let data = GameData::load(&window.folder.path).unwrap();
     assert!(data.maps.iter().any(|map| map.key == "town"));
+    assert!(!whole_check(&window).iter().any(|found| found.error));
+}
+
+#[test]
+fn one_tree_is_turned_sized_lifted_and_moved_without_the_grid() {
+    let mut window = Window::new("handles", "meadow");
+    let map = window.doc().map.clone();
+    let tree = &map.things[0];
+    let n = tree.n;
+    window.look(tree.at, 20.0);
+    window.maps.doc_mut().unwrap().choose(vec![thing(n)]);
+    window.wait(1);
+
+    window.keys(Modifiers::NONE, Key::E);
+    let grip = window.maps.grip(Handle::Turn);
+    window.drag(grip, grip + vec2(120.0, 90.0));
+    let turned = window.thing(n);
+    assert_ne!(turned.yaw, tree.yaw);
+    assert!((turned.yaw / 15.0 - (turned.yaw / 15.0).round()).abs() < 1e-3);
+
+    window.keys(Modifiers::NONE, Key::R);
+    let grip = window.maps.grip(Handle::Scale);
+    window.drag(grip, grip + vec2(0.0, -60.0));
+    assert!(window.thing(n).scale > turned.scale * 1.2);
+
+    window.keys(Modifiers::NONE, Key::W);
+    let grip = window.maps.grip(Handle::Lift);
+    window.drag(grip, grip + vec2(0.0, -40.0));
+    assert!(window.thing(n).lift > 0.1);
+    assert_eq!(window.thing(n).at, tree.at);
+
+    // With the grid it lands on it, and with Ctrl held it does not.
+    let on_grid = |at: [f32; 2]| {
+        at.iter()
+            .all(|v| (v * 2.0 - (v * 2.0).round()).abs() < 1e-3)
+    };
+    let grip = window.maps.grip(Handle::Ground);
+    window.drag(grip, grip + vec2(37.0, 23.0));
+    assert!(on_grid(window.thing(n).at), "{:?}", window.thing(n).at);
+    let grip = window.maps.grip(Handle::Ground);
+    let before = window.thing(n).at;
+    window.modifiers = Modifiers::COMMAND;
+    window.drag(grip, grip + vec2(37.0, 23.0));
+    window.modifiers = Modifiers::NONE;
+    assert_ne!(window.thing(n).at, before);
+    assert!(!on_grid(window.thing(n).at), "{:?}", window.thing(n).at);
+
+    // Each was one step.
+    for _ in 0..5 {
+        window.keys(Modifiers::COMMAND, Key::Z);
+    }
+    assert_eq!(window.doc().map, map);
+}
+
+#[test]
+fn a_group_is_made_and_taken_apart_with_keys() {
+    let mut window = Window::new("grouping", "meadow");
+    let two = [0, 1].map(|i| window.doc().map.things[i].n);
+    let chosen = two.map(thing).to_vec();
+    window.maps.doc_mut().unwrap().choose(chosen);
+    window.wait(1);
+    // They are in a group already, and leave it first.
+    window.keys(Modifiers::COMMAND | Modifiers::SHIFT, Key::G);
+    assert!(two.iter().all(|n| window.thing(*n).group.is_none()));
+    window.keys(Modifiers::COMMAND, Key::G);
+    let group = window.thing(two[0]).group;
+    assert!(group.is_some());
+    assert_eq!(window.thing(two[1]).group, group);
+    window.keys(Modifiers::COMMAND | Modifiers::SHIFT, Key::G);
+    assert!(two.iter().all(|n| window.thing(*n).group.is_none()));
+}
+
+#[test]
+fn a_new_map_is_asked_for_by_name() {
+    let mut window = Window::new("asked", "meadow");
+    window.maps.ask_new();
+    window.wait(3);
+    window.write("The old mine");
+    window.key(Key::Enter);
+    window.wait(2);
+    assert_eq!(window.doc().key(), "the_old_mine");
+    assert_eq!(window.doc().map.name, "The old mine");
+    assert!(window.file("the_old_mine.map").is_file());
     assert!(!whole_check(&window).iter().any(|found| found.error));
 }
 
@@ -566,6 +650,18 @@ fn a_broken_map_is_not_saved_and_says_why() {
 }
 
 #[test]
+fn a_map_that_is_broken_in_its_file_opens() {
+    let window = Window::new("repair", "town");
+    let file = window.file("town.map");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, text.replace("\"meadow\"", "\"swamp\"")).unwrap();
+    let mut store = Store::load(&window.folder.path).unwrap();
+    assert!(store.by_key("town").is_some());
+    let checked = store.check_now();
+    assert!(checked.problems.iter().any(|found| found.error));
+}
+
+#[test]
 fn a_new_map_can_be_played_at_once() {
     let mut window = Window::new("new", "town");
     let mut wish = None;
@@ -657,4 +753,21 @@ fn a_portal_leads_to_the_other_side() {
     assert_eq!(window.maps.open, portal.map);
     let at = window.doc().view.unwrap().look_at;
     assert!((at.x - portal.to[0]).hypot(at.z - portal.to[1]) < 0.1);
+}
+
+#[test]
+fn a_drag_shows_the_same_as_what_is_worked_out_after_it() {
+    let mut window = Window::new("rough", "town");
+    let chosen = [thing(45), thing(804)];
+    let doc = window.maps.doc_mut().unwrap();
+    doc.since_start(7, |map| {
+        shapes::change(map, &chosen, |entry| shapes::move_entry(entry, [3.0, -2.0]))
+    });
+    window.maps.drag = Some(view::Drag::Orbit);
+    window.maps.follow();
+    let rough = window.maps.stage().unwrap().def.scene.things.clone();
+    window.maps.finish_change();
+    window.maps.follow();
+    let whole = &window.maps.stage().unwrap().def.scene.things;
+    assert_eq!(format!("{rough:?}"), format!("{whole:?}"));
 }
