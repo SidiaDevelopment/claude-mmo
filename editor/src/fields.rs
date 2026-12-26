@@ -259,11 +259,18 @@ impl Editing {
             );
         });
 
-        card(ui, "Script", |ui| {
+        // What an element only has when it is given it: shown inactive until then.
+        let used = element.script.is_some();
+        let hint = "Lets code of the game work with this element and others of the screen";
+        if optional(ui, "Script", &chosen, used, hint, |ui| {
             script_fields(ui, &mut element.script, &fitting)
-        });
+        }) {
+            element.script = None;
+        }
 
-        card(ui, "Children", |ui| {
+        let used = element.arrange.is_some();
+        let hint = "Puts what is in the element in a row, in a column or in a grid";
+        let removed = optional(ui, "Children", &chosen, used, hint, |ui| {
             grid("arrange").show(ui, |ui| {
                 ui.label("Arranged").on_hover_text(
                     "Puts what is in the element side by side, below each other or in a grid, \
@@ -316,8 +323,13 @@ impl Editing {
                 }
             });
         });
+        if removed {
+            element.arrange = None;
+        }
 
-        card(ui, "Behaviour", |ui| {
+        let used = !element.visible.is_empty() || !element.hint.is_empty();
+        let hint = "Shows the element only at times, or gives it a hint for the mouse";
+        let removed = optional(ui, "Behaviour", &chosen, used, hint, |ui| {
             grid("behaviour").show(ui, |ui| {
                 ui.label("Shown");
                 pick(
@@ -339,6 +351,10 @@ impl Editing {
                 ui.end_row();
             });
         });
+        if removed {
+            element.visible.clear();
+            element.hint.clear();
+        }
         if anchor != element.anchor || attach != element.attach {
             self.doc.rehang(&chosen, area, |element| {
                 element.anchor = anchor;
@@ -379,7 +395,14 @@ const NUMBER: f32 = 111.0;
 
 /// A part of the side with a title that folds it away.
 fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
+    framed(ui, title, None, body);
+}
+
+/// The frame of a [`card`]. With a hint for it, a cross at the right of the
+/// title takes the part away; true if it was clicked.
+fn framed(ui: &mut Ui, title: &str, remove: Option<&str>, body: impl FnOnce(&mut Ui)) -> bool {
     ui.add_space(8.0);
+    let mut removed = false;
     egui::Frame::new()
         .fill(Color32::from_gray(33))
         .stroke(Stroke::new(1.0, Color32::from_gray(52)))
@@ -387,6 +410,7 @@ fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
         .inner_margin(egui::Margin::symmetric(10, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            let corner = ui.max_rect().right_top();
             let words = RichText::new(title).strong().color(Color32::from_gray(225));
             egui::CollapsingHeader::new(words)
                 .id_salt(("card", title))
@@ -395,7 +419,67 @@ fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
                     ui.add_space(4.0);
                     body(ui);
                 });
+            if let Some(hint) = remove {
+                let place = egui::Rect::from_min_size(corner - vec2(22.0, 0.0), vec2(22.0, 20.0));
+                let cross = egui::Button::new(RichText::new("×").size(15.0)).frame(false);
+                removed = ui.put(place, cross).on_hover_text(hint).clicked();
+            }
         });
+    removed
+}
+
+/// A part that an element only has once it is given it. Until then it is one
+/// faint line with a plus that opens it; open, it has a cross that takes it
+/// away again. `used`: the element has it. True if it is to be taken away:
+/// the caller then makes its values as if it had never been there.
+fn optional(
+    ui: &mut Ui,
+    title: &str,
+    of: &str,
+    used: bool,
+    hint: &str,
+    body: impl FnOnce(&mut Ui),
+) -> bool {
+    // Opened, and nothing set in it yet.
+    let id = egui::Id::unique(("opened part", title, of));
+    let opened = ui
+        .ctx()
+        .data(|data| data.get_temp::<bool>(id))
+        .unwrap_or(false);
+    if used || opened {
+        let removed = framed(ui, title, Some("Takes this away from the element"), body);
+        if removed {
+            ui.ctx().data_mut(|data| data.remove::<bool>(id));
+        }
+        return removed;
+    }
+    ui.add_space(8.0);
+    let frame = egui::Frame::new()
+        .stroke(Stroke::new(1.0, Color32::from_gray(44)))
+        .corner_radius(6.0)
+        .inner_margin(egui::Margin::symmetric(10, 5));
+    let shown = frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(title).color(Color32::from_gray(120)));
+            let right = egui::Layout::right_to_left(egui::Align::Center);
+            ui.with_layout(right, |ui| {
+                let plus = egui::Button::new(RichText::new("+").size(15.0)).frame(false);
+                ui.add(plus).clicked()
+            })
+            .inner
+        })
+        .inner
+    });
+    // The whole line opens it, not only the plus.
+    let line = shown.response.interact(Sense::click()).on_hover_text(hint);
+    if shown.inner || line.clicked() {
+        ui.ctx().data_mut(|data| data.insert_temp(id, true));
+    }
+    #[cfg(test)]
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(egui::Id::unique(("part", title)), line.rect));
+    false
 }
 
 /// Names at the left, fields at the right.

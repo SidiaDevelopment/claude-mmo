@@ -210,7 +210,9 @@ file was changed by hand.
   of 10). Scroll zooms, the middle button or Space with a drag moves the
   view, F fits it again. Right click: a menu, with "Add here". Double click
   on a text goes to its words.
-* **Right:** the fields of the chosen element, or under "Preview values" the
+* **Right:** the fields of the chosen element ("Transform" first; "Script",
+  "Children" and "Behaviour" are one faint line each until the element is
+  given them with the plus, and the cross takes them away again), or under "Preview values" the
   values the screen is shown with: change them to see a long name, an empty
   bar, a state in which something is hidden. They are not saved.
 * **Top, below the menus:** add an element, snapping, outlines of everything,

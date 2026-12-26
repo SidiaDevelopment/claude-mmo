@@ -1502,6 +1502,35 @@ mod tests {
     }
 
     #[test]
+    fn a_part_that_is_not_used_is_one_line_until_it_is_opened() {
+        let mut run = Run::new();
+        run.workspace.editing().doc.selected = Some("own".to_owned());
+        for _ in 0..3 {
+            run.frame(Vec::new());
+        }
+        let line = |run: &Run, title: &str| -> Option<Rect> {
+            let id = egui::Id::unique(("part", title));
+            run.ctx.data(|data| data.get_temp(id))
+        };
+        let opened = |run: &Run, title: &str| -> bool {
+            let id = egui::Id::unique(("opened part", title, "own"));
+            run.ctx.data(|data| data.get_temp(id)).unwrap_or(false)
+        };
+        let children = line(&run, "Children").expect("nothing is arranged: one line");
+        assert!(children.height() < 40.0, "{children:?}");
+        // The screen in the world has a script: that part is open as it is used.
+        assert!(line(&run, "Script").is_none() && !opened(&run, "Children"));
+        let at = children.center();
+        run.frame(vec![egui::Event::PointerMoved(at)]);
+        run.frame(vec![Run::button(at, true)]);
+        run.frame(vec![Run::button(at, false)]);
+        run.frame(Vec::new());
+        assert!(opened(&run, "Children") && !opened(&run, "Script"));
+        // Opening it changed nothing of the screen.
+        assert!(!run.workspace.editing().doc.changed());
+    }
+
+    #[test]
     fn the_menus_delete_and_every_undo_goes_one_step_back() {
         let mut run = Run::new();
         let has =
