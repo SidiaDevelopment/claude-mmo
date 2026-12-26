@@ -31,6 +31,7 @@ mod point;
 mod read;
 mod shake;
 mod stage;
+mod variables;
 
 pub use curve::{Curve, Ease, Key, Piece};
 pub use effect::{
@@ -44,3 +45,6 @@ pub use point::{Point, Points};
 pub use read::Problems;
 pub use shake::Shake;
 pub use stage::{Call, EffectSound, Listening, PictureNames, Recording, Stage};
+pub use variables::{
+    read_variants, variant_name, write_variants, Setting, Settings, Variable, Variants,
+};

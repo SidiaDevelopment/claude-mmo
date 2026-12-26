@@ -76,7 +76,11 @@ struct Shared<'a> {
     pictures: Option<&'a BTreeSet<String>>,
 }
 
-pub(crate) fn parse(text: &str, pictures: Option<&BTreeSet<String>>) -> (Option<Effect>, Problems) {
+pub(crate) fn parse(
+    text: &str,
+    pictures: Option<&BTreeSet<String>>,
+    settings: &crate::Settings,
+) -> (Option<Effect>, Problems) {
     let mut problems = Problems::default();
     let value: Value = match serde_json::from_str(text) {
         Ok(value) => value,
@@ -130,8 +134,14 @@ pub(crate) fn parse(text: &str, pictures: Option<&BTreeSet<String>>) -> (Option<
         points: &points,
         pictures,
     };
+    let variables = crate::variables::declared(&mut f);
+    let settled = crate::variables::settled(&variables, settings, &mut problems);
+    // The layers with what the variables are in the place of their names.
+    let written = f.raw("layers");
+    let filled =
+        written.map(|layers| crate::variables::filled(layers, &variables, &settled, &mut problems));
     let mut layers = Vec::new();
-    match f.raw("layers") {
+    match filled.as_ref() {
         None => f.missing("layers", "a list of layers"),
         Some(Value::Array(list)) if !list.is_empty() => {
             let mut names: Vec<&str> = Vec::new();
@@ -166,6 +176,7 @@ pub(crate) fn parse(text: &str, pictures: Option<&BTreeSet<String>>) -> (Option<
         looping,
         fade_out,
         points,
+        variables,
         layers,
     };
     (Some(effect), problems)

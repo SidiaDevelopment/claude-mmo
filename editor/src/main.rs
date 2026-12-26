@@ -305,10 +305,20 @@ fn run(options: Options) -> anyhow::Result<()> {
             .unwrap_or_else(|| PathBuf::from("assets"))
             .join("vfx"),
     };
+    // NAME:VARIANT is the effect with the settings of one of its variants.
+    let named = options
+        .effect
+        .as_deref()
+        .map(|name| name.split_once(':').unwrap_or((name, "")));
+    let effect_name = named.map(|(name, _)| name.to_owned());
+    let variant = named
+        .map(|(_, variant)| variant.to_owned())
+        .filter(|v| !v.is_empty());
     let start = Start {
         folder: effects_folder,
         assets,
-        effect: options.effect.clone(),
+        effect: effect_name.clone(),
+        variant,
         at: options.at,
         bare: options.bare,
         day: options.day,

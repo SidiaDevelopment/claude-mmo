@@ -1064,10 +1064,12 @@ fn vfx(args: &mut Args) -> Result<VfxStep> {
         return Ok(VfxStep::Stop);
     }
     // The name of a file without its ending, and nothing that leaves the folder.
+    // After a colon comes one of its variants.
     let plain = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
+    let (file, variant) = name.split_once(':').unwrap_or((name, "x"));
     ensure!(
-        name.chars().all(plain),
-        "{name:?} is not the name of an effect: the name of a file in assets/vfx without .vfx"
+        !file.is_empty() && !variant.is_empty() && file.chars().chain(variant.chars()).all(plain),
+        "{name:?} is not the name of an effect: the name of a file in assets/vfx without .vfx, and :VARIANT for one of its variants"
     );
     let (mut at, mut target, mut carried) = (None, None, false);
     while let Some(word) = args.next() {

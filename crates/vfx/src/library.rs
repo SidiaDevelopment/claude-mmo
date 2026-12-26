@@ -10,6 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 use engine::{Context, EffectPicture};
 
 use crate::effect::Effect;
+use crate::variables::{read_variants, write_variants, Settings, Variants};
 
 /// How often [`Library::refresh`] really looks at the folder.
 const INTERVAL: Duration = Duration::from_millis(400);
@@ -38,7 +39,13 @@ pub struct Report {
 
 struct Entry {
     report: Report,
-    stamp: Stamp,
+    /// Of the file and of its `.variants` file.
+    stamp: (Stamp, Stamp),
+    /// The text of the file, to read it again with other settings.
+    text: String,
+    /// As its `.variants` file says, and each of them as an effect.
+    variants: Variants,
+    varied: BTreeMap<String, Arc<Effect>>,
     /// The last sound version.
     effect: Option<Arc<Effect>>,
     /// Given with [`Library::insert`], not read from a file.
@@ -50,6 +57,8 @@ pub struct Library {
     pictures_folder: PathBuf,
     /// By the name of the effect.
     entries: BTreeMap<String, Entry>,
+    /// What is played instead of the file, see [`Library::try_out`].
+    tried: HashMap<String, Arc<Effect>>,
     /// The pictures that there are as files.
     known_pictures: BTreeMap<String, Stamp>,
     loaded: HashMap<String, (Stamp, EffectPicture)>,
@@ -75,6 +84,7 @@ impl Library {
             folder: folder.into(),
             pictures_folder: pictures.into(),
             entries: BTreeMap::new(),
+            tried: HashMap::new(),
             known_pictures: BTreeMap::new(),
             loaded: HashMap::new(),
             other_errors: Vec::new(),
@@ -92,6 +102,7 @@ impl Library {
             folder: PathBuf::new(),
             pictures_folder: PathBuf::new(),
             entries: BTreeMap::new(),
+            tried: HashMap::new(),
             known_pictures: BTreeMap::new(),
             loaded: HashMap::new(),
             other_errors: Vec::new(),
@@ -111,7 +122,10 @@ impl Library {
                 errors: Vec::new(),
                 warnings: Vec::new(),
             },
-            stamp: (None, 0),
+            stamp: ((None, 0), (None, 0)),
+            text: String::new(),
+            variants: Variants::new(),
+            varied: BTreeMap::new(),
             effect: Some(Arc::new(effect)),
             made_up: true,
         };
@@ -171,7 +185,7 @@ impl Library {
             .retain(|name, entry| entry.made_up || files.contains_key(name));
         changed |= self.entries.len() != before;
         for (name, path) in files {
-            let now = stamp(&path);
+            let now = (stamp(&path), stamp(&path.with_extension("variants")));
             let known = self.entries.get(&name);
             if known.is_some_and(|entry| entry.stamp == now) && !other_names {
                 continue;
@@ -190,9 +204,54 @@ impl Library {
         changed
     }
 
-    /// The effect of this name, if its file is or was sound.
+    /// The effect of this name, if its file is or was sound. `NAME:VARIANT`
+    /// is the effect with the settings of one of its variants.
     pub fn get(&self, name: &str) -> Option<&Arc<Effect>> {
-        self.entries.get(name)?.effect.as_ref()
+        if let Some(tried) = self.tried.get(name) {
+            return Some(tried);
+        }
+        match name.split_once(':') {
+            Some((name, variant)) => self.entries.get(name)?.varied.get(variant),
+            None => self.entries.get(name)?.effect.as_ref(),
+        }
+    }
+
+    /// The variants of an effect and what each sets, as its `.variants` file
+    /// says.
+    pub fn variants(&self, name: &str) -> Option<&Variants> {
+        self.entries.get(name).map(|entry| &entry.variants)
+    }
+
+    /// The effect as its file says, with these settings for its variables.
+    /// `None` if there is no such file or it does not make an effect so.
+    pub fn with_settings(&self, name: &str, settings: &Settings) -> Option<Effect> {
+        let entry = self.entries.get(name).filter(|entry| !entry.made_up)?;
+        let names: BTreeSet<String> = self.known_pictures.keys().cloned().collect();
+        Effect::parse_with(&entry.text, Some(&names), settings).0
+    }
+
+    /// Plays this instead of what the file of that name says, until `None` is
+    /// given: for an editor that changes settings that are not saved yet.
+    pub fn try_out(&mut self, name: &str, effect: Option<Effect>) {
+        match effect {
+            Some(effect) => self.tried.insert(name.to_owned(), Arc::new(effect)),
+            None => self.tried.remove(name),
+        };
+    }
+
+    /// Writes the variants of an effect into `NAME.variants` beside its file,
+    /// or removes that file if there are none, and reads it again.
+    pub fn save_variants(&mut self, name: &str, variants: &Variants) -> std::io::Result<()> {
+        let path = self.folder.join(format!("{name}.variants"));
+        if variants.is_empty() {
+            if path.exists() {
+                std::fs::remove_file(&path)?;
+            }
+        } else {
+            std::fs::write(&path, write_variants(variants))?;
+        }
+        self.refresh_now();
+        Ok(())
     }
 
     /// The names of the effects that can be played, in the order of the alphabet.
@@ -287,7 +346,7 @@ fn files_of(folder: &Path, ending: &str) -> std::io::Result<BTreeMap<String, Pat
 fn read(
     name: &str,
     path: &Path,
-    stamp: Stamp,
+    stamp: (Stamp, Stamp),
     before: Option<Arc<Effect>>,
     (pictures, sounds): (&BTreeSet<String>, Option<&BTreeSet<String>>),
 ) -> Entry {
@@ -295,6 +354,9 @@ fn read(
         .file_name()
         .map(|file| file.to_string_lossy().into_owned())
         .unwrap_or_else(|| format!("{name}.vfx"));
+    let mut kept = String::new();
+    let mut variants = Variants::new();
+    let mut varied = BTreeMap::new();
     let mut report = Report {
         name: name.to_owned(),
         file: path.to_owned(),
@@ -326,12 +388,46 @@ fn read(
                     "{file}: there is no sound \"{name}\": no file {name}.wav in the folder \"sounds\" beside the effects"
                 ));
             }
-            effect.filter(|_| missing.is_empty()).map(Arc::new)
+            let effect = effect.filter(|_| missing.is_empty());
+            if effect.is_some() {
+                let beside = path.with_extension("variants");
+                let read = match std::fs::read_to_string(&beside) {
+                    Ok(text) => read_variants(&text),
+                    // Most effects have none.
+                    Err(_) => Ok(Variants::new()),
+                };
+                match read {
+                    Ok(read) => variants = read,
+                    Err(error) => report.errors.push(format!("{name}.variants: {error}")),
+                }
+                for (variant, settings) in &variants {
+                    let (made, problems) = Effect::parse_with(&text, Some(pictures), settings);
+                    let said = problems.warnings.into_iter().chain(problems.errors);
+                    // What the file itself has to say was said above.
+                    let new = said.filter(|message| {
+                        let whole = format!("{file}: {message}");
+                        !report.warnings.contains(&whole)
+                    });
+                    for message in new.collect::<Vec<_>>() {
+                        report
+                            .warnings
+                            .push(format!("{name}.variants: variant \"{variant}\": {message}"));
+                    }
+                    if let Some(made) = made {
+                        varied.insert(variant.clone(), Arc::new(made));
+                    }
+                }
+            }
+            kept = text;
+            effect.map(Arc::new)
         }
     };
     Entry {
         report,
         stamp,
+        text: kept,
+        variants,
+        varied,
         // A file that went wrong keeps what it was.
         effect: effect.or(before),
         made_up: false,

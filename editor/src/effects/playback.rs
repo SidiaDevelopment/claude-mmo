@@ -39,6 +39,9 @@ pub struct Playback {
     pub speed: f64,
     /// Go to this time in the next frame.
     wanted: Option<f64>,
+    /// The next change of the effect is one of its settings: it goes on
+    /// from where it is.
+    tuned: bool,
     /// What the player had to say, each thing once.
     pub warnings: Vec<String>,
 }
@@ -58,6 +61,7 @@ impl Default for Playback {
             looping: true,
             speed: 1.0,
             wanted: None,
+            tuned: false,
             warnings: Vec::new(),
         }
     }
@@ -101,6 +105,12 @@ impl Playback {
             Some(effect) => self.time.min(effect.length),
             None => 0.0,
         }
+    }
+
+    /// What changes next is a setting, not the file: it plays on from where
+    /// it is instead of from its beginning.
+    pub fn keep_time(&mut self) {
+        self.tuned = true;
     }
 
     /// Shows another effect from its beginning.
@@ -165,6 +175,8 @@ impl Playback {
         if self.source.is_none() {
             // Newly chosen: from its beginning, unless a time was asked for.
             self.wanted = self.wanted.or(Some(0.0));
+        } else if !same && std::mem::take(&mut self.tuned) {
+            self.wanted = self.wanted.or(Some(self.time));
         } else if !same {
             // A file that was written again plays from its beginning by itself.
             self.wanted = Some(0.0);

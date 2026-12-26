@@ -212,9 +212,13 @@ Something new for a screen to show is added in both places.
 
 An effect is a `.vfx` file in `assets/vfx` (its pictures are in
 `assets/vfx/pictures`); `crates/vfx/VFX.md` describes the file. Effects are
-written by an AI and are not changed here: the workspace is for looking at
-them. `--effects-folder` names another folder, `--effect explosion` starts
-with an effect.
+written by an AI and their files are not changed here: the workspace is for
+looking at them. What an effect declares as its **variables** (a colour, a
+size) can be set on the right, with a slider or a colour field each, and is
+seen at once. Such settings are saved under a name as a **variant**, into
+`NAME.variants` beside the file; the game plays one as `NAME:VARIANT`.
+`--effects-folder` names another folder, `--effect explosion` starts with an
+effect and `--effect campfire:blue` with one of its variants.
 
 * **Left:** the effects of the folder. One whose file has errors or warnings
   is marked; the mouse over it says what they are. A file that is put there or

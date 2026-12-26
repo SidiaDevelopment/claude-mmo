@@ -47,6 +47,7 @@ number was out of range and the nearest allowed one is used.
 | `loop` | `true`: at its end it begins again, until the game stops it | `false` | |
 | `fade_out` | seconds over which surfaces, lights, shake, the darkening and a flash go out when the game stops it early | 0.3 | 0 to 10, else clamped |
 | `points` | names of the places it expects besides `origin` | `[]` | no name twice |
+| `variables` | numbers and colours that can be set from outside; see "Variables" | none | |
 | `layers` | what it shows; at least one | required | |
 | `version` | the version of this format | 1 | only 1 |
 | `note` | anything | | |
@@ -55,6 +56,53 @@ When an effect that does not loop reaches its end, it is over. Particles that
 were begun before live on to the end of their lives, and a ribbon runs out, so
 `length` only has to cover the last moment at which something *begins* or a
 surface, light, shake, darkening or flash is still shown.
+
+## Variables
+
+What of an effect should be adjustable without writing the file again, its
+colour, its size, how much smoke, is declared as a **variable** and named
+where it is used:
+
+```json
+"variables": {
+  "flame": {"value": [1.0, 0.4, 0.1], "note": "The colour of the fire"},
+  "smoke": {"value": 1, "least": 0, "most": 3, "note": "How much smoke rises"}
+},
+"layers": [
+  {"name": "embers", "kind": "surface", "shape": "quad", "color": "$flame * 3"},
+  {"name": "smoke", "kind": "particles", "rate": "$smoke * 5", "style": {"preset": "smoke"}}
+]
+```
+
+| Field | | Default |
+|---|---|---|
+| `value` | what it is unless somebody sets it: a number, or a colour `[r, g, b]` | required |
+| `least`, `most` | the bounds it can be set between (for a colour: each part) | required for a number; 0 and 1 for a colour |
+| `note` | what it is for; the editor shows it | |
+
+- The name is made of small letters, digits and `_`.
+- `"$name"` stands **anywhere in the layers** where a number or a colour
+  would: as a whole value, inside a list, inside a curve
+  (`[[0, 0], [1, "$size"]]`).
+- `"$name * 2.5"` is so many times it; for a colour, every part.
+- `"$name.r"`, `.g`, `.b` is one part of a colour, also with `* number`. Use
+  it where a colour has four numbers: `["$flame.r * 6", "$flame.g * 6",
+  "$flame.b * 6", 0.5]`.
+- Declare a colour as its plain hue (parts up to 1) and multiply where it
+  should glow, so that one variable serves flames, embers and light.
+- A name that is not declared is an error; a variable that nothing uses is a
+  warning.
+- Everything is checked with the values of the file. Keep the bounds so
+  narrow that every setting between them still gives a sound effect.
+
+A **variant** is a set of settings with a name: the same fire in blue. The
+editor saves them into `NAME.variants` beside `NAME.vfx`; do not write that
+file by hand while the editor is open. The game plays a variant as
+`NAME:VARIANT` (`campfire:blue`) wherever it plays an effect by name.
+
+```json
+{ "blue": { "flame": [0.15, 0.45, 1.0] } }
+```
 
 ## Points
 

@@ -1,6 +1,7 @@
 //! The workspace for effects: the `.vfx` files of a folder, played in a small
-//! scene of their own. Effects are written as files, by an AI, and only looked
-//! at here: there is nothing to change.
+//! scene of their own. Effects are written as files, by an AI, and looked at
+//! here. All that can be changed is what an effect declares as its variables:
+//! such settings are saved as variants beside the file, which stays as it is.
 
 mod facts;
 mod orbit;
@@ -8,6 +9,7 @@ mod playback;
 mod scene;
 mod swing;
 mod timeline;
+mod tuning;
 
 use std::path::PathBuf;
 
@@ -33,6 +35,8 @@ pub struct Start {
     /// The assets of the game, for the figure of the caster.
     pub assets: Option<PathBuf>,
     pub effect: Option<String>,
+    /// A variant of it to show.
+    pub variant: Option<String>,
     /// Stand at this time instead of playing.
     pub at: Option<f64>,
     /// Without panels.
@@ -48,6 +52,9 @@ pub struct Effects {
     library: Library,
     assets: Option<PathBuf>,
     playback: Playback,
+    tuning: tuning::Tuning,
+    /// The variant to begin with.
+    variant: Option<String>,
     /// The sounds of the effect in this frame, and the files of those that
     /// were heard so far; `None` for one that could not be read.
     heard: Vec<vfx::EffectSound>,
@@ -163,6 +170,8 @@ impl Effects {
             library,
             assets: start.assets,
             playback,
+            tuning: tuning::Tuning::default(),
+            variant: start.variant,
             heard: Vec::new(),
             sounds: std::collections::HashMap::new(),
             scene: None,
@@ -217,7 +226,18 @@ impl Effects {
 
     /// One frame: the panels, the effect and the scene behind them.
     pub fn frame(&mut self, ctx: &mut Context) {
-        self.library.refresh();
+        let read_again = self.library.refresh();
+        let chosen = self.playback.chosen().map(str::to_owned);
+        let other = self.tuning.follow(&mut self.library, chosen.as_deref());
+        if other {
+            if let (Some(name), Some(variant)) = (&chosen, self.variant.take()) {
+                let variants = self.library.variants(name).cloned().unwrap_or_default();
+                self.tuning.take(&variants, Some(&variant));
+            }
+        }
+        if other || read_again {
+            self.tuning.apply(&mut self.library);
+        }
         // With nothing new this costs next to nothing.
         self.library.load_pictures(ctx);
         if self.scene.is_none() && self.scene_problem.is_none() {
@@ -573,6 +593,10 @@ impl Effects {
                     );
                     row("Layers", effect.layers.len().to_string());
                 });
+            if self.tuning.show(ui, &effect, &mut self.library).changed {
+                self.tuning.apply(&mut self.library);
+                self.playback.keep_time();
+            }
             ui.add_space(6.0);
             ui.strong("Points");
             ui.label("origin: the feet of the caster");
@@ -683,6 +707,7 @@ mod tests {
             folder,
             assets: None,
             effect: None,
+            variant: None,
             at: None,
             bare: false,
             day: false,

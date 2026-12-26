@@ -21,6 +21,8 @@ pub struct Effect {
     pub fade_out: f64,
     /// The points it expects besides `origin`, which always exists.
     pub points: Vec<String>,
+    /// What of it can be set from outside, as the file declares it.
+    pub variables: Vec<crate::Variable>,
     /// In the order of the file, which is the order they are drawn in.
     pub layers: Vec<Layer>,
 }
@@ -30,7 +32,17 @@ impl Effect {
     /// those the effect uses against; `None` checks nothing. Without errors
     /// there is an effect; warnings say what was put right.
     pub fn parse(text: &str, pictures: Option<&BTreeSet<String>>) -> (Option<Effect>, Problems) {
-        crate::parse::parse(text, pictures)
+        crate::parse::parse(text, pictures, &crate::Settings::new())
+    }
+
+    /// The same with some of its variables set to something else than the
+    /// file says.
+    pub fn parse_with(
+        text: &str,
+        pictures: Option<&BTreeSet<String>>,
+        settings: &crate::Settings,
+    ) -> (Option<Effect>, Problems) {
+        crate::parse::parse(text, pictures, settings)
     }
 
     /// The pictures its layers name.
