@@ -9,7 +9,7 @@ editor. What takes long is done once and kept.
 | Setting | In the file | Usual | What it does |
 | --- | --- | --- | --- |
 | Largest side | `max_size` | 2048 (`0`: any) | A larger picture is made smaller on reading, averaged as light. The file stays as it is. |
-| Compressed | `compress` | yes | Kept as BC7 on the graphics device: a quarter of the memory, not quite the same colours. |
+| Compressed | `compress` | yes | Kept in blocks on the graphics device: a quarter of the memory for colours (BC7), not quite the same colours. |
 | Smaller versions | `mipmaps` | yes | Mipmaps, for what is far away. Leaves and fences keep as much of their surface at every size. |
 | Sharp pixels | `sharp` | no | Enlarged, its pixels stay squares. |
 | Outside of it | `wrap` | `repeat` | `repeat`: it begins again. `clamp`: its edge goes on. |
@@ -17,16 +17,51 @@ editor. What takes long is done once and kept.
 Where they apply:
 
 * **Models** (`.gltf`, and the textures the client reads for props): all of
-  them. Only the colours are compressed. Normal, roughness and height maps
-  are packed into one picture of numbers and stay as they are.
+  them. The maps of a surface go with its colours: they are compressed if
+  the colour picture is. See "The maps of a surface" below.
 * **Pictures of effects** (`assets/vfx/pictures`): size, compression and
   smaller versions.
 * **The interface** (`assets/ui`): size, sharp pixels and what is outside.
   It is never compressed.
 
 A picture is only compressed if both of its sides are multiples of four, if
-the graphics device can read BC7, and if there is a folder to keep the
-result in (see below). Otherwise it is used as it is, without a message.
+the graphics device can read such blocks, and if there is a folder to keep
+the result in (see below). Otherwise it is used as it is, without a message.
+
+Compressing takes long, so it does not hold up loading. A picture that was
+not imported before is shown as it is at once, and threads of their own
+(half as many as the processor has) compress it and keep the result. The
+**next** run reads that and has the smaller picture; the run that
+compresses keeps the large one until it ends. What still waits when the
+program ends is dropped and begun again in the next run. If more than
+512 MB of pixels wait, loading waits until there is room.
+
+### The maps of a surface
+
+The normal map, the roughness and metallic map and the factors of a
+material are made into one picture of four numbers for each pixel
+(`render/detail.rs`). In one block of BC7 these four would disturb each
+other, and the blocks would show in the light. So the picture is kept as
+two, with two numbers each, in blocks that keep every number by itself:
+
+| Picture | Numbers | Kept as | Bytes for a pixel |
+| --- | --- | --- | --- |
+| direction | to the right, up (the shader works out the third) | BC5 | 1 |
+| surface | roughness, metallic | BC5, or BC4 if nothing is metallic | 1 or 0.5 |
+
+Together 1.5 to 2 bytes for a pixel instead of 4. A picture of a model
+differs by less than can be seen (on average 0.03 of 255 for a pixel).
+
+**Ground** (`Material::layers`, `displacement`) keeps the one picture of
+four numbers, not compressed. With three layers, two pictures for each
+would be three more to read for every pixel; measured, the scene took a
+fifth longer where ground fills the picture. A ground has a handful of
+such pictures, the models have hundreds.
+
+Making these pictures takes long as well (about 20 s for all models), so
+all of them are kept, also those that are not compressed (ground, sides
+that are not multiples of four, `compress: false`). From the second run on
+none is made again.
 
 ## Sounds
 
@@ -94,19 +129,30 @@ In code: `engine::import::texture(path)`, `sound(path)`, `set_texture`,
 
 ## What is kept, and where
 
-Compressed pictures are kept in `.import/` beside `assets`, one file for
-each, named by a number made of the picture's contents and its settings. A
-changed picture gets another number, so nothing old is ever shown. The
-folder is not checked in and can be deleted at any time.
+Imported pictures are kept in `.import/textures/` beside `assets`, one
+`.tex` file for each, named by a number made of the contents of the
+pictures it is made of and its settings. The file says at its beginning
+what it holds: BC7, BC5 or BC4 blocks, or pixels as they are. A changed
+picture gets another number, so nothing old is ever shown. The folder is
+not checked in and can be deleted at any time; files of an older version
+of the engine (`.bc7`) are not read any more and can go.
 
 * The client and the editor set the folder (`import::set_cache`). Tests and
-  everything else have none, and then nothing is compressed.
+  everything else have none, and then nothing is compressed or kept. The
+  demo of the engine uses one only if `MMO_IMPORT_CACHE` names it.
 * A worktree under `.claude/worktrees/` uses the folder of the checkout it
   belongs to. `MMO_IMPORT_CACHE` names another one.
 * `mmo-editor --import-all` imports every model and every picture of an
   effect now, without a window. Pictures the game puts together itself
   (ground, anything with holes that the file does not say) are imported
   when the game first shows them.
+* `engine::import::wait()` returns when everything that waits is compressed
+  and kept, and helps with it; a tool that imports ahead of time has to
+  call it before it ends, or most of its work is dropped.
+  `engine::import::waiting()` says how many pictures are not done yet.
+* A file is written under another name first and then renamed, and each
+  program has its own name for that, so two programs that import the same
+  picture at once do no harm.
 
 ## Texture quality
 

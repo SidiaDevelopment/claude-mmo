@@ -1,13 +1,16 @@
 //! What is done to a file of the game between reading it and using it: a
 //! picture is made smaller, compressed for the graphics device and kept in a
 //! folder, so that the next run only reads the result.
+//! Compressing is done on other threads, while the picture is already shown
+//! as it is.
 //!
 //! How a file is imported is written beside it only if it differs from what
 //! its folder says: `stone.png.meta` beside `stone.png`. What a folder says
 //! is in the `import.json` above it. `crates/engine/IMPORT.md` has the rest.
 
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, PoisonError, RwLock};
+use std::sync::{Condvar, LazyLock, Mutex, MutexGuard, PoisonError, RwLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -29,8 +32,8 @@ pub enum Wrap {
 pub struct TextureImport {
     /// Pixels: a picture with a longer side is made smaller. 0: any size.
     pub max_size: u32,
-    /// Kept compressed on the graphics device (BC7): a quarter of the memory,
-    /// and not quite the same colours.
+    /// Kept compressed on the graphics device: a quarter of the memory, and
+    /// not quite the same colours. The maps of a surface take a half or less.
     pub compress: bool,
     /// Smaller versions for what is far away.
     pub mipmaps: bool,
@@ -358,54 +361,183 @@ pub fn shrink((width, height): (u32, u32), rgba: &[u8], max: u32) -> ((u32, u32)
     ((new_width, new_height), small)
 }
 
-/// The bytes of a picture of this size as BC7 blocks.
-pub(crate) fn bc7_len(width: u32, height: u32) -> usize {
-    width.div_ceil(4) as usize * height.div_ceil(4) as usize * 16
+/// How a picture is kept compressed on the graphics device, in blocks of
+/// four by four pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Blocks {
+    /// Colours with or without alpha.
+    Bc7,
+    /// Two numbers that have nothing to do with each other.
+    Bc5,
+    /// One number.
+    Bc4,
 }
 
-/// One level of a picture as BC7 blocks. A side that is not a multiple of
-/// four is filled up with its last pixels.
-pub(crate) fn bc7(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
+impl Blocks {
+    /// The bytes of one block.
+    fn len(self) -> usize {
+        match self {
+            Self::Bc7 | Self::Bc5 => 16,
+            Self::Bc4 => 8,
+        }
+    }
+
+    /// The bytes of one pixel of the picture it is made of. [`Blocks::Bc4`]
+    /// keeps the first of two.
+    pub fn bytes_per_pixel(self) -> usize {
+        match self {
+            Self::Bc7 => 4,
+            Self::Bc5 | Self::Bc4 => 2,
+        }
+    }
+}
+
+/// What the bytes of a picture are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Form {
+    /// Four for each pixel.
+    Rgba,
+    /// Two for each pixel: two numbers.
+    Rg,
+    /// Compressed.
+    Blocks(Blocks),
+}
+
+impl Form {
+    const ALL: [Self; 5] = [
+        Self::Rgba,
+        Self::Rg,
+        Self::Blocks(Blocks::Bc7),
+        Self::Blocks(Blocks::Bc5),
+        Self::Blocks(Blocks::Bc4),
+    ];
+
+    /// In a kept file.
+    fn number(self) -> u32 {
+        match self {
+            Self::Rgba => 1,
+            Self::Rg => 2,
+            Self::Blocks(Blocks::Bc7) => 7,
+            Self::Blocks(Blocks::Bc5) => 5,
+            Self::Blocks(Blocks::Bc4) => 4,
+        }
+    }
+
+    fn of_number(number: u32) -> Option<Self> {
+        Self::ALL.into_iter().find(|form| form.number() == number)
+    }
+
+    /// The bytes of a level of this size.
+    pub fn level_len(self, width: u32, height: u32) -> usize {
+        let pixels = width as usize * height as usize;
+        match self {
+            Self::Rgba => pixels * 4,
+            Self::Rg => pixels * 2,
+            Self::Blocks(blocks) => blocks_len(blocks, width, height),
+        }
+    }
+}
+
+/// The bytes of a picture of this size as blocks.
+pub(crate) fn blocks_len(blocks: Blocks, width: u32, height: u32) -> usize {
+    width.div_ceil(4) as usize * height.div_ceil(4) as usize * blocks.len()
+}
+
+/// One level of a picture as blocks. A side that is not a multiple of four
+/// is filled up with its last pixels.
+pub(crate) fn compress(blocks: Blocks, width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
+    let each = blocks.bytes_per_pixel();
     let (wide, high) = (width.div_ceil(4) * 4, height.div_ceil(4) * 4);
     let padded;
     let pixels = if (wide, high) == (width, height) {
-        rgba
+        pixels
     } else {
-        let mut filled = Vec::with_capacity((wide * high * 4) as usize);
+        let mut filled = Vec::with_capacity(wide as usize * high as usize * each);
         for y in 0..high {
             let row = y.min(height - 1) as usize * width as usize;
             for x in 0..wide {
-                let at = (row + x.min(width - 1) as usize) * 4;
-                filled.extend_from_slice(&rgba[at..at + 4]);
+                let at = (row + x.min(width - 1) as usize) * each;
+                filled.extend_from_slice(&pixels[at..at + each]);
             }
         }
         padded = filled;
         &padded
     };
-    let opaque = pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255);
-    let settings = if opaque {
-        intel_tex_2::bc7::opaque_basic_settings()
-    } else {
-        intel_tex_2::bc7::alpha_basic_settings()
-    };
-    let surface = intel_tex_2::RgbaSurface {
-        data: pixels,
-        width: wide,
-        height: high,
-        stride: wide * 4,
-    };
-    intel_tex_2::bc7::compress_blocks(&settings, &surface)
+    match blocks {
+        Blocks::Bc7 => {
+            let opaque = pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255);
+            let settings = if opaque {
+                intel_tex_2::bc7::opaque_basic_settings()
+            } else {
+                intel_tex_2::bc7::alpha_basic_settings()
+            };
+            let surface = intel_tex_2::RgbaSurface {
+                data: pixels,
+                width: wide,
+                height: high,
+                stride: wide * 4,
+            };
+            intel_tex_2::bc7::compress_blocks(&settings, &surface)
+        }
+        Blocks::Bc5 => intel_tex_2::bc5::compress_blocks(&intel_tex_2::RgSurface {
+            data: pixels,
+            width: wide,
+            height: high,
+            stride: wide * 2,
+        }),
+        Blocks::Bc4 => {
+            let first: Vec<u8> = pixels.as_chunks::<2>().0.iter().map(|p| p[0]).collect();
+            intel_tex_2::bc4::compress_blocks(&intel_tex_2::RSurface {
+                data: &first,
+                width: wide,
+                height: high,
+                stride: wide,
+            })
+        }
+    }
+}
+
+/// A picture and its smaller versions, one after the other, as blocks.
+pub(crate) fn compress_levels(
+    blocks: Blocks,
+    (mut width, mut height): (u32, u32),
+    count: u32,
+    pixels: &[u8],
+) -> Vec<u8> {
+    let mut made = Vec::with_capacity(levels_len(Form::Blocks(blocks), width, height, count));
+    let mut at = 0;
+    for _ in 0..count {
+        let len = width as usize * height as usize * blocks.bytes_per_pixel();
+        made.extend(compress(blocks, width, height, &pixels[at..at + len]));
+        at += len;
+        (width, height) = ((width / 2).max(1), (height / 2).max(1));
+    }
+    made
 }
 
 /// Changes with how what is kept is made, so that old files are not read.
-const VERSION: u32 = 1;
+const VERSION: u32 = 3;
 const MAGIC: &[u8; 4] = b"MMOI";
+/// The bytes before the blocks.
+const HEADER: usize = 24;
 
-/// A picture that was imported before: its size, how many levels it has and
-/// their blocks.
-pub(crate) fn kept_texture(cache: &Path, key: u64) -> Option<((u32, u32), u32, Vec<u8>)> {
-    let path = cache.join("textures").join(format!("{key:016x}.bc7"));
-    let bytes = std::fs::read(path).ok()?;
+/// A picture that was imported before.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Kept {
+    pub form: Form,
+    pub size: (u32, u32),
+    /// How many levels it has.
+    pub count: u32,
+    /// Their bytes, the largest level first.
+    pub bytes: Vec<u8>,
+}
+
+fn kept_path(cache: &Path, key: u64) -> PathBuf {
+    cache.join("textures").join(format!("{key:016x}.tex"))
+}
+
+pub(crate) fn kept_texture(cache: &Path, key: u64) -> Option<Kept> {
+    let mut bytes = std::fs::read(kept_path(cache, key)).ok()?;
     let number = |at: usize| {
         let part = bytes.get(at..at + 4)?;
         Some(u32::from_le_bytes([part[0], part[1], part[2], part[3]]))
@@ -413,43 +545,220 @@ pub(crate) fn kept_texture(cache: &Path, key: u64) -> Option<((u32, u32), u32, V
     if bytes.get(..4) != Some(MAGIC) || number(4)? != VERSION {
         return None;
     }
-    let (width, height, count) = (number(8)?, number(12)?, number(16)?);
-    let blocks = bytes.get(20..)?.to_vec();
-    (blocks.len() == levels_len(width, height, count)).then_some(((width, height), count, blocks))
+    let form = Form::of_number(number(8)?)?;
+    let (width, height, count) = (number(12)?, number(16)?, number(20)?);
+    if bytes.len() != HEADER + levels_len(form, width, height, count) {
+        return None;
+    }
+    bytes.drain(..HEADER);
+    Some(Kept {
+        form,
+        size: (width, height),
+        count,
+        bytes,
+    })
 }
 
-/// The bytes of so many levels of a picture as BC7 blocks.
-pub(crate) fn levels_len(mut width: u32, mut height: u32, count: u32) -> usize {
+/// The bytes of so many levels of a picture.
+pub(crate) fn levels_len(form: Form, mut width: u32, mut height: u32, count: u32) -> usize {
     let mut len = 0;
-    for _ in 0..count {
-        len += bc7_len(width, height);
+    for _ in 0..count.min(32) {
+        len += form.level_len(width, height);
         (width, height) = ((width / 2).max(1), (height / 2).max(1));
     }
     len
 }
 
-pub(crate) fn keep_texture(
-    cache: &Path,
-    key: u64,
-    (width, height): (u32, u32),
-    count: u32,
-    blocks: &[u8],
-) {
-    let folder = cache.join("textures");
-    let mut bytes = Vec::with_capacity(blocks.len() + 20);
+pub(crate) fn keep_texture(cache: &Path, key: u64, kept: &Kept) {
+    let mut bytes = Vec::with_capacity(kept.bytes.len() + HEADER);
     bytes.extend_from_slice(MAGIC);
-    for number in [VERSION, width, height, count] {
+    let (width, height) = kept.size;
+    for number in [VERSION, kept.form.number(), width, height, kept.count] {
         bytes.extend(number.to_le_bytes());
     }
-    bytes.extend_from_slice(blocks);
+    bytes.extend_from_slice(&kept.bytes);
     // Written beside it first: a run that is stopped leaves no half a file.
-    let path = folder.join(format!("{key:016x}.bc7"));
-    let new = folder.join(format!("{key:016x}.new"));
-    let written = std::fs::create_dir_all(&folder)
+    // Each program has a name of its own for that, so that two of them
+    // never write into the same one.
+    let path = kept_path(cache, key);
+    let new = path.with_extension(format!("{}.new", std::process::id()));
+    let written = std::fs::create_dir_all(cache.join("textures"))
         .and_then(|()| std::fs::write(&new, bytes))
         .and_then(|()| std::fs::rename(&new, &path));
     if let Err(error) = written {
+        let _ = std::fs::remove_file(&new);
         tracing::warn!(file = %path.display(), %error, "cannot keep an imported picture");
+    }
+}
+
+/// A picture that waits to be kept, and to be compressed before that if
+/// `form` says so.
+struct Later {
+    cache: PathBuf,
+    key: u64,
+    form: Form,
+    size: (u32, u32),
+    count: u32,
+    /// All levels as they are, the largest first.
+    pixels: Vec<u8>,
+}
+
+#[derive(Default)]
+struct Waiting {
+    pictures: VecDeque<Later>,
+    /// Those that wait and those that are worked on, by folder and key.
+    known: HashSet<(PathBuf, u64)>,
+    /// The pixels of those that wait.
+    bytes: usize,
+    /// How many are worked on.
+    busy: usize,
+    /// The threads were started.
+    working: bool,
+}
+
+#[derive(Default)]
+struct Work {
+    waiting: Mutex<Waiting>,
+    /// A picture was added or is done.
+    changed: Condvar,
+}
+
+static WORK: LazyLock<Work> = LazyLock::new(Work::default);
+
+/// More pixels than this do not wait: whoever brings more waits until
+/// there is room, so that a long list of pictures does not fill the memory.
+const MOST_WAITING: usize = 512 << 20;
+
+impl Work {
+    fn waiting(&self) -> MutexGuard<'_, Waiting> {
+        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn wait<'a>(&self, waiting: MutexGuard<'a, Waiting>) -> MutexGuard<'a, Waiting> {
+        self.changed
+            .wait(waiting)
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Compresses and keeps the next picture, if one waits.
+    fn work(&self, mut waiting: MutexGuard<'_, Waiting>) -> bool {
+        let Some(later) = waiting.pictures.pop_front() else {
+            return false;
+        };
+        waiting.bytes -= later.pixels.len();
+        waiting.busy += 1;
+        drop(waiting);
+        // Also when compressing fails, or `wait` would never end.
+        struct Done<'a>(&'a Work, (PathBuf, u64));
+        impl Drop for Done<'_> {
+            fn drop(&mut self) {
+                let mut waiting = self.0.waiting();
+                waiting.busy -= 1;
+                waiting.known.remove(&self.1);
+                drop(waiting);
+                self.0.changed.notify_all();
+            }
+        }
+        let _done = Done(self, (later.cache.clone(), later.key));
+        // Room for the next one.
+        self.changed.notify_all();
+        let bytes = match later.form {
+            Form::Blocks(blocks) => compress_levels(blocks, later.size, later.count, &later.pixels),
+            Form::Rgba | Form::Rg => later.pixels,
+        };
+        let kept = Kept {
+            form: later.form,
+            size: later.size,
+            count: later.count,
+            bytes,
+        };
+        keep_texture(&later.cache, later.key, &kept);
+        true
+    }
+
+    fn work_forever(&self) {
+        loop {
+            let waiting = self.waiting();
+            if !self.work(waiting) {
+                let waiting = self.waiting();
+                if waiting.pictures.is_empty() {
+                    drop(self.wait(waiting));
+                }
+            }
+        }
+    }
+}
+
+/// Keeps a picture in `cache` under `key`, where [`kept_texture`] finds it
+/// once that is done: in the next run at the latest. Another thread does
+/// it, and compresses the picture first if `form` is blocks. A picture
+/// that already waits is not taken twice. `pixels`: all `count` levels as
+/// they are, the largest first.
+pub(crate) fn keep_later(
+    cache: &Path,
+    key: u64,
+    form: Form,
+    size: (u32, u32),
+    count: u32,
+    pixels: Vec<u8>,
+) {
+    let work = &*WORK;
+    let mut waiting = work.waiting();
+    if !waiting.known.insert((cache.to_owned(), key)) {
+        return;
+    }
+    if !waiting.working {
+        waiting.working = true;
+        // Half of the processor stays for the game.
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get() / 2);
+        for _ in 0..threads.max(1) {
+            let started = std::thread::Builder::new()
+                .name("import".to_owned())
+                .spawn(|| WORK.work_forever());
+            if let Err(error) = started {
+                tracing::warn!(%error, "cannot start a thread that imports");
+            }
+        }
+    }
+    while waiting.bytes > 0 && waiting.bytes + pixels.len() > MOST_WAITING {
+        waiting = work.wait(waiting);
+    }
+    waiting.bytes += pixels.len();
+    waiting.pictures.push_back(Later {
+        cache: cache.to_owned(),
+        key,
+        form,
+        size,
+        count,
+        pixels,
+    });
+    drop(waiting);
+    work.changed.notify_all();
+}
+
+/// How many pictures are not kept yet. They are dropped
+/// when the program ends, and imported again in its next run.
+pub fn waiting() -> usize {
+    WORK.waiting().known.len()
+}
+
+/// Returns when every picture that was to be kept is: compressed, if it
+/// is to be, and written. The thread that waits helps with it.
+pub fn wait() {
+    let work = &*WORK;
+    loop {
+        let waiting = work.waiting();
+        if work.work(waiting) {
+            continue;
+        }
+        let waiting = work.waiting();
+        if !waiting.pictures.is_empty() {
+            continue;
+        }
+        if waiting.busy == 0 {
+            return;
+        }
+        drop(work.wait(waiting));
     }
 }
 
@@ -568,21 +877,110 @@ mod tests {
         let smooth: Vec<u8> = (0..8u32)
             .flat_map(|y| (0..12u32).flat_map(move |x| [(x * 20) as u8, (y * 30) as u8, 128, 255]))
             .collect();
-        let blocks = bc7(12, 8, &smooth);
-        assert_eq!(blocks.len(), bc7_len(12, 8));
-        assert_eq!(bc7(6, 3, &smooth[..72]).len(), 32);
-        assert_eq!(levels_len(12, 8, 4), (6 + 2 + 1 + 1) * 16);
+        let blocks = compress(Blocks::Bc7, 12, 8, &smooth);
+        assert_eq!(blocks.len(), blocks_len(Blocks::Bc7, 12, 8));
+        assert_eq!(compress(Blocks::Bc7, 6, 3, &smooth[..72]).len(), 32);
+        assert_eq!(levels_len(Form::Blocks(Blocks::Bc7), 12, 8, 4), 10 * 16);
+        // Two numbers for each pixel, or the first of them.
+        assert_eq!(compress(Blocks::Bc5, 12, 8, &smooth[..192]).len(), 6 * 16);
+        assert_eq!(compress(Blocks::Bc4, 6, 3, &smooth[..36]).len(), 2 * 8);
+        assert_eq!(levels_len(Form::Blocks(Blocks::Bc4), 12, 8, 2), (6 + 2) * 8);
+        assert_eq!(levels_len(Form::Rg, 12, 8, 2), (96 + 24) * 2);
 
         let cache = folder("kept");
         assert!(kept_texture(&cache, 7).is_none());
-        let levels = [blocks.clone(), bc7(6, 4, &smooth[..96])].concat();
-        keep_texture(&cache, 7, (12, 8), 2, &levels);
-        assert_eq!(kept_texture(&cache, 7), Some(((12, 8), 2, levels)));
+        let bytes = [blocks.clone(), compress(Blocks::Bc7, 6, 4, &smooth[..96])].concat();
+        let kept = Kept {
+            form: Form::Blocks(Blocks::Bc7),
+            size: (12, 8),
+            count: 2,
+            bytes,
+        };
+        keep_texture(&cache, 7, &kept);
+        assert_eq!(kept_texture(&cache, 7), Some(kept));
         // A file that was cut off is not used.
-        let file = cache.join("textures").join(format!("{:016x}.bc7", 7));
+        let file = kept_path(&cache, 7);
         let bytes = std::fs::read(&file).unwrap();
         std::fs::write(&file, &bytes[..bytes.len() - 1]).unwrap();
         assert!(kept_texture(&cache, 7).is_none());
+        std::fs::remove_dir_all(cache).unwrap();
+    }
+
+    /// What the graphics device makes of a block of one number: two ends
+    /// and six steps between them, or four steps, 0 and 255.
+    fn one_number(block: &[u8]) -> [u8; 16] {
+        let (a, b) = (f32::from(block[0]), f32::from(block[1]));
+        let between = |i: usize, parts: usize| {
+            ((parts + 1 - i) as f32 * a + (i - 1) as f32 * b) / parts as f32
+        };
+        let step = |i: usize| match i {
+            0 => a,
+            1 => b,
+            _ if block[0] > block[1] => between(i, 7),
+            6 => 0.0,
+            7 => 255.0,
+            _ => between(i, 5),
+        };
+        let which = block[2..8]
+            .iter()
+            .rev()
+            .fold(0u64, |all, byte| all << 8 | u64::from(*byte));
+        std::array::from_fn(|i| step((which >> (3 * i) & 7) as usize).round() as u8)
+    }
+
+    #[test]
+    fn two_numbers_stay_what_they_are() {
+        // A slope in the first number and a step in the second one, which
+        // would disturb each other in one block of colours.
+        let pixel = |x: u32, y: u32| [(100 + x * 3 + y) as u8, if x < 2 { 20 } else { 230 }];
+        let pixels: Vec<u8> = (0..4u32)
+            .flat_map(|y| (0..4u32).flat_map(move |x| pixel(x, y)))
+            .collect();
+        let block = compress(Blocks::Bc5, 4, 4, &pixels);
+        let (first, second) = (one_number(&block[..8]), one_number(&block[8..]));
+        for (i, pixel) in pixels.as_chunks::<2>().0.iter().enumerate() {
+            assert!(first[i].abs_diff(pixel[0]) <= 1, "{first:?}");
+            assert!(second[i].abs_diff(pixel[1]) <= 1, "{second:?}");
+        }
+        // Flat stays exactly flat.
+        let flat = compress(Blocks::Bc5, 4, 4, &[128; 32]);
+        assert_eq!(one_number(&flat[..8]), [128; 16]);
+        let only = compress(Blocks::Bc4, 4, 4, &pixels);
+        assert_eq!(one_number(&only), first);
+    }
+
+    #[test]
+    fn pictures_are_compressed_later_and_only_once() {
+        let cache = folder("later");
+        let smooth: Vec<u8> = (0..64u32)
+            .flat_map(|i| [(i * 4) as u8, 9, 9, 255])
+            .collect();
+        // Many at once, and each of them twice.
+        for key in 0..40 {
+            for _ in 0..2 {
+                keep_later(
+                    &cache,
+                    key,
+                    Form::Blocks(Blocks::Bc7),
+                    (8, 8),
+                    1,
+                    smooth.clone(),
+                );
+            }
+        }
+        // And one as it is.
+        keep_later(&cache, 99, Form::Rgba, (8, 8), 1, smooth.clone());
+        wait();
+        let plain = kept_texture(&cache, 99).expect("kept after the wait");
+        assert_eq!((plain.form, &plain.bytes), (Form::Rgba, &smooth));
+        let made = compress(Blocks::Bc7, 8, 8, &smooth);
+        for key in 0..40 {
+            let kept = kept_texture(&cache, key).expect("kept after the wait");
+            assert_eq!((kept.size, kept.count, &kept.bytes), ((8, 8), 1, &made));
+        }
+        // Nothing is left of the files they were written to first.
+        let files = std::fs::read_dir(cache.join("textures")).unwrap();
+        assert_eq!(files.count(), 41);
         std::fs::remove_dir_all(cache).unwrap();
     }
 }

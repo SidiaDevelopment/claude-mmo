@@ -42,4 +42,6 @@ which tests did not run because of that.
 
 Compression needs a folder to keep its results in, and only the client and
 the editor set one. Tests see pictures as they are, so numbers of bytes in
-tests stay exact.
+tests stay exact. A test that gives a folder itself (`Mips::imported`)
+gets the picture as it is the first time, and the kept one after
+`import::wait()`.

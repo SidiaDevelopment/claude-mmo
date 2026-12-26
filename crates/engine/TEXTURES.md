@@ -56,8 +56,10 @@ Plain glTF 2.0, as Blender's exporter writes it. All of these pictures hold
 - The maps must use the **same UV set** as the base colour. With another set, a
   map is left out with a warning.
 - Each map may have its own size. Inside the engine the normal and
-  metallic/roughness maps of a material become one picture of the larger size,
-  so make them equally large, or one of them 1/2 or 1/4.
+  metallic/roughness maps of a material become two pictures of the larger
+  size (direction; roughness and metallic), so make them equally large, or one
+  of them 1/2 or 1/4. Both are kept compressed (`IMPORT.md`) if their sides
+  are multiples of four.
 - Do not write a height map into a glTF; it has no place for one. Do not paint
   light, shade or highlights into the base colour where a map has them.
 - Metal: metallic is 0 or 1, not in between, except at edges of rust or dirt.
@@ -176,8 +178,10 @@ covered area, so foliage does not thin out with distance; edges are smoothed.
 - A model is one draw call for each different texture (+ one for its triangles
   without texture), however many instances there are. Two materials that use
   the same picture are one call: prefer few shared pictures.
-- Memory: width x height x 4 bytes x 1.33. 1024 x 1024 = 5.6 MB,
-  2048 x 2048 = 22 MB.
+- Memory, compressed (from the second run on, see `IMPORT.md`): width x height
+  x 1.33 bytes for the colours, and 1.5 to 2 times that for the maps of the
+  surface: 1024 x 1024 = 1.4 MB and 2.1 to 2.8 MB. Not compressed, and for
+  ground: 5.6 MB each.
 - Only triangles; no sparse accessors, no Draco or meshopt compression.
 
 ## If something is wrong

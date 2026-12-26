@@ -21,6 +21,24 @@ the device must have `Features::TEXTURE_COMPRESSION_BC`.
 **Fix:** `Mips::imported` leaves such pictures as they are; do the same in
 new code. Smaller levels may have any size: their blocks are filled up.
 
+### Which blocks for which picture
+
+BC7 for colours. BC5 for two numbers that have nothing to do with each
+other (a direction; roughness and metallic), BC4 for one. A BC4 picture
+reads as (number, 0, 0, 1), so a shader that reads two numbers needs no
+other code for it. `intel_tex_2` has all three (`bc5::compress_blocks`
+takes an `RgSurface` with two bytes for a pixel) and is as fast in a dev
+build as in a release build: its code comes ready-made.
+
+### One more texture read for each pixel of the ground is not free
+
+Seen: with two pictures instead of one for the detail of each ground
+layer, the scene of `demo --surface` took 0.72 instead of 0.60 ms at
+2560x1440. Every read is filtered 16 times at a flat angle.
+**Fix:** measure with `--gpu-times --no-vsync --frames 600` and compare
+the "10%" numbers of several runs; the median jumps by a factor of four
+when another agent uses the graphics card.
+
 ### A switch for development has no effect
 
 Seen: `LevelView::forced` did nothing, because the code that draws took a
