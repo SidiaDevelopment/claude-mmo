@@ -7,11 +7,11 @@ use std::time::Duration;
 
 use anyhow::{bail, ensure, Context, Result};
 use collision::distance;
+use gamedata::GameData;
 use protocol::{
-    EntityKind, GameEvent, GameRequest, ItemLocation, ItemRequest, ItemView, SelfStats, ServerMsg,
-    ShopRequest, Vec3, BAG_SLOTS, EQUIP_SLOTS,
+    EntityKind, GameEvent, GameRequest, ItemLocation, ItemRequest, ItemView, MapId, SelfStats,
+    ServerMsg, ShopRequest, Vec3, BAG_SLOTS, EQUIP_SLOTS,
 };
-use sqlx::PgPool;
 use tokio::time::Instant;
 
 use crate::audit;
@@ -50,7 +50,7 @@ const SHOPPING: [(&str, u16); 6] = [
 /// Everything about a character that must survive.
 #[derive(Debug, Clone, PartialEq)]
 pub struct State {
-    map: String,
+    map: MapId,
     position: Vec3,
     stats: SelfStats,
     dead: bool,
@@ -66,7 +66,7 @@ impl State {
 
     fn told(me: &Me, bot: &Bot) -> Self {
         Self {
-            map: me.map.clone(),
+            map: me.map,
             position: me.position,
             stats: me.stats,
             dead: me.dead,
@@ -125,17 +125,17 @@ impl State {
         Ok(())
     }
 
-    fn describe(&self) -> String {
+    fn describe(&self, data: &GameData) -> String {
         let worn = self
             .items
             .iter()
             .filter(|i| i.location == ItemLocation::Equipped);
-        let worn: Vec<&str> = worn.map(|i| i.template.as_str()).collect();
+        let worn: Vec<_> = worn.map(|i| data.items.label(i.template)).collect();
         let s = &self.stats;
         format!(
             "in {} at {:.2}/{:.2}, level {} with {} of {} experience, health {}/{}, mana {}/{}, attack {}, \
              defense {}, {} gold, {} units in {} places, wearing {worn:?}",
-            self.map,
+            data.maps.label(self.map),
             self.position.x,
             self.position.z,
             s.level,
@@ -173,7 +173,10 @@ pub async fn run(backend: &'static Backend) -> Result<String> {
         .ensure_same(&after)
         .context("after the restart of the backend")?;
     ensure_stored(&bot).await?;
-    println!("after a restart of all containers: {}", after.describe());
+    println!(
+        "after a restart of all containers: {}",
+        after.describe(&backend.data)
+    );
     bot.walk([1.0, 0.0], 5).await?;
     bot.disconnect().await;
     audit::check(&backend.database()?, &backend.data).await?;
@@ -194,7 +197,7 @@ pub async fn play(backend: &'static Backend) -> Result<(Bot, String)> {
             ..Style::default()
         };
         let home = bot.me()?.position;
-        let mut fighter = Fighter::new(&bot.me()?.map.clone(), home, style);
+        let mut fighter = Fighter::new(bot.me()?.map, home, style);
         let until = Instant::now() + Duration::from_secs(15);
         while Instant::now() < until {
             play_frame(&mut bot, &mut fighter).await?;
@@ -206,7 +209,11 @@ pub async fn play(backend: &'static Backend) -> Result<(Bot, String)> {
             ..Seed::default()
         };
         let mut bot = newcomer_with(backend, seed).await?;
-        println!("{} entered: {}", bot.name, State::of(&bot)?.describe());
+        println!(
+            "{} entered: {}",
+            bot.name,
+            State::of(&bot)?.describe(&backend.data)
+        );
         go_shopping(&mut bot).await?;
         use_items(&mut bot).await?;
         bot.travel(HUNTING_MAP).await?;
@@ -255,7 +262,7 @@ pub async fn play(backend: &'static Backend) -> Result<(Bot, String)> {
         .ensure_same(&after)
         .context("after logging in again")?;
     ensure_stored(&bot).await?;
-    println!("after logging in again: {}", after.describe());
+    println!("after logging in again: {}", after.describe(&backend.data));
     Ok((bot, story))
 }
 
@@ -289,7 +296,7 @@ pub async fn go_to_merchant(bot: &mut Bot) -> Result<protocol::EntityId> {
     let shop = map
         .npc
         .iter()
-        .find(|n| data.npcs.get(&n.npc).is_some_and(|d| !d.sells.is_empty()))
+        .find(|n| data.npcs.get(n.npc).is_some_and(|d| !d.sells.is_empty()))
         .with_context(|| format!("there is no merchant on {}", map.key))?;
     bot.go_to(ground(shop.position), data.game.economy.shop_range * 0.6)
         .await?;
@@ -316,33 +323,32 @@ async fn deal(bot: &mut Bot, op: ShopRequest) -> Result<()> {
 
 /// Buys everything on the list and sells one thing, checking every coin.
 async fn go_shopping(bot: &mut Bot) -> Result<()> {
-    let data = &bot.backend().data;
+    let backend = bot.backend();
+    let data = &backend.data;
     let npc = go_to_merchant(bot).await?;
-    let price = |key: &str| {
-        let def = data.items.get(key);
-        def.map(|d| u64::from(d.value))
-            .with_context(|| format!("no item {key} in the data"))
-    };
+    let price = |id| data.items.get(id).map_or(0, |d| u64::from(d.value));
+    let mana_potion = backend.item_id("mana_potion")?;
     let purse = bot.me()?.stats.gold;
-    for (item, quantity) in SHOPPING {
+    for (key, quantity) in SHOPPING {
+        let item = backend.item_id(key)?;
         let (gold, had) = (bot.me()?.stats.gold, bot.belongings.units_of(item));
         let op = ShopRequest::Buy {
             npc,
-            item: item.into(),
+            item,
             quantity,
         };
         deal(bot, op).await?;
         let paid = gold - bot.me()?.stats.gold;
         let got = bot.belongings.units_of(item) - had;
         ensure!(
-            paid == price(item)? * u64::from(quantity) && got == u32::from(quantity),
-            "bought {quantity} {item} at {} gold each, paid {paid} and got {got}",
-            price(item)?
+            paid == price(item) * u64::from(quantity) && got == u32::from(quantity),
+            "bought {quantity} {key} at {} gold each, paid {paid} and got {got}",
+            price(item)
         );
     }
     let stack = bot
         .belongings
-        .in_bag("mana_potion")
+        .in_bag(mana_potion)
         .context("the mana potions are gone")?
         .id;
     let gold = bot.me()?.stats.gold;
@@ -353,11 +359,11 @@ async fn go_shopping(bot: &mut Bot) -> Result<()> {
     };
     deal(bot, op).await?;
     let earned = bot.me()?.stats.gold - gold;
-    let fair = (price("mana_potion")? / 4).max(1);
+    let fair = (price(mana_potion) / 4).max(1);
     ensure!(
-        earned == fair && bot.belongings.units_of("mana_potion") == 1,
+        earned == fair && bot.belongings.units_of(mana_potion) == 1,
         "sold one mana potion for {earned} gold instead of {fair}, {} left",
-        bot.belongings.units_of("mana_potion")
+        bot.belongings.units_of(mana_potion)
     );
     ensure_stored(bot).await?;
     println!(
@@ -483,19 +489,19 @@ async fn use_items(bot: &mut Bot) -> Result<()> {
     for slot in 0..EQUIP_SLOTS {
         let fits = |i: &&ItemView| {
             data.items
-                .get(&i.template)
+                .get(i.template)
                 .is_some_and(|d| d.kind.equip_slot() == Some(slot))
         };
         let item = bot.belongings.bag().find(fits).cloned();
         let item = item.with_context(|| format!("nothing to wear in slot {slot}"))?;
-        let def = data.items.get(&item.template).context("unknown item")?;
+        let def = data.items.get(item.template).context("unknown item")?;
         let before = power(bot)?;
         let better = (before.0 + def.attack, before.1 + def.defense);
         for _ in 0..2 {
             operate(bot, ItemRequest::Equip { item: item.id }).await?;
             ensure!(
                 at(bot, item.id) == Some((ItemLocation::Equipped, slot)) && power(bot)? == better,
-                "after equipping {}: it is at {:?}, attack and defense were {before:?} and are {:?}",
+                "after equipping item {}: it is at {:?}, attack and defense were {before:?} and are {:?}",
                 item.template,
                 at(bot, item.id),
                 power(bot)?
@@ -503,7 +509,7 @@ async fn use_items(bot: &mut Bot) -> Result<()> {
             operate(bot, ItemRequest::Unequip { item: item.id }).await?;
             ensure!(
                 matches!(at(bot, item.id), Some((ItemLocation::Bag, _))) && power(bot)? == before,
-                "after taking off {}: it is at {:?}, attack and defense are {:?} instead of {before:?}",
+                "after taking off item {}: it is at {:?}, attack and defense are {:?} instead of {before:?}",
                 item.template,
                 at(bot, item.id),
                 power(bot)?
@@ -519,10 +525,11 @@ async fn use_items(bot: &mut Bot) -> Result<()> {
 
     // Two stacks of potions: 10 and 2. One is drunk, then the small one is
     // put onto the big one, which has room for one.
+    let health_potion = bot.backend().item_id("health_potion")?;
     let mut stacks: Vec<ItemView> = bot
         .belongings
         .bag()
-        .filter(|i| i.template == "health_potion")
+        .filter(|i| i.template == health_potion)
         .cloned()
         .collect();
     stacks.sort_by_key(|i| std::cmp::Reverse(i.quantity));
@@ -550,9 +557,10 @@ async fn use_items(bot: &mut Bot) -> Result<()> {
     );
 
     // To an empty slot, then onto something else, which swaps them.
+    let mana_potion = bot.backend().item_id("mana_potion")?;
     let other = bot
         .belongings
-        .in_bag("mana_potion")
+        .in_bag(mana_potion)
         .context("no mana potion")?
         .clone();
     let last = BAG_SLOTS - 1;
@@ -636,7 +644,7 @@ async fn stop_everything(backend: &'static Backend, bot: &mut Bot) -> Result<Sta
     // The bot's core first: it saves the character when it stops, and until
     // then the bot hears about every change.
     let mut last = State::of(bot)?;
-    let (first, second) = if last.map == HUNTING_MAP {
+    let (first, second) = if last.map == backend.map_id(HUNTING_MAP)? {
         (CORE_MEADOW, CORE_TOWN)
     } else {
         (CORE_TOWN, CORE_MEADOW)
@@ -685,9 +693,9 @@ fn not_yet(bot: &Bot) -> Result<Vec<String>> {
     if level < LEVEL_WANTED {
         missing.push(format!("level {LEVEL_WANTED} (is {level})"));
     }
-    for skill in bot.backend().data.skills.keys() {
-        if !c.skills_used.contains_key(skill) {
-            missing.push(format!("using {skill}"));
+    for skill in &bot.backend().data.skills {
+        if !c.skills_used.contains_key(&skill.id) {
+            missing.push(format!("using {}", skill.key));
         }
     }
     for slot in 0..EQUIP_SLOTS {
@@ -721,7 +729,7 @@ pub async fn play2(backend: &'static Backend) -> Result<String> {
     let deadline = start + PLAYING;
     let mut reported = Instant::now();
     loop {
-        let books = Ledger::of(&pool, bot.character_id()?).await?;
+        let books = Ledger::of(backend, bot.character_id()?).await?;
         let missing = [not_yet(&bot)?, books.not_yet()].concat();
         if missing.is_empty() && bot.view.trading.partner.is_none() {
             break;
@@ -760,7 +768,7 @@ pub async fn play2(backend: &'static Backend) -> Result<String> {
     ensure_stored(&bot).await?;
     let (character, c) = (bot.character_id()?, bot.view.counters.clone());
     let stats = bot.me()?.stats;
-    let books = Ledger::of(&pool, character).await?;
+    let books = Ledger::of(backend, character).await?;
     bot.leave_world().await?;
     bot.disconnect().await;
 
@@ -825,20 +833,22 @@ struct Ledger {
 }
 
 impl Ledger {
-    async fn of(pool: &PgPool, character: uuid::Uuid) -> Result<Self> {
+    async fn of(backend: &Backend, character: uuid::Uuid) -> Result<Self> {
         let ledger = sqlx::query_as(
             "SELECT COALESCE(SUM(delta) FILTER (WHERE reason = 'loot'), 0)::BIGINT AS looted,
                     COALESCE(SUM(delta) FILTER (WHERE reason = 'shop_sell'), 0)::BIGINT AS sales,
                     COALESCE(-SUM(delta) FILTER (WHERE reason = 'shop_buy'), 0)::BIGINT AS purchases,
                     COALESCE(SUM(delta) FILTER (WHERE reason = 'trade'), 0)::BIGINT AS trades,
                     (SELECT count(*) FROM item_audit WHERE character_id = $1 AND reason = 'use'
-                         AND template_key = 'health_potion') AS health_potions,
+                         AND template_id = $2) AS health_potions,
                     (SELECT count(*) FROM item_audit WHERE character_id = $1 AND reason = 'use'
-                         AND template_key = 'mana_potion') AS mana_potions
+                         AND template_id = $3) AS mana_potions
              FROM gold_audit WHERE character_id = $1",
         )
         .bind(character)
-        .fetch_one(pool)
+        .bind(i32::from(backend.item_id("health_potion")?))
+        .bind(i32::from(backend.item_id("mana_potion")?))
+        .fetch_one(&backend.database()?)
         .await?;
         Ok(ledger)
     }
@@ -858,6 +868,7 @@ impl Ledger {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use protocol::ItemId;
 
     #[test]
     fn loot_from_a_monster_somebody_else_finished_is_not_enough() {
@@ -884,13 +895,13 @@ mod tests {
     fn every_difference_is_found() {
         let item = ItemView {
             id: uuid::Uuid::from_u128(1),
-            template: "rusty_sword".into(),
+            template: ItemId(1),
             location: ItemLocation::Equipped,
             slot: 0,
             quantity: 1,
         };
         let state = State {
-            map: "town".into(),
+            map: MapId(1),
             position: Vec3::default(),
             stats: SelfStats {
                 hp: 50,
@@ -910,7 +921,7 @@ mod tests {
         assert!(state.ensure_same(&state.clone()).is_ok());
         let mut other = state.clone();
         other.position.x = 0.5;
-        other.map = "meadow".into();
+        other.map = MapId(2);
         other.stats = SelfStats {
             hp: 51,
             max_hp: 101,

@@ -162,11 +162,11 @@ impl Totals {
 /// How many monsters the spawners can deliver in this time.
 fn monsters_in(backend: &Backend, length: Duration) -> usize {
     let data = &backend.data;
-    let spawners = data.maps.values().flat_map(|m| &m.spawner);
+    let spawners = data.maps.iter().flat_map(|m| &m.spawner);
     let each = spawners.map(|s| {
         let respawn = data
             .monsters
-            .get(&s.monster)
+            .get(s.monster)
             .map_or(u32::MAX, |m| m.respawn_secs);
         s.count as usize * (1 + (length.as_secs() / u64::from(respawn.max(1))) as usize)
     });

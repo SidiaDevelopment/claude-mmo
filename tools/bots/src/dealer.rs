@@ -108,7 +108,7 @@ impl Dealer {
         let gold = view.me.as_ref().map_or(0, |me| me.stats.gold);
         let goods = belongings.bag().filter(|i| {
             data.items
-                .get(&i.template)
+                .get(i.template)
                 .is_some_and(|d| d.kind == gamedata::ItemKind::Material)
         });
         let items: Vec<Uuid> = goods.map(|i| i.id).choose(&mut rng).into_iter().collect();
@@ -151,7 +151,7 @@ mod tests {
         let mut view = WorldView::default();
         view.apply_msg(&ServerMsg::EnteredWorld(Box::new(EnteredWorld {
             character_id: Uuid::nil(),
-            map: "town".into(),
+            map: data.maps["town"].id,
             you: EntityId(1),
             position: Vec3::default(),
             yaw: 0.0,

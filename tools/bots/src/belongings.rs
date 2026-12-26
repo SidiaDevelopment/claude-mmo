@@ -7,17 +7,27 @@ use std::collections::BTreeMap;
 
 use gamedata::GameData;
 use protocol::{
-    ActionKind, EntityId, GameEvent, GameRequest, ItemLocation, ItemRequest, ItemView, ShopRequest,
-    BAG_SLOTS, EQUIP_SLOTS,
+    ActionKind, EntityId, GameEvent, GameRequest, ItemId, ItemLocation, ItemRequest, ItemView,
+    ShopRequest, BAG_SLOTS, EQUIP_SLOTS,
 };
 use rules::{Inventory, Item, Layout, Operation, Place, Reason, TemplateRules};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Asked {
-    PickUp { drop: EntityId, template: String },
-    Item { req: u32, op: ItemRequest },
-    Shop { req: u32, op: ShopRequest },
+    PickUp {
+        drop: EntityId,
+        /// `None` if the bot asked for something that it did not see.
+        template: Option<ItemId>,
+    },
+    Item {
+        req: u32,
+        op: ItemRequest,
+    },
+    Shop {
+        req: u32,
+        op: ShopRequest,
+    },
 }
 
 #[derive(Debug, Default, Clone)]
@@ -42,10 +52,9 @@ impl Belongings {
         self.pending.clear();
     }
 
-    pub fn asked(&mut self, request: &GameRequest, drop_template: Option<&str>) {
+    pub fn asked(&mut self, request: &GameRequest, template: Option<ItemId>) {
         match request {
             GameRequest::PickUp { drop } => {
-                let template = drop_template.unwrap_or_default().to_owned();
                 self.pending.push(Asked::PickUp {
                     drop: *drop,
                     template,
@@ -64,15 +73,15 @@ impl Belongings {
     }
 
     /// Units of each template, over all stacks.
-    pub fn units(&self) -> BTreeMap<String, u32> {
+    pub fn units(&self) -> BTreeMap<ItemId, u32> {
         let mut units = BTreeMap::new();
         for item in self.items.values() {
-            *units.entry(item.template.clone()).or_default() += u32::from(item.quantity);
+            *units.entry(item.template).or_default() += u32::from(item.quantity);
         }
         units
     }
 
-    pub fn units_of(&self, template: &str) -> u32 {
+    pub fn units_of(&self, template: ItemId) -> u32 {
         let stacks = self.items.values().filter(|i| i.template == template);
         stacks.map(|i| u32::from(i.quantity)).sum()
     }
@@ -94,7 +103,7 @@ impl Belongings {
                 for (gained, units) in self.units() {
                     if units > before.get(&gained).copied().unwrap_or(0) {
                         looted += u32::from(self.answered(
-                            |asked| matches!(asked, Asked::PickUp { template, .. } if *template == gained),
+                            |asked| matches!(asked, Asked::PickUp { template, .. } if *template == Some(gained)),
                         ));
                     }
                 }
@@ -134,7 +143,7 @@ impl Belongings {
             .find(|i| i.location == ItemLocation::Equipped && i.slot == slot)
     }
 
-    pub fn in_bag(&self, template: &str) -> Option<&ItemView> {
+    pub fn in_bag(&self, template: ItemId) -> Option<&ItemView> {
         self.bag().find(|i| i.template == template)
     }
 
@@ -200,22 +209,22 @@ impl Belongings {
         };
         let items = self.items.values().map(|i| Item {
             id: i.id,
-            template: i.template.clone(),
+            template: i.template,
             place: place(i),
             quantity: i.quantity,
         });
         let mut inventory = Inventory::restore(layout, items).ok()?;
         for asked in carried_out {
-            let rules = |template: &str| template_rules(data, template);
+            let rules = |template: ItemId| template_rules(data, template);
             // The ids of new items are unknown; `same` allows for that.
             let add = |template, units, reason| {
                 inventory.plan_add(Uuid::nil(), template, units, reason, rules, Uuid::new_v4)
             };
             let plan = match asked {
-                Asked::PickUp { template, .. } => add(template, 1, Reason::Loot),
+                Asked::PickUp { template, .. } => add((*template)?, 1, Reason::Loot),
                 Asked::Shop { op, .. } => match op {
                     ShopRequest::Buy { item, quantity, .. } => {
-                        add(item, *quantity, Reason::ShopBuy)
+                        add(*item, *quantity, Reason::ShopBuy)
                     }
                     ShopRequest::Sell { item, quantity, .. } => {
                         let sale = Operation::Sell {
@@ -232,15 +241,15 @@ impl Belongings {
         Some(
             inventory
                 .items()
-                .map(|i| (i.id, (i.template.clone(), i.place, i.quantity)))
+                .map(|i| (i.id, (i.template, i.place, i.quantity)))
                 .collect(),
         )
     }
 }
 
-type Snapshot = BTreeMap<Uuid, (String, Place, u16)>;
+type Snapshot = BTreeMap<Uuid, (ItemId, Place, u16)>;
 
-pub fn template_rules(data: &GameData, template: &str) -> TemplateRules {
+pub fn template_rules(data: &GameData, template: ItemId) -> TemplateRules {
     let def = data.items.get(template);
     TemplateRules {
         equipment_slot: def.and_then(|d| d.kind.equip_slot()),
@@ -258,7 +267,7 @@ fn place(item: &ItemView) -> Place {
 fn snapshot<'a>(items: impl IntoIterator<Item = &'a ItemView>) -> Snapshot {
     items
         .into_iter()
-        .map(|i| (i.id, (i.template.clone(), place(i), i.quantity)))
+        .map(|i| (i.id, (i.template, place(i), i.quantity)))
         .collect()
 }
 
@@ -295,10 +304,14 @@ mod tests {
         GameData::load(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data")).unwrap()
     }
 
+    fn id(template: &str) -> ItemId {
+        data().items[template].id
+    }
+
     fn item(template: &str, slot: u16) -> ItemView {
         ItemView {
             id: Uuid::new_v4(),
-            template: template.into(),
+            template: id(template),
             location: ItemLocation::Bag,
             slot,
             quantity: 1,
@@ -316,7 +329,7 @@ mod tests {
         let mut b = having(&[]);
         b.asked(
             &GameRequest::PickUp { drop: EntityId(1) },
-            Some("wolf_pelt"),
+            Some(id("wolf_pelt")),
         );
         let sword = item("rusty_sword", 0);
         let op = ItemRequest::Equip { item: sword.id };
@@ -349,7 +362,7 @@ mod tests {
         let mut b = having(&[stack.clone()]);
         b.asked(
             &GameRequest::PickUp { drop: EntityId(1) },
-            Some("wolf_pelt"),
+            Some(id("wolf_pelt")),
         );
         let mut grown = stack.clone();
         grown.quantity = 5;
@@ -367,10 +380,10 @@ mod tests {
         // Fewer units answer no pick-up.
         b.asked(
             &GameRequest::PickUp { drop: EntityId(2) },
-            Some("wolf_pelt"),
+            Some(id("wolf_pelt")),
         );
         assert_eq!(b.apply(&changed(&stack)), 0);
-        assert_eq!((b.pending.len(), b.units_of("wolf_pelt")), (1, 4));
+        assert_eq!((b.pending.len(), b.units_of(id("wolf_pelt"))), (1, 4));
         // A unit vanished without anybody asking.
         let mut less = stack.clone();
         less.quantity = 3;
@@ -411,7 +424,7 @@ mod tests {
         );
         b.asked(
             &GameRequest::PickUp { drop: EntityId(9) },
-            Some("iron_sword"),
+            Some(id("iron_sword")),
         );
         let committed =
             |stored: &[ItemView]| b.explain(stored, &data).map(|e| e.committed_unanswered);

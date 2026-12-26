@@ -150,6 +150,7 @@ mod tests {
     #[test]
     fn walks_around_obstacles_and_edges() {
         let mut map = MapDef {
+            id: protocol::MapId(1),
             key: "m".into(),
             name: "M".into(),
             min: [-10.0, -10.0],

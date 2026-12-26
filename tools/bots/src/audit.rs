@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{ensure, Context, Result};
 use gamedata::GameData;
-use protocol::{ItemLocation, ItemView, BAG_SLOTS};
+use protocol::{ItemId, ItemLocation, ItemView, MapId, BAG_SLOTS};
 use sqlx::postgres::PgConnection;
 use sqlx::{Connection, PgPool};
 use uuid::Uuid;
@@ -27,7 +27,8 @@ pub struct Audit {
 #[derive(Debug, Clone, sqlx::FromRow)]
 struct Row {
     id: Uuid,
-    template_key: String,
+    #[sqlx(rename = "template_id", try_from = "i32")]
+    template: ItemId,
     owner_character_id: Uuid,
     location: String,
     slot: i16,
@@ -51,7 +52,7 @@ pub async fn run(pool: &PgPool, data: &GameData) -> Result<Audit> {
     item_history(&mut tx, &mut audit).await?;
 
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT id, template_key, owner_character_id, location, slot, quantity, minted_from FROM items",
+        "SELECT id, template_id, owner_character_id, location, slot, quantity, minted_from FROM items",
     )
     .fetch_all(&mut *tx)
     .await?;
@@ -108,18 +109,18 @@ async fn trades(tx: &mut PgConnection, audit: &mut Audit) -> Result<()> {
     )
     .fetch_one(&mut *tx)
     .await?;
-    let uneven: Vec<(Option<Uuid>, String, i64)> = sqlx::query_as(
+    let uneven: Vec<(Option<Uuid>, i32, i64)> = sqlx::query_as(
         "WITH steps AS (
-             SELECT seq, item_id, op_id, reason, template_key, action, quantity,
+             SELECT seq, item_id, op_id, reason, template_id, action, quantity,
                     LAG(quantity) OVER (PARTITION BY item_id ORDER BY seq) AS before
              FROM item_audit)
-         SELECT op_id, template_key,
+         SELECT op_id, template_id,
                 SUM(CASE action WHEN 'mint' THEN quantity
                                 WHEN 'destroy' THEN -quantity
                                 ELSE quantity - before END)::BIGINT
          FROM steps
          WHERE op_id IN (SELECT op_id FROM item_audit WHERE reason IN ('trade', 'merge'))
-         GROUP BY op_id, template_key
+         GROUP BY op_id, template_id
          HAVING SUM(CASE action WHEN 'mint' THEN quantity
                                 WHEN 'destroy' THEN -quantity
                                 ELSE quantity - before END) <> 0",
@@ -129,7 +130,7 @@ async fn trades(tx: &mut PgConnection, audit: &mut Audit) -> Result<()> {
     audit
         .problems
         .extend(uneven.iter().map(|(op, template, units)| {
-            format!("trade or merge {op:?} changed the number of {template} by {units}")
+            format!("trade or merge {op:?} changed the number of item {template} by {units}")
         }));
     // Moving a stack never changes how many units it has.
     let grown: Vec<(i64, Uuid)> = sqlx::query_as(
@@ -203,8 +204,8 @@ fn item_problems(rows: &[Row], data: &GameData) -> Vec<String> {
         if let Some(other) = places.insert((row.owner_character_id, &row.location, row.slot), id) {
             problems.push(format!("items {other} and {id} are in the same place"));
         }
-        let Some(def) = data.items.get(&row.template_key) else {
-            problems.push(format!("item {id} is an unknown {}", row.template_key));
+        let Some(def) = data.items.get(row.template) else {
+            problems.push(format!("item {id} is an unknown {}", row.template));
             continue;
         };
         let fits = match row.location.as_str() {
@@ -217,13 +218,13 @@ fn item_problems(rows: &[Row], data: &GameData) -> Vec<String> {
         if !fits {
             problems.push(format!(
                 "item {id} ({}) cannot be in {} slot {}",
-                row.template_key, row.location, row.slot
+                def.key, row.location, row.slot
             ));
         }
         if !(1..=i32::from(def.max_stack.max(1))).contains(&row.quantity) {
             problems.push(format!(
                 "item {id} is a stack of {} {}, allowed are {}",
-                row.quantity, row.template_key, def.max_stack
+                row.quantity, def.key, def.max_stack
             ));
         }
     }
@@ -238,7 +239,7 @@ pub async fn items_of(pool: &PgPool, character: Uuid) -> Result<Vec<ItemView>> {
 
 async fn read_items(conn: &mut PgConnection, character: Uuid) -> Result<Vec<ItemView>> {
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT id, template_key, owner_character_id, location, slot, quantity, minted_from \
+        "SELECT id, template_id, owner_character_id, location, slot, quantity, minted_from \
          FROM items WHERE owner_character_id = $1 ORDER BY id",
     )
     .bind(character)
@@ -253,7 +254,7 @@ async fn read_items(conn: &mut PgConnection, character: Uuid) -> Result<Vec<Item
             };
             Ok(ItemView {
                 id: row.id,
-                template: row.template_key,
+                template: row.template,
                 location,
                 slot: u16::try_from(row.slot)?,
                 quantity: u16::try_from(row.quantity)?,
@@ -269,17 +270,17 @@ pub struct Holdings {
     /// Sorted by id.
     pub items: Vec<ItemView>,
     pub gold: i64,
-    pub map: String,
+    pub map: MapId,
     pub owner_core: Option<String>,
     pub owner_epoch: i64,
 }
 
 impl Holdings {
     /// Units of each template.
-    pub fn units(&self) -> BTreeMap<String, u32> {
+    pub fn units(&self) -> BTreeMap<ItemId, u32> {
         let mut units = BTreeMap::new();
         for item in &self.items {
-            *units.entry(item.template.clone()).or_default() += u32::from(item.quantity);
+            *units.entry(item.template).or_default() += u32::from(item.quantity);
         }
         units
     }
@@ -297,8 +298,8 @@ pub async fn holdings<const N: usize>(
         .await?;
     let mut all = Vec::with_capacity(N);
     for character in characters {
-        let (gold, map, owner_core, owner_epoch) = sqlx::query_as(
-            "SELECT gold, map_key, owner_core, owner_epoch FROM characters WHERE id = $1",
+        let (gold, map, owner_core, owner_epoch): (_, i32, _, _) = sqlx::query_as(
+            "SELECT gold, map_id, owner_core, owner_epoch FROM characters WHERE id = $1",
         )
         .bind(character)
         .fetch_one(&mut *tx)
@@ -307,7 +308,7 @@ pub async fn holdings<const N: usize>(
         all.push(Holdings {
             items: read_items(&mut tx, character).await?,
             gold,
-            map,
+            map: map.try_into()?,
             owner_core,
             owner_epoch,
         });
@@ -401,7 +402,7 @@ mod tests {
         let owner = Uuid::new_v4();
         let row = |template: &str, location: &str, slot| Row {
             id: Uuid::new_v4(),
-            template_key: template.into(),
+            template: data.items.id_of(template).unwrap_or(ItemId(60_000)),
             owner_character_id: owner,
             location: location.into(),
             slot,

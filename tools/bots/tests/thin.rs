@@ -196,7 +196,7 @@ async fn play(mut peer: FakePeer, world: Arc<Mutex<World>>, fault: Fault) {
                 let character = CharacterSummary {
                     id: Uuid::new_v4(),
                     name,
-                    map: "meadow".into(),
+                    map: MapId(2),
                 };
                 peer.write(&ServerMsg::CharacterCreated { character }).await;
             }
@@ -248,7 +248,7 @@ fn enter(
     let position = Vec3::new(world.next_id as f32, 0.0, 0.0);
     let entered = EnteredWorld {
         character_id,
-        map: "meadow".into(),
+        map: MapId(2),
         you: id,
         position,
         yaw: 0.0,
