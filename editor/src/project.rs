@@ -47,6 +47,8 @@ pub enum FileAsk {
 pub struct Asked {
     /// Do this with a file.
     pub file: Option<(PathBuf, FileAsk)>,
+    /// Make a folder in this one.
+    pub new_folder: Option<PathBuf>,
     pub new_story: bool,
     pub new_piece: bool,
     /// Open this file, with this variant if it is an effect.
@@ -98,6 +100,23 @@ impl Places {
             "glb" | "gltf" | "bin" => File::Model,
             "json" | "toml" | "ron" | "map" => File::Data,
             _ => File::Other,
+        }
+    }
+
+    /// The Project panel can rename, copy and delete it: not the files that
+    /// the game looks for by a fixed name, and not the tables of the game.
+    pub fn manages(&self, path: &Path) -> bool {
+        let fixed = path.parent() == Some(self.ui.as_path());
+        let in_assets = path.starts_with(&self.ui)
+            || path.starts_with(&self.vfx)
+            || self
+                .ui
+                .parent()
+                .is_some_and(|assets| path.starts_with(assets));
+        match self.sort(path) {
+            File::Story | File::Piece => true,
+            File::Folder | File::Styles | File::Data | File::Variant => false,
+            _ => in_assets && !fixed,
         }
     }
 
@@ -524,7 +543,10 @@ impl Project {
             if in_panels && ui.button("New panel…").clicked() {
                 asked.new_panel = true;
             }
-            if matches!(sort, File::Story | File::Piece) {
+            if node.folder && ui.button("New folder…").clicked() {
+                asked.new_folder = Some(node.path.clone());
+            }
+            if !node.folder && self.places.manages(&node.path) {
                 ui.separator();
                 for (label, what) in [
                     ("Rename…", FileAsk::Rename),

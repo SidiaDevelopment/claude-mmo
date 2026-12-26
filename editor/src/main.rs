@@ -8,6 +8,7 @@ mod edit;
 mod editing;
 mod effects;
 mod fields;
+mod files;
 mod icons;
 mod preview;
 mod project;
@@ -268,6 +269,164 @@ impl Editor {
         }
     }
 
+    /// The folder of the screens: what is in it is read by the interface
+    /// workspace, which has to read it again when its files change.
+    fn in_ui(&self, path: &Path) -> bool {
+        path.starts_with(&self.shell.project.places.ui)
+    }
+
+    /// The effect that goes with a file of variants, and the other way.
+    fn variants_of(path: &Path) -> Option<PathBuf> {
+        let is_effect = path.extension().is_some_and(|e| e == "vfx");
+        let variants = path.with_extension("variants");
+        (is_effect && variants.exists()).then_some(variants)
+    }
+
+    /// What the menu of a file in the Project panel asks for.
+    fn ask_file(&mut self, path: &Path, what: project::FileAsk) {
+        let sort = self.shell.project.places.sort(path);
+        let name = files::stem(path);
+        if self.in_ui(path) && !self.workspace.changed_paths().is_empty() {
+            self.say("Save the screens first: their files are read again after this.".to_owned());
+            return;
+        }
+        let is_component = sort == icons::File::Component;
+        match what {
+            project::FileAsk::Rename => {
+                let note = match sort {
+                    icons::File::Component => {
+                        let users = self.workspace.users_of(&name).len();
+                        format!("The {users} screens and components that use it follow.")
+                    }
+                    icons::File::Screen => {
+                        "The game opens a panel by its name: code that names it has to follow."
+                            .to_owned()
+                    }
+                    icons::File::Effect => {
+                        "Its variants go with it. What plays it by its name has to follow."
+                            .to_owned()
+                    }
+                    _ => "Files that name it are not changed.".to_owned(),
+                };
+                self.shell.files = Some(files::Dialog::rename(path, vec![note]));
+            }
+            project::FileAsk::Duplicate => {
+                let done = self.duplicate(path);
+                self.say(done.unwrap_or_else(|problem| format!("Not copied. {problem}")));
+            }
+            project::FileAsk::Delete => {
+                let users = if is_component {
+                    self.workspace.users_of(&name)
+                } else {
+                    Vec::new()
+                };
+                let mut notes = Vec::new();
+                if Self::variants_of(path).is_some() {
+                    notes.push("Its variants go with it.".to_owned());
+                }
+                if !is_component {
+                    notes.push("Whether something still names it is not checked.".to_owned());
+                }
+                self.shell.files = Some(files::Dialog::Delete {
+                    path: path.to_owned(),
+                    users,
+                    notes,
+                });
+            }
+        }
+    }
+
+    fn duplicate(&mut self, path: &Path) -> Result<String, String> {
+        let copy = files::free_copy(path);
+        let failed = |error: std::io::Error| format!("{}: {error}", copy.display());
+        if self.shell.project.places.sort(path) == icons::File::Component {
+            // A component says its name in its file.
+            let mut component = interface::component::load(path)?;
+            component.name = files::stem(&copy);
+            std::fs::write(&copy, component.to_text()).map_err(failed)?;
+        } else {
+            std::fs::copy(path, &copy).map_err(failed)?;
+        }
+        if let Some(variants) = Self::variants_of(path) {
+            std::fs::copy(variants, copy.with_extension("variants")).map_err(failed)?;
+        }
+        if self.in_ui(path) {
+            self.workspace.reload(None);
+        }
+        self.shell.project.reveal(&copy);
+        Ok(format!("Made {}.", self.shell.project.short(&copy)))
+    }
+
+    /// Does what a question about a file ended with.
+    fn do_file(&mut self, wanted: files::Wanted) -> Result<String, String> {
+        let failed = |path: &Path, error: std::io::Error| format!("{}: {error}", path.display());
+        match wanted {
+            files::Wanted::NewFolder(folder) => {
+                std::fs::create_dir(&folder).map_err(|e| failed(&folder, e))?;
+                self.shell.project.reveal(&folder);
+                Ok(format!("Made {}.", self.shell.project.short(&folder)))
+            }
+            files::Wanted::Rename { from, to } => {
+                let was_current = self.current().as_deref() == Some(from.as_path());
+                let variants = Self::variants_of(&from);
+                let mut note = format!("Renamed to {}.", self.shell.project.short(&to));
+                if self.shell.project.places.sort(&from) == icons::File::Component {
+                    let (old, new) = (files::stem(&from), files::stem(&to));
+                    let users = self.workspace.rename_component(&old, &new)?;
+                    note = format!("{note} {users} files that use it were written again.");
+                } else {
+                    std::fs::rename(&from, &to).map_err(|e| failed(&from, e))?;
+                    if let Some(variants) = variants {
+                        std::fs::rename(&variants, to.with_extension("variants"))
+                            .map_err(|e| failed(&variants, e))?;
+                    }
+                    if self.in_ui(&from) {
+                        let open = was_current.then(|| files::stem(&to));
+                        self.workspace.reload(open.as_deref());
+                    }
+                }
+                for tab in &mut self.shell.tabs {
+                    if *tab == from {
+                        tab.clone_from(&to);
+                    }
+                }
+                if was_current {
+                    self.open(&to, None);
+                }
+                self.shell.project.reveal(&to);
+                Ok(note)
+            }
+            files::Wanted::Delete(path) => {
+                let variants = Self::variants_of(&path);
+                let was_current = self.current().as_deref() == Some(path.as_path());
+                trash::delete(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                if let Some(variants) = variants {
+                    trash::delete(&variants).map_err(|e| format!("{}: {e}", variants.display()))?;
+                }
+                let index = self.shell.tabs.iter().position(|tab| *tab == path);
+                if let Some(index) = index {
+                    self.shell.tabs.remove(index);
+                }
+                if self.in_ui(&path) {
+                    self.workspace.reload(None);
+                }
+                if was_current {
+                    self.active = Active::Nothing;
+                    let next = index
+                        .unwrap_or(0)
+                        .min(self.shell.tabs.len().saturating_sub(1));
+                    if let Some(next) = self.shell.tabs.get(next).cloned() {
+                        self.open(&next, None);
+                    }
+                }
+                Ok(format!(
+                    "Moved {} to the recycle bin.",
+                    self.shell.project.short(&path)
+                ))
+            }
+        }
+    }
+
     /// Closes the tab of a file. One with changes is asked about first,
     /// unless `sure`.
     fn close(&mut self, path: &Path, sure: bool) {
@@ -471,6 +630,24 @@ impl Editor {
                 // Its questions are asked where the stories are shown.
                 self.active = Active::Stories;
                 self.stories().ask_file(&path, what);
+            } else {
+                self.ask_file(&path, what);
+            }
+        }
+        if let Some(parent) = asked.new_folder {
+            self.shell.files = Some(files::Dialog::NewFolder {
+                parent,
+                name: String::new(),
+            });
+        }
+        if let Some(mut dialog) = self.shell.files.take() {
+            match dialog.show(egui) {
+                files::Step::Open => self.shell.files = Some(dialog),
+                files::Step::Cancelled => {}
+                files::Step::Do(wanted) => {
+                    let done = self.do_file(wanted);
+                    self.say(done.unwrap_or_else(|problem| format!("Not done. {problem}")));
+                }
             }
         }
         if asked.new_story || asked.new_piece {
@@ -912,6 +1089,86 @@ mod tests {
         let id = egui::Id::unique((what, name));
         let rect = ctx.data(|data| data.get_temp(id));
         rect.unwrap_or_else(|| panic!("{what} {name} was not drawn"))
+    }
+
+    /// An editor on a copy of the screens, which a test can change.
+    fn editor_on_a_copy(name: &str) -> (Editor, PathBuf) {
+        fn copy(from: &Path, to: &Path) {
+            std::fs::create_dir_all(to).unwrap();
+            for entry in std::fs::read_dir(from).unwrap().flatten() {
+                let to = to.join(entry.file_name());
+                if entry.path().is_dir() {
+                    copy(&entry.path(), &to);
+                } else {
+                    std::fs::copy(entry.path(), to).unwrap();
+                }
+            }
+        }
+        let (mut editor, assets) = editor();
+        let folder = std::env::temp_dir().join(format!("mmo-editor-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let ui = folder.join("assets").join("ui");
+        copy(&assets.join("ui"), &ui);
+        std::fs::create_dir_all(folder.join("assets").join("vfx")).unwrap();
+        editor.workspace = Workspace::new(ui.clone());
+        assert!(editor.workspace.open("hud"));
+        let project = Project::new(
+            Some(folder.join("assets")),
+            ui,
+            folder.join("assets").join("vfx"),
+            None,
+        );
+        editor.shell = Shell::new(project);
+        (editor, folder)
+    }
+
+    #[test]
+    fn a_renamed_component_is_followed_by_every_screen_that_uses_it() {
+        let (mut editor, folder) = editor_on_a_copy("rename");
+        let ui = folder.join("assets").join("ui");
+        let badge = ui.join("components").join("badge.component");
+        let users = editor.workspace.users_of("badge");
+        assert!(users.contains(&"hud".to_owned()), "{users:?}");
+
+        // It is used, so it cannot be deleted.
+        editor.ask_file(&badge, project::FileAsk::Delete);
+        let asked = editor.shell.files.take();
+        assert!(matches!(asked, Some(files::Dialog::Delete { users, .. }) if !users.is_empty()));
+
+        let medal = files::renamed(&badge, "medal");
+        let wanted = files::Wanted::Rename {
+            from: badge.clone(),
+            to: medal.clone(),
+        };
+        let note = editor.do_file(wanted).unwrap();
+        assert!(note.contains("files that use it"), "{note}");
+        assert!(!badge.exists() && medal.exists());
+        assert_eq!(interface::component::load(&medal).unwrap().name, "medal");
+        assert!(editor.workspace.users_of("badge").is_empty());
+        assert_eq!(editor.workspace.users_of("medal"), users);
+        let hud = std::fs::read_to_string(ui.join("hud.json")).unwrap();
+        assert!(hud.contains("\"medal\"") && !hud.contains("\"badge\""));
+
+        // A copy has its own name in its file, and nothing uses it.
+        let note = editor.duplicate(&medal).unwrap();
+        let copy = ui.join("components").join("medal_copy.component");
+        assert!(copy.exists(), "{note}");
+        assert_eq!(
+            interface::component::load(&copy).unwrap().name,
+            "medal_copy"
+        );
+        assert!(editor.workspace.users_of("medal_copy").is_empty());
+
+        // With changes that are not saved, the files are left alone.
+        editor.workspace.editing().doc.screen.elements.pop();
+        editor.ask_file(&medal, project::FileAsk::Rename);
+        assert!(editor.shell.files.is_none());
+        assert!(
+            editor.note.contains("Save the screens first"),
+            "{}",
+            editor.note
+        );
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

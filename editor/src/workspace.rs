@@ -132,6 +132,18 @@ pub const KEYS: Keys = &[
     ),
 ];
 
+/// The screen or component of an entry as it is in its file.
+fn saved(entry: &Entry) -> Option<Screen> {
+    let text = std::fs::read_to_string(&entry.path).ok()?;
+    if entry.component.is_some() {
+        Component::parse(&text)
+            .ok()
+            .map(|component| component.screen())
+    } else {
+        Screen::parse(&text).ok()
+    }
+}
+
 /// What can be added to a screen: its label, the name it gets, its size and
 /// how it starts.
 pub fn templates(catalogue: &Catalogue) -> Vec<(&'static str, &'static str, [f32; 2], Kind)> {
@@ -335,6 +347,80 @@ impl Workspace {
     fn changed(&self) -> bool {
         let changed = |e: &Entry| e.editing.as_ref().is_some_and(Editing::changed);
         self.entries.iter().any(changed) || self.styling.changed()
+    }
+
+    /// The screens and components that have instances of this component,
+    /// as they are saved.
+    pub fn users_of(&self, component: &str) -> Vec<String> {
+        let uses = |entry: &&Entry| {
+            let screen = saved(entry);
+            screen.is_some_and(|screen| component::used(&screen).iter().any(|u| u == component))
+        };
+        let users = self.entries.iter().filter(uses);
+        users.map(|entry| entry.name.clone()).collect()
+    }
+
+    /// Gives a component another name: in its file, and in every screen and
+    /// component that has instances of it. Returns how many of those there
+    /// are. Nothing may be unsaved, as all files are read again.
+    pub fn rename_component(&mut self, from: &str, to: &str) -> Result<usize, String> {
+        fn walk(elements: &mut [interface::screen::Element], from: &str, to: &str) -> bool {
+            let mut found = false;
+            for element in elements {
+                if let interface::screen::Kind::Instance { component, .. } = &mut element.kind {
+                    if component == from {
+                        to.clone_into(component);
+                        found = true;
+                    }
+                }
+                found |= walk(&mut element.children, from, to);
+            }
+            found
+        }
+        let failed = |path: &Path, error: std::io::Error| format!("{}: {error}", path.display());
+        let mut changed = 0;
+        for entry in &self.entries {
+            let Ok(text) = std::fs::read_to_string(&entry.path) else {
+                continue;
+            };
+            if entry.component.is_some() {
+                let mut component = Component::parse(&text)?;
+                let uses = walk(&mut component.elements, from, to);
+                if entry.name == from {
+                    to.clone_into(&mut component.name);
+                    let path = component::path(&self.folder.join("components"), to);
+                    std::fs::write(&path, component.to_text()).map_err(|e| failed(&path, e))?;
+                    std::fs::remove_file(&entry.path).map_err(|e| failed(&entry.path, e))?;
+                } else if uses {
+                    std::fs::write(&entry.path, component.to_text())
+                        .map_err(|e| failed(&entry.path, e))?;
+                    changed += 1;
+                }
+                continue;
+            }
+            let mut screen = Screen::parse(&text).map_err(|e| e.to_string())?;
+            if walk(&mut screen.elements, from, to) {
+                std::fs::write(&entry.path, screen.to_text())
+                    .map_err(|e| failed(&entry.path, e))?;
+                changed += 1;
+            }
+        }
+        let open = (self.entries[self.current].name == from).then_some(to);
+        self.reload(open);
+        Ok(changed)
+    }
+
+    /// Reads all files again, after they were renamed, copied or deleted.
+    /// What is not saved is lost: ask before. `open`: the screen to show, if
+    /// not the one that is shown now.
+    pub fn reload(&mut self, open: Option<&str>) {
+        let was = self.entries[self.current].name.clone();
+        let note = std::mem::take(&mut self.shared.note);
+        *self = Self::new(self.folder.clone());
+        if !self.open(open.unwrap_or(&was)) {
+            self.open("hud");
+        }
+        self.shared.note = note;
     }
 
     /// Writes every screen that has a file again as the editor saves it:

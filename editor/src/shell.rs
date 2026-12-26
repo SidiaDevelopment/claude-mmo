@@ -139,6 +139,8 @@ pub struct Shell {
     pub show_inspector: bool,
     shortcuts_open: bool,
     pub ask: Option<Ask>,
+    /// A question about a file of the Project panel.
+    pub files: Option<crate::files::Dialog>,
     /// How much of the left side the Project panel has, above the elements.
     split: f32,
 }
@@ -152,6 +154,7 @@ impl Shell {
             show_inspector: true,
             shortcuts_open: false,
             ask: None,
+            files: None,
             split: 0.42,
         }
     }
