@@ -22,11 +22,14 @@ use people::PeopleFile;
 mod numbers;
 mod people;
 mod registry;
+mod stories;
 mod terrain;
 
 pub use ids;
 pub use people::{DayEntry, People, Person, PersonKind, Pose, Route, Spot, Stay};
 pub use registry::{Registry, Thing};
+pub use stories::{StoryFiles, StoryProblem};
+pub use story;
 pub use terrain::{sin_cos_degrees, Heightfield, Terrain, TerrainConfig};
 
 #[derive(Debug, thiserror::Error)]
@@ -43,6 +46,9 @@ pub enum DataError {
     },
     #[error("invalid game data: {0}")]
     Invalid(String),
+    /// Every error in every story, not only the first.
+    #[error("invalid stories:\n{}", stories::lines(.0))]
+    Stories(Vec<StoryProblem>),
 }
 
 // ------------------------------------------------------------- game.toml ---
@@ -471,6 +477,8 @@ pub struct GameData {
     pub maps: Registry<MapDef>,
     /// Who lives on a map. Maps without a people file are not in here.
     pub people: Registry<People>,
+    /// NPC interactions and quests, ready to be run.
+    pub stories: story::Stories,
 }
 
 /// The entries of a file with one kind of things, and the ids of that kind.
@@ -504,6 +512,14 @@ impl GameData {
     /// Loads and validates the data directory (the folder containing
     /// `game.toml`).
     pub fn load(dir: impl AsRef<Path>) -> Result<Self, DataError> {
+        let (mut data, stories) = Self::load_with_story_files(dir)?;
+        data.stories = stories.compile()?;
+        Ok(data)
+    }
+
+    /// For tools and the editor: the stories as they are in their files, also
+    /// if something is wrong with them. `stories` of the data is empty.
+    pub fn load_with_story_files(dir: impl AsRef<Path>) -> Result<(Self, StoryFiles), DataError> {
         let dir = dir.as_ref();
         let mut retired = File::read(&dir.join("retired.toml"))?;
         let (items, item_ids) = numbered::<ItemId>(dir, "items.toml", &mut retired)?;
@@ -514,6 +530,7 @@ impl GameData {
             numbered::<ActivityId>(dir, "activities.toml", &mut retired)?;
         let mut map_ids = Numbers::<MapId>::new();
         map_ids.retire(&mut retired, MapId::KIND)?;
+        let retired_stories = stories::retired(&mut retired)?;
         retired.finish()?;
 
         let items = holders(items, |_| Ok(()))?;
@@ -606,9 +623,11 @@ impl GameData {
             activities,
             maps,
             people,
+            stories: story::Stories::default(),
         };
         data.validate()?;
-        Ok(data)
+        let stories = StoryFiles::read(dir, &data, retired_stories)?;
+        Ok((data, stories))
     }
 
     /// Looks for the data directory: `$MMO_DATA_DIR`, then `./data`, then

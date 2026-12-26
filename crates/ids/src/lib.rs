@@ -121,6 +121,9 @@ ids! {
     SpotId, "spot";
     /// `[[activity]]` in data/activities.toml: what somebody is doing.
     ActivityId, "activity";
+    /// data/stories/<key>.json: a node graph for talk, a quest or both. Its
+    /// quest goes by the same number. Stored in the database.
+    StoryId, "story";
 }
 
 #[cfg(test)]

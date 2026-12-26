@@ -9,7 +9,9 @@ workspace = true
 
 [dependencies]
 ids.workspace = true
+story.workspace = true
 serde.workspace = true
 toml.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
 png = "0.18.1"

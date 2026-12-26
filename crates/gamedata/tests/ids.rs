@@ -38,6 +38,7 @@ fn ids_stay_as_they_are() {
             "wolf_pelt",
             "boar_tusk",
             "stolen_coin_purse",
+            "flour_sack",
         ],
     );
     check(&data.maps, &["town", "meadow"]);
@@ -120,10 +121,12 @@ fn holders_can_be_written_and_read() {
 struct Folder(PathBuf);
 
 impl Folder {
-    fn new() -> Self {
-        let folder = std::env::temp_dir().join(format!("mmo-ids-{}", std::process::id()));
+    fn new(test: &str) -> Self {
+        let name = format!("mmo-{test}-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
         std::fs::create_dir_all(folder.join("maps")).unwrap();
-        for part in ["", "maps"] {
+        std::fs::create_dir_all(folder.join("stories")).unwrap();
+        for part in ["", "maps", "stories"] {
             for entry in std::fs::read_dir(repository_data().join(part)).unwrap() {
                 let entry = entry.unwrap();
                 if entry.file_type().unwrap().is_file() {
@@ -154,7 +157,7 @@ impl Drop for Folder {
 
 #[test]
 fn mistakes_are_refused_with_file_and_entry() {
-    let folder = Folder::new();
+    let folder = Folder::new("ids");
     GameData::load(&folder.0).unwrap();
     let boar = "id = 2\nkey = \"boar\"";
     let sword = "id = 2\nkey = \"iron_sword\"";
@@ -327,8 +330,94 @@ fn mistakes_are_refused_with_file_and_entry() {
             "itme = []",
             "unknown field `itme`",
         ),
+        (
+            "retired.toml",
+            "story = []",
+            "story = [4]",
+            "merchant_shop.json: id 4 was that of a deleted story",
+        ),
+        (
+            "retired.toml",
+            "story = []",
+            "story = [0]",
+            "retired.toml: story: 0 is not a valid story id",
+        ),
+        (
+            "stories/merchant_shop.json",
+            "\"key\": \"merchant_shop\"",
+            "\"key\": \"shop\"",
+            "merchant_shop.json: a story must be in a file named shop.json",
+        ),
+        (
+            "stories/merchant_shop.json",
+            "\"id\": 4",
+            "\"id\": 1",
+            "merchant_shop.json: the story \"baker_greetings\" has the same id 1",
+        ),
+        // Things that a story names.
+        (
+            "npcs.toml",
+            "\"merchant\"",
+            "\"trader\"",
+            "no npc \"merchant\"",
+        ),
     ] {
         let said = folder.error(file, old, new);
         assert!(said.contains(error), "{file}, {new}: {said}");
     }
+}
+
+#[test]
+fn stories_are_loaded() {
+    let data = GameData::load(repository_data()).unwrap();
+    let keys: Vec<_> = data.stories.iter().map(|s| (s.id.0, &*s.key)).collect();
+    // Permanent, like all ids.
+    let known = [
+        (1, "baker_greetings"),
+        (2, "flour_for_the_baker"),
+        (3, "wolves_at_the_gate"),
+        (4, "merchant_shop"),
+    ];
+    assert_eq!(keys[..known.len()], known);
+    let flour = data.stories.get(ids::StoryId(2)).unwrap();
+    assert!(flour.quest.is_some() && flour.stages().count() == 2);
+    assert!(data.stories.get(ids::StoryId(999)).is_none());
+}
+
+/// Every error of every story, with its file and node.
+#[test]
+fn all_errors_in_stories_are_listed() {
+    let folder = Folder::new("stories");
+    let stories = folder.0.join("stories");
+    let change = |file: &str, old: &str, new: &str| {
+        let text = std::fs::read_to_string(stories.join(file)).unwrap();
+        assert!(text.contains(old), "{file}: {old}");
+        std::fs::write(stories.join(file), text.replace(old, new)).unwrap();
+    };
+    change("baker_greetings.json", "\"baker\"", "\"bakre\"");
+    change("flour_for_the_baker.json", "\"miller\"", "\"milelr\"");
+    change("flour_for_the_baker.json", "\"outcome\"", "\"otucome\"");
+    std::fs::write(stories.join("new.json"), "{").unwrap();
+    std::fs::write(stories.join("notes.txt"), "no story").unwrap();
+    let error = GameData::load(&folder.0).unwrap_err().to_string();
+    let lines: Vec<&str> = error.lines().map(str::trim).collect();
+    for (line, expected) in lines.iter().zip([
+        "invalid stories:",
+        "baker_greetings.json: node 1: there is no person or npc \"bakre\"",
+        "flour_for_the_baker.json: node 9: there is no person or npc \"milelr\"",
+        "flour_for_the_baker.json: node 20: a `finish` has no field `otucome`",
+        "flour_for_the_baker.json: node 20: missing field `outcome`",
+        "new.json: this is not valid JSON",
+    ]) {
+        assert!(line.starts_with(expected), "{expected}: {error}");
+    }
+    assert_eq!(lines.len(), 6, "{error}");
+
+    // The editor and the check get the same, and the stories as they are.
+    let (data, files) = GameData::load_with_story_files(&folder.0).unwrap();
+    assert!(data.stories.is_empty());
+    assert_eq!((files.files.len(), files.problems().len()), (5, 5));
+
+    std::fs::remove_dir_all(&stories).unwrap();
+    assert!(GameData::load(&folder.0).unwrap().stories.is_empty());
 }

@@ -1,0 +1,163 @@
+# story
+
+NPC interactions and quests as node graphs. The contract for format and
+behaviour is [docs/story-graphs.md](../../docs/story-graphs.md); this file is
+for whoever builds on the crate. Pure like `crates/rules`: no files, network,
+database, clock, async or randomness of its own. It depends only on `ids`,
+serde, `serde_json` and `thiserror`; `gamedata` depends on it and reads the
+files.
+
+## Where things are
+
+| For | Use |
+|---|---|
+| All stories, loaded and checked | `GameData::load(dir)?.stories`, a `Stories` |
+| The files as they are, for the editor | `GameData::load_with_story_files(dir)?` → `StoryFiles { files, keys, names }` |
+| Reading and writing one file | `file::parse(key, text)` → `Parsed { story, problems }`, `StoryFile::to_json()` |
+| Checking while somebody edits | `check(&story_file, &names)` → `Vec<Problem>`, errors and warnings |
+| Making a story runnable | `compile(&story_file, &names)` → `(Story, warnings)` or all problems |
+| What begins | `Stories::talk`, `on_kill`, `on_pickup`, and `ready` of quest events |
+| Running | `Run::talk`, `Run::silent`, `advance` → `Turn { run, effects, visited }` |
+| Quests of one character | `QuestBook::change`, `happened`, `status`; stored per story as `Quest` |
+| A pretended character, "try it" | `Sandbox` |
+
+From the command line: `scripts\mmo.ps1 stories`, or
+`cargo run -p storycheck [data folder]`.
+
+## A conversation and a quest from the outside
+
+`Sandbox` is the shortest way, and `src/sandbox.rs` is the model for the
+server: it performs every effect, in the right order.
+
+```rust
+use gamedata::GameData;
+use story::{Effect, Happened, Phase, Sandbox, Who};
+
+let data = GameData::load(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data")).unwrap();
+let (stories, people) = (&data.stories, &data.people["town"].persons);
+let guard = Who::Person(people["guard"].id);
+let watchman = Who::Person(people["watchman"].id);
+let mut character = Sandbox { player: "Ann".into(), level: 3, ..Sandbox::default() };
+
+// The guard says a line, then there are answers; the first one starts the quest.
+let talked = character.talk(stories, guard);
+assert!(matches!(talked.effects().next(), Some(Effect::Line { .. })));
+character.answer(stories, Happened::Continued).unwrap();
+character.answer(stories, Happened::Chosen(0)).unwrap();
+let hunt = stories.by_key("wolves_at_the_gate").unwrap();
+assert_eq!(character.quests.get(hunt.id).unwrap().phase, Phase::Active);
+
+// Talking to the watchman meets the objective; the next stage counts wolves.
+character.talk(stories, watchman);
+character.kill(stories, data.monsters["wolf"].id);
+assert_eq!(character.quests.get(hunt.id).unwrap().counts, [1]);
+```
+
+Without the sandbox, a caller implements `View` for its character, passes dice
+(a function that returns a number from 0 to below its argument) and does this:
+
+```rust
+use story::{advance, Dice, Effect, Entry, Happened, Run, Stories, View, Who};
+
+fn begin(stories: &Stories, entry: Entry, who: Who, view: &dyn View, dice: &mut Dice) -> Option<Run> {
+    let turn = advance(stories, &Run::talk(entry, who), Happened::Begun, view, dice)
+        .expect("a new run waits for Begun");
+    for effect in &turn.effects {
+        match effect {
+            Effect::Line { .. } | Effect::Options(_) => { /* to the client */ }
+            Effect::Exchange { .. } => { /* to the database; then advance with the outcome */ }
+            _ => { /* perform it now */ }
+        }
+    }
+    turn.run // Keep it until the player continues, chooses or leaves.
+}
+```
+
+## Rules for the caller
+
+1. **Perform effects in order, and before the next `advance`** for that
+   character: the view must show what they did. Within one `advance` a run
+   sees its own changes by itself.
+2. **`Effect::Exchange` is always the last effect of its turn.** Advance the
+   run with `ExchangeOk` or `ExchangeFailed`. If the player leaves meanwhile,
+   keep the run until the outcome is known and advance it once more, or what
+   comes after `ok` (such as entering the next stage) is lost.
+3. **`finish: Some(..)` in an exchange**: end the quest in the same
+   transaction, and only if it is still active there. No `Finish` effect
+   follows. Call `QuestBook::change` with it before reporting changed items.
+4. **`advance` returns `Err(Unexpected)`** for an input the run does not wait
+   for, such as an option that was not shown. The run is unchanged. This is
+   safe for anything a client sends.
+5. **`Stories::talk` can return `Choose(topics)`.** The caller remembers which
+   were offered and accepts only those.
+6. **Order when something happens**:
+   * speaking to somebody: `Event::Talked`, the runs that this makes ready,
+     and only then `Stories::talk`;
+   * a kill: the runs of `Stories::on_kill`, then `Event::Killed`, then the
+     runs that this makes ready. So the last kill is in the variables before
+     the stage is over;
+   * received items: the same with `on_pickup` and `Event::Carries`.
+7. **`Event::Carries` after every change of an item count**, more or less,
+   with the new total. Items that an exchange gave count for objectives, but
+   `on_pickup` is not asked for them: a story that gives what it reacts to
+   would never end.
+8. **Whatever is `ready`** (from `happened`, or returned by `change`) gets a
+   `Run::silent`. It happens each time a stage becomes ready, so again if a
+   collected item is lost and found. Store the new counts together with what
+   that run does, or a crash between the two leaves the stage ready without its
+   `done` having run.
+9. **`Effect::Ended(Some(fault))`** goes into the log. It is a mistake in a
+   story, or a stored run or stage that no longer fits it.
+
+The weather is `story::Weather`; the server translates it from
+`worldclock::weather::State` (same names, `Thunderstorm` is `Storm`).
+
+To be stored: per character and story a `Quest` (phase, stage, counts), and per
+character, story and variable an `i32`. A `Run` is serialisable, but a
+conversation need not survive a restart.
+
+## For the editor
+
+* Keep `StoryFile`s, not `Story`s. After each edit set
+  `names.stories[key] = KnownStory::of(&file)` and call `check`; do it for the
+  other stories too if stages or the id changed.
+* Write a file back only if `Parsed::problems` was empty: nodes that could not
+  be read are missing from it.
+* `Kind::NAMES` lists all kinds, `Turn::visited` the nodes a try-out went
+  through.
+* A new node gets the id `last_node + 1`, and `last_node` grows with it.
+
+## How the document was read
+
+Where `docs/story-graphs.md` leaves something open, this is what the crate does:
+
+* **Hour** is a whole number, 0 to 23, as the clock shows it. `hour <= 8` holds
+  until 8:59.
+* **Weather** is one of `clear`, `fair`, `overcast`, `mist`, `rain`,
+  `heavy_rain`, `storm`, compared exactly: `rain` does not include
+  `heavy_rain`.
+* **`chance`** has a `value` but no `op`.
+* **`stage` and `stage_ready`** take only `=` and `!=`.
+* **Lists of items** are objects: `"take": [ { "item": "flour_sack", "count": 2 } ]`.
+  `count` may be left out and is then 1, also in objectives.
+* **Topics**: while any entry with a topic holds, entries without one are not
+  offered. A single entry with a topic begins at once. Of several without a
+  topic the lowest story and node id wins.
+* **`collect`** counts what is carried now, so it can go down again, and items
+  the character already has count at once.
+* **`stage_ready`** is false for a stage without objectives. It stays true
+  while the quest waits in a stage whose `done` leads nowhere: that is how
+  "go back and report" is made.
+* **`stage` and `finish` while the quest is not active**, and a refused
+  `start`, end the run with a fault. So does an `exchange` directly before a
+  `finish`, before anything is exchanged. A failed quest can be started again.
+* **Starting again does not reset variables**; a story does that with `set`.
+* **Loops**: an `exchange` does not count as waiting, nor does a stage that
+  only collects, because everything may be there already.
+* **Further errors**: an output that leads to an entry, `shop` for somebody
+  who sells nothing, a list that is empty or has more than 32 parts, counts and
+  weights of 0, undeclared variables, unknown `{...}` in a text.
+* **Further warnings**: empty texts, an exchange of nothing, a `done` on a
+  stage without objectives, a quest without `start` or without `finish`.
+* **Several wrong values inside one node**: only the first is reported, until
+  it is corrected. Unknown fields of the node itself are all reported.

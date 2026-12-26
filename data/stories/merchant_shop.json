@@ -1,0 +1,115 @@
+{
+  "id": 4,
+  "key": "merchant_shop",
+  "name": "Marla's shop",
+  "vars": [],
+  "last_node": 7,
+  "nodes": [
+    {
+      "id": 1,
+      "kind": "talk",
+      "at": [
+        0,
+        140
+      ],
+      "who": "merchant",
+      "topic": "",
+      "when": [],
+      "next": 2
+    },
+    {
+      "id": 2,
+      "kind": "branch",
+      "at": [
+        240,
+        140
+      ],
+      "cases": [
+        {
+          "when": [
+            {
+              "what": "quest",
+              "story": "wolves_at_the_gate",
+              "op": "=",
+              "value": "active"
+            }
+          ],
+          "to": 3
+        },
+        {
+          "when": [
+            {
+              "what": "gold",
+              "op": "<",
+              "value": 12
+            }
+          ],
+          "to": 4
+        },
+        {
+          "when": [
+            {
+              "what": "hour",
+              "op": ">=",
+              "value": 20
+            }
+          ],
+          "to": 5
+        }
+      ],
+      "otherwise": 6
+    },
+    {
+      "id": 3,
+      "kind": "say",
+      "at": [
+        480,
+        0
+      ],
+      "speaker": "",
+      "text": "I hear you are after the wolves, {player}. Nobody should do that without a potion or two.",
+      "next": 7
+    },
+    {
+      "id": 4,
+      "kind": "say",
+      "at": [
+        480,
+        140
+      ],
+      "speaker": "",
+      "text": "Looking costs nothing, {player}. And I buy what you do not need.",
+      "next": 7
+    },
+    {
+      "id": 5,
+      "kind": "say",
+      "at": [
+        480,
+        280
+      ],
+      "speaker": "",
+      "text": "You are lucky that I am still here, {player}. What will it be?",
+      "next": 7
+    },
+    {
+      "id": 6,
+      "kind": "say",
+      "at": [
+        480,
+        420
+      ],
+      "speaker": "",
+      "text": "Good day, {player}! Have a look around.",
+      "next": 7
+    },
+    {
+      "id": 7,
+      "kind": "shop",
+      "at": [
+        720,
+        140
+      ]
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+[package]
+name = "storycheck"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Checks data/stories without starting a server"
+
+[lints]
+workspace = true
+
+[dependencies]
+gamedata.workspace = true
+anyhow.workspace = true

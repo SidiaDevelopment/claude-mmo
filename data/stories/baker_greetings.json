@@ -1,0 +1,238 @@
+{
+  "id": 1,
+  "key": "baker_greetings",
+  "name": "A word with the baker",
+  "vars": [
+    {
+      "id": 1,
+      "name": "met"
+    }
+  ],
+  "last_node": 14,
+  "nodes": [
+    {
+      "id": 1,
+      "kind": "talk",
+      "at": [
+        0,
+        280
+      ],
+      "who": "baker",
+      "topic": "Just passing by.",
+      "when": [],
+      "next": 2
+    },
+    {
+      "id": 2,
+      "kind": "branch",
+      "at": [
+        240,
+        280
+      ],
+      "cases": [
+        {
+          "when": [
+            {
+              "what": "var",
+              "var": 1,
+              "op": "=",
+              "value": 0
+            }
+          ],
+          "to": 3
+        },
+        {
+          "when": [
+            {
+              "what": "weather",
+              "op": "=",
+              "value": "storm"
+            }
+          ],
+          "to": 5
+        },
+        {
+          "when": [
+            {
+              "what": "weather",
+              "op": "=",
+              "value": "rain"
+            }
+          ],
+          "to": 6
+        },
+        {
+          "when": [
+            {
+              "what": "weather",
+              "op": "=",
+              "value": "heavy_rain"
+            }
+          ],
+          "to": 6
+        },
+        {
+          "when": [
+            {
+              "what": "hour",
+              "op": "<",
+              "value": 8
+            }
+          ],
+          "to": 7
+        },
+        {
+          "when": [
+            {
+              "what": "hour",
+              "op": ">=",
+              "value": 14
+            }
+          ],
+          "to": 8
+        }
+      ],
+      "otherwise": 9
+    },
+    {
+      "id": 3,
+      "kind": "set",
+      "at": [
+        480,
+        0
+      ],
+      "var": 1,
+      "op": "=",
+      "value": 1,
+      "next": 4
+    },
+    {
+      "id": 4,
+      "kind": "say",
+      "at": [
+        720,
+        0
+      ],
+      "speaker": "",
+      "text": "A new face! Osric Crumb, baker, as you can smell. And who might you be?",
+      "next": 10
+    },
+    {
+      "id": 5,
+      "kind": "say",
+      "at": [
+        480,
+        140
+      ],
+      "speaker": "narrator",
+      "text": "Thunder rolls over the harbour, and Osric throws a cloth over his loaves.",
+      "next": 14
+    },
+    {
+      "id": 6,
+      "kind": "say",
+      "at": [
+        480,
+        280
+      ],
+      "speaker": "",
+      "text": "Come under the roof, {player}. Wet bread is no use to anybody, and neither are wet customers.",
+      "next": null
+    },
+    {
+      "id": 7,
+      "kind": "say",
+      "at": [
+        480,
+        420
+      ],
+      "speaker": "",
+      "text": "You are up early, {player}. The first loaves are still in the oven.",
+      "next": null
+    },
+    {
+      "id": 8,
+      "kind": "say",
+      "at": [
+        480,
+        560
+      ],
+      "speaker": "",
+      "text": "The best is gone by now, {player}. Come before noon tomorrow.",
+      "next": null
+    },
+    {
+      "id": 9,
+      "kind": "random",
+      "at": [
+        480,
+        700
+      ],
+      "outs": [
+        {
+          "weight": 3,
+          "to": 12
+        },
+        {
+          "weight": 1,
+          "to": 13
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "kind": "say",
+      "at": [
+        960,
+        0
+      ],
+      "speaker": "player",
+      "text": "{player}. Pleased to meet you.",
+      "next": 11
+    },
+    {
+      "id": 11,
+      "kind": "say",
+      "at": [
+        1200,
+        0
+      ],
+      "speaker": "",
+      "text": "Then welcome to Stonebridge, {player}. The market opens at eight, and so do I.",
+      "next": null
+    },
+    {
+      "id": 12,
+      "kind": "say",
+      "at": [
+        720,
+        700
+      ],
+      "speaker": "",
+      "text": "Fresh rolls, {player}! Still warm.",
+      "next": null
+    },
+    {
+      "id": 13,
+      "kind": "say",
+      "at": [
+        720,
+        840
+      ],
+      "speaker": "",
+      "text": "Forty years at the oven, {player}, and I still burn my fingers every morning.",
+      "next": null
+    },
+    {
+      "id": 14,
+      "kind": "say",
+      "at": [
+        720,
+        140
+      ],
+      "speaker": "",
+      "text": "Go home, {player}! This is no weather for buying bread.",
+      "next": null
+    }
+  ]
+}
