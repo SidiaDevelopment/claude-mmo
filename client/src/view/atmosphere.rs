@@ -1,5 +1,4 @@
-//! The sky, the light and the distance of each map. A new map gets its look
-//! here; until then it looks like the engine's default.
+//! The sky, the light and the distance of a map, as its look says.
 
 use engine::{
     Atmosphere, CloudQuality, Clouds, Cloudscape, Color, Context, Light, LightLevels, Sky, SkyFog,
@@ -29,92 +28,34 @@ pub struct Look {
     air: Atmosphere,
     /// Strength of the wind in the plants.
     wind: f32,
-    weather: Weather,
-}
-
-/// The calculated sky of a map, which takes the place of the colours above.
-/// At noon the sun stands at the same place on every map.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Weather {
-    /// Factor on the light of the sky.
-    brightness: f32,
     haze: f32,
-    /// How much of the sky the flat clouds cover.
+    /// How much of the calculated sky the flat clouds cover.
     clouds: f32,
     /// The same for clouds with a thickness, which cover more at the same number.
     thick_clouds: f32,
     /// Metres per second, along X and Z. Thick clouds only have its speed, and move
     /// where the wind in the grass blows to.
     drift: Vec2,
-    /// In place of that of the air.
-    exposure: f32,
-}
-
-impl Weather {
-    const FAIR: Self = Self {
-        brightness: 1.0,
-        haze: 0.8,
-        clouds: 0.35,
-        thick_clouds: 0.30,
-        drift: Vec2::new(9.0, 4.0),
-        exposure: 1.0,
-    };
 }
 
 impl Look {
-    /// `map`: the key of the map.
-    pub fn of(map: &str) -> Self {
-        match map {
-            // A warm, clear afternoon among light stone.
-            "town" => Self {
-                sky: Color::hex(0x7fb0dc),
-                air: Atmosphere {
-                    sky_light: Color::linear(0.42, 0.48, 0.60),
-                    ground_light: Color::linear(0.24, 0.21, 0.15),
-                    fog_color: Color::hex(0xb4d0e6),
-                    fog_start: 52.0,
-                    fog_end: HORIZON,
-                    exposure: 1.0,
-                },
-                // Between walls and houses.
-                wind: 0.16,
-                weather: Weather {
-                    clouds: 0.3,
-                    thick_clouds: 0.26,
-                    drift: Vec2::new(6.0, 3.0),
-                    ..Weather::FAIR
-                },
+    pub fn of(look: &gamedata::map::look::Look) -> Self {
+        let linear = |[r, g, b]: [f32; 3]| Color::linear(r, g, b);
+        Self {
+            sky: Color::hex(look.sky.0),
+            air: Atmosphere {
+                sky_light: linear(look.sky_light),
+                ground_light: linear(look.ground_light),
+                fog_color: Color::hex(look.fog.0),
+                fog_start: look.fog_start,
+                fog_end: HORIZON,
+                exposure: look.exposure,
             },
-            // Open grass: greener light from below, a little more haze.
-            "meadow" => Self {
-                sky: Color::hex(0x79aedb),
-                air: Atmosphere {
-                    sky_light: Color::linear(0.40, 0.49, 0.62),
-                    ground_light: Color::linear(0.18, 0.22, 0.12),
-                    fog_color: Color::hex(0xabcfdf),
-                    fog_start: 48.0,
-                    fog_end: HORIZON,
-                    exposure: 1.05,
-                },
-                wind: 0.38,
-                weather: Weather {
-                    haze: 1.2,
-                    clouds: 0.36,
-                    thick_clouds: 0.31,
-                    drift: Vec2::new(13.0, 6.0),
-                    exposure: 1.05,
-                    ..Weather::FAIR
-                },
-            },
-            _ => Self {
-                sky: Color::hex(0x87b5d9),
-                air: Atmosphere {
-                    fog_end: HORIZON,
-                    ..Atmosphere::default()
-                },
-                wind: 0.3,
-                weather: Weather::FAIR,
-            },
+            wind: look.wind,
+            haze: look.haze,
+            clouds: look.clouds,
+            thick_clouds: look.thick_clouds,
+            drift: look.cloud_wind.into(),
         }
     }
 
@@ -122,23 +63,15 @@ impl Look {
     /// those with a thickness, which cover more at the same number.
     pub fn cloud_cover(&self, thick: bool) -> f32 {
         if thick {
-            self.weather.thick_clouds
+            self.thick_clouds
         } else {
-            self.weather.clouds
+            self.clouds
         }
     }
 
     /// Strength of the wind in good weather.
     pub fn wind(&self) -> f32 {
         self.wind
-    }
-
-    pub fn sky(&self) -> Color {
-        self.sky
-    }
-
-    pub fn air(&self) -> &Atmosphere {
-        &self.air
     }
 
     /// `ground`: mean colour of the ground, which the sky is reflected from.
@@ -166,12 +99,10 @@ impl Look {
         let thick = quality != CloudQuality::Off;
         let mut levels = LightLevels::default();
         let mut sky = options.scene.calculated_sky(ctx).then(|| {
-            let own = self.weather;
             // Clouds that come with a front are fast.
             let hurry = shown.front.map_or(1.0, |front| front.hurry());
             Sky {
-                brightness: own.brightness,
-                haze: own.haze,
+                haze: self.haze,
                 ground,
                 clouds: Clouds {
                     front: weather::cloud_front(shown, self.cloud_cover(thick))
@@ -181,7 +112,7 @@ impl Look {
                         .clouds
                         .unwrap_or_else(|| weather::cover(shown, self.cloud_cover(thick)))
                         .clamp(0.0, 1.0),
-                    velocity: own.drift * (1.0 + 1.6 * shown.numbers.wind) * hurry,
+                    velocity: self.drift * (1.0 + 1.6 * shown.numbers.wind) * hurry,
                     time: options.wind_time,
                 },
                 fog: SkyFog {
@@ -192,7 +123,6 @@ impl Look {
             }
         });
         if let Some(sky) = &mut sky {
-            air.exposure = self.weather.exposure;
             light.color = sky.sunlight(light.direction);
             if let Some(moment) = moment {
                 (light.direction, light.color) = moment.night.main_light(sky);
@@ -231,10 +161,9 @@ mod tests {
     #[test]
     fn every_map_has_its_own_look() {
         let data = crate::game::testing::data();
-        for key in data.maps.iter().map(|map| map.key.as_str()) {
-            let look = Look::of(key);
-            assert_ne!(look, Look::of("no such map"), "{key}");
-            assert!(look.air.fog_start < look.air.fog_end);
-        }
+        let looks = data.maps.iter().map(|map| Look::of(&map.scene.look));
+        let looks: Vec<Look> = looks.collect();
+        assert!(looks.iter().all(|l| l.air.fog_start < l.air.fog_end));
+        assert_ne!(looks[0], looks[1]);
     }
 }

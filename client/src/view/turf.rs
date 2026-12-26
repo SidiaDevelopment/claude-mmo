@@ -11,7 +11,6 @@ use super::dressing;
 use super::ground::{self, Floor, BLOCK};
 use super::layout::Layout;
 use super::plan::{Object, Role};
-use super::props::Prop;
 use super::Scatter;
 use length::{Site, Wildness, BESIDE};
 
@@ -25,8 +24,6 @@ const BEYOND: f32 = 42.0;
 /// and how much taller the grass may be there.
 const UNREACHED: f32 = 0.4;
 const TALLER: f32 = 0.12;
-/// The wall around a town with its cover stones, from the edge outwards.
-const TOWN_WALL: std::ops::Range<f32> = -0.04..0.84;
 /// Blades stand up to this far from the middle of a plant.
 pub const PLANT_RADIUS: f32 = 0.05;
 
@@ -36,6 +33,29 @@ pub struct Sward {
     #[cfg_attr(not(test), expect(dead_code))]
     pub floor: usize,
     pub plants: Vec<GrassPlant>,
+}
+
+/// Something in the way of players, or only of the people of the map.
+struct Solid<'a> {
+    obstacle: &'a Obstacle,
+    middle: Vec2,
+    radius: f32,
+    soft: bool,
+}
+
+/// What matters on one square.
+struct Near<'a> {
+    things: Vec<(Vec2, f32)>,
+    solids: Vec<&'a Solid<'a>>,
+}
+
+impl Near<'_> {
+    /// Metres to the next of the solids, or many if none is near.
+    fn to_solid(&self, at: Vec2, soft: bool) -> f32 {
+        let solids = self.solids.iter().filter(|solid| solid.soft == soft);
+        let distances = solids.map(|solid| dressing::distance_to(solid.obstacle, at));
+        distances.fold(f32::INFINITY, f32::min)
+    }
 }
 
 /// How grass grows at a place.
@@ -58,6 +78,8 @@ pub struct Turf<'a> {
     wildness: Wildness,
     /// Middle and radius of what stands around without being an obstacle.
     things: Vec<(Vec2, f32)>,
+    /// The things of the map, each with a circle around it.
+    solids: Vec<Solid<'a>>,
     /// Middle and radius of where many feet have been.
     trodden: Vec<(Vec2, f32)>,
 }
@@ -76,7 +98,8 @@ impl<'a> Turf<'a> {
             near,
             wildness: Wildness::of(map.safe),
             things: objects.iter().filter_map(footprint).collect(),
-            trodden: trodden(map, layout),
+            solids: solids(map),
+            trodden: trodden(map),
         }
     }
 
@@ -93,16 +116,22 @@ impl<'a> Turf<'a> {
     }
 
     /// Those that matter on the square with this corner.
-    fn things_near(&self, corner: Vec2) -> Vec<(Vec2, f32)> {
+    fn near(&self, corner: Vec2) -> Near<'_> {
         let middle = corner + SQUARE / 2.0;
         let mut things = self.things.clone();
-        things.retain(|(at, radius)| at.distance(middle) < SQUARE * 0.71 + radius + BESIDE);
-        things
+        let reaches = |at: Vec2, radius| at.distance(middle) < SQUARE * 0.71 + radius + BESIDE;
+        things.retain(|(at, radius)| reaches(*at, *radius));
+        let solids = self.solids.iter();
+        let solids = solids.filter(|solid| reaches(solid.middle, solid.radius));
+        Near {
+            things,
+            solids: solids.collect(),
+        }
     }
 
     pub fn grow(&self, corner: Vec2) -> Vec<Sward> {
         const STEP: f32 = SQUARE / PLANTS as f32;
-        let things = self.things_near(corner);
+        let near = self.near(corner);
         // Close numbers must not give similar plants.
         let salt = (corner.x as i32 as u32)
             .wrapping_mul(0x9e37_79b1)
@@ -117,7 +146,7 @@ impl<'a> Turf<'a> {
         for i in 0..PLANTS * PLANTS {
             let place = Vec2::new((i % PLANTS) as f32, (i / PLANTS) as f32);
             let at = corner + (place + Vec2::new(random.unit(), random.unit())) * STEP;
-            let Some(growth) = self.growth(at, &things, &shades) else {
+            let Some(growth) = self.growth(at, &near, &shades) else {
                 continue;
             };
             if random.unit() < growth.share {
@@ -133,21 +162,18 @@ impl<'a> Turf<'a> {
         grown.collect()
     }
 
-    fn growth(&self, at: Vec2, things: &[(Vec2, f32)], shades: &Shades) -> Option<Growth> {
+    fn growth(&self, at: Vec2, near: &Near, shades: &Shades) -> Option<Growth> {
         let outside = (Vec2::from(self.map.min) - at)
             .max(at - Vec2::from(self.map.max))
             .max_element();
-        // What the design has put there, which is more than what blocks.
-        let designed = self.layout.free(at);
         // Not to the last centimetre: there the sand begins.
         if self.layout.coast.is_some_and(|c| at.y > c.edge - 0.05) {
             return None;
         }
-        if outside > BEYOND || (designed.is_none() && self.map.safe && TOWN_WALL.contains(&outside))
-        {
+        if outside > BEYOND {
             return None;
         }
-        // Between the stones of the square a few blades still find a place;
+        // Between cobbles a few blades still find a place;
         // dirt has none.
         let (square, path) = self.layout.depths(at);
         let on_way = smooth(-0.95, 0.35, square).max(smooth(-1.05, 0.12, path));
@@ -160,15 +186,20 @@ impl<'a> Turf<'a> {
         if bare >= 1.0 || self.layout.land.is_under_water(at) {
             return None;
         }
-        let obstacles = self.map.obstacle.iter();
-        let blocked = designed.unwrap_or_else(|| {
-            let distances = obstacles.map(|o| dressing::distance_to(o, at));
-            distances.fold(f32::INFINITY, f32::min)
-        });
+        // Where the ground is painted, that says how close it comes to things.
+        let soft = near.to_solid(at, true);
+        let (blocked, soft) = match self.layout.free(at) {
+            Some(_) if soft.min(near.to_solid(at, false)) < 0.0 => return None,
+            Some(free) => (free, f32::INFINITY),
+            None => (near.to_solid(at, false), soft),
+        };
         // Behind the wall nobody mows.
-        let outside = self.layout.outside(self.map, at).max(outside);
-        let things = things.iter().map(|(p, radius)| p.distance(at) - radius);
-        let free = things.fold(blocked, f32::min);
+        let outside = self.layout.outside(at).max(outside);
+        let things = near
+            .things
+            .iter()
+            .map(|(p, radius)| p.distance(at) - radius);
+        let free = things.fold(blocked.min(soft), f32::min);
         if free < PLANT_RADIUS {
             return None;
         }
@@ -256,26 +287,41 @@ impl Shades {
 
 /// Where grass cannot grow because of a thing that is no obstacle.
 fn footprint(object: &Object) -> Option<(Vec2, f32)> {
-    let part = match (object.role, object.prop) {
-        // One grows through the boards, the other spreads above the ground.
-        (Role::Dressing, Prop::Fence | Prop::Bush) => return None,
-        // It lies on something else.
-        (Role::Dressing, _) if object.lift > 0.1 => return None,
+    let part = match object.role {
         // Stones are half in the ground; a blade in front of them looks right.
-        (Role::Dressing, Prop::Rock | Prop::RockFlat | Prop::RockTall) | (Role::Beyond, _) => 0.7,
-        (Role::Dressing, _) => 0.9,
-        (Role::Forest, _) => return Some((object.at, 0.22 * object.scale)),
-        // Obstacles, what hangs above, what is as thin as grass.
-        (Role::Building | Role::Trunk | Role::Crown | Role::Plant, _) => return None,
+        Role::Beyond => 0.7,
+        Role::Forest => return Some((object.at, 0.22 * object.scale)),
+        // It grows through the boards of the fence, and other plants are as thin.
+        Role::Fence | Role::Plant => return None,
     };
-    let radius = dressing::reach(object.prop).1 * object.scale * part;
+    let radius = dressing::reach(object.prop) * object.scale * part;
     Some((object.at, radius))
 }
 
-fn trodden(map: &MapDef, layout: &Layout) -> Vec<(Vec2, f32)> {
+fn solids(map: &MapDef) -> Vec<Solid<'_>> {
+    let hard = map.obstacle.iter().map(|o| (o, false));
+    let soft = map.scene.soft.iter().map(|o| (o, true));
+    fn solid((obstacle, soft): (&Obstacle, bool)) -> Solid<'_> {
+        let (middle, radius) = match obstacle {
+            Obstacle::Box {
+                center,
+                half_extents,
+                ..
+            } => (center, Vec2::from(*half_extents).length()),
+            Obstacle::Cylinder { center, radius, .. } => (center, *radius),
+        };
+        Solid {
+            obstacle,
+            middle: (*middle).into(),
+            radius,
+            soft,
+        }
+    }
+    hard.chain(soft).map(solid).collect()
+}
+
+fn trodden(map: &MapDef) -> Vec<(Vec2, f32)> {
     let mut places = vec![(Vec2::from(map.spawn), map.spawn_radius + 4.0)];
-    let doors = layout.houses.iter().map(|h| (h.door() + h.front(), 3.5));
-    places.extend(doors);
     places.extend(map.npc.iter().map(|n| (Vec2::from(n.position), 3.5)));
     let portals = map.portal.iter();
     places.extend(portals.map(|p| (Vec2::from(p.center), p.radius + 3.0)));
@@ -310,16 +356,22 @@ mod tests {
     use super::*;
     use crate::game::testing;
 
+    /// Where one knows how far it is to a path; a painted map has only a few metres of it.
+    fn on_the_meadow(check: impl Fn(&Turf)) {
+        on_each_map(|turf, _| {
+            if turf.map.key == "meadow" {
+                check(turf);
+            }
+        });
+    }
+
     /// Calls `check` with the turf of each map.
     fn on_each_map(check: impl Fn(&Turf, &Plan)) {
         let data = testing::lands();
         let textures = Textures::load(&testing::assets()).unwrap();
         for map in &data.maps {
-            let plan = Plan::new(map, &testing::layout(map), &textures, |_| {
-                (Vec3::ZERO, Vec3::ONE)
-            })
-            .unwrap();
-            let layout = testing::layout(map);
+            let layout = Layout::of(map);
+            let plan = Plan::new(map, &layout, &textures);
             check(
                 &Turf::new(map, &layout, &plan.floors[0], &plan.objects),
                 &plan,
@@ -367,11 +419,11 @@ mod tests {
     }
 
     #[test]
-    fn in_a_designed_town_it_grows_where_the_design_says() {
-        let map = testing::designed();
-        let layout = testing::layout(&map);
+    fn in_a_town_it_grows_where_the_ground_is_free() {
+        let map = testing::lands().maps["town"].clone();
+        let layout = Layout::of(&map);
         let textures = Textures::load(&testing::assets()).unwrap();
-        let plan = Plan::new(&map, &layout, &textures, |_| (Vec3::ZERO, Vec3::ONE)).unwrap();
+        let plan = Plan::new(&map, &layout, &textures);
         let turf = Turf::new(&map, &layout, &plan.floors[0], &plan.objects);
         let mut count = 0;
         for corner in turf.squares().into_iter().step_by(7) {
@@ -394,9 +446,13 @@ mod tests {
                     let at = Vec2::new(plant.position.x, plant.position.z);
                     let (min, max) = (Vec2::from(turf.map.min), Vec2::from(turf.map.max));
                     let edge = (at - min).min(max - at).min_element();
-                    let obstacles = turf.map.obstacle.iter();
-                    let blocked = obstacles.map(|o| dressing::distance_to(o, at));
-                    let reached = blocked.fold(edge, f32::min) >= UNREACHED;
+                    let edge = edge.min(-turf.layout.outside(at));
+                    let blocked = turf.layout.free(at).unwrap_or_else(|| {
+                        let obstacles = turf.map.obstacle.iter();
+                        let distances = obstacles.map(|o| dressing::distance_to(o, at));
+                        distances.fold(f32::INFINITY, f32::min)
+                    });
+                    let reached = blocked.min(edge) >= UNREACHED;
                     let highest = turf.wildness.highest + if reached { 0.0 } else { TALLER };
                     assert!(plant.height <= highest + 1e-4, "{plant:?}");
                     assert!(plant.height > 0.03, "{plant:?}");
@@ -405,16 +461,24 @@ mod tests {
         });
     }
 
+    fn everything<'a>(turf: &'a Turf) -> Near<'a> {
+        Near {
+            things: turf.things.clone(),
+            solids: turf.solids.iter().collect(),
+        }
+    }
+
     /// Heights of what grows at every metre of the map, inside its edge, with
     /// how far it is to the next path and to anything else that matters.
     fn heights(turf: &Turf) -> Vec<(f32, f32, f32)> {
         let shades = Shades::new(turf.layout, Vec2::ZERO);
+        let near = everything(turf);
         let (min, max) = (Vec2::from(turf.map.min), Vec2::from(turf.map.max));
         let (first, last) = ((min + 3.0).as_ivec2(), (max - 3.0).as_ivec2());
         let places = (first.x..last.x).flat_map(|x| (first.y..last.y).map(move |z| (x, z)));
         let measured = places.filter_map(|(x, z)| {
             let at = Vec2::new(x as f32, z as f32);
-            let growth = turf.growth(at, &turf.things, &shades)?;
+            let growth = turf.growth(at, &near, &shades)?;
             let (square, path) = turf.layout.depths(at);
             let obstacles = turf.map.obstacle.iter();
             let obstacles = obstacles.map(|o| dressing::distance_to(o, at));
@@ -429,7 +493,7 @@ mod tests {
 
     #[test]
     fn there_are_patches_of_lawn_and_of_tall_grass() {
-        on_each_map(|turf, _| {
+        on_the_meadow(|turf| {
             let open = heights(turf).into_iter();
             let open = open.filter(|(_, path, others)| *path > 3.0 && *others > BESIDE);
             let mut open: Vec<f32> = open.map(|(height, ..)| height).collect();
@@ -442,7 +506,7 @@ mod tests {
 
     #[test]
     fn it_is_taller_along_paths() {
-        on_each_map(|turf, _| {
+        on_the_meadow(|turf| {
             let heights = heights(turf);
             let mean = |from: f32, to: f32| {
                 let some = heights.iter();
@@ -462,11 +526,12 @@ mod tests {
         // What a square leaves out because it is far away must not matter.
         on_each_map(|turf, _| {
             let shades = Shades::new(turf.layout, Vec2::ZERO);
+            let everything = everything(turf);
             for corner in some_squares(turf) {
-                let near = turf.things_near(corner);
+                let near = turf.near(corner);
                 for i in 0..=8 {
                     let at = corner + Vec2::new(SQUARE, i as f32 / 8.0 * SQUARE);
-                    let all = turf.growth(at, &turf.things, &shades);
+                    let all = turf.growth(at, &everything, &shades);
                     assert_eq!(turf.growth(at, &near, &shades), all, "{at}");
                 }
             }
@@ -489,8 +554,15 @@ mod tests {
     fn the_same_on_every_client_and_nowhere_else() {
         on_each_map(|turf, _| {
             let squares = turf.squares();
-            let middle = squares.len() / 2 + 2;
-            let grow = |i: usize| turf.grow(squares[i]).remove(0).plants;
+            let grow = |i: usize| {
+                let swards = turf.grow(squares[i]);
+                swards
+                    .into_iter()
+                    .flat_map(|s| s.plants)
+                    .collect::<Vec<_>>()
+            };
+            let grown = |i: &usize| grow(*i).len().min(grow(*i + 1).len()) > 500;
+            let middle = (squares.len() / 2..squares.len() - 1).find(grown).unwrap();
             let (first, second) = (grow(middle), grow(middle + 1));
             assert!(first == grow(middle));
             let offset = |p: &GrassPlant, i: usize| p.position.xz() - squares[i];

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use engine::{Mat4, Vec2, Vec3, Vertex};
 use gamedata::{MapDef, Terrain};
 
-use super::town::Design;
+use super::painted::PaintedLand;
 
 /// Half the distance over which the slope is measured. The height file has a
 /// value every half metre, and between two of them its slope jumps: light
@@ -16,9 +16,9 @@ const SMOOTH: f32 = 0.5;
 /// Slopes, as height per metre, between which grass gives way to earth. Up to
 /// 0.84 (40 degrees) one can walk.
 const BARE: (f32, f32) = (0.66, 0.90);
-/// In a designed town people keep the banks between the terraces green; only what is
-/// as steep as a wall is not.
-const BARE_DESIGNED: (f32, f32) = (1.5, 2.1);
+/// On painted ground earth is where it was painted: people keep the banks between their
+/// terraces green, and only what is as steep as a wall is not.
+const BARE_PAINTED: (f32, f32) = (1.5, 2.1);
 
 #[derive(Clone, Default)]
 pub struct Land(Source);
@@ -29,9 +29,9 @@ enum Source {
     Flat,
     /// Where one walks.
     Map(Arc<Terrain>),
-    /// What is drawn of a designed town. Only below bridges and piers it is lower than
-    /// where one walks.
-    Design(Arc<Design>),
+    /// What is drawn if there is a picture of it. Only below bridges and piers it is lower
+    /// than where one walks.
+    Painted(Arc<PaintedLand>),
 }
 
 impl Land {
@@ -39,8 +39,8 @@ impl Land {
         Self(map.terrain.clone().map_or(Source::Flat, Source::Map))
     }
 
-    pub fn designed(design: Arc<Design>) -> Self {
-        Self(Source::Design(design))
+    pub fn painted(land: Arc<PaintedLand>) -> Self {
+        Self(Source::Painted(land))
     }
 
     pub fn is_flat(&self) -> bool {
@@ -52,7 +52,7 @@ impl Land {
         match &self.0 {
             Source::Flat => 0.0,
             Source::Map(land) => land.heights().height_at(at.x, at.y),
-            Source::Design(design) => design.height(at),
+            Source::Painted(land) => land.height(at),
         }
     }
 
@@ -62,7 +62,7 @@ impl Land {
             Source::Flat => return (0.0, 0.0),
             Source::Map(land) => land.heights(),
             // Not the bottom of the sea.
-            Source::Design(design) => return design.extent(|at| design.outside(at) < 0.0),
+            Source::Painted(land) => return land.extent(),
         };
         let [columns, rows] = heights.size();
         let all = (0..rows).flat_map(|j| (0..columns).map(move |i| heights.sample(i, j)));
@@ -119,7 +119,7 @@ impl Land {
     /// 0 where grass grows, 1 where there is only earth.
     pub fn bare(&self, at: Vec2) -> f32 {
         let (from, to) = match self.0 {
-            Source::Design(_) => BARE_DESIGNED,
+            Source::Painted(_) => BARE_PAINTED,
             _ => BARE,
         };
         (self.gradient(at).length() - from) / (to - from)
@@ -176,7 +176,7 @@ mod tests {
 
     #[test]
     fn without_heights_everything_is_at_0() {
-        let land = Land::of(&testing::lands().maps["town"]);
+        let land = Land::default();
         assert!(land.is_flat());
         let at = Vec2::new(3.0, -40.0);
         assert_eq!(land.on(at), Vec3::new(3.0, 0.0, -40.0));
@@ -189,7 +189,7 @@ mod tests {
 
     #[test]
     fn the_ground_is_where_the_collision_has_it() {
-        let map = &testing::lands().maps["meadow"];
+        let map = &testing::data().maps["meadow"];
         let land = Land::of(map);
         let collision = collision::CollisionWorld::new(map);
         for (x, z) in [(36.0, -30.0), (-28.3, 31.7), (0.2, -20.0)] {
@@ -205,7 +205,7 @@ mod tests {
 
     #[test]
     fn only_the_bank_is_bare() {
-        let land = Land::of(&testing::lands().maps["meadow"]);
+        let land = Land::of(&testing::data().maps["meadow"]);
         assert!(land.bare(Vec2::new(-15.6, -44.0)) > 1.0);
         for i in 0..64 * 64 {
             let at = Vec2::new((i % 64) as f32, (i / 64) as f32) * 2.0 - 63.0;

@@ -1,7 +1,5 @@
 //! What light does on the things the client builds itself: normal, roughness
-//! and height maps of the ground and of masonry. Models from files bring their
-//! own. The layout for the light computation has none of this, so it is added
-//! to finished meshes.
+//! and height maps of the ground. Models from files bring their own.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -45,26 +43,24 @@ pub struct Surfaces([Detail; Textures::FILES.len()]);
 impl Surfaces {
     pub fn load(assets: &Path) -> Self {
         let folder = &assets.join("models/textures");
-        let load = |file: &'static str, relief: Option<Relief>| {
+        let load = |file: &'static str, relief: Relief| {
             let name = file.trim_end_matches(".png");
             let map = move |kind: &str| optional(&folder.join(format!("{name}_{kind}.png")));
             Detail {
                 normal: map("n").map(|texture| NormalMap {
                     texture,
-                    scale: relief.as_ref().map_or(1.0, |r| r.strength),
+                    scale: relief.strength,
                 }),
                 metallic_roughness: map("orm"),
-                height: relief.and_then(|Relief { metres, level, .. }| {
-                    Some(HeightMap {
-                        texture: map("h")?,
-                        metres,
-                        level,
-                    })
+                height: map("h").map(|texture| HeightMap {
+                    texture,
+                    metres: relief.metres,
+                    level: relief.level,
                 }),
                 ..Detail::default()
             }
         };
-        let reliefs = [Some(GRASS), Some(DIRT), Some(COBBLE), None, None];
+        let reliefs = [GRASS, DIRT, COBBLE];
         let mut details = [const { None }; Textures::FILES.len()];
         std::thread::scope(|scope| {
             let files = Textures::FILES.into_iter().zip(reliefs);
@@ -113,10 +109,6 @@ mod tests {
         let ground = surfaces.of(&textures, &textures.cobble);
         assert!(ground.normal.is_some() && ground.metallic_roughness.is_some());
         assert_eq!(ground.height.unwrap().metres, COBBLE.metres);
-        for stone in [&textures.stone, &textures.plain_stone] {
-            let wall = surfaces.of(&textures, stone);
-            assert!(wall.normal.is_some() && wall.height.is_none());
-        }
         assert_eq!(
             surfaces.of(&textures, &TextureData::white()),
             Detail::default()

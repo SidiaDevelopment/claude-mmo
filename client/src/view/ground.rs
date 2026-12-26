@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use engine::{Color, Layer, Material, MeshData, ModelError, TextureData, Vec2, Vertex};
+use engine::{Color, Layer, Material, MeshData, TextureData, Vec2, Vertex};
 use gamedata::MapDef;
 
 use super::layout::Layout;
@@ -27,7 +27,7 @@ const CLIFF_DIMMED: f32 = 0.35;
 /// the raised stones and the grass hide.
 const CLOSE: f32 = 0.01;
 /// In a town with hundreds of small slopes: that is as deep as things stand in it.
-const CLOSE_DESIGNED: f32 = 0.025;
+const CLOSE_PAINTED: f32 = 0.025;
 /// Squares outside the playable area that still count as near.
 const NEAR: f32 = 2.0;
 
@@ -202,7 +202,7 @@ pub fn material(textures: &Textures, has_cliffs: bool) -> Material {
 
 /// Whether steep ground is bare rock instead of stones being laid somewhere.
 pub fn has_cliffs(layout: &Layout) -> bool {
-    !layout.land.is_flat() && layout.design.is_none()
+    !layout.land.is_flat() && layout.painted.is_none()
 }
 
 pub fn corner_of((ix, iz): (i32, i32)) -> Vec2 {
@@ -252,9 +252,10 @@ fn split(layout: &Layout, block: Block, edge: bool, paved: bool) -> u32 {
     if places(4).any(|place| land.bare(at(place, 4)) > -0.5) {
         return FINE;
     }
-    let close = match layout.design {
-        Some(_) => CLOSE_DESIGNED,
-        None => CLOSE,
+    let close = if layout.painted.is_some() {
+        CLOSE_PAINTED
+    } else {
+        CLOSE
     };
     // Twice as fine as the heights.
     const PLACES: u32 = 16;
@@ -431,7 +432,7 @@ pub fn covers(layout: &Layout, at: Vec2) -> [f32; 2] {
     if layout.land.is_flat() {
         return [dirt, stones];
     }
-    if layout.design.is_some() {
+    if layout.painted.is_some() {
         let bare = BARE.cover(layout.land.bare(at) - 0.5);
         return [dirt.max(bare), stones];
     }
@@ -456,130 +457,22 @@ fn shade(layout: &Layout, at: Vec2) -> Color {
 
 /// The colour of a texture from far away.
 pub fn mean_color(texture: &TextureData) -> Color {
-    let pixels = Linear::new(texture, 1.0).pixels;
+    let linear = |c: u8| {
+        let c = f32::from(c) / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let table: Vec<f64> = (0..=255).map(|c| linear(c).into()).collect();
+    let pixels = texture.pixels().as_chunks::<4>().0;
     let mut sum = [0.0; 3];
-    for pixel in &pixels {
-        sum = [0, 1, 2].map(|i| sum[i] + f64::from(pixel[i]));
+    for pixel in pixels {
+        sum = [0, 1, 2].map(|i| sum[i] + table[usize::from(pixel[i])]);
     }
     let [r, g, b] = sum.map(|c| (c / pixels.len().max(1) as f64) as f32);
     Color::linear(r, g, b)
-}
-
-/// The surface colour of the ground from `corner` on over `size` metres, seen
-/// from above, without [`Vertex::color`]. Only for the light computation in
-/// Blender, which has no material like ours: coarse, but with the right colour
-/// everywhere.
-pub fn picture(
-    textures: &Textures,
-    layout: &Layout,
-    corner: Vec2,
-    size: Vec2,
-    pixels: u32,
-) -> Result<TextureData, ModelError> {
-    // Each pixel is the average of this many places in a row.
-    const PLACES: u32 = 4;
-    let grass = Linear::new(&textures.grass, GRASS);
-    let dirt = Linear::new(&textures.dirt, PAVED);
-    let hills = has_cliffs(layout);
-    let (stones, metres, relief) = if hills {
-        (&textures.dirt, CLIFF, BARE.relief)
-    } else {
-        (&textures.cobble, PAVED, COBBLE.relief)
-    };
-    let cobble = Linear::new(stones, metres);
-    let color_at = |at: Vec2| {
-        let (dirt, cobble) = (dirt.at(at), cobble.at(at));
-        let [dirt_cover, cobble_cover] = covers(layout, at);
-        let ground = mix(grass.at(at), dirt, share(dirt, dirt_cover, DIRT.relief));
-        mix(ground, cobble, share(cobble, cobble_cover, relief))
-    };
-    let paint_line = |y: u32, line: &mut [u8]| {
-        for (x, out) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            let mut sum = [0.0; 3];
-            for i in 0..PLACES * PLACES {
-                let inside = Vec2::new((i % PLACES) as f32, (i / PLACES) as f32) + 0.5;
-                let pixel = Vec2::new(x as f32, y as f32) + inside / PLACES as f32;
-                let color = color_at(corner + pixel / pixels as f32 * size);
-                sum = [0, 1, 2].map(|c| sum[c] + color[c]);
-            }
-            let color = sum.map(|c| to_srgb(c / (PLACES * PLACES) as f32));
-            *out = [color[0], color[1], color[2], 255];
-        }
-    };
-    let row = (pixels * 4) as usize;
-    let mut bytes = vec![0; row * pixels as usize];
-    let threads = std::thread::available_parallelism().map_or(4, usize::from);
-    let lines = (pixels as usize).div_ceil(threads);
-    std::thread::scope(|scope| {
-        for (i, some) in bytes.chunks_mut(row * lines).enumerate() {
-            let paint_line = &paint_line;
-            scope.spawn(move || {
-                for (y, line) in some.chunks_mut(row).enumerate() {
-                    paint_line((i * lines + y) as u32, line);
-                }
-            });
-        }
-    });
-    TextureData::new(pixels, pixels, bytes)
-}
-
-/// A repeating texture in linear light.
-struct Linear {
-    size: (u32, u32),
-    pixels: Vec<[f32; 3]>,
-    metres: f32,
-}
-
-impl Linear {
-    fn new(texture: &TextureData, metres: f32) -> Self {
-        let linear = |c: u8| {
-            let c = f32::from(c) / 255.0;
-            if c <= 0.04045 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        let table: Vec<f32> = (0..=255).map(linear).collect();
-        let pixels = texture.pixels().as_chunks::<4>().0.iter();
-        Self {
-            size: texture.size(),
-            pixels: pixels
-                .map(|[r, g, b, _]| [r, g, b].map(|c| table[usize::from(*c)]))
-                .collect(),
-            metres,
-        }
-    }
-
-    fn at(&self, metres: Vec2) -> [f32; 3] {
-        let part = (metres / self.metres).rem_euclid(Vec2::ONE);
-        let (width, height) = self.size;
-        let x = ((part.x * width as f32) as u32).min(width - 1);
-        let y = ((part.y * height as f32) as u32).min(height - 1);
-        self.pixels[(y * width + x) as usize]
-    }
-}
-
-/// How much of a layer is seen: the same as `layer_share` in the engine's
-/// `mesh.wgsl`.
-fn share([r, g, b]: [f32; 3], cover: f32, relief: f32) -> f32 {
-    let height = (0.3 * r + 0.6 * g + 0.1 * b).sqrt();
-    let x = cover * (1.0 + 2.0 * relief) + (height * 2.0 - 2.0) * relief;
-    let x = x.clamp(0.0, 1.0);
-    x * x * (3.0 - 2.0 * x)
-}
-
-fn mix(a: [f32; 3], b: [f32; 3], part: f32) -> [f32; 3] {
-    [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * part)
-}
-
-fn to_srgb(c: f32) -> u8 {
-    let c = if c <= 0.003_130_8 {
-        c * 12.92
-    } else {
-        c.powf(1.0 / 2.4) * 1.055 - 0.055
-    };
-    (c * 255.0).round() as u8
 }
 
 #[cfg(test)]
@@ -588,6 +481,15 @@ mod tests {
 
     use super::*;
     use crate::game::testing;
+
+    /// How much of a layer is seen: the same as `layer_share` in the engine's
+    /// `mesh.wgsl`.
+    fn share([r, g, b]: [f32; 3], cover: f32, relief: f32) -> f32 {
+        let height = (0.3 * r + 0.6 * g + 0.1 * b).sqrt();
+        let x = cover * (1.0 + 2.0 * relief) + (height * 2.0 - 2.0) * relief;
+        let x = x.clamp(0.0, 1.0);
+        x * x * (3.0 - 2.0 * x)
+    }
 
     #[test]
     fn away_from_the_edges_nothing_is_mixed() {
@@ -604,23 +506,23 @@ mod tests {
     #[test]
     fn each_kind_of_ground_is_where_it_belongs() {
         let data = testing::lands();
-        let layout = testing::layout(&data.maps["town"]);
-        assert!(!has_edge(&layout, Vec2::ZERO));
-        assert!(covers(&layout, Vec2::ONE)[1] > 1.0, "the square");
+        let layout = Layout::of(&data.maps["town"]);
+        assert!(covers(&layout, Vec2::new(2.0, -7.5))[1] > 1.0, "the square");
+        let layout = Layout::of(&data.maps["meadow"]);
         assert!(!has_edge(&layout, Vec2::new(28.0, 28.0)));
-        let [dirt, cobble] = covers(&layout, Vec2::new(30.0, 30.0));
-        assert!(dirt < 0.0 && cobble < 0.0, "grass");
+        let [dirt, rock] = covers(&layout, Vec2::new(30.0, 30.0));
+        assert!(dirt < 0.0 && rock < 0.0, "grass");
         assert!(has_edge(&layout, Vec2::new(0.0, -24.0)));
-        let [dirt, cobble] = covers(&layout, Vec2::new(0.0, -22.0));
-        assert!(dirt > 0.9 && cobble < 0.0, "the path");
+        let [dirt, rock] = covers(&layout, Vec2::new(0.0, -22.0));
+        assert!(dirt > 0.9 && rock < 0.0, "the path");
     }
 
     #[test]
     fn there_are_no_gaps_and_every_side_has_a_neighbour() {
         let textures = Textures::load(&testing::assets()).unwrap();
         let data = testing::lands();
-        for map in data.maps.iter().chain([&testing::designed()]) {
-            let parts = create(&textures, map, &testing::layout(map), 70.0);
+        for map in &data.maps {
+            let parts = create(&textures, map, &Layout::of(map), 70.0);
             // Every inner edge of a triangle is used once in each direction.
             let mut edges: HashMap<_, i32> = HashMap::new();
             let mut area = 0.0f64;
@@ -645,7 +547,7 @@ mod tests {
                 }
             }
             let mut whole = parts[1].floor.size;
-            if let Some(coast) = testing::layout(map).coast {
+            if let Some(coast) = Layout::of(map).coast {
                 whole.y = coast.edge - parts[1].floor.corner.y;
             }
             assert!((area - f64::from(whole.x * whole.y)).abs() < 1.0, "{area}");

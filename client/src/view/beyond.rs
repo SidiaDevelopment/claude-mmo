@@ -1,7 +1,5 @@
 //! What lies beyond the ground and the forest of the plan, for whoever sees
-//! farther than those reach. Nobody gets there, and the light computation knows
-//! nothing about it: it is not in the dump, and its light is taken from what
-//! lies next to it.
+//! farther than those reach. Nobody gets there.
 
 use engine::{MeshData, Vec2};
 use gamedata::MapDef;
@@ -12,6 +10,7 @@ use super::layout::Layout;
 use super::plan::{Object, Role};
 use super::props::Textures;
 use super::{forest, plan};
+use gamedata::map::look::Beyond;
 
 /// The world ends this far outside the playable area.
 const END: f32 = 236.0;
@@ -78,6 +77,9 @@ fn folded(at: Vec2, floor: &Floor) -> Vec2 {
 
 /// Trees that go on where the forest of the plan ends.
 pub fn trees(map: &MapDef, layout: &Layout) -> Vec<Object> {
+    if map.scene.look.beyond != Beyond::Forest {
+        return Vec::new();
+    }
     let mut random = layout.random(9);
     let (min, max) = (Vec2::from(map.min), Vec2::from(map.max));
     let size = max - min + 2.0 * END;
@@ -105,17 +107,8 @@ pub fn trees(map: &MapDef, layout: &Layout) -> Vec<Object> {
             light,
         });
     }
-    let object = |(i, tree): (usize, &Placed)| Object {
-        id: format!("beyond-{i}"),
-        prop: tree.prop,
-        role: Role::Forest,
-        transform: tree.transform(&layout.land),
-        at: tree.at,
-        lift: 0.0,
-        scale: tree.scale,
-        light: tree.light,
-    };
-    let trees = trees.iter().enumerate().map(object);
+    let trees = trees.iter();
+    let trees = trees.map(|tree| plan::object(&layout.land, Role::Forest, tree));
     trees.filter(|tree| layout.keeps(tree)).collect()
 }
 
@@ -129,7 +122,7 @@ mod tests {
         let data = testing::lands();
         let textures = Textures::load(&testing::assets()).unwrap();
         for map in &data.maps {
-            let layout = testing::layout(map);
+            let layout = Layout::of(map);
             let [_, outer] = ground::create(&textures, map, &layout, plan::SURROUNDINGS);
             let floor = &outer.floor;
             let mesh = ground(&textures, map, &layout, floor);
@@ -180,7 +173,7 @@ mod tests {
     fn the_forest_goes_on_outside_that_of_the_plan() {
         let data = testing::lands();
         for map in &data.maps {
-            let trees = trees(map, &testing::layout(map));
+            let trees = trees(map, &Layout::of(map));
             assert!((500..3500).contains(&trees.len()), "{}", trees.len());
             for tree in &trees {
                 let outside = (Vec2::from(map.min) - tree.at).max(tree.at - Vec2::from(map.max));

@@ -1,15 +1,15 @@
-//! Everything of a map that does not move. Obstacles are drawn exactly as
-//! large as their collision shape, so what you see is what blocks you; only
-//! tree crowns and roofs, high above the characters, are wider.
+//! Everything of a map that does not move: its things, and what follows from rules around
+//! them.
 
 use protocol::MapId;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use engine::{
-    load_gltf_sharing, Color, Context, Mat4, Mesh, ModelError, Quat, Ray, SurfaceDetail,
-    Surroundings, Vec2, Vec3,
+    load_gltf_sharing, Color, Context, InlandWater, Mat4, Mesh, ModelError, Quat, Ray,
+    SurfaceDetail, Surroundings, Vec2, Vec3, Water, WaterQuality,
 };
 use gamedata::{GameData, MapDef};
 
@@ -17,9 +17,10 @@ use super::atmosphere::{Look, HORIZON};
 use super::clock::Clock;
 use super::coast::Coast;
 use super::cobbles::Cobbles;
+use super::fresh_water::fresh_water;
 use super::grass::{Field, GrassOptions};
 use super::ground::Floor;
-use super::lamps::{self, Lamps, Lantern};
+use super::lamps::{Lamps, Lantern};
 use super::land::Land;
 use super::layout::Layout;
 use super::plan::{Object, Plan, Role};
@@ -28,9 +29,9 @@ use super::rain_cover::Things;
 use super::scene_options::ViewDistance;
 use super::shore::ShoreScene;
 use super::smoke::{Chimneys, Rising};
-use super::town::{fresh_water, Design, Moment as TownMoment, Seat, TownScene};
+use super::things::{Moment as ThingsMoment, Seat, ThingScene};
 use super::weather::Ground;
-use super::{beyond, forest, ground, masonry, raycast, townsfolk};
+use super::{beyond, forest, ground, townsfolk};
 use crate::ambience::heard::{Now, Sources};
 use crate::sea_sound::AtSea;
 use crate::weather::sound::Heard;
@@ -43,9 +44,6 @@ const PLANTS_FADE: (f32, f32) = (30.0, 44.0);
 const PLANTS_FROM: f32 = 1.2;
 /// Side of the squares in which plants are looked up.
 const PATCH: f32 = 16.0;
-/// Height of the oak's lowest branches and size of its crown, as modelled.
-const OAK_BRANCHES: f32 = 2.3;
-const OAK_CROWN: (f32, f32) = (3.0, 6.5);
 /// The light is worked out up to this far beyond the ground of a map, in metres:
 /// as far as one sees shade under trees. And from how
 /// deep below its lowest ground to how high above its highest.
@@ -53,21 +51,12 @@ const LIT_BEYOND: f32 = 30.0;
 const LIT_HEIGHTS: (f32, f32) = (-2.5, 14.0);
 /// As far out from the edge of the land as the pier reaches, and a little more.
 const LIT_AT_SEA: f32 = 40.0;
-/// A designed town is so large that the light around it has to be worked out in a
+/// A town at the sea is so large that the light around it has to be worked out in a
 /// smaller space, or it would be coarse: only over the near ground, from below its lowest
 /// to above its highest place, where only a spire is higher.
-const LIT_DESIGNED_HEIGHTS: (f32, f32) = (-2.0, 15.0);
+const LIT_TOWN_HEIGHTS: (f32, f32) = (-2.0, 15.0);
 
 const NOON: f32 = 12.0;
-
-struct Crown {
-    transform: Mat4,
-    look: Color,
-    /// Its extent, to hide it while it covers the player.
-    base: Vec3,
-    radius: f32,
-    height: f32,
-}
 
 /// Plants on a square of the ground.
 struct Patch {
@@ -90,14 +79,13 @@ pub struct Scenery {
     ground: Vec<Mesh>,
     /// Around both, for those who see far.
     ground_beyond: Option<Mesh>,
-    /// What was designed by hand.
-    town: Option<TownScene>,
+    things: ThingScene,
     /// Takes the place of `ground` if stones are to stand out of it.
     cobbles: Option<Cobbles>,
-    /// The wall around a town, ruins, and the objects of the map.
-    built: Vec<(Mesh, Mat4)>,
-    models: Vec<(Prop, Vec<(Mat4, Color)>)>,
-    crowns: Vec<Crown>,
+    /// The objects that stories use, and the portals.
+    objects: Vec<(Mesh, Mat4)>,
+    /// Fences and rocks.
+    around: Vec<(Prop, Vec<(Mat4, Color)>)>,
     forest: Vec<Object>,
     patches: Vec<Patch>,
     /// Drawn instead of the grass if there is to be none.
@@ -107,6 +95,8 @@ pub struct Scenery {
     rising: Vec<(Rising, Vec3)>,
     /// The sea and what is at it.
     shore: Option<ShoreScene>,
+    /// Streams and ponds of a map without a sea, and what is seen of them without water.
+    inland: Option<(Water, Mesh)>,
     /// Where rain falls.
     rained_on: Ground,
     /// Where the light of lanterns comes from.
@@ -181,68 +171,48 @@ impl Scenery {
     ) -> Result<Self, ModelError> {
         let whole = map;
         let map = &*Coast::land(map);
-        let shore = Coast::of(&map.key).map(|coast| ShoreScene::new(ctx, props, coast));
+        let things = &whole.scene.things;
+        let shore = Coast::of(map).map(|coast| ShoreScene::new(ctx, props, &coast, things));
         let shore = shore.transpose();
         let mut shore = shore.map_err(|e| ModelError::InvalidMesh(format!("the shore: {e:#}")))?;
-        let design = Design::of(map, &props.assets);
-        let design = design.map_err(|e| ModelError::InvalidMesh(format!("{e:#}")))?;
-        let town = design.as_deref();
-        let town = town
-            .map(|d| TownScene::new(ctx, props, d, sitting))
-            .transpose()?;
-        if let (Some(design), Some(shore)) = (&design, &mut shore) {
-            let (water, flat) = fresh_water(design)?;
-            shore.add_fresh_water(water, ctx.create_mesh(&flat)?);
+        let mut inland = None;
+        if let Some((water, flat)) = fresh_water(&whole.scene.waters)? {
+            let flat = ctx.create_mesh(&flat)?;
+            match &mut shore {
+                Some(shore) => shore.add_fresh_water(water, flat),
+                None => inland = Some((without_sea(water), flat)),
+            }
         }
-        let forges = town.iter().flat_map(TownScene::rising);
-        let forges = forges.filter(|(rising, _)| *rising == Rising::Sparks);
-        let forges = forges.map(|(_, at)| at).collect();
-        let sources = design.clone().map(|design| Sources::new(design, forges));
-        let layout = Rc::new(Layout::of(map, design));
-        let plan = Plan::new(map, &layout, &props.textures, |prop| props.bounds(prop))?;
-        let things = plan.objects.iter().map(|o| (o.prop, o.transform));
-        let things = Things::new(
-            whole,
-            layout.clone(),
-            &props.shelters,
-            things,
-            town.iter().flat_map(TownScene::shelters),
-            &props.assets,
-        );
-        let rained_on = Ground::new(things, shore.is_some());
-        let corners = plan
-            .floors
-            .first()
-            .map(|floor| lit_space(floor, &layout, &layout.land));
+        let layout = Rc::new(Layout::of(map));
+        let drawn = things.iter();
+        let drawn = drawn.filter(|thing| !shore.as_ref().is_some_and(|shore| shore.draws(thing)));
+        let drawn: Vec<_> = drawn.collect();
+        let things = ThingScene::new(ctx, props, &drawn, &layout.land, sitting)?;
+        let rising = things.rising();
+        let forges = rising
+            .iter()
+            .filter(|(rising, _)| *rising == Rising::Sparks);
+        let forges = forges.map(|(_, at)| *at).collect();
+        let sources = Sources::new(whole, forges);
+        let plan = Plan::new(map, &layout, &props.textures);
+        let pier = shore.iter().filter_map(ShoreScene::roof);
+        let roofs = Things::new(whole, layout.clone(), things.shelters().chain(pier));
+        let rained_on = Ground::new(roofs, shore.is_some());
+        let floor = plan.floors.first();
+        let corners = floor.map(|floor| lit_space(floor, &layout, &layout.land));
         let grass = Field::new(ctx, &props.grass, map, &layout, &plan.floors, &plan.objects)?;
         let look = |object: &Object| Color::WHITE.scaled(object.light);
         let tufts = patches(&plan.tufts);
-        let mut models: HashMap<Prop, Vec<(Mat4, Color)>> = HashMap::new();
-        let mut crowns = Vec::new();
-        let mut rising = town.as_ref().map_or_else(Vec::new, TownScene::rising);
-        let mut lanterns = town.as_ref().map_or_else(Vec::new, TownScene::lanterns);
+        let mut around: HashMap<Prop, Vec<(Mat4, Color)>> = HashMap::new();
+        let mut lanterns = things.lanterns();
         let (mut forest, mut plants) = (Vec::new(), Vec::new());
         for object in plan.objects {
-            let look = look(&object);
             match object.role {
-                Role::Crown => crowns.push(Crown {
-                    transform: object.transform,
-                    look,
-                    base: object.transform.w_axis.truncate()
-                        + Vec3::Y * (OAK_BRANCHES * object.scale),
-                    radius: OAK_CROWN.0 * object.scale,
-                    height: (OAK_CROWN.1 - OAK_BRANCHES) * object.scale,
-                }),
                 Role::Forest => forest.push(object),
                 Role::Plant => plants.push(object),
-                Role::Building | Role::Trunk | Role::Dressing | Role::Beyond => {
-                    let top = props.chimney(object.prop);
-                    let top = top.map(|top| object.transform.transform_point3(top));
-                    rising.extend(top.map(|top| (Rising::Smoke, top)));
-                    let glass = props.glass(object.prop);
-                    lanterns.extend(glass.map(|g| g.lantern(&object.transform)));
-                    let places = models.entry(object.prop).or_default();
-                    places.push((object.transform, look));
+                Role::Fence | Role::Beyond => {
+                    let places = around.entry(object.prop).or_default();
+                    places.push((object.transform, look(&object)));
                 }
             }
         }
@@ -255,25 +225,16 @@ impl Scenery {
             }
             None => None,
         };
-        let (mut flat, mut built, mut grounds) = (Vec::new(), Vec::new(), Vec::new());
-        let mut floors = plan.floors.into_iter();
-        for mut thing in plan.built {
-            props.surfaces.apply(&props.textures, &mut thing.mesh);
-            let floor = floors.next();
-            if floor.is_some() {
-                let vertices = thing.mesh.vertices.iter_mut();
-                let level = vertices.filter(|v| v.tangent == [0.0; 4]);
-                level.for_each(|v| v.tangent = ground::TANGENT);
+        let (mut flat, mut objects, mut grounds) = (Vec::new(), Vec::new(), Vec::new());
+        for (mut mesh, floor) in plan.grounds.into_iter().zip(plan.floors) {
+            props.surfaces.apply(&props.textures, &mut mesh);
+            let vertices = mesh.vertices.iter_mut();
+            let level = vertices.filter(|v| v.tangent == [0.0; 4]);
+            level.for_each(|v| v.tangent = ground::TANGENT);
+            for piece in ground::pieces(&mesh) {
+                flat.push(ctx.create_mesh(&piece)?);
             }
-            if let Some(floor) = floor {
-                for piece in ground::pieces(&thing.mesh) {
-                    flat.push(ctx.create_mesh(&piece)?);
-                }
-                grounds.push((thing.mesh, floor));
-            } else {
-                let mesh = ctx.create_mesh(&thing.mesh)?;
-                built.push((mesh, Mat4::from_translation(thing.at)));
-            }
+            grounds.push((mesh, floor));
         }
         for object in &whole.object {
             let Some(model) = &object.model else {
@@ -284,38 +245,28 @@ impl Scenery {
             let at = Vec3::new(x, layout.land.height(Vec2::new(x, z)), z);
             let turned = Quat::from_rotation_y(object.yaw_degrees.to_radians());
             let place = Mat4::from_rotation_translation(turned, at);
-            built.push((ctx.create_mesh(&mesh)?, place));
+            objects.push((ctx.create_mesh(&mesh)?, place));
         }
         if let Some(shore) = &shore {
             lanterns.extend(shore.lanterns());
         }
-        // A designed town has no wall towards the sea.
-        if let Some(coast) = layout.coast.filter(|_| layout.design.is_none()) {
-            let gate = masonry::gate(coast.edge, coast.opening);
-            let textures = &props.textures;
-            let mut gate = gate.textured(&textures.stone, &textures.plain_stone);
-            props.surfaces.apply(textures, &mut gate);
-            built.push((ctx.create_mesh(&gate)?, Mat4::IDENTITY));
-        }
-        let mut around: Vec<(Mesh, Mat4, Color)> = Vec::new();
+        let mut casting: Vec<(Mesh, Mat4, Color)> = Vec::new();
         let ground = flat.iter().chain(&ground_beyond);
-        around.extend(ground.map(|mesh| (mesh.clone(), Mat4::IDENTITY, Color::WHITE)));
-        let walls = built.iter().cloned();
-        around.extend(walls.map(|(mesh, at)| (mesh, at, Color::WHITE)));
-        around.extend(shore.iter().flat_map(ShoreScene::things));
-        around.extend(town.iter().flat_map(TownScene::things));
-        for (prop, places) in &models {
+        casting.extend(ground.map(|mesh| (mesh.clone(), Mat4::IDENTITY, Color::WHITE)));
+        let standing = objects.iter().cloned();
+        casting.extend(standing.map(|(mesh, at)| (mesh, at, Color::WHITE)));
+        casting.extend(shore.iter().flat_map(ShoreScene::things));
+        casting.extend(things.things());
+        for (prop, places) in &around {
             let mesh = props.mesh(*prop);
-            around.extend(places.iter().map(|(at, look)| (mesh.clone(), *at, *look)));
+            casting.extend(places.iter().map(|(at, look)| (mesh.clone(), *at, *look)));
         }
-        let crown = props.mesh(Prop::OakCrown);
-        around.extend(crowns.iter().map(|c| (crown.clone(), c.transform, c.look)));
         // Flowers are as thin as grass.
         let bushes = plants.iter().filter(|plant| plant.prop == Prop::Bush);
         let green = forest.iter().chain(bushes);
-        around.extend(green.map(|o| (props.mesh(o.prop).clone(), o.transform, look(o))));
+        casting.extend(green.map(|o| (props.mesh(o.prop).clone(), o.transform, look(o))));
         let (low, high) = corners.unwrap_or((Vec3::ZERO, Vec3::ONE));
-        let surroundings = Surroundings::new(low, high, around);
+        let surroundings = Surroundings::new(low, high, casting);
         let cobbles = Cobbles::new(ctx, layout.clone(), grounds)?;
         // Between houses there is more pavement than grass.
         let ground_texture = if map.safe {
@@ -325,31 +276,31 @@ impl Scenery {
         };
         Ok(Self {
             map: map.id,
-            look: Look::of(&map.key),
+            look: Look::of(&map.scene.look),
             land: layout.land.clone(),
             ground_color: ground::mean_color(ground_texture),
             props: props.clone(),
             ground: flat,
-            town,
+            things,
             ground_beyond,
             cobbles,
-            built,
             surroundings,
-            models: models.into_iter().collect(),
-            crowns,
+            objects,
+            around: around.into_iter().collect(),
             forest,
             patches: patches(&plants),
             tufts,
             grass,
             rising,
             shore,
+            inland,
             rained_on,
             lanterns,
             shared: shared.clone(),
             particles: Cell::new(false),
             dark: Cell::new(0.0),
             hour: Cell::new(NOON),
-            sources: sources.unwrap_or_default(),
+            sources,
         })
     }
 
@@ -359,12 +310,12 @@ impl Scenery {
 
     /// The seats of the townsfolk.
     pub fn seats(&self) -> &[Seat] {
-        self.town.as_ref().map_or(&[], |town| &town.seats)
+        &self.things.seats
     }
 
     /// Where things stand that are in the way of feet, but not of eyes.
     pub fn open(&self) -> &[Vec2] {
-        self.town.as_ref().map_or(&[], |town| &town.open)
+        &self.things.open
     }
 
     /// See [`Self::particles`](field@Self::particles).
@@ -463,17 +414,24 @@ impl Scenery {
                 let time = grass.wind_time.unwrap_or(time);
                 shore.draw(ctx, scene.water, time, frozen, lamps);
             }
-            None => ctx.set_water(None),
+            None => {
+                let wet = scene.water != WaterQuality::Off;
+                let inland = self.inland.as_ref();
+                ctx.set_water(inland.filter(|_| wet).map(|(water, _)| Water {
+                    quality: scene.water,
+                    time: Some(grass.wind_time.unwrap_or(time)),
+                    ..water.clone()
+                }));
+                if let Some((_, flat)) = inland.filter(|_| !wet) {
+                    ctx.draw(flat, Mat4::IDENTITY, Color::WHITE);
+                }
+            }
         }
-        for (mesh, transform) in &self.built {
+        for (mesh, transform) in &self.objects {
             ctx.draw(mesh, *transform, Color::WHITE);
         }
-        for (prop, places) in &self.models {
+        for (prop, places) in &self.around {
             ctx.draw_instanced(self.props.mesh(*prop), places.iter().copied());
-            if let Some(glass) = self.props.glass(*prop) {
-                let look = lamps::glass_look(ctx, lamps);
-                ctx.draw_instanced(&glass.mesh, places.iter().map(|(at, _)| (*at, look)));
-            }
         }
         let eye = ctx.camera().position;
         let to_subject = subject + Vec3::Y - eye;
@@ -482,25 +440,15 @@ impl Scenery {
             origin: eye,
             direction: to_subject.normalize_or(Vec3::Y),
         };
-        if let Some(town) = &self.town {
-            let now = TownMoment {
-                sight,
-                distance,
-                farther: scene.view.plants(),
-                lit: lamps,
-                wind: self.look.wind().max(grass.weather.numbers.wind),
-                passed,
-            };
-            town.draw(ctx, &now);
-        }
-        let crowns = self.crowns.iter().filter(|crown| {
-            let hit = raycast::cylinder(&sight, crown.base, crown.radius, crown.height);
-            hit.is_none_or(|d| d > distance)
-        });
-        ctx.draw_instanced(
-            self.props.mesh(Prop::OakCrown),
-            crowns.map(|c| (c.transform, c.look)),
-        );
+        let now = ThingsMoment {
+            sight,
+            distance,
+            farther: scene.view.plants(),
+            lit: lamps,
+            wind: self.look.wind().max(grass.weather.numbers.wind),
+            passed,
+        };
+        self.things.draw(ctx, &now);
         self.draw_forest(ctx, &sight, distance, scene.view);
         self.draw_plants(ctx, eye, &self.patches, scene.view);
         if !self.grass.draw(ctx, &grass) {
@@ -555,12 +503,23 @@ impl Scenery {
     }
 }
 
+/// Water of streams and ponds on a map that does not lie at the sea.
+fn without_sea(inland: InlandWater) -> Water {
+    /// So far below the ground nobody sees the sea that the engine always draws.
+    const DEEP: f32 = -500.0;
+    Water {
+        level: DEEP,
+        inland: Some(Arc::new(inland)),
+        ..Water::default()
+    }
+}
+
 /// The corners of the space in which the light is worked out.
 fn lit_space(ground: &Floor, layout: &Layout, land: &Land) -> (Vec3, Vec3) {
     let (low, high) = (ground.corner, ground.corner + ground.size);
-    if let (Some(_), Some(coast)) = (&layout.design, layout.coast) {
+    if let (Some(_), Some(coast)) = (&layout.painted, layout.coast) {
         let (lowest, highest) = land.extent();
-        let (bottom, top) = LIT_DESIGNED_HEIGHTS;
+        let (bottom, top) = LIT_TOWN_HEIGHTS;
         return (
             Vec3::new(low.x, lowest + bottom, low.y),
             Vec3::new(high.x, highest + top, coast.edge + LIT_AT_SEA),
@@ -614,11 +573,7 @@ mod tests {
         let data = testing::lands();
         let map = &data.maps["meadow"];
         let textures = Textures::load(&testing::assets()).unwrap();
-        // The bounds only matter for buildings.
-        let plan = Plan::new(map, &testing::layout(map), &textures, |_| {
-            (Vec3::ZERO, Vec3::ONE)
-        })
-        .unwrap();
+        let plan = Plan::new(map, &Layout::of(map), &textures);
         let mut plants = plan.objects;
         plants.retain(|o| o.role == Role::Plant);
         plants.extend(plan.tufts);

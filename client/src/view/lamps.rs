@@ -3,7 +3,7 @@
 use protocol::MapId;
 use std::cell::RefCell;
 
-use engine::{Color, Context, LocalLight, Mat4, Mesh, MeshData, PointLight, Vec3};
+use engine::{Color, Context, LocalLight, MeshData, PointLight, Vec3};
 
 /// Brightness of the glass, which is multiplied with the engine's strength of
 /// glowing surfaces if that is on: unlit, by day in the eternal noon, and at
@@ -15,24 +15,12 @@ const AT_NIGHT: f32 = 1.8;
 const WARM: Color = Color::linear(1.0, 0.72, 0.45);
 /// A little redder than the engine's, which is olive on our grass.
 const LIGHT: Color = Color::linear(1.0, 0.42, 0.19);
-/// Brightness of the light, as a factor: the lantern of a house hangs so close
-/// to its wall that the wall would be white.
-const AT_WALL: f32 = 0.45;
-
 /// How much stronger a fire is at noon than at night. The engine lets daylight outshine
 /// lamps wherever they are, but a hearth stands in the shade of its roof, where one works
 /// in its light by day as well.
 const FIRE_AT_NOON: f32 = 1.7;
 /// Smaller changes of the light are not worth telling the engine.
 const STEP: f32 = 0.01;
-
-/// The part of a model that glows, for the game to turn up and down.
-pub struct Glass {
-    pub mesh: Mesh,
-    /// Its middle, where the light comes from.
-    pub middle: Vec3,
-    pub strength: f32,
-}
 
 /// A lantern in the world.
 #[derive(Clone, Copy)]
@@ -146,35 +134,8 @@ impl Lamps {
     }
 }
 
-/// Where the light of this glass is in the model.
-pub fn middle(glass: &MeshData) -> Vec3 {
-    glass
-        .bounds()
-        .map_or(Vec3::ZERO, |(low, high)| (low + high) * 0.5)
-}
-
-impl Glass {
-    pub fn new(mesh: Mesh, middle: Vec3, at_wall: bool) -> Self {
-        Self {
-            mesh,
-            middle,
-            strength: if at_wall { AT_WALL } else { 1.0 },
-        }
-    }
-
-    /// `model`: where the lamp post or house stands.
-    pub fn lantern(&self, model: &Mat4) -> Lantern {
-        Lantern {
-            place: model.transform_point3(self.middle),
-            strength: self.strength,
-            fire: false,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::super::props::Prop;
     use super::*;
 
     #[test]
@@ -195,27 +156,17 @@ mod tests {
     }
 
     #[test]
-    fn lamp_posts_and_houses_have_one_lantern_each() {
-        let assets = crate::game::testing::assets();
-        for prop in Prop::ALL {
-            let mut model = engine::load_gltf(prop.path(&assets)).unwrap();
-            let before = model.indices.len();
-            let glass = split_glass(&mut model);
-            let lamp = matches!(
-                prop,
-                Prop::LampPost | Prop::House | Prop::HouseStone | Prop::HouseThatched
-            );
-            assert_eq!(glass.is_some(), lamp, "{prop:?}");
-            assert_eq!(model.indices.len(), before);
-            model.validate().unwrap();
-            let Some(glass) = glass else { continue };
-            glass.validate().unwrap();
-            let (low, high) = glass.bounds().unwrap();
-            assert!(
-                (high - low).max_element() < 0.4,
-                "one, not several: {prop:?}"
-            );
-            assert!((1.8..2.4).contains(&middle(&glass).y), "{prop:?}");
-        }
+    fn a_lamp_post_has_one_glass_and_a_barrel_none() {
+        let models = crate::game::testing::assets().join("models");
+        let load = |name: &str| engine::load_gltf(models.join(name)).unwrap();
+        assert!(split_glass(&mut load("barrel.gltf")).is_none());
+        let mut post = load("lamp_post.gltf");
+        let before = post.indices.len();
+        let glass = split_glass(&mut post).unwrap();
+        assert_eq!(post.indices.len(), before);
+        post.validate().unwrap();
+        glass.validate().unwrap();
+        let (low, high) = glass.bounds().unwrap();
+        assert!((high - low).max_element() < 0.4, "one, not several");
     }
 }

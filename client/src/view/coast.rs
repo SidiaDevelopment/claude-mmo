@@ -1,45 +1,38 @@
-//! Where a map meets the sea: a beach, a pier and boats along one of its edges.
+//! Where a map meets the sea: a beach along its edge towards +z, as its look says.
 //!
-//! In the map file the playable area goes on to the end of the pier, and boxes
-//! block the beach on both sides of the way there. All that belongs to the land
-//! (houses, wall, forest) follows from
-//! [`Coast::land`], the map without that part. What stands on the shore comes
-//! from `tools/blender/shore_layout.json`; [`super::shore`] draws it.
+//! The playable area goes on to the end of the pier. All that belongs to the land (grass,
+//! forest, the ground) follows from [`Coast::land`], the map without that part.
+//! [`super::shore`] draws the beach and the sea.
 
 use std::borrow::Cow;
 
 use engine::Vec2;
 use gamedata::{MapDef, Obstacle};
 
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Coast {
-    map: &'static str,
-    /// The land ends at this z; the sea lies towards +Z.
+    /// The land ends at this z.
     pub edge: f32,
-    /// From where to where along x the wall is open.
-    pub opening: (f32, f32),
-    /// The way over the sand to the pier, which begins at the edge: half its
-    /// width and its length.
+    /// Where the planks over the sand begin: at the edge.
+    pub gate: Vec2,
+    /// Half their width, and their length.
     pub way: (f32, f32),
 }
 
-/// Where the land of the town ends.
-pub const BEACH: f32 = 40.0;
-
-const COASTS: [Coast; 1] = [Coast {
-    map: "town",
-    edge: BEACH,
-    opening: (6.0, 10.0),
-    way: (1.5, 8.0),
-}];
-
 impl Coast {
-    pub fn of(map: &str) -> Option<&'static Self> {
-        COASTS.iter().find(|c| c.map == map)
+    pub fn of(map: &MapDef) -> Option<Self> {
+        let coast = map.scene.look.coast.as_ref()?;
+        let way = &coast.way;
+        Some(Self {
+            edge: coast.edge,
+            gate: Vec2::new(way.x, coast.edge),
+            way: (way.width / 2.0, way.length),
+        })
     }
 
     /// The map without what lies beyond its coast; the same map if it has none.
     pub fn land(map: &MapDef) -> Cow<'_, MapDef> {
-        let Some(coast) = Self::of(&map.key) else {
+        let Some(coast) = Self::of(map) else {
             return Cow::Borrowed(map);
         };
         let mut land = map.clone();
@@ -50,11 +43,6 @@ impl Coast {
             }
         });
         Cow::Owned(land)
-    }
-
-    /// Where the way through the wall begins.
-    pub fn gate(&self) -> Vec2 {
-        Vec2::new((self.opening.0 + self.opening.1) * 0.5, self.edge)
     }
 }
 
@@ -70,7 +58,7 @@ mod tests {
         let data = testing::data();
         let map = &data.maps["town"];
         let radius = data.game.player.radius;
-        let coast = Coast::of("town").unwrap();
+        let coast = Coast::of(map).unwrap();
         let world = CollisionWorld::new(map);
         let at = |x: f32, z: f32| protocol::Vec3 {
             x,
@@ -85,7 +73,7 @@ mod tests {
             }
             place
         };
-        let gate = coast.gate();
+        let gate = coast.gate;
         let start = at(gate.x, coast.edge - 5.0);
         assert!(walk(start, [gate.x, 60.0]).z > 59.5);
         // Past what stands on the deck, to its end.

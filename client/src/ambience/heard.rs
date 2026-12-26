@@ -1,12 +1,14 @@
 //! What is heard at a place at an hour: numbers only, so that it can be tested. Where
-//! the sounds come from is read from the design of the town, by the names of its
-//! models; a map without a design is open country.
-
-use std::sync::Arc;
+//! the sounds come from follows from what the things of the map do; a map where nobody
+//! lives is open country.
 
 use engine::{Vec2, Vec3};
 
-use crate::view::town::Design;
+use gamedata::map::component::Behaviour;
+use gamedata::MapDef;
+
+use crate::view::fresh_water::courses;
+use crate::view::settled::Settled;
 
 /// Sounds that go on, in the order of [`Heard::parts`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,7 +41,7 @@ pub const VOICES: [Voice; 9] = [
 type Day = [(f32, f32)];
 
 // The sun rises at about 6 and sets at about 18. When the stalls are open and who sits
-// outside in the evening is in `data/maps/town.people.toml`.
+// outside in the evening is in `data/maps/town.map`.
 const BUSTLE: &Day = &[
     (5.5, 0.0),
     (7.0, 0.6),
@@ -141,7 +143,8 @@ pub struct Heard {
 /// Where sounds come from on a map.
 #[derive(Default)]
 pub struct Sources {
-    design: Option<Arc<Design>>,
+    /// Where people live, if somebody does.
+    settled: Option<Settled>,
     market: Vec<Vec3>,
     taverns: Vec<Vec3>,
     brook: Vec<Vec3>,
@@ -153,26 +156,28 @@ pub struct Sources {
 
 impl Sources {
     /// `forges`: where the fires of forges burn.
-    pub fn new(design: Arc<Design>, forges: Vec<Vec3>) -> Self {
-        let named = |counts: &dyn Fn(&str) -> bool| -> Vec<Vec3> {
-            let things = design.things.iter().filter(|t| counts(t.model()));
-            things.map(|thing| thing.place()).collect()
+    pub fn new(map: &MapDef, forges: Vec<Vec3>) -> Self {
+        let that_do = |counts: &[Behaviour]| -> Vec<Vec3> {
+            let things = map.scene.things.iter();
+            let things = things.filter(|t| t.behaviour.is_some_and(|b| counts.contains(&b)));
+            things.map(|thing| thing.at.into()).collect()
         };
+        let settled = Settled::of(map);
         Self {
-            market: named(&|name| name.starts_with("market_")),
-            taverns: named(&|name| name == "tavern"),
-            brook: design.stream.course(),
-            fountains: named(&|name| name == "fountain"),
+            market: that_do(&[Behaviour::Market, Behaviour::MarketStall]),
+            taverns: that_do(&[Behaviour::Tavern]),
+            brook: courses(&map.scene.waters),
+            fountains: that_do(&[Behaviour::Fountain]),
             forges,
-            mills: named(&|name| name == "mill"),
-            church: named(&|name| name == "church").first().copied(),
-            design: Some(design),
+            mills: that_do(&[Behaviour::Mill]),
+            church: that_do(&[Behaviour::Church]).first().copied(),
+            settled: (map.safe || settled.has_outline()).then_some(settled),
         }
     }
 
     pub fn heard(&self, ears: Vec3, now: &Now) -> Heard {
-        let outside = self.design.as_ref();
-        let outside = outside.map_or(f32::INFINITY, |d| d.outside(Vec2::new(ears.x, ears.z)));
+        let outside = self.settled.as_ref();
+        let outside = outside.map_or(f32::INFINITY, |s| s.outside(Vec2::new(ears.x, ears.z)));
         let town = 1.0 - smooth(WALL.0, WALL.1, outside);
         let mixed = |in_town: f32| in_town * town + (1.0 - town);
         // Animals fall silent in the rain, and people go under a roof.
@@ -264,9 +269,8 @@ pub mod tests {
 
     fn town() -> Sources {
         let data = testing::data();
-        let design = Design::of(&data.maps["town"], &testing::assets());
         let [x, z] = data.people["town"].spots["anvil"].places[0];
-        Sources::new(design.unwrap().unwrap(), vec![Vec3::new(x, 10.0, z)])
+        Sources::new(&data.maps["town"], vec![Vec3::new(x, 10.0, z)])
     }
 
     fn level(heard: &Heard, voice: Voice) -> f32 {

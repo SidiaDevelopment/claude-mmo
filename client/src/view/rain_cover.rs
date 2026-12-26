@@ -1,19 +1,15 @@
 //! What keeps the rain off on a map: roofs, stalls, the pier. The engine lets drops
 //! end there and splash on it.
 
-use std::collections::HashMap;
-use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use engine::{load_gltf, Mat4, MeshData, RainCover, Shore, Vec2, Vec3};
+use engine::{Mat4, MeshData, RainCover, Shore, Vec2, Vec3};
 use gamedata::MapDef;
-use serde::Deserialize;
 
 use super::coast::Coast;
 use super::land::Land;
 use super::layout::Layout;
-use super::props::Prop;
 
 /// Side of a cell in metres.
 const CELL: f32 = 0.4;
@@ -21,38 +17,6 @@ const CELL: f32 = 0.4;
 const AROUND: f32 = 24.0;
 /// Something this far above the ears is a roof.
 const HEAD: f32 = 1.2;
-
-/// Where the pier stands, as [`super::shore`] reads it.
-const LAYOUT: &str = include_str!("../../../tools/blender/shore_layout.json");
-
-#[derive(Deserialize)]
-struct LayoutFile {
-    /// Model, x, y, z, degrees, scale.
-    things: Vec<(String, f32, f32, f32, f32, f32)>,
-}
-
-/// What of the models is needed, for all maps.
-#[derive(Default)]
-pub struct Shelters(HashMap<Prop, Arc<MeshData>>);
-
-impl Shelters {
-    /// Only its shape. Trees let the rain through.
-    pub fn add(&mut self, prop: Prop, model: &MeshData) {
-        if matches!(
-            prop,
-            Prop::House
-                | Prop::HouseStone
-                | Prop::HouseThatched
-                | Prop::Well
-                | Prop::MarketStall
-                | Prop::Barrel
-                | Prop::Crate
-                | Prop::HayBale
-        ) {
-            self.0.insert(prop, Arc::new(shape(model)));
-        }
-    }
-}
 
 pub fn shape(model: &MeshData) -> MeshData {
     MeshData {
@@ -75,38 +39,22 @@ pub struct Things {
 }
 
 impl Things {
-    /// `map`: as in the file, with its coast. `things`: every prop on it. `roofs`: other
-    /// shapes that keep the rain off.
+    /// `map`: as in the file, with its coast. `roofs`: shapes that keep the rain off, and
+    /// where they are.
     pub fn new(
         map: &MapDef,
         layout: Rc<Layout>,
-        shelters: &Shelters,
-        things: impl Iterator<Item = (Prop, Mat4)>,
         roofs: impl Iterator<Item = (Arc<MeshData>, Mat4)>,
-        assets: &Path,
     ) -> Self {
         let corner = Vec2::from(map.min) - AROUND;
         let size = (Vec2::from(map.max) + AROUND - corner) / CELL;
         let size = size.ceil().clamp(Vec2::ONE, Vec2::splat(2048.0));
-        let mut meshes: Vec<_> = roofs.collect();
-        for (prop, place) in things {
-            if let Some(mesh) = shelters.0.get(&prop) {
-                meshes.push((mesh.clone(), place));
-            }
-        }
-        if let Some(coast) = Coast::of(&map.key) {
-            match pier(coast, assets) {
-                Ok((pier, place)) => meshes.push((Arc::new(pier), place)),
-                // Rain falls through it then.
-                Err(error) => tracing::warn!("the pier keeps no rain off: {error:#}"),
-            }
-        }
         Self {
             corner,
             size: (size.x as usize, size.y as usize),
-            edge: Coast::of(&map.key).map_or(f32::INFINITY, |c| c.edge),
+            edge: Coast::of(map).map_or(f32::INFINITY, |c| c.edge),
             land: layout.land.clone(),
-            meshes,
+            meshes: roofs.collect(),
             layout,
         }
     }
@@ -149,18 +97,6 @@ impl Things {
     }
 }
 
-fn pier(coast: &Coast, assets: &Path) -> anyhow::Result<(MeshData, Mat4)> {
-    let layout: LayoutFile = serde_json::from_str(LAYOUT)?;
-    let found = layout.things.into_iter().find(|t| t.0 == "pier");
-    let (_, x, y, z, degrees, scale) =
-        found.ok_or_else(|| anyhow::anyhow!("the layout has no pier"))?;
-    let place = Mat4::from_translation(Vec3::new(x, y, z + coast.edge))
-        * Mat4::from_rotation_y(degrees.to_radians())
-        * Mat4::from_scale(Vec3::splat(scale));
-    let model = load_gltf(assets.join("models/pier.gltf"))?;
-    Ok((shape(&model), place))
-}
-
 pub fn has_roof(cover: &RainCover, ears: Vec3) -> bool {
     cover.height_at(ears.x, ears.z) > ears.y + HEAD + 1.0
 }
@@ -170,43 +106,38 @@ mod tests {
     use super::*;
     use crate::game::testing;
 
-    fn of(map: &MapDef, shelters: &Shelters, things: &[(Prop, Mat4)]) -> Things {
-        let layout = Rc::new(testing::layout(&Coast::land(map)));
-        let things = things.iter().copied();
-        let roofs = std::iter::empty();
-        Things::new(map, layout, shelters, things, roofs, &testing::assets())
+    /// With one model on it.
+    fn of(map: &MapDef, model: &str, place: Mat4) -> Things {
+        let layout = Rc::new(Layout::of(&Coast::land(map)));
+        let model = engine::load_gltf(testing::assets().join(model)).unwrap();
+        let roof = (Arc::new(shape(&model)), place);
+        Things::new(map, layout, std::iter::once(roof))
     }
 
     #[test]
     fn the_pier_and_roofs_keep_the_rain_off() {
-        let data = testing::lands();
-        let assets = testing::assets();
-        let mut shelters = Shelters::default();
-        shelters.add(Prop::House, &load_gltf(Prop::House.path(&assets)).unwrap());
-        shelters.add(Prop::Oak, &MeshData::plane(9.0));
-        assert_eq!(shelters.0.len(), 1);
-        let house = [(
-            Prop::House,
-            Mat4::from_translation(Vec3::new(3.0, 0.0, 2.0)),
-        )];
-        let things = of(&data.maps["town"], &shelters, &house);
-        let cover = things.cover(None).unwrap();
-        assert!(cover.height_at(3.0, 2.0) > 2.0);
-        assert!(has_roof(&cover, Vec3::new(3.0, 0.0, 2.0)));
-        assert!(!has_roof(&cover, Vec3::new(-20.0, 0.0, 2.0)));
-        // Drops end on the hills, which are no roofs.
+        let data = testing::data();
         let meadow = &data.maps["meadow"];
-        let hills = of(meadow, &shelters, &[]);
-        let hills = hills.cover(None).unwrap();
-        let knoll = Vec2::new(36.0, -30.0);
-        let top = Land::of(meadow).on(knoll);
+        // On the meadow at a place that is level.
+        let land = Land::of(meadow);
+        let house = land.on(Vec2::new(3.0, 2.0));
+        let things = of(meadow, "models/house.gltf", Mat4::from_translation(house));
+        let cover = things.cover(None).unwrap();
+        assert!(cover.height_at(3.0, 2.0) > house.y + 2.0);
+        assert!(has_roof(&cover, house));
+        assert!(!has_roof(&cover, land.on(Vec2::new(-20.0, 2.0))));
+        // Drops end on the hills, which are no roofs.
+        let top = land.on(Vec2::new(36.0, -30.0));
         assert!(top.y > 5.0);
-        assert!((hills.height_at(top.x, top.z) - top.y).abs() < 0.3);
-        assert!(!has_roof(&hills, top));
+        assert!((cover.height_at(top.x, top.z) - top.y).abs() < 0.3);
+        assert!(!has_roof(&cover, top));
         // The deck is as high as the land, and so only shows above lower ground.
-        let (pier, place) = pier(Coast::of("town").unwrap(), &assets).unwrap();
+        let town = &data.maps["town"].scene.things;
+        let pier = town.iter().find(|t| t.component.key == "pier").unwrap();
+        let model = testing::assets().join(pier.model.as_deref().unwrap());
+        let model = shape(&engine::load_gltf(model).unwrap());
         let mut sea = RainCover::new(Vec2::new(0.0, 40.0), CELL, (50, 100), -3.0).unwrap();
-        sea.add(&pier, place);
+        sea.add(&model, crate::view::things::transform(pier));
         let deck = sea.height_at(8.0, 60.0);
         assert!((-0.3..0.3).contains(&deck), "{deck}");
         assert!(!has_roof(&sea, Vec3::new(8.0, deck, 60.0)));

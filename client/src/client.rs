@@ -356,11 +356,12 @@ impl Client {
         }
         self.show_performance(ctx, now);
         if self.sky_window {
-            let map = self
-                .in_game()
-                .map_or("", |game| game.world.map.key.as_str());
             let thick = self.graphics.scene.clouds != CloudQuality::Off;
-            let own = Look::of(map).cloud_cover(thick);
+            let look = self
+                .in_game()
+                .map(|game| Look::of(&game.world.map.scene.look));
+            let look = look.unwrap_or_else(|| Look::of(&Default::default()));
+            let own = look.cloud_cover(thick);
             let weather = &mut self.weather.window;
             ui::sky::show(&egui, &mut self.sky_window, &mut self.sky, own, weather);
         }
@@ -891,7 +892,7 @@ impl InGame {
     fn place(&self, now: f64) -> Place<'_> {
         Place {
             map: self.world.map.id,
-            sky: &self.world.map.key,
+            sky: &self.world.map.scene.look.weather,
             time: self.world.server_time(now),
         }
     }

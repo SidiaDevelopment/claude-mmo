@@ -1,20 +1,26 @@
-//! Everything that stands in a designed town, and how much of it is drawn.
+//! The things of a map, instances of components: what each of them does, and how much of
+//! it is drawn.
+
+mod models;
+mod seats;
 
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
 
 use engine::{Color, Context, Mat4, Mesh, MeshData, ModelError, Ray, Sway, Vec2, Vec3};
 
-use super::super::lamps::{self, Lantern};
-use super::super::props::Props;
-use super::super::raycast;
-use super::super::smoke::Rising;
-use super::models::{self, TownModel};
-use super::seats::{self, Seat};
-use super::{Design, Thing};
+use gamedata::map::component::Behaviour;
+use gamedata::map::place::Placed;
 
-/// The sails of the windmill turn around their Z axis.
-const SAILS: &str = "mill_sails";
+use super::lamps::{self, Lantern};
+use super::land::Land;
+use super::props::Props;
+use super::raycast;
+use super::smoke::Rising;
+use models::{ThingModel, Wanted};
+pub use seats::Seat;
+
 /// Radians in a second without and with the strongest wind.
 const TURNING: (f32, f32) = (0.22, 1.5);
 /// Where they stand in pictures of scripts: not like a cross.
@@ -35,19 +41,11 @@ const WINDOW: f32 = 0.3;
 const BEFORE_WINDOW: f32 = 0.55;
 /// Brightness of a lit window next to white, at night.
 const PANE: Color = Color::linear(0.72, 0.31, 0.085);
-/// Things with these names have a box around them in which nobody can walk, but one sees
-/// through them: over the counter of a stall, below its cloth.
-const OPEN: [&str; 5] = [
-    "stall_",
-    "market_stall",
-    "market_barrow",
-    "net_rack",
-    "fish_rack",
-];
 /// Part of the houses in which somebody is up.
 const AWAKE: f32 = 0.75;
 
-struct Placed {
+/// Where one of a kind stands.
+struct Stands {
     transform: Mat4,
     /// A ball around it.
     middle: Vec3,
@@ -57,14 +55,14 @@ struct Placed {
 }
 
 struct Kind {
-    model: TownModel,
+    model: ThingModel,
     /// Nothing solid in a crown: it is hidden while it covers the player.
     is_tree: bool,
     is_sails: bool,
-    places: Vec<Placed>,
+    places: Vec<Stands>,
 }
 
-pub struct TownScene {
+pub struct ThingScene {
     kinds: Vec<Kind>,
     /// Of the places where somebody sits.
     pub seats: Vec<Seat>,
@@ -89,59 +87,91 @@ pub struct Moment {
     pub passed: f32,
 }
 
-impl TownScene {
+/// What makes things look the same: a model, how it moves in the wind, and what it does.
+type Look = (Arc<str>, Option<[u32; 3]>, Option<Behaviour>);
+
+/// `None`: nothing is drawn of it.
+fn look(thing: &Placed) -> Option<Look> {
+    let sway = thing.sway.map(|sway| sway.map(f32::to_bits));
+    Some((thing.model.clone()?, sway, thing.behaviour))
+}
+
+/// From the axes of the model to the map. Fences climb: every metre along them they are
+/// higher by the slope, with their posts still upright, and a little longer.
+pub fn transform(thing: &Placed) -> Mat4 {
+    let mut climb = Mat4::IDENTITY;
+    climb.x_axis.y = thing.slope;
+    let scale = thing.scale;
+    Mat4::from_translation(thing.at.into())
+        * Mat4::from_rotation_y(thing.yaw.to_radians())
+        * climb
+        * Mat4::from_scale(Vec3::new(scale * thing.stretch, scale, scale))
+}
+
+pub fn stands_at(thing: &Placed) -> Vec2 {
+    Vec2::new(thing.at[0], thing.at[2])
+}
+
+impl ThingScene {
     /// `sitting`: the places where somebody sits.
     pub fn new(
         ctx: &Context,
         props: &Props,
-        design: &Design,
+        things: &[&Placed],
+        land: &Land,
         sitting: &[Vec2],
     ) -> Result<Self, ModelError> {
         let start = std::time::Instant::now();
-        let mut placed: HashMap<&str, Vec<&Thing>> = HashMap::new();
-        for thing in &design.things {
-            placed.entry(thing.model()).or_default().push(thing);
+        let mut placed: BTreeMap<Look, Vec<&Placed>> = BTreeMap::new();
+        for thing in things {
+            if let Some(look) = look(thing) {
+                placed.entry(look).or_default().push(thing);
+            }
         }
-        let mut names: Vec<_> = placed
+        let near: Vec<&Placed> = seats::near(things, sitting).collect();
+        let shapes: HashSet<&str> = near.iter().filter_map(|t| t.model.as_deref()).collect();
+        let wanted: Vec<Wanted> = placed
             .keys()
-            .map(|name| (*name, sway(design, name)))
+            .map(|(model, moves, _)| Wanted {
+                model,
+                sway: moves.map(sway),
+                shape: shapes.contains(&**model),
+            })
             .collect();
-        names.sort_by_key(|(name, _)| *name);
-        let folder = props.assets.join("models");
-        let near: HashSet<&str> = seats::near(design, sitting).map(Thing::model).collect();
-        let mut models = models::load(ctx, &folder, &props.pictures, &names, &near)?;
-        let shapes: HashMap<&str, MeshData> = models
-            .iter_mut()
-            .zip(&names)
-            .filter_map(|(model, (name, _))| Some((*name, model.shape.take()?)))
-            .collect();
-        let seats = seats::measure(design, sitting, |name| shapes.get(name));
-        let stands = |thing: &Thing| Vec2::new(thing.place().x, thing.place().z);
-        let is_open = |thing: &&Thing| OPEN.iter().any(|name| thing.model().starts_with(name));
-        let open = design.things.iter().filter(is_open).map(stands).collect();
-        let kinds = models.into_iter().zip(&names).map(|(model, (name, _))| {
+        let models = models::load(ctx, &props.assets, &props.pictures, &wanted)?;
+        let shape = |name: &str| {
+            let mut known = models.iter().zip(&wanted);
+            known.find_map(|(model, w)| model.shape.as_ref().filter(|_| w.model == name))
+        };
+        let seats = seats::measure(&near, land, sitting, shape);
+        let open = things.iter().filter(|thing| {
+            // Over the counter of a stall, below its cloth.
+            let does = thing.behaviour;
+            matches!(does, Some(Behaviour::Stall | Behaviour::MarketStall))
+        });
+        let open = open.map(|thing| stands_at(thing)).collect();
+        let kinds = models.into_iter().zip(&placed);
+        let kinds = kinds.map(|(model, ((_, _, does), things))| {
             let (low, high) = model.bounds;
-            let things = placed.get(name).into_iter().flatten();
-            let places = things.map(|thing| {
-                let transform = thing.transform();
+            let places = things.iter().map(|thing| {
+                let transform = transform(thing);
                 let longest = transform.x_axis.length().max(transform.y_axis.length());
-                Placed {
+                Stands {
                     transform,
                     middle: transform.transform_point3((low + high) * 0.5),
                     radius: (high - low).length() * 0.5 * longest,
-                    awake: is_awake(thing.place()),
+                    awake: is_awake(thing.at.into()),
                 }
             });
             Kind {
-                is_tree: name.starts_with("tree"),
-                is_sails: *name == SAILS,
+                is_tree: *does == Some(Behaviour::Tree),
+                is_sails: *does == Some(Behaviour::Sails),
                 places: places.collect(),
                 model,
             }
         });
         let kinds: Vec<Kind> = kinds.collect();
-        let things = design.things.len();
-        tracing::info!(things, models = kinds.len(), took = ?start.elapsed(), "furnished the town");
+        tracing::info!(things = things.len(), models = kinds.len(), took = ?start.elapsed(), "placed the things");
         Ok(Self {
             kinds,
             seats,
@@ -235,7 +265,7 @@ impl TownScene {
         for kind in &self.kinds {
             let visible = kind.places.iter().filter_map(|placed| {
                 let size = shown(placed, now)?;
-                if kind.is_tree && covers(placed, now) {
+                if kind.is_tree && covers(&kind.model, placed, now) {
                     return None;
                 }
                 Some(if kind.is_sails {
@@ -260,18 +290,18 @@ impl TownScene {
     }
 }
 
-fn sway(design: &Design, name: &str) -> Option<Sway> {
-    let [strength, flutter, root] = design.sways.get(name)?.sway?;
-    Some(Sway {
+fn sway(numbers: [u32; 3]) -> Sway {
+    let [strength, flutter, root] = numbers.map(f32::from_bits);
+    Sway {
         strength,
         flutter,
         root: (root > 0.0).then_some(root),
         ..Sway::default()
-    })
+    }
 }
 
 /// How large a thing is drawn, as a part of its size. `None`: not at all.
-fn shown(placed: &Placed, now: &Moment) -> Option<f32> {
+fn shown(placed: &Stands, now: &Moment) -> Option<f32> {
     if placed.radius > ALWAYS {
         return Some(1.0);
     }
@@ -282,14 +312,16 @@ fn shown(placed: &Placed, now: &Moment) -> Option<f32> {
 }
 
 /// Whether the crown of a tree is between the camera and the player.
-fn covers(tree: &Placed, now: &Moment) -> bool {
-    let foot = tree.transform.w_axis.truncate();
+fn covers(model: &ThingModel, tree: &Stands, now: &Moment) -> bool {
+    // A crown without its trunk begins higher up.
+    let low = Vec3::Y * model.bounds.0.y.max(0.0);
+    let foot = tree.transform.transform_point3(low);
     let radius = tree.radius * 0.6;
     raycast::cylinder(&now.sight, foot, radius, tree.radius * 1.8).is_some_and(|d| d < now.distance)
 }
 
 /// Lanterns on brackets hang close to a wall.
-fn is_hung(model: &TownModel) -> bool {
+fn is_hung(model: &ThingModel) -> bool {
     // Nothing of it stands on the ground in front of its wall.
     model.bounds.0.y > 0.3 || model.bounds.1.y < 0.3
 }
@@ -304,8 +336,8 @@ fn is_awake(at: Vec3) -> bool {
 mod tests {
     use super::*;
 
-    fn placed(radius: f32) -> Placed {
-        Placed {
+    fn placed(radius: f32) -> Stands {
+        Stands {
             transform: Mat4::IDENTITY,
             middle: Vec3::ZERO,
             radius,

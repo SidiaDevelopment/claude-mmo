@@ -1,6 +1,5 @@
-//! The models of a designed town: what is drawn of them, and what their marks say.
+//! The models of the things of a map: what is drawn of them, and what their marks say.
 
-use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -26,7 +25,7 @@ struct Parsed {
     marks: Vec<Mark>,
 }
 
-pub struct TownModel {
+pub struct ThingModel {
     pub mesh: Mesh,
     /// Its lanterns' glass and its fires.
     pub glass: Option<Mesh>,
@@ -42,7 +41,7 @@ pub struct TownModel {
     pub sways: bool,
 }
 
-impl TownModel {
+impl ThingModel {
     /// The places of the marks that begin like this, in the model.
     pub fn marked<'a>(&'a self, begin: &'a str) -> impl Iterator<Item = Vec3> + 'a {
         let marks = self.marks.iter();
@@ -52,23 +51,31 @@ impl TownModel {
     }
 }
 
-/// Loads models in the order of their names, on all processor cores. `shapes`: of which
-/// the shape is needed as well.
+/// A model to be loaded.
+pub struct Wanted<'a> {
+    /// Path under the assets.
+    pub model: &'a str,
+    pub sway: Option<Sway>,
+    /// Whether its shape is needed as well.
+    pub shape: bool,
+}
+
+/// Loads models in this order, on all processor cores.
 pub fn load(
     ctx: &Context,
-    folder: &Path,
+    assets: &Path,
     pictures: &Pictures,
-    models: &[(&str, Option<Sway>)],
-    shapes: &HashSet<&str>,
-) -> Result<Vec<TownModel>, ModelError> {
-    let parsed = parse_all(folder, pictures, models)?;
+    models: &[Wanted],
+) -> Result<Vec<ThingModel>, ModelError> {
+    let parsed = parse_all(assets, pictures, models)?;
     let models = parsed.into_iter().zip(models);
-    let upload = |(Parsed { mut shape, marks }, (name, sway)): (Parsed, &(_, Option<Sway>))| {
+    let upload = |(Parsed { mut shape, marks }, wanted): (Parsed, &Wanted)| {
+        let sway = &wanted.sway;
         let bounds = shape.bounds().unwrap_or_default();
         let size = bounds.1 - bounds.0;
         let is_roof = sway.is_none() && size.cmpge(ROOF).all();
         let shelter = is_roof.then(|| Arc::new(rain_cover::shape(&shape)));
-        let kept = shapes.contains(name).then(|| rain_cover::shape(&shape));
+        let kept = wanted.shape.then(|| rain_cover::shape(&shape));
         let glass = lamps::split_glass(&mut shape);
         let windows: Vec<Vec3> = marks
             .iter()
@@ -78,7 +85,7 @@ pub fn load(
         let panes = panes(&shape, &windows);
         let mesh = ctx.create_mesh(&shape)?;
         let create = |mesh: Option<MeshData>| mesh.map(|m| ctx.create_mesh(&m)).transpose();
-        Ok(TownModel {
+        Ok(ThingModel {
             mesh: match sway {
                 Some(sway) => mesh.swaying(*sway),
                 None => mesh,
@@ -96,18 +103,18 @@ pub fn load(
 }
 
 fn parse_all(
-    folder: &Path,
+    assets: &Path,
     pictures: &Pictures,
-    models: &[(&str, Option<Sway>)],
+    models: &[Wanted],
 ) -> Result<Vec<Parsed>, ModelError> {
     let next = AtomicUsize::new(0);
     let done = Mutex::new(Vec::new());
     let work = || loop {
         let index = next.fetch_add(1, Ordering::Relaxed);
-        let Some((name, _)) = models.get(index) else {
+        let Some(wanted) = models.get(index) else {
             return;
         };
-        let parsed = parse(&folder.join(format!("{name}.gltf")), pictures);
+        let parsed = parse(&assets.join(wanted.model), pictures);
         let mut done = done.lock().unwrap_or_else(PoisonError::into_inner);
         done.push((index, parsed));
     };
@@ -169,25 +176,27 @@ fn panes(model: &MeshData, windows: &[Vec3]) -> Option<MeshData> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::Design;
+    use std::collections::BTreeSet;
+
     use super::*;
     use crate::game::testing;
 
-    /// Every model that the design names is there, whole, and has a mark for each of
-    /// its lanterns.
+    /// Every model that a map names is there, whole, and has a mark for each of its
+    /// lanterns.
     #[test]
-    fn all_models_of_the_town_can_be_loaded() {
-        let assets = testing::assets();
-        let town = Design::load(&assets.join("maps/town")).unwrap();
-        let names: Vec<_> = town
-            .sways
-            .keys()
-            .map(|name| (name.as_str(), None))
-            .collect();
-        assert!(names.len() > 200);
-        let folder = assets.join("models");
-        let parsed = parse_all(&folder, &Pictures::default(), &names).unwrap();
-        for (model, (name, _)) in parsed.iter().zip(&names) {
+    fn all_models_of_the_maps_can_be_loaded() {
+        let data = testing::data();
+        let things = data.maps.iter().flat_map(|map| &map.scene.things);
+        let models: BTreeSet<&str> = things.filter_map(|t| t.model.as_deref()).collect();
+        assert!(models.len() > 200);
+        let wanted = models.into_iter().map(|model| Wanted {
+            model,
+            sway: None,
+            shape: false,
+        });
+        let wanted: Vec<Wanted> = wanted.collect();
+        let parsed = parse_all(&testing::assets(), &Pictures::default(), &wanted).unwrap();
+        for (model, wanted) in parsed.iter().zip(&wanted) {
             model.shape.validate().unwrap();
             let windows: Vec<Vec3> = model
                 .marks
@@ -196,7 +205,7 @@ mod tests {
                 .map(Mark::position)
                 .collect();
             let panes = panes(&model.shape, &windows);
-            assert_eq!(panes.is_some(), !windows.is_empty(), "windows of {name}");
+            assert_eq!(panes.is_some(), !windows.is_empty(), "{}", wanted.model);
         }
     }
 }

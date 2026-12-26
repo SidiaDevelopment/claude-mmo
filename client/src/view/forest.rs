@@ -9,20 +9,21 @@ use super::plan::Object;
 use super::props::Prop;
 
 const COUNT: usize = 420;
-/// Around a designed town, whose wall is no rectangle, there is more room.
-const COUNT_DESIGNED: usize = 620;
+/// Around a town whose wall is no rectangle there is more room.
+const COUNT_AROUND_WALL: usize = 620;
 /// The first trees stand this far from the border.
 const FROM: f32 = 7.0;
-/// And this far from the wall of a designed town, which is a high one.
+/// And this far from such a wall, which is a high one.
 const FROM_WALL: f32 = 3.5;
 
 pub fn plant(map: &MapDef, layout: &Layout, surroundings: f32) -> Vec<Placed> {
     let mut random = layout.random(5);
     let (min, max) = (Vec2::from(map.min), Vec2::from(map.max));
     let mut trees: Vec<Placed> = Vec::new();
-    let (count, from) = match layout.design {
-        Some(_) => (COUNT_DESIGNED, FROM_WALL),
-        None => (COUNT, FROM),
+    let (count, from) = if layout.settled.has_outline() {
+        (COUNT_AROUND_WALL, FROM_WALL)
+    } else {
+        (COUNT, FROM)
     };
     // A map without room for that many still gets done.
     for _ in 0..count * 40 {
@@ -35,7 +36,7 @@ pub fn plant(map: &MapDef, layout: &Layout, surroundings: f32) -> Vec<Placed> {
         );
         let [keep, what, size] = [0; 3].map(|_| random.unit());
         let (yaw, light) = (random.angle(), random.range(0.82, 1.1));
-        let outside = layout.outside(map, at);
+        let outside = layout.outside(at);
         // Dense near the border, sparse far away.
         if outside < from || keep < outside / surroundings * 0.8 {
             continue;
@@ -95,37 +96,35 @@ pub fn covers(tree: &Object, sight: &engine::Ray, distance: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::testing;
 
     #[test]
     fn a_mixed_forest_outside_the_border() {
-        let data = crate::game::testing::lands();
-        for map in &data.maps {
-            let layout = crate::game::testing::layout(map);
-            let trees = plant(map, &layout, 70.0);
-            assert_eq!(trees.len(), COUNT);
-            for kind in [Prop::Conifer, Prop::Broadleaf, Prop::Oak] {
-                let share = trees.iter().filter(|t| t.prop == kind).count();
-                assert!(share > COUNT / 12, "{kind:?}: {share} on {}", map.key);
-            }
-            for tree in &trees {
-                let outside = (Vec2::from(map.min) - tree.at)
-                    .max(tree.at - Vec2::from(map.max))
-                    .max_element();
-                // Crowns stay outside as well.
-                assert!(outside > extent(tree.prop).0 * tree.scale, "{tree:?}");
-            }
+        let data = testing::data();
+        let map = &data.maps["meadow"];
+        let layout = Layout::of(map);
+        let trees = plant(map, &layout, 70.0);
+        assert_eq!(trees.len(), COUNT);
+        for kind in [Prop::Conifer, Prop::Broadleaf, Prop::Oak] {
+            let share = trees.iter().filter(|t| t.prop == kind).count();
+            assert!(share > COUNT / 12, "{kind:?}: {share}");
+        }
+        for tree in &trees {
+            // Crowns stay outside as well.
+            let crown = extent(tree.prop).0 * tree.scale;
+            assert!(layout.outside(tree.at) > crown, "{tree:?}");
         }
     }
 
     #[test]
-    fn around_a_designed_town_it_begins_behind_the_wall() {
-        let map = crate::game::testing::designed();
-        let layout = crate::game::testing::layout(&map);
+    fn around_a_town_it_begins_behind_the_wall() {
+        let map = testing::lands().maps["town"].clone();
+        let layout = Layout::of(&map);
         let trees = plant(&map, &layout, 70.0);
         assert!(trees.len() > COUNT, "{}", trees.len());
         for tree in &trees {
             let crown = extent(tree.prop).0 * tree.scale;
-            assert!(layout.outside(&map, tree.at) > crown, "{tree:?}");
+            assert!(layout.outside(tree.at) > crown, "{tree:?}");
         }
     }
 }

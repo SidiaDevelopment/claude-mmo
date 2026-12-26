@@ -15,7 +15,7 @@ use gamedata::{GameData, MapDef, Obstacle, People, Pose};
 use protocol::{ActivityId, EntityId, PersonId};
 
 use super::land;
-use super::town::Seat;
+use super::things::Seat;
 use crate::game::entities::{Entity, Kind};
 use crate::game::interpolation::lerp_angle;
 use crate::game::{ground_distance, yaw_towards, World};

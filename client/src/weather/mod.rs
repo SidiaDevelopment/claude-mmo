@@ -311,7 +311,7 @@ fn gust(time: f64) -> f32 {
 #[derive(Debug, Clone, Copy)]
 pub struct Place<'a> {
     pub map: MapId,
-    /// What its weather is drawn from, see [`Schedule::of`]: the key of the map.
+    /// What its weather is drawn from, see [`Schedule::of`]: a word of the map.
     pub sky: &'a str,
     pub time: f64,
 }

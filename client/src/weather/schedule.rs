@@ -55,9 +55,9 @@ pub struct Strike {
 }
 
 impl Schedule {
-    pub fn of(map: &str) -> Self {
+    pub fn of(word: &str) -> Self {
         Self {
-            fronts: Fronts::of(map),
+            fronts: Fronts::of(word),
         }
     }
 

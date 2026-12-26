@@ -257,7 +257,7 @@ mod tests {
         let sink = Sink::of(&material(&textures));
         assert!(sink.0[1] > sink.0[0] && sink.0[0] > 0.0);
         let map = &testing::lands().maps["town"];
-        let layout = testing::layout(map);
+        let layout = Layout::of(map);
         let [near, _] = ground::create(&textures, map, &layout, 70.0);
         let mut coarse = near.mesh;
         sink.apply(&mut coarse);
@@ -287,8 +287,10 @@ mod tests {
         }
         // Whatever is not grass and not in a list would have no stones.
         for vertex in &coarse.vertices {
-            if vertex.position[1] < 0.0 {
-                let place = Vec2::new(vertex.position[0], vertex.position[2]);
+            let place = Vec2::new(vertex.position[0], vertex.position[2]);
+            let sunk = vertex.position[1] < layout.land.height(place) - 1e-4;
+            // Steep earth, which nobody laid, has no stones.
+            if sunk && layout.on_way(place) > 0.0 {
                 let touches = |b: &Block| {
                     let from = ground::corner_of(*b);
                     let (lo, hi) = (from - 1e-3, from + BLOCK + 1e-3);

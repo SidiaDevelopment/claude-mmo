@@ -1,5 +1,6 @@
-//! The models and textures the world is built from. Loaded once and shared by
-//! all maps, so that walking through a portal does not read them again.
+//! The models and textures of what follows from rules on every map: trees, plants, the
+//! ground. Loaded once and shared by all maps, so that walking through a portal does not
+//! read them again.
 
 use std::fs::File;
 use std::io::BufReader;
@@ -7,27 +8,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{bail, Context as _};
-use engine::{
-    load_gltf_sharing, Context, Grass, Mesh, ModelError, Pictures, Sway, TextureData, Vec3,
-};
+use engine::{load_gltf_sharing, Context, Grass, Mesh, ModelError, Pictures, Sway, TextureData};
 
 use super::grass;
-use super::lamps::{self, Glass};
-use super::rain_cover::Shelters;
-use super::smoke::chimney;
 use super::surface::Surfaces;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Prop {
-    House,
-    HouseStone,
-    HouseThatched,
-    Well,
     Conifer,
     Broadleaf,
     Oak,
-    OakTrunk,
-    OakCrown,
     Rock,
     RockFlat,
     RockTall,
@@ -37,25 +27,13 @@ pub enum Prop {
     FlowersRed,
     FlowersBlue,
     Fence,
-    MarketStall,
-    Barrel,
-    Crate,
-    LampPost,
-    Signpost,
-    HayBale,
 }
 
 impl Prop {
-    pub const ALL: [Self; 24] = [
-        Self::House,
-        Self::HouseStone,
-        Self::HouseThatched,
-        Self::Well,
+    pub const ALL: [Self; 12] = [
         Self::Conifer,
         Self::Broadleaf,
         Self::Oak,
-        Self::OakTrunk,
-        Self::OakCrown,
         Self::Rock,
         Self::RockFlat,
         Self::RockTall,
@@ -65,12 +43,6 @@ impl Prop {
         Self::FlowersRed,
         Self::FlowersBlue,
         Self::Fence,
-        Self::MarketStall,
-        Self::Barrel,
-        Self::Crate,
-        Self::LampPost,
-        Self::Signpost,
-        Self::HayBale,
     ];
 
     pub fn path(self, assets: &Path) -> PathBuf {
@@ -80,15 +52,9 @@ impl Prop {
     /// Name of the model file without its ending.
     pub fn name(self) -> &'static str {
         match self {
-            Self::House => "house",
-            Self::HouseStone => "house_stone",
-            Self::HouseThatched => "house_thatched",
-            Self::Well => "well",
             Self::Conifer => "tree_conifer",
             Self::Broadleaf => "tree",
             Self::Oak => "tree_oak",
-            Self::OakTrunk => "tree_oak_trunk",
-            Self::OakCrown => "tree_oak_crown",
             Self::Rock => "rock",
             Self::RockFlat => "rock_flat",
             Self::RockTall => "rock_tall",
@@ -98,12 +64,6 @@ impl Prop {
             Self::FlowersRed => "flowers_red",
             Self::FlowersBlue => "flowers_blue",
             Self::Fence => "fence",
-            Self::MarketStall => "market_stall",
-            Self::Barrel => "barrel",
-            Self::Crate => "crate",
-            Self::LampPost => "lamp_post",
-            Self::Signpost => "signpost",
-            Self::HayBale => "hay_bale",
         }
     }
 
@@ -113,7 +73,7 @@ impl Prop {
         let (strength, flutter) = match self {
             Self::GrassTuft | Self::GrassTall | Self::FlowersRed | Self::FlowersBlue => (0.5, 0.01),
             Self::Bush => (0.25, 0.015),
-            Self::Broadleaf | Self::Oak | Self::OakCrown => (0.12, 0.02),
+            Self::Broadleaf | Self::Oak => (0.12, 0.02),
             Self::Conifer => (0.08, 0.015),
             _ => return None,
         };
@@ -123,21 +83,11 @@ impl Prop {
             ..Sway::default()
         })
     }
-
-    fn is_house(self) -> bool {
-        matches!(self, Self::House | Self::HouseStone | Self::HouseThatched)
-    }
 }
 
 pub struct Props {
     /// In the order of [`Prop::ALL`].
     meshes: Vec<Mesh>,
-    /// Where smoke leaves each kind of house.
-    chimneys: Vec<(Prop, Vec3)>,
-    /// What glows of a model, which is not in its mesh.
-    glasses: Vec<(Prop, Glass)>,
-    /// The shape of what keeps the rain off.
-    pub shelters: Shelters,
     pub textures: Textures,
     pub surfaces: Surfaces,
     pub grass: Grass,
@@ -152,73 +102,42 @@ pub struct Textures {
     pub grass: Arc<TextureData>,
     pub dirt: Arc<TextureData>,
     pub cobble: Arc<TextureData>,
-    /// Masonry; one repetition is 2 m.
-    pub stone: Arc<TextureData>,
-    /// The surface of one stone; one repetition is 1.2 m.
-    pub plain_stone: Arc<TextureData>,
 }
 
 impl Textures {
-    pub const FILES: [&str; 5] = [
-        "ground_grass.png",
-        "ground_dirt.png",
-        "ground_cobble.png",
-        "prop_stone_wall.png",
-        "prop_stone_plain.png",
-    ];
+    pub const FILES: [&str; 3] = ["ground_grass.png", "ground_dirt.png", "ground_cobble.png"];
 
     pub fn load(assets: &Path) -> anyhow::Result<Self> {
         let read = |name: &str| read_png(&assets.join("models/textures").join(name));
-        let [grass, dirt, cobble, stone, plain_stone] = Self::FILES;
+        let [grass, dirt, cobble] = Self::FILES;
         Ok(Self {
             grass: read(grass)?,
             dirt: read(dirt)?,
             cobble: read(cobble)?,
-            stone: read(stone)?,
-            plain_stone: read(plain_stone)?,
         })
     }
 
     /// In the order of [`Self::FILES`].
     pub fn all(&self) -> [&Arc<TextureData>; Self::FILES.len()] {
-        [
-            &self.grass,
-            &self.dirt,
-            &self.cobble,
-            &self.stone,
-            &self.plain_stone,
-        ]
+        [&self.grass, &self.dirt, &self.cobble]
     }
 }
 
 impl Props {
     pub fn load(ctx: &Context, assets: &Path) -> anyhow::Result<Self> {
-        let (mut chimneys, mut glasses) = (Vec::new(), Vec::new());
-        let mut shelters = Shelters::default();
         let pictures = Pictures::default();
-        let mut model = |prop: Prop| {
-            let mut data = load_gltf_sharing(prop.path(assets), &pictures)?;
-            let top = chimney(&data).filter(|_| prop.is_house());
-            chimneys.extend(top.map(|top| (prop, top)));
-            if let Some(glass) = lamps::split_glass(&mut data) {
-                let mesh = ctx.create_mesh(&glass)?;
-                let middle = lamps::middle(&glass);
-                glasses.push((prop, Glass::new(mesh, middle, prop.is_house())));
-            }
-            shelters.add(prop, &data);
-            let mesh = ctx.create_mesh(&data)?;
-            Ok(prop
-                .sway()
-                .map_or_else(|| mesh.clone(), |s| mesh.swaying(s)))
+        let model = |prop: Prop| {
+            let mesh = ctx.create_mesh(&load_gltf_sharing(prop.path(assets), &pictures)?)?;
+            Ok(match prop.sway() {
+                Some(sway) => mesh.swaying(sway),
+                None => mesh,
+            })
         };
-        let meshes = Prop::ALL.into_iter().map(&mut model);
+        let meshes = Prop::ALL.into_iter().map(model);
         let meshes = meshes.collect::<Result<_, ModelError>>()?;
         let textures = Textures::load(assets)?;
         Ok(Self {
             meshes,
-            chimneys,
-            glasses,
-            shelters,
             grass: ctx.create_grass(&grass::style(&textures))?,
             textures,
             surfaces: Surfaces::load(assets),
@@ -229,20 +148,6 @@ impl Props {
 
     pub fn mesh(&self, prop: Prop) -> &Mesh {
         &self.meshes[prop as usize]
-    }
-
-    pub fn glass(&self, prop: Prop) -> Option<&Glass> {
-        let found = self.glasses.iter().find(|(lamp, _)| *lamp == prop);
-        found.map(|(_, glass)| glass)
-    }
-
-    pub fn chimney(&self, prop: Prop) -> Option<Vec3> {
-        let found = self.chimneys.iter().find(|(house, _)| *house == prop);
-        found.map(|(_, top)| *top)
-    }
-
-    pub fn bounds(&self, prop: Prop) -> (Vec3, Vec3) {
-        self.mesh(prop).bounds()
     }
 }
 

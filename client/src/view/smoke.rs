@@ -3,11 +3,7 @@
 use protocol::MapId;
 use std::cell::RefCell;
 
-use engine::{Context, Emitter, Mat4, MeshData, ParticleStyle, SpawnArea, Vec3};
-
-/// Chimney pots end at the highest point of a house. What is this close below
-/// it belongs to them, in metres; the ridge is lower.
-const POTS: f32 = 0.03;
+use engine::{Context, Emitter, Mat4, ParticleStyle, SpawnArea, Vec3};
 
 /// What rises somewhere all the time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,38 +74,5 @@ fn smoke() -> ParticleStyle {
         size: [0.35, 1.9],
         color: smoke.color.map(|c| engine::Color { a: c.a * 0.7, ..c }),
         ..smoke
-    }
-}
-
-/// The middle of the chimney pots of a house: the models have no name for them,
-/// but nothing else is as high.
-pub fn chimney(house: &MeshData) -> Option<Vec3> {
-    let (_, highest) = house.bounds()?;
-    let pots = house.vertices.iter().map(|v| Vec3::from(v.position));
-    let pots = pots.filter(|p| p.y > highest.y - POTS);
-    let (low, high) = pots.fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(low, high), p| {
-        (low.min(p), high.max(p))
-    });
-    Some(((low + high) * 0.5).with_y(highest.y))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::props::Prop;
-    use super::*;
-
-    #[test]
-    fn every_house_has_a_chimney_of_the_right_size() {
-        let assets = crate::game::testing::assets();
-        for (house, x, z) in [
-            (Prop::House, 2.95, -1.35),
-            (Prop::HouseStone, 2.55, -0.9),
-            (Prop::HouseThatched, -4.45, 0.0),
-        ] {
-            let mesh = engine::load_gltf(house.path(&assets)).unwrap();
-            let top = chimney(&mesh).unwrap();
-            let off = (top - Vec3::new(x, 6.32, z)).abs().max_element();
-            assert!(off < 0.1, "{house:?}: {top}");
-        }
     }
 }
