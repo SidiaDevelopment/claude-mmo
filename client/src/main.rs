@@ -89,6 +89,10 @@ struct Options {
     /// answers. For looking at the client; nothing is saved.
     #[arg(long)]
     showcase: bool,
+    /// Straight into the world without any server, as --showcase: on this
+    /// map and at this place, or where the game begins. The editor's Play.
+    #[arg(long, value_name = "MAP[@X,Z]", num_args = 0..=1, default_missing_value = "", conflicts_with_all = ["script", "account"])]
+    play: Option<String>,
     /// Write what stands on every map into this folder, for the light
     /// computation in Blender, and end. Opens no window. The format is
     /// described in `client/LAYOUT.md`.
@@ -226,13 +230,38 @@ fn load_script(options: &Options) -> anyhow::Result<Option<Script>> {
     script::parse(&text, &variables).map(Some)
 }
 
+/// `town` or `town@12,-7.5`.
+fn parse_start(text: &str) -> anyhow::Result<(String, Option<[f32; 2]>)> {
+    let Some((map, at)) = text.split_once('@') else {
+        return Ok((text.to_owned(), None));
+    };
+    let place = at
+        .split_once(',')
+        .and_then(|(x, z)| Some([x.parse().ok()?, z.parse().ok()?]));
+    let place = place.with_context(|| format!("--play {text}: the place is X,Z"))?;
+    Ok((map.to_owned(), Some(place)))
+}
+
 fn run(options: Options) -> anyhow::Result<()> {
     let mut laps = laps::Laps::of("start");
     let script = load_script(&options)?;
     let visible = options.window_visible();
     let script_logs_in = script.as_ref().is_some_and(Script::logs_in);
     let account = options.account.as_ref().filter(|_| !script_logs_in);
-    let account = account.map(|path| SavedAccount::load(path));
+    let mut account = account.map(|path| SavedAccount::load(path));
+    let mut options = options;
+    if let Some(start) = options.play.take() {
+        options.showcase = true;
+        if !start.is_empty() {
+            let _ = showcase::START.set(parse_start(&start)?);
+        }
+        // The pretend server takes anybody.
+        account = Some(Ok(SavedAccount {
+            user: "play".to_owned(),
+            password: "play1234".to_owned(),
+            character: Some(showcase::HERO.to_owned()),
+        }));
+    }
     let data = options.data.clone().or_else(GameData::locate_dir);
     let data = data.context("cannot find the data directory; use --data")?;
     let assets = options.assets.clone().or_else(|| locate("assets"));

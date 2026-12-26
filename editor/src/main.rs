@@ -10,6 +10,7 @@ mod effects;
 mod fields;
 mod files;
 mod icons;
+mod play;
 mod preview;
 mod project;
 mod session;
@@ -202,6 +203,7 @@ struct Editor {
     workspace: Workspace,
     effects: Effects,
     viewer: viewer::Viewer,
+    play: play::Play,
     /// Made when a story is first opened: only then is the game data read.
     stories: Option<Stories>,
     /// The folder of the game data, with the stories.
@@ -549,6 +551,11 @@ impl Editor {
         let can = Can { save_all, ..can };
         let (workspace, effects) = (&mut self.workspace, &mut self.effects);
         let (stories, viewer) = (&mut self.stories, &mut self.viewer);
+        self.shell.playing = self.play.running();
+        if self.shell.maps.is_empty() {
+            self.shell.maps = play::maps(&self.base);
+        }
+        self.shell.play_failure(root.ctx());
         let mut commands = self.shell.menu(&mut root, can, |ui| match active {
             Active::Nothing => {}
             Active::Viewer => viewer.view_menu(ui),
@@ -738,6 +745,11 @@ impl Editor {
                     self.active = Active::Interface;
                     self.workspace.run(&Command::NewPanel);
                 }
+                Command::Play(map) => {
+                    let started = self.play.start(&self.base, map.as_deref());
+                    self.shell.play_failed = started.err();
+                }
+                Command::StopPlaying => self.play.stop(),
                 Command::Quit => {
                     if self.changed_paths().is_empty() {
                         quit = true;
@@ -1160,6 +1172,7 @@ fn run(options: Options) -> anyhow::Result<()> {
             effects,
             stories,
             viewer: viewer::Viewer::new(),
+            play: play::Play::default(),
             data,
             session: None,
             base,
@@ -1252,6 +1265,7 @@ mod tests {
             effects: Effects::new(start).unwrap(),
             stories: None,
             viewer: viewer::Viewer::new(),
+            play: play::Play::default(),
             data: data.clone(),
             session: None,
             base: assets.parent().unwrap().to_owned(),

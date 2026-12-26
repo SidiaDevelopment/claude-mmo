@@ -104,6 +104,9 @@ pub enum Command {
     Duplicate,
     Delete,
     Rename,
+    /// Start the game on this map, or where it begins.
+    Play(Option<String>),
+    StopPlaying,
 }
 
 /// A question about changes that are not saved.
@@ -129,6 +132,7 @@ const KEYS: Keys = &[
     ("Ctrl+W", "Close the tab"),
     ("Ctrl+Z, Ctrl+Y", "Undo, redo"),
     ("Ctrl+B", "Show or hide the Project panel"),
+    ("F5, Shift+F5", "Play, stop"),
 ];
 
 pub struct Shell {
@@ -143,6 +147,12 @@ pub struct Shell {
     pub files: Option<crate::files::Dialog>,
     /// How much of the left side the Project panel has, above the elements.
     pub split: f32,
+    /// The maps Play can begin on.
+    pub maps: Vec<String>,
+    /// The game that Play started runs.
+    pub playing: bool,
+    /// Why Play did not start the game.
+    pub play_failed: Option<String>,
 }
 
 impl Shell {
@@ -156,6 +166,9 @@ impl Shell {
             ask: None,
             files: None,
             split: 0.42,
+            maps: Vec::new(),
+            playing: false,
+            play_failed: None,
         }
     }
 
@@ -207,6 +220,12 @@ impl Shell {
         }
         if pressed(Modifiers::COMMAND, Key::B) {
             self.show_project = !self.show_project;
+        }
+        if pressed(Modifiers::SHIFT, Key::F5) {
+            asked.push(Command::StopPlaying);
+        }
+        if pressed(Modifiers::NONE, Key::F5) {
+            asked.push(Command::Play(None));
         }
         let frame = egui::Frame::new()
             .fill(STRIP)
@@ -265,6 +284,16 @@ impl Shell {
                         self.show_inspector = !self.show_inspector;
                     }
                     view(ui);
+                });
+                ui.menu_button("Play", |ui| {
+                    ui.set_min_width(230.0);
+                    item(ui, true, "Play", "F5", Command::Play(None));
+                    item(ui, self.playing, "Stop", "Shift+F5", Command::StopPlaying);
+                    ui.separator();
+                    for map in &self.maps {
+                        let text = format!("Play on {map}");
+                        item(ui, true, &text, "", Command::Play(Some(map.clone())));
+                    }
                 });
                 ui.menu_button("Help", |ui| {
                     if ui.button("Keyboard shortcuts").clicked() {
@@ -359,6 +388,23 @@ impl Shell {
 
     /// The question that is open, and the answer once it is given. `names`
     /// are the files with changes that it is about.
+    /// Says why the game did not start, until that is closed.
+    pub fn play_failure(&mut self, ctx: &egui::Context) {
+        let Some(why) = &self.play_failed else {
+            return;
+        };
+        let modal = egui::Modal::new(Id::unique("play failed")).show(ctx, |ui| {
+            ui.set_width(420.0);
+            ui.heading("Play");
+            ui.label(why);
+            ui.add_space(8.0);
+            ui.button("Close").clicked()
+        });
+        if modal.inner || modal.should_close() {
+            self.play_failed = None;
+        }
+    }
+
     pub fn question(&mut self, ctx: &egui::Context, names: &[String]) -> Option<(Ask, Answer)> {
         let ask = self.ask.clone()?;
         let mut answer = None;
