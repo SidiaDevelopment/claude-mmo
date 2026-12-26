@@ -579,7 +579,7 @@ impl GameData {
     /// For tools and the editor: the stories as they are in their files, also
     /// if something is wrong with them. `stories` of the data is empty.
     pub fn load_with_story_files(dir: impl AsRef<Path>) -> Result<(Self, StoryFiles), DataError> {
-        let (mut data, files) = Self::load_parts(dir.as_ref())?;
+        let (mut data, files) = Self::load_parts(dir.as_ref(), false)?;
         for draft in &files.maps.drafts {
             let key = &draft.file.key;
             let Some((map, people)) = data.maps.by_key(key).zip(data.people.by_key_mut(key)) else {
@@ -604,9 +604,20 @@ impl GameData {
 
     /// For the tool and the editor of maps: also if ways are missing or stale.
     pub fn load_map_sources(dir: impl AsRef<Path>) -> Result<MapSources, DataError> {
-        let (data, files) = Self::load_parts(dir.as_ref())?;
+        Self::map_sources(dir.as_ref(), false)
+    }
+
+    /// The same also if something is wrong with the maps, so that an editor can open them
+    /// and put it right. [`Self::check_maps`] says what it is. A file that is no map at all
+    /// is refused here as well.
+    pub fn load_maps_to_repair(dir: impl AsRef<Path>) -> Result<MapSources, DataError> {
+        Self::map_sources(dir.as_ref(), true)
+    }
+
+    fn map_sources(dir: &Path, broken: bool) -> Result<MapSources, DataError> {
+        let (data, files) = Self::load_parts(dir, broken)?;
         let claimed = files.claimed;
-        let stories = StoryFiles::read(dir.as_ref(), &data, files.retired_stories, claimed)?;
+        let stories = StoryFiles::read(dir, &data, files.retired_stories, claimed)?;
         Ok(MapSources {
             data,
             files: files.maps,
@@ -615,7 +626,8 @@ impl GameData {
         })
     }
 
-    fn load_parts(dir: &Path) -> Result<(Self, Files), DataError> {
+    /// `broken`: go on with what is left of maps that have problems.
+    fn load_parts(dir: &Path, broken: bool) -> Result<(Self, Files), DataError> {
         let mut retired = File::read(&dir.join("retired.toml"))?;
         let (items, item_ids) = numbered::<ItemId>(dir, "items.toml", &mut retired)?;
         let (monsters, _) = numbered::<MonsterId>(dir, "monsters.toml", &mut retired)?;
@@ -673,7 +685,7 @@ impl GameData {
             &retired_ids,
         );
         problems.retain(|problem| !problem.is_warning);
-        if !problems.is_empty() {
+        if !broken && !problems.is_empty() {
             return Err(DataError::Maps(problems));
         }
         let data = Self {

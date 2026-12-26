@@ -396,3 +396,20 @@ fn no_id_is_there_twice() {
         "{error}"
     );
 }
+
+#[test]
+fn a_broken_map_can_still_be_opened_to_repair_it() {
+    let folder = Folder::new("repair");
+    let file = folder.0.join("maps/town.map");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(
+        &file,
+        text.replace("\"map\": \"meadow\"", "\"map\": \"swamp\""),
+    )
+    .unwrap();
+    assert!(GameData::load_map_sources(&folder.0).is_err());
+    let sources = GameData::load_maps_to_repair(&folder.0).unwrap();
+    let checked = sources.data.check_maps(&sources.files, &sources.retired);
+    assert!(checked.problems.iter().any(|problem| !problem.is_warning));
+    assert_eq!(sources.files.drafts.len(), 2);
+}
