@@ -324,6 +324,8 @@ pub enum Step {
     /// The option with this in it.
     Choose(String),
     LeaveTalk,
+    /// To the first quest that somebody of the party offers.
+    QuestOffer(bool),
     ShopTab {
         selling: bool,
     },
@@ -799,6 +801,11 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
         "continue" => Step::TalkOn,
         "choose" => Step::Choose(args.remaining("a part of an option")?),
         "leave_talk" => Step::LeaveTalk,
+        "quest_offer" => match args.word("accept or decline")? {
+            "accept" => Step::QuestOffer(true),
+            "decline" => Step::QuestOffer(false),
+            other => bail!("expected accept or decline, not {other:?}"),
+        },
         "enter_portal" => Step::EnterPortal,
         "panel" => match args.word("a panel")? {
             "help" => Step::Panel(Some(Dock::Help)),
@@ -960,6 +967,8 @@ fn condition(args: &mut Args) -> Result<Condition> {
         "portal" => Condition::Portal,
         "shop_open" => Condition::ShopOpen,
         "talking" => Condition::Talking,
+        "usable" => Condition::Usable,
+        "quest_offer" => Condition::QuestOffer,
         "option" => Condition::Option(args.remaining("a part of an option").ok()),
         "quest" => {
             let key = args.word("the key of a story")?.to_owned();

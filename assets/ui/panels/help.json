@@ -406,7 +406,7 @@
             32.0
           ],
           "type": "text",
-          "text": "Talk, pick up loot",
+          "text": "Talk, use, pick up loot",
           "text_size": 16.5,
           "color": "text",
           "font": "body",

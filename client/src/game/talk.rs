@@ -6,6 +6,7 @@ use story::Who;
 
 use super::entities::{Entity, Kind};
 use super::log::Tone;
+use super::quests::QuestState;
 use super::World;
 
 /// The server is silent about a request to talk that it cannot grant, for
@@ -68,7 +69,8 @@ impl World {
     }
 
     /// Whether there is a story that begins with this one, now or at another
-    /// time: only the server knows whether they have something to say now.
+    /// time. Whether they have something to say now is what the marks tell, but
+    /// those come a moment later.
     pub fn has_words(&self, entity: &Entity) -> bool {
         let who = match entity.kind {
             Kind::Npc { id, .. } => Who::Npc(id),
@@ -193,8 +195,18 @@ impl World {
                 phase,
                 stage,
                 counts,
+                values,
+                time_left,
             } => {
-                self.on_quest(story, (phase, stage, counts), now);
+                let state = QuestState {
+                    phase,
+                    stage,
+                    counts,
+                    values,
+                    until: time_left.map(|left| now + f64::from(left)),
+                    changed: 0,
+                };
+                self.on_quest(story, state, now);
             }
             GameEvent::Notice { text } => self.on_notice(text, now),
             _ => {}

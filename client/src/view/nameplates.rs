@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use engine::egui::{self, Align2, Color32, FontId, Painter, Pos2, Rect, Stroke};
 use engine::{Context, Ray, Vec2, Vec3};
 use gamedata::Obstacle;
-use protocol::EntityId;
+use protocol::{EntityId, Mark};
 
 use super::actors::{portal_covers_player, Actors, Models};
 use super::dressing::distance_to;
@@ -51,9 +51,12 @@ const HIDDEN_TARGET: f32 = 0.3;
 /// Metres that a plate at its own place counts as nearer, so that two plates
 /// do not keep swapping.
 const KEEP_PLACE: f32 = 1.0;
-/// The width of the bubble next to a name, as a part of the size of its letters.
-const BUBBLE: f32 = 1.05;
-const BUBBLE_GAP: f32 = 6.0;
+/// How large a mark above a name is, and the space between the two.
+const MARK: f32 = 25.0;
+const MARK_GAP: f32 = 7.0;
+/// Names of useful objects end this near, in metres, and are so high above them.
+const OBJECT_WITHIN: f32 = 30.0;
+const OBJECT_HEIGHT: f32 = 1.1;
 /// How far a number rises, in pixels.
 const RISE: f32 = 70.0;
 
@@ -76,8 +79,8 @@ struct Plate<'a> {
     entity: &'a Entity,
     /// A second line.
     role: Option<&'a str>,
-    /// Has a bubble for one with something to say, perhaps not now.
-    speaks: bool,
+    /// What they have for the player, drawn above the name.
+    mark: Mark,
     style: Style,
     /// Bottom centre, before moving it out of the way.
     at: Pos2,
@@ -179,6 +182,7 @@ impl Nameplates {
             }
         }
         self.plates = shown;
+        name_objects(ctx, &painter, world, own_position);
         self.draw_numbers(ctx, &painter, (world, open), &drawn, now);
     }
 
@@ -198,11 +202,16 @@ impl Nameplates {
             let selected = world.target() == Some(*id);
             let villager = actors.villager(*id);
             let (feet, lower) = villager.unwrap_or_else(|| (world.drawn(entity, now).0, 0.0));
-            let speaks = world.has_words(entity);
+            let mark = world.mark(*id);
             let known_from_afar = entity.is_player() || entity.is_portal() || entity.is_shop();
             let away = feet.distance(own_position);
             let role = townsfolk::role(world, entity);
-            let counted = away * role.map_or(1.0, |_| TOWNSFOLK_NEARER);
+            // Whoever has something is seen from as far as the others.
+            let is_marked = mark != Mark::Nothing;
+            let counted = away
+                * role
+                    .filter(|_| !is_marked)
+                    .map_or(1.0, |_| TOWNSFOLK_NEARER);
             let role = role.filter(|_| away < ROLE_WITHIN);
             let (mut style, clear) = Style::at(counted, view, selected, !known_from_afar);
             style.bar |= entity.hp < entity.max_hp;
@@ -229,10 +238,10 @@ impl Nameplates {
                 id: *id,
                 entity,
                 role,
-                speaks,
+                mark,
                 style,
                 at,
-                rect: plate_rect(painter, at, (entity, speaks), role, style),
+                rect: plate_rect(painter, at, (entity, mark), role, style),
                 opacity: match (hidden, selected) {
                     (false, _) => clear,
                     (true, true) => HIDDEN_TARGET,
@@ -299,9 +308,28 @@ impl Nameplates {
     }
 }
 
-/// Somebody of the town without a word for the player.
+/// What can be used now has a name while the player is near.
+fn name_objects(ctx: &Context, painter: &Painter, world: &World, own_position: Vec3) {
+    for object in world.useful_objects() {
+        let place = world.place_of(object);
+        let away = place.distance(own_position);
+        let clear = ((OBJECT_WITHIN - away) * 0.3).clamp(0.0, 1.0);
+        let Some(at) = project(ctx, place + Vec3::Y * OBJECT_HEIGHT).filter(|_| clear > 0.0) else {
+            continue;
+        };
+        let mut painter = painter.clone();
+        painter.set_opacity(clear);
+        let font = FontId::proportional(19.0);
+        let line = painter.layout_no_wrap(object.name.clone(), font.clone(), STEP);
+        label(&painter, at, &object.name, STEP, font);
+        let up = line.size().y + MARK_GAP + MARK * 0.5;
+        draw_mark(&painter, at - egui::vec2(0.0, up), MARK, Mark::Step);
+    }
+}
+
+/// Somebody of the town with nothing for the player.
 fn is_passer_by(plate: &Plate) -> bool {
-    matches!(plate.entity.kind, Kind::Townsperson { .. }) && !plate.speaks
+    matches!(plate.entity.kind, Kind::Townsperson { .. }) && plate.mark == Mark::Nothing
 }
 
 /// Whether one sees through what the obstacle is there for. `open`: where such things
@@ -432,18 +460,18 @@ fn role_font(style: Style) -> FontId {
 fn plate_rect(
     painter: &Painter,
     at: Pos2,
-    (entity, speaks): (&Entity, bool),
+    (entity, mark): (&Entity, Mark),
     role: Option<&str>,
     style: Style,
 ) -> Rect {
     let (name, color, size) = plate_text(entity, style);
-    let mut text = painter
+    let text = painter
         .layout_no_wrap(name, FontId::proportional(size), color)
         .size();
-    if speaks {
-        // The bubble is at the left, and the name stays in the middle.
-        text.x += 2.0 * (size * BUBBLE + BUBBLE_GAP);
-    }
+    let above = match mark {
+        Mark::Nothing => 0.0,
+        _ => MARK * style.size + MARK_GAP,
+    };
     let size = BAR * style.size;
     let (width, bar) = if has_bar(entity, style) {
         (text.x.max(size.x + 4.0), size.y + 5.0)
@@ -455,7 +483,7 @@ fn plate_rect(
         (text.x.max(role.x), role.y)
     };
     Rect::from_min_max(
-        egui::pos2(at.x - width * 0.5, at.y - text.y - bar),
+        egui::pos2(at.x - width * 0.5, at.y - text.y - bar - above),
         egui::pos2(at.x + width * 0.5, at.y + 2.0),
     )
 }
@@ -464,12 +492,15 @@ fn draw_plate(painter: &Painter, at: Pos2, plate: &Plate) {
     let (entity, style) = (plate.entity, plate.style);
     let (name, color, size) = plate_text(entity, style);
     let font = FontId::proportional(size);
-    if plate.speaks {
-        let line = painter.layout_no_wrap(name.clone(), font.clone(), color);
-        let (width, bottom) = (plate.rect.width(), plate.rect.bottom());
-        let up = bottom - plate.rect.top() - line.size().y * 0.5;
-        let half = (line.size().x * 0.5 + BUBBLE_GAP + size * BUBBLE * 0.5).min(width * 0.5);
-        bubble(painter, at + egui::vec2(-half, 2.0 - up), size * BUBBLE);
+    if plate.mark != Mark::Nothing {
+        let size = MARK * style.size;
+        let top = at.y - plate.rect.height() + 2.0;
+        draw_mark(
+            painter,
+            egui::pos2(at.x, top + size * 0.5),
+            size,
+            plate.mark,
+        );
     }
     if !has_bar(entity, style) {
         let height = plate.role.map_or(0.0, |role| {
@@ -493,6 +524,68 @@ fn draw_plate(painter: &Painter, at: Pos2, plate: &Plate) {
     }
 }
 
+/// What somebody has for the player: each has a shape and a colour of its own.
+fn draw_mark(painter: &Painter, middle: Pos2, size: f32, mark: Mark) {
+    match mark {
+        Mark::Nothing => {}
+        Mark::Talk => bubble(painter, middle, size * 0.85),
+        Mark::Step => arrow(painter, middle, size),
+        Mark::New => {
+            diamond(painter, middle, size, theme::GOLD);
+            exclamation(painter, middle, size);
+        }
+        Mark::HandIn => {
+            painter.circle_filled(middle, size * 0.5 + 2.0, INK);
+            painter.circle_filled(middle, size * 0.5, theme::GAIN);
+            let at = |x: f32, y: f32| middle + egui::vec2(x, y) * size;
+            let tick = vec![at(-0.24, 0.02), at(-0.06, 0.2), at(0.25, -0.18)];
+            painter.add(egui::Shape::line(tick, Stroke::new(size * 0.14, INK)));
+        }
+    }
+}
+
+/// Around marks and in them.
+const INK: Color32 = Color32::from_rgb(24, 20, 14);
+/// The next step of a quest.
+const STEP: Color32 = Color32::from_rgb(122, 200, 255);
+/// Somebody who has only something to say.
+const WORDS: Color32 = Color32::from_rgb(232, 226, 210);
+
+fn polygon(painter: &Painter, points: Vec<Pos2>, fill: Color32) {
+    let edge = Stroke::new(4.0, INK);
+    painter.add(egui::Shape::closed_line(points.clone(), edge));
+    painter.add(egui::Shape::convex_polygon(points, fill, Stroke::NONE));
+}
+
+fn diamond(painter: &Painter, middle: Pos2, size: f32, fill: Color32) {
+    let half = size * 0.56;
+    let corners = [(0.0, -half), (half, 0.0), (0.0, half), (-half, 0.0)];
+    let corners = corners.map(|(x, y)| middle + egui::vec2(x, y));
+    polygon(painter, corners.to_vec(), fill);
+}
+
+fn exclamation(painter: &Painter, middle: Pos2, size: f32) {
+    let line = Rect::from_center_size(
+        middle - egui::vec2(0.0, size * 0.09),
+        egui::vec2(size * 0.13, size * 0.36),
+    );
+    painter.rect_filled(line, size * 0.05, INK);
+    painter.circle_filled(middle + egui::vec2(0.0, size * 0.24), size * 0.08, INK);
+}
+
+/// Points down at whoever, or whatever, is next.
+fn arrow(painter: &Painter, middle: Pos2, size: f32) {
+    let at = |(x, y): (f32, f32)| middle + egui::vec2(x, y) * size;
+    let stem = [(-0.17, -0.5), (0.17, -0.5), (0.17, 0.0), (-0.17, 0.0)].map(at);
+    let head = [(-0.44, -0.04), (0.44, -0.04), (0.0, 0.5)].map(at);
+    polygon(painter, stem.to_vec(), STEP);
+    polygon(painter, head.to_vec(), STEP);
+    // The edge of the head does not cross the stem.
+    let joint = [(-0.17, -0.2), (0.17, -0.2), (0.17, 0.05), (-0.17, 0.05)].map(at);
+    let inside = egui::Shape::convex_polygon(joint.to_vec(), STEP, Stroke::NONE);
+    painter.add(inside);
+}
+
 /// A speech bubble with three dots, `size` wide.
 fn bubble(painter: &Painter, middle: Pos2, size: f32) {
     let body = Rect::from_center_size(
@@ -507,15 +600,11 @@ fn bubble(painter: &Painter, middle: Pos2, size: f32) {
             egui::pos2(left + size * 0.22, bottom + size * 0.26 + by),
         ]
     };
-    let dark = Color32::from_black_alpha(215);
+    let dark = INK;
     painter.rect_filled(body.expand(1.5), size * 0.28, dark);
     painter.add(egui::Shape::convex_polygon(tail(1.5), dark, Stroke::NONE));
-    painter.rect_filled(body, size * 0.24, theme::GOLD);
-    painter.add(egui::Shape::convex_polygon(
-        tail(0.0),
-        theme::GOLD,
-        Stroke::NONE,
-    ));
+    painter.rect_filled(body, size * 0.24, WORDS);
+    painter.add(egui::Shape::convex_polygon(tail(0.0), WORDS, Stroke::NONE));
     for x in [-0.25, 0.0, 0.25] {
         let dot = body.center() + egui::vec2(size * x, 0.0);
         painter.circle_filled(dot, size * 0.075, dark);

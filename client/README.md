@@ -93,12 +93,12 @@ itself stays as it is until an option is changed. Unknown keys are kept. With
 |---|---|
 | W A S D or arrows | move, relative to the camera |
 | right mouse drag, wheel | turn the camera, zoom |
-| left click | select a player or monster, talk to whoever has a speech bubble at their name (within 4 m), pick up your own loot |
+| left click | select a player or monster, talk to people (within 4 m), pick up your own loot |
 | Tab | select the next monster, nearest first |
 | F | attack on / off |
 | 1 2 3 4 | Power Strike, Whirlwind, Fire Bolt, Mend (cost mana, have a cooldown) |
 | 5, 6 | drink a health potion, a mana potion |
-| E | pick up your nearest loot; next to somebody with something to say: talk; close the shop |
+| E | pick up your nearest loot; next to somebody with something to say: talk; next to something that is of use: use it; close the shop |
 | in a conversation | E, Space or Enter go on after a line, 1 to 9 choose an answer, Esc leaves; the mouse does all of it. Moving works (more than 6 m away it ends); attack, skills and potions do nothing until 0.4 s after it |
 | I | inventory |
 | O | friends, party, guild |
@@ -119,7 +119,11 @@ Everything but moving also has a button. Walk into a portal to change the map.
 - **Quests** (L): the active ones with what to do now, and below them, folded,
   those that are over. What the three that changed last ask for also stands at
   the right edge of the screen while no window is open there; Options, Display
-  switches that off.
+  switches that off. A time limit counts down in both. Whoever has something
+  for you has a mark above their head: a golden diamond with a "!" is a new
+  quest, a blue arrow the next step of one, a green circle with a tick its end,
+  a pale speech bubble something to say. The arrow also stands over things
+  to use. When somebody of the party begins a quest you may be asked to join.
 - **Another player**: click them; the frame at the top has Trade, Whisper,
   Party and Guild.
 - **Menu** (the button at the top right, or Esc when nothing is open and nobody
@@ -361,6 +365,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `shop open`, `shop close`, `shop buy`, `shop sell` | the window is open (at the end of what the merchant says), closed, shows that tab |
 | `walk_to_person KEY [DISTANCE]` | there; `KEY` is an NPC or one of the people of the map |
 | `talk KEY`, `continue`, `choose TEXT`, `leave_talk` | the server has answered: with a line, something to choose, or the end. `TEXT` is a part of an option |
+| `quest_offer accept\|decline` | at once; the first quest that somebody of the party offers |
 | `buy TEMPLATE [N]`, `sell TEMPLATE [N]` | the server has done it |
 | `trade invite NAME`, `trade accept`, `trade decline` | asked the server |
 | `trade offer TEMPLATE`, `trade take_back TEMPLATE`, `trade gold N` | the server shows the new offer |
@@ -370,7 +375,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `friend add\|remove NAME`, `ignore add\|remove NAME` | the server has done it |
 | `party invite\|kick NAME`, `party accept\|decline\|leave` | the server has done it |
 | `guild create NAME`, `guild invite\|kick NAME`, `guild accept\|decline\|leave` | the server has done it |
-| `cue NAME` | showcase only: the pretend server does something. `cue townsfolk HOUR`, `townsfolk_walk PERSON FROM TO [METRES]` (already so far on the way), `townsfolk_put PERSON SPOT [PLACE]`, `townsfolk_crowd DOING` and `townsfolk_gone [PERSON]` are about the people of the town (`showcase/folk.rs`); `cue players_gone` takes the other players away; `story_kill MONSTER N`, `story_reach SPOT`, `story_notice TEXT`, `story_long` and `story_many` are about conversations and quests (`showcase/tale.rs`, which runs the real stories) |
+| `cue NAME` | showcase only: the pretend server does something. `cue townsfolk HOUR`, `townsfolk_walk PERSON FROM TO [METRES]` (already so far on the way), `townsfolk_put PERSON SPOT [PLACE]`, `townsfolk_crowd DOING` and `townsfolk_gone [PERSON]` are about the people of the town (`showcase/folk.rs`); `cue players_gone` takes the other players away; `story_kill MONSTER N`, `story_reach SPOT`, `story_notice TEXT`, `story_long` and `story_many` are about conversations and quests (`showcase/tale.rs`, which runs the real stories); `story_go MAP X Z`, `story_done STORY`, `story_stage STORY STAGE`, `story_offer STORY START` and `stories_reloaded` about what they do with the world (`showcase/around.rs`) |
 | `move_item TEMPLATE SLOT`, `destroy TEMPLATE` | the server has done it |
 | `respawn` | alive |
 | `screenshot FILE` | the PNG is written |
@@ -384,7 +389,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 `monster [KEY]`, `loot` (own, in view), `has_target`, `target_dead` (the last
 selected target died), `attacking`, `leaving`, `dead`, `item TEMPLATE` (in the bag),
 `equipped TEMPLATE`, `near X Z [RADIUS]`, `count TEMPLATE N`, `level N`, `skill_ready N`,
-`map KEY`, `npc [KEY]`, `portal`, `shop_open`, `talking`, `option [TEXT]` (it can be chosen now),
+`map KEY`, `npc [KEY]`, `portal`, `shop_open`, `talking`, `usable` (E would use something), `quest_offer`, `option [TEXT]` (it can be chosen now),
 `quest STORY none|active|done|failed`, `quest STORY stage N`, `friend NAME`,
 `friend_online NAME`, `ignored NAME`, `party [NAME]`, `guild [NAME]`,
 `party_invite`, `guild_invite`, `chat TEXT` and `log TEXT` (a line contains
@@ -412,6 +417,7 @@ world.
 | `talk.mmo` | open the shop by talking to the merchant, get a quest from the baker |
 | `showcase.mmo` | every window, offline (see above) |
 | `stories.mmo` | conversations, quest log, tracker, news and hints, offline; pictures in `screenshots/stories/` of the client, or in `--var dir=FOLDER` |
+| `stories-world.mmo` | marks, the party's offer, an area, an object with a time limit, somebody who follows, offline; pictures as above |
 | `townsfolk.mmo` | townsfolk at work, walking and at their doors, offline; pictures in `screenshots/gfx/townsfolk/` |
 | `townsfolk-near.mmo` | the same from close by: names, light under roofs, tools in hands, seats; pictures in `screenshots/gfx/townsfolk-fixes/` |
 | `town-video.ps1` | makes the film about the town, `videos/town-tour.mp4`, a small copy of it and pictures, offline and hidden (`town-video.mmo`), in about twenty minutes; needs ffmpeg |

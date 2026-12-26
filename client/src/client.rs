@@ -3,7 +3,7 @@
 //! through [`Client::perform`], whether it comes from a button, a key or a
 //! script.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -76,6 +76,8 @@ pub enum Screen {
 
 pub struct Client {
     pub data: Arc<GameData>,
+    /// Where it was read from, for stories that change.
+    data_dir: PathBuf,
     pub network: Network,
     pub screen: Screen,
     pub login: LoginScreen,
@@ -120,7 +122,7 @@ pub struct Client {
 impl Client {
     pub fn new(
         ctx: &Context,
-        data: Arc<GameData>,
+        (data, data_dir): (Arc<GameData>, PathBuf),
         assets: &Path,
         network: Network,
         preferences: PreferencesFile,
@@ -143,6 +145,7 @@ impl Client {
             sounds,
             backdrop,
             data,
+            data_dir,
             network,
             screen: Screen::Login,
             login: LoginScreen::default(),
@@ -637,11 +640,39 @@ impl Client {
             ServerMsg::Game(event) => {
                 if let Some(game) = self.in_game_mut() {
                     game.on_event(event, now);
+                    if game.world.take_reload() {
+                        self.read_stories(now);
+                    }
                 }
             }
             // The reason follows with the end of the session.
             ServerMsg::Kicked { .. } => {}
             ServerMsg::HelloOk | ServerMsg::HelloRejected { .. } | ServerMsg::Pong { .. } => {}
+        }
+    }
+
+    /// The server has other stories than before. Only where stories are written.
+    fn read_stories(&mut self, now: f64) {
+        let read = self.data.read_stories(&self.data_dir);
+        let line = match read {
+            Ok(stories) => {
+                let mut data = (*self.data).clone();
+                data.stories = stories;
+                self.data = Arc::new(data);
+                (Tone::Info, "The stories were read again.")
+            }
+            Err(error) => {
+                tracing::error!("cannot read the stories again: {error}");
+                (
+                    Tone::Problem,
+                    "The stories have changed, but the files here are wrong.",
+                )
+            }
+        };
+        let data = self.data.clone();
+        if let Some(game) = self.in_game_mut() {
+            game.world.data = data;
+            game.world.log.add(line.0, line.1, now);
         }
     }
 
@@ -748,6 +779,7 @@ impl InGame {
             Action::TalkLeave => {
                 world.leave_talk();
             }
+            Action::QuestAnswer { story, accept } => world.answer_quest(story, accept),
             Action::CloseShop => world.shop = None,
             Action::Buy { item, quantity } => world.buy(item, quantity, now),
             Action::Sell { item, quantity } => world.sell(item, quantity, now),

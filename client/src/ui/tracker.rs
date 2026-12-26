@@ -4,9 +4,9 @@
 use engine::egui::{self, pos2, vec2, Color32, FontId, Pos2, Rect, RichText, Sense};
 use interface::Placed;
 
-use super::quests::objective_color;
+use super::quests::{objective_color, time_color};
 use super::theme;
-use crate::game::quests::{News, QuestView, NEWS_SECONDS};
+use crate::game::quests::{clock, News, QuestView, NEWS_SECONDS};
 use crate::game::World;
 
 /// More quests would take the view; the log has all of them.
@@ -57,6 +57,10 @@ fn entry(ui: &mut egui::Ui, quest: &QuestView, width: f32) {
     }
     for objective in &quest.objectives {
         lines.push((10.0, row(objective.label(), objective_color(objective))));
+    }
+    if let Some(left) = quest.time_left {
+        let text = format!("Time left: {}", clock(left));
+        lines.push((10.0, row(text, time_color(left))));
     }
     let gap = 3.0;
     let height: f32 = lines.iter().map(|(_, line)| line.size().y + gap).sum();

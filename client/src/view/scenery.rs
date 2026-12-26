@@ -8,7 +8,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use engine::{
-    Color, Context, Mat4, Mesh, ModelError, Ray, SurfaceDetail, Surroundings, Vec2, Vec3,
+    load_gltf_sharing, Color, Context, Mat4, Mesh, ModelError, Quat, Ray, SurfaceDetail,
+    Surroundings, Vec2, Vec3,
 };
 use gamedata::{GameData, MapDef};
 
@@ -93,7 +94,7 @@ pub struct Scenery {
     town: Option<TownScene>,
     /// Takes the place of `ground` if stones are to stand out of it.
     cobbles: Option<Cobbles>,
-    /// The wall around a town, ruins.
+    /// The wall around a town, ruins, and the objects of the map.
     built: Vec<(Mesh, Mat4)>,
     models: Vec<(Prop, Vec<(Mat4, Color)>)>,
     crowns: Vec<Crown>,
@@ -273,6 +274,17 @@ impl Scenery {
                 let mesh = ctx.create_mesh(&thing.mesh)?;
                 built.push((mesh, Mat4::from_translation(thing.at)));
             }
+        }
+        for object in &whole.object {
+            let Some(model) = &object.model else {
+                continue;
+            };
+            let mesh = load_gltf_sharing(props.assets.join(model), &props.pictures)?;
+            let [x, z] = object.position;
+            let at = Vec3::new(x, layout.land.height(Vec2::new(x, z)), z);
+            let turned = Quat::from_rotation_y(object.yaw_degrees.to_radians());
+            let place = Mat4::from_rotation_translation(turned, at);
+            built.push((ctx.create_mesh(&mesh)?, place));
         }
         if let Some(shore) = &shore {
             lanterns.extend(shore.lanterns());

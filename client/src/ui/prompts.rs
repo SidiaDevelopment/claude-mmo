@@ -1,4 +1,5 @@
-//! What waits for an answer: invitations to trade, to a party or to a guild.
+//! What waits for an answer: invitations to trade, to a party or to a guild,
+//! and quests of the party.
 //! And the player's own open question.
 
 use engine::egui::{self, vec2};
@@ -108,5 +109,16 @@ fn cards(world: &World, social: &Social, now: f64) -> Vec<Card> {
             no: Action::Social(no),
         }
     });
-    trades.chain(groups).collect()
+    let quests = world.offers.iter().map(|offer| {
+        let story = offer.story;
+        let answer = |accept| Action::QuestAnswer { story, accept };
+        Card {
+            text: format!("{} asks you to join \"{}\"", offer.from, offer.name),
+            seconds: offer.until - now,
+            waiting: false,
+            yes: answer(true),
+            no: answer(false),
+        }
+    });
+    trades.chain(groups).chain(quests).collect()
 }

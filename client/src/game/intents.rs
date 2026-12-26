@@ -7,6 +7,7 @@ use uuid::Uuid;
 use super::entities::{Entity, Kind};
 use super::inventory::Potion;
 use super::log::Tone;
+use super::marks::Business;
 use super::shop::{buy_price, OpenShop, MAX_QUANTITY};
 use super::skills::Readiness;
 use super::trade::Invite;
@@ -203,7 +204,7 @@ impl World {
     // --- Things and merchants --------------------------------------------------
 
     /// The E key: a conversation goes on; otherwise loot first, then whoever
-    /// is there to talk to. A shop opens at the end of what its merchant says.
+    /// is there to talk to, or something to use. A shop opens at the end of what its merchant says.
     pub fn interact(&mut self, now: f64) {
         if self.talk.is_some() {
             return self.talk_on(now);
@@ -213,8 +214,13 @@ impl World {
                 self.shop = None;
                 return;
             }
-            if let Some((target, _)) = self.talker_in_reach() {
-                return self.talk_to(target, now);
+            match self.business() {
+                Some(Business::Talk(target, _)) => return self.talk_to(target, now),
+                Some(Business::Use(object)) => {
+                    let object = object.id;
+                    return self.use_object(object);
+                }
+                None => {}
             }
         }
         self.pick_up_nearest(now);

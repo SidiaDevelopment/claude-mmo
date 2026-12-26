@@ -29,8 +29,24 @@ pub struct QuestState {
     pub stage: Option<u16>,
     /// One for each objective of the stage.
     pub counts: Vec<u16>,
+    /// The numbers in the text of the stage.
+    pub values: Vec<i64>,
+    /// When the time for the stage is over.
+    pub until: Option<f64>,
     /// The higher, the later it changed.
     pub changed: u32,
+}
+
+impl QuestState {
+    /// Whether the player has not done anything between the two.
+    fn is_as_far(&self, other: &Self) -> bool {
+        (self.phase, self.stage, &self.counts) == (other.phase, other.stage, &other.counts)
+    }
+}
+
+/// "1:05"
+pub fn clock(seconds: u32) -> String {
+    format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
 /// A short message over the world.
@@ -54,6 +70,8 @@ pub struct QuestView {
     /// What to do now. Empty if the quest is over or has no stage yet.
     pub text: String,
     pub objectives: Vec<ObjectiveView>,
+    /// Seconds for what is to be done now, if they are limited.
+    pub time_left: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -137,13 +155,12 @@ fn line(info: &story::QuestInfo) -> String {
 }
 
 impl World {
-    fn words(&self, text: &story::Text) -> String {
-        // TODO, revision 4: server agent. The numbers of
-        // `Story::stage_values`, once they are sent, go into `Text::fill_in`.
-        text.fill(&self.name, |_| "?".into())
+    /// A number that the server has not told is a "?".
+    fn words(&self, text: &story::Text, numbers: &[i64]) -> String {
+        text.fill_in(&self.name, numbers)
     }
 
-    fn quest_name(&self, id: StoryId) -> String {
+    pub(super) fn quest_name(&self, id: StoryId) -> String {
         let story = self.data.stories.get(id);
         story.map_or_else(|| "Unknown quest".into(), |s| s.name.clone())
     }
@@ -158,7 +175,7 @@ impl World {
         }
         let story = self.data.stories.get(id);
         match story.and_then(|story| Self::stage_of(story, state)) {
-            Some(stage) => self.words(&stage.text),
+            Some(stage) => self.words(&stage.text, &state.values),
             None => "What to do next is not known here. The files of the game may be \
                      out of date."
                 .into(),
@@ -186,10 +203,14 @@ impl World {
         Some(QuestView {
             name: self.quest_name(id),
             line: info.map_or_else(String::new, line),
-            summary: info.map_or_else(String::new, |info| self.words(&info.summary)),
+            summary: info.map_or_else(String::new, |info| self.words(&info.summary, &[])),
             phase: state.phase,
             text: self.stage_text(id, state),
             objectives: self.objectives(id, state),
+            time_left: state.until.map(|until| {
+                // Zero is shown when it is over, not a second before.
+                (until - self.now).max(0.0).ceil() as u32
+            }),
         })
     }
 
@@ -212,24 +233,13 @@ impl World {
         self.announced = std::mem::take(&mut before.announced);
     }
 
-    pub(super) fn on_quest(
-        &mut self,
-        id: StoryId,
-        (phase, stage, counts): (QuestPhase, Option<u16>, Vec<u16>),
-        now: f64,
-    ) {
+    pub(super) fn on_quest(&mut self, id: StoryId, mut state: QuestState, now: f64) {
         let before = self.quests.get(&id).cloned();
         let before = before.or_else(|| self.quests_before.remove(&id));
         let entering = self.entered.is_some_and(|at| now - at < ENTERING);
-        let mut state = QuestState {
-            phase,
-            stage,
-            counts,
-            changed: 0,
-        };
         if let Some(before) = &before {
             state.changed = before.changed;
-            if *before == state {
+            if before.is_as_far(&state) {
                 self.quests.insert(id, state);
                 return;
             }
@@ -311,6 +321,8 @@ mod tests {
             phase,
             stage,
             counts: counts.to_vec(),
+            values: vec![],
+            time_left: None,
         }
     }
 
@@ -383,6 +395,8 @@ mod tests {
             phase: QuestPhase::Active,
             stage,
             counts,
+            values: vec![],
+            time_left: None,
         };
         w.on_event(event(unknown, Some(3), vec![1, 2]), 1.0);
         let view = w.quest(unknown).unwrap();

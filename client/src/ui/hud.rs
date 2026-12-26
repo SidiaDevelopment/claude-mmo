@@ -21,6 +21,7 @@ use crate::client::whisper_to;
 use crate::game::entities::{Entity, Kind};
 use crate::game::inventory::Potion;
 use crate::game::log::Tone;
+use crate::game::marks::Business;
 use crate::game::progress::{xp_fraction, xp_text};
 use crate::game::skills::Readiness;
 use crate::game::talk::Conversation;
@@ -527,8 +528,10 @@ fn interaction(world: &World) -> Option<String> {
     if let Some((_, loot)) = world.loot_in_reach() {
         return Some(format!("Pick up {}", loot.name));
     }
-    let (_, somebody) = world.talker_in_reach().filter(|_| world.shop.is_none())?;
-    Some(format!("Talk to {}", somebody.name))
+    match world.business().filter(|_| world.shop.is_none())? {
+        Business::Talk(_, somebody) => Some(format!("Talk to {}", somebody.name)),
+        Business::Use(object) => Some(format!("Use {}", object.name)),
+    }
 }
 
 fn skill_buttons(ui: &mut Ui, world: &World, now: f64, actions: &mut Vec<Action>) {

@@ -68,6 +68,11 @@ pub enum Action {
     /// One of the answers, from 0.
     TalkChoose(u8),
     TalkLeave,
+    /// To somebody of the party who has begun a quest.
+    QuestAnswer {
+        story: protocol::StoryId,
+        accept: bool,
+    },
     CloseShop,
     Buy {
         item: protocol::ItemId,

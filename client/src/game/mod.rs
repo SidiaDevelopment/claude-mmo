@@ -12,6 +12,7 @@ mod intents;
 pub mod interpolation;
 pub mod inventory;
 pub mod log;
+pub mod marks;
 pub mod names;
 pub mod prediction;
 pub mod progress;
@@ -35,7 +36,8 @@ use collision::CollisionWorld;
 use engine::Vec3;
 use gamedata::{GameData, MapDef, Obstacle};
 use protocol::{
-    EnteredWorld, EntityId, GameRequest, ItemId, ItemRequest, SelfStats, ShopRequest, StoryId,
+    EnteredWorld, EntityId, GameRequest, ItemId, ItemRequest, Mark, ObjectId, SelfStats,
+    ShopRequest, StoryId,
 };
 
 use cues::{Cue, Sound};
@@ -44,6 +46,7 @@ use entities::Entity;
 use interpolation::ServerClock;
 use inventory::{Inventory, OpenRequests};
 use log::{MessageLog, Tone};
+use marks::QuestOffer;
 use prediction::Predictor;
 use quests::{News, QuestState, NEWS_SECONDS};
 use shop::OpenShop;
@@ -126,6 +129,13 @@ pub struct World {
     quests_before: BTreeMap<StoryId, QuestState>,
     /// How many changes of quests there were.
     quest_changes: u32,
+    /// What those in view have for the player. Who is not here has nothing.
+    marks: HashMap<EntityId, Mark>,
+    /// Objects of the map that are of use now, however far away.
+    useful: Vec<ObjectId>,
+    pub offers: Vec<QuestOffer>,
+    /// See [`World::take_reload`].
+    read_stories: bool,
     /// Short messages over the world, oldest first.
     pub news: VecDeque<News>,
     /// When the map was entered.
@@ -240,6 +250,10 @@ impl World {
             quests: BTreeMap::new(),
             quests_before: BTreeMap::new(),
             quest_changes: 0,
+            marks: HashMap::new(),
+            useful: Vec::new(),
+            offers: Vec::new(),
+            read_stories: false,
             news: VecDeque::new(),
             entered: None,
             leaving: None,
@@ -460,6 +474,7 @@ impl World {
         });
         self.trade.expire(now);
         self.expire_talk(now);
+        self.offers.retain(|offer| now < offer.until);
         self.next_banner(now);
         self.news.retain(|news| now - news.start < NEWS_SECONDS);
         let far = self.shop.as_ref().is_some_and(|shop| {

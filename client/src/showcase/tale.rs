@@ -1,6 +1,7 @@
 //! Conversations and quests of the pretend server. They are the stories of the
 //! game, run by the same interpreter as on the real one ([`Sandbox`]), so what is
 //! shown here is what the data files say. It is always noon and fair weather.
+//! [`super::around`] has what they do with the world.
 //!
 //! Cues:
 //!
@@ -10,11 +11,11 @@
 //! - `story_long`: somebody says more than fits into the window;
 //! - `story_many`: there are more answers than fit, and than there are keys.
 
-use protocol::{EntityId, GameEvent, ItemId, MonsterId, QuestPhase, TalkSpeaker, Vec3};
+use protocol::{EntityId, GameEvent, ItemId, MonsterId, QuestPhase, StoryId, TalkSpeaker, Vec3};
 use rules::Operation;
 use story::{
-    Effect, Happened, Phase, Quest, Sandbox, Speaker, Stories, Talked, Topic, Unexpected, Waits,
-    Who,
+    Effect, Escort, Happened, NodeId, Phase, Quest, QuestStep, Sandbox, Speaker, Stories, Talked,
+    Topic, Unexpected, Waits, Who,
 };
 
 use super::fight::turn;
@@ -45,30 +46,77 @@ impl Default for Tale {
     }
 }
 
-fn quest_event(story: protocol::StoryId, quest: &Quest) -> Option<GameEvent> {
-    let phase = match quest.phase {
-        Phase::None => return None,
-        Phase::Active => QuestPhase::Active,
-        Phase::Done => QuestPhase::Done,
-        Phase::Failed => QuestPhase::Failed,
-    };
-    Some(GameEvent::Quest {
-        story,
-        phase,
-        stage: quest.stage.map(|node| node.0),
-        counts: quest.counts.clone(),
-    })
+impl Tale {
+    pub fn mind(&self) -> &Sandbox {
+        &self.mind
+    }
+
+    pub fn escorts(&self) -> Vec<Escort> {
+        self.mind.escorts.clone()
+    }
+
+    pub fn is_talking(&self) -> bool {
+        self.with.is_some()
+    }
+
+    pub fn set_quest(&mut self, story: StoryId, quest: Quest) {
+        let others = self.mind.quests.iter().filter(|(id, _)| *id != story);
+        let others = others.map(|(id, quest)| (id, quest.clone()));
+        self.mind.quests = others.chain([(story, quest)]).collect();
+    }
+
+    /// False if the story has no such stage. As if it had been entered just now.
+    pub fn set_stage(&mut self, stories: &Stories, story: StoryId, node: NodeId) -> bool {
+        let active = Quest {
+            phase: Phase::Active,
+            ..Quest::default()
+        };
+        self.set_quest(story, active);
+        let mind = &mut self.mind;
+        let (items, now) = (&mind.items, mind.now);
+        let carried = |item| items.get(&item).copied().unwrap_or(0);
+        let step = QuestStep::Stage(node);
+        let changed = mind.quests.change(stories, story, step, now, carried);
+        mind.waiting.extend(changed.iter().flatten().copied());
+        mind.escorts = mind.quests.escorts(stories);
+        changed.is_ok()
+    }
+
+    fn quest_event(&self, stories: &Stories, id: StoryId, quest: &Quest) -> Option<GameEvent> {
+        let phase = match quest.phase {
+            Phase::None => return None,
+            Phase::Active => QuestPhase::Active,
+            Phase::Done => QuestPhase::Done,
+            Phase::Failed => QuestPhase::Failed,
+        };
+        let values = quest.stage.and_then(|stage| {
+            let view = self.mind.view(stories);
+            stories.get(id)?.stage_values(stage, &view, &mut |_| 0)
+        });
+        let left = |deadline: u64| deadline.saturating_sub(self.mind.now);
+        Some(GameEvent::Quest {
+            story: id,
+            phase,
+            stage: quest.stage.map(|node| node.0),
+            counts: quest.counts.clone(),
+            values: values.unwrap_or_default(),
+            time_left: quest.deadline.map(|at| left(at) as u32),
+        })
+    }
 }
 
 impl FakeServer {
     /// After entering a map.
     pub(super) fn send_quests(&mut self) {
         self.tale.with = None;
-        let quests = self.tale.mind.quests.iter();
-        let quests: Vec<_> = quests.filter_map(|(id, q)| quest_event(id, q)).collect();
-        for event in quests {
+        let data = self.data.clone();
+        let tale = &self.tale;
+        let quests = tale.mind.quests.iter();
+        let quests = quests.filter_map(|(id, q)| tale.quest_event(&data.stories, id, q));
+        for event in quests.collect::<Vec<_>>() {
             self.event(event);
         }
+        self.send_hints();
     }
 
     pub(super) fn talk_to(&mut self, target: EntityId) {
@@ -82,12 +130,6 @@ impl FakeServer {
             self.turned(target);
         }
         self.story(|mind, stories| mind.talk(stories, who));
-    }
-
-    fn who(&self, target: EntityId) -> Option<Who> {
-        let npc = self.merchants.iter().find(|(id, _)| *id == target);
-        let npc = npc.map(|(_, npc)| Who::Npc(*npc));
-        npc.or_else(|| self.folk.person(target).map(Who::Person))
     }
 
     pub(super) fn talk_answer(&mut self, answer: Happened) {
@@ -159,7 +201,7 @@ impl FakeServer {
     }
 
     /// Lets the stories do something, and tells the player what came of it.
-    fn story(&mut self, act: impl FnOnce(&mut Sandbox, &Stories) -> Talked) {
+    pub(super) fn story(&mut self, act: impl FnOnce(&mut Sandbox, &Stories) -> Talked) {
         let data = self.data.clone();
         let before = self.carried();
         let talking = self.tale.mind.talk.is_some() || !self.tale.topics.is_empty();
@@ -172,7 +214,11 @@ impl FakeServer {
         let (gold, xp, items) = (mind.gold, mind.xp, mind.items.clone());
         let changed = mind.quests.iter();
         let changed = changed.filter(|(id, quest)| quests.get(*id) != Some(*quest));
-        let changed: Vec<_> = changed.filter_map(|(id, q)| quest_event(id, q)).collect();
+        let changed: Vec<_> = changed.map(|(id, quest)| (id, quest.clone())).collect();
+        let tale = &self.tale;
+        let changed = changed.iter();
+        let changed = changed.filter_map(|(id, q)| tale.quest_event(&data.stories, *id, q));
+        let changed: Vec<_> = changed.collect();
 
         let mut shop = None;
         for effect in talked.effects() {
@@ -195,8 +241,6 @@ impl FakeServer {
                 Effect::SetVar { .. }
                 | Effect::Exchange { .. }
                 | Effect::Quest { .. }
-                // TODO, revision 4: server agent. Nothing lets time pass for
-                // the pretended character yet, and it has no party.
                 | Effect::SetRegard { .. }
                 | Effect::Wait { .. }
                 | Effect::Share(_)
@@ -227,6 +271,7 @@ impl FakeServer {
             self.tale.with = None;
             self.event(GameEvent::TalkEnded { shop });
         }
+        self.send_hints();
     }
 
     fn entity_of(&self, who: Who) -> EntityId {

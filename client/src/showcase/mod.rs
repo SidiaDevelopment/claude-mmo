@@ -6,6 +6,7 @@
 //! It is for looking at the client only. Nothing here decides how the game
 //! works, and nothing is saved.
 
+mod around;
 mod bag;
 mod deal;
 mod fight;
@@ -28,6 +29,7 @@ use protocol::{
 use story::Happened;
 use uuid::Uuid;
 
+use around::Around;
 use bag::Bag;
 use deal::Deal;
 use fight::Mob;
@@ -71,6 +73,7 @@ pub struct FakeServer {
     merchants: Vec<(EntityId, NpcId)>,
     folk: Folk,
     tale: Tale,
+    around: Around,
     circle: Circle,
     /// Tick at which the player may leave; in combat until `combat_end`.
     logout: Option<u32>,
@@ -112,6 +115,7 @@ impl FakeServer {
             merchants: Vec::new(),
             folk: Folk::default(),
             tale: Tale::default(),
+            around: Around::default(),
             circle: Circle::new(&data),
             logout: None,
             combat_end: 0,
@@ -179,6 +183,8 @@ impl FakeServer {
             GameRequest::TalkContinue => self.talk_answer(Happened::Continued),
             GameRequest::TalkChoose { option } => self.talk_answer(Happened::Chosen(*option)),
             GameRequest::TalkLeave => self.talk_leave(),
+            GameRequest::Use { object } => self.story_use(*object),
+            GameRequest::AnswerQuest { story, accept } => self.story_join(*story, *accept),
             GameRequest::Logout => self.start_logout(),
             GameRequest::CancelLogout => self.cancel_logout(LogoutCancel::Requested),
         }
@@ -247,6 +253,7 @@ impl FakeServer {
         };
         self.reply(ServerMsg::EnteredWorld(Box::new(entered)));
         self.populate();
+        self.forget_hints();
         self.send_quests();
     }
 
@@ -383,7 +390,9 @@ impl FakeServer {
         self.move_player();
         let mut entities = self.move_mobs();
         entities.extend(self.move_folk());
+        entities.extend(self.move_followers());
         self.watch_talk();
+        self.watch_story();
         self.fight();
         self.regenerate();
         let ack = MoveAck {
@@ -454,6 +463,7 @@ impl FakeServer {
             || self.deal_cue(name)
             || self.talk_cue(name)
             || self.story_cue(name)
+            || self.around_cue(name)
             || self.folk_cue(name)
             || self.players_cue(name)
     }

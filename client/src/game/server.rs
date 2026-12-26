@@ -144,6 +144,14 @@ impl World {
             | GameEvent::TalkEnded { .. }
             | GameEvent::Quest { .. }
             | GameEvent::Notice { .. } => self.on_talk(event, now),
+            GameEvent::Marks { marks } => self.on_marks(marks),
+            GameEvent::Useful { objects } => self.useful = objects,
+            GameEvent::QuestOffered {
+                story,
+                from,
+                seconds,
+            } => self.on_offer((story, from, seconds), now),
+            GameEvent::StoriesReloaded => self.on_reload(),
             GameEvent::Logout(event) => self.on_logout(&event, now),
         }
     }
@@ -340,6 +348,7 @@ impl World {
     }
 
     fn despawn(&mut self, id: EntityId, now: f64) {
+        self.marks.remove(&id);
         let Some(entity) = self.entities.remove(&id) else {
             return;
         };

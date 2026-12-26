@@ -506,8 +506,9 @@ pub enum GameEvent {
 }
 
 /// What somebody has for a player, to be shown above their head.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum Mark {
+    #[default]
     Nothing,
     /// Something to say that moves no quest.
     Talk,

@@ -6,6 +6,7 @@ use protocol::{QuestPhase, TradeClosed};
 
 use crate::game::entities::{Entity, Kind};
 use crate::game::inventory::Wanted;
+use crate::game::marks::Business;
 use crate::game::skills::Readiness;
 use crate::game::talk::Conversation;
 use crate::game::{ground_distance, World};
@@ -51,6 +52,10 @@ pub enum Condition {
     ShopOpen,
     /// A conversation is open.
     Talking,
+    /// The E key would use an object.
+    Usable,
+    /// Somebody of the party asks the player to join a quest.
+    QuestOffer,
     /// There is something to choose in it, in which this occurs.
     Option(Option<String>),
     /// How a quest stands: by the key of its story.
@@ -231,6 +236,8 @@ impl Condition {
             Self::Map(key) => world.data.maps.id_of(key) == Some(world.map.id),
             Self::ShopOpen => world.shop.is_some(),
             Self::Talking => world.talk.as_ref().is_some_and(Conversation::is_open),
+            Self::Usable => matches!(world.business(), Some(Business::Use(_))),
+            Self::QuestOffer => !world.offers.is_empty(),
             Self::Option(wanted) => {
                 let wanted = wanted.as_deref().unwrap_or_default();
                 let talk = world.talk.iter().filter(|t| t.can_choose());

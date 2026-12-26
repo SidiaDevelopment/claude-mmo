@@ -501,6 +501,8 @@ fn quests_are_remembered() {
         phase,
         stage,
         counts,
+        values: vec![],
+        time_left: None,
     };
     w.expire(1.0);
     w.on_event(quest(QuestPhase::Active, Some(10), vec![3]), 1.0);

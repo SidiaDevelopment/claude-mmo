@@ -81,7 +81,7 @@ screenshot ${dir}/14-quest-completed.png
 walk_to_person guard 2.4
 camera_behind
 wait 1
-screenshot ${dir}/01-hint-and-bubble.png
+screenshot ${dir}/01-hint-and-mark.png
 talk guard
 repeat_until option I will hunt them.
   press e

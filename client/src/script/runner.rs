@@ -622,6 +622,12 @@ fn in_world(step: &Step, game: &mut InGame, memory: &mut Memory, now: f64) -> Ou
             }
             Ok(Progress::Running)
         }
+        Step::QuestOffer(accept) => {
+            let offer = world.offers.first().map(|offer| offer.story);
+            let story = offer.ok_or("nobody offers a quest")?;
+            world.answer_quest(story, *accept);
+            Ok(Progress::Done)
+        }
         Step::Respawn => {
             if world.dead && memory.try_again(now) {
                 world.respawn();

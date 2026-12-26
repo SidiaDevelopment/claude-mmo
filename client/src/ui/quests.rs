@@ -5,7 +5,7 @@ use interface::Values;
 use protocol::QuestPhase;
 
 use super::{theme, window, Action, Dock};
-use crate::game::quests::{ObjectiveView, QuestView};
+use crate::game::quests::{clock, ObjectiveView, QuestView};
 use crate::game::World;
 
 const NAME: f32 = 20.0;
@@ -38,8 +38,8 @@ fn list(ui: &mut Ui, world: &World) {
     if active.is_empty() {
         theme::note(
             ui,
-            "You have no quest now. People with a speech bubble at their name may \
-             have something for you.",
+            "You have no quest now. Whoever has a golden diamond above their head \
+             has one for you.",
         );
     }
     for (i, quest) in active.iter().enumerate() {
@@ -83,6 +83,10 @@ fn show_active(ui: &mut Ui, quest: &QuestView) {
     for objective in &quest.objectives {
         show_objective(ui, objective);
     }
+    if let Some(left) = quest.time_left {
+        let text = RichText::new(format!("Time left: {}", clock(left)));
+        ui.label(text.size(17.0).color(time_color(left)));
+    }
 }
 
 /// A box that is ticked once it is done, and what it is.
@@ -102,6 +106,15 @@ pub fn objective_color(objective: &ObjectiveView) -> Color32 {
         theme::GAIN
     } else {
         theme::TEXT
+    }
+}
+
+/// The last moments are alarming.
+pub fn time_color(left: u32) -> Color32 {
+    if left <= 20 {
+        theme::PROBLEM
+    } else {
+        theme::GOLD
     }
 }
 
