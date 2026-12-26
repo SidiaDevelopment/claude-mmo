@@ -58,7 +58,7 @@ pub fn id(n: u128) -> Uuid {
 pub fn item(n: u128, template: ItemId, place: Place, quantity: u16) -> Item {
     Item {
         id: id(n),
-        template: template,
+        template,
         place,
         quantity,
     }

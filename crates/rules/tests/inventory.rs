@@ -451,7 +451,7 @@ fn outdated_or_broken_changes_are_refused_completely() {
     for (n, template, action) in broken {
         let change = Change {
             item: id(n),
-            template: template,
+            template,
             action,
             reason: Reason::Rearrange,
         };
