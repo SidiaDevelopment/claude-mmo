@@ -9,7 +9,7 @@ use wgpu::util::DeviceExt;
 use super::stats::Memory;
 use super::texture::{GpuTexture, Surface, Textures};
 use crate::animation::{AnimatedModelData, Animator, Rig, SkinVertex};
-use crate::{Material, MeshData, ModelError, Sway, SwayParts};
+use crate::{import, Material, MeshData, ModelError, Sway, SwayParts};
 
 /// A mesh on the graphics device, ready to draw. Cloning is cheap and shares
 /// the memory, which is freed when the last clone is dropped.
@@ -27,7 +27,6 @@ struct GpuMesh {
     skin: Option<wgpu::Buffer>,
     indices: wgpu::Buffer,
     vertex_count: u64,
-    index_count: u32,
     /// One for each texture; those that change the shape (holes, displacement)
     /// last.
     parts: Vec<Part>,
@@ -37,6 +36,11 @@ struct GpuMesh {
     bounds: (Vec3, Vec3),
     /// How far, in metres, displacement can move something out of the bounds.
     reach: f32,
+    /// For each level of detail, the full one first, how far it is from the
+    /// real shape; see [`import`].
+    level_errors: Vec<f32>,
+    /// And how many triangles it has.
+    level_triangles: Vec<u64>,
     /// Of all buffers.
     bytes: u64,
     memory: Arc<Memory>,
@@ -56,10 +60,23 @@ struct SwaySettings {
 /// Triangles that are drawn with one texture.
 #[derive(Debug, Clone)]
 pub(super) struct Part {
+    /// In full detail.
     pub indices: Range<u32>,
+    /// The same triangles in each coarser level of detail of the mesh.
+    coarser: Vec<Range<u32>>,
     pub texture: Arc<GpuTexture>,
     /// Moves in the wind.
     pub sways: bool,
+}
+
+impl Part {
+    /// The triangles at a level of detail; 0 is the full one.
+    pub fn at(&self, level: usize) -> Range<u32> {
+        match level.checked_sub(1).and_then(|i| self.coarser.get(i)) {
+            Some(range) => range.clone(),
+            None => self.indices.clone(),
+        }
+    }
 }
 
 /// Copies meshes and their textures to the graphics device.
@@ -128,6 +145,7 @@ impl Uploader {
             if end > first {
                 parts.push(Part {
                     indices: first..end,
+                    coarser: Vec::new(),
                     texture,
                     sways: false,
                 });
@@ -142,8 +160,12 @@ impl Uploader {
             .iter()
             .position(|p| !p.texture.surface.has_plain_shape());
         let (plain, other) = parts.split_at(other.unwrap_or(parts.len()));
-        let plain = plain.last().map(|last| Part {
+        // In every level the parts lie one after the other, as in the first.
+        let plain = plain.first().zip(plain.last()).map(|(first, last)| Part {
             indices: 0..last.indices.end,
+            coarser: (first.coarser.iter().zip(&last.coarser))
+                .map(|(first, last)| first.start..last.end)
+                .collect(),
             texture: self.textures.white.clone(),
             sways: false,
         });
@@ -234,7 +256,6 @@ impl Mesh {
             skin: old.skin.clone(),
             indices: old.indices.clone(),
             vertex_count: old.vertex_count,
-            index_count: old.index_count,
             sway: parts
                 .iter()
                 .any(|p| p.sways)
@@ -243,6 +264,8 @@ impl Mesh {
             shape,
             bounds: old.bounds,
             reach: old.reach,
+            level_errors: old.level_errors.clone(),
+            level_triangles: old.level_triangles.clone(),
             bytes: old.bytes,
             memory: old.memory.clone(),
             original: Some(old.original.as_ref().unwrap_or(self).clone()),
@@ -290,9 +313,29 @@ impl Mesh {
             data.to_mut().add_tangents(incomplete.into_iter());
         }
         let data = &*data;
-        let vertices: &[u8] = bytemuck::cast_slice(&data.vertices);
-        let (indices, parts) = uploader.parts(data, skin.is_some());
-        let indices: &[u8] = bytemuck::cast_slice(&indices);
+        if skin.is_some_and(|skin| skin.len() != data.vertices.len()) {
+            return Err(ModelError::InvalidMesh(
+                "the skin is not for these vertices".to_owned(),
+            ));
+        }
+        let (indices, mut parts) = uploader.parts(data, skin.is_some());
+        let ranges: Vec<_> = parts.iter().map(|p| p.indices.clone()).collect();
+        // Ground is laid on by its vertices and may be moved by its height
+        // maps: every triangle of it is needed.
+        let ground = parts.iter().any(|p| p.texture.surface.is_ground());
+        let imported = import::import(&data.vertices, skin, &indices, &ranges, !ground);
+        for level in &imported.levels[1..] {
+            for (part, range) in parts.iter_mut().zip(&level.parts) {
+                part.coarser.push(range.clone());
+            }
+        }
+        let levels = imported.levels.iter();
+        let level_errors = levels.clone().map(|l| l.error).collect();
+        let level_triangles = levels.map(import::Level::triangles).collect();
+        let vertex_count = imported.vertices.len() as u64;
+        let skin = imported.skin.as_deref();
+        let vertices: &[u8] = bytemuck::cast_slice(&imported.vertices);
+        let indices: &[u8] = bytemuck::cast_slice(&imported.indices);
         let limit = device.limits().max_buffer_size;
         if vertices.len().max(indices.len()) as u64 > limit {
             return Err(ModelError::InvalidMesh(format!(
@@ -319,8 +362,9 @@ impl Mesh {
             shape: uploader.shape(&parts),
             reach: parts.iter().fold(0.0, |r, p| p.texture.reach.max(r)),
             parts,
-            index_count: data.indices.len() as u32,
-            vertex_count: data.vertices.len() as u64,
+            level_errors,
+            level_triangles,
+            vertex_count,
             bytes,
             memory: memory.clone(),
             sway: None,
@@ -337,8 +381,27 @@ impl Mesh {
         self.0.id
     }
 
+    /// In full detail.
+    #[cfg(test)]
     pub(super) fn triangles(&self) -> u64 {
-        u64::from(self.0.index_count) / 3
+        self.triangles_at(0)
+    }
+
+    /// At a level of detail; see [`level`](Self::level).
+    pub(super) fn triangles_at(&self, level: usize) -> u64 {
+        let levels = &self.0.level_triangles;
+        levels.get(level).or(levels.first()).copied().unwrap_or(0)
+    }
+
+    /// How many levels of detail it has, with the full one.
+    pub(super) fn levels(&self) -> usize {
+        self.0.level_errors.len()
+    }
+
+    /// The level of detail to draw it with when the radius of its bounds is
+    /// this many pixels in the picture: 0 is the full one.
+    pub(super) fn level(&self, radius_in_pixels: f32) -> usize {
+        import::choose_level(&self.0.level_errors, radius_in_pixels)
     }
 
     /// `shape_only`: without the difference between textures that only change

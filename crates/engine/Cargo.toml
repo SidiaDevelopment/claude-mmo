@@ -25,6 +25,8 @@ png = "0.18.1"
 pollster = "0.4"
 thiserror.workspace = true
 tracing.workspace = true
+# Triangle order and levels of detail when a mesh is uploaded; see `import`.
+meshopt = "0.7.0"
 
 [dev-dependencies]
 # A pretend graphics device, to test the renderer without a real one.

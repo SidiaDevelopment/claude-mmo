@@ -90,6 +90,7 @@ impl Context {
                 shadow_radius: SHADOW_RADIUS,
                 shadow_quality: ShadowQuality::default(),
                 show_cascades: false,
+                levels_of_detail: true,
                 post: PostSettings::default(),
                 particles: ParticleSystem::default(),
                 surfaces: Default::default(),
@@ -700,6 +701,19 @@ impl Context {
     /// closest one: red, green, blue, yellow. What has no shadows stays as it is.
     pub fn set_show_cascades(&mut self, show: bool) {
         self.scene.show_cascades = show;
+    }
+
+    /// Whether a mesh with many triangles is drawn with fewer of them where it
+    /// is small in the picture. On from the start. The coarser levels are made
+    /// when a mesh is created, and are chosen so that they are at most about a
+    /// pixel off; switch it off to compare, with the triangles in
+    /// [`render_stats`](Self::render_stats).
+    pub fn set_levels_of_detail(&mut self, on: bool) {
+        self.scene.levels_of_detail = on;
+    }
+
+    pub fn levels_of_detail(&self) -> bool {
+        self.scene.levels_of_detail
     }
 
     /// What the previous frame drew, for performance displays.

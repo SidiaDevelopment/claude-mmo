@@ -124,6 +124,8 @@ pub(crate) struct Scene {
     pub shadow_quality: ShadowQuality,
     /// Colours the cascades.
     pub show_cascades: bool,
+    /// See `Context::set_levels_of_detail`.
+    pub levels_of_detail: bool,
     pub post: PostSettings,
     pub particles: ParticleSystem,
     /// The surfaces and ribbons of this frame; see `effects`.
