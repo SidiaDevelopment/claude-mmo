@@ -10,6 +10,7 @@ use story::{Held, NodeId, SlotAt, SlotType};
 
 use super::boxes::{Boxes, Drawn};
 use super::graph::{self, Pin, Wire};
+use super::groups::Folds;
 use super::route::{self, Routes, Side, Tip, Want};
 
 /// The ways of the lines of the open story.
@@ -32,6 +33,7 @@ impl Ways {
         boxes: &Boxes,
         titles: &[Rect],
         moving: Option<&BTreeSet<NodeId>>,
+        folds: &Folds,
     ) {
         let mut hasher = DefaultHasher::new();
         boxes.version.hash(&mut hasher);
@@ -39,14 +41,21 @@ impl Ways {
             node.at.hash(&mut hasher);
         }
         moving.is_some().hash(&mut hasher);
+        folds.mark(&mut hasher);
+        for title in titles {
+            // Notes are among them, and can be moved.
+            title.min.x.to_bits().hash(&mut hasher);
+            title.min.y.to_bits().hash(&mut hasher);
+            title.max.x.to_bits().hash(&mut hasher);
+        }
         let of = hasher.finish();
         if self.of == of {
             return;
         }
         self.of = of;
         let ats: Ats = story.nodes.iter().map(|node| (node.id, node.at)).collect();
-        let mut rects = Vec::new();
-        for node in &story.nodes {
+        let mut rects: Vec<Rect> = folds.blocks.iter().map(|block| block.rect).collect();
+        for node in story.nodes.iter().filter(|n| !folds.hides(n.id)) {
             let Some(drawn) = boxes.get(node.id) else {
                 continue;
             };
@@ -65,7 +74,8 @@ impl Ways {
                 [Some(id), kind.and_then(|kind| graph::fed(kind, at))]
             }
         };
-        let wants = wants(story, boxes, &ats);
+        let mut wants = wants(story, boxes, &ats);
+        fold(&mut wants, folds, ids);
         if let Some(moving) = moving {
             let near = |(wire, _): &(Wire, Want)| {
                 let ends = ids(wire);
@@ -126,6 +136,40 @@ impl Ways {
         near.min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(wire, _)| wire)
     }
+}
+
+/// Lines to folded groups end at their edges, and those inside are gone.
+fn fold(wants: &mut Vec<(Wire, Want)>, folds: &Folds, ids: impl Fn(&Wire) -> [Option<NodeId>; 2]) {
+    if folds.blocks.is_empty() {
+        return;
+    }
+    wants.retain_mut(|(wire, want)| {
+        let [Some(a), Some(b)] = ids(wire) else {
+            return true;
+        };
+        let (from, to) = match wire {
+            Wire::Flow(..) => (a, b),
+            Wire::Value(..) => (b, a),
+        };
+        let Some([start, end]) = folds.ends(*wire, from, to) else {
+            return false;
+        };
+        if let Some(at) = start {
+            want.from = Tip {
+                at,
+                side: Side::Right,
+                straight: 14.0,
+            };
+        }
+        if let Some(at) = end {
+            want.to = Tip {
+                at,
+                side: Side::Left,
+                straight: 14.0,
+            };
+        }
+        true
+    });
 }
 
 /// All lines of a story, each with its ends.

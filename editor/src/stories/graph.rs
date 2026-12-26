@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use super::facts::is_piece;
 use engine::egui::{Rect, Vec2};
 use story::file::{
     ChoiceOption, During, Kind, MathOp, Node, Objective, ObjectiveKind, Op, Out, Question, SetOp,
@@ -904,6 +905,18 @@ pub fn wanted(story: &StoryFile, from: Option<End>) -> Wanted {
 
 /// Whether such a box can be at the other end of a line.
 pub fn fits(offer: &Offer, wanted: Wanted, story: &StoryFile) -> bool {
+    let only_here = match offer.name {
+        // The menu has a row of its own for every piece and every input.
+        "piece" | "piece_input" => false,
+        "piece_in" | "piece_out" => is_piece(story),
+        "talk" | "on_kill" | "on_pickup" | "on_enter" | "on_use" | "start" | "stage" | "finish" => {
+            !is_piece(story)
+        }
+        _ => true,
+    };
+    if !only_here {
+        return false;
+    }
     match wanted {
         Wanted::Anything => true,
         Wanted::Step => offer.gives().is_none() && offer.group != Group::Begins,

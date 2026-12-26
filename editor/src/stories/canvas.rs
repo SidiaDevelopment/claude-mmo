@@ -1,6 +1,8 @@
 //! The boxes of a story and the lines between them: to look at, and to work
 //! on with the mouse.
 
+mod ground;
+
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use engine::egui::{
@@ -13,6 +15,7 @@ use story::{Held, NodeId, Problem, SlotAt, SlotType};
 use super::boxes::{self, corner, Boxes, Drawn, HEAD, WIDTH};
 use super::fields::{self, Field, Looks};
 use super::graph::{self, End, Flow, Group, Pin, Refused, Wire, GRID};
+use super::groups::{self, Folds};
 use super::history::History;
 use super::layout;
 use super::menu::{Menu, What};
@@ -122,9 +125,21 @@ pub enum Frame {
     Show(Rect),
 }
 
+/// What can be chosen besides boxes and lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Extra {
+    Group(u32),
+    Note(u32),
+}
+
 /// How one story is looked at.
 #[derive(Default)]
 pub struct Look {
+    /// The chosen group or note. No boxes are chosen then.
+    pub on: Option<Extra>,
+    /// Folded groups that are shown open for now, as something in them is
+    /// looked at. They stay folded in the file.
+    pub open: BTreeSet<u32>,
     /// None: all of it is shown when it is opened.
     pub view: Option<View>,
     pub chosen: BTreeSet<NodeId>,
@@ -140,6 +155,20 @@ impl Look {
     pub fn choose(&mut self, ids: impl IntoIterator<Item = NodeId>) {
         self.chosen = ids.into_iter().collect();
         self.line = None;
+        self.on = None;
+    }
+
+    pub fn choose_extra(&mut self, on: Extra) {
+        self.choose([]);
+        self.on = Some(on);
+    }
+
+    /// Opens the folded group that a box is in, so that it can be seen.
+    pub fn uncover(&mut self, story: &StoryFile, id: NodeId) {
+        let group = story.canvas.group_of(id);
+        if let Some(group) = group.filter(|group| group.folded) {
+            self.open.insert(group.id);
+        }
     }
 
     pub fn only(&self) -> Option<NodeId> {
@@ -151,6 +180,10 @@ impl Look {
     pub fn keep(&mut self, story: &StoryFile) {
         self.chosen.retain(|id| graph::node(story, *id).is_some());
         self.line = self.line.filter(|line| graph::has_wire(story, *line));
+        self.on = self.on.filter(|on| match on {
+            Extra::Group(id) => story.canvas.groups.iter().any(|group| group.id == *id),
+            Extra::Note(id) => story.canvas.notes.iter().any(|note| note.id == *id),
+        });
     }
 }
 
@@ -185,7 +218,21 @@ enum Drag {
         entries: Vec<NodeId>,
         /// The lanes stay as they are meanwhile.
         lanes: Vec<Rect>,
+        /// So do the groups that they can go into. None: a whole group is
+        /// moved.
+        groups: Option<Vec<(u32, Rect)>>,
+        /// The notes that move along.
+        notes: Vec<(u32, [i32; 2])>,
     },
+    Note {
+        id: u32,
+        from: Pos2,
+        start: [i32; 2],
+        /// Its size is changed, not its place.
+        size: bool,
+    },
+    /// On the small map.
+    Map(ground::Map),
     /// A frame that chooses what is in it, and what was chosen before.
     Choice {
         from: Pos2,
@@ -249,6 +296,15 @@ pub struct Canvas {
     /// The frames of the lanes of the plan.
     lanes: Vec<Rect>,
     ways: Ways,
+    folds: Folds,
+    /// The frames of the groups that are not folded.
+    frames: Vec<(u32, Rect)>,
+    /// The small map is shown.
+    pub map: bool,
+    /// A piece whose box was clicked twice.
+    pub open_piece: Option<String>,
+    /// The words of what is chosen want the keyboard.
+    pub write: bool,
     /// Why something was not possible, where on the canvas, and since when.
     refused: Option<(String, Pos2, f64)>,
 }
@@ -265,6 +321,11 @@ impl Default for Canvas {
             plan: Plan::default(),
             lanes: Vec::new(),
             ways: Ways::default(),
+            folds: Folds::default(),
+            frames: Vec::new(),
+            map: true,
+            open_piece: None,
+            write: false,
             refused: None,
         }
     }
@@ -289,6 +350,14 @@ enum Under {
     Field(NodeId, Field),
     Box(NodeId),
     Line(Wire),
+    /// The bar of a group, or all of a folded one.
+    Group(u32),
+    /// The triangle that folds and unfolds it.
+    Fold(u32),
+    Note(u32),
+    /// Where the size of a note is changed.
+    Corner(u32),
+    Map,
     Nothing,
 }
 
@@ -301,7 +370,13 @@ impl Under {
             | Self::Gives(id)
             | Self::Field(id, _)
             | Self::Box(id) => Some(id),
-            Self::Line(_) | Self::Nothing => None,
+            Self::Line(_)
+            | Self::Group(_)
+            | Self::Fold(_)
+            | Self::Note(_)
+            | Self::Corner(_)
+            | Self::Map
+            | Self::Nothing => None,
         }
     }
 }
@@ -329,13 +404,42 @@ impl Canvas {
             Some(Drag::Boxes { lanes, .. }) => lanes.clone(),
             _ => plan::frames(&self.plan, &history.story, |id| self.boxes.size(id)),
         };
+        let here = Words {
+            story: &history.story,
+            ..words
+        };
+        self.folds = Folds::of(here, &self.boxes, &look.open);
+        self.frames = match &self.drag {
+            Some(Drag::Boxes {
+                groups: Some(groups),
+                ..
+            }) => groups.clone(),
+            _ => {
+                let groups = history.story.canvas.groups.iter();
+                let open = groups.filter(|group| !group.folded || look.open.contains(&group.id));
+                open.filter_map(|group| {
+                    let frame = groups::frame(&history.story, &self.boxes, group)?;
+                    Some((group.id, frame))
+                })
+                .collect()
+            }
+        };
         let moving = match &self.drag {
             Some(Drag::Boxes { starts, .. }) => Some(starts.iter().map(|(id, _)| *id).collect()),
             _ => None,
         };
-        let titles = self.titles(&history.story);
-        self.ways
-            .update(&history.story, &self.boxes, &titles, moving.as_ref());
+        let mut titles = self.titles(&history.story);
+        titles.extend(self.frames.iter().map(|(_, frame)| {
+            Rect::from_min_size(frame.min, vec2(frame.width().min(260.0), groups::TITLE))
+        }));
+        titles.extend(history.story.canvas.notes.iter().map(ground::note_rect));
+        self.ways.update(
+            &history.story,
+            &self.boxes,
+            &titles,
+            moving.as_ref(),
+            &self.folds,
+        );
         let mut note = None;
         let mut view = self.view(look, history);
         let before = view;
@@ -384,7 +488,31 @@ impl Canvas {
                     {
                         Drag::Value { from: (id, at) }
                     }
+                    Some(Under::Map) => match self.small_map(&history.story, view) {
+                        Some(map) => Drag::Map(map),
+                        None => Drag::View,
+                    },
+                    Some(Under::Group(id) | Under::Fold(id)) => {
+                        look.choose_extra(Extra::Group(id));
+                        self.whole_group(&history.story, id, at)
+                            .unwrap_or(Drag::View)
+                    }
+                    Some(on @ (Under::Note(id) | Under::Corner(id))) if !(shift || ctrl) => {
+                        look.choose_extra(Extra::Note(id));
+                        let size = matches!(on, Under::Corner(_));
+                        let mut notes = history.story.canvas.notes.iter();
+                        match notes.find(|note| note.id == id) {
+                            Some(note) => Drag::Note {
+                                id,
+                                from: at,
+                                start: if size { note.size } else { note.at },
+                                size,
+                            },
+                            None => Drag::View,
+                        }
+                    }
                     Some(Under::Box(id) | Under::Field(id, _)) => {
+                        look.on = None;
                         if !look.chosen.contains(&id) {
                             if !(ctrl || shift) {
                                 look.chosen.clear();
@@ -401,6 +529,8 @@ impl Canvas {
                             starts: moving.map(|node| (node.id, node.at)).collect(),
                             entries: entries.map(|node| node.id).collect(),
                             lanes: self.lanes.clone(),
+                            groups: Some(self.frames.clone()),
+                            notes: Vec::new(),
                         }
                     }
                     Some(_) if shift || ctrl => Drag::Choice {
@@ -419,6 +549,7 @@ impl Canvas {
         let mut dropped = None;
         let mut taken = None;
         let mut into = None;
+        let mut into_group = None;
         if let (Some(drag), Some(now)) = (&self.drag, pointer) {
             let at = view.to_canvas(now);
             match drag {
@@ -426,17 +557,46 @@ impl Canvas {
                     view.origin += response.drag_delta();
                     ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
                 }
+                Drag::Map(map) => {
+                    let to = map.behind(now);
+                    view.origin = self.space.center().to_vec2() - to.to_vec2() * view.scale;
+                }
+                Drag::Note {
+                    id,
+                    from,
+                    start,
+                    size,
+                } => {
+                    let mut notes = history.story.canvas.notes.iter_mut();
+                    if let Some(note) = notes.find(|note| note.id == *id) {
+                        move_note(note, *start, at - *from, *size, self.snap && !alt);
+                    }
+                    if *size {
+                        ui.ctx().set_cursor_icon(CursorIcon::ResizeNwSe);
+                    }
+                }
                 Drag::Boxes {
                     held,
                     from,
                     starts,
                     entries,
+                    groups,
+                    notes,
                     ..
                 } => {
                     let by = move_by(*held, starts, at - *from, self.snap && !alt);
                     for (id, start) in starts {
                         if let Some(node) = graph::node_mut(&mut history.story, *id) {
                             node.at = [
+                                start[0].saturating_add(by[0]),
+                                start[1].saturating_add(by[1]),
+                            ];
+                        }
+                    }
+                    for (id, start) in notes {
+                        let mut all = history.story.canvas.notes.iter_mut();
+                        if let Some(note) = all.find(|note| note.id == *id) {
+                            note.at = [
                                 start[0].saturating_add(by[0]),
                                 start[1].saturating_add(by[1]),
                             ];
@@ -458,11 +618,25 @@ impl Canvas {
                             format!("Moved into \"{}\". Ctrl+Z takes it back.", lane.title)
                         });
                         into = None;
+                    } else if let (Some(frames), true) = (groups, by != [0, 0]) {
+                        let of = |story: &StoryFile, id| story.canvas.group_of(id).map(|g| g.id);
+                        let own = of(&history.story, *held);
+                        let to = groups::at(frames, at, own);
+                        if to != own {
+                            into_group = to;
+                        }
+                        if response.drag_stopped() {
+                            for (id, _) in starts {
+                                let to = groups::at(frames, at, of(&history.story, *id));
+                                groups::put(&mut history.story, *id, to);
+                            }
+                        }
                     }
                 }
                 Drag::Choice { from, before } => {
                     let frame = Rect::from_two_pos(*from, at);
-                    let boxes = history.story.nodes.iter().filter(|node| {
+                    let nodes = history.story.nodes.iter();
+                    let boxes = nodes.filter(|n| !self.folds.hides(n.id)).filter(|node| {
                         let drawn = self.boxes.get(node.id);
                         drawn.is_some_and(|drawn| drawn.rect(node.at).intersects(frame))
                     });
@@ -499,8 +673,33 @@ impl Canvas {
             }
         }
 
+        if response.double_clicked() {
+            match hovered {
+                Under::Group(id) if self.folds.blocks.iter().any(|b| b.group == id) => {
+                    fold(&mut history.story, look, id);
+                }
+                Under::Group(_) | Under::Note(_) => self.write = true,
+                on => {
+                    let node = on.id().and_then(|id| graph::node(&history.story, id));
+                    let kind = node.map(|node| &node.kind);
+                    if let (Some(Kind::Piece { piece, .. }), Under::Box(_)) = (kind, on) {
+                        self.open_piece = Some(piece.clone());
+                    }
+                }
+            }
+        }
         if response.clicked() {
             match hovered {
+                Under::Map => {
+                    let map = self.small_map(&history.story, view);
+                    if let Some((map, at)) = map.zip(response.interact_pointer_pos()) {
+                        let to = map.behind(at);
+                        view.origin = self.space.center().to_vec2() - to.to_vec2() * view.scale;
+                    }
+                }
+                Under::Fold(id) => fold(&mut history.story, look, id),
+                Under::Group(id) => look.choose_extra(Extra::Group(id)),
+                Under::Note(id) | Under::Corner(id) => look.choose_extra(Extra::Note(id)),
                 Under::Output(id, pin) if alt => {
                     graph::disconnect(&mut history.story, Wire::Flow(id, pin));
                 }
@@ -525,6 +724,7 @@ impl Canvas {
                 on => match on.id() {
                     Some(id) if ctrl || shift => {
                         look.line = None;
+                        look.on = None;
                         if !look.chosen.remove(&id) {
                             look.chosen.insert(id);
                         }
@@ -569,7 +769,17 @@ impl Canvas {
                     }
                     What::Boxes { only: look.only() }
                 }
-                (None, None) => What::Add { from: None },
+                (None, None) => match on {
+                    Under::Group(id) | Under::Fold(id) => {
+                        look.choose_extra(Extra::Group(id));
+                        What::Group(id)
+                    }
+                    Under::Note(id) | Under::Corner(id) => {
+                        look.choose_extra(Extra::Note(id));
+                        What::Note(id)
+                    }
+                    _ => What::Add { from: None },
+                },
             };
             self.menu = Some(Menu::new(what, at, view.to_canvas(at)));
         }
@@ -589,6 +799,7 @@ impl Canvas {
             view,
             hovered,
             into,
+            into_group,
         };
         self.draw(ui, &painter, &scene);
         if let Some((words, at, since)) = &self.refused {
@@ -607,7 +818,8 @@ impl Canvas {
                 Under::Output(..) | Under::Slot(..) | Under::Gives(_) => {
                     ui.ctx().set_cursor_icon(CursorIcon::Crosshair)
                 }
-                Under::Line(..) | Under::Field(..) => {
+                Under::Corner(_) => ui.ctx().set_cursor_icon(CursorIcon::ResizeNwSe),
+                Under::Line(..) | Under::Field(..) | Under::Fold(_) => {
                     ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                 }
                 _ if space_held && response.hovered() => {
@@ -617,6 +829,26 @@ impl Canvas {
             }
         }
         note
+    }
+
+    /// A drag that moves all of a group, with the notes in it.
+    fn whole_group(&self, story: &StoryFile, id: u32, from: Pos2) -> Option<Drag> {
+        let group = story.canvas.groups.iter().find(|group| group.id == id)?;
+        let frame = groups::frame(story, &self.boxes, group)?;
+        let nodes = story.nodes.iter();
+        let nodes = nodes.filter(|node| group.nodes.contains(&node.id));
+        let starts: Vec<_> = nodes.map(|node| (node.id, node.at)).collect();
+        let notes = story.canvas.notes.iter();
+        let notes = notes.filter(|note| frame.contains(ground::note_rect(note).center()));
+        Some(Drag::Boxes {
+            held: starts.first()?.0,
+            from,
+            starts,
+            entries: Vec::new(),
+            lanes: self.lanes.clone(),
+            groups: None,
+            notes: notes.map(|note| (note.id, note.at)).collect(),
+        })
     }
 
     /// The lane at a point of the canvas, if entries that are dropped there
@@ -662,7 +894,8 @@ impl Canvas {
     ) -> Option<String> {
         let at = view.to_canvas(now);
         let story = &mut history.story;
-        let to = story.nodes.iter().rev().find(|node| {
+        let nodes = story.nodes.iter().rev();
+        let to = nodes.filter(|n| !self.folds.hides(n.id)).find(|node| {
             let drawn = self.boxes.get(node.id);
             drawn.is_some_and(|drawn| drawn.rect(node.at).expand(12.0).contains(at))
         });
@@ -898,10 +1131,16 @@ impl Canvas {
         look.framed = Some((frame, self.space, history.revision));
         let all = matches!(frame, Frame::All | Frame::Open);
         let wanted = |id: &NodeId| all || look.chosen.contains(id);
-        let nodes = story.nodes.iter().filter(|node| wanted(&node.id));
+        let nodes = story.nodes.iter();
+        let nodes = nodes.filter(|node| wanted(&node.id) && !self.folds.hides(node.id));
         let rects =
             nodes.map(|node| Rect::from_min_size(corner(node.at), self.boxes.size(node.id)));
-        let lanes = self.lanes.iter().copied().filter(|_| all);
+        let lanes = self.lanes.iter().copied();
+        let blocks = self.folds.blocks.iter().map(|block| block.rect);
+        let frames = self.frames.iter().map(|(_, frame)| *frame);
+        let notes = story.canvas.notes.iter().map(ground::note_rect);
+        let lanes = lanes.chain(blocks).chain(frames).chain(notes);
+        let lanes = lanes.filter(|_| all);
         let part = match frame {
             Frame::Part(part) | Frame::Show(part) => Some(part),
             _ => rects.chain(lanes).reduce(Rect::union),
@@ -946,9 +1185,17 @@ impl Canvas {
     }
 
     fn under(&self, story: &StoryFile, view: View, at: Pos2) -> Under {
+        let map = self.small_map(story, view);
+        if map.is_some_and(|map| map.rect.contains(at)) {
+            return Under::Map;
+        }
         let point = view.to_canvas(at);
+        if let Some(on) = self.under_block(point) {
+            return on;
+        }
         let reach = REACH / view.scale;
-        for node in story.nodes.iter().rev() {
+        let nodes = story.nodes.iter().rev();
+        for node in nodes.filter(|node| !self.folds.hides(node.id)) {
             let Some(drawn) = self.boxes.get(node.id) else {
                 continue;
             };
@@ -979,8 +1226,13 @@ impl Canvas {
                 return Under::Box(node.id);
             }
         }
-        let line = self.ways.near(point, 6.0 / view.scale);
-        line.map_or(Under::Nothing, Under::Line)
+        if let Some(on) = self.under_title(point) {
+            return on;
+        }
+        if let Some(line) = self.ways.near(point, 6.0 / view.scale) {
+            return Under::Line(line);
+        }
+        self.under_note(story, point).unwrap_or(Under::Nothing)
     }
 
     fn draw(&self, ui: &Ui, painter: &Painter, scene: &Scene) {
@@ -995,6 +1247,8 @@ impl Canvas {
         painter.rect_filled(self.space, 0.0, PAPER);
         self.grid(painter, view);
         self.draw_lanes(painter, scene);
+        self.draw_groups(painter, scene);
+        self.draw_notes(painter, story, look, view);
         let visible = Rect::from_min_max(
             view.to_canvas(self.space.min),
             view.to_canvas(self.space.max),
@@ -1068,9 +1322,11 @@ impl Canvas {
                 *marks.entry(id).or_default() |= problem.is_error();
             }
         }
+        self.draw_group_names(painter, scene);
+        self.draw_blocks(painter, scene, ppp);
         for (drawn, node) in self.boxes.all.iter().zip(&story.nodes) {
             let rect = drawn.rect(node.at);
-            if !rect.expand(60.0).intersects(visible) {
+            if self.folds.hides(node.id) || !rect.expand(60.0).intersects(visible) {
                 continue;
             }
             let style = Style {
@@ -1128,6 +1384,7 @@ impl Canvas {
         self.draw_values(painter, scene, &ats, visible);
         self.draw_new_line(painter, scene, &ats);
         self.legend(painter);
+        self.draw_map(painter, scene);
         if story.nodes.is_empty() {
             painter.text(
                 self.space.center() - vec2(0.0, 150.0),
@@ -1234,7 +1491,10 @@ impl Canvas {
         let color = color(Group::Quest).lerp_to_gamma(PAPER, 0.25);
         let width = (14.0 * view.scale).max(4.0);
         for (from, to) in &self.plan.line {
-            let rect = |id: &NodeId| Some(self.boxes.get(*id)?.rect(*ats.get(id)?));
+            let rect = |id: &NodeId| match self.folds.block_of(*id) {
+                Some(block) => Some(block.rect),
+                None => Some(self.boxes.get(*id)?.rect(*ats.get(id)?)),
+            };
             let (Some(from), Some(to)) = (rect(from), rect(to)) else {
                 continue;
             };
@@ -1352,6 +1612,9 @@ impl Canvas {
                     );
                     continue;
                 }
+                if self.folds.hides(node.id) {
+                    continue;
+                }
                 // At the end of the field that it feeds.
                 let Some(drawn) = self.boxes.get(node.id) else {
                     continue;
@@ -1367,7 +1630,8 @@ impl Canvas {
                 }
             }
         }
-        for drawn in &self.boxes.all {
+        let shown = self.boxes.all.iter();
+        for drawn in shown.filter(|drawn| !self.folds.hides(drawn.id)) {
             let (Some(at), Some(says), Some(type_)) =
                 (ats.get(&drawn.id), lit.values.get(&drawn.id), drawn.type_)
             else {
@@ -1566,7 +1830,7 @@ impl Canvas {
             Under::Slot(id, slot) | Under::Line(Wire::Value(id, slot)) => (id, Some(slot)),
             Under::Field(id, Field::Slot(slot)) => (id, Some(slot)),
             Under::Box(id) | Under::Gives(id) => (id, None),
-            Under::Field(..) | Under::Output(..) | Under::Line(_) | Under::Nothing => return,
+            _ => return,
         };
         let Some(node) = graph::node(story, id) else {
             return;
@@ -1655,6 +1919,51 @@ impl Canvas {
     }
 }
 
+/// Where a group or a note is. A folded group is where its boxes are, too.
+pub fn place_of(story: &StoryFile, on: Extra) -> Option<Rect> {
+    match on {
+        Extra::Note(id) => {
+            let mut notes = story.canvas.notes.iter();
+            notes.find(|note| note.id == id).map(ground::note_rect)
+        }
+        Extra::Group(id) => {
+            let group = story.canvas.groups.iter().find(|group| group.id == id)?;
+            let nodes = story.nodes.iter();
+            let nodes = nodes.filter(|node| group.nodes.contains(&node.id));
+            let rects = nodes.map(|node| Rect::from_min_size(corner(node.at), vec2(WIDTH, 100.0)));
+            rects.reduce(Rect::union)
+        }
+    }
+}
+
+/// Folds a group, or unfolds it.
+pub fn fold(story: &mut StoryFile, look: &mut Look, id: u32) {
+    let mut groups = story.canvas.groups.iter_mut();
+    if let Some(group) = groups.find(|group| group.id == id) {
+        // One that was only looked into folds again without a change.
+        if !(group.folded && look.open.remove(&id)) {
+            group.folded = !group.folded;
+        }
+        look.choose_extra(Extra::Group(id));
+    }
+}
+
+/// Moves a note or changes its size. `start`: its place or its size before.
+fn move_note(note: &mut story::Note, start: [i32; 2], by: Vec2, size: bool, snap: bool) {
+    #[expect(clippy::cast_possible_truncation, reason = "a cast stops at the ends")]
+    let to = [
+        start[0].saturating_add(by.x.round() as i32),
+        start[1].saturating_add(by.y.round() as i32),
+    ];
+    let to = if snap { graph::on_grid(to) } else { to };
+    if size {
+        let [wide, high] = ground::LEAST_NOTE;
+        note.size = [to[0].max(wide), to[1].max(high)];
+    } else {
+        note.at = to;
+    }
+}
+
 /// Words for whoever tried it, if there are any.
 fn said(refused: Refused) -> Option<String> {
     Some(refused.words()).filter(|words| !words.is_empty())
@@ -1715,6 +2024,8 @@ struct Scene<'a> {
     hovered: Under,
     /// The lane that the boxes that are held would go into.
     into: Option<Part>,
+    /// The group that they would go into.
+    into_group: Option<u32>,
 }
 
 /// Conditions that are shown together.

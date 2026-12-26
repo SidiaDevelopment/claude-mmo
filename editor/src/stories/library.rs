@@ -156,16 +156,6 @@ impl Entry {
         self.key.strip_prefix(PIECES).unwrap_or(&self.key)
     }
 
-    /// For what looks through several files.
-    pub fn file(&self) -> In {
-        let key = self.bare_key().to_owned();
-        if self.is_piece() {
-            In::Piece(key)
-        } else {
-            In::Story(key)
-        }
-    }
-
     /// Its number. Stories and pieces are counted apart.
     pub fn id(&self) -> Option<StoryId> {
         let own = self.history.as_ref().and_then(|h| h.own.as_ref());
@@ -515,6 +505,35 @@ impl Library {
         history.mark_saved();
         entry.disk = Some(text);
         Ok(path)
+    }
+
+    /// The pieces that a story uses, also through other pieces, and that have
+    /// no file yet.
+    pub fn new_pieces_of(&self, index: usize) -> Vec<usize> {
+        let mut found: Vec<usize> = Vec::new();
+        let mut open = vec![index];
+        let mut seen = HashSet::new();
+        while let Some(index) = open.pop() {
+            for node in self.entries[index]
+                .story()
+                .into_iter()
+                .flat_map(|s| &s.nodes)
+            {
+                let Kind::Piece { piece, .. } = &node.kind else {
+                    continue;
+                };
+                let used = self.position(&piece_key(piece));
+                if let Some(used) = used.filter(|used| seen.insert(*used)) {
+                    open.push(used);
+                    if !self.entries[used].has_file() {
+                        found.push(used);
+                    }
+                }
+            }
+        }
+        // Those in others first.
+        found.reverse();
+        found
     }
 
     /// A number that no story has or had.

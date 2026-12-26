@@ -475,6 +475,21 @@ fn plain(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool, wish: &mut Optio
         Kind::Piece { piece, .. } => {
             let key = piece.clone();
             choice(ui, "Piece", kind, Field::Which, side);
+            let now = side.facts().piece(&key);
+            let now = now.and_then(|piece| super::library::renewed(piece, kind));
+            if let Some(now) = now.filter(|now| now != kind) {
+                inner(ui, |ui| {
+                    ui.colored_label(CHOSEN, "The piece has changed since.");
+                    for lost in super::pieces::lost(side.words, kind, &now) {
+                        ui.weak(lost);
+                    }
+                    let hint = "Its inputs and ways out as they are now";
+                    let button = ui.button("Take over the changes");
+                    if button.on_hover_text(hint).clicked() {
+                        *kind = now;
+                    }
+                });
+            }
             if ui.button("Open the piece").clicked() {
                 *wish = Some(Wish::OpenPiece(key));
             }

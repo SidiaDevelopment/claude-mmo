@@ -5,7 +5,7 @@ use engine::egui::{
     self, Align2, Color32, FontId, Id, Key, Order, Pos2, Rect, RichText, Sense, Ui, UiKind,
 };
 use story::file::Kind;
-use story::{NodeId, SlotAt};
+use story::{NodeId, SlotAt, Sought};
 
 use super::canvas::{color, type_color};
 use super::facts::find;
@@ -47,6 +47,8 @@ pub enum What {
         id: NodeId,
         at: SlotAt,
     },
+    Group(u32),
+    Note(u32),
     /// The same is written in several slots: which of them get the new box?
     Same {
         id: NodeId,
@@ -77,6 +79,25 @@ pub struct Menu {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ask {
     Add(&'static str),
+    /// A box that uses the piece with this key.
+    AddPiece(String),
+    /// A box that gives an input of the piece it is in.
+    AddInput(u16),
+    AddNote,
+    /// Put the chosen boxes into a new group.
+    Group,
+    Fold(u32),
+    /// Folds all groups, or unfolds them.
+    FoldAll,
+    /// The group goes, its boxes stay.
+    Ungroup(u32),
+    /// Choose all boxes of the group.
+    ChooseGroup(u32),
+    DeleteNote(u32),
+    /// Make a piece of the chosen boxes.
+    CutOut,
+    OpenPiece(String),
+    Used(Sought),
     Copy,
     Cut,
     Paste,
@@ -171,6 +192,13 @@ impl Menu {
                 egui::Frame::popup(ui.style()).show(ui, |ui| match self.what {
                     What::Add { from } => self.offers(ui, from, copied, words, &mut ask),
                     What::Boxes { only } => boxes(ui, copied, words.zip(only), &mut ask),
+                    What::Group(id) => group(ui, words, id, &mut ask),
+                    What::Note(id) => {
+                        ui.set_width(220.0);
+                        item(ui, "Delete the note", "Del", &mut ask, || {
+                            Ask::DeleteNote(id)
+                        });
+                    }
                     What::Line(line) => {
                         ui.set_width(200.0);
                         item(ui, "Take away this line", "Del", &mut ask, || {
@@ -420,11 +448,15 @@ impl Menu {
         // Every group once, beginning with that of the best.
         let groups: Vec<_> = offers.iter().map(|offer| offer.group).collect();
         offers.sort_by_key(|offer| groups.iter().position(|group| *group == offer.group));
-        self.marked = self.marked.min(offers.len().saturating_sub(1));
+        let own = words.map_or_else(Vec::new, |words| own_rows(words, from, &self.search));
+        let many = offers.len() + own.len();
+        self.marked = self.marked.min(many.saturating_sub(1));
         if enter {
-            *ask = offers.get(self.marked).map(|offer| Ask::Add(offer.name));
+            let offer = offers.get(self.marked).map(|offer| Ask::Add(offer.name));
+            let own = || Some(own.get(self.marked.checked_sub(offers.len())?)?.ask.clone());
+            *ask = offer.or_else(own);
         }
-        if offers.is_empty() {
+        if many == 0 {
             ui.weak("There is no such box.");
         }
         ui.spacing_mut().item_spacing.y = 1.0;
@@ -450,7 +482,29 @@ impl Menu {
                         *ask = Some(Ask::Add(offer.name));
                     }
                 }
+                for (index, own) in (offers.len()..).zip(&own) {
+                    if index == offers.len() {
+                        ui.add_space(5.0);
+                        let words = RichText::new(own.group).small().strong();
+                        ui.label(words.color(Color32::from_gray(170)));
+                    }
+                    let look = (own.color, own.label.as_str(), own.about.as_str());
+                    let row = line(ui, &own.label, look, index == self.marked);
+                    if row.hovered() && ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
+                        self.marked = index;
+                    }
+                    if index == self.marked && moved {
+                        row.scroll_to_me(None);
+                    }
+                    if row.clicked() {
+                        *ask = Some(own.ask.clone());
+                    }
+                }
             });
+        if from.is_none() && self.search.is_empty() {
+            ui.separator();
+            item(ui, "A note: free text", "", ask, || Ask::AddNote);
+        }
         if copied > 0 && from.is_none() && self.search.is_empty() {
             ui.separator();
             let text = format!("Paste {copied} copied");
@@ -459,31 +513,100 @@ impl Menu {
     }
 }
 
+/// What can be added besides the boxes that there are in every story: the
+/// pieces, or in a piece its inputs.
+struct Own {
+    group: &'static str,
+    label: String,
+    about: String,
+    color: Color32,
+    ask: Ask,
+}
+
+fn own_rows(words: Words, from: Option<End>, search: &str) -> Vec<Own> {
+    let wanted = graph::wanted(words.story, from);
+    let search: Vec<String> = search.split_whitespace().map(str::to_lowercase).collect();
+    let found = |name: &str, more: &str| {
+        let all = format!("{name} {more}").to_lowercase();
+        search.iter().all(|word| all.contains(word))
+    };
+    let mut rows = Vec::new();
+    let here = words.facts.piece_of(words.story);
+    for input in here.into_iter().flat_map(|piece| &piece.inputs) {
+        let fits = match wanted {
+            Wanted::Anything => true,
+            Wanted::Gives { type_, .. } => type_ == input.takes,
+            Wanted::Step | Wanted::Takes { .. } => false,
+        };
+        if fits && found(&input.name, "input") {
+            rows.push(Own {
+                group: "Inputs of this piece",
+                label: input.name.clone(),
+                about: format!("Gives {} that a story puts in.", input.takes),
+                color: type_color(input.takes),
+                ask: Ask::AddInput(input.id),
+            });
+        }
+    }
+    let step = matches!(wanted, Wanted::Anything | Wanted::Step);
+    for piece in words.facts.pieces.iter().filter(|_| step) {
+        let itself = here.is_some_and(|here| here.key == piece.key);
+        if !itself && found(&piece.name, &format!("{} piece", piece.key)) {
+            rows.push(Own {
+                group: "Pieces",
+                label: piece.name.clone(),
+                about: "A piece that several stories can use.".to_owned(),
+                color: color(graph::Group::Pieces),
+                ask: Ask::AddPiece(piece.key.clone()),
+            });
+        }
+    }
+    // The inputs first, then the pieces, each under its own title.
+    if rows.iter().any(|row| row.group != rows[0].group) {
+        for row in &mut rows {
+            if row.group == "Pieces" {
+                row.about = "Another piece, used in this one.".to_owned();
+            }
+        }
+    }
+    rows
+}
+
 /// An offer: its colour, its name, and a line about it.
 fn row(ui: &mut Ui, offer: &Offer, marked: bool) -> egui::Response {
+    let of = offer.gives().map_or(color(offer.group), type_color);
+    let look = (of, offer.label, offer.about);
+    line(ui, offer.name, look, marked)
+}
+
+fn line(
+    ui: &mut Ui,
+    name: &str,
+    (of, label, about): (Color32, &str, &str),
+    marked: bool,
+) -> egui::Response {
     let size = egui::vec2(ui.available_width(), 34.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     // For tests: where it is.
-    ui.data_mut(|d| d.insert_temp(row_id(offer.name), rect));
+    ui.data_mut(|d| d.insert_temp(row_id(name), rect));
     let painter = ui.painter();
     if marked {
         painter.rect_filled(rect, 4.0, ui.visuals().selection.bg_fill);
     }
     let square =
         Rect::from_center_size(rect.left_center() + egui::vec2(13.0, 0.0), [10.0; 2].into());
-    let of = offer.gives().map_or(color(offer.group), type_color);
-    painter.rect_filled(square, if offer.gives().is_some() { 5.0 } else { 2.0 }, of);
+    painter.rect_filled(square, 3.0, of);
     painter.text(
         rect.left_top() + egui::vec2(28.0, 3.0),
         Align2::LEFT_TOP,
-        offer.label,
+        label,
         FontId::proportional(13.5),
         Color32::WHITE,
     );
     painter.text(
         rect.left_bottom() + egui::vec2(28.0, -3.0),
         Align2::LEFT_BOTTOM,
-        offer.about,
+        about,
         FontId::proportional(11.0),
         Color32::from_gray(175),
     );
@@ -503,6 +626,20 @@ fn item(ui: &mut Ui, text: &str, keys: &str, ask: &mut Option<Ask>, what: impl F
     if button.clicked() {
         *ask = Some(what());
     }
+}
+
+/// What can be done with a group.
+fn group(ui: &mut Ui, words: Option<Words>, id: u32, ask: &mut Option<Ask>) {
+    ui.set_width(260.0);
+    let mut groups = words.into_iter().flat_map(|w| &w.story.canvas.groups);
+    let folded = groups.any(|group| group.id == id && group.folded);
+    let fold = if folded { "Unfold it" } else { "Fold it" };
+    item(ui, fold, "", ask, || Ask::Fold(id));
+    item(ui, "Choose its boxes", "", ask, || Ask::ChooseGroup(id));
+    ui.separator();
+    item(ui, "Delete the group, keep its boxes", "Del", ask, || {
+        Ask::Ungroup(id)
+    });
 }
 
 /// The question when a pin has a condition already.
@@ -532,6 +669,13 @@ fn joins(ui: &mut Ui, ask: &mut Option<Ask>) {
 /// What can be done with what is in a slot.
 fn slot(ui: &mut Ui, words: Words, (id, at): (NodeId, SlotAt), kind: &Kind, ask: &mut Option<Ask>) {
     ui.set_width(260.0);
+    let used = kind.slot(at);
+    let used = used.and_then(|slot| super::inspector::sought_in(words.story, &slot));
+    if let Some(sought) = used {
+        item(ui, "Where is this used?", "", ask, || {
+            Ask::Used(sought.clone())
+        });
+    }
     let Some(from) = graph::fed(kind, at) else {
         let can = !words.story.same_written(id, at).is_empty();
         ui.add_enabled_ui(can, |ui| {
@@ -587,6 +731,18 @@ fn boxes(ui: &mut Ui, copied: usize, only: Option<(Words, NodeId)>, ask: &mut Op
         let node = graph::node(words.story, id);
         node.is_some_and(|node| node.kind.is_constant()) && !words.story.fed_from(id).is_empty()
     });
+    let kind = only.and_then(|(words, id)| graph::node(words.story, id));
+    let kind = kind.map(|node| &node.kind);
+    if let Some(Kind::Piece { piece, .. }) = kind {
+        item(ui, "Open the piece", "", ask, || {
+            Ask::OpenPiece(piece.clone())
+        });
+    }
+    if let Some(sought) = kind.and_then(super::inspector::sought_by) {
+        item(ui, "Where is this used?", "", ask, || {
+            Ask::Used(sought.clone())
+        });
+    }
     if writes {
         item(ui, "Write into its slots", "", ask, || Ask::WriteInAll);
         ui.separator();
@@ -597,6 +753,9 @@ fn boxes(ui: &mut Ui, copied: usize, only: Option<(Words, NodeId)>, ask: &mut Op
         item(ui, "Paste", "Ctrl+V", ask, || Ask::Paste);
     }
     item(ui, "Duplicate", "Ctrl+D", ask, || Ask::Duplicate);
+    ui.separator();
+    item(ui, "Make a group", "Ctrl+G", ask, || Ask::Group);
+    item(ui, "Make a piece of it...", "", ask, || Ask::CutOut);
     ui.separator();
     item(ui, "Take away its lines", "", ask, || Ask::Isolate);
     item(ui, "Show it closely", "Shift+F", ask, || Ask::FrameChosen);

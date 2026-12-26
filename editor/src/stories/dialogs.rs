@@ -12,6 +12,11 @@ pub enum Dialog {
         name: String,
         quest: bool,
     },
+    /// The name of a new piece. `cut`: it is made of the chosen boxes.
+    NewPiece {
+        name: String,
+        cut: bool,
+    },
     Rename {
         /// The key of the story it is about.
         of: String,
@@ -35,6 +40,8 @@ pub enum Dialog {
         put: Option<String>,
     },
     DeleteStages(Vec<NodeId>),
+    /// No piece can be made of the chosen boxes, and why.
+    Refused(String),
     ChangedOnDisk,
     Reload,
     /// The window is to be closed, but these stories are not saved.
@@ -46,7 +53,7 @@ impl Dialog {
         Self::Rename {
             of: entry.key.clone(),
             name: entry.story().map_or("", |s| s.name.as_str()).to_owned(),
-            key: entry.key.clone(),
+            key: entry.bare_key().to_owned(),
             problem: String::new(),
         }
     }
@@ -112,9 +119,10 @@ impl Stories {
         });
         let enter = ctx.input(|i| i.key_pressed(Key::Enter));
         let typing = match &dialog {
-            Dialog::New { name, .. } | Dialog::Rename { name, .. } | Dialog::Line { name, .. } => {
-                !name.trim().is_empty()
-            }
+            Dialog::New { name, .. }
+            | Dialog::NewPiece { name, .. }
+            | Dialog::Rename { name, .. }
+            | Dialog::Line { name, .. } => !name.trim().is_empty(),
             _ => false,
         };
         let answer = match answer.inner {
@@ -141,10 +149,26 @@ impl Stories {
                 }
                 buttons(ui, "Make it", !name.trim().is_empty(), None)
             }
+            Dialog::NewPiece { name, cut } => {
+                ui.heading(if *cut {
+                    "A piece of the chosen boxes"
+                } else {
+                    "A new piece"
+                });
+                ui.weak(if *cut {
+                    "The boxes move into the piece, and one box that uses it takes their place. \
+                     Lines that lead into them become its inputs, those that lead out its ways \
+                     out."
+                } else {
+                    "Boxes that several stories can use."
+                });
+                name_field(ui, "Name", name, true);
+                buttons(ui, "Make it", !name.trim().is_empty(), None)
+            }
             Dialog::Rename {
                 name, key, problem, ..
             } => {
-                ui.heading("Rename the story");
+                ui.heading("Rename");
                 name_field(ui, "Name", name, true);
                 name_field(ui, "Key, which is also the name of its file", key, false);
                 ui.weak(
@@ -163,12 +187,12 @@ impl Stories {
                 asked_by,
                 ..
             } => {
-                ui.heading("Delete the story?");
+                ui.heading("Delete it?");
                 ui.label(format!("\"{name}\" is deleted for good."));
                 if *file {
                     ui.label(
                         "Its file is removed, and its number is noted in retired.toml, so that \
-                         no other story ever gets it. This cannot be undone here.",
+                         nothing else ever gets it. This cannot be undone here.",
                     );
                 }
                 if *quest {
@@ -178,7 +202,7 @@ impl Stories {
                     ui.colored_label(
                         skin::PROBLEM,
                         format!(
-                            "These stories ask about it and will have errors: {}",
+                            "These use it or ask about it, and will have errors: {}",
                             asked_by.join(", ")
                         ),
                     );
@@ -208,6 +232,15 @@ impl Stories {
                 );
                 buttons(ui, "Delete", true, None)
             }
+            Dialog::Refused(why) => {
+                ui.heading("No piece can be made of these boxes");
+                ui.label(why.as_str());
+                ui.add_space(8.0);
+                if ui.button("All right").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                    return Answer::Cancel;
+                }
+                Answer::None
+            }
             Dialog::ChangedOnDisk => {
                 ui.heading("The file has changed");
                 ui.label(
@@ -235,6 +268,7 @@ impl Stories {
     fn answer(&mut self, ctx: &egui::Context, dialog: Dialog, answer: Answer) {
         match dialog {
             Dialog::New { name, quest } => self.make(ctx, &name, quest),
+            Dialog::NewPiece { name, cut } => self.make_piece(ctx, &name, cut),
             Dialog::Rename { of, name, key, .. } => self.rename(&of, name, key),
             Dialog::Delete { of, .. } => self.delete_story(&of),
             Dialog::Line { of, name, put } => self.name_line(of, name.trim(), put),
@@ -242,6 +276,7 @@ impl Stories {
             Dialog::ChangedOnDisk if answer == Answer::Yes => {
                 self.save(true);
             }
+            Dialog::Refused(_) => {}
             Dialog::ChangedOnDisk | Dialog::Reload => self.reload(true),
             Dialog::Close(_) => self.leave = answer == Answer::Other || self.save_all(),
         }
@@ -263,6 +298,49 @@ impl Stories {
             }
             Err(problem) => self.note = problem,
         }
+    }
+
+    fn make_piece(&mut self, ctx: &egui::Context, name: &str, cut: bool) {
+        let index = self.index();
+        let Ok(library) = &mut self.library else {
+            return;
+        };
+        ctx.memory_mut(|m| m.stop_text_input());
+        if !cut {
+            match library.create_piece(name) {
+                Ok(index) => {
+                    let key = library.entries[index].key.clone();
+                    self.open(&key);
+                    self.tab = Tab::Story;
+                    self.note = "Made a new piece. Say at the side what it takes.".to_owned();
+                }
+                Err(problem) => self.note = problem,
+            }
+            return;
+        }
+        let Some(index) = index else {
+            return;
+        };
+        let chosen: Vec<NodeId> = library.entries[index].look.chosen.iter().copied().collect();
+        self.note = match library.cut_out(index, &chosen, name) {
+            Ok(_) => {
+                let entry = &mut library.entries[index];
+                // The box that uses it.
+                let new = entry.story().and_then(|story| story.nodes.last());
+                if let Some(id) = new.map(|node| node.id) {
+                    entry.look.choose([id]);
+                }
+                format!(
+                    "Made the piece \"{}\". It is in the list at the left. Double click its box to \
+                     open it.",
+                    name.trim()
+                )
+            }
+            Err(refused) => {
+                self.dialog = Some(Dialog::Refused(refused));
+                return;
+            }
+        };
     }
 
     fn rename(&mut self, of: &str, name: String, key: String) {
@@ -302,7 +380,7 @@ impl Stories {
             return;
         };
         self.note = match library.delete(index) {
-            Ok(()) => format!("Deleted the story \"{key}\"."),
+            Ok(()) => "Deleted.".to_owned(),
             Err(problem) => problem,
         };
         if self.index().is_none() {

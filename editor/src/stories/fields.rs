@@ -372,7 +372,7 @@ pub fn chosen(kind: &Kind, field: Field) -> Option<String> {
     }
 }
 
-const ANY: RangeInclusive<i64> = -2_147_483_648..=2_147_483_647;
+pub const ANY: RangeInclusive<i64> = -2_147_483_648..=2_147_483_647;
 
 /// What may be written into a number of this box.
 pub fn range(field: Field) -> RangeInclusive<i64> {

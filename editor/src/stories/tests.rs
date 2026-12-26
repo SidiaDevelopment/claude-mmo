@@ -982,6 +982,20 @@ fn boxes_of_the_examples_stay_clear_of_lines_and_each_other() {
 }
 
 #[test]
+fn only_its_own_boxes_are_in_the_frame_of_a_group() {
+    let run = Run::new("strangers", "wolves_at_the_gate");
+    let story = run.story();
+    assert_eq!(story.canvas.groups.len(), 2);
+    for group in &story.canvas.groups {
+        let frame = groups::frame(story, &run.stories.canvas.boxes, group).unwrap();
+        for node in &story.nodes {
+            let inside = frame.intersects(run.drawn(node.id.0).rect(node.at));
+            assert_eq!(inside, group.nodes.contains(&node.id), "{}", node.id);
+        }
+    }
+}
+
+#[test]
 fn trying_it_shows_every_value() {
     let mut run = Run::new("values", "wolves_at_the_gate");
     run.stories.tab = Tab::Try;
@@ -1052,6 +1066,29 @@ fn the_examples_are_tidy() {
         let before = run.story().clone();
         run.stories.arrange();
         assert_eq!(*run.story(), before, "{key}");
+    }
+}
+
+/// Writes the examples as tidying up puts them, into the files of this
+/// repository: `cargo test -p editor write_tidied -- --ignored`.
+#[test]
+#[ignore = "it writes the example files"]
+fn write_tidied() {
+    let pieces = std::fs::read_dir(data().join("stories/pieces")).unwrap();
+    let pieces = pieces.map(|file| {
+        let file = file.unwrap().path();
+        format!("pieces/{}", file.file_stem().unwrap().to_str().unwrap())
+    });
+    let keys: Vec<String> = EXAMPLES.iter().map(|key| (*key).to_owned()).collect();
+    for key in keys.into_iter().chain(pieces) {
+        let mut run = Run::new("write", &key);
+        // Notes and value boxes find their places in the first round.
+        for _ in 0..2 {
+            run.stories.arrange();
+            run.frames(2);
+        }
+        let json = run.entry().history.as_ref().unwrap().to_json();
+        std::fs::write(data().join(format!("stories/{key}.json")), json).unwrap();
     }
 }
 
@@ -1157,5 +1194,5 @@ fn a_double_click_on_a_card_opens_its_story() {
     }
     run.frames(3);
     assert_eq!(run.stories.open, "the_scarred_pelt");
-    assert!(!run.stories.in_lines);
+    assert!(!run.stories.in_lines());
 }

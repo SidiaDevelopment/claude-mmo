@@ -507,7 +507,8 @@ fn cut_caption(painter: &Painter, words: &str) -> String {
 /// What the words in the boxes depend on, but for the boxes themselves.
 #[derive(PartialEq)]
 struct Of {
-    story: String,
+    /// A piece and a story can have the same key.
+    story: (story::StoryId, String),
     name: String,
     vars: Vec<Var>,
     generation: u64,
@@ -533,7 +534,7 @@ impl Boxes {
     pub fn update(&mut self, painter: &Painter, words: Words, generation: u64) -> bool {
         let story = words.story;
         let of = Some(Of {
-            story: story.key.clone(),
+            story: (story.id, story.key.clone()),
             name: story.name.clone(),
             vars: story.vars.clone(),
             generation,

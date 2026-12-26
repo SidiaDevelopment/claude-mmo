@@ -129,6 +129,8 @@ pub struct Plan {
     pub unused: Vec<Value>,
     /// The boxes of the row of the stages.
     pub row: HashSet<NodeId>,
+    /// Which group a box is in.
+    pub groups: HashMap<NodeId, u32>,
     /// The quest line: from the start to a stage, from there to the next.
     pub line: Vec<(NodeId, NodeId)>,
 }
@@ -229,8 +231,11 @@ impl Plan {
             tree: Vec::new(),
             known: HashSet::new(),
         };
+        let groups = story.canvas.groups.iter();
+        let groups = groups.flat_map(|group| group.nodes.iter().map(|id| (*id, group.id)));
         let mut plan = Self {
             quest,
+            groups: groups.collect(),
             ..Self::default()
         };
 
@@ -302,7 +307,8 @@ impl Plan {
             }
         }
 
-        // Every value box goes to its first user, lane by lane.
+        // Every value box goes to its first user, lane by lane. One in its own
+        // group comes before all others.
         let mut order: Vec<usize> = Vec::new();
         let lanes = plan.lanes.iter().flat_map(|lane| &lane.entries);
         let roots = plan.starts.iter().chain(&plan.stages).chain(&plan.ends);
@@ -313,17 +319,29 @@ impl Plan {
                 open.extend(&builder.tree[index].children);
             }
         }
-        for index in order {
-            let Some(kind) = builder.kinds.get(&builder.tree[index].id).copied() else {
-                continue;
-            };
-            let fed = attached(kind).map(|(slot, id)| (Some(slot), id));
-            let shown = kind.shown().into_iter().map(|id| (None, id));
-            for (slot, id) in fed.chain(shown) {
-                if let Some(value) = builder.value(id, slot, 1) {
-                    builder.tree[index].values.push(value);
+        let mut claimed: HashMap<usize, Vec<(usize, Value)>> = HashMap::new();
+        for own in [true, false] {
+            for index in &order {
+                let user = builder.tree[*index].id;
+                let Some(kind) = builder.kinds.get(&user).copied() else {
+                    continue;
+                };
+                let fed = attached(kind).map(|(slot, id)| (Some(slot), id));
+                let shown = kind.shown().into_iter().map(|id| (None, id));
+                for (place, (slot, id)) in fed.chain(shown).enumerate() {
+                    if own && plan.groups.get(&id) != plan.groups.get(&user) {
+                        continue;
+                    }
+                    if let Some(value) = builder.value(id, slot, 1) {
+                        claimed.entry(*index).or_default().push((place, value));
+                    }
                 }
             }
+        }
+        for (index, mut values) in claimed {
+            values.sort_by_key(|(place, _)| *place);
+            let values = values.into_iter().map(|(_, value)| value);
+            builder.tree[index].values = values.collect();
         }
         // What nothing uses: first those that are the end of a tree.
         let used: HashSet<NodeId> = story.nodes.iter().flat_map(|n| n.kind.uses()).collect();
@@ -492,6 +510,13 @@ pub fn frames(plan: &Plan, story: &StoryFile, size: impl Fn(NodeId) -> Vec2) -> 
             let mut inside = around(&mut lane.members.iter())?;
             // A condition pin is above its box.
             inside.min.y -= 8.0;
+            let mut grouped = lane
+                .members
+                .iter()
+                .filter(|id| plan.groups.contains_key(id));
+            if let Some(grouped) = around(&mut grouped) {
+                inside = inside.union(super::groups::framed(grouped));
+            }
             let min = inside.min - vec2(LANE_PAD, LANE_HEAD);
             let mut frame = Rect::from_min_max(min, inside.max + vec2(LANE_PAD, LANE_PAD));
             if let Part::Stage(stage) = lane.part {
