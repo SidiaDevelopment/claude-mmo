@@ -37,6 +37,8 @@ pub struct Start {
     pub effect: Option<String>,
     /// A variant of it to show.
     pub variant: Option<String>,
+    /// Variables of it to set besides.
+    pub settings: vfx::Settings,
     /// Stand at this time instead of playing.
     pub at: Option<f64>,
     /// Without panels.
@@ -53,8 +55,9 @@ pub struct Effects {
     assets: Option<PathBuf>,
     playback: Playback,
     tuning: tuning::Tuning,
-    /// The variant to begin with.
+    /// The variant and the settings to begin with.
     variant: Option<String>,
+    settings: vfx::Settings,
     /// The sounds of the effect in this frame, and the files of those that
     /// were heard so far; `None` for one that could not be read.
     heard: Vec<vfx::EffectSound>,
@@ -172,6 +175,7 @@ impl Effects {
             playback,
             tuning: tuning::Tuning::default(),
             variant: start.variant,
+            settings: start.settings,
             heard: Vec::new(),
             sounds: std::collections::HashMap::new(),
             scene: None,
@@ -234,6 +238,7 @@ impl Effects {
                 let variants = self.library.variants(name).cloned().unwrap_or_default();
                 self.tuning.take(&variants, Some(&variant));
             }
+            self.tuning.set(&std::mem::take(&mut self.settings));
         }
         if other || read_again {
             self.tuning.apply(&mut self.library);
@@ -417,6 +422,7 @@ impl Effects {
             errors: Vec<String>,
             warnings: Vec<String>,
             playable: bool,
+            variants: usize,
         }
         let reports = self.library.reports().filter(|r| r.name != PREVIEW);
         let rows: Vec<Row> = reports
@@ -425,6 +431,7 @@ impl Effects {
                 errors: report.errors.clone(),
                 warnings: report.warnings.clone(),
                 playable: self.library.get(&report.name).is_some(),
+                variants: self.library.variants(&report.name).map_or(0, |v| v.len()),
             })
             .collect();
         egui::ScrollArea::vertical().show(ui, |ui| {
@@ -461,7 +468,38 @@ impl Effects {
                         ui.label(RichText::new(mark).color(color).small())
                             .on_hover_text(said.join("\n"));
                     }
+                    if !chosen && row.variants > 0 {
+                        let many = if row.variants == 1 {
+                            "variant"
+                        } else {
+                            "variants"
+                        };
+                        ui.weak(RichText::new(format!("{} {many}", row.variants)).small());
+                    }
                 });
+                // The variants of the chosen one, to go from one to the next.
+                if self.playback.chosen() == Some(row.name.as_str()) && row.variants > 0 {
+                    let variants = self
+                        .library
+                        .variants(&row.name)
+                        .cloned()
+                        .unwrap_or_default();
+                    for variant in variants.keys() {
+                        ui.horizontal(|ui| {
+                            ui.add_space(18.0);
+                            let now = self.tuning.variant() == Some(variant.as_str());
+                            let mut text = RichText::new(variant).small();
+                            if now && self.tuning.unsaved(&variants) {
+                                text = RichText::new(format!("{variant} (changed)")).small();
+                            }
+                            if ui.selectable_label(now, text).clicked() && !now {
+                                self.tuning.take(&variants, Some(variant));
+                                self.tuning.apply(&mut self.library);
+                                self.playback.keep_time();
+                            }
+                        });
+                    }
+                }
             }
             let others = self.other_errors();
             if !others.is_empty() {
@@ -708,6 +746,7 @@ mod tests {
             assets: None,
             effect: None,
             variant: None,
+            settings: vfx::Settings::new(),
             at: None,
             bare: false,
             day: false,

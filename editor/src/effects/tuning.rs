@@ -1,7 +1,9 @@
 //! The variables of the chosen effect: what they are set to here, and the
 //! variants that such settings are saved as.
 
-use engine::egui::{self, RichText, Ui};
+use std::collections::HashMap;
+
+use engine::egui::{self, Key, RichText, Ui};
 use vfx::{Effect, Library, Setting, Settings, Variable, Variants};
 
 use super::{BAD, DOUBT};
@@ -14,8 +16,13 @@ pub struct Tuning {
     settings: Settings,
     /// The variant that the settings were taken from or saved as.
     variant: Option<String>,
+    /// What was set for the effects that were looked at before, so that
+    /// nothing is lost by a look at another one.
+    kept: HashMap<String, (Settings, Option<String>)>,
     /// The name typed for a new variant.
     name: String,
+    /// Delete was clicked and waits for a yes.
+    deleting: bool,
     problem: Option<String>,
 }
 
@@ -26,19 +33,46 @@ pub struct Done {
     pub changed: bool,
 }
 
+/// What is typed, as far as the name of a variant can have it.
+fn as_name(typed: &str) -> String {
+    let fit = |c: char| match c {
+        'a'..='z' | '0'..='9' | '_' => Some(c),
+        'A'..='Z' => Some(c.to_ascii_lowercase()),
+        ' ' | '-' => Some('_'),
+        _ => None,
+    };
+    typed.chars().filter_map(fit).collect()
+}
+
+fn shown(setting: Setting) -> String {
+    let short = |number: f32| format!("{number:.2}");
+    match setting {
+        Setting::Number(number) => short(number),
+        Setting::Color(color) => color.map(short).join(", "),
+    }
+}
+
 impl Tuning {
-    /// Forgets everything when another effect is chosen. `true` if it was.
+    /// Goes on with what was set for this effect when it was looked at last.
+    /// `true` if another one is chosen than before.
     pub fn follow(&mut self, library: &mut Library, chosen: Option<&str>) -> bool {
         if self.of.as_deref() == chosen {
             return false;
         }
         if let Some(before) = self.of.take() {
             library.try_out(&before, None);
+            let left = (std::mem::take(&mut self.settings), self.variant.take());
+            self.kept.insert(before, left);
         }
-        *self = Self {
-            of: chosen.map(str::to_owned),
-            ..Self::default()
-        };
+        let (settings, variant) = chosen
+            .and_then(|name| self.kept.remove(name))
+            .unwrap_or_default();
+        self.of = chosen.map(str::to_owned);
+        self.settings = settings;
+        self.variant = variant;
+        self.name.clear();
+        self.deleting = false;
+        self.problem = None;
         true
     }
 
@@ -61,6 +95,24 @@ impl Tuning {
         let settings = variant.and_then(|name| variants.get(name));
         self.settings = settings.cloned().unwrap_or_default();
         self.variant = variant.filter(|_| settings.is_some()).map(str::to_owned);
+        self.deleting = false;
+    }
+
+    /// Sets some variables besides what is set already.
+    pub fn set(&mut self, settings: &Settings) {
+        self.settings.extend(settings.clone());
+    }
+
+    pub fn variant(&self) -> Option<&str> {
+        self.variant.as_deref()
+    }
+
+    /// Whether what is set is saved nowhere.
+    pub fn unsaved(&self, variants: &Variants) -> bool {
+        match self.variant.as_ref().and_then(|v| variants.get(v)) {
+            Some(saved) => saved != &self.settings,
+            None => !self.settings.is_empty(),
+        }
     }
 
     fn now(&self, variable: &Variable) -> Setting {
@@ -68,28 +120,34 @@ impl Tuning {
         set.unwrap_or(variable.default)
     }
 
-    /// The panel. `variants`: those that are saved.
+    /// The panel.
     pub fn show(&mut self, ui: &mut Ui, effect: &Effect, library: &mut Library) -> Done {
         let mut done = Done::default();
         let Some(name) = self.of.clone() else {
             return done;
         };
+        ui.add_space(6.0);
+        ui.strong("Variables");
         if effect.variables.is_empty() {
+            ui.weak("This effect declares none: nothing of it can be set here.");
             return done;
         }
         let variants = library.variants(&name).cloned().unwrap_or_default();
-        ui.add_space(6.0);
-        ui.strong("Variables");
+        let unsaved = self.unsaved(&variants);
         ui.horizontal(|ui| {
             ui.weak("Variant");
-            let shown = self.variant.as_deref().unwrap_or("as the file says");
+            let mut shown = self.variant.as_deref().unwrap_or("none: as the file says");
+            let changed = format!("{shown} (changed)");
+            if unsaved {
+                shown = &changed;
+            }
             egui::ComboBox::from_id_salt("variant")
                 .selected_text(shown)
+                .width(220.0)
                 .show_ui(ui, |ui| {
-                    if ui
-                        .selectable_label(self.variant.is_none(), "as the file says")
-                        .clicked()
-                    {
+                    let file =
+                        ui.selectable_label(self.variant.is_none(), "none: as the file says");
+                    if file.clicked() {
                         self.take(&variants, None);
                         done.changed = true;
                     }
@@ -102,81 +160,112 @@ impl Tuning {
                     }
                 });
         });
-        egui::Grid::new("variables").num_columns(2).show(ui, |ui| {
-            for variable in &effect.variables {
-                let label = ui.label(&variable.name);
-                if !variable.note.is_empty() {
-                    label.on_hover_text(&variable.note);
-                }
-                let before = self.now(variable);
-                let after = edit(ui, variable, before);
-                if after != before {
-                    if after == variable.default {
-                        self.settings.remove(&variable.name);
-                    } else {
-                        self.settings.insert(variable.name.clone(), after);
+        egui::Grid::new("variables")
+            .num_columns(3)
+            .max_col_width(250.0)
+            .show(ui, |ui| {
+                for variable in &effect.variables {
+                    let before = self.now(variable);
+                    let set = before != variable.default;
+                    // What is not as the file says stands out.
+                    let title = RichText::new(&variable.name);
+                    ui.label(if set { title.strong() } else { title });
+                    let mut after = edit(ui, variable, before);
+                    let back = ui
+                        .add_enabled(set, egui::Button::new("↺").small())
+                        .on_hover_text(format!(
+                            "Back to what the file says: {}",
+                            shown(variable.default)
+                        ));
+                    if back.clicked() {
+                        after = variable.default;
                     }
-                    done.changed = true;
+                    if after != before {
+                        if after == variable.default {
+                            self.settings.remove(&variable.name);
+                        } else {
+                            self.settings.insert(variable.name.clone(), after);
+                        }
+                        done.changed = true;
+                    }
+                    ui.end_row();
+                    if !variable.note.is_empty() {
+                        ui.label("");
+                        ui.add(
+                            egui::Label::new(RichText::new(&variable.note).weak().small()).wrap(),
+                        );
+                        ui.end_row();
+                    }
                 }
-                ui.end_row();
-            }
-        });
-        let saved = self.variant.as_ref().and_then(|v| variants.get(v));
-        let unsaved = match saved {
-            Some(saved) => saved != &self.settings,
-            None => !self.settings.is_empty(),
-        };
-        ui.horizontal(|ui| {
-            if let Some(variant) = self.variant.clone() {
-                if ui
-                    .add_enabled(unsaved, egui::Button::new("Save"))
-                    .on_hover_text(format!(
-                        "Writes these settings into the variant \"{variant}\"."
-                    ))
+            });
+        ui.add_space(2.0);
+        if let Some(variant) = self.variant.clone() {
+            ui.horizontal(|ui| {
+                if self.deleting {
+                    ui.label(format!("Delete \"{variant}\"?"));
+                    let yes = RichText::new("Delete").color(BAD);
+                    if ui.button(yes).clicked() {
+                        let mut fewer = variants.clone();
+                        fewer.remove(&variant);
+                        self.problem = said(library.save_variants(&name, &fewer));
+                        // What was set stays, as something that is not saved.
+                        self.variant = None;
+                        self.deleting = false;
+                    }
+                    if ui.button("Keep").clicked() {
+                        self.deleting = false;
+                    }
+                    return;
+                }
+                let save =
+                    ui.add_enabled(unsaved, egui::Button::new(format!("Save \"{variant}\"")));
+                if save
+                    .on_disabled_hover_text("It is saved as it is.")
                     .clicked()
                 {
                     self.save(library, &name, variants.clone(), &variant);
                 }
-                if ui.button("Delete").clicked() {
-                    let mut fewer = variants.clone();
-                    fewer.remove(&variant);
-                    self.problem = library
-                        .save_variants(&name, &fewer)
-                        .err()
-                        .map(|e| e.to_string());
-                    self.variant = None;
+                let undo = ui.add_enabled(unsaved, egui::Button::new("Undo changes"));
+                if undo
+                    .on_hover_text("Back to the variant as it was saved.")
+                    .clicked()
+                {
+                    self.take(&variants, Some(&variant));
+                    done.changed = true;
                 }
-            }
-            if ui
-                .add_enabled(!self.settings.is_empty(), egui::Button::new("Reset"))
-                .on_hover_text("Back to what the file says.")
-                .clicked()
-            {
-                self.take(&variants, None);
-                done.changed = true;
-            }
-        });
+                if ui.button("Delete…").clicked() {
+                    self.deleting = true;
+                }
+            });
+        }
         ui.horizontal(|ui| {
-            ui.add(
+            let field = ui.add(
                 egui::TextEdit::singleline(&mut self.name)
                     .hint_text("name of a new variant")
                     .desired_width(180.0),
             );
-            let fits = vfx::variant_name(&self.name);
-            let button = ui.add_enabled(fits, egui::Button::new("Save as new"));
-            if button
-                .on_disabled_hover_text("A name of small letters, digits and _.")
-                .clicked()
-            {
+            self.name = as_name(&self.name);
+            let there = variants.contains_key(&self.name);
+            let text = if there { "Overwrite" } else { "Save as new" };
+            let button = ui.add_enabled(!self.name.is_empty(), egui::Button::new(text));
+            let entered = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+            if (button.clicked() || entered) && !self.name.is_empty() {
                 let variant = std::mem::take(&mut self.name);
                 self.save(library, &name, variants.clone(), &variant);
             }
         });
         if let Some(variant) = &self.variant {
-            ui.weak(format!("The game plays it as {name}:{variant}"));
+            ui.horizontal(|ui| {
+                let whole = format!("{name}:{variant}");
+                ui.weak("In the game:");
+                ui.monospace(&whole);
+                if ui.small_button("Copy").clicked() {
+                    ui.ctx().copy_text(whole);
+                }
+            });
         }
         if unsaved {
-            ui.label(RichText::new("These settings are not saved.").color(DOUBT));
+            ui.label(RichText::new("These settings are not saved yet.").color(DOUBT));
         }
         if let Some(problem) = &self.problem {
             ui.label(RichText::new(format!("Could not be saved: {problem}")).color(BAD));
@@ -186,14 +275,15 @@ impl Tuning {
 
     fn save(&mut self, library: &mut Library, name: &str, mut variants: Variants, variant: &str) {
         variants.insert(variant.to_owned(), self.settings.clone());
-        self.problem = library
-            .save_variants(name, &variants)
-            .err()
-            .map(|e| e.to_string());
+        self.problem = said(library.save_variants(name, &variants));
         if self.problem.is_none() {
             self.variant = Some(variant.to_owned());
         }
     }
+}
+
+fn said(result: std::io::Result<()>) -> Option<String> {
+    result.err().map(|error| error.to_string())
 }
 
 /// The field for one variable; what it is set to afterwards.
@@ -221,6 +311,8 @@ fn edit(ui: &mut Ui, variable: &Variable, now: Setting) -> Setting {
                 if bright {
                     let slider = egui::Slider::new(&mut brightness, 0.05..=variable.most);
                     dragged = ui.add(slider.text("bright")).changed();
+                } else {
+                    ui.weak(shown(Setting::Color(color)));
                 }
                 if picked || dragged {
                     let top = plain.iter().copied().fold(0.0_f32, f32::max);
@@ -239,25 +331,41 @@ fn edit(ui: &mut Ui, variable: &Variable, now: Setting) -> Setting {
 mod tests {
     use super::*;
 
+    fn blue() -> Settings {
+        [("size".to_owned(), Setting::Number(2.0))].into()
+    }
+
     #[test]
-    fn settings_come_from_a_variant_and_go_when_another_effect_is_chosen() {
+    fn settings_come_from_a_variant_and_are_kept_for_each_effect() {
         let mut library = Library::empty();
         let mut tuning = Tuning::default();
         assert!(tuning.follow(&mut library, Some("fire")));
         assert!(!tuning.follow(&mut library, Some("fire")));
         let mut variants = Variants::new();
-        let blue: Settings = [("size".to_owned(), Setting::Number(2.0))].into();
-        variants.insert("blue".to_owned(), blue.clone());
+        variants.insert("blue".to_owned(), blue());
         tuning.take(&variants, Some("blue"));
         assert_eq!(
-            (tuning.settings.clone(), tuning.variant.as_deref()),
-            (blue, Some("blue"))
+            (tuning.settings.clone(), tuning.variant()),
+            (blue(), Some("blue"))
         );
+        assert!(!tuning.unsaved(&variants));
         // One that is not there is the file.
         tuning.take(&variants, Some("green"));
-        assert!(tuning.settings.is_empty() && tuning.variant.is_none());
+        assert!(tuning.settings.is_empty() && tuning.variant().is_none());
         tuning.take(&variants, Some("blue"));
+        tuning.set(&[("glow".to_owned(), Setting::Color([0.0, 1.0, 0.0]))].into());
+        assert!(tuning.unsaved(&variants));
+        // A look at another effect loses nothing.
         assert!(tuning.follow(&mut library, Some("ice")));
-        assert!(tuning.settings.is_empty() && tuning.variant.is_none());
+        assert!(tuning.settings.is_empty() && tuning.variant().is_none());
+        assert!(!tuning.unsaved(&Variants::new()));
+        assert!(tuning.follow(&mut library, Some("fire")));
+        assert_eq!((tuning.settings.len(), tuning.variant()), (2, Some("blue")));
+    }
+
+    #[test]
+    fn what_is_typed_becomes_a_name() {
+        assert_eq!(as_name("Blue Fire-2!"), "blue_fire_2");
+        assert_eq!(as_name("größer"), "grer");
     }
 }

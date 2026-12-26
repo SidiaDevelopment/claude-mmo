@@ -217,8 +217,14 @@ looking at them. What an effect declares as its **variables** (a colour, a
 size) can be set on the right, with a slider or a colour field each, and is
 seen at once. Such settings are saved under a name as a **variant**, into
 `NAME.variants` beside the file; the game plays one as `NAME:VARIANT`.
+A variable that is not as the file says is shown brighter and has an arrow
+that puts it back; the variants of the chosen effect are also listed under it
+on the left; what is set for an effect is kept while another one is looked at,
+and lost when the editor is closed without saving it as a variant.
 `--effects-folder` names another folder, `--effect explosion` starts with an
-effect and `--effect campfire:blue` with one of its variants.
+effect, `--effect campfire:blue` with one of its variants, and `--set
+smoke=2` or `--set flame=0.2,0.5,1` sets a variable as the panel would (for
+pictures).
 
 * **Left:** the effects of the folder. One whose file has errors or warnings
   is marked; the mouse over it says what they are. A file that is put there or

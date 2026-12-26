@@ -134,7 +134,10 @@ pub(crate) fn parse(
         points: &points,
         pictures,
     };
-    let variables = crate::variables::declared(&mut f);
+    let mut variables = crate::variables::declared(&mut f);
+    // In the order they are written in: as a name in quotes, each is in the
+    // file first where it is declared.
+    variables.sort_by_key(|variable| text.find(&format!("\"{}\"", variable.name)));
     let settled = crate::variables::settled(&variables, settings, &mut problems);
     // The layers with what the variables are in the place of their names.
     let written = f.raw("layers");

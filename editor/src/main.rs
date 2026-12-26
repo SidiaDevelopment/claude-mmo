@@ -62,6 +62,10 @@ struct Options {
     /// file without .vfx
     #[arg(long, value_name = "NAME")]
     effect: Option<String>,
+    /// Set a variable of the effect, as the panel would: size=1.5, or
+    /// flame=0.2,0.5,1 for a colour. May be given several times.
+    #[arg(long = "set", value_name = "NAME=VALUE")]
+    set: Vec<String>,
     /// The folder of the effects [default: vfx in the assets]. Their
     /// pictures are in its folder "pictures".
     #[arg(long, value_name = "FOLDER")]
@@ -286,6 +290,7 @@ fn run(options: Options) -> anyhow::Result<()> {
         (!options.times.is_empty(), "--times"),
         (options.bare, "--bare"),
         (options.solo.is_some(), "--solo"),
+        (!options.set.is_empty(), "--set"),
     ];
     for (given, name) in effects_only {
         anyhow::ensure!(!given || in_effects, "{name} needs --effect");
@@ -319,6 +324,7 @@ fn run(options: Options) -> anyhow::Result<()> {
         assets,
         effect: effect_name.clone(),
         variant,
+        settings: settings_of(&options.set)?,
         at: options.at,
         bare: options.bare,
         day: options.day,
@@ -375,4 +381,21 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// What `--set NAME=VALUE` asks for.
+fn settings_of(given: &[String]) -> anyhow::Result<vfx::Settings> {
+    let mut settings = vfx::Settings::new();
+    for entry in given {
+        let wrong = || anyhow::anyhow!("--set {entry}: expected NAME=NUMBER or NAME=R,G,B");
+        let (name, value) = entry.split_once('=').ok_or_else(wrong)?;
+        let numbers: Result<Vec<f32>, _> = value.split(',').map(|n| n.trim().parse()).collect();
+        let setting = match numbers.map_err(|_| wrong())?[..] {
+            [number] => vfx::Setting::Number(number),
+            [r, g, b] => vfx::Setting::Color([r, g, b]),
+            _ => return Err(wrong()),
+        };
+        settings.insert(name.to_owned(), setting);
+    }
+    Ok(settings)
 }
