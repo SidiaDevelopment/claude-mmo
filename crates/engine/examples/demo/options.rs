@@ -70,6 +70,9 @@ pub const USAGE: &str = "options:
   --particles <n>      with --glow: this many clouds instead of everything else
   --hard               with --glow: particles do not fade in front of things
   --chimney <x>,<z>    with --glow: where the smoke comes from (default 6.4,-13.2)
+  --vfx                instead of the scene: surfaces of light, a ribbon and
+                       particles for spells; also takes --look-at, --day, --fog,
+                       --no-particles and --time; best with --bloom 0.25
   --bloom <part>       glow around bright things, everywhere (default: none)
   --bloom-from <n>     how bright they have to be (default 4)
   --bloom-radius <n>   0 to 1 (default 0.7)
@@ -97,6 +100,8 @@ pub const USAGE: &str = "options:
                        (default 0.5,0.4)
   --lighting <level>   with --outdoors: low, medium (default) or high
   --levels <sun>,<sky> factors on the light of both (default 1,1)
+  --dim <part>         darkens the world as a spell does, in every scene: 0 not
+                       at all (default), 1 black; lamps and effects stay bright
   --lit <what>         instead of the scene: local lights with a fire, a wall that
                        spells fly along, a portal, a spot, or many; goes with
                        --sky --night 22,0.5
@@ -164,6 +169,7 @@ pub struct Options {
     pub night_look: NightLook,
     pub lighting: Lighting,
     pub levels: LightLevels,
+    pub dim: f32,
     pub grass: bool,
     pub plants: f32,
     pub blades: u32,
@@ -179,6 +185,7 @@ pub struct Options {
     pub spacing: f32,
     pub fade: (f32, f32),
     pub glow: bool,
+    pub vfx: bool,
     pub day: bool,
     pub fog: Option<(f32, f32)>,
     pub no_particles: bool,
@@ -243,6 +250,7 @@ impl Options {
             night_look: NightLook::default(),
             lighting: Lighting::default(),
             levels: LightLevels::default(),
+            dim: 0.0,
             grass: false,
             plants: 90.0,
             blades: 3,
@@ -258,6 +266,7 @@ impl Options {
             spacing: 0.05,
             fade: (7.0, 10.0),
             glow: false,
+            vfx: false,
             day: false,
             fog: None,
             no_particles: false,
@@ -368,6 +377,7 @@ impl Options {
                 "--levels" => {
                     (options.levels.sun, options.levels.sky) = pair(&arg, &value()?, ',')?;
                 }
+                "--dim" => options.dim = number::<f32>(&arg, &value()?)?.clamp(0.0, 1.0),
                 "--surface" => options.surface = true,
                 "--sun" => options.sun = pair(&arg, &value()?, ',')?,
                 "--relief" => options.relief = pair(&arg, &value()?, ',')?,
@@ -382,6 +392,7 @@ impl Options {
                 "--through" => options.through = number(&arg, &value()?)?,
                 "--shift" => options.shift = pair(&arg, &value()?, ',')?,
                 "--glow" => options.glow = true,
+                "--vfx" => options.vfx = true,
                 "--day" => options.day = true,
                 "--fog" => options.fog = Some(pair(&arg, &value()?, ',')?),
                 "--hard" => options.hard = true,

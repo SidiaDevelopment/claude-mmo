@@ -18,11 +18,12 @@ use crate::time::FixedTimestep;
 use crate::ui_focus::UiFocus;
 use crate::{
     load_animated_gltf, load_gltf, AnimatedModel, AnimatedModelData, Atmosphere, Bloom, Camera,
-    Cloudscape, Color, CpuTimes, DisplayInfo, Effects, Emitter, FilmFrame, Grass, GrassPatch,
-    GrassPlant, GrassStyle, GrassView, Input, Light, LightLevels, Lighting, LocalLight,
-    LocalLightStats, LocalLighting, Mesh, MeshData, ModelError, Night, NightLook, ParticleStyle,
-    PointLight, PostTimes, Projected, Ray, RenderStats, ShadowQuality, Sky, SoundError,
-    Surroundings, SurroundingsStats, Water, Waves, Weather, Wind,
+    Cloudscape, Color, CpuTimes, DisplayInfo, EffectLook, EffectPicture, EffectShape, Effects,
+    Emitter, FilmFrame, Grass, GrassPatch, GrassPlant, GrassStyle, GrassView, Input, Light,
+    LightLevels, Lighting, LocalLight, LocalLightStats, LocalLighting, Mesh, MeshData, ModelError,
+    Night, NightLook, ParticleStyle, Plume, PointLight, PostTimes, Projected, Ray, RenderStats,
+    RibbonPoint, ShadowQuality, Sky, SoundError, Surroundings, SurroundingsStats, Water, Waves,
+    Weather, Wind,
 };
 
 /// Default for [`Context::set_shadow_radius`].
@@ -91,7 +92,11 @@ impl Context {
                 show_cascades: false,
                 post: PostSettings::default(),
                 particles: ParticleSystem::default(),
+                surfaces: Default::default(),
+                plumes: Default::default(),
                 lights: LightSystem::default(),
+                dim: 0.0,
+                flash: [0.0; 4],
                 water: None,
                 weather: Weather::default(),
                 lids: Vec::new(),
@@ -458,6 +463,69 @@ impl Context {
         self.scene.particles.len()
     }
 
+    /// Uploads a picture for the surfaces of [`draw_effect`](Self::draw_effect)
+    /// and [`draw_ribbon`](Self::draw_ribbon): `rgba` holds four bytes for each
+    /// pixel, rows from the top, colours in sRGB. It repeats in both directions.
+    /// Do this once and keep the [`EffectPicture`].
+    ///
+    /// A picture that is grey everywhere and has no alpha is a mask: its grey
+    /// says how much is seen, and the colour comes from the
+    /// [`EffectLook`]. See `crates/engine/EFFECTS.md`.
+    pub fn create_effect_picture(
+        &self,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) -> Result<EffectPicture, ModelError> {
+        self.renderer.create_effect_picture((width, height), rgba)
+    }
+
+    /// The same from a PNG file, grey or coloured, with or without alpha.
+    pub fn load_effect_picture(&self, path: impl AsRef<Path>) -> Result<EffectPicture, ModelError> {
+        self.renderer.load_effect_picture(path.as_ref())
+    }
+
+    /// Draws a surface of light in this frame: a circle of runes, a beam, a
+    /// shockwave, a dome. The shape has the radius 1; `transform` makes it
+    /// larger, turns it and puts it in the world. Call from `frame`, for as long
+    /// as it should be seen, and change the numbers of the look to let it move
+    /// and end. It casts no light: see [`draw_light`](Self::draw_light).
+    pub fn draw_effect(&mut self, shape: EffectShape, transform: Mat4, look: &EffectLook) {
+        self.scene.surfaces.add(shape, transform, look);
+    }
+
+    /// Draws a ribbon in this frame: the trail of a blade. Each point is an
+    /// edge across it, in the world; the game keeps the last ones, drops those
+    /// that are too old and says with [`RibbonPoint::along`] how old each is.
+    /// The strip between them is rounded. Fewer than two points draw nothing.
+    pub fn draw_ribbon(&mut self, points: &[RibbonPoint], look: &EffectLook) {
+        self.scene.surfaces.add_ribbon(points, look);
+    }
+
+    /// Draws a cloud of smoke with a body in this frame: the mushroom of a
+    /// huge explosion, a puff that rolls. The camera looks into it and through
+    /// its thin parts; the sun lights one side, and what burns inside glows
+    /// through the gaps. `transform` puts the form in the world. Call from
+    /// `frame`, for as long as it should be seen, and change the numbers to let
+    /// it grow, roll and cool. Among particles and surfaces of light it counts
+    /// as one place, where the transform puts it. It costs far more than they do: a
+    /// few at a time, not hundreds.
+    pub fn draw_plume(&mut self, transform: Mat4, plume: &Plume) {
+        self.scene.plumes.add(transform, plume);
+    }
+
+    /// Whether smoke with a body is lit by local lights as well: the fire
+    /// under it, a lantern beside it, the flash of a spell. Off at first. On, a
+    /// cloud costs up to a third more where lights reach it, and nothing more
+    /// where none does. They throw no shadows in it.
+    pub fn set_plume_lights(&mut self, on: bool) {
+        self.scene.plumes.lamps = on;
+    }
+
+    pub fn plume_lights(&self) -> bool {
+        self.scene.plumes.lamps
+    }
+
     /// A lantern, a fire, a portal: a light that shines until the
     /// [`LocalLight`] is dropped. Several hundred may exist; only those near a
     /// place cost something there. See `crates/engine/LIGHTS.md`.
@@ -486,6 +554,47 @@ impl Context {
     /// such as spells in flight. It has no shadows. Call from `frame`.
     pub fn draw_light(&mut self, light: PointLight) {
         self.scene.lights.draw(light);
+    }
+
+    /// Darkens the world in this frame, for a spell that draws the light to
+    /// itself: 0 changes nothing, 1 leaves the scene black, and in between it
+    /// is roughly how much darker the picture looks (at 0.5 about half as
+    /// bright, for which a third of the light is left). Sun, moon, sky, clouds,
+    /// ambient light and fog get darker, and with them everything they light.
+    /// Local lights, glowing materials, surfaces of light and particles
+    /// that shine by themselves stay as bright as they are, so they stand out.
+    /// Call from `frame` for as long as it should last; of several calls in a
+    /// frame the strongest counts. See `crates/engine/EFFECTS.md`.
+    pub fn dim_scene(&mut self, amount: f32) {
+        if amount.is_finite() {
+            self.scene.dim = self.scene.dim.max(amount.clamp(0.0, 1.0));
+        }
+    }
+
+    /// What [`dim_scene`](Self::dim_scene) was asked for in this frame so far.
+    pub fn scene_dim(&self) -> f32 {
+        self.scene.dim
+    }
+
+    /// Fills the whole picture of the world with light in this frame, like the
+    /// white-out of a huge explosion: with 0 nothing happens, with 1 the
+    /// picture is this colour and nothing else, and on the way there it is
+    /// over-exposed, the bright parts first. Unlike a glowing surface it is
+    /// not in the world, so nothing can stand in front of it: ground, things,
+    /// sky and other effects are all covered. The interface is not. The colour
+    /// is the one the screen shows at 1 (red, green and blue from 0 to 1; its
+    /// alpha is not used). Call from `frame` for as long as it should last; of
+    /// several calls in a frame the strongest counts, with its colour. See
+    /// `crates/engine/EFFECTS.md`.
+    pub fn flash_scene(&mut self, color: Color, amount: f32) {
+        self.scene.flash = stronger_flash(self.scene.flash, color, amount);
+    }
+
+    /// What [`flash_scene`](Self::flash_scene) was asked for in this frame so
+    /// far: the colour and the amount, 0 if nothing.
+    pub fn scene_flash(&self) -> (Color, f32) {
+        let [r, g, b, amount] = self.scene.flash;
+        (Color::linear(r, g, b), amount)
     }
 
     /// A light that is bright at once and fades within these seconds: a spell
@@ -852,5 +961,43 @@ impl Context {
     pub(crate) fn update_ui_focus(&mut self) {
         self.ui_focus
             .update(&self.egui, &self.frame_input, self.cursor_captured);
+    }
+}
+
+/// The flash of a frame after one more was asked for: the stronger of the two
+/// with its own colour, never a mixture. Numbers that are none change nothing.
+fn stronger_flash(so_far: [f32; 4], color: Color, amount: f32) -> [f32; 4] {
+    let [r, g, b, _] = color.to_array();
+    let sound = [r, g, b, amount].iter().all(|part| part.is_finite());
+    if !sound || amount.clamp(0.0, 1.0) <= so_far[3] {
+        return so_far;
+    }
+    [r, g, b, amount].map(|part| part.clamp(0.0, 1.0))
+}
+
+#[cfg(test)]
+mod flash_tests {
+    use super::{stronger_flash, Color};
+
+    #[test]
+    fn of_several_flashes_in_a_frame_the_strongest_counts_with_its_colour() {
+        let none = [0.0; 4];
+        let red = stronger_flash(none, Color::linear(1.0, 0.0, 0.0), 0.4);
+        assert_eq!(red, [1.0, 0.0, 0.0, 0.4]);
+        // A weaker one changes nothing, a stronger one takes over entirely.
+        assert_eq!(stronger_flash(red, Color::WHITE, 0.3), red);
+        let white = stronger_flash(red, Color::WHITE, 0.9);
+        assert_eq!(white, [1.0, 1.0, 1.0, 0.9]);
+        // It is a colour of the screen and a part of the picture: nothing
+        // beyond 1, and nothing of what is no number.
+        let bright = stronger_flash(none, Color::linear(8.0, -1.0, 0.5), 7.0);
+        assert_eq!(bright, [1.0, 0.0, 0.5, 1.0]);
+        assert_eq!(stronger_flash(red, Color::WHITE, f32::NAN), red);
+        assert_eq!(
+            stronger_flash(red, Color::linear(f32::NAN, 1.0, 1.0), 1.0),
+            red
+        );
+        assert_eq!(stronger_flash(none, Color::WHITE, 0.0), none);
+        assert_eq!(stronger_flash(none, Color::WHITE, -2.0), none);
     }
 }

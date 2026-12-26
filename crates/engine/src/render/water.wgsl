@@ -119,7 +119,7 @@ fn ripples_from(texel: vec4<f32>, strength: f32, c: f32, s: f32) -> Ripples {
 fn sky_above(direction: vec3<f32>) -> vec3<f32> {
     if has_sky() {
         let share = sky.cloud_shade.w * cloud_fade(direction.y);
-        return mix(haze_color(direction), sky.cloud_mean.rgb, share);
+        return mix(haze_color(direction), sky.cloud_mean.rgb * scene_light(), share);
     }
     let haze = (1.0 - smoothstep(0.0, 0.3, direction.y)) * globals.fog.z;
     return shown_as(mix(globals.sky_color.rgb, globals.fog_color.rgb, haze));
@@ -168,7 +168,9 @@ fn reflection(world: vec3<f32>, sky_ray: vec3<f32>, ray: vec3<f32>, distance: f3
             * step(uv.y, 1.0) * (1.0 - smoothstep(0.15, 0.40, rough));
         if share > 0.0 {
             let there = textureSampleLevel(small_sky, sky_sampler, uv, 0.0);
-            let bright = min(there.rgb, (seen * 3.0 + 0.05) * there.a);
+            // The picture is as bright as ever; `seen` is as dark as the world.
+            let left = scene_light();
+            let bright = min(there.rgb * left, (seen * 3.0 + 0.05 * left) * there.a);
             seen = mix(seen, bright + seen * (1.0 - there.a), share);
         }
     }

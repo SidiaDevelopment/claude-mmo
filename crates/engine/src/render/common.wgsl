@@ -38,7 +38,8 @@ struct Globals {
     // Exposure, 1 if there is tone mapping, 1 if there is ambient occlusion,
     // strength of glowing surfaces.
     tone: vec4<f32>,
-    // 1 if there are local lights; the others are not used.
+    // 1 if there are local lights; what an effect that darkens the world leaves
+    // of its light, 1 without one (`scene_light`); the others are not used.
     switches: vec4<f32>,
     // 1 if materials have detail, 1 if ground is displaced.
     detail: vec4<f32>,
@@ -61,6 +62,16 @@ struct Globals {
 // `surroundings.rs`.
 @group(2) @binding(3) var surroundings: texture_3d<f32>;
 @group(2) @binding(4) var surroundings_sampler: sampler;
+
+// What is left of the light of sun, moon, sky and fog while an effect darkens
+// the world (`Context::dim_scene`): 1 as a rule, 0 for black. `light_color`,
+// `sky_light`, `ground_light`, `sky_color` and `fog_color` arrive with it
+// already in them; whatever else comes from the sky (`sky.wgsl`) is multiplied
+// with it where it is used. Local lights, glowing materials and effects are
+// not: they stand out in the dark.
+fn scene_light() -> f32 {
+    return globals.switches.y;
+}
 
 // Light of the sky and of the ground, for a surface that faces this high.
 fn hemisphere(height: f32) -> vec3<f32> {

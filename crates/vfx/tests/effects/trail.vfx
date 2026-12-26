@@ -1,0 +1,35 @@
+{
+  "description": "A test: the trail of a blade with a few sparks",
+  "length": 0.5,
+  "points": ["blade_base", "blade_tip"],
+  "layers": [
+    {
+      "name": "trail",
+      "kind": "ribbon",
+      "from": "blade_base",
+      "to": "blade_tip",
+      "trail": 0.25,
+      "picture": "slash",
+      "color": [0.5, 1.6, 3.2],
+      "fade_u": [0, 0.9]
+    },
+    {
+      "name": "edge",
+      "kind": "ribbon",
+      "from": "blade_base",
+      "to": "blade_tip",
+      "to_offset": [0, 0, 0],
+      "from_offset": [0, 0, 0],
+      "part": [0.9, 1],
+      "trail": 0.2,
+      "color": [2.5, 3.5, 4.5]
+    },
+    {
+      "name": "sparks",
+      "kind": "particles",
+      "at": "blade_tip",
+      "rate": 60,
+      "style": {"preset": "sparks", "life": [0.2, 0.4]}
+    }
+  ]
+}

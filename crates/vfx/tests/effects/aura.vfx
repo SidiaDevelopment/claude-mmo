@@ -1,0 +1,10 @@
+{
+  "description": "A test: a circle that turns for as long as it is wanted",
+  "length": 2.0,
+  "loop": true,
+  "layers": [
+    {"name": "circle", "kind": "surface", "shape": "quad", "picture": "holy_circle", "spin": 45, "size": 2},
+    {"name": "pulse", "kind": "particles", "start": 0.5, "length": 1.0, "burst": 5, "every": 0.5, "style": {"preset": "magic"}},
+    {"name": "light", "kind": "light", "intensity": 3, "radius": 6}
+  ]
+}

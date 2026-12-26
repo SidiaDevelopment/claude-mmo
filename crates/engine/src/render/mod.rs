@@ -16,7 +16,8 @@
 //!    prepares its light before that.
 //!    After it, water ([`water`]) in a pass of its own, which reads a copy of
 //!    the finished scene.
-//! 4. particles ([`particle_pass`]): blended over that, if there are any
+//! 4. particles ([`particle_pass`]) and surfaces of light ([`effect_pass`]):
+//!    blended over that, if there are any
 //! 5. bloom, exposure and tone mapping ([`post`]): the frame. The tone mapping
 //!    comes before the samples of a pixel are averaged; that keeps edges
 //!    against a bright background smooth.
@@ -34,6 +35,8 @@ mod batch;
 mod capture;
 mod clouds;
 mod detail;
+mod effect_pass;
+mod effect_picture;
 mod foam_pattern;
 mod gpu;
 mod gpu_timer;
@@ -44,6 +47,7 @@ mod mesh;
 mod mesh_pass;
 mod occlusion;
 mod particle_pass;
+mod plume_pass;
 mod post;
 mod rain;
 mod shadow;
@@ -68,6 +72,7 @@ use winit::window::Window;
 pub(crate) use batch::DrawList;
 pub use capture::FilmFrame;
 pub(crate) use capture::ScreenshotDone;
+pub use effect_picture::EffectPicture;
 pub use gpu::GraphicsInterface;
 pub(crate) use grass::GrassList;
 pub use grass::{Grass, GrassPatch};
@@ -75,8 +80,10 @@ pub use mesh::{AnimatedModel, Mesh};
 pub use stats::{CpuTimes, GpuTimes, GpuTiming, PassStats, PostTimes, RenderStats};
 
 use crate::animation::AnimatedModelData;
+use crate::effects::EffectList;
 use crate::lights::LightSystem;
 use crate::particles::ParticleSystem;
+use crate::plume::PlumeList;
 use crate::post::PostSettings;
 use crate::water::Contacts;
 use crate::{
@@ -119,7 +126,18 @@ pub(crate) struct Scene {
     pub show_cascades: bool,
     pub post: PostSettings,
     pub particles: ParticleSystem,
+    /// The surfaces and ribbons of this frame; see `effects`.
+    pub surfaces: EffectList,
+    /// The clouds of smoke of this frame; see `plume`.
+    pub plumes: PlumeList,
     pub lights: LightSystem,
+    /// How much of the light of sun, moon and sky an effect takes away in this
+    /// frame, 0 to 1; see `Context::dim_scene`.
+    pub dim: f32,
+    /// Light that fills the whole picture in this frame: red, green and blue
+    /// of it as linear light, and how much of it, 0 to 1; see
+    /// `Context::flash_scene`.
+    pub flash: [f32; 4],
     pub water: Option<Water>,
     pub weather: Weather,
     /// Corners of triangles that hide the water behind them.
@@ -277,6 +295,21 @@ impl Renderer {
         pass.create_patch(&self.gpu.device, grass, plants)
     }
 
+    /// `rgba`: four bytes for each pixel, rows from the top.
+    pub fn create_effect_picture(
+        &self,
+        size: (u32, u32),
+        rgba: &[u8],
+    ) -> Result<EffectPicture, ModelError> {
+        let memory = &self.uploader.textures.memory;
+        EffectPicture::upload(&self.gpu.device, &self.gpu.queue, memory, size, rgba)
+    }
+
+    pub fn load_effect_picture(&self, path: &std::path::Path) -> Result<EffectPicture, ModelError> {
+        let (size, rgba) = effect_picture::read_png(path)?;
+        self.create_effect_picture(size, &rgba)
+    }
+
     pub fn stats(&self) -> RenderStats {
         self.stats
     }
@@ -361,6 +394,7 @@ impl Renderer {
             (&scene.effects, &scene.atmosphere),
             scene.post.bloom,
             dark_tones(scene),
+            scene.flash,
             &self.timer,
         );
         stats.ui = PassStats::of_ui(&ui.primitives);

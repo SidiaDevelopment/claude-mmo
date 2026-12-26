@@ -321,7 +321,10 @@ fn attachment(
 }
 
 /// Fills the two pictures with three dimensions, on the graphics card.
-fn make_noise(device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder) -> [wgpu::Texture; 2] {
+pub(super) fn make_noise(
+    device: &wgpu::Device,
+    encoder: &mut wgpu::CommandEncoder,
+) -> [wgpu::Texture; 2] {
     let shader = device.create_shader_module(wgpu::include_wgsl!("cloud_noise.wgsl"));
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("cloud noise"),

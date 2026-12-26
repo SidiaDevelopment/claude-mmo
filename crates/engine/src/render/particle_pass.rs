@@ -2,11 +2,20 @@
 //! the edges of what stands in front of them stay smooth. The depth of the
 //! scene is only read here, by the depth test and by the shader, which fades
 //! particles close to something solid.
+//!
+//! The surfaces of [`effect_pass`](super::effect_pass) and the clouds of
+//! [`plume_pass`](super::plume_pass) are drawn in the same pass: each of them
+//! after the particles that are farther away than its middle, and before those
+//! that are closer.
+
+use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
 
 use super::batch::Frustum;
+use super::effect_pass::EffectPass;
 use super::gpu_timer::{GpuTimer, Pass};
+use super::plume_pass::PlumePass;
 use super::sky::SkyPass;
 use super::sprites;
 use super::stats::texture_bytes;
@@ -36,6 +45,8 @@ pub(super) struct ParticlePass {
     instances: Option<wgpu::Buffer>,
     /// Kept between frames to reuse its memory.
     staging: Vec<ParticleInstance>,
+    /// How far each of them is along the camera's axis; the farthest first.
+    depths: Vec<f32>,
 }
 
 impl ParticlePass {
@@ -171,6 +182,7 @@ impl ParticlePass {
             bind_group: None,
             instances: None,
             staging: Vec::new(),
+            depths: Vec::new(),
         }
     }
 
@@ -193,7 +205,7 @@ impl ParticlePass {
         targets: &Targets,
     ) -> usize {
         let seen = |center, radius| frustum.touches(center, radius);
-        particles.collect(camera, seen, &mut self.staging);
+        particles.collect(camera, seen, &mut self.staging, &mut self.depths);
         if self.staging.is_empty() {
             return 0;
         }
@@ -248,7 +260,9 @@ impl ParticlePass {
         self.staging.len()
     }
 
-    /// Draws what was prepared; without any, there is no pass.
+    /// Draws what was prepared, and the surfaces of `effects` and the clouds of
+    /// `plumes` in between; without any of them, there is no pass.
+    #[allow(clippy::too_many_arguments)]
     pub fn record(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -256,13 +270,36 @@ impl ParticlePass {
         [globals, arriving]: [&wgpu::BindGroup; 2],
         sky: &SkyPass,
         lamps: bool,
+        (effects, plumes): (&EffectPass, &PlumePass),
         timer: &GpuTimer,
     ) {
-        let (Some(instances), Some((_, bind_group)), false) =
-            (&self.instances, &self.bind_group, self.staging.is_empty())
-        else {
-            return;
+        let particles = match (&self.instances, &self.bind_group) {
+            (Some(instances), Some((_, group))) if !self.staging.is_empty() => {
+                Some((instances, group))
+            }
+            _ => None,
         };
+        let surfaces = effects.draws();
+        let clouds = plumes.depths();
+        if particles.is_none() && surfaces.is_empty() && clouds.is_empty() {
+            return;
+        }
+        // Measured as one with the copy that some surfaces need.
+        let mut times = (None, timer.writes(Pass::Particles));
+        if effects.bends() {
+            if let Some(both) = times.1.take() {
+                let begin = wgpu::RenderPassTimestampWrites {
+                    end_of_pass_write_index: None,
+                    ..both.clone()
+                };
+                let end = wgpu::RenderPassTimestampWrites {
+                    beginning_of_pass_write_index: None,
+                    ..both
+                };
+                times = (Some(begin), Some(end));
+            }
+            effects.record_copy(encoder, times.0.take());
+        }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("particles"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -280,17 +317,105 @@ impl ParticlePass {
                 depth_ops: None,
                 stencil_ops: None,
             }),
-            timestamp_writes: timer.writes(Pass::Particles),
+            timestamp_writes: times.1,
             ..Default::default()
         });
-        pass.set_pipeline(&self.pipelines[usize::from(lamps)]);
         pass.set_bind_group(0, globals, &[]);
-        pass.set_bind_group(1, bind_group, &[]);
         pass.set_bind_group(2, arriving, &[]);
         pass.set_bind_group(3, sky.bind_group(), &[]);
-        pass.set_vertex_buffer(0, instances.slice(..));
-        pass.draw(0..6, 0..self.staging.len() as u32);
+        effects.draw_bends(&mut pass);
+        let depths: Vec<f32> = surfaces.iter().map(|surface| surface.depth).collect();
+        let things = together(&depths, clouds);
+        let depths: Vec<f32> = things.iter().map(|thing| thing.0).collect();
+        for step in in_order(&self.depths, &depths) {
+            match (step, particles) {
+                (Step::Particles(range), Some((instances, group))) => {
+                    pass.set_pipeline(&self.pipelines[usize::from(lamps)]);
+                    pass.set_bind_group(1, group, &[]);
+                    pass.set_vertex_buffer(0, instances.slice(..));
+                    pass.draw(0..6, range.start as u32..range.end as u32);
+                }
+                (Step::Surfaces(range), _) => {
+                    // Surfaces that follow one another are drawn in one go.
+                    let mut from = range.start;
+                    while from < range.end {
+                        match things[from].1 {
+                            Thing::Cloud(cloud) => {
+                                plumes.draw(&mut pass, cloud, lamps);
+                                from += 1;
+                            }
+                            Thing::Surface(first) => {
+                                let rest = &things[from..range.end];
+                                let count = rest
+                                    .iter()
+                                    .take_while(|thing| matches!(thing.1, Thing::Surface(_)))
+                                    .count();
+                                effects.draw(&mut pass, first..first + count);
+                                from += count;
+                            }
+                        }
+                    }
+                }
+                (Step::Particles(_), None) => {}
+            }
+        }
     }
+}
+
+/// A surface or a cloud, by its number among its kind.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Thing {
+    Surface(usize),
+    Cloud(usize),
+}
+
+/// Surfaces (the farthest first) and clouds (in any order) as one list from far
+/// to near, each with how far it is. The surfaces keep their order.
+fn together(surfaces: &[f32], clouds: &[f32]) -> Vec<(f32, Thing)> {
+    let mut order: Vec<usize> = (0..clouds.len()).collect();
+    order.sort_by(|a, b| clouds[*b].total_cmp(&clouds[*a]));
+    let mut things = Vec::with_capacity(surfaces.len() + clouds.len());
+    let mut next = order.into_iter().peekable();
+    for (number, depth) in surfaces.iter().enumerate() {
+        while let Some(cloud) = next.next_if(|cloud| clouds[*cloud] > *depth) {
+            things.push((clouds[cloud], Thing::Cloud(cloud)));
+        }
+        things.push((*depth, Thing::Surface(number)));
+    }
+    things.extend(next.map(|cloud| (clouds[cloud], Thing::Cloud(cloud))));
+    things
+}
+
+/// What is drawn in one go.
+#[derive(Debug, Clone, PartialEq)]
+enum Step {
+    Particles(Range<usize>),
+    Surfaces(Range<usize>),
+}
+
+/// Particles and surfaces, each given by how far they are with the farthest
+/// first, as one list from far to near: a surface comes after the particles that
+/// are farther than it.
+fn in_order(particles: &[f32], surfaces: &[f32]) -> Vec<Step> {
+    let mut steps = Vec::new();
+    let (mut drawn, mut first) = (0, 0);
+    for (i, surface) in surfaces.iter().enumerate() {
+        let before = drawn + particles[drawn..].partition_point(|depth| depth >= surface);
+        if before > drawn {
+            if i > first {
+                steps.push(Step::Surfaces(first..i));
+            }
+            steps.push(Step::Particles(drawn..before));
+            (drawn, first) = (before, i);
+        }
+    }
+    if surfaces.len() > first {
+        steps.push(Step::Surfaces(first..surfaces.len()));
+    }
+    if particles.len() > drawn {
+        steps.push(Step::Particles(drawn..particles.len()));
+    }
+    steps
 }
 
 fn upload_sprites(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture {
@@ -325,4 +450,58 @@ fn upload_sprites(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture {
         );
     }
     texture
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clouds_take_their_place_among_the_surfaces() {
+        use Thing::{Cloud, Surface};
+        assert_eq!(together(&[], &[]), []);
+        assert_eq!(
+            together(&[9.0, 5.0, 1.0], &[3.0, 12.0]),
+            [
+                (12.0, Cloud(1)),
+                (9.0, Surface(0)),
+                (5.0, Surface(1)),
+                (3.0, Cloud(0)),
+                (1.0, Surface(2)),
+            ]
+        );
+        // Equally far: the surface first, so its light is not lost in the smoke.
+        assert_eq!(
+            together(&[4.0], &[4.0]),
+            [(4.0, Surface(0)), (4.0, Cloud(0))]
+        );
+    }
+
+    #[test]
+    fn surfaces_are_drawn_between_the_particles_around_them() {
+        use Step::{Particles, Surfaces};
+        assert_eq!(in_order(&[], &[]), []);
+        assert_eq!(in_order(&[9.0, 5.0, 1.0], &[]), [Particles(0..3)]);
+        assert_eq!(in_order(&[], &[4.0, 2.0]), [Surfaces(0..2)]);
+        // Far to near: 9, (8), (7), 5, 5, (5), 1, (0.5).
+        assert_eq!(
+            in_order(&[9.0, 5.0, 5.0, 1.0], &[8.0, 7.0, 5.0, 0.5]),
+            [
+                Particles(0..1),
+                Surfaces(0..2),
+                Particles(1..3),
+                Surfaces(2..3),
+                Particles(3..4),
+                Surfaces(3..4),
+            ]
+        );
+        assert_eq!(
+            in_order(&[3.0, 2.0], &[9.0]),
+            [Surfaces(0..1), Particles(0..2)]
+        );
+        assert_eq!(
+            in_order(&[3.0, 2.0], &[1.0]),
+            [Particles(0..2), Surfaces(0..1)]
+        );
+    }
 }

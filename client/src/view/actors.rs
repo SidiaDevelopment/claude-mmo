@@ -23,6 +23,7 @@ use super::scenery::Scenery;
 use super::sparks::{Sparks, CHEST};
 use super::spell_light::SpellLights;
 use super::townsfolk::{self, Townsfolk, Villagers};
+use super::vfx::{Blade, Carrier, Swing, Vfx};
 use crate::game::effects::{Flare, CORPSE_SECONDS};
 use crate::game::entities::Kind;
 use crate::game::interpolation::lerp_angle;
@@ -75,6 +76,8 @@ impl Figure {
 struct Weapon {
     mesh: Mesh,
     faded: Vec<Mesh>,
+    /// Where its blade is, for the trail of a blow. `None`: it has none.
+    blade: Option<Blade>,
 }
 
 /// Models shared by all maps.
@@ -142,6 +145,7 @@ impl Models {
                 let data = load_gltf(assets.join(model))?;
                 let faded = fading::steps(&data).map(|mesh| ctx.create_mesh(&mesh));
                 let weapon = Weapon {
+                    blade: Blade::of(&data),
                     mesh: ctx.create_mesh(&data)?,
                     faded: faded.collect::<Result<_, _>>()?,
                 };
@@ -308,7 +312,8 @@ impl Body {
         }
     }
 
-    fn advance(&mut self, figure: &Figure, at: Vec3, dead: bool, swings: u32, dt: f32) {
+    /// Returns whether a blow began.
+    fn advance(&mut self, figure: &Figure, at: Vec3, dead: bool, swings: u32, dt: f32) -> bool {
         if dt > 0.0 {
             // A jump is not running.
             let speed = (ground_distance(self.last, at) / dt).min(12.0);
@@ -321,7 +326,8 @@ impl Body {
             speed: self.speed,
             swings,
         };
-        if let Some(clip) = self.playing.next(moment, self.animator.finished()) {
+        let next = self.playing.next(moment, self.animator.finished());
+        if let Some(clip) = next {
             let (mode, fade) = match clip {
                 Clip::Idle | Clip::Walk => (PlayMode::Loop, 0.18),
                 Clip::Attack => (PlayMode::Once, 0.06),
@@ -338,6 +344,7 @@ impl Body {
             Clip::Idle | Clip::Death => {}
         }
         self.animator.update(dt);
+        next == Some(Clip::Attack)
     }
 
     fn lie_along(&mut self, figure: &Figure, land: &Land, dt: f32) {
@@ -395,7 +402,7 @@ impl Actors {
         scenery: &Scenery,
         world: &World,
         own_position: Vec3,
-        now: f64,
+        (vfx, now): (&mut Vfx, f64),
     ) {
         let dt = ctx.frame_dt();
         let mut present: HashSet<EntityId> = world.entities.keys().copied().collect();
@@ -428,7 +435,16 @@ impl Actors {
             weapon: world.inventory.weapon().map(|i| i.template),
             level: world.stats.level,
         };
-        self.character(ctx, models, scenery, world, world.you, &me, &own, now);
+        self.character(
+            ctx,
+            models,
+            scenery,
+            world,
+            world.you,
+            &me,
+            &own,
+            (vfx, now),
+        );
         // Whoever stands in the grass, and what lies in it, has to be seen.
         let mut in_grass = vec![(own_position, PERSON_IN_GRASS)];
 
@@ -452,7 +468,7 @@ impl Actors {
                         yaw,
                         dead: entity.dead,
                     };
-                    self.character(ctx, models, scenery, world, *id, kind, &pose, now);
+                    self.character(ctx, models, scenery, world, *id, kind, &pose, (vfx, now));
                     in_grass.push((position, models.radius_in_grass(kind)));
                 }
             }
@@ -474,7 +490,16 @@ impl Actors {
                 id: corpse.monster,
                 elite: false,
             };
-            self.character(ctx, models, scenery, world, corpse.id, &kind, &pose, now);
+            self.character(
+                ctx,
+                models,
+                scenery,
+                world,
+                corpse.id,
+                &kind,
+                &pose,
+                (vfx, now),
+            );
             in_grass.push((corpse.position, models.radius_in_grass(&kind)));
         }
         if let Some((position, radius)) = draw_target_ring(ctx, models, scenery, world, now) {
@@ -500,7 +525,7 @@ impl Actors {
         id: EntityId,
         kind: &Kind,
         pose: &Pose,
-        now: f64,
+        (vfx, now): (&mut Vfx, f64),
     ) {
         let Some(figure) = models.figure(kind) else {
             return;
@@ -516,7 +541,7 @@ impl Actors {
             body.kind = kind.clone();
         }
         body.yaw = pose.yaw;
-        body.advance(figure, pose.position, pose.dead, swings, ctx.frame_dt());
+        let struck = body.advance(figure, pose.position, pose.dead, swings, ctx.frame_dt());
         body.lie_along(figure, scenery.land(), ctx.frame_dt());
         if id == world.you {
             let eye = ctx.camera().position;
@@ -524,7 +549,23 @@ impl Actors {
         }
         let size = body.arrived.map_or(1.0, |start| grown(start, now));
         let flash = flashed(Color::WHITE, world.effects.flash(id, now));
-        draw_body(ctx, models, scenery, body, size, pose.position, flash);
+        let drawn = draw_body(ctx, models, scenery, body, size, pose.position, flash);
+        let weapon = drawn.and_then(|(_, weapon)| weapon);
+        let blade = models.weapon(&body.kind).and_then(|weapon| weapon.blade);
+        let blade = blade.zip(weapon).map(|(blade, held)| blade.ends(held));
+        if let (Some((place, _)), true) = (drawn, vfx.carries(id)) {
+            let joint = |name: &str| body.animator.joint(name);
+            let carrier = Carrier::of((pose.position, pose.yaw), place, joint, blade);
+            vfx.carry(id, &carrier);
+        }
+        let swing = Swing {
+            struck,
+            swinging: body.playing.clip() == Clip::Attack,
+            blade,
+            feet: pose.position,
+            yaw: pose.yaw,
+        };
+        vfx.swing(id, swing, now);
     }
 }
 
@@ -534,7 +575,8 @@ fn grown(start: f64, now: f64) -> f32 {
     part * part * (3.0 - 2.0 * part)
 }
 
-/// `flash`: a factor on its colours.
+/// `flash`: a factor on its colours. Returns where the weapon is drawn, if
+/// one is.
 fn draw_body(
     ctx: &mut Context,
     models: &Models,
@@ -543,15 +585,13 @@ fn draw_body(
     size: f32,
     at: Vec3,
     flash: Color,
-) {
-    let Some(figure) = models.figure(&body.kind).filter(|_| size > 0.01) else {
-        return;
-    };
+) -> Option<(Mat4, Option<Mat4>)> {
+    let figure = models.figure(&body.kind).filter(|_| size > 0.01)?;
     // Only the player's own body ever has less than everything.
     let faded = match fading::step(body.seen) {
         Shown::Whole => None,
         Shown::Faded(step) => Some(step),
-        Shown::Nothing => return,
+        Shown::Nothing => return None,
     };
     let model = faded.and_then(|step| models.faded_player.get(step));
     let model = model.unwrap_or(&figure.model);
@@ -572,7 +612,9 @@ fn draw_body(
         let mesh = faded.and_then(|step| weapon.faded.get(step));
         let mesh = mesh.unwrap_or(&weapon.mesh);
         ctx.draw(mesh, transform * hand, Color::WHITE);
+        return Some((transform, Some(transform * hand)));
     }
+    Some((transform, None))
 }
 
 /// With darker colours where it glows.

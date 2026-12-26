@@ -58,9 +58,9 @@ another file.
 
 ```json
 {
-  "camera": { "close_up": "face", "field_of_view": 60.0, "look_at_height": 1.5 },
+  "camera": { "close_up": "face", "field_of_view": 60.0, "look_at_height": 1.5, "shake": true },
   "display": { "frame_limit": 500, "graphics_interface": "automatic", "performance_window": false, "quest_tracker": true, "show_fps": true, "vsync": true },
-  "graphics": { "ambient_occlusion": "high", "clouds": "medium", "day_minutes": 20, "knows_world_time": true, "fog": true, "glow": true, "grass": "high", "light_shadows": 2, "lighting": "medium", "lightning_flashes": "full", "night_brightness": 60, "particles": true, "rain_detail": "medium", "shadows": "medium", "sky": true, "sky_light": true, "surface_detail": "displacement", "time_of_day": "world", "tone_mapping": true, "view_distance": "normal", "water": "medium", "weather": "automatic" },
+  "graphics": { "ambient_occlusion": "high", "clouds": "medium", "day_minutes": 20, "knows_world_time": true, "fog": true, "glow": true, "grass": "high", "light_shadows": 2, "lighting": "medium", "lightning_flashes": "full", "night_brightness": 60, "particles": true, "smoke_lights": false, "rain_detail": "medium", "shadows": "medium", "sky": true, "sky_light": true, "surface_detail": "displacement", "time_of_day": "world", "tone_mapping": true, "view_distance": "normal", "water": "medium", "weather": "automatic" },
   "sound": { "effects": 0.7, "music": 0.7, "muted": false }
 }
 ```
@@ -154,7 +154,7 @@ Everything but moving also has a button. Walk into a portal to change the map.
   out in the world (0 to 4 m, 1.5 at first), whether the wheel goes on from the
   nearest distance (3 m) to close-ups of the upper body and the face, and the
   vertical field of view (40 to 100 degrees,
-  60 at first); the world behind the page shows the change. All of it is
+  60 at first), and whether effects may shake the camera (on at first); the world behind the page shows the change. All of it is
   stored (see above). A new group of options is a new `Section` in
   `ui/menu.rs`, and is stored by `preferences.rs`.
 - **Weather** is the same for everybody on a map, without the server knowing
@@ -255,7 +255,7 @@ window and saves 42 pictures to `client/screenshots/showcase/`.
 | `sound.rs` | which file belongs to which event, volumes of music and effects, ambience per map |
 | `game/` | game state without drawing: `World` (server events in, requests out), prediction, interpolation, targeting, inventory, skills, shop, trade, conversations and quests, progress, effects, log |
 | `social/` | chat, friends, party, guild |
-| `view/` | camera, scenery, the sky, light, fog and wind of each map (`atmosphere.rs`), where grass grows (`turf.rs`), how long it is there (`turf/length.rs`: patches, path edges, walls) and how it is drawn (`grass.rs`), ground and trees beyond what is in the dump (`beyond.rs`), where the town meets the sea and what of the map is land (`coast.rs`), beach, pier, boats and water (`shore.rs`), smoke from chimneys (`smoke.rs`), particles of fights, skills and portals (`sparks.rs`), the light these throw (`spell_light.rs`), the time of day and what follows from it (`clock.rs`), the lanterns of lamp posts and houses, found by the glowing part of their models (`lamps.rs`), which of the costlier effects are on (`scene_options.rs`), characters, animation choice, name plates, clicking |
+| `view/` | camera, scenery, the sky, light, fog and wind of each map (`atmosphere.rs`), where grass grows (`turf.rs`), how long it is there (`turf/length.rs`: patches, path edges, walls) and how it is drawn (`grass.rs`), ground and trees beyond what is in the dump (`beyond.rs`), where the town meets the sea and what of the map is land (`coast.rs`), beach, pier, boats and water (`shore.rs`), smoke from chimneys (`smoke.rs`), particles of fights, skills and portals (`sparks.rs`), effects from `assets/vfx` and the trails of blades (`vfx.rs`, see below), the light these throw (`spell_light.rs`), the time of day and what follows from it (`clock.rs`), the lanterns of lamp posts and houses, found by the glowing part of their models (`lamps.rs`), which of the costlier effects are on (`scene_options.rs`), characters, animation choice, name plates, clicking |
 | `view/scenery.rs` | draws a map; `plan.rs` puts it together (without a window), `props.rs` loads the models and textures, `layout.rs` decides where square, paths and houses are, `ground.rs` lays the ground (one material that mixes grass, dirt and stones), `surface.rs` gives it and the masonry their normal, roughness and height maps, `cobbles.rs` lays fine ground with raised stones over it near the camera (nothing of these two is in the dump), `masonry.rs` builds the town wall and ruins, `dressing.rs` places stalls, barrels, plants and so on, `forest.rs` the trees outside. All of it follows from the map file and the map's name, so every player sees the same. The server knows nothing about dressing: solid things may only stand against obstacles or the map's edge (a test checks this). `dump.rs` (`--dump-layout FOLDER`) writes all of it to files for tools, see [LAYOUT.md](LAYOUT.md). `scenery.rs` also tells the engine what takes light away from other things (`Surroundings`, see `crates/engine/LIGHTS.md`): nothing has to be baked after a change |
 | `view/land.rs` | how high the ground is: maps with a `[terrain]` in their file have hills, the others are flat at 0. Whatever stands or lies on the ground asks it: the ground itself (`ground.rs` divides a 4 m square finer where the hill needs it, and shows bare earth where nobody can walk), the ground and trees outside, grass, dressing, rings, loot, animals and corpses. The bodies get their height from the collision world (`World::on_ground`), because the server sends none. `cargo run -p terraingen` writes the heights of the meadow; the shape is in `tools/terraingen/src/meadow.rs`. The baked light of a hilly map is the one computed while it was flat: the bake does not know hills yet |
 | `view/townsfolk/` | the people of the town: `mod.rs` walks, turns and animates them and takes them through their doors; `looks.rs` reads `assets/models/townsfolk.toml`, which says who has which model and which clip and tool show an activity. A model that does not exist is replaced by the stand-in in `assets/townsfolk.toml`, a clip that a model lacks by `idle`. How high they sit is measured at the things of the design (`town/seats.rs`); the log warns of a seat with nothing below it |
@@ -318,7 +318,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `camera_behind` | the camera is behind the character |
 | `camera_stage world\|body\|face` | the camera begins to glide there (0.3 s); `camera` with a distance goes back to the world |
 | `camera_options HEIGHT [FOV]` | at once; look-at height in metres and field of view in degrees (60), as in the options |
-| `effect sky_light\|tone_mapping\|fog\|all on\|off`, `effect ambient_occlusion off\|low\|high`, `effect surface_detail off\|normal_maps\|displacement`, `effect grass off\|low\|medium\|high`, `effect shadows old\|low\|medium\|high`, `effect sky\|glow\|particles on\|off`, `effect light_shadows 0\|2\|4\|8\|16\|32`, `effect night_brightness 0-100`, `effect view_distance near\|normal\|far`, `effect lighting low\|medium\|high`, `effect water off\|low\|medium\|high`, `effect clouds off\|low\|medium\|high` | at once, as in the options; `all` leaves these last three groups and the grass as they are |
+| `effect sky_light\|tone_mapping\|fog\|all on\|off`, `effect ambient_occlusion off\|low\|high`, `effect surface_detail off\|normal_maps\|displacement`, `effect grass off\|low\|medium\|high`, `effect shadows old\|low\|medium\|high`, `effect sky\|glow\|particles\|smoke_lights on\|off`, `effect light_shadows 0\|2\|4\|8\|16\|32`, `effect night_brightness 0-100`, `effect view_distance near\|normal\|far`, `effect lighting low\|medium\|high`, `effect water off\|low\|medium\|high`, `effect clouds off\|low\|medium\|high` | at once, as in the options; `all` leaves these last three groups and the grass as they are |
 | `eye X Y Z TO_X TO_Y TO_Z [FOV]`, `eye off` | looks from a place in the world to another, for pictures of the scenery; the character stays where it is |
 | `stand_still_at SECONDS` | wind, clouds, flickering lights and the sea are as at this time (10 from the start on). With one step after the other this makes a film |
 | `stand_still_at off` | they go on with the clock, as in the game |
@@ -375,6 +375,8 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `friend add\|remove NAME`, `ignore add\|remove NAME` | the server has done it |
 | `party invite\|kick NAME`, `party accept\|decline\|leave` | the server has done it |
 | `guild create NAME`, `guild invite\|kick NAME`, `guild accept\|decline\|leave` | the server has done it |
+| `vfx NAME [carried] [at X Z] [target X Z]` | at once; plays the effect `assets/vfx/NAME.vfx`, or with `NAME:VARIANT` one of its variants (`campfire:blue`). Its origin is at the player's feet, or at that place of the map, on the ground. With `carried` the player carries it: the origin stays at the feet, and its points `hand_right`, `hand_left`, `head`, `chest`, `blade_base` and `blade_tip` follow the body. `target` gives it the point `target`, on the ground there, and turns the origin to face it. Fails if there is no such effect, or its file has errors, and names those that there are. Works in the showcase |
+| `vfx stop` | at once; everything that plays goes out softly, also the trails of blades |
 | `cue NAME` | showcase only: the pretend server does something. `cue townsfolk HOUR`, `townsfolk_walk PERSON FROM TO [METRES]` (already so far on the way), `townsfolk_put PERSON SPOT [PLACE]`, `townsfolk_crowd DOING` and `townsfolk_gone [PERSON]` are about the people of the town (`showcase/folk.rs`); `cue players_gone` takes the other players away; `story_kill MONSTER N`, `story_reach SPOT`, `story_notice TEXT`, `story_long` and `story_many` are about conversations and quests (`showcase/tale.rs`, which runs the real stories); `story_go MAP X Z`, `story_done STORY`, `story_stage STORY STAGE`, `story_offer STORY START` and `stories_reloaded` about what they do with the world (`showcase/around.rs`) |
 | `move_item TEMPLATE SLOT`, `destroy TEMPLATE` | the server has done it |
 | `respawn` | alive |
@@ -403,6 +405,61 @@ All but `at_login`, `at_characters` and `in_world` are about the game: with
 them, also after `not`, a step fails at once if the client is no longer in the
 world.
 
+### Effects
+
+Effects are files in `assets/vfx` ([VFX.md](../crates/vfx/VFX.md) describes
+them); `view/vfx.rs` reads them and plays them. A file that is saved while the
+client runs is read again within half a second, and what is playing takes it
+over; what is wrong with a file is in the log, and the effect stays as it was.
+
+- **Trails**: whoever holds a weapon (a player with one equipped, the bandit)
+  and strikes plays `sword_trail` for as long as the blow is played, which is
+  0.54 s. Its points `blade_base` and `blade_tip` are the two ends of the blade
+  in every frame, `origin` is the feet. Skills that are shown as a blow trail
+  too. Fists and animals leave none.
+- **Particles** off (Options > Graphics) leaves the surfaces, trails, lights,
+  shake, darkening and flash of an effect and begins none of its particles.
+- **A `flash` layer** of an effect fills the whole picture of the world (not
+  the interface) with light, in front of everything, less the further the
+  camera is from its point; of several effects at once the strongest counts,
+  with its colour.
+- **A `dim` layer** of an effect darkens the whole picture of the world (not
+  the interface) for as long as it lasts, less the further the camera is from
+  its point; of several effects at once the strongest counts.
+- **Camera shake** of effects moves the camera of the picture only; Options >
+  Camera switches it off.
+- The effects run on the engine's clock, like all particles; `film_rate`
+  counts for them, `stand_still_at` does not.
+
+To take pictures of an effect at chosen moments, let every frame count the
+same and wait for moments on the clock that `fly` starts. Each picture is of
+the frame about 5 frames (0.02 s here) after its `at`:
+
+```
+film_rate 240
+interface off
+walk_to 14 8
+pose 0 0 30 0 1 30 1
+pose 0.05 0 30 0 1 30 1
+fly
+at 0.1
+eye off
+camera 200 15 14
+at 1
+vfx explosion target 14 20
+at 2.5
+screenshot client/screenshots/vfx/explosion-1.5.png
+at 5
+screenshot client/screenshots/vfx/explosion-4.0.png
+```
+
+The two poses only start the clock: that flight is over at once, and `eye off`
+gives the camera back, to `camera` around the player or to `eye X Y Z TO_X TO_Y
+TO_Z [FOV]` anywhere. Poses that last (`pose 60 ...`) are a camera of their own
+for that time. A screenshot takes 0.2 to 0.4 s of that clock before the next
+step runs; for moments closer together, play the effect again (`vfx stop`, then
+`vfx` at a later `at`), as `vfx-trail.mmo` does with one blow after the other.
+
 ### Supplied scripts
 
 | File | What it does |
@@ -418,6 +475,7 @@ world.
 | `showcase.mmo` | every window, offline (see above) |
 | `stories.mmo` | conversations, quest log, tracker, news and hints, offline; pictures in `screenshots/stories/` of the client, or in `--var dir=FOLDER` |
 | `stories-world.mmo` | marks, the party's offer, an area, an object with a time limit, somebody who follows, offline; pictures as above |
+| `vfx-trail.mmo` | the trail of the blade in a blow of the bandit and of the player, one blow in slow motion from two sides, and Whirlwind, offline; pictures in `screenshots/vfx/` |
 | `townsfolk.mmo` | townsfolk at work, walking and at their doors, offline; pictures in `screenshots/gfx/townsfolk/` |
 | `townsfolk-near.mmo` | the same from close by: names, light under roofs, tools in hands, seats; pictures in `screenshots/gfx/townsfolk-fixes/` |
 | `town-video.ps1` | makes the film about the town, `videos/town-tour.mp4`, a small copy of it and pictures, offline and hidden (`town-video.mmo`), in about twenty minutes; needs ffmpeg |

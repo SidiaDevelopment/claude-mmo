@@ -283,6 +283,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "engine",
+ "png",
  "serde_json",
 ]
 
@@ -755,6 +756,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "vfx",
  "worldclock",
 ]
 
@@ -1220,6 +1222,7 @@ dependencies = [
  "serde_json",
  "story",
  "toml_edit 0.22.27",
+ "vfx",
 ]
 
 [[package]]
@@ -5628,6 +5631,17 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "vfx"
+version = "0.1.0"
+dependencies = [
+ "engine",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+]
 
 [[package]]
 name = "wait-timeout"

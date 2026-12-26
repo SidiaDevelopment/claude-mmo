@@ -17,6 +17,7 @@ mod showcase;
 mod street;
 mod stress;
 mod surface;
+mod vfx;
 mod viewer;
 
 use std::error::Error;
@@ -60,6 +61,8 @@ struct Demo {
     light_times: Vec<std::time::Duration>,
     /// Alive, and in view.
     particles: (usize, usize),
+    /// Of the last frame.
+    surfaces: engine::PassStats,
 }
 
 impl Demo {
@@ -77,6 +80,8 @@ impl Demo {
         ctx.set_light_levels(options.levels);
         let scene: Box<dyn Scene> = if options.glow {
             Box::new(glow::Glow::new(ctx, &options)?)
+        } else if options.vfx {
+            Box::new(vfx::Vfx::new(ctx, &options)?)
         } else if options.stress {
             Box::new(stress::Stress::new(ctx, &options)?)
         } else if options.beach {
@@ -115,6 +120,7 @@ impl Demo {
             water_times: Vec::new(),
             light_times: Vec::new(),
             particles: (0, 0),
+            surfaces: Default::default(),
         })
     }
 }
@@ -126,6 +132,8 @@ impl App for Demo {
 
     fn frame(&mut self, ctx: &mut Context) {
         self.frames += 1;
+        // For one frame only, like a surface of light.
+        ctx.dim_scene(self.options.dim);
         self.seconds = ctx.elapsed();
         self.grass = ctx.render_stats().grass;
         let shadows = ctx.render_stats().shadows;
@@ -145,6 +153,7 @@ impl App for Demo {
         self.lights = ctx.local_light_stats();
         self.lights.shadow_maps = maps.max(self.lights.shadow_maps);
         self.particles = (ctx.particle_count(), ctx.render_stats().particles.instances);
+        self.surfaces = ctx.render_stats().surfaces;
         self.scene.frame(ctx);
         if let Some(sky) = self.options.sky {
             let mut direction = self.options.sunbeam();
@@ -277,6 +286,9 @@ fn main() -> ExitCode {
     if demo.particles.0 > 0 {
         let (alive, seen) = demo.particles;
         println!("particles: {alive} alive, {seen} in view");
+    }
+    if demo.surfaces.instances > 0 {
+        println!("surfaces: {:?}", demo.surfaces);
     }
     if demo.lights.lights > 0 {
         println!("{:?}", demo.lights);

@@ -50,6 +50,7 @@ use storylines::Storylines;
 use tryit::{Labels, Try};
 use words::Words;
 
+use crate::switch;
 use crate::workspace::CHOSEN;
 
 /// What the command line can say about stories.
@@ -148,26 +149,6 @@ impl StoryOptions {
     pub fn wanted(&self) -> bool {
         self.story.is_some()
     }
-}
-
-/// The other workspace was clicked in the bar at the top. For the bar of any
-/// workspace, in a layout from the right to the left.
-pub fn switch(ui: &mut Ui, in_stories: bool) {
-    let stories = ui
-        .selectable_label(in_stories, "Stories")
-        .on_hover_text("What persons say, and quests");
-    if stories.clicked() && !in_stories {
-        ask_switch(ui.ctx(), true);
-    }
-}
-
-fn ask_switch(ctx: &egui::Context, to_stories: bool) {
-    ctx.data_mut(|d| d.insert_temp(Id::unique("switch to stories"), to_stories));
-}
-
-/// Whether somebody asked for the stories (true) or away from them.
-pub fn take_switch(ctx: &egui::Context) -> Option<bool> {
-    ctx.data_mut(|d| d.remove_temp(Id::unique("switch to stories")))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -617,13 +598,7 @@ impl Stories {
                     self.shortcuts_open = !self.shortcuts_open;
                 }
                 ui.separator();
-                switch(ui, true);
-                let interface = ui
-                    .selectable_label(false, "Interface")
-                    .on_hover_text("The screens of the interface");
-                if interface.clicked() {
-                    ask_switch(ui.ctx(), false);
-                }
+                switch::buttons(ui, switch::Shown::Stories);
             });
         });
         ui.add_space(3.0);

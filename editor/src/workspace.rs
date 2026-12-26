@@ -19,6 +19,7 @@ use crate::editing::Editing;
 use crate::fields;
 use crate::icons;
 use crate::styling::Styling;
+use crate::switch::{self, Shown};
 
 pub const CHOSEN: Color32 = Color32::from_rgb(255, 196, 64);
 /// The height every screen is laid out for.
@@ -950,7 +951,7 @@ impl Workspace {
                     self.shortcuts_open = !self.shortcuts_open;
                 }
                 ui.separator();
-                crate::stories::switch(ui, false);
+                switch::buttons(ui, Shown::Interface);
             });
         });
         ui.add_space(3.0);

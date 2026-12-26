@@ -1,0 +1,12 @@
+{
+  "description": "A test: several things wrong at once",
+  "length": 2,
+  "points": ["target"],
+  "layers": [
+    {"name": "a", "kind": "surface", "shape": "quad", "alpha": "high"},
+    {"name": "b", "kind": "surface", "shape": "quad", "picture": "rune_circle_z"},
+    {"name": "c", "kind": "light", "at": "targit"},
+    {"name": "d", "kind": "light", "start": 1.5, "length": 1.0},
+    {"name": "e", "kind": "sound"}
+  ]
+}

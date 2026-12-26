@@ -69,6 +69,8 @@ pub struct CameraOptions {
     pub fov: f32,
     /// How close the wheel goes.
     pub close_up: Stage,
+    /// Explosions and heavy blows shake the camera.
+    pub shake: bool,
 }
 
 impl CameraOptions {
@@ -82,6 +84,7 @@ impl Default for CameraOptions {
             height: 1.5,
             fov: 60.0,
             close_up: Stage::Face,
+            shake: true,
         }
     }
 }

@@ -16,6 +16,11 @@
 //! (`tools/blender/humanoids`, `tools/blender/animals`). The old block figures
 //! are only written with `--legacy-figures`, and then into `models/legacy/`,
 //! so that they can never overwrite the Blender files.
+//!
+//! The pictures of the visual effects are only written with
+//! `--vfx-pictures`, into `vfx/pictures/`, and then nothing else is: see
+//! [`vfx`]. `--vfx-rune-sheet <folder>` writes coloured previews of the
+//! layered magic circles into that folder instead, for looking at.
 
 mod gltf_out;
 mod humanoid;
@@ -24,6 +29,7 @@ mod quadruped;
 mod rig;
 mod shape;
 mod sounds;
+mod vfx;
 mod weapons;
 
 use std::path::{Path, PathBuf};
@@ -32,13 +38,32 @@ use anyhow::Context;
 
 fn main() -> anyhow::Result<()> {
     let mut legacy = false;
+    let mut vfx_pictures = false;
     let mut dir = PathBuf::from("assets");
-    for argument in std::env::args_os().skip(1) {
-        if argument == "--legacy-figures" {
+    let mut arguments = std::env::args_os().skip(1);
+    while let Some(argument) = arguments.next() {
+        if argument == "--vfx-rune-sheet" {
+            let folder = arguments
+                .next()
+                .context("--vfx-rune-sheet needs a folder")?;
+            return vfx::write_rune_sheet(Path::new(&folder));
+        } else if argument == "--legacy-figures" {
             legacy = true;
+        } else if argument == "--vfx-pictures" {
+            vfx_pictures = true;
         } else {
             dir = PathBuf::from(argument);
         }
+    }
+
+    if vfx_pictures {
+        let pictures = dir.join("vfx").join("pictures");
+        for picture in vfx::all() {
+            let detail = format!("{} x {}", picture.width, picture.height);
+            let name = format!("{}.png", picture.name);
+            write(&pictures, &name, &picture.png()?, &detail)?;
+        }
+        return Ok(());
     }
 
     let models = dir.join("models");

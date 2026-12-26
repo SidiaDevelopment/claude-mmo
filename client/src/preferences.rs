@@ -338,6 +338,7 @@ impl Preferences {
                 1.0,
             ),
             close_up: reader.close_up(default.camera.close_up),
+            shake: reader.flag("camera", "shake", default.camera.shake),
         };
         let display = Display {
             show_fps: reader.flag("display", "show_fps", default.display.show_fps),
@@ -363,6 +364,7 @@ impl Preferences {
                 shadows: reader.shadows(scene.shadows),
                 glow: reader.flag("graphics", "glow", scene.glow),
                 particles: reader.flag("graphics", "particles", scene.particles),
+                smoke_lights: reader.flag("graphics", "smoke_lights", scene.smoke_lights),
                 view: reader.view(scene.view),
                 lighting,
                 water: reader.water(scene.water),
@@ -451,6 +453,7 @@ impl Preferences {
             ("graphics", "shadows", shadows_key(scene.shadows).into()),
             ("graphics", "glow", scene.glow.into()),
             ("graphics", "particles", scene.particles.into()),
+            ("graphics", "smoke_lights", scene.smoke_lights.into()),
             ("graphics", "time_of_day", time_key(scene.time).into()),
             ("graphics", KNOWS_WORLD_TIME, true.into()),
             ("graphics", "day_minutes", scene.day_minutes.into()),
@@ -483,6 +486,7 @@ impl Preferences {
                 "close_up",
                 close_up_key(self.camera.close_up).into(),
             ),
+            ("camera", "shake", self.camera.shake.into()),
         ] {
             let section = document.entry(section).or_insert(Value::Null);
             if !section.is_object() {
@@ -921,6 +925,7 @@ mod tests {
                     shadows: ShadowLevel::Old,
                     glow: false,
                     particles: false,
+                    smoke_lights: true,
                     view: ViewDistance::Far,
                     lighting: Lighting::Low,
                     water: WaterQuality::High,
@@ -939,6 +944,7 @@ mod tests {
                 height: 2.3,
                 fov: 85.0,
                 close_up: Stage::Body,
+                shake: false,
             },
         }
     }
@@ -984,7 +990,7 @@ mod tests {
         let text = r#"{
             "sound": {"muted": "yes", "music": 7, "effects": 0.254},
             "display": 3,
-            "camera": {"look_at_height": -1, "field_of_view": 85, "close_up": 3, "roll": 1}
+            "camera": {"look_at_height": -1, "field_of_view": 85, "close_up": 3, "roll": 1, "shake": "a little"}
         }"#;
         let document = serde_json::from_str(text).unwrap();
         let mut problems = Vec::new();
@@ -996,11 +1002,12 @@ mod tests {
                 height: 0.0,
                 fov: 85.0,
                 close_up: Stage::Face,
+                shake: true,
             },
             ..Preferences::default()
         };
         assert_eq!(read, expected);
-        assert_eq!(problems.len(), 5, "{problems:?}");
+        assert_eq!(problems.len(), 6, "{problems:?}");
     }
 
     #[test]

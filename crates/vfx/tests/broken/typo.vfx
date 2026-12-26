@@ -1,0 +1,7 @@
+{
+  "description": "A test: a field with a letter too many",
+  "length": 1,
+  "layers": [
+    {"name": "glow", "kind": "surface", "shape": "billboard", "colour": [4, 2, 1]}
+  ]
+}

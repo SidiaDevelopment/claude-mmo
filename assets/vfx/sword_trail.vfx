@@ -1,0 +1,58 @@
+{
+  "description": "The trail of a blade in a blow: a pale streak of steel behind it and a few sparks",
+  "note": "Played by the client for every blow of somebody who holds a weapon (client/src/view/vfx.rs). The blow lasts 0.54 s; the blade is raised until 0.21 s, cuts down until 0.32 s and is drawn back after 0.39 s.",
+  "length": 0.54,
+  "fade_out": 0.1,
+  "points": ["blade_base", "blade_tip"],
+  "layers": [
+    {
+      "name": "trail",
+      "note": "the whole blade, only while it cuts",
+      "kind": "ribbon",
+      "start": 0.19,
+      "length": 0.21,
+      "from": "blade_base",
+      "to": "blade_tip",
+      "part": [0.15, 1],
+      "trail": 0.25,
+      "picture": "slash",
+      "color": [1.5, 1.42, 1.25],
+      "alpha": [[0, 0.0], [0.15, 0.85, "out"], [0.75, 0.85], [1, 0.0, "in"]],
+      "fade_u": [0, 0.6],
+      "fade_v": [0.25, 0.04]
+    },
+    {
+      "name": "edge",
+      "note": "a thin bright line where the tip went",
+      "kind": "ribbon",
+      "start": 0.19,
+      "length": 0.21,
+      "from": "blade_base",
+      "to": "blade_tip",
+      "part": [0.9, 1],
+      "trail": 0.16,
+      "color": [2.6, 2.4, 2.0],
+      "alpha": [[0, 0.0], [0.15, 0.6, "out"], [0.75, 0.6], [1, 0.0, "in"]],
+      "fade_u": [0.02, 0.9],
+      "fade_v": [0.4, 0.4]
+    },
+    {
+      "name": "sparks",
+      "note": "a few, faint, thrown off the tip",
+      "kind": "particles",
+      "start": 0.24,
+      "length": 0.12,
+      "at": "blade_tip",
+      "rate": 45,
+      "style": {
+        "preset": "sparks",
+        "life": [0.12, 0.3],
+        "speed": [0.3, 1.4],
+        "spread": 70,
+        "gravity": 3,
+        "size": [0.035, 0.012],
+        "color": [[3, 2.8, 2.4, 0.7], [2, 1.5, 0.9, 0.5], [0.8, 0.4, 0.2, 0]]
+      }
+    }
+  ]
+}

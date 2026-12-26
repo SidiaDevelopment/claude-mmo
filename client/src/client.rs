@@ -47,6 +47,7 @@ use crate::view::nameplates::Nameplates;
 use crate::view::picking;
 use crate::view::props::Props;
 use crate::view::scenery::{Sceneries, Scenery};
+use crate::view::vfx::Vfx;
 use crate::weather::{Control, Place, Shown};
 
 /// Seconds after a conversation in which its keys do nothing else.
@@ -117,6 +118,8 @@ pub struct Client {
     preferences: PreferencesFile,
     backdrop: Backdrop,
     sceneries: Sceneries,
+    /// Effects from `assets/vfx`, and what of them is playing.
+    pub vfx: Vfx,
 }
 
 impl Client {
@@ -172,6 +175,7 @@ impl Client {
             camera_options: chosen.camera,
             preferences,
             sceneries,
+            vfx: Vfx::load(ctx, assets),
         })
     }
 
@@ -229,6 +233,9 @@ impl Client {
     pub fn frame(&mut self, ctx: &mut Context) {
         self.receive(ctx);
         let now = ctx.elapsed();
+        // The effects leave the clock of the particles where their last frame
+        // was; chimneys, fires and blows of this frame begin now.
+        ctx.set_particle_time(Some(now));
         self.fps.frame(now);
         self.performance.frame(
             ctx.frame_dt(),
@@ -254,11 +261,13 @@ impl Client {
         match &mut self.screen {
             Screen::Login => {
                 self.backdrop.show(ctx, grass);
+                self.vfx.outside_the_world(ctx, now);
                 ui_began = Instant::now();
                 actions.extend(self.login.show(&egui, self.network.progress()));
             }
             Screen::Characters => {
                 self.backdrop.show(ctx, grass);
+                self.vfx.outside_the_world(ctx, now);
                 ui_began = Instant::now();
                 actions.extend(self.characters.show(&egui, &self.data));
             }
@@ -289,7 +298,7 @@ impl Client {
                 game.nameless = self.interface_hidden;
                 game.frame(
                     ctx,
-                    &self.models,
+                    (&self.models, &mut self.vfx),
                     &self.camera_options,
                     grass,
                     &controls,
@@ -382,6 +391,7 @@ impl Client {
                     sea,
                     weather: game.scenery.weather_at(ears, &shown),
                     thunder: self.weather.thunder(),
+                    effects: self.vfx.heard(),
                     sources: game.scenery.sources(),
                     now: game.scenery.now(&shown, sea.as_ref()),
                     blows: &blows,
@@ -813,7 +823,7 @@ impl InGame {
     fn frame(
         &mut self,
         ctx: &mut Context,
-        models: &Models,
+        (models, vfx): (&Models, &mut Vfx),
         options: &CameraOptions,
         grass: GrassOptions,
         controls: &Controls,
@@ -857,8 +867,15 @@ impl InGame {
         // Nothing gives way to somebody whom the camera does not follow.
         let subject = self.camera.fixed.as_ref().map_or(position, |c| c.position);
         self.scenery.draw(ctx, subject, grass, time);
+        let world = &self.world;
         self.actors
-            .draw(ctx, models, &self.scenery, &self.world, position, now);
+            .draw(ctx, models, &self.scenery, world, position, (vfx, now));
+        // After everything that moves a point of an effect. What shakes is the
+        // camera of this picture, not the one that the player turns.
+        let shake = vfx.update(ctx, now, camera.position, self.scenery.particles());
+        if options.shake {
+            ctx.set_camera(shake.apply(camera));
+        }
         if !self.nameless {
             self.nameplates.draw(
                 ctx,

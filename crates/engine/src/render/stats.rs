@@ -22,6 +22,9 @@ pub struct RenderStats {
     pub ui: PassStats,
     /// The particles in view; an instance is one of them.
     pub particles: PassStats,
+    /// The surfaces and ribbons of `EFFECTS.md`; an instance is one of them.
+    /// Their time is that of the particles.
+    pub surfaces: PassStats,
     /// Mesh instances the game drew that are outside the camera's view. Those
     /// in view are `scene.instances`.
     pub culled: usize,

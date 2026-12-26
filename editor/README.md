@@ -1,10 +1,11 @@
 # The editor
 
-`mmo-editor` is the tool for the parts of the game that are data. It has two
-workspaces: the screens of the interface ("Interface") and what persons say
-and quests ("Stories", see [Stories](#stories)). The buttons at the top right
-switch between them. Effects and the placing of things on maps are meant to
-follow as further workspaces in the same program.
+`mmo-editor` is the tool for the parts of the game that are data. It has three
+workspaces: the screens of the interface ("Interface"), the effects
+("Effects", see [Effects](#effects)), and what persons say and quests
+("Stories", see [Stories](#stories)). The buttons at the top right of every
+workspace switch between them. The placing of things on maps is meant to
+follow as a further workspace in the same program.
 
 ```
 cargo run -p editor
@@ -208,11 +209,93 @@ shows: for `hud` in `crates/interface/src/hud.rs`, for a panel in its entry
 in `panels.rs`. The client gives the real ones (`client/src/ui/hud.rs`).
 Something new for a screen to show is added in both places.
 
+## Effects
+
+An effect is a `.vfx` file in `assets/vfx` (its pictures are in
+`assets/vfx/pictures`); `crates/vfx/VFX.md` describes the file. Effects are
+written by an AI and their files are not changed here: the workspace is for
+looking at them. What an effect declares as its **variables** (a colour, a
+size) can be set on the right, with a slider or a colour field each, and is
+seen at once. Such settings are saved under a name as a **variant**, into
+`NAME.variants` beside the file; the game plays one as `NAME:VARIANT`.
+A variable that is not as the file says is shown brighter and has an arrow
+that puts it back; the variants of the chosen effect are also listed under it
+on the left; what is set for an effect is kept while another one is looked at,
+and lost when the editor is closed without saving it as a variant.
+`--effects-folder` names another folder, `--effect explosion` starts with an
+effect, `--effect campfire:blue` with one of its variants, and `--set
+smoke=2` or `--set flame=0.2,0.5,1` sets a variable as the panel would (for
+pictures).
+
+* **Left:** the effects of the folder. One whose file has errors or warnings
+  is marked; the mouse over it says what they are. A file that is put there or
+  changed while the editor is open appears by itself, and the chosen one plays
+  again from its beginning.
+* **Middle:** the effect in a small scene: a ground with squares of one metre
+  (blocks of five are a little lighter or darker), the caster at its middle,
+  looking along +Z, and a post 12 m in front of it as the target. Drag turns
+  the view, right drag moves it, the wheel zooms, F puts it back. "Near" (1)
+  shows the caster, "Mid" (2) 8 m around it, "Far" (3) the caster, the target
+  and 20 m around them. "Dusk" is dark enough for light to glow, "Day" is
+  daylight. "Camera shake" lets the effect shake the view as in the game. A
+  `dim` layer darkens the scene as it does the game's, as far as this camera is
+  within its reach, and a `flash` layer fills this view with its light in the
+  same way (the panels are not covered). Tab hides and shows the panels.
+* **Bottom:** play and pause (Space), restart (Home), "Loop" (begins again once
+  the last particles are gone), the speed, and the time: drag the slider or
+  the timeline to go to any moment, the arrow keys step by a thirtieth of a
+  second. The timeline has one bar for every layer from its start to its end.
+  Click a bar to see only that layer; click it again, or "All layers", for all.
+* **Right:** what the file says: the description, the length, the points, the
+  main numbers of every layer, and the errors and warnings of the file and of
+  the player.
+
+The points of an effect are made up here, from the time of the effect alone,
+so that every moment can be shown again:
+
+* `origin` is the feet of the caster, `target` the foot of the post.
+* `blade_base` and `blade_tip` are the ends of a blade of one metre that
+  sweeps in a wide arc in front of the caster at the height of the chest,
+  while the ribbons of the effect are shown (in the first third of a second
+  if it has none). That is how a sword trail is seen without the game.
+* Any other point is at the origin.
+
+### Pictures of an effect
+
+For checks, and for whoever writes an effect to see it. No window is shown.
+
+```
+mmo-editor --effect explosion --at 4.2 --picture shot.png
+mmo-editor --effect explosion --view far --bare --times 0.5,2,3.9,4.2,4.6,6 --pictures shots
+```
+
+* `--at SECONDS` shows the effect standing at that time (with `--picture` and
+  without it: at the middle of the effect).
+* `--times A,B,... --pictures FOLDER` saves one picture for each time in one
+  run, as `FOLDER/<effect>_<seconds>.png` with two digits before and after the
+  point: `explosion_04.20.png`.
+* `--bare` hides the panels: the picture is only the scene.
+* `--view near|mid|far` chooses the view; `--distance M`, `--pitch DEG`,
+  `--angle DEG` (0 is in front of the caster) and `--look-at X,Y,Z` (metres;
+  the target is at `0,0,12`) set it exactly.
+* `--day` is daylight, `--no-shake` leaves the camera still, `--solo LAYER`
+  shows only the layer of that name, `--size 2560x1440` is the size of the
+  picture.
+* The errors and warnings of the file are printed. An effect that is not
+  there, or never was without errors, ends the program with an error.
+
+The same command gives the same picture. Which way each particle flies is
+chosen by the engine when the effect is put at a time; should two runs ever
+differ, it is in that.
+
 ## Automated checks
 
 `mmo-editor --picture FILE` saves a picture of the editor and ends, without
 showing a window; `--select own/health` chooses an element first,
-`--outlines` shows all outlines.
+`--outlines` shows all outlines. With `--effect NAME` or `--story KEY` the
+picture is of that workspace (one of the two, not both): see
+[Pictures of an effect](#pictures-of-an-effect) and
+[Pictures without a window](#pictures-without-a-window).
 
 ## Stories
 

@@ -610,7 +610,7 @@ fn scale_to_keep(pixels: &[u8], solid: f32) -> f32 {
 
 /// Half as large, averaged as light and not as sRGB numbers, which would make
 /// distant surfaces too dark. `masked`: holes do not lend their colour.
-fn halve(pixels: &[u8], (width, height): (u32, u32), masked: bool) -> Vec<u8> {
+pub(super) fn halve(pixels: &[u8], (width, height): (u32, u32), masked: bool) -> Vec<u8> {
     static LINEAR: LazyLock<[f32; 256]> =
         LazyLock::new(|| std::array::from_fn(|i| srgb_to_linear(i as f32 / 255.0)));
     /// Finer than the darkest steps of sRGB.
