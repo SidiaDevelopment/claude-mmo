@@ -254,7 +254,7 @@ fn check_exchange(
             *expected.get_mut(&given.template).unwrap() -= u64::from(given.quantity);
         }
         for got in &trade.offer(side.other()).items {
-            *expected.entry(got.template.clone()).or_default() += u64::from(got.quantity);
+            *expected.entry(got.template).or_default() += u64::from(got.quantity);
         }
         expected.retain(|_, units| *units > 0);
         prop_assert_eq!(units(world.inventories[s].items()), expected);
@@ -292,7 +292,7 @@ fn check_exchange(
         let stacks = before.inventories.iter().filter_map(|i| i.get(*item));
         prop_assert!(stacks
             .into_iter()
-            .all(|i| rules_of(&i.template).max_stack > 1));
+            .all(|i| rules_of(i.template).max_stack > 1));
         prop_assert!(Side::BOTH
             .iter()
             .any(|s| trade.offered_items(*s).any(|i| i == *item)));

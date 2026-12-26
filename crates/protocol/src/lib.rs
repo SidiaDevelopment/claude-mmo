@@ -13,6 +13,11 @@
 //!   [`SocialEvent`]: chat, friends, ignore, parties, guilds.
 //! * Datagrams: [`ClientDatagram`] / [`ServerDatagram`], movement only.
 //!
+//! Things of the game (items, monsters, maps, ...) are named by their ids
+//! only, never by the text keys of the data files. Both sides look up the
+//! rest in their own copy of `data/`. A decoded id can be one that does not
+//! exist: the server refuses the request, the client shows a placeholder.
+//!
 //! Only the lead changes this crate.
 
 pub mod codec;
@@ -20,11 +25,12 @@ mod messages;
 mod social;
 
 pub use codec::{decode, encode, encode_frame, CodecError, FrameReader};
+pub use ids::{ActivityId, ItemId, MapId, MonsterId, NpcId, PersonId, SkillId};
 pub use messages::*;
 pub use social::*;
 
 /// Bumped on every wire change. Checked in `ClientMsg::Hello`.
-pub const PROTOCOL_VERSION: u16 = 4;
+pub const PROTOCOL_VERSION: u16 = 5;
 
 /// QUIC ALPN identifier.
 pub const ALPN: &[u8] = b"mmo-game";

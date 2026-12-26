@@ -42,15 +42,15 @@ fn confirm_both(trade: &mut Trade) {
 
 #[test]
 fn a_simple_trade() {
-    let mut a = inventory(&[(1, "sword", Bag(2), 1), (2, "pelt", Bag(0), 1)]);
-    let mut b = inventory(&[(11, "ring", Bag(3), 1)]);
+    let mut a = inventory(&[(1, SWORD, Bag(2), 1), (2, PELT, Bag(0), 1)]);
+    let mut b = inventory(&[(11, RING, Bag(3), 1)]);
     let mut trade = Trade::new();
     assert_eq!((trade.version(), trade.status()), (1, TradeStatus::Open));
     trade.set_offer(A, &[id(1)], 0, &a, 50).unwrap();
     trade.set_offer(B, &[id(11)], 30, &b, 100).unwrap();
     assert_eq!(trade.version(), 3);
     assert_eq!(trade.offer(B).gold, 30);
-    assert_eq!(trade.offer(A).items[0].template, "sword");
+    assert_eq!(trade.offer(A).items[0].template, SWORD);
     trade.confirm(B, 3).unwrap();
     assert!(!trade.is_ready());
     trade.confirm(A, 3).unwrap();
@@ -86,7 +86,7 @@ fn a_simple_trade() {
 
 #[test]
 fn any_offer_change_clears_both_confirmations() {
-    let a = inventory(&[(1, "sword", Bag(0), 1)]);
+    let a = inventory(&[(1, SWORD, Bag(0), 1)]);
     for side in Side::BOTH {
         let mut trade = Trade::new();
         confirm_both(&mut trade);
@@ -109,9 +109,9 @@ fn any_offer_change_clears_both_confirmations() {
 #[test]
 fn refused_offers_change_nothing() {
     let mut a = inventory(&[
-        (1, "sword", Bag(0), 1),
-        (2, "sword", Equipped(0), 1),
-        (3, "potion", Bag(1), 5),
+        (1, SWORD, Bag(0), 1),
+        (2, SWORD, Equipped(0), 1),
+        (3, POTION, Bag(1), 5),
     ]);
     let mut trade = Trade::new();
     trade.set_offer(A, &[id(1)], 5, &a, 10).unwrap();
@@ -163,17 +163,17 @@ fn nothing_happens_after_the_end() {
 #[test]
 fn room_counts_what_is_given_away_and_what_fits_into_stacks() {
     let full = [
-        (1, "sword", Bag(0), 1),
-        (2, "pelt", Bag(1), 1),
-        (3, "pelt", Bag(2), 1),
-        (4, "potion", Bag(3), 8),
+        (1, SWORD, Bag(0), 1),
+        (2, PELT, Bag(1), 1),
+        (3, PELT, Bag(2), 1),
+        (4, POTION, Bag(3), 8),
     ];
     let a = inventory(&full);
     let b = inventory(&[
-        (11, "ring", Bag(0), 1),
-        (12, "potion", Bag(1), 2),
-        (13, "potion", Bag(2), 3),
-        (14, "ring", Bag(3), 1),
+        (11, RING, Bag(0), 1),
+        (12, POTION, Bag(1), 2),
+        (13, POTION, Bag(2), 3),
+        (14, RING, Bag(3), 1),
     ]);
     // Full, but one goes and one comes.
     let mut trade = agreed((&a, &[1], 0), (&b, &[11], 0));
@@ -208,8 +208,8 @@ fn room_counts_what_is_given_away_and_what_fits_into_stacks() {
 
 #[test]
 fn a_partly_merged_stack_is_split_correctly() {
-    let mut a = inventory(&[(1, "potion", Bag(3), 7)]);
-    let mut b = inventory(&[(11, "potion", Bag(0), 8), (12, "potion", Bag(1), 9)]);
+    let mut a = inventory(&[(1, POTION, Bag(3), 7)]);
+    let mut b = inventory(&[(11, POTION, Bag(0), 8), (12, POTION, Bag(1), 9)]);
     // The locked stack is left alone.
     b.set_locked([id(12)]).unwrap();
     let mut trade = agreed((&a, &[1], 0), (&b, &[], 0));
@@ -224,14 +224,14 @@ fn a_partly_merged_stack_is_split_correctly() {
 
 #[test]
 fn what_was_confirmed_must_still_be_true() {
-    let a = inventory(&[(1, "potion", Bag(0), 5)]);
+    let a = inventory(&[(1, POTION, Bag(0), 5)]);
     let b = inventory(&[]);
     let changed = [
         inventory(&[]),
-        inventory(&[(1, "potion", Bag(0), 4)]),
-        inventory(&[(1, "potion", Bag(0), 6)]),
-        inventory(&[(1, "pelt", Bag(0), 5)]),
-        inventory(&[(1, "potion", Equipped(0), 5)]),
+        inventory(&[(1, POTION, Bag(0), 4)]),
+        inventory(&[(1, POTION, Bag(0), 6)]),
+        inventory(&[(1, PELT, Bag(0), 5)]),
+        inventory(&[(1, POTION, Equipped(0), 5)]),
     ];
     for now in changed {
         let mut trade = agreed((&a, &[1], 0), (&b, &[], 0));
@@ -240,7 +240,7 @@ fn what_was_confirmed_must_still_be_true() {
         assert_eq!(trade.status(), TradeStatus::Cancelled);
     }
     // Another place is no difference.
-    let moved = inventory(&[(1, "potion", Bag(2), 5)]);
+    let moved = inventory(&[(1, POTION, Bag(2), 5)]);
     let mut trade = agreed((&a, &[1], 0), (&b, &[], 0));
     assert!(complete(&mut trade, (&moved, 0), (&b, 0)).is_ok());
     // The gold was spent meanwhile.
@@ -274,8 +274,8 @@ fn gold_at_the_limits() {
 
 #[test]
 fn a_plan_that_does_not_fit_changes_neither_side() {
-    let a = inventory(&[(1, "sword", Bag(0), 1)]);
-    let b = inventory(&[(11, "ring", Bag(0), 1)]);
+    let a = inventory(&[(1, SWORD, Bag(0), 1)]);
+    let b = inventory(&[(11, RING, Bag(0), 1)]);
     let mut trade = agreed((&a, &[1], 0), (&b, &[11], 0));
     let plan = complete(&mut trade, (&a, 0), (&b, 0)).unwrap();
     let mut a2 = a.clone();
