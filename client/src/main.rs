@@ -257,6 +257,8 @@ fn run(options: Options) -> anyhow::Result<()> {
         ..Default::default()
     };
     let mut game = engine::run(config, |ctx| {
+        // Before anything is loaded, and only here: what is loaded keeps its size.
+        ctx.set_texture_skip(preferences.preferences().graphics.scene.textures.skip());
         let mut client = Client::new(ctx, (data, data_dir), &assets, network, preferences)?;
         if let Some(account) = account {
             client.use_account(account);

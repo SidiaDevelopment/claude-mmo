@@ -117,11 +117,21 @@ struct Model {
     triangles: usize,
 }
 
+/// What is measured of a sound as the game plays it.
+struct Heard {
+    loudness: f32,
+    peak: f32,
+    silence: (f32, f32),
+    seconds: f32,
+}
+
 enum Shown {
     /// Not read yet.
     Waiting,
-    Picture(TextureHandle, [usize; 2]),
-    Sound(Wave),
+    /// With the size of the file and the size it is imported with.
+    Picture(TextureHandle, [usize; 2], [usize; 2]),
+    /// With how loud it is as it is imported, if that could be measured.
+    Sound(Wave, Option<Heard>),
     Model(Box<Model>),
     Broken(String),
 }
@@ -205,22 +215,36 @@ impl Viewer {
             match ending(path).as_str() {
                 "png" => {
                     let (width, height, rgba) = interface::picture::read(path)?;
+                    let file = [width, height];
+                    // As it is imported: smaller if it is too large, and with
+                    // sharp or soft points. Compression is not shown.
+                    let how = engine::import::texture(path);
+                    let size = (width as u32, height as u32);
+                    let ((width, height), rgba) = engine::import::shrink(size, &rgba, how.max_size);
+                    let (width, height) = (width as usize, height as usize);
                     let image = egui::ColorImage::from_rgba_unmultiplied([width, height], &rgba);
                     let name = format!("viewed {}", path.display());
-                    // Small pictures are for small places: their points stay sharp.
-                    let options = if width.max(height) <= 128 {
-                        egui::TextureOptions::NEAREST
-                    } else {
-                        egui::TextureOptions::LINEAR
+                    let options = egui::TextureOptions {
+                        wrap_mode: egui::TextureWrapMode::ClampToEdge,
+                        mipmap_mode: None,
+                        ..interface::picture::options(&how)
                     };
                     Ok(Shown::Picture(
                         ctx.load_texture(name, image, options),
+                        file,
                         [width, height],
                     ))
                 }
                 "wav" => {
                     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-                    Ok(Shown::Sound(Wave::read(&bytes)?))
+                    // The game's own reading of it, with what the import does.
+                    let heard = engine::Sound::load(path).ok().map(|sound| Heard {
+                        loudness: sound.loudness(),
+                        peak: sound.peak(),
+                        silence: sound.silence(),
+                        seconds: sound.duration(),
+                    });
+                    Ok(Shown::Sound(Wave::read(&bytes)?, heard))
                 }
                 _ => {
                     let data = engine::load_gltf(path).map_err(|e| e.to_string())?;
@@ -285,8 +309,8 @@ impl Viewer {
 
     pub fn status(&self) -> Vec<String> {
         match self.open.as_ref().map(|open| &open.shown) {
-            Some(Shown::Picture(_, [width, height])) => vec![format!("{width} x {height}")],
-            Some(Shown::Sound(wave)) => vec![format!("{:.2} s", wave.seconds())],
+            Some(Shown::Picture(_, [width, height], _)) => vec![format!("{width} x {height}")],
+            Some(Shown::Sound(wave, _)) => vec![format!("{:.2} s", wave.seconds())],
             Some(Shown::Model(model)) => vec![format!("{} triangles", model.triangles)],
             _ => Vec::new(),
         }
@@ -312,9 +336,10 @@ impl Viewer {
 
     /// What is known about the file, at the right.
     pub fn sides(&mut self, root: &mut Ui, inspector: bool) {
-        let Some(open) = self.open.as_ref().filter(|_| inspector) else {
+        let Some(open) = self.open.as_mut().filter(|_| inspector) else {
             return;
         };
+        let mut again = false;
         egui::Panel::right("viewer side")
             .resizable(true)
             .default_size(360.0)
@@ -327,10 +352,10 @@ impl Viewer {
                 ui.add_space(6.0);
                 let mut rows = vec![("Size of the file", size_of(open.bytes))];
                 match &open.shown {
-                    Shown::Picture(_, [width, height]) => {
+                    Shown::Picture(_, [width, height], _) => {
                         rows.insert(0, ("Picture", format!("{width} x {height} points")));
                     }
-                    Shown::Sound(wave) => {
+                    Shown::Sound(wave, _) => {
                         rows.insert(0, ("Sound", format!("{:.2} seconds", wave.seconds())));
                         let channels = match wave.channels {
                             1 => "one (mono)".to_owned(),
@@ -369,7 +394,20 @@ impl Viewer {
                     ui.add_space(8.0);
                     ui.weak("Width, height and depth, as the file has them.");
                 }
+                match &open.shown {
+                    Shown::Picture(_, _, imported) => {
+                        again = import_picture(ui, &open.path, *imported);
+                    }
+                    Shown::Sound(_, heard) => {
+                        again = import_sound(ui, &open.path, heard.as_ref());
+                    }
+                    _ => {}
+                }
             });
+        // What was changed is read again, to show it as it is now.
+        if again {
+            open.shown = Shown::Waiting;
+        }
     }
 
     /// The middle of the window.
@@ -391,7 +429,7 @@ impl Viewer {
             let response = ui.allocate_rect(space, Sense::click_and_drag());
             let scroll = ui.input(|input| input.smooth_scroll_delta.y);
             match self.open.as_ref().map(|open| &open.shown) {
-                Some(Shown::Picture(texture, [width, height])) => {
+                Some(Shown::Picture(texture, _, [width, height])) => {
                     let size = vec2(*width as f32, *height as f32);
                     let room = space.shrink(24.0).size();
                     let fits = (room.x / size.x).min(room.y / size.y).min(8.0);
@@ -408,7 +446,7 @@ impl Viewer {
                     let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
                     painter.image(texture.id(), rect, whole, Color32::WHITE);
                 }
-                Some(Shown::Sound(wave)) => draw_wave(ui, space.shrink(24.0), wave),
+                Some(Shown::Sound(wave, _)) => draw_wave(ui, space.shrink(24.0), wave),
                 Some(Shown::Broken(problem)) => {
                     let text = format!("It cannot be shown: {problem}.");
                     let font = egui::FontId::proportional(16.0);
@@ -461,6 +499,141 @@ impl Viewer {
             self.orbit.zoom(scroll, distance);
         }
     }
+}
+
+/// A title over a part of the Inspector.
+fn part(ui: &mut Ui, title: &str) {
+    ui.add_space(14.0);
+    ui.separator();
+    ui.add_space(4.0);
+    ui.label(RichText::new(title).strong());
+    ui.add_space(4.0);
+}
+
+/// "As its folder says", if the file says something else. Clicked: true.
+fn as_its_folder(ui: &mut Ui, differs: bool) -> bool {
+    ui.add_space(8.0);
+    if !differs {
+        ui.weak("As its folder says.");
+        return false;
+    }
+    ui.button("As its folder says")
+        .on_hover_text("Takes away what this file says about itself")
+        .clicked()
+}
+
+/// How a picture is imported, to be changed. True: something was.
+fn import_picture(ui: &mut Ui, path: &Path, imported: [usize; 2]) -> bool {
+    use engine::import::{self, Wrap};
+    let was = import::texture(path);
+    let usual = import::usual_texture(path);
+    let mut how = was;
+    part(ui, "Import");
+    egui::Grid::new("picture import")
+        .num_columns(2)
+        .spacing([16.0, 7.0])
+        .show(ui, |ui| {
+            ui.weak("Largest side");
+            let named = |size: u32| match size {
+                0 => "any".to_owned(),
+                size => format!("{size} points"),
+            };
+            egui::ComboBox::from_id_salt("largest side")
+                .selected_text(named(how.max_size))
+                .show_ui(ui, |ui| {
+                    for size in [0, 4096, 2048, 1024, 512, 256, 128, 64] {
+                        ui.selectable_value(&mut how.max_size, size, named(size));
+                    }
+                });
+            ui.end_row();
+            ui.weak("Outside of it");
+            egui::ComboBox::from_id_salt("wrap")
+                .selected_text(match how.wrap {
+                    Wrap::Repeat => "it begins again",
+                    Wrap::Clamp => "its edge goes on",
+                })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut how.wrap, Wrap::Repeat, "it begins again");
+                    ui.selectable_value(&mut how.wrap, Wrap::Clamp, "its edge goes on");
+                });
+            ui.end_row();
+            ui.weak("");
+            ui.checkbox(&mut how.compress, "Compressed")
+                .on_hover_text("A quarter of the video memory, and not quite the same colours");
+            ui.end_row();
+            ui.weak("");
+            ui.checkbox(&mut how.mipmaps, "Smaller versions")
+                .on_hover_text("For what is far away: a third more memory, and no flicker");
+            ui.end_row();
+            ui.weak("");
+            ui.checkbox(&mut how.sharp, "Sharp pixels")
+                .on_hover_text("Enlarged, its points stay squares and are not blurred");
+            ui.end_row();
+            ui.weak("Video memory");
+            ui.label(size_of(video_memory(imported, &how)));
+            ui.end_row();
+        });
+    if as_its_folder(ui, was != usual) {
+        how = usual;
+    }
+    if how == was {
+        return false;
+    }
+    if let Err(error) = import::set_texture(path, &how) {
+        ui.colored_label(BAD, error.to_string());
+    }
+    true
+}
+
+/// The bytes a picture of this size takes on the graphics device.
+fn video_memory([width, height]: [usize; 2], how: &engine::import::TextureImport) -> u64 {
+    let whole = width % 4 == 0 && height % 4 == 0;
+    let each = if how.compress && whole { 1.0 } else { 4.0 };
+    let versions = if how.mipmaps { 4.0 / 3.0 } else { 1.0 };
+    (width as f64 * height as f64 * each * versions) as u64
+}
+
+/// How a sound is imported, to be changed. True: something was.
+fn import_sound(ui: &mut Ui, path: &Path, heard: Option<&Heard>) -> bool {
+    use engine::import;
+    let was = import::sound(path);
+    let usual = import::usual_sound(path);
+    let mut how = was;
+    part(ui, "Import");
+    ui.checkbox(&mut how.normalize, "As loud as the others")
+        .on_hover_text("Every sound with this is made equally loud");
+    ui.checkbox(&mut how.trim, "Without silence at its ends");
+    if let Some(heard) = heard {
+        ui.add_space(6.0);
+        egui::Grid::new("heard")
+            .num_columns(2)
+            .spacing([16.0, 7.0])
+            .show(ui, |ui| {
+                ui.weak("In the game");
+                ui.label(format!("{:.2} seconds", heard.seconds));
+                ui.end_row();
+                ui.weak("Loudness");
+                ui.label(format!("{:.1} dB", heard.loudness));
+                ui.end_row();
+                ui.weak("Loudest point");
+                ui.label(format!("{:.1} dB", heard.peak));
+                ui.end_row();
+                ui.weak("Silence");
+                let (before, after) = heard.silence;
+                ui.label(format!("{before:.2} s before, {after:.2} s after"));
+                ui.end_row();
+            });
+    }
+    if as_its_folder(ui, was != usual) {
+        how = usual;
+    }
+    if how == was {
+        return false;
+    }
+    if let Err(error) = import::set_sound(path, &how) {
+        ui.colored_label(BAD, error.to_string());
+    }
+    true
 }
 
 fn size_of(bytes: u64) -> String {

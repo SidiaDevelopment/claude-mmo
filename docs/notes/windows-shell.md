@@ -1,0 +1,45 @@
+# The shell on this machine
+
+Windows 11. The Bash tool is Git Bash; PowerShell is 5.1.
+
+## Problems
+
+### Python (or node) cannot open a `/tmp/...` file
+
+**Cause:** Git Bash turns `/tmp` into a Windows path only in arguments,
+not inside a script or a heredoc.
+**Fix:** use paths relative to the folder you are in, or `C:/...`, or pass
+the path as an argument.
+
+### `rm` with a variable as its target is refused
+
+**Cause:** a safety check of the harness.
+**Fix:** write the path out. Do not work around it.
+
+### `~/.cargo` is not found
+
+**Fix:** `"$USERPROFILE"/.cargo`.
+
+### `sed -i` with quotes in the pattern goes wrong
+
+**Fix:** for anything beyond one plain word, change files with a small
+Python script that asserts the old text is there before replacing it:
+`assert old in s` catches a patch that no longer fits.
+
+## Tips
+
+### Many edits at once
+
+A Python heredoc with a list of `(old, new)` pairs per file, each checked
+with `assert old in s`, changes a dozen places in one call and fails
+loudly on the first that does not match. Write files with `newline='\n'`.
+
+### Long commands
+
+Anything over about two minutes belongs in the background
+(`run_in_background`); the result arrives by itself. Do not poll.
+
+### No sound, no windows
+
+`MMO_SILENT=1` for every run of the client, the editor, the demo and the
+tests. Scripted runs are hidden; never `--show`.

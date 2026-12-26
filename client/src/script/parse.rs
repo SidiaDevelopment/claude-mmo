@@ -16,7 +16,8 @@ use super::film::Pose;
 use crate::game::Destination;
 use crate::preferences::{
     clouds_named, detail_named, flashes_named, grass_named, interface_named, lighting_named,
-    occlusion_named, rain_named, shadows_named, time_named, view_named, water_named, weather_named,
+    occlusion_named, rain_named, shadows_named, textures_named, time_named, view_named,
+    water_named, weather_named,
 };
 use crate::ui::menu::{Graphics, Section};
 use crate::ui::social::Tab;
@@ -24,7 +25,7 @@ use crate::ui::Dock;
 use crate::view::camera::{CameraOptions, Stage};
 use crate::view::clock::TimeOfDay;
 use crate::view::grass::GrassLevel;
-use crate::view::scene_options::{SceneOptions, ShadowLevel, ViewDistance};
+use crate::view::scene_options::{SceneOptions, ShadowLevel, TextureLevel, ViewDistance};
 use crate::weather::schedule::Strike;
 use crate::weather::{Choice, Flashes, State};
 use protocol::{ChatChannel, SocialRequest};
@@ -42,6 +43,8 @@ pub enum Effect {
     Grass(GrassLevel),
     Sky(bool),
     Shadows(ShadowLevel),
+    /// Only kept: it counts from the next start.
+    Textures(TextureLevel),
     Glow(bool),
     Particles(bool),
     SmokeLights(bool),
@@ -69,6 +72,7 @@ impl Effect {
             Self::Grass(level) => graphics.grass = level,
             Self::Sky(on) => graphics.scene.sky = on,
             Self::Shadows(level) => graphics.scene.shadows = level,
+            Self::Textures(level) => graphics.scene.textures = level,
             Self::Glow(on) => graphics.scene.glow = on,
             Self::Particles(on) => graphics.scene.particles = on,
             Self::SmokeLights(on) => graphics.scene.smoke_lights = on,
@@ -107,6 +111,11 @@ fn effect(name: &str, value: &str) -> Result<Effect> {
         let level = shadows_named(value);
         let level = level.with_context(|| format!("{value:?} is not old, low, medium or high"))?;
         return Ok(Effect::Shadows(level));
+    }
+    if name == "textures" {
+        let level = textures_named(value);
+        let level = level.with_context(|| format!("{value:?} is not full, half or quarter"))?;
+        return Ok(Effect::Textures(level));
     }
     if name == "view_distance" {
         let view = view_named(value);
@@ -1522,6 +1531,7 @@ mod tests {
             ("lightning 500", "expected a direction"),
             ("effect light_shadows 3", "0, 2, 4, 8, 16 or 32"),
             ("effect shadows off", "old, low, medium or"),
+            ("effect textures low", "full, half or quarter"),
             ("friend eat Bob", "cannot friend"),
             ("skill 999", "too large"),
             ("wait_until trade lost", "never"),
@@ -1561,6 +1571,7 @@ mod tests {
         for (name, value) in [
             ("sky", "off"),
             ("shadows", "old"),
+            ("textures", "half"),
             ("glow", "off"),
             ("particles", "off"),
             ("smoke_lights", "on"),
@@ -1570,6 +1581,7 @@ mod tests {
         let old = SceneOptions {
             sky: false,
             shadows: ShadowLevel::Old,
+            textures: TextureLevel::Half,
             glow: false,
             particles: false,
             smoke_lights: true,

@@ -11,6 +11,10 @@ paths.
    wrong or incomplete, say so in your report; do not silently diverge.
 2. The contract files named in your brief.
 
+[notes/](notes/README.md) holds what agents before you learned: problems
+with their fix, tips and tricks. Read the pages for your area first, and add
+what you learn before you finish.
+
 ## Ownership
 
 * You may create and edit files only in the directories your brief gives you.

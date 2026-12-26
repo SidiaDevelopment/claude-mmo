@@ -4,6 +4,17 @@ A small 3D MMORPG in Rust. Start with [README.md](README.md),
 [docs/architecture.md](docs/architecture.md) and, before delegating work,
 [docs/agent-guide.md](docs/agent-guide.md).
 
+## Notes for agents
+
+- **[docs/notes/](docs/notes/README.md) is where agents write down what
+  they learn**: problems with their cause and their fix, and tips and
+  tricks. Look there before you start and when something goes wrong; the
+  hardship you meet has probably been met before.
+- **Add to it without being asked**, before you finish: a problem that cost
+  you time, a tool that behaved unexpectedly, a faster way to do something
+  common, a check that fails for reasons of its own. Correct or delete what
+  turns out to be wrong. Say so in every brief.
+
 ## Platforms
 
 - **No web build and no phone build (Android, iOS) is wanted.** Do not keep

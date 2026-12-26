@@ -64,6 +64,11 @@ impl TextureData {
             } else {
                 ((width, height), pixels)
             };
+        // The size is done with here; what goes on says how it is shown.
+        let import = TextureImport {
+            max_size: 0,
+            ..import
+        };
         Ok(Self::new(width, height, pixels)?.with_import(import))
     }
 

@@ -53,6 +53,15 @@ The left and the right side can be made wider and narrower at their edges.
 Closing a tab or the window with changes that are not saved asks first: save,
 don't save, or cancel.
 
+The Inspector of a picture or a sound has a part "Import": how large the
+picture may be, whether it is compressed, has smaller versions, keeps its
+pixels sharp and what it does outside of itself; whether a sound is made as
+loud as the others and loses the silence at its ends. A change is written at
+once, beside the file as `<name>.meta` if it differs from what the folder
+says in `assets/import.json`, and "As its folder says" takes it away again.
+`crates/engine/IMPORT.md` describes all of it. `--import-all` imports every
+model and every picture of an effect without a window and stops.
+
 A run without anything on the command line opens the files the last one had
 open and lays the window out as it was (`.editor/session.json` beside the
 assets, which is not checked in). `--open assets/models/barrel.gltf` starts

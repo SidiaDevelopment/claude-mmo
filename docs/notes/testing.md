@@ -1,0 +1,36 @@
+# Testing
+
+The rules are in `CLAUDE.md`: never the full suite unasked, test what
+changed, do not rerun to see green, say what was not tested.
+
+## Problems
+
+### `bots --test thin` fails inside `scripts\mmo.ps1 check`
+
+Seen: all four tests fail with "certs/server.pem is missing" or "cannot
+load the CA file certs/ca.pem", in a worktree and once on `main` right
+after a merge. `cargo test -p bots --test thin` on `main` then passed.
+**Cause:** `certs/` is not checked in, so a worktree has none. Why it also
+failed on `main` inside the check is not known.
+**Fix:** this is not your change. Report it, with the output. In a
+worktree, the tests that need certificates can only pass on `main`.
+
+### A test compares two materials or textures and they differ after a load
+
+**Cause:** a picture that is read from a file carries how it is imported
+(`TextureData::import`), and that is part of what makes two pictures equal.
+**Fix:** read both the same way, or give both the same
+`with_import(..)`. The size limit is not carried: it is applied on reading.
+
+## Tips
+
+### What `check` runs last is not run after a failure
+
+`scripts\mmo.ps1 check` stops at the first failing test. Say in the report
+which tests did not run because of that.
+
+### Tests never compress pictures
+
+Compression needs a folder to keep its results in, and only the client and
+the editor set one. Tests see pictures as they are, so numbers of bytes in
+tests stay exact.

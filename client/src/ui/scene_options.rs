@@ -7,7 +7,7 @@ use engine::{CloudQuality, Lighting, WaterQuality};
 
 use super::{theme, weather};
 use crate::view::clock::TimeOfDay;
-use crate::view::scene_options::{SceneOptions, ShadowLevel, ViewDistance};
+use crate::view::scene_options::{SceneOptions, ShadowLevel, TextureLevel, ViewDistance};
 
 /// For a page that can be higher than the window.
 pub fn scrolling(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
@@ -132,6 +132,24 @@ pub fn show(ui: &mut Ui, options: &mut SceneOptions) {
     theme::note(
         ui,
         "How many of the nearest lanterns throw shadows at night. The light of the others passes through walls.",
+    );
+    theme::caption(ui, "Textures");
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().button_padding.x = 13.0;
+        for (name, level) in [
+            ("Full", TextureLevel::Full),
+            ("Half", TextureLevel::Half),
+            ("Quarter", TextureLevel::Quarter),
+        ] {
+            let button = Button::new(name).selected(level == options.textures);
+            if ui.add(button).clicked() {
+                options.textures = level;
+            }
+        }
+    });
+    theme::note(
+        ui,
+        "How sharp surfaces are up close. Less saves video memory. Takes effect at the next start.",
     );
     for (on, name, note) in [
         (

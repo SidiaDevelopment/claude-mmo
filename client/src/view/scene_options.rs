@@ -33,6 +33,27 @@ impl ShadowLevel {
     }
 }
 
+/// How large the pictures on models are. Counts from the next start: what is
+/// loaded stays as it is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TextureLevel {
+    #[default]
+    Full,
+    Half,
+    Quarter,
+}
+
+impl TextureLevel {
+    /// How many of the largest versions of a picture are left out.
+    pub fn skip(self) -> u32 {
+        match self {
+            Self::Full => 0,
+            Self::Half => 1,
+            Self::Quarter => 2,
+        }
+    }
+}
+
 /// How far one sees. All distances that this is about go together.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ViewDistance {
@@ -86,6 +107,8 @@ pub struct SceneOptions {
     /// Off: a flat layer. Need the calculated sky.
     pub clouds: CloudQuality,
     pub shadows: ShadowLevel,
+    /// Used from the next start on: [`Self::apply`] does nothing about it.
+    pub textures: TextureLevel,
     pub glow: bool,
     pub particles: bool,
     /// Lanterns, fires and spells light smoke that has a body.
@@ -115,6 +138,7 @@ impl Default for SceneOptions {
             sky: true,
             clouds: CloudQuality::Medium,
             shadows: ShadowLevel::default(),
+            textures: TextureLevel::default(),
             glow: true,
             particles: true,
             smoke_lights: false,
@@ -159,7 +183,8 @@ impl SceneOptions {
     }
 
     /// What does not depend on the map. The engine only does something about it
-    /// if it differs from the last frame.
+    /// if it differs from the last frame. Not the textures: a change in between
+    /// would leave some pictures large and some small.
     pub fn apply(&self, ctx: &mut Context) {
         let quality = self.shadows.quality();
         ctx.set_shadow_quality(ShadowQuality {

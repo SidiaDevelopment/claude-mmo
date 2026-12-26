@@ -292,7 +292,7 @@ pub fn cache_beside(assets: &Path) -> PathBuf {
     if let Some(folder) = std::env::var_os("MMO_IMPORT_CACHE").filter(|f| !f.is_empty()) {
         return PathBuf::from(folder);
     }
-    let whole = assets.canonicalize().unwrap_or_else(|_| assets.to_owned());
+    let whole = std::path::absolute(assets).unwrap_or_else(|_| assets.to_owned());
     let root = whole.parent().unwrap_or(&whole);
     let named = |folder: &Path, name: &str| folder.file_name().is_some_and(|n| n == name);
     let shared = root.parent().filter(|w| named(w, "worktrees"));
@@ -529,7 +529,7 @@ mod tests {
         let checkout = folder("shared");
         let assets = checkout.join(".claude/worktrees/one/assets");
         std::fs::create_dir_all(&assets).unwrap();
-        let whole = checkout.canonicalize().unwrap();
+        let whole = std::path::absolute(&checkout).unwrap();
         assert_eq!(cache_beside(&assets), whole.join(".import"));
         assert_eq!(cache_beside(&checkout.join("ui")), whole.join(".import"));
         std::fs::remove_dir_all(checkout).unwrap();
