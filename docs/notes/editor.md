@@ -15,6 +15,13 @@ and sounds open in the viewer; a `.bin` or a table does not.
 **Cause:** the first screen (`hud`) becomes a tab only in the first frame.
 **Fix:** run a frame or two before counting.
 
+### Two assets have the same id
+
+**Cause:** a component, an effect or a piece was copied as a file. They are
+found by the `id` in them, not by their name (decision 24).
+**Fix:** give the copy a new one: `[guid]::NewGuid()` in PowerShell. Never
+change the id of the original, everything that uses it goes by that.
+
 ## Tips
 
 ### Look at the editor without a window

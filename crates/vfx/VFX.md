@@ -1,7 +1,7 @@
 # Writing a `.vfx` file
 
-A visual effect is one JSON file, `assets/vfx/<name>.vfx`. Its name without
-`.vfx` is the name that the game plays it by. This page is everything needed to
+A visual effect is one JSON file in `assets/vfx` or a folder in it, `<name>.vfx`.
+The game finds it by the `id` in it. This page is everything needed to
 write one; the pictures that exist are listed in `assets/vfx/pictures/README.md`.
 
 Check a folder of files without starting the game:
@@ -30,6 +30,8 @@ number was out of range and the nearest allowed one is used.
 
 ```json
 {
+  "id": "0c6f1f52-7a0b-4b0e-9d3e-2f8a51c7e6d4",
+  "name": "frost_ring",
   "description": "A ring of frost that bursts from the caster",
   "length": 2.5,
   "loop": false,
@@ -42,6 +44,8 @@ number was out of range and the nearest allowed one is used.
 
 | Field | | Default | Range |
 |---|---|---|---|
+| `id` | a random uuid (version 4), small letters: `[guid]::NewGuid()` in PowerShell makes one. A new one for every new file, also for a copy; **never change it** in a file that exists | required | no other asset may have it |
+| `name` | what people call it: small letters, digits and `_`, usually as the file is called | required | |
 | `description` | a few words that say what it shows | required | not empty |
 | `length` | seconds from its beginning to its end | required | 0.05 to 600, else error |
 | `loop` | `true`: at its end it begins again, until the game stops it | `false` | |
@@ -103,11 +107,17 @@ where it is used:
 
 A **variant** is a set of settings with a name: the same fire in blue. The
 editor saves them into `NAME.variants` beside `NAME.vfx`; do not write that
-file by hand while the editor is open. The game plays a variant as
-`NAME:VARIANT` (`campfire:blue`) wherever it plays an effect by name.
+file by hand while the editor is open. `effect` is the id of the effect it
+belongs to, `name` that effect's name for people. Where a person types an effect
+(scripts, `--effect`), a variant is `NAME:VARIANT` (`campfire:blue`).
 
 ```json
-{ "blue": { "flame": [0.15, 0.45, 1.0] } }
+{
+  "version": 1,
+  "effect": "b7bf1eee-5341-44dc-aef7-d1a9b6edd30f",
+  "name": "campfire",
+  "variants": { "blue": { "flame": [0.15, 0.45, 1.0] } }
+}
 ```
 
 ## Points
@@ -656,6 +666,8 @@ expects no points besides the origin.
 
 ```json
 {
+  "id": "5d0e7a94-3c1b-4f7e-8a26-b94c1d60f3a8",
+  "name": "teleport_arrival",
   "description": "Somebody arrives by teleport: a circle, gathering light, a pillar, a burst",
   "length": 3.2,
   "layers": [
@@ -881,7 +893,7 @@ left on the ground.
 
 ## How it is played
 
-- The game starts an effect by name with its points, moves the points while
+- The game starts an effect by its id with its points, moves the points while
   it plays, and may stop it (it goes out softly within `fade_out`, particles
   live on) or cut it.
 - Surfaces, lights, shake, the darkening and a flash follow from the time

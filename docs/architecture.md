@@ -715,8 +715,8 @@ ground are then in the 16-bit grey PNG `data/maps/<key>.height.png`. Without it 
   vertical axis (+z turns towards +x). `gamedata` computes its
   sine and cosine without the platform's functions, for the same reason.
 * **Maps are files of their own** ([maps.md](maps.md)): `data/maps/<key>.map` holds
-  everything that stands on a map, `data/maps/components/*.component` what each
-  kind of thing is, `<key>.height.png`, `.ground.png` and `.surface.png` the
+  everything that stands on a map, `data/maps/components/**/*.component` what each
+  kind of thing is (found by the id in the file, decision 24), `<key>.height.png`, `.ground.png` and `.surface.png` the
   ground, `<key>.ways` the ways of the townsfolk. Core, bots, client and tools
   read the same files with the same loader (`gamedata::map`). The height map is
   the ground for feet, with the decks of the bridges and the pier; it goes on

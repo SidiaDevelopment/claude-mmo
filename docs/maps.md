@@ -45,7 +45,7 @@ yaw turns +z towards +x.
   "safe": true,
   "min": [..], "max": [..],
   "spawn": { "at": [x, z], "radius": 3 },
-  "look": { ... },          // sky, fog, wind, weather seed, coast: what the client had per key
+  "look": { ... },          // sky, fog, wind, weather, seed, coast: what the client had per key
   "terrain": { "min": [..], "max": [..], "low": -6.5, "high": 17.5, "water": -0.6 },
   "next": 2412,             // the next free number for things of this map
   "things": [ ... ],
@@ -63,13 +63,18 @@ yaw turns +z towards +x.
 A thing is an instance of a **map component** (below):
 
 ```
-{ "n": 17, "is": "house_timber_a", "at": [x, z], "yaw": 90,
+{ "n": 17, "is": "3f9c2a71-0b5e-4d1c-9a57-6f3e2b8d4c10", "name": "house_timber_a",
+  "at": [x, z], "yaw": 90,
   "lift": 0, "scale": 1, "slope": 0, "stretch": 1,
   "group": 4, "set": { ... } }
 ```
 
 * `n` is its number within the map, never reused (`next`, `retired`).
   Spots, objects and other things refer to it.
+* `is` is the id of its component, and it alone decides. `name` says for
+  people which one that is: nothing looks it up, and one that is out of
+  date is no mistake. Whatever writes the file brings it up to date
+  (`MapFile::refresh_labels`).
 * Its height is the ground under it plus `lift`; nothing stores `y`.
 * Fields at their default are not written.
 * `group`: things that belong together (a stall and its crates) and are
@@ -78,13 +83,14 @@ A thing is an instance of a **map component** (below):
 
 ### Map components
 
-`assets/maps/components/<key>.component`, JSON, `{ "component": 1, "kind":
-"map", ... }`: the same idea and vocabulary as interface components
+`data/maps/components/**/*.component`, JSON, `{ "component": 1, "id": "...",
+"kind": "map", ... }`: the same idea and vocabulary as interface components
 (component, instance, `set`), in its own folder because the content
 differs.
 
 ```
-{ "component": 1, "kind": "map", "key": "house_timber_a", "name": "Timber house",
+{ "component": 1, "id": "3f9c2a71-0b5e-4d1c-9a57-6f3e2b8d4c10",
+  "kind": "map", "name": "house_timber_a",
   "category": "buildings", "model": "models/house_timber_a.gltf",
   "mount": "ground", "sway": 0,
   "solid": [ { "shape": "box", "center": [..], "half": [..], "height": 6, "yaw": 0 } ],
@@ -93,22 +99,33 @@ differs.
   "behaviour": "house" }
 ```
 
+* `id` is a random uuid that the component gets when it is made and keeps
+  for good (decision 24). It is what things and parts refer to. No other
+  asset of any kind may have it: a file copied by hand is refused, with the
+  names of both files, until the copy gets an id of its own.
+* `name` is for people and is the only name there is (there is no `key`).
+  Neither it nor the name of the file has to be unique or alike, and files
+  may be renamed and lie in subfolders: they are found by their ids.
 * `solid` is what blocks, relative to the thing. **The obstacles of a map
   are worked out**: the `solid` of every thing, placed, plus `walls`. One
   pure function in `gamedata` does that for server, client and bots alike.
-  Nothing lists obstacles twice.
+  Nothing lists obstacles twice. `"soft": true` on one of them: players
+  walk through it, the townsfolk's ways go around it (a bush, a crate).
 * `marks` are named places on it: doors, seats, where somebody stands to
   work. Spots refer to them.
 * `behaviour` replaces what the client decided by model name (mill sails,
   open stalls, trees that hide near the camera, houses with lit windows).
-* A component may have `parts` (other components at places relative to it)
+* A component may have `parts` (other components at places relative to
+  it, each with `is` and `name` as a thing has them)
   for sets that are always built together. Depth 4, no circles.
 
 ### Spots and people
 
-A spot either stands free (`"at": [x, z], "yaw"`) or belongs to a thing
-(`"of": 17, "mark": "door"`), and then moves with it. People keep their
-days as today, by spot key. Routes are not in the `.map`.
+A spot either stands free (`"at": [x, z], "yaw"`, and `beside`, the places
+from which one gets to it, for a seat) or belongs to a thing (`"of": 17,
+"mark": "door"`), and then moves with it; its mark has the `beside`. People
+keep their days as today, by spot key. Steps and routes are not in the
+`.map`: they are only in the `.ways`.
 
 ### Ways
 
@@ -122,8 +139,9 @@ house can no longer load.
 
 ### Look
 
-What the client had as constants per map key: sky, fog and wind, the
-weather's seed, the coast (where the sea begins), whether a border wall or
+What the client had as constants per map key: sky, fog and wind, the kind of
+weather (`weather`), the number that everything left to chance follows from
+(`seed`), the coast (where the sea begins), whether a border wall or
 forest surrounds it. A new map gets a sensible default and looks like a
 place at once. Renaming a map changes nothing of its look.
 

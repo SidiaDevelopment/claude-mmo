@@ -12,7 +12,7 @@ files.
 | For | Use |
 |---|---|
 | All stories, loaded and checked | `GameData::load(dir)?.stories`, a `Stories` |
-| The files as they are, for the editor | `GameData::load_with_story_files(dir)?` → `StoryFiles { files, keys, pieces, piece_keys, names, titles, world }` |
+| The files as they are, for the editor | `GameData::load_with_story_files(dir)?` → `StoryFiles { files, keys, pieces, piece_files, names, titles, world }` |
 | Reading and writing one file | `file::parse(key, text)` → `Parsed { story, problems }`, `StoryFile::to_json()`; for a piece `parse_piece` → `ParsedPiece`, `PieceFile::to_json()` |
 | Checking while somebody edits | `check(&story_file, &names)` → `Vec<Problem>`, errors and warnings |
 | Stories in plain English | `Words::new(&story_file, &titles)`; `StoryFiles::titles` has the names |
@@ -324,14 +324,15 @@ it is worked out.
 
 ### Pieces
 
-A piece is a file in `data/stories/pieces`, with inputs, one `piece_in` and a
+A piece is a file in `data/stories/pieces` or a folder in it, with an `AssetId`
+that stories refer to, inputs, one `piece_in` and a
 `piece_out` for each way out. `compile` puts its boxes in the place of the `piece`
 box, so nothing behind a compiled `Story` knows about pieces, except that
 `Turn::visited` can have a box that is in no file: `Story::inside(node)` says in
 which `piece` box it is (`at`) and where there (`path`).
 
-* `names.pieces[key]` is the `PieceFile` itself. After an edit of a piece set it
-  and `titles.pieces[key] = PieceTitle::of(&piece)`, and check the stories again
+* `names.pieces[id]` is the `PieceFile` itself. After an edit of a piece set it
+  and `titles.pieces[id] = PieceTitle::of(&piece)`, and check the stories again
   that use it (`where_used` with `Sought::Piece`).
 * `check_piece(&piece, &names)` reports what is wrong with the piece; a story
   that uses a wrong one has one error, at its box. What is only wrong as it is
@@ -343,6 +344,9 @@ which `piece` box it is (`at`) and where there (`path`).
 * `Kind::slots` has the inputs of a `piece` box as `SlotAt::Piece(i)`, and
   `Kind::outputs` its ways out with their names, as for all other boxes.
   `Words::piece_box(&kind)` says the box in a sentence.
+* A `piece` box has the name of its piece beside the id, for people.
+  `refresh_labels(&names)` on a story or a piece brings it up to date; call it
+  before a file is written.
 * `cut_out(&nodes, id, key, name)` makes a piece from boxes of a story: `Cut {
   piece, edit }`. `Uncut` is a sentence.
 

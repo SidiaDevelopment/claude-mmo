@@ -34,10 +34,14 @@ The window is the same whatever is worked on:
   errors or warnings; the mouse over a row says what the file is. "Search
   files" lists the files with those letters in their names, from all folders.
   Right click: open, show in Explorer, copy the path; rename, duplicate and
-  delete for a file, "New folder…" for a folder. A renamed component is
-  followed by every screen and component that has instances of it, and one
-  that is still used cannot be deleted; an effect takes its variants along;
-  for every other file, what names it elsewhere is not changed. What is
+  delete for a file, "New folder…" for a folder. Components,
+  effects and pieces have an id in their file that never changes, and that is
+  what uses them by: they can be renamed and moved into subfolders, here or in
+  Explorer, and no other file changes. A copy made here gets an id of its own;
+  one made in Explorer has the same id as its original, and is marked with an
+  error that names both files. What is still used cannot be deleted, and the
+  editor says by what. An effect takes its variants along. For every other
+  file, what names it elsewhere is not changed. What is
   deleted goes to the recycle bin. The screens have to be saved before one of
   their files is renamed, copied or deleted. `hud`, `styles` and the tables
   of the game cannot be renamed or deleted here. Files that are put into
@@ -186,9 +190,10 @@ your own from the base elements.
 
 A component is a piece that is made once and used in many places: a title bar, a
 row of a list, a whole notice. It is a file of its own,
-`assets/ui/components/<name>.component` (JSON, like the screens). A screen, or another
-component, has *instances* of it: elements that only name the component and say where it
-stands. Change the component and every instance changes with it, in the editor and
+in `assets/ui/components` or a folder in it (`.component`, JSON, like the screens). A screen, or another
+component, has *instances* of it: elements that only say which component and where it
+stands: `"component"` is the id of the component, `"component_name"` its name for
+people, which is brought up to date whenever the editor writes the file. Change the component and every instance changes with it, in the editor and
 in a running game.
 
 * **Make one:** right click an element, "Make a component of it". The element and
@@ -283,12 +288,13 @@ written by an AI and their files are not changed here: the workspace is for
 looking at them. What an effect declares as its **variables** (a colour, a
 size) can be set on the right, with a slider or a colour field each, and is
 seen at once. Such settings are saved under a name as a **variant**, into
-`NAME.variants` beside the file; the game plays one as `NAME:VARIANT`.
+`NAME.variants` beside the file, which says by its id which effect it belongs to.
 A variable that is not as the file says is shown brighter and has an arrow
 that puts it back; the variants of an effect are also listed under it
 in the Project panel; what is set for an effect is kept while another one is looked at,
 and lost when the editor is closed without saving it as a variant.
-`--effects-folder` names another folder, `--effect explosion` starts with an
+An effect has an id and a name in its file; the name can be changed and the file moved
+without any harm. The game plays effects by id. `--effects-folder` names another folder, `--effect explosion` starts with an
 effect, `--effect campfire:blue` with one of its variants, and `--set
 smoke=2` or `--set flame=0.2,0.5,1` sets a variable as the panel would (for
 pictures).
@@ -520,6 +526,12 @@ It has **inputs**, which each story fills, an entrance, and named ways out.
   that; "Bring them up to date" adds what is new, and says first what would
   be dropped.
 
+Stories go by the id of a piece, which is in its file and never changes. So a
+piece, its key and its file can be renamed and moved; the name of the piece
+that is written in a story is for people, and follows when that story is
+saved. A duplicate is another piece with an id of its own. A piece that is
+still used is not deleted.
+
 Problems inside a piece are shown at the piece. A piece that was just made
 from a story is saved together with it.
 
@@ -623,7 +635,7 @@ that not everything has been looked at.
   added to the game data first; "Reload" then reads it.
 * The name of a story can be changed at any time. Changing its key renames the
   file and every mention in other stories at once, which undo does not take
-  back.
+  back. Changing the key of a piece renames its file and nothing else.
 * If a file was changed by somebody else since it was opened, saving asks
   whose version is to stay. A file that cannot be read completely is not
   shown and never written.
@@ -653,7 +665,7 @@ that not everything has been looked at.
 | `--walk` | walks through the story |
 | `--follow FINDING,STEPS` | the same, and goes so many steps to a finding |
 
-`--story pieces/KEY` opens a piece.
+`--story pieces/FILE` opens a piece (the file without `.json`, with its folders).
 
 Steps are `talk:guard,next,1,kill:wolf,item:wolf_pelt,go:gate_post`,
 `enter:AREA`, `use:OBJECT`, `pass:SECONDS`, `arrive`, `lose` and `party`; a

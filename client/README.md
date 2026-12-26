@@ -377,7 +377,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `friend add\|remove NAME`, `ignore add\|remove NAME` | the server has done it |
 | `party invite\|kick NAME`, `party accept\|decline\|leave` | the server has done it |
 | `guild create NAME`, `guild invite\|kick NAME`, `guild accept\|decline\|leave` | the server has done it |
-| `vfx NAME [carried] [at X Z] [target X Z]` | at once; plays the effect `assets/vfx/NAME.vfx`, or with `NAME:VARIANT` one of its variants (`campfire:blue`). Its origin is at the player's feet, or at that place of the map, on the ground. With `carried` the player carries it: the origin stays at the feet, and its points `hand_right`, `hand_left`, `head`, `chest`, `blade_base` and `blade_tip` follow the body. `target` gives it the point `target`, on the ground there, and turns the origin to face it. Fails if there is no such effect, or its file has errors, and names those that there are. Works in the showcase |
+| `vfx NAME [carried] [at X Z] [target X Z]` | at once; plays the effect of `assets/vfx` that is called `NAME` (the `name` in its file; its id does as well), or with `NAME:VARIANT` one of its variants (`campfire:blue`). Its origin is at the player's feet, or at that place of the map, on the ground. With `carried` the player carries it: the origin stays at the feet, and its points `hand_right`, `hand_left`, `head`, `chest`, `blade_base` and `blade_tip` follow the body. `target` gives it the point `target`, on the ground there, and turns the origin to face it. Fails if there is no such effect, if several are called so, or if its file has errors, and says what there is. Works in the showcase |
 | `vfx stop` | at once; everything that plays goes out softly, also the trails of blades |
 | `cue NAME` | showcase only: the pretend server does something. `cue townsfolk HOUR`, `townsfolk_walk PERSON FROM TO [METRES]` (already so far on the way), `townsfolk_put PERSON SPOT [PLACE]`, `townsfolk_crowd DOING` and `townsfolk_gone [PERSON]` are about the people of the town (`showcase/folk.rs`); `cue players_gone` takes the other players away; `story_kill MONSTER N`, `story_reach SPOT`, `story_notice TEXT`, `story_long` and `story_many` are about conversations and quests (`showcase/tale.rs`, which runs the real stories); `story_go MAP X Z`, `story_done STORY`, `story_stage STORY STAGE`, `story_offer STORY START` and `stories_reloaded` about what they do with the world (`showcase/around.rs`) |
 | `move_item TEMPLATE SLOT`, `destroy TEMPLATE` | the server has done it |
@@ -415,7 +415,7 @@ client runs is read again within half a second, and what is playing takes it
 over; what is wrong with a file is in the log, and the effect stays as it was.
 
 - **Trails**: whoever holds a weapon (a player with one equipped, the bandit)
-  and strikes plays `sword_trail` for as long as the blow is played, which is
+  and strikes plays `sword_trail` (its id is in `view/vfx.rs`) for as long as the blow is played, which is
   0.54 s. Its points `blade_base` and `blade_tip` are the two ends of the blade
   in every frame, `origin` is the feet. Skills that are shown as a blow trail
   too. Fists and animals leave none.

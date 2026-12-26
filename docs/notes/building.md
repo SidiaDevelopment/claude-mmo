@@ -25,6 +25,14 @@ it. [engine.md](engine.md) lists what was found for egui.
 **Fix:** take what clippy proposes. Two that came up: `Id::new` of egui is
 deprecated (`Id::unique`), and `push_str("\n")` wants `push('\n')`.
 
+### "There is not enough space on the disk"
+
+**Cause:** a target directory with everything in it (client, editor, core,
+bots, their tests) is 15 to 20 GB, and several agents build at once.
+**Fix:** `CARGO_INCREMENTAL=0`, `CARGO_PROFILE_DEV_DEBUG=0` and
+`CARGO_PROFILE_TEST_DEBUG=0` from the start make it much smaller. Look at
+`df -h /d` before a large build, and delete only your own target directory.
+
 ## Tips
 
 ### Lint and test one crate

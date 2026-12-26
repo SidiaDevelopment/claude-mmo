@@ -122,3 +122,19 @@ Choices that fill gaps in the brief or depart from it, with the reason.
     and a repeated exchange changes nothing. Everything a story hands out
     goes through one exchange transaction together with the quest steps
     that follow it directly.
+
+24. **Assets made in the editor are identified by a random id** (user
+    decision, 2026-12-26). Components of the interface and of maps, effects
+    and pieces of stories have a random uuid in their own file. It is made
+    with the asset, never changes, and is unique over all kinds. Whatever
+    uses an asset names the id; the name beside it is a label for people and
+    is never used to find anything. Names were given up for this because a
+    file that is renamed or moved outside the editor broke every use of it.
+    Running numbers as in decision 21 do not fit either: there is no counter
+    that several sessions and people share, so two of them would give the same
+    number to different assets. Decision 21 stays as it is for everything that
+    is on the network or in the database, where numbers are small and permanent.
+    The price: a file copied by hand has the id of its original. That is found
+    when the files are read, and both files are named. The files of import
+    settings (`.meta`) have no identity: pictures, models and sounds are still
+    named by their paths.
