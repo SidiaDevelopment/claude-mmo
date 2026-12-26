@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "cart_ruts",
+  "name": "Cart ruts",
+  "category": "paving",
+  "model": "models/cart_ruts.gltf",
+  "mount": "ground"
+}

@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "cat",
+  "name": "Cat",
+  "category": "market",
+  "model": "models/cat.gltf",
+  "mount": "ground"
+}

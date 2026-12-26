@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "baskets",
+  "name": "Baskets",
+  "category": "vessels",
+  "model": "models/baskets.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0.32, 0.195], "half": [0.604, 0.569], "height": 0.497, "soft": true }
+  ]
+}

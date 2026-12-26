@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "ladder",
+  "name": "Ladder",
+  "category": "market",
+  "model": "models/ladder.gltf",
+  "mount": "ground"
+}

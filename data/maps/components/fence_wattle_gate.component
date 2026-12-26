@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "fence_wattle_gate",
+  "name": "Fence wattle gate",
+  "category": "fences",
+  "model": "models/fence_wattle_gate.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [0.09, 0.09], "height": 1.3 },
+    { "shape": "box", "center": [2, 0], "half": [0.09, 0.09], "height": 1.3 }
+  ]
+}

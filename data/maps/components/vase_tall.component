@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "vase_tall",
+  "name": "Vase tall",
+  "category": "vessels",
+  "model": "models/vase_tall.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.27, "height": 1.05, "soft": true }
+  ]
+}

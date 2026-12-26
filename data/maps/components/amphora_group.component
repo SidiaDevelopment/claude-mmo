@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "amphora_group",
+  "name": "Amphora group",
+  "category": "vessels",
+  "model": "models/amphora_group.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0.161, 0.12], "half": [0.568, 0.49], "height": 0.95, "soft": true }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "basket",
+  "name": "Basket",
+  "category": "vessels",
+  "model": "models/basket.gltf",
+  "mount": "ground"
+}

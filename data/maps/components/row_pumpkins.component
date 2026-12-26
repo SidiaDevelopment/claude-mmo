@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "row_pumpkins",
+  "name": "Row pumpkins",
+  "category": "plants",
+  "model": "models/row_pumpkins.gltf",
+  "mount": "ground",
+  "sway": [0, 0.01, 0],
+  "marks": [
+    { "key": "work", "kind": "work", "at": [1.5, 1.6], "yaw": 180 }
+  ]
+}

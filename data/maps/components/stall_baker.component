@@ -1,0 +1,16 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "stall_baker",
+  "name": "Stall baker",
+  "category": "market",
+  "model": "models/stall_baker.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0.025], "half": [1.45, 0.775], "height": 2.55 }
+  ],
+  "marks": [
+    { "key": "work", "kind": "work", "at": [0.044, -1.249], "yaw": -2 }
+  ],
+  "behaviour": "stall"
+}

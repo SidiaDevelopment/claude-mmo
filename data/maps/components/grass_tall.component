@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "grass_tall",
+  "name": "Grass tall",
+  "category": "plants",
+  "model": "models/grass_tall.gltf",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0]
+}

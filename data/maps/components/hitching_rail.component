@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "hitching_rail",
+  "name": "Hitching rail",
+  "category": "carts",
+  "model": "models/hitching_rail.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [1.2, 0.09], "height": 1.13 }
+  ]
+}

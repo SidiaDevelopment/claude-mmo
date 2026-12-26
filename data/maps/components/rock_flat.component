@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "rock_flat",
+  "name": "Rock flat",
+  "category": "nature",
+  "model": "models/rock_flat.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 1, "height": 0.923 }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "ruin_wall",
+  "name": "Ruined wall",
+  "category": "buildings",
+  "model": "models/ruin_wall.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [4, 1], "height": 2 }
+  ]
+}

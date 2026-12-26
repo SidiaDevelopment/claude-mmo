@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "anvil",
+  "name": "Anvil",
+  "category": "market",
+  "model": "models/anvil.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.28, "height": 0.86, "soft": true }
+  ]
+}

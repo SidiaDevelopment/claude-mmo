@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "boat",
+  "name": "Boat",
+  "category": "harbour",
+  "model": "models/boat.gltf",
+  "mount": "ground",
+  "behaviour": "boat"
+}

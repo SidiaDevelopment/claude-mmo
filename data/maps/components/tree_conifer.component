@@ -1,0 +1,14 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "tree_conifer",
+  "name": "Tree conifer",
+  "category": "plants",
+  "model": "models/tree_conifer.gltf",
+  "mount": "ground",
+  "sway": [0.08, 0.015, 0],
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.35, "height": 6 }
+  ],
+  "behaviour": "tree"
+}

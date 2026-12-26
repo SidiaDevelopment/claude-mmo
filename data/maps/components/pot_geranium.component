@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "pot_geranium",
+  "name": "Pot geranium",
+  "category": "vessels",
+  "model": "models/pot_geranium.gltf",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0.23]
+}

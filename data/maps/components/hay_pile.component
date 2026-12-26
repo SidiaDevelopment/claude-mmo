@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "hay_pile",
+  "name": "Hay pile",
+  "category": "market",
+  "model": "models/hay_pile.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.7, "height": 1.628 }
+  ]
+}

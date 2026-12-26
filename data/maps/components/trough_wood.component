@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "trough_wood",
+  "name": "Trough wood",
+  "category": "carts",
+  "model": "models/trough_wood.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [0.87, 0.365], "height": 0.62 }
+  ]
+}

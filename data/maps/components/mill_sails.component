@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "mill_sails",
+  "name": "Sails of the mill",
+  "category": "buildings",
+  "model": "models/mill_sails.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [6, 0.4], "height": 5.556 }
+  ],
+  "behaviour": "sails"
+}

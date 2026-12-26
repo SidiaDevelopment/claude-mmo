@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "basket_bread",
+  "name": "Basket bread",
+  "category": "vessels",
+  "model": "models/basket_bread.gltf",
+  "mount": "ground"
+}

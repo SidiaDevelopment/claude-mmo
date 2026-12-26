@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "sacks_stack",
+  "name": "Sacks stack",
+  "category": "market",
+  "model": "models/sacks_stack.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [0.65, 0.45], "height": 0.846 }
+  ]
+}

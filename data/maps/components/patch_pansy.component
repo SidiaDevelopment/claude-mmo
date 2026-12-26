@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "patch_pansy",
+  "name": "Patch pansy",
+  "category": "plants",
+  "model": "models/patch_pansy.gltf",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0]
+}

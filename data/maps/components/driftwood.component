@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "driftwood",
+  "name": "Driftwood",
+  "category": "nature",
+  "model": "models/driftwood.gltf",
+  "mount": "ground"
+}

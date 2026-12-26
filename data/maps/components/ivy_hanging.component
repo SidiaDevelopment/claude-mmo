@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "ivy_hanging",
+  "name": "Ivy hanging",
+  "category": "plants",
+  "model": "models/ivy_hanging.gltf",
+  "mount": "wall",
+  "sway": [0, 0.01, 0]
+}

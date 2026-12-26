@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "chickens",
+  "name": "Chickens",
+  "category": "market",
+  "model": "models/chickens.gltf",
+  "mount": "ground",
+  "marks": [
+    { "key": "work", "kind": "work", "at": [-0.8, -1.2], "yaw": 40 }
+  ]
+}

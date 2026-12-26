@@ -1,0 +1,17 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "church",
+  "name": "Church",
+  "category": "buildings",
+  "model": "models/church.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, -0.25], "half": [5, 10.35], "height": 22.8 }
+  ],
+  "marks": [
+    { "key": "door", "kind": "door", "at": [0, 10.8] },
+    { "key": "altar", "kind": "work", "at": [0, 10.45], "yaw": 180 }
+  ],
+  "behaviour": "church"
+}

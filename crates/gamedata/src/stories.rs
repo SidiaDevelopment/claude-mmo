@@ -7,7 +7,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ids::{Id, PieceId, StoryId};
+use ids::{PieceId, StoryId};
 use story::file::{parse, Parsed};
 use story::{
     parse_piece, KnownNpc, KnownStory, Names, ParsedPiece, PieceTitle, Problem, Stories,
@@ -66,15 +66,9 @@ pub(crate) struct Retired {
 
 impl Retired {
     pub fn take(file: &mut File) -> Result<Self, DataError> {
-        fn of<I: Id>(file: &mut File) -> Result<HashSet<I>, DataError> {
-            let numbers = file.take::<Vec<i64>>(I::KIND)?.unwrap_or_default();
-            let ids = numbers.into_iter().map(I::from_number);
-            ids.collect::<Result<_, _>>()
-                .map_err(|e| DataError::Invalid(format!("{}: {}: {e}", file.name, I::KIND)))
-        }
         Ok(Self {
-            stories: of(file)?,
-            pieces: of(file)?,
+            stories: file.ids()?,
+            pieces: file.ids()?,
         })
     }
 }
@@ -130,54 +124,60 @@ fn keys<T: Thing>(things: &Registry<T>) -> impl Iterator<Item = (String, T::Id)>
     things.iter().map(|t| (t.key().to_owned(), t.id()))
 }
 
+/// What stories can name but other stories, and what it is called.
+fn named(data: &GameData, retired: Retired) -> (Names, Titles) {
+    let npcs = data.npcs.iter().map(|npc| {
+        let shop = !npc.sells.is_empty();
+        (npc.key.clone(), KnownNpc { id: npc.id, shop })
+    });
+    let names = Names {
+        persons: data.people.iter().flat_map(|p| keys(&p.persons)).collect(),
+        npcs: npcs.collect(),
+        monsters: keys(&data.monsters).collect(),
+        items: keys(&data.items).collect(),
+        spots: data.people.iter().flat_map(|p| keys(&p.spots)).collect(),
+        areas: data
+            .maps
+            .iter()
+            .flat_map(|m| m.area.iter().map(|a| (a.key.clone(), a.id)))
+            .collect(),
+        objects: data
+            .maps
+            .iter()
+            .flat_map(|m| m.object.iter().map(|o| (o.key.clone(), o.id)))
+            .collect(),
+        pieces: Default::default(),
+        stories: Default::default(),
+        retired: retired.stories,
+        retired_pieces: retired.pieces,
+    };
+    let persons = data.people.iter().flat_map(|p| p.persons.iter());
+    let persons = persons.map(|person| (person.key.clone(), person.name.clone()));
+    let npcs = data.npcs.iter();
+    let npcs = npcs.map(|npc| (npc.key.clone(), npc.name.clone()));
+    let monsters = data.monsters.iter();
+    let items = data.items.iter();
+    let spots = data.people.iter().flat_map(|p| p.spots.iter());
+    let areas = data.maps.iter().flat_map(|m| &m.area);
+    let objects = data.maps.iter().flat_map(|m| &m.object);
+    let titles = Titles {
+        who: persons.chain(npcs).collect(),
+        monsters: monsters.map(|m| (m.key.clone(), m.name.clone())).collect(),
+        items: items.map(|i| (i.key.clone(), i.name.clone())).collect(),
+        spots: spots.map(|s| (s.key.clone(), s.name.clone())).collect(),
+        areas: areas.map(|a| (a.key.clone(), a.name.clone())).collect(),
+        objects: objects.map(|o| (o.key.clone(), o.name.clone())).collect(),
+        pieces: Default::default(),
+        stories: Default::default(),
+    };
+    (names, titles)
+}
+
 impl StoryFiles {
     pub(crate) fn read(dir: &Path, data: &GameData, retired: Retired) -> Result<Self, DataError> {
         let dir = dir.join("stories");
 
-        let npcs = data.npcs.iter().map(|npc| {
-            let shop = !npc.sells.is_empty();
-            (npc.key.clone(), KnownNpc { id: npc.id, shop })
-        });
-        let mut names = Names {
-            persons: data.people.iter().flat_map(|p| keys(&p.persons)).collect(),
-            npcs: npcs.collect(),
-            monsters: keys(&data.monsters).collect(),
-            items: keys(&data.items).collect(),
-            spots: data.people.iter().flat_map(|p| keys(&p.spots)).collect(),
-            areas: data
-                .maps
-                .iter()
-                .flat_map(|m| m.area.iter().map(|a| (a.key.clone(), a.id)))
-                .collect(),
-            objects: data
-                .maps
-                .iter()
-                .flat_map(|m| m.object.iter().map(|o| (o.key.clone(), o.id)))
-                .collect(),
-            pieces: Default::default(),
-            stories: Default::default(),
-            retired: retired.stories,
-            retired_pieces: retired.pieces,
-        };
-        let persons = data.people.iter().flat_map(|p| p.persons.iter());
-        let persons = persons.map(|person| (person.key.clone(), person.name.clone()));
-        let npcs = data.npcs.iter();
-        let npcs = npcs.map(|npc| (npc.key.clone(), npc.name.clone()));
-        let monsters = data.monsters.iter();
-        let items = data.items.iter();
-        let spots = data.people.iter().flat_map(|p| p.spots.iter());
-        let areas = data.maps.iter().flat_map(|m| &m.area);
-        let objects = data.maps.iter().flat_map(|m| &m.object);
-        let mut titles = Titles {
-            who: persons.chain(npcs).collect(),
-            monsters: monsters.map(|m| (m.key.clone(), m.name.clone())).collect(),
-            items: items.map(|i| (i.key.clone(), i.name.clone())).collect(),
-            spots: spots.map(|s| (s.key.clone(), s.name.clone())).collect(),
-            areas: areas.map(|a| (a.key.clone(), a.name.clone())).collect(),
-            objects: objects.map(|o| (o.key.clone(), o.name.clone())).collect(),
-            pieces: Default::default(),
-            stories: Default::default(),
-        };
+        let (mut names, mut titles) = named(data, retired);
         let (mut pieces, mut piece_keys) = (Vec::new(), Vec::new());
         for (key, text) in texts(&dir.join("pieces"))? {
             let mut parsed = parse_piece(&key, &text);
@@ -214,6 +214,22 @@ impl StoryFiles {
             titles,
             world: world(data),
         })
+    }
+
+    /// Goes by other game data from now on: for an editor of maps that has changed what
+    /// stories name.
+    pub fn go_by(&mut self, data: &GameData) {
+        let retired = Retired {
+            stories: std::mem::take(&mut self.names.retired),
+            pieces: std::mem::take(&mut self.names.retired_pieces),
+        };
+        let (mut names, mut titles) = named(data, retired);
+        names.stories = std::mem::take(&mut self.names.stories);
+        names.pieces = std::mem::take(&mut self.names.pieces);
+        titles.stories = std::mem::take(&mut self.titles.stories);
+        titles.pieces = std::mem::take(&mut self.titles.pieces);
+        (self.names, self.titles) = (names, titles);
+        self.world = world(data);
     }
 
     /// Everything that is wrong with any piece or story, errors and warnings.

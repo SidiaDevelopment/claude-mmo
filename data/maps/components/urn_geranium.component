@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "urn_geranium",
+  "name": "Urn geranium",
+  "category": "vessels",
+  "model": "models/urn_geranium.gltf",
+  "mount": "ground",
+  "sway": [0, 0.01, 0.7],
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.24, "height": 1.126, "soft": true }
+  ]
+}

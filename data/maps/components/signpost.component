@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "signpost",
+  "name": "Signpost",
+  "category": "market",
+  "model": "models/signpost.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.15, "height": 2.35 }
+  ]
+}

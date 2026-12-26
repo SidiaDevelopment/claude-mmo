@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "barrels_open",
+  "name": "Barrels open",
+  "category": "market",
+  "model": "models/barrels_open.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0.605, 0.087], "half": [0.94, 0.541], "height": 0.881 }
+  ]
+}

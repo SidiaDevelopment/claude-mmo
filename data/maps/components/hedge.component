@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "hedge",
+  "name": "Hedge",
+  "category": "fences",
+  "model": "models/hedge.gltf",
+  "mount": "ground",
+  "sway": [0.25, 0.015, 0],
+  "solid": [
+    { "shape": "box", "center": [1, 0], "half": [1.36, 0.36], "height": 1.375 }
+  ]
+}

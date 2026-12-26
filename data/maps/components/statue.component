@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "statue",
+  "name": "Statue",
+  "category": "market",
+  "model": "models/statue.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [0.75, 0.75], "height": 3.2 }
+  ]
+}

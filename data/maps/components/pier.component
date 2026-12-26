@@ -1,0 +1,18 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "pier",
+  "name": "Pier",
+  "category": "harbour",
+  "model": "models/pier.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [1.1, 6], "radius": 0.36, "height": 0.95 },
+    { "shape": "box", "center": [-1, 13.65], "half": [0.5, 0.95], "height": 0.8 }
+  ],
+  "marks": [
+    { "key": "end", "kind": "work", "at": [0.5, 20.8], "yaw": 20 },
+    { "key": "head", "kind": "work", "at": [1.4, -11.4] }
+  ],
+  "behaviour": "pier"
+}

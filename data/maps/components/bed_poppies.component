@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "bed_poppies",
+  "name": "Bed poppies",
+  "category": "plants",
+  "model": "models/bed_poppies.gltf",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0.1]
+}

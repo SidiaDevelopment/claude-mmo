@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "fishing_net",
+  "name": "Fishing net",
+  "category": "harbour",
+  "model": "models/fishing_net.gltf",
+  "mount": "ground"
+}

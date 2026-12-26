@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "wheelbarrow_soil",
+  "name": "Wheelbarrow soil",
+  "category": "carts",
+  "model": "models/wheelbarrow_soil.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0.175], "half": [0.36, 0.775], "height": 1.235 }
+  ]
+}

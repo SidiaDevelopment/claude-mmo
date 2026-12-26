@@ -1,0 +1,18 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "boathouse",
+  "name": "Boathouse",
+  "category": "buildings",
+  "model": "models/boathouse.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, -4.7], "half": [3, 0.3], "height": 5.788 },
+    { "shape": "box", "center": [-2.75, 0], "half": [0.25, 5], "height": 5.788 },
+    { "shape": "box", "center": [2.75, 0], "half": [0.25, 5], "height": 5.788 }
+  ],
+  "marks": [
+    { "key": "door", "kind": "door", "at": [0, 0.7] },
+    { "key": "boathouse", "kind": "work", "at": [0, -1] }
+  ]
+}

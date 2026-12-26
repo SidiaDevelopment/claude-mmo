@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "beehive",
+  "name": "Beehive",
+  "category": "market",
+  "model": "models/beehive.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.32, "height": 0.786, "soft": true }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "bridge_stone",
+  "name": "Bridge stone",
+  "category": "buildings",
+  "model": "models/bridge_stone.gltf",
+  "mount": "ground"
+}

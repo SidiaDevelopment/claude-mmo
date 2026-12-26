@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "shore_posts",
+  "name": "Shore posts",
+  "category": "harbour",
+  "model": "models/shore_posts.gltf",
+  "mount": "ground",
+  "behaviour": "posts"
+}

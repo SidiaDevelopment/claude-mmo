@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "hay_rick_small",
+  "name": "Hay rick small",
+  "category": "market",
+  "model": "models/hay_rick_small.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.78, "height": 1.871 }
+  ]
+}

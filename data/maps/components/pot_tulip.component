@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "pot_tulip",
+  "name": "Pot tulip",
+  "category": "vessels",
+  "model": "models/pot_tulip.gltf",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0.246]
+}

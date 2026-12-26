@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "patch_poppy",
+  "name": "Patch poppy",
+  "category": "plants",
+  "model": "models/patch_poppy.gltf",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0]
+}

@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "stairs_2",
+  "name": "Stairs 2",
+  "category": "buildings",
+  "model": "models/stairs_2.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [-1.425, 0], "half": [0.175, 1], "height": 1.399 },
+    { "shape": "box", "center": [1.425, 0], "half": [0.175, 1], "height": 1.399 }
+  ]
+}

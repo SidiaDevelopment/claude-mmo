@@ -1,0 +1,16 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "churchyard_gate",
+  "name": "Churchyard gate",
+  "category": "buildings",
+  "model": "models/churchyard_gate.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [-1.275, 0], "half": [0.325, 0.8], "height": 3.458 },
+    { "shape": "box", "center": [1.275, 0], "half": [0.325, 0.8], "height": 3.458 }
+  ],
+  "marks": [
+    { "key": "door", "kind": "door", "at": [0, 0.7] }
+  ]
+}

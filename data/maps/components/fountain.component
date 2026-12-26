@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "fountain",
+  "name": "Fountain",
+  "category": "buildings",
+  "model": "models/fountain.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [2.1, 2.1], "height": 3.32 }
+  ],
+  "behaviour": "fountain"
+}

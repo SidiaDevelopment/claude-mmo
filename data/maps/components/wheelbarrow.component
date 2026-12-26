@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "wheelbarrow",
+  "name": "Wheelbarrow",
+  "category": "carts",
+  "model": "models/wheelbarrow.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0.175], "half": [0.36, 0.775], "height": 0.7 }
+  ]
+}

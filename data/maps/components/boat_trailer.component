@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "boat_trailer",
+  "name": "Boat trailer",
+  "category": "harbour",
+  "model": "models/boat_trailer.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, -0.05], "half": [1.02, 1.45], "height": 0.884 }
+  ]
+}

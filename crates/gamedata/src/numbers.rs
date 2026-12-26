@@ -63,6 +63,14 @@ impl File {
         Ok(entries.collect())
     }
 
+    /// Takes the list of retired ids of a kind out of the file.
+    pub fn ids<I: Id>(&mut self) -> Result<HashSet<I>, DataError> {
+        let numbers = self.take::<Vec<i64>>(I::KIND)?.unwrap_or_default();
+        let ids = numbers.into_iter().map(I::from_number);
+        ids.collect::<Result<_, _>>()
+            .map_err(|e| DataError::Invalid(format!("{}: {}: {e}", self.name, I::KIND)))
+    }
+
     /// The whole file, or what is left of it, as one entry.
     pub fn into_entry(self) -> Entry {
         Entry {
@@ -95,29 +103,13 @@ impl Entry {
         DataError::Invalid(format!("{}: {what}", self.name))
     }
 
-    /// Copies of all `[[kind]]` within this entry, to be checked. What is no
-    /// list of tables is refused when the holder is made.
-    pub fn entries(&self, kind: &str) -> Vec<Entry> {
-        let list = self.table.get(kind).and_then(Value::as_array);
-        let tables = list.into_iter().flatten().filter_map(Value::as_table);
-        let entries = tables.enumerate().map(|(i, table)| {
-            let name = match table.get("key") {
-                Some(Value::String(key)) => format!("{}, {kind} {key}", self.name),
-                _ => format!("{}, {kind} number {}", self.name, i + 1),
-            };
-            let table = table.clone();
-            Entry { name, table }
-        });
-        entries.collect()
-    }
-
     /// Replaces the keys at `path`, which goes through tables and lists alike,
     /// for example `["loot", "item"]`. What is not there needs no id.
     pub fn resolve<I: Id>(&mut self, path: &[&str], ids: &Numbers<I>) -> Result<(), DataError> {
         self.replace(path, &|key| Ok(i64::from(ids.id_of(key)?.number()).into()))
     }
 
-    pub fn replace(
+    fn replace(
         &mut self,
         path: &[&str],
         id_of: &dyn Fn(&str) -> Result<Value, String>,
@@ -178,14 +170,18 @@ impl<I: Id> Numbers<I> {
         }
     }
 
+    /// Of things whose ids are checked elsewhere.
+    pub fn known<'a>(ids: impl Iterator<Item = (&'a str, I)>) -> Self {
+        Self {
+            ids: ids.map(|(key, id)| (key.to_owned(), id)).collect(),
+            ..Self::new()
+        }
+    }
+
     /// Takes a list of retired ids out of a file. All have to be known before
     /// the first [`Numbers::add`].
-    pub fn retire(&mut self, file: &mut File, field: &str) -> Result<(), DataError> {
-        for number in file.take::<Vec<i64>>(field)?.unwrap_or_default() {
-            let id = I::from_number(number)
-                .map_err(|e| DataError::Invalid(format!("{}: {field}: {e}", file.name)))?;
-            self.retired.insert(id);
-        }
+    pub fn retire(&mut self, file: &mut File) -> Result<(), DataError> {
+        self.retired.extend(file.ids::<I>()?);
         Ok(())
     }
 
@@ -200,8 +196,7 @@ impl<I: Id> Numbers<I> {
         let Some(Value::String(key)) = entry.table.get("key") else {
             return Err(entry.error("has no key"));
         };
-        let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
-        if key.is_empty() || !key.chars().all(allowed) {
+        if !crate::map::is_key(key) {
             return Err(entry.error(format!(
                 "{kind} key {key:?} must be lowercase letters, digits or _"
             )));

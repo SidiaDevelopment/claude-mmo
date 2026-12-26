@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "shore_rock_flat",
+  "name": "Shore rock flat",
+  "category": "nature",
+  "model": "models/rock_flat.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0.082, 0.01], "half": [0.94, 0.621], "height": 0.923 }
+  ],
+  "behaviour": "rock"
+}

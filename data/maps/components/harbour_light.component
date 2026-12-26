@@ -1,0 +1,15 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "harbour_light",
+  "name": "Harbour light",
+  "category": "buildings",
+  "model": "models/harbour_light.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [2, 2], "height": 9.73 }
+  ],
+  "marks": [
+    { "key": "door", "kind": "door", "at": [0, 2.78] }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "bench_back",
+  "name": "Bench back",
+  "category": "market",
+  "model": "models/bench_back.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, -0.046], "half": [0.8, 0.259], "height": 0.926 }
+  ],
+  "marks": [
+    { "key": "seat", "kind": "seat", "at": [-0.4, 0], "beside": [[0.4, 0]] }
+  ]
+}

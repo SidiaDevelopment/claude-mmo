@@ -1,0 +1,17 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "lamp_iron",
+  "name": "Lamp iron",
+  "category": "market",
+  "model": "models/lamp_iron.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.24, "height": 3.1 }
+  ],
+  "marks": [
+    { "key": "work", "kind": "work", "at": [-0.6, -0.8], "yaw": -30 },
+    { "key": "work_2", "kind": "work", "at": [0, 0.9], "yaw": 180 },
+    { "key": "work_3", "kind": "work", "at": [0, -0.8] }
+  ]
+}

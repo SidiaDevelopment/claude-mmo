@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "harbour_crane",
+  "name": "Harbour crane",
+  "category": "buildings",
+  "model": "models/harbour_crane.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [1.5, 1.5], "height": 6.228 }
+  ]
+}

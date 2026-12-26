@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "hanging_basket_red",
+  "name": "Hanging basket red",
+  "category": "vessels",
+  "model": "models/hanging_basket_red.gltf",
+  "mount": "hung",
+  "sway": [0, 0.01, 0]
+}

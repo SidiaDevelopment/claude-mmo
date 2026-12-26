@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "bed_blue",
+  "name": "Bed blue",
+  "category": "plants",
+  "model": "models/bed_blue.gltf",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0.1]
+}

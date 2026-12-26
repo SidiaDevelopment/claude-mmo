@@ -1,0 +1,11 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "oak_crown",
+  "name": "Crown of the old oak",
+  "category": "plants",
+  "model": "models/tree_oak_crown.gltf",
+  "mount": "ground",
+  "sway": [0.12, 0.02, 2.3],
+  "behaviour": "tree"
+}

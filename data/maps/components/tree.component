@@ -1,0 +1,14 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "tree",
+  "name": "Tree",
+  "category": "plants",
+  "model": "models/tree.gltf",
+  "mount": "ground",
+  "sway": [0.12, 0.02, 0],
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.35, "height": 4.96 }
+  ],
+  "behaviour": "tree"
+}

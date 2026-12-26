@@ -1,0 +1,18 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "town_gate",
+  "name": "Town gate",
+  "category": "buildings",
+  "model": "models/town_gate.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [-3.35, 0], "half": [2.15, 2.5], "height": 14.35 },
+    { "shape": "box", "center": [3.95, 0], "half": [1.55, 2.5], "height": 14.35 }
+  ],
+  "marks": [
+    { "key": "door", "kind": "door", "at": [0.6, 2.9] },
+    { "key": "door_2", "kind": "door", "at": [-3.35, -3.2], "yaw": 180 },
+    { "key": "gate_arch", "kind": "work", "at": [1.7, 1.6], "yaw": -90, "beside": [[1.7, 0]] }
+  ]
+}

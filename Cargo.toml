@@ -28,6 +28,7 @@ members = [
     "tools/assetgen",
     "tools/terraingen",
     "tools/storycheck",
+    "tools/maptool",
 ]
 
 exclude = ["redteam"]

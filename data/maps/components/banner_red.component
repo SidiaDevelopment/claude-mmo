@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "banner_red",
+  "name": "Banner red",
+  "category": "market",
+  "model": "models/banner_red.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.22, "height": 3.89 }
+  ]
+}

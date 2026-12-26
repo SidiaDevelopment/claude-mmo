@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "sign_cobbler",
+  "name": "Sign cobbler",
+  "category": "market",
+  "model": "models/sign_cobbler.gltf",
+  "mount": "hung"
+}

@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "sign_bracket",
+  "name": "Sign bracket",
+  "category": "market",
+  "model": "models/sign_bracket.gltf",
+  "mount": "wall"
+}

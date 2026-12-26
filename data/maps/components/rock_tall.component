@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "rock_tall",
+  "name": "Rock tall",
+  "category": "nature",
+  "model": "models/rock_tall.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.75, "height": 1.996 }
+  ]
+}

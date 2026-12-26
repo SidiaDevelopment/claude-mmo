@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "fish_crate",
+  "name": "Fish crate",
+  "category": "harbour",
+  "model": "models/fish_crate.gltf",
+  "mount": "ground"
+}

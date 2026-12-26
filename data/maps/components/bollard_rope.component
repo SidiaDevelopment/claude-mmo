@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "bollard_rope",
+  "name": "Bollard rope",
+  "category": "harbour",
+  "model": "models/bollard_rope.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.24, "height": 0.67, "soft": true }
+  ]
+}

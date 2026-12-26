@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "shrub_low",
+  "name": "Shrub low",
+  "category": "plants",
+  "model": "models/shrub_low.gltf",
+  "mount": "ground",
+  "sway": [0.25, 0.015, 0]
+}

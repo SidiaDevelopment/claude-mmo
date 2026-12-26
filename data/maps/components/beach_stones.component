@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "beach_stones",
+  "name": "Beach stones",
+  "category": "nature",
+  "model": "models/beach_stones.gltf",
+  "mount": "ground",
+  "behaviour": "stones"
+}

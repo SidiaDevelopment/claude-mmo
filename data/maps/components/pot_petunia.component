@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "pot_petunia",
+  "name": "Pot petunia",
+  "category": "vessels",
+  "model": "models/pot_petunia.gltf",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0.246]
+}

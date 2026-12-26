@@ -1,0 +1,15 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "beehives",
+  "name": "Beehives",
+  "category": "market",
+  "model": "models/beehives.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [1.025, 0.3], "height": 0.961 }
+  ],
+  "marks": [
+    { "key": "work", "kind": "work", "at": [-0.163, 1.324], "yaw": 180 }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "terrace_wall_4",
+  "name": "Terrace wall 4",
+  "category": "buildings",
+  "model": "models/terrace_wall_4.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [2, 0.4], "height": 2.01 }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "laundry",
+  "name": "Laundry",
+  "category": "market",
+  "model": "models/laundry.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [-2, 0], "half": [0.06, 0.06], "height": 2.15 },
+    { "shape": "box", "center": [2, 0], "half": [0.06, 0.06], "height": 2.15 }
+  ],
+  "marks": [
+    { "key": "work", "kind": "work", "at": [0, 0.9], "yaw": 180 }
+  ]
+}

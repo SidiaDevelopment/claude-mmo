@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "breakwater",
+  "name": "Breakwater",
+  "category": "harbour",
+  "model": "models/breakwater.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0.036, -0.04], "half": [2.99, 3.039], "height": 1.064 }
+  ],
+  "behaviour": "rock"
+}

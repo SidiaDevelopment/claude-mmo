@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "pot_daisy",
+  "name": "Pot daisy",
+  "category": "vessels",
+  "model": "models/pot_daisy.gltf",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0.213]
+}

@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "gravestone_cross",
+  "name": "Gravestone cross",
+  "category": "buildings",
+  "model": "models/gravestone_cross.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [0.36, 0.3], "height": 1.302 }
+  ]
+}

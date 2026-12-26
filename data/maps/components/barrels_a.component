@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "barrels_a",
+  "name": "Barrels a",
+  "category": "market",
+  "model": "models/barrels_a.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0.316, -0.037], "half": [0.78, 0.972], "height": 0.95 }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "boat_sail",
+  "name": "Boat sail",
+  "category": "harbour",
+  "model": "models/boat_sail.gltf",
+  "mount": "ground",
+  "behaviour": "boat"
+}

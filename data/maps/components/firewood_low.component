@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "firewood_low",
+  "name": "Firewood low",
+  "category": "market",
+  "model": "models/firewood_low.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, -0.002], "half": [0.63, 0.271], "height": 0.53, "soft": true }
+  ]
+}

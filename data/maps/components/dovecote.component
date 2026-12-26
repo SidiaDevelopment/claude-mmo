@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "dovecote",
+  "name": "Dovecote",
+  "category": "market",
+  "model": "models/dovecote.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.16, "height": 3.94 }
+  ]
+}

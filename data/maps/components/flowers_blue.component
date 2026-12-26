@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "flowers_blue",
+  "name": "Flowers blue",
+  "category": "plants",
+  "model": "models/flowers_blue.gltf",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0]
+}

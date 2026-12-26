@@ -1,0 +1,16 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "cottage",
+  "name": "Cottage",
+  "category": "buildings",
+  "model": "models/cottage.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [3.6, 2.9], "height": 5.9 }
+  ],
+  "marks": [
+    { "key": "door", "kind": "door", "at": [0, 3.6] }
+  ],
+  "behaviour": "house"
+}

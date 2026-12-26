@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "sea_rock",
+  "name": "Sea rock",
+  "category": "nature",
+  "model": "models/sea_rock.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0.176, 0.066], "half": [1.155, 0.752], "height": 0.592 }
+  ],
+  "behaviour": "rock"
+}

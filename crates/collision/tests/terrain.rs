@@ -29,6 +29,7 @@ fn map(terrain: Option<Terrain>, obstacle: Vec<Obstacle>) -> MapDef {
         area: vec![],
         object: vec![],
         terrain: terrain.map(Arc::new),
+        scene: Arc::default(),
     }
 }
 

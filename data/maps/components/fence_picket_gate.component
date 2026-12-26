@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "fence_picket_gate",
+  "name": "Fence picket gate",
+  "category": "fences",
+  "model": "models/fence_picket_gate.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [0.1, 0.1], "height": 1.345 },
+    { "shape": "box", "center": [2, 0], "half": [0.1, 0.1], "height": 1.345 }
+  ]
+}

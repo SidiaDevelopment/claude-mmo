@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "wheel_broken",
+  "name": "Wheel broken",
+  "category": "carts",
+  "model": "models/wheel_broken.gltf",
+  "mount": "ground"
+}

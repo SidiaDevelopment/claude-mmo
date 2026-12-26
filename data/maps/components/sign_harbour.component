@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "sign_harbour",
+  "name": "Sign harbour",
+  "category": "market",
+  "model": "models/sign_harbour.gltf",
+  "mount": "hung"
+}

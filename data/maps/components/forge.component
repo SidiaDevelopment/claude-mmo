@@ -1,0 +1,22 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "forge",
+  "name": "Forge",
+  "category": "buildings",
+  "model": "models/forge.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [-3.25, 0], "half": [2.25, 3.75], "height": 7.7 },
+    { "shape": "box", "center": [2.25, -2.625], "half": [3.25, 1.125], "height": 7.7 },
+    { "shape": "box", "center": [1.75, -0.2], "half": [0.4, 0.35], "height": 7.7 },
+    { "shape": "box", "center": [1.45, 3.55], "half": [0.25, 0.2], "height": 7.7 },
+    { "shape": "box", "center": [5.2, 3.475], "half": [0.3, 0.275], "height": 7.7 },
+    { "shape": "box", "center": [4.85, 0.1], "half": [0.65, 0.5], "height": 7.7 }
+  ],
+  "marks": [
+    { "key": "door", "kind": "door", "at": [-2.9, 4.45] },
+    { "key": "anvil", "kind": "work", "at": [1.75, 1], "yaw": 180 },
+    { "key": "bellows", "kind": "work", "at": [3.2, -0.6], "yaw": -160 }
+  ]
+}

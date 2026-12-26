@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "shrub_round",
+  "name": "Shrub round",
+  "category": "plants",
+  "model": "models/shrub_round.gltf",
+  "mount": "ground",
+  "sway": [0.25, 0.015, 0],
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.4, "height": 1.037, "soft": true }
+  ]
+}

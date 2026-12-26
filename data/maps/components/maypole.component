@@ -1,0 +1,17 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "maypole",
+  "name": "Maypole",
+  "category": "market",
+  "model": "models/maypole.gltf",
+  "mount": "ground",
+  "sway": [0, 0.01, 0],
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.62, "height": 6.58 }
+  ],
+  "marks": [
+    { "key": "work", "kind": "work", "at": [1.5, 1.1], "yaw": -140 },
+    { "key": "work_2", "kind": "work", "at": [-1.2, -1.4], "yaw": 40 }
+  ]
+}

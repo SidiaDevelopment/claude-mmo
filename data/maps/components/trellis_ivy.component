@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "trellis_ivy",
+  "name": "Trellis ivy",
+  "category": "plants",
+  "model": "models/trellis_ivy.gltf",
+  "mount": "wall",
+  "sway": [0, 0.01, 0]
+}

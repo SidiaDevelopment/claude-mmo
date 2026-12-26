@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "railing_iron",
+  "name": "Railing iron",
+  "category": "fences",
+  "model": "models/railing_iron.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [1, 0], "half": [1.18, 0.18], "height": 1.725 }
+  ]
+}

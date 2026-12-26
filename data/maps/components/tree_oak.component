@@ -1,0 +1,14 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "tree_oak",
+  "name": "Tree oak",
+  "category": "plants",
+  "model": "models/tree_oak.gltf",
+  "mount": "ground",
+  "sway": [0.12, 0.02, 0],
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.45, "height": 6.543 }
+  ],
+  "behaviour": "tree"
+}

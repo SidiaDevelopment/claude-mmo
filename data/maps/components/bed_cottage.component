@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "bed_cottage",
+  "name": "Bed cottage",
+  "category": "plants",
+  "model": "models/bed_cottage.gltf",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0.1]
+}

@@ -1,0 +1,15 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "sacks_a",
+  "name": "Sacks a",
+  "category": "market",
+  "model": "models/sacks_a.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0.389, 0.134], "half": [0.602, 0.44], "height": 0.592, "soft": true }
+  ],
+  "marks": [
+    { "key": "work", "kind": "work", "at": [-1.639, -0.439], "yaw": -40 }
+  ]
+}

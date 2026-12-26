@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "fence_picket",
+  "name": "Fence picket",
+  "category": "fences",
+  "model": "models/fence_picket.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [1, 0], "half": [1.08, 0.08], "height": 1.11 }
+  ]
+}

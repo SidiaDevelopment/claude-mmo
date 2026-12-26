@@ -13,12 +13,15 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ids::{ActivityId, AreaId, Id, ItemId, MapId, MonsterId, NpcId, ObjectId, SkillId};
+use ids::{ActivityId, AreaId, ItemId, MapId, MonsterId, NpcId, ObjectId, SkillId};
 use serde::{Deserialize, Serialize};
 
+use map::problem::Problem as MapProblem;
+use map::resolve::{resolve, Kinds, Resolved, RetiredIds};
+use map::{MapFiles, Scene};
 use numbers::{Entry, File, Numbers};
-use people::PeopleFile;
 
+pub mod map;
 mod numbers;
 mod people;
 mod places;
@@ -48,6 +51,9 @@ pub enum DataError {
     },
     #[error("invalid game data: {0}")]
     Invalid(String),
+    /// Every error in every map, not only the first.
+    #[error("invalid maps:\n{}", map::problem::lines(.0))]
+    Maps(Vec<MapProblem>),
     /// Every error in every story, not only the first.
     #[error("invalid stories:\n{}", stories::lines(.0))]
     Stories(Vec<StoryProblem>),
@@ -139,7 +145,7 @@ pub struct PartyConfig {
     pub bonus_per_member: f32,
 }
 
-/// How the people of `maps/<key>.people.toml` go about their day.
+/// How the people of the maps go about their day.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TownsfolkConfig {
@@ -366,7 +372,9 @@ pub enum SkillEffect {
     Heal,
 }
 
-// ------------------------------------------------------- maps/<key>.toml ---
+// -------------------------------------------------------- maps/<key>.map ---
+//
+// What the game goes by. How it is written in the file is in `map::file`.
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "shape", rename_all = "snake_case", deny_unknown_fields)]
@@ -415,8 +423,9 @@ pub struct Portal {
 pub struct NpcPlacement {
     pub npc: NpcId,
     pub position: [f32; 2],
+    /// 0 looks along +z, 90 along +x.
     #[serde(default)]
-    pub yaw: f32,
+    pub yaw_degrees: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -447,11 +456,13 @@ pub struct MapDef {
     /// Things that players can use.
     #[serde(default)]
     pub object: Vec<ObjectDef>,
-    /// The ground, if the map file has a `[terrain]` section with a height
-    /// file. None: flat at height 0. Set by [`GameData::load`]; the pictures
-    /// it is made of are files of their own.
+    /// The ground for feet. None: flat at height 0. The picture it is made of
+    /// is a file of its own.
     #[serde(skip)]
     pub terrain: Option<Arc<Terrain>>,
+    /// How it looks and what stands there. The obstacles above follow from it.
+    #[serde(skip)]
+    pub scene: Arc<Scene>,
 }
 
 // ------------------------------------------------------------- npcs.toml ---
@@ -492,7 +503,7 @@ pub struct GameData {
     pub npcs: Registry<NpcDef>,
     pub activities: Registry<ActivityDef>,
     pub maps: Registry<MapDef>,
-    /// Who lives on a map. Maps without a people file are not in here.
+    /// Who lives on a map. Maps without people are not in here.
     pub people: Registry<People>,
     /// NPC interactions and quests, ready to be run.
     pub stories: story::Stories,
@@ -505,7 +516,7 @@ fn numbered<I: ids::Id>(
     retired: &mut File,
 ) -> Result<(Vec<Entry>, Numbers<I>), DataError> {
     let mut ids = Numbers::new();
-    ids.retire(retired, I::KIND)?;
+    ids.retire(retired)?;
     let mut file = File::read(&dir.join(name))?;
     let entries = file.entries(I::KIND)?;
     file.finish()?;
@@ -523,6 +534,23 @@ fn holders<T: Thing + serde::de::DeserializeOwned>(
         entry.into_holder()
     });
     holders.collect()
+}
+
+/// The maps as they are in their files, and what they are checked against.
+#[derive(Debug, Clone)]
+pub struct MapSources {
+    /// With the maps, but its people have no steps and no ways, and it has no stories.
+    pub data: GameData,
+    pub files: MapFiles,
+    pub retired: RetiredIds,
+    pub stories: StoryFiles,
+}
+
+/// What is only needed while loading.
+struct Files {
+    maps: MapFiles,
+    retired: RetiredIds,
+    retired_stories: stories::Retired,
 }
 
 impl GameData {
@@ -546,20 +574,53 @@ impl GameData {
     /// For tools and the editor: the stories as they are in their files, also
     /// if something is wrong with them. `stories` of the data is empty.
     pub fn load_with_story_files(dir: impl AsRef<Path>) -> Result<(Self, StoryFiles), DataError> {
-        let dir = dir.as_ref();
+        let (mut data, files) = Self::load_parts(dir.as_ref())?;
+        for draft in &files.maps.drafts {
+            let key = &draft.file.key;
+            let Some((map, people)) = data.maps.by_key(key).zip(data.people.by_key_mut(key)) else {
+                continue;
+            };
+            let stale = |why: &str| {
+                DataError::Invalid(format!("{key}.ways {why}: run `scripts\\mmo.ps1 maps`"))
+            };
+            let ways = draft.ways.as_ref();
+            let ways = ways.ok_or_else(|| stale("is missing or cannot be read"))?;
+            if ways.fingerprint != map::ways::fingerprint(map, people) {
+                return Err(stale("was made for another state of the map"));
+            }
+            people
+                .walk(map, ways)
+                .map_err(|e| DataError::Invalid(format!("{key}.ways: {e}")))?;
+        }
+        let stories = StoryFiles::read(dir.as_ref(), &data, files.retired_stories)?;
+        Ok((data, stories))
+    }
+
+    /// For the tool and the editor of maps: also if ways are missing or stale.
+    pub fn load_map_sources(dir: impl AsRef<Path>) -> Result<MapSources, DataError> {
+        let (data, files) = Self::load_parts(dir.as_ref())?;
+        let stories = StoryFiles::read(dir.as_ref(), &data, files.retired_stories)?;
+        Ok(MapSources {
+            data,
+            files: files.maps,
+            retired: files.retired,
+            stories,
+        })
+    }
+
+    fn load_parts(dir: &Path) -> Result<(Self, Files), DataError> {
         let mut retired = File::read(&dir.join("retired.toml"))?;
         let (items, item_ids) = numbered::<ItemId>(dir, "items.toml", &mut retired)?;
-        let (monsters, monster_ids) = numbered::<MonsterId>(dir, "monsters.toml", &mut retired)?;
+        let (monsters, _) = numbered::<MonsterId>(dir, "monsters.toml", &mut retired)?;
         let (skills, _) = numbered::<SkillId>(dir, "skills.toml", &mut retired)?;
-        let (npcs, npc_ids) = numbered::<NpcId>(dir, "npcs.toml", &mut retired)?;
+        let (npcs, _) = numbered::<NpcId>(dir, "npcs.toml", &mut retired)?;
         let (activities, activity_ids) =
             numbered::<ActivityId>(dir, "activities.toml", &mut retired)?;
-        let mut map_ids = Numbers::<MapId>::new();
-        map_ids.retire(&mut retired, MapId::KIND)?;
-        let mut area_ids = Numbers::<AreaId>::new();
-        area_ids.retire(&mut retired, AreaId::KIND)?;
-        let mut object_ids = Numbers::<ObjectId>::new();
-        object_ids.retire(&mut retired, ObjectId::KIND)?;
+        let retired_ids = RetiredIds {
+            maps: retired.ids()?,
+            areas: retired.ids()?,
+            objects: retired.ids()?,
+        };
         let retired_stories = stories::Retired::take(&mut retired)?;
         retired.finish()?;
 
@@ -570,39 +631,9 @@ impl GameData {
         let npcs = holders(npcs, |n| n.resolve(&["sells"], &item_ids))?;
 
         let maps_dir = dir.join("maps");
-        let entries = std::fs::read_dir(&maps_dir).map_err(|source| DataError::Io {
-            path: maps_dir.clone(),
-            source,
-        })?;
-        let mut paths: Vec<PathBuf> = entries
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension().is_some_and(|x| x == "toml"))
-            .collect();
-        paths.sort();
-        let (mut map_files, mut people_files) = (Vec::new(), Vec::new());
-        let (mut spot_ids, mut person_ids) = (Numbers::new(), Numbers::new());
-        for path in paths {
-            let file = File::read(&path)?;
-            // `<map>.people.toml` lies beside `<map>.toml`.
-            if let Some(map) = file.name.strip_suffix(".people.toml").map(str::to_owned) {
-                people_files.push(PeopleFile::new(map, file, &mut spot_ids, &mut person_ids)?);
-                continue;
-            }
-            let entry = file.into_entry();
-            map_ids.add(&entry)?;
-            let key = entry.table.get("key").and_then(toml::Value::as_str);
-            if key != entry.name.strip_suffix(".toml") {
-                let key = key.unwrap_or_default();
-                return Err(entry.error(format!("a map must be in a file named {key}.toml")));
-            }
-            for area in entry.entries(AreaId::KIND) {
-                area_ids.add(&area)?;
-            }
-            for object in entry.entries(ObjectId::KIND) {
-                object_ids.add(&object)?;
-            }
-            map_files.push(entry);
-        }
+        let mut map_files = MapFiles::read(&maps_dir).map_err(DataError::Invalid)?;
+        let map_ids = map_files.drafts.iter().map(|draft| &draft.file);
+        let map_ids = Numbers::known(map_ids.map(|map| (map.key.as_str(), map.id)));
 
         let mut game = File::read(&dir.join("game.toml"))?.into_entry();
         game.resolve(&["world", "start_map"], &map_ids)?;
@@ -617,40 +648,27 @@ impl GameData {
             ));
         }
 
-        let maps = map_files.into_iter().map(|mut entry| {
-            entry.resolve(&["spawner", "monster"], &monster_ids)?;
-            entry.resolve(&["portal", "target_map"], &map_ids)?;
-            entry.resolve(&["npc", "npc"], &npc_ids)?;
-            let terrain = match entry.table.remove("terrain") {
-                Some(section) => {
-                    let file = section.try_into::<terrain::TerrainFile>();
-                    let file = file.map_err(|e| entry.error(format!("terrain: {e}")))?;
-                    let terrain = file.load(&maps_dir, &game.terrain);
-                    let terrain = terrain.map_err(|e| entry.error(format!("terrain: {e}")))?;
-                    Some(Arc::new(terrain))
-                }
-                None => None,
-            };
-            let mut map: MapDef = entry.into_holder()?;
-            map.terrain = terrain;
-            Ok(map)
-        });
-        let maps = maps.collect::<Result<Registry<MapDef>, DataError>>()?;
-
-        for file in &people_files {
-            file.add_ids(&mut spot_ids, &mut person_ids)?;
+        let read = map_files.read_pictures(&maps_dir, &game.terrain);
+        read.map_err(DataError::Invalid)?;
+        let kinds = Kinds {
+            monsters: &monsters,
+            npcs: &npcs,
+            activities: &activities,
+        };
+        let Resolved {
+            maps,
+            people,
+            mut problems,
+        } = resolve(
+            &map_files.drafts,
+            &map_files.components,
+            kinds,
+            &retired_ids,
+        );
+        problems.retain(|problem| !problem.is_warning);
+        if !problems.is_empty() {
+            return Err(DataError::Maps(problems));
         }
-        let people = people_files.into_iter().map(|file| {
-            let Some(map) = maps.by_key(&file.map) else {
-                return Err(DataError::Invalid(format!(
-                    "{0}.people.toml: there is no map {0:?}",
-                    file.map
-                )));
-            };
-            People::new(file, map, &spot_ids, &activity_ids)
-        });
-        let people = people.collect::<Result<_, _>>()?;
-
         let data = Self {
             game,
             items,
@@ -663,8 +681,23 @@ impl GameData {
             stories: story::Stories::default(),
         };
         data.validate()?;
-        let stories = StoryFiles::read(dir, &data, retired_stories)?;
-        Ok((data, stories))
+        let files = Files {
+            maps: map_files,
+            retired: retired_ids,
+            retired_stories,
+        };
+        Ok((data, files))
+    }
+
+    /// Checks maps as an editor has them against the rest of the data as it was loaded, and
+    /// makes of them what the game would go by.
+    pub fn check_maps(&self, files: &MapFiles, retired: &RetiredIds) -> Resolved {
+        let kinds = Kinds {
+            monsters: &self.monsters,
+            npcs: &self.npcs,
+            activities: &self.activities,
+        };
+        resolve(&files.drafts, &files.components, kinds, retired)
     }
 
     /// An area and the map that it is on.
@@ -886,160 +919,6 @@ impl GameData {
                         "npc {}: item {} has no value and cannot be sold",
                         n.key,
                         self.items.label(*item)
-                    ));
-                }
-            }
-        }
-
-        for map in &self.maps {
-            let all = [
-                map.min[0],
-                map.min[1],
-                map.max[0],
-                map.max[1],
-                map.spawn[0],
-                map.spawn[1],
-                map.spawn_radius,
-            ];
-            if !all.iter().all(|v| v.is_finite())
-                || map.min[0] >= map.max[0]
-                || map.min[1] >= map.max[1]
-            {
-                return bad(format!("map {}: min must be below max", map.key));
-            }
-            let inside = |p: [f32; 2]| {
-                p[0] > map.min[0] && p[0] < map.max[0] && p[1] > map.min[1] && p[1] < map.max[1]
-            };
-            if !inside(map.spawn) || map.spawn_radius < 0.0 {
-                return bad(format!("map {}: spawn must be inside the map", map.key));
-            }
-            if let Some(terrain) = &map.terrain {
-                let (low, high) = terrain.heights().bounds();
-                if (0..2).any(|i| low[i] > map.min[i] || high[i] < map.max[i]) {
-                    return bad(format!(
-                        "map {}: the height file must cover the whole map",
-                        map.key
-                    ));
-                }
-            }
-            // What characters have to get to must not lie on ground that is
-            // too steep or under water.
-            let on_ground = |what: &str, map: &MapDef, [x, z]: [f32; 2]| {
-                match &map.terrain {
-                Some(t) if !t.is_walkable(x, z) => Err(DataError::Invalid(format!(
-                    "map {}: {what} at [{x}, {z}] is on ground that is too steep or too deep under water",
-                    map.key
-                ))),
-                _ => Ok(()),
-            }
-            };
-            on_ground("the spawn", map, map.spawn)?;
-            for p in &map.portal {
-                on_ground("a portal", map, p.center)?;
-                if let Some(target) = self.maps.get(p.target_map) {
-                    on_ground("the arrival from a portal", target, p.target_pos)?;
-                }
-            }
-            for n in &map.npc {
-                on_ground("an npc", map, n.position)?;
-            }
-            for s in &map.spawner {
-                on_ground("a spawner", map, s.center)?;
-            }
-            for o in &map.obstacle {
-                let ok = match o {
-                    Obstacle::Box {
-                        center,
-                        half_extents,
-                        height,
-                        rotation,
-                    } => {
-                        inside(*center)
-                            && rotation.abs() <= 360.0
-                            && pos(half_extents[0])
-                            && pos(half_extents[1])
-                            && pos(*height)
-                    }
-                    Obstacle::Cylinder {
-                        center,
-                        radius,
-                        height,
-                    } => inside(*center) && pos(*radius) && pos(*height),
-                };
-                if !ok {
-                    return bad(format!(
-                        "map {}: obstacle {o:?} is invalid or outside the map",
-                        map.key
-                    ));
-                }
-            }
-            for p in &map.portal {
-                let Some(target) = self.maps.get(p.target_map) else {
-                    return bad(format!(
-                        "map {}: portal {:?} leads nowhere",
-                        map.key, p.name
-                    ));
-                };
-                let t = p.target_pos;
-                let target_inside = t[0] > target.min[0]
-                    && t[0] < target.max[0]
-                    && t[1] > target.min[1]
-                    && t[1] < target.max[1];
-                if !inside(p.center) || !pos(p.radius) || !target_inside || p.target_map == map.id {
-                    return bad(format!("map {}: portal {:?} is invalid", map.key, p.name));
-                }
-                // Arriving must not put the character straight into a portal back.
-                for back in &target.portal {
-                    let d =
-                        ((back.center[0] - t[0]).powi(2) + (back.center[1] - t[1]).powi(2)).sqrt();
-                    if d < back.radius + 2.0 {
-                        return bad(format!(
-                            "map {}: portal {:?} arrives inside a portal of {}",
-                            map.key, p.name, target.key
-                        ));
-                    }
-                }
-            }
-            for n in &map.npc {
-                if !self.npcs.contains(n.npc) || !inside(n.position) || !n.yaw.is_finite() {
-                    return bad(format!(
-                        "map {}: npc {:?} is outside the map",
-                        map.key,
-                        self.npcs.label(n.npc)
-                    ));
-                }
-            }
-            for area in &map.area {
-                if area.name.trim().is_empty() || !area.shape.is_valid(inside) {
-                    return bad(format!(
-                        "map {}: area {} needs a name, and a circle, or a polygon of at least 3 points, inside the map",
-                        map.key, area.key
-                    ));
-                }
-            }
-            for object in &map.object {
-                let is_named =
-                    !object.name.trim().is_empty() && object.model.as_deref() != Some("");
-                if !is_named || !inside(object.position) || !object.yaw_degrees.is_finite() {
-                    return bad(format!(
-                        "map {}: object {} needs a name, a place inside the map, and no empty model",
-                        map.key, object.key
-                    ));
-                }
-                on_ground(&format!("the object {}", object.key), map, object.position)?;
-            }
-            if map.safe && !map.spawner.is_empty() {
-                return bad(format!(
-                    "map {}: a safe map cannot have monster spawners",
-                    map.key
-                ));
-            }
-            for s in &map.spawner {
-                if !inside(s.center) || !pos(s.radius) || s.count == 0 {
-                    return bad(format!(
-                        "map {}: spawner for {} is invalid",
-                        map.key,
-                        self.monsters.label(s.monster)
                     ));
                 }
             }

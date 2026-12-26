@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "hanging_basket_roses",
+  "name": "Hanging basket roses",
+  "category": "vessels",
+  "model": "models/hanging_basket_roses.gltf",
+  "mount": "hung",
+  "sway": [0, 0.01, 0]
+}

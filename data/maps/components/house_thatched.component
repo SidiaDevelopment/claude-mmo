@@ -1,0 +1,16 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "house_thatched",
+  "name": "House thatched",
+  "category": "buildings",
+  "model": "models/house_thatched.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [5, 4], "height": 6.32 }
+  ],
+  "marks": [
+    { "key": "door", "kind": "door", "at": [-2.2, 4.7] }
+  ],
+  "behaviour": "house"
+}

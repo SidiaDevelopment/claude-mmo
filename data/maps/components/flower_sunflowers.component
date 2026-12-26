@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "flower_sunflowers",
+  "name": "Flower sunflowers",
+  "category": "plants",
+  "model": "models/flower_sunflowers.gltf",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0]
+}

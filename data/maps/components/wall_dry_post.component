@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "wall_dry_post",
+  "name": "Wall dry post",
+  "category": "fences",
+  "model": "models/wall_dry_post.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.3, "height": 0.97 }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "beach_shells",
+  "name": "Beach shells",
+  "category": "nature",
+  "model": "models/beach_shells.gltf",
+  "mount": "ground"
+}

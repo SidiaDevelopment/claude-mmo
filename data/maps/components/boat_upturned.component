@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "boat_upturned",
+  "name": "Boat upturned",
+  "category": "harbour",
+  "model": "models/boat_upturned.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 1, "height": 0.947 }
+  ]
+}

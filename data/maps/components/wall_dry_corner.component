@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "wall_dry_corner",
+  "name": "Wall dry corner",
+  "category": "fences",
+  "model": "models/wall_dry_corner.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.34, "height": 1.18 }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "garden_tools",
+  "name": "Garden tools",
+  "category": "market",
+  "model": "models/garden_tools.gltf",
+  "mount": "ground"
+}

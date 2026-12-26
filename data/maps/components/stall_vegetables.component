@@ -1,0 +1,17 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "stall_vegetables",
+  "name": "Stall vegetables",
+  "category": "market",
+  "model": "models/stall_vegetables.gltf",
+  "mount": "ground",
+  "sway": [0, 0.01, 0],
+  "solid": [
+    { "shape": "box", "center": [0, 0.025], "half": [1.45, 0.775], "height": 2.55 }
+  ],
+  "marks": [
+    { "key": "work", "kind": "work", "at": [0, -1.2] }
+  ],
+  "behaviour": "stall"
+}

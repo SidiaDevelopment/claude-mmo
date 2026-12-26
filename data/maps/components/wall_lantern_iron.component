@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "wall_lantern_iron",
+  "name": "Wall lantern iron",
+  "category": "market",
+  "model": "models/wall_lantern_iron.gltf",
+  "mount": "wall"
+}

@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "lobster_pot",
+  "name": "Lobster pot",
+  "category": "harbour",
+  "model": "models/lobster_pot.gltf",
+  "mount": "ground"
+}

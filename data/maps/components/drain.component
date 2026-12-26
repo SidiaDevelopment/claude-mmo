@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "drain",
+  "name": "Drain",
+  "category": "paving",
+  "model": "models/drain.gltf",
+  "mount": "ground"
+}

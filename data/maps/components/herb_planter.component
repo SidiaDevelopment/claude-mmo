@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "herb_planter",
+  "name": "Herb planter",
+  "category": "plants",
+  "model": "models/herb_planter.gltf",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0.64],
+  "solid": [
+    { "shape": "box", "center": [0.005, 0], "half": [0.694, 0.285], "height": 1.082 }
+  ]
+}

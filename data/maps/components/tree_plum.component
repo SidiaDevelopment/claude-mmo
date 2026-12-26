@@ -1,0 +1,14 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "tree_plum",
+  "name": "Tree plum",
+  "category": "plants",
+  "model": "models/tree_plum.gltf",
+  "mount": "ground",
+  "sway": [0.12, 0.02, 0],
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.22, "height": 3.998 }
+  ],
+  "behaviour": "tree"
+}

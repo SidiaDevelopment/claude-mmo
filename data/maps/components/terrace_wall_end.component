@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "terrace_wall_end",
+  "name": "Terrace wall end",
+  "category": "buildings",
+  "model": "models/terrace_wall_end.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [0.45, 0.45], "height": 2.55 }
+  ]
+}

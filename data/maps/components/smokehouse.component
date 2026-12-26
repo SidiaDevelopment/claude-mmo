@@ -1,0 +1,16 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "smokehouse",
+  "name": "Smokehouse",
+  "category": "buildings",
+  "model": "models/smokehouse.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [2, 2], "height": 7.834 }
+  ],
+  "marks": [
+    { "key": "door", "kind": "door", "at": [0, 2.7] },
+    { "key": "smoke", "kind": "work", "at": [0, 3], "yaw": 180 }
+  ]
+}

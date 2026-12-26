@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "pot_topiary",
+  "name": "Pot topiary",
+  "category": "vessels",
+  "model": "models/pot_topiary.gltf",
+  "mount": "ground",
+  "sway": [0.25, 0.015, 0.31],
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.3, "height": 1.321, "soft": true }
+  ]
+}

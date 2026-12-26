@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "sign_fishmonger",
+  "name": "Sign fishmonger",
+  "category": "market",
+  "model": "models/sign_fishmonger.gltf",
+  "mount": "hung"
+}

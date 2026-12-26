@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "ivy_small",
+  "name": "Ivy small",
+  "category": "plants",
+  "model": "models/ivy_small.gltf",
+  "mount": "wall",
+  "sway": [0, 0.01, 0]
+}

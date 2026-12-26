@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "sledge_logs",
+  "name": "Sledge logs",
+  "category": "carts",
+  "model": "models/sledge_logs.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0.075], "half": [0.42, 0.875], "height": 0.77 }
+  ]
+}

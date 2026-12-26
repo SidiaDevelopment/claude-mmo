@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "bridge_wood",
+  "name": "Bridge wood",
+  "category": "buildings",
+  "model": "models/bridge_wood.gltf",
+  "mount": "ground"
+}

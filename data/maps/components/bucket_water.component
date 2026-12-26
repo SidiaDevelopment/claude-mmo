@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "bucket_water",
+  "name": "Bucket water",
+  "category": "vessels",
+  "model": "models/bucket_water.gltf",
+  "mount": "ground"
+}

@@ -1,0 +1,23 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "woodcutter",
+  "name": "Woodcutter",
+  "category": "buildings",
+  "model": "models/woodcutter.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [-2.4, -2.7], "half": [3.6, 1.3], "height": 4.601 },
+    { "shape": "box", "center": [3.6, -2.5], "half": [2.4, 1.5], "height": 4.601 },
+    { "shape": "box", "center": [3.6, 2.7], "half": [2.4, 1.3], "height": 4.601 },
+    { "shape": "box", "center": [-4.45, 1.8], "half": [1.15, 0.6], "height": 4.601 },
+    { "shape": "box", "center": [-0.45, 2.1], "half": [0.45, 0.5], "height": 4.601 },
+    { "shape": "box", "center": [-1.95, 0.25], "half": [0.25, 0.25], "height": 4.601 }
+  ],
+  "marks": [
+    { "key": "door", "kind": "door", "at": [0, 0.7] },
+    { "key": "sawhorse", "kind": "work", "at": [-4.4, 2.9], "yaw": 180 },
+    { "key": "chopping", "kind": "work", "at": [-0.5, 3.2], "yaw": 180 },
+    { "key": "wood_shed", "kind": "work", "at": [0.4, -0.6] }
+  ]
+}

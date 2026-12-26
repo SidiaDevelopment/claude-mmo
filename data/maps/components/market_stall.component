@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "market_stall",
+  "name": "Market stall",
+  "category": "market",
+  "model": "models/market_stall.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [1.4, 0.7], "height": 2.67 }
+  ],
+  "behaviour": "market_stall"
+}

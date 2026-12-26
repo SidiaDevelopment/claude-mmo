@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "wall_foot",
+  "name": "Wall foot",
+  "category": "plants",
+  "model": "models/wall_foot.gltf",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0]
+}

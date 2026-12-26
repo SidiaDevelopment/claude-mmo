@@ -1,0 +1,17 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "bakehouse",
+  "name": "Bakehouse",
+  "category": "buildings",
+  "model": "models/bakehouse.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [-0.7, 0], "half": [4.7, 3], "height": 6.012 }
+  ],
+  "marks": [
+    { "key": "door", "kind": "door", "at": [-1.2, 3.7] },
+    { "key": "oven", "kind": "work", "at": [-4.45, 3.7], "yaw": 180 },
+    { "key": "bakehouse_door", "kind": "work", "at": [-1.2, 3.8] }
+  ]
+}

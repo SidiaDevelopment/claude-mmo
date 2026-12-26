@@ -1,0 +1,15 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "notice_board",
+  "name": "Notice board",
+  "category": "market",
+  "model": "models/notice_board.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [0.8, 0.1], "height": 2.17 }
+  ],
+  "marks": [
+    { "key": "work", "kind": "work", "at": [0.045, 1.117], "yaw": 180 }
+  ]
+}

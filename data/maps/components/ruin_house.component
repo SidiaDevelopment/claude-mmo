@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "ruin_house",
+  "name": "Ruined house",
+  "category": "buildings",
+  "model": "models/ruin_house.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [2, 3], "height": 3 }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "well",
+  "name": "Well",
+  "category": "buildings",
+  "model": "models/well.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [1.5, 1.35], "height": 3.084 }
+  ],
+  "marks": [
+    { "key": "work", "kind": "work", "at": [-1.26, 1.582], "yaw": 140 }
+  ]
+}

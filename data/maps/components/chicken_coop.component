@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "chicken_coop",
+  "name": "Chicken coop",
+  "category": "market",
+  "model": "models/chicken_coop.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [0.7, 0.6], "height": 1.716 }
+  ]
+}

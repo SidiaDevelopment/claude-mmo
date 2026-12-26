@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "crates_open",
+  "name": "Crates open",
+  "category": "market",
+  "model": "models/crates_open.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0.381, 0.226], "half": [0.71, 0.635], "height": 0.43, "soft": true }
+  ]
+}

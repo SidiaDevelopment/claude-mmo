@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "row_carrots",
+  "name": "Row carrots",
+  "category": "plants",
+  "model": "models/row_carrots.gltf",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0.1]
+}

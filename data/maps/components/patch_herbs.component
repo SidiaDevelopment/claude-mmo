@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "patch_herbs",
+  "name": "Patch herbs",
+  "category": "plants",
+  "model": "models/patch_herbs.gltf",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0]
+}

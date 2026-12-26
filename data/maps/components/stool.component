@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "stool",
+  "name": "Stool",
+  "category": "market",
+  "model": "models/stool.gltf",
+  "mount": "ground"
+}

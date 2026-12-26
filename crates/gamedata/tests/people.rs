@@ -1,12 +1,9 @@
 //! The people of a map: the town's, and files with mistakes.
 
-use std::path::{Path, PathBuf};
+mod common;
 
+use common::{repository_data, Folder};
 use gamedata::{GameData, People, Person, PersonKind, Stay};
-
-fn repository_data() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data")
-}
 
 fn town() -> People {
     GameData::load(repository_data()).unwrap().people["town"].clone()
@@ -23,7 +20,7 @@ fn stay(people: &People, key: &str) -> Stay {
 #[test]
 fn the_town_has_its_people_and_the_meadow_none() {
     let data = GameData::load(repository_data()).unwrap();
-    assert_eq!(data.maps.len(), 2, "a people file is not a map");
+    assert_eq!(data.maps.len(), 2);
     assert!(!data.people.contains(data.maps["meadow"].id));
     let town = &data.people["town"];
     let count = |kind| town.persons.iter().filter(|p| p.kind == kind).count();
@@ -219,141 +216,162 @@ fn speeds_and_pauses_are_checked() {
     ] {
         assert!(game.contains(old), "{old}");
         std::fs::write(folder.0.join("game.toml"), game.replace(old, new)).unwrap();
-        let error = folder.load(TWO_SPOTS).unwrap_err();
+        let error = GameData::load(&folder.0).unwrap_err().to_string();
         assert!(error.contains("[townsfolk]"), "{new}: {error}");
     }
 }
 
-/// A copy of the repository's data in a folder that is deleted afterwards.
-struct Folder(PathBuf);
-
-impl Folder {
-    fn new(name: &str) -> Self {
-        let folder = std::env::temp_dir().join(format!("mmo-people-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(folder.join("maps")).unwrap();
-        for part in ["", "maps"] {
-            for entry in std::fs::read_dir(repository_data().join(part)).unwrap() {
-                let entry = entry.unwrap();
-                if entry.file_type().unwrap().is_file() {
-                    std::fs::copy(entry.path(), folder.join(part).join(entry.file_name())).unwrap();
-                }
-            }
-        }
-        Self(folder)
-    }
-
-    fn load(&self, people: &str) -> Result<GameData, String> {
-        std::fs::write(self.0.join("maps/town.people.toml"), people).unwrap();
-        GameData::load(&self.0).map_err(|e| e.to_string())
-    }
+/// What is wrong with a small map of its own that is added to the others.
+fn problems(folder: &Folder, map: &str) -> String {
+    std::fs::write(folder.0.join("maps/yard.map"), map).unwrap();
+    let sources = match GameData::load_map_sources(&folder.0) {
+        Ok(sources) => sources,
+        Err(error) => return error.to_string(),
+    };
+    let resolved = sources.data.check_maps(&sources.files, &sources.retired);
+    let problems = resolved.problems.iter().filter(|p| !p.is_warning);
+    problems.map(|p| format!("{p}\n")).collect()
 }
 
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+const YARD: &str = r#"{
+  "map": 1, "id": 99, "key": "yard", "name": "Yard", "safe": true,
+  "min": [-20, -20], "max": [20, 20], "spawn": { "at": [0, 0], "radius": 1 },
+  "next": 8,
+  "things": [{ "n": 7, "is": "tavern", "at": [-8, -8] }],
+  "spots": [
+    { "id": 901, "key": "a", "name": "the spot a", "at": [0, 10], "pose": "ground", "doing": "stand" },
+    { "id": 902, "key": "b", "name": "the spot b", "at": [3, 10], "yaw": 90, "pose": "seat", "roof": true, "doing": "sit" }
+  ],
+  "people": [
+    {
+      "id": 901, "key": "ann", "name": "Ann", "role": "nobody", "kind": "person", "home": { "at": [0, 13] },
+      "day": [{ "from": 6, "spot": "a", "doing": "stand" }, { "from": 20, "spot": "home", "doing": "sleep" }],
+      "rain": "b", "storm_at_night": "home"
     }
-}
-
-const TWO_SPOTS: &str = r#"
-[[spot]]
-id = 1
-key = "a"
-name = "the spot a"
-places = [[0.0, -20.0]]
-step = [0.0, -20.0]
-yaw_degrees = 0.0
-pose = "ground"
-roof = false
-doing = "stand"
-[[spot]]
-id = 2
-key = "b"
-name = "the spot b"
-places = [[3.0, -20.0]]
-step = [3.0, -20.0]
-yaw_degrees = 90.0
-pose = "seat"
-roof = true
-doing = "sit"
-[[person]]
-id = 1
-key = "ann"
-name = "Ann"
-role = "nobody"
-kind = "person"
-home = [0.0, -23.0]
-rain = "b"
-storm_at_night = "home"
-day = [{ from = 6.0, spot = "a", doing = "stand" }, { from = 20.0, spot = "home", doing = "sleep" }]
-routes = [
-    { from = "home", to = "a", line = [[0.0, -23.0], [0.0, -20.0]] },
-    { from = "a", to = "b", line = [[0.0, -20.0], [3.0, -20.0]] },
-    { from = "b", to = "home", line = [[3.0, -20.0], [0.0, -23.0]] },
-]
-"#;
+  ],
+  "waters": []
+}"#;
 
 #[test]
 fn mistakes_are_refused() {
     let folder = Folder::new("mistakes");
-    folder.load(TWO_SPOTS).unwrap();
+    assert_eq!(problems(&folder, YARD), "");
     for (old, new, why) in [
-        ("rain = \"b\"", "rain = \"c\"", "no spot \"c\""),
-        ("spot = \"a\"", "spot = \"c\"", "no spot \"c\""),
-        ("from = \"a\"", "from = \"c\"", "no spot \"c\""),
-        ("home = [0.0, -23.0]\n", "", "no spot \"home\""),
         (
-            "    { from = \"b\", to = \"home\", line = [[3.0, -20.0], [0.0, -23.0]] },\n",
-            "",
-            "missing: b - home",
+            "\"rain\": \"b\"",
+            "\"rain\": \"c\"",
+            "person ann: there is no spot \"c\"",
         ),
-        ("[3.0, -20.0]] },", "[2.0, -20.0]] },", "does not end at b"),
         (
-            "[[0.0, -23.0], [0.0, -20.0]]",
-            "[[0.0, -23.0], [0.0, 90.0], [0.0, -20.0]]",
-            "leaves walkable ground",
+            "\"spot\": \"a\"",
+            "\"spot\": \"seat_1\"",
+            "there is no spot \"seat_1\" on this map",
         ),
-        ("from = 20.0", "from = 5.0", "ascending"),
-        ("from = 20.0", "from = 24.0", "ascending"),
+        ("\"home\": { \"at\": [0, 13] },", "", "has no home"),
         (
-            "rain = \"b\"",
-            "rain = \"b\"\nround = [\"b\", \"a\"]",
+            "{ \"at\": [0, 13] }",
+            "{ \"at\": [0, 13], \"of\": 7 }",
+            "either `at`",
+        ),
+        (
+            "{ \"at\": [0, 13] }",
+            "{ \"of\": 7, \"mark\": \"x\" }",
+            "thing 7 (tavern) has no mark \"x\"",
+        ),
+        (
+            "{ \"at\": [0, 13] }",
+            "{ \"of\": 6, \"mark\": \"door\" }",
+            "there is no thing 6",
+        ),
+        ("\"from\": 20", "\"from\": 5", "ascending"),
+        ("\"from\": 20", "\"from\": 24", "ascending"),
+        (
+            "\"rain\"",
+            "\"round\": [\"b\", \"a\"], \"rain\"",
             "never begins",
         ),
-        ("rain = \"b\"", "rian = \"b\"", "unknown field"),
-        ("key = \"b\"", "key = \"a\"", "duplicate spot"),
-        ("key = \"b\"", "key = \"home\"", "cannot be called"),
-        ("id = 2", "id = 1", "duplicate spot id 1"),
-        ("id = 2\n", "", "spot b: has no id"),
+        ("\"rain\"", "\"rian\"", "unknown field"),
+        ("\"key\": \"b\"", "\"key\": \"a\"", "duplicate spot key"),
+        ("\"key\": \"b\"", "\"key\": \"home\"", "cannot be called"),
+        ("\"id\": 902", "\"id\": 901", "duplicate spot id 901"),
+        ("\"id\": 902", "\"id\": 1", "duplicate spot id 1, also of"),
+        ("\"id\": 902, ", "", "missing field `id`"),
         (
-            "\n[[spot]]",
-            "retired_spots = [2]\n[[spot]]",
-            "spot b: id 2 was that",
+            "\"waters\"",
+            "\"retired\": { \"spots\": [902] }, \"waters\"",
+            "spot b: id 902 was that",
         ),
         (
-            "\n[[spot]]",
-            "retired_persons = [1]\n[[spot]]",
-            "person ann: id 1 was that",
+            "\"waters\"",
+            "\"retired\": { \"people\": [901] }, \"waters\"",
+            "person ann: id 901 was that",
         ),
-        ("name = \"the spot b\"", "name = \" \"", "spot b"),
         (
-            "name = \"the spot b\"\n",
-            "",
-            "spot b: missing field `name`",
+            "\"waters\"",
+            "\"retired\": { \"things\": [7] }, \"waters\"",
+            "thing 7 (tavern): this number was that",
         ),
-        ("doing = \"sit\"", "doing = \"sti\"", "no activity \"sti\""),
-        ("places = [[3.0, -20.0]]", "places = []", "needs places"),
-        ("step = [3.0, -20.0]", "step = [3.0, nan]", "walkable"),
+        ("\"next\": 8", "\"next\": 7", "below `next`"),
         (
-            "[[person]]",
-            "[[water]]\nline = [[0.0, 0.0]]\nhalf_width = 1.0\n[[person]]",
-            "water needs",
+            "\"is\": \"tavern\"",
+            "\"is\": \"tavren\"",
+            "thing 7 (tavren): there is no component",
+        ),
+        ("\"the spot b\"", "\" \"", "spot b"),
+        (
+            "\"doing\": \"sit\"",
+            "\"doing\": \"sti\"",
+            "no activity \"sti\"",
+        ),
+        ("[3, 10]", "[300, 10]", "spot b"),
+        (
+            "\"waters\": []",
+            "\"waters\": [{ \"line\": [[0, 0]], \"half_width\": 1 }]",
+            "water",
+        ),
+        ("\"map\": 1", "\"map\": 2", "yard.map"),
+        ("\"spawn\": {", "\"spawn\": [", "yard.map"),
+        (
+            "\"spawn\": { \"at\": [0, 0]",
+            "\"spawn\": { \"at\": [0, 90]",
+            "yard.map",
         ),
     ] {
-        assert!(TWO_SPOTS.contains(old), "{old}");
-        let error = folder.load(&TWO_SPOTS.replacen(old, new, 1)).unwrap_err();
-        assert!(error.contains(why), "{new}: {error}");
+        assert!(YARD.contains(old), "{old}");
+        let found = problems(&folder, &YARD.replacen(old, new, 1));
+        assert!(found.contains(why), "{new}: {found:?}");
     }
-    std::fs::write(folder.0.join("maps/nowhere.people.toml"), "").unwrap();
-    let error = folder.load(TWO_SPOTS).unwrap_err();
-    assert!(error.contains("nowhere"), "{error}");
+    // The old form of a map, and people without ways.
+    std::fs::write(folder.0.join("maps/old.toml"), "").unwrap();
+    assert!(problems(&folder, YARD).contains("old.toml"));
+    std::fs::remove_file(folder.0.join("maps/old.toml")).unwrap();
+    let error = GameData::load(&folder.0).unwrap_err().to_string();
+    assert!(
+        error.contains("yard") && error.contains("mmo.ps1 maps"),
+        "{error}"
+    );
+}
+
+#[test]
+fn ways_of_another_town_are_refused() {
+    let folder = Folder::new("ways");
+    let file = folder.0.join("maps/town.map");
+    let town = std::fs::read_to_string(&file).unwrap();
+    // The name of somebody is no matter, but how a house stands is.
+    let house = town
+        .lines()
+        .find(|l| l.contains("\"is\": \"cottage\""))
+        .unwrap();
+    let turned = house.replace("\"yaw\": -85", "\"yaw\": -80");
+    let error = folder.error("maps/town.map", house, &turned);
+    assert!(
+        error.contains("town") && error.contains("mmo.ps1 maps"),
+        "{error}"
+    );
+    let renamed = town.replace("\"name\": \"Rulf Hyde\"", "\"name\": \"Ralf Hyde\"");
+    std::fs::write(&file, renamed).unwrap();
+    GameData::load(&folder.0).unwrap();
+    std::fs::write(folder.0.join("maps/town.ways"), "{}").unwrap();
+    let error = GameData::load(&folder.0).unwrap_err().to_string();
+    assert!(error.contains("mmo.ps1 maps"), "{error}");
 }

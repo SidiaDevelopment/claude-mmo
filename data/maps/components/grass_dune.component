@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "grass_dune",
+  "name": "Grass dune",
+  "category": "plants",
+  "model": "models/grass_dune.gltf",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0]
+}

@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "wall_dry_b",
+  "name": "Wall dry b",
+  "category": "fences",
+  "model": "models/wall_dry_b.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [1, 0], "half": [1.28, 0.28], "height": 0.97 }
+  ]
+}

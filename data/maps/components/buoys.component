@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "buoys",
+  "name": "Buoys",
+  "category": "harbour",
+  "model": "models/buoys.gltf",
+  "mount": "ground"
+}

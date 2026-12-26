@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "bunting",
+  "name": "Bunting",
+  "category": "market",
+  "model": "models/bunting.gltf",
+  "mount": "hung"
+}

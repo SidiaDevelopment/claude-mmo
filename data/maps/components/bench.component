@@ -1,0 +1,16 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "bench",
+  "name": "Bench",
+  "category": "market",
+  "model": "models/bench.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [0.8, 0.213], "height": 0.445, "soft": true }
+  ],
+  "marks": [
+    { "key": "work", "kind": "work", "at": [-0.19, 0.868] },
+    { "key": "seat", "kind": "seat", "at": [-0.583, 0], "beside": [[-0.163, 0]] }
+  ]
+}

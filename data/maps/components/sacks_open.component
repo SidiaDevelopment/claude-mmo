@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "sacks_open",
+  "name": "Sacks open",
+  "category": "market",
+  "model": "models/sacks_open.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0.239, 0.179], "half": [0.48, 0.46], "height": 0.605, "soft": true }
+  ]
+}

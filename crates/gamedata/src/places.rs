@@ -3,7 +3,7 @@
 use ids::{AreaId, ObjectId};
 use serde::{Deserialize, Serialize};
 
-/// An `[[area]]` of a map file. Areas may overlap.
+/// An area of a map. Areas may overlap.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Area {
@@ -14,8 +14,8 @@ pub struct Area {
     pub shape: Shape,
 }
 
-/// `{ circle = { center = [x, z], radius = 6.0 } }` or
-/// `{ polygon = [[x, z], [x, z], [x, z]] }`.
+/// `{ "circle": { "center": [x, z], "radius": 6 } }` or
+/// `{ "polygon": [[x, z], [x, z], [x, z]] }`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Shape {
@@ -59,8 +59,8 @@ impl Area {
     }
 }
 
-/// An `[[object]]` of a map file: it stands there, and players can use it. It
-/// is not solid; what should be needs an `[[obstacle]]` as well.
+/// An object of a map: players can use it. It is not solid; what should be belongs to a
+/// thing, whose component is.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ObjectDef {

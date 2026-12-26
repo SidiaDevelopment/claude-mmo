@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "beach_pebbles",
+  "name": "Beach pebbles",
+  "category": "nature",
+  "model": "models/beach_pebbles.gltf",
+  "mount": "ground"
+}

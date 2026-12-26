@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "rope_coil",
+  "name": "Rope coil",
+  "category": "harbour",
+  "model": "models/rope_coil.gltf",
+  "mount": "ground"
+}

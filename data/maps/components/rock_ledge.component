@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "rock_ledge",
+  "name": "Rock ledge",
+  "category": "nature",
+  "model": "models/rock_ledge.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [-0.141, -0.103], "half": [2.935, 2.02], "height": 1.348 }
+  ],
+  "behaviour": "rock"
+}

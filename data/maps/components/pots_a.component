@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "pots_a",
+  "name": "Pots a",
+  "category": "vessels",
+  "model": "models/pots_a.gltf",
+  "mount": "ground",
+  "sway": [0, 0.01, 0],
+  "solid": [
+    { "shape": "box", "center": [0.136, 0.016], "half": [0.519, 0.478], "height": 0.738, "soft": true }
+  ]
+}

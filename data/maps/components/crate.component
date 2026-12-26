@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "crate",
+  "name": "Crate",
+  "category": "vessels",
+  "model": "models/crate.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.42, "height": 0.8, "soft": true }
+  ]
+}

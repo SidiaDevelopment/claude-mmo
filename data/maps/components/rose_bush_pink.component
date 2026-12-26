@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "rose_bush_pink",
+  "name": "Rose bush pink",
+  "category": "plants",
+  "model": "models/rose_bush_pink.gltf",
+  "mount": "ground",
+  "sway": [0.25, 0.015, 0]
+}

@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "wall_banner_blue",
+  "name": "Wall banner blue",
+  "category": "market",
+  "model": "models/wall_banner_blue.gltf",
+  "mount": "wall"
+}

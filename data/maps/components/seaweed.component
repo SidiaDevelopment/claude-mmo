@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "seaweed",
+  "name": "Seaweed",
+  "category": "plants",
+  "model": "models/seaweed.gltf",
+  "mount": "ground",
+  "sway": [0.3, 0, 0]
+}

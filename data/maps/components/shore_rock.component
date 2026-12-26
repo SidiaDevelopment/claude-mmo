@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "shore_rock",
+  "name": "Shore rock",
+  "category": "nature",
+  "model": "models/rock.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [-0.019, -0.039], "half": [0.671, 0.543], "height": 1.099 }
+  ],
+  "behaviour": "rock"
+}

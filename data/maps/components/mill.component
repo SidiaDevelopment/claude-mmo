@@ -1,0 +1,18 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "mill",
+  "name": "Mill",
+  "category": "buildings",
+  "model": "models/mill.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [3.4, 3.4], "height": 13.331 }
+  ],
+  "marks": [
+    { "key": "door", "kind": "door", "at": [0, 3.88] },
+    { "key": "mill_door", "kind": "work", "at": [0, 4.6] },
+    { "key": "mill_gallery", "kind": "work", "at": [1.56, 3.35], "yaw": 25 }
+  ],
+  "behaviour": "mill"
+}

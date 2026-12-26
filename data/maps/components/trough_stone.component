@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "trough_stone",
+  "name": "Trough stone",
+  "category": "carts",
+  "model": "models/trough_stone.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [0.8, 0.365], "height": 0.5, "soft": true }
+  ]
+}

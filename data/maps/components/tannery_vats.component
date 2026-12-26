@@ -1,0 +1,15 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "tannery_vats",
+  "name": "Tannery vats",
+  "category": "buildings",
+  "model": "models/tannery_vats.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [3, 2], "height": 1.6 }
+  ],
+  "marks": [
+    { "key": "vats", "kind": "work", "at": [3.5, 0], "yaw": -90 }
+  ]
+}

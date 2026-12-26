@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "anchor",
+  "name": "Anchor",
+  "category": "harbour",
+  "model": "models/anchor.gltf",
+  "mount": "ground"
+}

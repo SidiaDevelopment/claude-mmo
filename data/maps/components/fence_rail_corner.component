@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "kind": "map",
+  "key": "fence_rail_corner",
+  "name": "Fence rail corner",
+  "category": "fences",
+  "model": "models/fence_rail_corner.gltf",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.13, "height": 1.42 }
+  ]
+}
