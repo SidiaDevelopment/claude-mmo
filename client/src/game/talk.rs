@@ -1,13 +1,7 @@
-//! Conversations with NPCs and townspeople, and the quests, as the server
-//! tells of them.
-//!
-//! TEMPORARY DISPLAY: until there are windows for it, what is said, what can
-//! be chosen and how quests go is written to the message log, E goes on and
-//! the number keys choose. The windows need only [`World::talk`],
-//! [`World::quests`] and the methods here; what writes to the log
-//! (`show_*`) can go then.
+//! Conversations with NPCs and townspeople, as the server tells of them. The
+//! window is `ui/dialogue.rs`.
 
-use protocol::{EntityId, GameEvent, GameRequest, QuestPhase, StoryId, TalkSpeaker, TALK_RANGE};
+use protocol::{EntityId, GameEvent, GameRequest, TalkSpeaker, TALK_RANGE};
 use story::Who;
 
 use super::entities::{Entity, Kind};
@@ -25,22 +19,13 @@ pub struct Conversation {
     pub name: String,
     /// What was said last: by whom, and the words. The narrator has no name.
     pub line: Option<(Option<String>, String)>,
-    /// What can be chosen now. Empty: the line waits for "go on".
+    /// What can be chosen. Empty: the line waits for "go on". They stay until the
+    /// server has answered the choice.
     pub options: Vec<String>,
     /// The server has not answered yet.
     pub waiting: bool,
     /// When it was asked for.
     since: f64,
-}
-
-/// How far a quest is. Its name and the text of its stages are in
-/// `World::data.stories`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct QuestState {
-    pub phase: QuestPhase,
-    pub stage: Option<u16>,
-    /// One for each objective of the stage.
-    pub counts: Vec<u16>,
 }
 
 impl Conversation {
@@ -53,6 +38,17 @@ impl Conversation {
             waiting: true,
             since,
         }
+    }
+
+    /// Something was said. Before that nobody knows whether they have a word for
+    /// the player at all, and there is no window.
+    pub fn is_open(&self) -> bool {
+        self.line.is_some() || !self.options.is_empty()
+    }
+
+    /// One of the options can be chosen now.
+    pub fn can_choose(&self) -> bool {
+        !self.waiting && !self.options.is_empty()
     }
 }
 
@@ -71,8 +67,9 @@ impl World {
         Some(talk)
     }
 
-    /// Whether there is a story that begins with this one.
-    fn has_words(&self, entity: &Entity) -> bool {
+    /// Whether there is a story that begins with this one, now or at another
+    /// time: only the server knows whether they have something to say now.
+    pub fn has_words(&self, entity: &Entity) -> bool {
         let who = match entity.kind {
             Kind::Npc { id, .. } => Who::Npc(id),
             Kind::Townsperson { person, .. } => Who::Person(person),
@@ -107,13 +104,13 @@ impl World {
         self.refuse(problem, now);
     }
 
-    /// After a line. While there is something to choose, shows that again.
+    /// After a line. While there is something to choose, does nothing.
     pub fn talk_on(&mut self, now: f64) {
         let Some(talk) = &mut self.talk else {
             return;
         };
         if !talk.options.is_empty() {
-            return self.show_options(now);
+            return;
         }
         if !talk.waiting {
             talk.waiting = true;
@@ -130,10 +127,9 @@ impl World {
         let Some(talk) = &mut self.talk else {
             return false;
         };
-        if usize::from(option) >= talk.options.len() {
+        if talk.waiting || usize::from(option) >= talk.options.len() {
             return false;
         }
-        talk.options.clear();
         talk.waiting = true;
         self.requests.push(GameRequest::TalkChoose { option });
         true
@@ -149,6 +145,15 @@ impl World {
         talks
     }
 
+    /// Forgets a question that the server did not answer. If it does so later,
+    /// the conversation begins all the same.
+    pub(super) fn expire_talk(&mut self, now: f64) {
+        let unanswered = |talk: &Conversation| !talk.is_open() && now > talk.since + ANSWER_LIMIT;
+        if self.talk.as_ref().is_some_and(unanswered) {
+            self.talk = None;
+        }
+    }
+
     pub(super) fn on_talk(&mut self, event: GameEvent, now: f64) {
         match event {
             GameEvent::TalkLine { speaker, text } => {
@@ -162,21 +167,19 @@ impl World {
                     ),
                 };
                 if let Some(talk) = self.answered(now) {
-                    talk.line = Some((name.clone(), text.clone()));
-                    self.show_line(name.as_deref(), &text, now);
+                    talk.line = Some((name, text));
                 }
             }
             GameEvent::TalkOptions { options } => {
                 if let Some(talk) = self.answered(now) {
                     talk.options = options;
-                    self.show_options(now);
                 }
             }
             GameEvent::TalkEnded { shop } => {
                 self.answers += 1;
                 // Nothing was said: somebody without a word for the player now.
                 if let Some(talk) = self.talk.take().filter(|_| shop.is_none()) {
-                    if talk.line.is_none() && talk.options.is_empty() {
+                    if !talk.is_open() {
                         let text = format!("{} has nothing to say.", talk.name);
                         self.log.add(Tone::Info, text, now);
                     }
@@ -191,62 +194,10 @@ impl World {
                 stage,
                 counts,
             } => {
-                let state = QuestState {
-                    phase,
-                    stage,
-                    counts,
-                };
-                let before = self.quests.insert(story, state.clone());
-                // Those told on entering are no news.
-                if before.is_some() || self.now > 0.0 {
-                    self.show_quest(story, &state, now);
-                }
+                self.on_quest(story, (phase, stage, counts), now);
             }
-            GameEvent::Notice { text } => self.log.add(Tone::Gain, text, now),
+            GameEvent::Notice { text } => self.on_notice(text, now),
             _ => {}
-        }
-    }
-
-    // --- Temporary: see the top of the file. ----------------------------------
-
-    fn show_line(&mut self, name: Option<&str>, text: &str, now: f64) {
-        let text = match name {
-            Some(name) => format!("{name}: {text}  [E]"),
-            None => format!("{text}  [E]"),
-        };
-        self.log.add(Tone::Info, text, now);
-    }
-
-    fn show_options(&mut self, now: f64) {
-        let options = self.talk.iter().flat_map(|t| &t.options).enumerate();
-        let lines: Vec<String> = options.map(|(i, o)| format!("[{}] {o}", i + 1)).collect();
-        for line in lines {
-            self.log.add(Tone::Info, line, now);
-        }
-    }
-
-    fn show_quest(&mut self, story: StoryId, state: &QuestState, now: f64) {
-        let Some(story) = self.data.stories.get(story) else {
-            return;
-        };
-        let text = match state.phase {
-            QuestPhase::Done => "done".to_owned(),
-            QuestPhase::Failed => "given up".to_owned(),
-            QuestPhase::Active => {
-                let stage = state.stage.and_then(|s| story.stage(story::NodeId(s)));
-                let Some(stage) = stage else {
-                    return;
-                };
-                let counts = stage.objectives.iter().zip(&state.counts);
-                let counts: Vec<_> = counts
-                    .map(|(o, count)| format!("{count}/{}", o.count))
-                    .collect();
-                counts.join(", ")
-            }
-        };
-        if !text.is_empty() {
-            let line = format!("Quest \"{}\": {text}", story.name);
-            self.log.add(Tone::Gain, line, now);
         }
     }
 }

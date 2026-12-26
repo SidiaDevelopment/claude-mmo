@@ -12,7 +12,9 @@ use anyhow::Context as _;
 use engine::{egui, CloudQuality, Context, KeyCode, Vec2, Vec3};
 use gamedata::GameData;
 use netclient::Event;
-use protocol::{ChatChannel, ClientMsg, EnteredWorld, EntityId, LeaveReason, ServerMsg};
+use protocol::{
+    ChatChannel, ClientMsg, EnteredWorld, EntityId, LeaveReason, ServerMsg, TALK_RANGE,
+};
 
 use crate::account::SavedAccount;
 use crate::controls::{Controls, Injected, IN_MENU, WHILE_LEAVING};
@@ -21,6 +23,7 @@ use crate::game::cues::{Cue, Sound};
 use crate::game::entities::Kind;
 use crate::game::inventory::Potion;
 use crate::game::log::Tone;
+use crate::game::talk::Conversation;
 use crate::game::{Destination, World};
 use crate::net::{Mode, NetEvent, Network};
 use crate::performance::Performance;
@@ -46,6 +49,9 @@ use crate::view::props::Props;
 use crate::view::scenery::{Sceneries, Scenery};
 use crate::weather::{Control, Place, Shown};
 
+/// Seconds after a conversation in which its keys do nothing else.
+const KEYS_AFTER_TALK: f64 = 0.4;
+
 /// Everything that exists only while a character is in the world.
 pub struct InGame {
     pub world: World,
@@ -58,6 +64,8 @@ pub struct InGame {
     nameless: bool,
     /// Movement keys of the last frame, applied in the fixed steps.
     movement: Vec2,
+    /// Until then the keys that a conversation uses do nothing else.
+    talked_until: f64,
 }
 
 pub enum Screen {
@@ -295,6 +303,7 @@ impl Client {
                     dock: game.panels.dock,
                     ping: self.network.ping(),
                     fps: self.fps.average().filter(|_| self.display.show_fps),
+                    quests: self.display.quest_tracker,
                 };
                 if !self.interface_hidden && !game.panels.only_options(&game.world) {
                     hud::show(&egui, &game.world, &self.social, &status, now, &mut actions);
@@ -463,9 +472,11 @@ impl Client {
                 .renew(&mut self.performance, &sources);
         }
         // The options page leaves the right edge free, whatever is behind it.
-        let right_is_free = self
-            .in_game()
-            .is_none_or(|game| game.panels.dock.is_none() || game.panels.only_options(&game.world));
+        let tracker = self.display.quest_tracker && !self.interface_hidden;
+        let right_is_free = self.in_game().is_none_or(|game| {
+            let quests = tracker && !game.world.quests_sorted(true).is_empty();
+            (game.panels.dock.is_none() && !quests) || game.panels.only_options(&game.world)
+        });
         self.performance_window.show(&ctx.egui(), right_is_free);
     }
 
@@ -675,6 +686,7 @@ impl Client {
             nameplates: Nameplates::default(),
             nameless: false,
             movement: Vec2::ZERO,
+            talked_until: 0.0,
             world,
         };
         game.world.announce_map(now);
@@ -728,8 +740,13 @@ impl InGame {
                 world.stay();
             }
             Action::Item(op) => world.item(op),
-            Action::OpenShop(npc) => {
-                world.talk_to(npc, now);
+            Action::OpenShop(who) | Action::TalkTo(who) => world.talk_to(who, now),
+            Action::TalkOn => world.talk_on(now),
+            Action::TalkChoose(option) => {
+                world.choose(option);
+            }
+            Action::TalkLeave => {
+                world.leave_talk();
             }
             Action::CloseShop => world.shop = None,
             Action::Buy { item, quantity } => world.buy(item, quantity, now),
@@ -866,32 +883,39 @@ impl InGame {
         if controls.pressed(KeyCode::Tab) {
             self.world.select_next_monster(now);
         }
+        for (key, dock) in [
+            (KeyCode::KeyI, Dock::Inventory),
+            (KeyCode::KeyO, Dock::Social),
+            (KeyCode::KeyL, Dock::Quests),
+            (KeyCode::KeyH, Dock::Help),
+        ] {
+            if controls.pressed(key) {
+                actions.push(Action::Toggle(dock));
+            }
+        }
+        if controls.pressed(KeyCode::KeyR) {
+            actions.push(Action::Respawn);
+        }
+        // A conversation has the keys that would fight, drink or pick up, and
+        // for a moment after its end as well: the last press may be one too many.
+        if self.world.talk.as_ref().is_some_and(Conversation::is_open) {
+            self.talked_until = now + KEYS_AFTER_TALK;
+            actions.extend(talk_key(controls));
+            return;
+        }
         if controls.pressed(KeyCode::Enter) {
             self.panels.chat.focus();
         }
-        // Temporary: until there is a window for conversations, the number keys
-        // choose what to say.
-        let digits = [
-            KeyCode::Digit1,
-            KeyCode::Digit2,
-            KeyCode::Digit3,
-            KeyCode::Digit4,
-            KeyCode::Digit5,
-            KeyCode::Digit6,
-        ];
-        let digit = digits.iter().position(|key| controls.pressed(*key));
-        let chosen = digit.is_some_and(|option| self.world.choose(option as u8));
+        if now < self.talked_until {
+            return;
+        }
         for (key, action) in [
             (KeyCode::KeyF, Action::ToggleAttack),
             (KeyCode::KeyE, Action::Interact),
-            (KeyCode::KeyI, Action::Toggle(Dock::Inventory)),
-            (KeyCode::KeyO, Action::Toggle(Dock::Social)),
-            (KeyCode::KeyH, Action::Toggle(Dock::Help)),
-            (KeyCode::KeyR, Action::Respawn),
             (KeyCode::Digit5, Action::UsePotion(Potion::Health)),
             (KeyCode::Digit6, Action::UsePotion(Potion::Mana)),
         ] {
-            if controls.pressed(key) && !chosen {
+            if controls.pressed(key) {
                 actions.push(action);
             }
         }
@@ -901,27 +925,55 @@ impl InGame {
             (KeyCode::Digit3, 3),
             (KeyCode::Digit4, 4),
         ] {
-            if controls.pressed(key) && !chosen {
+            if controls.pressed(key) {
                 actions.extend(self.world.skills.with_hotkey(hotkey).map(Action::UseSkill));
             }
         }
     }
 
-    /// Selects someone, picks up loot, or talks to a merchant who is near.
+    /// Selects someone, picks up loot, or talks to somebody who is near.
     fn click(&mut self, id: EntityId, now: f64, actions: &mut Vec<Action>) {
         let Some(entity) = self.world.entities.get(&id) else {
             return;
         };
-        if entity.is_targetable() {
-            let near = self.world.shop_in_reach().map(|(id, _)| id) == Some(id);
-            self.world.select(Some(id));
-            if near {
-                actions.push(Action::OpenShop(id));
-            }
-        } else if matches!(entity.kind, Kind::Loot { .. }) {
+        let near = self.world.distance_to(entity) <= TALK_RANGE;
+        let selected = entity.is_targetable();
+        // Whoever cannot be selected is told to come closer instead.
+        let talks = self.world.has_words(entity) && (near || !selected);
+        let already = self.world.talk.as_ref().is_some_and(|t| t.with == id);
+        if matches!(entity.kind, Kind::Loot { .. }) {
             self.world.pick_up(id, now);
+            return;
+        }
+        if selected {
+            self.world.select(Some(id));
+        }
+        if talks && !already {
+            actions.push(Action::TalkTo(id));
         }
     }
+}
+
+/// What the keys do in a conversation.
+fn talk_key(controls: &Controls) -> Option<Action> {
+    let digits = [
+        KeyCode::Digit1,
+        KeyCode::Digit2,
+        KeyCode::Digit3,
+        KeyCode::Digit4,
+        KeyCode::Digit5,
+        KeyCode::Digit6,
+        KeyCode::Digit7,
+        KeyCode::Digit8,
+        KeyCode::Digit9,
+    ];
+    let digit = (0..).zip(digits).find(|(_, key)| controls.pressed(*key));
+    if let Some((option, _)) = digit {
+        return Some(Action::TalkChoose(option));
+    }
+    let on = [KeyCode::KeyE, KeyCode::Space, KeyCode::Enter];
+    let on = on.iter().any(|key| controls.pressed(*key));
+    on.then_some(Action::TalkOn)
 }
 
 /// For buttons that start a whisper.

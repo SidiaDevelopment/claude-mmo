@@ -1,0 +1,141 @@
+# Conversations and quests with a pretend server: the window of a conversation, the
+# quest log, the tracker, news and hints. The stories are those of data/stories.
+#   mmo-client --showcase --size 2560x1440 --script client/scripts/stories.mmo
+#   --var dir=FOLDER   where the screenshots go
+set dir client/screenshots/stories
+timeout 90
+overall_timeout 900
+login showcase showcase1
+character Mira
+enter
+expect map town
+panel none
+cue players_gone
+cue townsfolk 10
+wait 4
+
+# --- The baker: topics, a line, answers
+walk_to_person baker 2.4
+camera_behind
+wait 1
+press e
+wait_until talking
+expect option Do you need a hand?
+wait 0.3
+screenshot ${dir}/02-topics.png
+# Skills and attacks do nothing now, and walking a little is possible.
+press f
+expect not attacking
+press 1
+wait_until not option Do you need a hand?
+wait 0.3
+screenshot ${dir}/03-line.png
+press space
+wait_until option I will fetch them.
+wait 0.3
+screenshot ${dir}/04-answers.png
+press 2
+wait 0.5
+press enter
+wait_until option I will fetch them.
+choose I will fetch them.
+expect not talking
+expect quest flour_for_the_baker active
+wait 0.8
+screenshot ${dir}/05-new-quest.png
+
+# --- More than fits
+talk baker
+cue story_long
+wait 0.4
+screenshot ${dir}/06-long-line.png
+cue story_many
+wait 0.4
+screenshot ${dir}/07-many-answers.png
+press esc
+expect not talking
+
+# --- The guard: a second quest, and one that is given up
+walk_to_person guard 2.4
+camera_behind
+wait 1
+screenshot ${dir}/01-hint-and-bubble.png
+talk guard
+repeat_until option I will hunt them.
+  press e
+  wait 0.4
+end
+screenshot ${dir}/08-guard.png
+press 1
+wait_until quest wolves_at_the_gate active
+expect not talking
+wait 7
+cue townsfolk_put watchman lamp_gate
+wait 0.5
+walk_to_person watchman 2.4
+talk watchman
+repeat_until not talking
+  press space
+  wait 0.4
+end
+wait 0.6
+expect quest wolves_at_the_gate stage 10
+screenshot ${dir}/09-notice-and-tracker.png
+cue story_kill wolf 3
+wait 0.5
+screenshot ${dir}/10-count.png
+wait 7
+screenshot ${dir}/11-tracker.png
+panel quests
+wait 0.4
+screenshot ${dir}/12-quest-log.png
+panel none
+
+# --- Flour from the miller, and back
+cue townsfolk_put miller table_square
+wait 0.5
+walk_to_person miller 2.4
+talk miller
+repeat_until not talking
+  press e
+  wait 0.4
+end
+wait 0.6
+screenshot ${dir}/13-notice.png
+walk_to_person baker 2.4
+talk baker
+choose I have your flour.
+repeat_until not talking
+  press e
+  wait 0.4
+end
+expect quest flour_for_the_baker done
+wait 0.6
+screenshot ${dir}/14-quest-completed.png
+walk_to_person guard 2.4
+talk guard
+choose Somebody else has to do it.
+expect quest wolves_at_the_gate failed
+wait 0.8
+screenshot ${dir}/15-quest-failed.png
+panel quests
+wait 5
+screenshot ${dir}/16-quest-log-finished.png
+panel help
+wait 0.4
+screenshot ${dir}/17-help.png
+panel none
+
+# --- The merchant opens her shop, and leaving on foot ends a conversation
+walk_to_npc merchant 2.5
+press e
+wait_until talking
+wait 0.3
+screenshot ${dir}/18-merchant.png
+press e
+wait_until shop_open
+shop close
+talk merchant
+walk_to 7.7 -35.8
+expect not talking
+exit

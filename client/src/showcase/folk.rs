@@ -33,6 +33,18 @@ struct Walk {
     to: Stay,
 }
 
+impl Folk {
+    pub fn person(&self, entity: EntityId) -> Option<PersonId> {
+        let mut all = self.ids.iter();
+        all.find(|(_, id)| **id == entity)
+            .map(|(person, _)| *person)
+    }
+
+    pub fn entity(&self, person: PersonId) -> Option<EntityId> {
+        self.ids.get(&person).copied()
+    }
+}
+
 impl FakeServer {
     pub(super) fn folk_cue(&mut self, cue: &str) -> bool {
         let words: Vec<&str> = cue.split_whitespace().collect();

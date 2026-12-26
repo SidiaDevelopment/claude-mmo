@@ -341,6 +341,7 @@ impl Preferences {
         };
         let display = Display {
             show_fps: reader.flag("display", "show_fps", default.display.show_fps),
+            quest_tracker: reader.flag("display", "quest_tracker", default.display.quest_tracker),
             performance: reader.flag("display", "performance_window", default.display.performance),
             vsync: reader.flag("display", "vsync", default.display.vsync),
             frame_limit: reader.frame_limit(),
@@ -411,6 +412,11 @@ impl Preferences {
             ("sound", "music", number(self.music)),
             ("sound", "effects", number(self.effects)),
             ("display", "show_fps", self.display.show_fps.into()),
+            (
+                "display",
+                "quest_tracker",
+                self.display.quest_tracker.into(),
+            ),
             (
                 "display",
                 "performance_window",
@@ -896,6 +902,7 @@ mod tests {
             effects: 0.0,
             display: Display {
                 show_fps: false,
+                quest_tracker: false,
                 performance: true,
                 vsync: false,
                 frame_limit: FrameLimit::Fps(144),

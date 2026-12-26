@@ -59,7 +59,7 @@ another file.
 ```json
 {
   "camera": { "close_up": "face", "field_of_view": 60.0, "look_at_height": 1.5 },
-  "display": { "frame_limit": 500, "graphics_interface": "automatic", "performance_window": false, "show_fps": true, "vsync": true },
+  "display": { "frame_limit": 500, "graphics_interface": "automatic", "performance_window": false, "quest_tracker": true, "show_fps": true, "vsync": true },
   "graphics": { "ambient_occlusion": "high", "clouds": "medium", "day_minutes": 20, "knows_world_time": true, "fog": true, "glow": true, "grass": "high", "light_shadows": 2, "lighting": "medium", "lightning_flashes": "full", "night_brightness": 60, "particles": true, "rain_detail": "medium", "shadows": "medium", "sky": true, "sky_light": true, "surface_detail": "displacement", "time_of_day": "world", "tone_mapping": true, "view_distance": "normal", "water": "medium", "weather": "automatic" },
   "sound": { "effects": 0.7, "music": 0.7, "muted": false }
 }
@@ -93,14 +93,16 @@ itself stays as it is until an option is changed. Unknown keys are kept. With
 |---|---|
 | W A S D or arrows | move, relative to the camera |
 | right mouse drag, wheel | turn the camera, zoom |
-| left click | select a player or monster, talk to the merchant, pick up your own loot |
+| left click | select a player or monster, talk to whoever has a speech bubble at their name (within 4 m), pick up your own loot |
 | Tab | select the next monster, nearest first |
 | F | attack on / off |
 | 1 2 3 4 | Power Strike, Whirlwind, Fire Bolt, Mend (cost mana, have a cooldown) |
 | 5, 6 | drink a health potion, a mana potion |
-| E | pick up your nearest loot; next to somebody with something to say: talk, and go on after each line; close the shop. For now what is said stands in the message log, and 1 to 6 choose an answer; Esc ends the conversation |
+| E | pick up your nearest loot; next to somebody with something to say: talk; close the shop |
+| in a conversation | E, Space or Enter go on after a line, 1 to 9 choose an answer, Esc leaves; the mouse does all of it. Moving works (more than 6 m away it ends); attack, skills and potions do nothing until 0.4 s after it |
 | I | inventory |
 | O | friends, party, guild |
+| L | quests |
 | Enter | write in the chat; Enter again sends, Esc leaves the line |
 | M | sound on / off |
 | H | show / hide the help |
@@ -114,6 +116,10 @@ Everything but moving also has a button. Walk into a portal to change the map.
 - **Inventory**: drag an item, or click it and then a slot, to move it. Double
   click or right click wears it, takes it off or drinks it. Destroying asks
   first. During a trade a click offers the item or takes it back.
+- **Quests** (L): the active ones with what to do now, and below them, folded,
+  those that are over. What the three that changed last ask for also stands at
+  the right edge of the screen while no window is open there; Options, Display
+  switches that off.
 - **Another player**: click them; the frame at the top has Trade, Whisper,
   Party and Guild.
 - **Menu** (the button at the top right, or Esc when nothing is open and nobody
@@ -303,7 +309,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `walk_to_monster [KEY] [DISTANCE]` | that close to the nearest monster (1.8) |
 | `walk_to_player NAME [DISTANCE]` | that close to the player (2) |
 | `hold KEYS SECONDS` | keys such as `w` or `w,d` were held that long |
-| `press KEY` | pressed: `w a s d f e i o m h r 1`-`6` `tab esc enter f3 f4` (`f4` opens and closes the sky window) |
+| `press KEY` | pressed: `w a s d f e i o l m h r 1`-`9` `tab esc enter space f3 f4` (`f4` opens and closes the sky window) |
 | `camera YAW [PITCH [DISTANCE]]` | set; yaw 0 looks along +Z, 90 along +X; the pitch goes from -20 (looking up) to 83 degrees, the distance from 3 to 25 m |
 | `camera_behind` | the camera is behind the character |
 | `camera_stage world\|body\|face` | the camera begins to glide there (0.3 s); `camera` with a distance goes back to the world |
@@ -347,7 +353,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `pickup_all` | no own drops are left in view |
 | `inventory open`, `inventory close`, `help open`, `help close` | at once |
 | `panel performance` | at once; `press f3` opens and closes it |
-| `panel help\|inventory\|social\|none`, `social friends\|party\|guild` | the window or tab is open |
+| `panel help\|inventory\|social\|quests\|none`, `social friends\|party\|guild` | the window or tab is open |
 | `equip TEMPLATE`, `unequip [weapon\|head\|chest\|ring]` | the server has done it |
 | `use TEMPLATE` | the server has done it |
 | `walk_to_npc [KEY] [DISTANCE]`, `target npc`, `click npc` | there, selected |
@@ -364,7 +370,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `friend add\|remove NAME`, `ignore add\|remove NAME` | the server has done it |
 | `party invite\|kick NAME`, `party accept\|decline\|leave` | the server has done it |
 | `guild create NAME`, `guild invite\|kick NAME`, `guild accept\|decline\|leave` | the server has done it |
-| `cue NAME` | showcase only: the pretend server does something. `cue townsfolk HOUR`, `townsfolk_walk PERSON FROM TO [METRES]` (already so far on the way), `townsfolk_put PERSON SPOT [PLACE]`, `townsfolk_crowd DOING` and `townsfolk_gone [PERSON]` are about the people of the town (`showcase/folk.rs`); `cue players_gone` takes the other players away |
+| `cue NAME` | showcase only: the pretend server does something. `cue townsfolk HOUR`, `townsfolk_walk PERSON FROM TO [METRES]` (already so far on the way), `townsfolk_put PERSON SPOT [PLACE]`, `townsfolk_crowd DOING` and `townsfolk_gone [PERSON]` are about the people of the town (`showcase/folk.rs`); `cue players_gone` takes the other players away; `story_kill MONSTER N`, `story_reach SPOT`, `story_notice TEXT`, `story_long` and `story_many` are about conversations and quests (`showcase/tale.rs`, which runs the real stories) |
 | `move_item TEMPLATE SLOT`, `destroy TEMPLATE` | the server has done it |
 | `respawn` | alive |
 | `screenshot FILE` | the PNG is written |
@@ -405,6 +411,7 @@ world.
 | `live.ps1` | two clients against a phase 2 backend: chat, party, portal, skills, loot, shop, trade (`live-a.mmo`, `live-b.mmo`) |
 | `talk.mmo` | open the shop by talking to the merchant, get a quest from the baker |
 | `showcase.mmo` | every window, offline (see above) |
+| `stories.mmo` | conversations, quest log, tracker, news and hints, offline; pictures in `screenshots/stories/` of the client, or in `--var dir=FOLDER` |
 | `townsfolk.mmo` | townsfolk at work, walking and at their doors, offline; pictures in `screenshots/gfx/townsfolk/` |
 | `townsfolk-near.mmo` | the same from close by: names, light under roofs, tools in hands, seats; pictures in `screenshots/gfx/townsfolk-fixes/` |
 | `town-video.ps1` | makes the film about the town, `videos/town-tour.mp4`, a small copy of it and pictures, offline and hidden (`town-video.mmo`), in about twenty minutes; needs ffmpeg |

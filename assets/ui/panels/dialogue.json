@@ -1,0 +1,142 @@
+{
+  "name": "dialogue",
+  "elements": [
+    {
+      "name": "window",
+      "anchor": "bottom",
+      "offset": [
+        0.0,
+        -132.0
+      ],
+      "size": [
+        880.0,
+        330.0
+      ],
+      "script": {
+        "name": "dialogue",
+        "refs": {
+          "go_on": "window/go_on",
+          "leave": "window/leave"
+        }
+      },
+      "type": "image",
+      "look": "panel",
+      "children": [
+        {
+          "name": "name",
+          "anchor": "top_left",
+          "offset": [
+            18.0,
+            12.0
+          ],
+          "size": [
+            780.0,
+            32.0
+          ],
+          "type": "text",
+          "text": "{talk.name}",
+          "text_size": 25.0,
+          "color": "title",
+          "font": "display",
+          "align": "left",
+          "shadow": false
+        },
+        {
+          "name": "leave",
+          "anchor": "top_right",
+          "offset": [
+            -14.0,
+            14.0
+          ],
+          "size": [
+            28.0,
+            28.0
+          ],
+          "type": "instance",
+          "component": "close_button",
+          "set": {
+            "button.hint": "Leave (Esc)"
+          }
+        },
+        {
+          "name": "line",
+          "anchor": "top",
+          "offset": [
+            0.0,
+            50.0
+          ],
+          "size": [
+            852.0,
+            9.0
+          ],
+          "type": "image",
+          "look": "divider"
+        },
+        {
+          "name": "words",
+          "anchor": "top_left",
+          "offset": [
+            18.0,
+            68.0
+          ],
+          "size": [
+            844.0,
+            186.0
+          ],
+          "visible": "talk.listening",
+          "type": "game_part",
+          "part": "line"
+        },
+        {
+          "name": "go_on",
+          "anchor": "bottom_right",
+          "offset": [
+            -18.0,
+            -14.0
+          ],
+          "size": [
+            220.0,
+            44.0
+          ],
+          "visible": "talk.listening",
+          "type": "instance",
+          "component": "main_button",
+          "set": {
+            "button.enabled": "talk.ready",
+            "button/label.text": "Continue (E)"
+          }
+        },
+        {
+          "name": "question",
+          "anchor": "top_left",
+          "offset": [
+            18.0,
+            66.0
+          ],
+          "size": [
+            844.0,
+            84.0
+          ],
+          "visible": "talk.choosing",
+          "type": "game_part",
+          "part": "line"
+        },
+        {
+          "name": "answers",
+          "anchor": "top_left",
+          "offset": [
+            18.0,
+            156.0
+          ],
+          "size": [
+            844.0,
+            160.0
+          ],
+          "visible": "talk.choosing",
+          "type": "game_part",
+          "part": "answers"
+        }
+      ]
+    }
+  ]
+}

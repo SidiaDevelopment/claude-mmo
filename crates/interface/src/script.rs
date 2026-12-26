@@ -369,6 +369,15 @@ script! {
 }
 
 script! {
+    /// A conversation with somebody.
+    pub struct Dialogue = "dialogue" at "Window/DialogueView",
+        "A conversation with somebody" {
+        go_on: Button, "Goes on after a line";
+        leave: Button, "Ends the conversation";
+    }
+}
+
+script! {
     /// Asks before an item is destroyed.
     pub struct Destroy = "destroy" at "Popup/DestroyView",
         "Asks before an item is destroyed" {
@@ -437,6 +446,14 @@ script! {
 }
 
 script! {
+    /// The quests of the character.
+    pub struct Quests = "quests" at "Window/QuestsView",
+        "The quests of the character" {
+        close: Button, "Closes the window";
+    }
+}
+
+script! {
     /// Buying from and selling to a merchant.
     pub struct Shop = "shop" at "Window/ShopView",
         "Buying from and selling to a merchant" {
@@ -489,6 +506,7 @@ pub const SCRIPTS: &[Script] = &[
     Characters::SCRIPT,
     Death::SCRIPT,
     Destroy::SCRIPT,
+    Dialogue::SCRIPT,
     Help::SCRIPT,
     Hud::SCRIPT,
     Inventory::SCRIPT,
@@ -497,6 +515,7 @@ pub const SCRIPTS: &[Script] = &[
     Login::SCRIPT,
     Menu::SCRIPT,
     Options::SCRIPT,
+    Quests::SCRIPT,
     Shop::SCRIPT,
     Social::SCRIPT,
     Trade::SCRIPT,
