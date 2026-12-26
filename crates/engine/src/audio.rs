@@ -42,11 +42,24 @@ impl Sound {
     /// Reads a `.wav` file with PCM samples.
     pub fn load(path: impl AsRef<Path>) -> Result<Self, SoundError> {
         let path = path.as_ref();
+        let bytes = std::fs::read(path).map_err(|e| SoundError {
+            path: path.to_owned(),
+            reason: e.to_string(),
+        })?;
+        Self::from_bytes(bytes, path)
+    }
+
+    /// The same for a file that is not opened here: `bytes` are its
+    /// contents, and `path` is where it would be, for messages and for how
+    /// it is imported.
+    pub fn from_bytes(bytes: Vec<u8>, path: impl AsRef<Path>) -> Result<Self, SoundError> {
+        let path = path.as_ref();
         let error = |reason: String| SoundError {
             path: path.to_owned(),
             reason,
         };
-        let sound = StaticSoundData::from_file(path).map_err(|e| error(e.to_string()))?;
+        let sound = StaticSoundData::from_cursor(std::io::Cursor::new(bytes))
+            .map_err(|e| error(e.to_string()))?;
         if sound.frames.is_empty() {
             return Err(error("the file contains no sound".into()));
         }

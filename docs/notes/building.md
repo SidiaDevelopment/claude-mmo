@@ -41,6 +41,14 @@ appears within".
 frame changes and all maps share) is better taken out of the struct and
 handed to the function that draws.
 
+### The build fails with "There is not enough space on the disk" (os error 112)
+
+Seen with a dozen target directories of agents on `D:` (2 to 38 GB each).
+The compiler then also dies with `STATUS_ACCESS_VIOLATION` or "IO failure
+on output stream"; those are the same thing.
+**Fix:** `df -h /d`. Delete your own target directory if it is half
+written and build again; never somebody else's. Tell the lead.
+
 ### A build says "Finished" and the program is the old one
 
 Seen: a copy of the sources (made with `git archive` to build the state

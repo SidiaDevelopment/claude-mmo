@@ -214,7 +214,8 @@ pub use context::Context;
 pub use effects::{EffectBlend, EffectLook, EffectShape, RibbonPoint};
 pub use error::{EngineError, ModelError, ScreenshotError, SoundError};
 pub use gltf_load::{
-    load_animated_gltf, load_gltf, load_gltf_marks, load_gltf_sharing, Mark, Pictures,
+    load_animated_gltf, load_animated_gltf_from, load_gltf, load_gltf_from, load_gltf_marks,
+    load_gltf_marks_from, load_gltf_sharing, Beside, Mark, Pictures,
 };
 pub use grass::{GrassPlant, GrassStyle, GrassView, Wind, GRASS_PUSHERS};
 pub use input::Input;

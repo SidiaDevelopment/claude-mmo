@@ -8,7 +8,7 @@ editor. What takes long is done once and kept.
 
 | Setting | In the file | Usual | What it does |
 | --- | --- | --- | --- |
-| Largest side | `max_size` | 2048 (`0`: any) | A larger picture is made smaller on reading, averaged as light. The file stays as it is. |
+| Largest side | `max_size` | 2048 (`0`: any) | A larger picture is made smaller when its pixels are read, averaged as light. The file stays as it is, and the picture says the smaller size from the start. |
 | Compressed | `compress` | yes | Kept in blocks on the graphics device: a quarter of the memory for colours (BC7), not quite the same colours. |
 | Smaller versions | `mipmaps` | yes | Mipmaps, for what is far away. Leaves and fences keep as much of their surface at every size. |
 | Sharp pixels | `sharp` | no | Enlarged, its pixels stay squares. |
@@ -125,17 +125,74 @@ hand is as good. A file that cannot be read, or that has a name the engine
 does not know, is skipped with a warning that names it.
 
 In code: `engine::import::texture(path)`, `sound(path)`, `set_texture`,
-`set_sound`, `usual_texture`, `usual_sound`.
+`set_sound`, `usual_texture`, `usual_sound`. The path is that of the file,
+or where it would be if it comes out of a bundle.
+
+## From bytes
+
+Every loader has a form that opens nothing itself, for files that come out
+of a bundle: `load_gltf_from`, `load_gltf_marks_from` and
+`load_animated_gltf_from` take the bytes of the `.glb` or `.gltf`, the path
+it would have, and a function that gives the files it names (`Beside`:
+pictures, and the numbers of a `.gltf`) by their path from the model's
+folder. `Sound::from_bytes` and `TextureData::of_file` are the same for a
+sound and a picture. The functions that take a path are thin wrappers.
 
 ## What is kept, and where
 
 Imported pictures are kept in `.import/textures/` beside `assets`, one
-`.tex` file for each, named by a number made of the contents of the
-pictures it is made of and its settings. The file says at its beginning
-what it holds: BC7, BC5 or BC4 blocks, or pixels as they are. A changed
-picture gets another number, so nothing old is ever shown. The folder is
-not checked in and can be deleted at any time; files of an older version
-of the engine (`.bc7`) are not read any more and can go.
+`.tex` file for each, named by a number made of the pictures it is made of
+and its settings. The file says at its beginning what it holds: BC7, BC5 or
+BC4 blocks, or pixels as they are. A changed picture gets another number,
+so nothing old is ever shown. The folder is not checked in and can be
+deleted at any time.
+
+### What a picture is known by
+
+A picture that comes from a **file** (`TextureData::of_file`, `open`: the
+pictures beside a model, and those the client reads for ground and props)
+is known by the bytes of that file (their BLAKE3 hash, the same one a
+bundle has for it) and by how it is imported. Not by its path or its date:
+the folder is shared between worktrees, and the same contents must give
+the same number everywhere.
+
+So a file is read, but not decoded: its size is in its first bytes, and
+that and the hash are all that is needed to find what was imported before.
+The pixels are read when somebody asks for them (`TextureData::pixels`):
+when nothing is kept yet, when the maps of a surface have to be packed, or
+when code wants the colours themselves. The file is read a second time
+then; if it is gone or has changed, the picture is white, a warning names
+it, and nothing is kept. From the second run on a map is entered without
+any picture being decoded; `TextureData::decoded()` counts those that were.
+
+When a model is loaded, the pixels of a picture that is not kept yet are
+read at once, on the thread that loads (`render::decode_ahead`), so that
+the first run does not do it on the thread of the window.
+
+Two files with other bytes are two pictures, also if they show the same.
+A picture that is **made in memory** (`TextureData::new`, and a picture
+inside a `.glb`) is known by its pixels, as before.
+
+### Older versions
+
+The number at the front of a kept file changes when the engine makes
+something else of the same picture (`VERSION` in `import.rs`, and the one
+for meshes in `model_import.rs`). Files with a lower number are never read
+again. `import::set_cache` removes them, once in a run of the program and
+on a thread of its own: only files directly in `textures` and `meshes`
+that begin as a kept file does. Links are not followed, and everything
+else in the folder stays (`.bc7` files of long ago can be deleted by hand).
+A checkout that is still at the older version makes its files again in its
+next run.
+
+### Packed for players
+
+`import::set_packed` gives the engine something to ask for what is in no
+folder: a `.meta` or `import.json`, and kept files (`textures/<number>.tex`,
+`meshes/<number>.mesh`). A file in a folder always comes first. The client
+answers from its bundles; see `crates/bundle/BUNDLES.md`.
+
+### The folder
 
 * The client and the editor set the folder (`import::set_cache`). Tests and
   everything else have none, and then nothing is compressed or kept. The

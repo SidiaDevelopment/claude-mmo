@@ -8,9 +8,9 @@
 //! its folder says: `stone.png.meta` beside `stone.png`. What a folder says
 //! is in the `import.json` above it. `crates/engine/IMPORT.md` has the rest.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, LazyLock, Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, Once, PoisonError, RwLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -159,9 +159,44 @@ pub fn meta_path(file: &Path) -> PathBuf {
     file.with_file_name(name)
 }
 
+/// Files that are not in a folder any more but packed, as players get them.
+/// The engine asks for what it does not find where it looks first.
+pub trait Packed: Send + Sync {
+    /// The bytes of a `.meta` or `import.json` that would be at this path.
+    fn settings(&self, file: &Path) -> Option<Vec<u8>>;
+    /// Whether [`kept`](Self::kept) has this.
+    fn has_kept(&self, name: &str) -> bool;
+    /// What was imported ahead of time, by its place in the folder of the
+    /// import, with `/`: `textures/<number>.tex`.
+    fn kept(&self, name: &str) -> Option<Vec<u8>>;
+}
+
+static PACKED: LazyLock<RwLock<Option<Arc<dyn Packed>>>> = LazyLock::new(RwLock::default);
+
+/// Where settings and imported pictures come from that are in no folder.
+/// `None` (as at the start): nowhere.
+pub fn set_packed(packed: Option<Arc<dyn Packed>>) {
+    *PACKED.write().unwrap_or_else(PoisonError::into_inner) = packed;
+}
+
+fn packed() -> Option<Arc<dyn Packed>> {
+    PACKED
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+/// A file with settings: the one in the folder, else the packed one.
+fn settings_text(path: &Path) -> Option<String> {
+    std::fs::read_to_string(path).ok().or_else(|| {
+        let bytes = packed()?.settings(path)?;
+        String::from_utf8(bytes).ok()
+    })
+}
+
 fn read_meta(file: &Path) -> Meta {
     let path = meta_path(file);
-    let Ok(text) = std::fs::read_to_string(&path) else {
+    let Some(text) = settings_text(&path) else {
         return Meta::default();
     };
     serde_json::from_str(&text).unwrap_or_else(|error| {
@@ -175,7 +210,7 @@ fn read_meta(file: &Path) -> Meta {
 fn folders(file: &Path) -> Vec<Folder> {
     for above in file.ancestors().skip(1) {
         let table = above.join(FOLDERS);
-        let Ok(text) = std::fs::read_to_string(&table) else {
+        let Some(text) = settings_text(&table) else {
             continue;
         };
         let folders: Folders = serde_json::from_str(&text).unwrap_or_else(|error| {
@@ -280,7 +315,64 @@ static CACHE: LazyLock<RwLock<Option<PathBuf>>> = LazyLock::new(RwLock::default)
 /// can be deleted at any time. `None` (as at the start): nothing is kept, and
 /// pictures are not compressed, which takes too long to do in every run.
 pub fn set_cache(folder: Option<PathBuf>) {
+    if let Some(folder) = folder.clone() {
+        // Once in a run of the program, and not in its way.
+        static SWEPT: Once = Once::new();
+        SWEPT.call_once(|| {
+            let started = std::thread::Builder::new()
+                .name("import sweep".to_owned())
+                .spawn(move || {
+                    let removed = sweep(&folder);
+                    if removed > 0 {
+                        let folder = folder.display();
+                        tracing::info!(%folder, removed, "removed what an older version imported");
+                    }
+                });
+            if let Err(error) = started {
+                tracing::warn!(%error, "cannot start the thread that sweeps the import");
+            }
+        });
+    }
     *CACHE.write().unwrap_or_else(PoisonError::into_inner) = folder;
+}
+
+/// Removes the kept files of older versions from a folder of the import:
+/// nothing reads them any more. Only files directly in `textures` and
+/// `meshes` that begin as a kept file does; links are not followed and
+/// everything else stays. Returns how many went.
+fn sweep(cache: &Path) -> usize {
+    use std::io::Read;
+    let kinds = [
+        ("textures", MAGIC, VERSION),
+        (
+            "meshes",
+            crate::model_import::MAGIC,
+            crate::model_import::VERSION,
+        ),
+    ];
+    let mut removed = 0;
+    for (name, magic, version) in kinds {
+        let folder = cache.join(name);
+        // A link in place of the folder leads somewhere else.
+        let real = std::fs::symlink_metadata(&folder).is_ok_and(|m| m.file_type().is_dir());
+        let Some(entries) = std::fs::read_dir(&folder).ok().filter(|_| real) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            // Of the entry itself, not of what a link points to.
+            if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                continue;
+            }
+            let path = entry.path();
+            let mut head = [0; 8];
+            let read = std::fs::File::open(&path).and_then(|mut file| file.read_exact(&mut head));
+            let of = u32::from_le_bytes([head[4], head[5], head[6], head[7]]);
+            if read.is_ok() && head[..4] == magic[..] && of < version {
+                removed += usize::from(std::fs::remove_file(&path).is_ok());
+            }
+        }
+    }
+    removed
 }
 
 pub fn cache() -> Option<PathBuf> {
@@ -308,15 +400,101 @@ pub fn cache_beside(assets: &Path) -> PathBuf {
     }
 }
 
+/// The size [`shrink`] gives a picture of this size.
+pub fn shrunk_size((width, height): (u32, u32), max: u32) -> (u32, u32) {
+    let longer = width.max(height);
+    if max == 0 || longer <= max {
+        return (width, height);
+    }
+    let scaled = |side: u32| ((u64::from(side) * u64::from(max)) / u64::from(longer)).max(1) as u32;
+    (scaled(width), scaled(height))
+}
+
+fn picture_format(bytes: &[u8]) -> Result<image::ImageFormat, String> {
+    match image::guess_format(bytes) {
+        Ok(format @ (image::ImageFormat::Png | image::ImageFormat::Jpeg)) => Ok(format),
+        _ => Err("neither a PNG nor a JPEG picture".into()),
+    }
+}
+
+/// Width and height of a PNG or JPEG file, from its first bytes: nothing is
+/// decoded.
+pub fn picture_size(bytes: &[u8]) -> Result<(u32, u32), String> {
+    let format = picture_format(bytes)?;
+    let reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
+    reader.into_dimensions().map_err(|e| e.to_string())
+}
+
+/// Whether a PNG or JPEG file has its end, without decoding it: a file that
+/// was cut off has not.
+pub(crate) fn picture_is_whole(bytes: &[u8]) -> bool {
+    let end: &[u8] = match picture_format(bytes) {
+        Ok(image::ImageFormat::Png) => b"IEND",
+        Ok(_) => &[0xff, 0xd9],
+        Err(_) => return false,
+    };
+    // Some programs write a few bytes more after it.
+    let last = &bytes[bytes.len().saturating_sub(256)..];
+    last.windows(end.len()).any(|part| part == end)
+}
+
+/// Size and RGBA of a PNG or JPEG file, grey or coloured, with 8 bits for
+/// each number whatever the file has.
+pub fn decode_picture(bytes: &[u8]) -> Result<((u32, u32), Vec<u8>), String> {
+    use image::DynamicImage as Image;
+    let format = picture_format(bytes)?;
+    let image = image::load_from_memory_with_format(bytes, format).map_err(|e| e.to_string())?;
+    let (channels, each) = match &image {
+        Image::ImageLuma8(_) => (1, 1),
+        Image::ImageLumaA8(_) => (2, 1),
+        Image::ImageRgb8(_) => (3, 1),
+        Image::ImageRgba8(_) => (4, 1),
+        Image::ImageLuma16(_) => (1, 2),
+        Image::ImageLumaA16(_) => (2, 2),
+        Image::ImageRgb16(_) => (3, 2),
+        Image::ImageRgba16(_) => (4, 2),
+        Image::ImageRgb32F(_) => (3, 4),
+        Image::ImageRgba32F(_) => (4, 4),
+        _ => return Err("a kind of picture that is not known".into()),
+    };
+    let size = (image.width(), image.height());
+    Ok((size, rgba8(channels, each, &image.into_bytes())))
+}
+
+/// Pixels of `channels` numbers with `each` bytes (1, 2, or 4 for a
+/// fraction) as RGBA with one byte each.
+pub(crate) fn rgba8(channels: usize, each: usize, raw: &[u8]) -> Vec<u8> {
+    let channel = |pixel: &[u8], i: usize| match each {
+        1 => pixel[i],
+        2 => u16::from_ne_bytes([pixel[i * 2], pixel[i * 2 + 1]]).to_be_bytes()[0],
+        _ => {
+            let at = i * 4;
+            let value = [pixel[at], pixel[at + 1], pixel[at + 2], pixel[at + 3]];
+            (f32::from_ne_bytes(value) * 255.0 + 0.5) as u8
+        }
+    };
+    let pixels = raw.chunks_exact(channels * each);
+    pixels
+        .flat_map(|pixel| {
+            let c = |i| channel(pixel, i);
+            match channels {
+                1 => [c(0), c(0), c(0), 255],
+                2 => [c(0), c(0), c(0), c(1)],
+                3 => [c(0), c(1), c(2), 255],
+                _ => [c(0), c(1), c(2), c(3)],
+            }
+        })
+        .collect()
+}
+
 /// A picture made so small that its longer side is `max` pixels. Colours are
 /// averaged as light, and what is transparent does not lend its colour.
 pub fn shrink((width, height): (u32, u32), rgba: &[u8], max: u32) -> ((u32, u32), Vec<u8>) {
-    let longer = width.max(height);
-    if max == 0 || longer <= max || rgba.len() as u64 != u64::from(width) * u64::from(height) * 4 {
+    let (new_width, new_height) = shrunk_size((width, height), max);
+    let same = (new_width, new_height) == (width, height);
+    if same || rgba.len() as u64 != u64::from(width) * u64::from(height) * 4 {
         return ((width, height), rgba.to_vec());
     }
-    let scaled = |side: u32| ((u64::from(side) * u64::from(max)) / u64::from(longer)).max(1) as u32;
-    let (new_width, new_height) = (scaled(width), scaled(height));
     static LINEAR: LazyLock<[f32; 256]> =
         LazyLock::new(|| std::array::from_fn(|i| srgb_to_linear(i as f32 / 255.0)));
     let linear = &*LINEAR;
@@ -516,7 +694,7 @@ pub(crate) fn compress_levels(
 }
 
 /// Changes with how what is kept is made, so that old files are not read.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 const MAGIC: &[u8; 4] = b"MMOI";
 /// The bytes before the blocks.
 const HEADER: usize = 24;
@@ -532,12 +710,55 @@ pub(crate) struct Kept {
     pub bytes: Vec<u8>,
 }
 
+/// Where a picture is kept, from the folder of the import.
+fn kept_name(key: u64) -> String {
+    format!("textures/{key:016x}.tex")
+}
+
 fn kept_path(cache: &Path, key: u64) -> PathBuf {
-    cache.join("textures").join(format!("{key:016x}.tex"))
+    cache.join(kept_name(key))
+}
+
+/// What the folder of the import has under this name, else what was packed.
+pub(crate) fn kept_file<T>(
+    cache: &Path,
+    name: &str,
+    read: impl Fn(Vec<u8>) -> Option<T>,
+) -> Option<T> {
+    let here = std::fs::read(cache.join(name)).ok().and_then(&read);
+    here.or_else(|| read(packed()?.kept(name)?))
+}
+
+/// The pictures each folder of the import had when it was first asked.
+static LISTED: LazyLock<Mutex<HashMap<PathBuf, HashSet<u64>>>> = LazyLock::new(Mutex::default);
+
+/// Whether a picture was kept before this run, without opening it: the
+/// folder is listed once. A picture that is kept during the run is not
+/// noticed, and a file that is listed may still turn out to be of no use.
+pub(crate) fn is_kept(cache: &Path, key: u64) -> bool {
+    let listed = {
+        let mut listed = LISTED.lock().unwrap_or_else(PoisonError::into_inner);
+        let keys = listed.entry(cache.to_owned()).or_insert_with(|| {
+            let entries = std::fs::read_dir(cache.join("textures")).ok();
+            let names = entries.into_iter().flatten().flatten();
+            names
+                .filter_map(|entry| {
+                    let name = entry.file_name();
+                    let number = name.to_str()?.strip_suffix(".tex")?;
+                    u64::from_str_radix(number, 16).ok()
+                })
+                .collect()
+        });
+        keys.contains(&key)
+    };
+    listed || packed().is_some_and(|packed| packed.has_kept(&kept_name(key)))
 }
 
 pub(crate) fn kept_texture(cache: &Path, key: u64) -> Option<Kept> {
-    let mut bytes = std::fs::read(kept_path(cache, key)).ok()?;
+    kept_file(cache, &kept_name(key), read_kept)
+}
+
+fn read_kept(mut bytes: Vec<u8>) -> Option<Kept> {
     let number = |at: usize| {
         let part = bytes.get(at..at + 4)?;
         Some(u32::from_le_bytes([part[0], part[1], part[2], part[3]]))
@@ -828,6 +1049,114 @@ mod tests {
         set_sound(&frame, &usual_sound(&frame)).unwrap();
         assert!(!meta_path(&frame).exists());
         std::fs::remove_dir_all(assets).unwrap();
+    }
+
+    #[test]
+    fn settings_and_kept_pictures_are_found_among_packed_files() {
+        struct Set(PathBuf);
+        impl Packed for Set {
+            fn settings(&self, file: &Path) -> Option<Vec<u8>> {
+                let inside = file.strip_prefix(&self.0).ok()?;
+                match inside.to_str()?.replace('\\', "/").as_str() {
+                    "import.json" => Some(
+                        br#"{"folders": [{"folder": "ui", "texture": {"sharp": true}}]}"#.to_vec(),
+                    ),
+                    "ui/a.png.meta" => Some(br#"{"texture": {"max_size": 64}}"#.to_vec()),
+                    _ => None,
+                }
+            }
+            fn has_kept(&self, name: &str) -> bool {
+                name == kept_name(77)
+            }
+            fn kept(&self, name: &str) -> Option<Vec<u8>> {
+                let mut bytes = MAGIC.to_vec();
+                for number in [VERSION, Form::Rgba.number(), 1, 1, 1] {
+                    bytes.extend(number.to_le_bytes());
+                }
+                bytes.extend([1, 2, 3, 4]);
+                (name == kept_name(77)).then_some(bytes)
+            }
+        }
+        // Nothing of this is in a folder.
+        let assets = folder("packed");
+        let cache = assets.join("cache");
+        set_packed(Some(Arc::new(Set(assets.clone()))));
+        let how = texture(&assets.join("ui/a.png"));
+        assert_eq!((how.sharp, how.max_size), (true, 64));
+        assert_eq!(texture(&assets.join("ui/b.png")).max_size, 0);
+        assert!(!texture(&assets.join("models/a.png")).sharp);
+        assert!(is_kept(&cache, 77) && !is_kept(&cache, 78));
+        let kept = kept_texture(&cache, 77).expect("packed");
+        assert_eq!((kept.size, kept.bytes), ((1, 1), vec![1, 2, 3, 4]));
+        assert!(kept_texture(&cache, 78).is_none());
+        // What is in the folder comes first.
+        std::fs::write(
+            assets.join("ui/a.png.meta"),
+            r#"{"texture": {"max_size": 8}}"#,
+        )
+        .unwrap();
+        assert_eq!(texture(&assets.join("ui/a.png")).max_size, 8);
+        set_packed(None);
+        std::fs::remove_dir_all(assets).unwrap();
+    }
+
+    #[test]
+    fn only_what_an_older_version_kept_is_swept() {
+        let cache = folder("sweep");
+        let file = |name: &str, magic: &[u8; 4], version: u32| {
+            let path = cache.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let bytes = [&magic[..], &version.to_le_bytes(), &[0; 20]].concat();
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        let mesh = (crate::model_import::MAGIC, crate::model_import::VERSION);
+        let old = [
+            file("textures/old.tex", MAGIC, VERSION - 1),
+            file("textures/older.tex", MAGIC, 0),
+        ];
+        let stay = [
+            file("textures/now.tex", MAGIC, VERSION),
+            file("textures/newer.tex", MAGIC, VERSION + 1),
+            file("textures/other.bc7", b"BC7!", 0),
+            // A mesh in the wrong folder is not a picture of an older version.
+            file("textures/mesh.tex", mesh.0, 0),
+            file("meshes/now.mesh", mesh.0, mesh.1),
+            file("textures/deeper/old.tex", MAGIC, 0),
+            file("elsewhere/old.tex", MAGIC, 0),
+            file("old.tex", MAGIC, 0),
+        ];
+        std::fs::write(cache.join("textures/short.tex"), b"MMO").unwrap();
+        assert_eq!(sweep(&cache), 2);
+        assert!(old.iter().all(|file| !file.exists()));
+        assert!(stay.iter().all(|file| file.exists()));
+        assert!(cache.join("textures/short.tex").exists());
+        assert_eq!(sweep(&cache), 0);
+        // A folder that is not there is no trouble.
+        assert_eq!(sweep(&cache.join("nothing")), 0);
+        std::fs::remove_dir_all(cache).unwrap();
+    }
+
+    #[test]
+    fn the_size_of_a_picture_is_read_without_its_pixels() {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, 3000, 1000);
+        encoder.set_color(png::ColorType::Grayscale);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&vec![7; 3_000_000]).unwrap();
+        writer.finish().unwrap();
+        // The beginning of the file is enough.
+        assert_eq!(picture_size(&bytes[..64]), Ok((3000, 1000)));
+        assert_eq!(shrunk_size((3000, 1000), 2048), (2048, 682));
+        assert_eq!(shrunk_size((3000, 1000), 0), (3000, 1000));
+        let (size, pixels) = decode_picture(&bytes).unwrap();
+        assert_eq!(
+            (size, &pixels[..8]),
+            ((3000, 1000), &[7, 7, 7, 255, 7, 7, 7, 255][..])
+        );
+        assert_eq!(shrink(size, &pixels, 2048).0, shrunk_size(size, 2048));
+        assert!(picture_size(b"GIF89a").is_err() && decode_picture(&bytes[..64]).is_err());
+        assert!(picture_is_whole(&bytes) && !picture_is_whole(&bytes[..bytes.len() - 12]));
     }
 
     #[test]

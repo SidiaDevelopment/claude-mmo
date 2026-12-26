@@ -98,4 +98,20 @@ of that part.
 
 `DefaultHasher::new()` gives the same number in every run of the same
 compiler. That is enough for a folder that can be thrown away, and not
-enough for anything that is checked in or sent.
+enough for anything that is checked in or sent. The bytes of a picture's
+file are hashed with BLAKE3 (fast, and the hash a bundle has anyway); only
+the numbers made of that hash and the settings come from `DefaultHasher`.
+
+### Reading the size of a picture without decoding it
+
+`engine::import::picture_size(bytes)` (PNG and JPEG) needs only the first
+bytes of the file. The `image` crate does it:
+`ImageReader::with_format(Cursor::new(bytes), format).into_dimensions()`.
+
+### The `gltf` crate reads no file if it is not asked to
+
+`Gltf::from_slice` parses, `buffer::Data::from_source_and_blob(source,
+None, &mut blob)` takes the part inside a `.glb` or a `data:` address, and
+`gltf::buffer::Data(bytes)` wraps bytes that came from anywhere (filled up
+to a multiple of four, as the crate does). `image::Data::from_source`
+wants a folder even for a picture inside the model; any path will do.

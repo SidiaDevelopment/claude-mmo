@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Weak};
+use std::sync::{Arc, LazyLock, OnceLock, Weak};
 
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::{DeviceExt, TextureDataOrder};
@@ -223,6 +223,7 @@ impl Textures {
                 count: 1,
                 pixels: pixel.to_vec(),
                 form,
+                keep: true,
             };
             Arc::new(Picture::new(device, queue, &mips, format, Arc::default()))
         };
@@ -237,6 +238,11 @@ impl Textures {
             vec![white],
             None,
         );
+        let blocks = device
+            .features()
+            .contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
+        // The first device is the one of the program.
+        let _ = BLOCKS.set(blocks);
         Self {
             layout: plain_layout,
             detailed_layout: layout("detailed material", &detailed),
@@ -244,9 +250,7 @@ impl Textures {
             memory: Arc::default(),
             white: Arc::new(white),
             flat,
-            blocks: device
-                .features()
-                .contains(wgpu::Features::TEXTURE_COMPRESSION_BC),
+            blocks,
             skip: std::cell::Cell::new(0),
             samplers,
             known: RefCell::default(),
@@ -311,7 +315,7 @@ impl Textures {
 
         // In the order of the bindings.
         let color = |texture: &Arc<TextureData>| {
-            let key = hash(|h| (0u8, texture.content_hash(), cutoff.map(f32::to_bits)).hash(h));
+            let key = color_key(texture, cutoff);
             let how = texture.import();
             self.picture(device, queue, key, COLORS, how, || {
                 Mips::new(texture, cutoff)
@@ -331,20 +335,7 @@ impl Textures {
             } else {
                 Last::Metallic
             };
-            let key = hash(|h| {
-                (1u8, ground, detail.roughness.to_bits()).hash(h);
-                detail.metallic.to_bits().hash(h);
-                detail.normal.as_ref().map(|n| n.scale.to_bits()).hash(h);
-                let optional = [
-                    detail.normal.as_ref().map(|n| &n.texture),
-                    detail.metallic_roughness.as_ref(),
-                    detail.height.as_ref().map(|m| &m.texture),
-                    color.filter(|_| detail.height.is_none()),
-                ];
-                optional
-                    .map(|texture| texture.map(|t| t.content_hash()))
-                    .hash(h);
-            });
+            let key = detail_key(detail, ground, color);
             if ground {
                 // As it is, in one picture: with three layers, two pictures
                 // for each are three more to read for every pixel, which
@@ -361,7 +352,7 @@ impl Textures {
             // Packed once for both, and only if one of them is not known.
             let parts = RefCell::new(None);
             let part = |part: u8| {
-                let key = hash(|h| (key, part).hash(h));
+                let key = part_key(key, part);
                 self.picture(device, queue, key, NUMBERS, of_surface, || {
                     let mut parts = parts.borrow_mut();
                     let parts = parts.get_or_insert_with(|| split(&pack(detail, &last)).map(Some));
@@ -456,9 +447,8 @@ impl Textures {
         make: impl FnOnce() -> Mips,
     ) -> Arc<Picture> {
         let skip = self.skip.get();
-        let compress = how.compress && self.blocks;
         // What is kept has all of its versions.
-        let kept = hash(|h| (key, how.mipmaps, compress).hash(h));
+        let (kept, compress) = kept_key(key, &how, self.blocks);
         let key = hash(|h| (kept, skip).hash(h));
         let mut pictures = self.pictures.borrow_mut();
         pictures.retain(|_, picture| picture.strong_count() > 0);
@@ -483,6 +473,75 @@ impl Textures {
             *entry = Arc::downgrade(&new);
             new
         })
+    }
+}
+
+/// Whether the first device of the program reads compressed pictures; empty
+/// as long as there is none.
+static BLOCKS: OnceLock<bool> = OnceLock::new();
+
+/// What names the picture of a colour texture, before [`kept_key`].
+fn color_key(texture: &TextureData, cutoff: Option<f32>) -> u64 {
+    hash(|h| (0u8, texture.content_hash(), cutoff.map(f32::to_bits)).hash(h))
+}
+
+/// What names the packed maps of a detail. `color`: of a layer with relief.
+fn detail_key(detail: &Detail, ground: bool, color: Option<&Arc<TextureData>>) -> u64 {
+    hash(|h| {
+        (1u8, ground, detail.roughness.to_bits()).hash(h);
+        detail.metallic.to_bits().hash(h);
+        detail.normal.as_ref().map(|n| n.scale.to_bits()).hash(h);
+        let optional = [
+            detail.normal.as_ref().map(|n| &n.texture),
+            detail.metallic_roughness.as_ref(),
+            detail.height.as_ref().map(|m| &m.texture),
+            color.filter(|_| detail.height.is_none()),
+        ];
+        optional
+            .map(|texture| texture.map(|t| t.content_hash()))
+            .hash(h);
+    })
+}
+
+/// One of the two pictures of [`split`].
+fn part_key(detail: u64, part: u8) -> u64 {
+    hash(|h| (detail, part).hash(h))
+}
+
+/// Under which number a picture is kept, and whether as blocks.
+fn kept_key(key: u64, how: &TextureImport, blocks: bool) -> (u64, bool) {
+    let compress = how.compress && blocks;
+    (hash(|h| (key, how.mipmaps, compress).hash(h)), compress)
+}
+
+/// Reads the pixels of the pictures of a model's material now, on the
+/// thread that loads it, unless what [`Textures::upload`] makes of them was
+/// kept before: then nobody will ask for them. Without this they would be
+/// read when the material is uploaded, on the thread of the window.
+/// Nothing is read as long as the program has no graphics device.
+pub(crate) fn decode_ahead(material: &Material) {
+    let Some(&blocks) = BLOCKS.get() else {
+        return;
+    };
+    let cache = import::cache();
+    let is_kept = |key: u64, how: &TextureImport| {
+        let (kept, _) = kept_key(key, how, blocks);
+        cache.as_ref().is_some_and(|c| import::is_kept(c, kept))
+    };
+    let cutoff = material.alpha_cutoff.filter(|c| *c > 0.0);
+    let texture = &material.texture;
+    if !is_kept(color_key(texture, cutoff), &texture.import()) {
+        texture.pixels();
+    }
+    let detail = &material.detail;
+    if *detail == Detail::default() {
+        return;
+    }
+    let key = detail_key(detail, false, None);
+    if !(0..2).all(|part| is_kept(part_key(key, part), &texture.import())) {
+        maps(detail).for_each(|map| {
+            map.pixels();
+        });
     }
 }
 
@@ -618,6 +677,9 @@ pub(super) struct Mips {
     pub count: u32,
     pub pixels: Vec<u8>,
     pub form: Form,
+    /// `false`: made of a picture that could not be read. It is shown, but
+    /// not kept for the next run.
+    pub keep: bool,
 }
 
 impl Mips {
@@ -684,9 +746,13 @@ impl Mips {
                 count: kept.count,
                 pixels: kept.bytes,
                 form: kept.form,
+                keep: true,
             };
         }
         let plain = make();
+        if !plain.keep {
+            return plain;
+        }
         let (width, height) = plain.size;
         let blocks = match plain.form {
             Form::Rgba => Blocks::Bc7,
@@ -727,6 +793,7 @@ impl Mips {
             count,
             pixels,
             form: Form::Rgba,
+            keep: true,
         }
     }
 
@@ -763,6 +830,7 @@ impl Mips {
             count,
             pixels,
             form: Form::Rgba,
+            keep: texture.is_sound(),
         }
     }
 }

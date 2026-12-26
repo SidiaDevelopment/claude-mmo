@@ -62,6 +62,10 @@ struct Options {
     /// Models directory [default: `assets`, found like the data directory]
     #[arg(long)]
     assets: Option<PathBuf>,
+    /// Take what is not in the models directory from the bundles in this
+    /// folder [default: `bundles` beside the models directory, if there]
+    #[arg(long, value_name = "FOLDER")]
+    bundles: Option<PathBuf>,
     /// Log in at once with the user and password in this JSON file. If a script
     /// logs in itself, the file is not used.
     #[arg(long, value_name = "FILE")]
@@ -275,6 +279,9 @@ fn run(options: Options) -> anyhow::Result<()> {
     let as_they_are = std::env::var_os("MMO_IMPORT").is_some_and(|v| v == "off");
     if !as_they_are {
         engine::import::set_cache(Some(engine::import::cache_beside(&assets)));
+    }
+    if let Some(folder) = &options.bundles {
+        assets::Files::use_bundles(folder)?;
     }
     if let Some(folder) = &options.dump_layout {
         return view::dump::dump(&GameData::load(data)?, &assets, folder);

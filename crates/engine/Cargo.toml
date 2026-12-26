@@ -22,6 +22,10 @@ glam = { version = "0.34.4", features = ["bytemuck"] }
 gltf = { version = "1.4.1", default-features = false, features = ["utils", "names", "import"] }
 kira = { version = "0.12.6", default-features = false, features = ["cpal", "wav", "pcm"] }
 png = "0.18.1"
+# Pictures of models, as `gltf` reads them: the same version and kinds.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+# What a picture file is known by; the same hash as in a bundle.
+blake3 = "1"
 pollster = "0.4"
 thiserror.workspace = true
 tracing.workspace = true

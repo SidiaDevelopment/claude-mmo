@@ -19,8 +19,20 @@ worktree, the tests that need certificates can only pass on `main`.
 
 **Cause:** a picture that is read from a file carries how it is imported
 (`TextureData::import`), and that is part of what makes two pictures equal.
+Two pictures from files are equal if the bytes of the files are; a file
+with other bytes that shows the same is another picture.
 **Fix:** read both the same way, or give both the same
-`with_import(..)`. The size limit is not carried: it is applied on reading.
+`with_import(..)`. The size limit is not carried: the picture has the
+smaller size from the start. A picture from a file and one made in memory
+are compared by their pixels.
+
+### A test wants to know that a picture was not decoded
+
+`TextureData::is_decoded()` of that picture. Do not use the count
+`TextureData::decoded()` in a test: tests run at the same time. In the unit
+tests of the engine a model's pictures may be decoded when it is loaded,
+because other tests there make a graphics device (see `decode_ahead`); the
+tests under `crates/engine/tests` never have one.
 
 ### A test that fails on `main` too
 

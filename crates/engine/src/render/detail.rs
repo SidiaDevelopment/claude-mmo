@@ -69,7 +69,9 @@ pub(super) fn pack(detail: &Detail, last: &Last) -> Mips {
             pixels.extend(encode(right, up, roughness.max(SMOOTHEST), last));
         }
     }
-    Mips::build((width, height_), pixels, halve)
+    let mut mips = Mips::build((width, height_), pixels, halve);
+    mips.keep = sources.iter().flatten().all(|texture| texture.is_sound());
+    mips
 }
 
 /// The picture of [`pack`] as two: the direction, and the roughness with the
@@ -82,6 +84,7 @@ pub(super) fn split(packed: &Mips) -> [Mips; 2] {
         count: packed.count,
         pixels: pixels.iter().flat_map(|p| [p[from], p[from + 1]]).collect(),
         form: Form::Rg,
+        keep: packed.keep,
     };
     [part(0), part(2)]
 }

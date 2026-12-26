@@ -43,7 +43,27 @@ cargo run -p bundle -- list FOLDER
 `--with import=.import` packs what was imported (see
 `crates/engine/IMPORT.md`) beside the assets, so that a player's first run
 does not have to compress anything. Files and folders whose name begins
-with a dot are left out.
+with a dot are left out; `import.json` and the `.meta` files are packed
+like everything else.
+
+## The client reads them
+
+`client/src/assets/files.rs` takes a file from `assets` if it is there,
+and else from the bundles: in a folder `bundles` beside `assets` that has
+a `bundles.json`, or in the folder `--bundles FOLDER` names. Without such
+a folder nothing changes. So a set can be tried without moving anything:
+
+```
+cargo run -p bundle -- pack assets OUT --with import=.import
+mmo-client --assets FOLDER --bundles OUT
+```
+
+where `FOLDER` holds only what is not read from bundles yet (see below).
+How a file is imported (`import.json`, `.meta`) is found in the bundles
+too, and what was packed under `import/` is used where the folder of the
+import has nothing: pictures and meshes are then neither decoded nor made.
+The numbers in `import/` only fit the program that made them: pack with
+the folder the same build has filled.
 
 ## In code
 
@@ -53,8 +73,15 @@ with a dot are left out.
 
 ## Not there yet
 
-* The engine does not read from bundles; it reads files.
+* These are still read as files and have to be in `assets`: the effects
+  (`assets/vfx`, read and watched by `crates/vfx`, with their pictures) and
+  the interface (`assets/ui`: screens, components, panels and images, read
+  by `crates/interface`, which finds the folder by itself). The game data
+  (`data/`) is not part of the assets and is not packed.
+* The editor reads files only.
 * The pictures are packed as PNG, and what was imported of them besides.
-  Leaving the PNG out needs an import that is named by the path of a
-  picture and not by its contents.
+  A picture is known by the bytes of its file, so the client still reads
+  each PNG once to hash it, and the first bytes for its size. The hash is
+  the one the bundle already has in its list: with that and the sizes in
+  the list, the PNG files could be left out of a set that has `import/`.
 * Sounds are packed as they are (`.wav`).
