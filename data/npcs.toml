@@ -1,8 +1,10 @@
 # Non-player characters. Placed on maps with [[npc]] entries in the map file.
+# `id` is permanent, see items.toml.
 # `sells` lists item keys; the price is each item's `value`. Any shop NPC also
 # buys items from players at a quarter of their value.
 
 [[npc]]
+id = 1
 key = "merchant"
 name = "Marla the Merchant"
 model = "models/merchant.gltf"

@@ -1,0 +1,200 @@
+# What the people of data/maps/<map>.people.toml can be doing, named there by `key`.
+# `id` is permanent: see items.toml. How an activity looks is up to the client
+# (assets/models/townsfolk.toml); one that it does not know it shows as standing.
+#
+# Which ones the game uses by itself is in game.toml, [townsfolk].
+
+[[activity]]
+id = 1
+key = "walk"
+name = "Walking"
+
+[[activity]]
+id = 2
+key = "inside"
+name = "Indoors"
+
+[[activity]]
+id = 3
+key = "sleep"
+name = "Sleeping"
+
+[[activity]]
+id = 4
+key = "stand"
+name = "Standing"
+
+[[activity]]
+id = 5
+key = "sit"
+name = "Sitting"
+
+[[activity]]
+id = 6
+key = "bake"
+name = "Baking"
+
+[[activity]]
+id = 7
+key = "carry"
+name = "Carrying"
+
+[[activity]]
+id = 8
+key = "chat"
+name = "Chatting"
+
+[[activity]]
+id = 9
+key = "chop_wood"
+name = "Chopping wood"
+
+[[activity]]
+id = 10
+key = "drink"
+name = "Drinking"
+
+[[activity]]
+id = 11
+key = "feed_animals"
+name = "Feeding the animals"
+
+[[activity]]
+id = 12
+key = "fetch_water"
+name = "Fetching water"
+
+[[activity]]
+id = 13
+key = "fish"
+name = "Fishing"
+
+[[activity]]
+id = 14
+key = "gather"
+name = "Gathering herbs"
+
+[[activity]]
+id = 15
+key = "guard"
+name = "Keeping guard"
+
+[[activity]]
+id = 16
+key = "hammer"
+name = "Hammering"
+
+[[activity]]
+id = 17
+key = "hang_fish"
+name = "Hanging up fish"
+
+[[activity]]
+id = 18
+key = "hang_laundry"
+name = "Hanging up laundry"
+
+[[activity]]
+id = 19
+key = "lift_sacks"
+name = "Lifting sacks"
+
+[[activity]]
+id = 20
+key = "light_lamp"
+name = "Lighting a lamp"
+
+[[activity]]
+id = 21
+key = "look_out"
+name = "Looking out"
+
+[[activity]]
+id = 22
+key = "mend_net"
+name = "Mending a net"
+
+[[activity]]
+id = 23
+key = "pitch_hay"
+name = "Pitching hay"
+
+[[activity]]
+id = 24
+key = "play"
+name = "Playing"
+
+[[activity]]
+id = 25
+key = "pray"
+name = "Praying"
+
+[[activity]]
+id = 26
+key = "read"
+name = "Reading"
+
+[[activity]]
+id = 27
+key = "saw"
+name = "Sawing"
+
+[[activity]]
+id = 28
+key = "scrape_hide"
+name = "Scraping a hide"
+
+[[activity]]
+id = 29
+key = "sell"
+name = "Selling"
+
+[[activity]]
+id = 30
+key = "serve"
+name = "Serving"
+
+[[activity]]
+id = 31
+key = "spin"
+name = "Spinning"
+
+[[activity]]
+id = 32
+key = "stir"
+name = "Stirring"
+
+[[activity]]
+id = 33
+key = "sweep"
+name = "Sweeping"
+
+[[activity]]
+id = 34
+key = "tar_boat"
+name = "Tarring a boat"
+
+[[activity]]
+id = 35
+key = "tend_bees"
+name = "Tending the bees"
+
+[[activity]]
+id = 36
+key = "tend_fire"
+name = "Tending the fire"
+
+[[activity]]
+id = 37
+key = "tend_garden"
+name = "Tending the garden"
+
+[[activity]]
+id = 38
+key = "wash"
+name = "Washing"
+
+[[activity]]
+id = 39
+key = "work_bellows"
+name = "Working the bellows"

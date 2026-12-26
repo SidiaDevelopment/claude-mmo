@@ -1,0 +1,16 @@
+# Numbers that no thing may have any more, for each kind.
+#
+# Whoever deletes an item, a monster, a map, ... adds its `id` here. The
+# database stores these numbers: if a new thing got the number of a deleted
+# one, what players still have of the old thing would become the new one. The
+# loader refuses data that uses a number from this file.
+#
+# The numbers of deleted persons and spots are in the people file of their map
+# (`retired_persons`, `retired_spots`), which is generated.
+
+item = []
+monster = []
+npc = []
+skill = []
+map = []
+activity = []

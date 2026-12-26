@@ -1,19 +1,32 @@
 //! Formats of the files under `data/` and a loader that validates them.
 //!
+//! Every thing has a data holder: a plain, serialisable value with the number
+//! that identifies it, its text key, its name and its balancing. In the files
+//! the holders refer to each other by key; the loader replaces that by ids,
+//! and from there on only ids are compared, stored and sent.
+//!
 //! The core is authoritative for everything in here; the client and the bots
 //! load the same files for display and prediction. Only the lead changes the
 //! formats.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use serde::Deserialize;
+use ids::{ActivityId, Id, ItemId, MapId, MonsterId, NpcId, SkillId};
+use serde::{Deserialize, Serialize};
 
+use numbers::{Entry, File, Numbers};
+use people::PeopleFile;
+
+mod numbers;
 mod people;
+mod registry;
 mod terrain;
 
-pub use people::{DayEntry, People, Person, PersonKind, Pose, Route, Spot, HOME};
+pub use ids;
+pub use people::{DayEntry, People, Person, PersonKind, Pose, Route, Spot, Stay};
+pub use registry::{Registry, Thing};
 pub use terrain::{sin_cos_degrees, Heightfield, Terrain, TerrainConfig};
 
 #[derive(Debug, thiserror::Error)]
@@ -34,7 +47,7 @@ pub enum DataError {
 
 // ------------------------------------------------------------- game.toml ---
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GameConfig {
     pub player: PlayerConfig,
@@ -49,7 +62,7 @@ pub struct GameConfig {
     pub terrain: TerrainConfig,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProgressionConfig {
     pub max_level: u8,
@@ -81,7 +94,7 @@ impl ProgressionConfig {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LogoutConfig {
     /// A requested logout takes this long, and a character whose client is
@@ -93,7 +106,7 @@ pub struct LogoutConfig {
     pub combat_seconds: u8,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EconomyConfig {
     /// Fraction of an item's `value` a shop pays when buying it from a player.
@@ -107,7 +120,7 @@ pub struct EconomyConfig {
     pub trade_invite_secs: u32,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PartyConfig {
     /// Party members on the same map within this distance of the kill share
@@ -119,9 +132,13 @@ pub struct PartyConfig {
 }
 
 /// How the people of `maps/<key>.people.toml` go about their day.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TownsfolkConfig {
+    /// What somebody does who is on the way to somewhere.
+    pub walking: ActivityId,
+    /// What somebody does who is in a building, and so not to be seen.
+    pub indoors: ActivityId,
     /// Metres per second.
     pub walk_speed: f32,
     pub child_speed: f32,
@@ -158,7 +175,7 @@ impl TownsfolkConfig {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlayerConfig {
     pub max_hp: u32,
@@ -174,10 +191,10 @@ pub struct PlayerConfig {
     pub mana_regen_per_5s: u32,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorldConfig {
-    pub start_map: String,
+    pub start_map: MapId,
     pub view_distance: f32,
     pub loot_lifetime_secs: u32,
     pub loot_pickup_range: f32,
@@ -187,7 +204,7 @@ pub struct WorldConfig {
 
 // ------------------------------------------------------------ items.toml ---
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ItemKind {
     Weapon,
@@ -212,9 +229,10 @@ impl ItemKind {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ItemDef {
+    pub id: ItemId,
     pub key: String,
     pub name: String,
     pub kind: ItemKind,
@@ -252,26 +270,20 @@ fn one_f32() -> f32 {
     1.0
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ItemsFile {
-    #[serde(default)]
-    item: Vec<ItemDef>,
-}
-
 // --------------------------------------------------------- monsters.toml ---
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LootEntry {
-    pub item: String,
+    pub item: ItemId,
     /// Probability 0..=1, rolled independently per entry.
     pub chance: f32,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MonsterDef {
+    pub id: MonsterId,
     pub key: String,
     pub name: String,
     /// Path under `assets/`, used by the client only.
@@ -301,18 +313,12 @@ pub struct MonsterDef {
     pub loot: Vec<LootEntry>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct MonstersFile {
-    #[serde(default)]
-    monster: Vec<MonsterDef>,
-}
-
 // ----------------------------------------------------------- skills.toml ---
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SkillDef {
+    pub id: SkillId,
     pub key: String,
     pub name: String,
     pub effect: SkillEffect,
@@ -332,7 +338,7 @@ pub struct SkillDef {
     pub hotkey: u8,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SkillEffect {
     /// Hits the targeted enemy.
@@ -343,16 +349,9 @@ pub enum SkillEffect {
     Heal,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SkillsFile {
-    #[serde(default)]
-    skill: Vec<SkillDef>,
-}
-
 // ------------------------------------------------------- maps/<key>.toml ---
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "shape", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Obstacle {
     /// Box. `center` and `half_extents` are [x, z].
@@ -374,39 +373,39 @@ pub enum Obstacle {
     },
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Spawner {
-    pub monster: String,
+    pub monster: MonsterId,
     pub center: [f32; 2],
     pub radius: f32,
     pub count: u32,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Portal {
     pub name: String,
     pub center: [f32; 2],
     pub radius: f32,
-    pub target_map: String,
+    pub target_map: MapId,
     /// Where the character appears on the target map.
     pub target_pos: [f32; 2],
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NpcPlacement {
-    /// Key from npcs.toml.
-    pub npc: String,
+    pub npc: NpcId,
     pub position: [f32; 2],
     #[serde(default)]
     pub yaw: f32,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MapDef {
+    pub id: MapId,
     pub key: String,
     pub name: String,
     /// No fighting here: attacks and damaging skills are refused.
@@ -426,45 +425,36 @@ pub struct MapDef {
     #[serde(default)]
     pub npc: Vec<NpcPlacement>,
     /// The ground, if the map file has a `[terrain]` section with a height
-    /// file. None: flat at height 0. Set by [`GameData::load`].
-    #[serde(default, deserialize_with = "loaded_later")]
+    /// file. None: flat at height 0. Set by [`GameData::load`]; the pictures
+    /// it is made of are files of their own.
+    #[serde(skip)]
     pub terrain: Option<Arc<Terrain>>,
-}
-
-/// The section is read as a [`MapTerrain`], because the pictures in it are
-/// files of their own.
-fn loaded_later<'de, D: serde::Deserializer<'de>>(
-    section: D,
-) -> Result<Option<Arc<Terrain>>, D::Error> {
-    serde::de::IgnoredAny::deserialize(section)?;
-    Ok(None)
-}
-
-/// The part of a map file that [`MapDef`] leaves out.
-#[derive(Deserialize)]
-struct MapTerrain {
-    terrain: Option<terrain::TerrainFile>,
 }
 
 // ------------------------------------------------------------- npcs.toml ---
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NpcDef {
+    pub id: NpcId,
     pub key: String,
     pub name: String,
     /// Path under `assets/`, used by the client only.
     pub model: String,
-    /// Item keys this NPC sells, at each item's `value`. Empty = not a shop.
+    /// Items this NPC sells, at each item's `value`. Empty = not a shop.
     #[serde(default)]
-    pub sells: Vec<String>,
+    pub sells: Vec<ItemId>,
 }
 
-#[derive(Deserialize)]
+// -------------------------------------------------------- activities.toml ---
+
+/// Something that townsfolk do.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct NpcsFile {
-    #[serde(default)]
-    npc: Vec<NpcDef>,
+pub struct ActivityDef {
+    pub id: ActivityId,
+    pub key: String,
+    pub name: String,
 }
 
 // ---------------------------------------------------------------- loader ---
@@ -473,48 +463,41 @@ struct NpcsFile {
 #[derive(Debug, Clone)]
 pub struct GameData {
     pub game: GameConfig,
-    pub items: HashMap<String, ItemDef>,
-    pub monsters: HashMap<String, MonsterDef>,
-    pub skills: HashMap<String, SkillDef>,
-    pub npcs: HashMap<String, NpcDef>,
-    pub maps: HashMap<String, MapDef>,
-    /// Who lives on a map, by its key. Maps without a people file are not in here.
-    pub people: HashMap<String, People>,
+    pub items: Registry<ItemDef>,
+    pub monsters: Registry<MonsterDef>,
+    pub skills: Registry<SkillDef>,
+    pub npcs: Registry<NpcDef>,
+    pub activities: Registry<ActivityDef>,
+    pub maps: Registry<MapDef>,
+    /// Who lives on a map. Maps without a people file are not in here.
+    pub people: Registry<People>,
 }
 
-fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, DataError> {
-    let text = std::fs::read_to_string(path).map_err(|source| DataError::Io {
-        path: path.to_owned(),
-        source,
-    })?;
-    toml::from_str(&text).map_err(|source| DataError::Parse {
-        path: path.to_owned(),
-        source: Box::new(source),
-    })
+/// The entries of a file with one kind of things, and the ids of that kind.
+fn numbered<I: ids::Id>(
+    dir: &Path,
+    name: &str,
+    retired: &mut File,
+) -> Result<(Vec<Entry>, Numbers<I>), DataError> {
+    let mut ids = Numbers::new();
+    ids.retire(retired, I::KIND)?;
+    let mut file = File::read(&dir.join(name))?;
+    let entries = file.entries(I::KIND)?;
+    file.finish()?;
+    entries.iter().try_for_each(|entry| ids.add(entry))?;
+    Ok((entries, ids))
 }
 
-fn index<T>(
-    what: &str,
-    list: Vec<T>,
-    key: impl Fn(&T) -> &str,
-) -> Result<HashMap<String, T>, DataError> {
-    let mut map = HashMap::new();
-    for entry in list {
-        let k = key(&entry).to_owned();
-        if k.is_empty()
-            || !k
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-        {
-            return Err(DataError::Invalid(format!(
-                "{what} key {k:?} must be lowercase letters, digits or _"
-            )));
-        }
-        if map.insert(k.clone(), entry).is_some() {
-            return Err(DataError::Invalid(format!("duplicate {what} key {k:?}")));
-        }
-    }
-    Ok(map)
+/// Data holders from entries whose keys `resolve` has replaced.
+fn holders<T: Thing + serde::de::DeserializeOwned>(
+    entries: Vec<Entry>,
+    resolve: impl Fn(&mut Entry) -> Result<(), DataError>,
+) -> Result<Registry<T>, DataError> {
+    let holders = entries.into_iter().map(|mut entry| {
+        resolve(&mut entry)?;
+        entry.into_holder()
+    });
+    holders.collect()
 }
 
 impl GameData {
@@ -522,35 +505,24 @@ impl GameData {
     /// `game.toml`).
     pub fn load(dir: impl AsRef<Path>) -> Result<Self, DataError> {
         let dir = dir.as_ref();
-        let game: GameConfig = read(&dir.join("game.toml"))?;
-        let items = index(
-            "item",
-            read::<ItemsFile>(&dir.join("items.toml"))?.item,
-            |i| &i.key,
-        )?;
-        let monsters = index(
-            "monster",
-            read::<MonstersFile>(&dir.join("monsters.toml"))?.monster,
-            |m| &m.key,
-        )?;
-        let skills = index(
-            "skill",
-            read::<SkillsFile>(&dir.join("skills.toml"))?.skill,
-            |s| &s.key,
-        )?;
-        let npcs = index("npc", read::<NpcsFile>(&dir.join("npcs.toml"))?.npc, |n| {
-            &n.key
-        })?;
+        let mut retired = File::read(&dir.join("retired.toml"))?;
+        let (items, item_ids) = numbered::<ItemId>(dir, "items.toml", &mut retired)?;
+        let (monsters, monster_ids) = numbered::<MonsterId>(dir, "monsters.toml", &mut retired)?;
+        let (skills, _) = numbered::<SkillId>(dir, "skills.toml", &mut retired)?;
+        let (npcs, npc_ids) = numbered::<NpcId>(dir, "npcs.toml", &mut retired)?;
+        let (activities, activity_ids) =
+            numbered::<ActivityId>(dir, "activities.toml", &mut retired)?;
+        let mut map_ids = Numbers::<MapId>::new();
+        map_ids.retire(&mut retired, MapId::KIND)?;
+        retired.finish()?;
 
-        if !game.terrain.is_valid() {
-            return Err(DataError::Invalid(
-                "game.toml [terrain]: max_slope_degrees must be 1..=85 and wading_depth not negative"
-                    .into(),
-            ));
-        }
+        let items = holders(items, |_| Ok(()))?;
+        let skills = holders(skills, |_| Ok(()))?;
+        let activities = holders(activities, |_| Ok(()))?;
+        let monsters = holders(monsters, |m| m.resolve(&["loot", "item"], &item_ids))?;
+        let npcs = holders(npcs, |n| n.resolve(&["sells"], &item_ids))?;
 
         let maps_dir = dir.join("maps");
-        let mut map_list = Vec::new();
         let entries = std::fs::read_dir(&maps_dir).map_err(|source| DataError::Io {
             path: maps_dir.clone(),
             source,
@@ -560,44 +532,70 @@ impl GameData {
             .filter(|p| p.extension().is_some_and(|x| x == "toml"))
             .collect();
         paths.sort();
-        // `<map>.people.toml` lies beside `<map>.toml`.
-        let people_of = |path: &Path| {
-            let name = path.file_name()?.to_str()?;
-            name.strip_suffix(".people.toml").map(str::to_owned)
-        };
-        let (people_paths, paths): (Vec<_>, Vec<_>) =
-            paths.into_iter().partition(|p| people_of(p).is_some());
+        let (mut map_files, mut people_files) = (Vec::new(), Vec::new());
+        let (mut spot_ids, mut person_ids) = (Numbers::new(), Numbers::new());
         for path in paths {
-            let mut map: MapDef = read(&path)?;
-            let stem = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or_default();
-            if stem != map.key {
-                return Err(DataError::Invalid(format!(
-                    "map file {path:?} must be named {}.toml",
-                    map.key
-                )));
+            let file = File::read(&path)?;
+            // `<map>.people.toml` lies beside `<map>.toml`.
+            if let Some(map) = file.name.strip_suffix(".people.toml").map(str::to_owned) {
+                people_files.push(PeopleFile::new(map, file, &mut spot_ids, &mut person_ids)?);
+                continue;
             }
-            if let Some(file) = read::<MapTerrain>(&path)?.terrain {
-                let terrain = file
-                    .load(&maps_dir, &game.terrain)
-                    .map_err(|e| DataError::Invalid(format!("map {}: terrain: {e}", map.key)))?;
-                map.terrain = Some(Arc::new(terrain));
+            let entry = file.into_entry();
+            map_ids.add(&entry)?;
+            let key = entry.table.get("key").and_then(toml::Value::as_str);
+            if key != entry.name.strip_suffix(".toml") {
+                let key = key.unwrap_or_default();
+                return Err(entry.error(format!("a map must be in a file named {key}.toml")));
             }
-            map_list.push(map);
+            map_files.push(entry);
         }
-        let maps = index("map", map_list, |m| &m.key)?;
-        let mut people = HashMap::new();
-        for path in people_paths {
-            let key = people_of(&path).unwrap_or_default();
-            let Some(map) = maps.get(&key) else {
+
+        let mut game = File::read(&dir.join("game.toml"))?.into_entry();
+        game.resolve(&["world", "start_map"], &map_ids)?;
+        game.resolve(&["townsfolk", "walking"], &activity_ids)?;
+        game.resolve(&["townsfolk", "indoors"], &activity_ids)?;
+        let game: GameConfig = game.into_holder()?;
+        if !game.terrain.is_valid() {
+            return Err(DataError::Invalid(
+                "game.toml [terrain]: max_slope_degrees must be 1..=85 and wading_depth not negative"
+                    .into(),
+            ));
+        }
+
+        let maps = map_files.into_iter().map(|mut entry| {
+            entry.resolve(&["spawner", "monster"], &monster_ids)?;
+            entry.resolve(&["portal", "target_map"], &map_ids)?;
+            entry.resolve(&["npc", "npc"], &npc_ids)?;
+            let terrain = match entry.table.remove("terrain") {
+                Some(section) => {
+                    let file = section.try_into::<terrain::TerrainFile>();
+                    let file = file.map_err(|e| entry.error(format!("terrain: {e}")))?;
+                    let terrain = file.load(&maps_dir, &game.terrain);
+                    let terrain = terrain.map_err(|e| entry.error(format!("terrain: {e}")))?;
+                    Some(Arc::new(terrain))
+                }
+                None => None,
+            };
+            let mut map: MapDef = entry.into_holder()?;
+            map.terrain = terrain;
+            Ok(map)
+        });
+        let maps = maps.collect::<Result<Registry<MapDef>, DataError>>()?;
+
+        for file in &people_files {
+            file.add_ids(&mut spot_ids, &mut person_ids)?;
+        }
+        let people = people_files.into_iter().map(|file| {
+            let Some(map) = maps.by_key(&file.map) else {
                 return Err(DataError::Invalid(format!(
-                    "{path:?}: there is no map {key:?}"
+                    "{0}.people.toml: there is no map {0:?}",
+                    file.map
                 )));
             };
-            people.insert(key, People::new(read(&path)?, map)?);
-        }
+            People::new(file, map, &spot_ids, &activity_ids)
+        });
+        let people = people.collect::<Result<_, _>>()?;
 
         let data = Self {
             game,
@@ -605,6 +603,7 @@ impl GameData {
             monsters,
             skills,
             npcs,
+            activities,
             maps,
             people,
         };
@@ -679,12 +678,6 @@ impl GameData {
             return bad("game.toml [townsfolk]: speeds must be positive and pauses [min, max] from 1 to 3600 seconds".into());
         }
         let w = &self.game.world;
-        if !self.maps.contains_key(&w.start_map) {
-            return bad(format!(
-                "game.toml: start_map {:?} does not exist",
-                w.start_map
-            ));
-        }
         if !pos(w.view_distance)
             || !pos(w.loot_pickup_range)
             || w.loot_lifetime_secs == 0
@@ -695,7 +688,7 @@ impl GameData {
             );
         }
 
-        for item in self.items.values() {
+        for item in &self.items {
             if item.name.is_empty() {
                 return bad(format!("item {}: name is empty", item.key));
             }
@@ -736,7 +729,7 @@ impl GameData {
             }
         }
 
-        for m in self.monsters.values() {
+        for m in &self.monsters {
             if m.max_hp == 0 || m.attack_interval_ms == 0 || m.respawn_secs == 0 {
                 return bad(format!(
                     "monster {}: max_hp, attack_interval_ms and respawn_secs must be > 0",
@@ -780,29 +773,21 @@ impl GameData {
             }
             let mut seen = HashSet::new();
             for l in &m.loot {
-                if !self.items.contains_key(&l.item) {
-                    return bad(format!(
-                        "monster {}: loot item {:?} does not exist",
-                        m.key, l.item
-                    ));
-                }
+                let item = self.items.label(l.item);
                 if !(l.chance > 0.0 && l.chance <= 1.0) {
                     return bad(format!(
-                        "monster {}: loot chance for {} must be in (0, 1]",
-                        m.key, l.item
+                        "monster {}: loot chance for {item} must be in (0, 1]",
+                        m.key
                     ));
                 }
-                if !seen.insert(&l.item) {
-                    return bad(format!(
-                        "monster {}: loot item {} listed twice",
-                        m.key, l.item
-                    ));
+                if !seen.insert(l.item) {
+                    return bad(format!("monster {}: loot item {item} listed twice", m.key));
                 }
             }
         }
 
         let mut hotkeys = HashSet::new();
-        for s in self.skills.values() {
+        for s in &self.skills {
             let ok = match s.effect {
                 SkillEffect::Damage | SkillEffect::AreaDamage => {
                     pos(s.damage_multiplier) && pos(s.range) && s.heal == 0
@@ -820,22 +805,19 @@ impl GameData {
             }
         }
 
-        for n in self.npcs.values() {
+        for n in &self.npcs {
             for item in &n.sells {
-                match self.items.get(item) {
-                    Some(def) if def.value > 0 => {}
-                    Some(_) => {
-                        return bad(format!(
-                            "npc {}: item {item} has no value and cannot be sold",
-                            n.key
-                        ))
-                    }
-                    None => return bad(format!("npc {}: item {item:?} does not exist", n.key)),
+                if self.items.get(*item).is_none_or(|def| def.value == 0) {
+                    return bad(format!(
+                        "npc {}: item {} has no value and cannot be sold",
+                        n.key,
+                        self.items.label(*item)
+                    ));
                 }
             }
         }
 
-        for map in self.maps.values() {
+        for map in &self.maps {
             let all = [
                 map.min[0],
                 map.min[1],
@@ -880,7 +862,7 @@ impl GameData {
             on_ground("the spawn", map, map.spawn)?;
             for p in &map.portal {
                 on_ground("a portal", map, p.center)?;
-                if let Some(target) = self.maps.get(&p.target_map) {
+                if let Some(target) = self.maps.get(p.target_map) {
                     on_ground("the arrival from a portal", target, p.target_pos)?;
                 }
             }
@@ -918,10 +900,10 @@ impl GameData {
                 }
             }
             for p in &map.portal {
-                let Some(target) = self.maps.get(&p.target_map) else {
+                let Some(target) = self.maps.get(p.target_map) else {
                     return bad(format!(
-                        "map {}: portal target map {:?} does not exist",
-                        map.key, p.target_map
+                        "map {}: portal {:?} leads nowhere",
+                        map.key, p.name
                     ));
                 };
                 let t = p.target_pos;
@@ -929,8 +911,7 @@ impl GameData {
                     && t[0] < target.max[0]
                     && t[1] > target.min[1]
                     && t[1] < target.max[1];
-                if !inside(p.center) || !pos(p.radius) || !target_inside || p.target_map == map.key
-                {
+                if !inside(p.center) || !pos(p.radius) || !target_inside || p.target_map == map.id {
                     return bad(format!("map {}: portal {:?} is invalid", map.key, p.name));
                 }
                 // Arriving must not put the character straight into a portal back.
@@ -946,10 +927,11 @@ impl GameData {
                 }
             }
             for n in &map.npc {
-                if !self.npcs.contains_key(&n.npc) || !inside(n.position) || !n.yaw.is_finite() {
+                if !self.npcs.contains(n.npc) || !inside(n.position) || !n.yaw.is_finite() {
                     return bad(format!(
-                        "map {}: npc {:?} is unknown or outside the map",
-                        map.key, n.npc
+                        "map {}: npc {:?} is outside the map",
+                        map.key,
+                        self.npcs.label(n.npc)
                     ));
                 }
             }
@@ -960,16 +942,11 @@ impl GameData {
                 ));
             }
             for s in &map.spawner {
-                if !self.monsters.contains_key(&s.monster) {
-                    return bad(format!(
-                        "map {}: spawner monster {:?} does not exist",
-                        map.key, s.monster
-                    ));
-                }
                 if !inside(s.center) || !pos(s.radius) || s.count == 0 {
                     return bad(format!(
                         "map {}: spawner for {} is invalid",
-                        map.key, s.monster
+                        map.key,
+                        self.monsters.label(s.monster)
                     ));
                 }
             }
@@ -986,11 +963,11 @@ mod tests {
     fn repository_data_is_valid() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
         let data = GameData::load(dir).expect("data/ must load");
-        assert!(data.maps.contains_key(&data.game.world.start_map));
+        assert!(data.maps.contains(data.game.world.start_map));
         assert!(!data.monsters.is_empty());
         assert_eq!(data.skills.len(), 4);
-        assert!(data.maps.values().any(|m| m.safe));
-        assert!(data.monsters.values().any(|m| m.elite));
+        assert!(data.maps.iter().any(|m| m.safe));
+        assert!(data.monsters.iter().any(|m| m.elite));
         let p = &data.game.progression;
         assert_eq!(p.level_for(0), (1, 0, p.xp_to_next[0]));
         assert_eq!(p.level_for(u64::from(p.xp_to_next[0])).0, 2);

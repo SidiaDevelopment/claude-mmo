@@ -224,7 +224,7 @@ fn the_real_meadow_has_hills() {
     assert!(heights.height_at(36.0, -30.0) > 6.0);
     assert!(heights.height_at(-28.0, 31.0) < -1.0);
     let arrival = &data.maps["town"].portal[0];
-    assert_eq!(arrival.target_map, "meadow");
+    assert_eq!(arrival.target_map, meadow.id);
     let level = [meadow.spawn, meadow.portal[0].center, arrival.target_pos];
     for [x, z] in level.into_iter().chain([[64.0, 9.0], [-31.0, -64.0]]) {
         assert_eq!(heights.height_at(x, z), 0.0, "{x} {z}");

@@ -1,4 +1,5 @@
-# Player skills. The client shows them on keys 1-4 (`hotkey`).
+# Player skills. The client shows them on keys 1-4 (`hotkey`). `id` is
+# permanent, see items.toml.
 #
 # effect = "damage"       hits the target within `range`:  attack x damage_multiplier
 # effect = "area_damage"  hits every enemy within `range` of the caster
@@ -6,6 +7,7 @@
 # (damage also gets the usual small random spread)
 
 [[skill]]
+id = 1
 key = "power_strike"
 name = "Power Strike"
 hotkey = 1
@@ -16,6 +18,7 @@ mana_cost = 10
 cooldown_ms = 6000
 
 [[skill]]
+id = 2
 key = "whirlwind"
 name = "Whirlwind"
 hotkey = 2
@@ -26,6 +29,7 @@ mana_cost = 18
 cooldown_ms = 10000
 
 [[skill]]
+id = 3
 key = "fire_bolt"
 name = "Fire Bolt"
 hotkey = 3
@@ -36,6 +40,7 @@ mana_cost = 14
 cooldown_ms = 4000
 
 [[skill]]
+id = 4
 key = "mend"
 name = "Mend"
 hotkey = 4

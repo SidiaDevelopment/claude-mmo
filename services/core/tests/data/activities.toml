@@ -1,0 +1,11 @@
+# Activities for the tests; see data/activities.toml for the format.
+
+[[activity]]
+id = 1
+key = "walk"
+name = "Walking"
+
+[[activity]]
+id = 2
+key = "inside"
+name = "Indoors"

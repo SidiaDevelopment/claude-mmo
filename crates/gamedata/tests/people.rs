@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gamedata::{GameData, People, Person, PersonKind, HOME};
+use gamedata::{GameData, People, Person, PersonKind, Stay};
 
 fn repository_data() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data")
@@ -12,11 +12,19 @@ fn town() -> People {
     GameData::load(repository_data()).unwrap().people["town"].clone()
 }
 
+/// The place of a day or a route by what it is called in the file.
+fn stay(people: &People, key: &str) -> Stay {
+    match key {
+        "home" => Stay::Home,
+        spot => Stay::Spot(people.spots[spot].id),
+    }
+}
+
 #[test]
 fn the_town_has_its_people_and_the_meadow_none() {
     let data = GameData::load(repository_data()).unwrap();
     assert_eq!(data.maps.len(), 2, "a people file is not a map");
-    assert!(!data.people.contains_key("meadow"));
+    assert!(!data.people.contains(data.maps["meadow"].id));
     let town = &data.people["town"];
     let count = |kind| town.persons.iter().filter(|p| p.kind == kind).count();
     let kinds = [PersonKind::Person, PersonKind::Child, PersonKind::Cat].map(count);
@@ -28,20 +36,23 @@ fn the_town_has_its_people_and_the_meadow_none() {
 #[test]
 fn a_day_goes_on_after_midnight() {
     let town = town();
-    let at = |who: &str, hour| town.person(who).unwrap().at(hour).unwrap().spot.clone();
+    let at = |who: &str, hour| {
+        let entry = town.persons[who].at(hour).unwrap();
+        town.stay_label(entry.spot)
+    };
     assert_eq!(at("smith", 6.0), "forge_water");
     assert_eq!(at("smith", 11.9), "anvil");
-    assert_eq!(at("smith", 23.0), HOME);
-    assert_eq!(at("smith", 2.0), HOME);
+    assert_eq!(at("smith", 23.0), "home");
+    assert_eq!(at("smith", 2.0), "home");
     assert_eq!(at("watchman", 2.0), "gate_arch");
-    assert_eq!(at("watchman", 7.0), HOME);
+    assert_eq!(at("watchman", 7.0), "home");
     assert_eq!(at("mouser", 0.0), at("mouser", 23.9));
 }
 
 #[test]
 fn rounds_begin_at_their_first_spot() {
     let town = town();
-    let round = |who: &str, hour| town.person(who).unwrap().round_at(hour).map(<[_]>::len);
+    let round = |who: &str, hour| town.persons[who].round_at(hour).map(<[_]>::len);
     let porter = [6.9, 7.0, 9.5, 12.0, 13.0, 17.9, 18.0].map(|hour| round("porter", hour));
     let three = Some(3);
     assert_eq!(porter, [None, three, three, None, three, three, None]);
@@ -52,8 +63,8 @@ fn rounds_begin_at_their_first_spot() {
     assert_eq!(round("smith", 12.0), None);
 }
 
-fn shortest(person: &Person, from: &str, to: &str) -> f32 {
-    person.distances_to(to)[from]
+fn shortest(person: &Person, from: Stay, to: Stay) -> f32 {
+    person.distances_to(to)[&from]
 }
 
 /// Nobody has a day that they can only run after.
@@ -67,17 +78,17 @@ fn everybody_has_time_for_every_place_of_their_day() {
         let speed = data.game.townsfolk.speed(person.kind);
         for (i, now) in person.day.iter().enumerate() {
             let last = (i + person.day.len() - 1) % person.day.len();
-            let before = &person.day[last].spot;
+            let before = person.day[last].spot;
             let after = &person.day[(i + 1) % person.day.len()];
             // A round ends wherever they just are.
-            let ends = person.round.contains(before) && !person.round.contains(&now.spot);
+            let ends = person.round.contains(&before) && !person.round.contains(&now.spot);
             let from = if ends { &person.round[..] } else { &[] };
-            let way = from.iter().chain([before]);
-            let way = way.map(|from| shortest(person, from, &now.spot));
+            let way = from.iter().copied().chain([before]);
+            let way = way.map(|from| shortest(person, from, now.spot));
             // Between the step and the place on both sides, and until they look at the clock.
             let walk = f64::from(way.fold(0.0, f32::max) / speed) + 3.0;
             let stay = (after.from - now.from).rem_euclid(24.0) * hour - walk;
-            let (who, spot) = (&person.key, &now.spot);
+            let (who, spot) = (&person.key, town.stay_label(now.spot));
             assert!(stay >= STAY, "{who} has {stay:.0} s at {spot}");
         }
     }
@@ -87,9 +98,10 @@ fn everybody_has_time_for_every_place_of_their_day() {
 fn shelters_have_a_roof() {
     let town = town();
     for person in &town.persons {
-        for shelter in person.rain.iter().chain(&person.storm_at_night) {
-            let dry = shelter == HOME || town.spots[shelter].roof;
-            assert!(dry, "{} at {shelter}", person.key);
+        for shelter in person.rain.into_iter().chain(person.storm_at_night) {
+            let roof = |spot| town.spots.get(spot).unwrap().roof;
+            let dry = shelter.spot().is_none_or(roof);
+            assert!(dry, "{} at {}", person.key, town.stay_label(shelter));
         }
         assert!(person.rain.is_some(), "{}", person.key);
     }
@@ -98,14 +110,15 @@ fn shelters_have_a_roof() {
 #[test]
 fn ways_can_be_used_in_both_directions() {
     let town = town();
-    let smith = town.person("smith").unwrap();
-    let there = smith.way(HOME, "forge_water").unwrap();
-    let mut back = smith.way("forge_water", HOME).unwrap();
+    let smith = &town.persons["smith"];
+    let water = stay(&town, "forge_water");
+    let there = smith.way(Stay::Home, water).unwrap();
+    let mut back = smith.way(water, Stay::Home).unwrap();
     assert_eq!(Some(there[0]), smith.home);
-    assert_eq!(there.last().copied(), town.step(smith, "forge_water"));
+    assert_eq!(there.last().copied(), town.step(smith, water));
     back.reverse();
     assert_eq!(there, back);
-    assert!(smith.way(HOME, "pier_end").is_none());
+    assert!(smith.way(Stay::Home, stay(&town, "pier_end")).is_none());
 }
 
 #[test]
@@ -146,9 +159,13 @@ fn people_walk_in_smooth_lines() {
     const STEPS: f32 = 1.5;
     const SWAYING: f32 = 32.0;
     let mut wrong = Vec::new();
-    for person in &town().persons {
+    let town = town();
+    for person in &town.persons {
         for route in &person.routes {
-            let name = format!("{}, {} to {}", person.key, route.from, route.to);
+            let name = {
+                let [from, to] = [route.from, route.to].map(|end| town.stay_label(end));
+                format!("{}, {from} to {to}", person.key)
+            };
             let turns = turns(&route.line);
             for (i, (at, turn)) in turns.iter().enumerate() {
                 if turn.abs() > AT_ONCE {
@@ -172,19 +189,22 @@ fn people_walk_in_smooth_lines() {
 #[test]
 fn without_a_direct_way_one_goes_over_other_spots() {
     let town = town();
-    let smith = town.person("smith").unwrap();
+    let smith = &town.persons["smith"];
     // Only its neighbours in the day and the shelters have a way to the well.
-    assert!(smith.way("seat_1", "forge_water").is_none());
-    let (mut at, mut passed) = ("seat_1", Vec::new());
-    while let Some((next, line)) = smith.first_way(at, "forge_water") {
+    let (seat, water) = (stay(&town, "seat_1"), stay(&town, "forge_water"));
+    assert!(smith.way(seat, water).is_none());
+    let (mut at, mut passed) = (seat, Vec::new());
+    while let Some((next, line)) = smith.first_way(at, water) {
         assert_eq!(Some(line[0]), town.step(smith, at));
         passed.push(next);
         at = next;
     }
-    assert_eq!(passed, [HOME, "forge_water"]);
-    let far = smith.distances_to("forge_water");
-    assert!(far["seat_1"] > far[HOME] && far["forge_water"] == 0.0);
-    assert!(smith.first_way("pier_end", HOME).is_none());
+    assert_eq!(passed, [Stay::Home, water]);
+    let far = smith.distances_to(water);
+    assert!(far[&seat] > far[&Stay::Home] && far[&water] == 0.0);
+    assert!(smith
+        .first_way(stay(&town, "pier_end"), Stay::Home)
+        .is_none());
 }
 
 #[test]
@@ -236,6 +256,7 @@ impl Drop for Folder {
 
 const TWO_SPOTS: &str = r#"
 [[spot]]
+id = 1
 key = "a"
 places = [[0.0, -20.0]]
 step = [0.0, -20.0]
@@ -244,6 +265,7 @@ pose = "ground"
 roof = false
 doing = "stand"
 [[spot]]
+id = 2
 key = "b"
 places = [[3.0, -20.0]]
 step = [3.0, -20.0]
@@ -252,6 +274,7 @@ pose = "seat"
 roof = true
 doing = "sit"
 [[person]]
+id = 1
 key = "ann"
 name = "Ann"
 role = "nobody"
@@ -297,6 +320,19 @@ fn mistakes_are_refused() {
         ("rain = \"b\"", "rian = \"b\"", "unknown field"),
         ("key = \"b\"", "key = \"a\"", "duplicate spot"),
         ("key = \"b\"", "key = \"home\"", "cannot be called"),
+        ("id = 2", "id = 1", "duplicate spot id 1"),
+        ("id = 2\n", "", "spot b: has no id"),
+        (
+            "\n[[spot]]",
+            "retired_spots = [2]\n[[spot]]",
+            "spot b: id 2 was that",
+        ),
+        (
+            "\n[[spot]]",
+            "retired_persons = [1]\n[[spot]]",
+            "person ann: id 1 was that",
+        ),
+        ("doing = \"sit\"", "doing = \"sti\"", "no activity \"sti\""),
         ("places = [[3.0, -20.0]]", "places = []", "needs places"),
         ("step = [3.0, -20.0]", "step = [3.0, nan]", "walkable"),
         (

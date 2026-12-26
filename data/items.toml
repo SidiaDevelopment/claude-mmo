@@ -1,4 +1,10 @@
-# Item templates. `key` is permanent: it is stored in the database.
+# Item templates.
+#
+# `id` is what identifies an item, everywhere but in these data files. It is
+# permanent, because the database stores it: never change it, and never give
+# the number of a deleted item to another one (see retired.toml). A new item
+# gets the next free number, wherever in this file it stands. `key` is the
+# name that other data files, scripts and logs use for it.
 #
 # kind        equipped in     typical fields
 # weapon      weapon slot     attack, model (shown in the hand)
@@ -13,6 +19,7 @@
 
 # ---------------------------------------------------------------- weapons ---
 [[item]]
+id = 1
 key = "rusty_sword"
 name = "Rusty Sword"
 kind = "weapon"
@@ -21,6 +28,7 @@ value = 20
 model = "models/sword.gltf"
 
 [[item]]
+id = 2
 key = "iron_sword"
 name = "Iron Sword"
 kind = "weapon"
@@ -29,6 +37,7 @@ value = 90
 model = "models/sword.gltf"
 
 [[item]]
+id = 3
 key = "bandit_saber"
 name = "Bandit Saber"
 kind = "weapon"
@@ -37,6 +46,7 @@ value = 220
 model = "models/saber.gltf"
 
 [[item]]
+id = 4
 key = "wolf_fang_blade"
 name = "Wolf Fang Blade"
 kind = "weapon"
@@ -46,6 +56,7 @@ model = "models/fang_blade.gltf"
 
 # ------------------------------------------------------------------ armor ---
 [[item]]
+id = 5
 key = "leather_cap"
 name = "Leather Cap"
 kind = "head"
@@ -53,6 +64,7 @@ defense = 1
 value = 40
 
 [[item]]
+id = 6
 key = "iron_helm"
 name = "Iron Helm"
 kind = "head"
@@ -60,6 +72,7 @@ defense = 3
 value = 180
 
 [[item]]
+id = 7
 key = "leather_vest"
 name = "Leather Vest"
 kind = "chest"
@@ -67,6 +80,7 @@ defense = 2
 value = 60
 
 [[item]]
+id = 8
 key = "chain_mail"
 name = "Chain Mail"
 kind = "chest"
@@ -74,6 +88,7 @@ defense = 5
 value = 320
 
 [[item]]
+id = 9
 key = "copper_ring"
 name = "Copper Ring"
 kind = "ring"
@@ -81,6 +96,7 @@ attack = 2
 value = 80
 
 [[item]]
+id = 10
 key = "ruby_ring"
 name = "Ruby Ring"
 kind = "ring"
@@ -89,6 +105,7 @@ value = 500
 
 # ---------------------------------------------------------------- potions ---
 [[item]]
+id = 11
 key = "health_potion"
 name = "Health Potion"
 kind = "consumable"
@@ -97,6 +114,7 @@ max_stack = 10
 value = 12
 
 [[item]]
+id = 12
 key = "mana_potion"
 name = "Mana Potion"
 kind = "consumable"
@@ -106,6 +124,7 @@ value = 12
 
 # -------------------------------------------------------------- materials ---
 [[item]]
+id = 13
 key = "wolf_pelt"
 name = "Wolf Pelt"
 kind = "material"
@@ -113,6 +132,7 @@ max_stack = 20
 value = 8
 
 [[item]]
+id = 14
 key = "boar_tusk"
 name = "Boar Tusk"
 kind = "material"
@@ -120,6 +140,7 @@ max_stack = 20
 value = 16
 
 [[item]]
+id = 15
 key = "stolen_coin_purse"
 name = "Stolen Coin Purse"
 kind = "material"
