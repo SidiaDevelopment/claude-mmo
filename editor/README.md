@@ -1,9 +1,8 @@
 # The editor
 
 `mmo-editor` is the tool for the parts of the game that are data: the screens
-of the interface, the effects (see [Effects](#effects)), and what persons say
-and quests (see [Stories](#stories)). The placing of things on maps is meant
-to follow in the same program.
+of the interface, the effects (see [Effects](#effects)), what persons say
+and quests (see [Stories](#stories)), and the maps (see [Maps](#maps)).
 
 ```
 cargo run -p editor
@@ -24,13 +23,13 @@ The window is the same whatever is worked on:
   outlines for a screen, the views and the light for an effect). Help: the
   keyboard shortcuts of what is open.
 * **Project** at the left: the folders `assets` and `data` as a tree. A click
-  on a folder opens it; a click on a screen, a component, `styles`, an effect
-  or a story opens that
+  on a folder opens it; a click on a screen, a component, `styles`, an effect,
+  a story or a map opens that
   file in the middle. The variants of an effect are under it. A picture
   (`.png`), a model (`.gltf`, `.glb`) and a sound (`.wav`) open to be looked
   at: the picture with its size, the model in a scene that the mouse turns,
   the sound as its wave (the editor plays no sound). Files the editor has
-  nothing to open with (maps, tables) are listed greyed. A dot marks a file with changes that are not saved, a "!" one with
+  nothing to open with (tables) are listed greyed. A dot marks a file with changes that are not saved, a "!" one with
   errors or warnings; the mouse over a row says what the file is. "Search
   files" lists the files with those letters in their names, from all folders.
   Right click: open, show in Explorer, copy the path; rename, duplicate and
@@ -687,3 +686,109 @@ values), `vars`, `plan` (which box belongs to which lane), `layout`
 The boxes are drawn with egui directly and not with a library for node
 graphs, so that the story file is the only model: nothing has to be
 converted, and what was not changed is saved as it was.
+
+## Maps
+
+```
+cargo run -p editor -- --map town
+```
+
+or a click on a `.map` in the Project panel. A map is drawn as the game draws
+it, with the same code (`crates/scenery`). People, monsters, effects, the
+weather of the hour and sound are missing: only the game has them.
+
+A map consists of **instances** of **components**. A component ("House",
+"Bench") says which model it is, what blocks and where one can sit; an
+instance says where one stands. `docs/maps.md` describes the files.
+
+### The window
+
+* **Scene** in the middle. A click chooses what is under the mouse, with its
+  group; a double click goes inside the group and chooses one of it, Esc goes
+  out again. A drag on empty ground chooses all in a frame; Shift and Ctrl add
+  and take away. The right button looks around and flies with W A S D Q E, Alt
+  and a drag turns around what is looked at, the middle button moves the view,
+  the wheel zooms to the mouse. F shows what is chosen, T looks from above.
+* **Bar** above it: Move, Turn, Size (W, E, R), the grid and the steps of the
+  angles (off while Ctrl is held), "Add" for all that is no component (spots,
+  areas, monsters, portals ...), "Show" for the overlays, and the hour of the
+  day. The hour is only for looking and is not saved.
+* **Hierarchy** at the left: all that is on the map, instances by group or by
+  category. It can be searched; a click chooses, a double click also shows it.
+* **Components** below: all of them with small pictures. Drag one into the
+  scene; a double click places it in the middle of the view. The one that is
+  chosen says where it is used. **Problems** beside it: the check of all maps,
+  a moment after every change. A click on a problem shows what it is about.
+* **Inspector** at the right: the fields of what is chosen, or of the map if
+  nothing is: its name, its size, where players appear, sky, light, fog, wind,
+  and what lies around it.
+
+Things stand on the ground by themselves; "Lift" is how far above it. Several
+chosen things move and turn as one. Copy and paste also work from one map to
+another.
+
+### Saving
+
+Save checks **all** maps together, as portals lead from one to another. What
+the server would refuse is refused here too, with the reasons; warnings do not
+stop it. If the ways of the people no longer fit, they are found again first,
+which takes a few seconds and is shown in the line at the bottom. "Show, Ways
+of the people" draws them.
+
+Stories name areas, objects, spots and people by a word. As long as a story
+does, that word cannot be changed and the entry not deleted; the editor says
+which story it is. Numbers of deleted entries are never given out again.
+
+If a file changes on the disk, the maps are read again. A map with changes
+that are not saved stays, and the editor asks which one is to count.
+
+A map with mistakes in it opens all the same, so that they can be put right.
+Only a file that is no map at all does not.
+
+"New map…" (the "+" of the Project panel) makes a flat meadow with a wood
+around it, in which players can walk at once. To be reached, it needs a portal
+on another map.
+
+### Not yet
+
+* The ground cannot be raised or painted here.
+* No grass grows where something stood when the ground was painted. After a
+  thing was moved its **old place stays bare**, and grass can stick out at the
+  new one.
+* The days of people are shown but not changed, and people cannot be copied.
+* Components are chosen and placed, not changed.
+* On a map whose ground is not painted (the meadow), plants and paths that
+  come from the things follow only after "Draw the scene again" (menu View).
+* "Play here" is missing.
+
+### Pictures without a window
+
+`--picture FILE --size 2560x1440 --map KEY --map-script "STEP; STEP"`. With
+`--data FOLDER` it works on a copy of `data`; use one for every step that
+changes something. `@FILE` instead of the steps reads them from a file.
+
+| Step | |
+|---|---|
+| `camera X,Z DISTANCE ANGLE PITCH`, `raise METRES` | where to look |
+| `top`, `all`, `frame` | from above; the whole map; what is chosen |
+| `hour 18.5` | the hour of the day |
+| `choose KIND NUMBER`, `choose spawn`, `also KIND NUMBER`, `group NUMBER` | kinds: `instance`, `area`, `object`, `spot`, `person`, `wall`, `monsters`, `portal`, `npc`, `water`, `bridge` |
+| `tool move`, `turn` or `size` | the handles |
+| `show NAME`, `hide NAME` | an overlay, or `everything` |
+| `ghost COMPONENT X,Z`, `place COMPONENT X,Z` | holds one there; puts it there |
+| `move X,Z`, `delete`, `save` | what is chosen; the map |
+| `mouse X,Y` | the mouse over a point of the window |
+| `components WORDS`, `problems`, `tree WORDS`, `inspector Y` | the panels |
+| `new-map NAME`, `make NAME` | the question; a new map without it |
+| `wait FRAMES` | |
+| `measure FRAMES`, `drag FRAMES` | turns the view, or drags what is chosen, and prints how long the frames took |
+
+### In the code
+
+`editor/src/maps`: `store` (all maps, the check, saving), `doc` (one map with
+undo), `acts` (what can be done to what is chosen), `fresh` (a new map),
+`stage` (the scene and where things are in it), `camera`, `gizmo` (handles),
+`shapes`, `lines` and `overlay` (what is drawn over the scene), `view` (the
+mouse), `tree`, `shelf` and `thumbs` (the components and their pictures),
+`inspector`, `names` (what everything is called), `script`, and `mod` (the
+window).

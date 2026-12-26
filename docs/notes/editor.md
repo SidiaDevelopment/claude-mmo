@@ -22,6 +22,34 @@ found by the `id` in them, not by their name (decision 24).
 **Fix:** give the copy a new one: `[guid]::NewGuid()` in PowerShell. Never
 change the id of the original, everything that uses it goes by that.
 
+### A test holds Ctrl and nothing happens
+
+**Cause:** egui 0.38 takes modifiers from `Event::ModifiersChanged`, not from
+the key or button event.
+**Fix:** send that event first in every frame, as `Window::frame` in
+`maps/tests.rs` does.
+
+### A file has changes just because it was looked at
+
+**Cause:** a `Slider` with `max_decimals` and `color_edit_button_rgb` round the
+value they are given, also if nobody touches them.
+**Fix:** give them a copy and take it over only if `.changed()`.
+`looking_at_a_map_changes_nothing` fails if a new field of maps forgets it.
+
+### A list drifts after it was scrolled by the program
+
+**Cause:** egui springs back if it is scrolled beyond the size the list had in
+the frame before, for example when a folder was only just opened.
+**Fix:** scroll one frame after the list has grown (`maps/tree.rs`).
+
+### Dragging on a map is slow
+
+**Cause:** `check_maps` on the town takes about 28 ms.
+**Fix:** while something is held, `Stage::follow` only moves the drawn things
+and their solids; all else is worked out when the mouse is let go. What is new
+in the scene has to be right on both paths: the test
+`a_drag_shows_the_same_as_what_is_worked_out_after_it` compares them.
+
 ## Tips
 
 ### Look at the editor without a window
@@ -33,6 +61,9 @@ stops. With it:
 * `--screen NAME`, `--select own/health` — a screen and an element
 * `--effect NAME[:VARIANT]` — an effect
 * `--story KEY` — a story
+* `--map KEY --map-script "STEP; STEP"` — a map; the steps are in the README.
+  `measure 200` and `drag 200` print how long frames take. Add `--data FOLDER`
+  with a copy of `data` if a step changes something
 * `--stage question|new-panel|shortcuts|add-behaviour|search=TEXT` — a
   dialog, a menu or a search that is open
 
@@ -49,3 +80,8 @@ effect once, without a window, and stops.
 `viewer.rs` is the smallest workspace and the one to copy. A workspace
 gives the shell its toolbar, its sides, its middle, its commands and its
 marks; `main.rs` has one arm for each in `panels()`.
+
+### The small pictures of map components
+
+They are made once and kept in `.editor/components`, which is not checked in.
+Delete the folder if one looks out of date.
