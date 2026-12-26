@@ -2,9 +2,11 @@
 //! again what changes.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
-use vfx::{Library, Player, Points, Recording};
+use ids::AssetId;
+use vfx::{Effect, Library, Player, Points, Recording};
 
 fn here(folder: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -25,11 +27,20 @@ fn scratch(name: &str) -> PathBuf {
     folder
 }
 
-fn effect(shape: &str) -> String {
+const ONE: AssetId = AssetId::known("11111111-0000-4000-8000-000000000001");
+const TWO: AssetId = AssetId::known("22222222-0000-4000-8000-000000000002");
+const THREE: AssetId = AssetId::known("33333333-0000-4000-8000-000000000003");
+
+fn effect(id: AssetId, name: &str, shape: &str) -> String {
     format!(
-        r#"{{"description": "a test", "length": 1, "layers": [
+        r#"{{"id": "{id}", "name": "{name}", "description": "a test", "length": 1, "layers": [
             {{"name": "a", "kind": "surface", "shape": "{shape}", "picture": "glow"}}]}}"#
     )
+}
+
+/// What is played for somebody who types this.
+fn get<'a>(library: &'a Library, name: &str) -> Option<&'a Arc<Effect>> {
+    library.get(&library.find(name).ok()?)
 }
 
 /// So that a file written again has another time even on a coarse clock.
@@ -47,8 +58,12 @@ fn the_test_effects_are_sound_with_the_pictures_of_the_game() {
         ["all_kinds", "aura", "trail"]
     );
     assert!(library.picture_names().any(|name| name == "rune_circle_a"));
-    assert_eq!(library.get("aura").unwrap().length, 2.0);
-    assert!(library.get("nothing").is_none());
+    assert_eq!(get(&library, "aura").unwrap().length, 2.0);
+    let error = library.find("nothing").unwrap_err();
+    assert_eq!(
+        error,
+        "there is no effect \"nothing\"; there are all_kinds, aura, trail"
+    );
     let report = library.reports().next().unwrap();
     assert_eq!(report.name, "all_kinds");
     assert!(report.file.ends_with("all_kinds.vfx"));
@@ -107,48 +122,46 @@ fn a_folder_that_is_not_there_is_an_error_and_no_panic() {
 fn changed_new_and_removed_files_are_read_again() {
     let folder = scratch("reload");
     std::fs::write(folder.join("pictures/glow.png"), "").unwrap();
-    std::fs::write(folder.join("one.vfx"), effect("quad")).unwrap();
+    std::fs::write(folder.join("one.vfx"), effect(ONE, "one", "quad")).unwrap();
     let mut library = Library::open(&folder);
     assert_eq!(library.errors(), Vec::<String>::new());
     assert_eq!(library.names().collect::<Vec<_>>(), ["one"]);
     assert!(!library.refresh_now(), "nothing has changed");
-    let before = library.get("one").unwrap().clone();
+    let before = get(&library, "one").unwrap().clone();
 
     // An effect that plays while its file is saved again shows the new one.
     let mut player = Player::new();
-    let id = player
-        .play(&library, "one", Points::default(), 0.0)
-        .unwrap();
+    let id = player.play(&library, ONE, Points::default(), 0.0).unwrap();
     player.set_held(id, true);
     let mut stage = Recording::new();
     player.update(&mut stage, &library, 0.1, engine::Vec3::ZERO);
     assert_eq!(stage.surfaces()[0].0, engine::EffectShape::Quad);
 
     wait();
-    std::fs::write(folder.join("one.vfx"), effect("dome")).unwrap();
-    std::fs::write(folder.join("two.vfx"), effect("ring")).unwrap();
+    std::fs::write(folder.join("one.vfx"), effect(ONE, "one", "dome")).unwrap();
+    std::fs::write(folder.join("two.vfx"), effect(TWO, "two", "ring")).unwrap();
     assert!(library.refresh_now());
     assert_eq!(library.names().collect::<Vec<_>>(), ["one", "two"]);
-    assert_ne!(library.get("one").unwrap(), &before);
+    assert_ne!(get(&library, "one").unwrap(), &before);
     stage.clear();
     player.update(&mut stage, &library, 0.2, engine::Vec3::ZERO);
     assert_eq!(stage.surfaces()[0].0, engine::EffectShape::Dome);
 
     // A file that goes wrong keeps what it was, and says why.
     wait();
-    std::fs::write(folder.join("one.vfx"), effect("cube")).unwrap();
+    std::fs::write(folder.join("one.vfx"), effect(ONE, "one", "cube")).unwrap();
     assert!(library.refresh_now());
     assert_eq!(library.errors().len(), 1);
     assert!(
         library.errors()[0].starts_with("one.vfx: layer \"a\": \"shape\": unknown shape \"cube\"")
     );
-    assert!(library.get("one").is_some());
+    assert!(get(&library, "one").is_some());
     stage.clear();
     player.update(&mut stage, &library, 0.3, engine::Vec3::ZERO);
     assert_eq!(stage.surfaces()[0].0, engine::EffectShape::Dome);
     // Put right, the error is gone.
     wait();
-    std::fs::write(folder.join("one.vfx"), effect("sphere")).unwrap();
+    std::fs::write(folder.join("one.vfx"), effect(ONE, "one", "sphere")).unwrap();
     assert!(library.refresh_now());
     assert_eq!(library.errors(), Vec::<String>::new());
 
@@ -170,7 +183,7 @@ fn changed_new_and_removed_files_are_read_again() {
     assert!(!player.is_playing(id));
 
     // Asked in every frame, the folder is only looked at now and then.
-    std::fs::write(folder.join("three.vfx"), effect("quad")).unwrap();
+    std::fs::write(folder.join("three.vfx"), effect(THREE, "three", "quad")).unwrap();
     assert!(!library.refresh(), "too soon after the last look");
     std::thread::sleep(Duration::from_millis(450));
     assert!(library.refresh());
@@ -197,4 +210,67 @@ fn the_examples_of_the_reference_are_sound() {
         examples += 1;
     }
     assert!(examples >= 1);
+}
+
+#[test]
+fn a_file_can_be_renamed_and_moved_and_a_copy_is_told() {
+    let folder = scratch("moved");
+    std::fs::write(folder.join("pictures/glow.png"), "").unwrap();
+    std::fs::write(folder.join("one.vfx"), effect(ONE, "one", "quad")).unwrap();
+    let mut library = Library::open(&folder);
+    let mut player = Player::new();
+    let id = player.play(&library, ONE, Points::default(), 0.0).unwrap();
+
+    std::fs::create_dir_all(folder.join("fire/small")).unwrap();
+    let moved = folder.join("fire/small/another.vfx");
+    std::fs::rename(folder.join("one.vfx"), &moved).unwrap();
+    assert!(library.refresh_now());
+    assert_eq!(library.errors(), Vec::<String>::new());
+    assert_eq!(library.report(ONE).unwrap().file, moved);
+    assert_eq!(library.find("one"), Ok(ONE.into()));
+    assert_eq!(library.find(&ONE.to_string()), Ok(ONE.into()));
+    let mut stage = Recording::new();
+    player.update(&mut stage, &library, 0.1, engine::Vec3::ZERO);
+    assert!(player.is_playing(id), "it is still the same effect");
+
+    // Another name in the file, and only people notice.
+    wait();
+    std::fs::write(&moved, effect(ONE, "blast", "quad")).unwrap();
+    assert!(library.refresh_now());
+    assert_eq!(library.names().collect::<Vec<_>>(), ["blast"]);
+    player.update(&mut stage, &library, 0.2, engine::Vec3::ZERO);
+    assert!(player.is_playing(id));
+
+    // Two may have the same name, but then the name is not enough.
+    std::fs::write(folder.join("two.vfx"), effect(TWO, "blast", "ring")).unwrap();
+    assert!(library.refresh_now());
+    assert_eq!(library.errors(), Vec::<String>::new());
+    let error = library.find("blast").unwrap_err();
+    for part in [
+        "several",
+        "two.vfx (22222222-",
+        "fire/small/another.vfx (1111",
+    ] {
+        assert!(error.contains(part), "{error}");
+    }
+
+    // A copy has the same id: the error names both files, and stays until it is gone.
+    std::fs::copy(folder.join("two.vfx"), folder.join("two copy.vfx")).unwrap();
+    assert!(library.refresh_now());
+    assert!(!library.refresh_now());
+    let errors = library.errors();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("two copy.vfx and two.vfx"), "{errors:?}");
+    std::fs::remove_file(folder.join("two copy.vfx")).unwrap();
+    assert!(library.refresh_now());
+    assert_eq!(library.errors(), Vec::<String>::new());
+
+    // Without an id nothing can name it; a new one is offered.
+    let text = effect(THREE, "three", "quad").replace(&format!("\"id\": \"{THREE}\", "), "");
+    std::fs::write(folder.join("three.vfx"), text).unwrap();
+    assert!(library.refresh_now());
+    let errors = library.errors();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].starts_with("three.vfx: \"id\": is missing; this one is new"));
+    std::fs::remove_dir_all(&folder).unwrap();
 }

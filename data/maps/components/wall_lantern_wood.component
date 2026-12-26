@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "e6c893d9-4596-415a-8867-c2dccac832a2",
   "kind": "map",
-  "key": "wall_lantern_wood",
-  "name": "Wall lantern wood",
+  "name": "wall_lantern_wood",
   "category": "market",
   "model": "models/wall_lantern_wood.gltf",
   "mount": "wall"

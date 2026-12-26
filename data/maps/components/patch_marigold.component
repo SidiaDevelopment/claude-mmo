@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "79ed9478-e2e8-4e0e-a2a5-c3ca40b49a42",
   "kind": "map",
-  "key": "patch_marigold",
-  "name": "Patch marigold",
+  "name": "patch_marigold",
   "category": "plants",
   "model": "models/patch_marigold.gltf",
   "mount": "ground",

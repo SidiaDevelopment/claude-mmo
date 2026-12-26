@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "5130ec57-4d99-49fb-ad69-597db7cc9f4c",
   "kind": "map",
-  "key": "patch_herbs",
-  "name": "Patch herbs",
+  "name": "patch_herbs",
   "category": "plants",
   "model": "models/patch_herbs.gltf",
   "mount": "ground",

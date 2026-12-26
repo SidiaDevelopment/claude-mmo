@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "a1cafd94-eefa-4bfa-9f33-bf1da53b7815",
   "kind": "map",
-  "key": "crates_open",
-  "name": "Crates open",
+  "name": "crates_open",
   "category": "market",
   "model": "models/crates_open.gltf",
   "mount": "ground",

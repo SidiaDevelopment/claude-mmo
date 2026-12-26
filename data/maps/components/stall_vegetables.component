@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "8107c45c-dee7-44ba-a6ce-ab6e95dc5ff0",
   "kind": "map",
-  "key": "stall_vegetables",
-  "name": "Stall vegetables",
+  "name": "stall_vegetables",
   "category": "market",
   "model": "models/stall_vegetables.gltf",
   "mount": "ground",

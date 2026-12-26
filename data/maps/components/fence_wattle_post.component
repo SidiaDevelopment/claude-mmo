@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "166527cb-4041-41e7-be85-85e3c188ac9e",
   "kind": "map",
-  "key": "fence_wattle_post",
-  "name": "Fence wattle post",
+  "name": "fence_wattle_post",
   "category": "fences",
   "model": "models/fence_wattle_post.gltf",
   "mount": "ground",

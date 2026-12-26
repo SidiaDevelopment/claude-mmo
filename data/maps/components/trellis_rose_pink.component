@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "f6d324ec-0ab8-4d52-aad0-5e5675bfd43e",
   "kind": "map",
-  "key": "trellis_rose_pink",
-  "name": "Trellis rose pink",
+  "name": "trellis_rose_pink",
   "category": "plants",
   "model": "models/trellis_rose_pink.gltf",
   "mount": "wall",

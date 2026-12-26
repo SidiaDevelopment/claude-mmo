@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "5d45ef17-05b4-4b76-b0b7-bf29a0744240",
   "kind": "map",
-  "key": "gear_rack",
-  "name": "Gear rack",
+  "name": "gear_rack",
   "category": "harbour",
   "model": "models/gear_rack.gltf",
   "mount": "ground",

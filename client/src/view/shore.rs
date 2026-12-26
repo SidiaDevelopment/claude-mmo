@@ -601,7 +601,7 @@ mod tests {
         let place = |name: &str| {
             let mut things = map.scene.things.iter();
             let thing = things
-                .find(|t| t.component.key == name && t.at[2] > coast.edge)
+                .find(|t| t.component.name == name && t.at[2] > coast.edge)
                 .unwrap();
             (Vec3::from(thing.at), thing.yaw.to_radians())
         };

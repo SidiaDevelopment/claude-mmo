@@ -237,7 +237,7 @@ const YARD: &str = r#"{
   "map": 1, "id": 99, "key": "yard", "name": "Yard", "safe": true,
   "min": [-20, -20], "max": [20, 20], "spawn": { "at": [0, 0], "radius": 1 },
   "next": 8,
-  "things": [{ "n": 7, "is": "tavern", "at": [-8, -8] }],
+  "things": [{ "n": 7, "is": "5b079f20-91b9-489c-a448-66d5f202ed7d", "name": "tavern", "at": [-8, -8] }],
   "spots": [
     { "id": 901, "key": "a", "name": "the spot a", "at": [0, 10], "pose": "ground", "doing": "stand" },
     { "id": 902, "key": "b", "name": "the spot b", "at": [3, 10], "yaw": 90, "pose": "seat", "roof": true, "doing": "sit" }
@@ -313,9 +313,9 @@ fn mistakes_are_refused() {
         ),
         ("\"next\": 8", "\"next\": 7", "below `next`"),
         (
-            "\"is\": \"tavern\"",
-            "\"is\": \"tavren\"",
-            "thing 7 (tavren): there is no component",
+            "\"is\": \"5b079f20",
+            "\"is\": \"7ab3e2d1",
+            "thing 7 (tavern): the component \"tavern\" (7ab3e2d1-91b9-489c-a448-66d5f202ed7d) is missing",
         ),
         ("\"the spot b\"", "\" \"", "spot b"),
         (
@@ -360,7 +360,7 @@ fn ways_of_another_town_are_refused() {
     // The name of somebody is no matter, but how a house stands is.
     let house = town
         .lines()
-        .find(|l| l.contains("\"is\": \"cottage\""))
+        .find(|l| l.contains("\"name\": \"cottage\""))
         .unwrap();
     let turned = house.replace("\"yaw\": -85", "\"yaw\": -80");
     let error = folder.error("maps/town.map", house, &turned);

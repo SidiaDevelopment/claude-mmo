@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "5b20fccc-251d-47ee-9e56-076e95d14e1b",
   "kind": "map",
-  "key": "crate",
-  "name": "Crate",
+  "name": "crate",
   "category": "vessels",
   "model": "models/crate.gltf",
   "mount": "ground",

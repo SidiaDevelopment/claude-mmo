@@ -582,6 +582,10 @@ fn the_watcher_takes_what_is_right_and_keeps_what_was() {
     let text = std::fs::read_to_string(&piece).unwrap();
     std::fs::write(&piece, format!("{text}\n")).unwrap();
     assert!(watcher.check().unwrap().is_ok());
+    // Also in another file in a folder of its own: it is still the same piece.
+    std::fs::create_dir(dir.join("stories/pieces/trade")).unwrap();
+    std::fs::rename(&piece, dir.join("stories/pieces/trade/pay.json")).unwrap();
+    assert!(watcher.check().unwrap().is_ok());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

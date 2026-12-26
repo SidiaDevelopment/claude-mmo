@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "178c4ef0-e6c3-4d54-8068-647908563625",
   "kind": "map",
-  "key": "patch_poppy",
-  "name": "Patch poppy",
+  "name": "patch_poppy",
   "category": "plants",
   "model": "models/patch_poppy.gltf",
   "mount": "ground",

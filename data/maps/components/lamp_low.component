@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "a367c037-84e3-4e19-8201-5ebb8aacdfd3",
   "kind": "map",
-  "key": "lamp_low",
-  "name": "Lamp low",
+  "name": "lamp_low",
   "category": "market",
   "model": "models/lamp_low.gltf",
   "mount": "ground",

@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use gamedata::{DataError, GameData};
+use ids::asset::files;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::sim::Control;
@@ -25,21 +26,14 @@ pub struct Watcher {
 }
 
 fn look(dir: &Path) -> Seen {
-    let stories = dir.join("stories");
-    let mut seen = Seen::new();
-    for folder in [stories.join("pieces"), stories] {
-        let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
-        for file in files {
-            let path = file.path();
-            if path.extension().is_some_and(|x| x == "json") {
-                let about = file.metadata().ok();
-                let size = about.as_ref().map_or(0, std::fs::Metadata::len);
-                seen.push((path, size, about.and_then(|a| a.modified().ok())));
-            }
-        }
-    }
-    seen.sort();
-    seen
+    // Also the pieces, in whatever folders they are.
+    let files = files(&dir.join("stories"), "json").unwrap_or_default();
+    let about = |path: PathBuf| {
+        let about = std::fs::metadata(&path).ok();
+        let size = about.as_ref().map_or(0, std::fs::Metadata::len);
+        (path, size, about.and_then(|a| a.modified().ok()))
+    };
+    files.into_iter().map(about).collect()
 }
 
 impl Watcher {

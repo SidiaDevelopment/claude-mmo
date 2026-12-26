@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "b9d76951-5ce5-42a8-9d29-40a04f312d2d",
   "kind": "map",
-  "key": "basket",
-  "name": "Basket",
+  "name": "basket",
   "category": "vessels",
   "model": "models/basket.gltf",
   "mount": "ground"

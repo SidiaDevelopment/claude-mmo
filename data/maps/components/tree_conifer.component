@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "b51e7c91-1c15-4302-be3f-d350ff36b7e6",
   "kind": "map",
-  "key": "tree_conifer",
-  "name": "Tree conifer",
+  "name": "tree_conifer",
   "category": "plants",
   "model": "models/tree_conifer.gltf",
   "mount": "ground",

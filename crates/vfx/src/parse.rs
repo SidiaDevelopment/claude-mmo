@@ -98,6 +98,9 @@ pub(crate) fn parse(
     };
     let mut f = Fields::new(map, "the effect");
     f.raw("note");
+    // For the library, which reads them itself.
+    f.raw("id");
+    f.raw("name");
     if let Some(version) = f.number("version", ANY) {
         if version != 1.0 {
             f.error("version", "this game reads version 1 only");

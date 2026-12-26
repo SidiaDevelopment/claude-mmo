@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "c728062e-cd2f-4b17-935e-1486475d2901",
   "kind": "map",
-  "key": "boathouse",
-  "name": "Boathouse",
+  "name": "boathouse",
   "category": "buildings",
   "model": "models/boathouse.gltf",
   "mount": "ground",

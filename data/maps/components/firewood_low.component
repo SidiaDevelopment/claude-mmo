@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "4e0bd397-953d-40ec-a74f-85bff5815e73",
   "kind": "map",
-  "key": "firewood_low",
-  "name": "Firewood low",
+  "name": "firewood_low",
   "category": "market",
   "model": "models/firewood_low.gltf",
   "mount": "ground",

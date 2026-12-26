@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "92d45824-4b26-4283-bb4b-2ce71fe68c18",
   "kind": "map",
-  "key": "ivy_hanging",
-  "name": "Ivy hanging",
+  "name": "ivy_hanging",
   "category": "plants",
   "model": "models/ivy_hanging.gltf",
   "mount": "wall",

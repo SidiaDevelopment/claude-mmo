@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "69fb9dd7-e8b5-4b0d-976a-be6aed8ec734",
   "kind": "map",
-  "key": "hay_sheaves",
-  "name": "Hay sheaves",
+  "name": "hay_sheaves",
   "category": "market",
   "model": "models/hay_sheaves.gltf",
   "mount": "ground",

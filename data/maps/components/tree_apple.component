@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "12ae316e-c526-4684-8ef1-163f3bc00b39",
   "kind": "map",
-  "key": "tree_apple",
-  "name": "Tree apple",
+  "name": "tree_apple",
   "category": "plants",
   "model": "models/tree_apple.gltf",
   "mount": "ground",

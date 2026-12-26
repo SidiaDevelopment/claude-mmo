@@ -56,6 +56,7 @@ pub fn lost(words: Words, kind: &Kind, now: &Kind) -> Vec<String> {
             piece,
             slots,
             exits,
+            ..
         },
         Kind::Piece {
             slots: new_slots,
@@ -79,7 +80,7 @@ pub fn lost(words: Words, kind: &Kind, now: &Kind) -> Vec<String> {
                 _ => "What is written".to_owned(),
             };
             lost.push(if there {
-                let name = words.input_name(piece, slot.input);
+                let name = words.input_name(*piece, slot.input);
                 format!("{what} in \"{name}\" is lost: it takes something else now.")
             } else {
                 format!("{what} in an input that is gone is lost.")
@@ -96,7 +97,7 @@ pub fn lost(words: Words, kind: &Kind, now: &Kind) -> Vec<String> {
 }
 
 pub fn users(library: &Library, piece: &PieceFile) -> Users {
-    let sought = story::Sought::Piece(piece.key.clone());
+    let sought = story::Sought::Piece(piece.id);
     let used = library.where_used(&sought);
     let places = used.into_iter().map(|usage| {
         let label = super::find::usage_label(library, &usage);
@@ -192,15 +193,18 @@ pub fn settings(ui: &mut Ui, history: &mut History, words: Words, users: &Users)
         });
         field(ui, "Key", |ui| {
             ui.monospace(&key);
-            let hint = "The name of its file, and what stories call it";
+            let hint = "The name of its file. Stories go by its id, whatever it is called";
             if ui.small_button("Change").on_hover_text(hint).clicked() {
                 asked = Some(Asked::ChangeKey);
             }
         });
         if let Some(own) = &history.own {
-            field(ui, "Number", |ui| {
-                ui.monospace(own.id.to_string())
-                    .on_hover_text("It is never given to another piece.");
+            field(ui, "Id", |ui| {
+                let id = own.id.to_string();
+                ui.monospace(super::words::short(&id, 14))
+                    .on_hover_text(format!(
+                        "{id}\nWhat stories find it by. It never changes, and no other has it."
+                    ));
             });
         }
     });
@@ -382,7 +386,11 @@ mod tests {
             "it stays until it is asked for"
         );
         assert!(entry.errors() > 0, "and it is said");
-        let piece = library.facts.piece("pay_for_it").unwrap().clone();
+        let piece = library
+            .facts
+            .piece(crate::stories::testing::piece().id)
+            .unwrap()
+            .clone();
         let users = users(&library, &piece);
         assert_eq!((users.places.len(), users.old), (2, 2));
         assert_eq!(users.lost.len(), 2, "{:?}", users.lost);

@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "c43dd09e-89b0-4715-9d6d-a34a995c7bf2",
   "kind": "map",
-  "key": "drain",
-  "name": "Drain",
+  "name": "drain",
   "category": "paving",
   "model": "models/drain.gltf",
   "mount": "ground"

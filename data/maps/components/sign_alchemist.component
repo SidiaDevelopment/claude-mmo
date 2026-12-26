@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "4a761774-6c44-4750-a69c-16c9acd54ab4",
   "kind": "map",
-  "key": "sign_alchemist",
-  "name": "Sign alchemist",
+  "name": "sign_alchemist",
   "category": "market",
   "model": "models/sign_alchemist.gltf",
   "mount": "hung"

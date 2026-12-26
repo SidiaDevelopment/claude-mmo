@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "2300ba3a-bf22-420c-b21b-ea4ffa432911",
   "kind": "map",
-  "key": "market_barrow_flowers",
-  "name": "Market barrow flowers",
+  "name": "market_barrow_flowers",
   "category": "carts",
   "model": "models/market_barrow_flowers.gltf",
   "mount": "ground",

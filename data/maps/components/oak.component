@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "bdb3bcc7-53c8-4693-ae54-b965198a9ac8",
   "kind": "map",
-  "key": "oak",
-  "name": "Old oak",
+  "name": "oak",
   "category": "plants",
   "model": "models/tree_oak_trunk.gltf",
   "mount": "ground",
@@ -10,6 +10,6 @@
     { "shape": "cylinder", "center": [0, 0], "radius": 1.2, "height": 5 }
   ],
   "parts": [
-    { "is": "oak_crown", "at": [0, 0] }
+    { "is": "9811bc0a-8efb-4c07-9f5f-a1ca10ac4efc", "name": "oak_crown", "at": [0, 0] }
   ]
 }

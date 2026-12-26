@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "4db443f8-db3a-46bd-b505-9988627ac530",
   "kind": "map",
-  "key": "wall_dry_corner",
-  "name": "Wall dry corner",
+  "name": "wall_dry_corner",
   "category": "fences",
   "model": "models/wall_dry_corner.gltf",
   "mount": "ground",

@@ -65,6 +65,12 @@ fn picture(path: &Path) -> Result<Option<Vec<u8>>, String> {
     }
 }
 
+/// The files with this ending in a folder and the folders in it, by path.
+fn files_below(folder: &Path, ending: &str) -> Result<Vec<PathBuf>, String> {
+    let files = ids::asset::files(folder, ending);
+    files.map_err(|e| format!("cannot read {}: {e}", folder.display()))
+}
+
 /// The files with this ending in a folder, by name. None if there is no such folder.
 fn files(folder: &Path, ending: &str) -> Result<Vec<PathBuf>, String> {
     let entries = match std::fs::read_dir(folder) {

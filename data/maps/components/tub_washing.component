@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "f8d391bb-475b-47eb-b7a6-d8cabb7d4874",
   "kind": "map",
-  "key": "tub_washing",
-  "name": "Tub washing",
+  "name": "tub_washing",
   "category": "vessels",
   "model": "models/tub_washing.gltf",
   "mount": "ground",

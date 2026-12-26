@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "f3f2bfc6-f953-44d1-940f-26f94400c2eb",
   "kind": "map",
-  "key": "town_wall",
-  "name": "Town wall",
+  "name": "town_wall",
   "category": "fences",
   "model": "models/town_wall.gltf",
   "mount": "ground",

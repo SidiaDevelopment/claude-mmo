@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "cb458d87-38a5-4eeb-b358-7f11782b8776",
   "kind": "map",
-  "key": "fence_picket_gate",
-  "name": "Fence picket gate",
+  "name": "fence_picket_gate",
   "category": "fences",
   "model": "models/fence_picket_gate.gltf",
   "mount": "ground",

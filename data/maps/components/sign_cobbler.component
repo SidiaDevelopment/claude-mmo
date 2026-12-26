@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "b8cc2d28-7410-4c24-885d-0e64ba1a0eb1",
   "kind": "map",
-  "key": "sign_cobbler",
-  "name": "Sign cobbler",
+  "name": "sign_cobbler",
   "category": "market",
   "model": "models/sign_cobbler.gltf",
   "mount": "hung"

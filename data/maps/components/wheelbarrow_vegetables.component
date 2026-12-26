@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "4886058b-28b1-466d-94b1-4e815df16e3b",
   "kind": "map",
-  "key": "wheelbarrow_vegetables",
-  "name": "Wheelbarrow vegetables",
+  "name": "wheelbarrow_vegetables",
   "category": "carts",
   "model": "models/wheelbarrow_vegetables.gltf",
   "mount": "ground",

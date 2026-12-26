@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "307d96df-f276-4e5f-95ee-ff8d2590ccc7",
   "kind": "map",
-  "key": "tannery_frames",
-  "name": "Tannery frames",
+  "name": "tannery_frames",
   "category": "buildings",
   "model": "models/tannery_frames.gltf",
   "mount": "ground",

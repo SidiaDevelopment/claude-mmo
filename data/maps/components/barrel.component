@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "7b77841b-bac4-4f04-8bf2-8ab9202644ae",
   "kind": "map",
-  "key": "barrel",
-  "name": "Barrel",
+  "name": "barrel",
   "category": "vessels",
   "model": "models/barrel.gltf",
   "mount": "ground",

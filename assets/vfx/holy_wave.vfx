@@ -1,4 +1,6 @@
 {
+  "id": "cf042b89-b5b7-4ee1-b48a-29b5a7046bfa",
+  "name": "holy_wave",
   "description": "A long holy cast: light is drawn to the caster, a pillar builds, then a wave of light goes out over the ground",
   "note": "origin is the caster. The moments: 0 the circle opens, 4.6 the wave is released.",
   "length": 8.2,

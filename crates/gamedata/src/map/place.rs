@@ -139,7 +139,7 @@ impl Placed {
 
 /// What a thing consists of, the thing itself first. Empty if there is no such component.
 pub fn place(thing: &Thing, components: &Components, terrain: Option<&Terrain>) -> Vec<Placed> {
-    let Some(component) = components.get(&thing.is) else {
+    let Some(component) = components.get(thing.is) else {
         return Vec::new();
     };
     let [x, z] = thing.at;
@@ -165,7 +165,7 @@ pub fn place(thing: &Thing, components: &Components, terrain: Option<&Terrain>) 
     let mut next = 0;
     while let Some(outer) = all.get(next).cloned() {
         for part in &outer.component.parts {
-            let Some(component) = components.get(&part.is) else {
+            let Some(component) = components.get(part.is) else {
                 continue;
             };
             let [x, z] = outer.to_map(part.at);

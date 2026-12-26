@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "00ac7e6b-4af7-43d5-aef7-6dbca8d3c860",
   "kind": "map",
-  "key": "net_rack",
-  "name": "Net rack",
+  "name": "net_rack",
   "category": "harbour",
   "model": "models/net_rack.gltf",
   "mount": "ground",

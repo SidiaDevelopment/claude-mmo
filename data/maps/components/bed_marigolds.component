@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "71b0eb89-de48-4cb4-a477-bc44dbdf8e82",
   "kind": "map",
-  "key": "bed_marigolds",
-  "name": "Bed marigolds",
+  "name": "bed_marigolds",
   "category": "plants",
   "model": "models/bed_marigolds.gltf",
   "mount": "ground",

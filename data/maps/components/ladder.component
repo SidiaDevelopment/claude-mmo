@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "ed188851-88f6-4a6f-8f74-603ae961a1f3",
   "kind": "map",
-  "key": "ladder",
-  "name": "Ladder",
+  "name": "ladder",
   "category": "market",
   "model": "models/ladder.gltf",
   "mount": "ground"

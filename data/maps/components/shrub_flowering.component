@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "c7018509-dc67-443c-8fd5-82ad977f0d5c",
   "kind": "map",
-  "key": "shrub_flowering",
-  "name": "Shrub flowering",
+  "name": "shrub_flowering",
   "category": "plants",
   "model": "models/shrub_flowering.gltf",
   "mount": "ground",

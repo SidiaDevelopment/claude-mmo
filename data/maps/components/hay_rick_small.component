@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "7b722625-79a5-403e-818c-472bb6c09065",
   "kind": "map",
-  "key": "hay_rick_small",
-  "name": "Hay rick small",
+  "name": "hay_rick_small",
   "category": "market",
   "model": "models/hay_rick_small.gltf",
   "mount": "ground",

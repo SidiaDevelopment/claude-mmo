@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "a16e850a-7687-4936-813e-5948f8810072",
   "kind": "map",
-  "key": "market_stall",
-  "name": "Market stall",
+  "name": "market_stall",
   "category": "market",
   "model": "models/market_stall.gltf",
   "mount": "ground",

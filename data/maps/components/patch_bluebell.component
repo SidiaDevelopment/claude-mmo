@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "a50bcc2c-e88c-4d7b-8069-dafc6f8579d0",
   "kind": "map",
-  "key": "patch_bluebell",
-  "name": "Patch bluebell",
+  "name": "patch_bluebell",
   "category": "plants",
   "model": "models/patch_bluebell.gltf",
   "mount": "ground",

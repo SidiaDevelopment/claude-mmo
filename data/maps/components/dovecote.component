@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "47edb06e-60d0-4bfc-a6e0-cee12e694e77",
   "kind": "map",
-  "key": "dovecote",
-  "name": "Dovecote",
+  "name": "dovecote",
   "category": "market",
   "model": "models/dovecote.gltf",
   "mount": "ground",

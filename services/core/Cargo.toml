@@ -22,6 +22,7 @@ svc-common.workspace = true
 rpc.workspace = true
 protocol.workspace = true
 gamedata.workspace = true
+ids.workspace = true
 rules.workspace = true
 story.workspace = true
 collision.workspace = true

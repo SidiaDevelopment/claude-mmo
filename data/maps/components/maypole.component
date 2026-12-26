@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "68960e60-35a7-4a70-b80a-f1d8baff70a2",
   "kind": "map",
-  "key": "maypole",
-  "name": "Maypole",
+  "name": "maypole",
   "category": "market",
   "model": "models/maypole.gltf",
   "mount": "ground",

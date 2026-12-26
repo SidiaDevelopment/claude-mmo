@@ -4,7 +4,10 @@ mod common;
 
 use common::{repository_data, Folder};
 use gamedata::{GameData, ItemDef, MapDef, MonsterDef, NpcDef, Shape, SkillDef, Stay, Thing};
-use ids::{AreaId, ItemId, MapId, MonsterId, NpcId, ObjectId};
+use ids::{AreaId, AssetId, ItemId, MapId, MonsterId, NpcId, ObjectId};
+
+/// The piece "Take it and pay".
+const PAY: AssetId = AssetId::known("e9e4d6ef-35d2-44a0-be73-a6f5500ab390");
 
 /// These numbers are in the database of every server: they must never change.
 /// Whoever deletes a thing moves its number from here to data/retired.toml.
@@ -368,18 +371,6 @@ fn mistakes_are_refused_with_file_and_entry() {
             "id 2 was that of a deleted object",
         ),
         (
-            "retired.toml",
-            "piece = []",
-            "piece = [1]",
-            "pieces/pay_for_it.json: id 1 was that of a deleted piece",
-        ),
-        (
-            "stories/pieces/pay_for_it.json",
-            "\"key\": \"pay_for_it\"",
-            "\"key\": \"pay\"",
-            "pieces/pay_for_it.json: this must be in a file named pay.json",
-        ),
-        (
             "stories/pieces/pay_for_it.json",
             "\"health_potion\"",
             "\"health_portion\"",
@@ -423,7 +414,7 @@ fn stories_are_loaded() {
     assert!(data.stories.get(ids::StoryId(999)).is_none());
     let (_, files) = GameData::load_with_story_files(repository_data()).unwrap();
     assert_eq!(files.problems(), []);
-    assert_eq!(files.names.pieces["pay_for_it"].id, ids::PieceId(1));
+    assert_eq!(files.names.pieces[&PAY].key, "pay_for_it");
     // Wolves drop it, the merchant sells it, and only a story gives it.
     let world = |item: &str| files.world.items.contains(&data.items[item].id);
     assert!(world("wolf_pelt") && world("mana_potion") && !world("flour_sack"));
@@ -517,7 +508,7 @@ fn all_errors_in_stories_are_listed() {
     assert_eq!(titles.spots["gate_post"], "the gate post");
     assert_eq!(titles.areas["quay"], "the quay");
     assert_eq!(titles.objects["signal_fire"], "the signal fire");
-    assert_eq!(titles.pieces["pay_for_it"].name, "Take it and pay");
+    assert_eq!(titles.pieces[&PAY].name, "Take it and pay");
     assert_eq!(titles.stories["merchant_shop"].name, "Marla's shop");
 
     std::fs::remove_dir_all(&stories).unwrap();

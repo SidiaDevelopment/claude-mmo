@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "2ea02b03-b760-437e-bac5-b8f66224db25",
   "kind": "map",
-  "key": "hay_wagon",
-  "name": "Hay wagon",
+  "name": "hay_wagon",
   "category": "carts",
   "model": "models/hay_wagon.gltf",
   "mount": "ground",

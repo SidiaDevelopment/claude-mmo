@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "f82502ba-522e-4ae9-89c5-94b01b036050",
   "kind": "map",
-  "key": "patch_daisy",
-  "name": "Patch daisy",
+  "name": "patch_daisy",
   "category": "plants",
   "model": "models/patch_daisy.gltf",
   "mount": "ground",

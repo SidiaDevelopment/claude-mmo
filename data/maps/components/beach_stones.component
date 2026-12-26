@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "64e7e14b-0fc7-4882-8965-1b95401dd9e5",
   "kind": "map",
-  "key": "beach_stones",
-  "name": "Beach stones",
+  "name": "beach_stones",
   "category": "nature",
   "model": "models/beach_stones.gltf",
   "mount": "ground",

@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "4130fb14-18f4-4c7d-9fb9-24f428e89891",
   "kind": "map",
-  "key": "stairs_2",
-  "name": "Stairs 2",
+  "name": "stairs_2",
   "category": "buildings",
   "model": "models/stairs_2.gltf",
   "mount": "ground",

@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "3de8c9c6-d591-41b1-b7de-168f74d2138f",
   "kind": "map",
-  "key": "bed_cottage",
-  "name": "Bed cottage",
+  "name": "bed_cottage",
   "category": "plants",
   "model": "models/bed_cottage.gltf",
   "mount": "ground",

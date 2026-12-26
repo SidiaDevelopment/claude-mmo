@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "d5b33d81-8c50-4057-9c17-ebca0118bd18",
   "kind": "map",
-  "key": "patch_hollyhock_cream",
-  "name": "Patch hollyhock cream",
+  "name": "patch_hollyhock_cream",
   "category": "plants",
   "model": "models/patch_hollyhock_cream.gltf",
   "mount": "ground",

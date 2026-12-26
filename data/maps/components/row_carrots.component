@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "285aaaf1-0714-4ff0-9ae6-da379deeff11",
   "kind": "map",
-  "key": "row_carrots",
-  "name": "Row carrots",
+  "name": "row_carrots",
   "category": "plants",
   "model": "models/row_carrots.gltf",
   "mount": "ground",

@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "4273ae39-fcfd-4e58-bff7-3e414b607c2e",
   "kind": "map",
-  "key": "fence_picket",
-  "name": "Fence picket",
+  "name": "fence_picket",
   "category": "fences",
   "model": "models/fence_picket.gltf",
   "mount": "ground",

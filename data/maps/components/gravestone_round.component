@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "89951ab7-f3db-481a-8f5b-05bbc4eb8221",
   "kind": "map",
-  "key": "gravestone_round",
-  "name": "Gravestone round",
+  "name": "gravestone_round",
   "category": "buildings",
   "model": "models/gravestone_round.gltf",
   "mount": "ground",

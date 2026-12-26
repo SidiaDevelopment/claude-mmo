@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "77cd6adb-41b5-481e-be58-530ffdd0da95",
   "kind": "map",
-  "key": "doghouse",
-  "name": "Doghouse",
+  "name": "doghouse",
   "category": "market",
   "model": "models/doghouse.gltf",
   "mount": "ground",

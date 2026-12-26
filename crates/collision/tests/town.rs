@@ -135,7 +135,7 @@ fn in_polygon(points: &[[f32; 2]], [x, z]: [f32; 2]) -> bool {
 /// Inside the town wall, which is open towards the sea.
 fn inside_the_walls(at: [f32; 2]) -> bool {
     let things = town().scene.things.iter();
-    let wall = things.filter(|t| t.component.key == "town_wall");
+    let wall = things.filter(|t| t.component.name == "town_wall");
     let mut wall: Vec<[f32; 2]> = wall.map(|t| [t.at[0], t.at[2]]).collect();
     // Around the middle of the town, starting where the sea is.
     let angle = |p: &[f32; 2]| (p[0]).atan2(p[1] + 30.0);
@@ -186,7 +186,7 @@ fn every_place_can_be_reached() {
     }
     // The light stands on a rock in the sea.
     let things = map.scene.things.iter();
-    let things = things.filter(|t| t.component.key != "harbour_light");
+    let things = things.filter(|t| t.component.name != "harbour_light");
     let doors = things.flat_map(|thing| {
         let doors = thing
             .component
@@ -206,7 +206,7 @@ fn every_place_can_be_reached() {
     for (thing, at) in doors {
         // Things may lean beside a door: a step from the middle is near enough.
         if !ground.is_walkable(at[0], at[1]) || walk.way_to(at) > 0.5 {
-            let (is, far) = (&thing.component.key, walk.way_to(at));
+            let (is, far) = (&thing.component.name, walk.way_to(at));
             wrong.push(format!("the door of {is} at {at:?}: {far:.2} m away"));
         }
     }
@@ -294,7 +294,7 @@ fn nothing_steep_lies_on_a_street() {
     let by_stairs = |[x, z]: [f32; 2]| {
         let mut things = town().scene.things.iter();
         things.any(|t| {
-            t.component.key.starts_with("stairs") && (x - t.at[0]).hypot(z - t.at[2]) < 3.0
+            t.component.name.starts_with("stairs") && (x - t.at[0]).hypot(z - t.at[2]) < 3.0
         })
     };
     let steep: Vec<[f32; 2]> = (0..columns * rows)

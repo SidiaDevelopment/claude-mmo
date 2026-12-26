@@ -1,10 +1,11 @@
 //! `maps/<key>.map` as it is written, with the text keys that people use. The game goes by
 //! what [`super::resolve`] makes of it.
 
-use ids::{AreaId, MapId, ObjectId, PersonId, SpotId};
+use ids::asset::refresh_label;
+use ids::{AreaId, AssetId, MapId, ObjectId, PersonId, SpotId};
 use serde::{Deserialize, Serialize};
 
-use super::component::{Behaviour, Solid, Sway};
+use super::component::{Behaviour, Components, Solid, Sway};
 use super::look::Look;
 use super::text::{is_false, is_one, is_zero, one, Fields, Page};
 use crate::{PersonKind, Pose, Shape};
@@ -62,8 +63,10 @@ impl Changes {
 pub struct Thing {
     /// Its number on this map.
     pub n: u32,
-    /// The key of the component.
-    pub is: String,
+    /// The id of the component, which decides, and its name for whoever reads the file.
+    pub is: AssetId,
+    #[serde(default)]
+    pub name: String,
     /// [x, z]
     pub at: [f32; 2],
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -87,10 +90,12 @@ pub struct Thing {
 }
 
 impl Thing {
-    pub fn new(n: u32, is: impl Into<String>, at: [f32; 2]) -> Self {
+    /// `name`: that of the component.
+    pub fn new(n: u32, is: AssetId, name: impl Into<String>, at: [f32; 2]) -> Self {
         Self {
             n,
-            is: is.into(),
+            is,
+            name: name.into(),
             at,
             yaw: 0.0,
             lift: 0.0,
@@ -405,6 +410,16 @@ impl MapFile {
         page.list("bridges", &self.bridges);
         page.field("retired", &self.retired);
         page.finish()
+    }
+
+    /// Brings the names beside the ids of components up to date: for whoever writes the
+    /// file. Says whether one has changed.
+    pub fn refresh_labels(&mut self, components: &Components) -> bool {
+        let mut changed = false;
+        for thing in &mut self.things {
+            changed |= refresh_label(&mut thing.name, components.name(thing.is));
+        }
+        changed
     }
 
     pub fn thing(&self, n: u32) -> Option<&Thing> {

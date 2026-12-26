@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "eccca185-9e4e-40ce-a92e-853b61f70039",
   "kind": "map",
-  "key": "hedge_b",
-  "name": "Hedge b",
+  "name": "hedge_b",
   "category": "fences",
   "model": "models/hedge_b.gltf",
   "mount": "ground",

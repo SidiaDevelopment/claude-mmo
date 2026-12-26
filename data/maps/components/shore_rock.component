@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "67934c20-99eb-4f4b-b285-0effed919488",
   "kind": "map",
-  "key": "shore_rock",
-  "name": "Shore rock",
+  "name": "shore_rock",
   "category": "nature",
   "model": "models/rock.gltf",
   "mount": "ground",

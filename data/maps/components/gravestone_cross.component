@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "45608313-78f5-4a1a-aa19-816f212cc3c3",
   "kind": "map",
-  "key": "gravestone_cross",
-  "name": "Gravestone cross",
+  "name": "gravestone_cross",
   "category": "buildings",
   "model": "models/gravestone_cross.gltf",
   "mount": "ground",

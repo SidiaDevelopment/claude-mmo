@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "8382a399-0f0c-407c-a7eb-6e10feaa0998",
   "kind": "map",
-  "key": "notice_board",
-  "name": "Notice board",
+  "name": "notice_board",
   "category": "market",
   "model": "models/notice_board.gltf",
   "mount": "ground",

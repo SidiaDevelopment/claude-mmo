@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "338a622d-21d3-4609-a123-5cd4d9b67642",
   "kind": "map",
-  "key": "tannery_vats",
-  "name": "Tannery vats",
+  "name": "tannery_vats",
   "category": "buildings",
   "model": "models/tannery_vats.gltf",
   "mount": "ground",

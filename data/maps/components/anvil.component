@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "d7b2247b-9761-4465-b3f1-afbf195c65a5",
   "kind": "map",
-  "key": "anvil",
-  "name": "Anvil",
+  "name": "anvil",
   "category": "market",
   "model": "models/anvil.gltf",
   "mount": "ground",

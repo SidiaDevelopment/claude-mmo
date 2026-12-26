@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "8cf16590-c5c8-4a0a-8bff-067275c27373",
   "kind": "map",
-  "key": "grass_dune",
-  "name": "Grass dune",
+  "name": "grass_dune",
   "category": "plants",
   "model": "models/grass_dune.gltf",
   "mount": "ground",

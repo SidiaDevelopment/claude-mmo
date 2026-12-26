@@ -1,10 +1,12 @@
-//! What stands on maps: `maps/components/<key>.component`. A thing of a map is an
-//! instance of one.
+//! What stands on maps: the `.component` files in `maps/components` and the folders in it.
+//! A thing of a map is an instance of one. It names the id of the component; what the
+//! component and its file are called is only for people.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 
+use ids::asset::{missing, refresh_label, AssetId, Claimed};
 use serde::{Deserialize, Serialize};
 
 use super::text::{is_false, is_one, is_zero, one, Fields, Page};
@@ -138,7 +140,10 @@ pub enum Behaviour {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Part {
-    pub is: String,
+    /// The id of the component, which decides, and its name for whoever reads the file.
+    pub is: AssetId,
+    #[serde(default)]
+    pub name: String,
     /// [x, z]
     pub at: [f32; 2],
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -154,8 +159,9 @@ pub type Sway = [f32; 3];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Component {
-    pub key: String,
-    /// "Timber house"
+    /// Random, and never another one.
+    pub id: AssetId,
+    /// For people, in lists and beside each use: "timber_house". Several may have the same.
     pub name: String,
     /// The heading under which lists show it.
     pub category: String,
@@ -171,15 +177,16 @@ pub struct Component {
 }
 
 impl Component {
-    /// `file`: its name, `<key>.component`.
+    /// `file`: its name, for messages.
     pub fn parse(file: &str, text: &str) -> Result<Self, String> {
         let mut fields = Fields::read(file, text, "component", VERSION)?;
+        let id = fields.required("id")?;
         let kind: String = fields.required("kind")?;
         if kind != "map" {
             return Err(fields.error(format!("it is of kind {kind:?} instead of \"map\"")));
         }
         let component = Self {
-            key: fields.required("key")?,
+            id,
             name: fields.required("name")?,
             category: fields.required("category")?,
             model: fields.optional::<String>("model")?.map(Arc::from),
@@ -194,19 +201,12 @@ impl Component {
         if let Some(problem) = problem {
             return Err(fields.error(problem));
         }
-        if file.strip_suffix(".component") != Some(&component.key) {
-            let key = &component.key;
-            return Err(fields.error(format!("it must be in a file named {key}.component")));
-        }
         fields.finish()?;
         Ok(component)
     }
 
     /// What is wrong with it alone.
     fn problem(&self) -> Option<String> {
-        if !super::is_key(&self.key) {
-            return Some("the key must be lowercase letters, digits or _".into());
-        }
         if self.name.trim().is_empty() || self.category.trim().is_empty() {
             return Some("needs a name and a category".into());
         }
@@ -247,7 +247,7 @@ impl Component {
         for part in &self.parts {
             let numbers = [part.at[0], part.at[1], part.yaw, part.lift];
             if !numbers.iter().all(near) || !(0.01..=100.0).contains(&part.scale) {
-                return Some(format!("part {}: is nowhere", part.is));
+                return Some(format!("part {:?}: is nowhere", part.name));
             }
         }
         None
@@ -256,8 +256,8 @@ impl Component {
     pub fn to_text(&self) -> String {
         let mut page = Page::new();
         page.field("component", &VERSION);
+        page.field("id", &self.id);
         page.field("kind", &"map");
-        page.field("key", &self.key);
         page.field("name", &self.name);
         page.field("category", &self.category);
         if let Some(model) = &self.model {
@@ -285,6 +285,16 @@ impl Component {
     pub fn mark(&self, key: &str) -> Option<&Mark> {
         self.marks.iter().find(|mark| mark.key == key)
     }
+
+    /// Brings the names beside the ids of its parts up to date: for whoever writes the
+    /// file. Says whether one has changed.
+    pub fn refresh_labels(&mut self, components: &Components) -> bool {
+        let mut changed = false;
+        for part in &mut self.parts {
+            changed |= refresh_label(&mut part.name, components.name(part.is));
+        }
+        changed
+    }
 }
 
 /// A file below `assets/`, and nothing outside of it.
@@ -296,74 +306,113 @@ pub(crate) fn is_asset(path: &str) -> bool {
     path.contains('/') && path.split('/').all(plain)
 }
 
-/// All components, by key.
+/// All components, by name and then by file.
 #[derive(Debug, Clone, Default)]
-pub struct Components(BTreeMap<String, Arc<Component>>);
+pub struct Components {
+    all: Vec<Entry>,
+    by_id: HashMap<AssetId, usize>,
+}
+
+#[derive(Debug, Clone)]
+struct Entry {
+    /// Within the folder of the components: "trees/oak.component".
+    file: String,
+    component: Arc<Component>,
+}
 
 impl Components {
-    /// Reads all `*.component` in a folder. Without the folder there are none.
+    /// Reads all `*.component` in a folder and the folders in it. Without the folder there
+    /// are none.
     pub fn load(folder: &Path) -> Result<Self, String> {
-        let mut all = BTreeMap::new();
-        for path in super::files(folder, "component")? {
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            let text = super::read(&path)?;
-            let component = Component::parse(&name, &text)?;
-            all.insert(component.key.clone(), Arc::new(component));
+        let mut all = Vec::new();
+        for path in super::files_below(folder, "component")? {
+            let file = ids::asset::file_in(folder, &path);
+            let component = Component::parse(&file, &super::read(&path)?)?;
+            all.push((file, Arc::new(component)));
         }
-        Self::new(all.into_values())
+        Self::new(all)
     }
 
-    /// Refuses parts that are not there, contain themselves or go too deep.
-    pub fn new(components: impl IntoIterator<Item = Arc<Component>>) -> Result<Self, String> {
-        let components = components.into_iter().map(|c| (c.key.clone(), c));
-        let all = Self(components.collect());
-        for component in all.0.values() {
-            all.check_parts(component, &mut vec![&component.key])?;
+    /// Each with its file, for messages. Refuses an id that two files have, and parts that
+    /// are not there, contain themselves or go too deep.
+    pub fn new(
+        components: impl IntoIterator<Item = (String, Arc<Component>)>,
+    ) -> Result<Self, String> {
+        let components = components.into_iter();
+        let entries = components.map(|(file, component)| Entry { file, component });
+        let mut all: Vec<Entry> = entries.collect();
+        all.sort_by(|a, b| (&a.component.name, &a.file).cmp(&(&b.component.name, &b.file)));
+        let by_id = all.iter().enumerate();
+        let by_id = by_id.map(|(i, entry)| (entry.component.id, i)).collect();
+        let all = Self { all, by_id };
+        all.claim(&mut Claimed::default())?;
+        for entry in &all.all {
+            all.check_parts(entry, &mut vec![entry])?;
         }
         Ok(all)
     }
 
+    /// Notes their ids as used, so that nothing else can have one of them.
+    pub(crate) fn claim(&self, claimed: &mut Claimed) -> Result<(), String> {
+        let mut all = self.all.iter();
+        all.try_for_each(|entry| claimed.claim(entry.component.id, &entry.file))
+    }
+
+    fn entry(&self, id: AssetId) -> Option<&Entry> {
+        self.by_id.get(&id).map(|i| &self.all[*i])
+    }
+
     fn check_parts<'a>(
         &'a self,
-        component: &'a Component,
-        within: &mut Vec<&'a str>,
+        entry: &'a Entry,
+        within: &mut Vec<&'a Entry>,
     ) -> Result<(), String> {
-        let first = within.first().copied().unwrap_or_default();
-        for part in &component.parts {
-            let Some(inner) = self.0.get(&part.is) else {
-                return Err(format!(
-                    "{}.component: there is no component {:?} for its part",
-                    component.key, part.is
-                ));
+        let first = within.first().map_or("", |entry| &entry.file);
+        for part in &entry.component.parts {
+            let Some(inner) = self.entry(part.is) else {
+                let missing = missing("component", part.is, &part.name);
+                return Err(format!("{}: its part: {missing}", entry.file));
             };
-            if within.contains(&&*inner.key) {
-                return Err(format!("{first}.component: {} contains itself", inner.key));
+            let name = &inner.component.name;
+            let is_it = |outer: &&Entry| outer.component.id == inner.component.id;
+            if within.iter().any(is_it) {
+                return Err(format!("{first}: {name:?} contains itself"));
             }
             if within.len() > MAX_DEPTH {
                 return Err(format!(
-                    "{first}.component: parts within parts go deeper than {MAX_DEPTH}"
+                    "{first}: parts within parts go deeper than {MAX_DEPTH}"
                 ));
             }
-            within.push(&inner.key);
+            within.push(inner);
             self.check_parts(inner, within)?;
             within.pop();
         }
         Ok(())
     }
 
-    pub fn get(&self, key: &str) -> Option<&Arc<Component>> {
-        self.0.get(key)
+    pub fn get(&self, id: AssetId) -> Option<&Arc<Component>> {
+        self.entry(id).map(|entry| &entry.component)
+    }
+
+    /// What it is called now.
+    pub fn name(&self, id: AssetId) -> Option<&str> {
+        self.entry(id).map(|entry| entry.component.name.as_str())
+    }
+
+    /// Its file within the folder of the components.
+    pub fn file(&self, id: AssetId) -> Option<&str> {
+        self.entry(id).map(|entry| entry.file.as_str())
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Arc<Component>> {
-        self.0.values()
+        self.all.iter().map(|entry| &entry.component)
     }
 
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.all.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.all.is_empty()
     }
 }

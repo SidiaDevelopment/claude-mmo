@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "6e71851e-2960-4df4-857a-39773ef03092",
   "kind": "map",
-  "key": "house_terrace_a",
-  "name": "House terrace a",
+  "name": "house_terrace_a",
   "category": "buildings",
   "model": "models/house_terrace_a.gltf",
   "mount": "ground",

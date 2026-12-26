@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "ed24ab20-25f1-4008-9ff2-f916c321b0c0",
   "kind": "map",
-  "key": "stall_fish",
-  "name": "Stall fish",
+  "name": "stall_fish",
   "category": "market",
   "model": "models/stall_fish.gltf",
   "mount": "ground",

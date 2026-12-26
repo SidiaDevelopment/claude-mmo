@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "dbad700b-549a-4284-8d74-67e980ae5a11",
   "kind": "map",
-  "key": "sacks_stack",
-  "name": "Sacks stack",
+  "name": "sacks_stack",
   "category": "market",
   "model": "models/sacks_stack.gltf",
   "mount": "ground",

@@ -145,9 +145,9 @@ fn told(library: &Library, job: &Job, walked: Option<Walked>) -> Result {
             (Some(id), None) => format!("Box {id}"),
             (None, _) => "The story".to_owned(),
         };
-        if let Some((key, id)) = finding.inside.as_ref().and_then(|i| i.path.last()) {
-            let piece = library.facts.piece(key);
-            let name = piece.map_or(key.as_str(), |piece| piece.name.as_str());
+        if let Some((piece, id)) = finding.inside.as_ref().and_then(|i| i.path.last()) {
+            let piece = library.facts.piece(*piece);
+            let name = piece.map_or("a piece that is gone", |piece| piece.name.as_str());
             place += &format!(", in it box {id} of \"{name}\"");
         }
         Row {

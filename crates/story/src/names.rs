@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use ids::{AreaId, ItemId, MonsterId, NpcId, ObjectId, PersonId, PieceId, SpotId, StoryId};
+use ids::{AreaId, AssetId, ItemId, MonsterId, NpcId, ObjectId, PersonId, SpotId, StoryId};
 
 use crate::file::{Kind, StoryFile};
 use crate::piece::PieceFile;
@@ -18,14 +18,13 @@ pub struct Names {
     pub spots: HashMap<String, SpotId>,
     pub areas: HashMap<String, AreaId>,
     pub objects: HashMap<String, ObjectId>,
-    /// By the key inside of the file. They are built into the stories.
-    pub pieces: HashMap<String, Arc<PieceFile>>,
+    /// They are built into the stories.
+    pub pieces: HashMap<AssetId, Arc<PieceFile>>,
     /// By the key inside of the file. The story that is checked may be among
     /// them or not.
     pub stories: HashMap<String, KnownStory>,
     /// Numbers of deleted stories.
     pub retired: HashSet<StoryId>,
-    pub retired_pieces: HashSet<PieceId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

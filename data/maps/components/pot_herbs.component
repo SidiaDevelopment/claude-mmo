@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "6f5412e3-2a47-4ef8-b61c-625d754a2118",
   "kind": "map",
-  "key": "pot_herbs",
-  "name": "Pot herbs",
+  "name": "pot_herbs",
   "category": "vessels",
   "model": "models/pot_herbs.gltf",
   "mount": "ground",

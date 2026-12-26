@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "9b0afcf2-ca71-4b18-a836-160fd1e5957c",
   "kind": "map",
-  "key": "anchor",
-  "name": "Anchor",
+  "name": "anchor",
   "category": "harbour",
   "model": "models/anchor.gltf",
   "mount": "ground"

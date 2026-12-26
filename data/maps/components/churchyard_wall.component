@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "13b7d405-3a78-4b21-8470-85021ef13aaa",
   "kind": "map",
-  "key": "churchyard_wall",
-  "name": "Churchyard wall",
+  "name": "churchyard_wall",
   "category": "buildings",
   "model": "models/churchyard_wall.gltf",
   "mount": "ground",

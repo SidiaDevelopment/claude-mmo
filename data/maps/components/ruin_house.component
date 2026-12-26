@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "a9644d3d-7306-4ba8-8ef8-12a195c017b0",
   "kind": "map",
-  "key": "ruin_house",
-  "name": "Ruined house",
+  "name": "ruin_house",
   "category": "buildings",
   "model": "models/ruin_house.gltf",
   "mount": "ground",

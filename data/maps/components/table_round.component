@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "35c4d73d-6b14-4e62-a71b-5c45a928e33a",
   "kind": "map",
-  "key": "table_round",
-  "name": "Table round",
+  "name": "table_round",
   "category": "market",
   "model": "models/table_round.gltf",
   "mount": "ground",

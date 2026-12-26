@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "d77b110c-0f44-4c3a-a417-14c5c924ac94",
   "kind": "map",
-  "key": "patch_tulip",
-  "name": "Patch tulip",
+  "name": "patch_tulip",
   "category": "plants",
   "model": "models/patch_tulip.gltf",
   "mount": "ground",

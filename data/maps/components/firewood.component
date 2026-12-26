@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "4a8dc9df-fdf5-4c57-a663-278ce66dbb03",
   "kind": "map",
-  "key": "firewood",
-  "name": "Firewood",
+  "name": "firewood",
   "category": "market",
   "model": "models/firewood.gltf",
   "mount": "ground",

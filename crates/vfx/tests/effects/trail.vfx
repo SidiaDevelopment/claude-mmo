@@ -1,4 +1,6 @@
 {
+  "id": "1b25f217-d670-481f-a6d4-cf2781b973c7",
+  "name": "trail",
   "description": "A test: the trail of a blade with a few sparks",
   "length": 0.5,
   "points": ["blade_base", "blade_tip"],

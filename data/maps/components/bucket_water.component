@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "3d998288-6a4b-49ef-86b6-417002191007",
   "kind": "map",
-  "key": "bucket_water",
-  "name": "Bucket water",
+  "name": "bucket_water",
   "category": "vessels",
   "model": "models/bucket_water.gltf",
   "mount": "ground"

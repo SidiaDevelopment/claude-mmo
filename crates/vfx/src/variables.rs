@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use ids::AssetId;
 use serde_json::{json, Map, Value};
 
 use crate::curve::describe;
@@ -62,9 +63,22 @@ pub struct Variable {
 pub type Settings = BTreeMap<String, Setting>;
 
 /// Sets of settings with a name each: the same effect in blue, larger, weaker.
-/// They are in a file `NAME.variants` beside `NAME.vfx`, which the editor
-/// writes, and are played as `NAME:VARIANT`.
+/// They are in a `.variants` file, which the editor writes and which names the effect by
+/// its id, and are played as `NAME:VARIANT`.
 pub type Variants = BTreeMap<String, Settings>;
+
+/// The version of the format of a `.variants` file.
+const VERSION: u64 = 1;
+
+/// A `.variants` file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VariantsFile {
+    /// Whose variants they are.
+    pub effect: AssetId,
+    /// What it is called, for whoever reads the file. Nothing goes by it.
+    pub name: String,
+    pub variants: Variants,
+}
 
 fn plain(name: &str) -> bool {
     let fits = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
@@ -263,12 +277,31 @@ fn put(text: &str, settings: &Settings, used: &mut BTreeSet<String>) -> Result<V
 }
 
 /// Reads the text of a `.variants` file.
-pub fn read_variants(text: &str) -> Result<Variants, String> {
+pub fn read_variants(text: &str) -> Result<VariantsFile, String> {
     let value: Value =
         serde_json::from_str(text).map_err(|error| format!("is not sound JSON: {error}"))?;
-    let map = value
+    let expected =
+        |what: &str, found: &Value| format!("expected {what}, found {}", describe(found));
+    let file = value
         .as_object()
-        .ok_or_else(|| format!("expected an object of variants, found {}", describe(&value)))?;
+        .ok_or_else(|| expected("an object with an effect and its variants", &value))?;
+    let known = ["version", "effect", "name", "variants"];
+    if let Some(other) = file.keys().find(|key| !known.contains(&key.as_str())) {
+        return Err(unknown("field", other, &known));
+    }
+    if file.get("version").and_then(Value::as_u64) != Some(VERSION) {
+        return Err(format!(
+            "\"version\": this game reads version {VERSION} only"
+        ));
+    }
+    let effect = file.get("effect").and_then(Value::as_str);
+    let effect = effect.ok_or("\"effect\": expected the id of the effect")?;
+    let effect = effect.parse().map_err(|e| format!("\"effect\": {e}"))?;
+    let name = file.get("name").and_then(Value::as_str).unwrap_or_default();
+    let map = file.get("variants").unwrap_or(&Value::Null);
+    let map = map
+        .as_object()
+        .ok_or_else(|| expected("an object of variants in \"variants\"", map))?;
     let mut variants = Variants::new();
     for (name, value) in map {
         let wrong = |message: String| format!("variant \"{name}\": {message}");
@@ -291,11 +324,15 @@ pub fn read_variants(text: &str) -> Result<Variants, String> {
         }
         variants.insert(name.clone(), settings);
     }
-    Ok(variants)
+    Ok(VariantsFile {
+        effect,
+        name: name.to_owned(),
+        variants,
+    })
 }
 
-/// The text of a `.variants` file.
-pub fn write_variants(variants: &Variants) -> String {
+/// The text of a `.variants` file. `name`: what the effect is called now.
+pub fn write_variants(effect: AssetId, name: &str, variants: &Variants) -> String {
     let mut all = Map::new();
     for (name, settings) in variants {
         let settings: Map<String, Value> = settings
@@ -304,9 +341,13 @@ pub fn write_variants(variants: &Variants) -> String {
             .collect();
         all.insert(name.clone(), Value::Object(settings));
     }
-    let mut text = serde_json::to_string_pretty(&Value::Object(all)).unwrap_or_default();
-    text.push('\n');
-    text
+    let variants = serde_json::to_string_pretty(&Value::Object(all)).unwrap_or_default();
+    let variants = variants.replace('\n', "\n  ");
+    let name = Value::from(name);
+    format!(
+        "{{\n  \"version\": {VERSION},\n  \"effect\": \"{effect}\",\n  \"name\": {name},\n  \
+         \"variants\": {variants}\n}}\n"
+    )
 }
 
 /// Whether this can be the name of a variant.

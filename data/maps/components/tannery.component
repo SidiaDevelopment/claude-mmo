@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "4a94be4e-6c7e-4c79-b8ec-b3e8b3cb21bb",
   "kind": "map",
-  "key": "tannery",
-  "name": "Tannery",
+  "name": "tannery",
   "category": "buildings",
   "model": "models/tannery.gltf",
   "mount": "ground",

@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "ea58d229-5222-4328-b441-712c8efe2db1",
   "kind": "map",
-  "key": "hand_cart_barrels",
-  "name": "Hand cart barrels",
+  "name": "hand_cart_barrels",
   "category": "carts",
   "model": "models/hand_cart_barrels.gltf",
   "mount": "ground",

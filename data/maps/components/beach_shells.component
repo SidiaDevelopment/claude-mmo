@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "ab11770c-9ba1-4fe0-9874-d6bf3eaeabad",
   "kind": "map",
-  "key": "beach_shells",
-  "name": "Beach shells",
+  "name": "beach_shells",
   "category": "nature",
   "model": "models/beach_shells.gltf",
   "mount": "ground"

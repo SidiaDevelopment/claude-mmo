@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "e644eddb-8e05-462e-96df-ab9f31a13928",
   "kind": "map",
-  "key": "rose_bush_cream",
-  "name": "Rose bush cream",
+  "name": "rose_bush_cream",
   "category": "plants",
   "model": "models/rose_bush_cream.gltf",
   "mount": "ground",

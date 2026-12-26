@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "ea6c4712-87c2-4e4f-8f33-d4b6d303783a",
   "kind": "map",
-  "key": "sacks_a",
-  "name": "Sacks a",
+  "name": "sacks_a",
   "category": "market",
   "model": "models/sacks_a.gltf",
   "mount": "ground",

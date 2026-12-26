@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "a8f67957-a032-4c9b-b81c-342ea77ed871",
   "kind": "map",
-  "key": "patch_foxglove",
-  "name": "Patch foxglove",
+  "name": "patch_foxglove",
   "category": "plants",
   "model": "models/patch_foxglove.gltf",
   "mount": "ground",

@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "0f0d5838-b8ed-47a0-a07c-4016f570282d",
   "kind": "map",
-  "key": "hanging_basket_roses",
-  "name": "Hanging basket roses",
+  "name": "hanging_basket_roses",
   "category": "vessels",
   "model": "models/hanging_basket_roses.gltf",
   "mount": "hung",

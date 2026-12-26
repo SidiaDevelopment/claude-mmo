@@ -13,7 +13,8 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ids::{ActivityId, AreaId, ItemId, MapId, MonsterId, NpcId, ObjectId, SkillId};
+use ids::asset::Claimed;
+use ids::{ActivityId, AreaId, ItemId, MapId, MonsterId, NpcId, ObjectId, SkillId, StoryId};
 use serde::{Deserialize, Serialize};
 
 use map::problem::Problem as MapProblem;
@@ -21,6 +22,7 @@ use map::resolve::{resolve, Kinds, Resolved, RetiredIds};
 use map::{MapFiles, Scene};
 use numbers::{Entry, File, Numbers};
 
+pub mod assets;
 pub mod map;
 mod numbers;
 mod people;
@@ -548,9 +550,11 @@ pub struct MapSources {
 
 /// What is only needed while loading.
 struct Files {
+    /// The ids of the components.
+    claimed: Claimed,
     maps: MapFiles,
     retired: RetiredIds,
-    retired_stories: stories::Retired,
+    retired_stories: HashSet<StoryId>,
 }
 
 impl GameData {
@@ -567,8 +571,9 @@ impl GameData {
     pub fn read_stories(&self, dir: impl AsRef<Path>) -> Result<story::Stories, DataError> {
         let dir = dir.as_ref();
         let mut retired = File::read(&dir.join("retired.toml"))?;
-        let retired = stories::Retired::take(&mut retired)?;
-        StoryFiles::read(dir, self, retired)?.compile()
+        let retired = retired.ids()?;
+        // That no map component has the id of a piece was checked when all was loaded.
+        StoryFiles::read(dir, self, retired, Claimed::default())?.compile()
     }
 
     /// For tools and the editor: the stories as they are in their files, also
@@ -592,14 +597,16 @@ impl GameData {
                 .walk(map, ways)
                 .map_err(|e| DataError::Invalid(format!("{key}.ways: {e}")))?;
         }
-        let stories = StoryFiles::read(dir.as_ref(), &data, files.retired_stories)?;
+        let claimed = files.claimed;
+        let stories = StoryFiles::read(dir.as_ref(), &data, files.retired_stories, claimed)?;
         Ok((data, stories))
     }
 
     /// For the tool and the editor of maps: also if ways are missing or stale.
     pub fn load_map_sources(dir: impl AsRef<Path>) -> Result<MapSources, DataError> {
         let (data, files) = Self::load_parts(dir.as_ref())?;
-        let stories = StoryFiles::read(dir.as_ref(), &data, files.retired_stories)?;
+        let claimed = files.claimed;
+        let stories = StoryFiles::read(dir.as_ref(), &data, files.retired_stories, claimed)?;
         Ok(MapSources {
             data,
             files: files.maps,
@@ -621,7 +628,7 @@ impl GameData {
             areas: retired.ids()?,
             objects: retired.ids()?,
         };
-        let retired_stories = stories::Retired::take(&mut retired)?;
+        let retired_stories = retired.ids()?;
         retired.finish()?;
 
         let items = holders(items, |_| Ok(()))?;
@@ -681,7 +688,13 @@ impl GameData {
             stories: story::Stories::default(),
         };
         data.validate()?;
+        let mut claimed = Claimed::default();
+        map_files
+            .components
+            .claim(&mut claimed)
+            .map_err(DataError::Invalid)?;
         let files = Files {
+            claimed,
             maps: map_files,
             retired: retired_ids,
             retired_stories,

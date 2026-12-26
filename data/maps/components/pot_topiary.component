@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "1fe8003b-28a2-417f-8ad8-a5040fbecf7e",
   "kind": "map",
-  "key": "pot_topiary",
-  "name": "Pot topiary",
+  "name": "pot_topiary",
   "category": "vessels",
   "model": "models/pot_topiary.gltf",
   "mount": "ground",

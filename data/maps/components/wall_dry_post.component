@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "99d56773-8cf5-4fb6-aab9-5e7d664d16d5",
   "kind": "map",
-  "key": "wall_dry_post",
-  "name": "Wall dry post",
+  "name": "wall_dry_post",
   "category": "fences",
   "model": "models/wall_dry_post.gltf",
   "mount": "ground",

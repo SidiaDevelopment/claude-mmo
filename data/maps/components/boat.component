@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "28d29a4f-60db-4148-9027-7dce3c66d540",
   "kind": "map",
-  "key": "boat",
-  "name": "Boat",
+  "name": "boat",
   "category": "harbour",
   "model": "models/boat.gltf",
   "mount": "ground",

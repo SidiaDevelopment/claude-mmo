@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "5b079f20-91b9-489c-a448-66d5f202ed7d",
   "kind": "map",
-  "key": "tavern",
-  "name": "Tavern",
+  "name": "tavern",
   "category": "buildings",
   "model": "models/tavern.gltf",
   "mount": "ground",

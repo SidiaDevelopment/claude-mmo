@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "a685fc30-8b75-4155-b5d3-874bc1783787",
   "kind": "map",
-  "key": "fence_wattle_gate",
-  "name": "Fence wattle gate",
+  "name": "fence_wattle_gate",
   "category": "fences",
   "model": "models/fence_wattle_gate.gltf",
   "mount": "ground",

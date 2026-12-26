@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "ef535301-3da2-4006-945c-8fb129b9fddc",
   "kind": "map",
-  "key": "row_pumpkins",
-  "name": "Row pumpkins",
+  "name": "row_pumpkins",
   "category": "plants",
   "model": "models/row_pumpkins.gltf",
   "mount": "ground",

@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "8764d5ab-3906-4729-9dd5-c8123e4c6253",
   "kind": "map",
-  "key": "tub_tulips",
-  "name": "Tub tulips",
+  "name": "tub_tulips",
   "category": "vessels",
   "model": "models/tub_tulips.gltf",
   "mount": "ground",

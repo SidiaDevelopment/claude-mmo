@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "95ed2bc4-77f9-4ca6-8c84-1ee45de30002",
   "kind": "map",
-  "key": "rock",
-  "name": "Rock",
+  "name": "rock",
   "category": "nature",
   "model": "models/rock.gltf",
   "mount": "ground",

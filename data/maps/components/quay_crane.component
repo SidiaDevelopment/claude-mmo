@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "344a7ffa-3cc6-470d-86f7-776e80dad9c8",
   "kind": "map",
-  "key": "quay_crane",
-  "name": "Quay crane",
+  "name": "quay_crane",
   "category": "harbour",
   "model": "models/quay_crane.gltf",
   "mount": "ground",

@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "007da625-a0e8-43c7-beb8-b5f9c7303ff9",
   "kind": "map",
-  "key": "rock_tall",
-  "name": "Rock tall",
+  "name": "rock_tall",
   "category": "nature",
   "model": "models/rock_tall.gltf",
   "mount": "ground",

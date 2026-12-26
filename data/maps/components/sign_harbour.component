@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "a2a55651-e529-443b-9f6c-d4ba29bfe94e",
   "kind": "map",
-  "key": "sign_harbour",
-  "name": "Sign harbour",
+  "name": "sign_harbour",
   "category": "market",
   "model": "models/sign_harbour.gltf",
   "mount": "hung"

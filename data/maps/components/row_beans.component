@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "8422f802-d175-4850-b202-9a21e6c0538f",
   "kind": "map",
-  "key": "row_beans",
-  "name": "Row beans",
+  "name": "row_beans",
   "category": "plants",
   "model": "models/row_beans.gltf",
   "mount": "ground",

@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "4777a18a-927d-479a-9779-278e5c54dcbb",
   "kind": "map",
-  "key": "laundry",
-  "name": "Laundry",
+  "name": "laundry",
   "category": "market",
   "model": "models/laundry.gltf",
   "mount": "ground",

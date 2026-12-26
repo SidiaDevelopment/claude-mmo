@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "88494d22-4090-431e-881e-a4e5ea27093e",
   "kind": "map",
-  "key": "bed_daisies",
-  "name": "Bed daisies",
+  "name": "bed_daisies",
   "category": "plants",
   "model": "models/bed_daisies.gltf",
   "mount": "ground",

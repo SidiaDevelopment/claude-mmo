@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "81820da1-0eda-4561-a629-cf6dd1305c43",
   "kind": "map",
-  "key": "fence_wattle_corner",
-  "name": "Fence wattle corner",
+  "name": "fence_wattle_corner",
   "category": "fences",
   "model": "models/fence_wattle_corner.gltf",
   "mount": "ground",

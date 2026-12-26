@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "db5dacfe-21b9-4133-950f-f57fc3d43cfd",
   "kind": "map",
-  "key": "pot_lavender",
-  "name": "Pot lavender",
+  "name": "pot_lavender",
   "category": "vessels",
   "model": "models/pot_lavender.gltf",
   "mount": "ground",

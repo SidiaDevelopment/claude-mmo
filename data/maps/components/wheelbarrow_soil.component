@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "f62bcb20-d10d-4325-b38d-3c9ab91a33ac",
   "kind": "map",
-  "key": "wheelbarrow_soil",
-  "name": "Wheelbarrow soil",
+  "name": "wheelbarrow_soil",
   "category": "carts",
   "model": "models/wheelbarrow_soil.gltf",
   "mount": "ground",

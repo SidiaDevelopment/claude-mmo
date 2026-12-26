@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "f78cdbb9-02a2-42c6-8339-631d447737f1",
   "kind": "map",
-  "key": "lobster_pot",
-  "name": "Lobster pot",
+  "name": "lobster_pot",
   "category": "harbour",
   "model": "models/lobster_pot.gltf",
   "mount": "ground"

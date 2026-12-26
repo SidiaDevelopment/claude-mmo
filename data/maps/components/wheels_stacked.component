@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "bc3c137b-35c4-4ae3-ad89-68c854db8b84",
   "kind": "map",
-  "key": "wheels_stacked",
-  "name": "Wheels stacked",
+  "name": "wheels_stacked",
   "category": "carts",
   "model": "models/wheels_stacked.gltf",
   "mount": "ground",

@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "0fff5ada-aaa3-4d74-b58f-1ad7debd31a7",
   "kind": "map",
-  "key": "sundial",
-  "name": "Sundial",
+  "name": "sundial",
   "category": "market",
   "model": "models/sundial.gltf",
   "mount": "ground",

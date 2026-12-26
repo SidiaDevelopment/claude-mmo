@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "b64d1953-8449-40ab-b031-e8884b914e5f",
   "kind": "map",
-  "key": "beach_pebbles",
-  "name": "Beach pebbles",
+  "name": "beach_pebbles",
   "category": "nature",
   "model": "models/beach_pebbles.gltf",
   "mount": "ground"

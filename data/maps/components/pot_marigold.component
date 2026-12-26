@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "079f5f0f-38fa-4e1f-ba33-d2de1f52d1d7",
   "kind": "map",
-  "key": "pot_marigold",
-  "name": "Pot marigold",
+  "name": "pot_marigold",
   "category": "vessels",
   "model": "models/pot_marigold.gltf",
   "mount": "ground",

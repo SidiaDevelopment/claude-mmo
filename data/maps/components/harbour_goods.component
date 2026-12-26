@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "52306e39-738c-4823-a8ba-6fc41606d8c2",
   "kind": "map",
-  "key": "harbour_goods",
-  "name": "Harbour goods",
+  "name": "harbour_goods",
   "category": "harbour",
   "model": "models/harbour_goods.gltf",
   "mount": "ground",

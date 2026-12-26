@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use engine::egui::{self, Align, Id, Key, Layout, RichText, Ui};
 
+use ids::asset::{files, AssetId};
+
 use crate::shell::BAD;
 
 /// A question that is open.
@@ -78,6 +80,32 @@ pub fn free_copy(path: &Path) -> PathBuf {
         }
         number += 1;
     }
+}
+
+/// Gives a component of the interface the name of its new file. Its id stays, so whatever
+/// uses it goes on doing so.
+pub fn rename_component(from: &Path, to: &Path) -> Result<(), String> {
+    let failed = |path: &Path, error| format!("{}: {error}", path.display());
+    let mut component = interface::component::load(from)?;
+    component.name = stem(to);
+    std::fs::rename(from, to).map_err(|e| failed(from, e))?;
+    std::fs::write(to, component.to_text()).map_err(|e| failed(to, e))
+}
+
+/// The files in these folders, data and code, that have this id in them.
+pub fn naming(id: AssetId, folders: &[&Path]) -> Vec<PathBuf> {
+    let endings = ["json", "component", "map", "toml", "vfx", "variants", "rs"];
+    let id = id.to_string();
+    let mut found = Vec::new();
+    for folder in folders {
+        for ending in endings {
+            let files = files(folder, ending).unwrap_or_default();
+            let names =
+                |path: &PathBuf| std::fs::read_to_string(path).is_ok_and(|text| text.contains(&id));
+            found.extend(files.into_iter().filter(names));
+        }
+    }
+    found
 }
 
 /// Why a file cannot have this name; empty if it can.

@@ -1,9 +1,14 @@
 {
-  "fire": {
-    "sparks": 2.0,
-    "steel": [1.0, 0.45, 0.15]
-  },
-  "frost": {
-    "steel": [0.45, 0.7, 1.0]
+  "version": 1,
+  "effect": "2bdc8f29-0d8d-4c7a-8d94-f1e1c54e566a",
+  "name": "sword_trail",
+  "variants": {
+    "fire": {
+      "sparks": 2.0,
+      "steel": [1.0, 0.45, 0.15]
+    },
+    "frost": {
+      "steel": [0.45, 0.7, 1.0]
+    }
   }
 }

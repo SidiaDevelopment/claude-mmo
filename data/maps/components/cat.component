@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "c5335e2c-8ddf-4d61-9065-51972fa5c4d2",
   "kind": "map",
-  "key": "cat",
-  "name": "Cat",
+  "name": "cat",
   "category": "market",
   "model": "models/cat.gltf",
   "mount": "ground"

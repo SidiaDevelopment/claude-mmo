@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "522b4c97-5767-4fe6-88bc-a008fa81984f",
   "kind": "map",
-  "key": "basket_bread",
-  "name": "Basket bread",
+  "name": "basket_bread",
   "category": "vessels",
   "model": "models/basket_bread.gltf",
   "mount": "ground"

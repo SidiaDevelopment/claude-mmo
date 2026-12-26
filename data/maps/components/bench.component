@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "fa0d9dc9-aaed-494d-a6dc-112432afb868",
   "kind": "map",
-  "key": "bench",
-  "name": "Bench",
+  "name": "bench",
   "category": "market",
   "model": "models/bench.gltf",
   "mount": "ground",

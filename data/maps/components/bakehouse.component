@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "967d133e-28ec-467c-a60d-79bcff2465bb",
   "kind": "map",
-  "key": "bakehouse",
-  "name": "Bakehouse",
+  "name": "bakehouse",
   "category": "buildings",
   "model": "models/bakehouse.gltf",
   "mount": "ground",

@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "728b883b-802d-4020-af26-3c529e6dd1c9",
   "kind": "map",
-  "key": "bollard_iron",
-  "name": "Bollard iron",
+  "name": "bollard_iron",
   "category": "harbour",
   "model": "models/bollard_iron.gltf",
   "mount": "ground",

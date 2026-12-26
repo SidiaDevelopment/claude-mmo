@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "a57f3307-4c4b-40b9-9ae5-d68710712885",
   "kind": "map",
-  "key": "vase_tall",
-  "name": "Vase tall",
+  "name": "vase_tall",
   "category": "vessels",
   "model": "models/vase_tall.gltf",
   "mount": "ground",

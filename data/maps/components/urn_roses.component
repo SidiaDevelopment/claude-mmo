@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "dc097819-6909-43c1-a527-a752b4fc1ad3",
   "kind": "map",
-  "key": "urn_roses",
-  "name": "Urn roses",
+  "name": "urn_roses",
   "category": "vessels",
   "model": "models/urn_roses.gltf",
   "mount": "ground",

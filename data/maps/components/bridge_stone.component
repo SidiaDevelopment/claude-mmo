@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "0a14159a-5dd9-48cd-96c9-1268b93d32dd",
   "kind": "map",
-  "key": "bridge_stone",
-  "name": "Bridge stone",
+  "name": "bridge_stone",
   "category": "buildings",
   "model": "models/bridge_stone.gltf",
   "mount": "ground"

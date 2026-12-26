@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "3c451c56-827a-4f76-944a-38b13dbbe3a7",
   "kind": "map",
-  "key": "scarecrow",
-  "name": "Scarecrow",
+  "name": "scarecrow",
   "category": "market",
   "model": "models/scarecrow.gltf",
   "mount": "ground",

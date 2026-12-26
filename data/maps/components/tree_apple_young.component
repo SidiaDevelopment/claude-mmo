@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "1ab58932-f295-4722-b888-8f8d9a83725f",
   "kind": "map",
-  "key": "tree_apple_young",
-  "name": "Tree apple young",
+  "name": "tree_apple_young",
   "category": "plants",
   "model": "models/tree_apple_young.gltf",
   "mount": "ground",

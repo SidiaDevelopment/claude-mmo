@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "f65027c4-a3ff-4544-a84e-a7d8a75be9c4",
   "kind": "map",
-  "key": "market_hall",
-  "name": "Market hall",
+  "name": "market_hall",
   "category": "buildings",
   "model": "models/market_hall.gltf",
   "mount": "ground",

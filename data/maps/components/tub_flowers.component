@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "1bb8e267-a518-45bb-b1b7-646b6ce7eaf9",
   "kind": "map",
-  "key": "tub_flowers",
-  "name": "Tub flowers",
+  "name": "tub_flowers",
   "category": "vessels",
   "model": "models/tub_flowers.gltf",
   "mount": "ground",

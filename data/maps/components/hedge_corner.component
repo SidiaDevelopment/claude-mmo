@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "3f908b35-84d8-45fa-ad8f-f126b917ca34",
   "kind": "map",
-  "key": "hedge_corner",
-  "name": "Hedge corner",
+  "name": "hedge_corner",
   "category": "fences",
   "model": "models/hedge_corner.gltf",
   "mount": "ground",

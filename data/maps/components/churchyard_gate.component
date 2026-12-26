@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "a97a75b7-3c85-4148-b661-2a93ad56d3aa",
   "kind": "map",
-  "key": "churchyard_gate",
-  "name": "Churchyard gate",
+  "name": "churchyard_gate",
   "category": "buildings",
   "model": "models/churchyard_gate.gltf",
   "mount": "ground",

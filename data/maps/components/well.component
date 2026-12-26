@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "f822516f-8eb3-4b9b-88aa-1336a558506d",
   "kind": "map",
-  "key": "well",
-  "name": "Well",
+  "name": "well",
   "category": "buildings",
   "model": "models/well.gltf",
   "mount": "ground",

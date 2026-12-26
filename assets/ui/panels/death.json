@@ -85,7 +85,8 @@
             44.0
           ],
           "type": "instance",
-          "component": "main_button",
+          "component": "b07c965e-eec6-406d-a8d2-eb6f03212df9",
+          "component_name": "main_button",
           "set": {
             "button/label.text": "Respawn (R)"
           }

@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "3b0e796e-df7a-4729-9fef-7f868999ce64",
   "kind": "map",
-  "key": "banner_red",
-  "name": "Banner red",
+  "name": "banner_red",
   "category": "market",
   "model": "models/banner_red.gltf",
   "mount": "ground",

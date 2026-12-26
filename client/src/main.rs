@@ -218,6 +218,8 @@ fn run(options: Options) -> anyhow::Result<()> {
     let graphics_interface = preferences.preferences().graphics.interface;
     let data_dir = data;
     let data = Arc::new(GameData::load(&data_dir)?);
+    // Of effects and of what the panels are made of the game says itself what is wrong.
+    gamedata::assets::check(&data_dir, &assets).map_err(anyhow::Error::msg)?;
     let network = if options.showcase {
         Network::showcase(data.clone())
     } else {

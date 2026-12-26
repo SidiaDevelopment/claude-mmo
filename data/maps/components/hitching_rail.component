@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "331b0c48-1045-4e93-94f4-82dfeffa2917",
   "kind": "map",
-  "key": "hitching_rail",
-  "name": "Hitching rail",
+  "name": "hitching_rail",
   "category": "carts",
   "model": "models/hitching_rail.gltf",
   "mount": "ground",

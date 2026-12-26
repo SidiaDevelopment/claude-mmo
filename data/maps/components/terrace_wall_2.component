@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "8baa1287-5aef-43e0-89e9-00fb672f8f2d",
   "kind": "map",
-  "key": "terrace_wall_2",
-  "name": "Terrace wall 2",
+  "name": "terrace_wall_2",
   "category": "buildings",
   "model": "models/terrace_wall_2.gltf",
   "mount": "ground",

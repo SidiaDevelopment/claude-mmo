@@ -2,14 +2,17 @@
 
 mod common;
 
-use common::repository_data;
+use std::sync::Arc;
+
+use common::{repository_data, Folder};
 use gamedata::map::component::{Component, Components, Solid};
 use gamedata::map::edit::{self, Entry, Head, Unfit};
 use gamedata::map::file::{MapFile, Thing};
 use gamedata::map::problem::At;
-use gamedata::map::uses::in_stories;
+use gamedata::map::uses::{in_stories, of_component};
 use gamedata::map::ways::Ways;
 use gamedata::{GameData, MapSources, Obstacle};
+use ids::AssetId;
 
 fn sources() -> MapSources {
     GameData::load_map_sources(repository_data()).unwrap()
@@ -17,12 +20,13 @@ fn sources() -> MapSources {
 
 fn small() -> MapFile {
     let mut map = MapFile::new(ids::MapId(9), "yard", "Yard", 40.0);
-    for (is, at) in [
-        ("crate", [1.0, 0.0]),
-        ("crate", [3.0, 0.0]),
-        ("barrel", [2.0, 5.0]),
+    let (crate_, barrel) = (AssetId::new_random(), AssetId::new_random());
+    for (is, name, at) in [
+        (crate_, "crate", [1.0, 0.0]),
+        (crate_, "crate", [3.0, 0.0]),
+        (barrel, "barrel", [2.0, 5.0]),
     ] {
-        edit::add(&map, Entry::Thing(Thing::new(0, is, at))).apply(&mut map);
+        edit::add(&map, Entry::Thing(Thing::new(0, is, name, at))).apply(&mut map);
     }
     map
 }
@@ -81,7 +85,7 @@ fn a_new_map_can_be_played() {
 
 #[test]
 fn solids_follow_their_thing() {
-    let component = r#"{ "component": 1, "kind": "map", "key": "bench", "name": "Bench", "category": "market",
+    let component = r#"{ "component": 1, "id": "be4c0000-0000-4000-8000-000000000001", "kind": "map", "name": "bench", "category": "market",
         "model": "models/bench.gltf",
         "solid": [{ "shape": "box", "center": [2, 0], "half": [1, 0.5], "yaw": 10, "height": 1.5 },
                   { "shape": "cylinder", "center": [0, 1], "radius": 0.5, "height": 1 }],
@@ -90,9 +94,9 @@ fn solids_follow_their_thing() {
         Ok(component) => component,
         Err(reason) => panic!("{reason}"),
     };
-    let mut thing = Thing::new(1, "bench", [10.0, 20.0]);
+    let mut thing = Thing::new(1, component.id, "bench", [10.0, 20.0]);
     (thing.yaw, thing.scale) = (90.0, 2.0);
-    let components = Components::new([std::sync::Arc::new(component)]).unwrap();
+    let components = Components::new([("bench.component".into(), Arc::new(component))]).unwrap();
     let placed = gamedata::map::place::place(&thing, &components, None);
     let blockers = gamedata::map::place::blockers(&placed, &[], [0.0; 2], [40.0; 2]);
     let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() + (a[1] - b[1]).abs() < 1e-4;
@@ -130,7 +134,7 @@ fn things_are_numbered_once() {
     let mut map = small();
     assert_eq!((map.next, map.things.len()), (4, 3));
     edit::remove(&map, &[At::Thing(3)]).unwrap().apply(&mut map);
-    let crate_ = Entry::Thing(Thing::new(0, "crate", [0.0; 2]));
+    let crate_ = Entry::Thing(Thing::new(0, map.things[0].is, "crate", [0.0; 2]));
     let added = edit::add(&map, crate_).apply(&mut map);
     assert_eq!(added, [At::Thing(4)], "3 is not free again");
     assert_eq!(map.retired.things, [3]);
@@ -263,5 +267,127 @@ fn stories_say_what_they_need() {
     assert_eq!(
         in_stories(&sources.stories, At::Spot(spot.id), &spot.key),
         []
+    );
+}
+
+const OAK: &str = "maps/components/oak.component";
+
+#[test]
+fn files_of_components_can_be_renamed_and_moved() {
+    let folder = Folder::new("moved");
+    let before = GameData::load_map_sources(&folder.0).unwrap();
+    let maps = folder.0.join("maps");
+    std::fs::create_dir_all(maps.join("components/plants/trees")).unwrap();
+    let moved = maps.join("components/plants/trees/any name.component");
+    std::fs::rename(folder.0.join(OAK), &moved).unwrap();
+    let after = GameData::load_map_sources(&folder.0).unwrap();
+    let obstacles = |sources: &MapSources| format!("{:?}", sources.data.maps["town"].obstacle);
+    assert_eq!(obstacles(&before), obstacles(&after));
+    let components = &after.files.components;
+    let oak = components.iter().find(|c| c.name == "oak").unwrap().id;
+    assert_eq!(
+        components.file(oak),
+        Some("plants/trees/any name.component")
+    );
+
+    // The other name in the file changes nothing either: labels only follow when a file
+    // that has them is written.
+    let text = std::fs::read_to_string(&moved).unwrap();
+    std::fs::write(
+        &moved,
+        text.replace("\"name\": \"oak\"", "\"name\": \"old_oak\""),
+    )
+    .unwrap();
+    let sources = GameData::load_map_sources(&folder.0).unwrap();
+    let meadow = |sources: &MapSources| {
+        let mut drafts = sources.files.drafts.iter();
+        drafts
+            .find(|d| d.file.key == "meadow")
+            .unwrap()
+            .file
+            .clone()
+    };
+    let mut map = meadow(&sources);
+    let names = |map: &MapFile| {
+        let oaks = map.things.iter().filter(|t| t.is == oak);
+        oaks.map(|t| t.name.clone()).collect::<Vec<_>>()
+    };
+    let count = names(&map).len();
+    assert!(count > 0 && names(&map).iter().all(|name| name == "oak"));
+    assert!(map.refresh_labels(&sources.files.components));
+    assert!(!map.refresh_labels(&sources.files.components));
+    assert!(names(&map).iter().all(|name| name == "old_oak"));
+
+    // Everything that uses one is found, on maps and in other components.
+    let used = of_component(&sources.files, oak);
+    assert!(used
+        .iter()
+        .all(|u| u.file.ends_with(".map") && u.thing.is_some()));
+    assert_eq!(
+        used.iter().filter(|u| u.file == "meadow.map").count(),
+        count
+    );
+    let crown = sources.files.components.get(oak).unwrap().parts[0].is;
+    let used: Vec<String> = of_component(&sources.files, crown)
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(used, ["components/plants/trees/any name.component: a part"]);
+}
+
+#[test]
+fn copies_and_missing_components_are_told() {
+    let folder = Folder::new("copies");
+    let oak = folder.0.join(OAK);
+    let copy = oak.with_file_name("oak - copy.component");
+    std::fs::copy(&oak, &copy).unwrap();
+    let error = GameData::load(&folder.0).unwrap_err().to_string();
+    assert!(
+        error.contains("oak - copy.component and oak.component have the same id"),
+        "{error}"
+    );
+    // It does not matter that the other is of another kind.
+    std::fs::remove_file(&copy).unwrap();
+    let id = |path: &std::path::Path| {
+        let text = std::fs::read_to_string(path).unwrap();
+        let start = text.find("\"id\": \"").unwrap() + 7;
+        text[start..start + 36].to_owned()
+    };
+    let piece = folder.0.join("stories/pieces/pay_for_it.json");
+    let own = std::fs::read_to_string(&piece).unwrap();
+    std::fs::create_dir_all(folder.0.join("stories/pieces/more")).unwrap();
+    let other = folder.0.join("stories/pieces/more/other.json");
+    std::fs::write(&other, own.replace(&id(&piece), &id(&oak))).unwrap();
+    let error = GameData::load(&folder.0).unwrap_err().to_string();
+    assert!(
+        error.contains("oak.component and pieces/more/other.json have the same id"),
+        "{error}"
+    );
+    std::fs::remove_file(&other).unwrap();
+
+    std::fs::remove_file(folder.0.join("maps/components/oak_crown.component")).unwrap();
+    let error = GameData::load(&folder.0).unwrap_err().to_string();
+    assert!(
+        error.contains("oak.component: its part: the component \"oak_crown\" ("),
+        "{error}"
+    );
+}
+
+/// The components, pieces and effects of the game itself, over all kinds.
+#[test]
+fn no_id_is_there_twice() {
+    let data = repository_data();
+    let assets = data.join("../assets");
+    gamedata::assets::check(&data, &assets).unwrap();
+    let folder = Folder::new("kinds");
+    std::fs::create_dir_all(folder.0.join("vfx")).unwrap();
+    let from = assets.join("vfx/campfire.vfx");
+    std::fs::copy(&from, folder.0.join("vfx/a.vfx")).unwrap();
+    gamedata::assets::check(&folder.0, &folder.0).unwrap();
+    std::fs::copy(&from, folder.0.join("stories/pieces/b.json")).unwrap();
+    let error = gamedata::assets::check(&folder.0, &folder.0).unwrap_err();
+    assert!(
+        error.contains("stories/pieces/b.json and vfx/a.vfx"),
+        "{error}"
     );
 }

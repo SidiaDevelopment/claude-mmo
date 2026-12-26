@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "2a03e71c-8818-46c1-af7f-6f5567b064ac",
   "kind": "map",
-  "key": "house_thatched",
-  "name": "House thatched",
+  "name": "house_thatched",
   "category": "buildings",
   "model": "models/house_thatched.gltf",
   "mount": "ground",

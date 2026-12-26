@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "f18c71ff-1d94-4568-af73-8cdbf77346a0",
   "kind": "map",
-  "key": "basket_fish",
-  "name": "Basket fish",
+  "name": "basket_fish",
   "category": "vessels",
   "model": "models/basket_fish.gltf",
   "mount": "ground"

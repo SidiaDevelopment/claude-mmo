@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "8befc142-e93d-4f01-a18a-ba731f6270dc",
   "kind": "map",
-  "key": "herb_planter_long",
-  "name": "Herb planter long",
+  "name": "herb_planter_long",
   "category": "plants",
   "model": "models/herb_planter_long.gltf",
   "mount": "ground",

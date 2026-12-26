@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "9f3b428b-7614-4639-a2d4-40a3edf770f1",
   "kind": "map",
-  "key": "bench_log",
-  "name": "Bench log",
+  "name": "bench_log",
   "category": "market",
   "model": "models/bench_log.gltf",
   "mount": "ground",

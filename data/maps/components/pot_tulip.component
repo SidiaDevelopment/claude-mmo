@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "6326ae71-5040-4161-8175-0bebcf0ff0e9",
   "kind": "map",
-  "key": "pot_tulip",
-  "name": "Pot tulip",
+  "name": "pot_tulip",
   "category": "vessels",
   "model": "models/pot_tulip.gltf",
   "mount": "ground",

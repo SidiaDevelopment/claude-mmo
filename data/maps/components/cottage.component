@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "35118472-9141-43ee-9433-2b50abc1f8f8",
   "kind": "map",
-  "key": "cottage",
-  "name": "Cottage",
+  "name": "cottage",
   "category": "buildings",
   "model": "models/cottage.gltf",
   "mount": "ground",

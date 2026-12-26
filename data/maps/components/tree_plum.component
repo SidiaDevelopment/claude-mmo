@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "63334f5a-3049-495e-9c13-5ac318d59429",
   "kind": "map",
-  "key": "tree_plum",
-  "name": "Tree plum",
+  "name": "tree_plum",
   "category": "plants",
   "model": "models/tree_plum.gltf",
   "mount": "ground",

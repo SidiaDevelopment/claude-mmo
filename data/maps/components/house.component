@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "49bebae9-2656-4e09-a161-24b0a5d0bbdc",
   "kind": "map",
-  "key": "house",
-  "name": "House",
+  "name": "house",
   "category": "buildings",
   "model": "models/house.gltf",
   "mount": "ground",

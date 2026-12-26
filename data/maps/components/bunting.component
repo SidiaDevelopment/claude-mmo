@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "40e2f83c-3727-41d6-b1bc-c9e69c0bd96d",
   "kind": "map",
-  "key": "bunting",
-  "name": "Bunting",
+  "name": "bunting",
   "category": "market",
   "model": "models/bunting.gltf",
   "mount": "hung"

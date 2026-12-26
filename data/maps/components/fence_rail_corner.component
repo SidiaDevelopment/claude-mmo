@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "65b205ed-d152-41c1-a2f1-0185638afb75",
   "kind": "map",
-  "key": "fence_rail_corner",
-  "name": "Fence rail corner",
+  "name": "fence_rail_corner",
   "category": "fences",
   "model": "models/fence_rail_corner.gltf",
   "mount": "ground",

@@ -133,7 +133,7 @@ mod tests {
         assert!(!has_roof(&cover, top));
         // The deck is as high as the land, and so only shows above lower ground.
         let town = &data.maps["town"].scene.things;
-        let pier = town.iter().find(|t| t.component.key == "pier").unwrap();
+        let pier = town.iter().find(|t| t.component.name == "pier").unwrap();
         let model = testing::assets().join(pier.model.as_deref().unwrap());
         let model = shape(&engine::load_gltf(model).unwrap());
         let mut sea = RainCover::new(Vec2::new(0.0, 40.0), CELL, (50, 100), -3.0).unwrap();

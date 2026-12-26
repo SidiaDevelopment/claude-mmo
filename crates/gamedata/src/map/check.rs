@@ -9,8 +9,8 @@ use crate::{MapDef, Obstacle, Registry};
 
 /// What is wrong with a thing alone.
 pub(super) fn thing(thing: &Thing, components: &Components) -> Option<String> {
-    if components.get(&thing.is).is_none() {
-        return Some(format!("there is no component {:?}", thing.is));
+    if components.get(thing.is).is_none() {
+        return Some(ids::asset::missing("component", thing.is, &thing.name));
     }
     if !is_near(&[thing.at[0], thing.at[1], thing.yaw, thing.lift, thing.slope]) {
         return Some("it stands nowhere".into());
@@ -209,7 +209,7 @@ fn overlaps(file: &MapFile, map: &MapDef, report: &mut Report) {
         }
     }
     for (a, b) in known {
-        let is = |n: u32| file.thing(n).map_or("", |t| &t.is);
+        let is = |n: u32| file.thing(n).map_or("", |t| &t.name);
         report.warn(
             At::Thing(a),
             format!("thing {a} ({})", is(a)),

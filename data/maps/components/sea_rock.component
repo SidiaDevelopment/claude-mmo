@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "11264028-66bd-406f-8817-e6094fa605cf",
   "kind": "map",
-  "key": "sea_rock",
-  "name": "Sea rock",
+  "name": "sea_rock",
   "category": "nature",
   "model": "models/sea_rock.gltf",
   "mount": "ground",

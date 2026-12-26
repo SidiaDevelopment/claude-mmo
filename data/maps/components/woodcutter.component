@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "25adb339-805d-4f2c-803c-baef6333c737",
   "kind": "map",
-  "key": "woodcutter",
-  "name": "Woodcutter",
+  "name": "woodcutter",
   "category": "buildings",
   "model": "models/woodcutter.gltf",
   "mount": "ground",

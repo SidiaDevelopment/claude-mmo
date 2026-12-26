@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "646aba78-1480-4dc5-98b2-1dae9ecd9137",
   "kind": "map",
-  "key": "patch_pansy",
-  "name": "Patch pansy",
+  "name": "patch_pansy",
   "category": "plants",
   "model": "models/patch_pansy.gltf",
   "mount": "ground",

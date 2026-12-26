@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "11193ed5-0ceb-45a9-b99b-40bd7523f17b",
   "kind": "map",
-  "key": "warehouse",
-  "name": "Warehouse",
+  "name": "warehouse",
   "category": "buildings",
   "model": "models/warehouse.gltf",
   "mount": "ground",

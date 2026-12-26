@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "fd86840f-5847-41c2-9b7c-0d71b95b19eb",
   "kind": "map",
-  "key": "boat_trailer",
-  "name": "Boat trailer",
+  "name": "boat_trailer",
   "category": "harbour",
   "model": "models/boat_trailer.gltf",
   "mount": "ground",

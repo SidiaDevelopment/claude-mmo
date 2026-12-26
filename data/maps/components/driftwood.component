@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "13c8e089-3ec3-40cd-8771-2bb399dc22ac",
   "kind": "map",
-  "key": "driftwood",
-  "name": "Driftwood",
+  "name": "driftwood",
   "category": "nature",
   "model": "models/driftwood.gltf",
   "mount": "ground"

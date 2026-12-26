@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "a12d5697-d7ab-4eb3-b798-e3173bdd08bb",
   "kind": "map",
-  "key": "patch_delphinium",
-  "name": "Patch delphinium",
+  "name": "patch_delphinium",
   "category": "plants",
   "model": "models/patch_delphinium.gltf",
   "mount": "ground",

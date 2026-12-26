@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "85472554-5ec5-4e44-86a7-8fa0eb0eb17d",
   "kind": "map",
-  "key": "mill_sails",
-  "name": "Sails of the mill",
+  "name": "mill_sails",
   "category": "buildings",
   "model": "models/mill_sails.gltf",
   "mount": "ground",

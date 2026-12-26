@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "068a0ebd-6f82-46a0-8c73-d5ace041d8bb",
   "kind": "map",
-  "key": "rose_bush_pink",
-  "name": "Rose bush pink",
+  "name": "rose_bush_pink",
   "category": "plants",
   "model": "models/rose_bush_pink.gltf",
   "mount": "ground",

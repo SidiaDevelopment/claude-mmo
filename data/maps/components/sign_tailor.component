@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "e2a2a0bf-93b7-4226-938c-e9cec0ddba89",
   "kind": "map",
-  "key": "sign_tailor",
-  "name": "Sign tailor",
+  "name": "sign_tailor",
   "category": "market",
   "model": "models/sign_tailor.gltf",
   "mount": "hung"

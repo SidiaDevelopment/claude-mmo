@@ -18,6 +18,7 @@ use std::path::Path;
 
 use engine::egui::{self, vec2, Align, Key, Layout, Modifiers, PointerButton, RichText, Sense, Ui};
 use engine::{Camera, Context};
+use ids::asset::{file_in, AssetId};
 use vfx::Library;
 
 pub use orbit::{distance_to_fit, Orbit, Preset, Room};
@@ -42,15 +43,18 @@ pub const KEYS: Keys = &[
     ("Click a bar of the timeline", "Only that layer; again: all"),
 ];
 
+/// Why an effect cannot be called as was asked.
+const NO_NAME: &str =
+    "An effect is called something in small letters, digits and _, and its file has to be sound.";
+
 /// How the workspace starts.
 pub struct Start {
     /// The folder of the `.vfx` files; their pictures are in its `pictures`.
     pub folder: PathBuf,
     /// The assets of the game, for the figure of the caster.
     pub assets: Option<PathBuf>,
+    /// What it is called: NAME, or NAME:VARIANT for one of its variants.
     pub effect: Option<String>,
-    /// A variant of it to show.
-    pub variant: Option<String>,
     /// Variables of it to set besides.
     pub settings: vfx::Settings,
     /// Stand at this time instead of playing.
@@ -86,6 +90,10 @@ pub struct Effects {
     /// The window and the part of it that the panels left free, as of the
     /// last frame.
     room: Room,
+    /// Where the file of each effect was in the last frame, and those that are somewhere
+    /// else since: from and to.
+    places: HashMap<AssetId, PathBuf>,
+    moved: Vec<(PathBuf, PathBuf)>,
 }
 
 impl Effects {
@@ -131,25 +139,22 @@ impl Effects {
     pub fn new(start: Start) -> Result<Self, String> {
         let library = Library::open(&start.folder);
         let mut playback = Playback::default();
+        let mut found = None;
         if let Some(name) = &start.effect {
-            if library.get(name).is_none() {
-                let mut message = format!(
-                    "there is no effect \"{name}\" without errors in {}",
-                    start.folder.display()
-                );
-                let known: Vec<&str> = library.names().collect();
-                if !known.is_empty() {
-                    message += &format!(" (there are: {})", known.join(", "));
-                }
+            let effect = library.find(name).map_err(|error| {
+                let mut message = format!("{error} (in {})", start.folder.display());
                 for error in library.errors() {
                     message += &format!("\n  {error}");
                 }
-                return Err(message);
-            }
-            playback.choose(name);
+                message
+            })?;
+            playback.choose(effect.id);
+            found = Some(effect);
         }
         if let Some(layer) = &start.solo {
-            let effect = start.effect.as_deref().and_then(|name| library.get(name));
+            let effect = found
+                .as_ref()
+                .and_then(|found| library.get(&found.id.into()));
             let effect = effect.ok_or("--solo needs --effect")?;
             let found = effect.layers.iter().position(|known| &known.name == layer);
             playback.solo = Some(found.ok_or_else(|| {
@@ -169,7 +174,7 @@ impl Effects {
             assets: start.assets,
             playback,
             tuning: tuning::Tuning::default(),
-            variant: start.variant,
+            variant: found.and_then(|found| found.variant),
             settings: start.settings,
             heard: Vec::new(),
             sounds: std::collections::HashMap::new(),
@@ -180,13 +185,15 @@ impl Effects {
             bare: start.bare,
             shake: start.shake,
             room: Room::whole(1920.0, 1080.0),
+            places: HashMap::new(),
+            moved: Vec::new(),
         })
     }
 
     /// The length of the chosen effect, if it has one that can be played.
     pub fn length(&self) -> Option<f64> {
-        let name = self.playback.chosen()?;
-        Some(self.library.get(name)?.length)
+        let id = self.playback.chosen()?;
+        Some(self.library.get(&id.into())?.length)
     }
 
     /// Stands at this time from the next frame on.
@@ -198,11 +205,8 @@ impl Effects {
     /// What the files and the player have to say about the chosen effect:
     /// errors, then warnings.
     pub fn problems(&self) -> (Vec<String>, Vec<String>) {
-        let name = self.playback.chosen();
-        let report = self
-            .library
-            .reports()
-            .find(|r| Some(r.name.as_str()) == name);
+        let chosen = self.playback.chosen();
+        let report = chosen.and_then(|id| self.library.report(id));
         let mut errors = report.map(|r| r.errors.clone()).unwrap_or_default();
         errors.extend(self.other_errors());
         let mut warnings = report.map(|r| r.warnings.clone()).unwrap_or_default();
@@ -221,7 +225,106 @@ impl Effects {
     /// Looks for files that changed while another workspace is shown: the
     /// Project panel lists them.
     pub fn watch(&mut self) {
-        self.library.refresh();
+        if self.library.refresh() {
+            self.look_for_moved();
+        }
+    }
+
+    /// One that somebody renamed or moved is still the same.
+    fn look_for_moved(&mut self) {
+        let reports = self.library.reports();
+        let now = reports.filter_map(|r| Some((r.id?, r.file.clone())));
+        let now: HashMap<AssetId, PathBuf> = now.filter(|(id, _)| *id != PREVIEW).collect();
+        for (id, from) in std::mem::take(&mut self.places) {
+            if let Some(to) = now.get(&id).filter(|to| **to != from) {
+                self.moved.push((from, to.clone()));
+            }
+        }
+        self.places = now;
+    }
+
+    /// The files of effects that were renamed or moved since this was last asked: from and
+    /// to.
+    pub fn take_moved(&mut self) -> Vec<(PathBuf, PathBuf)> {
+        std::mem::take(&mut self.moved)
+    }
+
+    fn report_of(&self, path: &Path) -> Option<&vfx::Report> {
+        self.library.reports().find(|report| report.file == path)
+    }
+
+    /// The effect in this file, if it has an id that is its own.
+    pub fn effect_at(&self, path: &Path) -> Option<AssetId> {
+        self.report_of(path)?.id
+    }
+
+    /// Why the effect in this file cannot be opened, if so.
+    pub fn refusal(&self, path: &Path) -> Option<&str> {
+        self.report_of(path)?.errors.first().map(String::as_str)
+    }
+
+    /// The file with the variants of the effect in this file, if it has one.
+    pub fn variants_file(&self, path: &Path) -> Option<PathBuf> {
+        let file = self.library.variants_file(self.effect_at(path)?)?;
+        Some(file.to_owned())
+    }
+
+    /// Gives the effect the name of its new file. Whatever plays it goes on doing so.
+    pub fn rename(&mut self, from: &Path, to: &Path) -> Result<(), String> {
+        let failed = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
+        let name = crate::files::stem(to);
+        let renamed = match self.effect_at(from) {
+            None => None,
+            Some(id) => {
+                let text = std::fs::read_to_string(from).map_err(|e| failed(from, e))?;
+                Some((id, vfx::with_head(&text, id, &name).ok_or(NO_NAME)?))
+            }
+        };
+        let variants = self.variants_file(from);
+        std::fs::rename(from, to).map_err(|e| failed(from, e))?;
+        if let Some((_, text)) = &renamed {
+            std::fs::write(to, text).map_err(|e| failed(to, e))?;
+        }
+        // The one that the editor made beside it goes along; another stays where it is.
+        let beside = from.with_extension("variants");
+        if variants.is_some_and(|variants| variants == beside) {
+            let to = to.with_extension("variants");
+            std::fs::rename(&beside, to).map_err(|e| failed(&beside, e))?;
+        }
+        self.library.refresh_now();
+        if let Some((id, _)) = renamed {
+            // Written again with the new name beside the id.
+            let variants = self.library.variants(id).cloned().unwrap_or_default();
+            if !variants.is_empty() {
+                let saved = self.library.save_variants(id, &variants);
+                saved.map_err(|e| failed(to, e))?;
+            }
+        }
+        self.look_for_moved();
+        Ok(())
+    }
+
+    /// Makes a copy with an id of its own, and with copies of the variants.
+    pub fn duplicate(&mut self, path: &Path, copy: &Path) -> Result<(), String> {
+        let failed = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
+        let known = self.report_of(path).filter(|report| report.id.is_some());
+        let known = known.ok_or("The effect has no id of its own: see what is wrong with it.")?;
+        let taken = |name: &String| self.library.reports().any(|r| &r.name == name);
+        let first = format!("{}_copy", known.name);
+        let others = (2..).map(|n| format!("{first}{n}"));
+        let mut names = std::iter::once(first.clone()).chain(others);
+        let name = names.find(|name| !taken(name)).unwrap_or(first);
+        let variants = known.id.and_then(|id| self.library.variants(id)).cloned();
+        let text = std::fs::read_to_string(path).map_err(|e| failed(path, e))?;
+        let new = AssetId::new_random();
+        let text = vfx::with_head(&text, new, &name).ok_or(NO_NAME)?;
+        std::fs::write(copy, text).map_err(|e| failed(copy, e))?;
+        self.library.refresh_now();
+        if let Some(variants) = variants.filter(|variants| !variants.is_empty()) {
+            let saved = self.library.save_variants(new, &variants);
+            saved.map_err(|e| failed(copy, e))?;
+        }
+        Ok(())
     }
 
     /// Nothing of the effect goes on sounding once it is not shown.
@@ -239,6 +342,9 @@ impl Effects {
     /// and the scene.
     pub fn prepare(&mut self, ctx: &mut Context) {
         let read_again = self.library.refresh();
+        if read_again {
+            self.look_for_moved();
+        }
         self.settle(read_again);
         // With nothing new this costs next to nothing.
         self.library.load_pictures(ctx);
@@ -253,16 +359,16 @@ impl Effects {
     /// The settings of the chosen effect follow what is chosen.
     fn settle(&mut self, read_again: bool) {
         if self.playback.chosen().is_none() {
-            let first = self.library.names().find(|name| *name != PREVIEW);
-            if let Some(first) = first.map(str::to_owned) {
-                self.playback.choose(&first);
+            let first = self.library.playable().find(|(id, _)| *id != PREVIEW);
+            if let Some((first, _)) = first {
+                self.playback.choose(first);
             }
         }
-        let chosen = self.playback.chosen().map(str::to_owned);
-        let other = self.tuning.follow(&mut self.library, chosen.as_deref());
+        let chosen = self.playback.chosen();
+        let other = self.tuning.follow(&mut self.library, chosen);
         if other {
-            if let (Some(name), Some(variant)) = (&chosen, self.variant.take()) {
-                let variants = self.library.variants(name).cloned().unwrap_or_default();
+            if let (Some(id), Some(variant)) = (chosen, self.variant.take()) {
+                let variants = self.library.variants(id).cloned().unwrap_or_default();
                 self.tuning.take(&variants, Some(&variant));
             }
             self.tuning.set(&std::mem::take(&mut self.settings));
@@ -306,10 +412,8 @@ impl Effects {
 
     /// The file of the chosen effect.
     pub fn current_path(&self) -> Option<PathBuf> {
-        let name = self.playback.chosen()?;
-        let report = self.library.reports().find(|r| r.name == name);
-        let file = report.map(|r| r.file.clone());
-        Some(file.unwrap_or_else(|| self.library.folder().join(format!("{name}.vfx"))))
+        let report = self.library.report(self.playback.chosen()?);
+        report.map(|report| report.file.clone())
     }
 
     /// The variant of it that is shown.
@@ -320,21 +424,16 @@ impl Effects {
     /// Chooses the effect of this file, and a variant of it. False if the
     /// file is no effect of the folder.
     pub fn open_path(&mut self, path: &Path, variant: Option<&str>) -> bool {
-        let is_effect = path.extension().is_some_and(|e| e == "vfx");
-        let Some(name) = path.file_stem().map(|n| n.to_string_lossy().into_owned()) else {
+        let Some(id) = self.effect_at(path) else {
             return false;
         };
-        let known = self.library.reports().any(|r| r.name == name);
-        if !is_effect || !known || path.parent() != Some(self.library.folder()) {
-            return false;
-        }
-        if self.playback.chosen() != Some(name.as_str()) {
-            self.playback.choose(&name);
+        if self.playback.chosen() != Some(id) {
+            self.playback.choose(id);
             self.variant = variant.map(str::to_owned);
             self.settle(false);
         } else if let Some(variant) = variant {
             if self.tuning.variant() != Some(variant) {
-                let variants = self.library.variants(&name).cloned().unwrap_or_default();
+                let variants = self.library.variants(id).cloned().unwrap_or_default();
                 self.tuning.take(&variants, Some(variant));
                 self.tuning.apply(&mut self.library);
                 self.playback.keep_time();
@@ -346,21 +445,21 @@ impl Effects {
     /// What the Project panel shows beside the files of this workspace.
     pub fn marks(&self, marks: &mut HashMap<PathBuf, Mark>) {
         let chosen = self.playback.chosen();
-        for report in self.library.reports().filter(|r| r.name != PREVIEW) {
-            let file = format!("{}.vfx", report.name);
+        for report in self.library.reports().filter(|r| r.id != Some(PREVIEW)) {
+            let file = file_in(self.library.folder(), &report.file);
             let plain = |said: &Vec<String>| -> Vec<String> {
                 said.iter()
                     .map(|m| facts::plain(m, &file).to_owned())
                     .collect()
             };
-            let variants = self.library.variants(&report.name);
-            let is_chosen = chosen == Some(report.name.as_str());
+            let variants = report.id.and_then(|id| self.library.variants(id));
+            let is_chosen = chosen.is_some() && chosen == report.id;
             let unsaved = |name: &String| {
                 is_chosen
                     && self.tuning.variant() == Some(name.as_str())
                     && variants.is_some_and(|v| self.tuning.unsaved(v))
             };
-            let effect = self.library.get(&report.name);
+            let effect = report.id.and_then(|id| self.library.get(&id.into()));
             let mark = Mark {
                 about: effect.map(|e| e.description.clone()).unwrap_or_default(),
                 errors: plain(&report.errors),
@@ -635,11 +734,15 @@ impl Effects {
     fn facts(&mut self, ui: &mut Ui) {
         shell::header(ui, "Inspector", |_| {});
         ui.add_space(4.0);
-        let Some(name) = self.playback.chosen().map(str::to_owned) else {
+        let report = self
+            .playback
+            .chosen()
+            .and_then(|id| self.library.report(id));
+        let Some((name, file)) = report.map(|r| (r.name.clone(), r.file.clone())) else {
             ui.weak("No effect is chosen.");
             return;
         };
-        let file = format!("{name}.vfx");
+        let file = file_in(self.library.folder(), &file);
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.heading(&name);
             let (errors, warnings) = self.problems();
@@ -773,8 +876,12 @@ impl Effects {
             }
         }
         if self.playback.effect().is_none() && !self.bare {
-            let text = match self.playback.chosen() {
-                Some(name) => format!("\"{name}\" has errors and cannot be shown."),
+            let text = match self
+                .playback
+                .chosen()
+                .and_then(|id| self.library.report(id))
+            {
+                Some(report) => format!("\"{}\" has errors and cannot be shown.", report.name),
                 None => "No effect is chosen.".to_owned(),
             };
             ui.painter().text(
@@ -801,7 +908,6 @@ mod tests {
             folder,
             assets: None,
             effect: None,
-            variant: None,
             settings: vfx::Settings::new(),
             at: None,
             bare: false,
@@ -904,7 +1010,7 @@ mod tests {
     fn the_middle_is_left_free_and_the_first_effect_plays() {
         let folder = folder("free");
         let run = Run::new(Effects::new(start(folder.clone())).unwrap());
-        assert_eq!(run.effects.playback.chosen(), Some("aura"));
+        assert_eq!(run.effects.current_path(), Some(folder.join("aura.vfx")));
         assert!(run.effects.playback.time() > 0.0);
         let [left, top, right, bottom] = run.effects.room.free;
         assert!(
@@ -956,16 +1062,17 @@ mod tests {
     fn a_file_that_is_written_while_the_editor_is_open_appears() {
         let folder = folder("new");
         let mut run = Run::new(Effects::new(start(folder.clone())).unwrap());
-        let text = r#"{"description": "new", "length": 1,
+        let text = r#"{"id": "59a2c000-0000-4000-8000-000000000001", "name": "spark", "description": "new", "length": 1,
             "layers": [{"name": "lamp", "kind": "light"}]}"#;
         std::fs::write(folder.join("spark.vfx"), text).unwrap();
-        std::fs::write(folder.join("broken.vfx"), "{").unwrap();
+        let broken = r#"{"id": "b20ce000-0000-4000-8000-000000000002", "name": "broken"}"#;
+        std::fs::write(folder.join("broken.vfx"), broken).unwrap();
         run.effects.library.refresh_now();
         run.frame(Vec::new());
         let names: Vec<&str> = run.effects.library.names().collect();
         assert!(names.contains(&"spark"), "{names:?}");
         // The broken one is listed with what is wrong, and nothing else stops.
-        run.effects.playback.choose("broken");
+        assert!(run.effects.open_path(&folder.join("broken.vfx"), None));
         run.frame(Vec::new());
         let (errors, _) = run.effects.problems();
         assert!(!errors.is_empty());

@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "c98a8202-711d-494a-b96e-239392f2181b",
   "kind": "map",
-  "key": "house_corner",
-  "name": "House corner",
+  "name": "house_corner",
   "category": "buildings",
   "model": "models/house_corner.gltf",
   "mount": "ground",

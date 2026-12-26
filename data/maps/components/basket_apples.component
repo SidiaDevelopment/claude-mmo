@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "7aece038-45f6-4fb9-9940-bc060e7b538d",
   "kind": "map",
-  "key": "basket_apples",
-  "name": "Basket apples",
+  "name": "basket_apples",
   "category": "vessels",
   "model": "models/basket_apples.gltf",
   "mount": "ground"

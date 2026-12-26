@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "85de5c12-c850-4730-a0ae-5d5284a82328",
   "kind": "map",
-  "key": "wheelbarrow",
-  "name": "Wheelbarrow",
+  "name": "wheelbarrow",
   "category": "carts",
   "model": "models/wheelbarrow.gltf",
   "mount": "ground",

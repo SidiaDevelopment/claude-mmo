@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "6e9f56d8-c102-47fe-b61f-b7b01a63b940",
   "kind": "map",
-  "key": "grass_tall",
-  "name": "Grass tall",
+  "name": "grass_tall",
   "category": "plants",
   "model": "models/grass_tall.gltf",
   "mount": "ground",

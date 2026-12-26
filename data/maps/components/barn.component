@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "e8a0a51b-9149-4748-98e9-08179845d2d8",
   "kind": "map",
-  "key": "barn",
-  "name": "Barn",
+  "name": "barn",
   "category": "buildings",
   "model": "models/barn.gltf",
   "mount": "ground",

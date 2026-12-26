@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "268b895f-4b29-404d-acd1-49dc4039ebf7",
   "kind": "map",
-  "key": "house_stone",
-  "name": "House stone",
+  "name": "house_stone",
   "category": "buildings",
   "model": "models/house_stone.gltf",
   "mount": "ground",

@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "c9f7f94a-6e5d-4387-a0fd-6d21801b30f1",
   "kind": "map",
-  "key": "lamp_double",
-  "name": "Lamp double",
+  "name": "lamp_double",
   "category": "market",
   "model": "models/lamp_double.gltf",
   "mount": "ground",

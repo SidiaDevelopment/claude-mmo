@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "309a5d9d-a24c-4e7d-bdc7-a44ec1752dea",
   "kind": "map",
-  "key": "mill",
-  "name": "Mill",
+  "name": "mill",
   "category": "buildings",
   "model": "models/mill.gltf",
   "mount": "ground",

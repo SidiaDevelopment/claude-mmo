@@ -77,6 +77,10 @@ impl Places {
             .unwrap_or_default();
         let parent = path.parent();
         let in_ui = |folder: &str| parent == Some(self.ui.join(folder).as_path());
+        let in_pieces = self
+            .stories
+            .as_ref()
+            .is_some_and(|stories| path.starts_with(stories.join("pieces")));
         match ext.as_str() {
             "json" if parent == Some(self.ui.as_path()) => {
                 if path.file_stem().is_some_and(|s| s == "styles") {
@@ -87,14 +91,9 @@ impl Places {
             }
             "json" if in_ui("panels") => File::Screen,
             "component" => File::Component,
-            "vfx" if parent == Some(self.vfx.as_path()) => File::Effect,
+            "vfx" if path.starts_with(&self.vfx) => File::Effect,
             "json" if parent.is_some() && parent == self.stories.as_deref() => File::Story,
-            "json"
-                if parent.is_some()
-                    && parent == self.stories.as_ref().map(|s| s.join("pieces")).as_deref() =>
-            {
-                File::Piece
-            }
+            "json" if in_pieces => File::Piece,
             "png" | "jpg" | "jpeg" | "ktx2" | "dds" | "tga" => File::Picture,
             "wav" | "ogg" | "mp3" => File::Sound,
             "glb" | "gltf" | "bin" => File::Model,
@@ -509,13 +508,11 @@ impl Project {
         }
 
         if response.drag_started() {
-            if let Some(stem) = node.path.file_stem() {
-                let stem = stem.to_string_lossy().into_owned();
-                if sort == File::Piece {
-                    egui::DragAndDrop::set_payload(ui.ctx(), PieceDrag(stem));
-                } else {
-                    egui::DragAndDrop::set_payload(ui.ctx(), ComponentDrag(stem));
-                }
+            let path = node.path.clone();
+            if sort == File::Piece {
+                egui::DragAndDrop::set_payload(ui.ctx(), PieceDrag(path));
+            } else {
+                egui::DragAndDrop::set_payload(ui.ctx(), ComponentDrag(path));
             }
         }
         if response.dragged() {
@@ -633,7 +630,7 @@ impl Project {
         }
         let stem = of.path.file_stem().unwrap_or_default().to_string_lossy();
         let mut said =
-            format!("The variant \"{variant}\" of {stem}: the game plays it as {stem}:{variant}.");
+            format!("The variant \"{variant}\" of {stem}. A script plays it with :{variant} behind the name.");
         if changed {
             said += "\nIts settings were changed and are not saved.";
         }

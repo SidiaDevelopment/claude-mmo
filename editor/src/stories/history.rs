@@ -1,7 +1,7 @@
 //! A story that is being changed: the steps back, and whether it is saved.
 
 use story::file::StoryFile;
-use story::{NodeId, PieceFile, VarId};
+use story::{Names, NodeId, PieceFile, VarId};
 
 use super::vars;
 
@@ -20,7 +20,7 @@ struct Step {
 pub struct History {
     /// The story, or the boxes of a piece as if they were one.
     pub story: StoryFile,
-    /// What a piece has besides its boxes: its number and its inputs. Those
+    /// What a piece has besides its boxes: its id and its inputs. Those
     /// boxes and that name that are in it do not count, only [`Self::story`].
     pub own: Option<PieceFile>,
     /// Both as [`Self::settle`] last saw them.
@@ -80,10 +80,26 @@ impl History {
     }
 
     /// As the file has to be.
+    #[cfg(test)]
     pub fn to_json(&self) -> String {
         match self.piece() {
             Some(piece) => piece.to_json(),
             None => self.story.to_json(),
+        }
+    }
+
+    /// As the file has to be, with the pieces that it uses called as they are now.
+    pub fn to_file(&self, names: &Names) -> String {
+        match self.piece() {
+            Some(mut piece) => {
+                piece.refresh_labels(names);
+                piece.to_json()
+            }
+            None => {
+                let mut story = self.story.clone();
+                story.refresh_labels(names);
+                story.to_json()
+            }
         }
     }
 

@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "5f2901f8-23c2-4aa3-8530-2059c9e43b77",
   "kind": "map",
-  "key": "pot_rose_cream",
-  "name": "Pot rose cream",
+  "name": "pot_rose_cream",
   "category": "vessels",
   "model": "models/pot_rose_cream.gltf",
   "mount": "ground",

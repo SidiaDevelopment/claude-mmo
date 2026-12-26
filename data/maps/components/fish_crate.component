@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "1c92366c-3b06-4c1b-81e6-cbbd059fde97",
   "kind": "map",
-  "key": "fish_crate",
-  "name": "Fish crate",
+  "name": "fish_crate",
   "category": "harbour",
   "model": "models/fish_crate.gltf",
   "mount": "ground"

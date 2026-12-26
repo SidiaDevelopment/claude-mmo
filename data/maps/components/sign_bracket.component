@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "13de991b-316a-4fc6-be28-ec4aa2dfbaec",
   "kind": "map",
-  "key": "sign_bracket",
-  "name": "Sign bracket",
+  "name": "sign_bracket",
   "category": "market",
   "model": "models/sign_bracket.gltf",
   "mount": "wall"

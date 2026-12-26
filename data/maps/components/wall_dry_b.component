@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "3a4744da-adf3-4ac2-9970-a7c2aa6e9181",
   "kind": "map",
-  "key": "wall_dry_b",
-  "name": "Wall dry b",
+  "name": "wall_dry_b",
   "category": "fences",
   "model": "models/wall_dry_b.gltf",
   "mount": "ground",

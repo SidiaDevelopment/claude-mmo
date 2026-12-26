@@ -78,7 +78,7 @@ fn everything() -> Value {
 /// What has to do with pieces: no story can have all of that without a mistake.
 fn of_pieces() -> Vec<Value> {
     let boxes = json!([
-        { "id": 53, "kind": "piece", "at": [0, 1], "piece": "pay", "slots": [
+        { "id": 53, "kind": "piece", "at": [0, 1], "piece": common::piece_id("pay"), "name": "Pay", "slots": [
             { "input": 1, "takes": "item", "value": { "from": 41 } }, { "input": 2, "takes": "number", "value": 40 },
             { "input": 3, "takes": "yes_no", "value": null }, { "input": 4, "takes": "variable", "value": 2 } ],
           "exits": [ { "exit": "paid", "to": 7 }, { "exit": "full", "to": null } ] },

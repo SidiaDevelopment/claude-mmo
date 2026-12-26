@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "9136adfa-70a9-4bbd-b407-3aba45d858a9",
   "kind": "map",
-  "key": "church",
-  "name": "Church",
+  "name": "church",
   "category": "buildings",
   "model": "models/church.gltf",
   "mount": "ground",

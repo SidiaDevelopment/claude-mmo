@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "f14d4442-dcfc-4e22-b8ef-a60ac4290439",
   "kind": "map",
-  "key": "smokehouse",
-  "name": "Smokehouse",
+  "name": "smokehouse",
   "category": "buildings",
   "model": "models/smokehouse.gltf",
   "mount": "ground",

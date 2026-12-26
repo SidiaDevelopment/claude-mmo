@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "ccb37b9f-04a7-4739-8982-80998eda42cf",
   "kind": "map",
-  "key": "railing_iron",
-  "name": "Railing iron",
+  "name": "railing_iron",
   "category": "fences",
   "model": "models/railing_iron.gltf",
   "mount": "ground",

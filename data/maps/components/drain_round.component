@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "49e01bdb-d72c-40af-8552-bb85c89da1c3",
   "kind": "map",
-  "key": "drain_round",
-  "name": "Drain round",
+  "name": "drain_round",
   "category": "paving",
   "model": "models/drain_round.gltf",
   "mount": "ground"

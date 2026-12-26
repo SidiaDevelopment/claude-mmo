@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use ids::StoryId;
+use ids::{AssetId, StoryId};
 use serde::de::DeserializeOwned;
 use serde::de::Error as _;
 use serde::ser::{SerializeMap, Serializer};
@@ -17,6 +17,10 @@ use crate::{Held, NodeId, Outcome, Phase, Problem, Severity, SlotType, VarId, We
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct StoryFile {
     pub id: StoryId,
+    /// The piece whose boxes these are, see [`crate::PieceFile::as_story`]. It is not in
+    /// the file: none that is read has it.
+    #[serde(skip)]
+    pub piece: Option<AssetId>,
     /// The name of the file without `.json`.
     pub key: String,
     /// For people: also the title of the quest.
@@ -293,7 +297,11 @@ kinds! {
     }
     /// Everything that a piece does, see [`crate::PieceFile`].
     Piece = "piece" {
-        piece: String,
+        /// Its id. None: nobody has chosen one yet.
+        piece: Option<AssetId>,
+        /// What it is called, for whoever reads the file. Nothing goes by it.
+        #[serde(default)]
+        name: String,
         /// What its inputs get. One that is missing gets its default.
         #[serde(default)]
         slots: Vec<PieceSlot>,
@@ -922,6 +930,7 @@ impl<'a> Reader<'a> {
         self.finish(&fields);
         Some(StoryFile {
             id: id?,
+            piece: None,
             key: key?,
             name: name?,
             quest: quest?,

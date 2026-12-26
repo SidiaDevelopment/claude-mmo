@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "e0562e87-abf5-4c35-b5e1-3d5e6cf9da13",
   "kind": "map",
-  "key": "house_tall",
-  "name": "House tall",
+  "name": "house_tall",
   "category": "buildings",
   "model": "models/house_tall.gltf",
   "mount": "ground",

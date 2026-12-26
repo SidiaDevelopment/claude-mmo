@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "fa0dc7eb-56cb-4c0d-b5e3-e6c1ce0f93f3",
   "kind": "map",
-  "key": "barrels_stack",
-  "name": "Barrels stack",
+  "name": "barrels_stack",
   "category": "market",
   "model": "models/barrels_stack.gltf",
   "mount": "ground",

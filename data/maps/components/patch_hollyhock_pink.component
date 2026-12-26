@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "224a2a64-8772-400f-b100-ac3eba728679",
   "kind": "map",
-  "key": "patch_hollyhock_pink",
-  "name": "Patch hollyhock pink",
+  "name": "patch_hollyhock_pink",
   "category": "plants",
   "model": "models/patch_hollyhock_pink.gltf",
   "mount": "ground",

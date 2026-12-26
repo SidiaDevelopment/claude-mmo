@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "172455c0-63e9-40e3-b003-fc8575456873",
   "kind": "map",
-  "key": "buoys",
-  "name": "Buoys",
+  "name": "buoys",
   "category": "harbour",
   "model": "models/buoys.gltf",
   "mount": "ground"

@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "9bd8b4a3-2e7e-4e42-a8be-891b4464e328",
   "kind": "map",
-  "key": "seaweed_washed",
-  "name": "Seaweed washed",
+  "name": "seaweed_washed",
   "category": "plants",
   "model": "models/seaweed_washed.gltf",
   "mount": "ground"

@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "2a5d80e2-eeee-407f-82f6-98e1b9b552ea",
   "kind": "map",
-  "key": "beehives",
-  "name": "Beehives",
+  "name": "beehives",
   "category": "market",
   "model": "models/beehives.gltf",
   "mount": "ground",

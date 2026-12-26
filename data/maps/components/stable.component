@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "5600b037-e80d-457b-bf75-45a7286b206b",
   "kind": "map",
-  "key": "stable",
-  "name": "Stable",
+  "name": "stable",
   "category": "buildings",
   "model": "models/stable.gltf",
   "mount": "ground",

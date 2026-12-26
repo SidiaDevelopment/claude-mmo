@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "f7f9b68c-cffc-4304-aa2f-bc04f81294ca",
   "kind": "map",
-  "key": "harbour_crane",
-  "name": "Harbour crane",
+  "name": "harbour_crane",
   "category": "buildings",
   "model": "models/harbour_crane.gltf",
   "mount": "ground",

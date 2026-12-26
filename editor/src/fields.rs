@@ -225,11 +225,19 @@ impl Editing {
         let mut ask = None;
         let label = element.kind.label();
         card(ui, label, |ui| {
-            if let Kind::Instance { component, set } = &mut element.kind {
-                let known = shared.components.contains_key(component.as_str());
+            if let Kind::Instance {
+                component,
+                component_name,
+                set,
+            } = &mut element.kind
+            {
+                let found = shared.components.get(component);
+                let known = found.is_some();
+                // As it is called now; what the file says is only for one that is gone.
+                let name = found.map_or(component_name.as_str(), |found| found.name.as_str());
                 ui.horizontal(|ui| {
                     ui.label("of");
-                    ui.strong(component.as_str());
+                    ui.strong(name).on_hover_text(component.to_string());
                     if !known {
                         ui.colored_label(skin::PROBLEM, "missing");
                     }
@@ -245,7 +253,7 @@ impl Editing {
                         ask = Some(Ask::Unpack);
                     }
                 });
-                if let Some(found) = shared.components.get(component.as_str()) {
+                if let Some(found) = found {
                     overrides(ui, found, set, catalogue);
                 }
             }

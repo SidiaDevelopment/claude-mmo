@@ -190,7 +190,7 @@ impl Builder<'_> {
         self.check_numbers();
         let mut things = Vec::with_capacity(file.things.len());
         for thing in &file.things {
-            let entry = || format!("thing {} ({})", thing.n, thing.is);
+            let entry = || format!("thing {} ({})", thing.n, thing.name);
             if let Some(problem) = super::check::thing(thing, components) {
                 self.report.add(At::Thing(thing.n), entry(), problem);
                 continue;
@@ -248,7 +248,7 @@ impl Builder<'_> {
             } else {
                 continue;
             };
-            let entry = format!("thing {n} ({})", thing.is);
+            let entry = format!("thing {n} ({})", thing.name);
             self.report.add(At::Thing(n), entry, problem);
         }
     }
@@ -354,7 +354,7 @@ impl Builder<'_> {
             .iter()
             .find_map(|p| p.component.mark(key).map(|mark| p.spots(mark)));
         found.ok_or_else(|| {
-            let is = parts.first().map_or("", |p| &p.component.key);
+            let is = parts.first().map_or("", |p| &p.component.name);
             format!("thing {n} ({is}) has no mark {key:?}")
         })
     }

@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "6667c39c-c7ac-4e24-beaa-17bca8e958ca",
   "kind": "map",
-  "key": "hitching_post",
-  "name": "Hitching post",
+  "name": "hitching_post",
   "category": "carts",
   "model": "models/hitching_post.gltf",
   "mount": "ground",

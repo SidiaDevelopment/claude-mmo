@@ -86,7 +86,8 @@
             36.0
           ],
           "type": "instance",
-          "component": "danger_button",
+          "component": "960bd416-3323-4fb0-ad8f-668116a18399",
+          "component_name": "danger_button",
           "set": {
             "button/label.text": "Destroy"
           }
@@ -103,7 +104,8 @@
             36.0
           ],
           "type": "instance",
-          "component": "button",
+          "component": "6da1f273-6101-473b-a98d-0932b1168a1c",
+          "component_name": "button",
           "set": {
             "button/label.text": "Keep it"
           }

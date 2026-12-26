@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "6aa3900d-2f90-4adb-84c9-35095838c80c",
   "kind": "map",
-  "key": "shrub_round",
-  "name": "Shrub round",
+  "name": "shrub_round",
   "category": "plants",
   "model": "models/shrub_round.gltf",
   "mount": "ground",

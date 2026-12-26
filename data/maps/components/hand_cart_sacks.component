@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "2b3e5fb9-c4ff-401b-877b-b90c053236ad",
   "kind": "map",
-  "key": "hand_cart_sacks",
-  "name": "Hand cart sacks",
+  "name": "hand_cart_sacks",
   "category": "carts",
   "model": "models/hand_cart_sacks.gltf",
   "mount": "ground",

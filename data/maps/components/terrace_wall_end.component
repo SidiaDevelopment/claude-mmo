@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "da9e5e70-ae2a-493b-b4d5-711b4ab35781",
   "kind": "map",
-  "key": "terrace_wall_end",
-  "name": "Terrace wall end",
+  "name": "terrace_wall_end",
   "category": "buildings",
   "model": "models/terrace_wall_end.gltf",
   "mount": "ground",

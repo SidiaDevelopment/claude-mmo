@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "33f7331d-05cc-4ec3-b618-9842bc626f2d",
   "kind": "map",
-  "key": "rock_ledge",
-  "name": "Rock ledge",
+  "name": "rock_ledge",
   "category": "nature",
   "model": "models/rock_ledge.gltf",
   "mount": "ground",

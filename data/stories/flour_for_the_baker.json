@@ -380,7 +380,8 @@
         2400,
         360
       ],
-      "piece": "pay_for_it",
+      "piece": "e9e4d6ef-35d2-44a0-be73-a6f5500ab390",
+      "name": "Take it and pay",
       "slots": [
         {
           "input": 1,

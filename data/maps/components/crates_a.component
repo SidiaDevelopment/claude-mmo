@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "fb695b8f-389d-4fb8-a21f-59bc7e0bccd6",
   "kind": "map",
-  "key": "crates_a",
-  "name": "Crates a",
+  "name": "crates_a",
   "category": "market",
   "model": "models/crates_a.gltf",
   "mount": "ground",

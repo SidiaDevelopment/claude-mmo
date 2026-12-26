@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "51cffc78-4606-492c-88f0-c2ff44599348",
   "kind": "map",
-  "key": "stall_cloth",
-  "name": "Stall cloth",
+  "name": "stall_cloth",
   "category": "market",
   "model": "models/stall_cloth.gltf",
   "mount": "ground",

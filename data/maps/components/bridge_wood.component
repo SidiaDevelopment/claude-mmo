@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "728cb63f-aa66-49f2-9d9f-31427f1c9278",
   "kind": "map",
-  "key": "bridge_wood",
-  "name": "Bridge wood",
+  "name": "bridge_wood",
   "category": "buildings",
   "model": "models/bridge_wood.gltf",
   "mount": "ground"

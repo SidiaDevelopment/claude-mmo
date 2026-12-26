@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "a5322d3a-950f-4780-8b21-06b5c7d85f97",
   "kind": "map",
-  "key": "chickens",
-  "name": "Chickens",
+  "name": "chickens",
   "category": "market",
   "model": "models/chickens.gltf",
   "mount": "ground",

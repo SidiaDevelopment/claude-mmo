@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "8c229cbc-aabf-4d34-8719-ee546c39d27d",
   "kind": "map",
-  "key": "hanging_basket_purple",
-  "name": "Hanging basket purple",
+  "name": "hanging_basket_purple",
   "category": "vessels",
   "model": "models/hanging_basket_purple.gltf",
   "mount": "hung",

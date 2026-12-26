@@ -302,7 +302,7 @@ fn a_changed_piece_says_who_has_to_follow_and_loses_nothing() {
     let Ok(library) = &mut run.stories.library else {
         unreachable!()
     };
-    let piece = library.facts.piece("pay_for_it").unwrap().clone();
+    let piece = library.facts.piece(testing::piece().id).unwrap().clone();
     assert_eq!(library.renew_boxes(&piece), 2);
     assert_eq!(pieces::users(library, &piece).old, 0);
 }
@@ -1178,6 +1178,7 @@ fn a_piece_is_dragged_from_the_list_and_opened_by_its_box() {
     let new = run.story().last_node.0;
     let Kind::Piece {
         piece,
+        name,
         slots,
         exits,
     } = run.kind(new)
@@ -1185,8 +1186,8 @@ fn a_piece_is_dragged_from_the_list_and_opened_by_its_box() {
         panic!("{:?}", run.kind(new));
     };
     assert_eq!(
-        (piece.as_str(), slots.len(), exits.len()),
-        ("pay_for_it", 6, 1)
+        (*piece, name.as_str(), slots.len(), exits.len()),
+        (Some(testing::piece().id), "Take it and pay", 6, 1)
     );
     run.near(&[new]);
     let title = run.title(new);

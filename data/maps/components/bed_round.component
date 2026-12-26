@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "f01ca797-706c-4458-874e-f5dea4c9362c",
   "kind": "map",
-  "key": "bed_round",
-  "name": "Bed round",
+  "name": "bed_round",
   "category": "plants",
   "model": "models/bed_round.gltf",
   "mount": "ground",

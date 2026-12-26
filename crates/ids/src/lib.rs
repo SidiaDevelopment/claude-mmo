@@ -9,12 +9,19 @@
 //! number that nothing has, when it was decoded from a message: whoever
 //! receives one looks it up in the game data before relying on it.
 //!
+//! Assets that never reach the network or the database (components, effects,
+//! pieces of stories) have a random id instead: see [`asset`].
+//!
 //! This crate depends on no other of the workspace, so that `protocol`,
 //! `gamedata` and `rules` can all use it.
+
+pub mod asset;
 
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+
+pub use asset::AssetId;
 
 /// A number that cannot be an id of the kind: 0, negative or too large.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,9 +131,6 @@ ids! {
     /// data/stories/<key>.json: a node graph for talk, a quest or both. Its
     /// quest goes by the same number. Stored in the database.
     StoryId, "story";
-    /// data/stories/pieces/<key>.json: a part that several stories use. Built
-    /// into them when they are loaded, so nothing at run time knows it.
-    PieceId, "piece";
     /// One of `areas` in data/maps/<map>.map. Unique over all maps.
     AreaId, "area";
     /// One of `objects` in data/maps/<map>.map: something that can be used.

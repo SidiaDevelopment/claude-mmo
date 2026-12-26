@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "091c4881-95d7-4ba0-94fa-6f13860a67bd",
   "kind": "map",
-  "key": "tree_oak",
-  "name": "Tree oak",
+  "name": "tree_oak",
   "category": "plants",
   "model": "models/tree_oak.gltf",
   "mount": "ground",

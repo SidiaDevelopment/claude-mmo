@@ -4,21 +4,22 @@
 use std::collections::HashMap;
 
 use engine::egui::{self, Key, RichText, Ui};
-use vfx::{Effect, Library, Setting, Settings, Variable, Variants};
+use ids::AssetId;
+use vfx::{Effect, EffectRef, Library, Setting, Settings, Variable, Variants};
 
 use super::{BAD, DOUBT};
 
 #[derive(Default)]
 pub struct Tuning {
     /// The effect that the rest is about.
-    of: Option<String>,
+    of: Option<AssetId>,
     /// What differs from the file: only what was set.
     settings: Settings,
     /// The variant that the settings were taken from or saved as.
     variant: Option<String>,
     /// What was set for the effects that were looked at before, so that
     /// nothing is lost by a look at another one.
-    kept: HashMap<String, (Settings, Option<String>)>,
+    kept: HashMap<AssetId, (Settings, Option<String>)>,
     /// The name typed for a new variant.
     name: String,
     /// Delete was clicked and waits for a yes.
@@ -55,19 +56,19 @@ fn shown(setting: Setting) -> String {
 impl Tuning {
     /// Goes on with what was set for this effect when it was looked at last.
     /// `true` if another one is chosen than before.
-    pub fn follow(&mut self, library: &mut Library, chosen: Option<&str>) -> bool {
-        if self.of.as_deref() == chosen {
+    pub fn follow(&mut self, library: &mut Library, chosen: Option<AssetId>) -> bool {
+        if self.of == chosen {
             return false;
         }
         if let Some(before) = self.of.take() {
-            library.try_out(&before, None);
+            library.try_out(&before.into(), None);
             let left = (std::mem::take(&mut self.settings), self.variant.take());
             self.kept.insert(before, left);
         }
         let (settings, variant) = chosen
-            .and_then(|name| self.kept.remove(name))
+            .and_then(|id| self.kept.remove(&id))
             .unwrap_or_default();
-        self.of = chosen.map(str::to_owned);
+        self.of = chosen;
         self.settings = settings;
         self.variant = variant;
         self.name.clear();
@@ -79,15 +80,15 @@ impl Tuning {
     /// Puts the effect with the settings of here in the place of its file, or
     /// the file back if nothing is set.
     pub fn apply(&self, library: &mut Library) {
-        let Some(name) = &self.of else {
+        let Some(id) = self.of else {
             return;
         };
         let tried = if self.settings.is_empty() {
             None
         } else {
-            library.with_settings(name, &self.settings)
+            library.with_settings(id, &self.settings)
         };
-        library.try_out(name, tried);
+        library.try_out(&id.into(), tried);
     }
 
     /// Takes the settings of a variant, or those of the file with `None`.
@@ -123,7 +124,7 @@ impl Tuning {
     /// The panel.
     pub fn show(&mut self, ui: &mut Ui, effect: &Effect, library: &mut Library) -> Done {
         let mut done = Done::default();
-        let Some(name) = self.of.clone() else {
+        let Some(id) = self.of else {
             return done;
         };
         ui.add_space(6.0);
@@ -132,7 +133,7 @@ impl Tuning {
             ui.weak("This effect declares none: nothing of it can be set here.");
             return done;
         }
-        let variants = library.variants(&name).cloned().unwrap_or_default();
+        let variants = library.variants(id).cloned().unwrap_or_default();
         let unsaved = self.unsaved(&variants);
         ui.horizontal(|ui| {
             ui.weak("Variant");
@@ -207,7 +208,7 @@ impl Tuning {
                     if ui.button(yes).clicked() {
                         let mut fewer = variants.clone();
                         fewer.remove(&variant);
-                        self.problem = said(library.save_variants(&name, &fewer));
+                        self.problem = said(library.save_variants(id, &fewer));
                         // What was set stays, as something that is not saved.
                         self.variant = None;
                         self.deleting = false;
@@ -223,7 +224,7 @@ impl Tuning {
                     .on_disabled_hover_text("It is saved as it is.")
                     .clicked()
                 {
-                    self.save(library, &name, variants.clone(), &variant);
+                    self.save(library, id, variants.clone(), &variant);
                 }
                 let undo = ui.add_enabled(unsaved, egui::Button::new("Undo changes"));
                 if undo
@@ -251,12 +252,14 @@ impl Tuning {
             let entered = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
             if (button.clicked() || entered) && !self.name.is_empty() {
                 let variant = std::mem::take(&mut self.name);
-                self.save(library, &name, variants.clone(), &variant);
+                self.save(library, id, variants.clone(), &variant);
             }
         });
         if let Some(variant) = &self.variant {
             ui.horizontal(|ui| {
-                let whole = format!("{name}:{variant}");
+                let variant = Some(variant.clone());
+                let whole = library.name(&EffectRef { id, variant });
+                let whole = whole.unwrap_or_default();
                 ui.weak("In the game:");
                 ui.monospace(&whole);
                 if ui.small_button("Copy").clicked() {
@@ -273,9 +276,9 @@ impl Tuning {
         done
     }
 
-    fn save(&mut self, library: &mut Library, name: &str, mut variants: Variants, variant: &str) {
+    fn save(&mut self, library: &mut Library, id: AssetId, mut variants: Variants, variant: &str) {
         variants.insert(variant.to_owned(), self.settings.clone());
-        self.problem = said(library.save_variants(name, &variants));
+        self.problem = said(library.save_variants(id, &variants));
         if self.problem.is_none() {
             self.variant = Some(variant.to_owned());
         }
@@ -339,8 +342,9 @@ mod tests {
     fn settings_come_from_a_variant_and_are_kept_for_each_effect() {
         let mut library = Library::empty();
         let mut tuning = Tuning::default();
-        assert!(tuning.follow(&mut library, Some("fire")));
-        assert!(!tuning.follow(&mut library, Some("fire")));
+        let (fire, ice) = (AssetId::new_random(), AssetId::new_random());
+        assert!(tuning.follow(&mut library, Some(fire)));
+        assert!(!tuning.follow(&mut library, Some(fire)));
         let mut variants = Variants::new();
         variants.insert("blue".to_owned(), blue());
         tuning.take(&variants, Some("blue"));
@@ -356,10 +360,10 @@ mod tests {
         tuning.set(&[("glow".to_owned(), Setting::Color([0.0, 1.0, 0.0]))].into());
         assert!(tuning.unsaved(&variants));
         // A look at another effect loses nothing.
-        assert!(tuning.follow(&mut library, Some("ice")));
+        assert!(tuning.follow(&mut library, Some(ice)));
         assert!(tuning.settings.is_empty() && tuning.variant().is_none());
         assert!(!tuning.unsaved(&Variants::new()));
-        assert!(tuning.follow(&mut library, Some("fire")));
+        assert!(tuning.follow(&mut library, Some(fire)));
         assert_eq!((tuning.settings.len(), tuning.variant()), (2, Some("blue")));
     }
 

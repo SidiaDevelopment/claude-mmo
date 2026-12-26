@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "4004c488-c6cb-4f19-9578-4ca1d8fdf0fb",
   "kind": "map",
-  "key": "pots_a",
-  "name": "Pots a",
+  "name": "pots_a",
   "category": "vessels",
   "model": "models/pots_a.gltf",
   "mount": "ground",

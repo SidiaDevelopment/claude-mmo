@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "7cd12253-51f0-47b5-9449-814ca0cf2db2",
   "kind": "map",
-  "key": "bollard_rope",
-  "name": "Bollard rope",
+  "name": "bollard_rope",
   "category": "harbour",
   "model": "models/bollard_rope.gltf",
   "mount": "ground",

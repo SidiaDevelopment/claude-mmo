@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "b1bd081f-c6cd-472d-af98-6d1e8d6dc863",
   "kind": "map",
-  "key": "fish_rack",
-  "name": "Fish rack",
+  "name": "fish_rack",
   "category": "harbour",
   "model": "models/fish_rack.gltf",
   "mount": "ground",

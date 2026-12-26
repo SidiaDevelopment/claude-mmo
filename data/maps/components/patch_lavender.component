@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "59a62f7e-f4f1-4c94-a68d-3774120ad08c",
   "kind": "map",
-  "key": "patch_lavender",
-  "name": "Patch lavender",
+  "name": "patch_lavender",
   "category": "plants",
   "model": "models/patch_lavender.gltf",
   "mount": "ground",

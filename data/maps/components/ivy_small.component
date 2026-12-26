@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "f98da5d0-efc2-4e5d-b935-e409973daaa9",
   "kind": "map",
-  "key": "ivy_small",
-  "name": "Ivy small",
+  "name": "ivy_small",
   "category": "plants",
   "model": "models/ivy_small.gltf",
   "mount": "wall",

@@ -63,6 +63,11 @@ fn main() -> anyhow::Result<ExitCode> {
             count.error(format!("stories/{problem}"));
         }
     }
+    // The ids of the assets in the folder beside it, if that is there.
+    let assets = folder.join("../assets");
+    if let Err(error) = gamedata::assets::check(&folder, &assets) {
+        count.error(error);
+    }
     println!(
         "{} maps, {} components, {} errors, {} warnings",
         sources.files.drafts.len(),

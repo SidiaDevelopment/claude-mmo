@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "d25ea9a9-aa66-452a-9191-9127c7929d76",
   "kind": "map",
-  "key": "bed_tulips",
-  "name": "Bed tulips",
+  "name": "bed_tulips",
   "category": "plants",
   "model": "models/bed_tulips.gltf",
   "mount": "ground",

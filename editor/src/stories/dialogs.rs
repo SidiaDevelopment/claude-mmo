@@ -30,6 +30,8 @@ pub enum Dialog {
         /// It has a file: its number is noted as used.
         file: bool,
         quest: bool,
+        /// A piece is only deleted if nothing uses it.
+        piece: bool,
         asked_by: Vec<String>,
     },
     /// The name of a storyline: of a new one, or another one for `of`. `put`:
@@ -51,7 +53,7 @@ impl Dialog {
         Self::Rename {
             of: entry.key.clone(),
             name: entry.story().map_or("", |s| s.name.as_str()).to_owned(),
-            key: entry.bare_key().to_owned(),
+            key: entry.file_name().to_owned(),
             problem: String::new(),
         }
     }
@@ -63,6 +65,7 @@ impl Dialog {
             name: entry.name().to_owned(),
             file: entry.has_file(),
             quest: entry.story().is_some_and(|story| story.quest.is_some()),
+            piece: entry.is_piece(),
             asked_by: library.asked_by(index),
         }
     }
@@ -182,12 +185,15 @@ impl Stories {
                 name,
                 file,
                 quest,
+                piece,
                 asked_by,
                 ..
             } => {
                 ui.heading("Delete it?");
                 ui.label(format!("\"{name}\" is deleted for good."));
-                if *file {
+                if *piece && *file {
+                    ui.label("Its file is removed. This cannot be undone here.");
+                } else if *file {
                     ui.label(
                         "Its file is removed, and its number is noted in retired.toml, so that \
                          nothing else ever gets it. This cannot be undone here.",
@@ -200,12 +206,17 @@ impl Stories {
                     ui.colored_label(
                         skin::PROBLEM,
                         format!(
-                            "These use it or ask about it, and will have errors: {}",
+                            "{}: {}",
+                            if *piece {
+                                "It is still used, so it cannot be deleted. By"
+                            } else {
+                                "These ask about it, and will have errors"
+                            },
                             asked_by.join(", ")
                         ),
                     );
                 }
-                buttons(ui, "Delete", true, None)
+                buttons(ui, "Delete", !*piece || asked_by.is_empty(), None)
             }
             Dialog::Line { of, name, .. } => {
                 let (title, yes) = match of {

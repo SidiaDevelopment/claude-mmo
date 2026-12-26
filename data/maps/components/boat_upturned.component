@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "a2589481-8e36-438b-9512-291e2ff1088c",
   "kind": "map",
-  "key": "boat_upturned",
-  "name": "Boat upturned",
+  "name": "boat_upturned",
   "category": "harbour",
   "model": "models/boat_upturned.gltf",
   "mount": "ground",

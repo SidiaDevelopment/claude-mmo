@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "70a0a955-ed9f-4a3b-91f4-1be0e53002fd",
   "kind": "map",
-  "key": "fence_rail",
-  "name": "Fence rail",
+  "name": "fence_rail",
   "category": "fences",
   "model": "models/fence_rail.gltf",
   "mount": "ground",

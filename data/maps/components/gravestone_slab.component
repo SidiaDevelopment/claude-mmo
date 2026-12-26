@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "c12a97d5-4232-4400-b58d-c18c3a698323",
   "kind": "map",
-  "key": "gravestone_slab",
-  "name": "Gravestone slab",
+  "name": "gravestone_slab",
   "category": "buildings",
   "model": "models/gravestone_slab.gltf",
   "mount": "ground",

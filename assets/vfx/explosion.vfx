@@ -1,4 +1,6 @@
 {
+  "id": "e34cd153-caa5-4bf2-bb67-8cc98d4f3a22",
+  "name": "explosion",
   "description": "Explosion magic: a ring flies up from the ground and wakes four rune circles, the caster draws in light while the world goes dark, the ring falls back through the circles, then a blinding flash, and a dark dome with white-hot bands of light across it and smoke at its foot",
   "note": "origin is the caster, target the place on the ground that is hit. The moments: the ring flies from 1.55 to 3.65, the ring falls at 5.75, lands at 6.25, the flash at 6.35.",
   "length": 13.37,

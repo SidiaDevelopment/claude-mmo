@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "186ff76d-b602-4759-8fb3-df7b6ecf3713",
   "kind": "map",
-  "key": "pier",
-  "name": "Pier",
+  "name": "pier",
   "category": "harbour",
   "model": "models/pier.gltf",
   "mount": "ground",

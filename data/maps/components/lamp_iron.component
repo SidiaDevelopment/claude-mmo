@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "99c89339-3ece-4e7c-9807-042f62de4e15",
   "kind": "map",
-  "key": "lamp_iron",
-  "name": "Lamp iron",
+  "name": "lamp_iron",
   "category": "market",
   "model": "models/lamp_iron.gltf",
   "mount": "ground",

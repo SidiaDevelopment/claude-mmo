@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "8e3584e1-cd5a-4152-a089-0b81fd092870",
   "kind": "map",
-  "key": "fisher_hut",
-  "name": "Fisher hut",
+  "name": "fisher_hut",
   "category": "buildings",
   "model": "models/fisher_hut.gltf",
   "mount": "ground",

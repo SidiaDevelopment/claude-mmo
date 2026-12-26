@@ -4,9 +4,9 @@ mod common;
 
 use std::sync::Arc;
 
-use common::{from, names, node, quest, read, BAKER, FLOUR, PELT};
-use ids::PieceId;
+use common::{from, names, node, piece_id, quest, read, BAKER, FLOUR, PELT};
 use serde_json::{json, Value};
+use story::file::Kind;
 use story::{
     check, check_piece, compile, parse_piece, Effect, Happened, Names, NodeId, PieceFile,
     PieceTitle, Sandbox, SlotAt, SlotType, Stories, StoryId, Talked, Titles, Uncut, VarId, Words,
@@ -14,8 +14,8 @@ use story::{
 
 const TEST: StoryId = StoryId(1);
 
-fn piece(key: &str, id: u16, inputs: Value, nodes: Value) -> Value {
-    json!({ "id": id, "key": key, "name": "A piece", "inputs": inputs, "last_input": 9,
+fn piece(key: &str, inputs: Value, nodes: Value) -> Value {
+    json!({ "id": piece_id(key), "key": key, "name": "A piece", "inputs": inputs, "last_input": 9,
         "last_node": 100, "nodes": nodes })
 }
 
@@ -23,7 +23,6 @@ fn piece(key: &str, id: u16, inputs: Value, nodes: Value) -> Value {
 fn pay() -> Value {
     piece(
         "pay",
-        1,
         json!([
             { "id": 1, "name": "thing", "type": "item", "default": "pelt" },
             { "id": 2, "name": "gold", "type": "number", "default": 5 },
@@ -73,7 +72,7 @@ fn with(pieces: &[Value]) -> Names {
     let mut names = names();
     for piece in pieces {
         let piece = read_piece(piece);
-        names.pieces.insert(piece.key.clone(), Arc::new(piece));
+        names.pieces.insert(piece.id, Arc::new(piece));
     }
     names
 }
@@ -87,7 +86,7 @@ fn use_pay(id: u16, slots: Value, paid: u16, missing: u16) -> Value {
     node(
         id,
         "piece",
-        json!({ "piece": "pay", "slots": slots,
+        json!({ "piece": piece_id("pay"), "name": "Pay", "slots": slots,
             "exits": [{ "exit": "paid", "to": paid }, { "exit": "missing", "to": missing }] }),
     )
 }
@@ -191,17 +190,16 @@ fn a_story_runs_through_its_pieces() {
 
 #[test]
 fn pieces_in_pieces() {
-    let outer = |inner: &str, id: u16, key: &str| {
+    let outer = |inner: &str, key: &str| {
         piece(
             key,
-            id,
             json!([{ "id": 1, "name": "how much", "type": "number", "default": 1 }]),
             json!([
                 node(1, "piece_in", json!({ "next": 2 })),
                 node(
                     2,
                     "piece",
-                    json!({ "piece": inner, "slots": [
+                    json!({ "piece": piece_id(inner), "slots": [
                     { "input": 1, "takes": "number", "value": from(9) }],
                     "exits": [{ "exit": "out", "to": 3 }] })
                 ),
@@ -212,7 +210,6 @@ fn pieces_in_pieces() {
     };
     let core = piece(
         "core",
-        2,
         json!([{ "id": 1, "name": "n", "type": "number" }]),
         json!([
             node(1, "piece_in", json!({ "next": 2 })),
@@ -223,12 +220,12 @@ fn pieces_in_pieces() {
     );
     let all = [
         core,
-        outer("core", 3, "b"),
-        outer("b", 4, "c"),
-        outer("c", 5, "d"),
-        outer("d", 6, "e"),
-        outer("g", 7, "f"),
-        outer("f", 8, "g"),
+        outer("core", "b"),
+        outer("b", "c"),
+        outer("c", "d"),
+        outer("d", "e"),
+        outer("g", "f"),
+        outer("f", "g"),
     ];
     let names = with(&all);
     let user = |key: &str| {
@@ -241,7 +238,7 @@ fn pieces_in_pieces() {
             node(
                 2,
                 "piece",
-                json!({ "piece": key, "slots": [
+                json!({ "piece": piece_id(key), "slots": [
                 { "input": 1, "takes": "number", "value": 42 }],
                 "exits": [{ "exit": "out", "to": 3 }] })
             ),
@@ -335,13 +332,8 @@ fn what_cannot_be_in_a_piece() {
     piece["inputs"][0]["default"] = json!("plet");
     piece["inputs"][1]["type"] = json!("story");
     piece["inputs"][1]["default"] = json!("");
-    piece["id"] = json!(66);
     let said = wrong(&piece, &names).join("\n");
-    for expected in [
-        "no item \"plet\"",
-        "a piece cannot get a story",
-        "of a deleted piece",
-    ] {
+    for expected in ["no item \"plet\"", "a piece cannot get a story"] {
         assert!(said.contains(expected), "{expected}: {said}");
     }
     // Its boxes mean nothing in a story.
@@ -380,8 +372,12 @@ fn a_box_that_does_not_fit_its_piece() {
         story
     };
     one(
-        &changed(&|b| b["piece"] = json!("pya")),
-        "there is no piece \"pya\"",
+        &changed(&|b| b["piece"] = json!(piece_id("pya"))),
+        &format!("the piece \"Pay\" ({}) is missing", piece_id("pya")),
+    );
+    one(
+        &changed(&|b| b["piece"] = Value::Null),
+        "no piece is chosen",
     );
     one(
         &changed(&|b| b["slots"][0]["value"] = json!("plet")),
@@ -415,13 +411,32 @@ fn a_box_that_does_not_fit_its_piece() {
     assert!(problems.iter().all(|p| !p.is_error()));
     let mut file = read(&story);
     let old = file.nodes[1].kind.clone();
-    let new = names.pieces["pay"].renew(&old).unwrap();
+    let new = names.pieces[&piece_id("pay")].renew(&old).unwrap();
     assert_eq!(
         new.slot(SlotAt::Piece(1)).unwrap().holds,
         story::Held::Number(5)
     );
     assert_eq!(new.outputs()[1], ("paid".to_owned(), Some(NodeId(3))));
     file.nodes[1].kind = new;
+    // The piece is called so now. Nothing goes by that, and it is put right on request.
+    file.nodes[2].kind = match file.nodes[2].kind.clone() {
+        Kind::Piece {
+            piece,
+            slots,
+            exits,
+            ..
+        } => Kind::Piece {
+            piece,
+            name: "Old name".into(),
+            slots,
+            exits,
+        },
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(check(&file, &names).len(), 1);
+    assert!(file.refresh_labels(&names));
+    assert!(!file.refresh_labels(&names));
+    assert!(file.to_json().contains("\"name\": \"A piece\""));
     // Only the box that was behind the old line.
     let left = check(&file, &names);
     assert!(
@@ -435,15 +450,15 @@ fn a_piece_in_words() {
     let names = with_pay();
     let mut titles = Titles::default();
     titles.items.insert("flour".into(), "Flour Sack".into());
-    let title = PieceTitle::of(&names.pieces["pay"]);
-    titles.pieces.insert("pay".into(), title);
+    let title = PieceTitle::of(&names.pieces[&piece_id("pay")]);
+    titles.pieces.insert(piece_id("pay"), title);
     let story = read(&trade());
     let words = Words::new(&story, &titles);
     assert_eq!(
         words.piece_box(&story.nodes[1].kind).unwrap(),
         "A piece (thing: Flour Sack, gold: 2 x 10, counter: \"two\", if: always)"
     );
-    let inside = names.pieces["pay"].as_story();
+    let inside = names.pieces[&piece_id("pay")].as_story();
     let words = Words::new(&inside, &titles);
     let slot = inside.node(NodeId(3)).unwrap().kind.slot(SlotAt::GiveGold);
     assert_eq!(words.slot(&slot.unwrap()), "[gold]");
@@ -491,7 +506,9 @@ fn a_piece_from_boxes() {
     });
     let ids = |nodes: &[u16]| nodes.iter().map(|id| NodeId(*id)).collect::<Vec<_>>();
     let chosen = ids(&[2, 3, 4, 5, 10, 11, 12]);
-    let cut = file.cut_out(&chosen, PieceId(1), "cut", "Cut").unwrap();
+    let cut = file
+        .cut_out(&chosen, piece_id("cut"), "cut", "Cut")
+        .unwrap();
     let inputs = cut.piece.inputs.iter().map(|i| (i.name.as_str(), i.takes));
     // The number is shown by box 6 as well.
     let expected = [
@@ -504,7 +521,7 @@ fn a_piece_from_boxes() {
     let mut names = names();
     assert_eq!(check_piece(&cut.piece, &names), []);
     assert_eq!(cut.piece.canvas.groups.len(), 1);
-    names.pieces.insert("cut".into(), Arc::new(cut.piece));
+    names.pieces.insert(piece_id("cut"), Arc::new(cut.piece));
 
     let before = file.clone();
     cut.edit.apply(&mut file);
@@ -528,7 +545,7 @@ fn a_piece_from_boxes() {
 
     let refused = |nodes: &[u16]| {
         before
-            .cut_out(&ids(nodes), PieceId(1), "x", "X")
+            .cut_out(&ids(nodes), piece_id("x"), "x", "X")
             .unwrap_err()
     };
     assert_eq!(refused(&[10, 11]), Uncut::NoSteps);

@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "169fbf9b-f3ba-4bf9-ac2c-1916182f784b",
   "kind": "map",
-  "key": "wheel_broken",
-  "name": "Wheel broken",
+  "name": "wheel_broken",
   "category": "carts",
   "model": "models/wheel_broken.gltf",
   "mount": "ground"

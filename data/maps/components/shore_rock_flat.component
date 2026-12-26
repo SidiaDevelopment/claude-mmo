@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "96c42019-138e-42c5-bc3a-7e6afe378ab6",
   "kind": "map",
-  "key": "shore_rock_flat",
-  "name": "Shore rock flat",
+  "name": "shore_rock_flat",
   "category": "nature",
   "model": "models/rock_flat.gltf",
   "mount": "ground",

@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "01916b2d-5389-4007-88ed-50544545a823",
   "kind": "map",
-  "key": "town_gate",
-  "name": "Town gate",
+  "name": "town_gate",
   "category": "buildings",
   "model": "models/town_gate.gltf",
   "mount": "ground",

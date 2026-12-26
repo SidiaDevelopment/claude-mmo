@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "61494cec-ef1e-4d0c-92fb-a2d889f25bdf",
   "kind": "map",
-  "key": "stall_baker",
-  "name": "Stall baker",
+  "name": "stall_baker",
   "category": "market",
   "model": "models/stall_baker.gltf",
   "mount": "ground",

@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "9811bc0a-8efb-4c07-9f5f-a1ca10ac4efc",
   "kind": "map",
-  "key": "oak_crown",
-  "name": "Crown of the old oak",
+  "name": "oak_crown",
   "category": "plants",
   "model": "models/tree_oak_crown.gltf",
   "mount": "ground",

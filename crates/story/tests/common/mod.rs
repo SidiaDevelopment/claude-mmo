@@ -1,7 +1,7 @@
 //! Small stories written in the test, and the things they can name.
 #![allow(dead_code)]
 
-use ids::{AreaId, ItemId, MonsterId, NpcId, ObjectId, PersonId, PieceId, SpotId, StoryId};
+use ids::{AreaId, AssetId, ItemId, MonsterId, NpcId, ObjectId, PersonId, SpotId, StoryId};
 use serde_json::{json, Value};
 use story::file::{parse, StoryFile};
 use story::{compile, KnownNpc, KnownStory, Names, NodeId, Stories, Who};
@@ -63,8 +63,16 @@ pub fn names() -> Names {
         ]
         .into(),
         retired: [StoryId(66)].into(),
-        retired_pieces: [PieceId(66)].into(),
     }
+}
+
+/// The id of the piece that a test calls this.
+pub fn piece_id(key: &str) -> AssetId {
+    let number = key.bytes().fold(7_u64, |n, byte| {
+        n.wrapping_mul(131).wrapping_add(u64::from(byte)) & 0xffff_ffff_ffff
+    });
+    let text = format!("00000000-0000-4000-8000-{number:012x}");
+    text.parse().unwrap()
 }
 
 /// A story called `test` with the quest and the variables 1 and 2. A list

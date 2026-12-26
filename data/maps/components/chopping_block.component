@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "a06e18d0-247a-454c-9d8d-d399daf8ed45",
   "kind": "map",
-  "key": "chopping_block",
-  "name": "Chopping block",
+  "name": "chopping_block",
   "category": "market",
   "model": "models/chopping_block.gltf",
   "mount": "ground",

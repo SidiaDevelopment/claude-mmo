@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "bb3612c4-0b1a-40a7-be41-b8c22ae2dadd",
   "kind": "map",
-  "key": "tree",
-  "name": "Tree",
+  "name": "tree",
   "category": "plants",
   "model": "models/tree.gltf",
   "mount": "ground",

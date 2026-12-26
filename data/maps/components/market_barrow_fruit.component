@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "ca3c4485-b118-4b2e-9eea-f372ad29b31a",
   "kind": "map",
-  "key": "market_barrow_fruit",
-  "name": "Market barrow fruit",
+  "name": "market_barrow_fruit",
   "category": "carts",
   "model": "models/market_barrow_fruit.gltf",
   "mount": "ground",

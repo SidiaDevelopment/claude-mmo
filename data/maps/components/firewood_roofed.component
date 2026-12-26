@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "5d769ddf-c1b5-4c08-9b52-03c77eb86b1e",
   "kind": "map",
-  "key": "firewood_roofed",
-  "name": "Firewood roofed",
+  "name": "firewood_roofed",
   "category": "market",
   "model": "models/firewood_roofed.gltf",
   "mount": "ground",

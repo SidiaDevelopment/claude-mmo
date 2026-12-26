@@ -1,6 +1,7 @@
 //! The fields of the chosen box, and of the story as a whole.
 
 use engine::egui::{self, Color32, RichText, Sense, Ui, Vec2};
+use ids::AssetId;
 use story::file::{During, Kind, ObjectiveKind, QuestInfo, Question, StoryFile, Var};
 use story::{Held, NodeId, Outcome, Phase, SlotAt, SlotInfo, SlotType, Sought, MAX_PARTS};
 
@@ -57,7 +58,7 @@ pub enum Wish {
     /// A list of all places that use this.
     Used(Sought),
     /// Show the boxes of this piece.
-    OpenPiece(String),
+    OpenPiece(AssetId),
 }
 
 /// What of the game is written in a slot.
@@ -74,7 +75,7 @@ pub fn sought_in(story: &StoryFile, slot: &SlotInfo) -> Option<Sought> {
 /// What of the game a box holds, or the piece it uses.
 pub fn sought_by(kind: &Kind) -> Option<Sought> {
     match kind {
-        Kind::Piece { piece, .. } => Some(Sought::Piece(piece.clone())),
+        Kind::Piece { piece, .. } => piece.map(Sought::Piece),
         kind => {
             let key = kind.key().filter(|key| !key.is_empty())?;
             Some(Sought::Thing(kind.gives()?, key.to_owned()))
@@ -473,9 +474,9 @@ fn plain(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool, wish: &mut Optio
             );
         }
         Kind::Piece { piece, .. } => {
-            let key = piece.clone();
+            let id = *piece;
             choice(ui, "Piece", kind, Field::Which, side);
-            let now = side.facts().piece(&key);
+            let now = side.facts().piece(id);
             let now = now.and_then(|piece| super::library::renewed(piece, kind));
             if let Some(now) = now.filter(|now| now != kind) {
                 inner(ui, |ui| {
@@ -490,8 +491,10 @@ fn plain(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool, wish: &mut Optio
                     }
                 });
             }
-            if ui.button("Open the piece").clicked() {
-                *wish = Some(Wish::OpenPiece(key));
+            let known = side.facts().piece(id).is_some();
+            let button = ui.add_enabled(known, egui::Button::new("Open the piece"));
+            if let (Some(id), true) = (id, button.clicked()) {
+                *wish = Some(Wish::OpenPiece(id));
             }
             ui.add_space(4.0);
         }
@@ -509,7 +512,7 @@ fn plain(ui: &mut Ui, kind: &mut Kind, side: Side, focus: bool, wish: &mut Optio
             if let (SlotAt::Piece(i), Kind::Piece { piece, slots, .. }) = (info.at, &*kind) {
                 let name = slots
                     .get(i)
-                    .map(|slot| side.words.input_name(piece, slot.input));
+                    .map(|slot| side.words.input_name(*piece, slot.input));
                 ui.label(name.unwrap_or_default());
                 let from = match info.holds {
                     Held::Box(id) => Some(id),
@@ -607,7 +610,7 @@ fn slot(ui: &mut Ui, kind: &mut Kind, at: SlotAt, side: Side, wish: &mut Option<
     let name = match (at, &*kind) {
         (SlotAt::Piece(i), Kind::Piece { piece, slots, .. }) => {
             let input = slots.get(i).map_or(0, |slot| slot.input);
-            words::short(&side.words.input_name(piece, input), 14)
+            words::short(&side.words.input_name(*piece, input), 14)
         }
         _ => words::capital(&fields::slot_name(kind, at)),
     };

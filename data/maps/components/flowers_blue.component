@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "be4dcfd4-9a8b-4d3a-ad69-9f2eca9270e8",
   "kind": "map",
-  "key": "flowers_blue",
-  "name": "Flowers blue",
+  "name": "flowers_blue",
   "category": "plants",
   "model": "models/flowers_blue.gltf",
   "mount": "ground",

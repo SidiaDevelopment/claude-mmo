@@ -9,12 +9,13 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use engine::{Context, Mat4, MeshData, Quat, Vec3};
+use ids::AssetId;
 use protocol::EntityId;
 pub use vfx::EffectSound;
-use vfx::{EffectId, Library, Listening, PlayError, Player, Point, Points, Shake};
+use vfx::{EffectId, EffectRef, Library, Listening, PlayError, Player, Point, Points, Shake};
 
-/// The effect behind a blade that swings.
-pub const SWORD_TRAIL: &str = "sword_trail";
+/// The effect behind a blade that swings: `sword_trail`.
+pub const SWORD_TRAIL: AssetId = AssetId::known("2bdc8f29-0d8d-4c7a-8d94-f1e1c54e566a");
 /// The two ends of the blade, as that effect calls them.
 const BLADE_BASE: &str = "blade_base";
 const BLADE_TIP: &str = "blade_tip";
@@ -203,14 +204,19 @@ impl Vfx {
         self.reported = errors;
     }
 
-    /// The names of the effects that can be played.
-    pub fn names(&self) -> Vec<String> {
-        self.library.names().map(str::to_owned).collect()
+    /// The effect that somebody calls `NAME` or `NAME:VARIANT`. Err says what there is.
+    pub fn find(&self, name: &str) -> Result<EffectRef, String> {
+        self.library.find(name)
     }
 
     /// Starts an effect at `now`, the clock of [`update`](Self::update).
-    pub fn play(&mut self, name: &str, points: Points, now: f64) -> Result<EffectId, PlayError> {
-        self.player.play(&self.library, name, points, now)
+    pub fn play(
+        &mut self,
+        what: EffectRef,
+        points: Points,
+        now: f64,
+    ) -> Result<EffectId, PlayError> {
+        self.player.play(&self.library, what, points, now)
     }
 
     /// Starts an effect that a body carries: its origin stays at the feet of
@@ -220,12 +226,12 @@ impl Vfx {
     /// that loops goes out when the body is no longer drawn.
     pub fn play_on(
         &mut self,
-        name: &str,
+        what: EffectRef,
         who: EntityId,
         points: Points,
         now: f64,
     ) -> Result<EffectId, PlayError> {
-        let effect = self.player.play(&self.library, name, points, now)?;
+        let effect = self.player.play(&self.library, what, points, now)?;
         self.carried.insert(effect, (who, true));
         Ok(effect)
     }
@@ -336,11 +342,11 @@ impl Vfx {
         // end; what plays once plays to its end where the body last was.
         let library = &self.library;
         self.carried.retain(|effect, (_, seen)| {
-            let name = player.playing().find(|(id, _)| id == effect);
-            let Some((_, name)) = name else {
+            let playing = player.playing().find(|(id, _)| id == effect);
+            let Some((_, what)) = playing else {
                 return false;
             };
-            let goes_on = library.get(name).is_some_and(|effect| effect.looping);
+            let goes_on = library.get(what).is_some_and(|effect| effect.looping);
             if !*seen && goes_on {
                 player.stop(*effect);
                 return false;
@@ -462,7 +468,7 @@ mod tests {
             "layers": [{"name": "trail", "kind": "ribbon", "from": "blade_base", "to": "blade_tip"}]}"#;
         let (effect, problems) = vfx::Effect::parse(text, None);
         let effect = effect.unwrap_or_else(|| panic!("{problems:?}"));
-        library.insert(SWORD_TRAIL, effect);
+        library.insert(SWORD_TRAIL, "sword_trail", effect);
         library
     }
 
@@ -530,5 +536,17 @@ mod tests {
         assert!(vfx.trails.is_empty());
         frame(&mut vfx, 6.0);
         assert_eq!(playing(&vfx), 0);
+    }
+
+    /// The code names it by its id, so that has to stay the one of its file.
+    #[test]
+    fn the_trail_of_blades_is_there() {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../assets/vfx");
+        let library = Library::open(folder);
+        assert_eq!(
+            library.name(&SWORD_TRAIL.into()).as_deref(),
+            Some("sword_trail")
+        );
+        assert!(library.get(&SWORD_TRAIL.into()).is_some());
     }
 }

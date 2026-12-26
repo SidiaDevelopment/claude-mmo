@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "818f715a-0bd5-4ee7-bba0-728060d69142",
   "kind": "map",
-  "key": "signpost",
-  "name": "Signpost",
+  "name": "signpost",
   "category": "market",
   "model": "models/signpost.gltf",
   "mount": "ground",

@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "9e416554-d5c3-4bd1-b9bf-05d25ac4ee10",
   "kind": "map",
-  "key": "sledge",
-  "name": "Sledge",
+  "name": "sledge",
   "category": "carts",
   "model": "models/sledge.gltf",
   "mount": "ground",

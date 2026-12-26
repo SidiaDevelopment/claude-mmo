@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "b8c1e9bf-4dd2-472f-ba89-bb849f61a23b",
   "kind": "map",
-  "key": "breakwater",
-  "name": "Breakwater",
+  "name": "breakwater",
   "category": "harbour",
   "model": "models/breakwater.gltf",
   "mount": "ground",

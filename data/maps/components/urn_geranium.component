@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "98a32453-0036-44c6-8210-78736e38671e",
   "kind": "map",
-  "key": "urn_geranium",
-  "name": "Urn geranium",
+  "name": "urn_geranium",
   "category": "vessels",
   "model": "models/urn_geranium.gltf",
   "mount": "ground",

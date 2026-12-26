@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "005d1967-3940-489f-bcb6-770b5d8aa99a",
   "kind": "map",
-  "key": "stool",
-  "name": "Stool",
+  "name": "stool",
   "category": "market",
   "model": "models/stool.gltf",
   "mount": "ground"

@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "39e8d854-a9d8-4e23-a98d-ade224a99cd8",
   "kind": "map",
-  "key": "fence_picket_corner",
-  "name": "Fence picket corner",
+  "name": "fence_picket_corner",
   "category": "fences",
   "model": "models/fence_picket_corner.gltf",
   "mount": "ground",

@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "6919752a-ab9f-4737-a441-b5b9c5d25dd7",
   "kind": "map",
-  "key": "forge",
-  "name": "Forge",
+  "name": "forge",
   "category": "buildings",
   "model": "models/forge.gltf",
   "mount": "ground",

@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "7adff29f-4ac8-4bd0-8440-93bd2a878a0b",
   "kind": "map",
-  "key": "row_cabbages",
-  "name": "Row cabbages",
+  "name": "row_cabbages",
   "category": "plants",
   "model": "models/row_cabbages.gltf",
   "mount": "ground",

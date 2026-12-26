@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "1e36bf27-5381-4cec-8c4d-dc7c3ac27397",
   "kind": "map",
-  "key": "hay_bale",
-  "name": "Hay bale",
+  "name": "hay_bale",
   "category": "farm",
   "model": "models/hay_bale.gltf",
   "mount": "ground",

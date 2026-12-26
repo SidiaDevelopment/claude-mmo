@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "c6341d6a-4a6f-4436-ba4e-b3c7afb7dc97",
   "kind": "map",
-  "key": "bush",
-  "name": "Bush",
+  "name": "bush",
   "category": "plants",
   "model": "models/bush.gltf",
   "mount": "ground",

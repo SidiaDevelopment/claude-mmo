@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "0dd3903e-b785-4d4f-b869-a888a1f75b34",
   "kind": "map",
-  "key": "bird_bath",
-  "name": "Bird bath",
+  "name": "bird_bath",
   "category": "market",
   "model": "models/bird_bath.gltf",
   "mount": "ground",

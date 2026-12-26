@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "d7bd31dc-11cf-4830-9d52-07248fa3dacd",
   "kind": "map",
-  "key": "tub_water",
-  "name": "Tub water",
+  "name": "tub_water",
   "category": "vessels",
   "model": "models/tub_water.gltf",
   "mount": "ground",

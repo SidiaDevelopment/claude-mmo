@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "be4056cb-d171-4dbb-8b9b-de561e767387",
   "kind": "map",
-  "key": "statue",
-  "name": "Statue",
+  "name": "statue",
   "category": "market",
   "model": "models/statue.gltf",
   "mount": "ground",

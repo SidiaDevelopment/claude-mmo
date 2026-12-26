@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "c385c16a-a32b-4736-a8fd-1cd9fbeb9cab",
   "kind": "map",
-  "key": "crates_tall",
-  "name": "Crates tall",
+  "name": "crates_tall",
   "category": "market",
   "model": "models/crates_tall.gltf",
   "mount": "ground",

@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "d9826571-bd65-4cc1-bcac-f21ecdd01f3f",
   "kind": "map",
-  "key": "flower_sunflowers",
-  "name": "Flower sunflowers",
+  "name": "flower_sunflowers",
   "category": "plants",
   "model": "models/flower_sunflowers.gltf",
   "mount": "ground",

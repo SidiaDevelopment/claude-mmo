@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "9297d616-c196-4bee-95fe-a2d2e761a0f2",
   "kind": "map",
-  "key": "anchor_leaning",
-  "name": "Anchor leaning",
+  "name": "anchor_leaning",
   "category": "harbour",
   "model": "models/anchor_leaning.gltf",
   "mount": "ground",

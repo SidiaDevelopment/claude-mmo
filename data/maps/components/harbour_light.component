@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "febdde6f-cb8e-46d7-9124-9419856099ce",
   "kind": "map",
-  "key": "harbour_light",
-  "name": "Harbour light",
+  "name": "harbour_light",
   "category": "buildings",
   "model": "models/harbour_light.gltf",
   "mount": "ground",

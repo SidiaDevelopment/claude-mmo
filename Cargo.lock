@@ -744,6 +744,7 @@ dependencies = [
  "cpu-time",
  "engine",
  "gamedata",
+ "ids",
  "interface",
  "netclient",
  "png",
@@ -895,6 +896,7 @@ dependencies = [
  "collision",
  "fastrand",
  "gamedata",
+ "ids",
  "memory-stats",
  "proptest",
  "protocol",
@@ -2268,6 +2270,7 @@ name = "ids"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "uuid",
 ]
 
 [[package]]
@@ -2316,6 +2319,7 @@ name = "interface"
 version = "0.1.0"
 dependencies = [
  "engine",
+ "ids",
  "png",
  "serde",
  "serde_json",
@@ -5745,6 +5749,7 @@ name = "vfx"
 version = "0.1.0"
 dependencies = [
  "engine",
+ "ids",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

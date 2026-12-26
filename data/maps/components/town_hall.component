@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "ba7bb4df-669f-41aa-b8df-3c38a4d4d890",
   "kind": "map",
-  "key": "town_hall",
-  "name": "Town hall",
+  "name": "town_hall",
   "category": "buildings",
   "model": "models/town_hall.gltf",
   "mount": "ground",

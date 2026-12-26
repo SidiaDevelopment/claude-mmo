@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "9f27f014-84d5-4226-8eb8-d4391a097177",
   "kind": "map",
-  "key": "hay_pile",
-  "name": "Hay pile",
+  "name": "hay_pile",
   "category": "market",
   "model": "models/hay_pile.gltf",
   "mount": "ground",

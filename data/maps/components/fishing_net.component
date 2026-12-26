@@ -1,8 +1,8 @@
 {
   "component": 1,
+  "id": "0b9e26e3-96c9-4b1c-b931-53317c09a98c",
   "kind": "map",
-  "key": "fishing_net",
-  "name": "Fishing net",
+  "name": "fishing_net",
   "category": "harbour",
   "model": "models/fishing_net.gltf",
   "mount": "ground"
