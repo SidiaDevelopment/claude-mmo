@@ -101,7 +101,7 @@ fn item_error(error: RuleError) -> ItemError {
 }
 
 impl FakeServer {
-    fn apply(&mut self, plan: &Plan) {
+    pub(super) fn apply(&mut self, plan: &Plan) {
         let before = self.bag.views();
         if self.bag.0.apply(&plan.changes).is_ok() {
             let event = self.bag.changes_since(&before);
@@ -109,7 +109,7 @@ impl FakeServer {
         }
     }
 
-    fn plan(&self, operation: Operation) -> Result<Plan, RuleError> {
+    pub(super) fn plan(&self, operation: Operation) -> Result<Plan, RuleError> {
         let rules = |t: ItemId| template_rules(&self.data, t);
         self.bag.0.plan(Uuid::new_v4(), operation, rules)
     }

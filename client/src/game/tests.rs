@@ -466,6 +466,11 @@ fn talking_to_somebody() {
     assert!(w.take_requests().is_empty(), "something has to be chosen");
     assert!(w.choose(1));
     assert!(!w.choose(1), "once");
+    let talk = w.talk.as_ref().unwrap();
+    assert!(
+        talk.is_open() && !talk.can_choose(),
+        "shown until the answer"
+    );
     assert_eq!(w.take_requests(), [GameRequest::TalkChoose { option: 1 }]);
 
     // Leaves and begins again before the end of the first one is known.
@@ -477,6 +482,13 @@ fn talking_to_somebody() {
     w.on_event(say("You again."), 0.0);
     assert_eq!(w.talk.as_ref().unwrap().with, target);
     w.on_event(GameEvent::TalkEnded { shop: None }, 0.0);
+    assert!(w.talk.is_none());
+
+    // Nobody answers: it does not stay open for ever.
+    w.interact(10.0);
+    w.expire(11.0);
+    assert!(w.talk.as_ref().is_some_and(|talk| !talk.is_open()));
+    w.expire(13.0);
     assert!(w.talk.is_none());
 }
 
@@ -496,7 +508,12 @@ fn quests_are_remembered() {
         let lines = w.log.recent(1.0, 5.0, 9);
         lines.map(|l| l.text.clone()).collect::<Vec<_>>()
     };
-    assert_eq!(lines(&w), ["Quest \"Wolves at the gate\": 3/8"]);
+    let all = lines(&w);
+    assert_eq!(all[0], "New quest: Wolves at the gate");
+    assert!(
+        all[1].starts_with("Wolves at the gate: Kill eight"),
+        "{all:?}"
+    );
     assert_eq!(w.quests[&story].counts, [3]);
     w.on_event(quest(QuestPhase::Done, None, vec![]), 1.0);
     assert_eq!(w.quests[&story].phase, QuestPhase::Done);

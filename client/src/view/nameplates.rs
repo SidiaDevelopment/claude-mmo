@@ -51,6 +51,9 @@ const HIDDEN_TARGET: f32 = 0.3;
 /// Metres that a plate at its own place counts as nearer, so that two plates
 /// do not keep swapping.
 const KEEP_PLACE: f32 = 1.0;
+/// The width of the bubble next to a name, as a part of the size of its letters.
+const BUBBLE: f32 = 1.05;
+const BUBBLE_GAP: f32 = 6.0;
 /// How far a number rises, in pixels.
 const RISE: f32 = 70.0;
 
@@ -73,6 +76,8 @@ struct Plate<'a> {
     entity: &'a Entity,
     /// A second line.
     role: Option<&'a str>,
+    /// Has a bubble for one with something to say, perhaps not now.
+    speaks: bool,
     style: Style,
     /// Bottom centre, before moving it out of the way.
     at: Pos2,
@@ -139,10 +144,10 @@ impl Nameplates {
             (b.style.selected)
                 .cmp(&a.style.selected)
                 // Whom one has business with comes first.
-                .then(is_folk(a.entity).cmp(&is_folk(b.entity)))
+                .then(is_passer_by(a).cmp(&is_passer_by(b)))
                 .then(a.distance.total_cmp(&b.distance))
         });
-        let lift = |p: &Plate| match is_folk(p.entity) && !p.style.selected {
+        let lift = |p: &Plate| match is_passer_by(p) && !p.style.selected {
             true => TOWNSFOLK_LIFT,
             false => MAX_LIFT,
         };
@@ -193,6 +198,7 @@ impl Nameplates {
             let selected = world.target() == Some(*id);
             let villager = actors.villager(*id);
             let (feet, lower) = villager.unwrap_or_else(|| (world.drawn(entity, now).0, 0.0));
+            let speaks = world.has_words(entity);
             let known_from_afar = entity.is_player() || entity.is_portal() || entity.is_shop();
             let away = feet.distance(own_position);
             let role = townsfolk::role(world, entity);
@@ -223,9 +229,10 @@ impl Nameplates {
                 id: *id,
                 entity,
                 role,
+                speaks,
                 style,
                 at,
-                rect: plate_rect(painter, at, entity, role, style),
+                rect: plate_rect(painter, at, (entity, speaks), role, style),
                 opacity: match (hidden, selected) {
                     (false, _) => clear,
                     (true, true) => HIDDEN_TARGET,
@@ -292,8 +299,9 @@ impl Nameplates {
     }
 }
 
-fn is_folk(entity: &Entity) -> bool {
-    matches!(entity.kind, Kind::Townsperson { .. })
+/// Somebody of the town without a word for the player.
+fn is_passer_by(plate: &Plate) -> bool {
+    matches!(plate.entity.kind, Kind::Townsperson { .. }) && !plate.speaks
 }
 
 /// Whether one sees through what the obstacle is there for. `open`: where such things
@@ -424,14 +432,18 @@ fn role_font(style: Style) -> FontId {
 fn plate_rect(
     painter: &Painter,
     at: Pos2,
-    entity: &Entity,
+    (entity, speaks): (&Entity, bool),
     role: Option<&str>,
     style: Style,
 ) -> Rect {
     let (name, color, size) = plate_text(entity, style);
-    let text = painter
+    let mut text = painter
         .layout_no_wrap(name, FontId::proportional(size), color)
         .size();
+    if speaks {
+        // The bubble is at the left, and the name stays in the middle.
+        text.x += 2.0 * (size * BUBBLE + BUBBLE_GAP);
+    }
     let size = BAR * style.size;
     let (width, bar) = if has_bar(entity, style) {
         (text.x.max(size.x + 4.0), size.y + 5.0)
@@ -452,6 +464,13 @@ fn draw_plate(painter: &Painter, at: Pos2, plate: &Plate) {
     let (entity, style) = (plate.entity, plate.style);
     let (name, color, size) = plate_text(entity, style);
     let font = FontId::proportional(size);
+    if plate.speaks {
+        let line = painter.layout_no_wrap(name.clone(), font.clone(), color);
+        let (width, bottom) = (plate.rect.width(), plate.rect.bottom());
+        let up = bottom - plate.rect.top() - line.size().y * 0.5;
+        let half = (line.size().x * 0.5 + BUBBLE_GAP + size * BUBBLE * 0.5).min(width * 0.5);
+        bubble(painter, at + egui::vec2(-half, 2.0 - up), size * BUBBLE);
+    }
     if !has_bar(entity, style) {
         let height = plate.role.map_or(0.0, |role| {
             label(painter, at, role, ROLE, role_font(style));
@@ -471,6 +490,35 @@ fn draw_plate(painter: &Painter, at: Pos2, plate: &Plate) {
     if style.selected {
         let stroke = Stroke::new(1.0, Color32::WHITE);
         painter.rect_stroke(bar.expand(2.5), 3.0, stroke, egui::StrokeKind::Outside);
+    }
+}
+
+/// A speech bubble with three dots, `size` wide.
+fn bubble(painter: &Painter, middle: Pos2, size: f32) {
+    let body = Rect::from_center_size(
+        middle - egui::vec2(0.0, size * 0.08),
+        egui::vec2(size, size * 0.7),
+    );
+    let tail = |by: f32| {
+        let (left, bottom) = (body.left(), body.bottom());
+        vec![
+            egui::pos2(left + size * 0.2 - by, bottom - 1.0),
+            egui::pos2(left + size * 0.52 + by, bottom - 1.0),
+            egui::pos2(left + size * 0.22, bottom + size * 0.26 + by),
+        ]
+    };
+    let dark = Color32::from_black_alpha(215);
+    painter.rect_filled(body.expand(1.5), size * 0.28, dark);
+    painter.add(egui::Shape::convex_polygon(tail(1.5), dark, Stroke::NONE));
+    painter.rect_filled(body, size * 0.24, theme::GOLD);
+    painter.add(egui::Shape::convex_polygon(
+        tail(0.0),
+        theme::GOLD,
+        Stroke::NONE,
+    ));
+    for x in [-0.25, 0.0, 0.25] {
+        let dot = body.center() + egui::vec2(size * x, 0.0);
+        painter.circle_filled(dot, size * 0.075, dark);
     }
 }
 

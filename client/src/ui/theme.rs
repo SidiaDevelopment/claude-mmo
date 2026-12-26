@@ -112,6 +112,42 @@ pub fn right<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .inner
 }
 
+/// A small box, ticked or empty.
+pub fn tick_box(painter: &egui::Painter, rect: egui::Rect, ticked: bool, color: Color32) {
+    painter.rect_stroke(
+        rect,
+        2.0,
+        Stroke::new(1.5, color.gamma_multiply(0.7)),
+        egui::StrokeKind::Inside,
+    );
+    if ticked {
+        let at = |x: f32, y: f32| rect.min + rect.size() * vec2(x, y);
+        let points = vec![at(0.2, 0.5), at(0.43, 0.75), at(0.95, 0.05)];
+        painter.add(Shape::line(points, Stroke::new(2.5, color)));
+    }
+}
+
+/// A dark band behind words over the world, which fades out sideways.
+pub fn band(painter: &egui::Painter, band: egui::Rect, fade: f32) {
+    let dark = Color32::from_black_alpha((150.0 * fade) as u8);
+    let mut mesh = egui::Mesh::default();
+    for (part, color) in [
+        (0.0, Color32::TRANSPARENT),
+        (0.3, dark),
+        (0.7, dark),
+        (1.0, Color32::TRANSPARENT),
+    ] {
+        let x = band.left() + band.width() * part;
+        mesh.colored_vertex(pos2(x, band.top()), color);
+        mesh.colored_vertex(pos2(x, band.bottom()), color);
+    }
+    for i in 0..3 {
+        mesh.add_triangle(i * 2, i * 2 + 1, i * 2 + 2);
+        mesh.add_triangle(i * 2 + 1, i * 2 + 2, i * 2 + 3);
+    }
+    painter.add(Shape::mesh(mesh));
+}
+
 pub fn note(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).size(SMALL).color(MUTED));
 }

@@ -73,7 +73,7 @@ impl ChatWindow {
 /// Where the window's lower edge is: above the action bar if that needs the
 /// whole width.
 pub fn bottom(ctx: &egui::Context) -> f32 {
-    if ctx.content_rect().width() < 1700.0 {
+    if ctx.content_rect().width() < 1780.0 {
         -(super::hud::ACTION_BAR_HEIGHT + 8.0)
     } else {
         -theme::EDGE_GAP

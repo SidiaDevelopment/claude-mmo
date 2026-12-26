@@ -231,6 +231,8 @@ pub enum Glyph {
     Heal,
     Bag,
     People,
+    /// An open book.
+    Book,
 }
 
 /// The colour behind a glyph, at the bottom of its slot.
@@ -241,7 +243,7 @@ pub fn glyph_tint(glyph: Glyph) -> Color32 {
         Glyph::Bolt => 0x6a3414,
         Glyph::Whirl => 0x1f5350,
         Glyph::Heal => 0x24552c,
-        Glyph::Bag | Glyph::People => 0x40382c,
+        Glyph::Bag | Glyph::People | Glyph::Book => 0x40382c,
     }
     .to_be_bytes();
     Color32::from_rgb(r, g, b)
@@ -327,6 +329,30 @@ pub fn glyph(painter: &Painter, rect: Rect, glyph: Glyph, opacity: f32) {
             pen.shape((0.5, 0.3), &neck, 0x9c6a3e);
             pen.line((0.36, 0.4), (0.64, 0.4), 3.5, 0xe0c060);
             pen.line((0.5, 0.56), (0.5, 0.72), 3.0, 0x6e4a2e);
+        }
+        Glyph::Book => {
+            let cover = [(0.08, 0.26), (0.92, 0.26), (0.92, 0.84), (0.08, 0.84)];
+            pen.shape((0.5, 0.55), &cover, 0x7a3b2a);
+            for side in [-1.0_f32, 1.0] {
+                let x = |far: f32| 0.5 + side * far;
+                let page = [
+                    (x(0.0), 0.27),
+                    (x(0.36), 0.2),
+                    (x(0.36), 0.74),
+                    (x(0.0), 0.81),
+                ];
+                let paper = if side < 0.0 { 0xe6d8b4 } else { 0xd6c69e };
+                pen.shape((x(0.18), 0.5), &page, paper);
+                for row in [0.0, 0.13, 0.26] {
+                    pen.line(
+                        (x(0.08), 0.375 + row),
+                        (x(0.29), 0.335 + row),
+                        1.8,
+                        0x84704e,
+                    );
+                }
+            }
+            pen.line((0.5, 0.27), (0.5, 0.82), 1.8, 0x5a4a34);
         }
         Glyph::People => {
             for (x, y, size, tone) in [(0.66, 0.3, 0.8, 0x8f8672), (0.4, 0.36, 1.0, 0xd8ccae)] {

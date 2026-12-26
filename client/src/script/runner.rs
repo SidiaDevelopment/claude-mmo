@@ -893,7 +893,7 @@ fn talk(step: &Step, world: &mut World, memory: &mut Memory, now: f64) -> Outcom
         }
         Step::TalkOn => {
             let talk = world.talk.as_ref().ok_or("there is no conversation")?;
-            if !talk.options.is_empty() {
+            if talk.can_choose() {
                 return Err("there is something to choose".into());
             }
             world.talk_on(now);

@@ -7,6 +7,7 @@ use protocol::{QuestPhase, TradeClosed};
 use crate::game::entities::{Entity, Kind};
 use crate::game::inventory::Wanted;
 use crate::game::skills::Readiness;
+use crate::game::talk::Conversation;
 use crate::game::{ground_distance, World};
 use crate::social::Social;
 
@@ -229,10 +230,11 @@ impl Condition {
             }
             Self::Map(key) => world.data.maps.id_of(key) == Some(world.map.id),
             Self::ShopOpen => world.shop.is_some(),
-            Self::Talking => world.talk.is_some(),
+            Self::Talking => world.talk.as_ref().is_some_and(Conversation::is_open),
             Self::Option(wanted) => {
                 let wanted = wanted.as_deref().unwrap_or_default();
-                let mut options = world.talk.iter().flat_map(|t| &t.options);
+                let talk = world.talk.iter().filter(|t| t.can_choose());
+                let mut options = talk.flat_map(|t| &t.options);
                 options.any(|o| o.contains(wanted))
             }
             Self::Quest(key, wanted) => quest_is(world, key, *wanted),
