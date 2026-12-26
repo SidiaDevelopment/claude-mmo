@@ -65,3 +65,15 @@ build. `cmp` of two programs shows whether they are the same.
 `intel_tex_2` (BC7) brings ready-made object files and needs no compiler
 of its own. A crate that compiles C or C++ needs the MSVC tools, which are
 installed.
+
+### The disk fills up with build folders
+
+**Problem.** A build ends with `There is not enough space on the disk (os
+error 112)`, a compiler panic while writing a file, or `git` cannot write
+an object. Every agent has a target folder of its own under
+`target-agents/`, 5 to 40 GB each, and nobody removes them.
+
+**Fix.** `du -sh D:/MMO/target-agents/*`, then delete the folders of agents
+that are finished (never one of an agent that may still run). When you
+finish, say in your report that your target folder can be deleted, or
+delete it yourself.
