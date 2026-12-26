@@ -156,7 +156,7 @@
         2160,
         0
       ],
-      "text": "Kill eight wolves in the Meadow. Berta pays more for those who dare to do it by night: {var:1} so far.",
+      "text": "Kill eight wolves in the Meadow. Berta pays more for those who dare to do it by night.",
       "objectives": [
         {
           "kind": "kill",
