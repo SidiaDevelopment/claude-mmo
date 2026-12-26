@@ -150,6 +150,9 @@ fn locate(relative: &str) -> Option<PathBuf> {
 struct Game {
     client: Client,
     runner: Option<Runner>,
+    laps: laps::Laps,
+    /// Frames that were drawn.
+    frames: u32,
 }
 
 impl App for Game {
@@ -158,6 +161,14 @@ impl App for Game {
     }
 
     fn frame(&mut self, ctx: &mut Context) {
+        // The first one is on the screen when the second begins.
+        if self.frames == 1 {
+            self.laps.since_start("first frame");
+        }
+        self.frames = self.frames.saturating_add(1);
+        for reached in self.client.reached.drain(..) {
+            self.laps.since_start(reached);
+        }
         if let Some(runner) = &mut self.runner {
             runner.frame(&mut self.client, ctx);
         }
@@ -176,8 +187,14 @@ impl App for Game {
         path: &Path,
         result: Result<(), ScreenshotError>,
     ) {
-        if let Some(runner) = &mut self.runner {
-            runner.screenshot_saved(path, result.map_err(|e| e.to_string()));
+        // The picture that the client takes for its next start is none of a script.
+        let own = self.client.own_picture(path);
+        match (self.runner.as_mut().filter(|_| !own), result) {
+            (Some(runner), result) => {
+                runner.screenshot_saved(path, result.map_err(|e| e.to_string()));
+            }
+            (None, Ok(())) => {}
+            (None, Err(error)) => tracing::warn!("{}: {error}", path.display()),
         }
     }
 }
@@ -272,7 +289,16 @@ fn run(options: Options) -> anyhow::Result<()> {
         }
         // Before anything is loaded, and only here: what is loaded keeps its size.
         ctx.set_texture_skip(preferences.preferences().graphics.scene.textures.skip());
-        let mut client = Client::new(ctx, (data, data_dir), &assets, network, preferences)?;
+        let assets = assets::Assets::new(&assets);
+        let scripted = script.is_some();
+        let mut client = Client::new(
+            ctx,
+            (data, data_dir),
+            assets,
+            network,
+            preferences,
+            scripted,
+        )?;
         laps.done("client");
         if let Some(account) = account {
             client.use_account(account);
@@ -292,6 +318,8 @@ fn run(options: Options) -> anyhow::Result<()> {
         Ok(Game {
             client,
             runner: script.map(Runner::new),
+            laps,
+            frames: 0,
         })
     })?;
     game.client.save_preferences();

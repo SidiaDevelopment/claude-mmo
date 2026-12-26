@@ -5,7 +5,9 @@
 use protocol::MapId;
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use engine::{
     Color, Context, Mat4, Mesh, ModelError, Quat, Ray, SurfaceDetail, Surroundings, Vec2, Vec3,
@@ -31,7 +33,7 @@ use super::town::{fresh_water, Design, Moment as TownMoment, Seat, TownScene};
 use super::weather::Ground;
 use super::{beyond, forest, ground, masonry, raycast, townsfolk};
 use crate::ambience::heard::{Now, Sources};
-use crate::assets::Reader;
+use crate::assets::{load, Assets, Files, Gpu, Loading, Reader};
 use crate::sea_sound::AtSea;
 use crate::weather::sound::Heard;
 use crate::weather::{lamps_at, Shown};
@@ -83,7 +85,7 @@ pub struct Scenery {
     land: Land,
     /// Mean colour of the ground.
     ground_color: Color,
-    props: Rc<Props>,
+    props: Arc<Props>,
     /// What takes light away from other things and throws it onto them.
     surroundings: Surroundings,
     /// Flat.
@@ -111,7 +113,6 @@ pub struct Scenery {
     rained_on: Ground,
     /// Where the light of lanterns comes from.
     lanterns: Vec<Lantern>,
-    shared: Rc<Shared>,
     /// Whether there are to be particles, as of the last time it was drawn.
     particles: Cell<bool>,
     /// How dark it is, from 0 to 1; see [`Moment::lamps`](super::clock::Moment::lamps).
@@ -126,66 +127,118 @@ pub struct Scenery {
 
 /// What goes on from one map to the next.
 #[derive(Default)]
-struct Shared {
+pub struct Shared {
     chimneys: Chimneys,
     clock: Clock,
     lamps: Lamps,
 }
 
-/// The sceneries of the maps seen so far. Building one takes a moment, so a
-/// player who comes back does not wait again.
+/// What a thread that loads comes back with: the props, if it had to load
+/// them too, and the scenery.
+type Built = (Arc<Props>, Scenery);
+
+/// The sceneries of the maps that are in use. One is built on a thread of its
+/// own when somebody asks for it, and is gone with its last user: whoever
+/// comes back to a map waits again.
 pub struct Sceneries {
-    props: Rc<Props>,
-    shared: Rc<Shared>,
+    files: Arc<Files>,
+    /// What all maps are built from; loaded with the first scenery.
+    props: Option<Arc<Props>>,
+    pub shared: Shared,
     /// By map, where townsfolk sit.
     sitting: HashMap<MapId, Vec<Vec2>>,
-    known: HashMap<MapId, Rc<Scenery>>,
+    known: HashMap<MapId, Weak<Scenery>>,
+    /// The one that is being built, and since when.
+    loading: Option<(MapId, Loading<Built>, Instant)>,
 }
 
 impl Sceneries {
-    pub fn new(props: Props, data: &GameData) -> Self {
+    pub fn new(assets: &Assets, data: &GameData) -> Self {
         let people = data.people.iter();
         Self {
             sitting: people
                 .map(|people| (people.id, townsfolk::sitting(people)))
                 .collect(),
-            props: Rc::new(props),
-            shared: Rc::default(),
+            files: assets.files(),
+            props: None,
+            shared: Shared::default(),
             known: HashMap::new(),
+            loading: None,
         }
     }
 
-    pub fn get(&mut self, ctx: &Context, map: &MapDef) -> Result<Rc<Scenery>, ModelError> {
-        if let Some(scenery) = self.known.get(&map.id) {
-            return Ok(scenery.clone());
+    /// The scenery of a map, if somebody uses it.
+    pub fn ready(&self, map: MapId) -> Option<Rc<Scenery>> {
+        self.known.get(&map).and_then(Weak::upgrade)
+    }
+
+    /// The map whose scenery is being built.
+    pub fn loading(&self) -> Option<MapId> {
+        self.loading.as_ref().map(|(map, ..)| *map)
+    }
+
+    /// Begins to build the scenery of a map, on another thread. Only one at a
+    /// time: returns whether this one is being built now.
+    pub fn begin(&mut self, map: &MapDef) -> bool {
+        if let Some(loading) = self.loading() {
+            return loading == map.id;
         }
-        let start = std::time::Instant::now();
-        let scenery = Rc::new(Scenery::new(
-            ctx,
-            &self.props,
-            &self.shared,
-            map,
-            self.sitting.get(&map.id).map_or(&[], Vec::as_slice),
-        )?);
-        tracing::info!(map = map.key, took = ?start.elapsed(), "built the scenery");
-        self.known.insert(map.id, scenery.clone());
-        Ok(scenery)
+        let (files, props) = (self.files.clone(), self.props.clone());
+        let sitting = self.sitting.get(&map.id).cloned().unwrap_or_default();
+        let whole = map.clone();
+        let loading = load(move |gpu| {
+            let props = match props {
+                Some(props) => props,
+                None => {
+                    let mut laps = crate::laps::Laps::of("scenery");
+                    let props = Props::load(gpu, Reader::new(&files))?;
+                    laps.done("props");
+                    Arc::new(props)
+                }
+            };
+            let scenery = Scenery::new(gpu, &props, Reader::new(&files), &whole, &sitting)?;
+            Ok((props, scenery))
+        });
+        self.loading = Some((map.id, loading, Instant::now()));
+        true
+    }
+
+    /// Does for the thread that builds what only this one can: call it in
+    /// every frame. `budget`: for how long at most; `None` waits until the
+    /// scenery is built. Returns the scenery once, when it is: whoever wants it
+    /// has to keep it.
+    pub fn serve(
+        &mut self,
+        ctx: &Context,
+        budget: Option<Duration>,
+    ) -> Option<anyhow::Result<(MapId, Rc<Scenery>)>> {
+        let (map, loading, start) = self.loading.as_ref()?;
+        let (map, start) = (*map, *start);
+        let built = loading.serve(ctx, budget)?;
+        self.loading = None;
+        Some(built.map(|(props, scenery)| {
+            tracing::info!(?map, took = ?start.elapsed(), "built the scenery");
+            self.props = Some(props);
+            let scenery = Rc::new(scenery);
+            self.known.retain(|_, scenery| scenery.strong_count() > 0);
+            self.known.insert(map, Rc::downgrade(&scenery));
+            (map, scenery)
+        }))
     }
 }
 
 impl Scenery {
     fn new(
-        ctx: &Context,
-        props: &Rc<Props>,
-        shared: &Rc<Shared>,
+        gpu: &Gpu,
+        props: &Arc<Props>,
+        files: Reader,
         map: &MapDef,
         sitting: &[Vec2],
     ) -> Result<Self, ModelError> {
         let mut laps = crate::laps::Laps::of("scenery");
         let whole = map;
         let map = &*Coast::land(map);
-        let files = props.assets.reader();
-        let shore = Coast::of(&map.key).map(|coast| ShoreScene::new(ctx, &files, coast));
+        let shore = Coast::of(&map.key).map(|coast| ShoreScene::new(gpu, &files, coast));
         let shore = shore.transpose();
         let mut shore = shore.map_err(|e| ModelError::InvalidMesh(format!("the shore: {e:#}")))?;
         laps.done("shore");
@@ -193,18 +246,18 @@ impl Scenery {
         let design = design.map_err(|e| ModelError::InvalidMesh(format!("{e:#}")))?;
         let town = design.as_deref();
         let town = town
-            .map(|d| TownScene::new(ctx, &files, d, sitting))
+            .map(|d| TownScene::new(gpu, &files, d, sitting))
             .transpose()?;
         laps.done("town");
         if let (Some(design), Some(shore)) = (&design, &mut shore) {
             let (water, flat) = fresh_water(design)?;
-            shore.add_fresh_water(water, ctx.create_mesh(&flat)?);
+            shore.add_fresh_water(water, gpu.create_mesh(&flat)?);
         }
         let forges = town.iter().flat_map(TownScene::rising);
         let forges = forges.filter(|(rising, _)| *rising == Rising::Sparks);
         let forges = forges.map(|(_, at)| at).collect();
         let sources = design.clone().map(|design| Sources::new(design, forges));
-        let layout = Rc::new(Layout::of(map, design));
+        let layout = Arc::new(Layout::of(map, design));
         let plan = Plan::new(map, &layout, &props.textures, |prop| props.bounds(prop))?;
         laps.done("plan");
         let things = plan.objects.iter().map(|o| (o.prop, o.transform));
@@ -222,7 +275,7 @@ impl Scenery {
             .first()
             .map(|floor| lit_space(floor, &layout, &layout.land));
         laps.done("rained on");
-        let grass = Field::new(ctx, &props.grass, map, &layout, &plan.floors, &plan.objects)?;
+        let grass = Field::new(gpu, &props.grass, map, &layout, &plan.floors, &plan.objects)?;
         laps.done("grass");
         let look = |object: &Object| Color::WHITE.scaled(object.light);
         let tufts = patches(&plan.tufts);
@@ -260,7 +313,7 @@ impl Scenery {
             Some(floor) => {
                 let mut mesh = beyond::ground(&props.textures, map, &layout, floor);
                 props.surfaces.apply(&props.textures, &mut mesh);
-                Some(ctx.create_mesh(&mesh)?)
+                Some(gpu.create_mesh(&mesh)?)
             }
             None => None,
         };
@@ -276,11 +329,11 @@ impl Scenery {
             }
             if let Some(floor) = floor {
                 for piece in ground::pieces(&thing.mesh) {
-                    flat.push(ctx.create_mesh(&piece)?);
+                    flat.push(gpu.create_mesh(&piece)?);
                 }
                 grounds.push((thing.mesh, floor));
             } else {
-                let mesh = ctx.create_mesh(&thing.mesh)?;
+                let mesh = gpu.create_mesh(&thing.mesh)?;
                 built.push((mesh, Mat4::from_translation(thing.at)));
             }
         }
@@ -293,7 +346,7 @@ impl Scenery {
             let at = Vec3::new(x, layout.land.height(Vec2::new(x, z)), z);
             let turned = Quat::from_rotation_y(object.yaw_degrees.to_radians());
             let place = Mat4::from_rotation_translation(turned, at);
-            built.push((ctx.create_mesh(&mesh)?, place));
+            built.push((gpu.create_mesh(&mesh)?, place));
         }
         if let Some(shore) = &shore {
             lanterns.extend(shore.lanterns());
@@ -304,7 +357,7 @@ impl Scenery {
             let textures = &props.textures;
             let mut gate = gate.textured(&textures.stone, &textures.plain_stone);
             props.surfaces.apply(textures, &mut gate);
-            built.push((ctx.create_mesh(&gate)?, Mat4::IDENTITY));
+            built.push((gpu.create_mesh(&gate)?, Mat4::IDENTITY));
         }
         laps.done("ground, built");
         let mut around: Vec<(Mesh, Mat4, Color)> = Vec::new();
@@ -327,7 +380,7 @@ impl Scenery {
         let (low, high) = corners.unwrap_or((Vec3::ZERO, Vec3::ONE));
         let surroundings = Surroundings::new(low, high, around);
         laps.done("surroundings");
-        let cobbles = Cobbles::new(ctx, layout.clone(), grounds)?;
+        let cobbles = Cobbles::new(gpu, layout.clone(), grounds)?;
         laps.done("cobbles");
         // Between houses there is more pavement than grass.
         let ground_texture = if map.safe {
@@ -357,7 +410,6 @@ impl Scenery {
             shore,
             rained_on,
             lanterns,
-            shared: shared.clone(),
             particles: Cell::new(false),
             dark: Cell::new(0.0),
             hour: Cell::new(NOON),
@@ -416,10 +468,16 @@ impl Scenery {
 
     /// `subject` is what the camera looks at and must stay visible. `time`: that
     /// of the server in seconds, from which the sea follows.
-    pub fn draw(&self, ctx: &mut Context, subject: Vec3, grass: GrassOptions, time: f64) {
+    pub fn draw(
+        &self,
+        ctx: &mut Context,
+        shared: &Shared,
+        subject: Vec3,
+        grass: GrassOptions,
+        time: f64,
+    ) {
         // Every frame: this way the login screen gets its own back as well.
         let scene = grass.scene;
-        let shared = &self.shared;
         // Scripts stand still in time.
         let passed = grass.wind_time.map_or(ctx.frame_dt(), |_| 0.0);
         let moment = shared

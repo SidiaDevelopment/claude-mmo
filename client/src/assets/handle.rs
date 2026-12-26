@@ -33,12 +33,15 @@ impl<T> Handle<T> {
         self.0.value.get()
     }
 
-    /// Below `assets`.
+    /// Below `assets`. For loading a file again that has changed, which
+    /// nothing does yet.
+    #[allow(dead_code)]
     pub fn path(&self) -> &str {
         &self.0.path
     }
 
     /// How many handles there are of it.
+    #[cfg(test)]
     pub fn users(&self) -> usize {
         Rc::strong_count(&self.0)
     }

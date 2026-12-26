@@ -49,6 +49,19 @@ the byte (`cmp a.png b.png`) show at once that nothing changed.
 
 ## Tips
 
+### A picture for egui may be at most 2048 wide
+
+`egui::Context::load_texture` panics on a larger one ("the maximum texture
+side is 2048", from `input.max_texture_side`). A screenshot of a 2560 wide
+window is too large: halve it first (`view/backdrop.rs` of the client does).
+
+### Uploading from another thread
+
+Meshes, grass and animated models can only be made with the `Context`, on
+the thread of the window, but `Mesh`, `Grass`, `GrassPatch` and `MeshData`
+are `Send`. `client/src/assets/gpu.rs` lets a thread ask the window for
+them; see `client/ASSETS.md`.
+
 ### egui 0.38, as it is used here
 
 * Panels: `egui::Panel::left/right/top/bottom(id).show(&mut ui, ..)` on a

@@ -1,12 +1,12 @@
 //! Plays what [`crate::game::cues`] asks for, and the sound of the place.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
 
 use engine::{Context, SoundError, Vec3};
 
 use crate::ambience::heard::{Now, Sources};
 use crate::ambience::PlaceSounds;
+use crate::assets::{Assets, Reader};
 use crate::game::cues::{Cue, Sound};
 use crate::sea_sound::{AtSea, SeaSounds};
 use crate::view::vfx::EffectSound;
@@ -60,13 +60,19 @@ pub struct Around<'a> {
     pub blows: &'a [Vec3],
 }
 
-pub struct Sounds {
-    files: HashMap<Sound, engine::Sound>,
+/// What is heard out in the world only.
+struct Outside {
     place: PlaceSounds,
     sea: SeaSounds,
     weather: WeatherSounds,
-    /// Where the files are.
-    folder: PathBuf,
+}
+
+pub struct Sounds {
+    files: HashMap<Sound, engine::Sound>,
+    /// Loaded when the world is first entered.
+    outside: Option<Outside>,
+    /// Reads the files, and keeps them in use.
+    reader: Reader,
     /// The sounds of effects by their names, read when first heard; `None`
     /// for one that could not be read.
     of_effects: HashMap<String, Option<engine::Sound>>,
@@ -78,23 +84,36 @@ pub struct Sounds {
 }
 
 impl Sounds {
-    pub fn load(ctx: &Context, assets: &Path) -> Result<Self, SoundError> {
-        let load = |name: &str| ctx.load_sound(assets.join(format!("sounds/{name}.wav")));
+    /// With what is heard everywhere; the rest comes with [`Self::enter_world`].
+    pub fn load(assets: &Assets) -> Result<Self, SoundError> {
+        let reader = assets.reader();
         let mut files = HashMap::new();
         for sound in ALL {
-            files.insert(sound, load(file(sound).0)?);
+            let path = format!("sounds/{}.wav", file(sound).0);
+            files.insert(sound, reader.sound(&path)?);
         }
         Ok(Self {
             files,
-            place: PlaceSounds::load(ctx, &assets.join("sounds"))?,
-            sea: SeaSounds::load(ctx, &assets.join("sounds"))?,
-            weather: WeatherSounds::load(ctx, &assets.join("sounds"))?,
-            folder: assets.join("sounds"),
+            outside: None,
+            reader,
             of_effects: HashMap::new(),
             music: 1.0,
             effects: 1.0,
             muted: false,
         })
+    }
+
+    /// Loads what is heard of the place, the sea and the weather, unless it is
+    /// there already.
+    pub fn enter_world(&mut self) -> Result<(), SoundError> {
+        if self.outside.is_none() {
+            self.outside = Some(Outside {
+                place: PlaceSounds::load(&self.reader)?,
+                sea: SeaSounds::load(&self.reader)?,
+                weather: WeatherSounds::load(&self.reader)?,
+            });
+        }
+        Ok(())
     }
 
     /// `ears`: where the player stands and which way the camera looks.
@@ -119,6 +138,10 @@ impl Sounds {
     /// Call every frame, after [`Self::play`]. All that goes on is in this one
     /// call, so nothing can play twice or be forgotten.
     pub fn around(&mut self, ctx: &mut Context, heard: Option<Around>) {
+        // Nobody has been in the world yet.
+        let Some(outside) = &mut self.outside else {
+            return;
+        };
         let seconds = ctx.frame_dt();
         let (volume, ears) = (self.effects, heard.as_ref().map(|h| h.ears));
         let sea = heard.as_ref().and_then(|h| h.sea);
@@ -128,18 +151,17 @@ impl Sounds {
             wind: h.weather.wind.max(place.breeze),
             ..h.weather
         });
-        let mut loops = self
+        let mut loops = outside
             .sea
             .loops(seconds, sea, ears.unwrap_or_default(), volume);
-        loops.extend(self.weather.loops(seconds, weather, volume));
+        loops.extend(outside.weather.loops(seconds, weather, volume));
         let effects = heard.as_ref().map_or(&[][..], |h| h.effects);
         for effect in effects {
             let known = self.of_effects.entry(effect.name.clone());
             known.or_insert_with(|| {
-                let path = self.folder.join(format!("{}.wav", effect.name));
-                let sound = ctx.load_sound(&path);
+                let sound = self.reader.sound(&format!("sounds/{}.wav", effect.name));
                 if let Err(error) = &sound {
-                    tracing::error!("cannot load the sound {}: {error}", path.display());
+                    tracing::error!("cannot load the sound {}: {error}", effect.name);
                 }
                 sound.ok()
             });
@@ -173,16 +195,19 @@ impl Sounds {
                     from: Some(from),
                 }),
         );
-        loops.extend(self.place.loops(seconds, place.as_ref(), volume));
+        loops.extend(outside.place.loops(seconds, place.as_ref(), volume));
         ctx.audio().set_loops(&loops, AROUND_FADE);
         let (Some(heard), Some(place)) = (heard, place) else {
-            self.weather.stop();
-            self.place.stop();
+            outside.weather.stop();
+            outside.place.stop();
             return;
         };
-        self.weather.thunder(ctx, heard.thunder, heard.ears, volume);
+        outside
+            .weather
+            .thunder(ctx, heard.thunder, heard.ears, volume);
         let at = (heard.ears, heard.sea.map(|sea| sea.to_shore));
-        self.place
+        outside
+            .place
             .single(ctx, (&place, &heard.now), at, heard.blows, volume);
     }
 }
@@ -193,7 +218,7 @@ mod tests {
 
     #[test]
     fn every_sound_has_a_file() {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/sounds");
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/sounds");
         for sound in ALL {
             let path = folder.join(format!("{}.wav", file(sound).0));
             assert!(path.exists(), "{}", path.display());

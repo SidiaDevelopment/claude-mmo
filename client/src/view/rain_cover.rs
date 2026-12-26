@@ -2,7 +2,6 @@
 //! end there and splash on it.
 
 use std::collections::HashMap;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use engine::{Mat4, MeshData, RainCover, Shore, Vec2, Vec3};
@@ -71,7 +70,7 @@ pub struct Things {
     land: Land,
     meshes: Vec<(Arc<MeshData>, Mat4)>,
     /// Knows where stones and paths are.
-    layout: Rc<Layout>,
+    layout: Arc<Layout>,
 }
 
 impl Things {
@@ -79,7 +78,7 @@ impl Things {
     /// shapes that keep the rain off.
     pub fn new(
         map: &MapDef,
-        layout: Rc<Layout>,
+        layout: Arc<Layout>,
         shelters: &Shelters,
         things: impl Iterator<Item = (Prop, Mat4)>,
         roofs: impl Iterator<Item = (Arc<MeshData>, Mat4)>,
@@ -171,7 +170,7 @@ mod tests {
     use crate::game::testing;
 
     fn of(map: &MapDef, shelters: &Shelters, things: &[(Prop, Mat4)]) -> Things {
-        let layout = Rc::new(testing::layout(&Coast::land(map)));
+        let layout = Arc::new(testing::layout(&Coast::land(map)));
         let things = things.iter().copied();
         let roofs = std::iter::empty();
         Things::new(map, layout, shelters, things, roofs, &testing::reader())

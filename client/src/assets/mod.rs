@@ -13,15 +13,17 @@
 //! is the only place that opens one.
 
 mod files;
+mod gpu;
 mod handle;
 
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use engine::{AnimatedModel, Context, Mesh, ModelError};
+use engine::{AnimatedModel, AnimatedModelData, Context, Mesh, ModelError};
 
-pub use files::{Files, Reader};
+pub use files::{decode_png, Files, Reader};
+pub use gpu::{load, Gpu, Loading};
 pub use handle::Handle;
 use handle::Shelf;
 
@@ -45,6 +47,11 @@ impl Assets {
         }))
     }
 
+    /// For a thread that loads, which makes its own readers.
+    pub fn files(&self) -> Arc<Files> {
+        self.0.files.clone()
+    }
+
     /// For somebody who makes their own things of files.
     pub fn reader(&self) -> Reader {
         Reader::new(&self.0.files)
@@ -58,14 +65,28 @@ impl Assets {
     }
 
     /// A model with its skeleton and clips, on the graphics card.
-    pub fn animated(
-        &self,
-        ctx: &Context,
-        path: &str,
-    ) -> Result<Handle<AnimatedModel>, ModelError> {
+    pub fn animated(&self, ctx: &Context, path: &str) -> Result<Handle<AnimatedModel>, ModelError> {
         self.0.animated.get(path, self.reader(), |reader| {
             ctx.create_animated_model(&reader.animated(path)?)
         })
+    }
+
+    /// The same for somebody who has read the file already, to make more of it.
+    pub fn animated_of(
+        &self,
+        ctx: &Context,
+        path: &str,
+        data: &AnimatedModelData,
+    ) -> Result<Handle<AnimatedModel>, ModelError> {
+        self.0.animated.get(path, self.reader(), |reader| {
+            reader.uses(path);
+            ctx.create_animated_model(data)
+        })
+    }
+
+    /// Whether there is such a file.
+    pub fn exists(&self, path: &str) -> bool {
+        self.reader().exists(path)
     }
 
     /// Call when a map was left: what only it used is let go of.
@@ -83,11 +104,5 @@ impl Assets {
             animated.len(),
             self.0.files.pictures(),
         )
-    }
-
-    /// Every file in use with the number of its users.
-    #[cfg(test)]
-    pub fn in_use(&self) -> Vec<(String, usize)> {
-        self.0.files.in_use()
     }
 }

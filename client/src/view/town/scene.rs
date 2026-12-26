@@ -11,7 +11,7 @@ use super::super::smoke::Rising;
 use super::models::{self, TownModel};
 use super::seats::{self, Seat};
 use super::{Design, Thing};
-use crate::assets::Reader;
+use crate::assets::{Gpu, Reader};
 
 /// The sails of the windmill turn around their Z axis.
 const SAILS: &str = "mill_sails";
@@ -92,7 +92,7 @@ pub struct Moment {
 impl TownScene {
     /// `sitting`: the places where somebody sits.
     pub fn new(
-        ctx: &Context,
+        gpu: &Gpu,
         files: &Reader,
         design: &Design,
         sitting: &[Vec2],
@@ -108,7 +108,7 @@ impl TownScene {
             .collect();
         names.sort_by_key(|(name, _)| *name);
         let near: HashSet<&str> = seats::near(design, sitting).map(Thing::model).collect();
-        let mut models = models::load(ctx, files, &names, &near)?;
+        let mut models = models::load(gpu, files, &names, &near)?;
         let shapes: HashMap<&str, MeshData> = models
             .iter_mut()
             .zip(&names)

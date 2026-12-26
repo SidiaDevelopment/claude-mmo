@@ -33,6 +33,15 @@ small, correct it and say so in the report; otherwise report it.
 
 ## Tips
 
+### What a player sees at the start, with a script
+
+With `--script` the client waits for the town before its first frame, so
+pictures are the same every time. `MMO_LOADING=background` turns that off:
+the form comes at once, a `screenshot` as first step shows it over the
+picture of the last run, and after `enter` the picture for the next start is
+written to the folder of the import (`backdrop.png`). `MMO_LAPS=1` prints
+`at start first frame` and `at start town shown`.
+
 ### What `check` runs last is not run after a failure
 
 `scripts\mmo.ps1 check` stops at the first failing test. Say in the report

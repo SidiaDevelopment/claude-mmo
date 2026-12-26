@@ -4,9 +4,9 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use engine::{Color, Context, Mark, Mesh, MeshData, ModelError, Sway, Vec3};
+use engine::{Color, Mark, Mesh, MeshData, ModelError, Sway, Vec3};
 
-use crate::assets::Reader;
+use crate::assets::{Gpu, Reader};
 
 use super::super::lamps;
 use super::super::rain_cover;
@@ -53,7 +53,7 @@ impl TownModel {
 /// Loads models in the order of their names, on all processor cores. `shapes`: of which
 /// the shape is needed as well.
 pub fn load(
-    ctx: &Context,
+    gpu: &Gpu,
     files: &Reader,
     models: &[(&str, Option<Sway>)],
     shapes: &HashSet<&str>,
@@ -73,8 +73,8 @@ pub fn load(
             .map(Mark::position)
             .collect();
         let panes = panes(&shape, &windows);
-        let mesh = ctx.create_mesh(&shape)?;
-        let create = |mesh: Option<MeshData>| mesh.map(|m| ctx.create_mesh(&m)).transpose();
+        let mesh = gpu.create_mesh(&shape)?;
+        let create = |mesh: Option<MeshData>| mesh.map(|m| gpu.create_mesh(&m)).transpose();
         Ok(TownModel {
             mesh: match sway {
                 Some(sway) => mesh.swaying(*sway),

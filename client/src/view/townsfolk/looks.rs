@@ -4,13 +4,14 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
-use std::path::Path;
 
 use anyhow::Context as _;
 use gamedata::GameData;
 use protocol::{ActivityId, PersonId};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
+
+use crate::assets::Reader;
 
 /// The clip of everybody who does nothing in particular.
 pub const IDLE: &str = "idle";
@@ -163,22 +164,21 @@ fn by_id<Id: Eq + Hash, T>(
     by_key.into_iter().filter_map(known).collect()
 }
 
-fn read<T: DeserializeOwned>(path: &Path) -> anyhow::Result<T> {
-    let text =
-        std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
-    toml::from_str(&text).with_context(|| format!("cannot use {}", path.display()))
+fn read<T: DeserializeOwned>(files: &Reader, path: &str) -> anyhow::Result<T> {
+    let text = files.text(path)?;
+    toml::from_str(&text).with_context(|| format!("cannot use {path}"))
 }
 
 impl Looks {
-    pub fn load(assets: &Path, data: &GameData) -> anyhow::Result<Self> {
-        let table = assets.join("models/townsfolk.toml");
+    pub fn load(files: &Reader, data: &GameData) -> anyhow::Result<Self> {
+        let table = "models/townsfolk.toml";
         // Without the models there is nothing that it could say.
-        let table = if table.is_file() {
-            read(&table)?
+        let table = if files.exists(table) {
+            read(files, table)?
         } else {
             Table::default()
         };
-        Ok(Self::of(table, read(&assets.join("townsfolk.toml"))?, data))
+        Ok(Self::of(table, read(files, "townsfolk.toml")?, data))
     }
 
     fn of(table: Table, additions: Additions, data: &GameData) -> Self {
@@ -200,6 +200,7 @@ impl Looks {
         }
     }
 
+    #[cfg(test)]
     pub fn persons(&self) -> HashSet<PersonId> {
         let own = self.people.keys();
         own.chain(self.stand_in.keys()).copied().collect()
@@ -334,7 +335,7 @@ mod tests {
         sweep drink pray look_out fish play";
 
     fn looks() -> Looks {
-        let additions = read(&testing::assets().join("townsfolk.toml")).unwrap();
+        let additions = read(&testing::reader(), "townsfolk.toml").unwrap();
         Looks::of(toml::from_str(TABLE).unwrap(), additions, shared())
     }
 
@@ -356,7 +357,7 @@ mod tests {
 
     #[test]
     fn the_files_have_everybody() {
-        let looks = Looks::load(&testing::assets(), shared()).unwrap();
+        let looks = Looks::load(&testing::reader(), shared()).unwrap();
         let there = |path: &str| testing::assets().join(path).is_file();
         for people in &shared().people {
             for person in &people.persons {
@@ -429,7 +430,7 @@ mod tests {
 
     #[test]
     fn whoever_shows_the_arms_for_it_has_a_load() {
-        let looks = Looks::load(&testing::assets(), shared()).unwrap();
+        let looks = Looks::load(&testing::reader(), shared()).unwrap();
         for load in looks.loads() {
             assert!(testing::assets().join(&load).is_file(), "{load}");
         }

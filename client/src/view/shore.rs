@@ -8,16 +8,16 @@ use std::sync::Arc;
 use anyhow::{bail, Context as _};
 use engine::glam::Vec3Swizzles;
 use engine::{
-    boat_rim, Color, Context, Detail, Floating, Hull, InlandWater,
-    Mark, Mat4, Material, Mesh, MeshData, ModelError, Mooring, Quat, Shore, Sway, TextureData,
-    Vec2, Vec3, Water, WaterObstacle, WaterQuality,
+    boat_rim, Color, Context, Detail, Floating, Hull, InlandWater, Mark, Mat4, Material, Mesh,
+    MeshData, ModelError, Mooring, Quat, Shore, Sway, TextureData, Vec2, Vec3, Water,
+    WaterObstacle, WaterQuality,
 };
 use serde::Deserialize;
 
 use super::coast::Coast;
 use super::lamps::{self, Lantern};
 use super::Scatter;
-use crate::assets::Reader;
+use crate::assets::{Gpu, Reader};
 use crate::sea_sound::{AtSea, Earshot};
 
 /// Where everything stands, seen from the middle of the land's edge.
@@ -93,7 +93,7 @@ pub struct ShoreScene {
 }
 
 impl ShoreScene {
-    pub fn new(ctx: &Context, files: &Reader, coast: &Coast) -> anyhow::Result<Self> {
+    pub fn new(gpu: &Gpu, files: &Reader, coast: &Coast) -> anyhow::Result<Self> {
         let layout: LayoutFile = serde_json::from_str(LAYOUT)?;
         let heights: HeightFile = serde_json::from_str(HEIGHTS)?;
         if layout.version != 1 {
@@ -130,7 +130,7 @@ impl ShoreScene {
             places.collect()
         };
         // The marks say where the lights are: both lanterns are one glass.
-        let glass = lamps::split_glass(&mut pier).map(|glass| ctx.create_mesh(&glass));
+        let glass = lamps::split_glass(&mut pier).map(|glass| gpu.create_mesh(&glass));
         let glass = glass.transpose()?.map(|mesh| (mesh, on_pier));
         let lanterns = marked("lantern_").into_iter();
         let lanterns = lanterns.map(|place| Lantern {
@@ -141,12 +141,12 @@ impl ShoreScene {
         let posts = marked("moor_");
 
         let mut drawn = vec![
-            (ctx.create_mesh(&pier)?, vec![on_pier]),
+            (gpu.create_mesh(&pier)?, vec![on_pier]),
             (
-                ctx.create_mesh(&boardwalk(coast, &pier))?,
+                gpu.create_mesh(&boardwalk(coast, &pier))?,
                 vec![Mat4::IDENTITY],
             ),
-            (ctx.create_mesh(&sea_floor())?, vec![at_edge(coast)]),
+            (gpu.create_mesh(&sea_floor())?, vec![at_edge(coast)]),
         ];
         let level = heights.water_level;
         let mut obstacles = WaterObstacle::from_mesh(&pier, on_pier, level, POST_FOAM, 0.0);
@@ -160,7 +160,7 @@ impl ShoreScene {
             if name.starts_with("beach_middle") {
                 make_way(&mut model, coast);
             }
-            let mesh = ctx.create_mesh(&model)?;
+            let mesh = gpu.create_mesh(&model)?;
             let mesh = match sway(&name) {
                 Some(sway) => mesh.swaying(sway),
                 None => mesh,
@@ -178,7 +178,7 @@ impl ShoreScene {
             boats.push(Boat {
                 outline: WaterObstacle::from_rim(&rim, HULL_FOAM),
                 rim,
-                mesh: ctx.create_mesh(&model)?,
+                mesh: gpu.create_mesh(&model)?,
                 floating,
                 yaw,
             });
@@ -195,9 +195,9 @@ impl ShoreScene {
             glass,
             lanterns: lanterns.collect(),
             boats: RefCell::new(boats),
-            rope: ctx.create_mesh(&rope_piece())?,
+            rope: gpu.create_mesh(&rope_piece())?,
             water,
-            flat: ctx.create_mesh(&flat_sea(heights.water_level))?,
+            flat: gpu.create_mesh(&flat_sea(heights.water_level))?,
             flat_inland: None,
             time: Cell::new(None),
         })

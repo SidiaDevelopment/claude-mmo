@@ -12,6 +12,7 @@ use super::plan::Object;
 use super::props::Textures;
 use super::scene_options::SceneOptions;
 use super::turf::{Sward, Turf, PLANT_RADIUS};
+use crate::assets::Gpu;
 use crate::weather::Shown;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -79,7 +80,7 @@ pub fn style(textures: &Textures) -> GrassStyle {
 
 impl Field {
     pub fn new(
-        ctx: &Context,
+        gpu: &Gpu,
         grass: &Grass,
         map: &MapDef,
         layout: &Layout,
@@ -96,7 +97,7 @@ impl Field {
         let grown = start.elapsed();
         let patches: Vec<GrassPatch> = swards
             .iter()
-            .map(|s| ctx.create_grass_patch(grass, &s.plants))
+            .map(|s| gpu.create_grass_patch(grass, &s.plants))
             .collect::<Result<_, _>>()?;
         let plants: usize = swards.iter().map(|s| s.plants.len()).sum();
         tracing::info!(map = map.key, plants, patches = patches.len(), ?grown, took = ?start.elapsed(), "planted the grass");

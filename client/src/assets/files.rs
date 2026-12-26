@@ -96,16 +96,16 @@ impl Reader {
         }
     }
 
-    /// Another reader of the same folder, for something that is dropped by itself.
-    pub fn another(&self) -> Self {
-        Self::new(&self.files)
-    }
-
     fn note(&self, asset: &str) {
         let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
         if read.insert(asset.to_owned()) {
             self.files.begin(asset);
         }
+    }
+
+    /// Counts a file as used that somebody else has read for this user.
+    pub fn uses(&self, asset: &str) {
+        self.note(asset);
     }
 
     /// Whether there is such a file. Asking is not using.
@@ -153,7 +153,7 @@ impl Reader {
     pub fn picture(&self, asset: &str) -> anyhow::Result<Arc<TextureData>> {
         let bytes = self.bytes(asset)?;
         let file = self.files.file(asset);
-        let texture = decode(&bytes).and_then(|(width, height, pixels)| {
+        let texture = decode_png(&bytes).and_then(|(width, height, pixels)| {
             Ok(TextureData::imported(width, height, pixels, &file)?)
         });
         let texture = texture.with_context(|| format!("cannot read {}", file.display()))?;
@@ -177,8 +177,8 @@ impl Drop for Reader {
     }
 }
 
-/// Width, height and RGBA.
-fn decode(png: &[u8]) -> anyhow::Result<(u32, u32, Vec<u8>)> {
+/// Width, height and RGBA of a PNG file, grey or coloured.
+pub fn decode_png(png: &[u8]) -> anyhow::Result<(u32, u32, Vec<u8>)> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info()?;

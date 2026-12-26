@@ -31,7 +31,7 @@ fn models() -> Townsfolk {
         }
     };
     Townsfolk {
-        looks: Looks::load(&testing::assets(), shared()).unwrap(),
+        looks: Looks::load(&testing::reader(), shared()).unwrap(),
         figures: HashMap::new(),
         stranger: figure(),
         things: HashMap::new(),
@@ -265,7 +265,7 @@ fn they_turn_smoothly_and_walk_on_bridges() {
 #[test]
 fn feet_do_not_slide() {
     let assets = testing::assets();
-    let looks = Looks::load(&assets, shared()).unwrap();
+    let looks = Looks::load(&testing::reader(), shared()).unwrap();
     let data = testing::data();
     let speeds = &data.game.townsfolk;
     for (person, speed, foot) in [
@@ -341,7 +341,7 @@ fn they_sit_as_high_as_their_seat() {
 /// The people's own models, which the other tests do not need.
 fn dressed(person: &str) -> (Animator, looks::Chosen) {
     let assets = testing::assets();
-    let looks = Looks::load(&assets, shared()).unwrap();
+    let looks = Looks::load(&testing::reader(), shared()).unwrap();
     let chosen = looks.model(who(person), |path| assets.join(path).is_file());
     let model = load_animated_gltf(assets.join(&chosen.model)).unwrap();
     (Animator::new(&model.rig), chosen)

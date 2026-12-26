@@ -3,7 +3,7 @@
 //! through [`Client::perform`], whether it comes from a button, a key or a
 //! script.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -17,6 +17,7 @@ use protocol::{
 };
 
 use crate::account::SavedAccount;
+use crate::assets::Assets;
 use crate::controls::{Controls, Injected, IN_MENU, WHILE_LEAVING};
 use crate::fps::FpsCounter;
 use crate::game::cues::{Cue, Sound};
@@ -39,19 +40,30 @@ use crate::ui::performance::{PerformanceWindow, Sources};
 use crate::ui::{self, theme, Action, Dock, Panels};
 use crate::view::actors::{Actors, Models};
 use crate::view::atmosphere::{Look, SkyTuning};
-use crate::view::backdrop::Backdrop;
+use crate::view::backdrop::{self, Backdrop};
 use crate::view::camera::{Around as CameraAround, CameraOptions, OrbitCamera, Stage};
 use crate::view::clock::WorldTime;
 use crate::view::grass::GrassOptions;
 use crate::view::nameplates::Nameplates;
 use crate::view::picking;
-use crate::view::props::Props;
-use crate::view::scenery::{Sceneries, Scenery};
+use crate::view::scenery::{Sceneries, Scenery, Shared};
 use crate::view::vfx::Vfx;
 use crate::weather::{Control, Place, Shown};
 
 /// Seconds after a conversation in which its keys do nothing else.
 const KEYS_AFTER_TALK: f64 = 0.4;
+/// For so long in every frame the window does what a thread that loads asks
+/// of it. More would be felt in the forms, less would let the thread wait.
+const LOADING_BUDGET: Duration = Duration::from_millis(6);
+
+/// The server has let the character onto a map that is not loaded yet.
+struct Arriving {
+    entered: EnteredWorld,
+    /// The loading screen has been drawn once.
+    shown: bool,
+    /// The scenery of the map, once it is built.
+    scenery: Option<Rc<Scenery>>,
+}
 
 /// Everything that exists only while a character is in the world.
 pub struct InGame {
@@ -118,42 +130,67 @@ pub struct Client {
     preferences: PreferencesFile,
     backdrop: Backdrop,
     sceneries: Sceneries,
+    assets: Assets,
+    /// See [`Arriving`]. Until the map is there, nothing from the server is read.
+    arriving: Option<Arriving>,
+    /// Loading does not wait for the window, but the window for it: for
+    /// scripts, whose pictures must not depend on how fast a thread is.
+    waits: bool,
+    /// What has happened for the first time since the start, for the log.
+    pub reached: Vec<&'static str>,
+    /// While a map is loaded behind the forms: when the last frame began, and
+    /// the longest time from one to the next.
+    pace: Option<(Instant, Duration)>,
     /// Effects from `assets/vfx`, and what of them is playing.
     pub vfx: Vfx,
 }
 
 impl Client {
+    /// Loads what the login screen needs and begins to load the map behind
+    /// it. `scripted`: a script plays, and the start waits for that map.
     pub fn new(
         ctx: &Context,
         (data, data_dir): (Arc<GameData>, PathBuf),
-        assets: &Path,
+        assets: Assets,
         network: Network,
         preferences: PreferencesFile,
+        scripted: bool,
     ) -> anyhow::Result<Self> {
         let mut laps = crate::laps::Laps::of("client");
         theme::apply(&ctx.egui());
         let chosen = preferences.preferences();
-        let mut sounds = Sounds::load(ctx, assets).context("loading the sounds")?;
+        let mut sounds = Sounds::load(&assets).context("loading the sounds")?;
         sounds.muted = chosen.muted;
         sounds.music = chosen.music;
         sounds.effects = chosen.effects;
         laps.done("sounds");
-        let manager = crate::assets::Assets::new(assets);
-        let props = Props::load(ctx, &manager).context("loading the world")?;
-        laps.done("props");
-        let mut sceneries = Sceneries::new(props, &data);
-        let backdrop = Backdrop::new(ctx, &mut sceneries, &data)?;
-        laps.done("backdrop");
-        // Now rather than when somebody walks through a portal.
-        for map in &data.maps {
-            sceneries.get(ctx, map)?;
+        // To try out with a script what a player gets.
+        let background = std::env::var_os("MMO_LOADING").is_some_and(|v| v == "background");
+        let waits = scripted && !background;
+        let mut sceneries = Sceneries::new(&assets, &data);
+        let mut backdrop = Backdrop::new(&ctx.egui(), &data, !waits);
+        if let Some(map) = backdrop.wanted() {
+            sceneries.begin(map);
         }
-        laps.done("other maps");
-        let models = Models::load(ctx, assets, &data).context("loading the models")?;
-        laps.done("models");
-        let vfx = Vfx::load(ctx, assets);
+        let mut reached = Vec::new();
+        if waits {
+            if let Some(built) = sceneries.serve(ctx, None) {
+                let (_, scenery) = built.context("loading the world")?;
+                // As if the flight had begun with the engine's clock.
+                backdrop.arrive(scenery, 0.0);
+                reached.push("town shown");
+            }
+            laps.done("backdrop");
+        }
+        let models = Models::new(ctx, &assets, &data).context("loading the models")?;
+        let vfx = Vfx::load(ctx, assets.reader());
         laps.done("vfx");
         Ok(Self {
+            assets,
+            arriving: None,
+            pace: None,
+            waits,
+            reached,
             models,
             sounds,
             backdrop,
@@ -231,6 +268,10 @@ impl Client {
         self.network.tick();
         self.receive(ctx);
         let autopilot = self.autopilot;
+        if self.arriving.is_some() {
+            // The world that is still shown is no longer the one of the server.
+            return;
+        }
         if let Screen::InGame(game) = &mut self.screen {
             let dir = autopilot.unwrap_or_else(|| game.camera.to_world(game.movement));
             let inputs = game.world.step(dir);
@@ -243,6 +284,7 @@ impl Client {
     pub fn frame(&mut self, ctx: &mut Context) {
         self.receive(ctx);
         let now = ctx.elapsed();
+        self.load(ctx, now);
         // The effects leave the clock of the particles where their last frame
         // was; chimneys, fires and blows of this frame begin now.
         ctx.set_particle_time(Some(now));
@@ -265,18 +307,21 @@ impl Client {
         let ui_began;
         let egui = ctx.egui();
         theme::fit(&egui);
+        if self.arrive(ctx, grass) {
+            return;
+        }
         let mut actions = Vec::new();
         let mut cues = Vec::new();
         let mut ears = None;
         match &mut self.screen {
             Screen::Login => {
-                self.backdrop.show(ctx, grass);
+                self.backdrop.show(ctx, &self.sceneries.shared, grass);
                 self.vfx.outside_the_world(ctx, now);
                 ui_began = Instant::now();
                 actions.extend(self.login.show(&egui, self.network.progress()));
             }
             Screen::Characters => {
-                self.backdrop.show(ctx, grass);
+                self.backdrop.show(ctx, &self.sceneries.shared, grass);
                 self.vfx.outside_the_world(ctx, now);
                 ui_began = Instant::now();
                 actions.extend(self.characters.show(&egui, &self.data));
@@ -306,9 +351,10 @@ impl Client {
                 }
                 self.social.expire(now);
                 game.nameless = self.interface_hidden;
+                self.models.need(ctx, &game.world);
                 game.frame(
                     ctx,
-                    (&self.models, &mut self.vfx),
+                    (&self.models, &mut self.vfx, &self.sceneries.shared),
                     &self.camera_options,
                     grass,
                     &controls,
@@ -592,7 +638,11 @@ impl Client {
     // --- From the server ----------------------------------------------------
 
     fn receive(&mut self, ctx: &mut Context) {
-        while let Some(event) = self.network.poll() {
+        // What the server says from now on is about a map that is not there yet.
+        while self.arriving.is_none() {
+            let Some(event) = self.network.poll() else {
+                break;
+            };
             let now = ctx.elapsed();
             match event {
                 NetEvent::Failed(why) => self.login.message = Some(why),
@@ -643,7 +693,13 @@ impl Client {
                     game.world.refuse(text::world_error(&error), now);
                 }
             }
-            ServerMsg::EnteredWorld(entered) => self.enter(ctx, *entered),
+            ServerMsg::EnteredWorld(entered) => {
+                self.arriving = Some(Arriving {
+                    entered: *entered,
+                    shown: false,
+                    scenery: None,
+                });
+            }
             ServerMsg::LeftWorld { reason } => {
                 let to = self.in_game().and_then(|g| g.world.leaving).map(|l| l.to);
                 match (&reason, to) {
@@ -696,9 +752,111 @@ impl Client {
         }
     }
 
+    /// Does for the thread that loads a map what only this one can, and takes
+    /// what it has finished.
+    fn load(&mut self, ctx: &Context, now: f64) {
+        // Behind the loading screen nothing else needs the time.
+        let hurry = self.waits || self.arriving.as_ref().is_some_and(|a| a.shown);
+        let budget = if self.waits {
+            None
+        } else if hurry {
+            Some(LOADING_BUDGET * 4)
+        } else {
+            Some(LOADING_BUDGET)
+        };
+        if self.sceneries.loading().is_some() {
+            let (last, longest) = self.pace.unwrap_or((Instant::now(), Duration::ZERO));
+            self.pace = Some((Instant::now(), longest.max(last.elapsed())));
+        }
+        let Some(built) = self.sceneries.serve(ctx, budget) else {
+            return;
+        };
+        if let Some((_, longest)) = self.pace.take() {
+            tracing::info!(?longest, "the longest frame while the map was loaded");
+        }
+        match built {
+            Ok((map, scenery)) => {
+                // Whoever wanted it keeps it; otherwise it is gone again.
+                if let Some(arriving) = &mut self.arriving {
+                    if arriving.entered.map == map {
+                        arriving.scenery = Some(scenery.clone());
+                    }
+                }
+                if self
+                    .backdrop
+                    .wanted()
+                    .is_some_and(|wanted| wanted.id == map)
+                {
+                    self.backdrop.arrive(scenery, now);
+                    self.reached.push("town shown");
+                }
+            }
+            Err(error) => self.cannot_load(&error),
+        }
+    }
+
+    /// Whether a picture that was saved is the client's own, see
+    /// [`Backdrop::picture_wanted`], and not one that a script asked for.
+    pub fn own_picture(&self, path: &std::path::Path) -> bool {
+        self.backdrop.is_picture(path)
+    }
+
+    /// Without its map the client cannot show the world.
+    fn cannot_load(&mut self, error: &anyhow::Error) {
+        tracing::error!("{error:#}");
+        if self.arriving.take().is_some() || self.in_game().is_some() {
+            self.network.disconnect();
+        }
+        self.characters.waiting = None;
+        self.screen = Screen::Login;
+        self.login.message = Some(format!("{error:#}"));
+    }
+
+    /// While a map is loaded for a character that the server has let in: shows
+    /// that, and enters when it is there. Returns whether this frame is the
+    /// loading screen and nothing else.
+    fn arrive(&mut self, ctx: &mut Context, grass: GrassOptions) -> bool {
+        let Some(arriving) = &mut self.arriving else {
+            return false;
+        };
+        let now = ctx.elapsed();
+        let map = self.data.maps.get(arriving.entered.map);
+        // The last moment in which the town is seen without anything in front
+        // of it: a picture for the next start.
+        if let Some(file) = self.backdrop.picture_wanted() {
+            self.backdrop.show_alone(ctx, &self.sceneries.shared, grass);
+            ctx.save_screenshot(file);
+            return true;
+        }
+        ctx.set_cursor_captured(false);
+        backdrop::loading(&ctx.egui(), map.map_or("", |map| map.name.as_str()), now);
+        // One picture of the screen first: what follows may take a moment.
+        if !std::mem::replace(&mut arriving.shown, true) {
+            return true;
+        }
+        let scenery = match map {
+            Some(map) => match arriving.scenery.take().or(self.sceneries.ready(map.id)) {
+                Some(scenery) => Some(scenery),
+                None => {
+                    // If another map is still on its way, this one is next.
+                    self.sceneries.begin(map);
+                    return true;
+                }
+            },
+            // `World::new` says what is wrong.
+            None => None,
+        };
+        let entered = self.arriving.take().map(|arriving| arriving.entered);
+        if let Some(entered) = entered {
+            self.enter(ctx, entered, scenery);
+        }
+        true
+    }
+
     /// A character has entered the world, or the next map: then this comes
-    /// without a `LeftWorld` before it.
-    fn enter(&mut self, ctx: &Context, entered: EnteredWorld) {
+    /// without a `LeftWorld` before it. `scenery`: that of its map.
+    fn enter(&mut self, ctx: &Context, entered: EnteredWorld, scenery: Option<Rc<Scenery>>) {
+        let start = Instant::now();
         let now = ctx.elapsed();
         self.characters.waiting = None;
         // A script's walk was on the old map.
@@ -706,18 +864,17 @@ impl Client {
         let listed = |id| self.characters.list.iter().find(|c| c.id == id);
         let name = listed(entered.character_id).map_or_else(|| "You".into(), |c| c.name.clone());
         let yaw = entered.yaw;
-        let game = World::new(self.data.clone(), name, entered)
-            .and_then(|world| Ok((self.sceneries.get(ctx, &world.map)?, world)));
+        let game = World::new(self.data.clone(), name, entered).and_then(|world| {
+            let scenery = scenery.context("the scenery of the map is missing")?;
+            self.models.prepare(ctx, &world)?;
+            self.sounds.enter_world()?;
+            Ok((scenery, world))
+        });
         let (scenery, mut world) = match game {
             Ok(game) => game,
-            Err(error) => {
-                tracing::error!("{error:#}");
-                self.network.disconnect();
-                self.screen = Screen::Login;
-                self.login.message = Some(format!("{error:#}"));
-                return;
-            }
+            Err(error) => return self.cannot_load(&error),
         };
+        self.reached.push("in the world");
         world.estimate_time(wall_clock(), now);
         if let Screen::InGame(game) = &mut self.screen {
             let before = std::mem::replace(&mut game.world, world);
@@ -726,6 +883,7 @@ impl Client {
             game.actors = Actors::default();
             game.nameplates = Nameplates::default();
             game.camera.yaw = yaw;
+            self.left_a_map(start);
             return;
         }
         self.social.begin(&world.name);
@@ -742,6 +900,14 @@ impl Client {
         };
         game.world.announce_map(now);
         self.screen = Screen::InGame(Box::new(game));
+        self.left_a_map(start);
+    }
+
+    /// What only the map before needed is gone now.
+    fn left_a_map(&self, start: Instant) {
+        self.assets.tidy();
+        let assets = self.assets.summary();
+        tracing::info!(took = ?start.elapsed(), "entered the map; {assets}");
     }
 }
 
@@ -833,7 +999,7 @@ impl InGame {
     fn frame(
         &mut self,
         ctx: &mut Context,
-        (models, vfx): (&Models, &mut Vfx),
+        (models, vfx, shared): (&Models, &mut Vfx, &Shared),
         options: &CameraOptions,
         grass: GrassOptions,
         controls: &Controls,
@@ -876,7 +1042,7 @@ impl InGame {
         let time = self.world.server_time(now);
         // Nothing gives way to somebody whom the camera does not follow.
         let subject = self.camera.fixed.as_ref().map_or(position, |c| c.position);
-        self.scenery.draw(ctx, subject, grass, time);
+        self.scenery.draw(ctx, shared, subject, grass, time);
         let world = &self.world;
         self.actors
             .draw(ctx, models, &self.scenery, world, position, (vfx, now));

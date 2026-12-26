@@ -246,6 +246,7 @@ window and saves 42 pictures to `client/screenshots/showcase/`.
 | `main.rs` | options, start, exit code |
 | `client.rs` | screens; connects network, game, view and UI; `Client::perform` carries out every action |
 | `net.rs` | login and connection steps, polled; the real network or the showcase |
+| `assets/` | the one place that reads files below `assets`: handles for models, readers for the rest, loading on another thread; what is loaded when. See [ASSETS.md](ASSETS.md) |
 | `account.rs` | the saved login of `--account` |
 | `fps.rs` | the frame rate and its limit |
 | `preferences.rs` | `settings.json`: the stored options |
@@ -475,6 +476,7 @@ step runs; for moments closer together, play the effect again (`vfx stop`, then
 | `live.ps1` | two clients against a phase 2 backend: chat, party, portal, skills, loot, shop, trade (`live-a.mmo`, `live-b.mmo`) |
 | `talk.mmo` | open the shop by talking to the merchant, get a quest from the baker |
 | `showcase.mmo` | every window, offline (see above) |
+| `maps.mmo` | town, portal, meadow and back, offline, with a picture and what the graphics card holds on each map; pictures in `screenshots/maps/` |
 | `stories.mmo` | conversations, quest log, tracker, news and hints, offline; pictures in `screenshots/stories/` of the client, or in `--var dir=FOLDER` |
 | `stories-world.mmo` | marks, the party's offer, an area, an object with a time limit, somebody who follows, offline; pictures as above |
 | `vfx-trail.mmo` | the trail of the blade in a blow of the bandit and of the player, one blow in slow motion from two sides, and Whirlwind, offline; pictures in `screenshots/vfx/` |

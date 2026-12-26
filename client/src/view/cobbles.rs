@@ -11,7 +11,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use engine::{Color, Context, Displacement, Mat4, Material, Mesh, MeshData, ModelError};
@@ -20,6 +20,7 @@ use engine::{Vec2, Vec3};
 use super::ground::{self, Block, Floor, BLOCK, FINE};
 use super::land::{self, Land};
 use super::layout::Layout;
+use crate::assets::Gpu;
 
 /// Vertices along each of the ground's finer squares: 5 cm apart.
 const SPLIT: u32 = 8;
@@ -68,7 +69,7 @@ impl Sink {
 }
 
 pub struct Cobbles {
-    layout: Rc<Layout>,
+    layout: Arc<Layout>,
     material: Material,
     sink: Sink,
     /// The sunk ground, and what is known about it. Also keeps the textures of
@@ -81,8 +82,8 @@ pub struct Cobbles {
 impl Cobbles {
     /// `grounds`: with their maps, all with the same material.
     pub fn new(
-        ctx: &Context,
-        layout: Rc<Layout>,
+        gpu: &Gpu,
+        layout: Arc<Layout>,
         grounds: Vec<(MeshData, Floor)>,
     ) -> Result<Option<Self>, ModelError> {
         let first = grounds.first().and_then(|(mesh, _)| mesh.textured.first());
@@ -93,7 +94,7 @@ impl Cobbles {
         let grounds = grounds.into_iter().map(|(mut mesh, floor)| {
             sink.apply(&mut mesh);
             let pieces = ground::pieces(&mesh).into_iter();
-            let pieces = pieces.map(|piece| ctx.create_mesh(&piece));
+            let pieces = pieces.map(|piece| gpu.create_mesh(&piece));
             Ok((pieces.collect::<Result<_, _>>()?, floor))
         });
         Ok(Some(Self {

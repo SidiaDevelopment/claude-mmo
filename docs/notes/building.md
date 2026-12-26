@@ -25,6 +25,22 @@ it. [engine.md](engine.md) lists what was found for egui.
 **Fix:** take what clippy proposes. Two that came up: `Id::new` of egui is
 deprecated (`Id::unique`), and `push_str("\n")` wants `push('\n')`.
 
+### The linker fails with `LNK1140: limit exceeded for program database`
+
+Seen once while several agents were linking at the same time.
+**Fix:** run the same `cargo build` again; nothing has to be cleaned.
+
+### Something is "not `Send`" deep inside a large struct
+
+Seen when a scenery was to be built on another thread: the compiler names
+the `Rc` or `Cell` at the end of a long chain of "required because it
+appears within".
+**Fix:** read the last "within the type" lines first, they name the field.
+`Rc` of something that is only read becomes `Arc`; a `Cell` or `RefCell` is
+`Send` already and can stay; what is truly per window (counters that every
+frame changes and all maps share) is better taken out of the struct and
+handed to the function that draws.
+
 ### A build says "Finished" and the program is the old one
 
 Seen: a copy of the sources (made with `git archive` to build the state

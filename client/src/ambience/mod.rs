@@ -6,10 +6,9 @@
 pub mod far;
 pub mod heard;
 
-use std::path::Path;
-
 use engine::{Context, Loop, Playing, Sound, SoundError, Vec2, Vec3};
 
+use crate::assets::Reader;
 use crate::sea_sound::{anywhere, drift};
 use far::{Caller, Far, Random};
 use heard::{Heard, Now, Voice, VOICES};
@@ -128,8 +127,8 @@ pub struct PlaceSounds {
 }
 
 impl PlaceSounds {
-    pub fn load(ctx: &Context, sounds: &Path) -> Result<Self, SoundError> {
-        let load = |name: &str| ctx.load_sound(sounds.join(format!("{name}.wav")));
+    pub fn load(files: &Reader) -> Result<Self, SoundError> {
+        let load = |name: &str| files.sound(&format!("sounds/{name}.wav"));
         let voices = VOICES.map(|voice| {
             Ok(Playback {
                 voice,
@@ -240,7 +239,7 @@ mod tests {
 
     #[test]
     fn every_sound_of_a_place_has_a_file() {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/sounds");
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/sounds");
         let voices = VOICES.map(|voice| file(voice).0.to_owned()).into_iter();
         let hammers = (1..=HAMMERS).map(|n| format!("forge_hammer_{n}"));
         let far = ["gull_far", "dog_far", "church_bell_far"].map(str::to_owned);

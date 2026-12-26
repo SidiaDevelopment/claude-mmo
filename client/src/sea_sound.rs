@@ -7,10 +7,11 @@
 //! louder and quieter by itself, so together they never repeat.
 
 use std::f32::consts::TAU;
-use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use engine::{Context, Loop, Shore, Sound, SoundError, Vec2, Vec3};
+use engine::{Loop, Shore, Sound, SoundError, Vec2, Vec3};
+
+use crate::assets::Reader;
 
 /// How rough the sea is that the volumes were chosen for.
 const CALM: f32 = 0.35;
@@ -214,8 +215,8 @@ pub struct SeaSounds {
 }
 
 impl SeaSounds {
-    pub fn load(ctx: &Context, sounds: &Path) -> Result<Self, SoundError> {
-        let load = |name: &str| ctx.load_sound(sounds.join(format!("ambient_{name}.wav")));
+    pub fn load(files: &Reader) -> Result<Self, SoundError> {
+        let load = |name: &str| files.sound(&format!("sounds/ambient_{name}.wav"));
         Ok(Self {
             surf: load("surf")?,
             sea: load("sea")?,
@@ -381,7 +382,7 @@ mod tests {
     /// With the height map that the water is drawn with.
     #[test]
     fn the_towns_beach_is_heard_from_its_waterline() {
-        let models = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/models");
+        let models = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/models");
         let picture = std::fs::read(models.join("beach.height.png")).unwrap();
         let text = std::fs::read_to_string(models.join("beach.height.json")).unwrap();
         let about: serde_json::Value = serde_json::from_str(&text).unwrap();

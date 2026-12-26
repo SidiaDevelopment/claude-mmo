@@ -3,9 +3,9 @@
 
 use std::sync::Arc;
 
-use engine::{Context, Grass, Mesh, ModelError, Sway, TextureData, Vec3};
+use engine::{Grass, Mesh, ModelError, Sway, TextureData, Vec3};
 
-use crate::assets::{Assets, Reader};
+use crate::assets::{Gpu, Reader};
 
 use super::grass;
 use super::lamps::{self, Glass};
@@ -138,8 +138,6 @@ pub struct Props {
     pub textures: Textures,
     pub surfaces: Surfaces,
     pub grass: Grass,
-    /// For what only one map needs.
-    pub assets: Assets,
     /// What all of this was made of.
     _files: Reader,
 }
@@ -189,21 +187,20 @@ impl Textures {
 }
 
 impl Props {
-    pub fn load(ctx: &Context, assets: &Assets) -> anyhow::Result<Self> {
+    pub fn load(gpu: &Gpu, files: Reader) -> anyhow::Result<Self> {
         let (mut chimneys, mut glasses) = (Vec::new(), Vec::new());
         let mut shelters = Shelters::default();
-        let files = assets.reader();
         let mut model = |prop: Prop| {
             let mut data = files.shape(&prop.file())?;
             let top = chimney(&data).filter(|_| prop.is_house());
             chimneys.extend(top.map(|top| (prop, top)));
             if let Some(glass) = lamps::split_glass(&mut data) {
-                let mesh = ctx.create_mesh(&glass)?;
+                let mesh = gpu.create_mesh(&glass)?;
                 let middle = lamps::middle(&glass);
                 glasses.push((prop, Glass::new(mesh, middle, prop.is_house())));
             }
             shelters.add(prop, &data);
-            let mesh = ctx.create_mesh(&data)?;
+            let mesh = gpu.create_mesh(&data)?;
             Ok(prop
                 .sway()
                 .map_or_else(|| mesh.clone(), |s| mesh.swaying(s)))
@@ -216,10 +213,9 @@ impl Props {
             chimneys,
             glasses,
             shelters,
-            grass: ctx.create_grass(&grass::style(&textures))?,
+            grass: gpu.create_grass(&grass::style(&textures))?,
             textures,
             surfaces: Surfaces::load(&files),
-            assets: assets.clone(),
             _files: files,
         })
     }
