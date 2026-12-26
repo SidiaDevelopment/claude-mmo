@@ -135,6 +135,58 @@ pub const PANELS: &[Panel] = &[
         built_in: include_str!("../../../assets/ui/panels/shop.json"),
     },
     Panel {
+        name: "dialogue",
+        about: "A conversation: what is said and what can be answered",
+        catalogue: Catalogue {
+            values: &[
+                text(
+                    "talk.name",
+                    "Osric Crumb",
+                    "Who says the line; nothing for the narrator",
+                ),
+                flag(
+                    "talk.listening",
+                    "false",
+                    "There is a line and nothing to choose",
+                ),
+                flag("talk.choosing", "true", "There are answers to choose from"),
+                flag(
+                    "talk.ready",
+                    "true",
+                    "The server waits for the player and not the other way round",
+                ),
+            ],
+            actions: &[],
+            game_parts: &[
+                part(
+                    "line",
+                    [844.0, 84.0],
+                    "What was said last; scrolls if it is long",
+                ),
+                part(
+                    "answers",
+                    [844.0, 160.0],
+                    "The answers, each a button with its key; scrolls",
+                ),
+            ],
+        },
+        built_in: include_str!("../../../assets/ui/panels/dialogue.json"),
+    },
+    Panel {
+        name: "quests",
+        about: "The quests of the character",
+        catalogue: Catalogue {
+            values: &[],
+            actions: &[],
+            game_parts: &[part(
+                "list",
+                [402.0, 794.0],
+                "The active quests with what to do, and the finished ones folded",
+            )],
+        },
+        built_in: include_str!("../../../assets/ui/panels/quests.json"),
+    },
+    Panel {
         name: "trade",
         about: "A trade between two players",
         catalogue: Catalogue {

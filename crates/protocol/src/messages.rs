@@ -1,4 +1,4 @@
-use ids::{ActivityId, ItemId, MapId, MonsterId, NpcId, PersonId, SkillId};
+use ids::{ActivityId, ItemId, MapId, MonsterId, NpcId, ObjectId, PersonId, SkillId, StoryId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -97,6 +97,35 @@ pub enum GameRequest {
     Logout,
     /// Stop a running logout countdown. Ignored if none is running.
     CancelLogout,
+    /// Speak to an NPC or a townsperson within `TALK_RANGE`. Ends a
+    /// conversation that is still open. Answered with `TalkLine`,
+    /// `TalkOptions`, or `TalkEnded` if they have nothing to say.
+    ///
+    /// Like the three below it is ignored if it does not fit: the player is
+    /// dead, trading or logging out, the target is too far away, or the
+    /// conversation does not wait for this.
+    Talk {
+        target: EntityId,
+    },
+    /// The player has read the last `TalkLine`.
+    TalkContinue,
+    /// `option` is a position in the last `TalkOptions`.
+    TalkChoose {
+        option: u8,
+    },
+    /// Walk away. Answered with `TalkEnded`.
+    TalkLeave,
+    /// Use an `[[object]]` of the map within `USE_RANGE`. Ignored if nothing
+    /// would come of it (see `GameEvent::Useful`), or if the player is dead,
+    /// trading or logging out. What comes of it arrives as other events.
+    Use {
+        object: ObjectId,
+    },
+    /// Answer to `GameEvent::QuestOffered`. Ignored if there is no such offer.
+    AnswerQuest {
+        story: StoryId,
+        accept: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -411,6 +440,104 @@ pub enum GameEvent {
     },
     Trade(TradeEvent),
     Logout(LogoutEvent),
+    /// Somebody says something in the player's conversation, which then waits
+    /// for `TalkContinue`. `text` is ready to be shown and has at most
+    /// `MAX_TALK_TEXT` characters.
+    TalkLine {
+        speaker: TalkSpeaker,
+        text: String,
+    },
+    /// The conversation waits for `TalkChoose` with a position in this list
+    /// of 1 to `MAX_TALK_OPTIONS` texts: answers to the last line, or, before
+    /// any line, what the player wants to talk about.
+    TalkOptions {
+        options: Vec<String>,
+    },
+    /// The conversation is over, whoever or whatever ended it. If `shop` is
+    /// set, the shop of that NPC is to be opened.
+    TalkEnded {
+        shop: Option<EntityId>,
+    },
+    /// The state of one of this player's quests. Sent for each quest that was
+    /// ever begun after `EnteredWorld`, and again whenever it changes. What
+    /// it is called and asks for is in data/stories, under these ids.
+    Quest {
+        story: StoryId,
+        phase: QuestPhase,
+        /// The node of the stage it is in. None if it is not active, or has
+        /// no stage yet.
+        stage: Option<u16>,
+        /// How much of each objective of the stage is done, in their order.
+        /// At most `MAX_TALK_OPTIONS`.
+        counts: Vec<u16>,
+        /// The numbers that the text of the stage shows, in the order in which
+        /// it shows them. At most `MAX_TALK_OPTIONS`.
+        values: Vec<i64>,
+        /// Seconds until the time of the stage is over, if it has a limit.
+        time_left: Option<u32>,
+    },
+    /// A message to show on the screen for a moment, of at most
+    /// `MAX_TALK_TEXT` characters.
+    Notice {
+        text: String,
+    },
+    /// What some of the NPCs and townspeople in view have for this player now.
+    /// One who has not been in here since the last `Spawn` has nothing. Sent again only for those who have changed.
+    Marks {
+        marks: Vec<(EntityId, Mark)>,
+    },
+    /// All objects of the map that this player can use now, near or far. None
+    /// until the first of these after `EnteredWorld`.
+    Useful {
+        objects: Vec<ObjectId>,
+    },
+    /// Somebody in the party has begun a quest that this player can begin as
+    /// well. To be answered with `AnswerQuest` within so many seconds.
+    QuestOffered {
+        story: StoryId,
+        /// The name of the one who has begun it.
+        from: String,
+        seconds: u8,
+    },
+    /// Development only: the server has read data/stories again, and the
+    /// client has to do the same. All quests, marks and useful objects follow
+    /// as after `EnteredWorld`; what was sent before no longer holds.
+    StoriesReloaded,
+}
+
+/// What somebody has for a player, to be shown above their head.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Mark {
+    #[default]
+    Nothing,
+    /// Something to say that moves no quest.
+    Talk,
+    /// A step of an active quest.
+    Step,
+    /// A quest that can begin.
+    New,
+    /// A quest that can be done here.
+    HandIn,
+}
+
+/// Who says a line of a conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TalkSpeaker {
+    /// An NPC or townsperson on the map, mostly the one spoken to.
+    Entity(EntityId),
+    /// The player.
+    Player,
+    /// Nobody: a description of what happens.
+    Narrator,
+}
+
+/// How far a quest is that was begun at some time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum QuestPhase {
+    Active,
+    Done,
+    /// It may be possible to begin it again.
+    Failed,
 }
 
 /// Leaving the world takes time: the character stays in the world, and can

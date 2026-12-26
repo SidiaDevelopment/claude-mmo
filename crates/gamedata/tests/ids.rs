@@ -2,8 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-use gamedata::{GameData, ItemDef, MapDef, MonsterDef, NpcDef, SkillDef, Stay, Thing};
-use ids::{ItemId, MapId, MonsterId, NpcId};
+use gamedata::{GameData, ItemDef, MapDef, MonsterDef, NpcDef, Shape, SkillDef, Stay, Thing};
+use ids::{AreaId, ItemId, MapId, MonsterId, NpcId, ObjectId};
 
 fn repository_data() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data")
@@ -38,6 +38,8 @@ fn ids_stay_as_they_are() {
             "wolf_pelt",
             "boar_tusk",
             "stolen_coin_purse",
+            "flour_sack",
+            "broken_trap",
         ],
     );
     check(&data.maps, &["town", "meadow"]);
@@ -120,10 +122,12 @@ fn holders_can_be_written_and_read() {
 struct Folder(PathBuf);
 
 impl Folder {
-    fn new() -> Self {
-        let folder = std::env::temp_dir().join(format!("mmo-ids-{}", std::process::id()));
+    fn new(test: &str) -> Self {
+        let name = format!("mmo-{test}-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
         std::fs::create_dir_all(folder.join("maps")).unwrap();
-        for part in ["", "maps"] {
+        std::fs::create_dir_all(folder.join("stories/pieces")).unwrap();
+        for part in ["", "maps", "stories", "stories/pieces"] {
             for entry in std::fs::read_dir(repository_data().join(part)).unwrap() {
                 let entry = entry.unwrap();
                 if entry.file_type().unwrap().is_file() {
@@ -154,7 +158,7 @@ impl Drop for Folder {
 
 #[test]
 fn mistakes_are_refused_with_file_and_entry() {
-    let folder = Folder::new();
+    let folder = Folder::new("ids");
     GameData::load(&folder.0).unwrap();
     let boar = "id = 2\nkey = \"boar\"";
     let sword = "id = 2\nkey = \"iron_sword\"";
@@ -327,8 +331,231 @@ fn mistakes_are_refused_with_file_and_entry() {
             "itme = []",
             "unknown field `itme`",
         ),
+        (
+            "retired.toml",
+            "story = []",
+            "story = [4]",
+            "merchant_shop.json: id 4 was that of a deleted story",
+        ),
+        (
+            "retired.toml",
+            "story = []",
+            "story = [0]",
+            "retired.toml: story: 0 is not a valid story id",
+        ),
+        (
+            "stories/merchant_shop.json",
+            "\"key\": \"merchant_shop\"",
+            "\"key\": \"shop\"",
+            "merchant_shop.json: this must be in a file named shop.json",
+        ),
+        (
+            "stories/merchant_shop.json",
+            "\"id\": 4",
+            "\"id\": 1",
+            "merchant_shop.json: the story \"baker_greetings\" has the same id 1",
+        ),
+        (
+            "maps/meadow.toml",
+            "id = 2\nkey = \"crew_camp\"",
+            "id = 1\nkey = \"crew_camp\"",
+            "area quay: duplicate area id 1, also of meadow.toml",
+        ),
+        (
+            "maps/meadow.toml",
+            "\"signal_fire\"",
+            "\"notice_board\"",
+            "duplicate object key \"notice_board\"",
+        ),
+        (
+            "maps/meadow.toml",
+            "radius = 13.0",
+            "radius = 0.0",
+            "area crew_camp needs",
+        ),
+        (
+            "maps/town.toml",
+            "[24.0, 28.0], [24.0, 38.5], ",
+            "",
+            "area quay needs",
+        ),
+        (
+            "maps/meadow.toml",
+            "name = \"the signal fire\"",
+            "name = \"\"",
+            "object signal_fire needs a name",
+        ),
+        (
+            "maps/meadow.toml",
+            "position = [9.0, -43.0]",
+            "position = [9.0, -430.0]",
+            "object signal_fire needs a name, a place inside",
+        ),
+        (
+            "retired.toml",
+            "area = []",
+            "area = [3]",
+            "id 3 was that of a deleted area",
+        ),
+        (
+            "retired.toml",
+            "object = []",
+            "object = [2]",
+            "id 2 was that of a deleted object",
+        ),
+        (
+            "retired.toml",
+            "piece = []",
+            "piece = [1]",
+            "pieces/pay_for_it.json: id 1 was that of a deleted piece",
+        ),
+        (
+            "stories/pieces/pay_for_it.json",
+            "\"key\": \"pay_for_it\"",
+            "\"key\": \"pay\"",
+            "pieces/pay_for_it.json: this must be in a file named pay.json",
+        ),
+        (
+            "stories/pieces/pay_for_it.json",
+            "\"health_potion\"",
+            "\"health_portion\"",
+            "pieces/pay_for_it.json: input \"reward\": there is no item \"health_portion\"",
+        ),
+        // Things that a story names.
+        (
+            "maps/meadow.toml",
+            "key = \"greyfangs_den\"",
+            "key = \"den\"",
+            "the_men_behind_the_wolves.json: node 81: there is no area \"greyfangs_den\"",
+        ),
+        (
+            "npcs.toml",
+            "\"merchant\"",
+            "\"trader\"",
+            "no npc \"merchant\"",
+        ),
     ] {
         let said = folder.error(file, old, new);
         assert!(said.contains(error), "{file}, {new}: {said}");
     }
+}
+
+#[test]
+fn stories_are_loaded() {
+    let data = GameData::load(repository_data()).unwrap();
+    let keys: Vec<_> = data.stories.iter().map(|s| (s.id.0, &*s.key)).collect();
+    // Permanent, like all ids.
+    let known = [
+        (1, "baker_greetings"),
+        (2, "flour_for_the_baker"),
+        (3, "wolves_at_the_gate"),
+        (4, "merchant_shop"),
+        (5, "the_scarred_pelt"),
+        (6, "the_men_behind_the_wolves"),
+    ];
+    assert_eq!(keys[..known.len()], known);
+    let flour = data.stories.get(ids::StoryId(2)).unwrap();
+    assert!(flour.quest.is_some() && flour.stages().count() == 2);
+    assert!(data.stories.get(ids::StoryId(999)).is_none());
+    let (_, files) = GameData::load_with_story_files(repository_data()).unwrap();
+    assert_eq!(files.problems(), []);
+    assert_eq!(files.names.pieces["pay_for_it"].id, ids::PieceId(1));
+    // Wolves drop it, the merchant sells it, and only a story gives it.
+    let world = |item: &str| files.world.items.contains(&data.items[item].id);
+    assert!(world("wolf_pelt") && world("mana_potion") && !world("flour_sack"));
+}
+
+#[test]
+fn areas_and_objects_are_on_their_maps() {
+    let data = GameData::load(repository_data()).unwrap();
+    // Permanent, like all ids.
+    let areas = ["quay", "crew_camp", "greyfangs_den"];
+    for (id, key) in (1..).zip(areas) {
+        assert_eq!(data.area(AreaId(id)).unwrap().1.key, key);
+    }
+    for (id, key) in (1..).zip(["notice_board", "signal_fire"]) {
+        assert_eq!(data.object(ObjectId(id)).unwrap().1.key, key);
+    }
+    assert!(data.area(AreaId(99)).is_none() && data.object(ObjectId(99)).is_none());
+
+    let (map, quay) = data.area(AreaId(1)).unwrap();
+    assert_eq!(map.key, "town");
+    assert!(quay.contains([9.25, 36.75]) && !quay.contains([9.25, 40.0]));
+    let (map, camp) = data.area(AreaId(2)).unwrap();
+    assert_eq!(map.key, "meadow");
+    assert!(camp.contains([0.0, -62.9]) && !camp.contains([0.0, -63.1]));
+    // Whoever is at the fire is in the camp, and the fire is the only one with
+    // a model of its own.
+    let fire = data.object(ObjectId(2)).unwrap().1;
+    assert!(camp.contains(fire.position) && fire.model.is_some());
+    assert_eq!(data.object(ObjectId(1)).unwrap().1.model, None);
+    let models = repository_data().join("../assets");
+    assert!(models.join(fire.model.as_ref().unwrap()).is_file());
+}
+
+#[test]
+fn a_polygon_can_have_a_bay() {
+    let shape = Shape::Polygon(vec![
+        [0.0, 0.0],
+        [4.0, 0.0],
+        [4.0, 4.0],
+        [2.0, 1.0],
+        [0.0, 4.0],
+    ]);
+    for (point, inside) in [
+        ([2.0, 0.5], true),
+        ([2.0, 2.0], false),
+        ([0.5, 2.0], true),
+        ([3.5, 2.0], true),
+        ([-0.5, 2.0], false),
+        ([4.5, 2.0], false),
+        ([2.0, 5.0], false),
+    ] {
+        assert_eq!(shape.contains(point), inside, "{point:?}");
+    }
+}
+
+/// Every error of every story, with its file and node.
+#[test]
+fn all_errors_in_stories_are_listed() {
+    let folder = Folder::new("stories");
+    let stories = folder.0.join("stories");
+    let change = |file: &str, old: &str, new: &str| {
+        let text = std::fs::read_to_string(stories.join(file)).unwrap();
+        assert!(text.contains(old), "{file}: {old}");
+        std::fs::write(stories.join(file), text.replace(old, new)).unwrap();
+    };
+    change("baker_greetings.json", "\"baker\"", "\"bakre\"");
+    change("flour_for_the_baker.json", "\"miller\"", "\"milelr\"");
+    change("flour_for_the_baker.json", "\"outcome\"", "\"otucome\"");
+    std::fs::write(stories.join("new.json"), "{").unwrap();
+    std::fs::write(stories.join("notes.txt"), "no story").unwrap();
+    let error = GameData::load(&folder.0).unwrap_err().to_string();
+    let lines: Vec<&str> = error.lines().map(str::trim).collect();
+    for (line, expected) in lines.iter().zip([
+        "invalid stories:",
+        "baker_greetings.json: node 1: there is no person or npc \"bakre\"",
+        "flour_for_the_baker.json: node 9: there is no person or npc \"milelr\"",
+        "flour_for_the_baker.json: node 20: a `finish` has no field `otucome`",
+        "flour_for_the_baker.json: node 20: missing field `outcome`",
+        "new.json: this is not valid JSON",
+    ]) {
+        assert!(line.starts_with(expected), "{expected}: {error}");
+    }
+    assert_eq!(lines.len(), 6, "{error}");
+
+    // The editor and the check get the same, and the stories as they are.
+    let (data, files) = GameData::load_with_story_files(&folder.0).unwrap();
+    assert!(data.stories.is_empty());
+    assert_eq!((files.files.len(), files.problems().len()), (7, 5));
+    let titles = &files.titles;
+    assert_eq!(titles.who["guard"], "Berta Pike");
+    assert_eq!(titles.spots["gate_post"], "the gate post");
+    assert_eq!(titles.areas["quay"], "the quay");
+    assert_eq!(titles.objects["signal_fire"], "the signal fire");
+    assert_eq!(titles.pieces["pay_for_it"].name, "Take it and pay");
+    assert_eq!(titles.stories["merchant_shop"].name, "Marla's shop");
+
+    std::fs::remove_dir_all(&stories).unwrap();
+    assert!(GameData::load(&folder.0).unwrap().stories.is_empty());
 }

@@ -263,7 +263,7 @@ pictures. After a change run the first until it says `PROBLEMS 0`.
 | File | What |
 |---|---|
 | `town_design.py` | all decisions: levels, streets, walls, houses and what stands round them |
-| `town_people.py` | townsfolk: activity spots, homes, days, days of rain, meeting places |
+| `town_people.py` | townsfolk: activity spots with their names for quest logs (`NAMES`: a new spot needs one, as it stands in a sentence), homes, days, days of rain, meeting places |
 | `town_ways.py` | the ways between their spots: smooth lines, checked against everything that blocks |
 | `town_layout.py` | ground, placing, walkability check, files |
 | `town_export.py` | the game's map from `town_layout.json` |

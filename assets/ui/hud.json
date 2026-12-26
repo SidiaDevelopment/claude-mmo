@@ -243,6 +243,24 @@
       ]
     },
     {
+      "name": "tracker",
+      "anchor": "top_right",
+      "attach": {
+        "element": "place",
+        "point": "bottom_right"
+      },
+      "offset": [
+        0.0,
+        12.0
+      ],
+      "size": [
+        320.0,
+        240.0
+      ],
+      "type": "game_part",
+      "part": "tracker"
+    },
+    {
       "name": "menu",
       "anchor": "top_right",
       "attach": {
@@ -307,7 +325,7 @@
         -16.0
       ],
       "size": [
-        640.0,
+        714.0,
         110.0
       ],
       "type": "game_part",

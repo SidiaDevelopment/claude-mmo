@@ -13,6 +13,7 @@ mod preview;
 mod project;
 mod shell;
 mod shots;
+mod stories;
 mod styling;
 mod tree;
 mod workspace;
@@ -31,6 +32,7 @@ use effects::{Effects, Orbit, Preset, Start};
 use project::Project;
 use shell::{Answer, Ask, Can, Command, Shell};
 use shots::Shots;
+use stories::Stories;
 use workspace::Workspace;
 
 #[derive(Parser)]
@@ -118,6 +120,8 @@ struct Options {
     /// 0,0,0 and looks along +Z, the target is at 0,0,12.
     #[arg(long, value_name = "X,Y,Z", value_parser = shots::parse_place, allow_hyphen_values = true)]
     look_at: Option<[f32; 3]>,
+    #[command(flatten)]
+    stories: stories::StoryOptions,
     /// For pictures of what only shows after a click: question (an element
     /// is deleted and the editor asks about it on closing), new-panel,
     /// shortcuts, or search=TEXT in the Project panel.
@@ -171,11 +175,17 @@ enum Active {
     Interface,
     /// An effect.
     Effects,
+    /// A story or a piece of stories.
+    Stories,
 }
 
 struct Editor {
     workspace: Workspace,
     effects: Effects,
+    /// Made when a story is first opened: only then is the game data read.
+    stories: Option<Stories>,
+    /// The folder of the game data, with the stories.
+    data: PathBuf,
     shell: Shell,
     active: Active,
     /// What last happened, for the line at the bottom while the interface
@@ -196,6 +206,40 @@ impl Editor {
             Active::Nothing => None,
             Active::Interface => Some(self.workspace.current_path()),
             Active::Effects => self.effects.current_path(),
+            Active::Stories => self.stories.as_ref().and_then(Stories::current_path),
+        }
+    }
+
+    /// The file is a story or a piece.
+    fn is_story(&self, path: &Path) -> bool {
+        path.starts_with(self.data.join("stories")) && path.extension().is_some_and(|e| e == "json")
+    }
+
+    fn stories(&mut self) -> &mut Stories {
+        let data = &self.data;
+        self.stories
+            .get_or_insert_with(|| Stories::at(data.clone()))
+    }
+
+    /// The files with changes that are not saved.
+    fn changed_paths(&self) -> Vec<PathBuf> {
+        let mut changed = self.workspace.changed_paths();
+        changed.extend(self.stories.iter().flat_map(Stories::changed_paths));
+        changed
+    }
+
+    fn save_path(&mut self, path: &Path) -> bool {
+        if self.is_story(path) {
+            return self.stories().save_path(path);
+        }
+        self.workspace.save_path(path)
+    }
+
+    fn save_all(&mut self) {
+        self.workspace.save_all();
+        self.note.clone_from(&self.workspace.shared.note);
+        if let Some(stories) = &mut self.stories {
+            stories.run(&Command::SaveAll);
         }
     }
 
@@ -206,7 +250,14 @@ impl Editor {
 
     /// Opens a file in the workspace that is for it.
     fn open(&mut self, path: &Path, variant: Option<&str>) {
-        if self.workspace.open_path(path) {
+        if self.is_story(path) {
+            if self.stories().open_path(path) {
+                self.active = Active::Stories;
+            } else {
+                let short = self.shell.project.short(path);
+                self.say(format!("{short} cannot be opened here."));
+            }
+        } else if self.workspace.open_path(path) {
             self.active = Active::Interface;
         } else if self.effects.open_path(path, variant) {
             self.active = Active::Effects;
@@ -220,12 +271,16 @@ impl Editor {
     /// Closes the tab of a file. One with changes is asked about first,
     /// unless `sure`.
     fn close(&mut self, path: &Path, sure: bool) {
-        if !sure && self.workspace.changed_paths().iter().any(|p| p == path) {
+        if !sure && self.changed_paths().iter().any(|p| p == path) {
             self.shell.ask = Some(Ask::Close(path.to_owned()));
             return;
         }
         let was_current = self.current().as_deref() == Some(path);
-        self.workspace.close_path(path);
+        if self.is_story(path) {
+            self.stories().discard(path);
+        } else {
+            self.workspace.close_path(path);
+        }
         let Some(index) = self.shell.tabs.iter().position(|tab| tab == path) else {
             return;
         };
@@ -245,6 +300,13 @@ impl Editor {
         let egui = ctx;
         let mut root = shell::root(egui);
         let mut quit = false;
+        // A story that was renamed or deleted has no tab any more.
+        if let Some(stories) = &self.stories {
+            let folder = self.data.join("stories");
+            self.shell
+                .tabs
+                .retain(|tab| !tab.starts_with(&folder) || stories.knows(tab));
+        }
         let current = self.current();
         if let Some(path) = &current {
             if !self.shell.tabs.contains(path) {
@@ -260,26 +322,36 @@ impl Editor {
         let mut marks = HashMap::new();
         self.workspace.marks(&mut marks);
         self.effects.marks(&mut marks);
+        if let Some(stories) = &self.stories {
+            stories.marks(&mut marks);
+        }
+        let save_all = !self.changed_paths().is_empty();
 
         let active = self.active;
         let can = match active {
             Active::Nothing => Can {
-                save_all: !self.workspace.changed_paths().is_empty(),
                 new_panel: true,
                 ..Can::default()
             },
             Active::Interface => self.workspace.can(),
             Active::Effects => Can {
-                save_all: !self.workspace.changed_paths().is_empty(),
                 new_panel: true,
                 ..self.effects.can()
             },
+            Active::Stories => self.stories.as_ref().map(Stories::can).unwrap_or_default(),
         };
+        let can = Can { save_all, ..can };
         let (workspace, effects) = (&mut self.workspace, &mut self.effects);
+        let stories = &mut self.stories;
         let mut commands = self.shell.menu(&mut root, can, |ui| match active {
             Active::Nothing => {}
             Active::Interface => workspace.view_menu(ui),
             Active::Effects => effects.view_menu(ui),
+            Active::Stories => {
+                if let Some(stories) = stories {
+                    stories.view_menu(ui);
+                }
+            }
         });
         match active {
             Active::Nothing => {}
@@ -291,11 +363,20 @@ impl Editor {
                 self.effects.keys(egui);
                 self.effects.toolbar(&mut root);
             }
+            Active::Stories => {
+                if let Some(stories) = &mut self.stories {
+                    stories.begin(egui);
+                    stories.toolbar(&mut root);
+                }
+            }
         }
-        let (note, right) = match active {
-            Active::Nothing => (&self.note, Vec::new()),
-            Active::Interface => (&self.workspace.shared.note, self.workspace.status()),
-            Active::Effects => (&self.note, self.effects.status()),
+        let (note, right) = match (active, &self.stories) {
+            (Active::Interface, _) => {
+                (self.workspace.shared.note.as_str(), self.workspace.status())
+            }
+            (Active::Effects, _) => (self.note.as_str(), self.effects.status()),
+            (Active::Stories, Some(stories)) => (stories.note(), stories.status()),
+            _ => (self.note.as_str(), Vec::new()),
         };
         let mut right = right;
         if let Some(path) = &current {
@@ -310,22 +391,31 @@ impl Editor {
         };
         let shown = current.as_deref().map(|path| (path, variant.as_deref()));
         let mut asked = project::Asked::default();
-        if self.shell.show_project || active == Active::Interface {
+        // What a workspace has below the files.
+        let has_lower = matches!(active, Active::Interface | Active::Stories);
+        let wide = active == Active::Stories && self.stories.as_ref().is_some_and(Stories::wide);
+        if (self.shell.show_project || has_lower) && !wide {
             let (shell, workspace) = (&mut self.shell, &mut self.workspace);
+            let stories = &mut self.stories;
+            let mut lower = |ui: &mut egui::Ui| match (active, stories.as_mut()) {
+                (Active::Stories, Some(stories)) => stories.lower(ui),
+                (Active::Interface, _) => workspace.hierarchy(ui),
+                _ => {}
+            };
             egui::Panel::left("left")
                 .resizable(true)
                 .default_size(320.0)
                 .size_range(240.0..=640.0)
                 .show(&mut root, |ui| {
-                    if active == Active::Interface {
+                    if has_lower {
                         if !shell.show_project {
-                            workspace.hierarchy(ui);
+                            lower(ui);
                             return;
                         }
                         let (top, bottom) = shell.split(ui);
                         let mut below = ui.new_child(egui::UiBuilder::new().max_rect(bottom));
                         below.set_clip_rect(bottom.expand2(egui::vec2(8.0, 0.0)));
-                        workspace.hierarchy(&mut below);
+                        lower(&mut below);
                         let mut above = ui.new_child(egui::UiBuilder::new().max_rect(top));
                         above.set_clip_rect(top.expand2(egui::vec2(8.0, 0.0)));
                         asked = shell.project.show(&mut above, &marks, shown);
@@ -338,28 +428,33 @@ impl Editor {
             Active::Nothing => {}
             Active::Interface => self.workspace.sides(&mut root, self.shell.show_inspector),
             Active::Effects => self.effects.sides(&mut root, self.shell.show_inspector),
+            Active::Stories => {
+                if let Some(stories) = &mut self.stories {
+                    stories.sides(&mut root, self.shell.show_inspector);
+                }
+            }
         }
         commands.extend(self.shell.tab_strip(&mut root, current.as_deref(), &marks));
-        // What the menus ask of the open screen, before its frame ends.
+        // What the menus ask of the open file, before its frame ends.
         for command in &commands {
-            match (active, command) {
-                (Active::Interface, _) => self.workspace.run(command),
-                (_, Command::SaveAll) => {
-                    self.workspace.save_all();
-                    self.note.clone_from(&self.workspace.shared.note);
-                }
+            match (active, command, &mut self.stories) {
+                (_, Command::SaveAll, _) => self.save_all(),
+                (Active::Interface, _, _) => self.workspace.run(command),
+                (Active::Stories, _, Some(stories)) => stories.run(command),
                 _ => {}
             }
         }
-        match active {
-            Active::Nothing => Shell::empty(&mut root),
-            Active::Interface => self.workspace.center(&mut root),
-            Active::Effects => self.effects.center(&mut root),
+        match (active, &mut self.stories) {
+            (Active::Interface, _) => self.workspace.center(&mut root),
+            (Active::Effects, _) => self.effects.center(&mut root),
+            (Active::Stories, Some(stories)) => stories.center(&mut root),
+            _ => Shell::empty(&mut root),
         }
         match active {
             Active::Nothing => self.shell.shortcuts(egui, "", &[]),
             Active::Interface => self.shell.shortcuts(egui, "Screens", workspace::KEYS),
             Active::Effects => self.shell.shortcuts(egui, "Effects", effects::KEYS),
+            Active::Stories => self.shell.shortcuts(egui, "Stories", stories::KEYS),
         }
 
         if let Some((path, variant)) = asked.open {
@@ -370,6 +465,17 @@ impl Editor {
         }
         if asked.new_panel {
             commands.push(Command::NewPanel);
+        }
+        if let Some((path, what)) = asked.file {
+            if self.is_story(&path) {
+                // Its questions are asked where the stories are shown.
+                self.active = Active::Stories;
+                self.stories().ask_file(&path, what);
+            }
+        }
+        if asked.new_story || asked.new_piece {
+            self.active = Active::Stories;
+            self.stories().ask_new(asked.new_piece);
         }
         if let Some(note) = asked.note {
             self.say(note);
@@ -385,7 +491,7 @@ impl Editor {
                 Command::CloseOthers(keep) => {
                     for path in self.shell.tabs.clone() {
                         // One with changes stays: one question at a time.
-                        let changed = self.workspace.changed_paths().contains(&path);
+                        let changed = self.changed_paths().contains(&path);
                         if path != keep && !changed {
                             self.close(&path, true);
                         }
@@ -402,7 +508,7 @@ impl Editor {
                     self.workspace.run(&Command::NewPanel);
                 }
                 Command::Quit => {
-                    if self.workspace.changed_paths().is_empty() {
+                    if self.changed_paths().is_empty() {
                         quit = true;
                     } else {
                         self.shell.ask = Some(Ask::Quit);
@@ -414,7 +520,7 @@ impl Editor {
 
         let about: Vec<PathBuf> = match &self.shell.ask {
             Some(Ask::Close(path)) => vec![path.clone()],
-            Some(Ask::Quit) => self.workspace.changed_paths(),
+            Some(Ask::Quit) => self.changed_paths(),
             None => Vec::new(),
         };
         let names: Vec<String> = about
@@ -423,14 +529,14 @@ impl Editor {
             .collect();
         match self.shell.question(egui, &names) {
             Some((Ask::Close(path), Answer::Save)) => {
-                if self.workspace.save_path(&path) {
+                if self.save_path(&path) {
                     self.close(&path, true);
                 }
             }
             Some((Ask::Close(path), Answer::Discard)) => self.close(&path, true),
             Some((Ask::Quit, Answer::Save)) => {
-                self.workspace.save_all();
-                quit = self.workspace.changed_paths().is_empty();
+                self.save_all();
+                quit = self.changed_paths().is_empty();
             }
             Some((Ask::Quit, Answer::Discard)) => quit = true,
             Some((_, Answer::Cancel)) | None => {}
@@ -443,7 +549,7 @@ impl Editor {
         let Some(path) = self.current() else {
             return "MMO editor".to_owned();
         };
-        let changed = self.workspace.changed_paths().contains(&path);
+        let changed = self.changed_paths().contains(&path);
         let mark = if changed { " *" } else { "" };
         let short = self.shell.project.short(&path).replace('\\', "/");
         format!("{short}{mark} - MMO editor")
@@ -501,7 +607,7 @@ impl App for Editor {
 
     /// Changes that are not saved are asked about first.
     fn close_requested(&mut self, _ctx: &mut Context) -> bool {
-        if self.workspace.changed_paths().is_empty() {
+        if self.changed_paths().is_empty() {
             return true;
         }
         self.shell.ask = Some(Ask::Quit);
@@ -603,7 +709,21 @@ fn run(options: Options) -> anyhow::Result<()> {
     let variant = named
         .map(|(_, variant)| variant.to_owned())
         .filter(|v| !v.is_empty());
-    let project = Project::new(assets.clone(), ui_folder, effects_folder.clone());
+    let data = options.stories.folder();
+    let shown_data = data.is_dir().then(|| data.clone());
+    let project = Project::new(
+        assets.clone(),
+        ui_folder,
+        effects_folder.clone(),
+        shown_data,
+    );
+    let in_stories = options.stories.wanted();
+    anyhow::ensure!(
+        !(in_effects && in_stories),
+        "--effect cannot be used with --story"
+    );
+    let stories = in_stories.then(|| Stories::new(&options.stories));
+    let stories = stories.transpose().map_err(anyhow::Error::msg)?;
     let start = Start {
         folder: effects_folder,
         assets,
@@ -638,6 +758,8 @@ fn run(options: Options) -> anyhow::Result<()> {
     };
     let active = if in_effects {
         Active::Effects
+    } else if in_stories {
+        Active::Stories
     } else {
         Active::Interface
     };
@@ -663,6 +785,8 @@ fn run(options: Options) -> anyhow::Result<()> {
         Ok(Editor {
             workspace,
             effects,
+            stories,
+            data,
             shell,
             active,
             note: String::new(),
@@ -711,6 +835,7 @@ mod tests {
     /// The editor on the assets of the game, as it starts.
     fn editor() -> (Editor, PathBuf) {
         let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../assets");
+        let data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../data");
         let (ui, vfx) = (assets.join("ui"), assets.join("vfx"));
         let mut workspace = Workspace::new(ui.clone());
         assert!(workspace.open("hud"));
@@ -730,7 +855,9 @@ mod tests {
         let editor = Editor {
             workspace,
             effects: Effects::new(start).unwrap(),
-            shell: Shell::new(Project::new(Some(assets.clone()), ui, vfx)),
+            stories: None,
+            data: data.clone(),
+            shell: Shell::new(Project::new(Some(assets.clone()), ui, vfx, Some(data))),
             active: Active::Interface,
             note: String::new(),
             was_effects: false,
@@ -785,6 +912,31 @@ mod tests {
         let id = egui::Id::unique((what, name));
         let rect = ctx.data(|data| data.get_temp(id));
         rect.unwrap_or_else(|| panic!("{what} {name} was not drawn"))
+    }
+
+    #[test]
+    fn a_story_opens_from_the_project_panel_and_is_asked_about_like_any_file() {
+        let (mut editor, _) = editor();
+        let ctx = egui::Context::default();
+        editor.shell.project.search("merchant_shop");
+        frames(&mut editor, &ctx, 3);
+        click(
+            &mut editor,
+            &ctx,
+            place(&ctx, "file", "merchant_shop.json").center(),
+        );
+        assert!(editor.active == Active::Stories);
+        let story = editor.data.join("stories").join("merchant_shop.json");
+        assert_eq!(editor.current(), Some(story.clone()));
+        assert!(editor.shell.tabs.contains(&story));
+        assert!(editor.changed_paths().is_empty());
+        // The screen is still there behind its tab.
+        click(&mut editor, &ctx, place(&ctx, "tab", "hud.json").center());
+        assert!(editor.active == Active::Interface);
+        // Its tab closes without a question, as nothing was changed.
+        editor.close(&story, false);
+        assert!(editor.shell.ask.is_none());
+        assert!(!editor.shell.tabs.contains(&story));
     }
 
     #[test]

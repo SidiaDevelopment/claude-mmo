@@ -1,8 +1,17 @@
 # The editor
 
+<<<<<<< HEAD
 `mmo-editor` is the tool for the parts of the game that are data: the screens
 of the interface and the effects (see "Effects" below). The placing of things
 on maps is meant to follow in the same program.
+=======
+`mmo-editor` is the tool for the parts of the game that are data. It has three
+workspaces: the screens of the interface ("Interface"), the effects
+("Effects", see [Effects](#effects)), and what persons say and quests
+("Stories", see [Stories](#stories)). The buttons at the top right of every
+workspace switch between them. The placing of things on maps is meant to
+follow as a further workspace in the same program.
+>>>>>>> main
 
 ```
 cargo run -p editor
@@ -330,4 +339,318 @@ differ, it is in that.
 
 `mmo-editor --picture FILE` saves a picture of the editor and ends, without
 showing a window; `--select own/health` chooses an element first,
-`--outlines` shows all outlines.
+`--outlines` shows all outlines. With `--effect NAME` or `--story KEY` the
+picture is of that workspace (one of the two, not both): see
+[Pictures of an effect](#pictures-of-an-effect) and
+[Pictures without a window](#pictures-without-a-window).
+
+## Stories
+
+```
+cargo run -p editor -- --story wolves_at_the_gate
+```
+
+or click "Stories" at the top right. The workspace shows the stories in
+`data/stories` (`--data` names another folder of game data) as boxes with
+lines between them. A story is a conversation with somebody, a quest, or
+both. What the boxes mean and how a story runs is in
+[docs/story-graphs.md](../docs/story-graphs.md); the format, the checks and
+the rules are in `crates/story`, which the server uses as well.
+
+### The window
+
+* **Left:** all stories and all pieces, with what is a quest, what has
+  problems and what is not saved; new, rename, duplicate, delete. Below, the
+  **outline**: the open
+  story told as text, stage by stage, with a mark where something is wrong. A
+  click shows the box that is told about.
+* **Middle:** "Story" has the boxes of the open story, "Storylines" all quests
+  and how they follow each other, "Rewards" what all quests give.
+* **Right:** "Box" has the fields of what is chosen, "Story" the name, the
+  quest, its storyline and the variables, "Find" searches, "Try it" plays the
+  story.
+* **Bottom:** the problems, checked after every change, and what a walk
+  through the story has found. A click shows the box. A story with errors can
+  be saved, but the game server refuses to start with it.
+* "Wide" (W) hides the panels at the sides. The **small map** in the corner
+  shows all boxes as dots, the lanes, and what is on the screen as a frame:
+  click or drag in it to go somewhere, M hides it.
+
+### Lines and slots
+
+* **What happens:** solid lines from the dots at the right of a box to the dot
+  at the left of the next one. Green is where it begins, blue a conversation,
+  red the quest, dashed yellow what happens without a conversation. An empty
+  dot leads nowhere: there it ends.
+* **Values:** thin dotted lines into the squares and diamonds at the left or
+  the top of a box. Each kind of value has its colour: number, item, monster,
+  person, yes or no. The legend below the canvas shows them.
+
+Everything a box needs to know is a **slot**, a row with a pin in the colour
+of its kind. With nothing attached, the value is set right on the box: a list
+to search for an item, monster, person, place or story, a field for a number
+(Enter or a click elsewhere takes it, Escape does not). With a line attached,
+the row says what feeds it, for example `60 + 20 x "killed by night"`. The tab
+"Box" at the right has the same fields. When the canvas is far away the fields
+turn into plain text; zoom in to change them.
+
+### Value boxes
+
+The small round boxes give a value to the slots they are attached to: a
+number, an item, a monster, a person, a variable, how many of an item are
+carried, the hour, a sum. The violet ones answer yes or no: they compare two
+numbers, look at the weather or a quest, or join others with **and**, **or**
+and **not**. A box can feed any number of slots. The olive box in the flow,
+"Remember", writes a variable.
+
+* **Get one:** drag from the pin of a slot to an empty place. The menu offers
+  only what fits, and attaches it. Or right click anywhere for all boxes; type
+  to search.
+* **Attach one:** drag from its pin to a slot, or the other way. Pins that fit
+  light up; dropped elsewhere, the editor says why not.
+* **Turn a value into a box:** drag it off its slot, or right click the slot,
+  "Turn into a box". If the same value is written in other slots of the story
+  as well, the editor asks: only this one, or all of them.
+* **And back:** right click the slot, "Write into the slot"; for all slots of
+  a box, right click the box, "Write into its slots".
+* **Detach:** Alt and a click on the pin, or a click on the line and Del.
+* **Ready made conditions** in the menu place several boxes at once, already
+  attached to each other: "Carries at least ...", "Variable is at least ...",
+  "Level is at least ...", "Between these hours".
+
+Some numbers must be known when the game server loads the story, such as how
+many wolves a stage asks for. Only a box with a fixed number can feed those;
+the editor says so when something else is dropped there.
+
+A reward that depends on a variable: at "gold" of a "Take and give", drag from
+the pin to an empty place and take "Calculate", 60, "+". From its second pin
+drag again, "Calculate", 20, "x", and from the second pin of that one
+"Variable", "killed by night". The row at "gold" now says what is paid, and
+"Try it" shows the amount.
+
+A condition goes to the diamond of "Spoken to", "Monster killed", "Item
+received", "Decide" or an answer. An empty one means always. For "at least 3
+killed by night and a pelt" drag from the diamond to an empty place, "Variable
+is at least ..."; right click, "Carries at least ...", and drag from the
+diamond below it to the diamond that is taken already. The editor asks how the
+two belong together: **and**, **or**, or **replace**. A third condition goes to
+the free diamond that an "and" or "or" always has. The mouse over a diamond
+says the whole condition as a sentence and lights up all that belongs to it.
+
+### A quest along its stages
+
+The stages stand in a row from "Start the quest" to "End the quest", joined
+by a thick line. Below each stage is its **lane**: what a player can do or say
+in this stage. Further lanes are "Before it begins", "At any time while it is
+active", "After it is done", "After it has failed" and "Always, whether there
+is a quest or not". A story without a quest has only "Always".
+
+The lane is a field of the box that begins something ("In which part of the
+quest" in the inspector), and is drawn from it. Dragging such a box into another lane
+changes the field, and all that follows it comes along; a new box belongs to
+the lane it is made in. For the end of a stage there is the choice "when all
+objectives are met". "Tidy up" puts everything into its lane.
+
+### Stages with a time, a companion or a place
+
+A stage can ask to go to a place or an area, to use an object, or to bring a
+person somewhere. Areas, objects and named places come from the map and are
+chosen from lists. Two more outputs appear where they are needed:
+
+* **"time ran out"**, once "seconds for it" is above 0 (0 means no limit);
+* **"lost on the way"**, once a person is to be brought somewhere. "While busy
+  with another" is what that person says while they walk with somebody else.
+
+"Area entered" and "Object used" begin something like "Spoken to" does. "Wait"
+lets seconds pass between two boxes, outside of a conversation. "Change regard"
+says what a person thinks of the player from then on (-100 to 100), and the
+value box "regard of" gives it back. An answer can be ticked "only once", a
+quest "Shared with the party".
+
+### Groups and notes
+
+Choose some boxes and press **Ctrl+G**: they get a coloured frame with a name,
+which is written at the right with its colour. Drag the bar of the frame to
+move all of it; drag a box into it or out of it. The triangle **folds** the
+group into one block that shows only the lines that lead in and out; it, or a
+double click on the block, unfolds it again. "Fold all" above the canvas does so with all groups. To
+look at something in a folded group, the outline, the search and "Try it" open
+it for the moment. Deleting a group keeps its boxes. "Tidy up" keeps the boxes
+of a group together.
+
+A **note** is free text on the canvas: right click, "A note: free text". Drag
+it, drag its lower right corner, and choose a colour at the right. Lines go
+over it. Neither groups nor notes change anything in the game.
+
+### Pieces
+
+A piece is a group of boxes that several stories use, like "Take it and pay".
+It has **inputs**, which each story fills, an entrance, and named ways out.
+
+* **Use one:** drag it from the list at the left into the story, or right
+  click, and take it from the menu. Its box has a slot for each input and a
+  dot for each way out. A double click opens the piece.
+* **Make one:** "New piece", or choose boxes in a story, right click, "Make a
+  piece of it...". What they got from elsewhere becomes inputs, and where they
+  led to becomes ways out. If that cannot be, for example with a stage in it,
+  the editor says why and changes nothing.
+* **Change one:** its tab "Piece" has the inputs, what they take and what is in
+  them at first, and where the piece is used. When inputs or ways out were
+  changed, the boxes in the stories do not fit any more. Nothing is lost by
+  that; "Bring them up to date" adds what is new, and says first what would
+  be dropped.
+
+Problems inside a piece are shown at the piece. A piece that was just made
+from a story is saved together with it.
+
+### Search
+
+**Ctrl+F** searches in the open story, **Ctrl+Shift+F** in all stories and
+pieces: names, texts, numbers of boxes. A click on a result opens the story and
+shows the box, and the list stays. **"Where is this used?"** lists every place
+of an item, monster, person, place, area, object, variable or piece; it is in
+the menu of a slot (right click) and at the right.
+
+### Storylines
+
+Every storyline is a row of cards: name, who offers the quest, recommended
+level, the stages in short, the rewards, and a mark for problems. Below are
+the quests without a storyline, and the stories that are only talk.
+
+* Drag a card to another place in its row or into another row.
+* Drag from the circle at the right edge of a card to another card: that
+  quest can begin only after this one is done. Click the arrow and press Del
+  to take that back. What would go round in a circle is refused.
+* Double click on a card opens the story, on the name of a row renames it.
+* "+ New storyline" adds an empty row. It is kept once a quest is in it.
+
+To put a new quest into a storyline: "New story", tick "It is a quest", go to
+"Storylines", drag its card from "Quests without a storyline" to its place,
+and draw the arrow from the quest before. The tab "Story" has the same as
+fields. A change to several stories is one step for Ctrl+Z.
+
+### Rewards
+
+A table of all quests by storyline: level, gold, experience and items, with a
+sum below each storyline. If a quest can end in several ways, the sum says
+from where to where. Drag a number, or click it and write; Ctrl+Z takes it
+back. An amount that is worked out while the quest is played stands there as a
+sentence and is changed at its box, a click on the number of the box goes
+there. "Save all" writes the stories.
+
+"Write it" makes a file for a spreadsheet, "Read it" takes over the levels and
+numbers that were changed in it. If a row does not fit, the editor says which
+and why, and changes nothing at all.
+
+### A small quest
+
+1. "New story", a name, tick "It is a quest".
+2. Right click in the lane "Before it begins", "Spoken to". At the right
+   choose who, and write what the player chooses ("Do you need help?").
+3. Drag from the dot of that box to an empty place, choose "Line", and write
+   what is said. In the same way add "Answers" with "Yes" and "No".
+4. From the dot of "Yes" drag to an empty place: "Start the quest", and from
+   there "Stage": what the quest log says, and an objective such as killing
+   three wolves.
+5. In the lane of the stage a second "Spoken to" for the reward, "when all
+   objectives are met". Then a "Line", "Take and give" (gold, items,
+   experience), and from "it went through" to "End the quest". Lead "it was
+   not possible" to a line that says the bag is full.
+6. "Try it", see below. "Tidy up" puts the boxes in order; Ctrl+S saves. The
+   server reads stories when it starts.
+
+### Try it
+
+Speak to persons, kill, pick up, go somewhere, and answer. The way that was
+taken is lit up. Every value box and every line of a value shows what it is
+for the pretended character: the number, the name, yes in green or no in red.
+It changes at once with their level, gold, bag, hour or weather. What is not
+offered now is pale, and the mouse over it says why: another part of the
+quest, a condition that says no, or a quest that has to be done before. Other
+quests can be set to done. Nothing of this touches the game or its database.
+
+* **A whole storyline.** With "With all other stories" the pretended character
+  stays the same when another story is opened. Under "The whole storyline",
+  "To its start" plays all quests before one, and stops where it can begin.
+* **Back.** Moments worth going back to are kept under "Go back to", among
+  them the start and end of each quest; "Remember this moment" adds one. "One
+  step back" takes back the last step.
+* **Time.** What is left for a stage or a wait is shown; let a second, ten, a
+  minute pass, or all of it.
+* **More to do:** enter an area, use an object, say that the companion has
+  arrived or is lost, leave the game and return, change what somebody thinks
+  of the player, and let a member of the party join a shared quest and look
+  at the story as that member.
+
+### Walk through
+
+"Walk through" at the bottom plays the open story in every possible way, "Walk
+through all" all of them. It finds where a quest cannot end any more, what
+nobody ever reaches or gets, and items that cannot be had. "Show the way"
+opens "Try it" with the steps that lead there: go through them one by one, or
+to the end.
+A very large story is not played completely; it then says how far it went, and
+that not everything has been looked at.
+
+### Good to know
+
+* Numbers of stories, boxes and variables are never used twice, because
+  characters in the database refer to them. Deleting a story notes its number
+  in `data/retired.toml`.
+* Deleting a stage that is already saved asks first: players in it lose the
+  quest.
+* Persons, monsters, items and places are chosen from lists. A new one is
+  added to the game data first; "Reload" then reads it.
+* The name of a story can be changed at any time. Changing its key renames the
+  file and every mention in other stories at once, which undo does not take
+  back.
+* If a file was changed by somebody else since it was opened, saving asks
+  whose version is to stay. A file that cannot be read completely is not
+  shown and never written.
+* "Shortcuts" at the top right lists the mouse and the keys.
+
+### Pictures without a window
+
+`--picture FILE --size 2560x1440` works here too, with `--story KEY` and
+
+| Option | |
+|---|---|
+| `--box NUMBER` | chooses a box |
+| `--part X,Y,WIDTH,HEIGHT` | shows this part of the canvas |
+| `--wide` | without the panels at the sides |
+| `--tidy-up` | puts all in order first; nothing is saved |
+| `--storylines` | the storylines instead of the boxes |
+| `--slot "BOX,SLOT[,all]"` | opens the field of a slot, named as in the inspector: `"24,item given 1"`. With `all`, turns it into a box and asks for which slots |
+| `--add-menu SEARCH` | opens the menu for new boxes |
+| `--join BOX,CONDITION` | asks how a second condition is to be joined |
+| `--play STEPS` | tries the story |
+| `--scrolled PIXELS` | how far down "Try it" is scrolled |
+| `--rewards` | the table of rewards instead of the boxes |
+| `--find WORDS` | searches in all stories and pieces |
+| `--used ITEM` | lists where an item is used |
+| `--fold` | folds all groups |
+| `--walk` | walks through the story |
+| `--follow FINDING,STEPS` | the same, and goes so many steps to a finding |
+
+`--story pieces/KEY` opens a piece.
+
+Steps are `talk:guard,next,1,kill:wolf,item:wolf_pelt,go:gate_post`,
+`enter:AREA`, `use:OBJECT`, `pass:SECONDS`, `arrive`, `lose` and `party`; a
+number is the answer that is chosen. `hour:22`, `done:QUEST`, `stage:NUMBER`
+and `regard:20` change the pretended character, `start:QUEST` plays all quests
+before that one.
+
+### In the code
+
+`editor/src/stories`: `library` (the files, and steps over several of them),
+`history` (undo), `graph` (what can be done with boxes, lines and
+values), `vars`, `plan` (which box belongs to which lane), `layout`
+("Tidy up"), `words` (all that is said about a box), `boxes` and `canvas`
+(drawing and the mouse), `fields` (what can be changed on a box), `paint`,
+`ways` and `route` (the lines, around the boxes), `groups`, `canvas/ground`
+(frames, notes and the small map), `extras` (their fields), `pieces`, `find`,
+`storylines` and `rewards` (the other views), `menu`, `inspector`, `pick`
+(fields), `tryit` and `playing`, `walking`, `dialogs`, and `mod` (the window).
+The boxes are drawn with egui directly and not with a library for node
+graphs, so that the story file is the only model: nothing has to be
+converted, and what was not changed is saved as it was.

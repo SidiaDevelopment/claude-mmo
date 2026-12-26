@@ -6,10 +6,12 @@
 //! It is for looking at the client only. Nothing here decides how the game
 //! works, and nothing is saved.
 
+mod around;
 mod bag;
 mod deal;
 mod fight;
 mod folk;
+mod tale;
 mod talk;
 
 use std::collections::{HashMap, VecDeque};
@@ -21,14 +23,18 @@ use netclient::Event;
 use protocol::{
     CharacterSummary, ClientMsg, EnteredWorld, EntityId, EntityKind, EntityMove, EntitySpawn,
     GameEvent, GameRequest, LeaveReason, LogoutCancel, LogoutEvent, MapId, MonsterId, MoveAck,
-    MoveInput, MoveUpdate, ServerMsg, SkillId, SocialEvent, Vec3, WorldError, TICK_DT, TICK_HZ,
+    MoveInput, MoveUpdate, NpcId, ServerMsg, SkillId, SocialEvent, Vec3, WorldError, TICK_DT,
+    TICK_HZ,
 };
+use story::Happened;
 use uuid::Uuid;
 
+use around::Around;
 use bag::Bag;
 use deal::Deal;
 use fight::Mob;
 use folk::Folk;
+use tale::Tale;
 use talk::Circle;
 
 const ME: EntityId = EntityId(1);
@@ -64,7 +70,10 @@ pub struct FakeServer {
     partner: Option<EntityId>,
     /// The other players who stand around.
     players: Vec<EntityId>,
+    merchants: Vec<(EntityId, NpcId)>,
     folk: Folk,
+    tale: Tale,
+    around: Around,
     circle: Circle,
     /// Tick at which the player may leave; in combat until `combat_end`.
     logout: Option<u32>,
@@ -103,7 +112,10 @@ impl FakeServer {
             deal: None,
             partner: None,
             players: Vec::new(),
+            merchants: Vec::new(),
             folk: Folk::default(),
+            tale: Tale::default(),
+            around: Around::default(),
             circle: Circle::new(&data),
             logout: None,
             combat_end: 0,
@@ -167,6 +179,12 @@ impl FakeServer {
             GameRequest::Respawn => self.respawn(),
             GameRequest::Shop { req, op } => self.shop_request(*req, op),
             GameRequest::Trade(request) => self.trade_request(request),
+            GameRequest::Talk { target } => self.talk_to(*target),
+            GameRequest::TalkContinue => self.talk_answer(Happened::Continued),
+            GameRequest::TalkChoose { option } => self.talk_answer(Happened::Chosen(*option)),
+            GameRequest::TalkLeave => self.talk_leave(),
+            GameRequest::Use { object } => self.story_use(*object),
+            GameRequest::AnswerQuest { story, accept } => self.story_join(*story, *accept),
             GameRequest::Logout => self.start_logout(),
             GameRequest::CancelLogout => self.cancel_logout(LogoutCancel::Requested),
         }
@@ -235,6 +253,8 @@ impl FakeServer {
         };
         self.reply(ServerMsg::EnteredWorld(Box::new(entered)));
         self.populate();
+        self.forget_hints();
+        self.send_quests();
     }
 
     fn change_map(&mut self, map: MapId, at: [f32; 2]) {
@@ -258,9 +278,11 @@ impl FakeServer {
         self.folk = Folk::default();
         self.partner = None;
         self.players.clear();
+        self.merchants.clear();
         for npc in self.map.npc.clone() {
             let kind = EntityKind::Npc { npc: npc.npc };
-            self.spawn(kind, npc.position, npc.yaw);
+            let merchant = self.spawn(kind, npc.position, npc.yaw);
+            self.merchants.push((merchant, npc.npc));
         }
         for portal in self.map.portal.clone() {
             let kind = EntityKind::Portal {
@@ -368,6 +390,9 @@ impl FakeServer {
         self.move_player();
         let mut entities = self.move_mobs();
         entities.extend(self.move_folk());
+        entities.extend(self.move_followers());
+        self.watch_talk();
+        self.watch_story();
         self.fight();
         self.regenerate();
         let ack = MoveAck {
@@ -437,6 +462,8 @@ impl FakeServer {
         self.fight_cue(name)
             || self.deal_cue(name)
             || self.talk_cue(name)
+            || self.story_cue(name)
+            || self.around_cue(name)
             || self.folk_cue(name)
             || self.players_cue(name)
     }

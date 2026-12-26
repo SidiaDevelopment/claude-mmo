@@ -106,6 +106,8 @@ impl Sim {
             TradeClosed::PartnerLeft,
             Some(TradeClosed::Cancelled),
         );
+        state.end_talk(entry.player, None);
+        state.lose_followers(entry.player);
         state.cancel_logout(entry.player, LogoutCancel::MapChange);
         state.freeze(entry.player);
         // Goes on at once if nothing is pending.

@@ -1,0 +1,21 @@
+[package]
+name = "story"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Node graphs for NPC interactions and quests: format, checks, interpreter, quest bookkeeping"
+
+[lints]
+workspace = true
+
+[dependencies]
+ids.workspace = true
+serde.workspace = true
+serde_json = "1"
+thiserror.workspace = true
+
+[dev-dependencies]
+# Reads the example stories. It depends on this crate; that is allowed for
+# tests in tests/ (not for those inside src/, whose types would be others).
+gamedata.workspace = true
+proptest.workspace = true

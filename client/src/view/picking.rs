@@ -32,7 +32,8 @@ pub fn entity_at(
             }
             Kind::Npc { .. } => 0.55,
             Kind::Loot { .. } => 0.4,
-            // One walks into the one, and there is nothing to do with the other.
+            // One walks into the one, and there is nothing to do with most of the others.
+            Kind::Townsperson { .. } if world.has_words(entity) => 0.5,
             Kind::Portal { .. } | Kind::Townsperson { .. } => return None,
         };
         Some((*id, feet, radius, height))

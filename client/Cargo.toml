@@ -18,6 +18,7 @@ interface = { path = "../crates/interface" }
 netclient.workspace = true
 protocol.workspace = true
 gamedata.workspace = true
+story.workspace = true
 collision.workspace = true
 worldclock.workspace = true
 # Effects from assets/vfx.

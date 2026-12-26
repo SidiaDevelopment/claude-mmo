@@ -9,3 +9,8 @@ name = "Walking"
 id = 2
 key = "inside"
 name = "Indoors"
+
+[[activity]]
+id = 8
+key = "chat"
+name = "Chatting"

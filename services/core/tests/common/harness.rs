@@ -4,11 +4,13 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use core_service::config::Timings;
 use core_service::persistence::{self, Job, JobResult, StayId};
 use core_service::sim::{Control, FromLink, Outputs, Sim};
 use core_service::social::{Parties, PartyChange};
 use core_service::store::{
-    LastSave, Possessions, Store, StoreError, StoredCharacter, Truth, Write,
+    LastSave, Possessions, Progress, Store, StoreError, StoredCharacter, StoredStories, Truth,
+    Write,
 };
 use core_service::world::{Release, TransferCall, TransferOutcome};
 use gamedata::{GameData, MapDef};
@@ -45,6 +47,8 @@ impl FakeDb {
             hp,
             mana: 0,
             xp: 0,
+            progress_rev: 0,
+            stories: StoredStories::default(),
             possessions: Possessions::default(),
             last_save: LastSave { id: 0, age: None },
         };
@@ -79,6 +83,12 @@ impl FakeDb {
     fn write(&mut self, write: Write) -> Result<(), StoreError> {
         if !self.written.insert(write.op) {
             return Err(StoreError::AlreadyWritten);
+        }
+        if let Some((character, progress)) = write.progress {
+            if self.get(character).progress_rev >= progress.rev {
+                return Err(StoreError::AlreadyWritten);
+            }
+            self.write_progress(character, progress);
         }
         for item in write.items {
             let change = item.change;
@@ -122,6 +132,14 @@ impl FakeDb {
         Ok(())
     }
 
+    fn write_progress(&mut self, character: Uuid, progress: Progress) {
+        let row = self.get(character);
+        (row.progress_rev, row.xp) = (progress.rev, progress.xp as i64);
+        if let Some(stories) = progress.stories {
+            row.stories = stories;
+        }
+    }
+
     pub fn execute(&mut self, job: Job) -> JobResult {
         match job {
             Job::Load { stay, .. } => JobResult::Loaded {
@@ -135,7 +153,12 @@ impl FakeDb {
             Job::Save { stay, save } => {
                 let row = self.get(save.character);
                 (row.position, row.yaw, row.hp) = (save.position, save.yaw, save.hp as i32);
-                (row.mana, row.xp) = (save.mana as i32, save.xp as i64);
+                row.mana = save.mana as i32;
+                let stored = row.progress_rev;
+                if stored < save.progress.rev && Some(stored) != save.uncertain {
+                    self.write_progress(save.character, save.progress);
+                }
+                let row = self.get(save.character);
                 row.last_save = LastSave {
                     id: row.last_save.id + 1,
                     age: Some(Duration::ZERO),
@@ -157,6 +180,7 @@ impl FakeDb {
                 result: Ok(Truth {
                     possessions: self.characters[&stay.character].possessions.clone(),
                     written: self.written.contains(&op),
+                    progress_rev: self.characters[&stay.character].progress_rev,
                 }),
             },
             Job::Owns { stay, .. } => JobResult::Owns {
@@ -189,6 +213,8 @@ impl Harness {
             spawn: [10.0; 2],
             obstacle: vec![],
             npc: vec![],
+            area: vec![],
+            object: vec![],
             portal: vec![],
             ..data.maps["meadow"].clone()
         };
@@ -203,6 +229,10 @@ impl Harness {
 
     /// With this world time at tick 0.
     pub fn starting_at(world_time: f64, data: &GameData) -> Self {
+        Self::with_timings(world_time, data, timings())
+    }
+
+    pub fn with_timings(world_time: f64, data: &GameData, timings: Timings) -> Self {
         let (jobs_out, jobs) = mpsc::unbounded_channel();
         let (releases_out, releases) = mpsc::unbounded_channel();
         let (transfers_out, transfers) = mpsc::unbounded_channel();
@@ -212,7 +242,7 @@ impl Harness {
             transfers: transfers_out,
         };
         let maps: Vec<MapId> = data.maps.iter().map(|map| map.id).collect();
-        let sim = Sim::starting_at(world_time, data, &maps, timings(), outputs).unwrap();
+        let sim = Sim::starting_at(world_time, data, &maps, timings, outputs).unwrap();
         Self {
             sim,
             now: Instant::now(),

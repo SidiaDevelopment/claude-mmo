@@ -12,12 +12,15 @@ mod intents;
 pub mod interpolation;
 pub mod inventory;
 pub mod log;
+pub mod marks;
 pub mod names;
 pub mod prediction;
 pub mod progress;
+pub mod quests;
 mod server;
 pub mod shop;
 pub mod skills;
+pub mod talk;
 pub mod targeting;
 #[cfg(test)]
 pub mod testing;
@@ -25,14 +28,17 @@ pub mod testing;
 mod tests;
 pub mod trade;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 
 use anyhow::Context as _;
 use collision::CollisionWorld;
 use engine::Vec3;
 use gamedata::{GameData, MapDef, Obstacle};
-use protocol::{EnteredWorld, EntityId, GameRequest, ItemId, ItemRequest, SelfStats, ShopRequest};
+use protocol::{
+    EnteredWorld, EntityId, GameRequest, ItemId, ItemRequest, Mark, ObjectId, SelfStats,
+    ShopRequest, StoryId,
+};
 
 use cues::{Cue, Sound};
 use effects::Effects;
@@ -40,9 +46,12 @@ use entities::Entity;
 use interpolation::ServerClock;
 use inventory::{Inventory, OpenRequests};
 use log::{MessageLog, Tone};
+use marks::QuestOffer;
 use prediction::Predictor;
+use quests::{News, QuestState, NEWS_SECONDS};
 use shop::OpenShop;
 use skills::SkillBar;
+use talk::Conversation;
 use targeting::TabCycle;
 use trade::Trade;
 
@@ -107,6 +116,30 @@ pub struct World {
     /// Open shop window; closed when the merchant is out of reach.
     pub shop: Option<OpenShop>,
     pub trade: Trade,
+    /// The conversation with an NPC or somebody of the town.
+    pub talk: Option<Conversation>,
+    /// Who was asked to talk last, unless the player has left since.
+    talk_asked: Option<(EntityId, String)>,
+    /// How often the server has said something in a conversation, its end
+    /// included.
+    pub answers: u32,
+    /// All quests that were ever begun.
+    pub quests: BTreeMap<StoryId, QuestState>,
+    /// As they were on the map before, until the server tells of them again.
+    quests_before: BTreeMap<StoryId, QuestState>,
+    /// How many changes of quests there were.
+    quest_changes: u32,
+    /// What those in view have for the player. Who is not here has nothing.
+    marks: HashMap<EntityId, Mark>,
+    /// Objects of the map that are of use now, however far away.
+    useful: Vec<ObjectId>,
+    pub offers: Vec<QuestOffer>,
+    /// See [`World::take_reload`].
+    read_stories: bool,
+    /// Short messages over the world, oldest first.
+    pub news: VecDeque<News>,
+    /// When the map was entered.
+    entered: Option<f64>,
     /// From asking to leave the world until the end of the countdown. The
     /// player can do nothing else in this time.
     pub leaving: Option<Leaving>,
@@ -115,6 +148,8 @@ pub struct World {
     destination: Destination,
     /// A big announcement: reaching a level or a map.
     pub banner: Option<Banner>,
+    /// Titles and texts of the banners that wait for this one to end.
+    announced: VecDeque<(String, String)>,
     /// The last thing that was refused, by the server or before asking it.
     /// Scripts reset it before they ask for something.
     pub refused: Option<String>,
@@ -209,9 +244,22 @@ impl World {
             tab: TabCycle::default(),
             shop: None,
             trade: Trade::default(),
+            talk: None,
+            talk_asked: None,
+            answers: 0,
+            quests: BTreeMap::new(),
+            quests_before: BTreeMap::new(),
+            quest_changes: 0,
+            marks: HashMap::new(),
+            useful: Vec::new(),
+            offers: Vec::new(),
+            read_stories: false,
+            news: VecDeque::new(),
+            entered: None,
             leaving: None,
             destination: Destination::Characters,
             banner: None,
+            announced: VecDeque::new(),
             refused: None,
             potion_ready: 0.0,
             item_requests: OpenRequests::default(),
@@ -227,7 +275,8 @@ impl World {
     /// over. Skills and potions are blocked for their full time: that is what
     /// the next core does. If one core hosts both maps they may be ready
     /// earlier, which the client cannot know.
-    pub fn follow(&mut self, before: World, now: f64) {
+    pub fn follow(&mut self, mut before: World, now: f64) {
+        self.follow_quests(&mut before);
         if before.clock.is_known() {
             // All servers have the same time.
             self.estimate_time(before.server_time(now), now);
@@ -253,7 +302,29 @@ impl World {
         self.potion_ready = now + f64::from(wait) / 1000.0;
     }
 
+    /// Shows a banner, after the one that is there now.
+    fn announce(&mut self, title: impl Into<String>, text: String, now: f64) {
+        self.announced.push_back((title.into(), text));
+        self.next_banner(now);
+    }
+
+    fn next_banner(&mut self, now: f64) {
+        let over = |b: &Banner| now - b.start > BANNER_SECONDS;
+        if self.banner.as_ref().is_some_and(over) {
+            self.banner = None;
+        }
+        if self.banner.is_none() {
+            let next = self.announced.pop_front();
+            self.banner = next.map(|(title, text)| Banner {
+                title,
+                text,
+                start: now,
+            });
+        }
+    }
+
     pub fn announce_map(&mut self, now: f64) {
+        self.entered = Some(now);
         self.banner = Some(Banner {
             title: self.map.name.clone(),
             text: if self.map.safe {
@@ -402,13 +473,10 @@ impl World {
             *id == you || entities.contains_key(id) || corpses.contains(id)
         });
         self.trade.expire(now);
-        if self
-            .banner
-            .as_ref()
-            .is_some_and(|b| now - b.start > BANNER_SECONDS)
-        {
-            self.banner = None;
-        }
+        self.expire_talk(now);
+        self.offers.retain(|offer| now < offer.until);
+        self.next_banner(now);
+        self.news.retain(|news| now - news.start < NEWS_SECONDS);
         let far = self.shop.as_ref().is_some_and(|shop| {
             let range = self.data.game.economy.shop_range;
             let npc = self.entities.get(&shop.npc);

@@ -16,13 +16,15 @@ use super::chat;
 use super::icons::Glyph;
 use super::menu::Page;
 use super::social::whereabouts;
-use super::{icons, leaving, theme, window, Action, Dock};
+use super::{icons, leaving, theme, tracker, window, Action, Dock};
 use crate::client::whisper_to;
 use crate::game::entities::{Entity, Kind};
 use crate::game::inventory::Potion;
 use crate::game::log::Tone;
+use crate::game::marks::Business;
 use crate::game::progress::{xp_fraction, xp_text};
 use crate::game::skills::Readiness;
+use crate::game::talk::Conversation;
 use crate::game::{World, BANNER_SECONDS};
 use crate::social::Social;
 use protocol::{EntityId, SocialRequest};
@@ -44,6 +46,8 @@ pub struct Status {
     pub ping: Option<Duration>,
     /// Pictures per second, if they are to be shown.
     pub fps: Option<f64>,
+    /// The tracker of the quests is shown where nothing else is.
+    pub quests: bool,
 }
 
 pub fn show(
@@ -87,7 +91,17 @@ pub fn show(
     }
     if let Some(place) = drawn.part("banner") {
         // The band of the banner is a little below its words.
-        banner(ctx, world, now, place.rect.center() - vec2(0.0, 20.0));
+        let shown = banner(ctx, world, now, place.rect.center() - vec2(0.0, 20.0));
+        if !world.dead {
+            // In its place, or below it while it is there.
+            let top = place.rect.top() + (place.rect.height() + 8.0) * shown;
+            tracker::news(ctx, world, now, place.rect.center().x, top, 900.0);
+        }
+    }
+    // The windows at the right edge need its place.
+    let place = drawn.part("tracker").filter(|_| status.quests);
+    if let Some(place) = place.filter(|_| status.dock.is_none()) {
+        tracker::show(ctx, world, place);
     }
     // The countdown takes its place in the middle, and blocks its button.
     death_notice(ctx, world.dead && world.leaving.is_none(), actions);
@@ -336,10 +350,11 @@ fn player_buttons(
     });
 }
 
-/// Fades in and out in the upper half of the window.
-fn banner(ctx: &egui::Context, world: &World, now: f64, at: Pos2) {
+/// Fades in and out in the upper half of the window. Returns how much of it is
+/// there, 0 to 1.
+fn banner(ctx: &egui::Context, world: &World, now: f64, at: Pos2) -> f32 {
     let Some(banner) = world.banner.as_ref().filter(|_| !world.dead) else {
-        return;
+        return 0.0;
     };
     let age = now - banner.start;
     let fade = (age * 4.0)
@@ -347,24 +362,8 @@ fn banner(ctx: &egui::Context, world: &World, now: f64, at: Pos2) {
         .clamp(0.0, 1.0) as f32;
     let painter = ctx.layer_painter(egui::LayerId::background());
     // Labels of the world may be behind it: a band that fades out sideways.
-    let dark = Color32::from_black_alpha((150.0 * fade) as u8);
     let band = Rect::from_center_size(at + vec2(0.0, 20.0), vec2(900.0, 136.0));
-    let mut mesh = egui::Mesh::default();
-    for (part, color) in [
-        (0.0, Color32::TRANSPARENT),
-        (0.3, dark),
-        (0.7, dark),
-        (1.0, Color32::TRANSPARENT),
-    ] {
-        let x = band.left() + band.width() * part;
-        mesh.colored_vertex(pos2(x, band.top()), color);
-        mesh.colored_vertex(pos2(x, band.bottom()), color);
-    }
-    for i in 0..3 {
-        mesh.add_triangle(i * 2, i * 2 + 1, i * 2 + 2);
-        mesh.add_triangle(i * 2 + 1, i * 2 + 2, i * 2 + 3);
-    }
-    painter.add(egui::Shape::mesh(mesh));
+    theme::band(&painter, band, fade);
     let title = theme::display(ctx, 56.0);
     let color = theme::GOLD.gamma_multiply(fade);
     theme::shadowed(
@@ -387,6 +386,7 @@ fn banner(ctx: &egui::Context, world: &World, now: f64, at: Pos2) {
         font,
         color,
     );
+    fade
 }
 
 fn messages(ctx: &egui::Context, world: &World, now: f64) {
@@ -460,6 +460,7 @@ fn action_bar(
                         for (key, glyph, hint, dock) in [
                             ("I", Glyph::Bag, "Inventory", Dock::Inventory),
                             ("O", Glyph::People, "Friends, party, guild", Dock::Social),
+                            ("L", Glyph::Book, "Quests", Dock::Quests),
                         ] {
                             let look = Look {
                                 glyph: Some(glyph),
@@ -520,14 +521,17 @@ fn key_hint(ui: &mut Ui, key: &str, text: &str) -> Response {
 
 /// What the E key would do now.
 fn interaction(world: &World) -> Option<String> {
-    if world.dead || world.trade.open.is_some() {
+    let talks = world.talk.as_ref().is_some_and(Conversation::is_open);
+    if world.dead || world.trade.open.is_some() || talks {
         return None;
     }
     if let Some((_, loot)) = world.loot_in_reach() {
         return Some(format!("Pick up {}", loot.name));
     }
-    let (_, npc) = world.shop_in_reach().filter(|_| world.shop.is_none())?;
-    Some(format!("Buy and sell: {}", npc.name))
+    match world.business().filter(|_| world.shop.is_none())? {
+        Business::Talk(_, somebody) => Some(format!("Talk to {}", somebody.name)),
+        Business::Use(object) => Some(format!("Use {}", object.name)),
+    }
 }
 
 fn skill_buttons(ui: &mut Ui, world: &World, now: f64, actions: &mut Vec<Action>) {

@@ -1,0 +1,41 @@
+# Conversations: the shop of the merchant, and the work of the baker, who is up
+# from 3.5 to 17 o'clock.
+#   --var user=NAME   account and character name (created if new)
+#   --var out=FOLDER  where the screenshots go
+set user Talker
+set out client/screenshots
+timeout 60
+login ${user} ${user}-password
+character ${user}
+enter
+walk_to_npc merchant 2.5
+press e
+wait_until talking
+screenshot ${out}/talk-1-merchant.png
+repeat_until shop_open
+  wait 0.3
+  press e
+  wait 0.5
+end
+expect not talking
+screenshot ${out}/talk-2-shop.png
+shop close
+
+walk_to_person baker
+expect quest flour_for_the_baker none
+talk baker
+repeat_until option Do you need a hand?
+  continue
+end
+choose Do you need a hand?
+continue
+expect option I will fetch them.
+screenshot ${out}/talk-3-baker.png
+choose I will fetch them.
+expect not talking
+wait_until quest flour_for_the_baker stage 6
+screenshot ${out}/talk-4-quest.png
+talk baker
+leave_talk
+leave
+exit

@@ -59,7 +59,7 @@ another file.
 ```json
 {
   "camera": { "close_up": "face", "field_of_view": 60.0, "look_at_height": 1.5, "shake": true },
-  "display": { "frame_limit": 500, "graphics_interface": "automatic", "performance_window": false, "show_fps": true, "vsync": true },
+  "display": { "frame_limit": 500, "graphics_interface": "automatic", "performance_window": false, "quest_tracker": true, "show_fps": true, "vsync": true },
   "graphics": { "ambient_occlusion": "high", "clouds": "medium", "day_minutes": 20, "knows_world_time": true, "fog": true, "glow": true, "grass": "high", "light_shadows": 2, "lighting": "medium", "lightning_flashes": "full", "night_brightness": 60, "particles": true, "smoke_lights": false, "rain_detail": "medium", "shadows": "medium", "sky": true, "sky_light": true, "surface_detail": "displacement", "time_of_day": "world", "tone_mapping": true, "view_distance": "normal", "water": "medium", "weather": "automatic" },
   "sound": { "effects": 0.7, "music": 0.7, "muted": false }
 }
@@ -93,14 +93,16 @@ itself stays as it is until an option is changed. Unknown keys are kept. With
 |---|---|
 | W A S D or arrows | move, relative to the camera |
 | right mouse drag, wheel | turn the camera, zoom |
-| left click | select a player or monster, talk to the merchant, pick up your own loot |
+| left click | select a player or monster, talk to people (within 4 m), pick up your own loot |
 | Tab | select the next monster, nearest first |
 | F | attack on / off |
 | 1 2 3 4 | Power Strike, Whirlwind, Fire Bolt, Mend (cost mana, have a cooldown) |
 | 5, 6 | drink a health potion, a mana potion |
-| E | pick up your nearest loot; next to the merchant: open or close the shop |
+| E | pick up your nearest loot; next to somebody with something to say: talk; next to something that is of use: use it; close the shop |
+| in a conversation | E, Space or Enter go on after a line, 1 to 9 choose an answer, Esc leaves; the mouse does all of it. Moving works (more than 6 m away it ends); attack, skills and potions do nothing until 0.4 s after it |
 | I | inventory |
 | O | friends, party, guild |
+| L | quests |
 | Enter | write in the chat; Enter again sends, Esc leaves the line |
 | M | sound on / off |
 | H | show / hide the help |
@@ -114,6 +116,14 @@ Everything but moving also has a button. Walk into a portal to change the map.
 - **Inventory**: drag an item, or click it and then a slot, to move it. Double
   click or right click wears it, takes it off or drinks it. Destroying asks
   first. During a trade a click offers the item or takes it back.
+- **Quests** (L): the active ones with what to do now, and below them, folded,
+  those that are over. What the three that changed last ask for also stands at
+  the right edge of the screen while no window is open there; Options, Display
+  switches that off. A time limit counts down in both. Whoever has something
+  for you has a mark above their head: a golden diamond with a "!" is a new
+  quest, a blue arrow the next step of one, a green circle with a tick its end,
+  a pale speech bubble something to say. The arrow also stands over things
+  to use. When somebody of the party begins a quest you may be asked to join.
 - **Another player**: click them; the frame at the top has Trade, Whisper,
   Party and Guild.
 - **Menu** (the button at the top right, or Esc when nothing is open and nobody
@@ -243,7 +253,7 @@ window and saves 42 pictures to `client/screenshots/showcase/`.
 | `weather/` | which weather it is: `schedule.rs` (which weather when, lightning, wetness; pure functions of time and map), `front.rs` (how one comes and the other goes), `mod.rs` (the numbers of each weather, what is chosen or overridden), `sound.rs` (rain, wind, thunder). `view/weather.rs` puts it into the scene, and its `change_light` is the one place where weather changes the light; `view/rain_cover.rs` knows the roofs; `ui/weather.rs` is the window. See also [WEATHER.md](../crates/engine/WEATHER.md) |
 | `sea_sound.rs` | the sea is heard: how loud surf, open water and lapping are at a place |
 | `sound.rs` | which file belongs to which event, volumes of music and effects, ambience per map |
-| `game/` | game state without drawing: `World` (server events in, requests out), prediction, interpolation, targeting, inventory, skills, shop, trade, progress, effects, log |
+| `game/` | game state without drawing: `World` (server events in, requests out), prediction, interpolation, targeting, inventory, skills, shop, trade, conversations and quests, progress, effects, log |
 | `social/` | chat, friends, party, guild |
 | `view/` | camera, scenery, the sky, light, fog and wind of each map (`atmosphere.rs`), where grass grows (`turf.rs`), how long it is there (`turf/length.rs`: patches, path edges, walls) and how it is drawn (`grass.rs`), ground and trees beyond what is in the dump (`beyond.rs`), where the town meets the sea and what of the map is land (`coast.rs`), beach, pier, boats and water (`shore.rs`), smoke from chimneys (`smoke.rs`), particles of fights, skills and portals (`sparks.rs`), effects from `assets/vfx` and the trails of blades (`vfx.rs`, see below), the light these throw (`spell_light.rs`), the time of day and what follows from it (`clock.rs`), the lanterns of lamp posts and houses, found by the glowing part of their models (`lamps.rs`), which of the costlier effects are on (`scene_options.rs`), characters, animation choice, name plates, clicking |
 | `view/scenery.rs` | draws a map; `plan.rs` puts it together (without a window), `props.rs` loads the models and textures, `layout.rs` decides where square, paths and houses are, `ground.rs` lays the ground (one material that mixes grass, dirt and stones), `surface.rs` gives it and the masonry their normal, roughness and height maps, `cobbles.rs` lays fine ground with raised stones over it near the camera (nothing of these two is in the dump), `masonry.rs` builds the town wall and ruins, `dressing.rs` places stalls, barrels, plants and so on, `forest.rs` the trees outside. All of it follows from the map file and the map's name, so every player sees the same. The server knows nothing about dressing: solid things may only stand against obstacles or the map's edge (a test checks this). `dump.rs` (`--dump-layout FOLDER`) writes all of it to files for tools, see [LAYOUT.md](LAYOUT.md). `scenery.rs` also tells the engine what takes light away from other things (`Surroundings`, see `crates/engine/LIGHTS.md`): nothing has to be baked after a change |
@@ -303,7 +313,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `walk_to_monster [KEY] [DISTANCE]` | that close to the nearest monster (1.8) |
 | `walk_to_player NAME [DISTANCE]` | that close to the player (2) |
 | `hold KEYS SECONDS` | keys such as `w` or `w,d` were held that long |
-| `press KEY` | pressed: `w a s d f e i o m h r 1`-`6` `tab esc enter f3 f4` (`f4` opens and closes the sky window) |
+| `press KEY` | pressed: `w a s d f e i o l m h r 1`-`9` `tab esc enter space f3 f4` (`f4` opens and closes the sky window) |
 | `camera YAW [PITCH [DISTANCE]]` | set; yaw 0 looks along +Z, 90 along +X; the pitch goes from -20 (looking up) to 83 degrees, the distance from 3 to 25 m |
 | `camera_behind` | the camera is behind the character |
 | `camera_stage world\|body\|face` | the camera begins to glide there (0.3 s); `camera` with a distance goes back to the world |
@@ -347,12 +357,15 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `pickup_all` | no own drops are left in view |
 | `inventory open`, `inventory close`, `help open`, `help close` | at once |
 | `panel performance` | at once; `press f3` opens and closes it |
-| `panel help\|inventory\|social\|none`, `social friends\|party\|guild` | the window or tab is open |
+| `panel help\|inventory\|social\|quests\|none`, `social friends\|party\|guild` | the window or tab is open |
 | `equip TEMPLATE`, `unequip [weapon\|head\|chest\|ring]` | the server has done it |
 | `use TEMPLATE` | the server has done it |
 | `walk_to_npc [KEY] [DISTANCE]`, `target npc`, `click npc` | there, selected |
 | `enter_portal` | on another map: walks into the nearest portal |
-| `shop open`, `shop close`, `shop buy`, `shop sell` | the window is open, closed, shows that tab |
+| `shop open`, `shop close`, `shop buy`, `shop sell` | the window is open (at the end of what the merchant says), closed, shows that tab |
+| `walk_to_person KEY [DISTANCE]` | there; `KEY` is an NPC or one of the people of the map |
+| `talk KEY`, `continue`, `choose TEXT`, `leave_talk` | the server has answered: with a line, something to choose, or the end. `TEXT` is a part of an option |
+| `quest_offer accept\|decline` | at once; the first quest that somebody of the party offers |
 | `buy TEMPLATE [N]`, `sell TEMPLATE [N]` | the server has done it |
 | `trade invite NAME`, `trade accept`, `trade decline` | asked the server |
 | `trade offer TEMPLATE`, `trade take_back TEMPLATE`, `trade gold N` | the server shows the new offer |
@@ -364,7 +377,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `guild create NAME`, `guild invite\|kick NAME`, `guild accept\|decline\|leave` | the server has done it |
 | `vfx NAME [carried] [at X Z] [target X Z]` | at once; plays the effect `assets/vfx/NAME.vfx`, or with `NAME:VARIANT` one of its variants (`campfire:blue`). Its origin is at the player's feet, or at that place of the map, on the ground. With `carried` the player carries it: the origin stays at the feet, and its points `hand_right`, `hand_left`, `head`, `chest`, `blade_base` and `blade_tip` follow the body. `target` gives it the point `target`, on the ground there, and turns the origin to face it. Fails if there is no such effect, or its file has errors, and names those that there are. Works in the showcase |
 | `vfx stop` | at once; everything that plays goes out softly, also the trails of blades |
-| `cue NAME` | showcase only: the pretend server does something. `cue townsfolk HOUR`, `townsfolk_walk PERSON FROM TO [METRES]` (already so far on the way), `townsfolk_put PERSON SPOT [PLACE]`, `townsfolk_crowd DOING` and `townsfolk_gone [PERSON]` are about the people of the town (`showcase/folk.rs`); `cue players_gone` takes the other players away |
+| `cue NAME` | showcase only: the pretend server does something. `cue townsfolk HOUR`, `townsfolk_walk PERSON FROM TO [METRES]` (already so far on the way), `townsfolk_put PERSON SPOT [PLACE]`, `townsfolk_crowd DOING` and `townsfolk_gone [PERSON]` are about the people of the town (`showcase/folk.rs`); `cue players_gone` takes the other players away; `story_kill MONSTER N`, `story_reach SPOT`, `story_notice TEXT`, `story_long` and `story_many` are about conversations and quests (`showcase/tale.rs`, which runs the real stories); `story_go MAP X Z`, `story_done STORY`, `story_stage STORY STAGE`, `story_offer STORY START` and `stories_reloaded` about what they do with the world (`showcase/around.rs`) |
 | `move_item TEMPLATE SLOT`, `destroy TEMPLATE` | the server has done it |
 | `respawn` | alive |
 | `screenshot FILE` | the PNG is written |
@@ -378,7 +391,8 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 `monster [KEY]`, `loot` (own, in view), `has_target`, `target_dead` (the last
 selected target died), `attacking`, `leaving`, `dead`, `item TEMPLATE` (in the bag),
 `equipped TEMPLATE`, `near X Z [RADIUS]`, `count TEMPLATE N`, `level N`, `skill_ready N`,
-`map KEY`, `npc [KEY]`, `portal`, `shop_open`, `friend NAME`,
+`map KEY`, `npc [KEY]`, `portal`, `shop_open`, `talking`, `usable` (E would use something), `quest_offer`, `option [TEXT]` (it can be chosen now),
+`quest STORY none|active|done|failed`, `quest STORY stage N`, `friend NAME`,
 `friend_online NAME`, `ignored NAME`, `party [NAME]`, `guild [NAME]`,
 `party_invite`, `guild_invite`, `chat TEXT` and `log TEXT` (a line contains
 it), `refused TEXT` (the last refusal contains it), `their_item TEMPLATE`,
@@ -457,7 +471,10 @@ step runs; for moments closer together, play the effect again (`vfx stop`, then
 | `melee.mmo` | fight in the middle of the wolves, seen from behind |
 | `os-input.ps1` | sends real window messages for clicks and keys |
 | `live.ps1` | two clients against a phase 2 backend: chat, party, portal, skills, loot, shop, trade (`live-a.mmo`, `live-b.mmo`) |
+| `talk.mmo` | open the shop by talking to the merchant, get a quest from the baker |
 | `showcase.mmo` | every window, offline (see above) |
+| `stories.mmo` | conversations, quest log, tracker, news and hints, offline; pictures in `screenshots/stories/` of the client, or in `--var dir=FOLDER` |
+| `stories-world.mmo` | marks, the party's offer, an area, an object with a time limit, somebody who follows, offline; pictures as above |
 | `vfx-trail.mmo` | the trail of the blade in a blow of the bandit and of the player, one blow in slow motion from two sides, and Whirlwind, offline; pictures in `screenshots/vfx/` |
 | `townsfolk.mmo` | townsfolk at work, walking and at their doors, offline; pictures in `screenshots/gfx/townsfolk/` |
 | `townsfolk-near.mmo` | the same from close by: names, light under roofs, tools in hands, seats; pictures in `screenshots/gfx/townsfolk-fixes/` |

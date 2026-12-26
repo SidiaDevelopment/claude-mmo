@@ -50,6 +50,8 @@ pub enum Pose {
 pub struct Spot {
     pub id: SpotId,
     pub key: String,
+    /// As it stands in a sentence: "the gate post". Quest logs show it.
+    pub name: String,
     /// Where one is while there, [x, z]; one for each who fits. Need not be walkable.
     pub places: Vec<[f32; 2]>,
     /// The walkable place in front of it, where all ways to it begin and end.
@@ -411,6 +413,9 @@ impl People {
             let key = &spot.key;
             if spot.places.is_empty() || !spot.places.iter().all(inside) {
                 return Err(format!("spot {key}: needs places inside the map"));
+            }
+            if spot.name.trim().is_empty() {
+                return Err(format!("spot {key}: has no name"));
             }
             if !walkable(&spot.step) {
                 return Err(format!("spot {key}: its step is not on walkable ground"));

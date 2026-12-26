@@ -4,6 +4,7 @@
 
 pub mod characters;
 pub mod chat;
+pub mod dialogue;
 pub mod help;
 pub mod hud;
 pub mod icons;
@@ -13,11 +14,13 @@ pub mod login;
 pub mod menu;
 pub mod performance;
 pub mod prompts;
+pub mod quests;
 pub mod scene_options;
 pub mod shop;
 pub mod sky;
 pub mod social;
 pub mod theme;
+pub mod tracker;
 pub mod trade;
 pub mod weather;
 pub mod window;
@@ -52,12 +55,24 @@ pub enum Action {
     QuitNow,
     ToggleAttack,
     UseSkill(usize),
-    /// Pick up loot, or open or close the shop.
+    /// Pick up loot, talk to somebody, or close the shop.
     Interact,
     UsePotion(Potion),
     Respawn,
     Item(ItemRequest),
+    /// The shop opens at the end of what the merchant says.
     OpenShop(EntityId),
+    TalkTo(EntityId),
+    /// After a line.
+    TalkOn,
+    /// One of the answers, from 0.
+    TalkChoose(u8),
+    TalkLeave,
+    /// To somebody of the party who has begun a quest.
+    QuestAnswer {
+        story: protocol::StoryId,
+        accept: bool,
+    },
     CloseShop,
     Buy {
         item: protocol::ItemId,
@@ -101,6 +116,7 @@ pub enum Dock {
     Help,
     Inventory,
     Social,
+    Quests,
 }
 
 /// Width of the frames at the left that windows leave free.
@@ -209,11 +225,15 @@ impl Panels {
             Some(Dock::Help) => help::show(ctx, world.data.game.logout.seconds, actions),
             Some(Dock::Inventory) => self.inventory.show(ctx, world, actions),
             Some(Dock::Social) => self.social.show(ctx, world, social, now, actions),
+            Some(Dock::Quests) => quests::show(ctx, world, actions),
             None => {}
         }
         self.trade.show(ctx, world, now, actions);
         self.shop.show(ctx, world, actions);
         prompts::show(ctx, world, social, now, actions);
+        if !world.dead && world.leaving.is_none() {
+            dialogue::show(ctx, world, actions);
+        }
         self.chat.show(ctx, social, actions);
     }
 }

@@ -222,7 +222,8 @@ fn run(options: Options) -> anyhow::Result<()> {
     }
     let preferences = PreferencesFile::open(options.settings_file(&data));
     let graphics_interface = preferences.preferences().graphics.interface;
-    let data = Arc::new(GameData::load(data)?);
+    let data_dir = data;
+    let data = Arc::new(GameData::load(&data_dir)?);
     let network = if options.showcase {
         Network::showcase(data.clone())
     } else {
@@ -254,7 +255,7 @@ fn run(options: Options) -> anyhow::Result<()> {
         ..Default::default()
     };
     let mut game = engine::run(config, |ctx| {
-        let mut client = Client::new(ctx, data, &assets, network, preferences)?;
+        let mut client = Client::new(ctx, (data, data_dir), &assets, network, preferences)?;
         if let Some(account) = account {
             client.use_account(account);
         }

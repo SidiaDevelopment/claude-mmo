@@ -5,6 +5,7 @@
 pub mod harness;
 pub mod process;
 pub mod stage;
+pub mod tale;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -484,6 +485,7 @@ impl TestCore {
             secret: SECRET.into(),
             data_dir: data_dir(),
             logout_seconds: None,
+            story_reload: false,
         };
         let (stop, stopped) = oneshot::channel::<()>();
         let running = tokio::spawn(service::run(

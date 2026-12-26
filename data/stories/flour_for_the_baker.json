@@ -1,0 +1,428 @@
+{
+  "id": 2,
+  "key": "flour_for_the_baker",
+  "name": "Flour for the baker",
+  "quest": {
+    "summary": "Osric Crumb needs two sacks of flour from the mill.",
+    "repeatable": false,
+    "line": "Trouble at the gate",
+    "order": 1,
+    "requires": [],
+    "level": 1,
+    "share": false
+  },
+  "vars": [],
+  "last_var": 0,
+  "last_node": 31,
+  "nodes": [
+    {
+      "id": 1,
+      "kind": "talk",
+      "at": [
+        0,
+        260
+      ],
+      "who": "baker",
+      "topic": "Do you need a hand?",
+      "during": "before",
+      "when": null,
+      "next": 2
+    },
+    {
+      "id": 2,
+      "kind": "say",
+      "at": [
+        260,
+        260
+      ],
+      "speaker": "",
+      "text": "Do I ever. Corwin has two sacks of flour for me at the mill, and since the wolves are about, no carter wants to drive. Would you fetch them?",
+      "next": 3
+    },
+    {
+      "id": 3,
+      "kind": "choice",
+      "at": [
+        580,
+        260
+      ],
+      "options": [
+        {
+          "text": "I will fetch them.",
+          "when": null,
+          "to": 5,
+          "once": false
+        },
+        {
+          "text": "What is in it for me?",
+          "when": null,
+          "to": 4,
+          "once": false
+        },
+        {
+          "text": "Not now.",
+          "when": null,
+          "to": null,
+          "once": false
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "kind": "say",
+      "at": [
+        840,
+        260
+      ],
+      "speaker": "",
+      "text": "Forty gold, and three of the potions my sister brews. That is fair for a walk to the mill.",
+      "next": 3
+    },
+    {
+      "id": 5,
+      "kind": "start",
+      "at": [
+        840,
+        0
+      ],
+      "next": 6
+    },
+    {
+      "id": 6,
+      "kind": "stage",
+      "at": [
+        1100,
+        0
+      ],
+      "text": "Get two sacks of flour from Corwin Grist, the miller.",
+      "objectives": [
+        {
+          "kind": "collect",
+          "target": {
+            "from": 28
+          },
+          "count": {
+            "from": 30
+          }
+        }
+      ],
+      "done": 7,
+      "time_limit": 0,
+      "timeout": null,
+      "lost": null,
+      "busy": ""
+    },
+    {
+      "id": 7,
+      "kind": "notify",
+      "at": [
+        1160,
+        260
+      ],
+      "text": "You have the flour. Osric is waiting for it.",
+      "next": 8
+    },
+    {
+      "id": 8,
+      "kind": "stage",
+      "at": [
+        1620,
+        0
+      ],
+      "text": "Bring the two sacks of flour to Osric Crumb, the baker.",
+      "objectives": [],
+      "done": null,
+      "time_limit": 0,
+      "timeout": null,
+      "lost": null,
+      "busy": ""
+    },
+    {
+      "id": 9,
+      "kind": "talk",
+      "at": [
+        1120,
+        920
+      ],
+      "who": "miller",
+      "topic": "Osric sends me for his flour.",
+      "during": "active",
+      "when": 26,
+      "next": 10
+    },
+    {
+      "id": 10,
+      "kind": "say",
+      "at": [
+        1380,
+        920
+      ],
+      "speaker": "",
+      "text": "About time. They have been standing here since yesterday, two sacks, paid for.",
+      "next": 11
+    },
+    {
+      "id": 11,
+      "kind": "exchange",
+      "at": [
+        1640,
+        920
+      ],
+      "take": [],
+      "take_gold": 0,
+      "give": [
+        {
+          "item": {
+            "from": 28
+          },
+          "count": {
+            "from": 30
+          }
+        }
+      ],
+      "give_gold": 0,
+      "give_xp": 0,
+      "ok": 12,
+      "failed": 13
+    },
+    {
+      "id": 12,
+      "kind": "say",
+      "at": [
+        1900,
+        920
+      ],
+      "speaker": "",
+      "text": "Mind your back, {player}. And keep them dry!",
+      "next": null
+    },
+    {
+      "id": 13,
+      "kind": "say",
+      "at": [
+        1900,
+        1180
+      ],
+      "speaker": "",
+      "text": "And where do you want to put them? Make some room in your bag first.",
+      "next": null
+    },
+    {
+      "id": 14,
+      "kind": "talk",
+      "at": [
+        1100,
+        380
+      ],
+      "who": "baker",
+      "topic": "About the flour...",
+      "during": {
+        "stage": 6
+      },
+      "when": null,
+      "next": 15
+    },
+    {
+      "id": 15,
+      "kind": "say",
+      "at": [
+        1360,
+        380
+      ],
+      "speaker": "",
+      "text": "The mill is on the other side of the stream, {player}. You cannot miss the sails.",
+      "next": null
+    },
+    {
+      "id": 16,
+      "kind": "talk",
+      "at": [
+        1620,
+        360
+      ],
+      "who": "baker",
+      "topic": "I have your flour.",
+      "during": {
+        "stage": 8
+      },
+      "when": null,
+      "next": 17
+    },
+    {
+      "id": 17,
+      "kind": "branch",
+      "at": [
+        1880,
+        360
+      ],
+      "when": 27,
+      "yes": 18,
+      "no": 22
+    },
+    {
+      "id": 18,
+      "kind": "say",
+      "at": [
+        2140,
+        360
+      ],
+      "speaker": "",
+      "text": "Two sacks, and dry ones! You have saved my morning, {player}. Here is what I promised.",
+      "next": 31
+    },
+    {
+      "id": 20,
+      "kind": "finish",
+      "at": [
+        2720,
+        0
+      ],
+      "outcome": "done"
+    },
+    {
+      "id": 22,
+      "kind": "say",
+      "at": [
+        2140,
+        580
+      ],
+      "speaker": "",
+      "text": "I see no two sacks, {player}. If you have lost them, ask Corwin for others.",
+      "next": null
+    },
+    {
+      "id": 23,
+      "kind": "talk",
+      "at": [
+        2720,
+        260
+      ],
+      "who": "baker",
+      "topic": "How is the bread?",
+      "during": "done",
+      "when": null,
+      "next": 24
+    },
+    {
+      "id": 24,
+      "kind": "say",
+      "at": [
+        2980,
+        260
+      ],
+      "speaker": "",
+      "text": "Better than ever, thanks to you, {player}. But I need a carter, not a hero with a sack. Speak to Berta Pike at the gate: she wants somebody for those wolves.",
+      "next": null
+    },
+    {
+      "id": 26,
+      "kind": "compare",
+      "at": [
+        1100,
+        820
+      ],
+      "a": {
+        "from": 29
+      },
+      "op": "<",
+      "b": {
+        "from": 30
+      }
+    },
+    {
+      "id": 27,
+      "kind": "compare",
+      "at": [
+        1860,
+        260
+      ],
+      "a": {
+        "from": 29
+      },
+      "op": ">=",
+      "b": {
+        "from": 30
+      }
+    },
+    {
+      "id": 28,
+      "kind": "item",
+      "at": [
+        860,
+        -120
+      ],
+      "item": "flour_sack"
+    },
+    {
+      "id": 30,
+      "kind": "number",
+      "at": [
+        940,
+        -60
+      ],
+      "value": 2
+    },
+    {
+      "id": 29,
+      "kind": "carried",
+      "at": [
+        1620,
+        260
+      ],
+      "item": {
+        "from": 28
+      }
+    },
+    {
+      "id": 31,
+      "kind": "piece",
+      "at": [
+        2400,
+        360
+      ],
+      "piece": "pay_for_it",
+      "slots": [
+        {
+          "input": 1,
+          "takes": "item",
+          "value": {
+            "from": 28
+          }
+        },
+        {
+          "input": 2,
+          "takes": "number",
+          "value": {
+            "from": 30
+          }
+        },
+        {
+          "input": 3,
+          "takes": "item",
+          "value": "health_potion"
+        },
+        {
+          "input": 4,
+          "takes": "number",
+          "value": 3
+        },
+        {
+          "input": 5,
+          "takes": "number",
+          "value": 40
+        },
+        {
+          "input": 6,
+          "takes": "number",
+          "value": 80
+        }
+      ],
+      "exits": [
+        {
+          "exit": "paid",
+          "to": 20
+        }
+      ]
+    }
+  ]
+}

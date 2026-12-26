@@ -26,6 +26,8 @@ fn map(terrain: Option<Terrain>, obstacle: Vec<Obstacle>) -> MapDef {
         safe: false,
         portal: vec![],
         npc: vec![],
+        area: vec![],
+        object: vec![],
         terrain: terrain.map(Arc::new),
     }
 }

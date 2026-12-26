@@ -21,6 +21,7 @@ mod pair;
 mod playthrough;
 mod seed;
 mod suite;
+mod talker;
 mod thin;
 mod view;
 
@@ -124,6 +125,9 @@ enum Check {
     Trade,
     /// Map changes broken off at every stage.
     Transfer,
+    /// One bot does all quests, up to the men behind the wolves. Takes one or
+    /// two days of the world, 60 minutes each by default; not in the suite.
+    Quests,
     /// Chat and social are killed again and again while bots fight.
     EdgeKill,
 }
@@ -227,6 +231,7 @@ async fn run_check(name: Check, args: &BackendArgs, seed: Option<u64>) -> anyhow
         Check::Social => checks::social(backend).await,
         Check::Trade => checks::trade(backend).await,
         Check::Transfer => checks::transfer(backend).await,
+        Check::Quests => checks::quests(backend).await,
         Check::EdgeKill => checks::edge_kill(backend).await,
     }?;
     passed(&summary);

@@ -214,9 +214,10 @@ impl FakeServer {
         }
         self.send_stats();
         self.remove(id);
+        self.story_kill(def.id);
     }
 
-    fn gain_xp(&mut self, amount: u32) {
+    pub(super) fn gain_xp(&mut self, amount: u32) {
         let before = self.stats().level;
         self.total_xp += u64::from(amount);
         self.event(GameEvent::XpGained { amount });
@@ -235,6 +236,7 @@ impl FakeServer {
         };
         if self.gain(item, 1) {
             self.remove(drop);
+            self.story_item(item);
         } else {
             self.reject(ActionKind::PickUp, ActionError::BagFull);
         }
@@ -427,7 +429,7 @@ impl FakeServer {
         true
     }
 
-    fn turned(&mut self, id: EntityId) {
+    pub(super) fn turned(&mut self, id: EntityId) {
         if let Some(moved) = self.move_of(id) {
             let update = protocol::MoveUpdate {
                 tick: self.tick,
@@ -439,7 +441,7 @@ impl FakeServer {
     }
 }
 
-fn turn(mob: &mut Mob, towards: Vec3) {
+pub(super) fn turn(mob: &mut Mob, towards: Vec3) {
     let (dx, dz) = (towards.x - mob.position.x, towards.z - mob.position.z);
     if dx.hypot(dz) > 0.05 {
         mob.yaw = dx.atan2(dz);

@@ -12,7 +12,7 @@ use super::entities::{Entity, Kind};
 use super::inventory::describe;
 use super::log::Tone;
 use super::names::{known, stack_name};
-use super::{to_glam, Banner, Leaving, World};
+use super::{to_glam, Leaving, World};
 use crate::text;
 use gamedata::SkillEffect;
 
@@ -139,6 +139,19 @@ impl World {
                 }
             }
             GameEvent::Trade(event) => self.on_trade(&event, now),
+            GameEvent::TalkLine { .. }
+            | GameEvent::TalkOptions { .. }
+            | GameEvent::TalkEnded { .. }
+            | GameEvent::Quest { .. }
+            | GameEvent::Notice { .. } => self.on_talk(event, now),
+            GameEvent::Marks { marks } => self.on_marks(marks),
+            GameEvent::Useful { objects } => self.useful = objects,
+            GameEvent::QuestOffered {
+                story,
+                from,
+                seconds,
+            } => self.on_offer((story, from, seconds), now),
+            GameEvent::StoriesReloaded => self.on_reload(),
             GameEvent::Logout(event) => self.on_logout(&event, now),
         }
     }
@@ -257,11 +270,8 @@ impl World {
             self.stats.level = level;
             let text = format!("You reached level {level}!");
             self.log.add(Tone::Gain, text, now);
-            self.banner = Some(Banner {
-                title: format!("Level {level}"),
-                text: "You are stronger now. Health and mana are restored.".into(),
-                start: now,
-            });
+            let text = "You are stronger now. Health and mana are restored.";
+            self.announce(format!("Level {level}"), text.into(), now);
         } else if let Some(entity) = self.entities.get_mut(&id) {
             let text = format!("{} reached level {level}.", entity.name);
             if let Kind::Player { level: shown, .. } = &mut entity.kind {
@@ -311,6 +321,7 @@ impl World {
         if id == self.you {
             self.dead = true;
             self.banner = None;
+            self.announced.clear();
             self.stats.hp = 0;
             // The server ends the attack by itself.
             self.attacking = false;
@@ -337,6 +348,7 @@ impl World {
     }
 
     fn despawn(&mut self, id: EntityId, now: f64) {
+        self.marks.remove(&id);
         let Some(entity) = self.entities.remove(&id) else {
             return;
         };

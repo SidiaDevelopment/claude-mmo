@@ -11,7 +11,7 @@ use engine::{
     SurfaceDetail, WaterQuality,
 };
 
-use super::condition::{Condition, Number, TradeState};
+use super::condition::{Condition, Number, QuestIs, TradeState};
 use super::film::Pose;
 use crate::game::Destination;
 use crate::preferences::{
@@ -176,6 +176,8 @@ pub enum Who {
     NearestMonster(Option<String>),
     Player(String),
     Npc(Option<String>),
+    /// An NPC or somebody of the town.
+    Somebody(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -319,6 +321,14 @@ pub enum Step {
     SocialTab(Tab),
     Use(String),
     Shop(bool),
+    /// Begins a conversation with somebody in reach.
+    Talk(String),
+    TalkOn,
+    /// The option with this in it.
+    Choose(String),
+    LeaveTalk,
+    /// To the first quest that somebody of the party offers.
+    QuestOffer(bool),
     ShopTab {
         selling: bool,
     },
@@ -804,11 +814,25 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
             who: Who::Npc(args.optional_word()),
             stop: args.optional_number("a distance")?.unwrap_or(2.5),
         },
+        "walk_to_person" => Step::WalkToEntity {
+            who: Who::Somebody(args.word("a person or NPC")?.to_owned()),
+            stop: args.optional_number("a distance")?.unwrap_or(2.5),
+        },
+        "talk" => Step::Talk(args.word("a person or NPC")?.to_owned()),
+        "continue" => Step::TalkOn,
+        "choose" => Step::Choose(args.remaining("a part of an option")?),
+        "leave_talk" => Step::LeaveTalk,
+        "quest_offer" => match args.word("accept or decline")? {
+            "accept" => Step::QuestOffer(true),
+            "decline" => Step::QuestOffer(false),
+            other => bail!("expected accept or decline, not {other:?}"),
+        },
         "enter_portal" => Step::EnterPortal,
         "panel" => match args.word("a panel")? {
             "help" => Step::Panel(Some(Dock::Help)),
             "inventory" => Step::Panel(Some(Dock::Inventory)),
             "social" => Step::Panel(Some(Dock::Social)),
+            "quests" => Step::Panel(Some(Dock::Quests)),
             "performance" => Step::PerformanceWindow,
             "none" => Step::Panel(None),
             other => bail!("there is no panel {other:?}"),
@@ -964,6 +988,25 @@ fn condition(args: &mut Args) -> Result<Condition> {
         "npc" => Condition::Npc(args.optional_word()),
         "portal" => Condition::Portal,
         "shop_open" => Condition::ShopOpen,
+        "talking" => Condition::Talking,
+        "usable" => Condition::Usable,
+        "quest_offer" => Condition::QuestOffer,
+        "option" => Condition::Option(args.remaining("a part of an option").ok()),
+        "quest" => {
+            let key = args.word("the key of a story")?.to_owned();
+            let state = match args.word("none, active, stage, done or failed")? {
+                "none" => QuestIs::None,
+                "active" => QuestIs::Active,
+                "stage" => {
+                    let stage = args.whole("the number of a stage")?;
+                    QuestIs::Stage(stage.try_into().context("no stage has this number")?)
+                }
+                "done" => QuestIs::Done,
+                "failed" => QuestIs::Failed,
+                other => bail!("a quest is never {other:?}"),
+            };
+            Condition::Quest(key, state)
+        }
         "their_item" => Condition::TheirItem(args.word("an item template")?.to_owned()),
         "their_gold" => Condition::TheirGold(args.whole("gold")?.into()),
         "chat" => Condition::Chat(args.remaining("a part of a line")?),
@@ -1026,6 +1069,8 @@ fn key(name: &str) -> Result<KeyCode> {
         "h" => KeyCode::KeyH,
         "r" => KeyCode::KeyR,
         "o" => KeyCode::KeyO,
+        "l" => KeyCode::KeyL,
+        "space" => KeyCode::Space,
         "m" => KeyCode::KeyM,
         "1" => KeyCode::Digit1,
         "2" => KeyCode::Digit2,
@@ -1033,6 +1078,9 @@ fn key(name: &str) -> Result<KeyCode> {
         "4" => KeyCode::Digit4,
         "5" => KeyCode::Digit5,
         "6" => KeyCode::Digit6,
+        "7" => KeyCode::Digit7,
+        "8" => KeyCode::Digit8,
+        "9" => KeyCode::Digit9,
         "enter" => KeyCode::Enter,
         "tab" => KeyCode::Tab,
         "esc" => KeyCode::Escape,
@@ -1301,6 +1349,36 @@ mod tests {
     }
 
     #[test]
+    fn steps_of_a_conversation() {
+        let option = "What is in it for me?".to_owned();
+        assert_eq!(
+            steps(
+                "walk_to_person baker\ntalk baker\ncontinue\nchoose What is in it for me?\n\
+                 leave_talk\nexpect option What is in it for me?\nexpect quest wolves stage 10\n\
+                 expect not quest wolves done"
+            ),
+            [
+                Step::WalkToEntity {
+                    who: Who::Somebody("baker".into()),
+                    stop: 2.5
+                },
+                Step::Talk("baker".into()),
+                Step::TalkOn,
+                Step::Choose(option.clone()),
+                Step::LeaveTalk,
+                Step::Expect(Condition::Option(Some(option))),
+                Step::Expect(Condition::Quest("wolves".into(), QuestIs::Stage(10))),
+                Step::Expect(Condition::Not(Box::new(Condition::Quest(
+                    "wolves".into(),
+                    QuestIs::Done
+                )))),
+            ]
+        );
+        assert!(error("expect quest wolves stage 70000").contains("no stage"));
+        assert!(error("expect quest wolves half").contains("never"));
+    }
+
+    #[test]
     fn steps_of_a_film() {
         let s = steps(
             "film_rate 60\ninterface off\nstand_still_at off\npose 0 1 2 3 4 5 6\n\
@@ -1415,7 +1493,7 @@ mod tests {
             ("vfx", "the name of an effect"),
             ("vfx ../secret", "not the name of an effect"),
             ("vfx explosion.vfx", "not the name of an effect"),
-            ("vfx explosion 3 4", "expected at X Z or target X Z"),
+            ("vfx explosion 3 4", "at X Z or target X Z"),
             ("vfx explosion at 3", "expected z"),
             ("vfx explosion target here 4", "not a number"),
             ("vfx explosion at 1 2 at 3 4", "`at` is there twice"),

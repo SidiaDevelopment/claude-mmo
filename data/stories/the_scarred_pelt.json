@@ -1,0 +1,908 @@
+{
+  "id": 5,
+  "key": "the_scarred_pelt",
+  "name": "The scarred pelt",
+  "quest": {
+    "summary": "Some of the wolves had scars from iron traps, and nobody in Stonebridge hunts with iron. Berta Pike wants to know who does.",
+    "repeatable": false,
+    "line": "Trouble at the gate",
+    "order": 3,
+    "requires": [
+      "wolves_at_the_gate"
+    ],
+    "level": 3,
+    "share": false
+  },
+  "vars": [
+    {
+      "id": 1,
+      "name": "knows why"
+    },
+    {
+      "id": 2,
+      "name": "knows who"
+    }
+  ],
+  "last_var": 2,
+  "last_node": 70,
+  "nodes": [
+    {
+      "id": 1,
+      "kind": "talk",
+      "at": [
+        0,
+        300
+      ],
+      "who": "guard",
+      "topic": "What about those scars?",
+      "during": "before",
+      "when": null,
+      "next": 2
+    },
+    {
+      "id": 2,
+      "kind": "say",
+      "at": [
+        260,
+        300
+      ],
+      "speaker": "",
+      "text": "You have seen it too, {player}? Those wolves had scars from iron traps. They did not come to the gate because they were hungry. Something drove them.",
+      "next": 3
+    },
+    {
+      "id": 3,
+      "kind": "say",
+      "at": [
+        520,
+        300
+      ],
+      "speaker": "",
+      "text": "Rulf Hyde, the tanner, reads a pelt like others read a letter. Would you take one to him?",
+      "next": 4
+    },
+    {
+      "id": 4,
+      "kind": "choice",
+      "at": [
+        840,
+        300
+      ],
+      "options": [
+        {
+          "text": "I will ask him.",
+          "when": null,
+          "to": 5,
+          "once": false
+        },
+        {
+          "text": "Not today.",
+          "when": null,
+          "to": null,
+          "once": false
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "kind": "start",
+      "at": [
+        1100,
+        0
+      ],
+      "next": 6
+    },
+    {
+      "id": 6,
+      "kind": "set",
+      "at": [
+        1360,
+        0
+      ],
+      "var": 1,
+      "op": "=",
+      "value": 0,
+      "next": 49
+    },
+    {
+      "id": 7,
+      "kind": "stage",
+      "at": [
+        2120,
+        0
+      ],
+      "text": "Take a wolf pelt to Rulf Hyde, the tanner. He works at the vats beyond the stream.",
+      "objectives": [
+        {
+          "kind": "collect",
+          "target": {
+            "from": 54
+          },
+          "count": 1
+        }
+      ],
+      "done": null,
+      "time_limit": 0,
+      "timeout": null,
+      "lost": null,
+      "busy": ""
+    },
+    {
+      "id": 8,
+      "kind": "talk",
+      "at": [
+        2120,
+        360
+      ],
+      "who": {
+        "from": 63
+      },
+      "topic": "Can you read the scar on this pelt?",
+      "during": {
+        "stage": 7,
+        "ready": true
+      },
+      "when": null,
+      "next": 9
+    },
+    {
+      "id": 9,
+      "kind": "say",
+      "at": [
+        2380,
+        360
+      ],
+      "speaker": "",
+      "text": "Give it here. Hm. Iron teeth, and a chain. That is no hunter's trap: it holds the animal and lets it go again, wild with fear.",
+      "next": 10
+    },
+    {
+      "id": 10,
+      "kind": "choice",
+      "at": [
+        2700,
+        360
+      ],
+      "options": [
+        {
+          "text": "Why would anybody do that?",
+          "when": null,
+          "to": 11,
+          "once": false
+        },
+        {
+          "text": "Who could have found such a trap?",
+          "when": null,
+          "to": 13,
+          "once": false
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "kind": "set",
+      "at": [
+        2960,
+        360
+      ],
+      "var": 1,
+      "op": "=",
+      "value": 1,
+      "next": 12
+    },
+    {
+      "id": 12,
+      "kind": "say",
+      "at": [
+        3220,
+        360
+      ],
+      "speaker": "",
+      "text": "To drive a pack where you want it. To the gate, say, so that nobody looks at the road.",
+      "next": 13
+    },
+    {
+      "id": 13,
+      "kind": "say",
+      "at": [
+        2960,
+        600
+      ],
+      "speaker": "",
+      "text": "Ask Hake Birch, the woodcutter. He is out there every day. And leave the pelt with me, it is a good one: {box:56} gold for it.",
+      "next": 14
+    },
+    {
+      "id": 14,
+      "kind": "exchange",
+      "at": [
+        3220,
+        600
+      ],
+      "take": [
+        {
+          "item": {
+            "from": 54
+          },
+          "count": 1
+        }
+      ],
+      "take_gold": 0,
+      "give": [],
+      "give_gold": {
+        "from": 56
+      },
+      "give_xp": 0,
+      "ok": 15,
+      "failed": null
+    },
+    {
+      "id": 15,
+      "kind": "stage",
+      "at": [
+        3480,
+        0
+      ],
+      "text": "Ask Hake Birch, the woodcutter, about iron traps. He works near the gate.",
+      "objectives": [],
+      "done": null,
+      "time_limit": 0,
+      "timeout": null,
+      "lost": null,
+      "busy": ""
+    },
+    {
+      "id": 16,
+      "kind": "talk",
+      "at": [
+        2120,
+        1060
+      ],
+      "who": {
+        "from": 63
+      },
+      "topic": "Berta sends me about a pelt.",
+      "during": {
+        "stage": 7
+      },
+      "when": 41,
+      "next": 17
+    },
+    {
+      "id": 17,
+      "kind": "say",
+      "at": [
+        2380,
+        1060
+      ],
+      "speaker": "",
+      "text": "Then bring me one. There are enough wolves in the Meadow, and I cannot read what I cannot touch.",
+      "next": null
+    },
+    {
+      "id": 18,
+      "kind": "talk",
+      "at": [
+        3480,
+        420
+      ],
+      "who": "woodcutter",
+      "topic": "Have you seen any iron traps?",
+      "during": {
+        "stage": 15
+      },
+      "when": null,
+      "next": 19
+    },
+    {
+      "id": 19,
+      "kind": "say",
+      "at": [
+        3740,
+        420
+      ],
+      "speaker": "",
+      "text": "Seen? I have stepped into one. It hangs in my shed, what is left of it.",
+      "next": 20
+    },
+    {
+      "id": 20,
+      "kind": "choice",
+      "at": [
+        4060,
+        420
+      ],
+      "options": [
+        {
+          "text": "Berta Pike sends me. She needs it.",
+          "when": null,
+          "to": 24,
+          "once": false
+        },
+        {
+          "text": "Here are ten gold for your foot. What else do you know?",
+          "when": 52,
+          "to": 21,
+          "once": true
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "kind": "exchange",
+      "at": [
+        4320,
+        680
+      ],
+      "take": [],
+      "take_gold": {
+        "from": 59
+      },
+      "give": [],
+      "give_gold": 0,
+      "give_xp": 0,
+      "ok": 22,
+      "failed": 24
+    },
+    {
+      "id": 22,
+      "kind": "set",
+      "at": [
+        4580,
+        680
+      ],
+      "var": 2,
+      "op": "=",
+      "value": 1,
+      "next": 64
+    },
+    {
+      "id": 23,
+      "kind": "say",
+      "at": [
+        5100,
+        680
+      ],
+      "speaker": "",
+      "text": "You are a decent one. There were men with it, five or so, and one had a purse too fine for his coat. They camp in the Meadow, far from the gate.",
+      "next": 24
+    },
+    {
+      "id": 24,
+      "kind": "say",
+      "at": [
+        4320,
+        420
+      ],
+      "speaker": "",
+      "text": "Take it. There is a mark on the iron. I cannot make sense of it.",
+      "next": 25
+    },
+    {
+      "id": 25,
+      "kind": "exchange",
+      "at": [
+        4580,
+        420
+      ],
+      "take": [],
+      "take_gold": 0,
+      "give": [
+        {
+          "item": {
+            "from": 55
+          },
+          "count": 1
+        }
+      ],
+      "give_gold": 0,
+      "give_xp": 0,
+      "ok": 26,
+      "failed": 27
+    },
+    {
+      "id": 26,
+      "kind": "stage",
+      "at": [
+        6020,
+        0
+      ],
+      "text": "Show the broken trap to Berta Pike, and tell her what you know. A purse that was stolen in the Meadow would convince her too.",
+      "objectives": [
+        {
+          "kind": "collect",
+          "target": {
+            "from": 55
+          },
+          "count": 1
+        }
+      ],
+      "done": null,
+      "time_limit": 0,
+      "timeout": null,
+      "lost": null,
+      "busy": ""
+    },
+    {
+      "id": 27,
+      "kind": "say",
+      "at": [
+        4840,
+        420
+      ],
+      "speaker": "",
+      "text": "Your bag is full. Make some room, it is a heavy thing.",
+      "next": null
+    },
+    {
+      "id": 28,
+      "kind": "talk",
+      "at": [
+        6020,
+        460
+      ],
+      "who": "woodcutter",
+      "topic": "I have lost the trap.",
+      "during": {
+        "stage": 26
+      },
+      "when": 44,
+      "next": 67
+    },
+    {
+      "id": 29,
+      "kind": "say",
+      "at": [
+        6540,
+        720
+      ],
+      "speaker": "",
+      "text": "Lost it? You are lucky, there was a second one.",
+      "next": 30
+    },
+    {
+      "id": 30,
+      "kind": "exchange",
+      "at": [
+        6800,
+        460
+      ],
+      "take": [],
+      "take_gold": 0,
+      "give": [
+        {
+          "item": {
+            "from": 55
+          },
+          "count": 1
+        }
+      ],
+      "give_gold": 0,
+      "give_xp": 0,
+      "ok": null,
+      "failed": 27
+    },
+    {
+      "id": 31,
+      "kind": "talk",
+      "at": [
+        6020,
+        1160
+      ],
+      "who": "guard",
+      "topic": "Look at this trap.",
+      "during": {
+        "stage": 26,
+        "ready": true
+      },
+      "when": null,
+      "next": 32
+    },
+    {
+      "id": 32,
+      "kind": "branch",
+      "at": [
+        6280,
+        1160
+      ],
+      "when": 46,
+      "yes": 33,
+      "no": 36
+    },
+    {
+      "id": 33,
+      "kind": "say",
+      "at": [
+        6540,
+        1160
+      ],
+      "speaker": "",
+      "text": "So there are men in the Meadow. They drive the wolves to my gate, and while I stand here they rob the road. That is worth more than I promised, {player}.",
+      "next": 65
+    },
+    {
+      "id": 35,
+      "kind": "finish",
+      "at": [
+        7120,
+        0
+      ],
+      "outcome": "done"
+    },
+    {
+      "id": 36,
+      "kind": "say",
+      "at": [
+        6540,
+        1380
+      ],
+      "speaker": "",
+      "text": "Iron, and a mark on it. So it was men who did this. But who, and how many? It is a beginning, {player}.",
+      "next": 37
+    },
+    {
+      "id": 37,
+      "kind": "exchange",
+      "at": [
+        6800,
+        1380
+      ],
+      "take": [
+        {
+          "item": {
+            "from": 55
+          },
+          "count": 1
+        }
+      ],
+      "take_gold": 0,
+      "give": [],
+      "give_gold": 50,
+      "give_xp": 180,
+      "ok": 35,
+      "failed": null
+    },
+    {
+      "id": 39,
+      "kind": "talk",
+      "at": [
+        7120,
+        300
+      ],
+      "who": "guard",
+      "topic": "What about the mark on the trap?",
+      "during": "done",
+      "when": null,
+      "next": 50
+    },
+    {
+      "id": 41,
+      "kind": "not",
+      "at": [
+        2140,
+        960
+      ],
+      "input": 42
+    },
+    {
+      "id": 42,
+      "kind": "is",
+      "at": [
+        2100,
+        860
+      ],
+      "what": "stage_ready",
+      "value": true
+    },
+    {
+      "id": 44,
+      "kind": "compare",
+      "at": [
+        6000,
+        360
+      ],
+      "a": {
+        "from": 57
+      },
+      "op": "=",
+      "b": 0
+    },
+    {
+      "id": 45,
+      "kind": "and",
+      "at": [
+        5900,
+        960
+      ],
+      "inputs": [
+        47,
+        51
+      ]
+    },
+    {
+      "id": 46,
+      "kind": "or",
+      "at": [
+        6300,
+        1060
+      ],
+      "inputs": [
+        45,
+        48
+      ]
+    },
+    {
+      "id": 47,
+      "kind": "compare",
+      "at": [
+        5600,
+        860
+      ],
+      "a": {
+        "from": 61
+      },
+      "op": "=",
+      "b": 1
+    },
+    {
+      "id": 48,
+      "kind": "compare",
+      "at": [
+        6640,
+        960
+      ],
+      "a": {
+        "from": 62
+      },
+      "op": ">=",
+      "b": 1
+    },
+    {
+      "id": 49,
+      "kind": "set",
+      "at": [
+        1620,
+        0
+      ],
+      "var": 2,
+      "op": "=",
+      "value": 0,
+      "next": 7
+    },
+    {
+      "id": 50,
+      "kind": "say",
+      "at": [
+        7380,
+        300
+      ],
+      "speaker": "",
+      "text": "It is a ship's mark, that much I can see. Captain Aldous knows them all. By day he looks out over the harbour.",
+      "next": null
+    },
+    {
+      "id": 51,
+      "kind": "compare",
+      "at": [
+        6120,
+        860
+      ],
+      "a": {
+        "from": 60
+      },
+      "op": "=",
+      "b": 1
+    },
+    {
+      "id": 52,
+      "kind": "compare",
+      "at": [
+        3860,
+        300
+      ],
+      "a": {
+        "from": 58
+      },
+      "op": ">=",
+      "b": {
+        "from": 59
+      }
+    },
+    {
+      "id": 54,
+      "kind": "item",
+      "at": [
+        1880,
+        -60
+      ],
+      "item": "wolf_pelt"
+    },
+    {
+      "id": 56,
+      "kind": "roll",
+      "at": [
+        2800,
+        520
+      ],
+      "from": 6,
+      "to": 9
+    },
+    {
+      "id": 55,
+      "kind": "item",
+      "at": [
+        5780,
+        -60
+      ],
+      "item": "broken_trap"
+    },
+    {
+      "id": 57,
+      "kind": "carried",
+      "at": [
+        5760,
+        360
+      ],
+      "item": {
+        "from": 55
+      }
+    },
+    {
+      "id": 58,
+      "kind": "gold",
+      "at": [
+        3740,
+        300
+      ]
+    },
+    {
+      "id": 59,
+      "kind": "number",
+      "at": [
+        3700,
+        340
+      ],
+      "value": 10
+    },
+    {
+      "id": 60,
+      "kind": "var",
+      "at": [
+        5880,
+        860
+      ],
+      "var": 2
+    },
+    {
+      "id": 61,
+      "kind": "var",
+      "at": [
+        5360,
+        860
+      ],
+      "var": 1
+    },
+    {
+      "id": 62,
+      "kind": "carried",
+      "at": [
+        6400,
+        960
+      ],
+      "item": "stolen_coin_purse"
+    },
+    {
+      "id": 63,
+      "kind": "person",
+      "at": [
+        1880,
+        300
+      ],
+      "person": "tanner"
+    },
+    {
+      "id": 64,
+      "kind": "change_regard",
+      "at": [
+        4840,
+        680
+      ],
+      "who": "woodcutter",
+      "by": 15,
+      "next": 23
+    },
+    {
+      "id": 65,
+      "kind": "piece",
+      "at": [
+        6800,
+        1160
+      ],
+      "piece": "pay_for_it",
+      "slots": [
+        {
+          "input": 1,
+          "takes": "item",
+          "value": {
+            "from": 55
+          }
+        },
+        {
+          "input": 2,
+          "takes": "number",
+          "value": 1
+        },
+        {
+          "input": 3,
+          "takes": "item",
+          "value": "health_potion"
+        },
+        {
+          "input": 4,
+          "takes": "number",
+          "value": 2
+        },
+        {
+          "input": 5,
+          "takes": "number",
+          "value": 90
+        },
+        {
+          "input": 6,
+          "takes": "number",
+          "value": 220
+        }
+      ],
+      "exits": [
+        {
+          "exit": "paid",
+          "to": 35
+        }
+      ]
+    },
+    {
+      "id": 67,
+      "kind": "branch",
+      "at": [
+        6280,
+        460
+      ],
+      "when": 68,
+      "yes": 70,
+      "no": 29
+    },
+    {
+      "id": 68,
+      "kind": "compare",
+      "at": [
+        6260,
+        300
+      ],
+      "a": {
+        "from": 69
+      },
+      "op": ">",
+      "b": 0
+    },
+    {
+      "id": 69,
+      "kind": "regard",
+      "at": [
+        6020,
+        300
+      ],
+      "who": "woodcutter"
+    },
+    {
+      "id": 70,
+      "kind": "say",
+      "at": [
+        6540,
+        460
+      ],
+      "speaker": "",
+      "text": "Never mind, {player}. For somebody who thinks of my foot I have a second one.",
+      "next": 30
+    }
+  ]
+}

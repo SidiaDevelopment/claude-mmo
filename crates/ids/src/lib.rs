@@ -121,6 +121,17 @@ ids! {
     SpotId, "spot";
     /// `[[activity]]` in data/activities.toml: what somebody is doing.
     ActivityId, "activity";
+    /// data/stories/<key>.json: a node graph for talk, a quest or both. Its
+    /// quest goes by the same number. Stored in the database.
+    StoryId, "story";
+    /// data/stories/pieces/<key>.json: a part that several stories use. Built
+    /// into them when they are loaded, so nothing at run time knows it.
+    PieceId, "piece";
+    /// `[[area]]` in data/maps/<map>.toml. Unique over all maps.
+    AreaId, "area";
+    /// `[[object]]` in data/maps/<map>.toml: something that can be used.
+    /// Unique over all maps.
+    ObjectId, "object";
 }
 
 #[cfg(test)]

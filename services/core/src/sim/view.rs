@@ -139,6 +139,7 @@ impl MapState {
             if let Some(viewer) = self.players.get_mut(viewer_id) {
                 viewer.stats_changed = false;
                 if appeared || !gone.is_empty() {
+                    viewer.hints.view_changed(&gone);
                     viewer.view.clear();
                     viewer.view.extend(near.iter().map(|e| e.id));
                 }

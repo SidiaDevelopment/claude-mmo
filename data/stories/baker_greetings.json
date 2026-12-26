@@ -1,0 +1,321 @@
+{
+  "id": 1,
+  "key": "baker_greetings",
+  "name": "A word with the baker",
+  "vars": [
+    {
+      "id": 1,
+      "name": "met"
+    }
+  ],
+  "last_var": 1,
+  "last_node": 27,
+  "nodes": [
+    {
+      "id": 1,
+      "kind": "talk",
+      "at": [
+        0,
+        100
+      ],
+      "who": "baker",
+      "topic": "",
+      "during": "always",
+      "when": null,
+      "next": 2
+    },
+    {
+      "id": 2,
+      "kind": "branch",
+      "at": [
+        260,
+        100
+      ],
+      "when": 15,
+      "yes": 3,
+      "no": 16
+    },
+    {
+      "id": 3,
+      "kind": "set",
+      "at": [
+        520,
+        100
+      ],
+      "var": 1,
+      "op": "=",
+      "value": 1,
+      "next": 4
+    },
+    {
+      "id": 4,
+      "kind": "say",
+      "at": [
+        780,
+        100
+      ],
+      "speaker": "",
+      "text": "A new face! Osric Crumb, baker, as you can smell. And who might you be?",
+      "next": 10
+    },
+    {
+      "id": 5,
+      "kind": "say",
+      "at": [
+        780,
+        340
+      ],
+      "speaker": "narrator",
+      "text": "Thunder rolls over the harbour, and Osric throws a cloth over his loaves.",
+      "next": 14
+    },
+    {
+      "id": 6,
+      "kind": "say",
+      "at": [
+        1040,
+        680
+      ],
+      "speaker": "",
+      "text": "Come under the roof, {player}. Wet bread is no use to anybody, and neither are wet customers.",
+      "next": null
+    },
+    {
+      "id": 7,
+      "kind": "say",
+      "at": [
+        1300,
+        940
+      ],
+      "speaker": "",
+      "text": "You are up early, {player}. The first loaves are still in the oven.",
+      "next": null
+    },
+    {
+      "id": 8,
+      "kind": "say",
+      "at": [
+        1560,
+        1180
+      ],
+      "speaker": "",
+      "text": "The best is gone by now, {player}. Come before noon tomorrow.",
+      "next": null
+    },
+    {
+      "id": 9,
+      "kind": "random",
+      "at": [
+        1560,
+        1320
+      ],
+      "outs": [
+        {
+          "weight": 3,
+          "to": 12
+        },
+        {
+          "weight": 1,
+          "to": 13
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "kind": "say",
+      "at": [
+        1040,
+        100
+      ],
+      "speaker": "player",
+      "text": "{player}. Pleased to meet you.",
+      "next": 11
+    },
+    {
+      "id": 11,
+      "kind": "say",
+      "at": [
+        1300,
+        100
+      ],
+      "speaker": "",
+      "text": "Then welcome to Stonebridge, {player}. The market opens at eight, and so do I.",
+      "next": null
+    },
+    {
+      "id": 12,
+      "kind": "say",
+      "at": [
+        1820,
+        1320
+      ],
+      "speaker": "",
+      "text": "Fresh rolls, {player}! Still warm.",
+      "next": null
+    },
+    {
+      "id": 13,
+      "kind": "say",
+      "at": [
+        1820,
+        1440
+      ],
+      "speaker": "",
+      "text": "Forty years at the oven, {player}, and I still burn my fingers every morning.",
+      "next": null
+    },
+    {
+      "id": 14,
+      "kind": "say",
+      "at": [
+        1040,
+        340
+      ],
+      "speaker": "",
+      "text": "Go home, {player}! This is no weather for buying bread.",
+      "next": null
+    },
+    {
+      "id": 15,
+      "kind": "compare",
+      "at": [
+        240,
+        0
+      ],
+      "a": {
+        "from": 26
+      },
+      "op": "=",
+      "b": 0
+    },
+    {
+      "id": 16,
+      "kind": "branch",
+      "at": [
+        520,
+        340
+      ],
+      "when": 17,
+      "yes": 5,
+      "no": 18
+    },
+    {
+      "id": 17,
+      "kind": "is",
+      "at": [
+        520,
+        260
+      ],
+      "what": "weather",
+      "value": "storm"
+    },
+    {
+      "id": 18,
+      "kind": "branch",
+      "at": [
+        780,
+        680
+      ],
+      "when": 19,
+      "yes": 6,
+      "no": 22
+    },
+    {
+      "id": 19,
+      "kind": "or",
+      "at": [
+        800,
+        580
+      ],
+      "inputs": [
+        20,
+        21
+      ]
+    },
+    {
+      "id": 20,
+      "kind": "is",
+      "at": [
+        660,
+        500
+      ],
+      "what": "weather",
+      "value": "rain"
+    },
+    {
+      "id": 21,
+      "kind": "is",
+      "at": [
+        900,
+        500
+      ],
+      "what": "weather",
+      "value": "heavy_rain"
+    },
+    {
+      "id": 22,
+      "kind": "branch",
+      "at": [
+        1040,
+        940
+      ],
+      "when": 23,
+      "yes": 7,
+      "no": 24
+    },
+    {
+      "id": 23,
+      "kind": "compare",
+      "at": [
+        1020,
+        840
+      ],
+      "a": {
+        "from": 27
+      },
+      "op": "<",
+      "b": 8
+    },
+    {
+      "id": 24,
+      "kind": "branch",
+      "at": [
+        1300,
+        1180
+      ],
+      "when": 25,
+      "yes": 8,
+      "no": 9
+    },
+    {
+      "id": 25,
+      "kind": "compare",
+      "at": [
+        1280,
+        1080
+      ],
+      "a": {
+        "from": 27
+      },
+      "op": ">=",
+      "b": 14
+    },
+    {
+      "id": 26,
+      "kind": "var",
+      "at": [
+        0,
+        0
+      ],
+      "var": 1
+    },
+    {
+      "id": 27,
+      "kind": "hour",
+      "at": [
+        900,
+        840
+      ]
+    }
+  ]
+}

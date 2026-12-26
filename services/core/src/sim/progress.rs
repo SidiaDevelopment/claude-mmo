@@ -1,7 +1,7 @@
 //! Rewards for kills: experience, levels and gold.
 
 use collision::distance;
-use protocol::{EntityId, GameEvent, Vec3};
+use protocol::{EntityId, GameEvent, MonsterId, Vec3};
 use uuid::Uuid;
 
 use super::attributes::Attributes;
@@ -14,6 +14,7 @@ use crate::social::Parties;
 pub(super) struct Kill {
     /// Who the loot belongs to.
     owner: Uuid,
+    monster: MonsterId,
     position: Vec3,
     xp: u32,
     gold: u32,
@@ -34,6 +35,7 @@ impl MapState {
         let [min, max] = monster.def.gold;
         self.kills.push(Kill {
             owner,
+            monster: monster.def.id,
             position: monster.position,
             xp: monster.def.xp,
             gold: fastrand::u32(min..=max.max(min)),
@@ -54,9 +56,6 @@ impl MapState {
                     character: kill.owner,
                     amount: kill.gold,
                 });
-            }
-            if kill.xp == 0 {
-                continue;
             }
             let party = parties.get(&kill.owner);
             let range = self.data.game.party.share_range;
@@ -79,12 +78,15 @@ impl MapState {
                 self.data.game.party.bonus_per_member,
             );
             for player in sharing {
-                self.gain_xp(player, share);
+                if kill.xp > 0 {
+                    self.gain_xp(player, share);
+                }
+                self.credit_kill(player, kill.monster);
             }
         }
     }
 
-    fn gain_xp(&mut self, id: EntityId, amount: u32) {
+    pub(super) fn gain_xp(&mut self, id: EntityId, amount: u32) {
         let data = self.data.clone();
         let Some(player) = self.players.get_mut(&id) else {
             return;
@@ -103,6 +105,7 @@ impl MapState {
         }
         let hp = character.hp;
         player.stats_changed = true;
+        player.hints.stale |= level > before;
         self.tell(Audience::Only(id), GameEvent::XpGained { amount });
         if level > before {
             self.tell(Audience::near(id), GameEvent::LevelUp { id, level });

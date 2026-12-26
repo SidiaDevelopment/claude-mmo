@@ -84,6 +84,7 @@ services:
       CORE_ID: core-1
       CORE_MAPS: town
       LOGOUT_SECONDS: ${LOGOUT_SECONDS:-}
+      STORY_RELOAD: ${STORY_RELOAD:-}
       CORE_ADVERTISE_URL: http://core-1:50053
       WORLD_GRPC_URL: http://world:50052
       SOCIAL_GRPC_URL: http://social:50055
@@ -103,6 +104,7 @@ services:
       CORE_ID: core-2
       CORE_MAPS: meadow
       LOGOUT_SECONDS: ${LOGOUT_SECONDS:-}
+      STORY_RELOAD: ${STORY_RELOAD:-}
       CORE_ADVERTISE_URL: http://core-2:50053
       WORLD_GRPC_URL: http://world:50052
       SOCIAL_GRPC_URL: http://social:50055

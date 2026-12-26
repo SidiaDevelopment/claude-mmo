@@ -108,3 +108,17 @@ Choices that fill gaps in the brief or depart from it, with the reason.
     database stores it. The data holders are meant to be edited in the
     editor later and to take balancing from imported spreadsheets. This
     replaces the earlier use of text keys as identifiers.
+
+22. **NPC interactions and quests are node graphs ("stories"), not scripts**
+    (user decision, 2026-12-26). They are drawn in the editor, saved one
+    per file in `data/stories`, and run only by the server. There is no
+    scripting language: what a graph cannot express gets a new node kind
+    in Rust. A general scripting language (Luau was considered) can still
+    be added as a node later. See `docs/story-graphs.md`.
+
+23. **`characters.progress_rev` numbers every stored state of experience,
+    quests and story variables.** A write needs a higher number than the
+    stored one, so a save that arrives late cannot reopen a finished quest
+    and a repeated exchange changes nothing. Everything a story hands out
+    goes through one exchange transaction together with the quest steps
+    that follow it directly.

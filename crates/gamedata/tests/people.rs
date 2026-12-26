@@ -258,6 +258,7 @@ const TWO_SPOTS: &str = r#"
 [[spot]]
 id = 1
 key = "a"
+name = "the spot a"
 places = [[0.0, -20.0]]
 step = [0.0, -20.0]
 yaw_degrees = 0.0
@@ -267,6 +268,7 @@ doing = "stand"
 [[spot]]
 id = 2
 key = "b"
+name = "the spot b"
 places = [[3.0, -20.0]]
 step = [3.0, -20.0]
 yaw_degrees = 90.0
@@ -331,6 +333,12 @@ fn mistakes_are_refused() {
             "\n[[spot]]",
             "retired_persons = [1]\n[[spot]]",
             "person ann: id 1 was that",
+        ),
+        ("name = \"the spot b\"", "name = \" \"", "spot b"),
+        (
+            "name = \"the spot b\"\n",
+            "",
+            "spot b: missing field `name`",
         ),
         ("doing = \"sit\"", "doing = \"sti\"", "no activity \"sti\""),
         ("places = [[3.0, -20.0]]", "places = []", "needs places"),

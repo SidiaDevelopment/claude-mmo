@@ -146,3 +146,21 @@ name = "Stolen Coin Purse"
 kind = "material"
 max_stack = 20
 value = 60
+
+# Only for the story flour_for_the_baker, which gives and takes it.
+[[item]]
+id = 16
+key = "flour_sack"
+name = "Sack of Flour"
+kind = "material"
+max_stack = 5
+value = 0
+
+# Only for the story the_scarred_pelt, which gives and takes it.
+[[item]]
+id = 17
+key = "broken_trap"
+name = "Broken Iron Trap"
+kind = "material"
+max_stack = 1
+value = 0

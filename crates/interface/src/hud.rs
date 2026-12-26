@@ -56,12 +56,17 @@ pub const GAME_PARTS: &[GamePart] = &[
     GamePart {
         name: "banner",
         size: [900.0, 136.0],
-        about: "Big announcements such as a new level",
+        about: "Big announcements such as a new level, and news of quests in smaller lines",
+    },
+    GamePart {
+        name: "tracker",
+        size: [320.0, 240.0],
+        about: "What the active quests ask for now; grows downwards, only while no window is open at the right",
     },
     GamePart {
         name: "action_bar",
-        size: [640.0, 110.0],
-        about: "Attack, skills, potions and the experience bar",
+        size: [714.0, 110.0],
+        about: "Attack, skills, potions, windows and the experience bar",
     },
 ];
 

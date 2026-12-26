@@ -53,6 +53,8 @@ pub struct Settings<'a> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Display {
     pub show_fps: bool,
+    /// What the quests ask for now, at the right edge.
+    pub quest_tracker: bool,
     pub performance: bool,
     pub vsync: bool,
     pub frame_limit: FrameLimit,
@@ -120,6 +122,7 @@ impl Default for Display {
     fn default() -> Self {
         Self {
             show_fps: true,
+            quest_tracker: true,
             performance: false,
             vsync: true,
             frame_limit: FrameLimit::default(),
@@ -230,6 +233,10 @@ fn sound(ui: &mut Ui, sounds: &mut Sounds) {
 fn display(ui: &mut Ui, options: &mut Display) {
     ui.checkbox(&mut options.show_fps, "Show the frame rate (fps)");
     ui.checkbox(&mut options.performance, "Performance window (F3)");
+    ui.checkbox(
+        &mut options.quest_tracker,
+        "Show at the right what your quests ask for",
+    );
     ui.checkbox(&mut options.vsync, "Vertical sync");
     theme::caption(ui, "Frame rate limit");
     ui.horizontal_wrapped(|ui| {

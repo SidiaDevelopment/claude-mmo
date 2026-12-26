@@ -989,3 +989,21 @@ radius = 2.0
 target_map = "meadow"
 target_pos = [0.0, 8.0]
 # --- end of the generated part ---
+
+# Places and things for the stories. An `[[area]]` is a part of the map that a
+# story can name: shape = { circle = { center = [x, z], radius = r } } or
+# shape = { polygon = [[x, z], ...] }. An `[[object]]` is something that players
+# can use; without a `model` it is something that stands there anyway. Ids are
+# permanent and unique over all maps, names stand as in a sentence.
+[[area]]
+id = 1
+key = "quay"
+name = "the quay"
+shape = { polygon = [[-24.0, 28.0], [24.0, 28.0], [24.0, 38.5], [-24.0, 38.5]] }
+
+[[object]]
+id = 1
+key = "notice_board"
+name = "the notice board"
+position = [1.2, -29.8]
+yaw_degrees = 8.0

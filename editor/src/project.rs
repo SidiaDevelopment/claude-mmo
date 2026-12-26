@@ -11,6 +11,7 @@ use engine::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, Sense, Shape
 use crate::canvas::ComponentDrag;
 use crate::icons::{self, File};
 use crate::shell::{self, BAD, CHANGED, DOUBT};
+use crate::stories::PieceDrag;
 
 const ROW: f32 = 24.0;
 const STEP: f32 = 14.0;
@@ -33,9 +34,21 @@ pub struct Mark {
     pub unsaved_new: bool,
 }
 
+/// What can be done with a file from its menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileAsk {
+    Rename,
+    Duplicate,
+    Delete,
+}
+
 /// What the user asked for in the panel.
 #[derive(Default)]
 pub struct Asked {
+    /// Do this with a file.
+    pub file: Option<(PathBuf, FileAsk)>,
+    pub new_story: bool,
+    pub new_piece: bool,
     /// Open this file, with this variant if it is an effect.
     pub open: Option<(PathBuf, Option<String>)>,
     pub reveal: Option<PathBuf>,
@@ -50,6 +63,8 @@ pub struct Places {
     pub ui: PathBuf,
     /// `assets/vfx`: effects.
     pub vfx: PathBuf,
+    /// `data/stories`: stories, and their pieces in a folder of it.
+    pub stories: Option<PathBuf>,
 }
 
 impl Places {
@@ -71,6 +86,13 @@ impl Places {
             "json" if in_ui("panels") => File::Screen,
             "component" => File::Component,
             "vfx" if parent == Some(self.vfx.as_path()) => File::Effect,
+            "json" if parent.is_some() && parent == self.stories.as_deref() => File::Story,
+            "json"
+                if parent.is_some()
+                    && parent == self.stories.as_ref().map(|s| s.join("pieces")).as_deref() =>
+            {
+                File::Piece
+            }
             "png" | "jpg" | "jpeg" | "ktx2" | "dds" | "tga" => File::Picture,
             "wav" | "ogg" | "mp3" => File::Sound,
             "glb" | "gltf" | "bin" => File::Model,
@@ -83,7 +105,12 @@ impl Places {
     pub fn opens(&self, path: &Path) -> bool {
         matches!(
             self.sort(path),
-            File::Screen | File::Component | File::Styles | File::Effect
+            File::Screen
+                | File::Component
+                | File::Styles
+                | File::Effect
+                | File::Story
+                | File::Piece
         )
     }
 }
@@ -119,9 +146,11 @@ struct Look<'a> {
 
 impl Project {
     /// `assets` is the folder of the game's assets, if it was found; the two
-    /// others are shown beside it when they are somewhere else.
-    pub fn new(assets: Option<PathBuf>, ui: PathBuf, vfx: PathBuf) -> Self {
+    /// others are shown beside it when they are somewhere else. `data` is
+    /// the folder of the game data, with the stories.
+    pub fn new(assets: Option<PathBuf>, ui: PathBuf, vfx: PathBuf, data: Option<PathBuf>) -> Self {
         let mut roots: Vec<PathBuf> = assets.into_iter().collect();
+        let stories = data.as_ref().map(|data| data.join("stories"));
         for folder in [&ui, &vfx] {
             if !roots.iter().any(|root| folder.starts_with(root)) {
                 roots.push(folder.clone());
@@ -132,9 +161,11 @@ impl Project {
         open.insert(ui.join("panels"));
         open.insert(ui.join("components"));
         open.insert(vfx.clone());
+        open.extend(stories.clone());
+        roots.extend(data);
         Self {
             roots,
-            places: Places { ui, vfx },
+            places: Places { ui, vfx, stories },
             open,
             listed: HashMap::new(),
             all: Vec::new(),
@@ -247,6 +278,10 @@ impl Project {
             egui::Popup::menu(&add).show(|ui| {
                 if ui.button("New panel…").clicked() {
                     asked.new_panel = true;
+                }
+                if self.places.stories.is_some() {
+                    asked.new_story = ui.button("New story…").clicked();
+                    asked.new_piece = ui.button("New piece…").clicked();
                 }
             });
         });
@@ -361,7 +396,7 @@ impl Project {
         let opens = !node.folder && self.places.opens(&node.path);
         let mark = look.marks.get(&node.path);
         let folds = node.folder || mark.is_some_and(|m| !m.variants.is_empty());
-        let sense = if sort == File::Component {
+        let sense = if matches!(sort, File::Component | File::Piece) {
             Sense::click_and_drag()
         } else {
             Sense::click()
@@ -375,7 +410,10 @@ impl Project {
         let is_active = look.active.is_some_and(|(path, _)| path == node.path);
         if self.scroll_to.as_deref() == Some(node.path.as_path()) {
             self.scroll_to = None;
-            response.scroll_to_me(Some(egui::Align::Center));
+            response.scroll_to_me_animation(
+                Some(egui::Align::Center),
+                egui::style::ScrollAnimation::none(),
+            );
         }
         let painter = ui.painter().clone();
         if is_active {
@@ -449,8 +487,12 @@ impl Project {
 
         if response.drag_started() {
             if let Some(stem) = node.path.file_stem() {
-                let carried = ComponentDrag(stem.to_string_lossy().into_owned());
-                egui::DragAndDrop::set_payload(ui.ctx(), carried);
+                let stem = stem.to_string_lossy().into_owned();
+                if sort == File::Piece {
+                    egui::DragAndDrop::set_payload(ui.ctx(), PieceDrag(stem));
+                } else {
+                    egui::DragAndDrop::set_payload(ui.ctx(), ComponentDrag(stem));
+                }
             }
         }
         if response.dragged() {
@@ -482,6 +524,19 @@ impl Project {
             if in_panels && ui.button("New panel…").clicked() {
                 asked.new_panel = true;
             }
+            if matches!(sort, File::Story | File::Piece) {
+                ui.separator();
+                for (label, what) in [
+                    ("Rename…", FileAsk::Rename),
+                    ("Duplicate", FileAsk::Duplicate),
+                    ("Delete…", FileAsk::Delete),
+                ] {
+                    if ui.button(label).clicked() {
+                        asked.file = Some((node.path.clone(), what));
+                    }
+                }
+                ui.separator();
+            }
             if ui.button("Show in Explorer").clicked() {
                 asked.reveal = Some(node.path.clone());
             }
@@ -504,6 +559,9 @@ impl Project {
             }
             if sort == File::Component {
                 said.push("Drag it onto a screen to put an instance there.".to_owned());
+            }
+            if sort == File::Piece {
+                said.push("Drag it into a story to use it there.".to_owned());
             }
             response.on_hover_text(said.join("\n"));
         }
@@ -604,7 +662,12 @@ mod tests {
     #[test]
     fn a_file_is_sorted_by_where_it_is_and_what_it_ends_with() {
         let assets = PathBuf::from("assets");
-        let project = Project::new(Some(assets.clone()), assets.join("ui"), assets.join("vfx"));
+        let project = Project::new(
+            Some(assets.clone()),
+            assets.join("ui"),
+            assets.join("vfx"),
+            None,
+        );
         let sort = |path: &str| project.places.sort(&assets.join(path));
         assert_eq!(sort("ui/hud.json"), File::Screen);
         assert_eq!(sort("ui/styles.json"), File::Styles);
@@ -642,7 +705,8 @@ mod tests {
     fn folders_elsewhere_are_roots_of_their_own_and_paths_are_named_from_above() {
         let assets = PathBuf::from("game").join("assets");
         let other = PathBuf::from("elsewhere").join("effects");
-        let mut project = Project::new(Some(assets.clone()), assets.join("ui"), other.clone());
+        let mut project =
+            Project::new(Some(assets.clone()), assets.join("ui"), other.clone(), None);
         assert_eq!(project.roots, vec![assets.clone(), other.clone()]);
         let short = project.short(&assets.join("ui").join("hud.json"));
         assert_eq!(short.replace('\\', "/"), "assets/ui/hud.json");

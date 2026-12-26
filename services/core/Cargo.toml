@@ -23,6 +23,7 @@ rpc.workspace = true
 protocol.workspace = true
 gamedata.workspace = true
 rules.workspace = true
+story.workspace = true
 collision.workspace = true
 worldclock.workspace = true
 

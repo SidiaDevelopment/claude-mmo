@@ -5,8 +5,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use protocol::{
     ChatError, ChatScope, EnteredWorld, EntityId, EntityKind, EntitySpawn, GameEvent, LogoutEvent,
-    MapId, MoveAck, MoveUpdate, SelfStats, ServerMsg, ShopError, SkillId, SocialError, SocialEvent,
-    SocialNotice, SocialState, TradeClosed, TradeError, TradeEvent, TradeView, Vec3,
+    MapId, MoveAck, MoveUpdate, ObjectId, QuestPhase, SelfStats, ServerMsg, ShopError, SkillId,
+    SocialError, SocialEvent, SocialNotice, SocialState, StoryId, TradeClosed, TradeError,
+    TradeEvent, TradeView, Vec3,
 };
 
 #[derive(Debug, Clone)]
@@ -21,6 +22,23 @@ pub struct Me {
     pub position_changes: u32,
     pub stats: SelfStats,
     pub dead: bool,
+}
+
+/// What the server said in a conversation.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Said {
+    Line(String),
+    Options(Vec<String>),
+    Ended,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Quest {
+    pub phase: QuestPhase,
+    pub stage: Option<u16>,
+    pub counts: Vec<u16>,
+    /// Seconds, when it was told.
+    pub time_left: Option<u32>,
 }
 
 #[derive(Debug, Clone)]
@@ -139,6 +157,11 @@ pub struct WorldView {
     pub social: Social,
     /// All answers about logging out, oldest first.
     pub logouts: Vec<LogoutEvent>,
+    /// All conversations, one after the other.
+    pub said: Vec<Said>,
+    pub quests: BTreeMap<StoryId, Quest>,
+    /// Objects of the map that are of use now.
+    pub useful: Vec<ObjectId>,
     /// Experience for each kill of its own or of its party.
     pub rewards: Vec<u32>,
     /// Outcomes of shop requests, by request number.
@@ -227,6 +250,7 @@ impl WorldView {
     fn enter(&mut self, entered: &EnteredWorld) {
         self.counters.map_changes += u32::from(self.me.is_some());
         self.entities.clear();
+        self.useful.clear();
         self.wounded.clear();
         self.forget_trade();
         self.last_update = Some(Instant::now());
@@ -339,6 +363,34 @@ impl WorldView {
                 self.shop_results.insert(*req, *result);
             }
             GameEvent::Trade(event) => self.apply_trade(event),
+            GameEvent::TalkLine { text, .. } => self.said.push(Said::Line(text.clone())),
+            GameEvent::TalkOptions { options } => {
+                self.said.push(Said::Options(options.clone()));
+            }
+            GameEvent::TalkEnded { .. } => self.said.push(Said::Ended),
+            GameEvent::Quest {
+                story,
+                phase,
+                stage,
+                counts,
+                time_left,
+                ..
+            } => {
+                let quest = Quest {
+                    phase: *phase,
+                    stage: *stage,
+                    counts: counts.clone(),
+                    time_left: *time_left,
+                };
+                self.quests.insert(*story, quest);
+            }
+            GameEvent::Useful { objects } => self.useful.clone_from(objects),
+            GameEvent::StoriesReloaded => {
+                self.quests.clear();
+                self.useful.clear();
+            }
+            GameEvent::Notice { .. } | GameEvent::Marks { .. } | GameEvent::QuestOffered { .. } => {
+            }
             GameEvent::Logout(event) => self.logouts.push(event.clone()),
             GameEvent::Doing { id, doing: new } => {
                 if let Some(EntityKind::Townsperson { doing, .. }) =

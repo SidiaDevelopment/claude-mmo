@@ -21,6 +21,9 @@ pub struct Config {
     pub data_dir: PathBuf,
     /// Replaces `[logout] seconds` of the game data.
     pub logout_seconds: Option<u8>,
+    /// Whether to read the stories again when their files change; see
+    /// [`crate::reload`].
+    pub story_reload: bool,
 }
 
 impl Config {
@@ -36,6 +39,7 @@ impl Config {
             data_dir: GameData::locate_dir()
                 .context("the data directory was not found; set MMO_DATA_DIR")?,
             logout_seconds: parse_logout_seconds(&svc_common::env_or("LOGOUT_SECONDS", ""))?,
+            story_reload: svc_common::env_or("STORY_RELOAD", "").trim() == "1",
         })
     }
 }

@@ -7,6 +7,7 @@ members = [
     "crates/gamedata",
     "crates/svc-common",
     "crates/rules",
+    "crates/story",
     "crates/collision",
     "crates/worldclock",
     "crates/engine",
@@ -26,6 +27,7 @@ members = [
     "tools/devcert",
     "tools/assetgen",
     "tools/terraingen",
+    "tools/storycheck",
 ]
 
 exclude = ["redteam"]
@@ -44,6 +46,7 @@ rpc = { path = "crates/rpc" }
 gamedata = { path = "crates/gamedata" }
 svc-common = { path = "crates/svc-common" }
 rules = { path = "crates/rules" }
+story = { path = "crates/story" }
 collision = { path = "crates/collision" }
 worldclock = { path = "crates/worldclock" }
 engine = { path = "crates/engine" }

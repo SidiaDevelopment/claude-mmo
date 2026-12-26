@@ -40,6 +40,8 @@ fn hilly_around(
         spawn,
         obstacle: vec![],
         npc: vec![],
+        area: vec![],
+        object: vec![],
         portal: vec![],
         spawner: wolf
             .map(|center| Spawner {

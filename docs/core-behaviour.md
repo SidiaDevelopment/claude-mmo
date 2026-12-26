@@ -272,3 +272,102 @@ Where these differ from the sections above, these apply.
   two maps with everything it had.
 - A position that is blocked becomes the nearest free one within 10 m, otherwise the
   map's spawn. A position from which one cannot walk to the spawn becomes the spawn.
+
+## Conversations and quests
+- `Talk` is answered at once with `TalkLine`, `TalkOptions` or `TalkEnded`, unless an
+  exchange of a story is being stored. It is
+  ignored, without any answer, if the player is dead, in a trade or logging out, if the
+  target is farther than 4 m, is no NPC or person, or has to go on with their day. Only an open trade counts, not
+  an invitation to one. A `Talk` during a conversation ends that one first: `TalkEnded`
+  comes before the answer to the new one.
+- `TalkContinue` and `TalkChoose` that do not fit what the conversation waits for are
+  ignored too, and so is an option that is not in the list.
+- `TalkEnded` always comes when a conversation ends, whatever ended it: the last line, `TalkLeave`, more
+  than 6 m of distance, a hit, death, a portal, logging out, or 60 s without a request of
+  the conversation. After leaving the world nothing comes; forget it.
+- The merchant's shop: `TalkEnded { shop }`. Shop requests need no conversation and
+  work as before.
+- Whoever is spoken to turns to the player and does `chat` (`[townsfolk] talking` of game.toml), and
+  stays for the conversation, but at most 60 s longer than the day allows. Several players can talk
+  to one person; each has a conversation of their own.
+- After `EnteredWorld` comes one `Quest` for each quest ever begun, also after a portal.
+  Later one comes whenever phase, stage, counts, time or the numbers in its text change.
+- Objectives: `kill` counts for all who share the experience of the kill. `collect` is what is in the bag
+  (not what is worn) and can go down again until the stage is over. `reach` is a living player within
+  3 m of the step of the spot, looked at four times a second; `talk` is speaking to that person.
+- Who offers a quest speaks of it only when all quests that it `requires` are done. This is
+  looked at when a conversation begins, and again when the quest is to begin; one that is
+  active already goes on, whatever it requires. There is no message for it: the topic is not there.
+- An entry of a story is offered during one part of its quest (`during`: before it, while it is
+  active, in one stage, when that stage is ready, after it). A run that waits, for example behind
+  an exchange, does not begin any more if the quest has moved on to another part.
+- The conditions of an entry are looked at when it could begin, those of an answer when the
+  answers are shown, and not again when one is chosen.
+- What a story gives and takes is stored in one transaction together with the
+  quest. The conversation waits for it; then come `InventoryChanged`, `Stats`, and what the
+  story says next. If the database is away it is tried again every 5 s and nobody is told. A full
+  bag or missing items are answers of the story (`failed`), and then nothing has changed.
+- Amounts of a story can be worked out (from a variable, the level, a `roll`). That is done once, when
+  the exchange is asked for, together with the variables that are set directly after it. Every further
+  try to store it uses the same amounts, whatever has changed meanwhile.
+- An amount that is not possible (below 0, more than 65535 of an item or 4294967295 gold or
+  experience) becomes the nearest that is, and a warning in the log names story, box and number. The
+  story goes on, and the player is told nothing.
+- A `roll` gives one number for a whole conversation, so what somebody promises is what they pay. The
+  next conversation rolls again. A `chance` is rolled anew by each box that asks.
+- Texts of the quest log come from the files of the client. The numbers in the text of a stage
+  come with `Quest` (`values`, in the order in which they stand in the text).
+- Experience of a story is given by the same rules as that of a kill (`XpGained`, `LevelUp`).
+- A quest whose stage is no longer in the data is given up on entering: a `Notice` says so, and it
+  can be begun again. One whose story is gone is kept in the database but not sent.
+
+### Areas, objects, time, people who follow
+- Areas and objects are looked at four times a second. An area counts for a living player, at the
+  moment of coming in; whoever is in it already when a stage asks for it has come there.
+- `Use` counts within 3 m (`USE_RANGE`) of an object of the same map that is of use to the player at
+  that moment, at most twice a second. Everything else is ignored without an answer: an unknown
+  object, one far away or of another map, and any use by the dead, in a trade or while logging out.
+- `Useful` lists all objects of the map that are of use now, and comes again as a whole when that
+  changes. After `EnteredWorld` there are none until it comes.
+- The time limit of a stage is a moment of the clock of the server and is stored. It goes on while
+  the player is away and while the core is down, and is looked at once a second and on entering.
+  `time_left` holds for the moment when the message is sent.
+- A `wait` belongs to the visit: leaving, a portal and the end of the core lose it, and what comes
+  behind it. So put no `wait` between a reward and the next stage.
+- A person begins to follow within 12 m of the player, one player at a time; others are told the
+  `busy` text. They walk at up to `[townsfolk] follow_speed` and stop 2 m behind. They have arrived
+  when the player is at the place and they are within 6 m.
+- They are lost after 20 s at more than 30 m, and at once by a death, a portal or logging out; that is stored.
+  They then walk home. After a restart of the core nobody follows and nothing is lost: talking
+  to the person begins it again.
+
+### Marks, regard, the party
+- `Marks` has only those that changed; who is not named has the mark they had, at first none.
+  Marks and useful objects are worked out at most once a second for each player, for those in view, and
+  only after something they depend on changed: quests, variables, regard, items, gold, level, who is
+  in view, the hour or the weather. A mark is a hint: what can really begin is decided by the talk.
+- Regard is a number from -100 to 100 for each person and NPC. The client is not told.
+- When a quest with `share` begins, party members on the same map within 30 m who could begin
+  it get `QuestOffered` and have 30 s. `AnswerQuest` for a quest that was not offered, or too late, is
+  ignored, and everything is looked at again when it is accepted. Offers do not outlive a portal or a reload.
+
+### New stories without a restart
+- With `STORY_RELOAD=1` (for whoever writes stories; off otherwise) the core looks at `data/stories`
+  every 2 s. Files with a mistake are logged and the old stories stay.
+- New ones are taken over between two ticks, once no exchange is being stored. Conversations end,
+  offers are gone, and every client gets `StoriesReloaded` and then all quests, marks and
+  useful objects again. It has to read its own files again as well.
+- A quest in a stage that no longer exists is given up with a `Notice`, as on entering.
+
+### Exactly once
+- Everything a player has achieved (`xp`, `level`, quests, variables) has a number, `progress_rev`. Each
+  save and each exchange takes the next one. The database accepts only a higher number than it has.
+- An exchange is refused as a whole if its number is not higher, so a repeated one changes
+  nothing. A save that arrives late cannot bring back the state before a reward.
+- If the answer to an exchange is lost, the core reads the number back: if it is that of the
+  exchange, it was stored. No save goes out in between that could hide this.
+- A story whose exchange was not stored when the core died begins again, and rolls again: nothing of the
+  first time was given.
+- A story that waits (or was to begin) when the core dies is triggered again on entering. What it did after its
+  first exchange and before the end of the core is not repeated: put what must not be lost before
+  the exchange, or into a stage.

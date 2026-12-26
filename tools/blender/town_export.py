@@ -154,6 +154,7 @@ PEOPLE_HEAD = """\
 # ids of deleted ones, which must not be used again.
 #
 # [[spot]]: a place where something is done.
+#   name     as it stands in a sentence, for quest logs
 #   places   where one is there, [x, z]; one for each who fits. Not always walkable: a bench.
 #   step     the walkable place in front of it, where all ways to it begin and end
 #   yaw_degrees  0 looks along +z, 90 along +x
@@ -197,9 +198,11 @@ def cat(animal):
     assert len(parts) == len(sits), (animal["id"], len(parts), len(sits))
     names = [f"{animal['id']}_{i + 1}" for i in range(len(sits))]
     following = names[1:] + names[:1]
-    spots = {n: {"places": [at], "step_from": part[0], "yaw": 0.0, "pose": "ground", "roof": False, "do": "sit"} for n, at, part in zip(names, sits, parts)}
+    # Nobody is sent there, but every spot has a name.
+    named = {n: f"a place of {animal['name']}, number {i + 1}" for i, n in enumerate(names)}
+    spots = {n: {"name": named[n], "places": [at], "step_from": part[0], "yaw": 0.0, "pose": "ground", "roof": False, "do": "sit"} for n, at, part in zip(names, sits, parts)}
     shelter, dry = f"{animal['id']}_rain", animal["rain_lines"]
-    spots[shelter] = {"places": [animal["rain_at"]], "step_from": dry[0][-1], "yaw": 0.0, "pose": "ground", "roof": True, "do": "sit"}
+    spots[shelter] = {"name": f"where {animal['name']} hides from the rain", "places": [animal["rain_at"]], "step_from": dry[0][-1], "yaw": 0.0, "pose": "ground", "roof": True, "do": "sit"}
     return spots, {**animal, "kind": "cat", "day": [{"from": 0, "spot": names[0], "do": "sit"}], "loop": names, "rain": shelter,
                    "routes": [{"from": a, "to": b, "line": part} for a, b, part in zip(names, following, parts)]
                    + [{"from": a, "to": shelter, "line": part} for a, part in zip(names, dry)]}
@@ -245,7 +248,7 @@ def people(d, book):
     person_ids, old_persons = numbered("person", [p["id"] for p in cast], book)
     out = [PEOPLE_HEAD, f"retired_spots = {old_spots}", f"retired_persons = {old_persons}", "", *water(d)]
     for key, s in spots.items():
-        out += ["[[spot]]", f"id = {spot_ids[key]}", f"key = {text(key)}", f"places = {lines_of(s['places'])}", f"step = {pair(*s['step_from'])}", f"yaw_degrees = {number(s['yaw'])}",
+        out += ["[[spot]]", f"id = {spot_ids[key]}", f"key = {text(key)}", f"name = {text(s['name'])}", f"places = {lines_of(s['places'])}", f"step = {pair(*s['step_from'])}", f"yaw_degrees = {number(s['yaw'])}",
                 f"pose = {text(s['pose'])}", f"roof = {text(s['roof'])}", f"doing = {text(s['do'])}", ""]
     for p in cast:
         out += ["[[person]]", f"id = {person_ids[p['id']]}", f"key = {text(p['id'])}", f"name = {text(p['name'])}", f"role = {text(p['role'])}", f"kind = {text(p['kind'])}"]

@@ -1,0 +1,1086 @@
+{
+  "id": 6,
+  "key": "the_men_behind_the_wolves",
+  "name": "The men behind the wolves",
+  "quest": {
+    "summary": "The mark on the trap is that of a lost ship. Its crew camps in the Meadow, robs travellers and lets wolves keep the guard busy. Captain Aldous wants it to end.",
+    "repeatable": false,
+    "line": "Trouble at the gate",
+    "order": 4,
+    "requires": [
+      "the_scarred_pelt"
+    ],
+    "level": 5,
+    "share": true
+  },
+  "vars": [
+    {
+      "id": 1,
+      "name": "Greyfang is dead"
+    },
+    {
+      "id": 2,
+      "name": "pay"
+    },
+    {
+      "id": 3,
+      "name": "beaten"
+    }
+  ],
+  "last_var": 3,
+  "last_node": 84,
+  "nodes": [
+    {
+      "id": 1,
+      "kind": "talk",
+      "at": [
+        0,
+        340
+      ],
+      "who": "captain",
+      "topic": "Do you know this mark?",
+      "during": "before",
+      "when": null,
+      "next": 2
+    },
+    {
+      "id": 2,
+      "kind": "say",
+      "at": [
+        260,
+        340
+      ],
+      "speaker": "",
+      "text": "Two waves and a hook. That is the Grey Heron. She was lost three winters ago, and I taught half of her crew to tie a knot.",
+      "next": 3
+    },
+    {
+      "id": 3,
+      "kind": "say",
+      "at": [
+        520,
+        340
+      ],
+      "speaker": "",
+      "text": "So that is where they went. They let the wolves keep Berta busy, and take the purses of honest people on the road.",
+      "next": 4
+    },
+    {
+      "id": 4,
+      "kind": "choice",
+      "at": [
+        840,
+        340
+      ],
+      "options": [
+        {
+          "text": "I will put an end to it.",
+          "when": null,
+          "to": 5,
+          "once": false
+        },
+        {
+          "text": "What do you want me to do?",
+          "when": null,
+          "to": 7,
+          "once": false
+        },
+        {
+          "text": "That is too much for me.",
+          "when": null,
+          "to": null,
+          "once": false
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "kind": "start",
+      "at": [
+        1100,
+        0
+      ],
+      "next": 6
+    },
+    {
+      "id": 6,
+      "kind": "set",
+      "at": [
+        1360,
+        0
+      ],
+      "var": 1,
+      "op": "=",
+      "value": 0,
+      "next": 45
+    },
+    {
+      "id": 7,
+      "kind": "say",
+      "at": [
+        1100,
+        340
+      ],
+      "speaker": "",
+      "text": "Five of them fewer, and the rest will run. For each one more I pay a little more. And bring back two of the purses, so that people get their money. I would go myself, if my knees did.",
+      "next": 4
+    },
+    {
+      "id": 8,
+      "kind": "stage",
+      "at": [
+        2980,
+        0
+      ],
+      "text": "Drive the crew of the Grey Heron out of the Meadow, and take back what they stole.",
+      "objectives": [
+        {
+          "kind": "kill",
+          "target": {
+            "from": 46
+          },
+          "count": 5
+        },
+        {
+          "kind": "collect",
+          "target": {
+            "from": 47
+          },
+          "count": {
+            "from": 48
+          }
+        }
+      ],
+      "done": 9,
+      "time_limit": 0,
+      "timeout": null,
+      "lost": null,
+      "busy": ""
+    },
+    {
+      "id": 9,
+      "kind": "notify",
+      "at": [
+        3040,
+        340
+      ],
+      "text": "The crew is beaten, and you have two of the purses.",
+      "next": 10
+    },
+    {
+      "id": 10,
+      "kind": "stage",
+      "at": [
+        3780,
+        0
+      ],
+      "text": "Take the two purses to Emmerich Quill, the town clerk, at the town hall.",
+      "objectives": [
+        {
+          "kind": "collect",
+          "target": {
+            "from": 47
+          },
+          "count": {
+            "from": 48
+          }
+        }
+      ],
+      "done": null,
+      "time_limit": 0,
+      "timeout": null,
+      "lost": null,
+      "busy": ""
+    },
+    {
+      "id": 11,
+      "kind": "talk",
+      "at": [
+        2980,
+        560
+      ],
+      "who": "captain",
+      "topic": "About the crew...",
+      "during": {
+        "stage": 8
+      },
+      "when": null,
+      "next": 12
+    },
+    {
+      "id": 12,
+      "kind": "branch",
+      "at": [
+        3240,
+        560
+      ],
+      "when": 34,
+      "yes": 13,
+      "no": 14
+    },
+    {
+      "id": 13,
+      "kind": "say",
+      "at": [
+        3500,
+        560
+      ],
+      "speaker": "",
+      "text": "{player}! I hear that they are running already. Do not stop now, and do not forget the purses.",
+      "next": null
+    },
+    {
+      "id": 14,
+      "kind": "say",
+      "at": [
+        2140,
+        460
+      ],
+      "speaker": "",
+      "text": "They camp at two places in the Meadow, as far from the gate as they could get. And beware of the big grey one. They feed him.",
+      "next": null
+    },
+    {
+      "id": 15,
+      "kind": "on_kill",
+      "at": [
+        1900,
+        1360
+      ],
+      "monster": "alpha_wolf",
+      "during": "active",
+      "when": 35,
+      "next": 16
+    },
+    {
+      "id": 16,
+      "kind": "set",
+      "at": [
+        2160,
+        1360
+      ],
+      "var": 1,
+      "op": "=",
+      "value": 1,
+      "next": 17
+    },
+    {
+      "id": 17,
+      "kind": "notify",
+      "at": [
+        2420,
+        1360
+      ],
+      "text": "Greyfang is dead. There is an iron collar around his neck, with two waves and a hook on it.",
+      "next": null
+    },
+    {
+      "id": 18,
+      "kind": "talk",
+      "at": [
+        3780,
+        340
+      ],
+      "who": "clerk",
+      "topic": "I have brought back two purses.",
+      "during": {
+        "stage": 10,
+        "ready": true
+      },
+      "when": null,
+      "next": 19
+    },
+    {
+      "id": 19,
+      "kind": "say",
+      "at": [
+        4040,
+        340
+      ],
+      "speaker": "",
+      "text": "Two purses, one with the seal of the mill, the other of the weaver. I shall write that down. People will be glad, {player}.",
+      "next": 66
+    },
+    {
+      "id": 20,
+      "kind": "exchange",
+      "at": [
+        4560,
+        340
+      ],
+      "take": [
+        {
+          "item": {
+            "from": 47
+          },
+          "count": {
+            "from": 48
+          }
+        }
+      ],
+      "take_gold": 0,
+      "give": [],
+      "give_gold": 0,
+      "give_xp": 60,
+      "ok": 67,
+      "failed": null
+    },
+    {
+      "id": 21,
+      "kind": "stage",
+      "at": [
+        5980,
+        0
+      ],
+      "text": "Tell Captain Aldous that it is over.",
+      "objectives": [],
+      "done": null,
+      "time_limit": 0,
+      "timeout": null,
+      "lost": null,
+      "busy": ""
+    },
+    {
+      "id": 22,
+      "kind": "talk",
+      "at": [
+        3780,
+        800
+      ],
+      "who": "clerk",
+      "topic": "About the stolen purses...",
+      "during": {
+        "stage": 10
+      },
+      "when": 36,
+      "next": 23
+    },
+    {
+      "id": 23,
+      "kind": "say",
+      "at": [
+        4040,
+        800
+      ],
+      "speaker": "",
+      "text": "Two were reported stolen, so I need two. I cannot write down one and a half.",
+      "next": null
+    },
+    {
+      "id": 24,
+      "kind": "talk",
+      "at": [
+        5980,
+        520
+      ],
+      "who": "captain",
+      "topic": "It is over, Captain.",
+      "during": {
+        "stage": 21
+      },
+      "when": null,
+      "next": 56
+    },
+    {
+      "id": 25,
+      "kind": "branch",
+      "at": [
+        6500,
+        520
+      ],
+      "when": 38,
+      "yes": 26,
+      "no": 28
+    },
+    {
+      "id": 26,
+      "kind": "say",
+      "at": [
+        6760,
+        520
+      ],
+      "speaker": "",
+      "text": "And Greyfang too? Then the Meadow is a meadow again. Take {box:58} gold. And this ring has been around the world with me, {player}. Now it is yours.",
+      "next": 27
+    },
+    {
+      "id": 27,
+      "kind": "exchange",
+      "at": [
+        7020,
+        520
+      ],
+      "take": [],
+      "take_gold": 0,
+      "give": [
+        {
+          "item": {
+            "from": 51
+          },
+          "count": 1
+        },
+        {
+          "item": "ruby_ring",
+          "count": 1
+        }
+      ],
+      "give_gold": {
+        "from": 58
+      },
+      "give_xp": 500,
+      "ok": 30,
+      "failed": 31
+    },
+    {
+      "id": 28,
+      "kind": "say",
+      "at": [
+        6760,
+        820
+      ],
+      "speaker": "",
+      "text": "Well done, {player}. {var:2} gold, as I said. This sword has seen better days, but so have I. Only the big grey wolf is still out there.",
+      "next": 29
+    },
+    {
+      "id": 29,
+      "kind": "exchange",
+      "at": [
+        7020,
+        820
+      ],
+      "take": [],
+      "take_gold": 0,
+      "give": [
+        {
+          "item": {
+            "from": 51
+          },
+          "count": 1
+        }
+      ],
+      "give_gold": {
+        "from": 57
+      },
+      "give_xp": 400,
+      "ok": 30,
+      "failed": 31
+    },
+    {
+      "id": 30,
+      "kind": "finish",
+      "at": [
+        7880,
+        0
+      ],
+      "outcome": "done"
+    },
+    {
+      "id": 31,
+      "kind": "say",
+      "at": [
+        7280,
+        520
+      ],
+      "speaker": "",
+      "text": "Your bag is full, sailor. Make some room and come back.",
+      "next": null
+    },
+    {
+      "id": 32,
+      "kind": "talk",
+      "at": [
+        7880,
+        440
+      ],
+      "who": "captain",
+      "topic": "Is it quiet now?",
+      "during": "done",
+      "when": null,
+      "next": 74
+    },
+    {
+      "id": 34,
+      "kind": "compare",
+      "at": [
+        3220,
+        460
+      ],
+      "a": {
+        "from": 49
+      },
+      "op": ">=",
+      "b": 3
+    },
+    {
+      "id": 35,
+      "kind": "compare",
+      "at": [
+        1880,
+        1260
+      ],
+      "a": {
+        "from": 50
+      },
+      "op": "=",
+      "b": 0
+    },
+    {
+      "id": 36,
+      "kind": "not",
+      "at": [
+        3800,
+        700
+      ],
+      "input": 37
+    },
+    {
+      "id": 37,
+      "kind": "is",
+      "at": [
+        3760,
+        600
+      ],
+      "what": "stage_ready",
+      "value": true
+    },
+    {
+      "id": 38,
+      "kind": "compare",
+      "at": [
+        6480,
+        420
+      ],
+      "a": {
+        "from": 50
+      },
+      "op": "=",
+      "b": 1
+    },
+    {
+      "id": 39,
+      "kind": "say",
+      "at": [
+        8400,
+        600
+      ],
+      "speaker": "",
+      "text": "As a harbour at noon. The carters drive again, and Osric has his flour without your back.",
+      "next": null
+    },
+    {
+      "id": 40,
+      "kind": "talk",
+      "at": [
+        7880,
+        860
+      ],
+      "who": "guard",
+      "topic": "How is it at the gate?",
+      "during": "done",
+      "when": null,
+      "next": 77
+    },
+    {
+      "id": 41,
+      "kind": "say",
+      "at": [
+        8400,
+        1020
+      ],
+      "speaker": "",
+      "text": "Quiet, {player}. I have slept two nights in a row. Ivo does not know what to do with himself.",
+      "next": null
+    },
+    {
+      "id": 45,
+      "kind": "set",
+      "at": [
+        1620,
+        0
+      ],
+      "var": 3,
+      "op": "=",
+      "value": 0,
+      "next": 59
+    },
+    {
+      "id": 46,
+      "kind": "monster",
+      "at": [
+        2740,
+        -180
+      ],
+      "monster": "bandit"
+    },
+    {
+      "id": 47,
+      "kind": "item",
+      "at": [
+        2740,
+        -120
+      ],
+      "item": "stolen_coin_purse"
+    },
+    {
+      "id": 48,
+      "kind": "number",
+      "at": [
+        2820,
+        -60
+      ],
+      "value": 2
+    },
+    {
+      "id": 43,
+      "kind": "on_kill",
+      "at": [
+        2980,
+        720
+      ],
+      "monster": {
+        "from": 46
+      },
+      "during": {
+        "stage": 8
+      },
+      "when": null,
+      "next": 44
+    },
+    {
+      "id": 44,
+      "kind": "set",
+      "at": [
+        3240,
+        720
+      ],
+      "var": 3,
+      "op": "+",
+      "value": 1,
+      "next": null
+    },
+    {
+      "id": 49,
+      "kind": "objective",
+      "at": [
+        3060,
+        460
+      ],
+      "n": 1
+    },
+    {
+      "id": 50,
+      "kind": "var",
+      "at": [
+        6240,
+        420
+      ],
+      "var": 1
+    },
+    {
+      "id": 51,
+      "kind": "item",
+      "at": [
+        6780,
+        460
+      ],
+      "item": "iron_sword"
+    },
+    {
+      "id": 52,
+      "kind": "var",
+      "at": [
+        5160,
+        460
+      ],
+      "var": 3
+    },
+    {
+      "id": 53,
+      "kind": "math",
+      "at": [
+        5400,
+        440
+      ],
+      "a": 10,
+      "op": "*",
+      "b": {
+        "from": 52
+      }
+    },
+    {
+      "id": 54,
+      "kind": "math",
+      "at": [
+        5680,
+        420
+      ],
+      "a": 100,
+      "op": "+",
+      "b": {
+        "from": 53
+      }
+    },
+    {
+      "id": 55,
+      "kind": "math",
+      "at": [
+        5960,
+        420
+      ],
+      "a": {
+        "from": 54
+      },
+      "op": "min",
+      "b": 200
+    },
+    {
+      "id": 56,
+      "kind": "set",
+      "at": [
+        6240,
+        520
+      ],
+      "var": 2,
+      "op": "=",
+      "value": {
+        "from": 55
+      },
+      "next": 25
+    },
+    {
+      "id": 57,
+      "kind": "var",
+      "at": [
+        6240,
+        340
+      ],
+      "var": 2
+    },
+    {
+      "id": 58,
+      "kind": "math",
+      "at": [
+        6480,
+        340
+      ],
+      "a": {
+        "from": 57
+      },
+      "op": "+",
+      "b": 50
+    },
+    {
+      "id": 59,
+      "kind": "stage",
+      "at": [
+        1880,
+        0
+      ],
+      "text": "Find the camp of the crew in the Meadow, as far from the gate as one can get.",
+      "objectives": [
+        {
+          "kind": "reach",
+          "target": "crew_camp",
+          "count": 1
+        }
+      ],
+      "done": 60,
+      "time_limit": 0,
+      "timeout": null,
+      "lost": null,
+      "busy": ""
+    },
+    {
+      "id": 60,
+      "kind": "notify",
+      "at": [
+        1940,
+        340
+      ],
+      "text": "They have seen you! One of them runs to the signal fire.",
+      "next": 61
+    },
+    {
+      "id": 61,
+      "kind": "stage",
+      "at": [
+        2400,
+        0
+      ],
+      "text": "Scatter the wood of the signal fire before they can light it.",
+      "objectives": [
+        {
+          "kind": "use",
+          "target": "signal_fire",
+          "count": 1
+        }
+      ],
+      "done": 62,
+      "time_limit": 90,
+      "timeout": 64,
+      "lost": null,
+      "busy": ""
+    },
+    {
+      "id": 62,
+      "kind": "change_regard",
+      "at": [
+        2460,
+        340
+      ],
+      "who": "captain",
+      "by": 10,
+      "next": 63
+    },
+    {
+      "id": 63,
+      "kind": "notify",
+      "at": [
+        2720,
+        340
+      ],
+      "text": "The wood is scattered. Nobody will be warned.",
+      "next": 8
+    },
+    {
+      "id": 64,
+      "kind": "notify",
+      "at": [
+        2460,
+        460
+      ],
+      "text": "The fire burns, and now all of them know that you are here.",
+      "next": 8
+    },
+    {
+      "id": 65,
+      "kind": "talk",
+      "at": [
+        1880,
+        460
+      ],
+      "who": "captain",
+      "topic": "Where do I find them?",
+      "during": {
+        "stage": 59
+      },
+      "when": null,
+      "next": 14
+    },
+    {
+      "id": 66,
+      "kind": "say",
+      "at": [
+        4300,
+        340
+      ],
+      "speaker": "",
+      "text": "My book has to go to the quay now, where the Captain puts his name under it. But I do not walk through the town alone with two purses. Come with me, {player}.",
+      "next": 20
+    },
+    {
+      "id": 67,
+      "kind": "stage",
+      "at": [
+        4820,
+        0
+      ],
+      "text": "Bring Emmerich Quill to the quay, so that nobody takes the purses from him.",
+      "objectives": [
+        {
+          "kind": "escort",
+          "target": "clerk",
+          "to": "quay",
+          "count": 1
+        }
+      ],
+      "done": 68,
+      "time_limit": 0,
+      "timeout": null,
+      "lost": 69,
+      "busy": "Emmerich Quill is out with somebody else. Ask him again when he is back."
+    },
+    {
+      "id": 68,
+      "kind": "notify",
+      "at": [
+        4880,
+        340
+      ],
+      "text": "Emmerich Quill is safe at the quay, and so are the purses.",
+      "next": 21
+    },
+    {
+      "id": 69,
+      "kind": "notify",
+      "at": [
+        4880,
+        460
+      ],
+      "text": "You have lost Emmerich Quill. He goes back to the town hall.",
+      "next": 70
+    },
+    {
+      "id": 70,
+      "kind": "stage",
+      "at": [
+        7540,
+        0
+      ],
+      "text": "Speak to Emmerich Quill, who has gone back to the town hall.",
+      "objectives": [
+        {
+          "kind": "talk",
+          "target": "clerk",
+          "count": 1
+        }
+      ],
+      "done": 71,
+      "time_limit": 0,
+      "timeout": null,
+      "lost": null,
+      "busy": ""
+    },
+    {
+      "id": 71,
+      "kind": "notify",
+      "at": [
+        7600,
+        340
+      ],
+      "text": "Emmerich Quill walks with you again.",
+      "next": 67
+    },
+    {
+      "id": 74,
+      "kind": "branch",
+      "at": [
+        8140,
+        440
+      ],
+      "when": 75,
+      "yes": 73,
+      "no": 39
+    },
+    {
+      "id": 75,
+      "kind": "compare",
+      "at": [
+        8120,
+        340
+      ],
+      "a": {
+        "from": 76
+      },
+      "op": ">=",
+      "b": 10
+    },
+    {
+      "id": 76,
+      "kind": "regard",
+      "at": [
+        7880,
+        340
+      ],
+      "who": "captain"
+    },
+    {
+      "id": 73,
+      "kind": "say",
+      "at": [
+        8400,
+        440
+      ],
+      "speaker": "",
+      "text": "As a harbour at noon, {player}. And there was no smoke over the Meadow that day. That was well done.",
+      "next": null
+    },
+    {
+      "id": 77,
+      "kind": "branch",
+      "at": [
+        8140,
+        860
+      ],
+      "when": 78,
+      "yes": 80,
+      "no": 41
+    },
+    {
+      "id": 78,
+      "kind": "compare",
+      "at": [
+        8120,
+        760
+      ],
+      "a": {
+        "from": 79
+      },
+      "op": ">=",
+      "b": 20
+    },
+    {
+      "id": 79,
+      "kind": "regard",
+      "at": [
+        7880,
+        760
+      ],
+      "who": "guard"
+    },
+    {
+      "id": 80,
+      "kind": "say",
+      "at": [
+        8400,
+        860
+      ],
+      "speaker": "",
+      "text": "Quiet, {player}, and I know whom to thank for it. If you ever need a door to sleep behind, mine is open.",
+      "next": null
+    },
+    {
+      "id": 81,
+      "kind": "on_enter",
+      "at": [
+        2680,
+        1360
+      ],
+      "area": "greyfangs_den",
+      "during": "active",
+      "when": 35,
+      "next": 82
+    },
+    {
+      "id": 82,
+      "kind": "notify",
+      "at": [
+        2940,
+        1360
+      ],
+      "text": "Bones, and a broken chain. Something big lives here.",
+      "next": 83
+    },
+    {
+      "id": 83,
+      "kind": "wait",
+      "at": [
+        3200,
+        1360
+      ],
+      "seconds": 4,
+      "next": 84
+    },
+    {
+      "id": 84,
+      "kind": "notify",
+      "at": [
+        3420,
+        1360
+      ],
+      "text": "A howl, close behind you.",
+      "next": null
+    }
+  ]
+}

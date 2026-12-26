@@ -1,0 +1,191 @@
+{
+  "id": 1,
+  "key": "pay_for_it",
+  "name": "Take it and pay",
+  "inputs": [
+    {
+      "id": 1,
+      "name": "brought",
+      "type": "item",
+      "default": "flour_sack"
+    },
+    {
+      "id": 2,
+      "name": "how many",
+      "type": "number",
+      "default": 1
+    },
+    {
+      "id": 3,
+      "name": "reward",
+      "type": "item",
+      "default": "health_potion"
+    },
+    {
+      "id": 4,
+      "name": "how many of it",
+      "type": "number",
+      "default": 1
+    },
+    {
+      "id": 5,
+      "name": "gold",
+      "type": "number",
+      "default": 50
+    },
+    {
+      "id": 6,
+      "name": "experience",
+      "type": "number",
+      "default": 50
+    }
+  ],
+  "last_input": 6,
+  "last_node": 10,
+  "nodes": [
+    {
+      "id": 1,
+      "kind": "piece_in",
+      "at": [
+        0,
+        360
+      ],
+      "next": 2
+    },
+    {
+      "id": 2,
+      "kind": "exchange",
+      "at": [
+        260,
+        360
+      ],
+      "take": [
+        {
+          "item": {
+            "from": 5
+          },
+          "count": {
+            "from": 6
+          }
+        }
+      ],
+      "take_gold": 0,
+      "give": [
+        {
+          "item": {
+            "from": 7
+          },
+          "count": {
+            "from": 8
+          }
+        }
+      ],
+      "give_gold": {
+        "from": 9
+      },
+      "give_xp": {
+        "from": 10
+      },
+      "ok": 3,
+      "failed": 4
+    },
+    {
+      "id": 3,
+      "kind": "piece_out",
+      "at": [
+        520,
+        360
+      ],
+      "name": "paid"
+    },
+    {
+      "id": 4,
+      "kind": "say",
+      "at": [
+        520,
+        660
+      ],
+      "speaker": "",
+      "text": "Your bag is too full for what I have for you. Come back when there is some room.",
+      "next": null
+    },
+    {
+      "id": 5,
+      "kind": "piece_input",
+      "at": [
+        20,
+        0
+      ],
+      "input": 1,
+      "gives": "item"
+    },
+    {
+      "id": 6,
+      "kind": "piece_input",
+      "at": [
+        20,
+        60
+      ],
+      "input": 2,
+      "gives": "number"
+    },
+    {
+      "id": 7,
+      "kind": "piece_input",
+      "at": [
+        20,
+        120
+      ],
+      "input": 3,
+      "gives": "item"
+    },
+    {
+      "id": 8,
+      "kind": "piece_input",
+      "at": [
+        20,
+        180
+      ],
+      "input": 4,
+      "gives": "number"
+    },
+    {
+      "id": 9,
+      "kind": "piece_input",
+      "at": [
+        20,
+        240
+      ],
+      "input": 5,
+      "gives": "number"
+    },
+    {
+      "id": 10,
+      "kind": "piece_input",
+      "at": [
+        20,
+        300
+      ],
+      "input": 6,
+      "gives": "number"
+    }
+  ],
+  "canvas": {
+    "groups": [],
+    "notes": [
+      {
+        "id": 1,
+        "at": [
+          260,
+          180
+        ],
+        "size": [
+          320,
+          100
+        ],
+        "text": "Nothing is taken if the bag is full: the player can come back.",
+        "colour": ""
+      }
+    ]
+  }
+}

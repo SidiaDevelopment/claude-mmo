@@ -13,6 +13,7 @@ protocol.workspace = true
 gamedata.workspace = true
 collision.workspace = true
 rules.workspace = true
+worldclock.workspace = true
 quinn.workspace = true
 sqlx.workspace = true
 anyhow.workspace = true

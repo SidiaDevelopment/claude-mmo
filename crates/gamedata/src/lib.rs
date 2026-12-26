@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ids::{ActivityId, Id, ItemId, MapId, MonsterId, NpcId, SkillId};
+use ids::{ActivityId, AreaId, Id, ItemId, MapId, MonsterId, NpcId, ObjectId, SkillId};
 use serde::{Deserialize, Serialize};
 
 use numbers::{Entry, File, Numbers};
@@ -21,12 +21,17 @@ use people::PeopleFile;
 
 mod numbers;
 mod people;
+mod places;
 mod registry;
+mod stories;
 mod terrain;
 
 pub use ids;
 pub use people::{DayEntry, People, Person, PersonKind, Pose, Route, Spot, Stay};
+pub use places::{Area, ObjectDef, Shape};
 pub use registry::{Registry, Thing};
+pub use stories::{StoryFiles, StoryProblem};
+pub use story;
 pub use terrain::{sin_cos_degrees, Heightfield, Terrain, TerrainConfig};
 
 #[derive(Debug, thiserror::Error)]
@@ -43,6 +48,9 @@ pub enum DataError {
     },
     #[error("invalid game data: {0}")]
     Invalid(String),
+    /// Every error in every story, not only the first.
+    #[error("invalid stories:\n{}", stories::lines(.0))]
+    Stories(Vec<StoryProblem>),
 }
 
 // ------------------------------------------------------------- game.toml ---
@@ -139,10 +147,14 @@ pub struct TownsfolkConfig {
     pub walking: ActivityId,
     /// What somebody does who is in a building, and so not to be seen.
     pub indoors: ActivityId,
+    /// What somebody does whom a player speaks to.
+    pub talking: ActivityId,
     /// Metres per second.
     pub walk_speed: f32,
     pub child_speed: f32,
     pub cat_speed: f32,
+    /// At most, of whoever follows a player for a quest.
+    pub follow_speed: f32,
     /// Who goes round some spots stays at each for so many seconds: a random
     /// time in [min, max].
     pub round_pause_secs: [u32; 2],
@@ -166,7 +178,12 @@ impl TownsfolkConfig {
     }
 
     fn is_valid(&self) -> bool {
-        let speeds = [self.walk_speed, self.child_speed, self.cat_speed];
+        let speeds = [
+            self.walk_speed,
+            self.child_speed,
+            self.cat_speed,
+            self.follow_speed,
+        ];
         let pauses = [self.round_pause_secs, self.cat_pause_secs];
         speeds.iter().all(|v| v.is_finite() && *v > 0.0)
             && pauses
@@ -424,6 +441,12 @@ pub struct MapDef {
     pub portal: Vec<Portal>,
     #[serde(default)]
     pub npc: Vec<NpcPlacement>,
+    /// Parts of the map that stories can name.
+    #[serde(default)]
+    pub area: Vec<Area>,
+    /// Things that players can use.
+    #[serde(default)]
+    pub object: Vec<ObjectDef>,
     /// The ground, if the map file has a `[terrain]` section with a height
     /// file. None: flat at height 0. Set by [`GameData::load`]; the pictures
     /// it is made of are files of their own.
@@ -471,6 +494,8 @@ pub struct GameData {
     pub maps: Registry<MapDef>,
     /// Who lives on a map. Maps without a people file are not in here.
     pub people: Registry<People>,
+    /// NPC interactions and quests, ready to be run.
+    pub stories: story::Stories,
 }
 
 /// The entries of a file with one kind of things, and the ids of that kind.
@@ -504,6 +529,23 @@ impl GameData {
     /// Loads and validates the data directory (the folder containing
     /// `game.toml`).
     pub fn load(dir: impl AsRef<Path>) -> Result<Self, DataError> {
+        let (mut data, stories) = Self::load_with_story_files(dir)?;
+        data.stories = stories.compile()?;
+        Ok(data)
+    }
+
+    /// The stories as they are in their files now, for the rest of the data as
+    /// it was loaded: while a server or a client runs. Changes nothing.
+    pub fn read_stories(&self, dir: impl AsRef<Path>) -> Result<story::Stories, DataError> {
+        let dir = dir.as_ref();
+        let mut retired = File::read(&dir.join("retired.toml"))?;
+        let retired = stories::Retired::take(&mut retired)?;
+        StoryFiles::read(dir, self, retired)?.compile()
+    }
+
+    /// For tools and the editor: the stories as they are in their files, also
+    /// if something is wrong with them. `stories` of the data is empty.
+    pub fn load_with_story_files(dir: impl AsRef<Path>) -> Result<(Self, StoryFiles), DataError> {
         let dir = dir.as_ref();
         let mut retired = File::read(&dir.join("retired.toml"))?;
         let (items, item_ids) = numbered::<ItemId>(dir, "items.toml", &mut retired)?;
@@ -514,6 +556,11 @@ impl GameData {
             numbered::<ActivityId>(dir, "activities.toml", &mut retired)?;
         let mut map_ids = Numbers::<MapId>::new();
         map_ids.retire(&mut retired, MapId::KIND)?;
+        let mut area_ids = Numbers::<AreaId>::new();
+        area_ids.retire(&mut retired, AreaId::KIND)?;
+        let mut object_ids = Numbers::<ObjectId>::new();
+        object_ids.retire(&mut retired, ObjectId::KIND)?;
+        let retired_stories = stories::Retired::take(&mut retired)?;
         retired.finish()?;
 
         let items = holders(items, |_| Ok(()))?;
@@ -548,6 +595,12 @@ impl GameData {
                 let key = key.unwrap_or_default();
                 return Err(entry.error(format!("a map must be in a file named {key}.toml")));
             }
+            for area in entry.entries(AreaId::KIND) {
+                area_ids.add(&area)?;
+            }
+            for object in entry.entries(ObjectId::KIND) {
+                object_ids.add(&object)?;
+            }
             map_files.push(entry);
         }
 
@@ -555,6 +608,7 @@ impl GameData {
         game.resolve(&["world", "start_map"], &map_ids)?;
         game.resolve(&["townsfolk", "walking"], &activity_ids)?;
         game.resolve(&["townsfolk", "indoors"], &activity_ids)?;
+        game.resolve(&["townsfolk", "talking"], &activity_ids)?;
         let game: GameConfig = game.into_holder()?;
         if !game.terrain.is_valid() {
             return Err(DataError::Invalid(
@@ -606,9 +660,29 @@ impl GameData {
             activities,
             maps,
             people,
+            stories: story::Stories::default(),
         };
         data.validate()?;
-        Ok(data)
+        let stories = StoryFiles::read(dir, &data, retired_stories)?;
+        Ok((data, stories))
+    }
+
+    /// An area and the map that it is on.
+    pub fn area(&self, id: AreaId) -> Option<(&MapDef, &Area)> {
+        let mut areas = self
+            .maps
+            .iter()
+            .flat_map(|m| m.area.iter().map(move |a| (m, a)));
+        areas.find(|(_, area)| area.id == id)
+    }
+
+    /// An object and the map that it is on.
+    pub fn object(&self, id: ObjectId) -> Option<(&MapDef, &ObjectDef)> {
+        let mut objects = self
+            .maps
+            .iter()
+            .flat_map(|m| m.object.iter().map(move |o| (m, o)));
+        objects.find(|(_, object)| object.id == id)
     }
 
     /// Looks for the data directory: `$MMO_DATA_DIR`, then `./data`, then
@@ -934,6 +1008,25 @@ impl GameData {
                         self.npcs.label(n.npc)
                     ));
                 }
+            }
+            for area in &map.area {
+                if area.name.trim().is_empty() || !area.shape.is_valid(inside) {
+                    return bad(format!(
+                        "map {}: area {} needs a name, and a circle, or a polygon of at least 3 points, inside the map",
+                        map.key, area.key
+                    ));
+                }
+            }
+            for object in &map.object {
+                let is_named =
+                    !object.name.trim().is_empty() && object.model.as_deref() != Some("");
+                if !is_named || !inside(object.position) || !object.yaw_degrees.is_finite() {
+                    return bad(format!(
+                        "map {}: object {} needs a name, a place inside the map, and no empty model",
+                        map.key, object.key
+                    ));
+                }
+                on_ground(&format!("the object {}", object.key), map, object.position)?;
             }
             if map.safe && !map.spawner.is_empty() {
                 return bad(format!(

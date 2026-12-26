@@ -2,11 +2,13 @@
 
 use engine::Vec3;
 use gamedata::GameData;
-use protocol::TradeClosed;
+use protocol::{QuestPhase, TradeClosed};
 
 use crate::game::entities::{Entity, Kind};
 use crate::game::inventory::Wanted;
+use crate::game::marks::Business;
 use crate::game::skills::Readiness;
+use crate::game::talk::Conversation;
 use crate::game::{ground_distance, World};
 use crate::social::Social;
 
@@ -48,6 +50,16 @@ pub enum Condition {
     },
     Map(String),
     ShopOpen,
+    /// A conversation is open.
+    Talking,
+    /// The E key would use an object.
+    Usable,
+    /// Somebody of the party asks the player to join a quest.
+    QuestOffer,
+    /// There is something to choose in it, in which this occurs.
+    Option(Option<String>),
+    /// How a quest stands: by the key of its story.
+    Quest(String, QuestIs),
     Trade(TradeState),
     /// Something in the partner's offer.
     TheirItem(String),
@@ -90,6 +102,30 @@ impl Number {
             Self::Gold => stats.gold,
             Self::Xp => stats.xp.into(),
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuestIs {
+    /// Never begun.
+    None,
+    Active,
+    /// Active, and in this stage.
+    Stage(u16),
+    Done,
+    Failed,
+}
+
+fn quest_is(world: &World, key: &str, wanted: QuestIs) -> bool {
+    let story = world.data.stories.by_key(key);
+    let quest = story.and_then(|s| world.quests.get(&s.id));
+    match (wanted, quest.map(|q| (q.phase, q.stage))) {
+        (QuestIs::None, None) => story.is_some(),
+        (QuestIs::Active, Some((phase, _))) => phase == QuestPhase::Active,
+        (QuestIs::Stage(wanted), Some((_, stage))) => stage == Some(wanted),
+        (QuestIs::Done, Some((phase, _))) => phase == QuestPhase::Done,
+        (QuestIs::Failed, Some((phase, _))) => phase == QuestPhase::Failed,
+        _ => false,
     }
 }
 
@@ -199,6 +235,16 @@ impl Condition {
             }
             Self::Map(key) => world.data.maps.id_of(key) == Some(world.map.id),
             Self::ShopOpen => world.shop.is_some(),
+            Self::Talking => world.talk.as_ref().is_some_and(Conversation::is_open),
+            Self::Usable => matches!(world.business(), Some(Business::Use(_))),
+            Self::QuestOffer => !world.offers.is_empty(),
+            Self::Option(wanted) => {
+                let wanted = wanted.as_deref().unwrap_or_default();
+                let talk = world.talk.iter().filter(|t| t.can_choose());
+                let mut options = talk.flat_map(|t| &t.options);
+                options.any(|o| o.contains(wanted))
+            }
+            Self::Quest(key, wanted) => quest_is(world, key, *wanted),
             Self::Trade(state) => trade_is(world, *state),
             Self::TheirItem(t) => world.trade.open.as_ref().is_some_and(|open| {
                 let mut items = open.view.theirs.items.iter();
@@ -262,6 +308,17 @@ pub fn is_monster(data: &GameData, entity: &Entity, wanted: Option<&str>) -> boo
     match entity.kind {
         Kind::Monster { id, .. } => !entity.dead && named(id),
         _ => false,
+    }
+}
+
+/// An NPC or one of the people of the map, by its key.
+pub fn is_somebody(world: &World, entity: &Entity, key: &str) -> bool {
+    match entity.kind {
+        Kind::Townsperson { person, .. } => {
+            let people = world.data.people.get(world.map.id);
+            people.is_some_and(|p| p.persons.id_of(key) == Some(person))
+        }
+        _ => is_npc(&world.data, entity, Some(key)),
     }
 }
 

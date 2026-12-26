@@ -86,6 +86,10 @@ pub enum File {
     Effect,
     /// A named set of settings of an effect.
     Variant,
+    /// What persons say, and quests.
+    Story,
+    /// Boxes that several stories use.
+    Piece,
     Picture,
     Sound,
     Model,
@@ -103,6 +107,8 @@ impl File {
             Self::Styles => "styles",
             Self::Effect => "effects",
             Self::Variant => "variants",
+            Self::Story => "stories",
+            Self::Piece => "pieces of stories",
             Self::Picture => "pictures",
             Self::Sound => "sounds",
             Self::Model => "models",
@@ -120,6 +126,8 @@ impl File {
             Self::Styles => Some(Color32::from_rgb(210, 150, 220)),
             Self::Effect => Some(Color32::from_rgb(245, 160, 90)),
             Self::Variant => Some(Color32::from_rgb(245, 200, 150)),
+            Self::Story => Some(Color32::from_rgb(150, 205, 120)),
+            Self::Piece => Some(Color32::from_rgb(190, 215, 150)),
             _ => None,
         }
     }
@@ -172,6 +180,21 @@ pub fn file(painter: &Painter, rect: Rect, sort: File, color: Color32) {
         }
         File::Variant => {
             painter.circle_stroke(c, 3.5, line);
+        }
+        File::Story => {
+            // Two boxes and the line from one to the next.
+            let first = Rect::from_min_size(rect.left_top(), vec2(7.0, 5.0));
+            let second = Rect::from_min_size(rect.right_bottom() - vec2(7.0, 5.0), vec2(7.0, 5.0));
+            painter.rect_filled(first, 1.0, color);
+            painter.rect_filled(second, 1.0, color);
+            let turn = engine::egui::pos2(first.center().x, second.center().y);
+            painter.line_segment([first.center_bottom(), turn], thin);
+            painter.line_segment([turn, second.left_center()], thin);
+        }
+        File::Piece => {
+            painter.rect_stroke(rect.shrink2(vec2(0.0, 2.5)), 2.0, thin, StrokeKind::Inside);
+            painter.circle_filled(c + vec2(-3.0, 0.0), 1.5, color);
+            painter.circle_filled(c + vec2(3.0, 0.0), 1.5, color);
         }
         File::Picture => {
             painter.rect_stroke(rect.shrink2(vec2(0.0, 1.5)), 1.5, thin, StrokeKind::Inside);
