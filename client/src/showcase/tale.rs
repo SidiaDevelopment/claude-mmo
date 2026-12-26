@@ -195,6 +195,11 @@ impl FakeServer {
                 Effect::SetVar { .. }
                 | Effect::Exchange { .. }
                 | Effect::Quest { .. }
+                // TODO, revision 4: server agent. Nothing lets time pass for
+                // the pretended character yet, and it has no party.
+                | Effect::SetRegard { .. }
+                | Effect::Wait { .. }
+                | Effect::Share(_)
                 | Effect::Report(_)
                 | Effect::Ended(_) => {}
             }

@@ -162,6 +162,8 @@ mod tests {
             safe: false,
             portal: vec![],
             npc: vec![],
+            area: vec![],
+            object: vec![],
             terrain: None,
         };
         let origin = Vec3::default();

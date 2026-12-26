@@ -207,6 +207,8 @@ mod tests {
             spawner: vec![],
             safe: false,
             npc: vec![],
+            area: vec![],
+            object: vec![],
             portal: vec![],
             terrain: None,
         })

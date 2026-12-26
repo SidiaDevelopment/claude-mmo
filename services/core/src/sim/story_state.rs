@@ -81,9 +81,16 @@ impl Memory {
                     self.vars.insert((story, *var), *value);
                 }
                 Change::Quest(step) => {
-                    let entry = self.quests.change(stories, story, *step, &carried)?;
+                    // TODO, revision 4: server agent. Without the time of day
+                    // here, and nobody who asks `QuestBook::time_over`, a stage
+                    // has no limit. The same for `QuestBook::escorts`.
+                    let now = 0;
+                    let entry = self.quests.change(stories, story, *step, now, &carried)?;
                     ready.extend(entry);
                 }
+                // TODO, revision 4: server agent. See `Effect::SetRegard` and
+                // `Effect::Share` in `stories.rs`.
+                Change::SetRegard { .. } | Change::Share(_) => {}
             }
         }
         Ok(ready)
@@ -150,7 +157,7 @@ impl StoryState {
                 }
                 // It asks for less than before, and may be complete by that.
                 if fewer {
-                    complete.push_back(Entry { story: id, node });
+                    complete.push_back(Entry::new(id, node));
                 }
             }
             Some((id, quest))

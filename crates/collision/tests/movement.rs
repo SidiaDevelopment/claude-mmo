@@ -21,6 +21,8 @@ fn map(obstacle: Vec<Obstacle>) -> MapDef {
         safe: false,
         portal: vec![],
         npc: vec![],
+        area: vec![],
+        object: vec![],
         terrain: None,
     }
 }
@@ -338,6 +340,8 @@ prop_compose! {
             safe: false,
             portal: vec![],
             npc: vec![],
+            area: vec![],
+            object: vec![],
             terrain: None,
         }
     }

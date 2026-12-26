@@ -213,6 +213,8 @@ impl Harness {
             spawn: [10.0; 2],
             obstacle: vec![],
             npc: vec![],
+            area: vec![],
+            object: vec![],
             portal: vec![],
             ..data.maps["meadow"].clone()
         };
