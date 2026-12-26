@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use core_service::config::Timings;
 use core_service::persistence::{self, Job, JobResult, StayId};
 use core_service::sim::{Control, FromLink, Outputs, Sim};
 use core_service::social::{Parties, PartyChange};
@@ -226,6 +227,10 @@ impl Harness {
 
     /// With this world time at tick 0.
     pub fn starting_at(world_time: f64, data: &GameData) -> Self {
+        Self::with_timings(world_time, data, timings())
+    }
+
+    pub fn with_timings(world_time: f64, data: &GameData, timings: Timings) -> Self {
         let (jobs_out, jobs) = mpsc::unbounded_channel();
         let (releases_out, releases) = mpsc::unbounded_channel();
         let (transfers_out, transfers) = mpsc::unbounded_channel();
@@ -235,7 +240,7 @@ impl Harness {
             transfers: transfers_out,
         };
         let maps: Vec<MapId> = data.maps.iter().map(|map| map.id).collect();
-        let sim = Sim::starting_at(world_time, data, &maps, timings(), outputs).unwrap();
+        let sim = Sim::starting_at(world_time, data, &maps, timings, outputs).unwrap();
         Self {
             sim,
             now: Instant::now(),

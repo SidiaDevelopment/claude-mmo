@@ -61,7 +61,7 @@ impl MapState {
         let near = distance(player.character.position, position) <= TALK_RANGE;
         if !near
             || !player.sees(target)
-            || player.is_dealing()
+            || self.is_trading(id)
             || player.logout.is_some()
             || self.townsfolk.is_in_a_hurry(target)
         {

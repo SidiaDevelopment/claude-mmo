@@ -1048,7 +1048,7 @@ fn snapshot(character: &mut Character, epoch: i64, map: MapId, data: &GameData) 
         rev: character.stories.next_rev(),
         level,
         xp,
-        stories: character.stories.to_save(&data.stories),
+        stories: character.stories.take_for_save(&data.stories),
     };
     CharacterSave {
         character: character.id,

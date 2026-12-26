@@ -178,7 +178,7 @@ impl StoryState {
     }
 
     /// What a save writes. None: there is nothing, and never was.
-    pub fn to_save(&mut self, stories: &Stories) -> Option<StoredStories> {
+    pub fn take_for_save(&mut self, stories: &Stories) -> Option<StoredStories> {
         let waiting = self.waiting.iter().copied();
         let origin = self.pending.as_ref().and_then(|p| p.origin);
         let unfinished: Vec<Entry> = waiting.chain(origin).collect();
@@ -189,7 +189,7 @@ impl StoryState {
 
     /// What the exchange that is pending writes: `after` it, when the stages
     /// in `ready` are complete.
-    pub fn to_write(
+    pub fn take_for_write(
         &mut self,
         stories: &Stories,
         after: &Memory,

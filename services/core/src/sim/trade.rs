@@ -85,7 +85,7 @@ fn trade_error(error: rules::TradeError) -> TradeError {
 }
 
 impl Player {
-    pub(super) fn is_dealing(&self) -> bool {
+    fn is_dealing(&self) -> bool {
         self.deal.is_some() || self.character.belongings.is_trading()
     }
 }
@@ -226,6 +226,13 @@ impl MapState {
             (number, ..) if number == deal => Ok(()),
             _ => Err(TradeError::WrongState),
         }
+    }
+
+    /// Whether a trade is open, or being written. An invitation is neither:
+    /// anybody could send one.
+    pub(super) fn is_trading(&self, id: EntityId) -> bool {
+        let writes = |p: &Player| p.character.belongings.is_trading();
+        self.open_trade(id).is_ok() || self.player(id).is_some_and(writes)
     }
 
     /// The gold a player offers in an open trade.

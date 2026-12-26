@@ -561,7 +561,9 @@ impl MapState {
             rev: character.stories.next_rev(),
             level,
             xp,
-            stories: character.stories.to_write(&data.stories, &after, ready),
+            stories: character
+                .stories
+                .take_for_write(&data.stories, &after, ready),
         };
         Ok(Plan {
             gold,

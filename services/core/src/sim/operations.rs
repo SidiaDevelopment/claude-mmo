@@ -413,6 +413,13 @@ impl Sim {
         player.character.stories.now.quests.get(story)
     }
 
+    /// A variable of a story, 0 until it is set.
+    pub fn story_var(&self, character: Uuid, story: StoryId, var: story::VarId) -> Option<i32> {
+        let (map, entity) = self.on_map(character)?;
+        let vars = &self.maps[map].player(entity)?.character.stories.now.vars;
+        Some(vars.get(&(story, var)).copied().unwrap_or(0))
+    }
+
     /// The committed gold of a character on the map.
     pub fn gold(&self, character: Uuid) -> Option<u64> {
         let (map, entity) = self.on_map(character)?;
