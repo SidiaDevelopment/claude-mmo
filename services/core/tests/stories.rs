@@ -219,8 +219,10 @@ fn wolves_at_the_gate_by_day() {
         "{not_here:?}"
     );
 
-    t.go_to_person("guard");
+    // The place is looked at every few ticks, so the notice may already
+    // come while the character arrives.
     t.heard();
+    t.go_to_person("guard");
     t.run(6);
     let told = t.heard();
     assert_eq!(t.read(&told), ["! You are at the gate. Report to Berta."]);
