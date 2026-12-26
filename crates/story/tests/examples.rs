@@ -67,7 +67,7 @@ impl Player {
                     self.heard.extend(options.iter().map(|o| o.text.clone()));
                 }
                 Effect::OpenShop(npc) => self.heard.push(format!("shop {npc}")),
-                Effect::Ended(Some(fault)) => panic!("{fault}"),
+                Effect::Ended(Some(fault)) | Effect::Report(fault) => panic!("{fault}"),
                 _ => {}
             }
         }
@@ -158,7 +158,7 @@ fn every_kind_and_condition_is_used() {
     for kind in story::file::Kind::NAMES {
         assert!(text.contains(&format!("\"kind\": \"{kind}\"")), "{kind}");
     }
-    for what in story::file::Check::NAMES {
+    for what in story::file::Question::NAMES {
         assert!(text.contains(&format!("\"what\": \"{what}\"")), "{what}");
     }
     for kind in ["kill", "collect", "talk", "reach"] {
@@ -331,8 +331,12 @@ fn wolves_hunted_at_night() {
         p.hears(&format!("{night} of them in the dark?")).on();
         p.hears("cannot carry any more");
         p.who.bag_full = false;
-        p.ask("guard", "The wolves are dead.").on();
-        assert_eq!((p.has("iron_helm"), p.who.gold, p.who.xp), (1, 120, 200));
+        p.ask("guard", "The wolves are dead.");
+        // 20 more for each by night, but not for all eight.
+        let gold = if night == 3 { 120 } else { 160 };
+        p.hears(&format!("That makes {gold} gold"));
+        p.on();
+        assert_eq!((p.has("iron_helm"), p.who.gold, p.who.xp), (1, gold, 200));
         assert_eq!(p.quest("wolves_at_the_gate").0, Phase::Done);
         // The next one follows, and this one never again.
         p.talk(person("guard")).hears("You have seen it too, Ann?");
@@ -409,9 +413,18 @@ fn trap_found(ask_why: bool, paid: bool) -> Player {
     } else {
         p.choose(1);
     }
-    p.hears("Ask Hake Birch").on();
+    p.hears("Ask Hake Birch");
+    // What is said is what is paid.
+    let says = p.heard.concat();
+    p.on();
+    let paid_for_it = p.who.gold - 10;
+    assert!((6..=10).contains(&paid_for_it), "{paid_for_it}");
+    assert!(
+        says.contains(&format!(" {paid_for_it} gold for it")),
+        "{says}"
+    );
     assert_eq!(p.quest(PELT), (Phase::Active, Some(15)));
-    assert_eq!((p.has("wolf_pelt"), p.who.gold), (0, 18));
+    assert_eq!(p.has("wolf_pelt"), 0);
     p.talk(person("woodcutter")).hears("stepped into one").on();
     if paid {
         p.choose(1).hears("purse too fine").on();
@@ -616,15 +629,15 @@ fn is_sound(p: &Player) {
             (0, 0)
         }
     };
-    // What the last two pay and cost on the way: 8 for the pelt, 10 for the
+    // What the last two pay and cost on the way: 6 to 10 for the pelt, 10 for the
     // foot of the woodcutter.
     let begun = p.quest(PELT).0 != Phase::None;
-    let way = if begun { (-10, 8) } else { (0, 0) };
+    let way = if begun { (-10, 10) } else { (0, 0) };
     let all = [
         paid(FLOUR, 40, 40),
-        paid(WOLVES, 60, 120),
+        paid(WOLVES, 60, 160),
         paid(PELT, 50, 90),
-        paid(MEN, 150, 200),
+        paid(MEN, 150, 250),
     ];
     let least = all.iter().map(|(least, _)| *least as i64).sum::<i64>() + way.0;
     let most = all.iter().map(|(_, most)| *most as i64).sum::<i64>() + way.1;
@@ -659,11 +672,11 @@ fn walks_reach_every_node() {
         .iter()
         .flat_map(|story| story.node_ids().map(|node| (story.id, node)))
         .filter(|(story, node)| {
-            // Logic boxes are asked, not visited.
+            // Value boxes are asked, not visited.
             let is = files.files.iter().filter_map(|file| file.story.as_ref());
             let mut is = is.filter(|file| file.id == *story);
             let node = is.next().and_then(|file| file.node(*node));
-            node.is_some_and(|node| !node.kind.is_logic())
+            node.is_some_and(|node| !node.kind.is_value())
         })
         .collect();
     let mut visited = BTreeSet::new();

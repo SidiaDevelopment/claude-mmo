@@ -9,7 +9,7 @@
     }
   ],
   "last_var": 1,
-  "last_node": 25,
+  "last_node": 27,
   "nodes": [
     {
       "id": 1,
@@ -177,15 +177,16 @@
     },
     {
       "id": 15,
-      "kind": "check",
+      "kind": "compare",
       "at": [
         260,
         0
       ],
-      "what": "var",
-      "var": 1,
+      "a": {
+        "from": 26
+      },
       "op": "=",
-      "value": 0
+      "b": 0
     },
     {
       "id": 16,
@@ -200,13 +201,12 @@
     },
     {
       "id": 17,
-      "kind": "check",
+      "kind": "is",
       "at": [
         500,
         220
       ],
       "what": "weather",
-      "op": "=",
       "value": "storm"
     },
     {
@@ -234,24 +234,22 @@
     },
     {
       "id": 20,
-      "kind": "check",
+      "kind": "is",
       "at": [
         720,
         460
       ],
       "what": "weather",
-      "op": "=",
       "value": "rain"
     },
     {
       "id": 21,
-      "kind": "check",
+      "kind": "is",
       "at": [
         920,
         440
       ],
       "what": "weather",
-      "op": "=",
       "value": "heavy_rain"
     },
     {
@@ -267,14 +265,16 @@
     },
     {
       "id": 23,
-      "kind": "check",
+      "kind": "compare",
       "at": [
         1140,
         800
       ],
-      "what": "hour",
+      "a": {
+        "from": 27
+      },
       "op": "<",
-      "value": 8
+      "b": 8
     },
     {
       "id": 24,
@@ -289,14 +289,33 @@
     },
     {
       "id": 25,
-      "kind": "check",
+      "kind": "compare",
       "at": [
         1380,
         1000
       ],
-      "what": "hour",
+      "a": {
+        "from": 27
+      },
       "op": ">=",
-      "value": 14
+      "b": 14
+    },
+    {
+      "id": 26,
+      "kind": "var",
+      "at": [
+        60,
+        0
+      ],
+      "var": 1
+    },
+    {
+      "id": 27,
+      "kind": "hour",
+      "at": [
+        940,
+        800
+      ]
     }
   ]
 }

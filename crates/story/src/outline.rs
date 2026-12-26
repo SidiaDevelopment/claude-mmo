@@ -2,8 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use crate::file::{During, Kind, SetOp, Stack, StoryFile};
-use crate::{NodeId, Outcome, Titles, Words};
+use crate::file::{During, Key, Kind, Number, SetOp, Slot, Stack, StoryFile};
+use crate::{NodeId, Outcome, SlotType, Titles, Words};
 
 /// See [`outline`]. Every part names the node it is about.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -36,7 +36,7 @@ pub struct Part {
 /// What is attached to the condition pin of an entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WhenLine {
-    /// The logic box.
+    /// The value box.
     pub node: NodeId,
     pub text: String,
 }
@@ -220,13 +220,13 @@ impl Teller<'_> {
                 when,
                 ..
             } => {
-                let name = words.who(who);
+                let name = words.thing(who, SlotType::Person);
                 let text = if topic.trim().is_empty() {
                     format!("Speak to {name}")
                 } else {
                     format!("Speak to {name} about \"{}\"", words.text(topic))
                 };
-                (during, when, Some(who.clone()), text)
+                (during, when, self.key(who), text)
             }
             Kind::OnKill {
                 monster,
@@ -234,13 +234,19 @@ impl Teller<'_> {
                 when,
                 ..
             } => {
-                let text = format!("Whenever a {} is killed", words.monster(monster));
+                let text = format!(
+                    "Whenever a {} is killed",
+                    words.thing(monster, SlotType::Monster)
+                );
                 (during, when, None, text)
             }
             Kind::OnPickup {
                 item, during, when, ..
             } => {
-                let text = format!("Whenever a {} is received", words.item(item));
+                let text = format!(
+                    "Whenever a {} is received",
+                    words.thing(item, SlotType::Item)
+                );
                 (during, when, None, text)
             }
             _ => return None,
@@ -297,7 +303,8 @@ impl Teller<'_> {
                     SetOp::Add => "goes up by",
                     SetOp::Subtract => "goes down by",
                 };
-                tell(Does::Set, format!("\"{}\" {how} {value}", words.var(*var)));
+                let (var, value) = (words.var(*var), words.number(value));
+                tell(Does::Set, format!("\"{var}\" {how} {value}"));
             }
             Kind::Exchange {
                 take,
@@ -307,10 +314,10 @@ impl Teller<'_> {
                 give_xp,
                 ..
             } => {
-                if let Some(what) = self.goods(take, *take_gold, 0) {
+                if let Some(what) = self.goods(take, take_gold, &Slot::Written(0)) {
                     tell(Does::Take, format!("Takes {what}"));
                 }
-                if let Some(what) = self.goods(give, *give_gold, *give_xp) {
+                if let Some(what) = self.goods(give, give_gold, give_xp) {
                     tell(Does::Give, format!("Gives {what}"));
                 }
             }
@@ -318,17 +325,21 @@ impl Teller<'_> {
         }
     }
 
-    fn goods(&self, stacks: &[Stack], gold: u32, xp: u32) -> Option<String> {
-        let mut goods: Vec<String> = stacks
-            .iter()
-            .map(|stack| format!("{} {}", stack.count, self.words.item(&stack.item)))
-            .collect();
-        if gold > 0 {
-            goods.push(format!("{gold} gold"));
-        }
-        if xp > 0 {
-            goods.push(format!("{xp} experience"));
-        }
+    /// The key of a person or an NPC.
+    fn key(&self, who: &Key) -> Option<String> {
+        self.words.story.key_in(who).map(str::to_owned)
+    }
+
+    /// "1 Iron Helm, gold: 40 + 10 x "helped", 200 experience"
+    fn goods(&self, stacks: &[Stack], gold: &Number, xp: &Number) -> Option<String> {
+        let words = &self.words;
+        let items = stacks.iter().filter_map(|stack| {
+            let item = words.thing(&stack.item, SlotType::Item);
+            words.amount(&stack.count, &item)
+        });
+        let mut goods: Vec<String> = items.collect();
+        goods.extend(words.amount(gold, "gold"));
+        goods.extend(words.amount(xp, "experience"));
         (!goods.is_empty()).then(|| goods.join(", "))
     }
 }

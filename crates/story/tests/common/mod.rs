@@ -43,7 +43,6 @@ pub fn names() -> Names {
                     id: StoryId(7),
                     quest: true,
                     stages: vec![NodeId(4)],
-                    objectives: 2,
                     requires: Vec::new(),
                 },
             ),
@@ -53,7 +52,6 @@ pub fn names() -> Names {
                     id: StoryId(8),
                     quest: false,
                     stages: Vec::new(),
-                    objectives: 0,
                     requires: Vec::new(),
                 },
             ),
@@ -63,8 +61,16 @@ pub fn names() -> Names {
     }
 }
 
-/// A story called `test` with the quest and the variables 1 and 2.
+/// A story called `test` with the quest and the variables 1 and 2. A list
+/// among the nodes stands for all that are in it.
 pub fn quest(nodes: Value) -> Value {
+    fn flat(nodes: Value) -> Vec<Value> {
+        match nodes {
+            Value::Array(nodes) => nodes.into_iter().flat_map(flat).collect(),
+            node => vec![node],
+        }
+    }
+    let nodes = flat(nodes);
     json!({
         "id": 1, "key": "test", "name": "Test",
         "quest": { "summary": "A test.", "repeatable": false },
@@ -87,18 +93,39 @@ pub fn stories(files: &[Value]) -> Stories {
     compiled.collect()
 }
 
-/// A `check` box that asks this.
-pub fn ask(id: u16, what: Value) -> Value {
-    let mut node = json!({ "id": id, "kind": "check", "at": [0, 0] });
-    let fields = what.as_object().unwrap().clone();
+/// Any box, without a place.
+pub fn node(id: u16, kind: &str, fields: Value) -> Value {
+    let mut node = json!({ "id": id, "kind": kind, "at": [0, 0] });
+    let fields = fields.as_object().unwrap().clone();
     node.as_object_mut().unwrap().extend(fields);
     node
+}
+
+/// A line from this box.
+pub fn from(id: u16) -> Value {
+    json!({ "from": id })
+}
+
+/// The box that is asked by the `compare` with this id, see [`compare`].
+pub const ASKED: u16 = 500;
+
+/// A `compare` of a new value box, such as `("var", { "var": 1 })`, with a
+/// number.
+pub fn compare(id: u16, (kind, fields): (&str, Value), op: &str, value: impl Into<Value>) -> Value {
+    let (a, value) = (from(id + ASKED), value.into());
+    let compare = node(id, "compare", json!({ "a": a, "op": op, "b": value }));
+    json!([node(id + ASKED, kind, fields), compare])
+}
+
+/// The same for a box without fields.
+pub fn ask(id: u16, what: &str, op: &str, value: i64) -> Value {
+    compare(id, (what, json!({})), op, value)
 }
 
 /// An `and`, `or` or `not`.
 pub fn gate(id: u16, kind: &str, inputs: &[u16]) -> Value {
     match kind {
-        "not" => json!({ "id": id, "kind": kind, "at": [0, 0], "input": inputs.first() }),
-        _ => json!({ "id": id, "kind": kind, "at": [0, 0], "inputs": inputs }),
+        "not" => node(id, kind, json!({ "input": inputs.first() })),
+        _ => node(id, kind, json!({ "inputs": inputs })),
     }
 }

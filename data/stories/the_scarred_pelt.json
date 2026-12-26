@@ -23,7 +23,7 @@
     }
   ],
   "last_var": 2,
-  "last_node": 53,
+  "last_node": 63,
   "nodes": [
     {
       "id": 1,
@@ -112,7 +112,9 @@
       "objectives": [
         {
           "kind": "collect",
-          "target": "wolf_pelt",
+          "target": {
+            "from": 54
+          },
           "count": 1
         }
       ],
@@ -125,7 +127,9 @@
         1740,
         260
       ],
-      "who": "tanner",
+      "who": {
+        "from": 63
+      },
       "topic": "Can you read the scar on this pelt?",
       "during": {
         "stage": 7,
@@ -193,10 +197,10 @@
       "kind": "say",
       "at": [
         2500,
-        400
+        480
       ],
       "speaker": "",
-      "text": "Ask Hake Birch, the woodcutter. He is out there every day. And leave the pelt with me, it is a good one.",
+      "text": "Ask Hake Birch, the woodcutter. He is out there every day. And leave the pelt with me, it is a good one: {box:56} gold for it.",
       "next": 14
     },
     {
@@ -204,17 +208,21 @@
       "kind": "exchange",
       "at": [
         2740,
-        400
+        480
       ],
       "take": [
         {
-          "item": "wolf_pelt",
+          "item": {
+            "from": 54
+          },
           "count": 1
         }
       ],
       "take_gold": 0,
       "give": [],
-      "give_gold": 8,
+      "give_gold": {
+        "from": 56
+      },
       "give_xp": 0,
       "ok": 15,
       "failed": null
@@ -237,7 +245,9 @@
         1740,
         760
       ],
-      "who": "tanner",
+      "who": {
+        "from": 63
+      },
       "topic": "Berta sends me about a pelt.",
       "during": {
         "stage": 7
@@ -310,7 +320,9 @@
         580
       ],
       "take": [],
-      "take_gold": 10,
+      "take_gold": {
+        "from": 59
+      },
       "give": [],
       "give_gold": 0,
       "give_xp": 0,
@@ -362,7 +374,9 @@
       "take_gold": 0,
       "give": [
         {
-          "item": "broken_trap",
+          "item": {
+            "from": 55
+          },
           "count": 1
         }
       ],
@@ -382,7 +396,9 @@
       "objectives": [
         {
           "kind": "collect",
-          "target": "broken_trap",
+          "target": {
+            "from": 55
+          },
           "count": 1
         }
       ],
@@ -436,7 +452,9 @@
       "take_gold": 0,
       "give": [
         {
-          "item": "broken_trap",
+          "item": {
+            "from": 55
+          },
           "count": 1
         }
       ],
@@ -492,7 +510,9 @@
       ],
       "take": [
         {
-          "item": "broken_trap",
+          "item": {
+            "from": 55
+          },
           "count": 1
         }
       ],
@@ -537,7 +557,9 @@
       ],
       "take": [
         {
-          "item": "broken_trap",
+          "item": {
+            "from": 55
+          },
           "count": 1
         }
       ],
@@ -583,13 +605,12 @@
     },
     {
       "id": 42,
-      "kind": "check",
+      "kind": "is",
       "at": [
         1760,
         560
       ],
       "what": "stage_ready",
-      "op": "=",
       "value": true
     },
     {
@@ -606,15 +627,16 @@
     },
     {
       "id": 44,
-      "kind": "check",
+      "kind": "compare",
       "at": [
         4680,
         260
       ],
-      "what": "item",
-      "item": "broken_trap",
+      "a": {
+        "from": 57
+      },
       "op": "=",
-      "value": 0
+      "b": 0
     },
     {
       "id": 45,
@@ -642,27 +664,29 @@
     },
     {
       "id": 47,
-      "kind": "check",
+      "kind": "compare",
       "at": [
         4900,
         500
       ],
-      "what": "var",
-      "var": 1,
+      "a": {
+        "from": 61
+      },
       "op": "=",
-      "value": 1
+      "b": 1
     },
     {
       "id": 48,
-      "kind": "check",
+      "kind": "compare",
       "at": [
         5300,
         580
       ],
-      "what": "item",
-      "item": "stolen_coin_purse",
+      "a": {
+        "from": 62
+      },
       "op": ">=",
-      "value": 1
+      "b": 1
     },
     {
       "id": 49,
@@ -689,38 +713,136 @@
     },
     {
       "id": 51,
-      "kind": "check",
+      "kind": "compare",
       "at": [
         5100,
         500
       ],
-      "what": "var",
-      "var": 2,
+      "a": {
+        "from": 60
+      },
       "op": "=",
-      "value": 1
+      "b": 1
     },
     {
       "id": 52,
-      "kind": "check",
+      "kind": "compare",
       "at": [
         3480,
         260
       ],
-      "what": "gold",
+      "a": {
+        "from": 58
+      },
       "op": ">=",
-      "value": 10
+      "b": {
+        "from": 59
+      }
     },
     {
       "id": 53,
-      "kind": "check",
+      "kind": "compare",
       "at": [
         3680,
         260
       ],
-      "what": "var",
-      "var": 2,
+      "a": {
+        "from": 60
+      },
       "op": "=",
-      "value": 0
+      "b": 0
+    },
+    {
+      "id": 54,
+      "kind": "item",
+      "at": [
+        1740,
+        -100
+      ],
+      "item": "wolf_pelt"
+    },
+    {
+      "id": 56,
+      "kind": "roll",
+      "at": [
+        2740,
+        400
+      ],
+      "from": 6,
+      "to": 10
+    },
+    {
+      "id": 55,
+      "kind": "item",
+      "at": [
+        4160,
+        350
+      ],
+      "item": "broken_trap"
+    },
+    {
+      "id": 57,
+      "kind": "carried",
+      "at": [
+        4480,
+        260
+      ],
+      "item": {
+        "from": 55
+      }
+    },
+    {
+      "id": 58,
+      "kind": "gold",
+      "at": [
+        3480,
+        180
+      ]
+    },
+    {
+      "id": 59,
+      "kind": "number",
+      "at": [
+        3300,
+        260
+      ],
+      "value": 10
+    },
+    {
+      "id": 60,
+      "kind": "var",
+      "at": [
+        3680,
+        180
+      ],
+      "var": 2
+    },
+    {
+      "id": 61,
+      "kind": "var",
+      "at": [
+        4700,
+        500
+      ],
+      "var": 1
+    },
+    {
+      "id": 62,
+      "kind": "carried",
+      "at": [
+        5300,
+        500
+      ],
+      "item": "stolen_coin_purse"
+    },
+    {
+      "id": 63,
+      "kind": "person",
+      "at": [
+        1540,
+        260
+      ],
+      "person": "tanner"
     }
   ]
 }

@@ -22,16 +22,18 @@
 mod compile;
 pub mod file;
 mod links;
-mod logic;
 mod names;
 mod outline;
 mod problem;
 mod quest;
 mod questlines;
+mod rewire;
 mod run;
 mod sandbox;
+mod slots;
 mod stories;
 mod text;
+mod values;
 mod view;
 mod words;
 
@@ -42,7 +44,6 @@ use serde::{Deserialize, Serialize};
 
 pub use compile::{check, compile};
 pub use ids::StoryId;
-pub use logic::{WhyNot, MAX_LOGIC_DEPTH};
 pub use names::{KnownNpc, KnownStory, Names};
 pub use outline::{outline, Deed, Does, Ending, Outline, OutlineLine, Part, StagePart, WhenLine};
 pub use problem::{Problem, Severity};
@@ -51,15 +52,18 @@ pub use questlines::{
     overview, put_in_line, remove_requirement, rename_line, require, Arrow, Edit, Overview,
     QuestCard, Questline, Refused, Reward, StageShort, Talker,
 };
+pub use rewire::{Ready, StoryEdit, Unfit};
 pub use run::{
     advance, Change, Effect, Fault, Happened, Reason, Run, ShownOption, Turn, Unexpected, Waits,
     MAX_STEPS,
 };
 pub use sandbox::{Sandbox, Talked};
+pub use slots::{Held, SlotAt, SlotInfo, SlotType};
 pub use stories::{
     Entry, Exchange, Objective, QuestInfo, Stage, Stories, Story, Talk, Target, Topic, OTHER_TOPIC,
 };
-pub use text::Text;
+pub use text::{Shown, Text};
+pub use values::{Value, WhyNot, MAX_DEPTH};
 pub use view::{Dice, View};
 pub use words::{StoryTitle, Titles, Words};
 

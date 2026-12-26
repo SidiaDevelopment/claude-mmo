@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use story::{
     advance, Change, Effect, Entry, Event, Exchange, Fault, Happened, NodeId, Outcome, Phase,
     Quest, QuestBook, QuestStep, Reason, Run, Sandbox, ShownOption, Speaker, Stories, StoryId,
-    Talk, Turn, Unexpected, VarId, Waits, Weather, MAX_STEPS,
+    Talk, Turn, Unexpected, Value as Gives, VarId, Waits, Weather, MAX_STEPS,
 };
 
 const TEST: StoryId = StoryId(1);
@@ -70,7 +70,7 @@ fn a_conversation() {
             { "text": "Go on", "to": 4 },
             { "text": "Bye" } ] },
         { "id": 4, "kind": "say", "at": [0, 0], "speaker": "guard", "text": "Halt!" },
-        ask(20, json!({ "what": "level", "op": ">", "value": 5 })),
+        ask(20, "level", ">", 5),
     ]))]);
     let who = Sandbox {
         player: "Ann".into(),
@@ -128,7 +128,7 @@ fn without_any_option_it_ends() {
         talk(2),
         { "id": 2, "kind": "choice", "at": [0, 0], "options": [
             { "text": "Secret", "when": 20 } ] },
-        ask(20, json!({ "what": "level", "op": ">", "value": 5 })),
+        ask(20, "level", ">", 5),
     ]))]);
     let end = begin(&stories, &Sandbox::default(), 1);
     assert_eq!((end.run, end.effects), (None, vec![Effect::Ended(None)]));
@@ -143,8 +143,8 @@ fn a_run_sees_what_it_has_changed_itself() {
         { "id": 4, "kind": "start", "at": [0, 0], "next": 5 },
         { "id": 5, "kind": "branch", "at": [0, 0], "when": 20, "yes": 6 },
         gate(20, "and", &[21, 22]),
-        ask(21, json!({ "what": "var", "var": 1, "op": "=", "value": 13 })),
-        ask(22, json!({ "what": "quest", "op": "=", "value": "active" })),
+        compare(21, ("var", json!({ "var": 1 })), "=", 13),
+        node(22, "is", json!({ "what": "quest", "value": "active" })),
         { "id": 6, "kind": "notify", "at": [0, 0], "text": "{var:1}", "next": 7 },
         finish(7),
     ]))]);
@@ -233,58 +233,36 @@ fn conditions() {
             w.vars.insert((TEST, VarId(2)), -4);
         })
     };
+    let var = |var: u16| ("var", json!({ "var": var }));
+    let pelts = || ("carried", json!({ "item": "pelt" }));
+    let is = |what: Value| node(2, "is", what);
+    let in_debt = || {
+        who(|w| {
+            w.vars.insert((TEST, VarId(2)), -1);
+        })
+    };
     for (term, holds, fails) in [
+        (ask(2, "hour", "=", 12), at_noon(), who(|w| w.hour = 13)),
+        (ask(2, "hour", "<", 6), who(|w| w.hour = 0), at_noon()),
         (
-            json!({ "what": "hour", "op": "=", "value": 12 }),
-            at_noon(),
-            who(|w| w.hour = 13),
-        ),
-        (
-            json!({ "what": "hour", "op": "<", "value": 6 }),
-            who(|w| w.hour = 0),
-            at_noon(),
-        ),
-        (
-            json!({ "what": "weather", "op": "=", "value": "storm" }),
+            is(json!({ "what": "weather", "value": "storm" })),
             wealthy(),
             at_noon(),
         ),
+        (ask(2, "level", ">=", 7), wealthy(), at_noon()),
+        (ask(2, "gold", ">", 0), wealthy(), at_noon()),
+        (compare(2, pelts(), "<=", 2), at_noon(), wealthy()),
+        (compare(2, var(2), "!=", 0), wealthy(), at_noon()),
+        // Compared with what another box gives.
         (
-            json!({ "what": "weather", "op": "!=", "value": "storm" }),
-            at_noon(),
-            wealthy(),
-        ),
-        (
-            json!({ "what": "level", "op": ">=", "value": 7 }),
-            wealthy(),
-            at_noon(),
-        ),
-        (
-            json!({ "what": "gold", "op": ">", "value": 0 }),
-            wealthy(),
-            at_noon(),
-        ),
-        (
-            json!({ "what": "item", "item": "pelt", "op": "<=", "value": 2 }),
-            at_noon(),
-            wealthy(),
-        ),
-        (
-            json!({ "what": "var", "var": 2, "op": "!=", "value": 0 }),
-            wealthy(),
-            at_noon(),
-        ),
-        (
-            json!({ "what": "item", "item": "pelt", "op": ">", "value": { "var": 2 } }),
-            who(|w| {
-                w.vars.insert((TEST, VarId(2)), -1);
-            }),
+            json!([compare(2, pelts(), ">", from(3)), node(3, "var", var(2).1)]),
+            in_debt(),
             at_noon(),
         ),
     ] {
         let stories = stories(&[quest(json!([
             { "id": 1, "kind": "talk", "at": [0, 0], "who": "baker", "when": 2 },
-            ask(2, term.clone()),
+            term.clone(),
         ]))]);
         let talk = |who: &Sandbox| stories.talk(BAKER, &who.view(&stories), &mut |_| 0);
         assert_eq!(talk(&holds), Talk::Begin(entry(1)), "{term}");
@@ -292,7 +270,7 @@ fn conditions() {
     }
     let stories = stories(&[quest(json!([
         { "id": 1, "kind": "talk", "at": [0, 0], "who": "baker", "when": 2 },
-        ask(2, json!({ "what": "chance", "value": 30 })),
+        node(2, "chance", json!({ "percent": 30 })),
     ]))]);
     let who = Sandbox::default();
     let begins =
@@ -307,8 +285,7 @@ fn which_talk_begins() {
             "when": 10 + level })
     };
     let nodes = |mut nodes: Vec<Value>| {
-        let level = |level: u32| json!({ "what": "level", "op": ">=", "value": level });
-        nodes.extend((0..4).map(|n| ask(10 + n, level(n.into()))));
+        nodes.extend((0..4).map(|n| ask(10 + n, "level", ">=", n.into())));
         quest(json!(nodes))
     };
     let mut second = nodes(vec![talk(1, "", 0), talk(2, "Second, {player} {var:1}", 3)]);
@@ -356,7 +333,7 @@ fn kills_and_pickups_need_the_active_quest() {
         finish(3),
         { "id": 4, "kind": "on_kill", "at": [0, 0], "monster": "wolf",
           "when": 7 },
-        ask(7, json!({ "what": "hour", "op": "<", "value": 5 })),
+        ask(7, "hour", "<", 5),
         { "id": 5, "kind": "on_kill", "at": [0, 0], "monster": "wolf" },
         { "id": 6, "kind": "on_pickup", "at": [0, 0], "item": "pelt" },
     ]))]);
@@ -560,6 +537,7 @@ fn a_run_of_a_story_that_is_gone_ends() {
             node: NodeId(node),
             who: Some(BAKER),
             waits,
+            rolls: Default::default(),
         };
         let turn = turn(&stories, &who, &run, Happened::Continued);
         assert_eq!(turn.run, None);
@@ -716,15 +694,10 @@ fn stored_quests_that_do_not_fit_do_no_harm() {
 
 // ---------------------------------------------------------- revision 2 ---
 
-/// `and`, `or` and `not`, over every combination of three checks.
+/// `and`, `or` and `not`, over every combination of three comparisons.
 #[test]
 fn logic_trees() {
-    let has = |id, var: u16| {
-        ask(
-            id,
-            json!({ "what": "var", "var": var, "op": "!=", "value": 0 }),
-        )
-    };
+    let has = |id, var: u16| compare(id, ("var", json!({ "var": var })), "!=", 0);
     // (1 and 2) or not (gold and 2); 2 is attached to both.
     let stories = stories(&[quest(json!([
         { "id": 1, "kind": "talk", "at": [0, 0], "who": "baker", "when": 10 },
@@ -734,7 +707,7 @@ fn logic_trees() {
         gate(13, "and", &[22, 21]),
         has(20, 1),
         has(21, 2),
-        ask(22, json!({ "what": "gold", "op": ">", "value": 0 })),
+        ask(22, "gold", ">", 0),
     ]))]);
     for bits in 0..8 {
         let bit = |n: u8| i32::from(bits >> n & 1 == 1);
@@ -750,8 +723,12 @@ fn logic_trees() {
         assert_eq!(talk == Talk::Begin(entry(1)), expected, "{bits:b}");
 
         let story = stories.get(TEST).unwrap();
-        let answers = story.answers(&who.view(&stories), &mut |_| 0);
-        let answers: Vec<_> = answers.into_iter().map(|(id, yes)| (id.0, yes)).collect();
+        let values = story.values(&who.view(&stories), None, &mut |_| 0);
+        let answers = values.into_iter().filter_map(|(id, value)| match value {
+            Gives::Yes(yes) => Some((id.0, yes)),
+            _ => None,
+        });
+        let answers: Vec<_> = answers.collect();
         let and = (gold && two, one && two);
         assert_eq!(
             answers,
@@ -775,7 +752,7 @@ fn a_box_is_asked_once_for_each_condition() {
     let mut nodes =
         vec![json!({ "id": 1, "kind": "talk", "at": [0, 0], "who": "baker", "when": 10 })];
     nodes.extend((10..30).map(|id| gate(id, "and", &[id + 1, id + 1])));
-    nodes.push(ask(30, json!({ "what": "chance", "value": 50 })));
+    nodes.push(node(30, "chance", json!({ "percent": 50 })));
     let stories = stories(&[quest(json!(nodes))]);
     let who = Sandbox::default();
     let mut rolls = 0;
@@ -885,7 +862,7 @@ fn why_an_entry_is_not_offered() {
         talk(2, json!({ "stage": 10, "ready": true })),
         talk(3, json!("done")),
         { "id": 4, "kind": "talk", "at": [0, 0], "who": "baker", "when": 5 },
-        ask(5, json!({ "what": "gold", "op": ">", "value": 0 })),
+        ask(5, "gold", ">", 0),
         { "id": 6, "kind": "talk", "at": [0, 0], "who": "guard", "next": 7 },
         { "id": 7, "kind": "start", "at": [0, 0], "next": 10 },
         { "id": 10, "kind": "stage", "at": [0, 0], "text": "Go.",
@@ -953,7 +930,7 @@ fn a_repeatable_quest_is_offered_again() {
 fn counts_of_objectives() {
     let stories = stories(&[quest(json!([
         { "id": 1, "kind": "talk", "at": [0, 0], "who": "baker", "when": 2 },
-        ask(2, json!({ "what": "objective", "objective": 2, "op": ">=", "value": 2 })),
+        compare(2, ("objective", json!({ "n": 2 })), ">=", 2),
         { "id": 3, "kind": "stage", "at": [0, 0], "text": "Go.", "objectives": [
             { "kind": "reach", "target": "gate" }, { "kind": "kill", "target": "wolf", "count": 3 } ] },
         { "id": 4, "kind": "stage", "at": [0, 0], "text": "Go." },

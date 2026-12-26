@@ -1,6 +1,7 @@
-use crate::VarId;
+use crate::{NodeId, VarId};
 
-/// A text with places to be filled in: `{player}` and `{var:<id>}`.
+/// A text with places to be filled in: `{player}`, `{var:<id>}` and
+/// `{box:<id>}`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Text(Vec<Piece>);
 
@@ -8,7 +9,15 @@ pub struct Text(Vec<Piece>);
 enum Piece {
     Plain(String),
     Player,
+    Shown(Shown),
+}
+
+/// A number that a text shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
     Var(VarId),
+    /// What a value box gives.
+    Box(NodeId),
 }
 
 impl Text {
@@ -27,12 +36,15 @@ impl Text {
                 return (Self(pieces), problems);
             };
             let name = &from[1..end];
-            let var = name.strip_prefix("var:").map(str::parse);
-            match (name, var) {
+            let number = name.split_once(':');
+            let number = number.and_then(|(what, id)| Some((what, id.parse().ok()?)));
+            match (name, number) {
                 ("player", _) => pieces.push(Piece::Player),
-                (_, Some(Ok(id))) => pieces.push(Piece::Var(VarId(id))),
+                (_, Some(("var", id))) => pieces.push(Piece::Shown(Shown::Var(VarId(id)))),
+                (_, Some(("box", id))) => pieces.push(Piece::Shown(Shown::Box(NodeId(id)))),
                 _ => problems.push(format!(
-                    "{{{name}}} in a text means nothing; there are {{player}} and {{var:<id>}}"
+                    "{{{name}}} in a text means nothing; there are {{player}}, {{var:<id>}} \
+                     and {{box:<id>}}"
                 )),
             }
             rest = &from[end + 1..];
@@ -43,9 +55,10 @@ impl Text {
         (Self(pieces), problems)
     }
 
-    pub(crate) fn vars(&self) -> impl Iterator<Item = VarId> + '_ {
+    /// The numbers that it shows.
+    pub fn shows(&self) -> impl Iterator<Item = Shown> + '_ {
         self.0.iter().filter_map(|piece| match piece {
-            Piece::Var(id) => Some(*id),
+            Piece::Shown(shown) => Some(*shown),
             _ => None,
         })
     }
@@ -54,22 +67,63 @@ impl Text {
         self.0.is_empty()
     }
 
-    /// `var`: the value of a variable of the story that the text belongs to.
-    pub fn fill(&self, player: &str, var: impl Fn(VarId) -> i32) -> String {
-        self.with(player, |id| var(id).to_string())
+    /// Writes the numbers into it that are always the same.
+    pub(crate) fn settle(&mut self, number: impl Fn(Shown) -> Option<i64>) {
+        for piece in &mut self.0 {
+            if let Piece::Shown(shown) = piece {
+                if let Some(number) = number(*shown) {
+                    *piece = Piece::Plain(number.to_string());
+                }
+            }
+        }
     }
 
-    pub(crate) fn with(&self, player: &str, var: impl Fn(VarId) -> String) -> String {
+    /// `number`: how a number is shown that belongs to the story of the text.
+    pub fn fill(&self, player: &str, mut number: impl FnMut(Shown) -> String) -> String {
         let mut filled = String::new();
         for piece in &self.0 {
             match piece {
                 Piece::Plain(text) => filled.push_str(text),
                 Piece::Player => filled.push_str(player),
-                Piece::Var(id) => filled.push_str(&var(*id)),
+                Piece::Shown(shown) => filled.push_str(&number(*shown)),
             }
         }
         filled
     }
+}
+
+/// The boxes that a text as it is in the file shows.
+pub(crate) fn boxes(text: &str) -> Vec<NodeId> {
+    let mut boxes = Vec::new();
+    replace_boxes(text, |id| {
+        boxes.push(id);
+        None
+    });
+    boxes
+}
+
+/// Something else in the places of boxes in a text as it is in the file. None
+/// leaves it as it is.
+pub(crate) fn replace_boxes(text: &str, mut to: impl FnMut(NodeId) -> Option<String>) -> String {
+    const BEGIN: &str = "{box:";
+    let (mut done, mut rest) = (String::new(), text);
+    while let Some(start) = rest.find(BEGIN) {
+        let id = &rest[start + BEGIN.len()..];
+        let end = id.find('}');
+        let id = end.and_then(|end| id[..end].parse().ok()).map(NodeId);
+        let new = id.and_then(&mut to);
+        let after = start + BEGIN.len() + end.filter(|_| id.is_some()).map_or(0, |end| end + 1);
+        match new {
+            Some(new) => {
+                done.push_str(&rest[..start]);
+                done.push_str(&new);
+            }
+            None => done.push_str(&rest[..after]),
+        }
+        rest = &rest[after..];
+    }
+    done.push_str(rest);
+    done
 }
 
 #[cfg(test)]
@@ -78,11 +132,19 @@ mod tests {
 
     #[test]
     fn places_are_filled_in() {
-        let (text, problems) = Text::parse("{player}, that makes {var:3} of {var:4}.");
+        let (mut text, problems) = Text::parse("{player}, that makes {var:3} of {box:4}.");
         assert!(problems.is_empty());
-        let filled = text.fill("{var:3}", |v| i32::from(v.0) * -10);
-        assert_eq!(filled, "{var:3}, that makes -30 of -40.");
-        assert_eq!(text.vars().collect::<Vec<_>>(), [VarId(3), VarId(4)]);
+        let shows = [Shown::Var(VarId(3)), Shown::Box(NodeId(4))];
+        assert_eq!(text.shows().collect::<Vec<_>>(), shows);
+        let fill = |text: &Text| {
+            text.fill("{var:3}", |shown| match shown {
+                Shown::Var(id) => format!("-{id}"),
+                Shown::Box(id) => format!("+{id}"),
+            })
+        };
+        assert_eq!(fill(&text), "{var:3}, that makes -3 of +4.");
+        text.settle(|shown| (shown == shows[1]).then_some(80));
+        assert_eq!(fill(&text), "{var:3}, that makes -3 of 80.");
         assert!(Text::parse("").0.is_empty());
     }
 
@@ -93,8 +155,17 @@ mod tests {
             ("{player", 1),
             ("player}", 1),
             ("{var:70000}", 1),
+            ("{box:} {box:-1} {bax:1}", 3),
         ] {
             assert_eq!(Text::parse(text).1.len(), count, "{text}");
         }
+    }
+
+    #[test]
+    fn boxes_in_a_text_are_found_and_replaced() {
+        let text = "{box:1}{box:x} é {box:22} {box:";
+        assert_eq!(boxes(text), [NodeId(1), NodeId(22)]);
+        let new = replace_boxes(text, |id| (id.0 == 22).then(|| "{box:5}".into()));
+        assert_eq!(new, "{box:1}{box:x} é {box:5} {box:");
     }
 }

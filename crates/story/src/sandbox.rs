@@ -286,6 +286,7 @@ impl Sandbox {
             | Effect::Options(_)
             | Effect::OpenShop(_)
             | Effect::Notify(_)
+            | Effect::Report(_)
             | Effect::Ended(_) => {}
         }
         None

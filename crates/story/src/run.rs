@@ -1,12 +1,14 @@
 //! The interpreter.
 
-use ids::{NpcId, StoryId};
+use std::collections::BTreeMap;
+
+use ids::{ItemId, NpcId, StoryId};
 use serde::{Deserialize, Serialize};
 
 use crate::file::SetOp;
-use crate::logic::Sight;
 use crate::quest::may_start;
-use crate::stories::{Next, Node, Step};
+use crate::stories::{Deal, Next, Node, Step};
+use crate::values::{Known, Num, Rolls, Sight};
 use crate::{
     Dice, Entry, Exchange, NodeId, Phase, QuestStep, Speaker, Stories, Story, Text, VarId, View,
     Who,
@@ -24,6 +26,9 @@ pub struct Run {
     /// The one spoken to. None: a run without a conversation.
     pub who: Option<Who>,
     pub waits: Waits,
+    /// What its `roll` boxes have given so far: the same to all that ask.
+    #[serde(default)]
+    pub rolls: BTreeMap<NodeId, i64>,
 }
 
 /// What a run waits for.
@@ -71,7 +76,8 @@ pub enum Effect {
     },
     /// Try this and advance the run with the outcome. If it works, all of
     /// `with` is done in the same transaction, in this order; it is not handed
-    /// out again afterwards.
+    /// out again afterwards. All amounts are worked out now, once: whoever has
+    /// to try it again uses these.
     Exchange {
         story: StoryId,
         exchange: Exchange,
@@ -83,6 +89,8 @@ pub enum Effect {
         step: QuestStep,
     },
     Notify(String),
+    /// Something for the log. The run goes on.
+    Report(Fault),
     /// Always the last one, and there exactly if [`Turn::run`] is None. A
     /// fault is for the log.
     Ended(Option<Fault>),
@@ -104,7 +112,7 @@ pub struct ShownOption {
     pub text: String,
 }
 
-/// Why a run ended where it should not have.
+/// Why a run ended where it should not have, or what went wrong on its way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("story {story}, node {node}: {reason}")]
 pub struct Fault {
@@ -125,6 +133,9 @@ pub enum Reason {
     AlreadyDone,
     #[error("a quest that has to be done before is not done")]
     Requires,
+    /// The run goes on with the nearest number that is possible.
+    #[error("an amount of {was} is not possible, so it was {used}")]
+    Amount { was: i64, used: i64 },
 }
 
 /// The run does not wait for this. It is as before.
@@ -162,6 +173,7 @@ impl Run {
             node: entry.node,
             who,
             waits: Waits::Begin,
+            rolls: Rolls::new(),
         }
     }
 }
@@ -204,7 +216,10 @@ pub fn advance(
             let mut walk = Walk {
                 story,
                 who: run.who,
-                sight: Sight::new(view, story),
+                sight: Sight {
+                    rolls: run.rolls.clone(),
+                    ..Sight::new(view, story)
+                },
                 dice,
                 effects: &mut effects,
                 visited: &mut visited,
@@ -288,6 +303,7 @@ impl Walk<'_, '_> {
     fn go(&mut self, mut next: Next) -> Result<Option<Run>, Fault> {
         let story = self.story;
         let mut steps = 0;
+        let who = self.who;
         while let Some(node) = next.and_then(|n| story.nodes.get(usize::from(n))) {
             let fault = |reason| Fault {
                 story: story.id,
@@ -299,27 +315,26 @@ impl Walk<'_, '_> {
                 return Err(fault(Reason::TooLong));
             }
             self.visited.push(node.id);
-            let who = self.who;
-            let wait = |waits| {
+            let wait = |waits, sight: &mut Sight| {
                 Ok(Some(Run {
                     story: story.id,
                     node: node.id,
                     who,
                     waits,
+                    rolls: std::mem::take(&mut sight.rolls),
                 }))
             };
             next = match &node.step {
                 Step::Talk { .. }
                 | Step::OnKill { .. }
                 | Step::OnPickup { .. }
-                | Step::Logic(_) => return Err(fault(Reason::Missing)),
+                | Step::Value(_) => return Err(fault(Reason::Missing)),
                 Step::Say { speaker, text, .. } => {
                     let spoken_to = self.who.map_or(Speaker::Narrator, Speaker::Who);
-                    self.effects.push(Effect::Line {
-                        speaker: speaker.unwrap_or(spoken_to),
-                        text: self.fill(text),
-                    });
-                    return wait(Waits::Continue);
+                    let speaker = speaker.unwrap_or(spoken_to);
+                    let text = self.fill(text);
+                    self.effects.push(Effect::Line { speaker, text });
+                    return wait(Waits::Continue, &mut self.sight);
                 }
                 Step::Choice(answers) => {
                     let mut options = Vec::new();
@@ -334,7 +349,7 @@ impl Walk<'_, '_> {
                     }
                     let shown = options.iter().map(|o| o.index).collect();
                     self.effects.push(Effect::Options(options));
-                    return wait(Waits::Choice(shown));
+                    return wait(Waits::Choice(shown), &mut self.sight);
                 }
                 Step::Branch { when, yes, no } => {
                     if self.sight.holds(*when, self.dice) {
@@ -361,13 +376,15 @@ impl Walk<'_, '_> {
                 Step::Exchange { exchange, ok, .. } => {
                     // All of it is decided now. Or a finished quest would
                     // give its reward again.
+                    let exchange = self.deal(node.id, exchange);
+                    self.sight.traded = Some(exchange.clone());
                     let with = self.with_exchange(node.id, *ok)?;
                     self.effects.push(Effect::Exchange {
                         story: story.id,
-                        exchange: exchange.clone(),
+                        exchange,
                         with,
                     });
-                    return wait(Waits::Exchange);
+                    return wait(Waits::Exchange, &mut self.sight);
                 }
                 Step::Shop => {
                     let Some(Who::Npc(npc)) = self.who else {
@@ -396,7 +413,8 @@ impl Walk<'_, '_> {
                     return Ok(None);
                 }
                 Step::Notify { text, next } => {
-                    self.effects.push(Effect::Notify(self.fill(text)));
+                    let text = self.fill(text);
+                    self.effects.push(Effect::Notify(text));
                     *next
                 }
             };
@@ -437,14 +455,58 @@ impl Walk<'_, '_> {
         Ok(with)
     }
 
-    /// The new value of a variable, from here on.
-    fn set(&mut self, var: VarId, op: SetOp, value: i32) -> i32 {
-        let old = self.sight.var(var);
+    /// Works out the amounts of an exchange. None of an item is no part of it.
+    fn deal(&mut self, node: NodeId, deal: &Deal) -> Exchange {
+        // One `known` for all: they are asked at the same moment.
+        let mut known = Known::new();
+        let mut stacks = |walk: &mut Self, stacks: &[(ItemId, Num)]| {
+            let mut all = Vec::new();
+            for (item, count) in stacks {
+                let count = walk.amount(node, *count, u16::MAX.into(), &mut known);
+                if let Some(count) = u16::try_from(count).ok().filter(|count| *count > 0) {
+                    all.push((*item, count));
+                }
+            }
+            all
+        };
+        let (take, give) = (stacks(self, &deal.take), stacks(self, &deal.give));
+        let mut amount = |slot| self.amount(node, slot, u32::MAX, &mut known);
+        Exchange {
+            take,
+            take_gold: amount(deal.take_gold),
+            give,
+            give_gold: amount(deal.give_gold),
+            give_xp: amount(deal.give_xp),
+        }
+    }
+
+    /// From 0 to `most`; what is not is reported.
+    fn amount(&mut self, node: NodeId, slot: Num, most: u32, known: &mut Known) -> u32 {
+        let was = self.sight.number(slot, known, self.dice);
+        let used = u32::try_from(was.clamp(0, most.into())).unwrap_or(most);
+        if i64::from(used) != was {
+            let used = used.into();
+            self.effects.push(Effect::Report(Fault {
+                story: self.story.id,
+                node,
+                reason: Reason::Amount { was, used },
+            }));
+        }
+        used
+    }
+
+    /// The new value of a variable, from here on. It stops at the ends of what
+    /// can be stored.
+    fn set(&mut self, var: VarId, op: SetOp, value: Num) -> i32 {
+        let value = self.sight.number(value, &mut Known::new(), self.dice);
+        let old = i64::from(self.sight.var(var));
         let value = match op {
             SetOp::To => value,
             SetOp::Add => old.saturating_add(value),
             SetOp::Subtract => old.saturating_sub(value),
         };
+        let nearest = if value < 0 { i32::MIN } else { i32::MAX };
+        let value = i32::try_from(value).unwrap_or(nearest);
         self.sight.vars.push((var, value));
         value
     }
@@ -462,8 +524,8 @@ impl Walk<'_, '_> {
         self.effects.push(Effect::Quest { story, step });
     }
 
-    fn fill(&self, text: &Text) -> String {
-        text.fill(self.sight.view.player(), |v| self.sight.var(v))
+    fn fill(&mut self, text: &Text) -> String {
+        self.sight.fill(text, self.dice)
     }
 
     fn random(&mut self, outs: &[(u16, Next)]) -> Next {

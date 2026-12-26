@@ -12,7 +12,7 @@
   },
   "vars": [],
   "last_var": 0,
-  "last_node": 27,
+  "last_node": 30,
   "nodes": [
     {
       "id": 1,
@@ -94,8 +94,12 @@
       "objectives": [
         {
           "kind": "collect",
-          "target": "flour_sack",
-          "count": 2
+          "target": {
+            "from": 28
+          },
+          "count": {
+            "from": 30
+          }
         }
       ],
       "done": 7
@@ -156,8 +160,12 @@
       "take_gold": 0,
       "give": [
         {
-          "item": "flour_sack",
-          "count": 2
+          "item": {
+            "from": 28
+          },
+          "count": {
+            "from": 30
+          }
         }
       ],
       "give_gold": 0,
@@ -259,8 +267,12 @@
       ],
       "take": [
         {
-          "item": "flour_sack",
-          "count": 2
+          "item": {
+            "from": 28
+          },
+          "count": {
+            "from": 30
+          }
         }
       ],
       "take_gold": 0,
@@ -332,27 +344,62 @@
     },
     {
       "id": 26,
-      "kind": "check",
+      "kind": "compare",
       "at": [
         1040,
         700
       ],
-      "what": "item",
-      "item": "flour_sack",
+      "a": {
+        "from": 29
+      },
       "op": "<",
-      "value": 2
+      "b": {
+        "from": 30
+      }
     },
     {
       "id": 27,
-      "kind": "check",
+      "kind": "compare",
       "at": [
         1780,
         220
       ],
-      "what": "item",
-      "item": "flour_sack",
+      "a": {
+        "from": 29
+      },
       "op": ">=",
+      "b": {
+        "from": 30
+      }
+    },
+    {
+      "id": 28,
+      "kind": "item",
+      "at": [
+        1020,
+        -100
+      ],
+      "item": "flour_sack"
+    },
+    {
+      "id": 30,
+      "kind": "number",
+      "at": [
+        1220,
+        -100
+      ],
       "value": 2
+    },
+    {
+      "id": 29,
+      "kind": "carried",
+      "at": [
+        840,
+        700
+      ],
+      "item": {
+        "from": 28
+      }
     }
   ]
 }

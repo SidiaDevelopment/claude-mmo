@@ -19,7 +19,7 @@
     }
   ],
   "last_var": 1,
-  "last_node": 51,
+  "last_node": 61,
   "nodes": [
     {
       "id": 1,
@@ -142,11 +142,13 @@
         1920,
         0
       ],
-      "text": "Kill eight wolves in the Meadow. Berta pays more to those who kill three of them by night and bring a pelt to prove it.",
+      "text": "Kill eight wolves in the Meadow. Berta pays more for each one killed by night, if it is three at least and you bring a pelt to prove it.",
       "objectives": [
         {
           "kind": "kill",
-          "target": "wolf",
+          "target": {
+            "from": 53
+          },
           "count": 8
         }
       ],
@@ -222,7 +224,9 @@
         1920,
         680
       ],
-      "monster": "wolf",
+      "monster": {
+        "from": 53
+      },
       "during": {
         "stage": 10
       },
@@ -248,7 +252,9 @@
         1500,
         1500
       ],
-      "item": "wolf_pelt",
+      "item": {
+        "from": 54
+      },
       "during": "active",
       "when": 40,
       "next": 20
@@ -298,7 +304,7 @@
         560
       ],
       "speaker": "",
-      "text": "{var:1} of them in the dark? Ivo told me, and I did not believe him. But there is the pelt. This helmet was mine. Wear it.",
+      "text": "{var:1} of them in the dark? Ivo told me, and I did not believe him. But there is the pelt. That makes {box:60} gold. And this helmet was mine. Wear it.",
       "next": 24
     },
     {
@@ -316,7 +322,9 @@
           "count": 1
         }
       ],
-      "give_gold": 120,
+      "give_gold": {
+        "from": 60
+      },
       "give_xp": 200,
       "ok": 25,
       "failed": 26
@@ -448,14 +456,16 @@
     },
     {
       "id": 36,
-      "kind": "check",
+      "kind": "compare",
       "at": [
         260,
         240
       ],
-      "what": "level",
+      "a": {
+        "from": 52
+      },
       "op": "<",
-      "value": 2
+      "b": 2
     },
     {
       "id": 37,
@@ -471,35 +481,38 @@
     },
     {
       "id": 38,
-      "kind": "check",
+      "kind": "compare",
       "at": [
         1840,
         480
       ],
-      "what": "hour",
+      "a": {
+        "from": 55
+      },
       "op": ">=",
-      "value": 21
+      "b": 21
     },
     {
       "id": 39,
-      "kind": "check",
+      "kind": "compare",
       "at": [
         2040,
         480
       ],
-      "what": "hour",
+      "a": {
+        "from": 55
+      },
       "op": "<",
-      "value": 5
+      "b": 5
     },
     {
       "id": 40,
-      "kind": "check",
+      "kind": "chance",
       "at": [
         1520,
         1400
       ],
-      "what": "chance",
-      "value": 20
+      "percent": 20
     },
     {
       "id": 41,
@@ -515,27 +528,29 @@
     },
     {
       "id": 42,
-      "kind": "check",
+      "kind": "compare",
       "at": [
-        2900,
+        2940,
         360
       ],
-      "what": "var",
-      "var": 1,
+      "a": {
+        "from": 56
+      },
       "op": ">=",
-      "value": 3
+      "b": 3
     },
     {
       "id": 43,
-      "kind": "check",
+      "kind": "compare",
       "at": [
-        3100,
+        3140,
         360
       ],
-      "what": "item",
-      "item": "wolf_pelt",
+      "a": {
+        "from": 57
+      },
       "op": ">=",
-      "value": 1
+      "b": 1
     },
     {
       "id": 44,
@@ -590,13 +605,12 @@
     },
     {
       "id": 48,
-      "kind": "check",
+      "kind": "is",
       "at": [
         2680,
         1000
       ],
       "what": "stage_ready",
-      "op": "=",
       "value": true
     },
     {
@@ -614,15 +628,12 @@
     },
     {
       "id": 50,
-      "kind": "check",
+      "kind": "not",
       "at": [
         20,
         1700
       ],
-      "what": "quest",
-      "story": "flour_for_the_baker",
-      "op": "!=",
-      "value": "done"
+      "input": 61
     },
     {
       "id": 51,
@@ -634,6 +645,110 @@
       "speaker": "",
       "text": "Stay inside the walls, {player}, there are wolves in the Meadow. If you want to be of use, ask Osric Crumb, the baker. He needs somebody who can carry.",
       "next": null
+    },
+    {
+      "id": 52,
+      "kind": "level",
+      "at": [
+        60,
+        240
+      ]
+    },
+    {
+      "id": 53,
+      "kind": "monster",
+      "at": [
+        1920,
+        -100
+      ],
+      "monster": "wolf"
+    },
+    {
+      "id": 54,
+      "kind": "item",
+      "at": [
+        1280,
+        1500
+      ],
+      "item": "wolf_pelt"
+    },
+    {
+      "id": 55,
+      "kind": "hour",
+      "at": [
+        1660,
+        480
+      ]
+    },
+    {
+      "id": 56,
+      "kind": "var",
+      "at": [
+        2940,
+        270
+      ],
+      "var": 1
+    },
+    {
+      "id": 57,
+      "kind": "carried",
+      "at": [
+        3140,
+        270
+      ],
+      "item": {
+        "from": 54
+      }
+    },
+    {
+      "id": 58,
+      "kind": "math",
+      "at": [
+        3300,
+        440
+      ],
+      "a": 20,
+      "op": "*",
+      "b": {
+        "from": 56
+      }
+    },
+    {
+      "id": 59,
+      "kind": "math",
+      "at": [
+        3500,
+        440
+      ],
+      "a": 60,
+      "op": "+",
+      "b": {
+        "from": 58
+      }
+    },
+    {
+      "id": 60,
+      "kind": "math",
+      "at": [
+        3700,
+        440
+      ],
+      "a": {
+        "from": 59
+      },
+      "op": "min",
+      "b": 160
+    },
+    {
+      "id": 61,
+      "kind": "is",
+      "at": [
+        20,
+        1610
+      ],
+      "what": "quest",
+      "story": "flour_for_the_baker",
+      "value": "done"
     }
   ]
 }

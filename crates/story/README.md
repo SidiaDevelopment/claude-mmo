@@ -21,6 +21,7 @@ files.
 | Making a story runnable | `compile(&story_file, &names)` → `(Story, warnings)` or all problems |
 | What begins | `Stories::talk`, `on_kill`, `on_pickup`, and `ready` of quest events |
 | Running | `Run::talk`, `Run::silent`, `advance` → `Turn { run, effects, visited }` |
+| Slots, and changing lines and boxes | `Kind::slots`, `put`; `StoryFile::can_plug`, `turn_into_box`, `add_ready` ... |
 | Quests of one character | `QuestBook::change`, `happened`, `status`; stored per story as `Quest` |
 | A pretended character, "try it" | `Sandbox` |
 
@@ -120,19 +121,24 @@ fn begin(stories: &Stories, entry: Entry, who: Who, view: &dyn View, dice: &mut 
    that run does, or a crash between the two leaves the stage ready without its
    `done` having run.
 9. **`Effect::Ended(Some(fault))`** goes into the log. It is a mistake in a
-   story, or a stored run or stage that no longer fits it.
-
+   story, or a stored run or stage that no longer fits it. So does
+   **`Effect::Report(fault)`**, but after it the run goes on: an amount was
+   worked out that is not possible, and the nearest one is used.
 10. **Before a waiting `Run::silent` begins, ask `Stories::is_due`**: a run
     before it may have moved the quest on, and the entry then belongs to a part
     of the quest that is over.
 11. **`View::objective`** is `QuestBook::objective`.
+12. **The amounts of an exchange are numbers, not boxes.** They were worked out
+    when the effect was made. If storing it fails or its answer is lost, try
+    the same `Effect::Exchange` again; do not ask the story again, or a `roll`
+    or a changed variable could give another amount.
 
 The weather is `story::Weather`; the server translates it from
 `worldclock::weather::State` (same names, `Thunderstorm` is `Storm`).
 
 To be stored: per character and story a `Quest` (phase, stage, counts), and per
 character, story and variable an `i32`. A `Run` is serialisable, but a
-conversation need not survive a restart.
+conversation need not survive a restart. What its `roll` boxes gave is in it.
 
 ## For the editor
 
@@ -142,19 +148,93 @@ conversation need not survive a restart.
 * Write a file back only if `Parsed::problems` was empty: nodes that could not
   be read are missing from it.
   Do the same with `titles.stories[key] = StoryTitle::of(&file)`.
-* `Kind::NAMES` lists all kinds, `Check::NAMES` everything that a `check` can
+* `Kind::NAMES` lists all kinds, `Question::NAMES` everything that an `is` can
   ask, `Turn::visited` the nodes a try-out went through.
-* `Kind::is_entry`, `is_logic`, `leads_to` (outputs), `asks` (attached logic
-  boxes), `change_asked` (boxes that are deleted or copied); `Check::vars`,
-  `vars_mut`; `StoryFile::node`, `other_stories`, `rename_story` (checks and
-  `requires`).
-* "Try it": `Story::answers(&view, dice)` says yes or no for every logic box,
-  by node id, for example with `Sandbox::view`; `Story::why_not(entry, &view,
-  dice)` says why an entry is not offered, or None if it is.
-* All of these also work on stories with mistakes, except `Story::answers` and
+* `Kind::is_entry`, `is_value`, `leads_to` (outputs); `StoryFile::node`,
+  `other_stories`, `rename_story` (questions and `requires`).
+* "Try it": `Story::values(&view, run, dice)` says what every value box gives,
+  by node id, for example with `Sandbox::view`; with the `run` that is going on
+  a `roll` shows what it has given there. `Story::why_not(entry, &view, dice)`
+  says why an entry is not offered, or None if it is.
+* All of these also work on stories with mistakes, except `Story::values` and
   `Story::why_not`, which need a compiled one.
 
-Words, the outline and the storylines:
+### Slots and lines
+
+`Kind::slots()` lists the slots of a box in the order in which they are read:
+`SlotInfo { at, takes, constant, holds }`. `at` (a `SlotAt`, such as
+`GiveCount(0)`) is the name of the slot in all other calls, `takes` its
+`SlotType`, `constant` whether it has to be known when the story is loaded,
+`holds` what is in it: `Held::Empty`, `Number`, `Key` or `Box`.
+`SlotInfo::fed_by()` are the kinds that can feed it, for the menu of a line that
+is dropped on nothing. `Kind::put(at, held)` fills a slot and says whether that
+was possible. A slot of an `and` or `or` is one of its inputs; there is always
+an empty one more, for the next line.
+
+`Kind::gives()` is what a value box gives, None for a step; `VALUES` has it for
+all kinds. `is_constant()`: whether it may feed a slot that is `constant`.
+`plugged()` are the boxes in the slots, `shown()` those in the texts, `uses()`
+both; `change_used` changes them when boxes are deleted or copied.
+
+What changes several boxes returns a `StoryEdit { added, changed, removed,
+summary }` and leaves the story as it is; `apply` it as one step of the undo
+history. `result()` is the box that gives what was asked for. `Unfit` is a
+sentence for the person who edits.
+
+| For | Use |
+|---|---|
+| May this line end here? | `can_plug(to, at, from)` |
+| Which slots light up while a line is dragged | `slots_for(from)` |
+| Which boxes could feed a slot | `boxes_for(to, at)` |
+| Which slots a box feeds | `fed_from(id)` |
+| Where the same is written | `same_written(node, at)` |
+| "Turn into a box", for one or all of these | `turn_into_box(&slots, place)` |
+| "Write into the slot", one or all | `write_into_slots(id, only)` |
+| Boxes that are needed together | `add_ready(&Ready::..., place)` |
+
+```rust
+use gamedata::GameData;
+use story::{Held, NodeId, Ready, SlotAt, SlotType, Unfit, Words};
+
+let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data");
+let (_, files) = GameData::load_with_story_files(data).unwrap();
+let mut stories = files.files.iter().filter_map(|file| file.story.clone());
+let mut wolves = stories.find(|s| s.key == "wolves_at_the_gate").unwrap();
+
+// The reward is worked out, the experience is written.
+let reward = NodeId(24);
+let kind = &wolves.node(reward).unwrap().kind;
+let gold = kind.slot(SlotAt::GiveGold).unwrap();
+assert!(matches!(gold.holds, Held::Box(_)) && gold.takes == SlotType::Number);
+let words = Words::new(&wolves, &files.titles);
+assert_eq!(words.slot(&gold), "the lower of 60 + 20 x \"killed by night\" and 160");
+assert_eq!(kind.slot(SlotAt::GiveXp).unwrap().holds, Held::Number(200));
+
+// The experience becomes a box, and goes back into its slot.
+let edit = wolves.turn_into_box(&[(reward, SlotAt::GiveXp)], [3500, 200]).unwrap();
+let number = edit.result().unwrap();
+edit.apply(&mut wolves);
+assert_eq!(wolves.can_plug(reward, SlotAt::GiveGold, number), Ok(()));
+let refused = wolves.can_plug(reward, SlotAt::GiveItem(0), number).unwrap_err();
+assert!(matches!(refused, Unfit::Type { .. }));
+wolves.write_into_slots(number, None).unwrap().apply(&mut wolves);
+assert!(wolves.node(number).is_none());
+
+// "Between these hours", over midnight, ready to be attached.
+let hours = Ready::BetweenHours { from: 21, to: 5 };
+let edit = wolves.add_ready(&hours, [0, 0]).unwrap();
+let night = edit.result();
+edit.apply(&mut wolves);
+let words = Words::new(&wolves, &files.titles);
+assert_eq!(words.condition(night), "it is 21:00 or later or it is before 5:00");
+```
+
+`Words` says a whole tree with `condition(when)` and `value(id)`, what is in a
+slot with `slot(&slot_info)`, one box by itself with `value_box(&kind)`, and a
+reward with `amount`: "40 gold" if it is known, "gold: 40 + 10 x "helped"" if
+it is worked out.
+
+### Words, the outline and the storylines
 
 ```rust
 use gamedata::GameData;
@@ -170,7 +250,7 @@ let wolves = *stories.iter().find(|s| s.key == "wolves_at_the_gate").unwrap();
 let words = Words::new(wolves, &files.titles);
 let both = "\"killed by night\" is at least 3 and carries at least 1 Wolf Pelt";
 assert_eq!(words.condition(Some(NodeId(41))), both);
-assert_eq!(words.logic_box(&words.node(NodeId(41)).unwrap().kind).unwrap(), "both are so");
+assert_eq!(words.value_box(&words.node(NodeId(41)).unwrap().kind).unwrap(), "both are so");
 
 // The story in order. Each part has the id of its node, to jump there.
 let told = outline(wolves, &files.titles);
@@ -203,17 +283,43 @@ Where `docs/story-graphs.md` leaves something open, this is what the crate does:
 * **Weather** is one of `clear`, `fair`, `overcast`, `mist`, `rain`,
   `heavy_rain`, `storm`, compared exactly: `rain` does not include
   `heavy_rain`.
-* **`chance`** has a `value` but no `op`. A logic box is asked at most once for
-  each condition pin, so one `chance` attached twice is one roll. Two pins
-  that ask the same box are two rolls.
-* **`and` and `or`** stop at the first input that decides.
-* **`quest`, `weather`, `stage` and `stage_ready`** take only `=` and `!=`.
-* **A `value` that is a variable** always means one of the same story.
+* **Condition pins** hold the bare id of a box (`"when": 7`, `"inputs": [7, 8]`)
+  or null: there is nothing else that could be written there. All other slots
+  hold a value or `{ "from": id }`.
+* **Always written**: spots and stories, which no box gives; the variable of
+  `var` and `set`; `n` of `objective`; the weights of `random`; the stage of
+  `during`; and what an `is` asks.
+* **`is`** has no `op`: the opposite is a `not` behind it.
+* **`objective`** is about the quest of its own story.
+* **A box is worked out when it is asked for**, at most once for each condition
+  pin, text or exchange, however many lines lead to it. `and` and `or` stop at
+  the first input that decides.
+* **`chance`** is one roll for each condition pin, so attached twice behind the
+  same pin it is one roll, and two pins that ask the same box are two.
+* **`roll`** is one roll for the whole run, also after a wait, whoever asks. A
+  condition of an entry and a topic are asked before there is a run: they roll
+  for themselves (a warning for a topic). `from` and `to` may come in any order
+  if they are worked out.
+* **Numbers** have 64 bits and stop at the ends. A variable has 32 and stops at
+  its ends, too, without a report.
+* **Amounts of an exchange** are 0 to 65535 for items and 0 to 4294967295 for
+  gold and experience. What is worked out beyond that is used as the nearest
+  possible, with an `Effect::Report`. 0 of an item is no part of the exchange,
+  if it is worked out; written, it is an error. A `percent` beyond 0 to 100 is
+  never or always.
+* **`set` directly after an exchange** is decided together with it. It sees the
+  gold and the items as the exchange will leave them, but not the level.
+* **The count of an objective** is known only if it is written or from a
+  `number` box, not from a `math` of two written numbers.
+* **A mistake in a box** is reported there, once, and not at all that use it.
+* **The quest log** (text of a stage, summary) is shown by the client from its
+  own files. It knows no variables: a number that changes is a "?" there, and
+  a warning.
 * **`during: "before"`** is whenever `start` would not be refused: the quest is
   not active, all that it requires is done, and it is not done itself unless it
   is repeatable. A quest that has failed can be offered again.
 * **An empty `and`** says yes, an empty `or` no, both with a warning; a `not`
-  without an input is an error, like more than 32 logic boxes behind each other.
+  without an input is an error, like more than 32 value boxes behind each other.
 * **`objective`** counts from 1. It is 0 while the quest is in no stage or in
   one with fewer objectives.
 * **`requires`** is also checked by `start` and before an exchange that a
@@ -237,8 +343,8 @@ Where `docs/story-graphs.md` leaves something open, this is what the crate does:
 * **Loops**: an `exchange` does not count as waiting, nor does a stage that
   only collects, because everything may be there already.
 * **Further errors**: an output that leads to an entry, `shop` for somebody
-  who sells nothing, a list that is empty or has more than 32 parts, counts and
-  weights of 0, undeclared variables, unknown `{...}` in a text.
+  who sells nothing, a list that is empty or has more than 32 parts, written
+  counts and weights of 0, undeclared variables, unknown `{...}` in a text.
 * **Further warnings**: empty texts, an exchange of nothing, a `done` on a
   stage without objectives, a quest without `start` or without `finish`.
 * **Several wrong values inside one node**: only the first is reported, until

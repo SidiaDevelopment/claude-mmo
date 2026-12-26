@@ -4,13 +4,13 @@ mod common;
 
 use std::path::Path;
 
-use common::{ask, gate, quest, read};
+use common::{ask, compare, from, gate, node, quest, read};
 use gamedata::{GameData, StoryFiles};
 use serde_json::{json, Value};
 use story::file::{During, Kind, StoryFile};
 use story::{
     outline, overview, put_in_line, remove_requirement, rename_line, require, Does, Edit, NodeId,
-    Outcome, Refused, Titles, Words,
+    Outcome, Refused, SlotAt, Titles, Words,
 };
 
 fn files() -> StoryFiles {
@@ -27,7 +27,7 @@ fn one<'a>(files: &'a StoryFiles, key: &str) -> &'a StoryFile {
     all(files).into_iter().find(|s| s.key == key).unwrap()
 }
 
-/// A story of these logic boxes only, and what node 1 says.
+/// A story of these value boxes only, and what node 1 says.
 fn said(boxes: Vec<Value>) -> String {
     let story = read(&quest(json!(boxes)));
     let titles = files().titles;
@@ -35,40 +35,137 @@ fn said(boxes: Vec<Value>) -> String {
 }
 
 #[test]
-fn every_check_in_words() {
-    for (what, expected) in [
-        (json!({ "what": "hour", "op": "<=", "value": 8 }), "it is before 9:00"),
-        (json!({ "what": "hour", "op": "<", "value": 8 }), "it is before 8:00"),
-        (json!({ "what": "hour", "op": ">=", "value": 21 }), "it is 21:00 or later"),
-        (json!({ "what": "hour", "op": ">", "value": 21 }), "it is 22:00 or later"),
-        (json!({ "what": "hour", "op": "=", "value": 5 }), "it is between 5:00 and 5:59"),
-        (json!({ "what": "hour", "op": "<", "value": { "var": 1 } }), "the hour is less than \"one\""),
-        (json!({ "what": "weather", "op": "!=", "value": "storm" }), "the weather is not a storm"),
-        (json!({ "what": "level", "op": ">", "value": 5 }), "the level is more than 5"),
-        (json!({ "what": "gold", "op": "<", "value": 12 }), "has less than 12 gold"),
-        (json!({ "what": "item", "item": "flour_sack", "op": ">=", "value": 2 }), "carries at least 2 Sack of Flour"),
-        (json!({ "what": "item", "item": "wolf_pelt", "op": "=", "value": 0 }), "carries no Wolf Pelt"),
-        (json!({ "what": "item", "item": "wofl", "op": "!=", "value": 1 }), "does not carry exactly 1 wofl"),
-        (json!({ "what": "item", "item": "wolf_pelt", "op": ">=", "value": { "var": 2 } }), "carries at least \"two\" Wolf Pelt"),
-        (json!({ "what": "var", "var": 1, "op": ">=", "value": 3 }), "\"one\" is at least 3"),
-        (json!({ "what": "var", "var": 9, "op": "=", "value": 3 }), "\"variable 9\" is 3"),
-        (json!({ "what": "quest", "op": "!=", "value": "done" }), "this quest is not done"),
-        (json!({ "what": "quest", "story": "wolves_at_the_gate", "op": "=", "value": "active" }), "\"Wolves at the gate\" is active"),
-        (json!({ "what": "stage", "story": "flour_for_the_baker", "op": "=", "value": 8 }),
-            "\"Flour for the baker\" is in the stage \"Bring the two sacks of flour to Osric Cr...\""),
-        (json!({ "what": "stage", "op": "!=", "value": 7 }), "this quest is not in the stage number 7"),
-        (json!({ "what": "stage_ready", "op": "=", "value": false }), "the stage of this quest is not complete"),
-        (json!({ "what": "stage_ready", "op": "!=", "value": false }), "the stage of this quest is complete"),
-        (json!({ "what": "objective", "objective": 1, "op": ">=", "value": 3 }), "the count of objective 1 of this quest is at least 3"),
-        (json!({ "what": "chance", "value": 30 }), "a chance of 30 out of 100"),
+fn every_condition_in_words() {
+    let var = |var: u16| ("var", json!({ "var": var }));
+    let carried = |item: &str| ("carried", json!({ "item": item }));
+    let is = |question: Value| node(1, "is", question);
+    let not = |question: Value| json!([gate(1, "not", &[2]), node(2, "is", question)]);
+    for (boxes, expected) in [
+        (ask(1, "hour", "<=", 8), "it is before 9:00"),
+        (ask(1, "hour", "<", 8), "it is before 8:00"),
+        (ask(1, "hour", ">=", 21), "it is 21:00 or later"),
+        (ask(1, "hour", ">", 21), "it is 22:00 or later"),
+        (ask(1, "hour", "=", 5), "it is between 5:00 and 5:59"),
+        (ask(1, "level", ">", 5), "the level is more than 5"),
+        (ask(1, "gold", "<", 12), "has less than 12 gold"),
+        (compare(1, carried("flour_sack"), ">=", 2), "carries at least 2 Sack of Flour"),
+        (compare(1, carried("wolf_pelt"), "=", 0), "carries no Wolf Pelt"),
+        (compare(1, carried("wofl"), "!=", 1), "does not carry exactly 1 wofl"),
+        (compare(1, var(1), ">=", 3), "\"one\" is at least 3"),
+        (compare(1, var(9), "=", 3), "\"variable 9\" is 3"),
+        (
+            json!([ask(1, "hour", "<", 0), node(2, "var", var(1).1),
+                node(1, "compare", json!({ "a": from(501), "op": "<", "b": from(2) }))]),
+            "the hour is less than \"one\"",
+        ),
+        // The other way round.
+        (
+            json!([node(1, "compare", json!({ "a": 3, "op": "<=", "b": from(2) })), node(2, "level", json!({}))]),
+            "the level is at least 3",
+        ),
+        (is(json!({ "what": "weather", "value": "storm" })), "the weather is a storm"),
+        (not(json!({ "what": "weather", "value": "storm" })), "the weather is not a storm"),
+        (not(json!({ "what": "quest", "value": "done" })), "this quest is not done"),
+        (
+            is(json!({ "what": "quest", "story": "wolves_at_the_gate", "value": "active" })),
+            "\"Wolves at the gate\" is active",
+        ),
+        (
+            is(json!({ "what": "stage", "story": "flour_for_the_baker", "value": 8 })),
+            "\"Flour for the baker\" is in the stage \"Bring the two sacks of flour to Osric Cr...\"",
+        ),
+        (not(json!({ "what": "stage", "value": 7 })), "this quest is not in the stage number 7"),
+        (is(json!({ "what": "stage_ready", "value": false })), "the stage of this quest is not complete"),
+        (not(json!({ "what": "stage_ready", "value": false })), "the stage of this quest is complete"),
+        (compare(1, ("objective", json!({ "n": 1 })), ">=", 3), "the count of objective 1 is at least 3"),
+        (node(1, "chance", json!({ "percent": 30 })), "a chance of 30 out of 100"),
     ] {
-        assert_eq!(said(vec![ask(1, what)]), expected);
+        assert_eq!(said(vec![boxes]), expected);
     }
 }
 
 #[test]
+fn computed_values_in_words() {
+    let math =
+        |id, a: Value, op: &str, b: Value| node(id, "math", json!({ "a": a, "op": op, "b": b }));
+    let one = || node(9, "var", json!({ "var": 1 }));
+    let says = |boxes: Value| said(vec![boxes, one()]);
+    let (var, two, n) = (from(9), from(2), |n: i64| json!(n));
+    let sum = |id| math(id, n(40), "+", var.clone());
+    assert_eq!(says(sum(1)), "40 + \"one\"");
+    assert_eq!(
+        says(json!([
+            math(1, n(40), "+", two.clone()),
+            math(2, n(10), "*", var.clone())
+        ])),
+        "40 + 10 x \"one\""
+    );
+    assert_eq!(
+        says(json!([math(1, two.clone(), "*", n(3)), sum(2)])),
+        "(40 + \"one\") x 3"
+    );
+    assert_eq!(
+        says(json!([math(1, n(9), "-", two.clone()), sum(2)])),
+        "9 - (40 + \"one\")"
+    );
+    assert_eq!(
+        says(json!([math(1, two.clone(), "min", n(90)), sum(2)])),
+        "the lower of 40 + \"one\" and 90"
+    );
+    assert_eq!(
+        says(json!([
+            math(1, two.clone(), "+", n(1)),
+            math(2, var.clone(), "max", n(5))
+        ])),
+        "(the higher of \"one\" and 5) + 1"
+    );
+    assert_eq!(
+        says(node(1, "roll", json!({ "from": 1, "to": var }))),
+        "a roll from 1 to \"one\""
+    );
+    let more = node(1, "compare", json!({ "a": from(3), "op": ">=", "b": two }));
+    let gold = node(3, "carried", json!({ "item": from(4) }));
+    let pelt = node(4, "item", json!({ "item": "wolf_pelt" }));
+    assert_eq!(
+        says(json!([more, sum(2), gold, pelt])),
+        "carries at least 40 + \"one\" Wolf Pelt"
+    );
+
+    // Slots and texts.
+    let files = files();
+    let give = json!([{ "item": from(4), "count": 2 }]);
+    let take = json!([{ "item": from(5), "count": 1 }]);
+    let exchange = json!({ "take": take, "give": give, "give_gold": from(5) });
+    let story = read(&quest(json!([
+        node(1, "exchange", exchange),
+        node(4, "item", json!({ "item": "wolf_pelt" })),
+        sum(5),
+        node(
+            6,
+            "say",
+            json!({ "text": "{box:5} for {var:2}, {player}?" })
+        ),
+        one(),
+    ])));
+    let words = Words::new(&story, &files.titles);
+    let kind = &words.node(NodeId(1)).unwrap().kind;
+    let slot = |at| words.slot(&kind.slot(at).unwrap());
+    assert_eq!(slot(SlotAt::GiveItem(0)), "Wolf Pelt");
+    assert_eq!(slot(SlotAt::GiveCount(0)), "2");
+    assert_eq!(slot(SlotAt::GiveGold), "40 + \"one\"");
+    assert_eq!(slot(SlotAt::TakeItem(0)), "(number 5 is not an item)");
+    let Kind::Say { text, speaker, .. } = &words.node(NodeId(6)).unwrap().kind else {
+        panic!()
+    };
+    assert_eq!(words.text(text), "{40 + \"one\"} for {two}, {player}?");
+    assert_eq!(speaker.written().unwrap(), "");
+    let speaker = words.node(NodeId(6)).unwrap().kind.slot(SlotAt::Speaker);
+    assert_eq!(words.slot(&speaker.unwrap()), "the one spoken to");
+}
+
+#[test]
 fn trees_in_words() {
-    let gold = |id, value: i32| ask(id, json!({ "what": "gold", "op": ">", "value": value }));
+    let gold = |id, value: i32| ask(id, "gold", ">", value.into());
     let a = "has more than 1 gold";
     let b = "has more than 2 gold";
     let checks = [gold(8, 1), gold(9, 2)];
@@ -99,7 +196,7 @@ fn trees_in_words() {
         "\"killed by night\" is at least 3 and carries at least 1 Wolf Pelt"
     );
     assert_eq!(wolves.condition(None), "always");
-    let alone = |id| wolves.logic_box(&wolves.node(NodeId(id)).unwrap().kind);
+    let alone = |id| wolves.value_box(&wolves.node(NodeId(id)).unwrap().kind);
     assert_eq!(alone(41).unwrap(), "both are so");
     assert_eq!(alone(42).unwrap(), "\"killed by night\" is at least 3");
     assert_eq!(alone(1), None);
@@ -162,7 +259,7 @@ fn a_story_told_in_order() {
         .map(|d| &*d.text)
         .collect();
     assert!(
-        texts.contains(&"Gives 1 Iron Helm, 120 gold, 200 experience"),
+        texts.contains(&"Gives 1 Iron Helm, gold: the lower of 60 + 20 x \"killed by night\" and 160, 200 experience"),
         "{texts:?}"
     );
     let ends: Vec<_> = told
@@ -251,7 +348,7 @@ fn the_storylines() {
     assert_eq!(
         rewards,
         [
-            "1 Iron Helm, 120 gold, 200 experience",
+            "1 Iron Helm, gold: the lower of 60 + 20 x \"killed by night\" and 160, 200 experience",
             "60 gold, 150 experience"
         ]
     );
@@ -398,10 +495,9 @@ fn what_refers_to_what() {
 
     // A box is deleted, and what it was attached to.
     for node in &mut wolves.nodes {
-        node.kind
-            .change_asked(|id| (id != NodeId(42)).then_some(id));
+        node.kind.change_used(|id| (id != NodeId(42)).then_some(id));
     }
-    let asks = |id| wolves.node(NodeId(id)).unwrap().kind.asks();
+    let asks = |id| wolves.node(NodeId(id)).unwrap().kind.uses();
     assert_eq!(asks(41), [NodeId(43)]);
     assert_eq!(asks(44), []);
     let branch = &wolves.node(NodeId(22)).unwrap().kind;

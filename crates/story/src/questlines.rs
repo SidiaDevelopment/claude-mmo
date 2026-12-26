@@ -71,7 +71,7 @@ pub struct StageShort {
 pub struct Reward {
     /// The `exchange`.
     pub node: NodeId,
-    /// "1 Iron Helm, 120 gold, 200 experience"
+    /// "1 Iron Helm, gold: 60 + 20 x "helped", 200 experience"
     pub text: String,
 }
 
@@ -129,7 +129,7 @@ fn title(titles: &Titles, who: &str) -> String {
 
 fn talkers(story: &StoryFile) -> BTreeSet<String> {
     let who = story.nodes.iter().filter_map(|node| match &node.kind {
-        Kind::Talk { who, .. } => Some(who.clone()),
+        Kind::Talk { who, .. } => story.key_in(who).map(str::to_owned),
         _ => None,
     });
     who.collect()

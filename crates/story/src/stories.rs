@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, HashMap};
 use ids::{ItemId, MonsterId, SpotId, StoryId};
 
 use crate::file::{During, SetOp};
-use crate::logic::{Logic, Sight, When, WhyNot};
-use crate::{Dice, NodeId, Outcome, Speaker, Text, VarId, View, Who};
+use crate::values::{Num, Rule, Sight, When, WhyNot};
+use crate::{Dice, NodeId, Outcome, Run, Speaker, Text, Value, VarId, View, Who};
 
 /// Where an output leads: a place in [`Story::nodes`].
 pub(crate) type Next = Option<u16>;
@@ -81,11 +81,11 @@ pub(crate) enum Step {
     Set {
         var: VarId,
         op: SetOp,
-        value: i32,
+        value: Num,
         next: Next,
     },
     Exchange {
-        exchange: Exchange,
+        exchange: Deal,
         ok: Next,
         failed: Next,
     },
@@ -100,8 +100,8 @@ pub(crate) enum Step {
         text: Text,
         next: Next,
     },
-    /// Not part of any run.
-    Logic(Logic),
+    /// A value box, not part of any run.
+    Value(Rule),
 }
 
 #[derive(Debug, Clone)]
@@ -109,6 +109,16 @@ pub(crate) struct Answer {
     pub text: Text,
     pub when: When,
     pub to: Next,
+}
+
+/// An exchange whose amounts are not worked out yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Deal {
+    pub take: Vec<(ItemId, Num)>,
+    pub take_gold: Num,
+    pub give: Vec<(ItemId, Num)>,
+    pub give_gold: Num,
+    pub give_xp: Num,
 }
 
 /// What a character gives and gets, all or nothing.
@@ -152,19 +162,6 @@ impl Step {
         )
     }
 
-    /// The logic boxes attached to its condition pins or inputs.
-    pub fn asks(&self) -> Vec<u16> {
-        match self {
-            Self::Talk { when, .. }
-            | Self::OnKill { when, .. }
-            | Self::OnPickup { when, .. }
-            | Self::Branch { when, .. } => when.iter().copied().collect(),
-            Self::Choice(answers) => answers.iter().filter_map(|a| a.when).collect(),
-            Self::Logic(logic) => logic.inputs().to_vec(),
-            _ => Vec::new(),
-        }
-    }
-
     /// Where a run goes on from here, the `done` of a stage included.
     pub fn outputs(&self) -> Vec<u16> {
         let outputs = match self {
@@ -180,7 +177,7 @@ impl Step {
             Self::Branch { yes, no, .. } => vec![*yes, *no],
             Self::Random(outs) => outs.iter().map(|(_, to)| *to).collect(),
             Self::Exchange { ok, failed, .. } => vec![*ok, *failed],
-            Self::Shop | Self::Finish(_) | Self::Logic(_) => Vec::new(),
+            Self::Shop | Self::Finish(_) | Self::Value(_) => Vec::new(),
         };
         outputs.into_iter().flatten().collect()
     }
@@ -188,8 +185,12 @@ impl Step {
 
 impl Story {
     pub(crate) fn node(&self, id: NodeId) -> Option<&Node> {
+        self.nodes.get(usize::from(self.place(id)?))
+    }
+
+    pub(crate) fn place(&self, id: NodeId) -> Option<u16> {
         let place = self.nodes.binary_search_by_key(&id, |n| n.id).ok()?;
-        self.nodes.get(place)
+        u16::try_from(place).ok()
     }
 
     /// None if there is no such node, or it is no stage. The database can hold
@@ -209,10 +210,20 @@ impl Story {
         })
     }
 
-    /// What every logic box says now, also those that no pin would ask: for
-    /// the editor. A `chance` is rolled once, for all that ask it.
-    pub fn answers(&self, view: &dyn View, dice: &mut Dice) -> BTreeMap<NodeId, bool> {
-        Sight::new(view, self).answers(dice)
+    /// What every value box gives now, also those that nothing would ask: for
+    /// the editor. `run`: the one that is going on, for what it has rolled
+    /// already. Everything else is rolled once, for all that ask it.
+    pub fn values(
+        &self,
+        view: &dyn View,
+        run: Option<&Run>,
+        dice: &mut Dice,
+    ) -> BTreeMap<NodeId, Value> {
+        let mut sight = Sight::new(view, self);
+        if let Some(run) = run.filter(|run| run.story == self.id) {
+            sight.rolls.clone_from(&run.rolls);
+        }
+        sight.values(dice)
     }
 
     /// Why an entry is not offered now. None: it is, or it is no entry.
@@ -223,7 +234,7 @@ impl Story {
         else {
             return None;
         };
-        let sight = Sight::new(view, self);
+        let mut sight = Sight::new(view, self);
         let why = sight.not_during(*during);
         why.or_else(|| (!sight.holds(*when, dice)).then_some(WhyNot::Condition))
     }
@@ -365,7 +376,7 @@ impl Stories {
             else {
                 continue;
             };
-            let sight = Sight::new(view, story);
+            let mut sight = Sight::new(view, story);
             if (topic.is_empty() && default.is_some())
                 || !sight.is_during(*during)
                 || !sight.holds(*when, dice)
@@ -375,7 +386,7 @@ impl Stories {
             if topic.is_empty() {
                 default = Some(entry);
             } else {
-                let text = topic.fill(view.player(), |v| sight.var(v));
+                let text = sight.fill(topic, dice);
                 topics.push(Topic { entry, text });
             }
         }
@@ -418,7 +429,7 @@ impl Stories {
             else {
                 return false;
             };
-            let sight = Sight::new(view, story);
+            let mut sight = Sight::new(view, story);
             sight.is_during(*during) && sight.holds(*when, dice)
         });
         beginning.collect()

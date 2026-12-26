@@ -4,7 +4,7 @@
   "name": "Marla's shop",
   "vars": [],
   "last_var": 0,
-  "last_node": 15,
+  "last_node": 17,
   "nodes": [
     {
       "id": 1,
@@ -84,14 +84,13 @@
     },
     {
       "id": 8,
-      "kind": "check",
+      "kind": "is",
       "at": [
         260,
         0
       ],
       "what": "quest",
       "story": "wolves_at_the_gate",
-      "op": "=",
       "value": "active"
     },
     {
@@ -107,14 +106,16 @@
     },
     {
       "id": 10,
-      "kind": "check",
+      "kind": "compare",
       "at": [
         740,
         500
       ],
-      "what": "gold",
+      "a": {
+        "from": 16
+      },
       "op": "<",
-      "value": 12
+      "b": 12
     },
     {
       "id": 11,
@@ -129,14 +130,16 @@
     },
     {
       "id": 12,
-      "kind": "check",
+      "kind": "compare",
       "at": [
         980,
         700
       ],
-      "what": "hour",
+      "a": {
+        "from": 17
+      },
       "op": ">=",
-      "value": 20
+      "b": 20
     },
     {
       "id": 13,
@@ -151,14 +154,13 @@
     },
     {
       "id": 14,
-      "kind": "check",
+      "kind": "is",
       "at": [
         500,
         240
       ],
       "what": "stage",
       "story": "the_men_behind_the_wolves",
-      "op": "=",
       "value": 8
     },
     {
@@ -171,6 +173,22 @@
       "speaker": "",
       "text": "Those men took a crate of mine on the road, {player}. If you find them, give them my regards. Not the friendly ones.",
       "next": 7
+    },
+    {
+      "id": 16,
+      "kind": "gold",
+      "at": [
+        540,
+        500
+      ]
+    },
+    {
+      "id": 17,
+      "kind": "hour",
+      "at": [
+        780,
+        700
+      ]
     }
   ]
 }

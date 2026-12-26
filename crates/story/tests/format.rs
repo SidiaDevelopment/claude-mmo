@@ -1,10 +1,13 @@
+#![recursion_limit = "256"]
+
 mod common;
 
 use common::{quest, read};
 use serde_json::{json, Value};
-use story::file::{parse, Check, Kind};
+use story::file::{parse, Kind, Question};
+use story::Held;
 
-/// One node of every kind, with every term, every field written out.
+/// One node of every kind, with every question, every field written out.
 fn everything() -> Value {
     quest(json!([
         { "id": 1, "kind": "talk", "at": [0, 0], "who": "baker", "topic": "Hello", "during": "before", "when": 15, "next": 4 },
@@ -20,29 +23,46 @@ fn everything() -> Value {
         { "id": 10, "kind": "exchange", "at": [7, 0], "take": [ { "item": "pelt", "count": 2 } ], "take_gold": 1,
           "give": [ { "item": "flour", "count": 1 } ], "give_gold": 2, "give_xp": 3, "ok": 12, "failed": 14 },
         { "id": 11, "kind": "stage", "at": [6, 0], "text": "Do it.", "objectives": [
-            { "kind": "kill", "target": "wolf", "count": 3 }, { "kind": "collect", "target": "pelt", "count": 2 },
+            { "kind": "kill", "target": { "from": 42 }, "count": { "from": 44 } }, { "kind": "collect", "target": "pelt", "count": 2 },
             { "kind": "talk", "target": "guard", "count": 1 }, { "kind": "reach", "target": "gate", "count": 1 } ], "done": 10 },
         { "id": 12, "kind": "finish", "at": [8, 0], "outcome": "done" },
         { "id": 13, "kind": "shop", "at": [5, 1] },
         { "id": 14, "kind": "notify", "at": [8, 1], "text": "No.", "next": null },
         { "id": 15, "kind": "and", "at": [0, 5], "inputs": [18, 19, 20, 21, 22, 23, 24, 25] },
-        { "id": 16, "kind": "or", "at": [0, 5], "inputs": [26, 27, 28, 29, 30, 31, 32] },
+        { "id": 16, "kind": "or", "at": [0, 5], "inputs": [26, 27, 28, 29, 30, 32] },
         { "id": 17, "kind": "not", "at": [0, 5], "input": 18 },
-        { "id": 18, "kind": "check", "at": [0, 6], "what": "hour", "op": ">=", "value": 6 },
-        { "id": 19, "kind": "check", "at": [0, 6], "what": "weather", "op": "!=", "value": "heavy_rain" },
-        { "id": 20, "kind": "check", "at": [0, 6], "what": "level", "op": "<", "value": { "var": 2 } },
-        { "id": 21, "kind": "check", "at": [0, 6], "what": "gold", "op": ">", "value": 10 },
-        { "id": 22, "kind": "check", "at": [0, 6], "what": "item", "item": "pelt", "op": "<=", "value": 3 },
-        { "id": 23, "kind": "check", "at": [0, 6], "what": "var", "var": 1, "op": "=", "value": -2 },
-        { "id": 24, "kind": "check", "at": [0, 6], "what": "quest", "op": "=", "value": "none" },
-        { "id": 25, "kind": "check", "at": [0, 6], "what": "quest", "story": "other", "op": "!=", "value": "failed" },
-        { "id": 26, "kind": "check", "at": [0, 6], "what": "stage", "op": "=", "value": 11 },
-        { "id": 27, "kind": "check", "at": [0, 6], "what": "stage", "story": "other", "op": "!=", "value": 4 },
-        { "id": 28, "kind": "check", "at": [0, 6], "what": "stage_ready", "op": "=", "value": true },
-        { "id": 29, "kind": "check", "at": [0, 6], "what": "stage_ready", "story": "other", "op": "=", "value": false },
-        { "id": 30, "kind": "check", "at": [0, 6], "what": "objective", "objective": 4, "op": "<", "value": 3 },
-        { "id": 31, "kind": "check", "at": [0, 6], "what": "objective", "story": "other", "objective": 1, "op": "=", "value": 2 },
-        { "id": 32, "kind": "check", "at": [0, 6], "what": "chance", "value": 30 }
+        { "id": 18, "kind": "compare", "at": [0, 6], "a": { "from": 33 }, "op": ">=", "b": 6 },
+        { "id": 19, "kind": "is", "at": [0, 6], "what": "weather", "value": "heavy_rain" },
+        { "id": 20, "kind": "compare", "at": [0, 6], "a": { "from": 34 }, "op": "<", "b": { "from": 38 } },
+        { "id": 21, "kind": "compare", "at": [0, 6], "a": { "from": 35 }, "op": ">", "b": 10 },
+        { "id": 22, "kind": "compare", "at": [0, 6], "a": { "from": 36 }, "op": "<=", "b": 3 },
+        { "id": 23, "kind": "compare", "at": [0, 6], "a": -2, "op": "!=", "b": { "from": 38 } },
+        { "id": 24, "kind": "is", "at": [0, 6], "what": "quest", "value": "none" },
+        { "id": 25, "kind": "is", "at": [0, 6], "what": "quest", "story": "other", "value": "failed" },
+        { "id": 26, "kind": "is", "at": [0, 6], "what": "stage", "value": 11 },
+        { "id": 27, "kind": "is", "at": [0, 6], "what": "stage", "story": "other", "value": 4 },
+        { "id": 28, "kind": "is", "at": [0, 6], "what": "stage_ready", "value": true },
+        { "id": 29, "kind": "is", "at": [0, 6], "what": "stage_ready", "story": "other", "value": false },
+        { "id": 30, "kind": "compare", "at": [0, 6], "a": { "from": 37 }, "op": "=", "b": 3 },
+        { "id": 32, "kind": "chance", "at": [0, 6], "percent": { "from": 39 } },
+        { "id": 33, "kind": "hour", "at": [0, 7] },
+        { "id": 34, "kind": "level", "at": [0, 7] },
+        { "id": 35, "kind": "gold", "at": [0, 7] },
+        { "id": 36, "kind": "carried", "at": [0, 7], "item": { "from": 41 } },
+        { "id": 37, "kind": "objective", "at": [0, 7], "n": 4 },
+        { "id": 38, "kind": "var", "at": [0, 7], "var": 2 },
+        { "id": 39, "kind": "math", "at": [0, 7], "a": { "from": 40 }, "op": "*", "b": 10 },
+        { "id": 40, "kind": "roll", "at": [0, 7], "from": 1, "to": { "from": 44 } },
+        { "id": 41, "kind": "item", "at": [0, 7], "item": "pelt" },
+        { "id": 42, "kind": "monster", "at": [0, 7], "monster": "wolf" },
+        { "id": 43, "kind": "person", "at": [0, 7], "person": "guard" },
+        { "id": 44, "kind": "number", "at": [0, 7], "value": 3 },
+        { "id": 45, "kind": "talk", "at": [0, 0], "who": { "from": 43 }, "topic": "", "during": "done", "when": null, "next": 46 },
+        { "id": 46, "kind": "say", "at": [0, 0], "speaker": { "from": 43 }, "text": "{box:39}", "next": 47 },
+        { "id": 47, "kind": "exchange", "at": [0, 0], "take": [ { "item": { "from": 41 }, "count": { "from": 40 } } ],
+          "take_gold": { "from": 39 }, "give": [], "give_gold": { "from": 44 }, "give_xp": { "from": 44 }, "ok": 48, "failed": null },
+        { "id": 48, "kind": "set", "at": [0, 0], "var": 1, "op": "=", "value": { "from": 40 }, "next": null },
+        { "id": 49, "kind": "on_kill", "at": [0, 1], "monster": { "from": 42 }, "during": "always", "when": null, "next": null }
     ]))
 }
 
@@ -54,12 +74,12 @@ fn a_story_with_everything_survives() {
     let story = read(&written);
     let kinds: std::collections::HashSet<_> = story.nodes.iter().map(|n| n.kind.name()).collect();
     assert_eq!(kinds.len(), Kind::NAMES.len());
-    let checks = story.nodes.iter().filter_map(|n| match &n.kind {
-        Kind::Check { test } => Some(test.name()),
+    let questions = story.nodes.iter().filter_map(|n| match &n.kind {
+        Kind::Is { question } => Some(question.name()),
         _ => None,
     });
-    let checks: std::collections::HashSet<_> = checks.collect();
-    assert_eq!(checks.len(), Check::NAMES.len());
+    let questions: std::collections::HashSet<_> = questions.collect();
+    assert_eq!(questions.len(), Question::NAMES.len());
     let problems = parse("test", &written.to_string()).check(&common::names());
     // Only that the baker has no shop.
     assert_eq!(problems.len(), 1, "{problems:?}");
@@ -77,7 +97,7 @@ fn the_text_is_always_the_same() {
         "nodes": [
             { "next": 2, "who": "baker", "at": [0, -5], "kind": "talk", "id": 1 },
             { "text": "Hé.", "kind": "say", "at": [240, 0], "id": 2 },
-            { "id": 3, "at": [0, 0], "value": { "var": 1 }, "op": "<", "kind": "check", "item": "pelt", "what": "item" },
+            { "id": 3, "at": [0, 0], "b": { "from": 1 }, "op": "<", "kind": "compare", "a": 7 },
         ],
         "last_node": 3, "last_var": 0, "name": "Test", "key": "test", "id": 3,
     });
@@ -115,16 +135,15 @@ fn the_text_is_always_the_same() {
     },
     {
       "id": 3,
-      "kind": "check",
+      "kind": "compare",
       "at": [
         0,
         0
       ],
-      "what": "item",
-      "item": "pelt",
+      "a": 7,
       "op": "<",
-      "value": {
-        "var": 1
+      "b": {
+        "from": 1
       }
     }
   ]
@@ -151,9 +170,11 @@ fn everything_unreadable_is_reported_at_once() {
     nodes[0]["during"] = json!("sometimes");
     nodes[17]["item"] = json!("pelt");
     nodes[18]["what"] = json!("wether");
-    nodes[19].as_object_mut().unwrap().remove("what");
-    nodes[20]["value"] = json!("ten");
-    nodes[21].as_object_mut().unwrap().remove("item");
+    nodes[23].as_object_mut().unwrap().remove("what");
+    nodes[20]["b"] = json!("ten");
+    nodes[21]["a"] = json!({ "var": 1 });
+    nodes[34]["item"] = json!(5);
+    nodes[37].as_object_mut().unwrap().remove("a");
     let parsed = parse("test", &story.to_string());
     assert!(parsed.story.is_none());
     let said: Vec<String> = parsed.problems.iter().map(ToString::to_string).collect();
@@ -170,18 +191,20 @@ fn everything_unreadable_is_reported_at_once() {
         "node 7: unknown variant `*`",
         "node 9: has no `kind`",
         "node 1: `during` must be \"always\", \"before\"",
-        "node 18: a `check` has no field `item`",
-        "node 19: a `check` cannot ask for `wether`; it can for hour, weather",
-        "node 20: a `check` has no `what`",
-        "node 21: `value` must be a whole number or { \"var\": id }",
-        "node 22: missing field `item`",
+        "node 18: a `compare` has no field `item`",
+        "node 19: an `is` cannot ask for `wether`; it can for quest",
+        "node 24: an `is` has no `what`",
+        "node 21: \"ten\" must be a whole number or { \"from\": id }",
+        "node 22: ",
+        "node 36: 5 must be a text or { \"from\": id }",
+        "node 39: missing field `a`",
     ] {
         assert!(
             said.iter().any(|s| s.contains(expected)),
             "{expected}: {said:#?}"
         );
     }
-    assert_eq!(said.len(), 17, "{said:#?}");
+    assert_eq!(said.len(), 19, "{said:#?}");
 }
 
 /// A node that cannot be read is no reason to complain about those that lead
@@ -218,4 +241,35 @@ fn what_is_no_story_is_refused() {
             "{text}"
         );
     }
+}
+
+/// What an editor relies on: a slot takes back what it holds, and the lists
+/// of kinds are right.
+#[test]
+fn every_slot_can_be_read_and_written() {
+    let story = read(&everything());
+    let mut plugged = 0;
+    for node in &story.nodes {
+        let slots = node.kind.slots();
+        for slot in &slots {
+            let mut kind = node.kind.clone();
+            assert!(kind.put(slot.at, slot.holds.clone()), "{node:?} {slot:?}");
+            assert_eq!(kind, node.kind);
+            assert_eq!(node.kind.slot(slot.at).as_ref(), Some(slot));
+            if let Held::Box(id) = slot.holds {
+                plugged += 1;
+                assert!(node.kind.plugged().contains(&id), "{node:?}");
+                assert_eq!(story.can_plug(node.id, slot.at, id), Ok(()), "{node:?}");
+            }
+        }
+        let name = node.kind.name();
+        let listed = Kind::VALUES.iter().find(|(kind, _)| *kind == name);
+        assert_eq!(listed.map(|(_, gives)| *gives), node.kind.gives(), "{name}");
+        assert_eq!(
+            Kind::CONSTANTS.contains(&name),
+            node.kind.is_constant(),
+            "{name}"
+        );
+    }
+    assert_eq!(plugged, 40);
 }

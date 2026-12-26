@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{ask, gate, names, quest, read};
+use common::{ask, compare, from, gate, names, node, quest, read};
 use serde_json::{json, Value};
 use story::{check, compile, Problem};
 
@@ -45,9 +45,9 @@ fn talk(next: Value) -> Value {
     json!({ "id": 10, "kind": "talk", "at": [0, 0], "who": "merchant", "next": next })
 }
 
-/// A talk with this condition.
-fn when(term: Value) -> Value {
-    asked_by_a_talk(&[ask(20, term)])
+/// A talk that asks this.
+fn is(question: Value) -> Value {
+    asked_by_a_talk(&[node(20, "is", question)])
 }
 
 /// A talk that asks node 20.
@@ -115,7 +115,7 @@ fn ids_of_nodes() {
 
 #[test]
 fn unknown_keys() {
-    let node = |fields: Value| {
+    let step = |fields: Value| {
         let mut node = json!({ "id": 11, "at": [0, 0] });
         node.as_object_mut()
             .unwrap()
@@ -123,7 +123,7 @@ fn unknown_keys() {
         with(json!([talk(json!(11)), node]))
     };
     let entry = |fields: Value| {
-        let mut story = node(fields);
+        let mut story = step(fields);
         story["nodes"].as_array_mut().unwrap().remove(4);
         story
     };
@@ -144,15 +144,15 @@ fn unknown_keys() {
         "there is no item \"plet\"",
     );
     error(
-        &node(json!({ "kind": "say", "speaker": "bakre", "text": "Hm." })),
+        &step(json!({ "kind": "say", "speaker": "bakre", "text": "Hm." })),
         "there is no person or npc \"bakre\"",
     );
     error(
-        &node(json!({ "kind": "exchange", "take": [ { "item": "plet" } ] })),
+        &step(json!({ "kind": "exchange", "take": [ { "item": "plet" } ] })),
         "there is no item \"plet\"",
     );
     error(
-        &node(json!({ "kind": "exchange", "give": [ { "item": "plet" } ] })),
+        &step(json!({ "kind": "exchange", "give": [ { "item": "plet" } ] })),
         "there is no item \"plet\"",
     );
     for (kind, what) in [
@@ -162,29 +162,29 @@ fn unknown_keys() {
         ("reach", "spot"),
     ] {
         error(
-            &node(json!({ "kind": "stage", "text": "Go.",
+            &step(json!({ "kind": "stage", "text": "Go.",
                 "objectives": [ { "kind": kind, "target": "nothing" } ] })),
             &format!("there is no {what} \"nothing\""),
         );
     }
     error(
-        &when(json!({ "what": "item", "item": "plet", "op": "=", "value": 1 })),
+        &asked_by_a_talk(&[compare(20, ("carried", json!({ "item": "plet" })), "=", 1)]),
         "there is no item \"plet\"",
     );
     error(
-        &when(json!({ "what": "quest", "story": "othre", "op": "=", "value": "done" })),
+        &is(json!({ "what": "quest", "story": "othre", "value": "done" })),
         "there is no story \"othre\"",
     );
     error(
-        &node(json!({ "kind": "set", "var": 9, "op": "=", "value": 1 })),
+        &step(json!({ "kind": "set", "var": 9, "op": "=", "value": 1 })),
         "the story has no variable 9",
     );
     error(
-        &when(json!({ "what": "var", "var": 9, "op": "=", "value": 1 })),
+        &asked_by_a_talk(&[compare(20, ("var", json!({ "var": 9 })), "=", 1)]),
         "the story has no variable 9",
     );
     error(
-        &node(json!({ "kind": "notify", "text": "{var:9}" })),
+        &step(json!({ "kind": "notify", "text": "{var:9}" })),
         "the story has no variable 9",
     );
 }
@@ -278,43 +278,35 @@ fn quest_nodes_need_a_quest() {
 
 #[test]
 fn conditions() {
-    let term = |what: &str, op: &str, value: Value| {
-        when(json!({ "what": what, "op": op, "value": value }))
-    };
     error(
-        &term("stage", "=", json!(4)),
-        "node 20: a condition asks for the stage 4, but node 4 is no `stage`",
+        &is(json!({ "what": "stage", "value": 4 })),
+        "node 20: asks for the stage 4, but node 4 is no `stage`",
     );
     error(
-        &when(json!({ "what": "stage", "story": "other", "op": "=", "value": 3 })),
+        &is(json!({ "what": "stage", "story": "other", "value": 3 })),
         "node 3 of the story \"other\" is no `stage`",
     );
     error(
-        &when(json!({ "what": "stage_ready", "story": "chatter", "op": "=", "value": true })),
+        &is(json!({ "what": "stage_ready", "story": "chatter", "value": true })),
         "the quest of the story \"chatter\", which has none",
     );
     let mut talk_only = quest(json!([
         { "id": 1, "kind": "talk", "at": [0, 0], "who": "baker", "when": 2 },
-        ask(2, json!({ "what": "quest", "op": "=", "value": "none" })),
+        node(2, "is", json!({ "what": "quest", "value": "none" })),
     ]));
     talk_only.as_object_mut().unwrap().remove("quest");
     error(
         &talk_only,
         "the quest of the story \"test\", which has none",
     );
-    error(&term("hour", "<", json!(25)), "`hour` must be 0 to 24");
-    error(&when(json!({ "what": "chance", "value": 101 })), "0 to 100");
-    for (what, value) in [
-        ("weather", json!("rain")),
-        ("quest", json!("done")),
-        ("stage", json!(3)),
-        ("stage_ready", json!(true)),
-    ] {
-        error(
-            &term(what, "<", value),
-            &format!("`{what}` can only be compared with = and !="),
-        );
-    }
+    error(
+        &asked_by_a_talk(&[ask(20, "hour", "<", 25)]),
+        "node 20: `b` must be 0 to 24, not 25",
+    );
+    error(
+        &asked_by_a_talk(&[node(20, "chance", json!({ "percent": 101 }))]),
+        "`percent` must be 0 to 100, not 101",
+    );
 }
 
 #[test]
@@ -324,7 +316,7 @@ fn numbers_and_lists() {
         |take: Value| node(json!({ "id": 11, "kind": "exchange", "at": [0, 0], "take": take }));
     error(
         &exchange(json!([{ "item": "pelt", "count": 0 }])),
-        "`take`: the count must be at least 1",
+        "the count of `take` 1 must be 1 to 65535, not 0",
     );
     error(
         &exchange(json!([{ "item": "pelt" }, { "item": "pelt" }])),
@@ -335,7 +327,7 @@ fn numbers_and_lists() {
             json!({ "id": 11, "kind": "stage", "at": [0, 0], "text": "Go.",
             "objectives": [ { "kind": "kill", "target": "wolf", "count": 0 } ] }),
         ),
-        "count of an objective must be at least 1",
+        "the count of objective 1 must be 1 to 65535, not 0",
     );
     error(
         &node(json!({ "id": 11, "kind": "random", "at": [0, 0], "outs": [ { "weight": 0 } ] })),
@@ -448,13 +440,12 @@ fn all_problems_are_reported_in_the_order_of_the_nodes() {
 /// The names may still hold the story as it was before the last edit.
 #[test]
 fn a_story_knows_its_own_stages() {
-    let story = when(json!({ "what": "stage", "story": "test", "op": "=", "value": 3 }));
+    let story = is(json!({ "what": "stage", "story": "test", "value": 3 }));
     let mut names = names();
     let old = story::KnownStory {
         id: story::StoryId(1),
         quest: false,
         stages: Vec::new(),
-        objectives: 0,
         requires: Vec::new(),
     };
     names.stories.insert("test".into(), old);
@@ -462,37 +453,265 @@ fn a_story_knows_its_own_stages() {
 }
 
 #[test]
-fn objectives_and_amounts() {
-    let objective = |story: Option<&str>, objective: u16| {
-        let mut what =
-            json!({ "what": "objective", "objective": objective, "op": ">=", "value": 1 });
-        if let Some(story) = story {
-            what["story"] = json!(story);
-        }
-        when(what)
-    };
-    assert_eq!(said(&objective(None, 1)), []);
-    assert_eq!(said(&objective(Some("other"), 2)), []);
-    error(&objective(None, 0), "there is no objective 0");
+fn objectives() {
+    let objective =
+        |n: u16| asked_by_a_talk(&[compare(20, ("objective", json!({ "n": n })), ">=", 1)]);
+    assert_eq!(said(&objective(1)), []);
+    error(&objective(0), "node 520: the first objective is 1");
     error(
-        &objective(None, 2),
+        &objective(2),
         "asks for objective 2, but no `stage` has so many",
     );
-    error(
-        &objective(Some("other"), 3),
-        "no `stage` of the story \"other\" has so many",
+    let mut story = quest(json!([
+        node(1, "talk", json!({ "who": "baker", "next": 2 })),
+        node(2, "say", json!({ "text": "{box:3}" })),
+        node(3, "objective", json!({ "n": 1 })),
+    ]));
+    story.as_object_mut().unwrap().remove("quest");
+    error(&story, "a `objective` needs a quest");
+}
+
+/// What feeds a slot has to give what it takes.
+#[test]
+fn types_of_lines() {
+    let boxes = |more: Value| {
+        with(json!([
+            talk(json!(11)),
+            node(30, "item", json!({ "item": "pelt" })),
+            node(31, "monster", json!({ "monster": "wolf" })),
+            node(32, "person", json!({ "person": "guard" })),
+            node(33, "number", json!({ "value": 2 })),
+            node(34, "gold", json!({})),
+            node(35, "chance", json!({ "percent": from(34) })),
+            node(
+                36,
+                "say",
+                json!({ "speaker": from(32), "text": "{box:33}", "next": 37 })
+            ),
+            node(
+                37,
+                "exchange",
+                json!({ "take": [ { "item": from(30), "count": from(33) } ],
+                    "give_gold": from(34), "ok": 38 })
+            ),
+            node(38, "branch", json!({ "when": 35 })),
+            node(12, "talk", json!({ "who": from(32), "next": 36 })),
+            node(13, "on_kill", json!({ "monster": from(31) })),
+            node(14, "on_pickup", json!({ "item": from(30) })),
+            more,
+        ]))
+    };
+    let step = |kind: &str, fields: Value| boxes(node(11, kind, fields));
+    let good = step(
+        "stage",
+        json!({ "text": "Go.", "objectives": [
+            { "kind": "kill", "target": from(31), "count": from(33) },
+            { "kind": "collect", "target": from(30) },
+            { "kind": "talk", "target": from(32) } ] }),
     );
-    let level = |value: Value| when(json!({ "what": "level", "op": ">", "value": value }));
-    assert_eq!(said(&level(json!({ "var": 1 }))), []);
-    error(&level(json!({ "var": 9 })), "the story has no variable 9");
-    // The range is only known of a number.
-    let hour = when(json!({ "what": "hour", "op": ">", "value": { "var": 1 } }));
-    assert_eq!(said(&hour), []);
+    assert_eq!(said(&good), []);
+
+    let objective = |kind: &str, target: Value, count: Value| {
+        step(
+            "stage",
+            json!({ "text": "Go.", "objectives": [
+                { "kind": "talk", "target": "guard" },
+                { "kind": kind, "target": target, "count": count } ] }),
+        )
+    };
+    let give = |item: Value, count: Value| {
+        step(
+            "exchange",
+            json!({ "give": [ { "item": item, "count": count } ] }),
+        )
+    };
+    for (story, expected) in [
+        (
+            step("set", json!({ "var": 1, "op": "=", "value": from(30) })),
+            "node 11: `value` takes a number, but node 30 (`item`) gives an item",
+        ),
+        (
+            step("exchange", json!({ "give_xp": from(35) })),
+            "`give_xp` takes a number, but node 35 (`chance`) gives yes or no",
+        ),
+        (
+            step("exchange", json!({ "give_xp": from(3) })),
+            "`give_xp` takes a number, but node 3 (`stage`) gives nothing",
+        ),
+        (
+            step("exchange", json!({ "give_xp": from(99) })),
+            "`give_xp` is fed by node 99, which does not exist",
+        ),
+        (
+            give(from(31), json!(1)),
+            "the item of `give` 1 takes an item, but node 31 (`monster`) gives a monster",
+        ),
+        (
+            give(json!("pelt"), from(32)),
+            "the count of `give` 1 takes a number, but node 32 (`person`) gives a person",
+        ),
+        (
+            step("say", json!({ "text": "Hm.", "speaker": from(30) })),
+            "`speaker` takes a person, but",
+        ),
+        (
+            step("notify", json!({ "text": "{box:30}" })),
+            "a text takes a number, but node 30 (`item`) gives an item",
+        ),
+        (
+            step("notify", json!({ "text": "{box:99}" })),
+            "a text is fed by node 99, which does not exist",
+        ),
+        (
+            objective("kill", from(30), json!(1)),
+            "the target of objective 2 takes a monster, but node 30",
+        ),
+        // Nothing gives a spot.
+        (
+            objective("reach", from(32), json!(1)),
+            "the target of objective 2 takes a spot, but node 32",
+        ),
+        (
+            step("branch", json!({ "when": 33 })),
+            "the condition takes yes or no, but node 33 (`number`) gives a number",
+        ),
+        (
+            step(
+                "choice",
+                json!({ "options": [ { "text": "A" }, { "text": "B", "when": 30 } ] }),
+            ),
+            "the condition of answer 2 takes yes or no, but node 30",
+        ),
+    ] {
+        error(&story, expected);
+    }
+
+    // A box is used by all, but what is wrong in it is said once.
+    let mut story = good;
+    let nodes = story["nodes"].as_array_mut().unwrap();
+    let item = nodes.iter_mut().find(|node| node["id"] == 30).unwrap();
+    item["item"] = json!("plet");
+    error(&story, "node 30: there is no item \"plet\"");
+    item_of(&mut story, 30)["item"] = json!("");
+    error(&story, "node 30: `item`: nothing is chosen");
+}
+
+fn item_of(story: &mut Value, id: u16) -> &mut Value {
+    let nodes = story["nodes"].as_array_mut().unwrap();
+    nodes.iter_mut().find(|node| node["id"] == id).unwrap()
+}
+
+/// The server counts up to it, so it cannot change.
+#[test]
+fn what_has_to_be_known_when_loading() {
+    let counted = |kind: &str, fields: Value| {
+        with(json!([
+            talk(json!(11)),
+            node(
+                11,
+                "stage",
+                json!({ "text": "Go.", "objectives": [
+                    { "kind": "kill", "target": "wolf", "count": from(20) } ] })
+            ),
+            node(20, kind, fields),
+        ]))
+    };
+    assert_eq!(said(&counted("number", json!({ "value": 3 }))), []);
+    error(
+        &counted("number", json!({ "value": 0 })),
+        "node 11: the count of objective 1 must be 1 to 65535, not 0",
+    );
+    for (kind, fields) in [
+        ("var", json!({ "var": 1 })),
+        ("roll", json!({ "from": 1, "to": 6 })),
+        // Also if it could be worked out.
+        ("math", json!({ "a": 1, "op": "+", "b": 2 })),
+    ] {
+        error(
+            &counted(kind, fields),
+            &format!(
+                "node 11: the count of objective 1 has to be known when the story is loaded, \
+                 because the server counts up to it: it can be written, or come from a \
+                 `number` box, but node 20 (`{kind}`) is worked out while the story runs"
+            ),
+        );
+    }
 }
 
 #[test]
-fn logic_boxes() {
-    let yes = |id| ask(id, json!({ "what": "gold", "op": ">", "value": 0 }));
+fn numbers_in_their_range() {
+    let exchange = |fields: Value| {
+        with(json!([
+            talk(json!(11)),
+            node(11, "exchange", fields),
+            node(12, "talk", json!({ "who": "guard", "next": 13 })),
+            node(13, "notify", json!({ "text": "{box:20}{box:21}" })),
+            node(20, "number", json!({ "value": -1 })),
+            node(21, "roll", json!({ "from": -5, "to": 5 })),
+        ]))
+    };
+    for (fields, expected) in [
+        (
+            json!({ "give_gold": -1 }),
+            "`give_gold` must be 0 to 4294967295, not -1",
+        ),
+        (
+            json!({ "take_gold": 4_294_967_296_i64 }),
+            "`take_gold` must be 0 to",
+        ),
+        (
+            json!({ "give_xp": from(20) }),
+            "`give_xp` must be 0 to 4294967295, not -1",
+        ),
+    ] {
+        error(&exchange(fields), expected);
+    }
+    // What is worked out later is only known then.
+    assert_eq!(said(&exchange(json!({ "give_gold": from(21) }))), []);
+    let shown = |roll: Value| {
+        with(json!([
+            talk(json!(11)),
+            node(11, "notify", json!({ "text": "{box:20}" })),
+            node(20, "roll", roll),
+        ]))
+    };
+    assert_eq!(said(&shown(json!({ "from": 6, "to": 6 }))), []);
+    error(
+        &shown(json!({ "from": 6, "to": 1 })),
+        "`from` must not be above `to`: 6 to 1",
+    );
+}
+
+#[test]
+fn numbers_in_texts() {
+    // The client reads the quest log from its own files.
+    let mut story = with(json!([node(20, "level", json!({}))]));
+    story["nodes"][2]["text"] = json!("Go, {player}. {box:20}");
+    warning(&story, "node 3: the quest log shows a \"?\"");
+    story["nodes"][2]["text"] = json!("Go.");
+    story["quest"]["summary"] = json!("{box:20}");
+    warning(&story, "test: the quest log shows a \"?\"");
+    let mut story = with(json!([node(20, "number", json!({ "value": 3 }))]));
+    story["nodes"][2]["text"] = json!("Kill {box:20}.");
+    assert_eq!(said(&story), []);
+
+    let topic = |more: Value| {
+        with(json!([
+            node(10, "talk", json!({ "who": "guard", "topic": "{box:20}" })),
+            node(21, "roll", json!({ "from": 1, "to": 6 })),
+            node(11, "talk", json!({ "who": "guard", "next": 12 })),
+            node(12, "notify", json!({ "text": "{box:21}" })),
+            more,
+        ]))
+    };
+    let math = |a: Value| node(20, "math", json!({ "a": a, "op": "*", "b": 10 }));
+    assert_eq!(said(&topic(math(json!(1)))), []);
+    warning(&topic(math(from(21))), "node 10: the topic shows a `roll`");
+}
+
+#[test]
+fn boxes_that_feed_boxes() {
+    let yes = |id| node(id, "is", json!({ "what": "weather", "value": "rain" }));
     let good = asked_by_a_talk(&[
         gate(20, "and", &[21, 22]),
         gate(21, "or", &[23, 24]),
@@ -506,24 +725,27 @@ fn logic_boxes() {
     story["nodes"][0]["when"] = json!(99);
     error(
         &story,
-        "node 1: a condition is attached to node 99, which does not exist",
+        "node 1: the condition is fed by node 99, which does not exist",
     );
     story["nodes"][0]["when"] = json!(2);
-    error(&story, "attached to node 2, but a `start` is no condition");
+    error(
+        &story,
+        "the condition takes yes or no, but node 2 (`start`) gives nothing",
+    );
     error(
         &with(json!([
             { "id": 10, "kind": "talk", "at": [0, 0], "who": "guard", "when": 20, "next": 20 },
             yes(20),
         ])),
-        "leads to node 20, but a `check` is a condition",
+        "leads to node 20, but a `is` is no step: it only gives yes or no",
     );
     error(
         &asked_by_a_talk(&[gate(20, "and", &[21]), gate(21, "not", &[20])]),
-        "node 20: conditions are attached to each other in a circle",
+        "node 20: boxes feed each other in a circle",
     );
     error(
         &asked_by_a_talk(&[gate(20, "or", &[20])]),
-        "node 20: conditions are attached",
+        "node 20: boxes feed each other in a circle",
     );
     error(
         &asked_by_a_talk(&[gate(20, "not", &[])]),
@@ -537,16 +759,21 @@ fn logic_boxes() {
         &asked_by_a_talk(&[gate(20, "or", &[])]),
         "nothing is attached: it always says no",
     );
-    warning(
-        &with(json!([yes(20)])),
-        "node 20: this condition is used nowhere",
-    );
+    warning(&with(json!([yes(20)])), "node 20: this box feeds nothing");
     error(
         &asked_by_a_talk(&[gate(20, "or", &[21; 33]), yes(21)]),
         "there can be at most 32",
     );
 
-    // So many in a row, the check included.
+    // Numbers can feed each other in a circle, too.
+    let math = |id, a| node(id, "math", json!({ "a": from(a), "op": "+", "b": 1 }));
+    let less = |a| node(20, "compare", json!({ "a": from(a), "op": "<", "b": 5 }));
+    error(
+        &asked_by_a_talk(&[less(21), math(21, 22), math(22, 21)]),
+        "node 21: boxes feed each other in a circle",
+    );
+
+    // So many in a row, the last one included.
     let row = |count: u16| {
         let mut boxes: Vec<_> = (20..20 + count - 1)
             .map(|id| gate(id, "not", &[id + 1]))
@@ -554,10 +781,10 @@ fn logic_boxes() {
         boxes.push(yes(20 + count - 1));
         asked_by_a_talk(&boxes)
     };
-    let most = story::MAX_LOGIC_DEPTH as u16;
+    let most = story::MAX_DEPTH as u16;
     assert_eq!(said(&row(most)), []);
-    error(&row(most + 1), "node 20: more than 32 conditions");
-    error(&row(most + 200), "more than 32 conditions");
+    error(&row(most + 1), "node 20: more than 32 boxes");
+    error(&row(most + 200), "more than 32 boxes");
 }
 
 #[test]

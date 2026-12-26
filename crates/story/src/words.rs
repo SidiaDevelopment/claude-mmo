@@ -2,9 +2,13 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::file::{Amount, Check, During, Kind, Node, Objective, ObjectiveKind, Op, StoryFile};
-use crate::logic::MAX_LOGIC_DEPTH;
-use crate::{NodeId, Outcome, Phase, Text, VarId, Weather};
+use crate::file::{
+    During, Key, Kind, MathOp, Node, Number, Objective, ObjectiveKind, Op, Question, Slot,
+    StoryFile,
+};
+use crate::text::Shown;
+use crate::values::MAX_DEPTH;
+use crate::{Held, NodeId, Outcome, Phase, SlotAt, SlotInfo, SlotType, Text, VarId, Weather};
 
 /// The names that people know, by the keys of the things. What is missing is
 /// called by its key. `gamedata` fills it in; the editor keeps `stories` up to
@@ -39,11 +43,53 @@ impl StoryTitle {
     }
 }
 
-/// Most logic boxes in one sentence. Nobody reads more, and in a hostile file
+/// Most value boxes in one sentence. Nobody reads more, and in a hostile file
 /// the same box can be reached in more ways than there is time for.
 const MAX_BOXES: usize = 64;
 /// So much of the text of a stage is enough to recognise it.
 const STAGE_LETTERS: usize = 40;
+
+/// How firmly the parts of a phrase hold together: what is looser than its
+/// place allows is put into parentheses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Binds {
+    /// "... and ..."
+    Clause,
+    /// "the lower of ... and ..."
+    Phrase,
+    /// "... + ..."
+    Sum,
+    /// "... x ..."
+    Product,
+    Word,
+}
+
+/// How much more one sentence may say.
+struct Left {
+    boxes: usize,
+}
+
+struct Said {
+    text: String,
+    binds: Binds,
+}
+
+impl Said {
+    fn word(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            binds: Binds::Word,
+        }
+    }
+
+    fn at_least(self, binds: Binds) -> String {
+        if self.binds < binds {
+            format!("({})", self.text)
+        } else {
+            self.text
+        }
+    }
+}
 
 /// One story in words. It may have mistakes: what does not exist is named by
 /// its key or number.
@@ -111,13 +157,56 @@ impl<'a> Words<'a> {
         }
     }
 
-    /// A text with the names of variables in the places of their values.
+    /// What a slot holds that takes this type of thing: its name, also if it
+    /// comes from a box.
+    pub fn thing(&self, slot: &Key, takes: SlotType) -> String {
+        match slot {
+            Slot::Written(key) => self.named(key, takes),
+            Slot::From(id) => {
+                let kind = self.node(*id).map(|node| &node.kind);
+                let fits = kind.filter(|kind| kind.gives() == Some(takes));
+                match fits.and_then(|kind| kind.key()) {
+                    Some(key) => self.named(key, takes),
+                    None => wrong(*id, takes),
+                }
+            }
+        }
+    }
+
+    fn named(&self, key: &str, what: SlotType) -> String {
+        let of = |titles| title(titles, key);
+        match what {
+            SlotType::Item => of(&self.titles.items),
+            SlotType::Monster => of(&self.titles.monsters),
+            SlotType::Person => of(&self.titles.who),
+            SlotType::Spot => of(&self.titles.spots),
+            SlotType::Story => self.quest(Some(key)),
+            SlotType::Number | SlotType::YesNo => key.to_owned(),
+        }
+    }
+
+    /// The number that a slot holds at any time. None: it changes.
+    pub fn known_number(&self, slot: &Number) -> Option<i64> {
+        match slot {
+            Slot::Written(number) => Some(*number),
+            Slot::From(id) => match self.node(*id)?.kind {
+                Kind::Number { value } => Some(value),
+                _ => None,
+            },
+        }
+    }
+
+    /// A text with the names of variables, and what boxes work out, in the
+    /// places of their values.
     pub fn text(&self, text: &str) -> String {
         let (parsed, problems) = Text::parse(text);
         if !problems.is_empty() {
             return text.to_owned();
         }
-        parsed.with("{player}", |var| format!("{{{}}}", self.var(var)))
+        parsed.fill("{player}", |shown| match shown {
+            Shown::Var(var) => format!("{{{}}}", self.var(var)),
+            Shown::Box(id) => format!("{{{}}}", self.value(id)),
+        })
     }
 
     /// The beginning of what the quest log says in a stage. `story`: the key
@@ -151,16 +240,17 @@ impl<'a> Words<'a> {
 
     /// "Kill 8 Wolf", "Speak to Ivo Lantern"
     pub fn objective(&self, objective: &Objective) -> String {
-        let (key, count) = (&objective.target, objective.count);
-        let times = match count {
-            1 => String::new(),
+        let count = self.number(&objective.count);
+        let times = match count.as_str() {
+            "1" => String::new(),
             many => format!(" ({many} times)"),
         };
+        let target = |takes| self.thing(&objective.target, takes);
         match objective.kind {
-            ObjectiveKind::Kill => format!("Kill {count} {}", self.monster(key)),
-            ObjectiveKind::Collect => format!("Collect {count} {}", self.item(key)),
-            ObjectiveKind::Talk => format!("Speak to {}{times}", self.who(key)),
-            ObjectiveKind::Reach => format!("Go to {}{times}", self.spot(key)),
+            ObjectiveKind::Kill => format!("Kill {count} {}", target(SlotType::Monster)),
+            ObjectiveKind::Collect => format!("Collect {count} {}", target(SlotType::Item)),
+            ObjectiveKind::Talk => format!("Speak to {}{times}", target(SlotType::Person)),
+            ObjectiveKind::Reach => format!("Go to {}{times}", target(SlotType::Spot)),
         }
     }
 
@@ -191,23 +281,27 @@ impl<'a> Words<'a> {
         }
     }
 
-    // -------------------------------------------------------------- logic ---
+    // ------------------------------------------------------------- values ---
 
     /// What is behind a condition pin, the whole tree of it: "carries at least
     /// 2 Sack of Flour and "killed by night" is at least 3". "always" if
     /// nothing is attached.
     pub fn condition(&self, when: Option<NodeId>) -> String {
-        let Some(id) = when else {
-            return "always".into();
-        };
-        self.tree(id, 1, &mut { MAX_BOXES }, false)
+        when.map_or_else(|| "always".into(), |id| self.value(id))
     }
 
-    /// What one logic box says by itself, for the box on the canvas: a check
-    /// in full, the others without what is attached to them.
-    pub fn logic_box(&self, kind: &Kind) -> Option<String> {
+    /// What a value box gives, with everything that feeds it: "40 + 10 x
+    /// "helped"", "Wolf Pelt", "the level is at least 2".
+    pub fn value(&self, id: NodeId) -> String {
+        self.say(id, None, 1, &mut full()).text
+    }
+
+    /// What one value box says by itself, for the box on the canvas: "and",
+    /// "or" and "not" without what is attached to them, the others in full.
+    /// None for a box that gives nothing.
+    pub fn value_box(&self, kind: &Kind) -> Option<String> {
+        kind.gives()?;
         Some(match kind {
-            Kind::Check { test } => self.check(test),
             Kind::And { inputs } => match inputs.len() {
                 0 => "always".into(),
                 1 => "it is so".into(),
@@ -220,88 +314,174 @@ impl<'a> Words<'a> {
                 many => format!("at least one of {many} is so"),
             },
             Kind::Not { .. } => "it is not so".into(),
-            _ => return None,
+            kind => self.say_kind(kind, 1, &mut full()).text,
         })
     }
 
-    /// `inner`: it is part of a longer sentence, which its own "and" or "or"
-    /// must not be mixed up with.
-    fn tree(&self, id: NodeId, depth: usize, left: &mut usize, inner: bool) -> String {
-        if depth > MAX_LOGIC_DEPTH || *left == 0 {
-            return "...".into();
+    /// What is in a slot, written or from a box: "2", "Wolf Pelt", "a roll
+    /// from 1 to 6", "always".
+    pub fn slot(&self, slot: &SlotInfo) -> String {
+        match &slot.holds {
+            Held::Empty if slot.takes == SlotType::Story => self.quest(None),
+            Held::Empty => "always".into(),
+            Held::Number(number) => number.to_string(),
+            Held::Key(key) => match (slot.at, key.as_str()) {
+                (SlotAt::Speaker, "") => "the one spoken to".into(),
+                (SlotAt::Speaker, "player") => "the player".into(),
+                (SlotAt::Speaker, "narrator") => "the narrator".into(),
+                _ => self.named(key, slot.takes),
+            },
+            Held::Box(id) => self.say(*id, Some(slot.takes), 1, &mut full()).text,
         }
-        *left -= 1;
-        let (inputs, word, none) = match self.node(id).map(|node| &node.kind) {
-            Some(Kind::Check { test }) => return self.check(test),
-            Some(Kind::Not { input: None }) => return "never".into(),
-            Some(Kind::Not { input: Some(input) }) => {
-                return format!("not ({})", self.tree(*input, depth + 1, left, false));
+    }
+
+    /// What is in a slot for a number: "2", ""killed by night" + 1".
+    pub fn number(&self, slot: &Number) -> String {
+        self.say_number(slot, 1, &mut full()).text
+    }
+
+    /// An amount of something: "40 gold", "gold: 40 + 10 x "helped"". None if
+    /// it is always 0.
+    pub fn amount(&self, slot: &Number, what: &str) -> Option<String> {
+        match self.known_number(slot) {
+            Some(0) => None,
+            Some(number) => Some(format!("{number} {what}")),
+            None => Some(format!("{what}: {}", self.number(slot))),
+        }
+    }
+
+    /// `takes`: what it has to give, if that is known.
+    fn say(&self, id: NodeId, takes: Option<SlotType>, depth: usize, left: &mut Left) -> Said {
+        if depth > MAX_DEPTH || left.boxes == 0 {
+            return Said::word("...");
+        }
+        left.boxes -= 1;
+        let kind = self.node(id).map(|node| &node.kind);
+        let gives = kind.and_then(Kind::gives);
+        match kind {
+            Some(kind) if gives.is_some() && (takes.is_none() || takes == gives) => {
+                self.say_kind(kind, depth, left)
             }
-            Some(Kind::And { inputs }) => (inputs, " and ", "always"),
-            Some(Kind::Or { inputs }) => (inputs, " or ", "never"),
-            _ => return format!("(number {id} is no condition)"),
-        };
-        if let [input] = inputs[..] {
-            return self.tree(input, depth + 1, left, inner);
+            _ => Said::word(wrong(id, takes.unwrap_or(SlotType::YesNo))),
+        }
+    }
+
+    fn say_number(&self, slot: &Number, depth: usize, left: &mut Left) -> Said {
+        match slot {
+            Slot::Written(number) => Said::word(number.to_string()),
+            Slot::From(id) => self.say(*id, Some(SlotType::Number), depth, left),
+        }
+    }
+
+    fn say_kind(&self, kind: &Kind, depth: usize, left: &mut Left) -> Said {
+        let behind = depth + 1;
+        Said::word(match kind {
+            Kind::Item { item } => self.item(item),
+            Kind::Monster { monster } => self.monster(monster),
+            Kind::Person { person } => self.who(person),
+            Kind::Number { value } => value.to_string(),
+            Kind::Var { var } => format!("\"{}\"", self.var(*var)),
+            Kind::Carried { item } => {
+                let item = self.thing(item, SlotType::Item);
+                format!("the number of {item} carried")
+            }
+            Kind::Gold {} => "the gold".into(),
+            Kind::Level {} => "the level".into(),
+            Kind::Hour {} => "the hour".into(),
+            Kind::Objective { n } => format!("the count of objective {n}"),
+            Kind::Roll { from, to } => {
+                let from = self.say_number(from, behind, left).at_least(Binds::Sum);
+                let to = self.say_number(to, behind, left).at_least(Binds::Sum);
+                return Said {
+                    text: format!("a roll from {from} to {to}"),
+                    binds: Binds::Phrase,
+                };
+            }
+            Kind::Math { a, op, b } => {
+                let a = self.say_number(a, behind, left);
+                let b = self.say_number(b, behind, left);
+                return math(a, *op, b);
+            }
+            Kind::Compare { a, op, b } => self.compare(a, *op, b, behind, left),
+            Kind::Is { question } => self.question(question, true),
+            Kind::Chance { percent } => {
+                let percent = self.say_number(percent, behind, left);
+                format!("a chance of {} out of 100", percent.at_least(Binds::Sum))
+            }
+            Kind::Not { input: None } => "never".into(),
+            Kind::Not { input: Some(input) } => {
+                let kind = self.node(*input).map(|node| &node.kind);
+                if let Some(Kind::Is { question }) = kind {
+                    return Said::word(self.question(question, false));
+                }
+                let input = self.say(*input, Some(SlotType::YesNo), behind, left);
+                format!("not ({})", input.text)
+            }
+            Kind::And { inputs } => return self.joined(inputs, " and ", "always", behind, left),
+            Kind::Or { inputs } => return self.joined(inputs, " or ", "never", behind, left),
+            kind => format!("(a `{}` gives nothing)", kind.name()),
+        })
+    }
+
+    fn joined(
+        &self,
+        inputs: &[NodeId],
+        word: &str,
+        none: &str,
+        depth: usize,
+        left: &mut Left,
+    ) -> Said {
+        let takes = Some(SlotType::YesNo);
+        if let [input] = inputs {
+            return self.say(*input, takes, depth, left);
         }
         let mut parts = Vec::new();
         for input in inputs {
-            if *left == 0 {
+            if left.boxes == 0 {
                 parts.push("...".to_owned());
                 break;
             }
-            parts.push(self.tree(*input, depth + 1, left, true));
+            let part = self.say(*input, takes, depth, left);
+            parts.push(part.at_least(Binds::Phrase));
         }
-        match parts.join(word) {
-            _ if parts.is_empty() => none.into(),
-            words if inner => format!("({words})"),
-            words => words,
+        if parts.is_empty() {
+            return Said::word(none);
         }
-    }
-
-    fn amount(&self, amount: Amount) -> String {
-        match amount {
-            Amount::Number(number) => number.to_string(),
-            Amount::Var { var } => format!("\"{}\"", self.var(var)),
+        Said {
+            text: parts.join(word),
+            binds: Binds::Clause,
         }
     }
 
-    /// "is at least 3"
-    fn is(&self, op: Op, value: Amount) -> String {
-        let than = match op {
-            Op::Equal => "is",
-            Op::NotEqual => "is not",
-            Op::Below => "is less than",
-            Op::AtMost => "is at most",
-            Op::Above => "is more than",
-            Op::AtLeast => "is at least",
+    fn compare(&self, a: &Number, op: Op, b: &Number, depth: usize, left: &mut Left) -> String {
+        // "2 is at most the level" is said the other way round.
+        let (a, op, b) = match (self.known_number(a), self.known_number(b)) {
+            (Some(_), None) => (b, turned(op), a),
+            _ => (a, op, b),
         };
-        format!("{than} {}", self.amount(value))
-    }
-
-    /// "carries at least 3 Wolf Pelt"
-    fn has(&self, verb: [&str; 2], op: Op, value: Amount, what: &str) -> String {
-        let [does, does_not] = verb;
-        let none = Amount::Number(0);
-        if (op, value) == (Op::Equal, none) || (op, value) == (Op::Below, Amount::Number(1)) {
-            return format!("{does} no {what}");
-        }
-        let value = self.amount(value);
-        match op {
-            Op::Equal => format!("{does} exactly {value} {what}"),
-            Op::NotEqual => format!("{does_not} exactly {value} {what}"),
-            Op::Below => format!("{does} less than {value} {what}"),
-            Op::AtMost => format!("{does} at most {value} {what}"),
-            Op::Above => format!("{does} more than {value} {what}"),
-            Op::AtLeast => format!("{does} at least {value} {what}"),
+        let number = self.known_number(b);
+        let than = self.say_number(b, depth, left).at_least(Binds::Sum);
+        let kind = a.plugged().and_then(|id| self.node(id));
+        match kind.map(|node| &node.kind) {
+            Some(Kind::Carried { item }) => {
+                let item = self.thing(item, SlotType::Item);
+                has(["carries", "does not carry"], op, number, &than, &item)
+            }
+            Some(Kind::Gold {}) => has(["has", "does not have"], op, number, &than, "gold"),
+            Some(Kind::Hour {}) if number.is_some() => hour(op, number.unwrap_or(0)),
+            _ => {
+                let a = self.say_number(a, depth, left).at_least(Binds::Sum);
+                format!("{a} {} {than}", is(op))
+            }
         }
     }
 
-    pub fn check(&self, check: &Check) -> String {
-        match check {
-            Check::Hour { op, value } => self.hour(*op, *value),
-            Check::Weather { op, value } => {
-                let not = if *op == Op::NotEqual { "not " } else { "" };
+    /// `yes`: false for the opposite.
+    fn question(&self, question: &Question, yes: bool) -> String {
+        let quest = self.quest(question.story());
+        let not = |yes| if yes { "" } else { "not " };
+        match question {
+            Question::Weather { value } => {
                 let weather = match value {
                     Weather::Clear => "clear",
                     Weather::Fair => "fair",
@@ -311,20 +491,10 @@ impl<'a> Words<'a> {
                     Weather::HeavyRain => "heavy rain",
                     Weather::Storm => "a storm",
                 };
-                format!("the weather is {not}{weather}")
+                format!("the weather is {}{weather}", not(yes))
             }
-            Check::Level { op, value } => format!("the level {}", self.is(*op, *value)),
-            Check::Gold { op, value } => self.has(["has", "does not have"], *op, *value, "gold"),
-            Check::Item { item, op, value } => {
-                let item = self.item(item);
-                self.has(["carries", "does not carry"], *op, *value, &item)
-            }
-            Check::Var { var, op, value } => {
-                format!("\"{}\" {}", self.var(*var), self.is(*op, *value))
-            }
-            Check::Quest { story, op, value } => {
-                let quest = self.quest(story.as_deref());
-                let is = match (value, *op != Op::NotEqual) {
+            Question::Quest { value, .. } => {
+                let is = match (value, yes) {
                     (Phase::None, true) => "was never begun",
                     (Phase::None, false) => "was begun once",
                     (Phase::Active, true) => "is active",
@@ -336,50 +506,13 @@ impl<'a> Words<'a> {
                 };
                 format!("{quest} {is}")
             }
-            Check::Stage { story, op, value } => {
-                let quest = self.quest(story.as_deref());
-                let not = if *op == Op::NotEqual { "not " } else { "" };
+            Question::Stage { story, value } => {
                 let stage = self.stage(story.as_deref(), *value);
-                format!("{quest} is {not}in the stage {stage}")
+                format!("{quest} is {}in the stage {stage}", not(yes))
             }
-            Check::StageReady { story, op, value } => {
-                let quest = self.quest(story.as_deref());
-                let not = if (*op != Op::NotEqual) == *value {
-                    ""
-                } else {
-                    "not "
-                };
-                format!("the stage of {quest} is {not}complete")
+            Question::StageReady { value, .. } => {
+                format!("the stage of {quest} is {}complete", not(*value == yes))
             }
-            Check::Objective {
-                story,
-                objective,
-                op,
-                value,
-            } => {
-                let quest = self.quest(story.as_deref());
-                let is = self.is(*op, *value);
-                format!("the count of objective {objective} of {quest} {is}")
-            }
-            Check::Chance { value } => {
-                format!("a chance of {} out of 100", self.amount(*value))
-            }
-        }
-    }
-
-    /// The clock shows minutes, but only the hour counts: "at most 8" is true
-    /// until 8:59.
-    fn hour(&self, op: Op, value: Amount) -> String {
-        let Amount::Number(hour) = value else {
-            return format!("the hour {}", self.is(op, value));
-        };
-        match op {
-            Op::Equal => format!("it is between {hour}:00 and {hour}:59"),
-            Op::NotEqual => format!("it is not between {hour}:00 and {hour}:59"),
-            Op::Below => format!("it is before {hour}:00"),
-            Op::AtMost => format!("it is before {}:00", hour.saturating_add(1)),
-            Op::AtLeast => format!("it is {hour}:00 or later"),
-            Op::Above => format!("it is {}:00 or later", hour.saturating_add(1)),
         }
     }
 
@@ -388,5 +521,91 @@ impl<'a> Words<'a> {
             Outcome::Done => "The quest is done",
             Outcome::Failed => "The quest has failed",
         }
+    }
+}
+
+fn full() -> Left {
+    Left { boxes: MAX_BOXES }
+}
+
+fn wrong(id: NodeId, takes: SlotType) -> String {
+    match takes {
+        SlotType::YesNo => format!("(number {id} is no condition)"),
+        takes => format!("(number {id} is not {takes})"),
+    }
+}
+
+fn math(a: Said, op: MathOp, b: Said) -> Said {
+    use Binds::{Phrase, Product, Sum};
+    let (text, binds) = match op {
+        MathOp::Plus => (format!("{} + {}", a.at_least(Sum), b.at_least(Sum)), Sum),
+        MathOp::Minus => (
+            format!("{} - {}", a.at_least(Sum), b.at_least(Product)),
+            Sum,
+        ),
+        MathOp::Times => {
+            let (a, b) = (a.at_least(Product), b.at_least(Product));
+            (format!("{a} x {b}"), Product)
+        }
+        MathOp::Lower | MathOp::Higher => {
+            let which = if op == MathOp::Lower {
+                "lower"
+            } else {
+                "higher"
+            };
+            let (a, b) = (a.at_least(Sum), b.at_least(Sum));
+            (format!("the {which} of {a} and {b}"), Phrase)
+        }
+    };
+    Said { text, binds }
+}
+
+/// The same with the two sides exchanged.
+fn turned(op: Op) -> Op {
+    match op {
+        Op::Below => Op::Above,
+        Op::AtMost => Op::AtLeast,
+        Op::Above => Op::Below,
+        Op::AtLeast => Op::AtMost,
+        Op::Equal | Op::NotEqual => op,
+    }
+}
+
+fn is(op: Op) -> &'static str {
+    match op {
+        Op::Equal => "is",
+        Op::NotEqual => "is not",
+        Op::Below => "is less than",
+        Op::AtMost => "is at most",
+        Op::Above => "is more than",
+        Op::AtLeast => "is at least",
+    }
+}
+
+/// "carries at least 3 Wolf Pelt". `number`: `value`, if it is known.
+fn has(verb: [&str; 2], op: Op, number: Option<i64>, value: &str, what: &str) -> String {
+    let [does, does_not] = verb;
+    match (op, number) {
+        (Op::Equal, Some(0)) | (Op::Below, Some(1)) => format!("{does} no {what}"),
+        (Op::Equal, _) => format!("{does} exactly {value} {what}"),
+        (Op::NotEqual, _) => format!("{does_not} exactly {value} {what}"),
+        (Op::Below, _) => format!("{does} less than {value} {what}"),
+        (Op::AtMost, _) => format!("{does} at most {value} {what}"),
+        (Op::Above, _) => format!("{does} more than {value} {what}"),
+        (Op::AtLeast, _) => format!("{does} at least {value} {what}"),
+    }
+}
+
+/// The clock shows minutes, but only the hour counts: "at most 8" is true
+/// until 8:59.
+fn hour(op: Op, hour: i64) -> String {
+    let next = hour.saturating_add(1);
+    match op {
+        Op::Equal => format!("it is between {hour}:00 and {hour}:59"),
+        Op::NotEqual => format!("it is not between {hour}:00 and {hour}:59"),
+        Op::Below => format!("it is before {hour}:00"),
+        Op::AtMost => format!("it is before {next}:00"),
+        Op::AtLeast => format!("it is {hour}:00 or later"),
+        Op::Above => format!("it is {next}:00 or later"),
     }
 }
