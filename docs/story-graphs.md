@@ -224,3 +224,98 @@ its own copy of `data/stories` by story and node id.
 A dialogue window (line, speaker's name, "continue", options), a quest log,
 notices, and `E` or a click on a person or NPC to speak. The panels are
 screens of `crates/interface` like the others.
+
+## Revision 2: logic boxes and storylines (user, 2026-12-26)
+
+Nothing of stories is live yet, so this changes the format without keeping
+the old one. Where this section and the text above differ, this section
+holds. The flat `when` lists and the multi-case `branch` are gone.
+
+### Two kinds of lines
+
+* **Flow** lines say what comes next (as before).
+* **Logic** lines carry a yes or no from a logic box into the condition pin
+  of a box that asks for one. Logic boxes are not part of the flow: they
+  are evaluated when a condition pin is asked, they change nothing, and
+  one logic box may feed many pins.
+
+### Logic boxes
+
+| kind | fields | gives |
+|---|---|---|
+| `check` | `what`, extra field, `op`, `value` (a number, or `{ "var": id }` to compare with a variable) | yes/no. `what` as in the old conditions table: `hour`, `weather`, `level`, `gold`, `item` (how many are carried), `var`, `quest`, `stage`, `stage_ready`, `chance`, and new `objective` (count of objective n of the current stage). |
+| `and` | `inputs`: logic boxes | yes if all are yes (none: yes) |
+| `or` | `inputs`: logic boxes | yes if any is yes (none: no) |
+| `not` | `input`: logic box | the opposite |
+
+So "carries two flour sacks" is one `check`, "killed by night is at least 3"
+is another, and an `and` box joins them into one condition.
+
+### Condition pins
+
+`"when": <id of a logic box> | null` (null or missing: always yes) on:
+`talk`, `on_kill`, `on_pickup`, each option of a `choice`, and `branch`.
+
+`branch` now has one condition and two outputs, `yes` and `no`. Several
+cases are several `branch` boxes in a row.
+
+Checks: `when` and `inputs` must name logic boxes; logic boxes must not
+form a circle; flow outputs must not lead into a logic box; a logic box
+that feeds nothing is a warning.
+
+### Entries belong to a part of the storyline
+
+Every entry (`talk`, `on_kill`, `on_pickup`) has `during`, which says in
+which part of the quest it is offered, so that this no longer has to be
+built from conditions:
+
+| `during` | offered when |
+|---|---|
+| `"always"` | any time (the only value allowed in a story without `quest`) |
+| `"before"` | the quest is not active (never begun, done or failed; a `check` can narrow it) |
+| `"active"` | the quest is active, in any stage |
+| `{ "stage": id }` | the quest is in this stage |
+| `{ "stage": id, "ready": true }` | in this stage and all its objectives are met |
+| `"done"`, `"failed"` | after it ended that way |
+
+`when` narrows it further. `on_kill` and `on_pickup` default to `"active"`.
+
+### Questlines
+
+`quest` gains:
+
+* `line`: the name of the storyline this quest belongs to ("" for none),
+* `order`: its place in that line (a number),
+* `requires`: keys of quests that must be done before this one can begin.
+  The server refuses `start` otherwise, and entries with `during: "before"`
+  are not offered while a required quest is not done. Circles are an
+  error.
+* `level`: a recommended level, shown only.
+
+### What the editor shows (workspace "Stories")
+
+* **Storyline first.** In a quest the stages are the spine: larger boxes in
+  one row from the start to the end, joined by a thick quest line. Below
+  each stage, in a framed lane named after it, are the entries that belong
+  to it (`during`), with "Before it begins", "At any time while active" and
+  "Afterwards" lanes at the sides. "Tidy up" arranges a story this way. An
+  entry is moved to another stage by dragging it into that lane.
+* **Logic boxes** are small, in their own colour and shape, with a logic
+  pin; condition pins sit on the top or left edge of the boxes that have
+  one and show "always" when nothing is attached. Dragging from a condition
+  pin into empty space offers the logic boxes; dropping a second logic line
+  on an occupied pin offers to join both with "and" or "or". A logic box
+  shows its sentence ("carries at least 2 Sack of Flour"); a pin with a
+  whole tree behind it shows the sentence of the tree as a tooltip, and
+  "Try it" shows each logic box as yes or no for the pretended character.
+* **Outline.** A panel that tells the open quest as numbered plain text:
+  who offers it and when, each stage with its objectives, who must be
+  spoken to, what is given and taken, how it can end. Clicking a sentence
+  jumps to the box. It makes a missing or illogical step visible.
+* **Storylines overview.** A second view of the workspace: every questline
+  as a row with its quests as cards in `order`, arrows for `requires`, and
+  on each card who offers it, the recommended level, the stages in short
+  and the rewards. Quests without a line are in a row of their own; stories
+  that are only talk are listed beside it by person. A double click opens
+  the story; quests are put into a line, ordered and made to require each
+  other by dragging.
