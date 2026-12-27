@@ -19,6 +19,7 @@ mod lamps;
 pub mod land;
 pub mod layout;
 mod painted;
+mod parallel;
 mod plan;
 pub mod props;
 mod rain_cover;

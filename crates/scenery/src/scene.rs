@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use assets::laps::Laps;
 use assets::{load, Changed, Files, Loading, Maker, Reader};
@@ -20,13 +20,14 @@ use gamedata::{GameData, MapDef};
 use super::atmosphere::{Look, HORIZON};
 use super::clock::Clock;
 use super::coast::Coast;
-use super::cobbles::Cobbles;
+use super::cobbles::{Cobbles, Sunk};
 use super::fresh_water::fresh_water;
-use super::grass::{Field, GrassOptions};
+use super::grass::{Field, GrassOptions, Grown};
 use super::ground::{Block, Floor};
 use super::lamps::{Lamps, Lantern};
 use super::land::Land;
 use super::layout::Layout;
+use super::parallel::joined;
 use super::plan::{Object, Plan, Role};
 use super::props::{Prop, Props};
 use super::rain_cover::Things;
@@ -197,6 +198,51 @@ fn finish(props: &Props, mesh: &mut MeshData) {
     props.surfaces.apply(&props.textures, mesh);
     let level = mesh.vertices.iter_mut().filter(|v| v.tangent == [0.0; 4]);
     level.for_each(|v| v.tangent = ground::TANGENT);
+}
+
+/// The ground of a whole map and what grows on it by rules, before any of it is on the
+/// graphics card.
+struct Laid {
+    floors: Vec<Floor>,
+    dress: Dress,
+    grown: Grown,
+    beyond: Option<MeshData>,
+    /// As [`Scenery::ground`].
+    pieces: Vec<((usize, Block), MeshData)>,
+    sunk: Option<Sunk>,
+}
+
+impl Laid {
+    fn new(props: &Props, map: &MapDef, layout: &Layout) -> Self {
+        let mut laps = Laps::of("laid");
+        let plan = Plan::new(map, layout, &props.textures);
+        laps.done("plan");
+        let (floors, objects) = (plan.floors, plan.objects);
+        let laid = std::thread::scope(|scope| {
+            let grown = scope.spawn(|| Grown::new(map, layout, &floors, &objects));
+            let dress = scope.spawn(|| Dress::new(map, layout, objects.clone(), &plan.tufts));
+            let beyond = scope.spawn(|| beyond_ground(props, map, layout, floors.last()));
+            let mut grounds = plan.grounds;
+            grounds.iter_mut().for_each(|mesh| finish(props, mesh));
+            let mut pieces = Vec::new();
+            for (i, mesh) in grounds.iter().enumerate() {
+                let cut = ground::pieces(mesh).into_iter();
+                pieces.extend(cut.map(|(at, piece)| ((i, at), piece)));
+            }
+            let sunk = Sunk::new(grounds.into_iter().zip(floors.iter().cloned()).collect());
+            (joined(dress), joined(grown), joined(beyond), pieces, sunk)
+        });
+        laps.done("rest");
+        let (dress, grown, beyond, pieces, sunk) = laid;
+        Self {
+            floors,
+            dress,
+            grown,
+            beyond,
+            pieces,
+            sunk,
+        }
+    }
 }
 
 /// What it takes to make a scenery, for whoever makes them singly and changes them.
@@ -417,17 +463,16 @@ impl Sceneries {
         true
     }
 
-    /// Does for the thread that builds what only this one can: call it in every frame.
-    /// `budget`: for how long at most; `None` waits until the scenery is built. Returns
-    /// the scenery once, when it is: whoever wants it has to keep it.
+    /// Call it in every frame while something is built. `wait`: until the scenery is
+    /// built. Returns the scenery once, when it is: whoever wants it has to keep it.
     pub fn serve(
         &mut self,
         ctx: &Context,
-        budget: Option<Duration>,
+        wait: bool,
     ) -> Option<anyhow::Result<(MapId, Rc<Scenery>)>> {
         let (map, loading, start, _) = self.loading.as_ref()?;
         let (map, start) = (*map, *start);
-        let built = loading.serve(ctx, budget)?;
+        let built = loading.serve(ctx, wait)?;
         self.loading = None;
         Some(built.map(|(props, scenery)| {
             tracing::info!(?map, took = ?start.elapsed(), "built the scenery");
@@ -452,39 +497,41 @@ impl Scenery {
         let whole = map;
         let map = &*Coast::land(map);
         let (files, shore_files) = (props.reader(), props.reader());
-        let mut shore = new_shore(gpu, &shore_files, whole)?;
-        laps.done("shore");
-        let mut inland = None;
-        if let Some((water, flat)) = fresh_water(&whole.scene.waters)? {
-            let flat = gpu.create_mesh(&flat)?;
-            match &mut shore {
-                Some(shore) => shore.add_fresh_water(water, flat),
-                None => inland = Some((without_sea(water), flat)),
-            }
-        }
         let layout = Arc::new(Layout::of(map));
-        let from = (&**props, &files);
-        let things = stand(gpu, from, whole, shore.as_ref(), &layout.land, sitting)?;
-        laps.done("things");
-        let plan = Plan::new(map, &layout, &props.textures);
-        laps.done("plan");
-        let floor = plan.floors.first();
-        let corners = floor.map(|floor| lit_space(floor, &layout, &layout.land));
-        let grass = Field::new(gpu, &props.grass, map, &layout, &plan.floors, &plan.objects)?;
-        laps.done("grass");
-        let dress = Dress::new(map, &layout, plan.objects, &plan.tufts);
-        let ground_beyond = beyond_ground(gpu, props, map, &layout, plan.floors.last())?;
-        let floors = plan.floors.clone();
-        let (mut flat, mut grounds) = (BTreeMap::new(), Vec::new());
-        for (i, (mut mesh, floor)) in plan.grounds.into_iter().zip(plan.floors).enumerate() {
-            finish(props, &mut mesh);
-            for (at, piece) in ground::pieces(&mesh) {
-                flat.insert((i, at), gpu.create_mesh(&piece)?);
+        let (shore, inland, things, laid) = std::thread::scope(|scope| {
+            // Needs the graphics card for nothing, so it does not have to wait for the
+            // things, nor they for it.
+            let laid = scope.spawn(|| Laid::new(props, map, &layout));
+            let mut shore = new_shore(gpu, &shore_files, whole)?;
+            laps.done("shore");
+            let mut inland = None;
+            if let Some((water, flat)) = fresh_water(&whole.scene.waters)? {
+                let flat = gpu.create_mesh(&flat)?;
+                match &mut shore {
+                    Some(shore) => shore.add_fresh_water(water, flat),
+                    None => inland = Some((without_sea(water), flat)),
+                }
             }
-            grounds.push((mesh, floor));
-        }
+            let from = (&**props, &files);
+            let things = stand(gpu, from, whole, shore.as_ref(), &layout.land, sitting)?;
+            laps.done("things");
+            Ok::<_, ModelError>((shore, inland, things, joined(laid)))
+        })?;
+        // What had to be waited for after the things.
+        laps.done("laid");
+        let (dress, floors) = (laid.dress, laid.floors);
+        let floor = floors.first();
+        let corners = floor.map(|floor| lit_space(floor, &layout, &layout.land));
         let (low, high) = corners.unwrap_or((Vec3::ZERO, Vec3::ONE));
-        let cobbles = Cobbles::new(gpu, layout.clone(), grounds)?;
+        let grass = Field::new(gpu, &props.grass, laid.grown)?;
+        laps.done("grass");
+        let beyond = laid.beyond.map(|mesh| gpu.create_mesh(&mesh));
+        let ground_beyond = beyond.transpose()?;
+        let mut flat = BTreeMap::new();
+        for (at, piece) in laid.pieces {
+            flat.insert(at, gpu.create_mesh(&piece)?);
+        }
+        let cobbles = Cobbles::new(gpu, layout.clone(), laid.sunk)?;
         laps.done("ground");
         // Between houses there is more pavement than grass.
         let ground_texture = if map.safe {
@@ -682,7 +729,8 @@ impl Scenery {
         self.patches = dress.patches;
         self.tufts = dress.tufts;
         let floor = self.floors.last();
-        self.ground_beyond = beyond_ground(gpu, &self.props, map, &self.layout, floor)?;
+        let beyond = beyond_ground(&self.props, map, &self.layout, floor);
+        self.ground_beyond = beyond.map(|mesh| gpu.create_mesh(&mesh)).transpose()?;
         if let Some(near) = self.floors.first() {
             (self.casting.1, self.casting.2) = lit_space(near, &self.layout, &self.land);
         }
@@ -989,18 +1037,14 @@ impl Scenery {
 
 /// The ground around that of the plan.
 fn beyond_ground(
-    gpu: &dyn Maker,
     props: &Props,
     map: &MapDef,
     layout: &Layout,
     floor: Option<&Floor>,
-) -> Result<Option<Mesh>, ModelError> {
-    let made = floor.map(|floor| {
-        let mut mesh = beyond::ground(&props.textures, map, layout, floor);
-        props.surfaces.apply(&props.textures, &mut mesh);
-        gpu.create_mesh(&mesh)
-    });
-    made.transpose()
+) -> Option<MeshData> {
+    let mut mesh = beyond::ground(&props.textures, map, layout, floor?);
+    props.surfaces.apply(&props.textures, &mut mesh);
+    Some(mesh)
 }
 
 /// The sea of a map with a coast.

@@ -4,8 +4,8 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, OnceLock, Weak};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::{DeviceExt, TextureDataOrder};
@@ -133,11 +133,19 @@ pub(super) struct Textures {
     /// The device can read compressed pictures.
     blocks: bool,
     /// How many of the largest versions of a picture are left out.
-    skip: std::cell::Cell<u32>,
+    skip: AtomicU32,
     /// Both by a hash of the contents.
-    known: RefCell<HashMap<u64, Weak<GpuTexture>>>,
-    pictures: RefCell<HashMap<u64, Weak<Picture>>>,
+    known: Mutex<HashMap<u64, Weak<GpuTexture>>>,
+    pictures: Mutex<HashMap<u64, Weak<Picture>>>,
 }
+
+/// What is known by its key, without what is gone.
+fn living<T>(all: &Mutex<HashMap<u64, Weak<T>>>) -> MutexGuard<'_, HashMap<u64, Weak<T>>> {
+    let mut all = all.lock().unwrap_or_else(PoisonError::into_inner);
+    all.retain(|_, one| one.strong_count() > 0);
+    all
+}
+
 impl Textures {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         // Displacement reads heights for each vertex.
@@ -251,10 +259,10 @@ impl Textures {
             white: Arc::new(white),
             flat,
             blocks,
-            skip: std::cell::Cell::new(0),
+            skip: AtomicU32::new(0),
             samplers,
-            known: RefCell::default(),
-            pictures: RefCell::default(),
+            known: Mutex::default(),
+            pictures: Mutex::default(),
         }
     }
 
@@ -269,7 +277,7 @@ impl Textures {
     /// Pictures that are uploaded from now on are without so many of their
     /// largest versions: 1 for half the size and a quarter of the memory.
     pub fn set_skip(&self, levels: u32) {
-        self.skip.set(levels);
+        self.skip.store(levels, Ordering::Relaxed);
     }
 
     /// `None` if the device cannot hold it. `skinned`: only the first texture
@@ -421,8 +429,7 @@ impl Textures {
             pictures.iter().for_each(|p| p.id.hash(h));
             settings.as_ref().map(bytemuck::bytes_of).hash(h);
         });
-        let mut known = self.known.borrow_mut();
-        known.retain(|_, texture| texture.strong_count() > 0);
+        let mut known = living(&self.known);
         let entry = known.entry(key).or_default();
         if let Some(texture) = entry.upgrade() {
             return Some(texture);
@@ -446,30 +453,34 @@ impl Textures {
         how: TextureImport,
         make: impl FnOnce() -> Mips,
     ) -> Arc<Picture> {
-        let skip = self.skip.get();
+        let skip = self.skip.load(Ordering::Relaxed);
         // What is kept has all of its versions.
         let (kept, compress) = kept_key(key, &how, self.blocks);
         let key = hash(|h| (kept, skip).hash(h));
-        let mut pictures = self.pictures.borrow_mut();
-        pictures.retain(|_, picture| picture.strong_count() > 0);
+        let known = living(&self.pictures).get(&key).and_then(Weak::upgrade);
+        if let Some(picture) = known {
+            return picture;
+        }
+        // Nobody else has to wait meanwhile: a frame may need another picture.
+        let make = || {
+            let mut mips = make();
+            if !how.mipmaps {
+                mips.only_first();
+            }
+            mips
+        };
+        // Also what is not compressed: making it takes longer than reading it.
+        let mut mips = match import::cache() {
+            Some(cache) => Mips::imported(&cache, kept, compress, make),
+            None => make(),
+        };
+        mips.skip(skip);
+        let new = Picture::new(device, queue, &mips, format, self.memory.clone());
+        let mut pictures = living(&self.pictures);
         let entry = pictures.entry(key).or_default();
+        // Another thread may have been faster. Then there is still only one.
         entry.upgrade().unwrap_or_else(|| {
-            let memory = self.memory.clone();
-            let make = || {
-                let mut mips = make();
-                if !how.mipmaps {
-                    mips.only_first();
-                }
-                mips
-            };
-            // Also what is not compressed: making it takes longer than
-            // reading it.
-            let mut mips = match import::cache() {
-                Some(cache) => Mips::imported(&cache, kept, compress, make),
-                None => make(),
-            };
-            mips.skip(skip);
-            let new = Arc::new(Picture::new(device, queue, &mips, format, memory));
+            let new = Arc::new(new);
             *entry = Arc::downgrade(&new);
             new
         })

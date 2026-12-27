@@ -5,9 +5,10 @@
 use std::sync::{Arc, PoisonError, RwLock};
 
 use assets::{Files, Maker, Reader};
-use engine::{Grass, Mesh, ModelError, Sway, TextureData};
+use engine::{Grass, Mesh, MeshData, ModelError, Sway, TextureData};
 
 use super::grass;
+use super::parallel::{joined, side_by_side};
 use super::surface::Surfaces;
 use super::things::Models;
 
@@ -110,12 +111,15 @@ impl Textures {
     pub const FILES: [&str; 3] = ["ground_grass.png", "ground_dirt.png", "ground_cobble.png"];
 
     pub fn load(files: &Reader) -> anyhow::Result<Self> {
-        let read = |name: &str| files.picture(&format!("models/textures/{name}"));
-        let [grass, dirt, cobble] = Self::FILES;
+        let read = |name: &&str| files.picture(&format!("models/textures/{name}"));
+        let read: [_; Self::FILES.len()] = side_by_side(&Self::FILES, read)?
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("a texture of the ground is missing"))?;
+        let [grass, dirt, cobble] = read;
         Ok(Self {
-            grass: read(grass)?,
-            dirt: read(dirt)?,
-            cobble: read(cobble)?,
+            grass,
+            dirt,
+            cobble,
         })
     }
 
@@ -128,14 +132,21 @@ impl Textures {
 impl Props {
     pub fn load(gpu: &dyn Maker, all: &Arc<Files>) -> anyhow::Result<Self> {
         let files = Reader::new(all);
-        let meshes = Prop::ALL.into_iter().map(|prop| model(gpu, &files, prop));
+        let (shapes, textures, surfaces) = std::thread::scope(|scope| {
+            let shapes = scope.spawn(|| side_by_side(&Prop::ALL, |prop| files.shape(&prop.file())));
+            let surfaces = scope.spawn(|| Surfaces::load(&files));
+            let textures = Textures::load(&files);
+            (joined(shapes), textures, joined(surfaces))
+        });
+        let shapes = Prop::ALL.into_iter().zip(shapes?);
+        let meshes = shapes.map(|(prop, shape)| upload(gpu, prop, &shape));
         let meshes = meshes.collect::<Result<_, ModelError>>()?;
-        let textures = Textures::load(&files)?;
+        let textures = textures?;
         Ok(Self {
             meshes: RwLock::new(meshes),
             grass: gpu.create_grass(&grass::style(&textures))?,
             textures,
-            surfaces: Surfaces::load(&files),
+            surfaces,
             models: Models::default(),
             files,
             all: all.clone(),
@@ -176,7 +187,11 @@ impl Props {
 }
 
 fn model(gpu: &dyn Maker, files: &Reader, prop: Prop) -> Result<Mesh, ModelError> {
-    let mesh = gpu.create_mesh(&files.shape(&prop.file())?)?;
+    upload(gpu, prop, &files.shape(&prop.file())?)
+}
+
+fn upload(gpu: &dyn Maker, prop: Prop, shape: &MeshData) -> Result<Mesh, ModelError> {
+    let mesh = gpu.create_mesh(shape)?;
     Ok(match prop.sway() {
         Some(sway) => mesh.swaying(sway),
         None => mesh,

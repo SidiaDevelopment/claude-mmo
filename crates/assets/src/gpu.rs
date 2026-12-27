@@ -1,13 +1,14 @@
-//! Loading on another thread. Only the thread of the window can put something
-//! on the graphics card, so a thread that loads asks it to and waits; the
-//! window serves what is asked for a few milliseconds in every frame, and goes
-//! on drawing in between.
+//! Loading on another thread. It asks the window once for the engine's
+//! [`Loader`], and then puts things on the graphics card by itself while the
+//! window goes on drawing.
 
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::time::{Duration, Instant};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::OnceLock;
 
 use anyhow::anyhow;
-use engine::{Context, Grass, GrassPatch, GrassPlant, GrassStyle, Mesh, MeshData, ModelError};
+use engine::{
+    Context, Grass, GrassPatch, GrassPlant, GrassStyle, Loader, Mesh, MeshData, ModelError,
+};
 
 type Job = Box<dyn FnOnce(&Context) + Send>;
 
@@ -42,13 +43,37 @@ impl Maker for Context {
     }
 }
 
+/// The graphics card, for a thread that loads.
+pub struct Gpu {
+    jobs: Sender<Job>,
+    /// The window is asked for it once, when something is first made.
+    loader: OnceLock<Loader>,
+}
+
+impl Gpu {
+    fn loader(&self) -> Result<&Loader, ModelError> {
+        if let Some(loader) = self.loader.get() {
+            return Ok(loader);
+        }
+        let (reply, answer) = mpsc::channel();
+        let job: Job = Box::new(move |ctx| {
+            // Nobody waits any more if the loading was given up.
+            let _ = reply.send(ctx.loader());
+        });
+        let gone = || ModelError::InvalidMesh("the window closed while something loaded".into());
+        self.jobs.send(job).map_err(|_| gone())?;
+        let loader = answer.recv().map_err(|_| gone())?;
+        Ok(self.loader.get_or_init(|| loader))
+    }
+}
+
 impl Maker for Gpu {
     fn create_mesh(&self, data: &MeshData) -> Result<Mesh, ModelError> {
-        Self::create_mesh(self, data)
+        self.loader()?.create_mesh(data)
     }
 
     fn create_grass(&self, style: &GrassStyle) -> Result<Grass, ModelError> {
-        Self::create_grass(self, style)
+        self.loader()?.create_grass(style)
     }
 
     fn create_grass_patch(
@@ -56,50 +81,7 @@ impl Maker for Gpu {
         grass: &Grass,
         plants: &[GrassPlant],
     ) -> Result<GrassPatch, ModelError> {
-        Self::create_grass_patch(self, grass, plants)
-    }
-}
-
-/// The graphics card, for a thread that loads.
-pub struct Gpu {
-    jobs: Sender<Job>,
-}
-
-impl Gpu {
-    fn ask<T: Send + 'static>(
-        &self,
-        job: impl FnOnce(&Context) -> Result<T, ModelError> + Send + 'static,
-    ) -> Result<T, ModelError> {
-        let (reply, answer) = mpsc::channel();
-        let job: Job = Box::new(move |ctx| {
-            // Nobody waits any more if the loading was given up.
-            let _ = reply.send(job(ctx));
-        });
-        let gone = || ModelError::InvalidMesh("the window closed while something loaded".into());
-        self.jobs.send(job).map_err(|_| gone())?;
-        answer.recv().map_err(|_| gone())?
-    }
-
-    /// As [`Context::create_mesh`].
-    pub fn create_mesh(&self, data: &MeshData) -> Result<Mesh, ModelError> {
-        let data = data.clone();
-        self.ask(move |ctx| ctx.create_mesh(&data))
-    }
-
-    /// As [`Context::create_grass`].
-    pub fn create_grass(&self, style: &GrassStyle) -> Result<Grass, ModelError> {
-        let style = style.clone();
-        self.ask(move |ctx| ctx.create_grass(&style))
-    }
-
-    /// As [`Context::create_grass_patch`].
-    pub fn create_grass_patch(
-        &self,
-        grass: &Grass,
-        plants: &[GrassPlant],
-    ) -> Result<GrassPatch, ModelError> {
-        let (grass, plants) = (grass.clone(), plants.to_vec());
-        self.ask(move |ctx| ctx.create_grass_patch(&grass, &plants))
+        self.loader()?.create_grass_patch(grass, plants)
     }
 }
 
@@ -116,7 +98,10 @@ pub fn load<T: Send + 'static>(
     let (jobs, asked) = mpsc::channel();
     let (done, result) = mpsc::channel();
     std::thread::spawn(move || {
-        let gpu = Gpu { jobs };
+        let gpu = Gpu {
+            jobs,
+            loader: OnceLock::new(),
+        };
         // Nobody waits any more if the client has closed.
         let _ = done.send(work(&gpu));
     });
@@ -127,23 +112,20 @@ pub fn load<T: Send + 'static>(
 }
 
 impl<T> Loading<T> {
-    /// Does what the thread asks for. Call it in every frame until it returns
-    /// the result. `budget`: for how long at most, if the frame has to go on;
-    /// `None` waits until everything is loaded.
-    pub fn serve(&self, ctx: &Context, budget: Option<Duration>) -> Option<anyhow::Result<T>> {
-        let start = Instant::now();
+    /// Gives the thread what it asks for. Call it in every frame until it returns the
+    /// result. `wait`: until everything is loaded; otherwise it takes no time.
+    pub fn serve(&self, ctx: &Context, wait: bool) -> Option<anyhow::Result<T>> {
         loop {
-            let job = match budget {
-                None => self.jobs.recv().map_err(|_| RecvTimeoutError::Disconnected),
-                Some(budget) => self
-                    .jobs
-                    .recv_timeout(budget.saturating_sub(start.elapsed())),
+            let job = if wait {
+                self.jobs.recv().map_err(|_| TryRecvError::Disconnected)
+            } else {
+                self.jobs.try_recv()
             };
             match job {
                 Ok(job) => job(ctx),
-                Err(RecvTimeoutError::Timeout) => return None,
+                Err(TryRecvError::Empty) => return None,
                 // The thread is done, and has said what came of it before.
-                Err(RecvTimeoutError::Disconnected) => {
+                Err(TryRecvError::Disconnected) => {
                     let result = self.result.recv();
                     let lost = |_| anyhow!("the thread that loaded has ended without a result");
                     return Some(result.unwrap_or_else(|e| Err(lost(e))));

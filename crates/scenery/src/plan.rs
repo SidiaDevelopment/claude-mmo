@@ -9,6 +9,7 @@ use super::dressing::{self, Placed};
 use super::ground::Floor;
 use super::land::Land;
 use super::layout::Layout;
+use super::parallel::joined;
 use super::props::{Prop, Textures};
 use super::{forest, ground};
 
@@ -51,9 +52,12 @@ pub struct Plan {
 
 impl Plan {
     pub fn new(map: &MapDef, layout: &Layout, textures: &Textures) -> Self {
-        let grounds = ground::create(textures, map, layout, SURROUNDINGS);
+        let (grounds, (objects, tufts)) = std::thread::scope(|scope| {
+            let objects = scope.spawn(|| Self::objects(map, layout));
+            let grounds = ground::create(textures, map, layout, SURROUNDINGS);
+            (grounds, joined(objects))
+        });
         let (grounds, floors) = grounds.into_iter().map(|g| (g.mesh, g.floor)).unzip();
-        let (objects, tufts) = Self::objects(map, layout);
         Self {
             objects,
             grounds,

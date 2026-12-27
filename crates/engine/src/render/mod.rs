@@ -42,6 +42,7 @@ mod gpu;
 mod gpu_timer;
 mod grass;
 mod lights;
+mod loader;
 mod local_shadow;
 mod mesh;
 mod mesh_pass;
@@ -76,6 +77,7 @@ pub use effect_picture::EffectPicture;
 pub use gpu::GraphicsInterface;
 pub(crate) use grass::GrassList;
 pub use grass::{Grass, GrassPatch};
+pub use loader::Loader;
 pub use mesh::{AnimatedModel, Mesh};
 pub use stats::{CpuTimes, GpuTimes, GpuTiming, PassStats, PostTimes, RenderStats};
 pub(crate) use texture::decode_ahead;
@@ -206,7 +208,7 @@ pub(crate) struct Renderer {
     stats: RenderStats,
     detailed: bool,
     timer: GpuTimer,
-    uploader: Uploader,
+    uploader: Arc<Uploader>,
     /// Bytes of each texture of the UI.
     ui_textures: HashMap<egui::TextureId, u64>,
     presented: bool,
@@ -223,7 +225,7 @@ impl Renderer {
     ) -> Result<Self, EngineError> {
         let (gpu, surface) = Gpu::new(window, vsync, interface)?;
         let targets = Targets::new(&gpu.device, surface.size());
-        let uploader = Uploader::new(&gpu.device, &gpu.queue);
+        let uploader = Arc::new(Uploader::new(&gpu.device, &gpu.queue));
         let mesh_pass = MeshPass::new(&gpu.device, &gpu.queue, &uploader.textures);
         let post = Post::new(&gpu.device);
         let egui = egui_wgpu::Renderer::new(
@@ -274,6 +276,10 @@ impl Renderer {
 
     pub fn max_texture_side(&self) -> usize {
         self.gpu.device.limits().max_texture_dimension_2d as usize
+    }
+
+    pub fn loader(&self) -> Loader {
+        Loader::new(self.uploader.clone(), self.mesh_pass.grass.memory.clone())
     }
 
     pub fn create_mesh(&self, data: &MeshData) -> Result<Mesh, ModelError> {

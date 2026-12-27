@@ -10,6 +10,7 @@ use engine::{Color, Layer, Material, MeshData, TextureData, Vec2, Vertex};
 use gamedata::MapDef;
 
 use super::layout::Layout;
+use super::parallel::all_side_by_side;
 use super::props::Textures;
 
 /// The ground is laid in squares of this many metres.
@@ -133,47 +134,72 @@ fn lay(
                 continue;
             }
             blocks.push((ix, iz));
-            let block = (ix, iz);
-            let edge = has_edge(layout, corner_of(block));
-            let middle = laid(layout, corner_of(block) + BLOCK / 2.0);
-            if edge || middle.iter().any(|cover| *cover > 0.0) {
-                paved.insert(block);
-            }
-            splits.insert(block, split(layout, block, edge, paved.contains(&block)));
         }
+    }
+    let look = |block: &Block| {
+        let edge = has_edge(layout, corner_of(*block));
+        let middle = laid(layout, corner_of(*block) + BLOCK / 2.0);
+        let is_paved = edge || middle.iter().any(|cover| *cover > 0.0);
+        (is_paved, split(layout, *block, edge, is_paved))
+    };
+    // A single piece is one of many that are laid at the same time anyway.
+    let looks = match only {
+        Some(_) => blocks.iter().map(look).collect(),
+        None => all_side_by_side(&blocks, look),
+    };
+    for (block, (is_paved, split)) in blocks.iter().zip(looks) {
+        if is_paved {
+            paved.insert(*block);
+        }
+        splits.insert(*block, split);
     }
     // The same for both parts, so that it is stored once.
     let material = material(textures, has_cliffs(layout));
     let build = |wanted: bool, from: Vec2, to: Vec2| {
-        let mut part = Part {
-            mesh: MeshData::default(),
-            layout,
-            floor: Floor {
-                corner: from * BLOCK,
-                size: (to - from) * BLOCK,
-                paved: Vec::new(),
-            },
-        };
-        for block in blocks
-            .iter()
-            .filter(|b| only.is_none_or(|p| p == piece_of(**b)))
-        {
+        let mut here = blocks.clone();
+        here.retain(|block| {
             let at = corner_of(*block) / BLOCK;
             let is_near = at.cmpge(near[0]).all() && at.cmplt(near[1]).all();
-            if is_near == wanted {
-                part.push(*block, &splits);
-                if paved.contains(block) {
-                    part.floor.paved.push(*block);
-                }
-            }
+            is_near == wanted && only.is_none_or(|piece| piece == piece_of(*block))
+        });
+        let mut floor = Floor {
+            corner: from * BLOCK,
+            size: (to - from) * BLOCK,
+            paved: Vec::new(),
+        };
+        let push = |share: &&[Block]| {
+            let mut part = Part {
+                mesh: MeshData::default(),
+                layout,
+                floor: &floor,
+            };
+            share.iter().for_each(|block| part.push(*block, &splits));
+            part.mesh
+        };
+        let shares: Vec<&[Block]> = here.chunks(SHARE).collect();
+        let parts = match only {
+            Some(_) => shares.iter().map(push).collect(),
+            None => all_side_by_side(&shares, push),
+        };
+        // One after the other, as if they had never been apart.
+        let mut mesh = MeshData::default();
+        for part in parts {
+            let first = mesh.vertices.len() as u32;
+            mesh.vertices.extend(part.vertices);
+            mesh.indices.extend(part.indices.iter().map(|i| first + i));
         }
+        here.retain(|block| paved.contains(block));
+        floor.paved = here;
         Ground {
-            mesh: part.mesh.textured(material.clone()),
-            floor: part.floor,
+            mesh: mesh.textured(material.clone()),
+            floor,
         }
     };
     [build(true, near[0], near[1]), build(false, first, last)]
 }
+
+/// So many blocks are laid at once by one processor core.
+const SHARE: usize = 48;
 
 /// Blocks along each side of a piece.
 const PIECE: i32 = 5;
@@ -330,7 +356,7 @@ fn split(layout: &Layout, block: Block, edge: bool, paved: bool) -> u32 {
 struct Part<'a> {
     mesh: MeshData,
     layout: &'a Layout,
-    floor: Floor,
+    floor: &'a Floor,
 }
 
 impl Part<'_> {

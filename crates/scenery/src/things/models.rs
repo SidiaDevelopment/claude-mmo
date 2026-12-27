@@ -1,13 +1,13 @@
 //! The models of the things of a map: what is drawn of them, and what their marks say.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use assets::{Maker, Reader};
 use engine::{Color, Mark, Mesh, MeshData, ModelError, Sway, Vec3};
 
 use super::super::lamps;
+use super::super::parallel::side_by_side;
 use super::super::rain_cover;
 
 /// How far the light of a window lies in front of its glass.
@@ -17,10 +17,16 @@ const OF_WINDOW: f32 = 1.5;
 /// What is at least this large each way keeps the rain off what is below it.
 const ROOF: Vec3 = Vec3::new(1.1, 1.0, 1.1);
 
-/// A model as it comes from its file.
+/// A model from its file, with all that can be made of it without the graphics card. The
+/// fields are those of [`ThingModel`].
 struct Parsed {
     shape: MeshData,
+    glass: Option<MeshData>,
+    panes: Option<MeshData>,
     marks: Vec<Mark>,
+    bounds: (Vec3, Vec3),
+    shelter: Option<Arc<MeshData>>,
+    kept: Option<MeshData>,
 }
 
 pub struct ThingModel {
@@ -132,70 +138,52 @@ impl Models {
     }
 }
 
-/// Loads models in this order, on all processor cores.
+/// Loads models in this order. Only putting them on the graphics card is not shared by all
+/// processor cores.
 fn load(gpu: &dyn Maker, files: &Reader, models: &[Wanted]) -> Result<Vec<ThingModel>, ModelError> {
-    let parsed = parse_all(files, models)?;
-    let models = parsed.into_iter().zip(models);
-    let upload = |(Parsed { mut shape, marks }, wanted): (Parsed, &Wanted)| {
-        let sway = &wanted.sway;
-        let bounds = shape.bounds().unwrap_or_default();
-        let size = bounds.1 - bounds.0;
-        let is_roof = sway.is_none() && size.cmpge(ROOF).all();
-        let shelter = is_roof.then(|| Arc::new(rain_cover::shape(&shape)));
-        let kept = wanted.shape.then(|| rain_cover::shape(&shape));
-        let glass = lamps::split_glass(&mut shape);
-        let windows: Vec<Vec3> = marks
-            .iter()
-            .filter(|m| m.name.starts_with("window"))
-            .map(Mark::position)
-            .collect();
-        let panes = panes(&shape, &windows);
-        let mesh = gpu.create_mesh(&shape)?;
+    let parsed = side_by_side(models, |wanted| parse(files, wanted))?;
+    let upload = |(parsed, wanted): (Parsed, &Wanted)| {
+        let mesh = gpu.create_mesh(&parsed.shape)?;
         let create = |mesh: Option<MeshData>| mesh.map(|m| gpu.create_mesh(&m)).transpose();
         Ok(ThingModel {
-            mesh: match sway {
-                Some(sway) => mesh.swaying(*sway),
+            mesh: match wanted.sway {
+                Some(sway) => mesh.swaying(sway),
                 None => mesh,
             },
-            glass: create(glass)?,
-            panes: create(panes)?,
-            marks,
-            bounds,
-            shelter,
-            shape: kept,
-            sways: sway.is_some(),
+            glass: create(parsed.glass)?,
+            panes: create(parsed.panes)?,
+            marks: parsed.marks,
+            bounds: parsed.bounds,
+            shelter: parsed.shelter,
+            shape: parsed.kept,
+            sways: wanted.sway.is_some(),
         })
     };
-    models.map(upload).collect()
+    parsed.into_iter().zip(models).map(upload).collect()
 }
 
-fn parse_all(files: &Reader, models: &[Wanted]) -> Result<Vec<Parsed>, ModelError> {
-    let next = AtomicUsize::new(0);
-    let done = Mutex::new(Vec::new());
-    let work = || loop {
-        let index = next.fetch_add(1, Ordering::Relaxed);
-        let Some(wanted) = models.get(index) else {
-            return;
-        };
-        let parsed = parse(files, wanted.model);
-        let mut done = done.lock().unwrap_or_else(PoisonError::into_inner);
-        done.push((index, parsed));
-    };
-    let threads = std::thread::available_parallelism().map_or(4, usize::from);
-    std::thread::scope(|scope| {
-        for _ in 0..threads {
-            scope.spawn(work);
-        }
-    });
-    let mut done = done.into_inner().unwrap_or_else(PoisonError::into_inner);
-    done.sort_unstable_by_key(|(index, _)| *index);
-    done.into_iter().map(|(_, parsed)| parsed).collect()
-}
-
-fn parse(files: &Reader, file: &str) -> Result<Parsed, ModelError> {
+fn parse(files: &Reader, wanted: &Wanted) -> Result<Parsed, ModelError> {
+    let mut shape = files.shape(wanted.model)?;
+    let marks = files.marks(wanted.model)?;
+    let bounds = shape.bounds().unwrap_or_default();
+    let size = bounds.1 - bounds.0;
+    let is_roof = wanted.sway.is_none() && size.cmpge(ROOF).all();
+    let shelter = is_roof.then(|| Arc::new(rain_cover::shape(&shape)));
+    let kept = wanted.shape.then(|| rain_cover::shape(&shape));
+    let glass = lamps::split_glass(&mut shape);
+    let windows: Vec<Vec3> = marks
+        .iter()
+        .filter(|m| m.name.starts_with("window"))
+        .map(Mark::position)
+        .collect();
     Ok(Parsed {
-        shape: files.shape(file)?,
-        marks: files.marks(file)?,
+        panes: panes(&shape, &windows),
+        shape,
+        glass,
+        marks,
+        bounds,
+        shelter,
+        kept,
     })
 }
 
@@ -258,7 +246,8 @@ mod tests {
             shape: false,
         });
         let wanted: Vec<Wanted> = wanted.collect();
-        let parsed = parse_all(&testing::reader(), &wanted).unwrap();
+        let files = testing::reader();
+        let parsed = side_by_side(&wanted, |wanted| parse(&files, wanted)).unwrap();
         for (model, wanted) in parsed.iter().zip(&wanted) {
             model.shape.validate().unwrap();
             let windows: Vec<Vec3> = model

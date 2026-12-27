@@ -2021,4 +2021,24 @@ mod tests {
         drop(mesh);
         assert_eq!(uploader.textures.memory.count(), 0);
     }
+
+    #[test]
+    fn threads_that_upload_at_once_share_their_pictures() {
+        let (device, queue) = crate::render::gpu::noop();
+        let uploader = Arc::new(Uploader::new(&device, &queue));
+        let loader = crate::render::Loader::new(uploader.clone(), Arc::default());
+        // The same picture read twice, as by two models.
+        let model = || {
+            let picture = TextureData::new(8, 8, vec![90; 256]).unwrap();
+            MeshData::cuboid(Vec3::ONE).textured(Material::new(Arc::new(picture)))
+        };
+        let meshes: Vec<Mesh> = std::thread::scope(|scope| {
+            let threads = [0; 8].map(|_| scope.spawn(|| loader.create_mesh(&model()).unwrap()));
+            threads.map(|thread| thread.join().unwrap()).into()
+        });
+        assert_eq!(uploader.textures.memory.count(), 1);
+        assert_eq!(uploader.meshes.count(), 8);
+        drop(meshes);
+        assert_eq!(uploader.textures.memory.count(), 0);
+    }
 }

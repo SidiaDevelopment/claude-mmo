@@ -13,7 +13,7 @@ use crate::audio::{Audio, Sound};
 use crate::lights::LightSystem;
 use crate::particles::ParticleSystem;
 use crate::post::PostSettings;
-use crate::render::{DrawList, GrassList, Renderer, Scene, ScreenshotDone};
+use crate::render::{DrawList, GrassList, Loader, Renderer, Scene, ScreenshotDone};
 use crate::time::FixedTimestep;
 use crate::ui_focus::UiFocus;
 use crate::{
@@ -252,6 +252,11 @@ impl Context {
     /// what is supported.
     pub fn load_model(&self, path: impl AsRef<Path>) -> Result<Mesh, ModelError> {
         self.create_mesh(&load_gltf(path)?)
+    }
+
+    /// For uploading from other threads while the game goes on drawing.
+    pub fn loader(&self) -> Loader {
+        self.renderer.loader()
     }
 
     /// Uploads a mesh. Do this once and keep the [`Mesh`], not every frame.

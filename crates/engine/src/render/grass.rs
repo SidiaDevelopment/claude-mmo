@@ -550,31 +550,7 @@ impl GrassPass {
         device: &wgpu::Device,
         style: &GrassStyle,
     ) -> Result<Grass, ModelError> {
-        if !(1..=MOST_BLADES).contains(&style.blades)
-            || !style.radius.is_finite()
-            || !style.bend.is_finite()
-        {
-            return Err(ModelError::InvalidMesh(format!(
-                "a plant has 1 to {MOST_BLADES} blades and finite sizes"
-            )));
-        }
-        let (vertices, indices, levels) = blade_mesh(style);
-        let buffer = |label, contents, usage| {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(label),
-                contents,
-                usage,
-            })
-        };
-        let vertices: &[u8] = bytemuck::cast_slice(&vertices);
-        let indices: &[u8] = bytemuck::cast_slice(&indices);
-        Ok(Grass(Arc::new(GpuStyle {
-            style: style.clone(),
-            vertices: buffer("grass blade", vertices, wgpu::BufferUsages::VERTEX),
-            indices: buffer("grass blade", indices, wgpu::BufferUsages::INDEX),
-            levels,
-            _memory: Counted::new(&self.memory, (vertices.len() + indices.len()) as u64),
-        })))
+        create_style(&self.memory, device, style)
     }
 
     pub fn create_patch(
@@ -583,41 +559,84 @@ impl GrassPass {
         grass: &Grass,
         plants: &[GrassPlant],
     ) -> Result<GrassPatch, ModelError> {
-        let packed = PackedPatch::new(plants)?;
-        let bytes: &[u8] = bytemuck::cast_slice(&packed.plants);
-        let limit = device.limits().max_buffer_size;
-        if bytes.len() as u64 > limit {
-            return Err(ModelError::InvalidMesh(format!(
-                "a grass patch larger than the graphics device allows ({limit} bytes)"
-            )));
-        }
-        let PackedPatch { origin, size, .. } = packed;
-        let style = &grass.0.style;
-        let settings = PatchSettings {
-            origin: origin.extend(1.0).to_array(),
-            size: size.extend(packed.plants.len() as f32).to_array(),
-            form: [packed.height, packed.width, 0.0, 0.0],
-            root: style.root.to_array(),
-            tip: style.tip.to_array(),
-            dry: style.dry.to_array(),
-            ground: style.ground.to_array(),
-            near: [0; 4],
-        };
-        Ok(GrassPatch(Arc::new(GpuPatch {
-            grass: grass.clone(),
-            plants: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("grass plants"),
-                contents: bytes,
-                usage: wgpu::BufferUsages::VERTEX,
-            }),
-            count: packed.plants.len() as u32,
-            low: origin,
-            high: origin + size,
-            height: packed.height,
-            settings,
-            _memory: Counted::new(&self.memory, bytes.len() as u64),
-        })))
+        create_patch(&self.memory, device, grass, plants)
     }
+}
+
+/// See [`Context::create_grass`](crate::Context::create_grass).
+pub fn create_style(
+    memory: &Arc<Memory>,
+    device: &wgpu::Device,
+    style: &GrassStyle,
+) -> Result<Grass, ModelError> {
+    if !(1..=MOST_BLADES).contains(&style.blades)
+        || !style.radius.is_finite()
+        || !style.bend.is_finite()
+    {
+        return Err(ModelError::InvalidMesh(format!(
+            "a plant has 1 to {MOST_BLADES} blades and finite sizes"
+        )));
+    }
+    let (vertices, indices, levels) = blade_mesh(style);
+    let buffer = |label, contents, usage| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(label),
+            contents,
+            usage,
+        })
+    };
+    let vertices: &[u8] = bytemuck::cast_slice(&vertices);
+    let indices: &[u8] = bytemuck::cast_slice(&indices);
+    Ok(Grass(Arc::new(GpuStyle {
+        style: style.clone(),
+        vertices: buffer("grass blade", vertices, wgpu::BufferUsages::VERTEX),
+        indices: buffer("grass blade", indices, wgpu::BufferUsages::INDEX),
+        levels,
+        _memory: Counted::new(memory, (vertices.len() + indices.len()) as u64),
+    })))
+}
+
+/// See [`Context::create_grass_patch`](crate::Context::create_grass_patch).
+pub fn create_patch(
+    memory: &Arc<Memory>,
+    device: &wgpu::Device,
+    grass: &Grass,
+    plants: &[GrassPlant],
+) -> Result<GrassPatch, ModelError> {
+    let packed = PackedPatch::new(plants)?;
+    let bytes: &[u8] = bytemuck::cast_slice(&packed.plants);
+    let limit = device.limits().max_buffer_size;
+    if bytes.len() as u64 > limit {
+        return Err(ModelError::InvalidMesh(format!(
+            "a grass patch larger than the graphics device allows ({limit} bytes)"
+        )));
+    }
+    let PackedPatch { origin, size, .. } = packed;
+    let style = &grass.0.style;
+    let settings = PatchSettings {
+        origin: origin.extend(1.0).to_array(),
+        size: size.extend(packed.plants.len() as f32).to_array(),
+        form: [packed.height, packed.width, 0.0, 0.0],
+        root: style.root.to_array(),
+        tip: style.tip.to_array(),
+        dry: style.dry.to_array(),
+        ground: style.ground.to_array(),
+        near: [0; 4],
+    };
+    Ok(GrassPatch(Arc::new(GpuPatch {
+        grass: grass.clone(),
+        plants: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("grass plants"),
+            contents: bytes,
+            usage: wgpu::BufferUsages::VERTEX,
+        }),
+        count: packed.plants.len() as u32,
+        low: origin,
+        high: origin + size,
+        height: packed.height,
+        settings,
+        _memory: Counted::new(memory, bytes.len() as u64),
+    })))
 }
 
 /// `wind` and `gusts` of [`SceneSettings`], also for meshes with

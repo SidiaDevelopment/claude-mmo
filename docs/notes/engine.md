@@ -65,10 +65,11 @@ window is too large: halve it first (`view/backdrop.rs` of the client does).
 
 ### Uploading from another thread
 
-Meshes, grass and animated models can only be made with the `Context`, on
-the thread of the window, but `Mesh`, `Grass`, `GrassPatch` and `MeshData`
-are `Send`. `client/src/assets/gpu.rs` lets a thread ask the window for
-them; see `crates/assets/ASSETS.md`.
+`Context::loader()` gives a `Loader` that makes meshes and grass on any
+thread, on several at once. Animated models still need the `Context`. Do not
+hand uploads to the window in small portions instead: that was done before,
+6 ms in each frame, and the thread that loads spent most of its time waiting.
+For loading a map see `crates/assets/ASSETS.md`.
 
 ### egui 0.38, as it is used here
 

@@ -97,6 +97,10 @@ impl Uploader {
         }
     }
 
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
     /// Sorts the triangles by texture. Returns the indices in their new order
     /// and what is where in them.
     fn parts(&self, data: &MeshData, skinned: bool) -> (Vec<u32>, Vec<Part>) {

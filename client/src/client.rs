@@ -55,9 +55,6 @@ use character::camera::{Around as CameraAround, CameraOptions, OrbitCamera, Stag
 
 /// Seconds after a conversation in which its keys do nothing else.
 const KEYS_AFTER_TALK: f64 = 0.4;
-/// For so long in every frame the window does what a thread that loads asks
-/// of it. More would be felt in the forms, less would let the thread wait.
-const LOADING_BUDGET: Duration = Duration::from_millis(6);
 
 /// The server has let the character onto a map that is not loaded yet.
 struct Arriving {
@@ -184,7 +181,7 @@ impl Client {
         }
         let mut reached = Vec::new();
         if waits {
-            if let Some(built) = sceneries.serve(ctx, None) {
+            if let Some(built) = sceneries.serve(ctx, true) {
                 let (_, scenery) = built.context("loading the world")?;
                 // As if the flight had begun with the engine's clock.
                 backdrop.arrive(scenery, 0.0);
@@ -811,25 +808,15 @@ impl Client {
         Ok(&self.assets)
     }
 
-    /// Does for the thread that loads a map what only this one can, and takes
-    /// what it has finished.
+    /// Takes what the thread that loads a map has finished.
     fn load(&mut self, ctx: &Context, now: f64) {
         self.sceneries.begin_again(&self.data);
         let again = self.sceneries.building_again();
-        // Behind the loading screen nothing else needs the time.
-        let hurry = self.waits || self.arriving.as_ref().is_some_and(|a| a.shown);
-        let budget = if self.waits {
-            None
-        } else if hurry {
-            Some(LOADING_BUDGET * 4)
-        } else {
-            Some(LOADING_BUDGET)
-        };
         if self.sceneries.loading().is_some() {
             let (last, longest) = self.pace.unwrap_or((Instant::now(), Duration::ZERO));
             self.pace = Some((Instant::now(), longest.max(last.elapsed())));
         }
-        let Some(built) = self.sceneries.serve(ctx, budget) else {
+        let Some(built) = self.sceneries.serve(ctx, self.waits) else {
             return;
         };
         if let Some((_, longest)) = self.pace.take() {

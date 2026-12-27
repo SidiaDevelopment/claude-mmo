@@ -83,34 +83,39 @@ pub fn style(textures: &Textures) -> GrassStyle {
     }
 }
 
-impl Field {
-    pub fn new(
-        gpu: &dyn Maker,
-        grass: &Grass,
-        map: &MapDef,
-        layout: &Layout,
-        floors: &[Floor],
-        objects: &[Object],
-    ) -> Result<Self, ModelError> {
-        let start = std::time::Instant::now();
+/// The grass of a whole map before it is on the graphics card.
+#[derive(Default)]
+pub struct Grown {
+    swards: Vec<(Vec2, Sward)>,
+    near: Option<Floor>,
+    rooted: Vec<(Vec2, f32)>,
+}
+
+impl Grown {
+    pub fn new(map: &MapDef, layout: &Layout, floors: &[Floor], objects: &[Object]) -> Self {
         let Some(near) = floors.first() else {
-            return Ok(Self {
-                patches: Vec::new(),
-                near: None,
-                rooted: Vec::new(),
-            });
+            return Self::default();
         };
         let rooted = super::turf::rooted(objects);
         let turf = Turf::among(map, layout, near, rooted.clone());
         let swards = grow_all(&turf, &turf.squares());
-        let grown = start.elapsed();
-        let patches = planted(gpu, grass, &swards)?;
-        let plants: usize = swards.iter().map(|(_, s)| s.plants.len()).sum();
-        tracing::info!(map = map.key, plants, patches = patches.len(), ?grown, took = ?start.elapsed(), "planted the grass");
-        Ok(Self {
-            patches,
+        Self {
+            swards,
             near: Some(near.clone()),
             rooted,
+        }
+    }
+}
+
+impl Field {
+    pub fn new(gpu: &dyn Maker, grass: &Grass, grown: Grown) -> Result<Self, ModelError> {
+        let patches = planted(gpu, grass, &grown.swards)?;
+        let plants: usize = grown.swards.iter().map(|(_, s)| s.plants.len()).sum();
+        tracing::info!(plants, patches = patches.len(), "planted the grass");
+        Ok(Self {
+            patches,
+            near: grown.near,
+            rooted: grown.rooted,
         })
     }
 

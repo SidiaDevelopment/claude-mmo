@@ -85,21 +85,47 @@ struct Tile {
     old: bool,
 }
 
-impl Cobbles {
+/// The sunk ground before it is on the graphics card.
+pub struct Sunk {
+    flat: Material,
+    sink: Sink,
+    grounds: Vec<(Vec<(Block, MeshData)>, Floor)>,
+}
+
+impl Sunk {
     /// `grounds`: with their maps, all with the same material.
-    pub fn new(
-        gpu: &dyn Maker,
-        layout: Arc<Layout>,
-        grounds: Vec<(MeshData, Floor)>,
-    ) -> Result<Option<Self>, ModelError> {
+    pub fn new(grounds: Vec<(MeshData, Floor)>) -> Option<Self> {
         let first = grounds.first().and_then(|(mesh, _)| mesh.textured.first());
-        let Some(flat) = first.map(|part| part.material.clone()) else {
-            return Ok(None);
-        };
+        let flat = first?.material.clone();
         let sink = Sink::of(&flat);
         let grounds = grounds.into_iter().map(|(mut mesh, floor)| {
             sink.apply(&mut mesh);
-            let pieces = ground::pieces(&mesh).into_iter();
+            (ground::pieces(&mesh), floor)
+        });
+        Some(Self {
+            grounds: grounds.collect(),
+            flat,
+            sink,
+        })
+    }
+}
+
+impl Cobbles {
+    pub fn new(
+        gpu: &dyn Maker,
+        layout: Arc<Layout>,
+        sunk: Option<Sunk>,
+    ) -> Result<Option<Self>, ModelError> {
+        let Some(Sunk {
+            flat,
+            sink,
+            grounds,
+        }) = sunk
+        else {
+            return Ok(None);
+        };
+        let grounds = grounds.into_iter().map(|(pieces, floor)| {
+            let pieces = pieces.into_iter();
             let pieces = pieces.map(|(at, piece)| Ok((at, gpu.create_mesh(&piece)?)));
             Ok((pieces.collect::<Result<_, _>>()?, floor))
         });
